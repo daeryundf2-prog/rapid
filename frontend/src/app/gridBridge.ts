@@ -11,7 +11,7 @@
 
 import { expandViewerPane, focusViewer, MAIN_ID } from "../commands/paneFocus";
 import type { CollectionQuery, CollectionRef } from "../contracts/collection";
-import { encodeRowRef, type RowRef } from "../contracts/rowRef";
+import { encodeRowRef, type RowRef, sameEvidenceRow } from "../contracts/rowRef";
 import type { ViewerTarget } from "../contracts/viewer";
 import { parseSearchQuery, useSearchState } from "../features/case/searchState";
 import { type RouteState, useGridLocalStore } from "../features/grid/adapter";
@@ -19,6 +19,7 @@ import { useJudgeCursor } from "../features/review/judgeCursor";
 import { parseSearchInput, searchSpecOf } from "../features/search/queryModel";
 import { usePopoutHost } from "../features/viewer/popout/host";
 import { collectionChanged, stageHasViewer, stageOf } from "../router";
+import { isRestoredTarget } from "../state/slices/route";
 import { useAppStore } from "../state/store";
 
 function rowKey(ref: RowRef | null | undefined): string {
@@ -140,7 +141,12 @@ export function connectGridToShell(): () => void {
     const routedOutsideGrid =
       rowKey(state.route.row) !== rowKey(prev.route.row) &&
       rowKey(state.route.row) !== rowKey(useGridLocalStore.getState().target?.ref);
-    if (routedOutsideGrid) viewingElsewhere = true;
+    // WHY: the same place in the evidence of another run has the same row reference as the list's cursor row.
+    const otherRun =
+      state.viewerTarget !== prev.viewerTarget &&
+      !!state.viewerTarget &&
+      state.viewerTarget.runId !== state.route.runId;
+    if (routedOutsideGrid || otherRun) viewingElsewhere = true;
     // A new collection, server order or filter re-resolves the focused row from `row=`:
     // until the analyst moves again, automatic focus must not rewrite the URL row.
     if (
@@ -207,6 +213,13 @@ export function connectGridToShell(): () => void {
       viewingElsewhere &&
       targetKey(grid.target) === targetKey(prev.target) &&
       app.viewerTarget !== null &&
+      grid.target !== null &&
+      // WHY: the address names the row without the place of its evidence file; the list gives the rest of the same row.
+      !(
+        grid.target.runId === app.viewerTarget.runId &&
+        sameEvidenceRow(grid.target.ref, app.viewerTarget.ref) &&
+        isRestoredTarget(app.viewerTarget)
+      ) &&
       targetKey(grid.target) !== targetKey(app.viewerTarget);
     if (
       (grid.target !== prev.target || grid.focusedRow !== prev.focusedRow) &&

@@ -10,6 +10,8 @@ from ....core.collector_errors import classify_collector_error
 from ....core.evidence_json import evidence_json
 from ....core.models import ArtifactRecord
 from ....core.sqlite_snapshot import SqliteSourceChangedError, sqlite_snapshot_reference
+from ....core.unread_evidence import note_damaged_start
+from ..._coverage import damaged_start_text
 from ..._shared import JSON_READ_ERRORS
 from ..common import open_sqlite_snapshot
 from .constants import PARSER_VERSION
@@ -102,7 +104,7 @@ def sqlite_failure_reason(error: Exception) -> str:
 
 
 def browser_parse_error_record(
-    context: BrowserRowContext, source_path: Path, *, reason: str, error: BaseException | None = None
+    context: BrowserRowContext, source_path: Path, *, reason: str, error: BaseException | None = None, damaged_start: bool = False
 ) -> ArtifactRecord:
     """``reason`` is the Korean explanation; ``reason_code`` is decided here from the exception
     (a missing or locked file is not a corrupt one), absent when no exception was raised."""
@@ -123,6 +125,8 @@ def browser_parse_error_record(
     }
     if error is not None:
         details["reason_code"] = classify_collector_error(error)
+    if damaged_start:
+        details.update({"collection_status": "unreadable-partial", "reason_ko": damaged_start_text(source_path)})
     return ArtifactRecord(
         provider=context.provider,
         artifact_type="browser-parse-error",
@@ -185,6 +189,8 @@ def browser_sqlite_rows(
     except OSError as exc:
         errors.append(browser_parse_error_record(context, resolved, reason="파일을 읽을 수 없음", error=exc))
         return []
+    if not header:
+        return []
     if header != SQLITE_HEADER:
         profile = null_fill_profile(path)
         if profile and profile["null_filled"]:
@@ -198,7 +204,8 @@ def browser_sqlite_rows(
                 )
             )
         else:
-            errors.append(browser_parse_error_record(context, resolved, reason="SQLite 헤더가 아님"))
+            errors.append(browser_parse_error_record(context, resolved, reason="SQLite 헤더가 아님", damaged_start=True))
+        note_damaged_start(resolved)
         return []
     provenance: dict[str, object] = {}
     try:

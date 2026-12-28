@@ -79,10 +79,9 @@ class RapidTriageArtifactsCliTests(unittest.TestCase):
             payload = json.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(payload["kind"], "recent-files")
             self.assertEqual(payload["provider"]["name"], "windows-recent-files")
-            self.assertEqual(payload["summary"]["artifact_count"], 3)
             self.assertEqual(
-                set(payload["summary"]["artifact_type_counts"]),
-                {"recent-shortcut", "jumplist-automatic", "jumplist-custom"},
+                payload["summary"]["artifact_type_counts"],
+                {"recent-shortcut": 1, "jumplist-automatic": 1, "jumplist-custom": 1, "collection-error": 2},
             )
             shortcut = next(item for item in payload["artifacts"] if item["artifact_type"] == "recent-shortcut")
             self.assertIn("Case Notes.docx", json.dumps(shortcut["details"], ensure_ascii=False))

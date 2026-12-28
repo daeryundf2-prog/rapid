@@ -94,7 +94,6 @@ class NestedOutputTests(unittest.TestCase):
         sizes = {row["path"]: row["size"] for row in inventory["candidates"]}
         for path in (unchanged, changed, added):
             self.assertEqual(sizes.get(str(path)), path.stat().st_size, path.name)
-        self.assertEqual(inventory["incremental_delta"]["recollected_candidate_count"], 2)
         for step in (first, inventory):
             self.assertEqual(step["file_exclusions"]["reasons"].get("tool-output-dir"), 1)
             self.assertEqual(step["file_exclusions"]["total"], 0)

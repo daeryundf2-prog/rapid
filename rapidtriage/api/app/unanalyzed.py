@@ -20,6 +20,7 @@ from ...core.moved_run import evidence_locator
 from ...core.report_disclosures import stopped_tasks, unread_files
 from ...core.report_text import step_label
 from ...core.task_labels import TASK_LABELS
+from ...core.unread_partitions import partition_label, recorded_unread_partitions
 
 # WHY: keyed by the run_problems.py groups schema's reason_id; only "could not read" reasons appear.
 MISSING_KO: dict[str, str] = {
@@ -28,6 +29,8 @@ MISSING_KO: dict[str, str] = {
     "parser-error-busy": "잠금 해제 후 재수집",
     "parser-error-io": "입출력 재시도",
     "parser-error-corrupt": "손상 복구·전용 도구",
+    "parser-error-source-cut": "온전한 원본 파일",
+    "parser-error-sqlite-read-in-part": "온전한 원본 파일",
     "parser-error-unknown": "원인 분석",
     "parser-error": "파서 원인 분석",
     "output-unreadable": "산출물 파일 복구 또는 다시 처리",
@@ -35,7 +38,7 @@ MISSING_KO: dict[str, str] = {
 
 # WHY: these reason_id values (run_problems.py schema) all mean a parser read only part of the data.
 PARTIAL_PARSER_REASON_IDS = frozenset(
-    {"row-truncated", "preview-truncated", "cap-truncated", "size-cap", "binary-rejected", "file-count-cap"}
+    {"row-truncated", "records-not-read", "preview-truncated", "cap-truncated", "size-cap", "binary-rejected", "file-count-cap"}
 )
 PARTIAL_PARSER_REASON_ID = "parser-partial"
 PARTIAL_PARSER_LABEL_KO = "일부만 읽은 자료"
@@ -164,6 +167,17 @@ def build_unanalyzed_summary(
                 "count": unread,
                 "missing_ko": "읽기 권한이나 원본 매체 확인 뒤 다시 처리",
                 "detail_ko": unread_paths[:APP_DATA_DETAIL_LIMIT],
+            }
+        )
+    partitions = recorded_unread_partitions(run_summary or {})
+    if partitions:
+        items.append(
+            {
+                "reason_id": "partition-not-processed",
+                "label_ko": "처리하지 않은 파티션",
+                "count": len(partitions),
+                "missing_ko": "시작 섹터를 적어 한 번 더 처리",
+                "detail_ko": [partition_label(row) for row in partitions],
             }
         )
     encrypted = _documents_encrypted_count(run_summary)

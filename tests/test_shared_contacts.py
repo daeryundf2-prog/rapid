@@ -244,6 +244,18 @@ class SharedContactTests(unittest.TestCase):
         )
         self.assertIn("다시 처리하면", states["old.db:OLD"]["note"])
 
+    def test_a_masked_value_is_counted_once_per_record(self) -> None:
+        profile = [{"field_name": name, **browser_pii_value(name, value)} for name, value in (
+            ("street-address", "서울시 강남구 테헤란로 1"), ("address-line1", "서울시 강남구 테헤란로 1"), ("tel", "010-5555-6666"),
+        )]
+        rows = [
+            contact(name="가", phone="010-1111-222*", email="k***@example.com"),
+            ("contact", {"phone_number": "010-****-4444", "phones": ["010 **** 4444", "010-****-5555"], "email": "Lee <l***@example.com>", "emails": ["L***@example.com"]}),
+            ("browser-autofill", {"address_fields": profile}),
+        ]
+        report = self.compare({"A": rows}, {"B": [contact(phone="010-7777-8888")]})
+        self.assertEqual([row["masked_value_count"] for row in report["shared_contacts_coverage"]["scopes"]], [2 + 3 + 2, 0])
+
     def test_cli_tells_the_count_what_it_means_and_what_was_masked(self) -> None:
         rows = [contact(phone="010-1111-2222"), form("tel", "010-3333-4444")]
         paths = [write_case(self.base / f"{name}.db", name, {name: rows}) for name in ("a", "b")]

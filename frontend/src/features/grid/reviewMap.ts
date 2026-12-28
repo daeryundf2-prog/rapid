@@ -121,7 +121,7 @@ async function readAgainOnceConfirmed(queryClient: QueryClient, runId: string): 
 export interface ReviewMapState {
   map: ReviewMap | undefined;
   error: Error | null;
-  /** Read, but more marks exist than one answer carries. */
+  /** WHY: One response may contain only part of the verdict history. */
   limited: boolean;
   refetch: () => void;
 }
@@ -176,7 +176,7 @@ export function useReviewMap(runId: string | null, enabled = true): ReviewMapSta
   };
 }
 
-/** The index reads these fields live from case DB, including in compound searches. */
+/** WHY: Compound searches also read current verdict fields from the case database. */
 function reviewSearch(key: readonly unknown[]): boolean {
   const [head, , spec] = key;
   const text =

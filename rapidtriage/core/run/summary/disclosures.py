@@ -6,8 +6,15 @@ import builtins
 import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from types import MappingProxyType
 
-from ...collector_errors import REASON_LABELS_KO, classify_row_parser_error
+from ...artifacts.row_checks import registry_context_of
+from ...collector_errors import (
+    REASON_LABELS_KO,
+    classify_row_parser_error,
+    is_recycle_record,
+)
+from ...doc_text import CUT_SHORT_NOTE, UNREAD_PART_NOTE
 from ...docs.extraction import UNREAD_OUTLOOK_FILE
 from ...textnorm import normalize_nfc
 from ...zip_members import ARCHIVED_SOURCE_SEPARATOR
@@ -75,6 +82,28 @@ def chat_export_count(docs_payload: Mapping[str, object]) -> int:
     return sum(_CHAT_EXPORT_NAME.fullmatch(normalize_nfc(re.split(r"[\\/]|::", path)[-1])) is not None for path in paths)
 
 
+def unread_sources(artifact_payloads: Mapping[str, Mapping[str, object]]) -> dict[str, str]:
+    """``{file: why}`` of the evidence files a collector could not read or read only in part."""
+    found: dict[str, str] = {}
+    for payload in artifact_payloads.values():
+        for error in payload.get("parser_errors") or ():  # type: ignore[attr-defined]
+            if isinstance(error, Mapping) and error.get("path") and len(found) < UNREAD_SOURCE_LIMIT:
+                found.setdefault(str(error["path"]), str(error.get("message") or ""))
+    return found
+
+
+UNREAD_FILES_LISTED = 20
+
+
+def _not_read_whole(document: Mapping[str, object]) -> bool:
+    if is_recycle_record(str(document.get("path") or "")):
+        return False
+    status, reason = document.get("text_status"), str(document.get("text_reason") or "")
+    if document.get("extraction_method") == UNREAD_OUTLOOK_FILE:
+        return True
+    return status in ("error", "encrypted") or status == "ok" and any(note in reason for note in (CUT_SHORT_NOTE, UNREAD_PART_NOTE))
+
+
 def unread_documents(docs_payload: Mapping[str, object]) -> dict[str, object]:
     """``{count, refused_count, files: [{path, reason}]}`` of the documents, mail attachments, ZIP files and Outlook mailboxes that did not
     open or are damaged; at most :data:`UNREAD_DOCUMENT_LIMIT` are named.
@@ -82,22 +111,28 @@ def unread_documents(docs_payload: Mapping[str, object]) -> dict[str, object]:
     ``refused_count`` of them did not open at all: the file listing counts those too."""
     errors = {str(error.get("path")): error for error in _rows(docs_payload.get("extraction_errors"))}
     count = refused = 0
+    seen: set[str] = set()
     files: list[dict[str, str]] = []
 
     def add(path: object, reason: str) -> None:
         nonlocal count
+        if str(path) in seen:
+            return
+        seen.add(str(path))
         count += 1
         if len(files) < UNREAD_DOCUMENT_LIMIT:
             files.append({"path": str(path), "reason": reason})
 
     for item in _rows(docs_payload.get("candidates")):
         path = str(item.get("path"))
+        if is_recycle_record(path):
+            continue
         if item.get("text_status") == "error":
             error = errors.get(path) or {}
-            add(path, _read_error_text(error))
+            add(path, str(item.get("text_reason") or _read_error_text(error)))
             refused += ARCHIVED_SOURCE_SEPARATOR not in path and _is_refusal(error)
-        elif item.get("extraction_method") == UNREAD_OUTLOOK_FILE:
-            add(path, "메일로 읽지 못해 찾은 문자열만 색인함")
+        elif _not_read_whole(item):
+            add(path, str(item.get("text_reason") or "메일로 읽지 못해 찾은 문자열만 색인함"))
         for attachment in _rows(item.get("attachments_not_indexed")):
             if attachment.get("status") == "error":
                 add(f"{path}::{attachment.get('name') or ''}", "메일 첨부를 읽지 못함")
@@ -108,8 +143,8 @@ def unread_documents(docs_payload: Mapping[str, object]) -> dict[str, object]:
             continue
         listed = _rows(held.get("unreadable"))
         for row in listed:
-            add(row.get("path"), unopened)
-        count += int(held.get("unreadable_count") or 0) - len(listed)
+            add(row.get("path"), str(row.get("reason") or unopened))
+        count += max(0, int(held.get("unreadable_count") or 0) - len(listed))
         for row in _rows(held.get("damaged")):
             add(row.get("path"), "손상되어 일부만 읽음")
     return {"count": count, "refused_count": refused, "files": files}
@@ -131,14 +166,31 @@ def _read_error_text(error: Mapping[str, object]) -> str:
     return REASON_LABELS_KO[classify_row_parser_error({"error_type": error.get("error_type")})]
 
 
-def unread_sources(artifact_payloads: Mapping[str, Mapping[str, object]]) -> dict[str, str]:
-    """``{file: why}`` of the evidence files a collector could not read or read only in part."""
-    found: dict[str, str] = {}
+def files_no_step_read(
+    documents: Mapping[str, object],
+    artifact_payloads: Mapping[str, Mapping[str, object]],
+    file_list: Mapping[str, object] = MappingProxyType({}),
+) -> dict[str, object]:
+    """The files that the file list or a collector in passing could not read, without those that the step in need of them names."""
+    listed = documents.get("listed")
+    named = {_place(row.get("path")) for row in (listed if isinstance(listed, list) else [])}
+    files: dict[str, dict[str, str]] = {}
     for payload in artifact_payloads.values():
-        for error in payload.get("parser_errors") or ():  # type: ignore[attr-defined]
-            if isinstance(error, Mapping) and error.get("path") and len(found) < UNREAD_SOURCE_LIMIT:
-                found.setdefault(str(error["path"]), str(error.get("message") or ""))
-    return found
+        errors, summary = payload.get("parser_errors"), payload.get("summary")
+        named |= {_place(error.get("path")) for error in (errors if isinstance(errors, list) else []) if isinstance(error, Mapping)}
+        passed = summary.get("opened_in_passing") if isinstance(summary, Mapping) else None
+        for row in passed if isinstance(passed, list) else []:
+            files.setdefault(_place(row.get("path")), {"path": str(row.get("path") or ""), "reason": str(row.get("reason") or "")})
+    looked_at = file_list.get("listed")
+    for row in looked_at if isinstance(looked_at, list) else []:
+        files.setdefault(_place(row.get("path")), {"path": str(row.get("path") or ""), "reason": str(row.get("reason") or "")})
+    unnamed = [row for place, row in files.items() if place not in named]
+    more = int(str(file_list.get("count") or 0)) - len(looked_at) if isinstance(looked_at, list) else 0
+    return {"count": len(unnamed) + more, "listed": unnamed[:UNREAD_FILES_LISTED]}
+
+
+def _place(path: object) -> str:
+    return str(path or "").replace("\\", "/").casefold()
 
 
 def build_run_disclosures(
@@ -151,6 +203,8 @@ def build_run_disclosures(
     steps: Sequence[Mapping[str, object]],
     image_extraction_notes: Sequence[str] = (),
     image_reading_notes: Sequence[str] = (),
+    image_damage_notes: Sequence[str] = (),
+    unread_partitions: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Report-facing limits of this run (parser-quality r1, plan section 2)."""
     files_summary = files_payload.get("summary") if isinstance(files_payload.get("summary"), Mapping) else {}
@@ -165,15 +219,22 @@ def build_run_disclosures(
         if isinstance(notes, list) and notes:
             collection_notes[kind] = [str(item) for item in notes]
         if kind == "windows-registry" and not registry_context:
-            for row in payload.get("artifacts") or []:
-                if isinstance(row, Mapping) and row.get("artifact_type") == "registry-summary":
-                    details = row.get("details") if isinstance(row.get("details"), Mapping) else {}
-                    registry_context = {key: details.get(key) for key in REGISTRY_CONTEXT_KEYS if details.get(key) not in (None, "", [], {})}
-                    break
+            registry_context = dict(summary.get("registry_context") or {}) or next(
+                (
+                    registry_context_of(row)
+                    for row in payload.get("artifacts") or []
+                    if isinstance(row, Mapping) and row.get("artifact_type") == "registry-summary"
+                ),
+                {},
+            )
+    missing = unread_documents(docs_payload)
+    document_files = {"count": missing["count"], "listed": missing["files"], "refused_count": missing["refused_count"]}
     timezone = timeline_summary.get("timezone") if isinstance(timeline_summary.get("timezone"), Mapping) else {}
     return {
         "image_extraction_notes": [str(note) for note in image_extraction_notes],
         "image_reading_notes": [str(note) for note in image_reading_notes],
+        "image_damage_notes": [str(note) for note in image_damage_notes],
+        "unread_partitions": dict(unread_partitions or {}),
         "time_origin": files_summary.get("time_origin"),
         "acquisition_copy_note": (
             "폴더(추출 사본) 입력: 파일의 호스트 수정·생성·접근 시각은 취득/복사 시각이므로 "
@@ -209,10 +270,10 @@ def build_run_disclosures(
             "not_indexed_status_counts": not_indexed_document_status_counts(docs_payload),
             # Text-extraction byte caps (core/docs.py build_docs_size_cap_disclosure).
             "chat_export_count": chat_export_count(docs_payload),
-            "unread": unread_documents(docs_payload),
             "attachments": dict(docs_summary.get("attachments") or {}),
             "archives": dict(docs_summary.get("archives") or {}),
             "mailboxes": dict(docs_summary.get("mailboxes") or {}),
+            "unread_files": document_files,
             "size_caps": dict(docs_summary["size_caps"]) if isinstance(docs_summary.get("size_caps"), Mapping) else None,
         },
         "indicators": {
@@ -233,6 +294,8 @@ def build_run_disclosures(
         },
         "collection_notes": collection_notes,
         "unread_sources": unread_sources(artifact_payloads),
+        "unopened_folders": dict(files_summary.get("unopened_folders") or {}),
+        "unread_in_passing": files_no_step_read(document_files, artifact_payloads, files_summary.get("unread_files") or {}),
         "input_row_truncation": summarize_input_row_truncation(steps),
     }
 

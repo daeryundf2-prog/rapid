@@ -49,7 +49,7 @@ class WindowsMessengerProvider:
         found_any = False
         homes = collect_user_homes(self.name, root, self._collect_user)
         if (root / "Documents" / "Zoom").is_dir() and not (root / "AppData").is_dir() and not (root / "Application Data").is_dir():
-            # WHY: a data drive can hold Documents beside a Users folder; its chat logs add to those of the profiles.
+            # WHY: A data drive can hold chat artifacts under Documents beside the user profiles.
             homes = chain(homes, self._collect_user(root))
         for record in homes:
             found_any = True
@@ -138,7 +138,7 @@ def _inventory_row(run: AppRun, user_home: Path, inventory: Mapping[str, object]
         "file_count": inventory["file_count"],
         "total_bytes": inventory["total_bytes"],
         "files_truncated": inventory["truncated"],
-        "last_file_modified": inventory["last_modified"],
+        **inventory["last_modified"].fields("last_file_modified"),  # type: ignore[attr-defined]
         "last_file_modified_source": "max-file-mtime-in-app-folder (acquisition copies may reset it)",
         "stores": run.stores[: run.limits.max_store_list],
         "store_count": len(run.stores),

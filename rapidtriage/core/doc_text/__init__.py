@@ -29,6 +29,9 @@ left out and disclosed as ``glyph-only`` in the reason/warnings.
 from __future__ import annotations
 
 from .decoding import (
+    CUT_SHORT_NOTE,
+    DAMAGED_START_NOTE,
+    UNREAD_PART_NOTE,
     DocumentText,
     clean_extracted_text,
     decode_text_bytes,
@@ -51,6 +54,7 @@ from .ole import (
     OleError,
     OleFile,
     is_blank,
+    ole_damage,
     open_ole,
     read_document_bytes,
 )
@@ -58,8 +62,11 @@ from .pdf_document import _aes_cbc_decrypt, _rc4
 from .pdf_text import extract_pdf_document_text
 
 __all__ = [
+    "CUT_SHORT_NOTE",
+    "DAMAGED_START_NOTE",
     "HWPTAG_PARA_TEXT",
     "OLE_SIGNATURE",
+    "UNREAD_PART_NOTE",
     "DocumentText",
     "OleError",
     "OleFile",
@@ -80,6 +87,7 @@ __all__ = [
     "hwp_para_text",
     "is_blank",
     "iter_hwp_records",
+    "ole_damage",
     "open_ole",
     "printable_ratio",
     "read_document_bytes",

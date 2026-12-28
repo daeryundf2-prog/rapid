@@ -16,7 +16,13 @@ from ..artifact_store import (
 # parsers derive over row text that includes absolute paths, and the host
 # file times of the acquisition copy (icat/copy writes new ones).
 DERIVED_DIGEST_KEY_RE = re.compile(r"^(artifact_id|source_row_hashes|source_rows_head_hash)$|manifest_(hash|sha256)$")
-COPY_TIME_KEYS = frozenset({"source_file_atime", "source_file_ctime", "source_file_mtime"})
+COPY_TIME_KEYS = frozenset(
+    {
+        "source_file_atime", "source_file_ctime", "source_file_mtime", "source_file_mtime_status", "source_file_mtime_timezone",
+        "source_modified_at_timezone",
+    }
+)
+_COPY_ORIGIN = "acquisition-copy"
 # WHY: older EVTX rows omit these diagnostics, and older SQLite rows the WAL identity (source_snapshot). When both runs record them they must agree.
 _LEGACY_EVTX_TIME = "evtx_legacy_display_timestamp"
 ADDED_PROVENANCE_DETAIL_KEYS = frozenset(
@@ -48,8 +54,11 @@ def _event_payload_field(key: str) -> bool:
     )
 
 
-def _location_bound(key: str, copy_times: bool) -> bool:
+def _location_bound(key: str, copy_times: bool, value: object = None) -> bool:
     if DERIVED_DIGEST_KEY_RE.search(key) or key in COPY_TIME_KEYS:
+        return True
+    # WHY: provenance: rows of earlier versions do not say which of their times are those of the examined copy.
+    if value == _COPY_ORIGIN and key.endswith("_origin") and key != "time_origin":
         return True
     return copy_times and key in ("modified_at", "modified_epoch")
 

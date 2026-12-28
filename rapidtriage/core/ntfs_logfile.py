@@ -53,6 +53,7 @@ NTFS_CLIENT_HEADER_SIZE = 0x20
 # Bounds: a real $LogFile is 2-256 MB; one page holds at most a few hundred records.
 MAX_LOGFILE_BYTES = 1024 * 1024 * 1024
 MAX_PAGES = 262_144
+MAX_RESTART_PAGE_SIZE = 65_536
 MAX_RECORDS_PER_PAGE = 512
 MAX_ROWS = 2_000_000
 MAX_CLIENT_DATA = 65_536
@@ -267,6 +268,15 @@ def parse_restart_page(page: bytes) -> dict[str, int]:
         data_offset = struct.unpack_from("<H", page, area_offset + 0x26)[0]
         values.update(current_lsn=current_lsn, seq_number_bits=seq_bits, file_size=file_size, page_data_offset=data_offset)
     return values
+
+
+def is_logfile(path: Path) -> bool:
+    """Whether ``path`` is an extracted ``$LogFile``: a restart page starts it or follows a damaged first one."""
+    with path.open("rb") as handle:
+        head = handle.read(MAX_RESTART_PAGE_SIZE + 4)
+    # WHY: Log format: Windows writes "RSTR" there and chkdsk "CHKD"; the second restart page is one system page behind the first.
+    starts = (0, *(512 << shift for shift in range(8)))
+    return any(head[start : start + 4] in (b"RSTR", b"CHKD") for start in starts)
 
 
 def _plausible_page_size(value: int) -> bool:

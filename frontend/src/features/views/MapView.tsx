@@ -21,6 +21,7 @@ import { rowTimeZone } from "../grid/columns/common";
 import { pathCell } from "../grid/columns/PathCell";
 import { buildViewerTarget } from "../grid/gridCommands";
 import { cursorChosen } from "../review/judgeCursor";
+import { useOpenedRow } from "../review/useChosenRow";
 import { errorText } from "../viewer/useAsync";
 import { switchView } from "./commands";
 import { clusterRows, formatCoordinates, type GeoCluster, geoRows } from "./geo";
@@ -53,6 +54,9 @@ export function MapView() {
   const located = useMemo(() => geoRows(rows, rowTimeZone), [rows]);
   const clusters = useMemo(() => clusterRows(located), [located]);
   const [picked, setPicked] = useState<string | null>(null);
+  const shown = useMemo(() => located.slice(0, MAP_TABLE_MAX), [located]);
+  const shownRows = useMemo(() => shown.map((item) => item.row), [shown]);
+  const opened = useOpenedRow(shownRows, cq);
   // Every loaded row is located (server filter); keep paging up to the cap.
   const capped = useAutoLoad(cq, true, MAP_AUTOLOAD_ROWS);
   // A failed page stops the automatic paging (useAutoLoad): no endless "찾는 중".
@@ -115,7 +119,6 @@ export function MapView() {
     );
   }
 
-  const shown = located.slice(0, MAP_TABLE_MAX);
   return (
     <div className="view-pane map-view">
       <div className="view-toolbar">
@@ -188,7 +191,7 @@ export function MapView() {
             </thead>
             <tbody>
               {shown.map((item) => (
-                <tr key={item.row.rowKey}>
+                <tr key={item.row.rowKey} aria-current={item.row === opened ? "true" : undefined}>
                   <td className="mono num">{item.lat.toFixed(6)}</td>
                   <td className="mono num">{item.lon.toFixed(6)}</td>
                   <td>{time(item.time, item.zone)}</td>

@@ -20,9 +20,9 @@ from ..docs import (
     run_docs_search,
     write_result,
 )
+from ..evidence_state import EvidenceState, stable_state
 from ..extract import build_disabled_extract_payload, run_extract
 from ..files import run_files_scan
-from ..incremental import merge_delta_files_payload, qualify_legacy_delta_report
 from ..indicators import build_indicator_summary
 from ..input_root import InputRoot, derive_child_input_root
 from ..json_stream import RowSpool, StoredArray
@@ -40,21 +40,15 @@ from .artifact_collection import (
     artifact_payload_count,
     collect_artifact_stages,
 )
-from .incremental_indexing import load_or_build_json, load_reusable_json
+from .incremental_indexing import load_or_build_json
 from .input_preparation import ImageExtraction, image_metadata_output
 from .input_proof import InputProof, prove_run_input
-from .merged_files import (
-    exclusions_recoverable,
-    refresh_duplicate_groups,
-    refresh_exclusions,
-)
 from .parser_isolation import build_parser_crash_isolation_ledger
 from .persist import DocumentTextSpool, build_run_case_db, skipped_case_db_record
-from .plan import REASON_OPTION_OFF
+from .plan import REASON_OPTION_OFF, REASON_SOURCE_NOT_READ
 from .planned_out import (
     cancelled_stage_names,
     mark_inputs_partial,
-    mark_stage_cancelled,
     partial_provider_kinds,
     planned_out_artifact_payload,
     planned_out_docs_payload,
@@ -71,7 +65,6 @@ from .stage_reuse import (
     run_stage_reuse_bindings,
 )
 from .stage_state import RunOptions, StageState
-from .timeline_reference import timeline_reference_time
 
 # Run-pipeline indicator cap: ``None`` = uncapped (the CLI ``indicators
 # --limit N`` caps explicitly). Disclosed in the indicators summary.
@@ -136,9 +129,7 @@ def _run_triage_stages(
     manifest_payload = _run_manifest_stage(input_root, options, state, artifacts, reuse)
     docs_payload = _run_docs_stage(scan_input_root, options, state, manifest_payload, reuse)
     with RowSpool(paths.inventory_spool) as inventory_spool:
-        files_payload, files_profile_reused = _run_files_stage(
-            input_root, scan_input_root, options, state, proof, reuse, inventory_spool
-        )
+        files_payload = _run_files_stage(scan_input_root, options, state, reuse, inventory_spool)
         carve_payload, carve_step = _run_carve_stage(scan_input_root, options, state) if options.carve else (None, None)
 
         write_result(docs_payload, paths.docs)
@@ -151,7 +142,7 @@ def _run_triage_stages(
     docs_extract_payload, files_extract_payload = _run_extract_stage(options, state, docs_payload, files_payload, reuse)
     timeline_payload, partial_kinds = _run_timeline_stage(
         input_root, options, state, artifacts, docs_payload, files_payload, reuse,
-        input_fingerprint=proof.fingerprint, run_started_at=run_started_at,
+        run_started_at=run_started_at,
     )
     stage_outputs = {
         "manifest": paths.manifest,
@@ -172,8 +163,9 @@ def _run_triage_stages(
             **{f"artifacts_{kind}": payload for kind, payload in artifacts.payloads.items()},
         },
     )
+    evidence = _evidence_after(input_root, options, state)
     case_db_record = _run_persist_stage(
-        input_root, options, state, proof, stage_outputs, partial_kinds,
+        input_root, options, state, proof, evidence, stage_outputs, partial_kinds,
         expected_rows={
             "files": _listed_file_count(files_payload),
             "docs": len(docs_payload["candidates"]),
@@ -205,7 +197,6 @@ def _run_triage_stages(
             manifest=manifest_payload,
             docs=docs_payload,
             files=files_payload,
-            files_profile_reused=files_profile_reused,
             carve=carve_payload,
             docs_extract=docs_extract_payload,
             files_extract=files_extract_payload,
@@ -216,6 +207,7 @@ def _run_triage_stages(
             timeline=timeline_payload,
             indicators=indicators_payload,
             case_db_record=case_db_record,
+            evidence_state=evidence,
             extra_steps=[*([carve_step] if carve_step is not None else []), triage_step, derived_step],
         ),
         memory_cap_stage_checks=memory_cap_stage_checks,
@@ -275,11 +267,6 @@ def _run_artifacts_stage(
         artifacts_dir=paths.artifacts_dir,
         resume=proof.resume,
         rule_set=options.rule_set,
-        delta=(
-            proof.delta_context
-            if proof.delta_context is not None and proof.delta_context.artifacts_delta_enabled
-            else None
-        ),
         progress=progress,
         memory_check=state.record_memory_cap,
         collector_options=options.collector_options,
@@ -306,19 +293,14 @@ def _run_artifacts_stage(
                 continue
             state.checkpoint(stage, path, reused=False, planned=planned)
             continue
-        payload, path, reused, delta_merged = results[kind]
+        payload, path, reused = results[kind]
         if reused:
             state.reused_outputs.add(stage)
             state.reused_decoder_history[stage] = output_decoder_history(payload)
-        if delta_merged:
-            state.delta_applied_outputs.add(stage)
-            if payload.get("reused_decoder_history"):
-                state.reused_decoder_history[stage] = payload["reused_decoder_history"]
         state.checkpoint(
             stage,
             path,
             reused=reused,
-            delta_merged=delta_merged,
             planned=(
                 "partial" if artifact_payload_count(payload) else "cancelled",
                 str((progress.task_record(kind) or {}).get("reason") or ""),
@@ -459,27 +441,21 @@ def _event_count(payload: Mapping[str, object]) -> int:
 
 
 def _run_files_stage(
-    input_root: InputRoot,
     scan_input_root: InputRoot,
     options: RunOptions,
     state: StageState,
-    proof: InputProof,
     reuse: StageReuse,
     inventory_spool: RowSpool,
-) -> tuple[dict[str, object], bool]:
-    """The files payload, and whether its duplicate-text profile comes from an earlier run."""
+) -> dict[str, object]:
     paths, profile = state.paths, options.profile
     binding = reuse.bindings["files"]
     state.progress.begin_stage("files")
 
     planned = state.planned_out("files")
-    payload: dict[str, object] | None = None
-    reused = profile_reused = False
+    reused = False
     if planned is not None:
         payload = planned_out_files_payload(scan_input_root, status=planned[0], reason=planned[1])
-    elif proof.delta_context is not None and proof.delta_context.files_delta_enabled:
-        payload, profile_reused = _merge_files_delta(input_root, options, state, proof, binding)
-    if payload is None:
+    else:
         payload, reused = load_or_build_json(
             paths.files,
             resume=reuse.resume and options.known_good_unset,
@@ -506,73 +482,19 @@ def _run_files_stage(
             ),
         )
     planned = _plan_status(payload)
+    if planned is None and (payload["summary"].get("unopened_folders") or {}).get("count"):  # type: ignore[attr-defined]
+        planned = "partial", REASON_SOURCE_NOT_READ
     if reused:
-        qualify_legacy_delta_report(payload, binding["input_fingerprint"])
         state.reused_outputs.add("files")
-        profile_reused = True
     state.checkpoint(
         "files",
         paths.files,
         reused=reused,
-        delta_merged="files" in state.delta_applied_outputs,
         planned=planned,
     )
     payload["scan_scope_root"] = str(scan_input_root.root_path)
-    state.finish_cancellable("files", payload, _listed_file_count(payload))
-    return payload, profile_reused
-
-
-def _merge_files_delta(
-    input_root: InputRoot, options: RunOptions, state: StageState, proof: InputProof, binding: Mapping[str, str]
-) -> tuple[dict[str, object] | None, bool]:
-    """The previous files payload with the changed paths rescanned (``None`` when it cannot be reused)."""
-    context = proof.delta_context
-    assert context is not None
-    previous = load_reusable_json(
-        state.paths.files,
-        expected_command="files",
-        required_keys=("summary", "candidates"),
-        reuse_binding=context.previous_binding(binding),
-    )
-    if previous is None or (options.profile.inventory_all_files and not isinstance(previous.get("inventory"), list)):
-        return None, False
-    if not exclusions_recoverable(previous):
-        return None, False
-    rescanned = (
-        state.run_cancellable(
-            "files",
-            lambda: run_files_scan(
-                derive_child_input_root(input_root, context.scope_root),
-                report_root=context.source_root,
-                inventory_all_files=options.profile.inventory_all_files,
-                categories=options.profile.file_scan_categories,
-                path_contains=options.profile.file_scan_path_contains or None,
-                keep_deleted_files=options.profile.file_scan_keeps_deleted,
-                limit=options.scan_limit,
-                rule_set=options.rule_set,
-            ),
-            _listed_file_count,
-        )
-        if context.scope_file_count
-        else None
-    )
-    if rescanned is not None and not exclusions_recoverable(rescanned):
-        return None, False
-    payload = merge_delta_files_payload(
-        previous,
-        rescanned,
-        delta=context,
-        current_fingerprint=binding["input_fingerprint"],
-    )
-    if not payload.get("plan_status"):
-        if not refresh_duplicate_groups(payload, context.source_root):
-            return None, False
-        refresh_exclusions(payload, previous)
-    payload["stage_reuse"] = dict(binding)
-    if payload.get("plan_status"):
-        mark_stage_cancelled(payload, str(payload.get("plan_reason") or ""), kept_rows=_listed_file_count(payload))
-    state.delta_applied_outputs.add("files")
-    return payload, rescanned is None
+    state.finish("files", {"status": planned[0], "reason": planned[1], "artifact_count": _listed_file_count(payload)} if planned else None)
+    return payload
 
 
 def _run_carve_stage(
@@ -588,11 +510,8 @@ def _run_carve_stage(
     # keeps its own checkpoint so --resume continues mid-scan rather
     # than re-running completed sources.
     try:
-        payload = run_bounded_carving(
-            scan_input_root,
-            paths.carve.parent,
-            resume=options.resume,
-        )
+        # WHY: provenance: a resumed run reads changed evidence from the start, so its carving starts over too and says so.
+        payload = run_bounded_carving(scan_input_root, paths.carve.parent, resume=options.resume, restart_changed=True)
     except CarvingError as exc:
         raise RunModeError(f"carve stage failed: {exc}") from exc
     partial = payload["status"] == "partial"
@@ -774,15 +693,11 @@ def _run_timeline_stage(
     files_payload: dict[str, object],
     reuse: StageReuse,
     *,
-    input_fingerprint: Mapping[str, object],
     run_started_at: dt.datetime,
 ) -> tuple[dict[str, object], list[str]]:
     """The timeline payload, and the providers and stages whose rows are incomplete for the later stages."""
     paths = state.paths
     state.progress.begin_stage("timeline")
-    reference_time, reference_basis = timeline_reference_time(
-        input_fingerprint, run_started_at, files_payload, input_kind=input_root.kind
-    )
 
     planned = state.planned_out("timeline")
     # WHY: this output is evidence built from the provider rows and the docs/files rows; it names every incomplete one.
@@ -809,8 +724,9 @@ def _run_timeline_stage(
                         docs_inputs=[paths.docs],
                         artifacts_inputs=list(artifacts.outputs.values()),
                         rule_set=options.rule_set,
-                        reference_time=reference_time,
-                        reference_basis=reference_basis,
+                        # WHY: evidence: no file time tells when the evidence was acquired (a copied file keeps its old
+                        # modification time), so only a timestamp after this run is no date of an event.
+                        reference_time=run_started_at,
                         input_payloads={
                             str(paths.files.expanduser().resolve()): files_payload,
                             str(paths.docs.expanduser().resolve()): docs_payload,
@@ -878,11 +794,18 @@ def _run_indicators_stage(
     return payload
 
 
+def _evidence_after(input_root: InputRoot, options: RunOptions, state: StageState) -> EvidenceState:
+    """The state of the evidence that every output of this run was made from."""
+    with state.reporting("persist"):
+        return stable_state(options.evidence_state, Path(input_root.source_path)).of_part(input_root.kind, input_root.source_path, options.image_partition)
+
+
 def _run_persist_stage(
     input_root: InputRoot,
     options: RunOptions,
     state: StageState,
     proof: InputProof,
+    evidence: EvidenceState,
     stage_outputs: Mapping[str, Path],
     partial_kinds: Sequence[str],
     *,
@@ -907,7 +830,7 @@ def _run_persist_stage(
             root=str(input_root.root_path),
             run_id=progress.run_id,
             input_fingerprint=str(proof.fingerprint["fingerprint"]),
-            same_evidence=not proof.changed,
+            evidence=evidence,
             docs_reused="docs" in state.reused_outputs,
             source={"type": input_root.kind, "analysis_root": str(input_root.root_path)},
             docs_text_spool=paths.docs_text_spool,

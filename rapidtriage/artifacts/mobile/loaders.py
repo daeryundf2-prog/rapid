@@ -172,7 +172,6 @@ def flatten_mapping(value: Mapping[str, object], *, prefix: str = "") -> dict[st
 
 
 
-# A message object that stands alone names one of these.
 MESSAGE_IDENTITY_KEYS = (
     *MESSAGE_ID_KEYS, *sorted(CHAT_KEYS), "sender", "from", "fromphone", "author", "recipient", "to", "tophone",
     "address", "phone", "phonenumber", "number", "direction",
@@ -182,7 +181,7 @@ MESSAGE_IDENTITY_KEYS = (
 def looks_like_row(value: Mapping[str, object], hint: Path = Path()) -> bool:
     normalized = normalize_keys(value)
     artifact_type = detect_artifact_type(normalized, hint)
-    # WHY: a settings or manifest object in a chat folder also has a text and a date; a message names a party, a chat or itself.
+    # WHY: Settings and chat artifacts can both have text and dates. Only messages identify a party or conversation.
     if artifact_type == "mobile-message" and not detect_artifact_type(normalized, Path()):
         return any(normalized.get(key) not in (None, "") for key in MESSAGE_IDENTITY_KEYS)
     return bool(artifact_type)

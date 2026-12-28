@@ -10,6 +10,7 @@ from xml.parsers.expat import ExpatError
 
 from ..core.collector_errors import classify_collector_error
 from ..core.evidence_volumes import unix_volume_roots
+from ..core.files.recorded_times import file_modified, folder_modified
 from ..core.models import ArtifactRecord
 from ..core.sqlite_snapshot import DatabaseCopy, SqliteSourceChangedError
 from ._coverage import (
@@ -50,7 +51,7 @@ from .windows.browser.row_records import (
 )
 from .windows.common import open_sqlite_snapshot
 
-PARSER_VERSION = "macos-system-v5"
+PARSER_VERSION = "macos-system-v6"
 NATIVE_SCAN_LIMIT = 8 * 1024 * 1024
 MACOS_EPOCH = dt.datetime(2001, 1, 1, tzinfo=dt.timezone.utc)
 # WHY: evidence completeness: only the Shared folder is no home; a kept Guest home shows what the guest account did.
@@ -232,7 +233,7 @@ def user_profile_record(user_root: Path) -> ArtifactRecord:
         "user_name": user_root.name,
         "home_path": str(user_root.resolve()),
         "source_path": str(user_root.resolve()),
-        "modified_at": path_modified_at(user_root),
+        **folder_modified(user_root).fields("modified_at"),
     }
     return ArtifactRecord(
         provider=MacOsSystemArtifactsProvider.name,
@@ -739,7 +740,7 @@ def collect_launch_agent_dir(path: Path, *, owner: str) -> Iterable[ArtifactReco
                 "start_conditions": launch_start_conditions(details),
                 "disabled": bool(details["Disabled"]) if "Disabled" in details else unknown,
                 "run_as_user": str(details.get("UserName") or ""),
-                "modified_at": path_modified_at(plist_path),
+                **file_modified(plist_path).fields("modified_at"),
             },
         )
 
@@ -802,7 +803,7 @@ def build_macos_native_record(root: Path, path: Path, *, artifact_type: str, par
             "source_hashes": source_hashes,
             "source_format": path.suffix.lower().lstrip(".") or path.name,
             "size": stat_result.st_size,
-            "modified_at": path_modified_at(path),
+            **file_modified(path).fields("modified_at"),
             "scan_bytes": len(blob),
             "extracted_string_count": len(strings),
             "string_samples": strings[:40],
@@ -841,7 +842,7 @@ def build_apfs_snapshot_hint(root: Path, path: Path) -> ArtifactRecord:
             "source_relative_path": path.relative_to(root).as_posix(),
             "source_hashes": file_hashes(path) if path.is_file() else {},
             "is_directory": path.is_dir(),
-            "modified_at": path_modified_at(path),
+            **(folder_modified(path) if path.is_dir() else file_modified(path)).fields("modified_at"),
             "validation_required": True,
             "validation_guidance": "APFS snapshot hints identify exported snapshot metadata/paths only; validate snapshot mount state and provenance with diskutil/apfs tooling.",
         },
@@ -897,11 +898,4 @@ def isoformat_from_macos_absolute(value: object) -> str:
     try:
         return (MACOS_EPOCH + dt.timedelta(seconds=float(value))).isoformat()
     except (TypeError, ValueError, OverflowError):
-        return ""
-
-
-def path_modified_at(path: Path) -> str:
-    try:
-        return dt.datetime.fromtimestamp(path.stat().st_mtime, tz=dt.timezone.utc).isoformat()
-    except OSError:
         return ""

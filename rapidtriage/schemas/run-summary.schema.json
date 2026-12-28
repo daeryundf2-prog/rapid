@@ -68,6 +68,12 @@
         "type": {
           "type": "string"
         },
+        "file_times": {
+          "type": "string"
+        },
+        "image_parts_missing": {
+          "type": "boolean"
+        },
         "source_path": {
           "type": "string"
         },
@@ -113,6 +119,19 @@
       "type": "string",
       "enum": ["fts", "scan"],
       "description": "Unified search backend for this run: fts when the persist step built rapidtriage-case.db, else scan (bounded)."
+    },
+    "evidence_state": {
+      "type": "object",
+      "$comment": "Digest over the state of the evidence files that did not change during the run, or the reason why there is none; outputs_id names the outputs it belongs to.",
+      "additionalProperties": false,
+      "required": ["digest", "reason", "files", "outputs_id", "content"],
+      "properties": {
+        "digest": { "type": "string" },
+        "reason": { "type": "string" },
+        "files": { "type": "string" },
+        "outputs_id": { "type": "string" },
+        "content": { "type": "string" }
+      }
     },
     "case_db": {
       "type": "object",

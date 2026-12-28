@@ -67,7 +67,7 @@ from ..core.submission import compute_hashes
 from ._shared import JSON_READ_ERRORS, read_numbers
 from ._walk import iter_evidence_paths
 
-PARSER_VERSION = "kakaotalk-windows-messages-v3"
+PARSER_VERSION = "kakaotalk-windows-messages-v4"
 PROVIDER_NAME = "kakaotalk-windows-correlation"
 SQLITE_HEADER = b"SQLite format 3\x00"
 PAGE_SIZE = 4096
@@ -503,7 +503,7 @@ def read_chat_messages(sqlite_path: Path, *, remaining_rows: int) -> tuple[list[
         messages: list[dict[str, object]] = []
         for table, columns in message_tables(connection):
             if messages and table.lower() not in TABLE_HINTS:
-                break  # WHY: a friend, notice, draft or search-copy table also has text and time columns; it is no second chat log.
+                break  # WHY: Other tables repeat chat text and timestamps for notices, drafts and search.
             mapping = {role: pick_column(columns, role) for role in COLUMN_HINTS}
             selected = ["rowid", *dict.fromkeys(column for column in mapping.values() if column)]
             order = mapping["time"] or "rowid"

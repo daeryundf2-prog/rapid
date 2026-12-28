@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from .. import collection_index
+from ..collector_errors import failed_read_reason, is_recycle_record
 from ..doc_text import DocumentText
 from ..extraction_failures import (
     ZERO_BYTE_SOURCE_ID,
@@ -166,7 +167,7 @@ def _scan_candidates(
                         if limit and len(candidates) >= limit:
                             return candidates
                 continue
-            if suffix in MAILBOX_SUFFIXES and not change_reason and stat.st_size:
+            if suffix in MAILBOX_SUFFIXES and stat.st_size and not change_reason and not is_recycle_record(path):
                 unreadable = mailbox_scan.unreadable_count
                 for candidate in mailbox_scan.candidates(path, archives.mailboxes):
                     candidates.append(candidate)
@@ -266,7 +267,7 @@ def _extract_candidate_text(candidate: DocumentCandidate, archives: ContainerDoc
         reason = ("changed-during-collection" if isinstance(exc, collection_index.ChangedDuringCollectionError)
                   else "text-extraction-failed")
         return (
-            DocumentText("", status="error", reason=f"{type(exc).__name__}: {exc}"),
+            DocumentText("", status="error", reason=failed_read_reason(candidate.path, exc)),
             f"{type(exc).__name__}: {exc}",
             document_extraction_error(candidate, reason, exc, recoverable=True),
         )
@@ -353,7 +354,7 @@ def run_docs_search(
         candidate.title, candidate.item_kind = result.title, result.item_kind
         if candidate.size is None:
             candidate.size = result.item_size
-        # WHY: a listing with no modification time can supply delivery time even when the item has its actual modification time.
+        # WHY: A listing can use delivery time in place of the message modification timestamp.
         if result.item_modified_at or (not candidate.modified_at and result.item_delivered_at):
             candidate.modified_at = result.item_modified_at or result.item_delivered_at
             candidate.modified_at_origin = MAILBOX_ITEM_TIME_ORIGIN

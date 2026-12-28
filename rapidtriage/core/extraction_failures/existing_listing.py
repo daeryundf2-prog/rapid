@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from array import array
 from bisect import bisect_left
+from contextlib import nullcontext
 from functools import lru_cache
 from pathlib import Path
 from typing import BinaryIO
@@ -36,6 +37,7 @@ class ExistingListing:
 
     def __init__(self, log: BinaryIO | None) -> None:
         self._log = log
+        self._path = Path(log.name) if log is not None else None
         packed: list[int] = []
         position = len(log.readline()) if log is not None else 0
         for line in log or ():
@@ -56,22 +58,30 @@ class ExistingListing:
 
     def find(self, relative_path: str) -> dict[str, object] | None:
         """The row of the file at ``relative_path``; ``None`` where the log has none or several files for it."""
-        if self._log is None:
+        if self._path is None:
             return None
         key = normalize_relative_key(relative_path)
         wanted = hash(key) & _HASH_MASK
-        rows = []
-        index = bisect_left(self._hashes, wanted)
-        while index < len(self._hashes) and self._hashes[index] == wanted:
-            self._log.seek(self._positions[index])
-            row = json.loads(self._log.readline())
-            if normalize_relative_key(row["output_path"]) == key:
-                rows.append(row)
-            index += 1
+        first = bisect_left(self._hashes, wanted)
+        if first == len(self._hashes) or self._hashes[first] != wanted:
+            return None
+        with nullcontext(self._log) if self._log is not None else self._path.open("rb") as log:
+            rows = self._rows(log, key, first)
         rows = [row for row in rows if row["output_path"] == relative_path] or rows
         return rows[0] if len({row["record"] for row in rows}) == 1 else None
 
+    def _rows(self, log: BinaryIO, key: str, index: int) -> list[dict[str, object]]:
+        rows, wanted = [], self._hashes[index]
+        while index < len(self._hashes) and self._hashes[index] == wanted:
+            log.seek(self._positions[index])
+            row = json.loads(log.readline())
+            if normalize_relative_key(row["output_path"]) == key:
+                rows.append(row)
+            index += 1
+        return rows
+
     def close(self) -> None:
+        """Let go of the log file, which Windows cannot replace while it is open; a later ``find`` opens it for itself."""
         if self._log is not None:
             self._log.close()
             self._log = None

@@ -16,6 +16,7 @@ from ....artifacts._mbox import MboxReader
 from ....artifacts.email import (
     attachment_payloads,
     email_date_to_utc,
+    incomplete_fields,
     message_body_parts,
     unknown_body_charsets,
 )
@@ -225,6 +226,7 @@ def summarize_email_message(source: EmailSource, index: int, *, source_path: Pat
         "body_preview": body[:EMAIL_BODY_PREVIEW_CHARS],
         "body_truncated": len(body) > EMAIL_BODY_PREVIEW_CHARS,
         **unknown_body_charsets(message),
+        **incomplete_fields(message, attachments, source.raw),
         "body_redacted": body != raw_body or subject != raw_subject,
         # 드라이브 링크가 언제 나갔는지: cloud-storage URLs in the body, with the message's own
         # date right next to them. The host list is the catalogue's (core/derived/url_classes.yaml),

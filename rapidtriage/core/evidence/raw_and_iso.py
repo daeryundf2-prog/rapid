@@ -18,6 +18,8 @@ from ..disk_image import (
     is_disc_image_path,
     missing_raw_image_tools,
     native_raw_filesystems,
+    raw_image_problem,
+    raw_image_refusal,
 )
 from ..e01 import (
     collect_tool_preflight,
@@ -27,6 +29,7 @@ from ..e01 import (
     image_report_grade_assessment,
     image_workflow_analyst_review_profile,
 )
+from ..image_parts import raw_image_parts
 from .result import EvidenceAdapterResult, evidence_forensic_review
 
 _RAW_BLOCKERS = (
@@ -44,8 +47,10 @@ class RawImageAdapter:
         supported = source.suffix.lower() in self.supported_suffixes
         missing = missing_raw_image_tools()
         split_parts = discover_raw_parts_for_guidance(source) if supported and source.is_file() else []
-        native_filesystems = native_raw_filesystems(split_parts) if missing and split_parts else []
-        ready = supported and (not missing or bool(native_filesystems))
+        checked_parts = raw_image_parts(split_parts)
+        parts_problem, refusal = raw_image_problem(checked_parts), raw_image_refusal(checked_parts)
+        native_filesystems = native_raw_filesystems(checked_parts.readable) if missing and checked_parts.readable else []
+        ready = supported and not refusal and (not missing or bool(native_filesystems))
         split_set_profile = build_split_set_profile(split_parts, selected_path=source) if split_parts else None
         report_grade = image_report_grade_assessment("#23", _RAW_BLOCKERS)
         part_integrity = [describe_source_integrity(path) for path in split_parts]
@@ -63,7 +68,9 @@ class RawImageAdapter:
         ) if supported and source.is_file() else None
         support_level = "direct-extract" if ready else "tooling-required"
         scan_strategy = "auto-extract-then-scan" if ready else "mount-or-recover-first"
-        if native_filesystems:
+        if refusal:
+            message, warnings = refusal, [refusal]
+        elif native_filesystems:
             message = (
                 f"Sleuth Kit 없이 내장 판독기로 파일을 추출합니다(읽을 수 있는 파티션: {', '.join(native_filesystems)})."
             )
@@ -74,6 +81,8 @@ class RawImageAdapter:
         else:
             message = "Raw/split image detected, but Sleuth Kit tools are missing. Mount/recover it first, then scan the folder."
             warnings = ["Direct raw/split extraction is disabled until Sleuth Kit tools are present."]
+        if not refusal:
+            warnings = [*(note for note in (parts_problem, checked_parts.doubt) if note), *warnings]
         native_capabilities = {
             "split_segment_discovery": True,
             "auto_extract_then_scan": ready,

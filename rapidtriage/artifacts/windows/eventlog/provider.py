@@ -12,11 +12,14 @@ from pathlib import Path
 from typing import TextIO
 
 from ....core import collection_index
-from ....core.collector_errors import REASON_CORRUPT
 from ....core.json_safe import json_default
 from ....core.models import ArtifactRecord
 from ....core.native_engines import AUTO, warn_fallback_notice
-from ..._coverage import DAMAGED, failed_source_record, unreadable_path_record
+from ....core.unread_evidence import note_damaged_start, note_zeroed_start
+from ..._coverage import (
+    cut_source_rows,
+    unreadable_path_record,
+)
 from ..._shared import open_refusal, read_prefix
 from ..._walk import iter_evidence_paths, sorted_evidence_files
 from ..evtx_engine import (
@@ -47,7 +50,7 @@ from .exports import (
 from .file_rows import (
     build_etl_trace_inventory_record,
     build_eventlog_file_record,
-    unread_part_ko,
+    cut_log_text,
 )
 from .logon_sessions import (
     build_logon_session_records,
@@ -248,7 +251,7 @@ class WindowsEventLogProvider:
                         native_decoder=engine.native_module,
                     ):
                         yield emit(record)
-                    yield emit(
+                    file_row = emit(
                         build_eventlog_file_record(
                             path,
                             native_record_count=native_stats.get("event_count", 0),
@@ -259,12 +262,17 @@ class WindowsEventLogProvider:
                             engine_fields=engine.file_row_fields(native_stats),
                         )
                     )
-                    if damage := unread_part_ko(native_stats):
-                        yield emit(failed_source_record(PROVIDER_NAME, path, damage, reason=REASON_CORRUPT, collection_status=DAMAGED))
-                elif suffix == ".evt" and read_prefix(path, 8) == b"\x30\x00\x00\x00LfLe":
-                    for record in collect_legacy_evt(path):
-                        yield emit(record)
+                    yield file_row
+                    if file_row.details["native_records_truncated"]:
+                        yield from cut_source_rows(PROVIDER_NAME, path, cut_log_text(path, file_row.details))
+                elif suffix == ".evt":
+                    if read_prefix(path, 8) == b"\x30\x00\x00\x00LfLe":
+                        for record in collect_legacy_evt(path):
+                            yield emit(record)
+                    else:
+                        note_damaged_start(path)
                 elif suffix in ETL_SUFFIXES:
+                    note_zeroed_start(path)
                     yield emit(build_etl_trace_inventory_record(path))
             for mplog_path in candidate_mplog_paths(root):
                 resolved = mplog_path.resolve()

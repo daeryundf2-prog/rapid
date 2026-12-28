@@ -75,7 +75,7 @@ def iter_mail_messages(path: Path, kind: str) -> Iterator[EmailMessage]:
     if kind == "eml":
         yield parse_mail(data)[0]
         return
-    # The document has already passed the input size limit. Search every byte of every message.
+    # WHY: The document has passed the input limit. A hit may occur in the final byte of a message.
     for record in MboxReader(io.BytesIO(data), message_limit=None, max_bytes=len(data)):
         yield parse_mail(record.raw)[0]
 

@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from rapidtriage.core.case_db import CaseDatabase
+from rapidtriage.core.cross_case import correlate_case_databases
 from rapidtriage.core.rules import load_rule_set
 from rapidtriage.core.run import run_triage_mode
 from tests import no_browser  # noqa: F401
@@ -101,6 +102,37 @@ class SameRowsOfTwoImportsTests(unittest.TestCase):
         self.assertEqual(self.imports(), 2)
         self.assertLessEqual(fraud, set(self.shown(*KEYWORDS)))
         self.assert_nothing_is_missing()
+
+    def test_a_mode_whose_file_list_leaves_out_the_source_of_a_record(self) -> None:
+        export = self.source / "mobile-export"
+        export.mkdir()
+        (export / "contacts.csv").write_text(
+            "display_name,phone_number,email,address\nKim Alpha,010-1234-5678,,\nLee Alpha,010-****-5678,,\n", encoding="utf-8"
+        )
+        (export / "export-metadata.json").write_text('{"vendor_tool": "Cellebrite Physical Analyzer"}', encoding="utf-8")
+        self.run_with(mode="hacking")
+        once = self.shown("Alpha")
+        self.assertTrue(once)
+        self.run_with(mode="seizure")
+        with closing(sqlite3.connect(self.output / "rapidtriage-case.db")) as connection:
+            links = connection.execute(
+                "SELECT evidence_source_id, COUNT(file_record_id) FROM artifact WHERE artifact_type = 'mobile-contact' GROUP BY 1"
+            ).fetchall()
+        self.assertEqual(links, [(1, 2), (2, 0)])
+        self.assertEqual(self.shown("Alpha"), once)
+
+        other = self.base / "other.db"
+        CaseDatabase(other).create_case(case_id="OTHER")
+        with closing(sqlite3.connect(other)) as connection, connection:
+            connection.execute(
+                "INSERT INTO artifact (citation_id, case_id, artifact_type, parser_name, data_json, created_at)"
+                " VALUES ('O-1', 'OTHER', 'mobile-contact', 'fixture', ?, '')",
+                (json.dumps({"details": {"phone_number": "01012345678"}}),),
+            )
+        report = correlate_case_databases([self.output / "rapidtriage-case.db", other])
+        self.assertEqual([entry["occurrence_count"] for entry in report["shared_contacts"]], [2])
+        masked = {row["scope"]: row["masked_value_count"] for row in report["shared_contacts_coverage"]["scopes"]}
+        self.assertEqual(sorted(masked.values()), [0, 1])
 
     def test_the_first_rules_again(self) -> None:
         for name, value in (("AlphaCase", "site3.example"), ("BetaCase", "site4.example"), ("AlphaCase", "site3.example")):

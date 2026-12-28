@@ -78,7 +78,7 @@ FIREFOX_BOOKMARK_MAX_DEPTH = 64
 
 
 def _visited_place(has_visit: object, count: int | None, last_visit: str | None) -> bool:
-    # Places includes saved URLs. Only a visit row, a positive count or a valid date supports a search.
+    # WHY: Places contains bookmarks too. A visit row, count or timestamp establishes activity.
     return bool(has_visit or (count or 0) > 0 or last_visit)
 
 
@@ -403,7 +403,7 @@ def extract_firefox_downloads(
         # a place's last_visit_date also moves with every later ordinary visit.
         end_ms = browser_int(payload.get("endTime"))
         candidates = [date for date in started.get(place_id, []) if end_ms is None or date // 1000 <= end_ms]
-        # WHY: a repeated download replaces the annotations of its place, so they belong to the last start that can precede the end.
+        # WHY: Firefox replaces download annotations for each URL. The last preceding start owns the timestamp.
         started_at = unix_micros_to_iso(max(candidates)) if candidates else None
         if not started.get(place_id) and (end_ms is None or (browser_int(anchor["dateAdded"]) or 0) // 1000 <= end_ms):
             started_at = annotated_at

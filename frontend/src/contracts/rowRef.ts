@@ -24,6 +24,20 @@ export interface RowRef {
   source?: string;
 }
 
+/**
+ * WHY: one evidence row can carry two references: a hit of the search index adds the output it came from (`source`), and
+ * a stored verdict its database id. Whether two of them name the same row is decided here only.
+ */
+export function sameEvidenceRow(a: RowRef, b: RowRef): boolean {
+  return (
+    a.collection === b.collection &&
+    (a.kind ?? "") === (b.kind ?? "") &&
+    a.locator === b.locator &&
+    // WHY: an evidence hit of a search without an index is addressed inside its own output.
+    (a.collection !== "search" || (a.source ?? "") === (b.source ?? ""))
+  );
+}
+
 /** Serialise for the `row=` URL query parameter (and back). */
 export function encodeRowRef(ref: RowRef): string {
   return encodeURIComponent(

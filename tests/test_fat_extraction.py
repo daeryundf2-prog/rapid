@@ -496,8 +496,8 @@ class ImageRouteTests(ExtractionCase):
     def test_split_raw_image_runs_without_external_tools(self) -> None:
         image = self.fat_volume().image()
         cut = 100 * 512
-        for number, part in enumerate((image[:cut], image[cut : 3 * cut], image[3 * cut :]), start=1):
-            (self.base / f"card.{number:03d}").write_bytes(part)
+        for number, start in enumerate(range(0, len(image), cut), start=1):
+            (self.base / f"card.{number:03d}").write_bytes(image[start : start + cut])
         source = self.base / "card.001"
         self.assertTrue(identify_evidence(source).to_dict()["can_extract"])
         result = extract_raw_image_to_directory(source, self.base / "stage", tool_resolver=no_tools)

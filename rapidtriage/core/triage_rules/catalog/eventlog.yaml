@@ -583,7 +583,7 @@ families:
   - powershell-history-command
   core_columns:
   - key: timestamp
-    label: 기록 파일 수정(명령 시각 아님)
+    label: 기록 파일 수정(사본 기준, 명령 시각 아님)
     aliases:
     - modified_at
     format: time

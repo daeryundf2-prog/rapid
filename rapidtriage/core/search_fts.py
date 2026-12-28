@@ -54,11 +54,11 @@ from .docs.mail_text import document_hit
 from .json_stream import JsonStreamError, iter_array_items
 from .run.persist import CASE_DB_FILE_NAME
 from .search import (
+    KnownGoodFiles,
     MatchLimit,
     build_keyword_match_plan,
     build_search_match_metadata,
     compact_json_preview,
-    is_known_good_search_match,
     match_keywords,
     normalize_document_extraction_error,
 )
@@ -397,12 +397,12 @@ class MatchCollector:
         limit: int,
         extensions: set[str],
         path_fragment: str,
-        hide_known_good: bool,
+        hidden: Callable[[Mapping[str, object]], bool] | None,
     ) -> None:
         self.limit = limit
         self.extensions = extensions
         self.path_fragment = path_fragment
-        self.hide_known_good = hide_known_good
+        self.hidden = hidden
         self.matches: list[dict[str, object]] = []
         self.visible = 0
 
@@ -423,7 +423,7 @@ class MatchCollector:
         if path is None:
             return False
         self.matches.append({**match, "path": path})
-        if self.hide_known_good and is_known_good_search_match(match):
+        if self.hidden is not None and self.hidden(match):
             return False
         self.visible += 1
         return True
@@ -535,7 +535,7 @@ def fts_unified_matches(
         limit=limit,
         extensions=extensions,
         path_fragment=path_fragment,
-        hide_known_good=hide_known_good,
+        hidden=KnownGoodFiles(outputs).__contains__ if hide_known_good else None,
     )
     context = _SearchContext(
         outputs=outputs,
@@ -597,7 +597,7 @@ def fts_unified_matches(
             remaining = MatchLimit(
                 (limit - collector.visible) if limit else 0,
                 accepts=lambda match: collector.accepts_path(str(match.get("path") or "")),
-                hidden=is_known_good_search_match if hide_known_good else None,
+                hidden=collector.hidden,
             )
             ocr_matches, ocr_errors = ocr_search(remaining, scan)
             for match in ocr_matches:
@@ -799,8 +799,7 @@ def _files(connection: sqlite3.Connection, context: _SearchContext, scan: Source
         if collector.full:
             return
 
-    # Case imports index whole candidate rows only. Read the inventory from the
-    # same output even for existing databases, preserving its own ordinal.
+    # WHY: Case imports index candidates only. Inventory citations need the original source record ordinal.
     if not scan.stopped:
         for match in iter_file_matches(context.outputs, "inventory", context.keywords, search_options=context.search_options, scan=scan):
             collector.add(match)

@@ -7,11 +7,13 @@ import { registerCommand, resetCommandRegistry } from "../../../commands/registr
 import type { GridRow } from "../../../contracts/collection";
 import type { ViewerTarget } from "../../../contracts/viewer";
 import { parseHash } from "../../../router";
+import { currentRun } from "../../../state/slices/runs";
 import { useAppStore } from "../../../state/store";
 import { forgetRun } from "../../case/forgetRun";
 import { commandContext, renderWithQuery } from "../../case/testUtils";
 import { getSessionNote, noteKey, setSessionNote } from "../../grid/sessionNotes";
 import { getViewerTarget, resetViewerAdapter } from "../adapter";
+import { importedJob } from "../reimport.testSupport";
 import { installFetch, preview } from "../testSupport";
 import {
   openViewerPopout,
@@ -176,8 +178,13 @@ describe("main window host (U-F2)", () => {
     expect((received[0] as { target: ViewerTarget }).target.ref.locator).toBe("/files/2");
     act(() => useAppStore.getState().navigate({ runId: "r1", collection: "files" }));
     followOutputsId("r1", { outputs_id: "files-a" });
+    act(() => useAppStore.getState().setRuns([{ ...importedJob("first"), run_id: "r1" }]));
     act(() => useAppStore.getState().setViewerTarget(target, { row }));
-    expect(received.at(-1)).toMatchObject({ runId: "r1", outputs: { outputs_id: "files-a" } });
+    expect(received.at(-1)).toMatchObject({
+      runId: "r1",
+      outputs: { outputs_id: "files-a" },
+      run: { run_id: "r1" },
+    });
     // A second Ctrl+Shift+V focuses the open window.
     expect(openViewerPopout()).toBe("focused");
     expect(popup.focus).toHaveBeenCalled();
@@ -238,23 +245,47 @@ describe("main window host (U-F2)", () => {
     expect(received).toHaveLength(count);
   });
 
-  it("a tag or verdict change on the open row reaches the window (not deduplicated away)", () => {
+  it("sends the row again when only its verdict, tags or report flag changed", () => {
     const bus = makeBus();
     setChannelFactory(bus.factory);
     vi.stubGlobal("BroadcastChannel", class {});
     vi.spyOn(window, "open").mockReturnValue(fakePopup() as unknown as Window);
+    useAppStore.getState().setViewerTarget(target, { row });
     openViewerPopout();
-    act(() => useAppStore.getState().setViewerTarget(target, { row }));
-    const other = bus.peer();
-    const received: Array<{ row: GridRow }> = [];
-    other.onmessage = (event) => received.push(event.data);
+    const received: unknown[] = [];
+    bus.peer().onmessage = (event) => received.push(event.data);
+    const excluded = { ...row, reviewStatus: "excluded" as const };
+    for (const next of [
+      excluded,
+      { ...excluded, tags: ["북마크"] },
+      { ...excluded, fields: { includeInReport: true } },
+    ]) {
+      useAppStore.getState().setViewerTarget(target, { row: next, syncUrl: false });
+      expect(received.at(-1)).toMatchObject({ type: "state", row: next });
+    }
+    expect(received).toHaveLength(3);
+    // WHY: the stored verdict comes with the refreshed list; without it the window says 저장 확인 중 for ever.
+    const stored = {
+      ...excluded,
+      fields: { includeInReport: true, reviewMark: { version: 2, change_count: 2 } },
+    };
+    useAppStore
+      .getState()
+      .setViewerTarget(target, { row: { ...excluded, fields: { includeInReport: true } }, syncUrl: false });
+    useAppStore.getState().setViewerTarget(target, { row: stored, syncUrl: false });
+    expect(received.at(-1)).toMatchObject({ type: "state", row: stored });
+  });
 
-    act(() => useAppStore.setState({ viewerRow: { ...row, tags: ["중요"] } }));
-    expect(received).toHaveLength(1);
-    expect(received[0]?.row.tags).toEqual(["중요"]);
-    act(() => useAppStore.setState({ viewerRow: { ...row, tags: ["중요"], reviewStatus: "relevant" } }));
-    expect(received).toHaveLength(2);
-    expect(received[1]?.row.reviewStatus).toBe("relevant");
+  it("Z in the window takes back the last verdict of the main window", async () => {
+    const bus = makeBus();
+    setChannelFactory(bus.factory);
+    vi.stubGlobal("BroadcastChannel", class {});
+    vi.spyOn(window, "open").mockReturnValue(fakePopup() as unknown as Window);
+    const undone = vi.fn();
+    registerCommand({ id: "review.undo", label: "되돌리기", group: "review", run: undone });
+    openViewerPopout();
+    bus.peer().postMessage({ type: "command", id: "review.undo" });
+    await waitFor(() => expect(undone).toHaveBeenCalledTimes(1));
   });
 
   it("the popup closing (× or 되돌리기) brings the pane back; blocked popups say why", () => {
@@ -438,12 +469,17 @@ describe("viewer window (PopoutApp)", () => {
     main.onmessage = (event) => fromPopout.push(event.data);
     renderWithQuery(<PopoutApp />);
     const outputs = { outputs_id: "files-a" };
-    act(() => main.postMessage({ type: "state", target, row, tz: "utc", theme: null, runId: "r1", outputs }));
+    const run = { ...importedJob("first"), run_id: "r1", file_times_recorded: true };
+    act(() =>
+      main.postMessage({ type: "state", target, row, tz: "utc", theme: null, runId: "r1", outputs, run }),
+    );
     await waitFor(() => expect(getViewerTarget()?.ref.locator).toBe("/files/1"));
     expect(outputsIdField("r1")).toEqual(outputs);
+    expect(useAppStore.getState().runs).toEqual([run]);
     setSessionNote(noteKey("r1", target.ref), "earlier record");
     act(() => main.postMessage({ type: "run-replaced", runId: "r1" }));
     expect(getViewerTarget()).toBeNull();
+    expect(useAppStore.getState().runs).toEqual([]);
     expect(getSessionNote(noteKey("r1", target.ref))).toBeUndefined();
     expect(outputsIdField("r1")).toEqual({});
     expect(fromPopout.map((message) => message.type)).not.toContain("history");

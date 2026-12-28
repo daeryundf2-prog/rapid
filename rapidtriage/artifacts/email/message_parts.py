@@ -13,10 +13,14 @@ from email.utils import getaddresses, parseaddr
 from pathlib import PurePath
 
 from ...core.mail_decoding import (
+    ATTACHMENT_INCOMPLETE_KO,
     MAIL_POLICY,
+    MESSAGE_INCOMPLETE_KO,
     is_enclosed_message,
     iter_attachment_parts,
+    missing_end,
     parse_mail_date,
+    part_bytes,
     part_text,
     unknown_charset,
 )
@@ -96,6 +100,21 @@ def attachment_payloads(
     return _attachment_payloads(message, raw, raw_offset, stored_enclosure_spans(message, raw), limit)
 
 
+INCOMPLETE_ATTACHMENT = {"incomplete": True, "hash_scope": "available-part", "incomplete_note_ko": ATTACHMENT_INCOMPLETE_KO}
+"""Fields of an attachment whose end is not in the source; its size and hash are of what is there."""
+INCOMPLETE_MESSAGE = {"message_incomplete": True, "message_incomplete_note_ko": MESSAGE_INCOMPLETE_KO}
+
+
+def incomplete_fields(message: EmailMessage, attachments: Iterable[Mapping[str, object]], raw: bytes | None) -> dict[str, object]:
+    """``message_incomplete`` for a message that stops before its end, and how many of its attachments do."""
+    cut, _last = missing_end(message, raw)
+    parts = sum(1 for item in attachments if item.get("incomplete"))
+    return {
+        **(INCOMPLETE_MESSAGE if cut else {}),
+        **({"attachments_incomplete": True, "incomplete_attachment_count": parts} if parts else {}),
+    }
+
+
 def attachment_parts(message: EmailMessage) -> Iterable[EmailMessage]:
     """Attachments of ``message``'s own MIME tree: an enclosed message counts once, its own attachments belong to it."""
     return iter_attachment_parts(message, own_message_parts(message))
@@ -126,14 +145,20 @@ def _attachment_payloads(
     limit: int = MAX_MESSAGE_ATTACHMENTS,
 ) -> list[tuple[EmailMessage, bytes, dict[str, object]]]:
     entries: list[tuple[EmailMessage, bytes, dict[str, object]]] = []
+    _cut, last = missing_end(message)
     for part in attachment_parts(message):
         if len(entries) >= limit:
             break
         if is_enclosed_message(part):
             payload, basis, offset = enclosed_message_bytes(part, part.get_payload(0), raw, raw_offset, stored)
-            entries.append((part, payload, {"hash_basis": basis, "source_byte_offset": offset}))
+            provenance: dict[str, object] = {"hash_basis": basis, "source_byte_offset": offset}
+            ended_early = False
         else:
-            entries.append((part, part.get_payload(decode=True) or b"", {"hash_basis": "decoded-transfer-payload"}))
+            payload, ended_early = part_bytes(part)
+            provenance = {"hash_basis": "decoded-transfer-payload"}
+        if ended_early or id(part) in last:
+            provenance.update(INCOMPLETE_ATTACHMENT)
+        entries.append((part, payload, provenance))
     return entries
 
 

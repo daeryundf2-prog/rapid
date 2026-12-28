@@ -145,8 +145,7 @@ def build_logon_session_records(root: Path, records: Sequence[ArtifactRecord]) -
             )
 
     for key, (key_basis, events, candidates) in groups.items():
-        # A missing domain does not contradict the only observed domain. With
-        # multiple domains, keep unqualified events separate from all of them.
+        # WHY: An event without a domain belongs to a user only if the evidence identifies a single domain.
         buckets: dict[str, tuple[list[_LogonSessionEntry], list[_LogonSessionEntry]]] = {}
         spellings = {str(entry[0]["target_domain_name"]).casefold() for entry in (*events, *candidates)}
         for index, entries in enumerate((events, candidates)):

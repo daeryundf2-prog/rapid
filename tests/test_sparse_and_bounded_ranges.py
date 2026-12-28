@@ -99,6 +99,9 @@ class LoginFileTests(unittest.TestCase):
         struct.pack_into("<i", before_epoch, 340, -1)
         self.path.write_bytes(bytes(before_epoch) + utmp(kind=10) + utmp(usec=1_000_000) + bytes(384) + utmp(kind=9))
         rows, summary = self.rows("wtmp")
+        *rows, named = rows
+        self.assertEqual((named["parser_error"], named["reason"]), (True, "source-cut"))
+        self.assertIn("2건은 손상되어 읽지 못했습니다", named["reason_ko"])
         self.assertEqual([(r["timestamp"], r["type_name"], r["source_index"]) for r in rows],
                          [("1969-12-31T23:59:59.123456+00:00", "USER_PROCESS", 0), ("2023-11-14T22:13:20.123456+00:00", "ACCOUNTING", 4)])
         self.assertEqual((summary["records_examined"], summary["damaged_records"], summary["coverage_status"]), (5, 2, "partial"))

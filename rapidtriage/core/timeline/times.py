@@ -116,7 +116,7 @@ def normalize_event_time(
     offset_seconds = 0
     if tz_label.strip().startswith(("+", "-")):
         source_timezone = tz_label
-        # A timestamp with its own offset was already converted by parse_event_timestamp.
+        # WHY: parse_event_timestamp already converted an explicit offset.
         offset = 0 if has_offset or not text else iso_offset_seconds(tz_label.strip())
         local = offset is None
         tz_label = UNDECLARED_WALL_CLOCK_TIMEZONE if local else "UTC"

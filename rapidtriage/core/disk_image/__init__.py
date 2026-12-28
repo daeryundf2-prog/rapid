@@ -13,7 +13,12 @@ from .extraction import (
     default_runner,
     extract_raw_image_to_directory,
 )
-from .native_extraction import is_disc_image_path, native_raw_filesystems
+from .native_extraction import (
+    is_disc_image_path,
+    native_raw_filesystems,
+    raw_image_problem,
+    raw_image_refusal,
+)
 from .split_set import (
     build_split_set_profile,
     discover_split_image_parts,
@@ -41,4 +46,6 @@ __all__ = [
     "is_raw_image_path",
     "missing_raw_image_tools",
     "native_raw_filesystems",
+    "raw_image_problem",
+    "raw_image_refusal",
 ]

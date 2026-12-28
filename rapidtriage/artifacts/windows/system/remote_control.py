@@ -155,9 +155,9 @@ def remote_control_risk_flags(product: str, profile: Mapping[str, object]) -> li
     return unique_preserve_order(flags)
 
 
-def remote_control_product_for_path(path: Path) -> str:
-    lower = str(path).lower().replace("\\", "/")
+def remote_control_product(place: str) -> str:
+    """The product that a path as :func:`place_in_evidence` gives it belongs to."""
     for product, terms in REMOTE_CONTROL_PRODUCTS.items():
-        if any(term in lower for term in terms):
+        if any(term in place for term in terms):
             return product
     return ""

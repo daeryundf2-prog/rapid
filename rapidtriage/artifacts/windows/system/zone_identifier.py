@@ -6,9 +6,9 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ..._walk import iter_evidence_paths
-from ..common import isoformat_from_timestamp
 from .constants import PROVIDER_NAME
 from .values import decode_text_auto, preview_text, source_details
 
@@ -59,7 +59,7 @@ def collect_zone_identifier_ads(root: Path) -> Iterable[ArtifactRecord]:
         text = decode_text_auto(path.read_bytes())
         if not match and "[zonetransfer]" not in text.casefold():
             continue
-        # WHY: collectors that cannot write ":" export the stream under another separator (%3A, U+F022, "_" or none).
+        # WHY: The exported stream format may encode the colon as %3A, U+F022, an underscore or an empty separator.
         target_name = match.group("target") if match else ZONE_EXPORT_SUFFIX.sub("", path.name) or path.name
         fields = zone_fields_from_text(text)
         stat_result = path.stat()
@@ -83,7 +83,7 @@ def collect_zone_identifier_ads(root: Path) -> Iterable[ArtifactRecord]:
                 "host_url": fields.get("HostUrl", ""),
                 "last_writer_package_family_name": fields.get("LastWriterPackageFamilyName", ""),
                 "fields": fields,
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+                **file_modified(path, stat_result).fields("modified_at"),
                 "raw_preview": preview_text(path),
             },
         )

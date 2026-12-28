@@ -21,6 +21,9 @@ Deviations from the plan text (documented in docs/plans/search-2026-10-13.md §3
   that start an EventData ``Name=Value`` pair (``data.<Name>``).
 * ``truncated``: 1 when any value, list or the row text was cut at a cap
   (counted per field in ``summary.skipped`` / ``summary.skipped_fields``).
+* ``search_field`` rows named ``file_hash`` hold ``<path>\\n<digest>``: the hash
+  of the whole file at the path, as an artifact row gives it (a files row has
+  its own in ``search_hash``). Hiding a hash list reads them.
 """
 
 from __future__ import annotations
@@ -32,9 +35,9 @@ from ..evidence_text import EvidenceConnection, json_text
 
 INDEX_FILE_NAME = "rapidtriage-search.db"
 BUILDING_SUFFIX = ".building"
-INDEX_VERSION = "search-index-v5"
+INDEX_VERSION = "search-index-v6"
 # Bump when the flattening rules change: an index of an older rule set is stale.
-FLATTEN_VERSION = "flatten-v12"
+FLATTEN_VERSION = "flatten-v13"
 
 TOKENIZER_TRIGRAM = "trigram"
 TOKENIZER_FALLBACK = "unicode61"
@@ -122,6 +125,7 @@ CREATE INDEX IF NOT EXISTS search_doc_ts ON search_doc(ts);
 CREATE INDEX IF NOT EXISTS search_doc_ts_wall ON search_doc(ts_wall) WHERE ts_wall > '';
 CREATE INDEX IF NOT EXISTS search_doc_domain_ts ON search_doc(domain, ts);
 CREATE INDEX IF NOT EXISTS search_doc_path_fold ON search_doc(path_fold);
+CREATE INDEX IF NOT EXISTS search_doc_file_path ON search_doc(path_fold) WHERE collection = 'files';
 CREATE INDEX IF NOT EXISTS search_doc_path2_fold ON search_doc(path2_fold);
 CREATE INDEX IF NOT EXISTS search_doc_actor ON search_doc(actor);
 CREATE INDEX IF NOT EXISTS search_doc_computer ON search_doc(computer);

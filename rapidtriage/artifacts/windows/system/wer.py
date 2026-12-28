@@ -8,7 +8,9 @@ from pathlib import Path
 
 from ....core.audit import compute_sha256
 from ....core.evidence_json import decimal_number
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
+from ....core.unread_evidence import note_zeroed_start
 from ..._shared import unreadable_source_record
 from ..._walk import iter_evidence_paths
 from ..common import isoformat_from_timestamp
@@ -39,6 +41,7 @@ def collect_wer_reports(root: Path) -> Iterable[ArtifactRecord]:
         candidates.extend(path for path in iter_evidence_paths(users, "Report.wer") if path.is_file() and "wer" in {part.casefold() for part in path.relative_to(users).parts[1:-1]})
     for path in sorted(set(candidates), key=lambda item: str(item).lower()):
         try:
+            note_zeroed_start(path)
             fields = parse_key_value_file(path, limit=None)
             stat_result = path.stat()
             source_hashes = {"sha256": compute_sha256(path)}
@@ -57,7 +60,7 @@ def collect_wer_reports(root: Path) -> Iterable[ArtifactRecord]:
                     **normalized,
                     "fields": fields,
                     # Host mtime of the acquired copy: provenance only, never an event.
-                    "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
+                    **file_modified(path, stat_result).fields("source_file_mtime"),
                     "source_hashes": source_hashes,
                     "raw_preview": preview_text(path),
                 }),

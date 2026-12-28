@@ -22,6 +22,7 @@ import { formatCount } from "../grid/gridUtils";
 import { NOT_IN_REPORT_FILTER, reviewerFilter } from "../review/boardModel";
 import { errorText } from "../viewer/useAsync";
 import { ErrorState } from "../views/ViewState";
+import { EarlierDecisions } from "./EarlierDecisions";
 import { BundleHash, ExportHistory } from "./ExportHistory";
 import { ReportPreview } from "./ReportPreview";
 import { STAGE_HEADING_ID } from "./stages";
@@ -211,6 +212,8 @@ export function ReportPage() {
           </p>
         ) : null}
       </section>
+
+      <EarlierDecisions key={`earlier-${runId}`} runId={runId} />
 
       <section
         className="stage-section"

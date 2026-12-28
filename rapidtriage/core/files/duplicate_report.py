@@ -247,9 +247,7 @@ def duplicate_content_report_grade_validation_plan(
     duplicate_counts_hash = hashlib.sha256(json.dumps(duplicate_counts, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     coverage = duplicate_manifest.get("fuzzy_text_comparison_coverage")
     coverage_hash = duplicate_manifest.get("fuzzy_text_comparison_coverage_hash")
-    scope = coverage.get("comparison_scope") if isinstance(coverage, Mapping) else None
-    partial_scope = isinstance(scope, Mapping) and not scope.get("covers_current_candidates")
-    partial_coverage = partial_scope or (isinstance(coverage, Mapping) and bool(coverage.get("truncated")))
+    partial_coverage = isinstance(coverage, Mapping) and bool(coverage.get("truncated"))
     fuzzy_slot = {
         "slot_id": "fuzzy-text-candidate-grouping",
         "status": "ready",
@@ -262,7 +260,7 @@ def duplicate_content_report_grade_validation_plan(
     if partial_coverage:
         fuzzy_slot.update(
             status="blocked",
-            blocker="fuzzy-text-comparison-scope-limited" if partial_scope else "fuzzy-text-comparison-truncated",
+            blocker="fuzzy-text-comparison-truncated",
             required_evidence="Complete the omitted text comparisons before reporting full candidate coverage.",
         )
     ready_slots: list[dict[str, object]] = [

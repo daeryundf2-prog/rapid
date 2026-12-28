@@ -14,6 +14,7 @@ import re
 import sqlite3
 import unicodedata
 import zlib
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from itertools import chain, zip_longest
@@ -25,14 +26,17 @@ from .case_db.schema import (
     artifact_row_data_json,
     list_tables,
 )
-from .case_db.superseded import has_superseded_rows
+from .case_db.superseded import EvidenceImports, whole_imports_sql
 from .cross_device import group_shared_indicators
 from .derived.engine import family_plans, iter_items, read_key
 from .derived.normalize import EMAIL, clean, person_key, phone_e164
 from .evidence_text import plain_text
 from .triage_rules.catalog import load_catalog
 
-__all__ = ["CONTACT_KINDS", "SAME_VALUE_NOTE", "ContactComparison", "address_value", "mail_values", "open_temporary_store", "phone_value"]
+__all__ = [
+    "CONTACT_KINDS", "SAME_VALUE_NOTE", "ContactComparison", "address_value", "count_imports_once", "mail_values",
+    "open_temporary_store", "phone_value",
+]  # fmt: skip
 
 CONTACT_KINDS = ("phone", "mail", "address")
 MAX_CONTACT_OCCURRENCES = 50
@@ -228,6 +232,27 @@ def open_temporary_store(schema: str) -> sqlite3.Connection:
     return store
 
 
+def count_imports_once(store: sqlite3.Connection, table: str, scope: int, columns: str) -> int:
+    """Leave each record that several imports of one evidence gave once, from the latest of them; how many went.
+
+    Records are the same when ``columns`` are. A value that one import holds three times and another once stays three times.
+    """
+    return store.execute(
+        f"""
+        DELETE FROM {table} WHERE rowid IN (
+            SELECT id FROM (
+                SELECT id, ROW_NUMBER() OVER (PARTITION BY evidence, {columns}, nth ORDER BY source DESC) AS place FROM (
+                    SELECT rowid AS id, evidence, source, {columns},
+                           ROW_NUMBER() OVER (PARTITION BY evidence, source, {columns} ORDER BY rowid) AS nth
+                    FROM {table} WHERE scope = ? AND source IS NOT NULL
+                )
+            ) WHERE place > 1
+        )
+        """,
+        (scope,),
+    ).rowcount
+
+
 class ContactComparison:
     """Collects the values of each case (:meth:`read_case`), then gives the shared ones (:meth:`result`)."""
 
@@ -241,8 +266,9 @@ class ContactComparison:
             """
             CREATE TABLE seen (
                 kind TEXT, value TEXT, scope INTEGER, evidence INTEGER, citation TEXT, artifact_type TEXT,
-                field TEXT, stored TEXT
+                field TEXT, stored TEXT, source INTEGER, place TEXT
             );
+            CREATE TABLE masked (value TEXT, scope INTEGER, evidence INTEGER, artifact_type TEXT, source INTEGER, place TEXT);
             """
         )
 
@@ -283,34 +309,40 @@ class ContactComparison:
             numbers[row["id"] if row is not None else None] = by_path[path]
         return numbers
 
-    def read_case(self, connection: sqlite3.Connection, scope: Mapping[str, str]) -> None:
+    def read_case(self, connection: sqlite3.Connection, scope: Mapping[str, str], artifact_rows: int) -> None:
+        """Read one case, which holds ``artifact_rows`` artifact records."""
         if any(case.scope == scope["scope"] for case in self._cases):
             return
         case_id = scope["case_id"]
-        count = _CaseCount(scope["scope"])
+        count = _CaseCount(scope["scope"], artifact_rows)
         number = len(self._cases)
         self._cases.append(count)
         evidences = self._evidence_numbers(connection, scope)
-        types = connection.execute(
-            "SELECT artifact_type, COUNT(*) FROM artifact WHERE case_id = ? GROUP BY artifact_type", (case_id,)
-        ).fetchall()
-        count.artifact_rows = sum(int(row[1]) for row in types)
-        superseded = (
-            "AND id NOT IN (SELECT row_id FROM superseded_row WHERE target_type = 'artifact')" if has_superseded_rows(connection) else ""
-        )
+        imports = EvidenceImports(connection, case_id)
+        whole, params = whole_imports_sql(connection, case_id, "artifact")
+        types = connection.execute(f"SELECT DISTINCT artifact_type FROM artifact WHERE case_id = ?{whole}", (case_id, *params)).fetchall()
         data = artifact_data_select_sql(connection)
+        linked = "(SELECT normalized_path FROM file_record WHERE file_record.id = artifact.file_record_id) AS linked_file"
         seen: list[tuple[object, ...]] = []
+        masked: list[tuple[object, ...]] = []
+        read: Counter[tuple[int, str, object]] = Counter()
+        bare: Counter[tuple[int, str, object]] = Counter()
+        rows_read = 0
         for artifact_type in sorted(str(row[0]) for row in types):
             plan = self._plan(artifact_type)
             if plan is None:
                 continue
             for row in connection.execute(
-                f"SELECT citation_id, evidence_source_id, {data} FROM artifact WHERE case_id = ? AND artifact_type = ? {superseded} ORDER BY id",
-                (case_id, artifact_type),
+                f"SELECT citation_id, evidence_source_id, {linked}, {data} FROM artifact"
+                f" WHERE case_id = ? AND artifact_type = ?{whole} ORDER BY id",
+                (case_id, artifact_type, *params),
             ):
-                count.records_read += 1
-                if count.records_read % _BATCH_ROWS == 0:
+                rows_read += 1
+                if rows_read % _BATCH_ROWS == 0:
                     self._check_cancel()
+                evidence = evidences.get(row["evidence_source_id"], evidences[None])
+                reading = (evidence, artifact_type, row["evidence_source_id"])
+                read[reading] += 1
                 try:
                     text = artifact_row_data_json(row)
                     if plan.accounts_only and not plan.form and len(text) > 2 and not _ACCOUNT_VALUE.search(text):
@@ -319,31 +351,40 @@ class ContactComparison:
                 except (ValueError, zlib.error, CaseDatabaseError):
                     details = {}
                 if not details:
-                    count.records_without_data += 1
+                    bare[reading] += 1
                     continue
-                evidence = evidences.get(row["evidence_source_id"], evidences[None])
                 source = (number, evidence, str(row["citation_id"]), artifact_type)
-                found = self._row_values(artifact_type, plan, details, count)
+                imported = (row["evidence_source_id"], imports.artifact_place(row, text) if imports else "")
+                found, hidden = self._row_values(artifact_type, plan, details)
                 if found:
                     count.evidences.add(evidence)
                     count.values += len(found)
-                    seen.extend((kind, value, *source, name, stored) for (kind, value), (name, stored) in found.items())
-                if plan.form:
-                    count.masked_values += _masked_form_values(details)
-                if len(seen) >= _BATCH_ROWS:
-                    self._save(seen)
-        self._save(seen)
+                    seen.extend((kind, value, *source, name, stored, *imported) for (kind, value), (name, stored) in found.items())
+                count.masked_values += len(hidden)
+                masked.extend((value, number, evidence, artifact_type, *imported) for value in hidden)
+                if len(seen) + len(masked) >= _BATCH_ROWS:
+                    self._save(seen, masked)
+        self._save(seen, masked)
+        count.records_read = sum(_per_evidence(read, read, max))
+        count.records_without_data = sum(_per_evidence(read, bare, min))
+        if imports:
+            count.values -= count_imports_once(self._store, "seen", number, "kind, value, artifact_type, place")
+            count.masked_values -= count_imports_once(self._store, "masked", number, "value, artifact_type, place")
 
-    def _save(self, seen: list[tuple[object, ...]]) -> None:
+    def _save(self, seen: list[tuple[object, ...]], masked: list[tuple[object, ...]]) -> None:
         self._store.execute("BEGIN")
-        self._store.executemany("INSERT INTO seen VALUES (?, ?, ?, ?, ?, ?, ?, ?)", seen)
+        self._store.executemany("INSERT INTO seen VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", seen)
+        self._store.executemany("INSERT INTO masked VALUES (?, ?, ?, ?, ?, ?)", masked)
         self._store.execute("COMMIT")
         seen.clear()
+        masked.clear()
 
     def _row_values(
-        self, artifact_type: str, plan: _TypePlan, details: Mapping[str, object], count: _CaseCount
-    ) -> dict[tuple[str, str], tuple[str, str]]:
+        self, artifact_type: str, plan: _TypePlan, details: Mapping[str, object]
+    ) -> tuple[dict[tuple[str, str], tuple[str, str]], set[str]]:
+        """The values of one record, and its masked ones; a value in two fields of the record is one value."""
         found: dict[tuple[str, str], tuple[str, str]] = {}
+        masked = _masked_form_values(details) if plan.form else set()
         numbers = artifact_type in _NUMBER_RECORDS or (
             artifact_type == "mobile-message" and str(details.get("service") or "").strip().lower() in _TEXT_MESSAGE_SERVICES
         )
@@ -353,7 +394,7 @@ class ContactComparison:
                 continue
             as_written = item.name in _PHONE_FIELDS or (numbers and item.name in _PARTY_FIELDS)
             for text in _texts(value, item.semantic, split=as_written):
-                self._add(found, count, item.name, text, as_written=as_written, account=item.semantic == "account")
+                self._add(found, masked, item.name, text, as_written=as_written, account=item.semantic == "account")
         exported, raw = _EXPORT_FIELDS.get(artifact_type), details.get("raw")
         if exported and isinstance(raw, Mapping):
             for name, value in raw.items():
@@ -363,16 +404,16 @@ class ContactComparison:
                 postal = not mail and re.search(r"address|주소", str(name)) is not None
                 number = not mail and not postal
                 for text in _texts(value, "person", split=number):
-                    known = self._add(found, count, f"raw.{name}", text, as_written=number, account=False)
+                    known = self._add(found, masked, f"raw.{name}", text, as_written=number, account=False)
                     address = address_value(text) if postal and not known else None
                     if address:
                         found.setdefault(("address", address), (f"raw.{name}", text[:_STORED_CHARS]))
-        return found
+        return found, masked
 
     def _add(
         self,
         found: dict[tuple[str, str], tuple[str, str]],
-        count: _CaseCount,
+        masked: set[str],
         name: str,
         text: str,
         *,
@@ -390,7 +431,7 @@ class ContactComparison:
                 found.setdefault(("phone", number), (name, text[:_STORED_CHARS]))
                 known = True
         if not known and _MASK.search(text) and ("@" in text or as_written):
-            count.masked_values += 1
+            masked.update(_masked_values(text))
         return known
 
     def _pick_shared(self, limit: int) -> dict[str, int]:
@@ -499,7 +540,27 @@ def _texts(value: object, semantic: str, *, split: bool) -> Iterator[str]:
                 yield plain_text(text)
 
 
-def _masked_form_values(details: Mapping[str, object]) -> int:
+def _per_evidence(
+    read: Counter[tuple[int, str, object]], counted: Counter[tuple[int, str, object]], pick: Callable[[list[int]], int]
+) -> Iterator[int]:
+    """Of each type of record in an evidence, the largest or the smallest (``pick``) number that one import of it ``counted``."""
+    numbers: dict[tuple[int, str], list[int]] = {}
+    for evidence, artifact_type, source_id in read:
+        numbers.setdefault((evidence, artifact_type), []).append(counted[evidence, artifact_type, source_id])
+    return map(pick, numbers.values())
+
+
+def _masked_values(text: str) -> set[str]:
+    """The masked values of a field without blanks, dashes, brackets and letter case, so that two spellings are one value."""
+    parts = [part for part in re.split(r"[\s<>,;]+", text) if "@" in part and _MASK.search(part)] or [text]
+    return {re.sub(r"[\s()-]", "", part).casefold() for part in parts}
+
+
+def _masked_form_values(details: Mapping[str, object]) -> set[str]:
     fields = details.get("address_fields")
     rows = (details, *(fields if isinstance(fields, list) else ()))
-    return sum(isinstance(row, Mapping) and row.get("mask_reason") in _FORM_MASK_REASONS for row in rows)
+    return {
+        str(row.get("value_sha256") or f"#{position}")
+        for position, row in enumerate(rows)
+        if isinstance(row, Mapping) and row.get("mask_reason") in _FORM_MASK_REASONS
+    }

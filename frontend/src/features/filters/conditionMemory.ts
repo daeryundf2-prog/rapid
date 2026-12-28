@@ -136,7 +136,7 @@ function savedList(value: unknown): SavedCondition[] {
   for (const entry of value) {
     if (!isRecordValue(entry) || typeof entry.name !== "string") continue;
     const filters = normalizeFilters(entry.filters);
-    // Old profiles wrote column-only conditions with an empty chip label.
+    // WHY: The older profile format stored column conditions with an empty chip label.
     const name = entry.name || columnName(filters);
     if (!name || names.has(name)) continue;
     names.add(name);

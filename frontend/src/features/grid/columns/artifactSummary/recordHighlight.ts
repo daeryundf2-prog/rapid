@@ -1,3 +1,4 @@
+import type { EvidenceNumber } from "../../../../utils/exactNumber";
 import { str, strOrNull } from "../common";
 import { type Details, num } from "./values";
 
@@ -5,7 +6,7 @@ export interface RecordHighlight {
   offset?: number;
   length?: number;
   table?: string;
-  rowid?: number | string;
+  rowid?: EvidenceNumber;
   message?: { index: number; subject?: string; messageId?: string };
 }
 
@@ -24,9 +25,10 @@ const OFFSET_KEYS = [
 
 const LENGTH_KEYS = ["evtx_record_size", "record_size", "source_length", "candidate_length", "length"];
 
-export function sqliteRowId(value: unknown): number | string | undefined {
+export function sqliteRowId(value: unknown): EvidenceNumber | undefined {
   if (typeof value === "number" && Number.isSafeInteger(value)) return value;
-  if (typeof value === "string" && /^-?\d+$/.test(value)) return value;
+  if (typeof value === "bigint") return value;
+  if (typeof value === "string" && /^-?\d+$/.test(value)) return BigInt(value);
   return undefined;
 }
 

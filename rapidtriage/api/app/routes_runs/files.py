@@ -492,7 +492,7 @@ def register_file_routes(router: APIRouter, store: RunJobStore) -> None:
         list_view = parse_view(view)
         categories = frozenset(item.strip() for item in category if item.strip())
         sort_flags = is_flags_sort(sort)
-        # Existing clients send "name" to request the original file listing.
+        # WHY: Older clients request the original evidence order with "name".
         legacy_order = (sort or "").strip() == "name"
         if sort and sort.strip() and not (sort_flags or legacy_order):
             raise HTTPException(status_code=422, detail="파일 목록 정렬은 sort=flags만 지원합니다")

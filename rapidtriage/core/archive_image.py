@@ -14,6 +14,7 @@ from .e01 import (
 )
 from .e01.contract import CommandRunner, ToolResolver
 from .failures import missing_tools_error
+from .image_parts import swm_problem
 
 ARCHIVE_IMAGE_SUFFIXES = (".iso", ".dmg", ".wim", ".swm")
 ARCHIVE_IMAGE_TOOLS = ("7zz", "7z", "bsdtar")
@@ -34,6 +35,8 @@ class ArchiveImageExtractionResult:
     tool_preflight: tuple[dict[str, object], ...] = ()
     command_history: tuple[dict[str, object], ...] = ()
     warnings: tuple[str, ...] = ()
+    extraction_notes: tuple[str, ...] = ()
+    """What of the image is missing, in Korean, for the run report."""
     extraction_status: str = "complete"
     commercial_grade_ready: bool = False
 
@@ -50,6 +53,7 @@ class ArchiveImageExtractionResult:
             "tool_preflight": list(self.tool_preflight),
             "command_history": list(self.command_history),
             "warnings": list(self.warnings),
+            "extraction_notes_ko": list(self.extraction_notes),
             "extraction_status": self.extraction_status,
             "commercial_grade_ready": self.commercial_grade_ready,
             "commercial_grade_blockers": [
@@ -147,16 +151,18 @@ def extract_archive_image_to_directory(
     command_history = [command_record("archive-image-extract", command, result)]
     extracted = any(path.is_file() for path in target_dir.rglob("*"))
     warnings = ["Archive image extraction is tool-orchestrated; validate mounted/exported results before report conclusions."]
+    notes = [problem] if (problem := swm_problem(source_path)) else []
     status = "complete"
     if result.returncode != 0:
         detail = (result.stderr or "").strip() or (result.stdout or "").strip()
         if not (fresh and extracted):
             if not fresh:
                 shutil.rmtree(target_dir, ignore_errors=True)
-            raise ArchiveImageExtractionError(f"{tool} failed for archive image: {detail}")
+            raise ArchiveImageExtractionError(" ".join((*notes, f"{tool} failed for archive image: {detail}")))
         # WHY: 7-Zip and bsdtar go on after a damaged entry of the evidence image and only then end with an error code.
         status = "partial"
         warnings.append(f"{tool} ended with code {result.returncode}: files of the image are missing or incomplete. {detail[:1000]}")
+        notes.append(f"{tool}이 오류로 끝나 이미지의 파일 일부가 없거나 잘려 있을 수 있습니다(종료 코드 {result.returncode}).")
     elif not extracted:
         status = "empty"
         warnings.append(
@@ -177,5 +183,6 @@ def extract_archive_image_to_directory(
         tool_preflight=tuple(tool_preflight),
         command_history=tuple(command_history),
         warnings=tuple(warnings),
+        extraction_notes=tuple(notes),
         extraction_status=status,
     )

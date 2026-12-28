@@ -20,6 +20,7 @@ from .base import CaseDatabaseError, now_iso
 from .citations import next_citation_id_for_connection
 from .constants import REVIEW_TARGET_TYPES
 from .database import insert_review_history
+from .earlier_decisions import earlier_targets
 from .helpers import media_file_hashes, parse_json_object
 from .review import normalize_review_priority, review_mark_to_dict, review_target_exists
 from .review_schema import (
@@ -105,8 +106,9 @@ def _tag_counts(connection: sqlite3.Connection, case_id: str) -> dict[int, int]:
     for row in connection.execute(
         "SELECT j.value, COUNT(*) FROM review_mark, json_each(review_mark.tag_ids_json) AS j "
         "WHERE review_mark.case_id = ? AND review_mark.tag_ids_json IS NOT NULL "
-        "AND json_valid(review_mark.tag_ids_json) GROUP BY j.value",
-        (case_id,),
+        "AND json_valid(review_mark.tag_ids_json) AND review_mark.target_type || ':' || review_mark.target_id "
+        "NOT IN (SELECT value FROM json_each(?)) GROUP BY j.value",
+        (case_id, json.dumps([f"{kind}:{row_id}" for kind, row_id in earlier_targets(connection, case_id)])),
     ):
         if isinstance(row[0], int):
             counts[int(row[0])] = int(row[1])

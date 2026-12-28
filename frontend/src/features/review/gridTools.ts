@@ -1,7 +1,7 @@
 /**
- * Review-tool commands over rows (AXIOM E3):
+ * WHY: tags spread to other evidence rows only from rows the examiner chose. Commands over rows (AXIOM E3):
  *  - "같은 해시 행에 태그 전파" (shell command, palette + viewer 더보기): the user tags on the
- *    selected rows of the list on screen (grid or thumbnails), else on the viewer row, go on every
+ *    selected rows of the list on screen (grid or thumbnails), else on its highlighted row, go on every
  *    file row of the run with the same MD5/SHA-1/SHA-256 (server cap 10,000 rows; a refusal says
  *    why); the notice reports the applied row count. System tags (북마크 · 우선순위 n) are left
  *    out by default; the viewer menu lists the row's tags so one of them (system ones included)
@@ -22,7 +22,7 @@ import { notifyReviewApplied, rememberWrite, reviewTargetOf } from "../grid/revi
 import { targetAsGridRow } from "../viewer/reviewTarget";
 import { currentReviewer } from "./author";
 import { buildSelectionCsv, CSV_MAX_ROWS, downloadCsv } from "./csv";
-import { currentRowSource } from "./rowSource";
+import { chosenRow, currentRowSource } from "./rowSource";
 import { loadCaseTags, tagHandle, useCaseTagStore } from "./tagStore";
 
 export const PROPAGATE_COMMAND = "review.tags.propagateByHash";
@@ -35,7 +35,7 @@ export const NO_LOCATOR_PROPAGATE = "출처 위치를 알 수 없는 행은 전�
 export const NO_SELECTION_REASON = "선택된 행이 없습니다.";
 const NO_CASE = "열린 케이스가 없습니다.";
 
-/** Where the propagation reads its rows: the list selection (else the viewer row), or the viewer row. */
+/** WHY: where the propagation reads its evidence rows: the list selection (else its highlighted row), or the viewer row. */
 export type PropagateFrom = "selection" | "viewer";
 
 /** The viewer row as a GridRow (the grid's own row when it published one). */
@@ -53,7 +53,7 @@ export function propagationRows(from: PropagateFrom): GridRow[] {
     const selected = (source?.getSelectedRows() ?? []).filter((row) => source?.isShown?.(row.rowKey) ?? true);
     if (selected.length) return selected;
   }
-  const row = viewerGridRow();
+  const row = from === "viewer" ? viewerGridRow() : chosenRow();
   return row ? [row] : [];
 }
 

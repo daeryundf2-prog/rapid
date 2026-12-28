@@ -347,7 +347,7 @@ class DamageTests(PstCase):
 
     def test_invalid_row_id_column_cannot_supply_metadata_for_a_readable_item(self) -> None:
         builder = PstBuilder()
-        builder.listed_columns = [(0x67F2, INT64)]  # The table now describes the ID twice, with incompatible widths.
+        builder.listed_columns = [(0x67F2, INT64)]  # WHY: The table format now gives the same ID two incompatible widths.
         nid = builder.message(builder.folder("Inbox"), mail("Keep", "needle", props={(0x0E08, INT32): 123}))
         builder._subjects[nid][0x0E08, INT32] = 999
         data = builder.build()
@@ -366,8 +366,7 @@ class DamageTests(PstCase):
 
         def omit_id(client, items, root):
             if client == 0x7C and items[-1].startswith(struct.pack("<I", nid)):
-                # Leave the ID bytes and the other columns intact but remove
-                # the ID descriptor from this folder's contents table.
+                # WHY: Removing only the descriptor preserves the ID bytes and neighboring columns.
                 header = bytearray(items[0])
                 header[1] -= 1
                 del header[22:30]
@@ -389,7 +388,7 @@ class DamageTests(PstCase):
 
         def overwrite(client, items, root):
             if client == 0x7C and items[-1].startswith(struct.pack("<I", first)):
-                # Replace the first row with the second and clear its row ID presence bit.
+                # WHY: The duplicate source record lacks its row ID presence bit.
                 bits, size = struct.unpack_from("<HH", items[0], 6)
                 matrix = bytearray(items[-1])
                 self.assertEqual(struct.unpack_from("<I", matrix, size)[0], second)
@@ -599,7 +598,7 @@ class DamageTests(PstCase):
         self.write(b"!BDN" + b"\0" * 600 + b"Subject: remains\n")
         provider = EmailArtifactsProvider()
         rows = list(provider.collect(self.root))
-        self.assertEqual([row.artifact_type for row in rows], ["email-container-inventory", "email-mailbox"])
+        self.assertEqual([row.artifact_type for row in rows], ["email-container-inventory", "collection-error", "email-mailbox"])
         self.assertEqual(rows[0].details["status"], "blocked")
         self.assertIn("PST/OST 서명이 없음", provider.collection_notes[0])
 

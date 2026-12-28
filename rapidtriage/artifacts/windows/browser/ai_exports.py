@@ -9,13 +9,14 @@ import zipfile
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from ....core.files.recorded_times import FileTime, file_modified
+from ....core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from ....core.models import ArtifactRecord
 from ....core.zip_names import ZIP_DIRECTORY_ERRORS, zip_datetime_iso
 from ..._coverage import failed_source_record
 from ..._json_prefix import TOO_DEEP
 from ..._shared import hashed_source_or_refusal, stable_json_sha256
 from ..._walk import sorted_evidence_files
-from ..common import isoformat_from_timestamp
 from .ai_export_rows import extract_ai_export_rows, parse_ai_export_payloads
 from .ai_storage import decode_storage_blob, deduplicate_conversation_rows
 from .ai_transcript import (
@@ -105,6 +106,7 @@ def collect_ai_service_export_archive_artifacts(
                 except (RuntimeError, OSError, zipfile.BadZipFile):
                     continue
                 entry_modified_at = zip_datetime_iso(info)
+                entry_modified = FileTime(entry_modified_at, UNDECLARED_WALL_CLOCK_TIMEZONE) if entry_modified_at else None
                 yield from ai_service_export_records(
                     archive_path,
                     data,
@@ -113,14 +115,14 @@ def collect_ai_service_export_archive_artifacts(
                     parser_version=parser_version,
                     source_suffix=Path(info.filename).suffix.lower(),
                     source_size=int(info.file_size),
-                    modified_at=entry_modified_at or isoformat_from_timestamp(archive_stat.st_mtime),
+                    modified=entry_modified or file_modified(archive_path, archive_stat),
                     archive_context={
                         "archive_entry_name": info.filename,
                         "archive_entry_index": archive_index,
                         "archive_entry_crc32": f"{info.CRC:08x}",
                         "archive_entry_size": int(info.file_size),
                         "archive_entry_modified_at": entry_modified_at,
-                        "archive_entry_modified_at_timezone": "local-unknown" if entry_modified_at else "",
+                        "archive_entry_modified_at_timezone": UNDECLARED_WALL_CLOCK_TIMEZONE if entry_modified_at else "",
                     },
                 )
     except (OSError, *ZIP_DIRECTORY_ERRORS):
@@ -160,7 +162,7 @@ def ai_service_export_file_records(
         parser_version=parser_version,
         source_suffix=path.suffix.lower(),
         source_size=len(data),
-        modified_at=isoformat_from_timestamp(stat_result.st_mtime),
+        modified=file_modified(path, stat_result),
         source_hashes=source_hashes,
     )
 
@@ -186,7 +188,7 @@ def ai_service_export_records(
     parser_version: str = PARSER_VERSION,
     source_suffix: str,
     source_size: int,
-    modified_at: str | None,
+    modified: FileTime,
     archive_context: Mapping[str, object] | None = None,
     source_hashes: Mapping[str, str] | None = None,
 ) -> Iterable[ArtifactRecord]:
@@ -210,7 +212,7 @@ def ai_service_export_records(
             source_text=text,
             source_sha256=source_hash,
             source_size=source_size,
-            source_modified_at=modified_at,
+            source_modified=modified,
             service_hint=service_hint,
         )
         if archive_context:
@@ -243,7 +245,7 @@ def ai_service_export_records(
         conversation_rows=rows,
         parser_version=parser_version,
         source_size=source_size,
-        modified_at=modified_at,
+        modified=modified,
         source_format_override="zip-json-entry" if archive_context else None,
         archive_context=archive_context,
         source_hashes=source_hashes,
@@ -289,7 +291,7 @@ def build_ai_service_export_record(
     conversation_rows: list[dict[str, object]],
     parser_version: str,
     source_size: int,
-    modified_at: str | None,
+    modified: FileTime,
     source_format_override: str | None = None,
     archive_context: Mapping[str, object] | None = None,
     source_hashes: Mapping[str, str] | None = None,
@@ -319,7 +321,7 @@ def build_ai_service_export_record(
         source_summary=source_summary,
         transcript=transcript,
         source_size=source_size,
-        modified_at=modified_at,
+        modified=modified,
         source_format_override=source_format_override,
         archive_context=archive_context,
     )
@@ -359,10 +361,9 @@ def build_ai_service_export_record(
         "source_hashes": dict(source_hashes) if source_hashes is not None else safe_browser_file_hashes(source),
         "source_profile": profile,
         "size": source_size,
-        "modified_at": modified_at,
-        "timestamp": modified_at,
+        "timestamp_timezone": "UTC",
+        **modified.fields("modified_at", "timestamp"),
         "timestamp_source": "export_file_modified_at",
-        "timestamp_timezone": str((archive_context or {}).get("archive_entry_modified_at_timezone") or "UTC"),
         "user": location["user"],
         "browser": "service-export",
         "profile": service,
@@ -434,7 +435,7 @@ def build_ai_service_export_parser_manifest(
     source_summary: Mapping[str, object],
     transcript: Mapping[str, object],
     source_size: int,
-    modified_at: str | None,
+    modified: FileTime,
     source_format_override: str | None = None,
     archive_context: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
@@ -445,7 +446,7 @@ def build_ai_service_export_parser_manifest(
         "source_file_name": source.name,
         "source_format": source_format_override or source.suffix.lower().lstrip(".") or "json",
         "source_size": source_size,
-        "source_modified_at": modified_at,
+        **modified.fields("source_modified_at"),
         "archive_context": dict(archive_context or {}),
         "detected_service": service,
         "service_side_export_parsed": True,

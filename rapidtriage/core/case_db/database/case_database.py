@@ -275,7 +275,7 @@ class CaseDatabase(RunImports):
             apply_schema(connection)
             if not connection.in_transaction:
                 connection.execute("BEGIN IMMEDIATE")
-            # "case-1" next to "Case-1" is far more often a slip than another case.
+            # WHY: Case IDs differing only by case can send a verdict to the wrong case.
             same = next((row[0] for row in connection.execute("SELECT case_id FROM case_record") if row[0].casefold() == record.case_id.casefold()), None)
             if same is not None:
                 raise CaseDatabaseError(f"case already exists: {same}")
@@ -475,6 +475,8 @@ class CaseDatabase(RunImports):
                     unread_import_warning(connection, normalized_case_id),
                     outdated_import_warning(connection, run_imports(connection, normalized_case_id), self.path, SHARED_VALUES_MISSED),
                     partial_search_warning(large_case_search_plan, row_filter.cut_sources),
+                    f"이전 결과에서 한 판정 {row_filter.earlier_count}건은 지금 결과와 같은 증거에서 나왔다는 것이 확인되지 않아 찾지 않았습니다. "
+                    "보고 화면의 '다시 확인할 이전 판정'에 있습니다" if row_filter.earlier_count else "",
                 )
                 if warning
             ]

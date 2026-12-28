@@ -13,6 +13,7 @@ from ....core.stream_digest import update_digests
 from ..common import evidence_profile_folder
 from .constants import MAX_BROWSER_DEEP_FILE_HASH_BYTES
 
+CHROMIUM_TIME_PARSER_VERSION = "chromium-time-v3"
 SQLITE_HEADER = b"SQLite format 3\x00"
 CHROMIUM_TRANSITION_CORE = {
     0: "LINK",
@@ -39,6 +40,7 @@ CHROMIUM_TRANSITION_QUALIFIERS = (
     (0x80000000, "SERVER_REDIRECT"),
 )
 WEBKIT_UNIX_OFFSET_SECONDS = 11_644_473_600
+UNIX_2100_SECONDS = 4_102_444_800
 WEBKIT_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
 UNIX_EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
 
@@ -209,6 +211,18 @@ def webkit_micros_to_iso(value: object) -> str | None:
     """WebKit/Chromium microseconds since 1601-01-01 UTC, integer math only."""
 
     return epoch_offset_to_iso(WEBKIT_EPOCH, value, dt.timedelta(microseconds=1))
+
+
+def chromium_time_to_iso(value: object) -> str | None:
+    """A Chromium time from a column that earlier schemas filled with Unix seconds (``Time::ToTimeT``).
+
+    WHY: evidence: ``logins.date_created`` held seconds up to schema 8 (login_database.cc), and ``favicon_bitmaps.last_updated``
+    of icons stored before schema 6 still does, beside newer rows (UpgradeToVersion6 of thumbnail_database.cc copies them).
+    The size tells the unit: as microseconds since 1601 every number of seconds up to 2100 lies in the first 70 minutes of 1601."""
+    number = browser_int(value)
+    if number is not None and number < UNIX_2100_SECONDS:
+        return unix_seconds_to_iso(number)
+    return webkit_micros_to_iso(number)
 
 
 def unix_micros_to_iso(value: object) -> str | None:

@@ -24,8 +24,9 @@ class GenericDocumentArtifactProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
+        self.collection_notes: list[str] = []
         yield from collect_archive_inventory(root)
         yield from collect_document_metadata_risk(root)
         yield from collect_sticky_notes(root)
-        yield from collect_local_llm_inventory(root)
-        yield from collect_desktop_ai_app_inventory(root)
+        yield from collect_local_llm_inventory(root, self.collection_notes)
+        yield from collect_desktop_ai_app_inventory(root, self.collection_notes)

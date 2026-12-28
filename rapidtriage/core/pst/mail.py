@@ -83,7 +83,7 @@ def mail_headers(item: StoredItem) -> MailHeaders:
     transport_sender = header_text(parsed, "Sender")
     written = [found for _name, found in getaddresses([from_header]) if "@" in found]
     if written and smtp.casefold() not in {found.casefold() for found in written}:
-        # The stored sender is somebody else than the author the header names; several authors leave it open.
+        # WHY: A stored sender can differ from the author. Multiple authors leave the evidence ambiguous.
         smtp, address = written[0] if len(written) == 1 else "", ""
     if written and transport_sender and [found.casefold() for _name, found in getaddresses([transport_sender])] == [found.casefold() for found in written]:
         transport_sender = handed_in = ""

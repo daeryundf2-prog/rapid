@@ -30,18 +30,18 @@ from .constants import (
     PARSER_VERSION,
     PROVIDER_NAME,
 )
-from .values import safe_stat, unhashed_source_hashes
+from .values import file_facts, unhashed_source_hashes
 
 
 def collect_archive_inventory(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
         if path.suffix.lower() not in ARCHIVE_SUFFIXES:
             continue
-        stat_result = safe_stat(path)
-        if stat_result.get("size") == 0:
+        facts = file_facts(path)
+        if facts["source_size"] == 0:
             profile, source_hashes = _empty_archive_profile(), unhashed_source_hashes(path, 0)
         else:
-            profile, source_hashes = archive_profile_and_hashes(path, int(stat_result.get("size", 0) or 0))
+            profile, source_hashes = archive_profile_and_hashes(path, int(facts["source_size"] or 0))
         risk_flags = archive_risk_flags(profile)
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
@@ -53,8 +53,7 @@ def collect_archive_inventory(root: Path) -> Iterable[ArtifactRecord]:
                 "parser_version": PARSER_VERSION,
                 "source_path": str(path.resolve()),
                 "source_hashes": source_hashes,
-                "source_size": stat_result.get("size", 0),
-                "source_file_mtime": stat_result.get("modified_at", ""),
+                **facts,
                 "archive_format": "zip" if str(profile["analysis_status"]).startswith("zip-") else archive_format_hint(path),
                 "archive_inventory_profile": profile,
                 "entry_count": profile.get("entry_count", 0),

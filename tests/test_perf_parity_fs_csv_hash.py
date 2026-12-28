@@ -82,6 +82,28 @@ class FilesystemCsvHashParityTest(unittest.TestCase):
             self.assertEqual(_dump(old), _dump(new))
             self.assertIsNot(new[0].details["source_hashes"], new[1].details["source_hashes"])
 
+    def test_tables_read_by_a_folder_name_are_named(self) -> None:
+        table = "EntryNumber,FullPath\n42,Users/a.txt\n"
+        cases = {
+            "MFT 분석/evidence": {"docs/prices.csv": "Name,Amount\napple,3\n", "docs/a.json": '[{"x": 1}]', "docs/empty.csv": "", "mft.csv": table, "b.txt": "x"},
+            "case/evidence": {"docs/prices.csv": "Name,Amount\napple,3\n", "Users/usn/out.csv": table, "usn.csv": table},
+            "plain/evidence": {"docs/prices.csv": "Name,Amount\napple,3\n", "mft.csv": table},
+        }
+        expected = {"MFT 분석/evidence": (3, ["표 2개", "a.json, prices.csv"]), "case/evidence": (2, ["표 1개", "out.csv"]), "plain/evidence": (1, [])}
+        with tempfile.TemporaryDirectory(prefix="plain") as tmp:
+            for folder, tables in cases.items():
+                root = Path(tmp) / folder
+                for name, text in tables.items():
+                    (root / name).parent.mkdir(parents=True, exist_ok=True)
+                    (root / name).write_text(text, encoding="utf-8")
+                provider = fs.WindowsFilesystemProvider()
+                with self.subTest(folder):
+                    rows = [row for row in provider.collect(root) if row.artifact_type in ("mft-record", "usn-record")]
+                    notes = [note for note in provider.collection_notes if "폴더 이름에" in note]
+                    self.assertEqual((len(rows), len(notes)), (expected[folder][0], bool(expected[folder][1])))
+                    for part in expected[folder][1]:
+                        self.assertIn(part, notes[0])
+
     def test_parity_symlinked_source(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as outside:
             root = Path(tmp)

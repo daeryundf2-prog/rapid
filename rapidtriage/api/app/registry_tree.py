@@ -102,7 +102,7 @@ class RegistryIndex:
     names: list[str] = field(default_factory=list)
     parents: array = field(default_factory=lambda: array("i"))
     filetimes: array = field(default_factory=lambda: array("Q"))
-    # A damaged NK can declare any unsigned 32-bit count. Synthetic parents use -1.
+    # WHY: The registry format reserves all 32 bits for the count. Synthetic parents use -1.
     value_counts: array = field(default_factory=lambda: array("q"))
     subkey_counts: array = field(default_factory=lambda: array("q"))
     cell_offsets: array = field(default_factory=lambda: array("q"))

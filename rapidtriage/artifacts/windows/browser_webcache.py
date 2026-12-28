@@ -47,7 +47,7 @@ from .browser_cache import (
 from .ese_native import RECORD_STRUCTURE_INVALID, EseDatabase, EseTable
 
 WEBCACHE_PARSER = "windows-webcachev01-rows"
-WEBCACHE_PARSER_VERSION = "webcache-ese-rows-v1"
+WEBCACHE_PARSER_VERSION = "webcache-ese-rows-v3"
 MAX_WEBCACHE_BYTES = 512 * 1024 * 1024
 MAX_WEBCACHE_ROWS = 200_000
 MAX_CONTENT_FILE_HASH_BYTES = 4 * 1024 * 1024
@@ -230,7 +230,7 @@ def hash_content_file(path: Path) -> dict[str, object]:
 
 
 class WebCacheDecode:
-    __slots__ = ("containers", "errors", "limitations", "rows", "truncated")
+    __slots__ = ("containers", "cut_pages", "damaged_pages", "errors", "limitations", "rows", "truncated", "unread_pages")
 
     def __init__(self) -> None:
         # (artifact_type, timestamp, timestamp_kind, fields, source_table, source_row_id)
@@ -239,6 +239,9 @@ class WebCacheDecode:
         self.errors: list[str] = []
         self.limitations: list[str] = []
         self.truncated = False
+        self.unread_pages = 0
+        self.cut_pages = 0
+        self.damaged_pages = 0
 
     def summary(self) -> dict[str, object]:
         counts: dict[str, int] = {}
@@ -278,7 +281,11 @@ def decode_webcache(path: Path, *, max_rows: int = MAX_WEBCACHE_ROWS) -> WebCach
     result.errors.extend(database.errors)
     result.limitations.extend(database.limitations)
     _decode_containers(path, database, result, max_rows=max_rows)
-    if pages := len({number for number, _reason in database.page_failures}):
+    failed = {number for number, _reason in database.page_failures}
+    result.unread_pages = len(failed - database.damaged_pages)
+    result.cut_pages = database.cut_page_count
+    result.damaged_pages = len(database.damaged_pages)
+    if pages := len(failed):
         result.limitations.append(f"{pages} pages unreadable or with a wrong checksum: rows may be missing or wrong")
     if database.unchecked_pages:
         result.limitations.append(

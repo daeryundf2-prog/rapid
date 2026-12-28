@@ -36,6 +36,7 @@ from .limits import (
 )
 from .media import (
     NTFS,
+    DamagedImageError,
     EwfSectorReader,
     NativeImageError,
     RawMediaHandle,
@@ -87,6 +88,7 @@ __all__ = [
     "NATIVE_MOUNT_STRATEGY",
     "NTFS",
     "WALKED_FILESYSTEMS",
+    "DamagedImageError",
     "EwfSectorReader",
     "ExtractProgress",
     "ExtractSpaceGuard",

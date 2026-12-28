@@ -12,6 +12,8 @@ from rapidtriage.core import review_carryover as carry
 
 class ReplayBookmarkTests(unittest.TestCase):
     def setUp(self):
+        # WHY: timestamp: the files are written again within the second of the bookmark; the rule on their times has its own test.
+        self.enterContext(mock.patch("rapidtriage.core.bookmark_state._older_than_output", return_value=False))
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.original = Path(folder.name).resolve() / "original"
@@ -38,10 +40,13 @@ class ReplayBookmarkTests(unittest.TestCase):
     def replay_bookmark(self, saved, original, replay, pointer="/artifacts/0"):
         source = self.write_events(self.original, saved)
         case_file = self.original / carry.CASE_JSON_FILE_NAME
-        case.save_case_payload(case_file, case.create_or_update_case_payload(
+        payload = case.create_or_update_case_payload(
             case_file, source_path=source, source_pointer=pointer,
             note="selected", include_in_report=True,
-        ))
+        )
+        # WHY: provenance: bookmarks of earlier versions do not name the content of the output they were saved on.
+        del payload["bookmarks"][0]["reference"]["output_content"]
+        case.save_case_payload(case_file, payload)
         self.write_events(self.original, original)
         self.write_events(self.replay, replay)
         record = carry.carry_review_decisions(

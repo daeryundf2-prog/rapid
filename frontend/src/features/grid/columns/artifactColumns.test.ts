@@ -199,7 +199,7 @@ describe("kind default columns (§4.3) and sort keys", () => {
         "이벤트 시각",
         "보고서 ID",
         "크기",
-        "수정",
+        "파일 수정",
         "시각",
       ]),
     );
@@ -208,7 +208,7 @@ describe("kind default columns (§4.3) and sort keys", () => {
       expect.arrayContaining(["계정·대상", "키", "RID", "마지막 로그온", "로그온 수", "역할"]),
     );
     expect(headers("windows-filesystem")).toEqual(
-      expect.arrayContaining(["감지 서명", "기대 확장자", "크기", "수정", "위험"]),
+      expect.arrayContaining(["감지 서명", "기대 확장자", "크기", "파일 수정", "위험"]),
     );
     // media-image has no KIND_COLUMNS entry: every type of the kind is in the catalogue's
     // media-image family, which also claims the kind, so the fallback list was unreachable.

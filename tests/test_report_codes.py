@@ -19,13 +19,14 @@ from rapidtriage.core.report_codes import (
     limit_sentences,
     message_sentences,
     reasons_text,
-    row_cut_sentence,
+    row_cut_sentences,
 )
 from rapidtriage.core.rules import RuleSet, skipped_rules_message
 from rapidtriage.core.rules.model import SkippedRule
 
 PACKAGE = Path(__file__).resolve().parents[1] / "rapidtriage"
 BARE = {"truncated", "limit_reached"}
+CUT_SUFFIXES = ("_truncated", "_incomplete", "limit_reached", "_cap_reached", "_capped", "_limited")
 PRODUCERS = ("artifacts", "core/files", "core/docs", "core/timeline", "core/indicators", "core/artifacts", "core/run")
 STEP_CODE = re.compile(r"(?:docs|indicators|scan-coverage|ntfs-scan|row-truncation):[a-z][a-z-]*")
 
@@ -77,7 +78,7 @@ def recorded_codes() -> dict[str, set[str]]:
     for file, tree in trees:
         for node in ast.walk(tree):
             text = text_of(node)
-            if text.isidentifier() and text not in BARE | {"_truncated"} and text.endswith(("_truncated", "limit_reached")):
+            if text.isidentifier() and text not in BARE and not text.startswith("_") and text.endswith(CUT_SUFFIXES):
                 codes[text].add(file)
             if STEP_CODE.fullmatch(text):
                 codes[text].add(file)
@@ -111,8 +112,8 @@ class ReportCodeTests(unittest.TestCase):
         self.assertEqual(unknown, ["summary.brand_new_truncated"])
         shown, codes = reasons_text({"too-large": 3, "brand-new-reason": 2})
         self.assertEqual((shown, codes), ("크기 상한 초과 3건, 그 밖의 사유 2건", ["brand-new-reason"]))
-        cut, codes = row_cut_sentence({"windows-registry.value_truncated": 4, "x.brand_new_truncated": 1}, 5)
-        self.assertRegex(cut, "4건")
+        cut, codes = row_cut_sentences({"windows-registry.value_truncated": 4, "x.brand_new_truncated": 1}, 5)
+        self.assertRegex(" ".join(cut), "4건")
         self.assertEqual(codes, ["x.brand_new_truncated"])
 
     def test_several_cut_lists_make_one_sentence(self) -> None:

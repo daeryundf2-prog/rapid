@@ -76,8 +76,7 @@ export const META_LABELS: Record<string, string> = {
   timestamp_source: "시각 출처",
   timestamp_status: "시각 상태",
   // Time kind (수정) and basis named; the value shows with its zone (TimeValue: KST+09:00 · UTC …).
-  source_file_copy_mtime: "분석한 사본의 수정 시각(증거의 시각 아님)",
-  source_file_mtime: "파일 수정 시각(파일 시스템 mtime, 분석한 파일 기준: 사본이면 복사 시각일 수 있음)",
+  source_file_mtime: "파일 수정 시각",
   source_row_id: "원본 행 ID",
   source_table: "원본 테이블",
   sourceRecord: "원본 레코드 위치",
@@ -808,6 +807,14 @@ function familyLabel(key: string): string | null {
 }
 
 /** Korean label of a record key, or null when there is none (the caller humanises the key). */
+/** WHY: schema: the fields that core/files/recorded_times.py writes beside the time of a file. */
+const TIME_FACTS = [
+  ["_at_timezone", "시간대"],
+  ["_mtime_timezone", "시간대"],
+  ["_at_origin", "출처"],
+  ["_mtime_origin", "출처"],
+] as const;
+
 export function metaLabel(key: string): string | null {
   const direct = META_LABELS[key] ?? FIELD_LABELS[key];
   if (direct) return direct;
@@ -819,6 +826,11 @@ export function metaLabel(key: string): string | null {
     const base = META_LABELS[key.slice(0, -"_count".length)];
     if (base) return `${base} 수`;
   }
+  for (const [suffix, fact] of TIME_FACTS)
+    if (key.endsWith(suffix)) {
+      const time = metaLabel(key.slice(0, -suffix.length));
+      if (time) return `${time}: ${fact}`;
+    }
   return familyLabel(key);
 }
 

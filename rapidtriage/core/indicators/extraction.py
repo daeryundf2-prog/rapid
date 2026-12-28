@@ -294,7 +294,7 @@ def add_indicator(
     if not isinstance(sources, list):
         return
     compact_source = {key: val for key, val in source.items() if val}
-    # Keep confirmed rule ids even when the display cap drops this source.
+    # WHY: A display cap can hide the source record of a confirmed rule match.
     if (row := compact_source.pop("_rule_ids", None)) and (ids := row.ids(indicator_type, value)):
         record.setdefault("_rule_ids", set()).update(ids)
     if compact_source in sources:
@@ -389,8 +389,7 @@ def _iter_stream_events(
             if pointer == "/providers":
                 yield from _iter_stream_events(item, row_pointer, rejections, row_rules)
                 continue
-            # Materialize one row, never the whole array. Fields can precede
-            # artifact_type or source_url, so a decision needs the entire row.
+            # WHY: Fields preceding artifact_type or source_url affect the decision. One complete record suffices.
             row = item.materialize()
             if isinstance(row, Mapping) and str(row.get("artifact_type") or "") in INDICATOR_EXCLUDED_ARTIFACT_TYPES:
                 continue

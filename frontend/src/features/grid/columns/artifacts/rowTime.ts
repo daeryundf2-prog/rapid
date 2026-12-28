@@ -1,5 +1,7 @@
+import { isEvidenceNumber } from "../../../../utils/exactNumber";
 import { preciseTimeOf } from "../../../../utils/time";
-import { strOrNull } from "../common";
+import { str, strOrNull } from "../common";
+import { COPY_IN_EARLIER_RESULTS } from "../fileTimes";
 
 /** Row time = first of these details keys. Same order as the server's `sort=timestamp` (plan §4.1). */
 export const TIME_KEYS = [
@@ -27,11 +29,35 @@ export const TIME_KEYS = [
  * `sort=timestamp` rule, so the cell, tooltip, selection CSV and sort keep every FILETIME tick.
  */
 export function artifactRowTime(details: Record<string, unknown>): string | null {
-  for (const key of TIME_KEYS) {
-    const value = details[key];
-    if (typeof value !== "string" && typeof value !== "number") continue;
-    const text = strOrNull(value);
-    if (text) return preciseTimeOf(details, key, text);
-  }
-  return null;
+  const key = artifactTimeKey(details);
+  return key ? preciseTimeOf(details, key, strOrNull(details[key]) ?? "") : null;
+}
+
+/** WHY: schema: what a reader must know about a file time stands beside its field (`<key>_timezone`, `<key>_origin`). */
+export function artifactTimeKey(details: Record<string, unknown>): string | null {
+  const scalar = (value: unknown) => typeof value === "string" || isEvidenceNumber(value);
+  return TIME_KEYS.find((key) => scalar(details[key]) && strOrNull(details[key])) ?? null;
+}
+
+/**
+ * WHY: provenance: up to 2026-12-26 most collectors wrote the time of the file they read, a copy, as `modified_at`; only these
+ * types read theirs inside the evidence (artifacts/generic/documents.py, windows/search_index, office_backstage.py).
+ */
+const RECORDED_MODIFIED = /^(?:document-|windows-search-(?!edb-file$|db$)|office-backstage-item$|browser-)/;
+
+export function rowTimeOrigin(type: string | null, details: Record<string, unknown>): string | null {
+  const origin = strOrNull(details[`${artifactTimeKey(details)}_origin`]);
+  if (origin) return origin;
+  return isEarlierCopyTime(type, details) ? COPY_IN_EARLIER_RESULTS : null;
+}
+
+function isEarlierCopyTime(type: string | null, details: Record<string, unknown>): boolean {
+  // WHY: provenance: a uwp-package names the kind of its folder time and an archived export the time in its archive.
+  if (strOrNull(details.timestamp_kind) || strOrNull(details.archive_entry_modified_at)) return false;
+  const time = artifactRowTime(details);
+  if (!time) return false;
+  // WHY: schema: "history_file_modified_at", "wlan_profile_modified_at": the collector took the timestamp from the file itself.
+  if (time === strOrNull(details.timestamp) && /_modified_at$/.test(str(details.timestamp_source)))
+    return true;
+  return time === strOrNull(details.modified_at) && !RECORDED_MODIFIED.test(type ?? "");
 }

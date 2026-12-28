@@ -7,14 +7,11 @@
  * there are no tags yet: 1–5 then still add 우선순위 n by name (the mark creates the DB and tag).
  */
 
-import type { QueryClient } from "@tanstack/react-query";
 import { announce } from "../../a11y";
 import { type CaseTag, postTagBatch } from "../../api/reviewTools";
 import type { GridRow } from "../../contracts/collection";
-import type { ViewerTarget } from "../../contracts/viewer";
 import { useAppStore } from "../../state/store";
 import { notifyReviewApplied, rememberWrite, reviewTargetOf } from "../grid/reviewActions";
-import { targetAsGridRow } from "../viewer/reviewTarget";
 import { currentReviewer } from "./author";
 import { trackReviewWrite } from "./markVersions";
 import { currentRowSource } from "./rowSource";
@@ -57,23 +54,10 @@ export async function resolveTagKey(runId: string, digit: number): Promise<{ tag
   throw new Error(unboundKeyReason(digit));
 }
 
-/** The row a tag key acts on, taken when the key is pressed. */
+/** WHY: the evidence row a tag key acts on (`reviewScope()`) is taken when the key is pressed. */
 export interface ContextRow {
-  target: ViewerTarget;
+  runId: string;
   row: GridRow;
-}
-
-export const NO_CONTEXT_ROW_REASON = "표시할 행이 없습니다. 그리드에서 행을 선택하세요";
-
-/**
- * The context row now (viewer target and its grid row). A digit key captures it before it waits
- * for the tag bindings: moving the cursor meanwhile must not move the tag to the new row.
- */
-export function captureContextRow(): ContextRow | null {
-  const state = useAppStore.getState();
-  const target = state.viewerTarget;
-  if (!target) return null;
-  return { target, row: state.viewerRow ?? targetAsGridRow(target) };
 }
 
 /** (run, row, tag) toggles in flight: a second press waits for the first instead of racing it. */
@@ -87,51 +71,46 @@ export function toggledTags(tags: readonly string[], name: string, add: boolean)
 }
 
 /**
- * Toggle a case tag on `context` (by id; captured when the key was pressed); says and shows the result once. Add or remove is
- * decided from the tags on screen; after the POST those tags are patched at once (viewer row and
- * the list's cached row), so a second press before the refetch lands toggles back correctly. A
- * press for the same row and tag while one is in flight is ignored.
+ * WHY: a tag key must change the evidence row it was pressed on. Toggle a case tag on `context` (by id; captured when the key was pressed); says and shows the result once. Add or remove is
+ * decided from the tags on screen; after the POST those tags are patched at once (the list's cached row, which
+ * the viewer shows too), so a second press before the refetch lands toggles back correctly. A
+ * press for the same row and tag while one is in flight is ignored (`null`). Returns the version it stored.
  */
 export async function toggleCaseTagOnContextRow(
-  queryClient: QueryClient | null,
   tag: CaseTag,
-  { target, row }: ContextRow,
-): Promise<void> {
+  { runId, row }: ContextRow,
+): Promise<{ version?: number; unchanged?: boolean } | null> {
   const reviewTarget = reviewTargetOf(row);
   if (!reviewTarget) throw new Error(NO_LOCATOR_REASON);
-  const flightKey = `${target.runId}|${row.rowKey}|${tag.id}`;
-  if (inflight.has(flightKey)) return;
+  const flightKey = `${runId}|${row.rowKey}|${tag.id}`;
+  if (inflight.has(flightKey)) return null;
   inflight.add(flightKey);
   try {
     const has = row.tags.some((name) => name.toLocaleLowerCase() === tag.name.toLocaleLowerCase());
-    const handle = await tagHandle(target.runId);
+    const handle = await tagHandle(runId);
     const result = await trackReviewWrite(
-      target.runId,
-      postTagBatch(handle, target.runId, [reviewTarget], {
+      runId,
+      postTagBatch(handle, runId, [reviewTarget], {
         ...(has ? { remove_tag_ids: [tag.id] } : { tag_ids: [tag.id] }),
         reviewer: currentReviewer(),
       }),
     );
     // The version this write stored: a decision right after it (before the review map reloads)
     // must not conflict with this console's own tag (review P3-2).
-    rememberWrite(target.runId, { marks: result.marks });
+    const [mark] = rememberWrite(runId, { marks: result.marks });
     const patch = (current: GridRow): GridRow => ({
       ...current,
       tags: toggledTags(current.tags, tag.name, !has),
     });
-    const now = useAppStore.getState();
-    if (now.viewerRow && now.viewerRow.rowKey === row.rowKey)
-      useAppStore.setState({ viewerRow: patch(now.viewerRow) });
     currentRowSource()?.patchRows?.([row.rowKey], patch);
-    notifyReviewApplied(target.runId);
+    notifyReviewApplied(runId);
     const text = has ? `태그 '${tag.name}' 해제: 1건 처리했습니다` : `태그 '${tag.name}': 1건 처리했습니다`;
     announce(text);
     useAppStore.getState().showNotice(text);
+    return mark ? { version: mark.version, unchanged: mark.version === mark.previous_version } : {};
   } finally {
     inflight.delete(flightKey);
   }
-  // WHY: evidence: the row shows the stored tag by now, so a press during the reload takes it back instead of being lost.
-  await queryClient?.invalidateQueries({ predicate: (query) => query.queryKey.includes(target.runId) });
 }
 
 /** Tests. */

@@ -57,6 +57,8 @@ def parse_lnk_metadata(path: Path, artifact_type: str = "recent-shortcut") -> di
     metadata["source_hashes"] = source_hashes
     metadata["artifact_type"] = artifact_type
     if metadata.get("lnk_parse_status") == "parsed":
+        if lnk_structural_length(data) is None:
+            metadata["lnk_incomplete"] = True
         citation_profile = lnk_target_context_citation_profile(metadata)
         metadata["lnk_target_context_citation_profile"] = citation_profile
         metadata["lnk_target_context_citation_profile_hash"] = citation_profile["profile_sha256"]

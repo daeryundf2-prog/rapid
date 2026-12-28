@@ -55,7 +55,7 @@
     1,
     "The caller passes the hive instance status after decoding, including fallback."
   ],
-  "engine-source|rapidtriage/core/e01/native_extraction.py|_extract_e01_native_fallback|e24a41a4b08a42d955d4": [
+  "engine-source|rapidtriage/core/e01/native_extraction.py|_extract_e01_native_fallback|b386757473c1d48ec16b": [
     2,
     "The native extraction result supplies the active label after the extractor returns."
   ],
@@ -238,9 +238,5 @@
   "split-open|rapidtriage/artifacts/windows/system/wer.py|collect_wer_reports|247f22974b3b399e5a22": [
     1,
     "Report fields are parsed before the source is hashed for the inventory and normalized records."
-  ],
-  "split-open|rapidtriage/artifacts/windows/system/wmi.py|collect_wmi_repository|c039e00a7e93b107824d": [
-    1,
-    "Candidate strings and pivots use a bounded prefix while the inventory and pivot records hash the full source separately."
   ]
 }

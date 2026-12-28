@@ -149,6 +149,15 @@ def native_evtx_chunk_header(chunk_blob: bytes, chunk_offset: int) -> dict[str, 
     }
 
 
+def evtx_chunk_record_count(header: Mapping[str, object]) -> int:
+    """How many records the header of a chunk states; 0 for an empty chunk and for identifiers no chunk can hold."""
+    first, last = int(str(header["first_event_record_identifier"])), int(str(header["last_event_record_identifier"]))
+    count = last - first + 1
+    # WHY: format: an empty chunk has 2^64-1 as both identifiers, and a record takes at least its header and its trailing size.
+    room = (EVTX_CHUNK_SIZE - EVTX_CHUNK_HEADER_SIZE) // (EVTX_RECORD_HEADER_SIZE + 4)
+    return count if last < 2**64 - 1 and 0 < count <= room else 0
+
+
 def native_evtx_chunk_integrity(chunk_blob: bytes, header: Mapping[str, object]) -> dict[str, object]:
     signature_valid = bool(header.get("signature_valid"))
     header_size = int(header.get("header_size") or 0)
@@ -310,8 +319,7 @@ def native_evtx_chunk_free_space_offset(chunk: bytes) -> int:
 def _corroborated_size(chunk: bytes, start: int, declared: int, walk_end: int) -> int:
     """Shorten a damaged record only when its footer and the next record agree on the boundary."""
     minimum = EVTX_RECORD_HEADER_SIZE + 4
-    # Even a one-byte overrun hides the next signature. Its start must precede
-    # the declared end, but the remaining signature bytes may extend beyond it.
+    # WHY: An overlapping signature can end past the declared byte range while starting inside it.
     stop = min(walk_end, start + declared + len(EVTX_RECORD_MAGIC) - 1)
     cursor = start + minimum
     while (hit := chunk.find(EVTX_RECORD_MAGIC, cursor, stop)) >= 0:

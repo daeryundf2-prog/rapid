@@ -6,6 +6,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import shutil
 import sys
 import tempfile
 import unittest
@@ -29,9 +30,9 @@ BSD2 = "Redistribution and use in source and binary forms, with or without\nmodi
 BSD3 = BSD2 + "\nNeither the name of the holder nor"
 
 
-def install(site: Path, name: str, metadata: str, files: dict[str, str]) -> None:
-    info = f"{name.replace('-', '_')}-1.0.dist-info"
-    entries = {f"{info}/METADATA": f"Metadata-Version: 2.4\nName: {name}\nVersion: 1.0\n{metadata}\n", **{
+def install(site: Path, name: str, metadata: str, files: dict[str, str], version: str = "1.0") -> None:
+    info = f"{name.replace('-', '_')}-{version}.dist-info"
+    entries = {f"{info}/METADATA": f"Metadata-Version: 2.4\nName: {name}\nVersion: {version}\n{metadata}\n", **{
         path.replace("INFO", info): text for path, text in files.items()
     }}
     for path, text in entries.items():
@@ -104,6 +105,54 @@ class ThirdPartyNoticesTests(unittest.TestCase):
         self.assertEqual({key: found[key] for key in ("two-clause", "three-clause", "psf")}, {"two-clause": "BSD-2-Clause", "three-clause": "BSD-3-Clause", "psf": "PSF-2.0"})
         self.assertEqual((code, json.loads(out)["problems"]), (1, ["bsd-without-text 1.0"]))
 
+    def install_with_sbom(self, name: str, components: list[dict[str, object]], binary: str = "x") -> None:
+        sbom = json.dumps({"components": components})
+        install(self.site, name, "License-Expression: MIT", {
+            "INFO/licenses/LICENSE": "MIT text", "INFO/sboms/inner.cdx.json": sbom, f"{name}/_native.pyd": binary,
+        })
+
+    def test_crates_inside_a_package_are_listed_with_their_texts(self) -> None:
+        known = next(row for row in json.loads(notices.DATA_FILE.read_text(encoding="utf-8"))["packages"] if row["ecosystem"] == "embedded")
+        crate = {"name": known["name"], "version": known["version"], "purl": f"pkg:cargo/{known['name']}@{known['version']}"}
+        self.install_with_sbom("holder", [crate])
+        code, out, _err = self.run_script("--json")
+        rows = [row for row in json.loads(out)["packages"] if row["ecosystem"] == "embedded"]
+        self.assertEqual((code, [(row["name"], row["version"], row["license"]) for row in rows]), (0, [(known["name"], known["version"], known["license"])]))
+        self.assertTrue(rows[0]["license_files"])
+        self.assertIn("들어 있는 곳: holder 1.0", self.output.read_text(encoding="utf-8"))
+
+    def test_a_crate_without_license_data_stops_the_release(self) -> None:
+        self.install_with_sbom("holder", [{"name": "unheard-of", "version": "9.9.9", "purl": "pkg:cargo/unheard-of@9.9.9"}])
+        code, out, _err = self.run_script("--json")
+        self.assertEqual((code, json.loads(out)["problems"]), (1, ["unheard-of 9.9.9"]))
+
+    def test_rust_code_without_a_crate_list_stops_the_release(self) -> None:
+        install(self.site, "opaque", "License-Expression: MIT", {"INFO/licenses/LICENSE": "MIT text", "opaque.pyd": "/rustc/0123/library"})
+        code, out, _err = self.run_script("--json")
+        self.assertEqual((code, json.loads(out)["problems"]), (1, ["opaque 1.0"]))
+
+    def test_another_version_of_a_package_with_cpp_libraries_stops_the_release(self) -> None:
+        for version, stopped in (("27.0.0", []), ("1.0", ["pyarrow 1.0"])):
+            install(self.site, "pyarrow", "License-Expression: Apache-2.0", {"INFO/licenses/LICENSE": "text"}, version)
+            _code, out, _err = self.run_script("--json")
+            self.assertEqual(json.loads(out)["problems"], stopped)
+            shutil.rmtree(self.site / f"pyarrow-{version}.dist-info")
+
+    def test_a_gpl_library_inside_a_package_stops_the_release_unless_the_build_left_it_out(self) -> None:
+        gpl = {"name": "libimagequant", "version": "4", "licenses": [{"license": {"id": "GPL-3.0-or-later"}}]}
+        self.install_with_sbom("pictures", [gpl])
+        self.assertEqual(self.run_script("--json")[0], 0)
+        self.install_with_sbom("pictures", [gpl], binary="HAVE_LIBIMAGEQUANT imagequant_version")
+        code, out, _err = self.run_script("--json")
+        self.assertEqual((code, json.loads(out)["problems"]), (1, ["pictures 1.0"]))
+        self.install_with_sbom("pictures", [{**gpl, "name": "another-library"}])
+        self.assertEqual(self.run_script("--json")[0], 1)
+
+    def test_the_notice_says_where_the_source_of_an_lgpl_library_is(self) -> None:
+        install(self.site, "lgpl-binding", "License-Expression: LGPL-3.0-or-later", {"binding.pyd": "x", "INFO/licenses/COPYING": "LGPL text"})
+        self.assertEqual(self.run_script()[0], 0)
+        self.assertIn("https://pypi.org/project/lgpl-binding/1.0/#files", self.output.read_text(encoding="utf-8"))
+
     def test_a_package_without_a_license_file_is_named(self) -> None:
         install(self.site, "textless", "License-Expression: MIT", {})
         code, out, err = self.run_script("--json")
@@ -150,6 +199,13 @@ class BundledLicenseDataTests(unittest.TestCase):
         packages = notices.bundled_packages(self.data)
         self.assertEqual([package.name for package in packages if package.problem or not all(text for _name, text in package.texts)], [])
         self.assertIn(notices.RUST_STD, {package.name for package in packages})
+
+    def test_crate_lists_written_by_hand_are_for_the_bundled_versions(self) -> None:
+        lock = (ROOT / "scripts" / "windows-bundle" / "requirements-cp312-win_amd64.txt").read_text(encoding="utf-8")
+        known = {(package.name, package.version) for package in notices.bundled_packages(self.data) if package.ecosystem == notices.EMBEDDED}
+        for (name, version), crates in (*notices.CRATES_WITHOUT_SBOM.items(), *notices.CPP_LIBRARIES.items()):
+            self.assertIn(f"{notices.canonicalize_name(name)}=={version} ", lock)
+            self.assertLessEqual(set(crates), known)
 
     def test_a_changed_version_is_reported_as_missing(self) -> None:
         entry = next(entry for entry in self.data["packages"] if entry["name"] == "react")

@@ -91,7 +91,7 @@ def iter_file_events(
     mft_path = str((root.parent if is_extraction_root(root.parent) else root) / "$MFT")
     candidates = payload.get("candidates", [])
     if stats is not None:
-        # WHY: the system and program files outside the selected categories would bury the events; the summary counts them.
+        # WHY: The timeline counts excluded evidence files separately so system events do not obscure selected categories.
         stats.unselected_files += len(payload.get("inventory") or ())
     for index, candidate in enumerate(candidates):
         if index % STAGE_CHECK_EVENTS == 0 and stage_tick("타임라인 만드는 중 · 파일", index, len(candidates)):

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import datetime as dt
 import hashlib
 import wave
 from collections.abc import Mapping, Sequence
@@ -9,6 +8,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from ...core.evidence_text import quote_path as quote
+from ...core.files.recorded_times import file_modified
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.hash_cache import compute_hashes_fresh
 from ...core.report_grade import validation_slot
@@ -686,7 +686,7 @@ def collect_media_transcript_sidecars(source_path: Path) -> list[dict[str, objec
                 "path": str(candidate),
                 "name": candidate.name,
                 "size": stat.st_size,
-                "modified_at": dt.datetime.fromtimestamp(stat.st_mtime, tz=dt.timezone.utc).isoformat(),
+                **file_modified(candidate, stat).fields("modified_at"),
                 "sha256": compute_hashes_fresh(candidate, algorithms=("sha256",))["sha256"] if stat.st_size <= 20 * 1024 * 1024 else "",
                 "preview": text[:MEDIA_TRANSCRIPT_PREVIEW_CHARS],
                 "cues": cues,

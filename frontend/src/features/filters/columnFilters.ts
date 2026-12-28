@@ -12,6 +12,7 @@
  */
 
 import type { ColumnFilter, GridRow } from "../../contracts/collection";
+import { type EvidenceNumber, evidenceNumberOf, isEvidenceNumber } from "../../utils/exactNumber";
 import {
   dateOnlyOf,
   parseInstant,
@@ -100,14 +101,9 @@ export function isValidBound(kind: ColumnFilterKind, op: ColumnFilter["op"], val
   return true;
 }
 
-function numericValue(raw: unknown): number | null {
-  if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
-  if (typeof raw === "string" && raw.trim() !== "") {
-    const text = raw.trim();
-    const n = /^0x[0-9a-f]+$/i.test(text) ? Number.parseInt(text, 16) : Number(text);
-    return Number.isFinite(n) ? n : null;
-  }
-  return null;
+function numericValue(raw: unknown): EvidenceNumber | null {
+  if (isEvidenceNumber(raw)) return raw;
+  return typeof raw === "string" ? evidenceNumberOf(raw) : null;
 }
 
 /** True when the row passes one column filter of `spec`. */
@@ -120,8 +116,8 @@ export function matchesColumnFilter(
   const kind = filterKindOf(spec);
   if (kind === "none") return true;
   if (kind === "number" && filter.op !== ":") {
-    const limit = Number(filter.value);
-    if (!Number.isFinite(limit)) return true; // malformed bound: ignored (the input shows why)
+    const limit = evidenceNumberOf(filter.value);
+    if (limit === null) return true; // malformed bound: ignored (the input shows why)
     const value = numericValue(spec.value(row));
     if (value === null) return spec.filterKeepsUnknown === true;
     return filter.op === ">" ? value >= limit : value <= limit;

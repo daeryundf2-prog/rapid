@@ -16,31 +16,35 @@ from ..e01 import (
     build_e01_operator_runbook,
     build_image_stage_control_contract,
 )
+from ..e01.damage_warnings import container_damage_notes, unchecked_damage_notes
 from ..input_root import InputRoot
 from ..virtual_disk import (
     VirtualDiskExtractionResult,
     build_virtual_disk_integrated_workflow_manifest,
 )
 from ..vsc import build_vsc_image_workflow_handoff
-from .plan import REASON_FILE_LIMIT, REASON_NO_SPACE
+from .plan import (
+    REASON_DAMAGED_IMAGE,
+    REASON_FILE_LIMIT,
+    REASON_IMAGE_PARTS,
+    REASON_NO_SPACE,
+)
 
 __all__ = [
     "build_completed_e01_workflow_status",
     "build_run_source_record",
     "extraction_left_out",
+    "image_is_whole",
 ]
 
 
 def image_recovered_root_manifest(image_result: object) -> Mapping[str, object]:
-    """The extraction manifest of an image result; a virtual disk's sits on its raw extraction."""
-    # WHY: hunt4 evidence — VirtualDiskExtractionResult has no recovered_root_manifest of its own, so reading it off
-    # the wrapper reported a VHD/VHDX/VMDK extraction as whole when files were left out for space or the file limit.
-    source = image_result.raw_result if isinstance(image_result, VirtualDiskExtractionResult) else image_result
-    return getattr(source, "recovered_root_manifest", None) or {}
+    recovery = getattr(image_result, "raw_result", image_result)
+    return getattr(recovery, "recovered_root_manifest", None) or {}
 
 
 def _extraction_stats(image_result: object) -> Mapping[str, object]:
-    return image_recovered_root_manifest(image_result).get("native_extraction_stats") or {}
+    return image_recovered_root_manifest(image_result).get("native_extraction_stats") or {}  # type: ignore[return-value]
 
 
 def files_left_out(image_result: object) -> int:
@@ -49,12 +53,35 @@ def files_left_out(image_result: object) -> int:
     return int(stats.get("disk_space_skips") or 0) + int(stats.get("truncated") or 0)
 
 
+def image_incomplete(image_result: object) -> bool:
+    """Whether files of the image set are missing or not whole, or its end is cut off."""
+    return bool(image_recovered_root_manifest(image_result).get("image_parts_problem") or getattr(image_result, "extraction_notes", ()))
+
+
 def extraction_left_out(image_result: object) -> str | None:
-    """Why files of the image are missing from its extracted copy, ``None`` when the copy is whole."""
+    """Why files of the image, or parts of them, are missing from its extracted copy, ``None`` when the copy is whole."""
+    if image_incomplete(image_result):
+        return REASON_IMAGE_PARTS
     stats = _extraction_stats(image_result)
     if stats.get("disk_space_skips"):
         return REASON_NO_SPACE
-    return REASON_FILE_LIMIT if stats.get("truncated") else None
+    if stats.get("truncated"):
+        return REASON_FILE_LIMIT
+    return REASON_DAMAGED_IMAGE if _holds_damage(image_result) else None
+
+
+def image_is_whole(image_result: object) -> bool:
+    """Whether nothing is known to be missing or damaged in the image, so that what reads as empty is empty."""
+    return not image_incomplete(image_result) and not _holds_damage(image_result)
+
+
+def _holds_damage(image_result: object) -> bool:
+    damage = _container_damage(image_result)
+    return bool(damage.get("damaged_sector_count") or damage.get("acquisition_error_sector_count"))
+
+
+def _container_damage(image_result: object) -> Mapping[str, object]:
+    return (getattr(image_result, "recovered_root_manifest", None) or {}).get("container_damage") or {}
 
 
 def build_run_source_record(
@@ -73,6 +100,14 @@ def build_run_source_record(
             "source_path": input_root.source_path,
             "analysis_root": str(input_root.root_path),
         }
+    record = _image_source_record(image_result, outputs)
+    return {**record, "image_parts_missing": True} if image_incomplete(image_result) else record
+
+
+def _image_source_record(
+    image_result: E01ExtractionResult | DiskImageExtractionResult | ArchiveImageExtractionResult | VirtualDiskExtractionResult,
+    outputs: Mapping[str, Path] | None,
+) -> dict[str, object]:
     if isinstance(image_result, DiskImageExtractionResult):
         return {
             "type": "raw-image",
@@ -130,6 +165,7 @@ def build_run_source_record(
             "stage_dir": str(image_result.stage_dir),
             "tool": image_result.tool,
             "extraction_status": image_result.extraction_status,
+            "extraction_notes": list(image_result.extraction_notes),
             "warnings": list(image_result.warnings),
             "source_integrity": image_result.source_integrity,
             "commercial_grade_ready": image_result.commercial_grade_ready,
@@ -180,7 +216,11 @@ def build_run_source_record(
         "command_history_count": len(image_result.command_history),
         "source_integrity": image_result.source_integrity,
         "extraction_left_out": files_left_out(image_result),
-        "extraction_notes": list((image_result.recovered_root_manifest or {}).get("extraction_notes_ko") or ()),
+        "damage_notes": container_damage_notes(_container_damage(image_result)),
+        "extraction_notes": [
+            *unchecked_damage_notes(_container_damage(image_result)),
+            *((image_result.recovered_root_manifest or {}).get("extraction_notes_ko") or ()),
+        ],
         "extraction_reading_notes": list((image_result.recovered_root_manifest or {}).get("extraction_reading_notes_ko") or ()),
         "recovered_root_manifest": image_result.recovered_root_manifest,
         "resume_status": image_result.resume_status,

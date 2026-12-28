@@ -15,9 +15,17 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from ...core.collector_errors import PARSER_ERROR_REASONS, REASON_LABELS_KO
-from ...core.evidence_display import EvidenceDisplay
+from ...core.collector_errors import (
+    PARSER_ERROR_REASONS,
+    REASON_LABELS_KO,
+    REASON_LOCKED,
+    REASON_PERMISSION,
+    without_exception,
+)
+from ...core.evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay
+from ...core.evidence_state import mixed_evidence
 from ...core.jobs import RunJob, RunJobStore
+from ...core.merged_results import MERGED_RESULT_NOTICE
 from ...core.moved_run import evidence_locator
 from ...core.report_codes import message_sentences
 from ...core.report_disclosures import (
@@ -26,7 +34,6 @@ from ...core.report_disclosures import (
     collect_disclosures,
     failure_checks,
     grouped_lines,
-    unread_files,
 )
 from ...core.report_evidence import evidence_timezone
 from ...core.report_text import (
@@ -37,10 +44,17 @@ from ...core.report_text import (
     parser_error_text,
     step_label,
 )
+from ...core.run_summary_file import OUTPUTS_LEFT_OUT
+from .earlier_decisions import earlier_decision_count
 from .helpers import allowed_source_roots, get_job, get_output_path
 from .tree import read_output_key
 from .unanalyzed import build_unanalyzed_summary
-from .unread_outputs import unread_output_message, unread_output_step, unread_outputs
+from .unread_outputs import (
+    has_rows,
+    unread_output_message,
+    unread_output_step,
+    unread_outputs,
+)
 
 PROBLEM_PREVIEW_LIMIT = 20
 PROBLEM_MAX_LIMIT = 5000
@@ -49,6 +63,10 @@ LEVEL_RANK = {"error": 0, "warning": 1, "notice": 2}
 PARSER_CHECK = "parser-errors-"
 _RESTATED = re.compile(r"(?:누락 위험 점검|무응답 실패 점검)|파서 오류 \d+건")
 _UNFINISHED = ("끝까지 처리하지 못했습니다", "처리하지 못했습니다")
+
+
+_REFUSED = frozenset({REASON_LOCKED, REASON_PERMISSION})
+_KOREAN = re.compile("[가-힣]")
 
 
 def _level(value: object) -> str:
@@ -60,17 +78,19 @@ def _level(value: object) -> str:
 WARNING_REASONS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
     ("row-truncated", "긴 값의 일부만 저장", re.compile(r"행 단위 절단")),
     ("preview-truncated", "화면용 미리보기만 줄임", re.compile(r"미리보기 절단")),
+    ("records-not-read", "일부만 읽어 빠진 기록이 있음", re.compile(r"일부만 읽음|앞부분의 기록만 읽음")),
     ("cap-truncated", "상한까지만 읽음", re.compile(r"상한/절단 적용|truncat", re.IGNORECASE)),
     ("size-cap", "크기 상한을 넘은 문서", re.compile(r"크기 상한 초과|too-large")),
     ("binary-rejected", "글자가 아닌 내용의 문서", re.compile(r"비인쇄 문자|binary-rejected")),
     ("file-count-cap", "파일 수 상한", re.compile(r"파일 수 상한|미선별")),
 )
 FIXED_REASONS = {
+    "merged-result": "다시 처리해야 하는 예전 결과",
     "parser-error": "파서 오류",
     "step-failed": "실패한 단계",
     "step-skipped": "실행하지 않은 처리",
     "silent-failure": "놓친 기록이 있을 수 있음",
-    "path-unreadable": "읽지 못한 폴더·파일",
+    "earlier-decisions": "다시 확인할 이전 판정",
     "limit": "결과에 영향을 주는 한계",
     "reading-note": "결과를 읽을 때 알아 둘 점",
     "no-rows": "확인했으나 기록이 없는 항목",
@@ -156,6 +176,9 @@ def summary_problem_items(summary: Mapping[str, object]) -> list[dict[str, Any]]
     found = collect_disclosures(summary)
     unread = {str(step.get("name")) for step in _rows(summary.get("steps")) if step.get("parser_error_count")}
     items = [*_failed_step_items(summary, unread), *_unsaid_warnings(summary)]
+    if left_out := [name for name in summary.get(OUTPUTS_LEFT_OUT) or () if not has_rows(str(name))]:  # type: ignore[attr-defined]
+        names = ", ".join(map(str, left_out))
+        items.append(_item("output-unreadable", "error", f"실행 요약이 결과 폴더 밖의 파일을 가리켜 열지 않은 결과: {names}", source="output"))
     for check in failure_checks(summary):
         level = _level(check.get("level"))
         kind = str(check.get("id") or "").removeprefix(PARSER_CHECK)
@@ -166,18 +189,14 @@ def summary_problem_items(summary: Mapping[str, object]) -> list[dict[str, Any]]
         items.append(_item("silent-failure", level, message_text(check.get("message")) + (f" ({detail})" if detail else ""), source="silent_failure"))
     failed = {item["step"] for item in items if item["reason_id"] == "step-failed"}
     items += [
-        _item("limit", "warning", finding.text, step=finding.step)
+        _item("merged-result" if finding.text == MERGED_RESULT_NOTICE else "limit", "warning", finding.text, step=finding.step)
         for finding in found.affecting
         if not (finding.step in unread and _RESTATED.match(finding.text) or finding.step in failed and finding.text.startswith(_UNFINISHED))
     ]
     if found.recorded and not evidence_timezone(summary):
         items.append(_item("limit", "warning", "증거에 설정된 시간대를 확인하지 못했습니다. 화면의 시각은 UTC로 저장한 값을 고른 시간대로 바꾼 것입니다."))
-    disclosures = summary.get("disclosures")
-    display = EvidenceDisplay.for_run(summary)
-    items += [
-        _item("path-unreadable", "warning", f"{display.show(path)}: {message_text(why) if why else '열지 못했습니다'}", step="files")
-        for path, why in (unread_files(disclosures)[1].items() if isinstance(disclosures, Mapping) else ())
-    ]
+    if mixed := mixed_evidence(summary):
+        items.append(_item("limit", "warning", f"{mixed}."))
     items += [_item("reading-note", "notice", text) for text in _reading_notes(summary, found.reading, found.idle_tools)]
     items += [_item("step-skipped", "notice", line) for line in grouped_lines(found.left_out)]
     if found.absent:
@@ -185,6 +204,17 @@ def summary_problem_items(summary: Mapping[str, object]) -> list[dict[str, Any]]
     # WHY: the timeline codes are the artifact types behind a count that the limits already state.
     items += [_item("internal-code", "notice", code.text, step=code.step) for code in found.codes if code.step != "timeline"]
     return items
+
+
+def _beside_parser_errors(summary: Mapping[str, object]) -> list[dict[str, Any]]:
+    """:func:`summary_problem_items` without the step notes on single evidence files: ``parser_errors`` holds the same sentences."""
+    unread = {str(step.get("name")) for step in _rows(summary.get("steps")) if step.get("parser_error_count")}
+    named = f"{EvidenceDisplay.for_run(summary).evidence}{EVIDENCE_SEPARATOR}"
+    return [
+        item
+        for item in summary_problem_items(summary)
+        if not (item["reason_id"] == "limit" and item["step"] in unread and item["message"].startswith(named) and " — " in item["message"])
+    ]
 
 
 def _reading_notes(summary: Mapping[str, object], reading: list[str], idle_tools: list[str]) -> Iterator[str]:
@@ -217,7 +247,7 @@ def problem_level_counts(summary: Mapping[str, object]) -> dict[str, int]:
 
     An output that was lost after the run is therefore only in the problem list."""
     counts = {"error": 0, "warning": 0}
-    for item in summary_problem_items(summary):
+    for item in _beside_parser_errors(summary):
         if item["level"] in counts:
             counts[item["level"]] += item["count"]
     counts["error"] += sum(
@@ -255,10 +285,13 @@ def _parser_error_items(
         for error in errors:
             named = isinstance(error, Mapping)
             shown = {**error, "path": display.show(str(error["path"]))} if named and error.get("path") else error
-            message = error if isinstance(error, str) else parser_error_text(shown) or json.dumps(error, ensure_ascii=False)
+            if named and error.get("reason") in _REFUSED and not _KOREAN.search(str(error.get("message") or "")):
+                # WHY: provenance: such a message is that of the system, which gives a file in use as one without permission.
+                shown = {**shown, "message": f"{REASON_LABELS_KO[error['reason']]}."}
+            message = error if isinstance(error, str) else without_exception(parser_error_text(shown)) or json.dumps(error, ensure_ascii=False)
             reason_id = PARSER_ERROR_REASON_IDS.get(str(error.get("reason")), "parser-error") if named else "parser-error"
             omitted = error.get("truncated_row_errors") if named else None
-            yield _item(reason_id, "error", message_text(message, step=step), step=step, source="parser_error", count=1 + int(omitted or 0))
+            yield _item(reason_id, "error", display.show_in(message_text(message, step=step)), step=step, source="parser_error", count=1 + int(omitted or 0))
 
 
 def collect_problem_items(store: RunJobStore, run_id: str, job: RunJob) -> list[dict[str, Any]]:
@@ -278,12 +311,25 @@ def collect_problem_items(store: RunJobStore, run_id: str, job: RunJob) -> list[
             for name, reason in unread.items()
         ),
         *_parser_error_items(store, run_id, summary, unread),
-        *summary_problem_items(summary),
+        *_beside_parser_errors(summary),
+        *_earlier_decision_items(store, run_id),
     ]
+
+
+def _earlier_decision_items(store: RunJobStore, run_id: str) -> list[dict[str, Any]]:
+    waiting = earlier_decision_count(store, run_id)
+    if not waiting:
+        return []
+    message = (
+        f"이전 결과에서 한 판정, 메모, 북마크 {waiting}건은 지금 결과의 행에 붙이지 않았습니다. "
+        "보고 화면의 '다시 확인할 이전 판정'에서 이유를 보고 지금 행을 확인하세요."
+    )
+    return [_item("earlier-decisions", "warning", message, count=waiting)]
 
 
 def group_problems(items: list[dict[str, Any]], *, limit: int) -> list[dict[str, Any]]:
     groups: dict[str, dict[str, Any]] = {}
+    steps_of: dict[tuple[str, str], list[str]] = {}
     for item in items:
         reason_id = str(item["reason_id"])
         group = groups.setdefault(
@@ -296,11 +342,21 @@ def group_problems(items: list[dict[str, Any]], *, limit: int) -> list[dict[str,
             group["level"] = item["level"]
         if item["step"] and item["step"] not in group["steps"]:
             group["steps"].append(item["step"])
+        # WHY: provenance: a folder or file that several collectors read is one loss, which each of them reports.
+        steps = steps_of.setdefault((reason_id, item["message"]), [])
+        steps.append(item["step"])
+        if len(steps) > 1:
+            continue
         if len(group["items"]) < limit:
             shown = {key: item[key] for key in ("source", "step", "level", "message")}
             group["items"].append({**shown, "step_label": step_label(item["step"])})
         else:
             group["more"] = True
+    for group in groups.values():
+        for shown in group["items"]:
+            others = len(set(steps_of[group["reason_id"], shown["message"]])) - 1
+            if others:
+                shown["step_label"] += f" 외 {others}개"
     return sorted(
         groups.values(),
         key=lambda g: (LEVEL_RANK.get(str(g["level"]), 3), -int(g["count"]), str(g["reason_id"])),

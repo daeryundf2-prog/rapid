@@ -289,7 +289,7 @@ class CaseMemorySchemaTests(unittest.TestCase):
 
 
 class CaseMemoryReplayTests(unittest.TestCase):
-    def test_replay_relinks_moved_rows_and_leaves_missing_ones_unresolved(self) -> None:
+    def test_replay_relinks_moved_rows_and_lists_a_note_with_a_missing_one(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)
             selection = base / "selection"
@@ -324,8 +324,12 @@ class CaseMemoryReplayTests(unittest.TestCase):
                     assert target is not None
                     sources.append(MemorySource(collection="files", kind="", locator=locator, target_type=target[0],
                                                 target_id=target[1], row_sha256=source_row_sha256(files["candidates"][ordinal])))
-                (note,) = write_entries(
-                    connection, case_id, [MemoryDraft(kind="fact", text="두 파일", claim_level="observed", sources=sources)],
+                both, note = write_entries(
+                    connection, case_id,
+                    [
+                        MemoryDraft(kind="fact", text="두 파일", claim_level="observed", sources=sources),
+                        MemoryDraft(kind="fact", text="한 파일", claim_level="observed", sources=sources[1:]),
+                    ],
                     author="agent:bot@kim",
                 )
                 write_entries(connection, case_id, [MemoryDraft(kind="hypothesis", text="철회될 가설", claim_level="heuristic")],
@@ -339,21 +343,21 @@ class CaseMemoryReplayTests(unittest.TestCase):
                 original_output=original, recorded_output_dir=str(original), recorded_root=str(selection),
                 replay_output=replay, replay_summary=replay_summary,
             )
-            self.assertEqual(record["summary"]["case_memory"], {"found": 1, "carried": 1, "not_carried": 0})
-            (carried,) = record["case_memory"]
+            self.assertEqual(record["summary"]["case_memory"], {"found": 2, "carried": 1, "not_carried": 1})
+            left, carried = record["case_memory"]
+            self.assertEqual((left["citation_id"], left["note"], left["reason"]), (both["citation_id"], "두 파일", "row-changed"))
             self.assertEqual(carried["citation_id"], note["citation_id"])
             with target_db.connect() as connection:
                 (entry,) = list_entries(connection, run_case_id(replay))
                 got = get_entry(connection, run_case_id(replay), str(entry["citation_id"]))
-            self.assertEqual((got["author"], got["text"], got["kind"]), ("agent:bot@kim", "두 파일", "fact"))
-            unresolved, relinked = got["sources"]
-            self.assertEqual((unresolved["target_type"], unresolved["locator"]), (UNRESOLVED_TARGET, f"/candidates/{first}"))
+            self.assertEqual((got["author"], got["text"], got["kind"]), ("agent:bot@kim", "한 파일", "fact"))
+            (relinked,) = got["sources"]
             self.assertEqual(relinked["locator"], "/candidates/0")
             self.assertEqual(relinked["row_sha256"], source_row_sha256(moved[0]))
             actions = [event["action"] for event in got["events"]]
             self.assertEqual(actions, ["created", "source-relinked"])
             statuses = {item["status"] for item in got["events"][1]["payload"]["sources"]}
-            self.assertEqual(statuses, {"unresolved", "relinked"})
+            self.assertEqual(statuses, {"relinked"})
             self.assertEqual(got["events"][0]["payload"]["carried_from"]["citation_id"], note["citation_id"])
 
 

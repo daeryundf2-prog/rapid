@@ -15,7 +15,7 @@ from .provider import WindowsSystemArtifactsProvider
 from .remote_control import (
     REMOTE_CONTROL_PRODUCTS,
     REMOTE_CONTROL_SCAN_LIMIT,
-    remote_control_product_for_path,
+    remote_control_product,
     remote_control_risk_flags,
     remote_control_session_profile,
     teamviewer_connection_sessions,
@@ -87,7 +87,7 @@ __all__ = [
     "parse_setupapi_usb_entries",
     "preview_text",
     "read_prefix",
-    "remote_control_product_for_path",
+    "remote_control_product",
     "remote_control_risk_flags",
     "remote_control_session_profile",
     "sqlite_normalized_timeline_samples",

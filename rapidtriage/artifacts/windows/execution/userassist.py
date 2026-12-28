@@ -210,8 +210,7 @@ def decode_userassist_schema_native(hive: object) -> tuple[list[dict[str, object
     rows: list[dict[str, object]] = []
     base = hive.open_key(r"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist")  # type: ignore[attr-defined]
     if base is None:
-        # A partial hive can start at Explorer, but an unrelated application's
-        # key of the same name is not an execution history.
+        # WHY: A partial hive can start at Explorer. Other applications use similar keys for unrelated artifacts.
         base = hive.open_key(r"Explorer\UserAssist")
         if base is None:
             root = hive.open_key("")

@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ....core.evidence_volumes import windows_volumes
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ..._coverage import isolated_rows
 from ..._shared import read_prefix
@@ -14,7 +15,6 @@ from .values import (
     APPDATA_ROAMING,
     MAX_KEY_FILE_BYTES,
     base_details,
-    file_mtime,
     file_size,
     folder_entries,
     make_record,
@@ -113,7 +113,7 @@ def _startup_folder_rows(folder: Path, scope: str, user: str, provider: str) -> 
             "enabled": None,
             "state_label": "레지스트리 StartupApproved\\StartupFolder에서 확인",
             "file_size": file_size(path),
-            "source_file_mtime": file_mtime(path),
+            **file_modified(path).fields("source_file_mtime"),
         }
         timestamp = ""
         timestamp_kind = ""

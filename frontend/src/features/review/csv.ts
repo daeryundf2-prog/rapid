@@ -104,6 +104,11 @@ function extraText(extra: NonNullable<ColumnSpec["exportExtras"]>[number], row: 
   }
 }
 
+function exportHeading(column: ColumnSpec, rows: readonly GridRow[]): string {
+  const note = column.headerNote?.(rows);
+  return note ? `${column.header} (${note})` : column.header;
+}
+
 /** The CSV document (BOM + header + one CRLF line per row). */
 export function buildSelectionCsv(
   rows: readonly GridRow[],
@@ -117,7 +122,7 @@ export function buildSelectionCsv(
     )
     .filter((column) => !reserved.has(column.header));
   const middleHeaders = middle.flatMap((column) => [
-    column.header,
+    exportHeading(column, rows),
     ...(column.exportExtras ?? []).map((extra) => extra.header),
   ]);
   const header = [...LEADING_HEADERS, ...middleHeaders, ...TRAILING_HEADERS];

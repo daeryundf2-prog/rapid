@@ -16,8 +16,9 @@ import { viewerTargetKey } from "../../../app/viewerBridge";
 import { getCommandContext, runCommand } from "../../../commands/registry";
 import { noScopeReason, reviewScope } from "../../../commands/verdict";
 import { type Command, KEY_MAP } from "../../../contracts/command";
-import { encodeRowRef } from "../../../contracts/rowRef";
+import { encodeRowRef, sameEvidenceRow } from "../../../contracts/rowRef";
 import { NO_VIEWER_REASON, parseHash, stageHasViewer, stageOf } from "../../../router";
+import { currentRun } from "../../../state/slices/runs";
 import { useAppStore } from "../../../state/store";
 import { currentTimezone } from "../../grid/columns/common";
 import { useJudgeCursor } from "../../review/judgeCursor";
@@ -89,6 +90,7 @@ function scopeField(): Pick<PopoutState, "scope"> {
 
 function stateMessage(): PopoutState {
   const s = useAppStore.getState();
+  const run = currentRun(s);
   return {
     type: "state",
     target: s.viewerTarget,
@@ -99,6 +101,7 @@ function stateMessage(): PopoutState {
     ...(s.route.q ? { q: s.route.q } : {}),
     runId: s.route.runId,
     ...(s.route.runId ? { outputs: outputsIdField(s.route.runId) } : {}),
+    ...(run ? { run } : {}),
     ...scopeField(),
   };
 }
@@ -107,14 +110,21 @@ function stateKey(message: PopoutState): string {
   return JSON.stringify([
     viewerTargetKey(message.target),
     message.row ? encodeRowRef(message.row.ref) : "",
+    // WHY: evidence: the viewer window shows the verdict of this row, so any change of it has to be sent.
     message.row?.reviewStatus ?? "",
-    message.row?.tags ?? [],
+    message.row?.tags ?? "",
+    message.row?.fields.includeInReport ?? "",
+    message.row?.fields.note ?? "",
+    // WHY: the stored verdict follows the key press: it says who gave the verdict, when, and how often it changed.
+    message.row?.fields.reviewMark ?? "",
+    message.row?.fields.markVersion ?? "",
     message.mode ?? "",
     message.tz,
     message.theme,
     message.q ?? "",
     message.runId,
     message.outputs?.outputs_id ?? "",
+    message.run?.file_times_recorded ?? "",
     message.scope ?? "",
   ]);
 }
@@ -188,7 +198,7 @@ function onMessage(data: unknown): void {
       const sameRow =
         current !== null &&
         target !== null &&
-        encodeRowRef(current.ref) === encodeRowRef(target.ref) &&
+        sameEvidenceRow(current.ref, target.ref) &&
         current.runId === target.runId;
       app.setViewerTarget(target, { row: sameRow ? app.viewerRow : message.row });
       return;

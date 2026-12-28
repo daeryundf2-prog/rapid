@@ -25,7 +25,6 @@ from .categories import (
 )
 from .duplicate_groups import DEDUPLICATE_CONTENT_GAP_ID, build_duplicate_content_groups
 from .duplicate_report import (
-    bind_fuzzy_comparison_coverage,
     build_duplicate_content_manifest,
     duplicate_content_core_accuracy_gates,
     duplicate_detection_assessment,
@@ -70,7 +69,7 @@ from .output_dirs import (
     unregister_run_output_dir,
     unregister_tool_output_dir,
 )
-from .scan import run_files_scan, scan_file_candidates
+from .scan import run_files_scan, scan_file_candidates, unopened_folders
 from .scan_filters import (
     FileScanError,
     normalize_categories,
@@ -119,7 +118,6 @@ __all__ = [
     "_walk_evidence_paths",
     "apply_file_signature_profile",
     "apply_listing_times",
-    "bind_fuzzy_comparison_coverage",
     "build_duplicate_content_groups",
     "build_duplicate_content_manifest",
     "build_file_candidate",
@@ -160,6 +158,7 @@ __all__ = [
     "run_files_scan",
     "scan_file_candidates",
     "sorted_evidence_files",
+    "unopened_folders",
     "unregister_run_output_dir",
     "unregister_tool_output_dir",
 ]

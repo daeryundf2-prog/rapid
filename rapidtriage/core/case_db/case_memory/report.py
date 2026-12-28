@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping
 
 from ...report_markdown import markdown_code, markdown_text
 from ...report_text import REVIEW_LABELS, label
+from ..earlier_decisions import confirmed_rows, earlier_decisions, not_attached
 from .drafts import CLAIM_LABELS, KIND_LABELS, UNRESOLVED_TARGET
 from .reads import (
     _entries,
@@ -28,19 +29,32 @@ RowCheck = Callable[[Mapping[str, object]], Mapping[str, object]]
 
 
 def case_memory_report(
-    connection: sqlite3.Connection, case_id: str, *, check_row: RowCheck | None = None
+    connection: sqlite3.Connection, case_id: str, *, check_row: RowCheck | None = None, present: int | None = None,
+    locate: Callable[[str, str], Mapping[str, object] | None] | None = None,
 ) -> dict[str, object]:
     """The report appendix data: active and done entries, closed ones only counted, warnings.
 
     ``check_row(source)`` re-reads a cited row (``{status: ok|hash-mismatch|row-missing|unresolved}``);
-    without it the DB can still report changed verdicts and unresolved replay sources.
+    without it the DB can still report changed verdicts and unresolved replay sources. ``present`` is the import that read
+    the present results, and ``locate(target_type, target_id)`` gives the place of a row in them: a run in another mode puts
+    the row of a note at another one.
     """
     _with_row_factory(connection)
     entries = _entries(connection, case_id) if memory_tables_present(connection) else []
     shown = [entry for entry in entries if entry["state"] in ("active", "done")]
+    # WHY: evidence: a note whose cited row was read from evidence that is not proven the same waits for the examiner.
+    apart = not_attached(connection, case_id, present) if any(entry["sources"] for entry in shown) else set()
+    waiting = [entry for entry in shown if any((source["target_type"], source["target_id"]) in apart for source in entry["sources"])]  # type: ignore[union-attr]
+    listed = {(item.target_type, item.target_id) for item in earlier_decisions(connection, case_id, present)} if waiting else set()
+    aside = [entry for entry in waiting if not any((source["target_type"], source["target_id"]) in listed for source in entry["sources"])]  # type: ignore[union-attr]
+    shown = [entry for entry in shown if entry not in waiting]
     warnings: list[dict[str, object]] = []
+    confirmed = confirmed_rows(connection, case_id)
     for entry in shown:
         for source in entry["sources"]:  # type: ignore[union-attr]
+            target = (str(source["target_type"]), str(source["target_id"]))
+            if locate is not None and (place := locate(target[0], confirmed.get(target, target[1]))) is not None:
+                source.update({key: place.get(key) or "" for key in ("collection", "kind", "locator")})
             verdict = current_verdict(connection, case_id, str(source["target_type"]), str(source["target_id"]))
             source["verdict_now"] = verdict
             if _verdict_changed(source, verdict):
@@ -59,6 +73,8 @@ def case_memory_report(
                 warnings.append({"citation_id": entry["citation_id"], "locator": source["locator"], "type": str(checked.get("status"))})
     return {
         "entries": shown,
+        "not_attached_count": len(waiting) - len(aside),
+        "set_aside_count": len(aside),
         "closed_counts": {
             "superseded": sum(1 for entry in entries if entry["state"] == "superseded"),
             "withdrawn": sum(1 for entry in entries if entry["state"] == "withdrawn"),
@@ -105,6 +121,10 @@ def case_memory_markdown(report: Mapping[str, object]) -> str:
         "(감사 기록에는 남아 있습니다).",
         "",
     ]
+    if apart := int(report.get("not_attached_count") or 0):  # type: ignore[call-overload]
+        lines.extend([f"이전 결과의 행을 근거로 한 메모 {apart}건은 같은 증거라는 것이 확인되지 않아 싣지 않았습니다. '다시 확인할 이전 판정'에 있습니다.", ""])
+    if aside := int(report.get("set_aside_count") or 0):  # type: ignore[call-overload]
+        lines.extend([f"이전 결과의 행을 근거로 한 메모 {aside}건은 분석관이 목록에서 빼 싣지 않았습니다.", ""])
     warnings = list(report.get("warnings") or [])  # type: ignore[call-overload]
     if warnings:
         lines.extend(["### 경고", ""])

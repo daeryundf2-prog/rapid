@@ -25,7 +25,7 @@ from ...core.zip_names import zip_entry_name
 from .._coverage import empty_source_record, failed_source_record
 from ..email_pst import collect_outlook_container, msg_records
 from .constants import PROVIDER_NAME
-from .sources import emlx_message_rows, mbox_rows, message_rows
+from .sources import emlx_message_rows, file_message_rows, mbox_rows
 
 ZIP_MAIL_SUFFIXES = {".eml", ".emlx", ".mbox"} | MSG_SUFFIXES | MAILBOX_SUFFIXES
 _READ_CHUNK = 1024 * 1024
@@ -149,7 +149,7 @@ def _member_rows(
             elif suffix == ".emlx":
                 yield from emlx_message_rows(held, hashes, data, extra_details=member)
             else:
-                yield from message_rows(held, hashes, 0, data, source_format="eml", extra_details=member)
+                yield from file_message_rows(held, hashes, data, source_format="eml", extra_details=member)
             return
     except ZIP_MEMBER_ERRORS as exc:
         reason = f"{type(exc).__name__}: {exc}"

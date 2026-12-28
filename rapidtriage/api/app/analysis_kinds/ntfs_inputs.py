@@ -1,4 +1,4 @@
-"""``ntfs-meta`` options and input checks: image, raw $MFT, sibling $LogFile / $Boot."""
+"""``ntfs-meta`` options and input checks: image, raw $MFT, raw $LogFile, sibling $LogFile / $Boot."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import Field
 
+from ....core.ntfs_logfile import is_logfile
 from ..analyses import RunScope
 from .base import _Options
 
@@ -33,13 +34,15 @@ class NtfsMetaOptions(_Options):
     # (``None``): detected -- a file whose offset 0 holds a FILE record header
     # with a 1024/2048/4096 allocated size that divides the file size is a $MFT.
     # The stored options always carry the resolved value.
-    source: Literal["image", "mft"] | None = None
+    source: Literal["image", "mft", "logfile"] | None = None
+    """``logfile``: ``image_path`` is an already-extracted $LogFile without its $MFT."""
     # R3 §3.3: $SI/$FN timestamp-mismatch rows and $LogFile transaction rows.
     timestamp_mismatch: bool = True
     logfile: bool = True
     # Already-extracted $LogFile (``source="mft"``); a sibling of the $MFT named
     # ``$LogFile`` / ``LogFile.bin`` is picked up when omitted.
     logfile_path: str | None = None
+    """The input itself (``source="logfile"``) when no ``image_path`` is given and the run's own source is a folder."""
     # R6 S2: already-extracted $Boot (``source="mft"``); a sibling of the $MFT named
     # ``$Boot`` / ``Boot.bin`` / ``$Boot.bin`` is picked up when omitted.
     boot_path: str | None = None
@@ -61,6 +64,14 @@ def raw_mft_record_size(path: Path) -> int | None:
     return allocated
 
 
+def raw_logfile(path: Path) -> bool:
+    """Whether ``path`` is an extracted $LogFile: by its first pages, or by its name when they are damaged."""
+    try:
+        return is_logfile(path) or path.name.lower() == LOGFILE_SIBLING_NAMES[0].lower()
+    except OSError:
+        return False
+
+
 def prepare_ntfs_meta(options: NtfsMetaOptions, scope: RunScope) -> dict[str, object]:
     payload = options.model_dump()
     if options.image_path:
@@ -68,15 +79,20 @@ def prepare_ntfs_meta(options: NtfsMetaOptions, scope: RunScope) -> dict[str, ob
         if not image.is_file():
             raise HTTPException(
                 status_code=400,
-                detail=f"지정한 image_path가 파일이 아닙니다: {image}. 디스크 이미지(E01/raw) 또는 추출한 $MFT 파일을 지정하세요",
+                detail=f"지정한 image_path가 파일이 아닙니다: {image}. 디스크 이미지(E01/raw) 또는 추출한 $MFT, $LogFile 파일을 지정하세요",
             )
     else:
         image = scope.source_path()
+        if options.logfile_path and (image is None or not image.is_file()):
+            image = scope.resolve_input_path(options.logfile_path, label="$LogFile")
+            if not image.is_file():
+                raise HTTPException(status_code=400, detail=f"지정한 logfile_path가 파일이 아닙니다: {image}")
+            options = options.model_copy(update={"source": "logfile"})
         if image is None or not image.is_file():
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    "NTFS 메타 분석에는 디스크 이미지(E01/raw) 또는 추출한 $MFT 파일이 필요합니다. "
+                    "NTFS 메타 분석에는 디스크 이미지(E01/raw) 또는 추출한 $MFT, $LogFile 파일이 필요합니다. "
                     f"이 처리 작업의 소스는 파일이 아닙니다: {image}. image_path 옵션으로 파일을 지정하세요"
                 ),
             )
@@ -89,9 +105,13 @@ def prepare_ntfs_meta(options: NtfsMetaOptions, scope: RunScope) -> dict[str, ob
                 "파일 크기가 레코드 크기(1024/2048/4096바이트)의 배수가 아닙니다"
             ),
         )
+    if options.source == "logfile" and not raw_logfile(image):
+        raise HTTPException(status_code=400, detail=f"$LogFile로 읽을 수 없습니다: {image}. 재시작 페이지 서명(RSTR)이 없습니다")
     payload["image_path"] = str(image)
-    payload["source"] = options.source or ("mft" if detected else "image")
-    if options.logfile_path:
+    payload["source"] = options.source or ("mft" if detected else "logfile" if raw_logfile(image) else "image")
+    if payload["source"] == "logfile":
+        payload["logfile_path"], payload["logfile"] = str(image), True
+    elif options.logfile_path:
         logfile = scope.resolve_input_path(options.logfile_path, label="$LogFile")
         if not logfile.is_file():
             raise HTTPException(status_code=400, detail=f"지정한 logfile_path가 파일이 아닙니다: {logfile}")
@@ -103,7 +123,7 @@ def prepare_ntfs_meta(options: NtfsMetaOptions, scope: RunScope) -> dict[str, ob
         if not boot.is_file():
             raise HTTPException(status_code=400, detail=f"지정한 boot_path가 파일이 아닙니다: {boot}")
         payload["boot_path"] = str(boot)
-    elif payload["source"] == "mft":
+    elif payload["source"] in ("mft", "logfile"):
         payload["boot_path"] = _sibling_logfile(image, scope, names=BOOT_SIBLING_NAMES, label="$Boot")
     return payload
 

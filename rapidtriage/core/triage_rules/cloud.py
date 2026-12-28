@@ -319,7 +319,7 @@ class BulkUpload(Rule):
         min_bytes = float(self.param("min_bytes", 500_000_000))
         for (client, account), raw in self.items.items():
             items = sorted(raw, key=lambda item: (item[0], item[1]))
-            # Decreasing sizes by row index. Only the head counts toward the sum.
+            # WHY: Only the largest artifact sizes contribute to the sum.
             in_window: dict[str, deque[int]] = defaultdict(deque)
             left, total, structured, flagged_upto = 0, 0.0, 0, -1
             for right, (moment, _ref, size, item, log_only) in enumerate(items):

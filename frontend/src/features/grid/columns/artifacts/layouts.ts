@@ -3,6 +3,7 @@ import type { ColumnSpec } from "../../types";
 import { eventMessage } from "../artifactSummary";
 import { col, fieldStr } from "../common";
 import { familyLayout, familyWidthPriority, flagsColumn, mixedSummaryColumns } from "../families";
+import { withCopyTime } from "../files";
 import { mailsOnly } from "../mail";
 import { typeChipCell } from "../StatusCells";
 import { detailsOf, kindColumn } from "./kindColumn";
@@ -59,7 +60,7 @@ const detailColumn = col.field("detail", "내용", 320, ["analysis"], (r) => fie
 const quietDetailColumn: ColumnSpec = { ...detailColumn, presets: [] };
 
 /** Server-sorted on `timestamp` (first TIME_KEYS value, the same rule as the server). */
-const timeColumn: ColumnSpec = { ...col.timestamp(170), sortKey: "timestamp" };
+const timeColumn: ColumnSpec = { ...withCopyTime(col.timestamp(170)), sortKey: "timestamp" };
 
 const tail = [
   // WHY: the parser id ("windows-registry") names the collector, not evidence; it stays in the 원본 preset and the column menu.

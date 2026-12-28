@@ -1,5 +1,6 @@
 import { Icon } from "../../../../icons";
 import { useRoute, useTimezone } from "../../../../state/hooks";
+import { isEvidenceNumber } from "../../../../utils/exactNumber";
 import { flatValue } from "../../../../utils/flatValue";
 import {
   dateOnlyOf,
@@ -10,6 +11,7 @@ import {
   wallClockOf,
 } from "../../../../utils/time";
 import { timestampKindLabel } from "../../../../utils/timeKinds";
+import { sourceTicksOf } from "../../../grid/columns/common";
 import { bytesOfHex, filterUtf16Strings, hexDump, utf16Strings } from "../../binaryValue";
 import { eventHeaderTime } from "../../eventMeaning";
 import {
@@ -92,7 +94,7 @@ export function TimeValue({
   const reading = evidenceTime(input, timezone);
   if (!reading) return <ScalarReading raw={value} text={flatValue(value)} />;
   const windowRoute = timelineWindowRoute(runId, reading.iso, TIMELINE_WINDOW_MS, route.tz);
-  const raw = typeof filetime === "string" || typeof filetime === "number" ? filetime : null;
+  const raw = sourceTicksOf(filetime);
   return (
     <span className="meta-time" data-iso={reading.iso}>
       <span className="meta-time-text" title={evidenceTimeTooltip(input, timezone, raw)}>
@@ -215,7 +217,7 @@ export function EntryValue({
       </span>
     );
   }
-  const scalar = typeof raw === "string" || typeof raw === "number" || typeof raw === "boolean";
+  const scalar = typeof raw === "string" || isEvidenceNumber(raw) || typeof raw === "boolean";
   const coded = (text: string) => (
     <span className="meta-coded" title={flatValue(raw)} data-raw={flatValue(raw)}>
       {text}

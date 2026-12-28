@@ -9,7 +9,6 @@ from pathlib import Path
 
 from ..case_db import CaseDatabase, CaseDatabaseError
 from ..case_db.case_memory import (
-    UNRESOLVED_TARGET,
     MemoryDraft,
     MemorySource,
     list_entries,
@@ -17,11 +16,19 @@ from ..case_db.case_memory import (
     relink_event,
     write_entries,
 )
+from ..case_db.earlier_decisions import (
+    CONFIRMED,
+    SET_ASIDE,
+    EarlierDecision,
+    original_decisions,
+)
 from ..case_db.review_conflict import mark_version
 from ..case_db.run_locator import RunLocatorIndex
 from ..run.persist import CASE_DB_FILE_NAME, run_case_id
 from .original_run import _memory_case_ids, _open_read_only, _relink_source
 from .rows import _Rows
+
+CONFIRMED_THERE = "원래 결과에서 분석관이 지금 행을 보고 붙인 메모입니다. 재분석 결과에서도 근거 행을 다시 확인해야 합니다"
 
 
 def _carry_case_memory(
@@ -30,13 +37,13 @@ def _carry_case_memory(
     original_outputs: Mapping[str, object],
     replay_outputs: Mapping[str, object],
     replay_output: Path,
+    unproven: str = "",
 ) -> list[dict[str, object]]:
     """Active case-memory notes into the replay's case DB, their cited rows re-linked by content.
 
     A note keeps its author, kind, text and claim level; the created event names the note it was
-    carried from. A cited row found at another locator is re-linked there, one not found stays
-    cited as ``unresolved`` (its original locator and digest kept); either way the carried note
-    gets a ``source-relinked`` event listing each such row. Closed notes are not carried."""
+    carried from. A cited row found at another locator is re-linked there and listed in a ``source-relinked``
+    event. A note with a cited row that is not found is not carried, nor are closed notes."""
     database_path = original.output_dir / CASE_DB_FILE_NAME
     if not database_path.is_file():
         return []
@@ -66,31 +73,52 @@ def _carry_case_memory(
         # WHY: oldest first, so the replay numbers the carried notes in their original order and their citation provenance stays readable.
         found = next(iter(by_case.values()))
         found.reverse()
+        translated = {name: str(original.local(str(raw))) for name, raw in original_outputs.items() if raw}
+        case_id = next(iter(by_case))
+        original_index = RunLocatorIndex(source, case_id, translated, output_dir=original.output_dir, compares_rows=True)
+        left_behind = original_decisions(source, case_id, original_index.evidence_source_id)
+        waits: dict[str, str] = {}
+        kept = []
+        for note in found:
+            states = [left_behind.get((str(cited["target_type"]), str(cited["target_id"]))) for cited in note["sources"]]  # type: ignore[union-attr]
+            if reason := next((state.reason for state in states if isinstance(state, EarlierDecision)), ""):
+                waits[str(note["citation_id"])] = reason
+            elif CONFIRMED in states:
+                waits[str(note["citation_id"])] = CONFIRMED_THERE
+            if reason or SET_ASIDE not in states:
+                kept.append(note)
+        found = kept
+        if unproven:
+            return [
+                {"citation_id": note["citation_id"], "note": note["text"], "carried": False, "reason": waits.get(str(note["citation_id"])) or unproven}
+                for note in found
+            ]
         replay_db = replay_output / CASE_DB_FILE_NAME
         if not replay_db.is_file():
             return [{"citation_id": note["citation_id"], "carried": False, "reason": "replay-case-db-missing"} for note in found]
         replay_case = run_case_id(replay_output)
-        translated = {name: str(original.local(str(raw))) for name, raw in original_outputs.items() if raw}
         target_db = CaseDatabase(replay_db)
         with target_db.write_transaction() as connection:
             replay_index = RunLocatorIndex(connection, replay_case, replay_outputs, output_dir=replay_output, compares_rows=True)
             for note in found:
-                entry: dict[str, object] = {"citation_id": note["citation_id"], "carried": False}
+                entry: dict[str, object] = {"citation_id": note["citation_id"], "note": note["text"], "carried": False}
                 entries.append(entry)
+                if reason := waits.get(str(note["citation_id"])):
+                    entry["reason"] = reason
+                    continue
                 sources: list[MemorySource] = []
                 relinked: list[dict[str, object]] = []
                 for cited in note["sources"]:  # type: ignore[union-attr]
                     carried, how = _relink_source(original, replay, translated, replay_outputs, replay_index, cited)
                     if carried is None:
-                        carried = MemorySource(
-                            collection=str(cited["collection"]), kind=str(cited["kind"]), locator=str(cited["locator"]),
-                            target_type=UNRESOLVED_TARGET, target_id="", row_sha256=str(cited["row_sha256"]),
-                            event_type=str(cited["event_type"]), row_time=str(cited["row_time"]),
-                        )
-                        relinked.append({"ordinal": cited["ordinal"], "from": cited["locator"], "status": "unresolved", "reason": how})
-                    elif carried.locator != cited["locator"]:
+                        # WHY: evidence: a report cites only notes whose rows are known in its own results.
+                        entry["reason"] = how
+                        break
+                    if carried.locator != cited["locator"]:
                         relinked.append({"ordinal": cited["ordinal"], "from": cited["locator"], "to": carried.locator, "status": "relinked"})
                     sources.append(replace(carried, original_verdict=(str(cited["verdict_status"]), int(cited["verdict_version"]))))
+                if "reason" in entry:
+                    continue
                 draft = MemoryDraft(
                     kind=str(note["kind"]), text=str(note["text"]), claim_level=str(note["claim_level"]), sources=sources,
                     valid_from=str(note["valid_from"]), valid_to=str(note["valid_to"]),

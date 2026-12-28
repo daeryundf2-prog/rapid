@@ -281,7 +281,7 @@ def registry_key_values(
     elif hive_file is None or reason is not None:
         status = "names-only"
         names = collected_value_names(store, run_id, index, node)
-        # The tree can retain the declared count even when only some names were collected.
+        # WHY: The registry artifact can name more children than the collector could read.
         value_total = max(len(names), index.value_counts[node])
         values = [
             {"name": name, "display_name": name or "(기본값)", "type": None, "type_code": None, "data_size": None,

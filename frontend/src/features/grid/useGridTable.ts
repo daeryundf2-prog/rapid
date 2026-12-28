@@ -6,9 +6,12 @@ import {
 } from "@tanstack/react-table/legacy";
 import { type Dispatch, type SetStateAction, useEffect, useMemo } from "react";
 import type { GridRow } from "../../contracts/collection";
+import { currentRun } from "../../state/slices/runs";
+import { useAppStore } from "../../state/store";
 import { WALL_CLOCK_ZONES, zoneShort } from "../../utils/time";
 import { useGridLocalStore } from "./adapter";
 import { currentTimezone } from "./columns/common";
+import { recordsFileTimes } from "./columns/fileTimes";
 import {
   AXIOM_PINNED,
   type ColumnSizingState,
@@ -89,6 +92,8 @@ export function useGridTable({
 
   const visibleColumns = table.getVisibleLeafColumns();
   const specById = useMemo(() => new Map(orderedColumns.map((c) => [c.id, c])), [orderedColumns]);
+  const fileTimes = useAppStore((s) => recordsFileTimes(currentRun(s)));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a note reads from the store whether the run records file times
   const headerNotes = useMemo(() => {
     const out = new Map<string, string>();
     for (const spec of columns) {
@@ -96,7 +101,7 @@ export function useGridTable({
       if (note) out.set(spec.id, note);
     }
     return out;
-  }, [columns, loadedRows]);
+  }, [columns, loadedRows, fileTimes]);
   const specs = useMemo(
     () => visibleColumns.map((c) => specById.get(c.id)).filter((c): c is ColumnSpec => !!c),
     [visibleColumns, specById],

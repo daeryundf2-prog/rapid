@@ -15,7 +15,6 @@ def load(name):
 evaluate = load("public-image-eval.py")
 run_diff = load("public-run-diff.py")
 mft_diff = load("mft-reference-diff.py")
-answers = load("public-nist-leakage-answers.py")
 
 
 def test_a_segment_that_differs_from_its_publisher_stops_the_run(tmp_path):
@@ -104,14 +103,6 @@ def test_file_size_is_the_length_of_the_unnamed_stream():
     assert size({"attributes": [small, icon]}) == 302
     assert size({"attributes": [icon, large]}) == 4096
     assert size({"attributes": [icon]}) is None
-
-
-def test_published_answers_are_graded_from_the_best_row():
-    pick, near = answers["pick"], answers["near"]
-    assert [pick([]), pick([False]), pick([False, True])] == ["missing", "wrong", "found"]
-    assert near("2015-03-25T14:45:59.1802055+00:00", "2015-03-25T14:45:59")
-    assert not near("2015-03-25T10:45:59-05:00", "2015-03-25T14:45:59")
-    assert near(None, "") and not near(None, "2015-03-25T14:45:59")
 
 
 def test_private_output_inside_the_repository_is_refused(capsys):

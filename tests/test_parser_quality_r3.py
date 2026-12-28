@@ -39,7 +39,6 @@ from rapidtriage.core.run.summary import (
     derive_counts,
     summarize_file_candidates,
 )
-from rapidtriage.core.run.timeline_reference import timeline_reference_time
 from rapidtriage.core.run_report import build_run_report
 from rapidtriage.core.timeline import (
     TimelineBuilder,
@@ -159,21 +158,6 @@ class TimelineInventoryAndRangeTests(unittest.TestCase):
         self.assertEqual(event["details"]["distinct_key_times"], 3)
         self.assertEqual(stats.key_level_collapsed["artifact-amcache-driver-binary-last-written"], 39)
         self.assertNotIn("driver_link_time", json.dumps([e["event_type"] for e in events]))
-
-    def test_reference_time_falls_back_to_uncapped_acquisition_listing(self) -> None:
-        start = dt.datetime(2026, 10, 14, 5, 52, tzinfo=dt.timezone.utc)
-        truncated = {"summary": {"latest_mtime_epoch": 1.0e9, "truncated": True}}
-        files = {
-            "summary": {"time_origin": "acquisition-copy", "limit_reached": False},
-            "candidates": [{"source_file_mtime": "2026-10-07T09:15:22+00:00"}],
-            "inventory": [{"source_file_mtime": "2026-10-09T00:55:53.221109+00:00"}],
-        }
-        reference, basis = timeline_reference_time(truncated, start, files)
-        self.assertEqual((reference.isoformat(), basis), ("2026-10-09T00:55:53.221109+00:00", "acquisition-listing"))
-        capped = {**files, "summary": {**files["summary"], "limit_reached": True}}
-        self.assertEqual(timeline_reference_time(truncated, start, capped), (start, "run-start"))
-        stats = TimelineStats(now=reference, reference_basis=basis)
-        self.assertEqual(stats.as_dict()["valid_range"]["max_basis"], "acquisition-listing + 1 day")
 
 
 # --- 3. indicators ----------------------------------------------------------------------

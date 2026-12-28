@@ -19,7 +19,7 @@ from array import array
 from collections.abc import Iterator
 from typing import Any
 
-from .disc_volume import MAX_STATES, DiscNode, DiscVolume, Extent
+from .disc_volume import MAX_STATES, OLDER_STATE_SHOWN, DiscNode, DiscVolume, Extent
 from .fat_volume import (
     ATTR_DIRECTORY,
     BROKEN_CHAIN,
@@ -51,6 +51,9 @@ _MAX_DESCRIPTORS = 256
 _MAX_EXTENTS = 1 << 20
 _MAX_DIRECTORY_BYTES = 64 << 20
 _MAX_VAT_BYTES = 64 << 20
+_LINK_BLOCKS = 7
+"""Blocks that a CD burner puts between two packets. They hold no data, and what a drive returns for them is not defined."""
+
 
 def is_udf(head: bytes) -> bool:
     """Whether the volume recognition sequence ``head`` (from byte 32768) names UDF (ECMA-167 2/8.1, 3/9.1)."""
@@ -104,7 +107,8 @@ class UdfVolume(DiscVolume):
         self._metadata_files: dict[int, int] = {}
         self._metadata: dict[int, tuple[Extent, ...]] = {}
         self._vat: array[int] | None = None
-        self.vat_block = _UNUSED
+        self._vat_block = _UNUSED
+        self._recorded_behind_vat = False
         self._file_set = b""
         try:
             self._read_volume()
@@ -125,7 +129,7 @@ class UdfVolume(DiscVolume):
                 place = self._partitions[number][0] + self._metadata_files[reference]
                 self._metadata[reference] = self._node(self._block(place), place, self._real(number), "", 0).extents
         if any(kind == _VIRTUAL for _number, kind in self._maps):
-            self.vat_block, self._vat = self._newest_vat()
+            self._vat_block, self._vat = self._newest_vat()
 
     def _anchor(self) -> bytes:
         for block_size in _BLOCK_SIZES:
@@ -177,12 +181,39 @@ class UdfVolume(DiscVolume):
     def _newest_vat(self) -> tuple[int, array[int]]:
         """The last VAT on the disc is the one in force (UDF 2.2.10); it is normally the last block written,
         but an unfinished disc can end in unwritten ones."""
+        last_recorded, described = -1, False
         for number in range(self._size // self.cluster_size - 1, -1, -1):
             vat = self._vat_at(number)
             if vat is not None:
+                self._recorded_behind_vat = described or last_recorded > number + _LINK_BLOCKS
                 return number, vat[0]
+            if not described:
+                data = self._try_read(number * self.cluster_size, self.cluster_size)
+                if isinstance(data, bytes) and data.count(data[0]) != len(data):
+                    described = bool(_checked(data))
+                    last_recorded = max(last_recorded, number)
         raise NativeImageError(
             "이 CD-R/DVD-R의 파일 위치표(VAT)를 찾지 못했습니다. 디스크 끝부분이 빠진 이미지일 수 있으니 전체를 다시 이미징하십시오."
+        )
+
+    def missing_end(self, *, unread: bool) -> tuple[str, str]:
+        if self._recorded_behind_vat:
+            return (
+                "이 디스크에서 찾은 마지막 파일 위치표(VAT) 뒤에 기록이 더 있는데, 그 기록의 위치표를 찾지 못했습니다. 이미지의 끝이 잘렸거나, 위치표가 "
+                "손상되었거나, 굽기가 끝까지 되지 않았거나, 다른 방식으로 이어 구운 디스크일 수 있어 어느 쪽인지 확정할 수 없습니다. 찾은 위치표의 상태로 파일을 읽었습니다. "
+                f"{OLDER_STATE_SHOWN}"
+            ), ""
+        # WHY: File format: the partition of a write-once disc is as large as the blank disc, so its end says nothing there.
+        ends = [sum(self._partitions[number]) for number, kind in self._maps if kind != _VIRTUAL and number in self._partitions]
+        missing = max(ends, default=0) * self.cluster_size - self._image_end
+        if self._vat is not None or missing <= 0:
+            return "", ""
+        short = f"이미지가 디스크에 적힌 파티션의 끝보다 {missing:,}바이트 짧습니다."
+        compare = "이미지를 원본 디스크나 취득 기록의 크기, 해시와 비교하세요."
+        if unread:
+            return f"{short} 이미지의 끝이 잘린 것으로 보입니다. 빠진 자리에 있던 파일은 결과에 없습니다. {compare}", ""
+        return "", (
+            f"{short} 파일 목록에 있는 파일은 모두 이미지 안에 있습니다. 이미지의 끝이 잘렸는지, 다 쓰지 않은 디스크여서 짧은지는 확정할 수 없습니다. {compare}"
         )
 
     def _vat_at(self, number: int) -> tuple[array[int], int] | None:
@@ -380,19 +411,19 @@ class UdfVolume(DiscVolume):
 
     def _earlier_states(self) -> Iterator[None]:
         """Each older VAT in force in turn, from the most recent one back."""
-        newest_block, newest = self.vat_block, self._vat
+        newest_block, newest = self._vat_block, self._vat
         if newest is None:
             return
         states = {newest_block}
         try:
             while len(states) < MAX_STATES:
-                state = self._vat_at(self.vat_block)
+                state = self._vat_at(self._vat_block)
                 number = _UNUSED if state is None else state[1]
                 earlier = None if number in states or number == _UNUSED else self._vat_at(number)
                 if earlier is None:
                     return
                 states.add(number)
-                self.vat_block, self._vat = number, earlier[0]
+                self._vat_block, self._vat = number, earlier[0]
                 yield
         finally:
-            self.vat_block, self._vat = newest_block, newest
+            self._vat_block, self._vat = newest_block, newest

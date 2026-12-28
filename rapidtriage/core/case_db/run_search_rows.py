@@ -157,7 +157,7 @@ def index_run_rows(connection: sqlite3.Connection, evidence_source_id: int, outp
                 continue
             record = stored.fetchone()
             imported = tuple(plain_text(value) for value in (str(row.get("event_type") or ""), str(row.get("path") or "")))
-            # Imports of earlier versions stored the sort-only midnight of a recorded day.
+            # WHY: Earlier imports sorted a recorded date by midnight without evidence of the time.
             times = (plain_text(recorded_event_timestamp(row)), plain_text(timestamp))
             if record is None or record[1] not in times or tuple(record)[2:] != imported:
                 raise _changed("timeline")

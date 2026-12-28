@@ -121,8 +121,8 @@ def claim_extraction_folder(
         return []
     reason = stale_reason or (
         "이전 버전의 기록으로는 지난 추출 뒤에 이미지가 그대로인지 확인할 수 없어"
-        if earlier[0].get("path") != current[0].get("path")
-        else "이미지 파일의 구성, 크기나 수정 시각이 지난 추출 때와 달라"
+        if earlier[0].get("path") != current[0].get("path") or "evidence_state" not in earlier[0]
+        else "이미지 파일의 구성, 크기, 수정 시각이나 변경 기록이 지난 추출 때와 달라"
     )
     aside = next(
         path for number in itertools.count(1) if not (path := stage.with_name(f"{stage.name}-previous-{number}")).exists()

@@ -9,7 +9,7 @@ from pathlib import Path
 from ....core.appid import appid_candidates, appid_folder_matches
 from ..._shared import file_hashes
 from ..common import build_forensic_review
-from .cfb import CFB_SIGNATURE, parse_ole_compound_streams
+from .cfb import CFB_SIGNATURE, is_empty_compound_file, parse_ole_compound_streams
 from .constants import (
     JUMPLIST_CAPABILITIES,
     MAX_JUMPLIST_INLINE_DESTINATIONS,
@@ -145,8 +145,17 @@ def jump_list_metadata(
             "validation_checks": validation_checks,
         }
     )
+    # WHY: format: an automatic list is a compound file; a custom one starts with the 32-bit version 2 and ends with this signature.
+    known_start = is_ole if artifact_type == "jumplist-automatic" else data.startswith(b"\x02\x00\x00\x00")
+    if is_ole:
+        incomplete = not (ole_streams or is_empty_compound_file(data)) or bool(destlist_metadata.get("destlist_unparsed_entry_count")) or any(
+            stream.get("sha256_scope") == "readable-prefix-only" for stream in ole_streams
+        )
+    else:
+        incomplete = not data.endswith(b"\xab\xfb\xbf\xba")
     details = {
-        "jump_list_parse_status": "parsed-ole-stream-lnk" if ole_streams and destinations else "parsed-embedded-lnk" if destinations else "inventory",
+        **({"jumplist_incomplete": True} if known_start and incomplete else {}),
+        "jump_list_parse_status": "damaged-header" if data and not known_start else "parsed-ole-stream-lnk" if ole_streams and destinations else "parsed-embedded-lnk" if destinations else "inventory",
         "coverage_status": "native-destlist-candidate" if destlist_metadata.get("destlist_parse_status") == "parsed-candidate" else "mapped",
         "reportability": "triage",
         "parser_confidence": jumplist_parser_confidence(destinations, destlist_metadata),
@@ -290,7 +299,7 @@ def jumplist_entry_payloads(
     number = hex stream name), plus LNK streams without a DestList entry and
     custom-destination LNKs. No cap: every entry becomes a ``jumplist-entry`` row."""
     starts = unique_stream_starts(destinations)
-    # WHY: a duplicate DestList number cannot assign its time to the same shortcut twice.
+    # WHY: Duplicate DestList numbers leave the shortcut timestamp ambiguous.
     owners = Counter(str(entry.get("lnk_stream_name") or "").casefold() for entry in destlist_entries if entry.get("layout_status") is not None)
     joined: set[int] = set()
     payloads: list[dict[str, object]] = []

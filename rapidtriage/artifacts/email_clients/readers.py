@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import os
 import re
 import sqlite3
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
+from ...core.files.recorded_times import file_modified
+from ...core.unread_evidence import note_damaged_start
 from .constants import (
     MAX_SQLITE_BYTES,
     MAX_SQLITE_ROWS,
@@ -96,7 +97,7 @@ def _presence(root: Path, names: Iterable[str]) -> list[dict[str, object]]:
             {
                 "name": name,
                 "bytes": stat_result.st_size,
-                "modified": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
+                **file_modified(root / name, stat_result).fields("modified"),
                 "content_read": False,
             }
         )
@@ -118,9 +119,12 @@ def _sqlite_ok(path: Path) -> bool:
         if path.stat().st_size > MAX_SQLITE_BYTES:
             return False
         with path.open("rb") as handle:
-            return handle.read(16) == SQLITE_HEADER
+            if handle.read(16) == SQLITE_HEADER:
+                return True
     except OSError:
         return False
+    note_damaged_start(path)
+    return False
 
 
 def _tables(connection: sqlite3.Connection) -> dict[str, str]:

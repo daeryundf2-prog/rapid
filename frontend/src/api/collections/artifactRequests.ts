@@ -118,7 +118,7 @@ export async function fetchArtifactRecord(
   return row && row.record_index === recordIndex ? row : null;
 }
 
-/** The kind's result file, or the record stream it names, is gone: any count it still records is not a total. */
+/** WHY: A missing artifact file or record stream makes the saved total unverifiable. */
 export function missingOutput(page: ArtifactKindPage): boolean {
   return page.records_status === "missing-output" || page.records_status === "missing-record-stream";
 }

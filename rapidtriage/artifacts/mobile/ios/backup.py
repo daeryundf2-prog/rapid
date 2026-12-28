@@ -81,8 +81,7 @@ def build_ios_backup_root_profile(
         "Status.plist": status_profile,
     }
     keychain_profile, _ = companions["keychain-2.db"]
-    # A missing optional Manifest.plist gives no hint. A present but unreadable
-    # or ambiguous one cannot clear the encryption check.
+    # WHY: An unreadable Manifest.plist leaves the encryption state of the backup evidence unknown.
     manifest_profile, manifest_metadata = companions["Manifest.plist"]
     encrypted_hint = first_truthy(
         manifest_profile.get("read_error"),

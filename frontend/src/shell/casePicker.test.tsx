@@ -45,6 +45,14 @@ describe("case picker model (review #5)", () => {
     expect(statusLabel("partial")).toBe("일부 완료");
   });
 
+  it("does not show a finished run as complete after a later run in its folder stopped", () => {
+    const [stopped] = casePickerOptions(
+      [{ run_id: "r", status: "completed", plan_outcome: "rerun-stopped" }],
+      "utc",
+    );
+    expect([stopped?.status, stopped?.tone]).toEqual(["rerun-stopped", "warn"]);
+  });
+
   it("narrows by every search term against name, mode and run id", () => {
     expect(casePickerOptions(runs, "utc", "alpha").map((o) => o.runId)).toEqual(["old11111"]);
     expect(casePickerOptions(runs, "utc", "침해").map((o) => o.runId)).toEqual(["new22222"]);

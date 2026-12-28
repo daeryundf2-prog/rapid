@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import struct
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -21,7 +23,11 @@ from .indicators import (
     suspicious_hive_strings,
 )
 from .mounts import hive_hint_from_path, registry_hive_path_hint
-from .transaction_logs import registry_transaction_replay_profile
+from .transaction_logs import (
+    hive_with_log_entries,
+    registry_transaction_log_evidence,
+    registry_transaction_replay_profile,
+)
 
 
 def registry_hive_completeness(
@@ -80,7 +86,10 @@ def registry_hive_completeness(
         )
     if walk_errors:
         losses.append({"kind": "key-tree-walk-errors", "errors": dict(sorted(walk_errors.items()))})
-    status = "unreadable" if not root_resolved else "incomplete" if losses else "complete"
+    # WHY: format: keys and values are reached by the offsets of their cells, so a bin with a damaged header alone costs none of
+    # them; when its cells are damaged too, the walk of the tree fails there.
+    lost = any(loss["kind"] != "hbin-not-walked" for loss in losses) or (skipped_bins and not key_tree_walked)
+    status = "unreadable" if not root_resolved else "incomplete" if lost else "complete"
     return {
         "status": status,
         "declared_hbin_data_size": declared,
@@ -94,6 +103,88 @@ def registry_hive_completeness(
         "key_tree_walked": key_tree_walked and root_resolved,
         "loss_locations": losses,
     }
+
+
+IN_LOG = "changes-only-in-log"
+UNWRITTEN = "changes-not-written"
+DAMAGED = "damaged"
+
+
+_READ_ANYWAY = frozenset({"free-cell-referenced"})
+"""WHY: format: a key that the tree still lists in a cell marked free is read like any other and its row says so."""
+
+
+def _only_read_from_free_cells(losses: Sequence[Mapping[str, object]]) -> bool:
+    return all(loss["kind"] == "hbin-not-walked" or not set(loss.get("errors") or {"?"}) - _READ_ANYWAY for loss in losses)  # type: ignore[call-overload]
+
+
+def hive_state(hive: NativeRegistryHive, completeness: Mapping[str, object], evidence: Mapping[str, object]) -> str:
+    """Why a hive could not be read whole; empty when it could.
+
+    WHY: provenance: Windows writes a change first to LOG1/LOG2 and later to the hive, so the hive of a running computer can
+    point to cells it does not hold yet. With the entries of the logs such a hive is whole and a damaged one is not. Without
+    the logs only its two different sequence numbers (regf header at 4 and 8) tell of a change that was not written."""
+    if completeness["status"] == "complete" or _only_read_from_free_cells(completeness["loss_locations"]):  # type: ignore[arg-type]
+        return ""
+    if not evidence.get("hive_dirty"):
+        return DAMAGED
+    data = bytes(hive._data)  # type: ignore[call-overload]
+    whole = hive_with_log_entries(data, evidence)
+    if whole is not None:
+        with contextlib.suppress(IndexError, struct.error), NativeRegistryHive.from_bytes(whole) as read:  # type: ignore[union-attr]
+            if read.root is not None and not set(walk_hive(read)) - _READ_ANYWAY:
+                return IN_LOG
+        return DAMAGED
+    cut = any(loss["kind"] in ("hbin-data-truncated", "root-cell-unresolved") for loss in completeness["loss_locations"])  # type: ignore[attr-defined]
+    return DAMAGED if cut else UNWRITTEN
+
+
+def walk_hive(hive: NativeRegistryHive) -> dict[str, int]:
+    """The errors of a walk over every key and value."""
+    for _components, key in hive.iter_keys():
+        hive.values(key)
+    return dict(hive.errors)
+
+
+def hive_loss(path: Path, hive: NativeRegistryHive) -> tuple[str, str]:
+    """The state of a hive that no key tree is made of, and what the examiner is told; both empty when it could be read whole."""
+    completeness = registry_hive_completeness(
+        hive, file_size=len(hive._data), allocator_stats={}, walk_errors=walk_hive(hive), key_tree_walked=True  # type: ignore[arg-type]
+    )
+    state = hive_state(hive, completeness, registry_transaction_log_evidence(path, hive_metadata=hive.header))
+    return state, state and incomplete_hive_text(path, completeness, state).removesuffix(_OTHER_ITEMS_LACK).rstrip()
+
+
+_OTHER_ITEMS_LACK = "이 하이브를 쓰는 다른 항목(계정, 실행 흔적, ShellBags, USB)의 결과도 빠졌을 수 있으므로 기록이 없다고 판단하지 마세요."
+
+
+def incomplete_hive_text(path: Path, completeness: Mapping[str, object], state: str = DAMAGED) -> str:
+    """What the examiner is told about a hive that could not be read whole."""
+    if state == IN_LOG:
+        return (
+            f"{path.name} 하이브의 마지막 변경은 로그 파일(LOG1, LOG2)에만 있습니다. 로그 파일은 읽지 않으므로 그 변경과, 그 변경에 걸려 있는 "
+            "키와 값은 결과에 없습니다. 실행 중이던 PC의 하이브에서 흔한 일이며 손상이 아닙니다."
+        )
+    if state == UNWRITTEN:
+        return (
+            f"{path.name} 하이브에는 아직 저장되지 않은 변경이 있었고, 그 변경을 담은 로그 파일(LOG1, LOG2)은 증거에 없거나 해석하지 못했습니다. "
+            "그래서 읽지 못한 키와 값이 있습니다. 실행 중이던 PC에서 가져와 그런지 손상되어 그런지는 이 파일만으로 알 수 없습니다. "
+            f"{_OTHER_ITEMS_LACK}"
+        )
+    losses = {loss["kind"]: loss for loss in completeness["loss_locations"]}  # type: ignore[attr-defined]
+    cut = losses.get("hbin-data-truncated")
+    size = f" 파일에 있어야 할 {cut['declared_end']:,}바이트 가운데 {cut['actual_end']:,}바이트만 있습니다." if cut else ""
+    read = "키와 값을 읽지 못했습니다." if completeness["status"] == "unreadable" else "읽지 못한 키와 값이 있습니다."
+    return (
+        f"{path.name} 레지스트리 하이브가 잘렸거나 일부가 손상되어 {read}{size} {_OTHER_ITEMS_LACK}"
+    )
+
+
+def damaged_hive_text(path: Path) -> str:
+    """What the examiner is told about a file at the place of a hive that does not begin as one."""
+    return (
+        f"{path.name} 레지스트리 하이브의 앞부분이 손상되었거나 다른 내용으로 바뀌어 키와 값을 하나도 읽지 못했습니다. {_OTHER_ITEMS_LACK}"
+    )
 
 
 def registry_hive_coverage(completeness: Mapping[str, object], include_key_tree: bool) -> tuple[str, float, str]:

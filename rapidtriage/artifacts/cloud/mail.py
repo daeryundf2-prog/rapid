@@ -6,7 +6,7 @@ import email
 import re
 from collections.abc import Mapping
 
-from ...core.mail_decoding import MAIL_POLICY, part_text
+from ...core.mail_decoding import MAIL_POLICY, missing_end, part_text
 from .._shared import mapping_field, optional_text, sha256_text
 from .._written_time import DayMonthOrder
 from ..email.message_parts import (
@@ -43,6 +43,7 @@ def mbox_message_row(raw: bytes) -> dict[str, object]:
         "body": extract_email_text_body(message),
         **unknown_body_charsets(message),
         "attachmentCount": count_email_attachments(message),
+        "endMissing": missing_end(message, raw)[0],
     }
 
 
@@ -145,7 +146,7 @@ def mail_time_fields(row: Mapping[str, object], order: DayMonthOrder | None = No
             received = cloud_time_fields(first_value(row, ("receivedDateTime",)), order)
             if received["timestamp"]:
                 fields["delivery_time"] = received["timestamp"]
-            # WHY: the date the mail itself states stays readable beside the time taken from another column.
+            # WHY: The timestamp in the message can differ from the time in the export column.
             stated = {"date": unread["date"]} if unread and "date" in unread and "date" not in fields else {}
             return {"timestamp_raw": optional_text(value), **fields, **stated}
     return unread or {"timestamp": ""}

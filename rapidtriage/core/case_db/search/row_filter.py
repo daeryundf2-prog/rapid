@@ -14,6 +14,7 @@ from ...search_sources import (
 )
 from ..base import CaseDatabaseError
 from ..constants import CASE_DB_SEARCH_SCAN_ROW_LIMIT
+from ..earlier_decisions import earlier_decisions, earlier_targets
 from ..helpers import metadata_matches, parse_metadata_filters
 from ..review import normalize_review_status, normalize_verification_status
 from ..row_links import RowLinks
@@ -39,6 +40,8 @@ class CaseRowFilter:
     kept_ids: dict[str, str] = field(default_factory=dict)
     row_limit: int = CASE_DB_SEARCH_SCAN_ROW_LIMIT
     cut_sources: set[str] = field(default_factory=set)
+    earlier_count: int = 0
+    """Verdicts with the wanted status on earlier results that wait for the examiner; their rows are not found by the status."""
 
     def where(self, table: str) -> tuple[str, list[object]]:
         """``(" AND …", parameters)`` for a query over ``table``."""
@@ -123,11 +126,16 @@ def build_case_row_filter(
         return row_filter
     matching: dict[str, set[int]] = {}
     other: dict[str, set[int]] = {}
+    earlier = earlier_targets(connection, case_id)
+    waiting = {(item.target_type, item.target_id) for item in earlier_decisions(connection, case_id) if not item.notes_only} if earlier else set()
     for mark in connection.execute(
         "SELECT target_type, target_id, status, verification_status FROM review_mark WHERE case_id = ?", (case_id,)
     ):
         fits = all(str(mark[column] or _UNMARKED[column]) == value for column, value in wanted.items())
         table, target_id = str(mark["target_type"]), str(mark["target_id"])
+        # WHY: evidence: a verdict on earlier results is not one on this evidence; its row is neither judged nor left to judge.
+        row_filter.earlier_count += fits and (table, target_id) in waiting
+        fits = fits and (table, target_id) not in earlier
         # WHY: a verdict names the evidence row of the import it was made on; a later import holds that row under a new id.
         for row_id in {target_id, links.current(table, target_id)}:
             if row_id.isdigit() and links.named(table, row_id) == target_id:

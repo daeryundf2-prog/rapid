@@ -9,6 +9,7 @@ import type { GridRow } from "../../contracts/collection";
 import type { ViewerTarget } from "../../contracts/viewer";
 import type { Route } from "../../router";
 import { shownPath } from "../../state/evidenceView";
+import { type EvidenceNumber, isEvidenceNumber } from "../../utils/exactNumber";
 import { timestampKindLabel } from "../../utils/timeKinds";
 import { caseCitationParts } from "../case/caseLink";
 import { artifactTypeLabel } from "../filters/typeLabels";
@@ -26,7 +27,7 @@ export const FILE_LEVEL_ONLY = "파일 단위까지 추적";
 
 export type RecordOpen =
   | { kind: "hex"; offset: number; length?: number }
-  | { kind: "sqlite"; table: string; rowid?: number | string }
+  | { kind: "sqlite"; table: string; rowid?: EvidenceNumber }
   | { kind: "route"; route: Route };
 
 export interface RecordHeadModel {

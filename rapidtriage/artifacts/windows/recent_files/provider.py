@@ -7,9 +7,11 @@ from pathlib import Path
 from types import MappingProxyType
 
 from ....core.evidence_volumes import windows_root_notes, windows_volumes
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
-from ..._coverage import isolated_rows
-from ..common import collect_user_homes, isoformat_from_timestamp
+from ....core.unread_evidence import note_damaged_start
+from ..._coverage import cut_source_rows, isolated_rows
+from ..common import collect_user_homes
 from .appid_index import build_appid_index
 from .constants import (
     PARSER_VERSION,
@@ -110,7 +112,7 @@ class WindowsRecentFilesProvider:
             "entry_hint": candidate.stem,
             "size": stat_result.st_size,
             # Host mtime of the acquired copy: provenance only, never an event.
-            "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
+            **file_modified(candidate, stat_result).fields("source_file_mtime"),
             **metadata,
         }
         if effective_type != artifact_type:
@@ -127,6 +129,14 @@ class WindowsRecentFilesProvider:
         # WHY: evidence attribution: the AppID names the application of the whole container, so every entry row carries
         # the name, path and basis resolved for it.
         appid_fields = {key: metadata[key] for key in APPID_RESOLUTION_KEYS if key in metadata}
+        if effective_type != artifact_type or details.get("jump_list_parse_status") == "damaged-header":
+            note_damaged_start(candidate)
+        elif details.get("lnk_incomplete"):
+            yield from cut_source_rows(self.name, candidate, f"{candidate.name} 바로가기 파일이 잘렸거나 손상되어 대상 경로, 볼륨 정보, 시각이 일부 없을 수 있습니다.")
+        elif details.get("jumplist_incomplete"):
+            yield from cut_source_rows(
+                self.name, candidate, f"{candidate.name} 점프 목록이 잘렸거나 손상되어 항목 {len(entries or []):,}개만 읽었습니다. 나머지 항목은 결과에 없습니다."
+            )
         for index, entry in enumerate(entries or []):
             yield ArtifactRecord(
                 provider=self.name,

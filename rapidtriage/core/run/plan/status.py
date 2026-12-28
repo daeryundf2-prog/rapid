@@ -11,6 +11,8 @@ from .catalog import (
     REASON_INTERRUPTED,
     REASON_OPTION_OFF,
     REASON_PRE_RUN,
+    REASON_SOURCE_NOT_READ,
+    REASON_UNREAD_PARTITION,
     TASK_STATUSES,
     TERMINAL_TASK_STATUSES,
     UNFINISHED_TASK_STATUSES,
@@ -168,6 +170,13 @@ def recorded_plan_outcome(plan: Mapping[str, object]) -> str | None:
     return plan_outcome(plan) if outcome == "complete" else str(outcome) if outcome else None
 
 
+def lacks_evidence_only(plan: Mapping[str, object]) -> bool:
+    """Whether all that a finished run is missing is evidence it could not read: every task ran to its end."""
+    return recorded_plan_outcome(plan) == "partial" and all(
+        task.get("reason") in (REASON_SOURCE_NOT_READ, REASON_UNREAD_PARTITION) for task in unfinished_tasks(plan)
+    )
+
+
 def settled_run_plan(summary: Mapping[str, object]) -> dict[str, object] | None:
     """The plan of a finished run's ``summary`` with the outcome its stages support.
 
@@ -227,7 +236,7 @@ def unread_document_count(documents: Mapping[str, object]) -> int:
     """The documents of ``disclosures.documents`` that did not open or are damaged.
 
     A run recorded before these were named has only the number of failed extractions."""
-    unread = documents.get("unread")
+    unread = documents.get("unread_files") or documents.get("unread")
     if isinstance(unread, Mapping):
         return int(unread.get("count") or 0)
     return int(_mapping(documents.get("text_status_counts")).get("error") or 0)  # type: ignore[call-overload]

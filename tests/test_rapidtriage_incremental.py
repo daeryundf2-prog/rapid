@@ -13,11 +13,7 @@ from unittest import mock
 import rapidtriage.core.run as run_module
 from rapidtriage.cli import main
 from rapidtriage.core.artifact_profiles import iter_payload_records
-from rapidtriage.core.incremental import (
-    EVIDENCE_DELTA_MANIFEST_NAME,
-    EVIDENCE_DELTA_SCOPE_MANIFEST_NAME,
-    build_evidence_delta,
-)
+from rapidtriage.core.files.recorded_times import FILE_TIME_PARSER_VERSION
 from rapidtriage.core.run.parser_versions import parser_versions
 from tests.pst_builder import PstBuilder, mail
 from tests.test_d14_artefacts import build_wal_only_history
@@ -34,14 +30,14 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             **evidence, mode="fraud", input_kind="windows", artifact_kinds=[kind],
             max_file_count=1, rule_set=None, collector_options=None, known_good={}, extract={},
         )
-        common = {"mode": "fraud", "input_kind": "windows", "rule_set": None}
+        common = {"mode": "fraud", "input_kind": "windows", "rule_set": None, "file_times": FILE_TIME_PARSER_VERSION}
         # WHY: Holding evidence and user options fixed isolates cache invalidation to the DOCX search revision.
         docs = {**common, "max_file_count": 1, "memory_residue": False}
-        files = {**docs, "known_good": {}, "fuzzy_comparison_version": 2, "unread_evidence": 2}
+        files = {**docs, "known_good": {}, "fuzzy_comparison_version": 2, "unread_evidence": 3}
         manifest = {**common, "artifact_kinds": [kind], "collector_options": {}, "parser_versions": parser_versions()}
         derived = {**files, "manifest": manifest}
         prior_options = {
-            f"artifacts-{kind}": {"kind": kind, "input_kind": "windows", "rule_set": None, "collector_options": {}, "unread_evidence": 2},
+            f"artifacts-{kind}": {"kind": kind, "input_kind": "windows", "rule_set": None, "collector_options": {}, "unread_evidence": 3},
             "manifest": manifest,
             "docs": docs,
             "files": files,
@@ -56,78 +52,6 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
         }
         incompatible = {stage for stage, binding in prior.items() if current[stage] != binding}
         self.assertEqual(incompatible, {"docs", "docs-extract", "timeline", "indicators"})
-
-    def test_build_evidence_delta_sets(self) -> None:
-        previous = {
-            "fingerprint": "prev",
-            "root": "/case/root",
-            "evidence_identity": IDENTITY,
-            "summary": {"truncated": False},
-            "files": [
-                {"relative_path": "a.txt", "size_bytes": 3, "mtime_ns": 1, "sha256": "aaa"},
-                {"relative_path": "b.txt", "size_bytes": 3, "mtime_ns": 1, "sha256": "bbb"},
-                {"relative_path": "gone.txt", "size_bytes": 1, "mtime_ns": 1, "sha256": "ccc"},
-            ],
-        }
-        current = {
-            "fingerprint": "cur",
-            "root": "/case/root",
-            "evidence_identity": IDENTITY,
-            "summary": {"truncated": False},
-            "files": [
-                {"relative_path": "a.txt", "size_bytes": 3, "mtime_ns": 1, "sha256": "aaa"},
-                {"relative_path": "b.txt", "size_bytes": 5, "mtime_ns": 2, "sha256": "ddd"},
-                {"relative_path": "new.txt", "size_bytes": 1, "mtime_ns": 3, "sha256": "eee"},
-            ],
-        }
-
-        delta = build_evidence_delta(previous, current)
-
-        self.assertTrue(delta["usable"])
-        self.assertEqual(delta["counts"]["added"], 1)
-        self.assertEqual(delta["counts"]["removed"], 1)
-        self.assertEqual(delta["counts"]["changed"], 1)
-        self.assertEqual(delta["counts"]["unchanged"], 1)
-        self.assertEqual(delta["scope_paths"], ["b.txt", "new.txt"])
-        self.assertEqual(delta["unchanged_paths"], ["a.txt"])
-
-    def test_build_evidence_delta_blocks_moved_or_truncated_roots(self) -> None:
-        base = {
-            "fingerprint": "x",
-            "root": "/case/root",
-            "evidence_identity": IDENTITY,
-            "summary": {"truncated": False},
-            "files": [{"relative_path": "a.txt", "size_bytes": 1, "mtime_ns": 1, "sha256": "a"}],
-        }
-        moved = {**base, "root": "/other/root"}
-        delta = build_evidence_delta(base, moved)
-        self.assertFalse(delta["usable"])
-        self.assertTrue(any("root" in blocker for blocker in delta["blockers"]))
-
-        truncated = {**base, "summary": {"truncated": True}}
-        delta = build_evidence_delta(base, truncated)
-        self.assertFalse(delta["usable"])
-
-        other_exhibit = {**base, "evidence_identity": {**IDENTITY, "source_path": "/other/exhibit"}}
-        delta = build_evidence_delta(base, other_exhibit)
-        self.assertFalse(delta["usable"])
-        self.assertTrue(any("evidence identity" in blocker for blocker in delta["blockers"]))
-
-        no_identity = {key: value for key, value in base.items() if key != "evidence_identity"}
-        self.assertFalse(build_evidence_delta(no_identity, base)["usable"])
-
-    def test_build_evidence_delta_recollects_files_without_a_content_hash(self) -> None:
-        previous = {
-            "fingerprint": "x",
-            "root": "/case/root",
-            "evidence_identity": IDENTITY,
-            "summary": {"truncated": False},
-            "files": [{"relative_path": "big.bin", "size_bytes": 9, "mtime_ns": 1, "sha256": None}],
-        }
-        delta = build_evidence_delta(previous, {**previous, "fingerprint": "y"})
-        self.assertTrue(delta["usable"])
-        self.assertEqual(delta["changed"], ["big.bin"])
-        self.assertEqual(delta["unchanged_paths"], [])
 
     def test_resume_and_fresh_rows_match_by_kind_including_members_and_aggregates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -193,8 +117,8 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
                         self.assertEqual(resumed[kind], fresh[kind])
                 if step == "unrelated":
                     email = json.loads((out / "artifacts/rapidtriage-artifacts-email.json").read_bytes())
-                    self.assertEqual(email["incremental_delta"]["reused_record_count"], len(initial["email"]))
-                    self.assertEqual(email["incremental_delta"]["dropped_record_count"], 0)
+                    self.assertNotIn("incremental_delta", email)
+                    self.assertEqual(len(resumed["email"]), len(initial["email"]))
 
     def test_resume_refreshes_visits_when_only_the_history_wal_changes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -248,7 +172,7 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             rows = iter_payload_records(json.loads(path.read_bytes()), payload_path=path)
             self.assertEqual(sorted(row["details"]["source_row_id"] for row in rows if row["artifact_type"] == "browser-visit"), [11, 12])
 
-    def test_delta_recollects_browser_when_jsonl_ends_inside_a_record(self) -> None:
+    def test_resume_recollects_browser_when_jsonl_ends_inside_a_record(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp).resolve()
             root = build_wal_only_history(base, ("sample",))
@@ -262,7 +186,7 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             rows = iter_payload_records(json.loads(path.read_bytes()), payload_path=path)
             self.assertEqual(sorted(row["details"]["source_row_id"] for row in rows if row["artifact_type"] == "browser-visit"), [11, 12])
 
-    def test_delta_recollects_browser_when_previous_record_stream_is_short(self) -> None:
+    def test_resume_recollects_browser_when_previous_record_stream_is_short(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp).resolve()
             root = build_wal_only_history(base, ("sample",))
@@ -279,20 +203,6 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             self.assertEqual(sorted(row["details"]["source_row_id"] for row in rows if row["artifact_type"] == "browser-visit"), [11, 12])
             self.assertEqual(result["record_count"], payload["record_count"])
             self.assertNotEqual(result["summary"]["collection_status"], "delta-merged")
-
-    def test_delta_rebuilds_only_when_sqlite_companions_would_be_split(self) -> None:
-        database = {"relative_path": "History", "sha256": "prior"}
-        for suffix in ("-wal", "-shm", "-journal"):
-            with self.subTest(suffix=suffix):
-                companion = {"relative_path": f"History{suffix}", "sha256": "stable"}
-                previous = {"root": "/case/root", "evidence_identity": IDENTITY, "files": [database, companion]}
-                for index in (0, 1):
-                    files = [database, companion]
-                    files[index] = {**files[index], "sha256": "current"}
-                    self.assertFalse(build_evidence_delta(previous, {**previous, "files": files})["usable"])
-                unrelated = {"relative_path": "note.txt", "sha256": "new"}
-                current = {**previous, "files": [database, companion, unrelated]}
-                self.assertTrue(build_evidence_delta(previous, current)["usable"])
 
     def test_resume_after_interruption_rebuilds_files_from_current_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -311,7 +221,7 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             self.assertEqual({row["name"]: row["size"] for row in rows}, {"a.txt": 2, "b.txt": 1})
 
     @unittest.skipUnless(os.name == "posix", "a backslash can be part of a POSIX filename")
-    def test_delta_keeps_a_literal_backslash_distinct_from_a_directory(self) -> None:
+    def test_resume_keeps_a_literal_backslash_distinct_from_a_directory(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root, output = Path(tmp).resolve() / "E", Path(tmp).resolve() / "O"
             root.mkdir()
@@ -336,11 +246,11 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             self.assertEqual(scan(True), {**expected, literal: 7})
 
     @unittest.skipUnless(os.name == "posix", "legacy POSIX paths can have ambiguous separators")
-    def test_delta_refuses_to_guess_the_path_in_a_legacy_fingerprint(self) -> None:
+    def test_resume_refuses_to_guess_the_path_in_a_legacy_fingerprint(self) -> None:
         old = {"relative_path": "part/memo.txt", "sha256": "same"}
         previous = {"files": [old], "root": "/case/root", "evidence_identity": IDENTITY}
         current = {**previous, "files": [{**old, "relative_path_exact": r"part\memo.txt"}]}
-        self.assertFalse(build_evidence_delta(previous, current)["usable"])
+        self.assertFalse(run_module.incremental_indexing.incremental_fingerprints_equivalent(previous, current))
 
     @unittest.skipUnless(os.name == "posix", "a trailing space can be part of a POSIX name")
     def test_resume_preserves_the_exact_inventory_name_with_trailing_space(self) -> None:
@@ -373,7 +283,7 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             self.assertCountEqual([row["name"] for row in result["inventory"]], ["one.exe", "two.exe"])
             self.assertEqual(result["summary"]["inventory_count"], 2)
 
-    def test_delta_keeps_current_inventory_and_removes_deleted_entries(self) -> None:
+    def test_resume_keeps_current_inventory_and_removes_deleted_entries(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             evidence, output = Path(tmp).resolve() / "E", Path(tmp).resolve() / "O"
             evidence.mkdir()
@@ -403,7 +313,7 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             tool.unlink()
             self.assertEqual(scan("--resume"), ([], 0))
 
-    def test_run_resume_unchanged_reuses_all_stages_without_delta(self) -> None:
+    def test_run_resume_unchanged_reuses_all_stages(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir) / "case-root"
             output_dir = Path(tmp_dir) / "run-out"
@@ -418,9 +328,9 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             collections: list[str] = []
             original = run_module.artifact_collection.timed_artifact_collection
 
-            def spy(input_root, *, kind, rule_set):
-                collections.append(str(input_root.root_path))
-                return original(input_root, kind=kind, rule_set=rule_set)
+            def spy(input_root, *, kind, **options):
+                collections.append(kind)
+                return original(input_root, kind=kind, **options)
 
             with mock.patch.object(run_module.artifact_collection, "timed_artifact_collection", side_effect=spy):
                 self.assertEqual(
@@ -438,13 +348,14 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
                     0,
                 )
 
-            self.assertEqual(collections, [])
-            self.assertFalse((output_dir / EVIDENCE_DELTA_MANIFEST_NAME).exists())
+            # WHY: the event log and a jump list of the fixture evidence are fragments: a file that could not be read whole
+            # is read again, and nothing else is.
+            unread = ["eventlog", "recent-files"]
+            self.assertEqual(sorted(collections), unread)
             summary_payload = json.loads(
                 (output_dir / "rapidtriage-run-summary.json").read_text(encoding="utf-8")
             )
             self.assertTrue(summary_payload["safety"]["resume_effective"])
-            self.assertEqual(summary_payload["safety"]["delta_applied_outputs"], [])
             checkpoints = json.loads(
                 (output_dir / "rapidtriage-run-checkpoints.json").read_text(encoding="utf-8")
             )
@@ -454,202 +365,9 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
                 if item["stage"].startswith("artifacts-")
             }
             self.assertTrue(reused)
-            self.assertTrue(all(item["reused"] for item in reused.values()))
+            self.assertEqual(sorted(stage for stage, item in reused.items() if not item["reused"]), [f"artifacts-{kind}" for kind in unread])
+            self.assertTrue({"files", "docs"} <= set(summary_payload["safety"]["reused_outputs"]))
 
-    def test_run_resume_changed_file_delta_merges_artifact_stages(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir) / "case-root"
-            output_dir = Path(tmp_dir) / "run-out"
-            root.mkdir(parents=True, exist_ok=True)
-            build_windows_artifact_fixture(root)
-            changed_file = root / "evidence-note.txt"
-            changed_file.write_text("invoice evidence v1", encoding="utf-8")
-            stable_file = root / "stable-note.txt"
-            stable_file.write_text("stable content", encoding="utf-8")
-
-            self.assertEqual(
-                main(["run", str(root), "--mode", "fraud", "--output-dir", str(output_dir)]),
-                0,
-            )
-            changed_file.write_text("invoice evidence v2 changed", encoding="utf-8")
-
-            collected_roots: dict[str, set[str]] = {}
-            scope_files: set[str] = set()
-            evidence_links: set[int] = set()
-            original = run_module.artifact_collection.timed_artifact_collection
-
-            def spy(input_root, *, kind, rule_set, **kwargs):
-                collected_roots.setdefault(str(input_root.root_path), set()).add(kind)
-                if input_root.root_path == root.resolve():
-                    return original(input_root, kind=kind, rule_set=rule_set, **kwargs)
-                scope = Path(input_root.root_path)
-                scope_files.update(str(path.relative_to(scope)) for path in scope.rglob("*") if path.is_file())
-                evidence_links.add(changed_file.stat().st_nlink)
-                return original(input_root, kind=kind, rule_set=rule_set, **kwargs)
-
-            with mock.patch.object(run_module.artifact_collection, "timed_artifact_collection", side_effect=spy):
-                self.assertEqual(
-                    main(
-                        [
-                            "run",
-                            str(root),
-                            "--mode",
-                            "fraud",
-                            "--output-dir",
-                            str(output_dir),
-                            "--resume",
-                        ]
-                    ),
-                    0,
-                )
-
-            delta_manifest_path = output_dir / EVIDENCE_DELTA_MANIFEST_NAME
-            self.assertTrue(delta_manifest_path.is_file())
-            delta_manifest = json.loads(delta_manifest_path.read_text(encoding="utf-8"))
-            self.assertTrue(delta_manifest["usable"])
-            self.assertTrue(delta_manifest["artifacts_delta_enabled"])
-            self.assertEqual(delta_manifest["delta"]["counts"]["changed"], 1)
-            self.assertEqual(delta_manifest["delta"]["counts"]["unchanged"] >= 1, True)
-
-            scope_manifest = json.loads(
-                (output_dir / EVIDENCE_DELTA_SCOPE_MANIFEST_NAME).read_text(encoding="utf-8")
-            )
-            self.assertEqual(scope_manifest["file_count"], 1)
-            self.assertEqual(
-                [entry["relative_path"] for entry in scope_manifest["entries"]],
-                ["evidence-note.txt"],
-            )
-            scope_root = Path(scope_manifest["scope_root"])
-            self.assertEqual(scope_files, {"evidence-note.txt"})
-            # WHY: the scope is a copy of the changed evidence; the finished run removes it.
-            self.assertFalse(scope_root.exists())
-            self.assertEqual(evidence_links, {1}, "the evidence file is copied into the scope, never hard-linked")
-
-            # Only providers with directory-wide rows need the whole tree.
-            full = {"browser", "eventlog", "windows-registry", "windows-os-account", "windows-execution",
-                    "windows-search-index", "synthetic-media"}
-            self.assertEqual(set(collected_roots), {str(scope_root), str(root.resolve())})
-            self.assertEqual(collected_roots[str(root.resolve())], full)
-
-            checkpoints = json.loads(
-                (output_dir / "rapidtriage-run-checkpoints.json").read_text(encoding="utf-8")
-            )
-            artifact_rows = {
-                item["stage"]: item
-                for item in checkpoints["checkpoints"]
-                if item["stage"].startswith("artifacts-")
-            }
-            self.assertTrue(artifact_rows)
-            for stage, item in artifact_rows.items():
-                merged = stage.removeprefix("artifacts-") not in full
-                self.assertEqual(item["delta_merged"], merged, stage)
-                self.assertEqual(item["status"], "delta-merged" if merged else "completed", stage)
-            files_checkpoint = next(
-                item for item in checkpoints["checkpoints"] if item["stage"] == "files"
-            )
-            self.assertTrue(files_checkpoint["delta_merged"])
-
-            summary_payload = json.loads(
-                (output_dir / "rapidtriage-run-summary.json").read_text(encoding="utf-8")
-            )
-            self.assertFalse(summary_payload["safety"]["resume_effective"])
-            self.assertIn("files", summary_payload["safety"]["delta_applied_outputs"])
-            self.assertTrue(
-                any(
-                    name.startswith("artifacts-")
-                    for name in summary_payload["safety"]["delta_applied_outputs"]
-                )
-            )
-            self.assertEqual(
-                summary_payload["safety"]["evidence_delta"]["profile_version"],
-                "evidence-delta-ingest-v1",
-            )
-
-            files_payload = json.loads(
-                (output_dir / "rapidtriage-files.json").read_text(encoding="utf-8")
-            )
-            delta_info = files_payload["incremental_delta"]
-            self.assertEqual(delta_info["mode"], "delta-merged")
-            self.assertEqual(delta_info["scope_file_count"], 1)
-            candidate_paths = {row["path"] for row in files_payload["candidates"]}
-            self.assertNotIn(str(scope_root / "evidence-note.txt"), candidate_paths)
-            reused_rows = [
-                row
-                for row in files_payload["candidates"]
-                if row.get("incremental_reuse", {}).get("decision") == "reused-unchanged-evidence"
-            ]
-            self.assertTrue(
-                any(row["path"] == str(stable_file.resolve()) for row in reused_rows)
-            )
-
-            scheduler = json.loads(
-                (output_dir / "rapidtriage-parser-scheduler.json").read_text(encoding="utf-8")
-            )
-            self.assertGreater(scheduler["delta_merged_count"], 0)
-            self.assertTrue(
-                any(
-                    event["status"] == "delta-merged" and event["delta_merged"]
-                    for event in scheduler["events"]
-                )
-            )
-
-            artifact_outputs = [
-                path
-                for path in (output_dir / "artifacts").glob("rapidtriage-artifacts-*.json")
-            ]
-            merged_with_delta = 0
-            for artifact_path in artifact_outputs:
-                payload = json.loads(artifact_path.read_text(encoding="utf-8"))
-                if "incremental_delta" not in payload:
-                    continue
-                merged_with_delta += 1
-                for row in payload["artifacts"]:
-                    self.assertNotIn(str(scope_root), json.dumps(row))
-            self.assertGreater(merged_with_delta, 0)
-
-    def test_run_resume_removed_file_merges_removal_only_delta(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir) / "case-root"
-            output_dir = Path(tmp_dir) / "run-out"
-            root.mkdir(parents=True, exist_ok=True)
-            build_windows_artifact_fixture(root)
-            removed_file = root / "doomed-note.txt"
-            removed_file.write_text("temporary invoice note", encoding="utf-8")
-
-            self.assertEqual(
-                main(["run", str(root), "--mode", "fraud", "--output-dir", str(output_dir)]),
-                0,
-            )
-            removed_file.unlink()
-            self.assertEqual(
-                main(
-                    [
-                        "run",
-                        str(root),
-                        "--mode",
-                        "fraud",
-                        "--output-dir",
-                        str(output_dir),
-                        "--resume",
-                    ]
-                ),
-                0,
-            )
-
-            delta_manifest = json.loads(
-                (output_dir / EVIDENCE_DELTA_MANIFEST_NAME).read_text(encoding="utf-8")
-            )
-            self.assertTrue(delta_manifest["usable"])
-            self.assertEqual(delta_manifest["delta"]["counts"]["removed"], 1)
-            self.assertEqual(delta_manifest["delta"]["counts"]["changed"], 0)
-            scope_manifest = delta_manifest["scope_manifest"]
-            self.assertEqual(scope_manifest["file_count"], 0)
-
-            files_payload = json.loads(
-                (output_dir / "rapidtriage-files.json").read_text(encoding="utf-8")
-            )
-            candidate_paths = {row["path"] for row in files_payload["candidates"]}
-            self.assertNotIn(str(removed_file.resolve()), candidate_paths)
 
 
 if __name__ == "__main__":

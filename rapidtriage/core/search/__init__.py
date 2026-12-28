@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from .filters import filter_matches, is_known_good_search_match
+from .filters import filter_matches
+from .known_good_files import KnownGoodFiles
 from .matching import (
     build_keyword_match_plan,
     build_search_match_metadata,
@@ -26,13 +27,13 @@ from .unified import run_unified_search
 
 __all__ = [
     "IMAGE_EXTS",
+    "KnownGoodFiles",
     "MatchLimit",
     "SearchError",
     "build_keyword_match_plan",
     "build_search_match_metadata",
     "compact_json_preview",
     "filter_matches",
-    "is_known_good_search_match",
     "load_run_summary",
     "match_keywords",
     "normalize_document_extraction_error",

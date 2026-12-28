@@ -125,7 +125,7 @@ class BrowserVisitParityTests(unittest.TestCase):
                 self.assertEqual(
                     by_visit[1]["from_url"], "https://example.invalid/한글"
                 )
-                # Zero is a real key here. A missing key cannot point at the row with id -1.
+                # WHY: Zero is a valid artifact key. Missing keys cannot identify row -1.
                 self.assertEqual((by_visit[0]["url"], by_visit[2]["url"]), ("https://zero.invalid/", ""))
                 self.assertEqual((by_visit[3]["from_url"], by_visit[5]["from_url"]), ("", "https://zero.invalid/"))
                 data = json.dumps(

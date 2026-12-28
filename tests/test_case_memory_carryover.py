@@ -11,7 +11,6 @@ from rapidtriage.core import review_carryover
 from rapidtriage.core.case import source_row_sha256
 from rapidtriage.core.case_db import CaseDatabase
 from rapidtriage.core.case_db.case_memory import (
-    UNRESOLVED_TARGET,
     MemoryDraft,
     MemorySource,
     build_brief,
@@ -113,12 +112,10 @@ class CaseMemoryCarryoverTests(unittest.TestCase):
             self.assertEqual(len({s.target_id for s in sources}), 2)
             write_entries(connection, run_case_id(original), [MemoryDraft("fact", "two rows", sources=sources)],
                           author="operator")
-        result, (entry,) = self.replay(original, original, [self.row])
-        self.assertEqual([s["target_type"] for s in entry["sources"]], [UNRESOLVED_TARGET, UNRESOLVED_TARGET])
-        self.assertEqual([s["locator"] for s in entry["sources"]], [s.locator for s in sources])
-        self.assertEqual([s["row_sha256"] for s in entry["sources"]], [s.row_sha256 for s in sources])
+        result, entries = self.replay(original, original, [self.row])
+        self.assertEqual(list(entries), [])
         (record,) = result["case_memory"]
-        self.assertEqual([r["reason"] for r in record["relinked"]], ["row-ambiguous", "row-ambiguous"])
+        self.assertEqual((record["carried"], record["note"], record["reason"]), (False, "two rows", "row-ambiguous"))
 
     def test_carry_preserves_the_verdict_when_the_note_was_written(self):
         original = self.base / "original"

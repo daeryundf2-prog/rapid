@@ -98,7 +98,7 @@ def sx_data(text: object, data_lines: object, name: object, value: object, prefi
     for entry in str(data_lines).split(","):
         number, _, count = entry.partition(":")
         start = int(number)
-        stop = start + int(count or 1)  # Existing indexes stored only the first line.
+        stop = start + int(count or 1)  # WHY: Older indexes stored only the first line of the source record.
         if stop > len(lines):
             break
         key, sep, rest = "\n".join(lines[start:stop]).partition("=")

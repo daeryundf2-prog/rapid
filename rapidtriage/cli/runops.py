@@ -22,9 +22,11 @@ from ..core.artifacts import (
     run_artifact_collection,
 )
 from ..core.audit import audit_path_for, write_audit_record
+from ..core.case_db.earlier_decisions import why_not_same_runs
 from ..core.collection_index import scratch_outside
 from ..core.docs import write_result
 from ..core.doctor import format_doctor_text, run_doctor
+from ..core.evidence_display import EvidenceDisplay
 from ..core.failures import (
     UNKNOWN,
     explain_failure,
@@ -35,8 +37,13 @@ from ..core.input_root import resolve_input_root
 from ..core.jobs import default_run_output_dir
 from ..core.jobs.output_dirs import earlier_results_dir
 from ..core.keyword_packs import keyword_pack_library_assessment, list_keyword_packs
+from ..core.report_disclosures import collect_disclosures, unopened_folder_lines
 from ..core.report_text import TEXT_STATUS_LABELS, counts_text, step_label
-from ..core.review_carryover import CARRYOVER_FILE_NAME, carry_review_decisions
+from ..core.review_carryover import (
+    CARRYOVER_FILE_NAME,
+    carry_review_decisions,
+    original_outputs_id,
+)
 from ..core.rules import RuleConfigError, load_rule_set
 from ..core.run import (
     KNOWN_GOOD_FEED_ARCHIVE_DIR_NAME,
@@ -45,7 +52,7 @@ from ..core.run import (
     run_tool_build_identity,
     run_triage_mode,
 )
-from ..core.run.output_claim import holds_run_results
+from ..core.run.output_claim import holds_run_results, used_output_problem
 from ..core.run.plan import (
     ControlFileError,
     PlanTargetError,
@@ -58,7 +65,7 @@ from ..core.run.plan import (
     summary_outcome,
 )
 from ..core.run.progress import active_run_progress, load_run_progress_view
-from ..core.run_report import PLAN_OUTCOME_TEXT, document_index_counts
+from ..core.run_report import PLAN_OUTCOME_TEXT, document_index_counts, run_outcome
 from ..core.run_summary_file import RUN_SUMMARY_NAME, read_run_summary_bytes
 from ..core.worker import RustWorkerClient, WorkerError
 from .helpers import (
@@ -588,12 +595,17 @@ def replay_engine_differences(
 def carry_replay_review_decisions(replay_of: Mapping[str, object], output_dir: Path, summary: Mapping[str, object]) -> tuple[str, bool]:
     """Carry review decisions and return the console message and case-memory completion status."""
     original_output = Path(str(replay_of["output_dir"]))
+    try:
+        original_summary = json.loads(read_run_summary_bytes(original_output / RUN_SUMMARY_NAME))
+    except (OSError, ValueError):
+        original_summary = {}
     record = carry_review_decisions(
         original_output=original_output,
         recorded_output_dir=str(replay_of.get("recorded_output_dir") or ""),
         recorded_root=str(replay_of.get("recorded_scan_scope_root") or ""),
         replay_output=output_dir,
         replay_summary=summary,
+        unproven=why_not_same_runs(original_summary, summary, original_outputs_id(original_output, str(replay_of.get("recorded_output_dir") or ""))),
     )
     record_path = output_dir / CARRYOVER_FILE_NAME
     write_audit_record(
@@ -624,7 +636,7 @@ def carry_replay_review_decisions(replay_of: Mapping[str, object], output_dir: P
         line += "\n경고: 원본 케이스 DB의 검토 표시를 읽지 못했습니다 — 위 파일의 case_db_marks reason을 확인하세요."
     missing = marks["not_carried"] - unreadable + bookmarks["not_carried"]
     if missing:
-        line += f"\n경고: 원본 행이 달라 인계하지 못한 검토 결정 {missing}건 — 위 파일의 reason을 확인하세요."
+        line += f"\n경고: 인계하지 못한 검토 결정 {missing}건 — 이유는 위 파일의 reason과 콘솔 보고 화면의 '다시 확인할 이전 판정'에 있습니다."
     if memory["not_carried"]:
         line += f"\n경고: 이월하지 못한 케이스 메모 {memory['not_carried']}건의 사유는 이월 기록에서 확인하세요."
     return line, memory["not_carried"] == 0
@@ -673,6 +685,10 @@ def _report_run_result(payload: Mapping[str, object], replay_of: Mapping[str, ob
         print(f"처리 결과: {PLAN_OUTCOME_TEXT.get(outcome, outcome)} (처리 계획: {payload['outputs'].get('plan')})")
     if outcome not in {"complete", "cancelled"}:
         print(failure_text(incomplete_run_failure(payload)))
+    if outcome == "complete" and (disclosures := collect_disclosures(payload)).lack_evidence:
+        print(f"처리 결과: {run_outcome(payload, disclosures)}")
+    for line in unopened_folder_lines(payload.get("disclosures") or {}, EvidenceDisplay.for_run(payload)):
+        print(line)
     stuck = [item for item in plan.get("stuck_providers") or [] if isinstance(item, Mapping)]
     if stuck:
         print(
@@ -722,6 +738,11 @@ def _run_from_arguments(args: argparse.Namespace, parser: argparse.ArgumentParse
                     "이어서 처리하지 않고 멈췄습니다. 바뀐 것은 없습니다. "
                     f'그 결과를 이어서 처리하려면 --output-dir "{earlier}"를 붙이고, 새로 처리하려면 --resume을 빼고 실행하세요.'
                 )
+        used = None if args.resume or args.overwrite or getattr(args, "replay_of", None) else used_output_problem(output_dir)
+        if used:
+            parser.error(
+                f"{used} 이어서 처리하려면 --resume을, 다른 폴더에 처리하려면 --output-dir을, 지워도 되면 --overwrite를 붙이세요."
+            )
         source_image = getattr(args, "source_image_record", None)
         if source_image is None and getattr(args, "source_image", None):
             image = resolved_path(args.source_image)

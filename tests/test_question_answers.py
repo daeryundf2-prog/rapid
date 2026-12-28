@@ -104,7 +104,9 @@ def image_run(tmp_path_factory: pytest.TempPathFactory) -> Run:
     )
     image = folder / "kim.dd"
     gen.build_disk_image(image, bulk_files=2, bulk_dirs=1, builder=volume)
-    run_triage_mode(image, mode="fraud", output_dir=folder / "out")
+    # WHY: format: the rows below are those of the built-in reader; an installed Sleuth Kit would be used instead of it.
+    with patch.dict(os.environ, {"PATH": ""}):
+        run_triage_mode(image, mode="fraud", output_dir=folder / "out")
     return Run(folder / "out")
 
 

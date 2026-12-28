@@ -9,6 +9,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ....core.audit import compute_sha256
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
 from ..._shared import (
@@ -18,7 +19,6 @@ from ..._shared import (
     unreadable_source_record,
 )
 from ..._walk import sorted_evidence_files
-from ..common import isoformat_from_timestamp
 from .constants import (
     PROVIDER_NAME,
     SYSTEM_REPORT_GRADE_BLOCKERS,
@@ -103,9 +103,9 @@ def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
                     **source,
                     "coverage_status": "parsed",
                     "reportability": "triage",
-                    "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+                    **file_modified(path, stat_result).fields("timestamp"),
                     "timestamp_label": "modified",
-                    "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+                    **file_modified(path, stat_result).fields("modified_at"),
                     "source_size": source_size,
                     "source_hashes": source_hashes,
                     **entry,
@@ -125,9 +125,9 @@ def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
                 **source,
                 "coverage_status": "parsed",
                 "reportability": "triage",
-                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+                **file_modified(path, stat_result).fields("timestamp"),
                 "timestamp_label": "modified",
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+                **file_modified(path, stat_result).fields("modified_at"),
                 "source_size": source_size,
                 "source_hashes": source_hashes,
                 "entry_count": valid_count,
@@ -240,8 +240,7 @@ def collect_wifi_profile_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 **source_details(path, "wlan-profile-xml"),
                 "source_hashes": {"sha256": compute_sha256(path)},
                 "size": stat_result.st_size,
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+                **file_modified(path, stat_result).fields("modified_at", "timestamp"),
                 "timestamp_source": "wlan_profile_modified_at",
                 "coverage_status": "wlan-profile-xml-normalized",
                 "reportability": "triage",
@@ -429,7 +428,7 @@ def collect_firewall_logs(root: Path) -> Iterable[ArtifactRecord]:
                     ),
                     "commercial_grade_ready": False,
                     "commercial_grade_blockers": SYSTEM_REPORT_GRADE_BLOCKERS,
-                    "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+                    **file_modified(path, stat_result).fields("modified_at"),
                     "timestamp": "",
                     "timestamp_source": "",
                     "source_hashes": source_hashes,
@@ -452,7 +451,7 @@ def parse_firewall_log(path: Path) -> Iterable[dict[str, str]]:
             if not line or line.startswith("#"):
                 continue
             values = line.split()
-            # WHY: a Windows upgrade appends its new last column (pid) under the header the older version wrote.
+            # WHY: After an upgrade Windows may append the pid field under a header in the older log format.
             if not 0 < len(fields) <= len(values) or len(set(fields)) != len(fields) or "action" not in fields:
                 yield {"parse_error": "missing or inconsistent #Fields", "line_number": str(number)}
                 continue

@@ -13,7 +13,7 @@ MAX_SUMMARY_LENGTH = 240
 
 
 class _InventoryGroup:
-    __slots__ = ("event_type", "field_path", "first_value", "kind", "provider", "sample_key", "source_record", "times", "timestamp_kind", "timezone")
+    __slots__ = ("event_type", "field_path", "first_value", "kind", "sample_key", "sources", "times", "timestamp_kind")
 
     def __init__(
         self,
@@ -21,17 +21,13 @@ class _InventoryGroup:
         event_type: str,
         timestamp_kind: str,
         field_path: str,
-        timezone: str,
         kind: str,
-        provider: str,
     ) -> None:
         self.event_type = event_type
         self.timestamp_kind = timestamp_kind
         self.field_path = field_path
-        self.timezone = timezone
         self.kind = kind
-        self.provider = provider
-        self.source_record: dict[str, dict[str, object]] = {}
+        self.sources: dict[str, tuple[Mapping[str, object], str, str]] = {}
         self.times: Counter[str] = Counter()
         self.first_value: dict[str, str] = {}
         self.sample_key: dict[str, str] = {}
@@ -68,15 +64,13 @@ class InventoryKeyTimes:
                 event_type=str(detail_event["event_type"]),
                 timestamp_kind=str(detail_event["timestamp_kind"]),
                 field_path=str(detail_event["field_path"]),
-                timezone=timezone,
                 kind=kind,
-                provider=provider,
             )
             self._groups[key] = group
         second = _second_key(timestamp)
         group.times[second] += 1
-        group.source_record.setdefault(second, dict(source_record))
         group.first_value.setdefault(second, timestamp)
+        group.sources.setdefault(second, (source_record, timezone, provider))
         group.sample_key.setdefault(second, str(details.get("key_name") or details.get("key_path") or ""))
 
     def events(self, stats: TimelineStats | None) -> list[dict[str, object]]:
@@ -86,6 +80,7 @@ class InventoryKeyTimes:
             first_value = group.first_value
             sample_key = group.sample_key
             dominant = max(times.items(), key=lambda item: (item[1], item[0]))[0]
+            source_record, timezone, provider = group.sources[dominant]
             key_count = sum(times.values())
             event_type = group.event_type
             if stats is not None and key_count > 1:
@@ -96,7 +91,7 @@ class InventoryKeyTimes:
                 {
                     "timestamp": first_value[dominant],
                     "timestamp_kind": group.timestamp_kind,
-                    "timezone": group.timezone,
+                    "timezone": timezone,
                     "source": "artifacts",
                     "event_type": event_type,
                     "path": source_path,
@@ -106,10 +101,10 @@ class InventoryKeyTimes:
                     ),
                     "details": {
                         "kind": group.kind,
-                        "provider": group.provider,
+                        "provider": provider,
                         "artifact_type": artifact_type,
                         "field_path": group.field_path,
-                        "source_record": group.source_record[dominant],
+                        "source_record": dict(source_record),
                         "scope": "inventory",
                         "section": section,
                         "source_path": source_path,

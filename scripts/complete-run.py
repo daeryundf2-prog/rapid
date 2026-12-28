@@ -486,8 +486,6 @@ def main() -> int:
             "hide_known_good": False,
             "known_good_max_hash_bytes": 0,
             "reused_outputs": sorted(reused_outputs),
-            "delta_applied_outputs": [],
-            "evidence_delta": {},
             "input_fingerprint": fingerprint_payload,
             "artifact_scheduler": {
                 "strategy": "parallel-threaded-deterministic-output",

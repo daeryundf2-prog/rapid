@@ -300,8 +300,7 @@ class TableContext:
             try:
                 data = self._row_data(int.from_bytes(value, "little"))
                 row = TableRow(self, row_id, data)
-                # Compare the matrix's own PidTagLtpRowId even if its existence
-                # bit is damaged. Folder listings also require a present ID.
+                # WHY: The PST format stores a row ID in the matrix even when its presence bit is damaged.
                 column = self.columns.get(0x67F2)
                 if column is not None:
                     kind, offset, size, _bit = column

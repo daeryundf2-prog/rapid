@@ -46,6 +46,13 @@ def holds_run_results(output_dir: Path) -> bool:
     return any((output_dir / name).is_file() for name in (RUN_SUMMARY_NAME, _FINGERPRINT_NAME))
 
 
+def used_output_problem(output_dir: Path) -> str | None:
+    """Why a new run may not write to ``output_dir`` unasked: the results and verdicts of an earlier run are there."""
+    if not holds_run_results(output_dir):
+        return None
+    return f"이미 처리 결과가 있는 폴더입니다: {output_dir}. 그대로 쓰면 그 결과와 판정이 지워집니다. 다른 폴더를 지정하세요."
+
+
 def recorded_evidence_path(output_dir: Path) -> str | None:
     """The evidence path of the results in ``output_dir``; ``None`` when no record names it."""
     for name, member in _EVIDENCE_RECORDS:

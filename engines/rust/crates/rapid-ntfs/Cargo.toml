@@ -2,7 +2,8 @@
 name = "rapid-ntfs"
 version = "0.1.3"
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+authors.workspace = true
 repository.workspace = true
 description = "Rust port of RapidTriage's native $MFT FILE-record and $UsnJrnl:$J parsers plus the file-signature byte statistics (opt-in, PyO3)"
 

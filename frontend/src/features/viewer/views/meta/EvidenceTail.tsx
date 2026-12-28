@@ -199,7 +199,7 @@ export function EvidenceTail({
             type="button"
             className="button mono"
             title="헥스 보기에서 이 오프셋을 강조해 엽니다."
-            onClick={() => onOpenHex(info.offset as number)}
+            onClick={() => onOpenHex(Number(info.offset))}
           >
             {offsetText}
           </button>

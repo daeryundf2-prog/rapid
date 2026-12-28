@@ -240,7 +240,7 @@ class FilesystemRecoveryTests(unittest.TestCase):
                 (swept / body).write_bytes(b"data")
                 logs = [logged(name, folder=folder, content=content, path_state="complete"), logged(body, path_state="complete")]
                 if content == "resident":
-                    # The copy cannot compete with an actual $I for that user's recovered body.
+                    # WHY: The original $I record identifies the recovered evidence even when a copy exists.
                     (swept / "12-$IAAAAAA").write_bytes(index_file(r"C:\own.docx", 4))
                     logs.append(logged("12-$IAAAAAA", path_state="complete"))
                 write_deleted_log(Path(tmp), "mft", logs)

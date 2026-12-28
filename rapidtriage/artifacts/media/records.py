@@ -7,12 +7,14 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ...core import mediascan_engine
-from ...core.collector_errors import REASON_CORRUPT
+from ...core.collector_errors import REASON_CORRUPT, REASON_CUT
+from ...core.files.recorded_times import file_modified
 from ...core.hash_cache import compute_hashes_cached
 from ...core.image_io import IMAGE_MAX_SOURCE_BYTES
 from ...core.models import ArtifactRecord
 from ...core.no_content import EMPTY_FILE_STATUS
 from ...core.submission import compute_hashes
+from .._coverage import is_deleted_copy
 from .._shared import mapping_field, open_zone_labels
 from .accuracy import (
     media_core_accuracy_gates,
@@ -72,6 +74,8 @@ from .psd import psd_detail_fields
 from .structure import format_family, scan_image_structure
 from .values import parse_int
 
+_SMALLEST_PICTURE_BYTES = 512
+
 
 def build_media_av_record(
     path: Path, *, media_kind: str, hashes: dict[str, str] | None = None,
@@ -102,7 +106,7 @@ def build_media_av_record(
         "media_kind": media_kind,
         "hashes": hashes if hashes is not None else source_hashes(resolved),
         # Host mtime of the acquired copy, not an artifact event (never a timeline time).
-        "source_file_mtime": iso_utc_from_epoch(stat_result.st_mtime),
+        **file_modified(resolved, stat_result).fields("source_file_mtime"),
         "parser_confidence": 0.62,
         "parser_confidence_basis": "extension and bounded transcript sidecar inventory",
         "coverage_status": "media-file-inventory",
@@ -286,6 +290,20 @@ def _stored_tiff_size(structure: Mapping[str, object], details: Mapping[str, obj
     return {"width": width, "height": height, "dimension_source": "tiff-tags"}
 
 
+def _damaged_picture_fields(path: Path, details: Mapping[str, object]) -> dict[str, object]:
+    """What names a picture that cannot be shown in the notes of the step; nothing for the copy of a deleted one.
+
+    WHY: format: a placeholder of a few bytes and the ``._`` file that macOS writes beside a file (AppleDouble) are no pictures."""
+    if int(str(details["source_size"])) < _SMALLEST_PICTURE_BYTES or path.name.startswith("._") or is_deleted_copy(path):
+        return {}
+    text = (
+        "사진 이름의 파일인데 내용이 사진이 아닙니다. 앞부분이 손상되었거나 다른 종류의 파일일 수 있습니다."
+        if details.get("decode_status") == "content-not-image"
+        else "사진이 잘렸거나 손상되어 그림을 볼 수 없습니다."
+    )
+    return {"parser_error": True, "collection_status": "unreadable-partial", "reason": REASON_CUT, "reason_ko": text, "error": text}
+
+
 def build_image_record(
     path: Path, *, hashes: dict[str, str] | None = None, media_hash_profile: str = "full"
 ) -> ArtifactRecord:
@@ -304,7 +322,7 @@ def build_image_record(
         "entry_name": resolved.name,
         "hashes": hashes,
         # Host mtime of the acquired copy, not an artifact event (never a timeline time).
-        "source_file_mtime": iso_utc_from_epoch(stat_result.st_mtime),
+        **file_modified(resolved, stat_result).fields("source_file_mtime"),
         "parser_confidence": 0.72,
         "parser_confidence_basis": "content signature, native container/EXIF parse, bounded decoder/OCR sidecar validation",
         "commercial_grade_ready": False,
@@ -359,6 +377,8 @@ def build_image_record(
             content_format, structure, decode_error=decode_error, pixel_limit=pixel_limit, header_size=header_size
         )
         details.update(undecoded)
+        if artifact_type == "media-image-unreadable":
+            details.update(_damaged_picture_fields(path, details))
     else:
         details.update(_decoded_image_fields(image, decoder))
         details.update(_stored_tiff_size(structure, details))

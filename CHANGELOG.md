@@ -2,8 +2,20 @@
 
 ## Unreleased
 
+- Rapid 0.2.2 integrates the January changes with 0.2.1. Resume earlier runs to refresh affected parsers and rebuild the search index.
+
 ### Added
 
+- `LICENSE` states that Rapid is not open source and that its copyright belongs to yohak2; the wheel and
+  the Windows bundle carry it.
+- The third-party notice also lists the Rust crates and C++ libraries compiled into Python packages, the PDF character maps
+  and SQLite, and says where the source of an LGPL library is. A package whose inner code has an unknown
+  or disallowed licence stops the release. `docs/rapidtriage-third-party-licenses-ko.md` lists what others made.
+- The Windows bundle leaves out the parts of pyarrow for cloud storage and remote transfer, which Rapid does not use (28 MB).
+- An image of which only one of several partitions was processed no longer reads as complete. When a partition of
+  2 GB or more with a known file system or encryption was left out, the run is `일부 완료`, and 처리 문제, the limits
+  of the report and 분석 못 한 데이터 name its number, size, file system and start sector. EFI, reserved and recovery
+  partitions do not count, and a run whose start sector was given stays complete with the others in its limits.
 - The console has a dialog for hash lists (`해시 목록`): upload a text, CSV or NSRL list, see how much of
   it was read, search the open run for its files or hide them from the search results.
 - The comparison of cases (교차 케이스, `cross-case-correlate`) also lists the same phone number, mail
@@ -20,14 +32,16 @@
 - `--resume` keeps the results of an E01 or raw image with more than 5,000 files, and a case DB left by a
   power failure is repaired instead of blocking every later run in that folder. Large disks start fewer
   collector processes.
+- `e01-hash` says whether the hash stored in an E01 is that of its content, and why when it could not compare.
+  A part of another image among the segments shows there.
 - An E01 whose disk could not be hashed at intake is reported as not hashed. A damaged start of an
   exported event log is told, and documents of the user come before installed ones in the first look.
 - `scripts/public-image-eval.py` compares a Rapid run of a public disk image with Sleuth Kit
   and independent parsers in one command, and `scripts/public-nist-leakage-answers.py` checks
-  a run of the NIST Data Leakage image against NIST's published answers: 196 of 274 items
-  found, 78 missing, 0 wrong, measured before the mailbox, `Windows.edb` mail, Google Drive log
-  and ShimCache readers of this release. The mismatches and gaps are listed in
-  `docs/public-image-validation.md`, round three.
+  a run of the NIST Data Leakage image against NIST's published answers, with times, senders,
+  recipients and paths: 441 of 504 items found, 36 missing, 27 wrong. In 26 of the 63 the published
+  text has a slip or differs from the evidence. 379 published values are not compared. An earlier
+  count, 274 of 274, left most times and names out. `docs/public-image-validation.md` lists all of it.
 - Outlook PST and OST files are read without any external tool: ANSI and Unicode PST, and the OST
   of Outlook 2013 and later. Messages, attachments, embedded mails, calendar items (with changed
   occurrences), contacts and distribution lists appear as rows, every item and its attached
@@ -117,6 +131,15 @@
   records the disc still holds, with name, times and content as they were. From the NIST Data Leakage
   CD-R all 17 deleted documents are recovered, equal by SHA-1. Discs with a sparing table (some CD-RW,
   DVD-RW and DVD-RAM) are refused with the reason.
+- A word in the name of a case or output folder no longer makes evidence of unrelated files. In a case called "AnyDesk" every file was
+  listed as a remote control trace; the same held for local AI programs, web server logs and a few Windows collectors. A note says how many files were not taken for such
+  traces and which folder to choose when it is part of the evidence.
+- An ISO file stored on an ISO 9660 disc could make an earlier session, or a folder, look like the newest state of the disc:
+  deleted files were listed as existing and newer ones as deleted, or files as renamed that never were.
+- An image that lacks the end of its disc is told. Its files are read as before, but deleted files can then
+  look like existing ones, and later files are absent. The run is `일부 완료` and names what is not certain:
+  records behind the last file table of a CD-R, a last ISO 9660 session whose folders are not in the image,
+  or an image shorter than the disc states.
 - The run report names the partitions of an image that were not extracted. An image with NTFS and
   FAT partitions still extracts the NTFS one unless a start sector is given.
 - 메일 is an entry of its own in the console tree and a tile on the intake page. It counts every
@@ -299,8 +322,7 @@
   The default run still uses the original Python walk, as do writable runs with
   their own output inside evidence. Runs isolate their caches, verify file identity
   before reading, retain partial directory results and report changed inputs. Reads
-  and full-file hashes are deferred until needed. Resume can discover delta scopes
-  added since the previous run (#130).
+  and full-file hashes are deferred until needed. A resume reads changed evidence in full.
 - Korean user manual (`docs/rapidtriage-user-guide-ko.md`), served at `/manual` while Rapid runs,
   without a token or internet. `scripts/build-user-manual.py` builds the page.
 - `GET` and `PUT /api/telemetry/settings` show and change local usage recording. An environment
@@ -1163,14 +1185,7 @@
   before it is opened for writing; before, the backup went ahead and the `-wal` was written into the evidence file.
   A case DB in WAL mode on read-only media (a write-protected disk or share) is still backed up. When the read-only
   check of a refused WAL database made SQLite write its index (`-shm`) beside it, the refusal names that file.
-- The folder of a `--resume` that collected an added or changed file again passes `rapidtriage verify`. Its audit
-  listed the temporary copy of that file, which the run deletes at its end, so verify called it missing.
-- A file that became unreadable since the last run stays in the file list of a `--resume`, as in a first run:
-  when a changed file cannot be copied for the resume, everything is collected again and the evidence delta
-  says why. Before, the file was left out without a word in the report.
-- A folder that became unreadable since the last run no longer makes a `--resume` record its files as removed
-  from the evidence. The evidence delta lists them as `unlisted` with the folder, everything is collected again,
-  and the file list counts the folder as unread (`directory-unreadable`) as a first run does.
+- A resumed run lists a newly unreadable file and names unreadable folders just as a first run does. Its audit verifies without temporary copies.
 - `rapidtriage bundle` into the folder of a finished bundle keeps that bundle until the new one is complete: a
   rebuild that fails part way (full disk) leaves the earlier bundle as it was, and its folder still verifies. This
   holds too when a member cannot be set aside because a program holds it open (a PDF in a viewer on Windows).
@@ -1467,6 +1482,61 @@
   manifest. The viewer opens a file whose name ends with a space or looks like a ZIP address, and the
   report says that a document of a ZIP has the hash of its archive.
 
+- The report screen shows a verdict that was still being saved when the screen was opened, and a report asked for at that moment waits
+  for the verdict instead of leaving it out. A verdict that cannot be stored stops the export with a message.
+- A note of an indicator or file comparison that was left out of the report no longer appears in the report or the
+  reviewer bundle. A report or bundle made before still holds it: make it again. An indicator marked for the report is
+  in it with a file it was found in; before, it stopped the report.
+- The report says when a file of a reviewed item changed after processing or review, with the sizes and hashes that
+  differ. Files that cannot be compared are counted once.
+- A search with a date finds every row of a merged event, and says when rows may be missing. An index made before
+  must be rebuilt; the search says so.
+- The content type filter of the timeline keeps file and document events.
+- Phone contacts with a column such as `Mobile` or with a first and a last name are read. A run made before needs
+  `--resume` and a new index.
+- A timeline event of Amcache cites the row that has its time. A run made before needs `--resume`.
+- `case-search`, `case-db-report`, `case-export-uco` and `cross-case-correlate` refuse the case database as their output.
+- A verdict goes only to the row that the list on screen highlights and the viewer shows. A screen without a list
+  (통합 보기, 레지스트리 탐색기, 사용자 행위, 설치 프로그램, 히스토그램) judges nothing and says so; the map and the chat
+  judge the photo or message opened there and mark it. After 뒤로, 앞으로 and Alt+← the list goes to the row that the
+  viewer shows, also far down a long list, and the keys go on from there. The viewer and its separate window show a
+  verdict as soon as it is given, their buttons do what the keys do, `Z` takes back tags as well, also from the
+  separate window, no longer stops at a change that cannot be undone, and undoes a
+  verdict given while the list was still loading. The text of a pressed verdict button stays
+  readable under the pointer. A command typed by its whole name in the palette says why it cannot run.
+- The comparison of cases counts a record once when its evidence was processed again, also when a newer version
+  wrote the record differently, and a masked value once per record. The media and time sections of the case report
+  leave such repeated rows out too. Hiding known-good files in the search (a hash list or the list given at
+  processing) also hides the document, mail, media, OCR and metadata rows of the same file, in results and counts; a
+  hash list hides the whole file when any of its rows holds the hash. A search index built before this release has to
+  be built again for that.
+- The console shows, filters, copies and exports integers above 2^53 (file IDs, USNs, 64-bit SQLite values, message
+  IDs) with every digit. The CSV of selected rows says which times are those of the analysed copy, as the screen
+  does, and gives exact file sizes. A photo that records its time zone is listed in the display zone.
+- An evidence file that a collector opens and cannot read (locked by another program, no permission, a
+  read error) is named with its reason in 처리 문제 and in the report, and the step ends as partly done.
+  This includes collectors that skip such a file without a word. An evidence file that ends early or is
+  damaged in part (event log, registry hive, Prefetch, SRUM and search index, mail file) is treated the
+  same way, and a limit of the program is stated with the number of records read. Sectors of an E01 that
+  are damaged or were unreadable at the acquisition are stated with the files on them in both reports. A
+  cited file without a hash stays in the submission report with the reason, and the workbook cover counts
+  values that the results hold only in part.
+  A file of a known kind that does not begin as its format does, a cut shortcut or jump list and an event
+  log zone that fails its checksum are named too. A file that cannot be opened counts against the step
+  that needs it, and one picture of that kind no longer ends the collection of pictures. A folder of the
+  evidence that cannot be opened is named and leaves the run partial. Notes show the place in the
+  evidence. The sample case has whole files.
+  Each loss is told once and without internal names. A hive of a running computer whose last changes are
+  only in its log files, an empty jump list, a returned mail with a shortened copy and a PDF with bytes
+  after its end are no damage. A file that is in use or refused is told as such by every collector.
+  Amcache, the Linux journal and logins, pictures and Outlook items join the named kinds. A damaged file
+  table of a FAT card is read from its second copy, and an image whose partition table, boot sector or
+  first $MFT record is lost stops with that reason.
+  A file that another program holds no longer ends the collector for the files behind it, an empty file is no
+  damaged one, and message catalogs named `.msg`, the records of the recycle bin and the update files of Windows
+  are not taken for damaged evidence.
+  A resumed run reads the evidence from the start when a folder of it could not be opened, and reads again only
+  the steps with a file that could not be read when nothing else is missing.
 - Results without a chosen output folder go under the case folder, else under `Documents\RapidTriage` of
   the user, no longer beside the evidence. The dialog names the folder and its free space before the
   start, and warns when the folder of an image file is chosen. The command line follows the same rule;
@@ -1478,6 +1548,9 @@
   back two verdicts of one row, and tagging a row from its menu leaves the ticks of other rows. A late
   answer to `Z` leaves the cursor and the ticks the examiner has set since as they are.
 - `rapidtriage --version` prints the version.
+- A second start of the Windows bundle opens the running console in the browser again. The bundle holds a one-page
+  guide for the first use (`처음 쓰는 분께.txt`), and is not built when a file names a folder of the computer it is
+  built on or an engine names another commit.
 - The free space asked for before a run follows the results measured on public disk images: four times the
   size of an E01 or 1.5 times the disk inside it, whichever is less, and 20 GB. The dialog always shows it. A run that ran out of space says so with the
   number of files left in the image, and `이어서 실행` continues a stopped one once there is space.
@@ -1486,6 +1559,48 @@
 - A database read beside a journal that was not applied is listed as such, not as a damaged file.
 - The file view of an event log, shortcut, jump list, prefetch file or registry hive has a button to the
   records read out of it.
+- `--resume` and 이어서 실행 read the evidence from the start when a file was added, changed, renamed or deleted, and say so.
+  Since 2026-09-12 they collected only the changed files of evidence with up to 5,000 files and merged the rows. Files outside
+  the chosen kinds, and records that need several files, were lost or wrong in such results. The console, the problem list and
+  the report name them, and a resume reads their evidence again.
+- With `--carve`, a `--resume` on changed evidence carves from the start instead of ending with an error. The report and the
+  problem list say so, and name the files that the carving before could not read and that are gone now. A damaged checkpoint,
+  other options and extracts of an earlier carving still stop the run, and so do files that cannot be read when no other file changed.
+- `rapidtriage run` refuses an output folder that holds the results of an earlier run, finished or not, as the console does.
+  It used to replace them without a word. Add `--resume` to go on, `--output-dir` for another folder, or `--overwrite` to
+  replace them. A script that processes the same evidence twice into one folder needs `--overwrite`.
+- A verdict is refused when any byte of the output files changed since the screen was opened. Of files above 1 MiB only parts
+  were compared, so two rows that changed places could go unnoticed and the verdict could be stored on the other one.
+- `rapidtriage run` stops with a message when it is given a ZIP, TAR, 7z or another file that it cannot open as evidence. It
+  used to end with 0 files.
+- A run that ended as 일부 완료 and during which the clock of the PC was set back is no longer said to have been processed again
+  in its folder; the reason that is given is the real one.
+- When a run stops in the output folder of a finished one, the automatic report no longer calls the folder complete, and the
+  case report and 처리 문제 say why the run stopped and which steps did not end. The lists of the console show the finished run
+  as 다시 처리하다 멈춤 until a run in that folder ends (`plan_outcome` is `rerun-stopped`, or `rerun-running` meanwhile).
+  A run whose output folder cannot be read or no longer holds its results is shown as 상태 확인 못함 (`state-unknown`), with what to check.
+- Created and accessed times of files copied to a USB stick or CD are on the timeline. They were left out as impossible, because the
+  newest modification time was taken for the time of the acquisition. Only times before 1980 and more than a day after the start
+  of the run are left out now.
+- Every row gives a file the modification time that the file list gives it; only the document rows keep the time of the copy, marked as such. ZIP, picture, signature and about 90 other kinds of
+  rows took the time of the extracted copy, for FAT with the time zone of the examining PC. A time without a zone is marked
+  `local-unknown`, and the time of a copied evidence folder is marked as that of the copy.
+  The lists, the selection CSV and the Excel export of the console no longer call such a time that of the copy; in results of
+  an earlier version they still do (`file_times_recorded` of a run).
+- A split RAW image or E01 with a missing part is read only up to that part, and the part is named in the report and in 처리 문제. The
+  Sleuth Kit fallback put the later parts in the wrong place. E01 files are read in the order of the numbers they state themselves.
+- An E01 with a damaged or cut file is read with all its files as before. The run is now partly done and names the file, and says that
+  files behind it can be absent or have wrong content; when the tables hold as much as the image states, there is only a note.
+- RAW parts have no header, so nothing says for sure that one was cut. They are all read as before; when the image is shorter than it
+  states, or records something at another place, the run is partly done and says that files can have wrong content. When only the sizes
+  are uneven and nothing in the image proves them whole, a note says so.
+- `--resume` reads the rows with such times again. A verdict on a row that is not found again is listed for the examiner.
+- `$LogFile` without a `$MFT` is read by the NTFS meta analysis, and the check for unread evidence names it and 20 more file names
+  that a collector knows but had not read.
+- Saved logins of Chrome up to version 40 and icons stored by old versions no longer have a time in 1601.
+- The path check of run outputs applies to every way an imported run is read.
+- A note names the CSV and JSON tables that were read as MFT or USN records only because a folder above them has "mft" or "usn" in
+  its name, also one of the examining PC. Rows of an unrelated table there are no file records.
 - The Recycle Bin folder is read on Linux and macOS also when it is spelled `$RECYCLE.BIN`.
 - A compressed Prefetch file left undecoded by the run's 256 MiB limit is no longer called damaged; it is marked
   `run-budget-exhausted`, its state not checked. AnyDesk and TeamViewer run times no longer disappear when the Prefetch
@@ -1512,7 +1627,7 @@
 - Download end times of Chrome 16 to 25 are no longer shown as dates in 1601.
 - A Thunderbird message cut by the read limit is marked as cut (`message_truncated`).
 - A run folder that was processed again and stopped before its case DB step is imported again when it is opened. The import
-  records what the output files held (size and SHA-256 of the file, or of parts of a large one), not only their paths.
+  records what the output files held (size and SHA-256 of the whole file), not only their paths.
   Verdicts follow the records whose name, times and values are unchanged; `import_result.review_marks` counts the others.
   An import of an earlier version counts as current only when the run's own
   records, or a comparison of every row with the files, prove it.
@@ -1617,6 +1732,18 @@
   built-in reader could not be used; `--resume` corrects earlier results.
 - A mail date with a 12-hour clock (`Jan 15, 2024, 1:30:00 PM UTC` in an export, `1:30:00 PM +0900` in a header) was read
   as the morning and lost its zone. Mail files, mail folders and cloud exports show the afternoon now.
+- Verdicts, notes and bookmarks go along to new results of a folder only when the evidence is proven the same: nothing wrote to
+  the evidence files between the two runs or during them. All others are listed in the report stage as 다시 확인할 이전 판정, each
+  with the reason and the row at its place now; the examiner attaches or sets aside each one. None is deleted. A report,
+  a submission and the exports hold only the attached ones, and the report says how many are listed.
+  Decisions made with an earlier version are listed once after the first new run, because it recorded no state of the evidence.
+  The same holds for a run with `--replay-audit`, which carries a note only when every row it cites is found.
+- A report says when the evidence was written to after the run, and a note in it cites its row where the present results hold it.
+- A case search by verdict says how many verdicts on earlier results it leaves out.
+- An image that changed since the last run is read from the start on `--resume` and `--overwrite`, and so is, once, an image processed
+  by an earlier version. The files taken out of it before are moved to `<folder>-previous-<n>`. Where a change cannot be told, the
+  results say so.
+- A bookmark on a file of a recovery run, or on a document when a `desktop.ini` was among the hits, was refused with a schema error.
 - A resumed run that collects a kind again with a newer parser keeps review marks and bookmarks on their artifact rows
   when the evidence is unchanged and the recorded names, times and values of the row agree. A mark whose row cannot be
   told for certain, or whose recorded value was corrected, is listed as not carried over.
@@ -3372,10 +3499,7 @@
   WAVs are named `<video name>.wav`.
 - Evidence is no longer hard-linked (a link changed its link count and ctime). `kakaotalk_zip_to_report.py` copies a
   single evidence file; one over the 512 MiB copy limit stops with "was NOT analyzed" and the advice to pass its
-  folder, instead of an empty report. `run --resume` copies changed files into `incremental-delta-scope`; a file
-  whose copy fails midway is removed, the run removes the scope it copied when it ends, and an evidence root inside
-  that folder gets a full recollection instead of a delta. **Output change:** scope manifest entries carry
-  `link_kind: "copy"`.
+  folder, instead of an empty report.
 - `source-read --json` and `source-search --json` print only the JSON; the "Saved …" lines are text-mode only.
 - The start scripts run `doctor --strict`, so an error-level doctor result stops them before the web server starts.
 - Ctrl+C during a run's output check (before its progress exists) is applied once the run starts, instead of

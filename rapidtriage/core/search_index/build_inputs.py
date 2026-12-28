@@ -108,7 +108,10 @@ def iter_kind_output(path: Path) -> Iterator[tuple[int, dict[str, object] | None
     native = payload_row_kernels(head) if profiles else None
     large = large_types(head)
     if head.get("records_path") or head.get("records_file"):
-        records = resolve_records_path(head, path)
+        try:
+            records = resolve_records_path(head, path)
+        except PermissionError:
+            return
         if records is None or not records.is_file():
             return
         rows: Iterable[tuple[int, dict[str, object] | None]] = iter_jsonl_rows(records)
@@ -128,26 +131,31 @@ def iter_kind_output(path: Path) -> Iterator[tuple[int, dict[str, object] | None
         yield index, row, row.get("details") if isinstance(row.get("details"), Mapping) else {}
 
 
+def _timeline_sources(details: Mapping[str, object]) -> Iterator[tuple[str, int]]:
+    """A merged event can cite the same row both directly and in a key's value list."""
+    for name in ("source_record", "also_in", "key_rows", "detections"):
+        records = details.get(name)
+        if name == "source_record":
+            records = [records]
+        if not isinstance(records, list):
+            continue
+        for record in records:
+            if name == "detections" and isinstance(record, dict):
+                record = record.get("source_record")
+            if isinstance(record, dict) and type(record.get("row_index")) is int and record["row_index"] >= 0 and record.get("output"):
+                yield str(record.get("output") or ""), record["row_index"]
+
+
 def load_timeline_times(
-    timeline_path: Path | None, check_cancel: Callable[[], None], skipped: Counter[str] | None = None
+    timeline_path: Path | None,
+    check_cancel: Callable[[], None],
+    skipped: Counter[str] | None = None,
+    unlisted_paths: set[str] | None = None,
 ) -> dict[tuple[str, int], list[DocTime]]:
     """``(output, row_index) -> [DocTime]`` from the timeline output (streamed)."""
     times: dict[tuple[str, int], list[DocTime]] = {}
     if timeline_path is None or not timeline_path.is_file():
         return times
-
-    def add(source: dict[str, object], time: DocTime) -> None:
-        output, index = source.get("output"), source.get("row_index")
-        # WHY: JSON true and false compare equal to row indices 1 and 0 in Python.
-        if not isinstance(output, str) or not output or type(index) is not int or index < 0:
-            return
-        bucket = times.setdefault((output, index), [])
-        if time in bucket:
-            return
-        if len(bucket) < MAX_TIMES_PER_ROW:
-            bucket.append(time)
-        elif skipped is not None:
-            skipped["times-capped"] += 1
 
     for position, event in enumerate(iter_array_items(timeline_path, "events")):
         if position % (CANCEL_EVERY_ROWS * 20) == 0:
@@ -155,13 +163,12 @@ def load_timeline_times(
         if not isinstance(event, dict):
             continue
         details = event.get("details") if isinstance(event.get("details"), dict) else {}
-        source = details.get("source_record") if isinstance(details.get("source_record"), dict) else None
-        also_in = details.get("also_in")
+        # WHY: evidence: this event stands for a group of keys with one time; the index takes the time of each key from its own row.
         if details.get("scope") == "inventory":
-            # Section summaries cite one example. Each row carries its own key time.
             continue
-        if source is None and not also_in and not details.get("detections") and not details.get("key_rows"):
-            continue
+        # WHY: provenance: an event of a file merges only with the MFT record of that file, which its list always names.
+        if unlisted_paths is not None and details.get("also_in_truncated") and event.get("source") == "artifacts":
+            unlisted_paths.add(str(event.get("path") or ""))
         labels = event.get("labels")
         time = doc_time(
             event.get("timestamp"),
@@ -172,20 +179,14 @@ def load_timeline_times(
         )
         if time is None:
             continue
-        if source is not None:
-            add(source, time)
-        for key in ("detections", "key_rows"):
-            entries = details.get(key)
-            if isinstance(entries, list):
-                for entry in entries:
-                    if isinstance(entry, dict):
-                        ref = entry.get("source_record", entry)
-                        if isinstance(ref, dict):
-                            add(ref, time)
-        if isinstance(also_in, list):
-            for other in also_in:
-                if isinstance(other, dict) and isinstance(other.get("label"), str) and other["label"]:
-                    add(other, time._replace(label=other["label"], labels=()))
+        for source in _timeline_sources(details):
+            bucket = times.setdefault(source, [])
+            if time in bucket:
+                continue
+            if len(bucket) < MAX_TIMES_PER_ROW:
+                bucket.append(time)
+            elif skipped is not None:
+                skipped["times-capped"] += 1
     return times
 
 

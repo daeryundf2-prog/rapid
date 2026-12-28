@@ -26,6 +26,8 @@ tool_version?: string
 root: string
 source?: {
 type: string
+file_times?: string
+image_parts_missing?: boolean
 source_path: string
 analysis_root: string
 stage_dir?: string
@@ -43,6 +45,13 @@ audit?: string
  * Unified search backend for this run: fts when the persist step built rapidtriage-case.db, else scan (bounded).
  */
 search_backend?: ("fts" | "scan")
+evidence_state?: {
+digest: string
+reason: string
+files: string
+outputs_id: string
+content: string
+}
 /**
  * Persist step record for the run-local case DB search index.
  */

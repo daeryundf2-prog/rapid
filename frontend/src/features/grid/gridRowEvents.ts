@@ -6,6 +6,7 @@ interface RowEventContext {
   displayCount: number;
   pageRows: number;
   clampedFocus: number;
+  cursorLost: boolean;
   selectedKeys: ReadonlySet<string>;
   anchorRef: RefObject<number | null>;
   userNavigated: RefObject<boolean>;
@@ -26,6 +27,7 @@ export function gridRowEvents({
   displayCount,
   pageRows,
   clampedFocus,
+  cursorLost,
   selectedKeys,
   anchorRef,
   userNavigated,
@@ -49,7 +51,8 @@ export function gridRowEvents({
     // current roving row, so J/K/Enter work right after navigation.
     const onContainer = !rowEl && target.closest('[role="grid"]') !== null;
     if (!rowEl && !onContainer) return;
-    const index = rowEl ? Number(rowEl.dataset.index) : Math.max(clampedFocus, 0);
+    // WHY: Alt+← moves the cursor and leaves the DOM focus behind; the keys act on the evidence row that is highlighted.
+    const index = rowEl && cursorLost ? Number(rowEl.dataset.index) : Math.max(clampedFocus, 0);
     if (!Number.isFinite(index)) return;
     if (onContainer) wantDomFocus.current = true;
     const mod = event.ctrlKey || event.metaKey;
@@ -106,9 +109,11 @@ export function gridRowEvents({
     userNavigated.current = true;
     chooseRow(index);
     publishNow(row);
-    if (event.shiftKey && anchorRef.current !== null) {
-      // WHY: a Shift-click over unloaded evidence pages must load and select them like Shift+End, not just the pages in memory.
-      extendRange(anchorRef.current, index, event.ctrlKey || event.metaKey ? [...selectedKeys] : []);
+    // WHY: a range starts at the evidence row that was highlighted, as Shift+J does, when no click has set another start.
+    const start = anchorRef.current ?? (cursorLost || clampedFocus < 0 ? null : clampedFocus);
+    if (event.shiftKey && start !== null) {
+      anchorRef.current = start;
+      extendRange(start, index, event.ctrlKey || event.metaKey ? [...selectedKeys] : []);
     } else if (event.ctrlKey || event.metaKey) {
       toggleAt(index);
     } else {

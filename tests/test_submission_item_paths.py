@@ -121,11 +121,13 @@ class HeldItemTests(unittest.TestCase):
 
         with patch.object(Path, "open", open_file):
             manifest = build_submission_manifest({"bookmarks": bookmarks}, allowed_roots=[self.root], include_all=True)
-        self.assertEqual([(i["bookmark_id"], i["evidence"]["hashes"]["sha256"]) for i in manifest["items"]],
+        self.assertEqual([i["bookmark_id"] for i in manifest["items"]], [p.name for p in paths])
+        self.assertEqual([(i["bookmark_id"], i["evidence"]["hashes"]["sha256"]) for i in manifest["items"] if i["evidence"]["hashes"]],
                          [(p.name, hashlib.sha256(p.read_bytes()).hexdigest()) for p in (paths[0], paths[2])])
-        (skipped,) = manifest["skipped"]
-        self.assertEqual((skipped["path"], skipped["reason"]), (str(paths[1]), "source-unreadable"))
-        self.assertIn("해시", missing_submission_message(manifest))
+        refused = manifest["items"][1]["evidence"]
+        self.assertEqual((refused["path"], refused["unhashed_reason"], refused["hashes"]), (str(paths[1]), "cannot-be-opened", {}))
+        self.assertEqual(manifest["skipped"], [])
+        self.assertIsNone(missing_submission_message(manifest))
 
     def test_denied_source_stat_keeps_the_remaining_bookmarks(self) -> None:
         blocked, readable = self.root / "blocked.txt", self.root / "ok.txt"

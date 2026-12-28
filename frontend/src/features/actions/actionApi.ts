@@ -76,7 +76,7 @@ export function markRows(runId: string, request: MarkRequest) {
   });
 }
 
-/** Keep unresolved rows for the dialog. Never submit a subset as the selection. */
+/** WHY: The dialog must identify unresolved evidence rows before submitting the selection. */
 export function rowsSelection(rows: readonly GridRow[]): { rows: RowTarget[]; unresolved?: string[] } {
   const unresolved: string[] = [];
   const targets: RowTarget[] = [];

@@ -14,7 +14,7 @@ from pathlib import Path
 from rapidtriage.core.models import ArtifactRecord
 
 SID = "S-1-5-21-1-2-3-1001"
-RUN_TIME = "80,3e,d5,de,b1,9d,d9,01"  # 2023-05-11 FILETIME octets
+RUN_TIME = "80,3e,d5,de,b1,9d,d9,01"  # WHY: The FILETIME bytes encode 2023-05-11.
 
 
 class ReaderCase(unittest.TestCase):
@@ -341,7 +341,7 @@ class SystemTests(ReaderCase):
         self.assertIn("00002.SPL", self.spool("spool/PRINTERS"))
 
     def test_printers_folder_as_the_evidence_root_pair(self) -> None:
-        # A folder name outside the evidence says nothing about its files.
+        # WHY: A folder name outside the evidence says nothing about its files.
         self.write("printer case/evidence/Documents/pattern.spl", "x")
         self.assertEqual(self.spool("printer case/evidence"), [])
 
@@ -402,7 +402,7 @@ class RegistryTests(ReaderCase):
         self.assertEqual(rows, [("bam-entry", "2023-06-13")])
 
     def test_bam_of_a_hive_loaded_under_another_name_pair(self) -> None:
-        # Only the key of an account holds program runs.
+        # WHY: Only an account key contains these execution artifacts.
         key = "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\bam\\State\\UserSettings\\Backup"
         self.reg(f'[{key}]\r\n"C:\\\\a.exe"=hex:{RUN_TIME},00,00,00,00,00,00,00,00')
         self.assertEqual(self.execution(), [])
@@ -426,7 +426,7 @@ class RegistryTests(ReaderCase):
         self.assertEqual(self.amcache("File\\{1}\\30001", f'"15"="c:\\\\a\\\\b.exe"\r\n"101"="0000{"ab" * 20}"'), ("c:\\a\\b.exe", "ab" * 20))
 
     def test_numbered_values_of_an_old_amcache_file_row_pair(self) -> None:
-        # Another 40-digit value of the row is not the digest of the file.
+        # WHY: A second 40-digit value need not be the file digest.
         row = self.amcache("InventoryApplicationFile\\b.exe|1", f'"LowerCaseLongPath"="c:\\\\a\\\\b.exe"\r\n"LongPathHash"="{"cd" * 20}"')
         self.assertEqual(row, ("c:\\a\\b.exe", ""))
 
@@ -477,7 +477,7 @@ class RegistryTests(ReaderCase):
         self.assertEqual(self.shimcache(2, 0, 3)[:2], ("insertion-and-shim-flags", [True, False, True]))
 
     def test_vista_shimcache_execution_flags_pair(self) -> None:
-        # One small number alone can be a flag or the size of a file.
+        # WHY: A single small number can represent a flag or byte count.
         self.assertEqual(self.shimcache(2)[:2], ("undetermined", [None]))
         kind, _flags, sizes = self.shimcache(20480, 2, 1)
         self.assertEqual((kind, sizes), ("file-size", [20480, 2, 1]))

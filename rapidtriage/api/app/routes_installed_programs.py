@@ -47,12 +47,12 @@ def _output_signature(store: RunJobStore, run_id: str) -> tuple[object, ...]:
             path = Path(get_output_path(store, run_id, f"artifacts_{kind}"))
         except (HTTPException, OSError, TypeError):
             continue
-        # A saved run can keep the same preview while the JSONL holding its rows changes.
+        # WHY: A saved preview can outlive a changed JSONL stream.
         try:
             payload = read_output_json(path)
             records = jsonl_records_path(payload, path) if isinstance(payload, dict) else None
         except (OSError, ValueError, RecursionError):
-            records = None  # recorded_rows reports the unreadable output during the scan.
+            records = None  # WHY: The scan reports unreadable evidence through recorded_rows.
         signature.append((kind, output_stamp(path, records)))
     return tuple(signature)
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -91,6 +93,29 @@ class RapidTriageInputRootTests(unittest.TestCase):
             self.assertEqual(exit_code, 0)
             payload = json.loads(output_path.read_text(encoding="utf-8"))
             self.assertEqual(Path(payload["root"]), root_path.resolve())
+
+    def test_a_file_that_no_reader_opens_is_refused_before_anything_is_written(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            for name in ("evidence.zip", "evidence.tar", "evidence.tar.gz", "evidence.7z", "memo.txt"):
+                source, output = Path(temp) / name, Path(temp) / "out"
+                source.write_bytes(b"synthetic")
+                errors = io.StringIO()
+                with self.subTest(name), contextlib.redirect_stderr(errors):
+                    with self.assertRaises(SystemExit) as stopped:
+                        main(["run", str(source), "--mode", "fraud", "--output-dir", str(output)])
+                    self.assertEqual(stopped.exception.code, 2)
+                    self.assertIn(name, errors.getvalue())
+                    self.assertFalse(output.exists())
+
+    def test_a_later_part_of_an_image_names_the_first(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            for first, later in (("disk.E01", "disk.E02"), ("split.dd.001", "split.dd.002")):
+                for name in (first, later):
+                    (Path(temp) / name).write_bytes(b"synthetic")
+                with self.subTest(later), contextlib.redirect_stderr(io.StringIO()) as errors:
+                    with self.assertRaises(SystemExit):
+                        main(["run", str(Path(temp) / later), "--mode", "fraud", "--output-dir", str(Path(temp) / "out")])
+                    self.assertIn(first, errors.getvalue())
 
 
 if __name__ == "__main__":

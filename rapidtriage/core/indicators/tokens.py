@@ -26,7 +26,7 @@ HASH_RE = re.compile(r"\b(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})\b")
 
 def may_hold_indicator(text: str) -> bool:
     """False when none of the three patterns above can match ``text``."""
-    # WHY: an IPv6 address has "::" or at least six colons; a time of day has two and is in almost every row.
+    # WHY: Times contain two colons. An IPv6 literal needs a double colon or at least six in this format.
     return "://" in text or "::" in text or text.count(":") >= 6 or text.count(".") >= 3 or (len(text) >= 32 and HASH_RE.search(text) is not None)
 
 

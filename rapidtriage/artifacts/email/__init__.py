@@ -11,6 +11,7 @@ from .message_parts import (
     attachment_payloads,
     attachment_summaries,
     email_date_to_utc,
+    incomplete_fields,
     message_body_parts,
     unknown_body_charsets,
 )
@@ -26,6 +27,7 @@ __all__ = [
     "attachment_summaries",
     "collect_mbox",
     "email_date_to_utc",
+    "incomplete_fields",
     "is_maildir_message",
     "message_body_parts",
     "plausible_mbox_name",

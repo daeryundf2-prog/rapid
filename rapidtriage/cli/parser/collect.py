@@ -216,16 +216,16 @@ def register_recovery_commands(sub: argparse._SubParsersAction) -> None:
 
     ntfs_meta = sub.add_parser(
         "ntfs-meta",
-        help="Extract NTFS $MFT and $UsnJrnl:$J from a raw/E01 image via Sleuth Kit",
+        help="Extract NTFS $MFT, $UsnJrnl:$J and $LogFile from a raw/E01 image, or read an extracted $LogFile",
         description=(
-            "Extract NTFS metadata files ($MFT, $UsnJrnl:$J) from a disk image using "
-            "mmls/fls/icat, then optionally run the native parsers and report record "
-            "counts and candidate-kind classifications."
+            "Extract NTFS metadata files ($MFT, $UsnJrnl:$J, $LogFile) from a disk image using "
+            "mmls/fls/icat or, without them, the built-in reader, then optionally run the native parsers and "
+            "report record counts and candidate-kind classifications. An already extracted $LogFile is read in place."
         ),
     )
-    ntfs_meta.add_argument("image", help="Raw/dd or E01 image readable by the installed Sleuth Kit build")
+    ntfs_meta.add_argument("image", help="Raw/dd or E01 image, or an extracted $LogFile")
     ntfs_meta.add_argument("--output-dir", required=True, help="Directory that receives MFT.bin, UsnJrnl_J.bin, and the manifest")
     ntfs_meta.add_argument("--partition-offset", type=int, help="Filesystem partition start sector (default: largest filesystem partition from mmls)")
     ntfs_meta.add_argument("--full-journal", action="store_true", help="Write the full $J stream including sparse holes (default omits holes; offsets are then relative to the compacted output)")
-    ntfs_meta.add_argument("--parse", action="store_true", help="Run the native MFT/USN parsers over the extracted metadata")
+    ntfs_meta.add_argument("--parse", action="store_true", help="Run the native MFT/USN/$LogFile parsers; $LogFile records go to LogFile-transactions.jsonl")
     ntfs_meta.add_argument("--json", action="store_true", help="Print machine-readable JSON")

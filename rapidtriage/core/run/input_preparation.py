@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import stat
 import time
 from collections.abc import Callable, Mapping
@@ -31,7 +32,12 @@ from ..e01 import (
     extract_e01_to_directory,
     is_e01_path,
 )
+from ..e01.checkpoint import SLEUTH_KIT, load_e01_stage_checkpoint, recorded_tool
+from ..e01.contract import E01_STAGE_CHECKPOINT_NAME
 from ..e01_extract_engine import e01_extract_finished_props
+from ..e01_native import DamagedImageError
+from ..e01_native.media import later_part_refusal
+from ..extraction_failures.stage_files import RAW_IMAGE_STAGE_STATUS_NAME
 from ..failures import (
     DISK_FULL,
     IMAGE_SPACE_SHORT,
@@ -118,6 +124,55 @@ def image_extract_reporter(progress: RunProgress, *, interval: float = 1.0) -> _
     return _ImageExtractReporter(progress, interval=interval)
 
 
+_FILE_READERS = (is_e01_path, is_raw_image_path, is_disc_image_path, is_archive_image_path, is_virtual_disk_path)
+
+
+_FIRST_PARTS = (".E01", ".Ex01", ".001")
+
+
+def refuse_unreadable_file(path: Path) -> None:
+    """Refuse a single file that no reader opens: its run would end with 0 files, which reads as evidence without data."""
+    if path.is_file() and not any(reads(path) for reads in _FILE_READERS):
+        first = next((beside for end in _FIRST_PARTS if (beside := path.with_suffix(end)).is_file()), None)
+        if first is not None:
+            raise RunModeError(f"바로 처리할 수 없는 파일입니다: {path}. 나뉜 이미지의 뒷부분이면 첫 파일 {first.name}을 지정하세요.")
+        raise RunModeError(
+            f"바로 처리할 수 없는 형식의 파일입니다: {path}. "
+            "디스크 이미지인데 확장자가 다르면 사본의 확장자를 .dd나 .E01로 바꾸고, 압축 파일이면 새 폴더에 풀고, "
+            "그 밖의 파일이면 그 파일이 든 폴더를 지정하세요."
+        )
+
+
+def _damaged_image_error(exc: BaseException) -> RunModeError | None:
+    """Why the files of an image cannot be listed when its own first places are damaged: no tool is missing then."""
+    cause: BaseException | None = exc
+    while cause is not None:
+        if isinstance(cause, DamagedImageError):
+            return RunModeError(
+                f"{cause} 이 이미지는 처리하지 못했습니다. 증거에 파일이 없다는 뜻이 아닙니다. "
+                "이미지의 해시를 확인하고, 온전한 이미지를 다시 구할 수 있으면 그것으로 처리하세요."
+            )
+        cause = cause.__cause__
+    return None
+
+
+def set_unproven_copy_aside(output_dir: Path) -> None:
+    """Before a run that reads an image whose state cannot be told from the start: move away what the Sleuth Kit took out before.
+
+    WHY: evidence: the extraction would use those files again when only the size and time of the image are the same."""
+    for name, record in (("_e01", E01_STAGE_CHECKPOINT_NAME), ("_disk_image", RAW_IMAGE_STAGE_STATUS_NAME), ("_virtual_disk/raw-extract", RAW_IMAGE_STAGE_STATUS_NAME)):
+        stage = output_dir / name
+        if recorded_tool(load_e01_stage_checkpoint(stage / record)) != SLEUTH_KIT:
+            continue
+        aside = next(path for number in itertools.count(1) if not (path := stage.with_name(f"{stage.name}-previous-{number}")).exists())
+        try:
+            stage.rename(aside)
+        except OSError as exc:
+            raise RunModeError(
+                f"앞에서 이미지에서 꺼낸 폴더를 옮기지 못해 처리하지 않았습니다({exc}). 폴더를 사용 중인 프로그램을 닫거나 다른 출력 폴더를 지정하세요: {stage}"
+            ) from exc
+
+
 def prepare_run_input_root(
     root: InputRoot | Path,
     *,
@@ -127,6 +182,7 @@ def prepare_run_input_root(
     approved_inputs: Mapping[str, FileIdentity] | None = None,
     on_extract_progress: Callable[[Mapping[str, int]], None] | None = None,
     run_id: str | None = None,
+    source_state: str = "",
 ) -> tuple[
     InputRoot,
     ImageExtraction | None,
@@ -148,7 +204,7 @@ def prepare_run_input_root(
             prepared, result = prepare_run_input_root(
                 image_path, input_kind=input_kind, output_dir=output_dir,
                 e01_partition_start_sector=e01_partition_start_sector, on_extract_progress=on_extract_progress,
-                run_id=run_id,
+                run_id=run_id, source_state=source_state,
             )
             if result is None:
                 raise RunModeError(f"Approved file has no image reader: {root_path}")
@@ -165,11 +221,14 @@ def prepare_run_input_root(
                 output_dir / "_e01",
                 partition_start_sector=e01_partition_start_sector,
                 on_progress=on_extract_progress,
+                source_state=source_state,
             )
         except E01ExtractionError as exc:
             failure = explain_failure(exc)
             if failure["code"] == DISK_FULL:
                 raise RunModeError(failure_text(failure)) from exc
+            if damaged := _damaged_image_error(exc):
+                raise damaged from exc
             guidance = e01_failure_guidance(str(exc))
             next_actions = "; ".join(str(item) for item in guidance.get("next_actions") or [])
             raise RunModeError(
@@ -194,9 +253,10 @@ def prepare_run_input_root(
                 output_dir / "_disk_image",
                 partition_start_sector=e01_partition_start_sector,
                 on_progress=on_extract_progress,
+                source_state=source_state,
             )
         except DiskImageExtractionError as exc:
-            raise RunModeError(str(exc)) from exc
+            raise _damaged_image_error(exc) or RunModeError(str(exc)) from exc
         return InputRoot(source_path=str(root_path), root_path=result.extract_dir, kind="disk-image-derived"), result
     if is_archive_image_path(root_path):
         try:
@@ -211,8 +271,11 @@ def prepare_run_input_root(
                 output_dir / "_virtual_disk",
                 partition_start_sector=e01_partition_start_sector,
                 on_progress=on_extract_progress,
+                source_state=source_state,
             )
         except VirtualDiskExtractionError as exc:
-            raise RunModeError(str(exc)) from exc
+            raise _damaged_image_error(exc) or RunModeError(str(exc)) from exc
         return InputRoot(source_path=str(root_path), root_path=result.extract_dir, kind="disk-image-derived"), result
+    if root_path.is_file() and (refusal := later_part_refusal(root_path)):
+        raise RunModeError(refusal)
     return resolve_input_root(root_path, kind=input_kind), None

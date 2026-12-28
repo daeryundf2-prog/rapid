@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import itertools
 import json
 import os
 import re
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -170,6 +171,7 @@ def create_or_update_case_payload(
     review_status: str | None = None,
     include_in_report: bool | None = None,
     actor: str | None = None,
+    review_hash: Callable[[str], str | None] | None = None,
 ) -> dict[str, object]:
     resolved_case_path = case_path.expanduser().resolve()
     payload = (
@@ -199,6 +201,7 @@ def create_or_update_case_payload(
             review_status=review_status,
             include_in_report=include_in_report,
             actor=actor,
+            review_hash=review_hash,
         )
     elif source_pointer or bookmark_id or tags or remove_tags or note or review_status or include_in_report is not None:
         raise CaseBookmarkError("--source is required when using bookmark-specific options")
@@ -244,7 +247,10 @@ def load_source_payload(path: Path) -> dict[str, object]:
     except SchemaValidationError as exc:
         raise CaseBookmarkError(schema_failure_message(command, resolved, str(exc))) from exc
     if payload.get("records_path"):
-        payload["records_path"] = str(resolve_records_path(payload, resolved))
+        try:
+            payload["records_path"] = str(resolve_records_path(payload, resolved))
+        except PermissionError as exc:
+            raise CaseBookmarkError(str(exc)) from exc
     return payload
 
 
@@ -273,14 +279,6 @@ def schema_failure_message(command: str, path: Path, detail: str) -> str:
     )
 
 
-def single_indicator_source(item: Mapping[str, object]) -> Mapping[str, object] | None:
-    """Only a complete single-source indicator identifies one file without examiner choice."""
-    sources = item.get("sources")
-    if not item.get("sources_truncated") and isinstance(sources, list) and len(sources) == 1 and isinstance(sources[0], Mapping):
-        return sources[0]
-    return None
-
-
 def upsert_bookmark(
     payload: dict[str, object],
     *,
@@ -294,12 +292,16 @@ def upsert_bookmark(
     review_status: str | None,
     include_in_report: bool | None,
     actor: str | None = None,
+    review_hash: Callable[[str], str | None] | None = None,
 ) -> None:
     """Add the row's bookmark or update it, appending to its ``review_history``.
 
     ``actor`` (the server's actor for web writes) is recorded as the bookmark's ``created_by``
     / ``updated_by`` and on each history entry; ``None`` (CLI) records no name.
     """
+    # WHY: evidence: the case DB package imports the collectors, which import this module, so this import is function-local.
+    from .bookmark_state import bookmark_waits
+
     source_command = str(source_payload.get("command") or "").strip()
     item = resolve_case_source_row(source_payload, source_command=source_command, source_pointer=source_pointer)
 
@@ -336,18 +338,16 @@ def upsert_bookmark(
         record_state=find_first_string(item, RECORD_STATE_KEYS),
         time_zone=source_row_zone(item),
     )
-    # Keep the original stable key so updates also find bookmarks made before source paths were carried.
-    if source_command == "indicators" and (source := single_indicator_source(item)):
-        if isinstance(source.get("path"), str):
-            snapshot["path"] = source["path"]
-            snapshot["source_pointer"] = str(source.get("pointer") or "")
+    # WHY: evidence: a bookmark of earlier results keeps its verdict and note for itself; the present row gets a new one.
+    waiting = [item for item in bookmarks if isinstance(item, dict) and bookmark_waits(item)]
     existing = find_existing_bookmark(
-        bookmarks,
+        [item for item in bookmarks if item not in waiting],
         stable_key=stable_key,
         source_path=source_path,
         source_pointer=source_pointer,
         snapshot=snapshot,
     )
+    _free_bookmark_id(bookmarks, waiting, (bookmark_id or "").strip() or stable_key)
     existing, bookmark_id, reassigned = _bookmark_target(
         bookmarks,
         existing,
@@ -355,6 +355,16 @@ def upsert_bookmark(
         stable_key=stable_key,
         review_status=review_status,
     )
+    # WHY: evidence: the digest is that of the first review; a later change of note or tag must not take over the digest of a changed file.
+    if source_command in ("docs", "files") and extracted_path:
+        previous = existing.get("snapshot") if existing and not reassigned else None
+        hashes = item.get("hashes")
+        if isinstance(previous, Mapping) and previous.get("hash"):
+            snapshot["hash"] = previous["hash"]
+        elif isinstance(hashes, Mapping) and hashes.get("sha256"):
+            snapshot["hash"] = hashes["sha256"]
+        elif not source_hash and review_hash and (existing is None or reassigned):
+            snapshot["hash"] = review_hash(extracted_path)
     merged_tags = normalize_tags(tags)
     reference = build_bookmark_reference(
         source_command=source_command,
@@ -396,6 +406,14 @@ def upsert_bookmark(
         reassigned=reassigned,
         actor=actor,
     )
+
+
+def _free_bookmark_id(bookmarks: list[object], waiting: list[dict[str, object]], bookmark_id: str) -> None:
+    """Give a waiting bookmark with this ID another one, so that it stays beside the new bookmark."""
+    used = {str(item.get("bookmark_id") or "") for item in bookmarks if isinstance(item, dict)}
+    for item in waiting:
+        if item.get("bookmark_id") == bookmark_id:
+            item["bookmark_id"] = next(name for count in itertools.count(2) if (name := f"{bookmark_id}-{count}") not in used)
 
 
 def _bookmark_target(
@@ -820,6 +838,9 @@ def build_bookmark_reference(
     stable_key: str,
     row_sha256: str | None = None,
 ) -> dict[str, str | None]:
+    # WHY: evidence: the case DB package imports the collectors, which import this module, so this import is function-local.
+    from .case_db.output_contents import output_mark
+
     reference: dict[str, str | None] = {
         "command": source_command,
         "file": source_file,
@@ -830,6 +851,8 @@ def build_bookmark_reference(
     if row_sha256:
         # Content digest of the bookmarked row: the reviewed row can be verified later.
         reference["row_sha256"] = row_sha256
+        # WHY: provenance: names the run result the row was read from, whatever later results stand at the same path.
+        reference["output_content"] = output_mark(source_file)
     return reference
 
 

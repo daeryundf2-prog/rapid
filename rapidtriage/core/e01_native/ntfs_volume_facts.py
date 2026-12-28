@@ -170,6 +170,16 @@ class NtfsVolumeFacts:
                 if attribute.type_code == _ATTR_DATA and not attribute.named and not attribute.resident:
                     self._runs = [*self._runs, *attribute.runs()]
 
+    def mft_places(self, first: int) -> Iterator[tuple[int, int]]:
+        """Number and volume offset of one record, not below ``first``, in every run of ``$MFT``."""
+        start = 0
+        for lcn, count in self._runs:
+            number = max(first, -(-start // self.record_size))
+            inside = number * self.record_size - start
+            if lcn is not None and inside + self.record_size <= count * self.cluster_size and number < self.mft_record_count:
+                yield number, lcn * self.cluster_size + inside
+            start += count * self.cluster_size
+
     @property
     def mft_record_count(self) -> int:
         return self.mft_size // self.record_size

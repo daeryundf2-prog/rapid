@@ -167,7 +167,7 @@ def match_usbstor_to_usb(
         return usbstor_first[0], "container-id", []
     for rivals, method in ((ambiguous, "ambiguous-serial"), (candidates, "ambiguous-container-id")):
         if rivals:
-            # WHY: two instances of one model leave the port and its times open, not the vendor and product.
+            # WHY: Two instances can identify a USB model without establishing the port or timestamp of either device.
             models = {(entry["vid"], entry["pid"]) for entry in rivals}
             vid, pid = models.pop() if len(models) == 1 else ("", "")
             return ({"vid": vid, "pid": pid} if vid else {}), method, list(rivals)

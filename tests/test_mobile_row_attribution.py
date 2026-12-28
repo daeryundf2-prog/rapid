@@ -44,6 +44,30 @@ class MobileRowAttributionTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
 
+    def test_contact_columns_are_shared_by_detection_and_normalization(self) -> None:
+        for column in ("Mobile", "Mobile Number", "MobilePhone", "Cell Phone", "Number"):
+            kind, row = normalized({"FirstName": "A", "Last Name": "B", column: "05550001"}, "contacts.csv")
+            self.assertEqual((kind, row["contact_name"], row["phone_number"]), ("mobile-contact", "A B", "05550001"))
+            self.assertTrue(row["validation_checks"]["has_required_field_candidate"])
+        _, row = normalized({"First Name": "민수", "Last Name": "김", "Mobile": "123"}, "contacts.csv")
+        self.assertEqual(row["contact_name"], "김민수")
+        for first, last, name in (("太郎", "山田", "山田太郎"), ("John", "Smith", "John Smith"), ("민수", "Kim", "민수 Kim"), ("", "박", "박"), ("ジョン", "スミス", "ジョン スミス"), ("エリ", "山田", "山田エリ")):
+            _, row = normalized({"First Name": first, "Last Name": last, "Mobile": "123"}, "contacts.csv")
+            self.assertEqual(row["contact_name"], name)
+        _, row = normalized({"First Name": "Ana", "Middle Name": "M.", "Last Name": "López", "Mobile": "123"}, "contacts.csv")
+        self.assertEqual(row["contact_name"], "Ana M. López")
+        _, row = normalized({"Name": "AB", "Given Name": "A", "Mobile": "123"}, "people.json")
+        self.assertEqual(row["contact_name"], "AB")
+        self.assertEqual(normalized({"Name": "A", "Number": "123"}, "calls.csv")[0], "mobile-call")
+        for name, fields, kind in (
+            ("Contacts/call_log.csv", {"Name": "A", "Number": "1", "Date": "2025-01-01"}, "mobile-call"),
+            ("contacts/accounts.csv", {"Username": "a", "Mail": "a@example.org"}, "mobile-account"),
+            ("cell_towers.csv", {"Name": "Tower 1", "Cell": "45012"}, ""),
+            ("devices.csv", {"Name": "a", "Mobile": "yes"}, ""),
+            ("contacts/files.csv", {"Name": "a", "Path": "/a/b", "Number": "3"}, "mobile-file"),
+        ):
+            self.assertEqual(normalized(fields, name)[0], kind, name)
+
     def test_null_fields_are_no_evidence_of_a_message_or_page(self) -> None:
         """RFC 8259 null is no value. Files of the public ALEAPP cases knownDataLogger and copilot: every line of the action log
         has the message fields, null for a system event, and every chat session has ``"url": null``."""

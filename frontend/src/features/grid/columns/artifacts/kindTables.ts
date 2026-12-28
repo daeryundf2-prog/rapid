@@ -189,7 +189,7 @@ export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
   // fault_module_name · event_time core, report_id aux)로 그대로 나온다.
   "windows-system": [
     { header: "크기", keys: ["source_size"], width: 100, bytes: true },
-    { header: "수정", keys: ["modified_at"], width: 170 },
+    { header: "파일 수정", fileTime: true, keys: ["modified_at"], width: 170 },
     { header: "위험", keys: ["risk_flags"], width: 220, list: true },
     { header: "앱", keys: ["application_name"], width: 180, presets: [] },
     { header: "앱 경로", keys: ["application_path"], width: 320, presets: [] },
@@ -226,7 +226,7 @@ export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
     },
     ...onDemand(FILE_SIGNATURE_COLUMNS),
     // 파일 단위 행($MFT · $J · $LogFile · 휴지통)만 쓰는 키: 열 선택 메뉴로.
-    { header: "수정", keys: ["modified_at"], width: 170, presets: [] },
+    { header: "파일 수정", fileTime: true, keys: ["modified_at"], width: 170, presets: [] },
   ],
   // Browser (all types): the visit columns; downloads etc. via the 유형 filter (TYPE_FAMILY_COLUMNS).
   browser: [
@@ -317,7 +317,7 @@ export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
     { header: "사용자", keys: ["user", "username_hint"], width: 130 },
     { header: "상대 ID 후보", keys: ["remote_id_candidates"], width: 150, list: true },
     { header: "위험", keys: ["risk_flags"], width: 200, list: true },
-    { header: "파일 수정", keys: ["source_file_mtime"], width: 180, time: true, presets: [] },
+    { header: "파일 수정", fileTime: true, keys: ["source_file_mtime"], width: 180, time: true, presets: [] },
   ],
   // 휴대폰과 연결 (windows/phone_link.py): 메시지·통화·연락처·사진·기기 행이 섞인다.
   // 항목 열이 본문/상대/파일 이름이므로 여기서는 방향·대화방·읽음·기기.

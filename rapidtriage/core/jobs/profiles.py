@@ -8,6 +8,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
 
+from ..run.later_run import RERUN_RUNNING, RERUN_STOPPED
 from .statuses import BACKGROUND_JOB_GAP_ID, LONG_RUNNING_JOB_GAP_ID
 
 if TYPE_CHECKING:
@@ -78,7 +79,7 @@ def job_partial_output_policy(job: RunJob) -> dict[str, object]:
         "outputs_truncated": len(output_paths) > 20,
         "partial_outputs_possible": (
             job.status in {"failed", "cancelled", "interrupted", "running"}
-            or job.plan_outcome in {"partial", "cancelled", "failed", "interrupted"}
+            or job.plan_outcome in {"partial", "cancelled", "failed", "interrupted", RERUN_STOPPED, RERUN_RUNNING}
         ),
         "cleanup_strategy": "preserve-for-analyst-review",
         "partial_output_cleanup_status": "preserved-not-cleaned",

@@ -17,6 +17,7 @@ from ...core.doc_text.inflate import ZIP_MEMBER_ERRORS
 from ...core.models import ArtifactRecord
 from ...core.submission import compute_hashes
 from .._coverage import (
+    cut_source_rows,
     failed_source_record,
     truncated_source_record,
     unreadable_path_record,
@@ -29,6 +30,7 @@ from .._shared import (
 )
 from .._text_encoding import REPLACED_UTF8
 from .._written_time import DayMonthOrder
+from ..email.message_parts import INCOMPLETE_MESSAGE
 from .activity import (
     normalize_account,
     normalize_activity,
@@ -403,10 +405,13 @@ def collect_mbox_rows(
     """Messages of an mbox member, decompressed as a stream."""
     with io.BufferedReader(archive.open(info), ZIP_STREAM_BUFFER_BYTES) as stream:
         reader = MboxReader(stream, message_limit=CLOUD_ROW_LIMIT)
+        end_missing = False
         try:
             for message_index, message in enumerate(reader):
+                end_missing = False
                 try:
                     message_row = mbox_message_row(message.raw)
+                    end_missing = bool(message_row.pop("endMissing"))
                 except MESSAGE_PARSE_ERRORS as exc:
                     yield failed_source_record(
                         PROVIDER_NAME,
@@ -436,11 +441,23 @@ def collect_mbox_rows(
                     source_hashes=source_hashes,
                     details=normalize_scoped_row("cloud-mail", row, source_path=source_path, scope=scope),
                 )
+                if end_missing:
+                    record.details.update(INCOMPLETE_MESSAGE)
                 if message.truncated:
+                    end_missing = False
                     record.details.update({"message_bytes_truncated": True, "message_size": message.size})
                 yield record
         except ZIP_MEMBER_ERRORS as exc:
             yield _broken_entry_record(path, info, exc, rows_read=reader.read)
+            end_missing = False
+        if end_missing and reader.total == reader.read:
+            yield from cut_source_rows(
+                PROVIDER_NAME,
+                path,
+                f"압축 파일 안의 {info.filename} 항목은 마지막 메일이 중간에서 끝납니다. 메일함이 잘린 것으로 보이며, 그 뒤에 있던 본문, 첨부, 메일은 "
+                "결과에 없습니다.",
+                **_entry_fields(info),
+            )
         if reader.total > reader.read:
             yield truncated_source_record(
                 PROVIDER_NAME,

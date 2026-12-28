@@ -9,7 +9,6 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
-from ...incremental import fingerprint_file_index, has_ambiguous_legacy_paths
 from ..constants import INCREMENTAL_INDEXING_GAP_ID, INCREMENTAL_TRUSTED_DIFF_BLOCKER_68
 from .stage_json import reusable_json_max_bytes
 
@@ -67,6 +66,8 @@ def fingerprint_reuse_blockers(
         summary = payload.get("summary") if isinstance(payload.get("summary"), Mapping) else {}
         if summary.get("truncated") and not copy_listed:
             blockers.append(f"{label} fingerprint scan was truncated")
+        if unopened := summary.get("unopened_folder_count"):
+            blockers.append(f"{label} fingerprint has {unopened} folder(s) that could not be opened")
         records = payload.get("files") if isinstance(payload.get("files"), list) else []
         unverified = sum(
             1
@@ -160,6 +161,13 @@ def compare_replay_input_fingerprint(
             reasons.append("Original fingerprint normalized path separators and cannot establish exact names.")
         status = "inconclusive" if reasons else "match"
     return {**result, "status": status, "reasons": reasons}
+
+
+def has_ambiguous_legacy_paths(payload: Mapping[str, object]) -> bool:
+    return os.sep != "\\" and any(
+        isinstance(row, Mapping) and "relative_path_exact" not in row and "/" in str(row.get("relative_path") or "")
+        for row in payload.get("files") or ()
+    )
 
 
 def incremental_fingerprints_equivalent(
@@ -256,4 +264,9 @@ def build_incremental_reuse_plan(
 
 
 def incremental_file_record_index(fingerprint_payload: Mapping[str, object]) -> dict[str, Mapping[str, object]]:
-    return fingerprint_file_index(fingerprint_payload)
+    records = fingerprint_payload.get("files")
+    return {
+        str(record["relative_path"]): record
+        for record in (records if isinstance(records, list) else [])
+        if isinstance(record, Mapping) and record.get("relative_path")
+    }

@@ -12,6 +12,7 @@ from ...artifacts import clear_collect_cache
 from ...artifacts.media import MEDIA_HASH_PROFILES
 from .. import collection_index, telemetry
 from ..approved_inputs import FileIdentity
+from ..evidence_state import LIVE, OUTPUT_INSIDE, EvidenceState, evidence_state
 from ..files import (
     DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
     MOBILE_INNER_DIR_NAME,
@@ -24,25 +25,35 @@ from ..files import (
     unregister_run_output_dir,
     unregister_tool_output_dir,
 )
-from ..incremental import remove_delta_scope
 from ..input_root import InputRoot
+from ..merged_results import start_reading_again
 from ..native_engines import collection_index_enabled
+from ..provider_progress import stage_control
 from ..rules import RuleSet
 from ..run_resources import collect_run_resources
+from ..unread_partitions import unread_partitions
 from ..wsl import warn_wsl_drive_paths
 from .constants import IMPLEMENTED_RUN_MODES, SUPPORTED_RUN_MODES
 from .feed_archive import archive_known_good_feeds
-from .input_preparation import image_extract_reporter, prepare_run_input_root
+from .input_preparation import (
+    image_extract_reporter,
+    prepare_run_input_root,
+    refuse_unreadable_file,
+    set_unproven_copy_aside,
+)
+from .later_run import mark_earlier_report
 from .memory import enforce_memory_cap, memory_cap_source, resolve_memory_cap_bytes
 from .output_check import BLOCK, check_run_output
 from .output_claim import OutputFolderBusy, claimed_output_dir
 from .plan import (
     MEMORY_RESIDUE_TASK,
     REASON_FOLDER_INPUT,
+    REASON_UNREAD_PARTITION,
     RunControlWatcher,
     build_run_plan,
     find_task,
     iter_tasks,
+    lacks_evidence_only,
     recorded_plan_outcome,
     utc_now,
 )
@@ -54,7 +65,7 @@ from .profiles import (
     resolve_scan_root,
 )
 from .progress import RunProgress, read_run_progress
-from .source import extraction_left_out
+from .source import extraction_left_out, image_is_whole
 from .stage_reuse import known_good_feed_sha256
 from .stage_state import RunOptions, RunPaths, StageState
 from .stages import _run_triage_stages
@@ -176,6 +187,8 @@ def run_triage_mode(
     output_dir = output_dir.expanduser().resolve()
     source_path = Path(root.source_path if isinstance(root, InputRoot) else root).expanduser().resolve()
     warn_wsl_drive_paths(source_path, output_dir, mode=normalized_mode, read_only=read_only, dry_run=dry_run)
+    if not carve:
+        refuse_unreadable_file(Path(root.root_path) if isinstance(root, InputRoot) else source_path)
     output_check = check_run_output(
         source_path, output_dir, allow_in_evidence=allow_output_in_evidence, read_only=read_only, measure_space=False
     )
@@ -194,7 +207,13 @@ def run_triage_mode(
         # one by one.
         previous_progress = read_run_progress(output_dir) if resume else None
         previous_plan = previous_progress.get("plan") if isinstance(previous_progress, Mapping) else None
-        stage_reuse_blocked = isinstance(previous_plan, Mapping) and recorded_plan_outcome(previous_plan) != "complete"
+        # WHY: a damaged evidence file leaves its own step partial, not the lists of files and documents; what was built
+        # from that step carries ``inputs_partial``.
+        stage_reuse_blocked = (
+            isinstance(previous_plan, Mapping)
+            and recorded_plan_outcome(previous_plan) != "complete"
+            and not lacks_evidence_only(previous_plan)
+        )
         if isinstance(previous_plan, Mapping):
             # The new progress file replaces the old one: keep the earlier run's
             # cancel/skip requests and how it ended as evidence in this plan.
@@ -247,6 +266,7 @@ def run_triage_mode(
 
         stage_state = StageState(progress, record_memory_cap, RunPaths(output_dir))
         try:
+            mark_earlier_report(RunPaths(output_dir).report)
             record_memory_cap("prepare")
             feed_identities: dict[Path, FileIdentity] = {}
             feed_skipped_links: list[str] = []
@@ -255,6 +275,12 @@ def run_triage_mode(
                 approved_inputs=approved_inputs, observed=feed_identities, skipped_links=feed_skipped_links,
             )
             extract_reporter = image_extract_reporter(progress)
+            if source_path.is_dir():
+                # WHY: evidence: earlier versions left hard links to evidence files in the folder; removing one moves the change time.
+                start_reading_again(output_dir)
+            evidence_before = _evidence_before(source_path, output_dir, progress, live=live_fingerprint_listing)
+            if not evidence_before.digest and not (resume and RunPaths(output_dir).fingerprint.is_file()):
+                set_unproven_copy_aside(output_dir)
             try:
                 input_root, image_result = prepare_run_input_root(
                     root,
@@ -264,6 +290,7 @@ def run_triage_mode(
                     e01_partition_start_sector=e01_partition_start_sector,
                     on_extract_progress=extract_reporter,
                     approved_inputs=approved_inputs,
+                    source_state=evidence_before.digest,
                 )
             finally:
                 # The last throttled-away update: the task ends on the recovered tree's real counts.
@@ -271,7 +298,10 @@ def run_triage_mode(
             progress.set_run_root(str(input_root.root_path))
             if image_result is None:
                 progress.task_finished("image-extract", status="skipped", reason=REASON_FOLDER_INPUT)
-            elif left_out := extraction_left_out(image_result):
+            left_partitions = unread_partitions(image_result, e01_partition_start_sector, whole=image_is_whole(image_result))
+            # WHY: evidence: an examiner who names the partition knows that the image has others.
+            unasked = REASON_UNREAD_PARTITION if left_partitions["rows"] and not left_partitions["examiner_chose"] else None
+            if image_result is not None and (left_out := extraction_left_out(image_result) or unasked):
                 progress.task_finished("image-extract", status="partial", reason=left_out)
             progress.complete_stage("prepare")
             with _evidence_scope(input_root, profile, output_dir, progress) as live_output:
@@ -307,6 +337,9 @@ def run_triage_mode(
                         skip_tasks=plan["options"]["skip_tasks"],
                         e01_partition_start_sector=e01_partition_start_sector,
                         source_image=source_image,
+                        evidence_state=evidence_before,
+                        image_partition=getattr(image_result, "partition_start_sector", None),
+                        unread_partitions=left_partitions,
                     ),
                     state=stage_state,
                     memory_cap_stage_checks=memory_cap_stage_checks,
@@ -318,14 +351,19 @@ def run_triage_mode(
             control_watcher.stop()
             progress.fail(exc)
             raise
-        finally:
-            # WHY: only an evidence delta scope this run copied is removed; a run without a delta must not touch that folder name.
-            if stage_state.delta_scope is not None:
-                remove_delta_scope(stage_state.delta_scope)
         control_watcher.stop()
         # The status follows plan.outcome (a cancel_all after the report stage started is rejected).
         progress.finish()
         return summary_payload
+
+
+def _evidence_before(source: Path, output_dir: Path, progress: RunProgress, *, live: bool) -> EvidenceState:
+    if live:
+        return EvidenceState("", LIVE)
+    if source.is_dir() and path_is_within(output_dir, source) and not inner_dir_pruned_below(source, output_dir):
+        return EvidenceState("", OUTPUT_INSIDE)
+    with stage_control(progress.cancel_checker("fingerprint"), progress.message_reporter("fingerprint")):
+        return evidence_state(source)
 
 
 @contextmanager

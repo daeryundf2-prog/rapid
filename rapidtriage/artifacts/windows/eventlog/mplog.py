@@ -24,7 +24,7 @@ def candidate_mplog_paths(root: Path) -> Iterable[Path]:
     for path in sorted_evidence_files(root):
         if path.suffix.lower() != ".log" or not MPLOG_FILENAME_RE.match(path.name):
             continue
-        # WHY: another program can write an mplog-*.log; away from the Defender folder only Defender's own name form counts.
+        # WHY: Outside the Defender folder, only its own filename format distinguishes MPLog from unrelated logs.
         at_home = path.parent.name.casefold() == "support" and path.parent.parent.name.casefold() == "windows defender"
         if at_home or MPLOG_DEFENDER_NAME_RE.match(path.name):
             yield path

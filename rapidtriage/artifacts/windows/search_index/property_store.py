@@ -98,6 +98,8 @@ class IndexReadStatus:
     unreadable_items: int = 0
     unreadable_values: Counter[str] = field(default_factory=Counter)
     unreadable_pages: int = 0
+    cut_pages: int = 0
+    """At least so many pages of the database are past the end of the file."""
     damaged_pages: int = 0
     """Pages that were read although their checksum does not hold."""
     unchecked_pages: int = 0
@@ -135,8 +137,7 @@ class IndexItem:
             else:
                 text = "" if part is None else str(part)
             if keep_empty:
-                # Each ESE multivalue element occupies one position, even if
-                # unreadable. A terminating NUL is not an extra recipient.
+                # WHY: Each value occupies one slot in the ESE format even if unreadable. A final NUL adds no recipient.
                 slots = [text] if isinstance(value, list) else text.split("\x00")
             else:
                 slots = text.split("\x00") if isinstance(part, bytes) and not self.packed else [text]
@@ -204,6 +205,7 @@ def read_edb_items(path: Path, properties: frozenset[str], select: Selector, sta
             database = EseDatabase(blob)
             if database.limitations:
                 status.limitations.append(UNREPLAYED_LOG_KO)
+            status.cut_pages = database.cut_page_count
             stores = [table for table in database.tables if _ESE_STORE.match(table.name)]
             for table in stores:
                 yield from _edb_table_items(database, table, properties, select, status)

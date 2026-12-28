@@ -31,7 +31,7 @@ export interface RawPage {
   hasMore?: boolean;
   /** Rows scanned by a server-side filter. */
   scanned?: number;
-  /** A kind's result file is gone: the rows shown are a lower bound, never the total. */
+  /** WHY: Without a result file the visible artifact count is a lower bound. */
   missingOutput?: boolean;
   /** WHY: recorded evidence rows the result files no longer give; what they held is unknown. */
   unreadableRows?: number;

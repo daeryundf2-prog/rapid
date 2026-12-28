@@ -382,7 +382,7 @@ class MetadataConflict(Rule):
                 present[key] = day
         if len(present) < 2:
             return None
-        # Compare known instants with each other, keeping the original wall
+        # WHY: Compare known instants by UTC, keeping the original wall
         # readings for pairs whose offsets are unknown or date-only.
         instants = {key: _metadata_instant(row, key, value) for key, value in present.items() if values[key] is not None}
         spread = max(

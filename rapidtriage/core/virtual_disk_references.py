@@ -20,7 +20,7 @@ _QCOW2_DATA_FILE = 0x44415441
 # WHY: qemu looks for the parent of a sparse VMDK here, whatever descriptor offset and size the header states.
 _VMDK_PARENT_OFFSET = 0x200
 _SECTOR = 512
-_EXTENT = re.compile(rb'\s*(?:RW|RDONLY|NOACCESS)[ \t]+\d{1,18}[ \t]+\w+(?:[ \t]+"([^"\r]{1,511})"[^"]*|\s*)')
+_EXTENT = re.compile(rb'\s*(?:RW|RDONLY|NOACCESS)[ \t]+(\d{1,18})[ \t]+(\w+)(?:[ \t]+"([^"\r]{1,511})"[ \t]*(\d{1,18})?[^"]*|\s*)')
 _OTHER_LINE = re.compile(rb'\s*(?:#.*|[^\s"=]+\s*=.*)?', re.DOTALL)
 _PARENT_KEY = b"parentFileNameHint"
 _PARENT_HINT = re.compile(_PARENT_KEY + rb'\s*=\s*"([^"]*)"')
@@ -36,6 +36,15 @@ class DiskReferences:
     outside: list[str] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
     unreadable: list[str] = field(default_factory=list)
+    short: list[str] = field(default_factory=list)
+
+    def short_note(self) -> str:
+        """Flat extent files that end before the size the disk states, in Korean; ``""`` when all are whole."""
+        # WHY: qemu-img reads zeros behind the end of a file; they are not what the evidence disk held.
+        return self.short and (
+            f"가상 디스크의 조각 파일이 디스크 설명에 적힌 크기보다 작습니다: {', '.join(self.short)}. "
+            "모자란 부분에 있던 파일과 기록은 결과에 없거나 0으로 채워져 있을 수 있습니다."
+        ) or ""
 
     def refusal(self) -> str:
         """Why the disk must not be opened, with the next step; ``""`` when it may be."""
@@ -95,14 +104,23 @@ def _extent_names(text: bytes) -> tuple[list[bytes], list[bytes]]:
     for line in text.split(b"\n"):
         extent = _EXTENT.fullmatch(line)
         if extent is not None:
-            names.append(extent[1] or b"")
+            names.append(extent[3] or b"")
         elif _OTHER_LINE.fullmatch(line) is None:
             unreadable.append(line.strip()[:80])
     return names, unreadable
 
 
-def _direct_names(path: Path) -> tuple[list[bytes], list[bytes]]:
-    """``(names, descriptor lines that cannot be understood)`` in the disk ``path``."""
+def _flat_sizes(text: bytes) -> dict[bytes, int]:
+    """Bytes that each file of a flat extent must have: a flat extent is a plain part of the disk."""
+    sizes: dict[bytes, int] = {}
+    for extent in filter(None, map(_EXTENT.fullmatch, text.split(b"\n"))):
+        if extent[3] and extent[2].upper() in (b"FLAT", b"VMFS"):
+            sizes[extent[3]] = max(sizes.get(extent[3], 0), (int(extent[1]) + int(extent[4] or 0)) * _SECTOR)
+    return sizes
+
+
+def _direct_names(path: Path) -> tuple[list[bytes], list[bytes], dict[bytes, int]]:
+    """``(names, descriptor lines that cannot be understood, bytes needed of flat extents)`` in the disk ``path``."""
     with path.open("rb") as handle:
         size = handle.seek(0, os.SEEK_END)
 
@@ -117,10 +135,10 @@ def _direct_names(path: Path) -> tuple[list[bytes], list[bytes]]:
 
         head = read(0, _MAX_NAME_BYTES)
         if head[:4] == b"QFI\xfb":
-            return _qcow_names(read, head), []
+            return _qcow_names(read, head), [], {}
         if head[:4] == b"QED\0" and head[16:17] and head[16] & 1:
             offset, length = int.from_bytes(head[56:60], "little"), int.from_bytes(head[60:64], "little")
-            return [read(offset, min(length, _MAX_NAME_BYTES))], []
+            return [read(offset, min(length, _MAX_NAME_BYTES))], [], {}
         descriptors, parents = [], []
         if head[:4] in (b"KDMV", b"COWD"):
             parents = [text_at(_VMDK_PARENT_OFFSET)]
@@ -133,7 +151,8 @@ def _direct_names(path: Path) -> tuple[list[bytes], list[bytes]]:
         elif head.lstrip().startswith((b"#", b"version=")):
             descriptors = parents = [text_at(0)]
     found = [*map(_parent_names, parents), *map(_extent_names, descriptors)]
-    return [name for names, _lines in found for name in names], [line for _names, lines in found for line in lines]
+    sizes = {name: size for text in descriptors for name, size in _flat_sizes(text).items()}
+    return [name for names, _lines in found for name in names], [line for _names, lines in found for line in lines], sizes
 
 
 def _file_name(name: bytes) -> str:
@@ -170,7 +189,7 @@ def disk_references(source: Path) -> DiskReferences:
     pending, seen = [source], {source}
     while pending:
         current = pending.pop()
-        names, unreadable = _direct_names(current)
+        names, unreadable, sizes = _direct_names(current)
         result.unreadable.extend(map(_shown, unreadable))
         for name in dict.fromkeys(filter(None, names)):
             target = _local_path(source.parent, current.parent, _file_name(name))
@@ -179,6 +198,8 @@ def disk_references(source: Path) -> DiskReferences:
             elif not target.is_file():
                 result.missing.append(_shown(name))
             elif target not in seen:
+                if (size := target.stat().st_size) < sizes.get(name, 0):
+                    result.short.append(f"{_shown(name)}({size:,}바이트, 설명에는 {sizes[name]:,}바이트)")
                 seen.add(target)
                 result.inside.append(target)
                 pending.append(target)

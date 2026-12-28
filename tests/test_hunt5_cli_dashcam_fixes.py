@@ -24,11 +24,6 @@ from dashcam_tools import ingest, report
 from dashcam_tools import stt as dc_stt
 from rapidtriage import __version__
 from rapidtriage.cli import main, runops
-from rapidtriage.core.incremental import (
-    EvidenceDeltaContext,
-    materialize_delta_scope,
-    remove_delta_scope,
-)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CAMERA_TIME = dt.datetime(2026, 1, 1, 10, 10, 10)
@@ -216,11 +211,6 @@ def load_kakaotalk_script():
     return module
 
 
-def delta_context(scope_root: Path, source_root: Path) -> EvidenceDeltaContext:
-    empty: frozenset[str] = frozenset()
-    return EvidenceDeltaContext(scope_root, source_root, 0, empty, empty, empty, empty, True, True, (), {})
-
-
 class EvidenceStagingTests(unittest.TestCase):
     def test_kakaotalk_single_file_staging_never_links_the_evidence(self) -> None:
         module = load_kakaotalk_script()
@@ -250,52 +240,6 @@ class EvidenceStagingTests(unittest.TestCase):
         self.assertEqual(stop.exception.code, 2)
         self.assertIn("was NOT analyzed", errors.getvalue())
         self.assertIn("Pass the folder that holds it", errors.getvalue())
-
-    def test_a_copy_that_fails_midway_leaves_nothing_in_the_delta_scope(self) -> None:
-        def broken_copy(source: Path, destination: Path) -> None:
-            Path(destination).write_bytes(Path(source).read_bytes()[:2])
-            raise OSError("disk full")
-
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            source_root = Path(tmp_dir) / "evidence"
-            source_root.mkdir()
-            (source_root / "note.txt").write_text("evidence bytes", encoding="utf-8")
-            scope = Path(tmp_dir) / "out" / "incremental-delta-scope"
-            with patch("rapidtriage.core.incremental.shutil.copy2", side_effect=broken_copy):
-                manifest = materialize_delta_scope(source_root, scope, ["note.txt"])
-            self.assertFalse((scope / "note.txt").exists())
-        self.assertEqual((manifest["file_count"], manifest["skipped"]), (0, [{"relative_path": "note.txt", "reason": "copy-failed"}]))
-
-    def test_an_interrupted_copy_removes_the_delta_scope(self) -> None:
-        def interrupted_copy(source: Path, destination: Path) -> None:
-            Path(destination).write_bytes(Path(source).read_bytes()[:2])
-            raise KeyboardInterrupt
-
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            source_root = Path(tmp_dir) / "evidence"
-            source_root.mkdir()
-            for name in ("a.txt", "b.txt"):
-                (source_root / name).write_text("evidence bytes", encoding="utf-8")
-            scope = Path(tmp_dir) / "out" / "incremental-delta-scope"
-            copies = [shutil.copy2, interrupted_copy]
-            with (
-                patch("rapidtriage.core.incremental.shutil.copy2", side_effect=lambda *a: copies.pop(0)(*a)),
-                self.assertRaises(KeyboardInterrupt),
-            ):
-                materialize_delta_scope(source_root, scope, ["a.txt", "b.txt"])
-            self.assertFalse(scope.exists())
-            self.assertEqual(sorted(path.name for path in source_root.iterdir()), ["a.txt", "b.txt"])
-
-    def test_a_scope_folder_holding_the_evidence_is_never_deleted(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            scope = Path(tmp_dir) / "out" / "incremental-delta-scope"
-            evidence = scope / "case"
-            evidence.mkdir(parents=True)
-            (evidence / "note.txt").write_text("evidence", encoding="utf-8")
-            with self.assertRaises(ValueError):
-                materialize_delta_scope(evidence, scope, ["note.txt"])
-            remove_delta_scope(delta_context(scope, evidence))
-            self.assertTrue((evidence / "note.txt").is_file())
 
     def test_a_run_without_a_delta_leaves_the_scope_folder_alone(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

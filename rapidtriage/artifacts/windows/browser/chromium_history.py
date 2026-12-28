@@ -25,6 +25,7 @@ from .row_records import (
 from .urls import extract_query_hint, normalize_host, safe_parse_url
 from .values import (
     browser_int,
+    chromium_time_to_iso,
     chromium_transition_profile,
     column_or_null,
     row_number,
@@ -169,7 +170,7 @@ def extract_chromium_history_and_downloads(
                 ORDER BY last_visit_time DESC, urls.url ASC
                 """
             ):
-                # SQLite can join two identical corrupt clock strings. Only a unique, valid instant names a visit.
+                # WHY: SQLite joins equal corrupt clocks too. A visit needs one unambiguous timestamp.
                 visited_at = webkit_micros_to_iso(row["last_visit_time"])
                 matched = visited_at is not None and row["matched_visits"] == 1
                 transition = row["transition"] if matched else None
@@ -636,7 +637,7 @@ def favicon_bitmaps(connection: sqlite3.Connection) -> tuple[dict[int, dict[str,
             if icon_id is None:
                 continue
             bitmap_count[icon_id] = bitmap_count.get(icon_id, 0) + 1
-            updated = webkit_micros_to_iso(row["last_updated"])
+            updated = chromium_time_to_iso(row["last_updated"])
             current = bitmap_latest.get(icon_id)
             if current is None or (updated or "") > str(current.get("last_updated") or ""):
                 bitmap_latest[icon_id] = {

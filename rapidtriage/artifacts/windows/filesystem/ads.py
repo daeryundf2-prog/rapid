@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ctypes
-import datetime as dt
+import errno
 import hashlib
 import os
 import time
@@ -13,6 +13,7 @@ from itertools import chain
 from pathlib import Path
 
 from ....core import collection_index
+from ....core.collector_errors import REASON_IO
 from ....core.content_signatures import WINDOWS_PE_KIND
 from ....core.extraction_failures import (
     ADS_SOURCE_ID,
@@ -20,7 +21,9 @@ from ....core.extraction_failures import (
     extended_length_path,
     iter_recovered_ads_rows,
 )
+from ....core.files.recorded_times import FileTime, file_modified
 from ....core.models import ArtifactRecord
+from ....core.unread_evidence import note_unread
 from ..._shared import mapping_field
 from ..._walk import iter_evidence_paths, sorted_evidence_files
 from .constants import PARSER_VERSION, PROVIDER_NAME
@@ -81,7 +84,7 @@ def collect_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             source_format="ads-export-file",
             source_hashes=file_hashes(path),
             source_size=stat_result.st_size,
-            modified_at=dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
+            modified=file_modified(path, stat_result),
             host_path=host_path,
             host_present=host_path.is_file(),
             stream_name=parsed["stream_name"],
@@ -121,7 +124,7 @@ def _ads_stream_record(
     source_format: str,
     source_hashes: Mapping[str, str],
     source_size: int,
-    modified_at: str,
+    modified: FileTime,
     host_path: Path,
     host_present: bool,
     stream_name: str,
@@ -146,7 +149,7 @@ def _ads_stream_record(
             "source_format": source_format,
             "source_hashes": source_hashes,
             "source_size": source_size,
-            "modified_at": modified_at,
+            **modified.fields("modified_at"),
             "host_file_name": host_path.name,
             "host_file_path_candidate": str(host_path.resolve()),
             "host_file_present": host_present,
@@ -231,8 +234,7 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             if len(head) != min(size, ADS_PREFIX_SCAN_LIMIT):
                 status, blob = "size-mismatch", b""
             elif expected and size <= ADS_PREFIX_SCAN_LIMIT and hashlib.sha256(head).hexdigest() != expected:
-                # A legacy extraction might have overwritten a different stream
-                # with the same attribute number. Keep the map row, not its URL.
+                # WHY: Older NTFS extractions could overwrite a stream with the same attribute number, leaving its URL unverified.
                 status, blob = "hash-mismatch", b""
             else:
                 blob = decoded_part(head, stream_name)
@@ -386,8 +388,13 @@ def collect_native_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             streams = named_streams(host_path)
         except FileNotFoundError:
             continue
-        except OSError:
-            unreadable.append(str(host_path))
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EPERM):
+                # WHY: provenance: the refusal is about the file itself, which is named as one that could not be read.
+                if not host_path.is_dir():
+                    note_unread(host_path, exc)
+            else:
+                unreadable.append(str(host_path))
             continue
         for stream_name, length in streams:
             stream_key = (str(host_path.resolve()), stream_name)
@@ -414,6 +421,10 @@ def _incomplete_scan_record(root: Path, reason: str, examined: int, unreadable: 
             "examined_path_count": examined,
             "unreadable_path_count": len(unreadable),
             "unreadable_path_samples": unreadable[:25],
+            "reason_code": REASON_IO,
+            "reason_ko": f"파일 {len(unreadable):,}개의 대체 데이터 스트림 목록을 읽지 못했습니다. 그 파일에 숨은 스트림이 없다고 판단하지 마세요."
+            if unreadable
+            else f"대체 데이터 스트림 찾기를 시간 상한에서 멈춰 파일 {examined:,}개까지만 확인했습니다.",
         },
     )
 
@@ -421,18 +432,13 @@ def _incomplete_scan_record(root: Path, reason: str, examined: int, unreadable: 
 def _live_stream_record(host_path: Path, stream_name: str, length: int) -> ArtifactRecord:
     stream_path = Path(f"{host_path}:{stream_name}:$DATA")
     content, source_hashes = read_live_stream(stream_path)
-    modified_at = ""
-    try:
-        modified_at = dt.datetime.fromtimestamp(host_path.stat().st_mtime, dt.timezone.utc).isoformat()
-    except OSError:
-        pass
     record = _ads_stream_record(
         coverage_status="native-ads-dir-r-inventory",
         source_path=str(stream_path),
         source_format="native-ntfs-ads",
         source_hashes=source_hashes,
         source_size=length,
-        modified_at=modified_at,
+        modified=file_modified(host_path),
         host_path=host_path,
         host_present=True,
         stream_name=stream_name,

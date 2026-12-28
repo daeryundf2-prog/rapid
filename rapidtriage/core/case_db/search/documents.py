@@ -27,7 +27,7 @@ def search_indexed_documents(
         return []
     trigram = document_trigram_available(connection)
     table = DOCUMENT_TRIGRAM_TABLE if trigram else "indexed_document_fts"
-    # Trigram cannot match 1-2 character terms: scan the document bodies for those.
+    # WHY: SQLite trigram indexes cannot match terms shorter than three characters.
     indexed_terms = [keyword for keyword in keywords if not trigram or len(normalize_nfc(keyword.strip())) >= 3]
     scan_terms = [keyword for keyword in keywords if keyword not in indexed_terms] if trigram else []
     results: list[dict[str, object]] = []
@@ -112,8 +112,7 @@ def _document_substring_matches(
     )
     matches: list[dict[str, object]] = []
     seen: set[str] = set()
-    # The original bodies remain the content of existing FTS tables. Apply
-    # the same NFC + full case fold on both sides of the bounded fallback.
+    # WHY: Existing SQLite FTS tables hold the original text. The fallback folds both operands after NFC normalization.
     connection.create_function("case_search_text", 1, normalize_search_text, deterministic=True)
     for term in terms:
         needle = normalize_search_term(term.strip())

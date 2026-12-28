@@ -18,8 +18,7 @@ from ..json_stream import (
 from .expansion import _merge_profile_level, expand_profile
 from .hoist_rules import PROFILE_REF_KEY, PROFILES_PAYLOAD_KEY
 
-# The stream, unlike the inline preview, can be edited or cut between complete
-# records. Keep its original ordinal even for records beyond the preview.
+# WHY: A JSONL stream can lose complete records. The original ordinal identifies records beyond the preview.
 STREAM_INDEX = "_rapid_jsonl_index"
 
 
@@ -61,19 +60,20 @@ def resolve_records_path(payload: Mapping[str, object], payload_path: Path | str
     directory reads its own rows and never the original's. ``records_path``
     (absolute, as recorded) is used for a payload without ``records_file`` or
     a caller without ``payload_path``. ``None`` means the payload carries its
-    records inline in ``artifacts``.
+    records inline in ``artifacts``. A stream outside the folder of ``payload_path`` raises :class:`PermissionError`.
     """
     raw = payload.get("records_path")
     name = payload.get("records_file")
-    if name and payload_path is not None:
-        return Path(payload_path).expanduser().resolve().parent / str(name)
-    if not raw:
-        return None
-    if payload_path is not None:
-        beside = Path(payload_path).expanduser().resolve().parent / PureWindowsPath(str(raw)).name
-        if beside.is_file():
-            return beside
-    return Path(str(raw))
+    if payload_path is None or not (name or raw):
+        return Path(str(raw)) if raw else None
+    folder = Path(payload_path).expanduser().resolve().parent
+    records = folder / (str(name) if name else PureWindowsPath(str(raw)).name)
+    if not name and not records.is_file():
+        records = Path(str(raw))
+    # WHY: security: an imported output is evidence data, no permission; the rows it names can be those of another case.
+    if not records.resolve().is_relative_to(folder):
+        raise PermissionError(f"artifact rows are outside the folder of their output: {records}")
+    return records
 
 
 def payload_row_kernels(payload: Mapping[str, object]) -> Any:
@@ -171,14 +171,12 @@ def matches_saved_record(payload: Mapping[str, object], index: int, row: object)
     if not isinstance(saved, list) or not 0 <= index < len(saved):
         return True
     expected = saved[index]
-    # A type-only summary is not an identity. Some legacy writers store
-    # aggregate samples here, unrelated to the stream's first record.
+    # WHY: Some legacy summaries hold aggregate examples. An artifact type alone cannot identify a row.
     if not isinstance(expected, dict) or not expected.keys() - {"artifact_type"} or expected == row:
         return True
     if not isinstance(row, dict):
         return False
-    # Legacy writers can refresh mutable display fields without changing the
-    # original source ordinal. Prefer the envelope identity when present.
+    # WHY: A refreshed display field need not change row identity. The envelope preserves the source ordinal.
     envelope = expected.get("artifact_record")
     if isinstance(envelope, dict) and envelope.get("artifact_id"):
         actual = row.get("artifact_record")

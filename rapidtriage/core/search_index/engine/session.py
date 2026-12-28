@@ -225,25 +225,20 @@ class SearchIndex:
         compiler = Compiler(ctx)
         assert parsed.root is not None
         where, params = compiler.compile(parsed.root)
-        hidden: list[str] = []
-        for hashset_id in options.hide_hashsets[:MAX_LIST_ITEMS]:
-            sql = compiler.hashset_clause(str(hashset_id), 0, missing_ok=True)
-            if sql is not None:
-                hidden.append(sql)
-        for sql in hidden:
-            where = f"({where}) AND NOT ({sql})"
+        hide = [str(hashset_id) for hashset_id in options.hide_hashsets[:MAX_LIST_ITEMS]]
+        hidden = compiler.hidden_clause(hide)
+        if hidden is not None:
+            where = f"({where}) AND NOT ({hidden})"
         prepared = Prepared(where=where, params=params, ctx=ctx)
         if ctx.searches_text:
             prepared.reach_where, prepared.reach_params = Compiler(ctx, mode="reach").compile(parsed.root)
-            for sql in hidden:
-                prepared.reach_where = f"({prepared.reach_where}) AND NOT ({sql})"
+            if hidden is not None:
+                prepared.reach_where = f"({prepared.reach_where}) AND NOT ({hidden})"
         if row_mode and not ctx.regex_jobs:
             row_compiler = Compiler(ctx, mode="row")
             row_where, row_params = row_compiler.compile(parsed.root)
-            for hashset_id in options.hide_hashsets[:MAX_LIST_ITEMS]:
-                if hashset_id in ctx.attached:
-                    sql = row_compiler.hashset_clause(str(hashset_id), 0, missing_ok=True)
-                    row_where = f"({row_where}) AND NOT ({sql})"
+            if hidden is not None:
+                row_where = f"({row_where}) AND NOT ({row_compiler.hidden_clause(hide)})"
             prepared.row_where, prepared.row_params = row_where, row_params
         return prepared
 

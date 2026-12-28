@@ -41,8 +41,7 @@ def collect_android_app_data_exports(root: Path, notes: list[str] | None = None)
         relative = path.relative_to(root)
         package = package_from_android_data_path(relative)
         if not package:
-            # A root can split the storage marker or be the package itself. Only
-            # borrow the shortest matching suffix, never a host's outer package.
+            # WHY: An Android evidence root can start inside the storage marker or at the package itself.
             for length in range(1, min(4, len(root.parts)) + 1):
                 prefix = root.parts[-length:]
                 candidate = Path(*prefix) / relative

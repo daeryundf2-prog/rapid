@@ -13,7 +13,7 @@ from pathlib import Path
 from ... import collection_index
 from ...disk_image import discover_split_image_parts, is_raw_image_path
 from ...e01 import discover_e01_segments, is_e01_path
-from ...link_safe_walk import info_is_link
+from ...link_safe_walk import info_is_link, unopened_below
 from ...local_paths import one_spelling
 from ...provider_progress import (
     StageCancelled,
@@ -43,13 +43,14 @@ _ListedFile = tuple[Path, int, int, float, str]
 RUN_EVIDENCE_IDENTITY_PROFILE_VERSION = "run-evidence-identity-v1"
 
 
-def build_run_evidence_identity(source_path: str, *, input_kind: str, scan_root: Path) -> dict[str, object]:
+def build_run_evidence_identity(source_path: str, *, input_kind: str, scan_root: Path, source_state: str = "") -> dict[str, object]:
     """Which evidence a run read: the analyst's input path, its kind and the scanned root.
 
     An image/archive input also records the container file's size and
     mtime (its extracted tree lives under the output directory, so the scan
     root alone would not tell two images apart); an E01 or raw image records
-    those of every file of its set.
+    those of every file of its set, and ``source_state`` (:mod:`...evidence_state`), which also tells an image
+    that was written to at the same size and time.
     """
     source = Path(source_path).expanduser()
     try:
@@ -67,6 +68,8 @@ def build_run_evidence_identity(source_path: str, *, input_kind: str, scan_root:
             stat = resolved.stat()
             identity["source_size_bytes"] = stat.st_size
             identity["source_mtime_ns"] = int(stat.st_mtime_ns)
+            if source_state:
+                identity["source_state"] = source_state
             if parts := _image_parts(resolved):
                 identity["source_parts"] = [[path.name, info.st_size, int(info.st_mtime_ns)] for path in parts for info in (path.stat(),)]
     except OSError:
@@ -97,7 +100,7 @@ def build_run_input_fingerprint(
     digest together with ``evidence_identity``. A later ``--resume`` reuses
     outputs only when this fingerprint proves the same evidence bytes
     (``fingerprint_reuse_blockers``): files above the hash cap, unreadable
-    files and a truncated scan leave the source identity unproven. A cancelled
+    files, folders that cannot be opened and a truncated scan leave the source identity unproven. A cancelled
     stage ends as such a truncated scan of the files hashed so far.
 
     The input of an image run is this tool's own copy of the image. Its bytes follow from the image
@@ -215,6 +218,7 @@ def build_run_input_fingerprint(
             "truncated": truncated,
             "listed_only_file_count": listed_only,
             "image_copy_listing_complete": listing_complete,
+            "unopened_folder_count": unopened_below(root),
             "content_hash_max_bytes": effective_max_content_hash_bytes,
             "content_hashed_file_count": hash_counts["hashed"],
             "content_hash_skipped_file_count": hash_counts["skipped"],

@@ -28,7 +28,7 @@ from ._shared import JSON_READ_ERRORS, PLIST_READ_ERRORS
 from .kakaotalk_windows import companion_files, inspect_sqlite_database
 from .windows.common import build_forensic_review, open_sqlite_snapshot
 
-PARSER_VERSION = "kakaotalk-macos-db-inventory-v3"
+PARSER_VERSION = "kakaotalk-macos-db-inventory-v4"
 KAKAO_MAC_MAX_FILES = 900
 KAKAO_MAC_MAX_SCANNED_FILES = 12_000
 KAKAO_MAC_MAX_DIRS = 1_500

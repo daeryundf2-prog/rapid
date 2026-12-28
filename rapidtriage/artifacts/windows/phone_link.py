@@ -39,11 +39,12 @@ from pathlib import Path
 
 from ...core.filetime import filetime_to_iso
 from ...core.models import ArtifactRecord
+from ...core.unread_evidence import note_damaged_start
 from .._coverage import isolated_rows
 from .common import collect_user_homes, open_sqlite_snapshot
 
 PARSER = "windows-phone-link"
-PARSER_VERSION = "windows-phone-link-v3"
+PARSER_VERSION = "windows-phone-link-v4"
 SQLITE_HEADER = b"SQLite format 3\x00"
 PACKAGE_DIRS = ("Microsoft.YourPhone_8wekyb3d8bbwe",)
 MAX_DB_BYTES = 512 * 1024 * 1024
@@ -324,6 +325,7 @@ class WindowsPhoneLinkProvider:
         if header != SQLITE_HEADER:
             entry["status"] = "not-sqlite" if header else "empty"
             run.databases.append(entry)
+            note_damaged_start(path)
             return
         if size > MAX_DB_BYTES:
             entry["status"] = "skipped-size-cap"
@@ -459,7 +461,7 @@ class WindowsPhoneLinkProvider:
             _rk, recipients = _pick(row, TO_ALIASES)
             _ak, address = _pick(row, ("address",))
             counterpart = _text(recipients) or (threads.get(str(thread), "") if thread is not None else "") or _text(address) or _text(sender)
-            # WHY: from_address of an outgoing row may name the other side; only a sole participant of the thread is a sender.
+            # WHY: An outgoing Phone Link artifact can name the recipient in from_address. A single participant resolves the ambiguity.
             author = _text(sender)
             if direction == "outgoing":
                 author = ""

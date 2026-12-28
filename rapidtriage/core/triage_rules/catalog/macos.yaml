@@ -143,7 +143,7 @@ families:
     semantic: account
     label: 소유자
   - key: modified_at
-    label: plist 파일 수정 시각
+    label: plist 파일 수정(사본 기준)
     format: time
     ts_kind: file-modified
   - key: source_path
@@ -358,7 +358,7 @@ families:
     label: 홈 디렉터리
     format: path
   - key: modified_at
-    label: 홈 디렉터리 수정 시각
+    label: 홈 디렉터리 수정(사본 기준)
     format: time
     ts_kind: file-modified
   aux_columns:
@@ -379,7 +379,7 @@ families:
   - key: is_directory
     label: 디렉터리 여부
   - key: modified_at
-    label: 파일 수정 시각
+    label: 파일 수정(사본 기준)
     format: time
     ts_kind: file-modified
   - key: source_path

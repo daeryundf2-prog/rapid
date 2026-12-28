@@ -50,7 +50,16 @@ class RunLifecycleModel(RuleBasedStateMachine):
         self.producers = {}
         self.complete = False
 
+        # WHY: provenance: the model is about bookmarks of earlier versions, which do not name the content of their output.
+        self.no_mark = patch("rapidtriage.core.case_db.output_contents.output_mark", return_value="")
+        self.no_mark.start()
+        # WHY: timestamp: the files are written again within the second of the bookmark; the rule on their times has its own test.
+        self.no_times = patch("rapidtriage.core.bookmark_state._older_than_output", return_value=False)
+        self.no_times.start()
+
     def teardown(self):
+        self.no_times.stop()
+        self.no_mark.stop()
         self.temp.cleanup()
 
     @initialize(root=st.booleans(), revision=st.booleans(), native_requested=st.booleans())
@@ -132,10 +141,9 @@ class RunLifecycleModel(RuleBasedStateMachine):
                 collector_options=options,
                 reuse_bindings=bindings,
             )
-        _, self.path, reused, delta_merged = outputs["eventlog"]
+        _, self.path, reused = outputs["eventlog"]
         key = (root, revision, request)
         assert reused == (resume and self.complete and key == self.key)
-        assert not delta_merged
         if reused:
             assert not calls
         else:

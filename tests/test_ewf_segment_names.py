@@ -52,7 +52,7 @@ class SegmentNameTests(unittest.TestCase):
                 (root / names[109]).unlink()
                 profile = build_e01_segment_set_profile(root / names[0])
                 self.assertEqual((profile["contiguous"], profile["segment_count"]), (False, 129))
-                self.assertIn("[110]", " ".join(profile["warnings"]))
+                self.assertIn(names[109], " ".join(profile["warnings"]))
                 candidates = {entry["name"] for entry in browse_directory(root)["entries"] if entry["evidence_candidate"]}
                 self.assertNotIn("disk.EXE", candidates)
 

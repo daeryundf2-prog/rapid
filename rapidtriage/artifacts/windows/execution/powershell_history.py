@@ -7,6 +7,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 
 from ....core.command_terms import term_in
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ..._shared import hashed_source_or_refusal
 from ..antiforensics import redact_recovery_passwords
@@ -17,7 +18,6 @@ from .constants import (
     PROVIDER_NAME,
     SUSPICIOUS_COMMAND_TERMS,
 )
-from .values import path_modified_at
 
 
 def powershell_history_entries(lines: Sequence[str]) -> Iterator[tuple[int, int, str]]:
@@ -60,7 +60,7 @@ def _user_powershell_history(user_root: Path) -> Iterable[ArtifactRecord]:
         lines.pop()
     source_path = str(path.resolve())
     source_hashes = source.hashes
-    modified_at = path_modified_at(path)
+    modified = file_modified(path)
     for index, (first_line, last_line, command) in enumerate(powershell_history_entries(lines)):
         # A BitLocker recovery password typed on the command line (manage-bde -unlock
         # -RecoveryPassword ...) is masked before the row is built.
@@ -86,7 +86,7 @@ def _user_powershell_history(user_root: Path) -> Iterable[ArtifactRecord]:
                 "source_line_end": last_line,
                 "user": user_root.name,
                 "command_line": command,
-                "timestamp": modified_at,
+                **modified.fields("timestamp"),
                 "timestamp_source": "history_file_modified_at",
                 "risk_flags": risk_flags,
                 "risk_score": min(100, len(risk_flags) * 25),

@@ -140,6 +140,15 @@ describe("CommandPalette", () => {
     expect(route.to).toBe(new Date(new Date(2026, 3, 18, 15, 0).getTime() - 1).toISOString());
   });
 
+  it("a command typed by its whole name says why it cannot run instead of starting a search", () => {
+    setup();
+    act(() => useAppStore.setState({ route: { ...useAppStore.getState().route, runId: "run-1" } }));
+    fireEvent.change(input(), { target: { value: "처리 작업 취소" } });
+    expect(activeOption()?.textContent).toContain("실행 중인 처리 작업이 아닙니다");
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(useAppStore.getState().route.collection).not.toBe("search");
+  });
+
   it("lists runnable commands of a group before the disabled ones", () => {
     setup();
     registerCommand({ id: "case.open.a", label: "하 처리 작업 열기", group: "case", run: vi.fn() });

@@ -9,7 +9,7 @@ from .. import pdf_cid
 from .pdf_document import _PdfDocument
 from .pdf_syntax import _pdf_dict_value, _pdf_ref, _pdf_string_at
 
-# Standard names of the characters 0x80-0xFF of WinAnsiEncoding (PDF 32000-1 Annex D): read at their code without a warning.
+# WHY: PDF 32000-1 Annex D assigns WinAnsiEncoding names to codes 0x80–0xFF.
 _WINANSI_GLYPH_NAMES = frozenset((
     "Euro", "quotesinglbase", "florin", "quotedblbase", "ellipsis", "dagger", "daggerdbl", "circumflex",
     "perthousand", "Scaron", "guilsinglleft", "OE", "Zcaron", "quoteleft", "quoteright", "quotedblleft",
@@ -84,7 +84,7 @@ class _PdfFont:
                         name = token[1:].decode("latin-1")
                         text = pdf_cid.glyph_name_text(name)
                         if not text and code not in self.cmap:
-                            # WHY: names outside the ASCII list (eacute, bullet, g1, G41) mostly sit at the code of their character.
+                            # WHY: PDF font producers often put names such as eacute and bullet at the character code.
                             text = bytes([code]).decode(self.codec, errors="replace")
                             if name != ".notdef" and name not in _WINANSI_GLYPH_NAMES:
                                 unread.append(name[:80])

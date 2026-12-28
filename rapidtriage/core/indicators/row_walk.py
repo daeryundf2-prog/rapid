@@ -85,7 +85,7 @@ def iter_scalar_contexts(
                 continue
             chain = value.get("url_chain")
             if key_text == "source_url" and isinstance(chain, list) and chain and item == chain[0]:
-                continue  # Chromium copies the first redirect into source_url.
+                continue  # WHY: Chromium repeats the first redirect in the artifact’s source_url.
             text = str(item)
             if _eligible(text, wanted, rejections):
                 yield f"{pointer}/{escape_pointer(key_text)}", text, context

@@ -471,7 +471,8 @@ class CompactionKernelTests(unittest.TestCase):
                 engine_payload, engine_bytes = outputs["rust-engine"]
                 with self.subTest(detail=detail):
                     for payload in (python_payload, rust_payload, engine_payload):
-                        self.assertEqual(payload["summary"]["collection_status"], "completed", payload["parser_errors"])
+                        cut = {(error["error_type"], Path(error["path"]).name) for error in payload["parser_errors"]}
+                        self.assertEqual(cut, {("source-cut", f"{name}.evtx") for name in ("declared-beyond-data", "truncated-mid-chunk", "undecodable-records")})
                     self.assertGreater(python_payload["record_count"], 2000)
                     self.assertEqual(rust_bytes, python_bytes)
                     self.assertEqual(

@@ -59,7 +59,7 @@ from ...core.models import ArtifactRecord
 
 ADB_MAGIC = b"ANDROID BACKUP\n"
 PARSER = "android-adb-backup"
-PARSER_VERSION = "android-adb-backup-v2"
+PARSER_VERSION = "android-adb-backup-v3"
 MAX_HEADER_BYTES = 4096
 MAX_MEMBERS = 50_000
 MAX_TOTAL_BYTES = 8 * 1024 * 1024 * 1024

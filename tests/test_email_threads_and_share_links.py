@@ -222,7 +222,7 @@ class ReviewFindingTests(unittest.TestCase):
         for order in (rows, rows[::-1]):
             thread, = build_email_threads(order)
             self.assertEqual(sorted(thread["message_indices"]), list(range(2000)))
-        # An earlier-sorting ID leads into a cycle but cannot become its root.
+        # WHY: An earlier ID can enter a cycle without providing evidence of its root.
         cycle = [{"index": 1, "message_id": "b", "in_reply_to": "c"},
                  {"index": 2, "message_id": "c", "in_reply_to": "b"}]
         tail = {"index": 3, "message_id": "a", "in_reply_to": "b"}

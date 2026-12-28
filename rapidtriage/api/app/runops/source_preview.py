@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import mimetypes
 from pathlib import Path
 
@@ -24,6 +23,7 @@ from ....core.docs import (
 )
 from ....core.evidence_text import quote_path as quote
 from ....core.files.candidates import stat_birth_iso
+from ....core.files.recorded_times import file_modified
 from ....core.hash_cache import compute_hashes_fresh, hash_cache_assessment
 from ....core.pst.errors import PstError
 from ....core.source_reader import SourceReadError, build_source_locator
@@ -140,7 +140,7 @@ def build_archived_source_api_preview(run_id: str, archive_path: Path, entry_nam
         "size": int(archive_entry["archive_entry_size"]),
         "container_size": stat.st_size,
         "modified_at": archive_entry.get("archive_entry_modified_at") or "",
-        "container_modified_at": dt.datetime.fromtimestamp(stat.st_mtime, dt.timezone.utc).isoformat(),
+        **file_modified(archive_path, stat).fields("container_modified_at"),
         "mime_type": mime_type,
         "download_url": f"/api/runs/{run_id}/source-file?path={quoted_archive_path}",
         "metadata_url": f"/api/runs/{run_id}/source-metadata?path={quoted_archive_path}&hash=true",
@@ -410,7 +410,7 @@ def build_source_metadata(source_path: Path, *, include_hashes: bool) -> dict[st
         "extension": source_path.suffix.lower(),
         "is_directory": False,
         "size": stat.st_size,
-        "modified_at": dt_from_epoch(stat.st_mtime),
+        **file_modified(source_path, stat).fields("modified_at"),
         "created_at": stat_birth_iso(stat),
         "mime_type": mime_type,
         "hashes": {},

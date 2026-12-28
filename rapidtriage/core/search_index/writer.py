@@ -34,6 +34,7 @@ from .flatteners import document_meta, flatten_analysis_row, flatten_artifact_ro
 from .row_values import (
     ARTIFACT_TEXT_MAX_CHARS,
     FIELDS_MAX_CHARS,
+    FILE_HASH_FIELD,
     LIST_MAX_ITEMS,
     ORIGINAL_PATH_FIELD,
     VALUE_MAX_CHARS,
@@ -97,6 +98,7 @@ class IndexWriter:
         self.fields: list[tuple[object, ...]] = []
         self.hashes: list[tuple[object, ...]] = []
         self.fts: list[tuple[int, str]] = []
+        self._hashed_file: tuple[str, set[str]] = ("", set())
         self.doc_count = 0
         self.row_count = 0
         self.text_bytes = 0
@@ -131,7 +133,7 @@ class IndexWriter:
         data_lines = []
         for part in parts:
             if isinstance(part, DataPair):
-                # A single EventData value can occupy multiple lines.
+                # WHY: One EVTX EventData value can span several lines.
                 data_lines.append(f"{line}:{part.count(chr(10)) + 1}" if "\n" in part else str(line))
             line += part.count("\n") + 1
         truncated = 1 if doc.cuts else 0
@@ -202,6 +204,13 @@ class IndexWriter:
             self.fts.append((primary, text))
         self.fields.extend((primary, name, value, self._indexed_integer(name, value_int)) for name, value, value_int in doc.search_fields)
         self.hashes.extend((alg, value, primary) for alg, value in doc.hashes)
+        if doc.file_hashes:
+            # WHY: provenance: every mail of a mailbox names the hash of that one file, and its rows follow each other.
+            if self._hashed_file[0] != display_path:
+                self._hashed_file = (display_path, set())
+            new = [value for value in doc.file_hashes if value not in self._hashed_file[1]]
+            self._hashed_file[1].update(new)
+            self.fields.extend((primary, FILE_HASH_FIELD, f"{display_path}\n{value}", None) for value in new)
         self.doc_count += 1
         size_bytes = len(text.encode("utf-8", "surrogatepass"))
         self.text_bytes += size_bytes
@@ -311,7 +320,7 @@ def _write_kind(writer: IndexWriter, ctx: BuildContext, kind: str, path: Path, h
         kind_head = read_artifact_output_head(path)
         large = large_types(kind_head)
         shared = _shared_values(kind_head, large)
-        if resolve_records_path(kind_head, path) is not None:
+        if kind_head.get("records_path") or kind_head.get("records_file"):
             recorded = payload_record_count(kind_head)
     except (JsonStreamError, OSError, ValueError):
         large = set()

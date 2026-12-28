@@ -183,7 +183,7 @@ def execution_key_type(key: str) -> tuple[str, str]:
         return "shimcache-entry", "program-presence-not-proof-of-execution"
     if re.search(r"(?:^|\\)software\\microsoft\\windows\\currentversion\\explorer\\userassist(?:\\|$)", lowered_key):
         return "userassist-entry", "user-execution-indicator"
-    # WHY: an offline SYSTEM hive is exported under the name it was loaded as (HKLM\OFFLINE_SYSTEM\ControlSet001\...).
+    # WHY: The export format uses the mount name of an offline SYSTEM hive, such as HKLM\OFFLINE_SYSTEM.
     if re.search(r"(?:^|\\)(?:currentcontrolset|controlset\d+)\\services\\(?:bam|dam)\\(?:state\\)?usersettings\\s-1(?:-\d+)+$", lowered_key):
         return "bam-entry", "execution-indicator"
     return "", ""
@@ -582,7 +582,7 @@ def bam_value_timestamp(value: str) -> str:
         return filetime_to_iso_ticks(value)
     if isinstance(value, RegistryBinary) and len(value) >= 16:
         return filetime_to_iso_ticks(int.from_bytes(bytes.fromhex(value[:16]), "little"))
-    # WHY: an export cut inside the value still holds the whole FILETIME when its first 8 octets are complete.
+    # WHY: Eight complete bytes preserve the FILETIME even in a cut value.
     cut = re.match(r"hex:\s*((?:[0-9a-f]{2},\s*){8})", value, re.IGNORECASE)
     if cut:
         return filetime_to_iso_ticks(int.from_bytes(bytes.fromhex(cut[1].replace(",", " ")), "little"))

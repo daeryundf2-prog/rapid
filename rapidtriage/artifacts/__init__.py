@@ -1,17 +1,39 @@
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import inspect
 import os
 import threading
 import warnings
+from array import array
 from collections.abc import Iterator, Mapping
 from pathlib import Path
+from typing import Any
 
 from ..core.ai_agent_kinds import AI_AGENT_LABELS
-from ..core.collector_errors import REASON_PARTLY_READ
+from ..core.collector_errors import (
+    REASON_PARTLY_READ,
+    classify_collector_error,
+    is_empty_file,
+    is_recycle_record,
+)
+from ..core.provider_progress import StageCancelled
 from ..core.sqlite_salvage import source_damage_sink
-from ._coverage import failed_source_record, without_empty_sources
+from ..core.unread_evidence import ReadWatch, refused_read, watching
+from ._coverage import (
+    COLLECTION_ERROR_TYPE,
+    damaged_start_rows,
+    failed_source_record,
+    named_in_passing,
+    row_reason,
+    says_error,
+    says_incomplete,
+    says_unread,
+    unreadable_path_record,
+)
+from ._owners import needs_file, owners, system_file_owner
+from ._starts import begins_wrong
 from .ai_agents import AiAgentProvider
 from .android import AndroidApkProvider
 from .cloud import CloudExportProvider
@@ -70,20 +92,132 @@ PARTIAL_ROWS_ATTR = "rapidtriage_partial_rows"
 
 
 def collect_rows(provider: object, root_path: Path) -> Iterator[object]:
-    """``provider.collect(root_path)``, plus one ``collection-error`` row per SQLite file that was read only in part.
+    """``provider.collect(root_path)``, plus one ``collection-error`` row per SQLite file that was read only in part, per
+    file that it opened and could not read, and per file whose start is damaged, unless it names that file itself.
 
-    A file of 0 bytes is empty, not damaged, and a macOS companion file gives no row (``without_empty_sources``)."""
+    A file that it only opened in passing is no error of this collector (:func:`needs_file`): ``provider.opened_in_passing``
+    names it."""
+    kind, name = (str(getattr(provider, key, "")) for key in ("collector_kind", "name"))
+    passed: list[dict[str, str]] = []
+    provider.opened_in_passing = passed  # type: ignore[attr-defined]
     notes: dict[tuple[Path, str], None] = {}
     failure: Exception | None = None
-    with source_damage_sink(lambda source, reason_ko: notes.setdefault((source, reason_ko))):
+    named: set[str] = set()
+    refused: set[str] = set()
+    told: set[str] = set()
+    with source_damage_sink(lambda source, reason_ko: notes.setdefault((source, reason_ko))), watching(root_path) as watch:
         try:
-            yield from without_empty_sources(provider.collect(root_path))  # type: ignore[attr-defined]
+            for row in _rows_past_refused_files(provider, root_path, watch):
+                if says_error(row):
+                    place = root_path / str(getattr(row, "path", ""))
+                    if not says_unread(row) and _cannot_be_damaged(kind, place):
+                        if row.artifact_type == COLLECTION_ERROR_TYPE:
+                            continue
+                        row.details = {k: v for k, v in row.details.items() if k not in ("collection_status", "reason_ko")} | {"parser_error": False}
+                        yield row
+                        continue
+                    if (refusal := refused_read(place)) is not None and row_reason(row) != classify_collector_error(refusal):
+                        # WHY: provenance: nothing is known of the content of evidence that the system did not let this program read.
+                        row = unreadable_path_record(name, place, refusal, subject_ko="이 파일을")
+                        place = Path(row.path)
+                        if os.path.normcase(str(place)) in named:
+                            continue
+                    if not says_incomplete(row) and any(source == place for source, _reason in notes):
+                        # WHY: provenance: the reader of the database already said that this file is damaged, and how far it was read.
+                        continue
+                    told.add(os.path.normcase(str(place)))
+                    if says_incomplete(row):
+                        named.add(os.path.normcase(str(place)))
+                    makers = owners(place) if says_unread(row) else (system_file_owner(place),)
+                    if any(makers) and kind not in makers:
+                        passed.append(named_in_passing(row))
+                        continue
+                yield row
         except Exception as exc:
             failure = exc
     for source, reason_ko in notes:
-        yield failed_source_record(str(getattr(provider, "name", "")), source, reason_ko, reason=REASON_PARTLY_READ)
+        if os.path.normcase(str(source)) in named:
+            continue
+        yield failed_source_record(name, source, reason_ko, reason=REASON_PARTLY_READ)
+    if failure is None or not isinstance(failure, StageCancelled):
+        for source, error in watch.unread(lambda path, head: needs_file(kind, path) and begins_wrong(path, head)):
+            refused.add(os.path.normcase(str(source)))
+            if named.isdisjoint(os.path.normcase(str(place)) for place in (source, *source.parents)):
+                refusal = unreadable_path_record(name, source, error, subject_ko="이 파일을")
+                if needs_file(kind, source):
+                    yield refusal
+                else:
+                    passed.append(named_in_passing(refusal))
+        for place, (source, error) in watch.passed_over.items():
+            if place not in refused | named:
+                yield unreadable_path_record(name, source, error, subject_ko="이 파일을")
+        for source, damaged in watch.damaged_starts():
+            if os.path.normcase(str(source)) not in told | refused and not _cannot_be_damaged(kind, source):
+                for row in damaged_start_rows(name, source, damaged=damaged):
+                    if system_file_owner(source) in ("", kind):
+                        yield row
+                    else:
+                        passed.append(named_in_passing(row))
     if failure is not None:
         raise failure
+
+
+def _cannot_be_damaged(kind: str, place: Path) -> bool:
+    """Whether a reader that finds no file of its format at ``place`` met no damage: the file is empty, or it is the record
+    that Windows keeps of a recycled file under the extension of that file."""
+    return is_empty_file(place) or kind != "windows-filesystem" and is_recycle_record(place)
+
+
+MAX_PASSED_OVER = 1000
+
+
+def _rows_past_refused_files(provider: object, root_path: Path, watch: ReadWatch) -> Iterator[Any]:
+    """The rows of the collector. One that a file of the evidence ends (held open by another program, no permission, changed
+    while it was read) is run again without that file, and gives the rows that it had not given yet.
+
+    WHY: evidence completeness: Explorer holds its thumbnail caches on every running PC, and one of them cost the rows of all
+    files behind it."""
+    given = array("q")
+    kinds: set[str] = set()
+    while True:
+        known, at, same = len(given), 0, True
+        try:
+            for row in provider.collect(root_path):  # type: ignore[attr-defined]
+                key = hash((getattr(row, "artifact_type", ""), str(getattr(row, "path", ""))))
+                if at < known and given[at] == key:
+                    at += 1
+                    continue
+                if at < known:
+                    same = False
+                    break
+                given.append(key)
+                kinds.add(getattr(row, "artifact_type", ""))
+                at = known = len(given)
+                yield row
+            if same:
+                return
+        except OSError as exc:
+            # WHY: format: Windows names the file when it refuses to open it, not when it refuses to read a part of it.
+            named = [(Path(exc.filename), exc)] if isinstance(exc.filename, str) and os.path.isfile(exc.filename) else []
+            found = {os.path.normcase(os.path.abspath(path)): (path, error) for path, error in (*named, *watch.unread())}
+            for path, _error in list(found.values()):
+                # WHY: evidence completeness: a program holds the files of its folder together, so the others are asked for at once.
+                with contextlib.suppress(OSError):
+                    for beside in path.parent.iterdir():
+                        place = os.path.normcase(os.path.abspath(beside))
+                        if beside.suffix != path.suffix or place in found or not beside.is_file():
+                            continue
+                        if (refusal := refused_read(beside)) is not None:
+                            found[place] = beside, refusal
+            new = {place: item for place, item in found.items() if place not in watch.passed_over}
+            if not new or len(watch.passed_over) >= MAX_PASSED_OVER:
+                raise
+            watch.passed_over.update(new)
+            own = {hash((kind, text)) for kind in kinds for path, _error in new.values() for text in (str(path), str(path.resolve()))}
+            given = array("q", (key for key in given if key not in own))
+        if not same:
+            # WHY: provenance: what is new in a second pass that does not repeat the first one cannot be told.
+            raise list(watch.passed_over.values())[-1][1]
 
 
 def collect_cached(provider: object, root_path: Path) -> list[object]:

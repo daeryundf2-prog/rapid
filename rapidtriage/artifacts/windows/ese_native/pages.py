@@ -187,6 +187,10 @@ class EsePage:
         return bytes(self.data[offset : offset + size])
 
     @property
+    def external_header(self) -> bytes:
+        return self._tag_data(0)
+
+    @property
     def is_root(self) -> bool:
         return bool(self.flags & PAGE_FLAG_ROOT)
 

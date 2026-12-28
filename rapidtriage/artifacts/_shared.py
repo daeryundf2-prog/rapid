@@ -29,6 +29,7 @@ from typing import BinaryIO
 from xml.parsers.expat import ExpatError
 
 from ..core import collection_index
+from ..core.collector_errors import REASON_LOCKED, held_by_another_program
 from ..core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from ..core.models import ArtifactRecord
 from ..core.stream_digest import BUFFER_BYTES, update_digests
@@ -320,6 +321,8 @@ def unreadable_source_record(provider: str, path: Path, exc: OSError) -> Artifac
     }
     if getattr(exc, "winerror", None) is not None:
         details["winerror"] = exc.winerror
+    if held_by_another_program(path, exc):
+        details["reason_code"] = REASON_LOCKED
     return ArtifactRecord(
         provider=provider, artifact_type="collection-error", path=name, supported=True, details=details
     )

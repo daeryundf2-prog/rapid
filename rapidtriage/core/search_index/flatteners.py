@@ -8,6 +8,10 @@ from pathlib import Path
 
 from ..docs.archive_members import split_member_path
 from ..docs.mail_text import UNTITLED_MAIL, document_title
+from ..filetime import is_date_only
+from ..timeline.detail_events import iter_artifact_detail_events
+from ..timeline.field_map import TIMELINE_FIELD_MAP, field_timezone
+from ..timeline.times import normalize_event_time
 from .row_values import (
     ACTOR_KEYS,
     CONTAINER_KINDS,
@@ -34,6 +38,7 @@ from .row_values import (
     doc_time,
     target_path,
     walk_values,
+    whole_file_hashes,
 )
 from .textutil import fold, normalize_hash
 
@@ -56,6 +61,13 @@ ANALYSIS_DOMAINS = {
 # ---------------------------------------------------------------------------
 # flatten_<domain>
 # ---------------------------------------------------------------------------
+
+
+def _add_time(doc: Doc, value: object, zone: str, label: str) -> None:
+    normalized = normalize_event_time(value, stats=None, event_type=doc.artifact_type, field_path="", timezone=zone)
+    time = doc_time(normalized[0], normalized[1], label, day_only=is_date_only(value)) if normalized else None
+    if time and all((time.millis, time.wall) != (known.millis, known.wall) for known in doc.times):
+        doc.times.append(time)
 
 
 def _base_doc(ctx: BuildContext, kind: str, record_index: int, row: Mapping[str, object]) -> tuple[Doc, Mapping[str, object]]:
@@ -94,16 +106,19 @@ def _base_doc(ctx: BuildContext, kind: str, record_index: int, row: Mapping[str,
         lowered.endswith(FILE_SUBJECT_TYPE_SUFFIXES) and artifact_type not in CONTAINER_TYPES
     )
     _collect_hashes(details, doc, include_source=include_source)
+    doc.file_hashes = whole_file_hashes(kind, details, raw_path, include_source=include_source)
     if not include_source and (kind in CONTAINER_KINDS or artifact_type in CONTAINER_TYPES):
         doc.text_path = False
     doc.times = list(ctx.timeline.get((f"artifacts_{kind}", record_index), ()))
-    from ..timeline.field_map import TIMELINE_FIELD_MAP, field_timezone
-
     for field in TIMELINE_FIELD_MAP.get(artifact_type, ()):
-        if field.scope == "inventory":
-            time = doc_time(details.get(field.path), field_timezone(field, details), field.label)
-            if time is not None and time not in doc.times:
-                doc.times.append(time)
+        # WHY: evidence: the timeline shows one event for the key and lists only its first rows; each row holds the key time itself.
+        if field.scope in ("inventory", "key"):
+            value = details.get(field.path)
+            _add_time(doc, value, field_timezone(field, details), field.label)
+    if str(row.get("path") or "") in ctx.unlisted_paths:
+        # WHY: evidence: a timeline event lists only its first merged rows; the others have the same time in their own details.
+        for event in iter_artifact_detail_events(artifact_type, details):
+            _add_time(doc, event["timestamp"], str(event.get("timezone") or ""), str(event["timestamp_kind"]))
     return doc, details
 
 
@@ -136,7 +151,7 @@ def flatten_eventlog(ctx: BuildContext, kind: str, record_index: int, row: Mappi
                 continue
             pair = f"{name}={shown}"
             if pair in seen and pair in parts:
-                # WHY: the rendered message can be the exact pair. Keep one line and its field identity.
+                # WHY: The rendered EVTX text can exactly repeat a field and its value.
                 parts[parts.index(pair)] = DataPair(pair)
                 continue
             seen.add(pair)

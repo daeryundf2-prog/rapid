@@ -11,9 +11,9 @@ from urllib.parse import unquote_plus
 
 from ....core.audit import compute_sha256
 from ....core.evidence_json import evidence_json
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ..._shared import JSON_READ_ERRORS
-from ..common import isoformat_from_timestamp
 from .constants import PROVIDER_NAME
 from .values import decode_text_auto, source_details
 
@@ -57,7 +57,7 @@ class _LogTally:
             self.row_samples.append(row)
         risky = web_request_risk_flags(row, uri)
         if len(self.timeline_samples) >= 50 and not risky and _USUAL_TIME_RE.fullmatch(f"{row.get('date') or ''} {row.get('time') or ''}"):
-            return  # WHY: no more samples are kept, and parsing the time of every request tripled the pass over a large log.
+            return  # WHY: After the sample limit no further request timestamp is displayed.
         time_profile = normalize_web_log_time(row)
         if time_profile["iso8601"] or time_profile.get("local_time"):
             if len(self.timeline_samples) < 50:
@@ -494,15 +494,18 @@ def web_request_basename_sources(uri_samples: Sequence[object]) -> dict[str, dic
     return sources
 
 
-def is_web_server_log_path(path: Path) -> bool:
-    if path.suffix.lower() not in {".log", ".txt"}:
+WEB_LOG_FOLDERS = ("inetpub", "logfiles", "apache", "nginx")
+
+
+def is_web_server_log(place: str) -> bool:
+    """Whether a path as :func:`place_in_evidence` gives it is that of a web server log."""
+    if not place.endswith((".log", ".txt")):
         return False
-    lowered = path.as_posix().lower()
     # WHY: evidence: pfirewall.log below LogFiles\Firewall has W3C fields too, but no web request, and edb*.log below the
     # DBStore\LogFiles of old Edge are transaction logs of a database.
-    if any(folder in lowered for folder in ("logfiles/firewall/", "/dbstore/logfiles/")):
+    if any(folder in place for folder in ("logfiles/firewall/", "/dbstore/logfiles/")):
         return False
-    return any(token in lowered for token in ("inetpub", "logfiles", "apache", "nginx"))
+    return any(token in place for token in WEB_LOG_FOLDERS)
 
 
 def web_log_source_ip(row: Mapping[str, str]) -> str:
@@ -562,8 +565,7 @@ def build_web_server_log_record(
             "correlated_source_count": request_file_correlation.get("matched_source_count", 0),
             "suspicious_line_count": suspicious_line_count,
             "suspicious_line_samples": suspicious_lines,
-            "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-            "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+            **file_modified(path, stat_result).fields("modified_at", "timestamp"),
             "coverage_status": "server-log-triage",
             "reportability": "triage",
             "parser_confidence": "medium",

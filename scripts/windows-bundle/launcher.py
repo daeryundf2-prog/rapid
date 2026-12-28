@@ -13,7 +13,9 @@ import hashlib
 import os
 import socket
 import sys
+import threading
 import traceback
+import webbrowser
 from pathlib import Path
 
 try:
@@ -28,6 +30,7 @@ DEFAULT_PORT = 8765
 PORT_ATTEMPTS = 20
 LOCK_OFFSET = 1 << 20
 CONSOLE_MUTEX = "RapidTriage-Console"
+OPEN_EVENT = "Local\\RapidTriage-Console-Open"
 CHECK_HINT = "check-rapidtriage.bat를 실행해 점검 결과를 확인하세요."
 EXTRACT_AGAIN = "ZIP 파일 전체를 새 폴더에 다시 압축 해제하고, 백신이 파일을 격리했는지 확인하세요."
 
@@ -68,6 +71,48 @@ def take_lock(descriptor: int) -> bool:
 def announce_running() -> None:
     """Hold the mutex installer.iss checks (AppMutex) until this process ends."""
     ctypes.windll.kernel32.CreateMutexW(None, False, CONSOLE_MUTEX)
+
+
+def kernel32() -> ctypes.WinDLL:
+    library = ctypes.WinDLL("kernel32")
+    for name in ("CreateEventW", "OpenEventW"):
+        getattr(library, name).restype = ctypes.c_void_p
+    for name in ("SetEvent", "CloseHandle"):
+        getattr(library, name).argtypes = [ctypes.c_void_p]
+    library.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    return library
+
+
+def open_browser_when_asked(port: int) -> None:
+    """Open the console of this process again each time :func:`ask_to_open_browser` signals its event.
+
+    WHY: the token opens every evidence record of the console. It stays in the memory of this process: the second start only
+    signals, and only a process of the same Windows session can."""
+    library = kernel32()
+    event = library.CreateEventW(None, False, False, f"{OPEN_EVENT}-{port}")
+
+    def wait() -> None:
+        while event and library.WaitForSingleObject(event, 0xFFFFFFFF) == 0:
+            token = os.environ.get("RAPIDTRIAGE_AUTH_TOKEN")
+            if not port_is_free(port):
+                webbrowser.open(f"http://{HOST}:{port}/" + (f"#token={token}" if token else ""))
+
+    threading.Thread(target=wait, name="open-browser-again", daemon=True).start()
+
+
+def ask_to_open_browser(port: str) -> bool:
+    """Ask the running console on ``port`` to open the browser; ``False`` when no console waits for it."""
+    library = kernel32()
+    modify_state = 0x0002
+    event = library.OpenEventW(modify_state, False, f"{OPEN_EVENT}-{port}")
+    if not event:
+        return False
+    try:
+        any_process = 0xFFFFFFFF
+        ctypes.WinDLL("user32").AllowSetForegroundWindow(ctypes.c_uint32(any_process))
+        return bool(library.SetEvent(event))
+    finally:
+        library.CloseHandle(event)
 
 
 def port_is_free(port: int) -> bool:
@@ -112,6 +157,9 @@ def serve(args: argparse.Namespace, lock: int) -> int:
     if not take_lock(lock):
         os.lseek(lock, 0, os.SEEK_SET)
         running = os.read(lock, 16).decode("ascii", errors="replace")
+        if not (args.no_browser or os.environ.get("RAPIDTRIAGE_NO_BROWSER")) and ask_to_open_browser(running):
+            print("RapidTriage가 이미 실행 중이어서 그 화면을 브라우저에 다시 열었습니다.")
+            return 0
         return fail(
             f"RapidTriage가 이미 실행 중입니다(http://{HOST}:{running}/).",
             "이미 열린 RapidTriage 창에 표시된 주소(#token= 뒤까지 전부)를 브라우저에 붙여 넣으세요. "
@@ -128,6 +176,7 @@ def serve(args: argparse.Namespace, lock: int) -> int:
     os.ftruncate(lock, 0)
     os.lseek(lock, 0, os.SEEK_SET)
     os.write(lock, str(port).encode("ascii"))
+    open_browser_when_asked(port)
     if port != DEFAULT_PORT and not args.port:
         print(f"포트 {DEFAULT_PORT}번을 다른 프로그램이 쓰고 있어 {port}번을 사용합니다.")
     if args.no_browser:

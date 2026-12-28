@@ -8,13 +8,17 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 
+from .evidence_state import changed_since, mixed_evidence
+from .merged_results import MERGED_RESULT_NOTICE
 from .report_codes import comparison_text
 from .report_disclosures import (
+    COUNTED_ERRORS,
     FINISHED_STATUSES,
     SILENT_STEP,
     Finding,
     RunDisclosures,
     absent_sentence,
+    collect_disclosures,
     grouped_lines,
     step_kind,
 )
@@ -51,8 +55,10 @@ from .report_text import (
 )
 from .report_times import UNKNOWN_TIME, korean_date, short_time, time_cell
 from .submission import SKIP_REASON_LABELS
+from .unread_partitions import chosen_by_examiner, recorded_unread_partitions
 
 LIMIT_COUNT = 8
+_NAMED_SOURCES = 5
 _SHOWN_LINKS = 200
 _PARSER_ERROR = "파서 오류가 있습니다"
 _STEP_COUNT_KEYS = (
@@ -129,6 +135,7 @@ def _item_facts(item: ReportItem, detail: str) -> list[Fact]:
     tags = markdown_text(", ".join(item.tags[1:])) if len(item.tags) > 1 else ""
     reviewed = ", ".join(part for part in (item.reviewer, korean_date(item.reviewed_at)) if part)
     facts: list[Fact] = [
+        ("파일 대조", item.file_warning),
         ("종류", item.kind),
         ("증거 안 위치", item.place),
         (item.time_label or "시각", f"{when}{note}" if when else UNKNOWN_TIME),
@@ -138,14 +145,13 @@ def _item_facts(item: ReportItem, detail: str) -> list[Fact]:
     if detail != "brief":
         facts.append(("크기", size_text(item.size) if not item.hash_note else ""))
     facts.append(item.incomplete)
-    facts.append(("원본 대조", item.identity_note))
     if detail != "brief":
         facts += [*item.details, ("본문 일부", item.excerpt)]
     facts += [("판정", markdown_text(f"{item.status}{f' ({reviewed})' if reviewed else ''}")), ("분석관 메모", item.note)]
     if detail != "brief":
         facts += [(f"검색 인용 {index}" if len(item.quotes) > 1 else "검색 인용", quote) for index, quote in enumerate(item.quotes, start=1)]
         digest = item.hashes.get("sha256")
-        facts.append(("SHA-256", LINE_BREAK.join(part for part in (markdown_code(digest) if digest else "", item.hash_note) if part) or UNKNOWN))
+        facts.append(("SHA-256", LINE_BREAK.join(part for part in (markdown_code(digest) if digest else "", item.hash_note, *item.hash_limits) if part) or UNKNOWN))
     facts += [("그 밖의 태그", tags), ("인용 번호", markdown_code(item.citation))]
     return facts
 
@@ -170,7 +176,10 @@ def key_limits(
     disclosures: RunDisclosures, items: Sequence[ReportItem], run_summary: Mapping[str, object], run_audit: Mapping[str, object] | None
 ) -> list[str]:
     """The limits that bear on the included items and this evidence, most relevant first."""
-    limits: list[str] = []
+    limits = [finding.line for finding in disclosures.affecting if finding.text == MERGED_RESULT_NOTICE]
+    limits += [finding.line for finding in disclosures.affecting if finding.missing or finding.text == disclosures.unread_partitions]
+    if disclosures.partly_read:
+        limits.append(partly_read_sentence(disclosures.partly_read))
     deleted = sum(item.deleted for item in items)
     if deleted:
         limits.append(
@@ -195,7 +204,7 @@ def key_limits(
     if copied:
         limits.append(f"파일 {copied}건의 수정 시각은 분석한 사본의 것만 있습니다. 증거의 파일시스템에 기록된 시각과 대조해야 합니다.")
     kinds = {item.step for item in items} - {"files"}
-    related = [finding.line for finding in disclosures.affecting if finding.step in kinds]
+    related = [finding.line for finding in disclosures.affecting if kinds.intersection(finding.steps)]
     failed = _failed_steps(run_summary, kinds)
     if failed:
         limits.append(f"다음 단계는 일부 자료를 읽지 못했습니다: {failed}. 해당 자료에 흔적이 없다고 판단할 수 없습니다.")
@@ -204,6 +213,47 @@ def key_limits(
     limits += [finding.line for finding in disclosures.affecting if not finding.step]
     limits += _record_limits(disclosures, run_summary, run_audit)
     return list(dict.fromkeys(limits))
+
+
+def lacking_evidence(run_summary: Mapping[str, object]) -> list[str]:
+    """What of the evidence was not read, one line for each limit that says so."""
+    found = collect_disclosures(run_summary)
+    lines = [finding.line for finding in found.affecting if finding.missing and not COUNTED_ERRORS.match(finding.text)]
+    return [*lines, *([partly_read_sentence(found.partly_read)] if found.partly_read else [])]
+
+
+def partly_read_sentence(sources: Sequence[str]) -> str:
+    """Which sources this program read only up to its own limit; the first few by name."""
+    more = f" 외 {len(sources) - _NAMED_SOURCES:,}개" if len(sources) > _NAMED_SOURCES else ""
+    return f"다음 자료는 프로그램의 상한까지만 읽어 나머지 기록이 결과에 없습니다: {', '.join(sources[:_NAMED_SOURCES])}{more}."
+
+
+def evidence_limits(case_payload: Mapping[str, object], run_summary: Mapping[str, object]) -> list[str]:
+    """Whether the evidence was written to while it was read, and how many earlier decisions the report leaves out because
+    their evidence is not proven the same."""
+    mixed = mixed_evidence(run_summary)
+    limits = [f"{mixed}."] if mixed else []
+    if _is_of_present_outputs(run_summary) and changed_since(run_summary):
+        limits.append(
+            "이 결과를 만든 뒤에 증거 파일에 변경 기록이 생겼습니다. 판정은 처리할 때의 내용을 본 것이고, 항목의 파일 해시는 지금 파일의 값일 수 있습니다. "
+            "증거를 다시 처리해 확인하세요."
+        )
+    waiting = rows(case_payload.get("earlier_decisions"))
+    if not waiting:
+        return limits
+    marked = sum(bool(mapping(item.get("review")).get("include_in_report")) for item in waiting)
+    return [
+        *limits,
+        f"이전 결과에서 한 판정과 북마크 {len(waiting)}건(보고서 포함으로 표시한 것 {marked}건)은 지금 결과와 같은 증거에서 나왔다는 것이 "
+        "확인되지 않아 이 보고서에 넣지 않았습니다. '다시 확인할 이전 판정' 목록에 있습니다."
+    ]
+
+
+def _is_of_present_outputs(run_summary: Mapping[str, object]) -> bool:
+    """``False`` when a stopped run left newer outputs beside the summary: what it says about the evidence is not about them."""
+    from .case_db.output_contents import output_contents, outputs_id
+
+    return mapping(run_summary.get("evidence_state")).get("outputs_id") == outputs_id(output_contents(mapping(run_summary.get("outputs"))))
 
 
 def _failed_steps(run_summary: Mapping[str, object], related: set[str]) -> str:
@@ -237,20 +287,22 @@ def _record_limits(
 def limits_section(limits: Sequence[str], disclosures: RunDisclosures, *, appendix: str) -> list[str]:
     """The first limits in words, then how many more the appendix lists."""
     rest = len({*limits, *(finding.line for finding in disclosures.affecting)}) - min(len(limits), LIMIT_COUNT)
-    more = f"결과에 영향을 줄 수 있는 그 밖의 한계 {rest}건과 처리 한계 전체 목록은 {appendix}에 있습니다."
-    return [*bullets(limits[:LIMIT_COUNT]), more if rest else f"처리 한계의 전체 목록은 {appendix}에 있습니다.", ""]
+    more = f"결과에 영향을 줄 수 있는 그 밖의 한계 {rest}건은 {appendix}에 있습니다."
+    return [*bullets(limits[:LIMIT_COUNT]), more if rest else f"결과를 읽을 때 알아 둘 점은 {appendix}에 있습니다.", ""]
 
 
 def disclosure_section(
     disclosures: RunDisclosures, run_audit: Mapping[str, object] | None, *, limits: Sequence[str] = ()
 ) -> list[str]:
-    """Everything the run disclosed, grouped. ``limits``: sentences of the short list that no step recorded."""
-    known = {finding.line for finding in disclosures.affecting}
-    affecting = bullets([*(line for line in limits if line not in known), *(finding.line for finding in disclosures.affecting)])
+    """Everything else the run disclosed, grouped. ``limits``: the list of which :func:`limits_section` prints the start."""
+    shown = limits[:LIMIT_COUNT]
+    lines = dict.fromkeys([*limits, *(finding.line for finding in disclosures.affecting)])
+    affecting = bullets([line for line in lines if line not in shown])
     return [
         "### 결과에 영향을 주는 것",
         "",
-        *(affecting or ["기록된 것이 없습니다.", ""]),
+        *(["한계를 적은 장에 있는 것은 다시 적지 않았습니다.", ""] if shown else []),
+        *(affecting or ["그 밖에 기록된 것이 없습니다." if shown else "기록된 것이 없습니다.", ""]),
         *absent_section(disclosures),
         *side_notes(disclosures, run_audit),
     ]
@@ -275,8 +327,10 @@ def side_notes(disclosures: RunDisclosures, run_audit: Mapping[str, object] | No
     if reading:
         lines += ["### 결과를 읽을 때 알아 둘 점", "", *bullets(reading)]
     if disclosures.unread_files:
-        named = (f"- {markdown_code(path)}{f': {markdown_text(why)}' if why else ''}" for path, why in disclosures.unread_files)
-        lines += ["### 읽지 못한 폴더와 파일", "", *named, ""]
+        rest = disclosures.unread_file_count - len(disclosures.unread_files)
+        lines += ["### 읽지 못한 파일", "", *(f"- {markdown_code(place)}: {markdown_line(reason)}" for place, reason in disclosures.unread_files), ""]
+        if rest > 0:
+            lines += [f"그 밖에 {rest:,}개가 더 있습니다. 전체 목록은 처리 결과 폴더의 `rapidtriage-docs.json`에 있습니다.", ""]
     if disclosures.skipped_paths:
         lines += ["### 카빙에서 건너뛴 파일", "", *(f"- {markdown_code(path)}" for path in disclosures.skipped_paths), ""]
     if disclosures.partly_searched:
@@ -367,7 +421,7 @@ def step_status(step: Mapping[str, object]) -> str:
     return markdown_text(STATUS_LABELS.get(status) or status or UNKNOWN)
 
 
-def check_result(run_summary: Mapping[str, object]) -> str:
+def check_result(run_summary: Mapping[str, object], disclosures: RunDisclosures | None = None) -> str:
     """What the check for silent failures found: how many points need a look, not whether the check ran."""
     report = mapping(run_summary.get("silent_failure_detection"))
     step = next((row for row in rows(run_summary.get("steps")) if row.get("name") == SILENT_STEP), {})
@@ -376,6 +430,12 @@ def check_result(run_summary: Mapping[str, object]) -> str:
         return "점검 기록 없음"
     if not isinstance(count, int):
         return ""
+    if disclosures is not None:
+        # WHY: provenance: the check reads the outputs of the steps; damage of the evidence image is recorded beside them.
+        count += len(mapping(run_summary.get("disclosures")).get("image_damage_notes") or ())  # type: ignore[arg-type]
+        count += 0 if chosen_by_examiner(run_summary) else len(recorded_unread_partitions(run_summary))
+        if not count and disclosures.lack_evidence:
+            return "점검한 항목에는 이상이 없으나, 읽지 못한 자료가 있습니다."
     return f"확인 필요 {count}건" if count else "이상 없음"
 
 
@@ -424,12 +484,13 @@ def review_facts(case_payload: Mapping[str, object], manifest: Mapping[str, obje
         selection,
         ("해시 산출 항목 수", f"{summary.get('hashed_item_count', 0)}건"),
         ("해시 산출 제외 항목 수", f"{summary.get('skipped_count', 0)}건"),
+        ("해시를 계산하지 못한 파일 수", f"{summary['unhashed_item_count']}건" if summary.get("unhashed_item_count") else ""),
         ("폴더 기록 항목 수(해시 없음)", f"{summary['folder_item_count']}건" if summary.get("folder_item_count") else ""),
     ]
 
 
 def reviewed_pivots(manifest: Mapping[str, object]) -> list[str]:
-    """Only indicators and comparisons selected and carried in this submission."""
+    """Only indicators and file comparisons selected for this submission."""
     names = {"indicators": "지표", "compare": "파일 비교"}
     body = []
     for bookmark in rows(manifest.get("items")):
@@ -460,15 +521,15 @@ def tool_section(run_summary: Mapping[str, object], run_audit: Mapping[str, obje
 def hash_section(items: Sequence[ReportItem], number: str) -> list[str]:
     """Every included file with all recorded digests and the time as recorded, to the last digit."""
     body = []
-    has_digest = False
     for index, item in enumerate(items, start=1):
         values = [f"{name} {markdown_code(item.hashes[key])}" for key, name in _HASH_NAMES if item.hashes.get(key)]
-        has_digest = has_digest or bool(values)
         described = [f"{size_text(item.size) or '크기 기록 없음'}{f'{LINE_BREAK}{item.hash_note}' if item.hash_note else ''}", *(values or [UNKNOWN])]
-        if item.identity_note:
-            described.append(item.identity_note)
         if not values and item.hash_note:
             described = [item.hash_note]
+        if item.file_warning:
+            described.insert(0, item.file_warning)
+        if item.hash_limits:
+            described = [*(described if values else described[:-1]), *item.hash_limits]
         if item.incomplete[1]:
             described.append(" ".join(item.incomplete))
         if item.time:
@@ -477,8 +538,16 @@ def hash_section(items: Sequence[ReportItem], number: str) -> list[str]:
         if item.citation:
             described.append(f"인용 번호 {markdown_code(item.citation)}")
         body.append([f"{number}.{index}", LINE_BREAK.join([item.file_place, *described])])
-    fresh = "해시는 보고서를 만들 때 분석 사본을 다시 읽어 계산했습니다. 삭제된 파일은 복구한 사본의 해시입니다. 처리할 때 기록한 해시가 없는 파일은 그때와 같은 내용인지 확인되지 않았습니다."
-    return [fresh if has_digest else "해시를 계산한 파일이 없습니다.", "", *table(("번호", "파일과 해시"), body)]
+    if not body:
+        return ["해시를 계산한 파일이 없습니다.", ""]
+    fresh = "해시는 보고서를 만들 때 분석 사본을 다시 읽어 계산했습니다. 삭제된 파일은 복구한 사본의 해시입니다."
+    unverified = sum(item.unverified for item in items)
+    if unverified:
+        fresh += (
+            f" 파일 {unverified}건은 처리하거나 검토할 때 계산한 해시가 없어 현재 해시와 비교하지 못했습니다."
+            " 처리할 때 기록한 크기와 다른 파일은 그 가운데 없습니다."
+        )
+    return [fresh, "", *table(("번호", "파일과 해시"), body)]
 
 
 def location_section(

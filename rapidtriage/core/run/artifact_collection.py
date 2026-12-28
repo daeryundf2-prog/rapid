@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
-import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import (
@@ -21,8 +20,6 @@ from typing import Any, NamedTuple
 
 from ..artifacts import (
     UNREADABLE_PARTIAL_STATUS,
-    finalize_artifact_payload,
-    materialize_artifact_payload,
     run_artifact_collection,
 )
 from ..artifacts.payload import IncompleteRecordStream, checked_artifact_records
@@ -30,14 +27,9 @@ from ..collection_scope import capture_provider_decoders, decoder_audit_fields
 from ..collection_scope import scopes as collection_scopes
 from ..docs import write_result
 from ..files import MOBILE_INNER_DIR_NAME
-from ..incremental import (
-    EvidenceDeltaContext,
-    NeedsSourceTree,
-    media_delta_needs_source_tree,
-    merge_delta_artifact_payload,
-)
-from ..input_root import InputRoot, derive_child_input_root
+from ..input_root import InputRoot
 from ..native_engines import engine_statuses, package_source_identity
+from ..report_grade import as_mapping
 from ..rules import RuleSet
 from .artifact_processes import cancel_events as artifact_cancel_events
 from .artifact_processes import (
@@ -50,7 +42,6 @@ from .artifact_processes import (
 )
 from .artifact_processes import init_worker as init_artifact_worker
 from .artifact_processes import worker_state as artifact_worker_state
-from .incremental_indexing import other_build_producer
 from .parser_isolation import isolated_parser_error_payload
 from .progress import RunProgress
 from .scheduler import (
@@ -62,19 +53,16 @@ from .stage_reuse import (
     artifact_output_ref,
     artifact_records_path,
     load_reusable_artifact_payload,
-    output_decoder_history,
 )
 
 CollectionOutcome = tuple[dict[str, object], str, str, int]
 
 
 class _QueuedKind(NamedTuple):
-    """A provider waiting for a worker: ``mode`` is ``full``, or ``delta`` over the changed paths only."""
+    """A provider waiting for a worker, and its output."""
 
-    mode: str
     kind: str
     path: Path
-    previous: dict[str, object] | None
 
 
 def collect_artifact_stages(
@@ -84,14 +72,13 @@ def collect_artifact_stages(
     artifacts_dir: Path,
     resume: bool,
     rule_set: RuleSet | None,
-    delta: EvidenceDeltaContext | None = None,
     progress: RunProgress | None = None,
     memory_check: Callable[..., None] | None = None,
     collector_options: Mapping[str, Mapping[str, object]] | None = None,
     reuse_bindings: Mapping[str, Mapping[str, str]] | None = None,
     evidence_entries: int = 0,
     memory_cap_bytes: int = 0,
-) -> tuple[dict[str, tuple[dict[str, object], Path, bool, bool]], dict[str, object]]:
+) -> tuple[dict[str, tuple[dict[str, object], Path, bool]], dict[str, object]]:
     """Collect artifact kinds on the bounded worker pool.
 
     Each kind streams its rows to ``artifacts/rapidtriage-artifacts-<kind>.jsonl``
@@ -114,7 +101,6 @@ def collect_artifact_stages(
         kinds,
         artifacts_dir=artifacts_dir,
         rule_set=rule_set,
-        delta=delta,
         progress=progress,
         memory_check=memory_check,
         collector_options=collector_options,
@@ -123,7 +109,7 @@ def collect_artifact_stages(
         memory_cap_bytes=memory_cap_bytes,
     )
     stage.reuse_or_queue(resume=resume)
-    if stage.pending or stage.delta_pending:
+    if stage.pending:
         stage.collect_queued()
     scheduler_manifest = build_parser_scheduler_manifest(
         kinds=kinds,
@@ -144,7 +130,6 @@ class _ArtifactStage:
         *,
         artifacts_dir: Path,
         rule_set: RuleSet | None,
-        delta: EvidenceDeltaContext | None,
         progress: RunProgress | None,
         memory_check: Callable[..., None] | None,
         collector_options: Mapping[str, Mapping[str, object]] | None,
@@ -156,7 +141,6 @@ class _ArtifactStage:
         self.kinds = list(kinds)
         self.artifacts_dir = artifacts_dir
         self.rule_set = rule_set
-        self.delta = delta
         self.progress = progress
         self.memory_check = memory_check
         self.reuse_bindings = reuse_bindings
@@ -169,63 +153,42 @@ class _ArtifactStage:
         mobile_options = dict(self.options_by_kind.get("mobile-export") or {})
         mobile_options.setdefault("inner_dir", artifacts_dir.parent / MOBILE_INNER_DIR_NAME)
         self.options_by_kind["mobile-export"] = mobile_options
-        self.results: dict[str, tuple[dict[str, object], Path, bool, bool]] = {}
+        self.results: dict[str, tuple[dict[str, object], Path, bool]] = {}
         self.events: list[dict[str, object]] = []
         self.pending: list[_QueuedKind] = []
-        self.delta_pending: list[_QueuedKind] = []
-        self.delta_input_root = input_root
         self.use_processes = False
         self.worker_started = False
         self.worker_rss: dict[int, int] = {}
 
     def reuse_or_queue(self, *, resume: bool) -> None:
         """Take over the stored outputs that still apply and queue every other kind."""
-        delta, progress = self.delta, self.progress
+        progress = self.progress
         for kind in self.kinds:
             path = self.artifacts_dir / f"rapidtriage-artifacts-{kind}.json"
-            binding = self._binding(kind)
-            if delta is not None and binding is not None:
-                binding = delta.previous_binding(binding)
-            reusable = (
-                load_reusable_artifact_payload(path, reuse_binding=binding)
-                if (resume or delta is not None)
-                else None
-            )
-            if reusable is not None and resume and delta is None and (progress is None or progress.task_should_run(kind)):
-                # Whole-output reuse bypasses the delta merge. Check the saved
-                # stream without materializing it or expanding profiles.
+            reusable = load_reusable_artifact_payload(path, reuse_binding=self._binding(kind)) if resume else None
+            if reusable is not None and (progress is None or progress.task_should_run(kind)):
                 try:
                     for _ in checked_artifact_records(reusable, payload_path=path, expand=False):
                         pass
-                except IncompleteRecordStream as exc:
-                    self._recollect_incomplete(_QueuedKind("full", kind, path, reusable), str(exc))
+                except IncompleteRecordStream:
+                    self.pending.append(_QueuedKind(kind, path))
                     continue
-                self.results[kind] = (reusable, path, True, False)
+                self.results[kind] = (reusable, path, True)
                 if progress is not None:
                     progress.provider_reused(
                         kind,
                         artifact_count=artifact_payload_count(reusable),
+                        parser_error_count=int(as_mapping(reusable.get("summary")).get("parser_error_count") or 0),
                         output=artifact_output_ref(path),
                     )
                 self._record_event(
                     kind, path, reusable, status="reused", reused=True, started_at=None, completed_at=None, duration_ms=0
                 )
-            elif reusable is not None and delta is not None and other_build_producer(reusable) is None and not (
-                kind == "media-image" and media_delta_needs_source_tree(delta)
-            ):
-                # WHY: rows of two builds in one artifact output could not be told apart, so only this build's are merged.
-                self.delta_pending.append(_QueuedKind("delta", kind, path, reusable))
             else:
-                self.pending.append(_QueuedKind("full", kind, path, None))
-        if delta is not None and self.delta_pending:
-            self.delta_input_root = derive_child_input_root(self.input_root, delta.scope_root)
-        # WHY: a delta run keeps threads: its evidence scope is the narrowed delta root, not the run's.
-        processes = (
-            0 if self.delta_pending
-            else worker_process_count(
-                len(self.pending), self.max_workers,
-                evidence_entries=self.evidence_entries, memory_cap_bytes=self.memory_cap_bytes,
-            )
+                self.pending.append(_QueuedKind(kind, path))
+        processes = worker_process_count(
+            len(self.pending), self.max_workers,
+            evidence_entries=self.evidence_entries, memory_cap_bytes=self.memory_cap_bytes,
         )
         if processes:
             self.use_processes, self.max_workers = True, processes
@@ -233,14 +196,6 @@ class _ArtifactStage:
     def collect_queued(self) -> None:
         """Run the queued providers on the worker pool until every one has an output."""
         queue = list(self.pending)
-        for item in self.delta_pending:
-            if self.delta.scope_file_count:
-                queue.append(item)
-            else:
-                # Removal-only merges bypass the worker queue and need its plan check too.
-                if self.progress is not None and not self.progress.task_should_run(item.kind):
-                    continue
-                self._merge_delta(item, None, started_at=None, completed_at=None, duration_ms=0)
         if self.progress is not None:
             queue.sort(key=lambda item: self.progress.task_order(item.kind))
         if self.use_processes:
@@ -355,10 +310,10 @@ class _ArtifactStage:
                 future = executor.submit(
                     tracked_artifact_collection,
                     progress,
-                    self._input_root_of(item),
+                    self.input_root,
                     kind=item.kind,
                     rule_set=self.rule_set,
-                    records_path=artifact_records_path(item.path) if item.mode == "full" else None,
+                    records_path=artifact_records_path(item.path),
                     collector_options=self.options_by_kind.get(item.kind),
                 )
             futures[future] = item
@@ -366,7 +321,7 @@ class _ArtifactStage:
         return False
 
     def _handle_completed(self, future: Future, item: _QueuedKind) -> None:
-        kind, progress = item.kind, self.progress
+        kind = item.kind
         try:
             outcome = future.result()
             if outcome is None:
@@ -378,32 +333,8 @@ class _ArtifactStage:
             payload, started_at, completed_at, duration_ms = outcome
             status = "completed"
         except Exception as exc:
-            payload, started_at, completed_at, duration_ms = _failed_collection(kind, self._input_root_of(item), exc)
+            payload, started_at, completed_at, duration_ms = _failed_collection(kind, self.input_root, exc)
             status = "error"
-        if item.mode == "delta":
-            if artifact_payload_cancelled(payload):
-                # A cancelled delta collection leaves the previous complete output untouched.
-                if progress is not None:
-                    progress.provider_finished(kind, status="cancelled", artifact_count=0)
-                return
-            if status == "completed":
-                self._merge_delta(
-                    item, payload, started_at=started_at, completed_at=completed_at, duration_ms=duration_ms
-                )
-                return
-            # Delta-scope collection failed; fall back to a full
-            # collection so coverage is preserved (crash isolation).
-            try:
-                payload, started_at, completed_at, duration_ms = timed_artifact_collection(
-                    self.input_root,
-                    kind=kind,
-                    rule_set=self.rule_set,
-                    records_path=artifact_records_path(item.path),
-                    collector_options=self.options_by_kind.get(kind),
-                )
-                status = "completed"
-            except Exception as exc:
-                payload, started_at, completed_at, duration_ms = _failed_collection(kind, self.input_root, exc)
         self._keep(item, payload, status, started_at=started_at, completed_at=completed_at, duration_ms=duration_ms)
 
     def _handle_failed(self, item: _QueuedKind, exc: Exception) -> None:
@@ -422,7 +353,7 @@ class _ArtifactStage:
     ) -> None:
         """Store the finished collection of ``item`` and report it."""
         kind, progress = item.kind, self.progress
-        self.results[kind] = (payload, item.path, False, False)
+        self.results[kind] = (payload, item.path, False)
         # Persist each provider the moment it finishes (I4); the run does not
         # rewrite these files later. A cancelled provider's output holds the
         # rows written before the cancel (``cancelled-partial``).
@@ -447,80 +378,6 @@ class _ArtifactStage:
         )
         self._check_memory(kind)
 
-    def _merge_delta(
-        self,
-        item: _QueuedKind,
-        collected: Mapping[str, object] | None,
-        *,
-        started_at: str | None,
-        completed_at: str | None,
-        duration_ms: int,
-    ) -> None:
-        """Merge the rows collected from the changed paths into the previous complete output."""
-        kind, path, previous = item.kind, item.path, item.previous
-        try:
-            prior_rows = materialize_artifact_payload(previous, payload_path=path)
-            merged = merge_delta_artifact_payload(
-                prior_rows,
-                materialize_artifact_payload(collected) if collected is not None else None,
-                delta=self.delta,
-            )
-        except (IncompleteRecordStream, NeedsSourceTree) as exc:
-            self._recollect_incomplete(item, str(exc))
-            return
-        delta_counts = merged["incremental_delta"]
-        merged["reused_decoder_history"] = (
-            output_decoder_history(previous)
-            if delta_counts["reused_record_count"] or delta_counts["reused_scope_independent_count"] else []
-        )
-        merged["decoder_history"] = collected.get("decoder_history", []) if collected else []
-        merged = finalize_artifact_payload(merged, records_path=artifact_records_path(path))
-        self.results[kind] = (merged, path, False, True)
-        self._stamp_and_write(kind, merged, path)
-        if self.progress is not None:
-            self.progress.provider_finished(
-                kind,
-                status=artifact_payload_progress_status(merged, "completed"),
-                artifact_count=artifact_payload_count(merged),
-            )
-        self._record_event(
-            kind, path, merged, status="delta-merged", delta_merged=True,
-            started_at=started_at, completed_at=completed_at, duration_ms=duration_ms,
-        )
-        self._check_memory(kind)
-
-    def _recollect_incomplete(self, item: _QueuedKind, reason: str) -> None:
-        # WHY: the old evidence rows are replaced only when the full collection succeeds. If it is partial too, it
-        # publishes its own output and leaves the old pair intact.
-        directory = Path(tempfile.mkdtemp(prefix=f"recollect-{item.kind}-", dir=item.path.parent))
-        output = directory / item.path.name
-        records = artifact_records_path(output)
-        try:
-            outcome = tracked_artifact_collection(
-                self.progress, self.input_root, kind=item.kind, rule_set=self.rule_set,
-                records_path=records, collector_options=self.options_by_kind.get(item.kind),
-            )
-        except Exception as exc:
-            outcome = _failed_collection(item.kind, self.input_root, exc)
-        if outcome is None:
-            directory.rmdir()
-            return
-        payload, started, completed, duration = outcome
-        payload.setdefault("collection_notes", []).append(reason)
-        status = artifact_payload_progress_status(payload, "completed")
-        if status == "completed" and not artifact_payload_cancelled(payload):
-            output = item.path
-            destination = artifact_records_path(output)
-            records.replace(destination)
-            payload["records_path"] = str(destination.resolve())
-            directory.rmdir()
-        else:
-            payload["collection_notes"].append(f"재수집이 끝나지 않아 이전 부분 결과를 보존했습니다: {item.path}")
-        self._keep(item._replace(path=output), payload, status, started_at=started, completed_at=completed, duration_ms=duration)
-
-    def _input_root_of(self, item: _QueuedKind) -> InputRoot:
-        return self.delta_input_root if item.mode == "delta" else self.input_root
-
     def _binding(self, kind: str) -> Mapping[str, str] | None:
         return self.reuse_bindings.get(f"artifacts-{kind}") if self.reuse_bindings is not None else None
 
@@ -541,7 +398,6 @@ class _ArtifactStage:
         completed_at: str | None,
         duration_ms: int,
         reused: bool = False,
-        delta_merged: bool = False,
     ) -> None:
         order = self.kinds.index(kind)
         self.events.append(
@@ -550,7 +406,6 @@ class _ArtifactStage:
                 output_path=path,
                 status=status,
                 reused=reused,
-                delta_merged=delta_merged,
                 queued_order=order,
                 output_order=order,
                 payload=payload,

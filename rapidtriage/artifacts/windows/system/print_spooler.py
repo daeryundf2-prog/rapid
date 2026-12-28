@@ -7,10 +7,11 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ....core.audit import compute_sha256
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
+from ..._places import EvidencePlaces
 from ..._shared import read_prefix, unreadable_source_record
 from ..._walk import sorted_evidence_files
-from ..common import isoformat_from_timestamp
 from .constants import PROVIDER_NAME
 from .strings import (
     evidence_paths,
@@ -37,13 +38,20 @@ PRINT_DOCUMENT_SUFFIXES = {
 PRINT_PRINTER_TERMS = ("printer", "laserjet", "officejet", "canon", "epson", "brother", "xerox", "pdf", "xps", "fax")
 
 
-def collect_print_spooler_artifacts(root: Path) -> Iterable[ArtifactRecord]:
+SPOOL_FOLDERS = ("spool", "printer")
+
+
+def _in_spool_folder(place: str) -> bool:
+    return any(folder in place for folder in SPOOL_FOLDERS)
+
+
+def collect_print_spooler_artifacts(root: Path, notes: list[str] | None = None) -> Iterable[ArtifactRecord]:
+    place = EvidencePlaces(root, SPOOL_FOLDERS, "인쇄 작업으로")
     for path in sorted_evidence_files(root):
         if path.suffix.lower() not in {".spl", ".shd"}:
             continue
-        lower = str(path.relative_to(root)).lower()
-        # WHY: the spool folder itself can be the evidence root.
-        if "spool" not in lower and "printer" not in lower and root.name.lower() not in {"spool", "printers"}:
+        if not _in_spool_folder(place(path)):
+            place.leave_out(path, _in_spool_folder)
             continue
         try:
             stat_result = path.stat()
@@ -63,8 +71,7 @@ def collect_print_spooler_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                     "spooler_file_kind": path.suffix.lower().lstrip("."),
                     "job_name_hint": path.stem,
                     "size": stat_result.st_size,
-                    "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                    "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+                    **file_modified(path, stat_result).fields("modified_at", "timestamp"),
                     "timestamp_source": "spooler_file_modified_at",
                     "scan_bytes": len(blob),
                     "extracted_string_count": len(strings),
@@ -93,6 +100,7 @@ def collect_print_spooler_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             )
         except OSError as exc:
             yield unreadable_source_record(PROVIDER_NAME, path, exc)
+    place.tell(notes)
 
 
 def print_spooler_job_profile(path: Path, strings: Sequence[str], path_candidates: Sequence[str]) -> dict[str, object]:
@@ -151,7 +159,7 @@ def print_spooler_companion_profile(path: Path) -> dict[str, object]:
                 "path": str(sibling.resolve()),
                 "kind": suffix.lstrip("."),
                 "size": stat_result.st_size,
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+                **file_modified(sibling, stat_result).fields("modified_at"),
                 "sha256": digest,
             }
         )

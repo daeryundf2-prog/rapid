@@ -14,12 +14,17 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
 from ..run_summary_file import recorded_outputs
-from .output_contents import import_proved_by_run, output_contents, same_contents
+from .output_contents import (
+    import_proved_by_run,
+    marks_whole_files,
+    output_contents,
+    same_contents,
+)
 
 RUN_IMPORTED_ACTION = "run.imported"
 RUN_OUTPUTS_MOVED_ACTION = "run.outputs-moved"
@@ -205,8 +210,22 @@ def recorded_run_outputs(connection: sqlite3.Connection) -> dict[int, dict[str, 
 
 
 def recorded_output_contents(connection: sqlite3.Connection) -> dict[int, dict[str, str]]:
-    """``{evidence source id: content marks}`` (:func:`~.output_contents.output_contents`) of every import that recorded them."""
-    return _recorded_of_imports(connection, "output_contents")
+    """``{evidence source id: content marks}`` (:func:`~.output_contents.output_contents`) of every import that recorded them.
+
+    WHY: provenance: a mark over parts of a large file fits a file with other rows too. Such an import counts as one
+    without marks, whose rows the audit of its run proves."""
+    return {source_id: marks for source_id, marks in _recorded_of_imports(connection, "output_contents").items() if marks_whole_files(marks)}
+
+
+def imports_of_outputs(connection: sqlite3.Connection) -> dict[tuple[str, str], list[int]]:
+    """``{(output name, content mark): the imports that read an output with this content}``, the latest last."""
+    found: dict[tuple[str, str], list[int]] = {}
+    for source_id, marks in _recorded_values(connection, "output_contents"):
+        for name, mark in marks.items():
+            sources = found.setdefault((name, mark), [])
+            if source_id not in sources:
+                sources.append(source_id)
+    return found
 
 
 class PresentImport(NamedTuple):
@@ -242,7 +261,11 @@ def _proved(
 
 
 def _recorded_of_imports(connection: sqlite3.Connection, name: str) -> dict[int, dict[str, str]]:
-    recorded: dict[int, dict[str, str]] = {}
+    return dict(_recorded_values(connection, name))
+
+
+def _recorded_values(connection: sqlite3.Connection, name: str) -> Iterator[tuple[int, dict[str, str]]]:
+    """``(evidence source id, what an import event recorded under name)``, in the order it was recorded."""
     for (params_json,) in connection.execute(
         "SELECT params_json FROM audit_event WHERE action IN (?, ?) ORDER BY id", (RUN_IMPORTED_ACTION, RUN_OUTPUTS_MOVED_ACTION)
     ):
@@ -255,8 +278,7 @@ def _recorded_of_imports(connection: sqlite3.Connection, name: str) -> dict[int,
         source_id = params.get("evidence_source_id")
         noted = params.get(name)
         if isinstance(source_id, int) and isinstance(noted, Mapping):
-            recorded[source_id] = {str(key): str(value) for key, value in noted.items()}
-    return recorded
+            yield source_id, {str(key): str(value) for key, value in noted.items()}
 
 
 def searchable_source_id(connection: sqlite3.Connection, summary: Mapping[str, object]) -> int | None:

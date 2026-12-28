@@ -70,7 +70,7 @@ function caseDbHandle(runId: string): Promise<CaseDbHandle | null> {
       if (caseDbHandles.get(runId) === pending) settledRuns.add(runId);
       const lost = handle.import_result?.review_marks?.not_linked.length ?? 0;
       if (lost > 0) {
-        const text = `결과가 바뀌어 판정 ${lost.toLocaleString("ko-KR")}건을 새 행에 잇지 못했습니다. 검토 목록에서 확인하세요.`;
+        const text = `결과가 바뀌어 판정 ${lost.toLocaleString("ko-KR")}건을 새 행에 잇지 못했습니다. 보고 화면의 '다시 확인할 이전 판정'에서 확인하세요.`;
         announce(text, { politeness: "assertive" });
         useAppStore.getState().showNotice(text);
       }

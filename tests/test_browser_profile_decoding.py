@@ -728,6 +728,27 @@ class LegacyChromiumDownloadTests(_Temp):
         )
         self.assertEqual([row["ended_at"] for row in extract_chromium_downloads(connection)], [INSTANT, None])
 
+    def test_a_saved_login_of_an_old_chrome_was_created_in_unix_seconds(self) -> None:
+        """login_database.cc binds ``date_created.ToTimeT()`` up to schema 8 and converts the column for schema 9; ``date_synced``
+        is ``ToInternalValue()`` in both."""
+        for schema, created in ((8, UNIX_S), (9, WEBKIT_US)):
+            with self.subTest(schema=schema):
+                connection = sqlite3.connect(":memory:")
+                connection.row_factory = sqlite3.Row
+                connection.execute("CREATE TABLE logins (origin_url TEXT, signon_realm TEXT, username_value TEXT, date_created INTEGER, date_synced INTEGER)")
+                connection.execute("INSERT INTO logins VALUES ('https://bank.example/', 'https://bank.example/', 'kim', ?, ?)", (created, WEBKIT_US))
+                [row] = chromium_autofill.chromium_login_reader(CONTEXT)(connection, Path("Login Data"))
+                self.assertEqual([row.details[name] for name in ("timestamp", "date_created", "date_synced")], [INSTANT] * 3)
+
+    def test_an_icon_stored_before_favicon_schema_6_keeps_unix_seconds_beside_newer_ones(self) -> None:
+        """UpgradeToVersion6 of thumbnail_database.cc copies ``favicons.last_updated`` (``ToTimeT``) unchanged."""
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("CREATE TABLE favicon_bitmaps (icon_id INTEGER, last_updated INTEGER, width INTEGER, height INTEGER)")
+        connection.executemany("INSERT INTO favicon_bitmaps VALUES (?, ?, 16, 16)", [(1, UNIX_S), (2, WEBKIT_US), (3, 0)])
+        latest, _counts = chromium_history.favicon_bitmaps(connection)
+        self.assertEqual({icon: bitmap["last_updated"] for icon, bitmap in latest.items()}, {1: INSTANT, 2: INSTANT, 3: None})
+
 
 if __name__ == "__main__":
     unittest.main()

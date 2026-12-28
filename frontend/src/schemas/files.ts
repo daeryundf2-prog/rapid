@@ -8,6 +8,7 @@ root: string
 scan_scope_root?: string
 generated_at: string
 filters: {
+keep_deleted_files?: true
 categories: string[]
 name_contains: string[]
 path_contains: string[]
@@ -64,6 +65,21 @@ excluded_category_counts?: {
 [k: string]: unknown | undefined
 }
 limit_reached?: boolean
+unread_files?: {
+count: number
+listed: {
+path: string
+reason: string
+}[]
+}
+unopened_folders?: {
+count: number
+listed: {
+path: string
+reason: string
+}[]
+system_only: string[]
+}
 attribute_counts?: {
 [k: string]: unknown | undefined
 }

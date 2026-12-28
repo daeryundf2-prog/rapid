@@ -8,10 +8,12 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ....core.audit import compute_sha256
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
+from ....core.unread_evidence import note_damaged_start
+from ..._coverage import cut_source_rows
 from ..._shared import mapping_field, read_prefix
 from ..._walk import sorted_evidence_files
-from ..common import isoformat_from_timestamp
 from ..thumbcache import DAMAGED_ENTRY_STATUSES as THUMBCACHE_DAMAGED_STATUSES
 from ..thumbcache import PARSER_VERSION as THUMBCACHE_PARSER_VERSION
 from ..thumbcache import parse_thumbcache_file
@@ -31,6 +33,9 @@ def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         source_sha256 = compute_sha256(path)
         signature_profile = explorer_cache_signature_profile(path)
         cache_profile = parse_thumbcache_file(path)
+        # WHY: format: thumbcache_idx.db is the index of the cache files and has a signature of its own.
+        if cache_profile.get("header_status") == "signature-mismatch" and not name.endswith("_idx.db"):
+            note_damaged_start(path)
         entry_summary = explorer_cache_entry_summary(cache_profile)
         decoded_entries = int(entry_summary["decoded_image_count"])
         yield ArtifactRecord(
@@ -47,8 +52,7 @@ def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "cache_name": path.name,
                 "cache_size_class": entry_summary["size_class"],
                 "size": stat_result.st_size,
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+                **file_modified(path, stat_result).fields("modified_at", "timestamp"),
                 "coverage_status": (
                     "cache-entries-decoded" if decoded_entries else
                     "cache-entries-undecoded" if entry_summary["entry_count"] else "cache-file-inventory"
@@ -73,6 +77,12 @@ def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 ),
             },
         )
+        if (available := int(cache_profile.get("first_available_entry_offset") or 0)) > stat_result.st_size:
+            yield from cut_source_rows(
+                PROVIDER_NAME,
+                path,
+                f"{path.name} 미리보기 캐시가 잘렸습니다. 항목이 {available:,}바이트까지 있어야 하는데 {stat_result.st_size:,}바이트만 있어 뒤의 항목은 결과에 없습니다.",
+            )
         yield from build_explorer_cache_entry_records(
             path,
             parent_artifact_type=artifact_type,
@@ -334,7 +344,7 @@ def build_thumbcache_entry_records(
             "decode_reason": str(entry.get("decode_reason") or ""),
             "decoded": decoded,
             # Cache entries carry no timestamp of their own; the cache file time is the only one.
-            "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
+            **file_modified(path, stat_result).fields("source_file_mtime"),
             "timestamp": None,
             "timestamp_absent_reason": "thumbcache-entry-has-no-embedded-timestamp",
             "source_file_path_known": False,

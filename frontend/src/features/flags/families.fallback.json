@@ -1,5 +1,5 @@
 {
- "version": "6dda0e5d87b306d2",
+ "version": "c2ba29258980327d",
  "families": [
   {
    "id": "sam-account",
@@ -377,7 +377,7 @@
     },
     {
      "key": "modified_at",
-     "label": "작업 파일 수정",
+     "label": "작업 파일 수정(사본 기준)",
      "format": "time",
      "ts_kind": "modified"
     }
@@ -1116,7 +1116,7 @@
    "core_columns": [
     {
      "key": "source_file_mtime",
-     "label": "파일 수정",
+     "label": "파일 수정(사본 기준)",
      "format": "time",
      "ts_kind": "modified",
      "width": 170
@@ -5950,7 +5950,7 @@
    "core_columns": [
     {
      "key": "timestamp",
-     "label": "기록 파일 수정(명령 시각 아님)",
+     "label": "기록 파일 수정(사본 기준, 명령 시각 아님)",
      "aliases": [
       "modified_at"
      ],
@@ -6875,7 +6875,7 @@
     },
     {
      "key": "modified_at",
-     "label": "파일 수정 시각",
+     "label": "파일 수정(사본 기준)",
      "aliases": [
       "timestamp"
      ],
@@ -8639,7 +8639,7 @@
     },
     {
      "key": "modified_at",
-     "label": "plist 파일 수정 시각",
+     "label": "plist 파일 수정(사본 기준)",
      "format": "time",
      "ts_kind": "file-modified"
     },
@@ -8984,7 +8984,7 @@
     },
     {
      "key": "modified_at",
-     "label": "홈 디렉터리 수정 시각",
+     "label": "홈 디렉터리 수정(사본 기준)",
      "format": "time",
      "ts_kind": "file-modified"
     }
@@ -9018,7 +9018,7 @@
     },
     {
      "key": "modified_at",
-     "label": "파일 수정 시각",
+     "label": "파일 수정(사본 기준)",
      "format": "time",
      "ts_kind": "file-modified"
     },
@@ -9054,7 +9054,7 @@
    "core_columns": [
     {
      "key": "exif_datetime_original",
-     "label": "촬영 시각(EXIF, 현지)",
+     "label": "촬영 시각(EXIF)",
      "aliases": [
       "datetime_original"
      ],
@@ -9064,7 +9064,7 @@
     },
     {
      "key": "source_file_mtime",
-     "label": "파일 수정",
+     "label": "파일 수정(사본 기준)",
      "format": "time",
      "ts_kind": "modified",
      "width": 170
@@ -9617,7 +9617,7 @@
     },
     {
      "key": "source_file_mtime",
-     "label": "캐시 파일 수정",
+     "label": "캐시 파일 수정(사본 기준)",
      "format": "time",
      "ts_kind": "modified"
     }
@@ -11448,7 +11448,7 @@
    "core_columns": [
     {
      "key": "modified_at",
-     "label": "스트림 수정",
+     "label": "스트림 수정(사본 기준)",
      "format": "time",
      "ts_kind": "modified"
     },
@@ -12344,7 +12344,7 @@
     },
     {
      "key": "modified_at",
-     "label": "로그 파일 수정",
+     "label": "로그 파일 수정(사본 기준)",
      "format": "time",
      "ts_kind": "modified"
     }
@@ -12362,7 +12362,7 @@
    "core_columns": [
     {
      "key": "modified_at",
-     "label": "파일 수정",
+     "label": "파일 수정(사본 기준)",
      "format": "time",
      "ts_kind": "modified"
     },
@@ -12565,7 +12565,7 @@
     },
     {
      "key": "modified_at",
-     "label": "저장소 파일 수정",
+     "label": "저장소 파일 수정(사본 기준)",
      "format": "time",
      "ts_kind": "modified"
     }
@@ -12619,7 +12619,7 @@
     },
     {
      "key": "modified_at",
-     "label": "로그 파일 수정",
+     "label": "로그 파일 수정(사본 기준)",
      "format": "time",
      "ts_kind": "modified"
     }
@@ -16941,7 +16941,7 @@
     },
     {
      "key": "modified_at",
-     "label": "프로필 파일 수정(접속 시각 아님)",
+     "label": "프로필 파일 수정(사본 기준, 접속 시각 아님)",
      "aliases": [
       "timestamp"
      ],
@@ -17540,7 +17540,7 @@
     },
     {
      "key": "modified_at",
-     "label": "스풀 파일 수정(인쇄 시각 추정)",
+     "label": "스풀 파일 수정(사본 기준, 인쇄 시각 추정)",
      "aliases": [
       "timestamp"
      ],

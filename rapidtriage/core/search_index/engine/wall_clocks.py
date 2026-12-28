@@ -55,7 +55,7 @@ def _spans(window: Window, form: _Form, *, undecided: bool) -> tuple[list[object
     outer = [_text(window.low, first - form.unit, form, "0"), _text(window.high, last + form.unit, form, ":")]
     sure = [_text(window.low, first + form.unit, form, "0"), _text(window.high, last - form.unit, form, ":")]
     if not undecided and form.unit == _DAY:
-        # A known UTC date can intersect a window even when no floating day is certain.
+        # WHY: A UTC date can overlap the window even when a floating date is uncertain.
         outer = [_text(window.low, -_DAY, form, "0"), _text(window.high, _DAY, form, ":")]
     return outer, sure
 

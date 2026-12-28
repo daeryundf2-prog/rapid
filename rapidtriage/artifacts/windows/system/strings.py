@@ -114,7 +114,7 @@ def evidence_strings(blob: bytes, *, truncated: bool) -> list[str]:
             if truncated and match.end() == len(text):
                 continue
             value = match.group()
-            # Misaligned single-byte text can also decode as a run of ideographs.
+            # WHY: Misaligned single-byte text can decode as ideographs.
             if any(" " <= c <= "~" for c in value):
                 strings.append(value)
     return list(dict.fromkeys(strings))

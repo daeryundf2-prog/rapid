@@ -39,6 +39,7 @@ export const HIDDEN_KEYS = new Set([
   "fileDeleted",
   "contentState",
   "markVersion",
+  "modifiedOrigin",
   "namedMail",
   "source_file_mtime_origin",
   "source_file_mtime_timezone",

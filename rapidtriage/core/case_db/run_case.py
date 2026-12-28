@@ -56,7 +56,9 @@ def _receipts(connection: sqlite3.Connection, case_ids: list[str]) -> dict[str, 
 
 def _receipt(connection: sqlite3.Connection, case_id: str, read: Mapping[int, Mapping[str, str]]) -> Mapping[str, object]:
     row = connection.execute(
-        "SELECT params_json FROM audit_event WHERE case_id = ? AND action = ? ORDER BY id DESC LIMIT 1",
+        # WHY: provenance: another run can be imported into this database, too; it does not say whose case this is.
+        "SELECT params_json FROM audit_event WHERE case_id = ? AND action = ? "
+        "ORDER BY COALESCE(json_valid(params_json) AND json_extract(params_json, '$.own_folder') = 0, 0), id DESC LIMIT 1",
         (case_id, RUN_IMPORTED_ACTION),
     ).fetchone()
     try:

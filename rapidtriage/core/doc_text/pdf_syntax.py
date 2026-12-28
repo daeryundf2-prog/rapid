@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 # WHY: PDF format: a number starts where its first digit is; trying every digit of a long run made hexadecimal data slow.
 _PDF_OBJ_START_RE = re.compile(rb"(?<!\d)(\d+)\s+(\d+)\s+obj\b")
-# WHY: some writers put the next object number or "xref" right behind the word.
+# WHY: Some PDF writers place the next object number or xref immediately after the token.
 _PDF_OBJ_END_RE = re.compile(rb"\bendobj")
 _PDF_STREAM_AND_OBJ_END_RE = re.compile(rb"\bendstream\s+endobj")
 _PDF_REF_RE = re.compile(rb"(?<!\d)(\d+)\s+(\d+)\s+R\b")
@@ -25,7 +25,7 @@ def pdf_objects(data: bytes) -> Iterator[tuple[int, int, bytes, int]]:
         stream = _PDF_STREAM_SPLIT_RE.search(data, start.end(), end.start())
         if stream:
             length = _pdf_dict_value(data[start.end() : stream.start()], b"Length") or b""
-            # Only trust a direct length if the next token is the stream terminator.
+            # WHY: The PDF stream terminator confirms the declared byte length.
             stop = stream.end() + int(length) if length.isdigit() and len(length) < 16 else -1
             if stop >= 0 and data[stop : stop + 12].lstrip().startswith(b"endstream"):
                 end = _PDF_OBJ_END_RE.search(data, stop) or end

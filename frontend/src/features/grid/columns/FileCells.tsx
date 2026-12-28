@@ -2,12 +2,7 @@ import type { ReactNode } from "react";
 import { ToneChip } from "../../../components/ToneChip";
 import type { GridRow } from "../../../contracts/collection";
 import { cellTime } from "./common";
-
-/** Title of a modified cell whose time is the acquisition copy's host mtime (parser-quality r1). */
-export const COPY_TIME_TITLE = "취득 사본의 시각: 원본 시각 아님";
-
-/** Short marker after an acquisition-copy time (F27: said in words, not by italics alone). */
-export const COPY_TIME_MARK = "사본";
+import { COPY_TIME_MARK, COPY_TIME_TITLE, isCopyTime } from "./fileTimes";
 
 /**
  * 수정 cell: the chosen time (the header names its zone, `cellTime`); an acquisition-copy time
@@ -21,23 +16,23 @@ export function modifiedCell(row: GridRow, text: string): ReactNode {
       </span>
     );
   }
-  if (row.fields.modifiedOrigin === "acquisition-copy") return copyTimeCell(text);
+  if (isCopyTime(row)) {
+    return (
+      <span
+        className="grid-cell-text grid-cell-copytime"
+        data-testid="files-copy-time"
+        title={COPY_TIME_TITLE}
+      >
+        {cellTime(text)}
+        <span className="grid-copy-mark" aria-hidden="true">
+          {COPY_TIME_MARK}
+        </span>
+        <span className="visually-hidden"> ({COPY_TIME_TITLE})</span>
+      </span>
+    );
+  }
   return <span className="grid-cell-text">{cellTime(text)}</span>;
 }
-
-export function copyTimeCell(text: string): ReactNode {
-  return (
-    <span className="grid-cell-text grid-cell-copytime" data-testid="files-copy-time" title={COPY_TIME_TITLE}>
-      {cellTime(text)}
-      <span className="grid-copy-mark" aria-hidden="true">
-        {COPY_TIME_MARK}
-      </span>
-      <span className="visually-hidden"> ({COPY_TIME_TITLE})</span>
-    </span>
-  );
-}
-
-export const markCopyTime = (text: string) => (text ? `${text} (${COPY_TIME_MARK})` : text);
 
 /**
  * WHY: the 삭제 column is only in 원본 추적, and recovered evidence must not read like a file that

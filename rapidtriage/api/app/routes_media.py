@@ -16,6 +16,7 @@ from fastapi.responses import (
     Response,
 )
 
+from ...artifacts._shared import open_zone_labels
 from ...core.archive_entry import ArchiveEntry, ArchiveEntryError, list_archive_entries
 from ...core.case_db.helpers import normalize_path_for_db
 from ...core.case_db.run_locator import canonical_run_case
@@ -590,7 +591,11 @@ def _recorded_times(store: RunJobStore, run_id: str, recorded_path: str) -> dict
     except sqlite3.Error as exc:
         LOGGER.warning("times of an extracted file not read from %s: %s", database, exc)
         return None
-    return {"created_at": row[0], "modified_at": row[1]} if row else None
+    if row is None:
+        return None
+    times = {"created_at": row[0], "modified_at": row[1]}
+    # WHY: evidence: the case database keeps a FAT time as the wall clock the volume holds, without an offset.
+    return {**times, **open_zone_labels(times, times)}
 
 
 def _register_metadata_routes(router: APIRouter, store: RunJobStore) -> None:
@@ -604,7 +609,7 @@ def _register_metadata_routes(router: APIRouter, store: RunJobStore) -> None:
         hash: bool = False,
     ) -> dict[str, object]:
         if isinstance(path, MemberPath):
-            # Metadata and its hash describe the container, as in the viewer's fileApiPath.
+            # WHY: The viewer identifies an embedded item by its container and hashes the container bytes.
             member = resolve_allowed_source_target(store, run_id, path, **row_ref)
             source_path = member.archive_path if isinstance(member, ArchiveEntry) else member
         else:

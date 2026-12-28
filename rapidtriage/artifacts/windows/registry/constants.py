@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-PARSER_VERSION = "registry-native-walk-v23"
+PARSER_VERSION = "registry-native-walk-v24"
 PROVIDER_NAME = "windows-registry"
 REGISTRY_HIVE_SIGNATURE = b"regf"
 REGISTRY_HBIN_SIGNATURE = b"hbin"

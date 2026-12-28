@@ -66,7 +66,10 @@ from rapidtriage.core.keyword_packs import (
 )
 from rapidtriage.core.submission import REPORT_MAX_ITEMS
 from tests.schema_validation import validate
-from tests.test_rapidtriage_run import build_run_fixture
+from tests.test_rapidtriage_run import (
+    build_run_fixture,
+    build_undamaged_run_fixture,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TEST_API_TOKEN = "rapidtriage-test-token"
@@ -1763,7 +1766,7 @@ class RapidTriageApiTests(unittest.TestCase):
             preview_payload = preview_response.json()
             self.assertEqual(preview_payload["preview_type"], "text")
             self.assertIn("password", preview_payload["text"])
-            self.assertEqual(preview_payload["viewer_metadata"]["parser_version"], "3")
+            self.assertEqual(preview_payload["viewer_metadata"]["parser_version"], "4")
             self.assertIn("source-search", preview_payload["search_url"])
             self.assertIn("미리보기는 읽기 전용", preview_payload["viewer_limitations"][0])
             self.assertEqual(
@@ -3319,6 +3322,7 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(manifest["hash_algorithms"], ["md5", "sha1", "sha256"])
             evidence = manifest["items"][0]["evidence"]
             evidence_path = Path(evidence["path"])
+            self.assertEqual(payload["case"]["bookmarks"][0]["snapshot"]["hash"], hash_file(evidence_path, "sha256"))
             self.assertEqual(evidence["hashes"]["md5"], hash_file(evidence_path, "md5"))
             self.assertEqual(evidence["hashes"]["sha1"], hash_file(evidence_path, "sha1"))
             self.assertEqual(evidence["hashes"]["sha256"], hash_file(evidence_path, "sha256"))
@@ -3348,6 +3352,7 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertIn("## 부록 5. 처리 설정", report_payload["markdown"])
             self.assertIn("추출 크기 상한", report_payload["markdown"])
             self.assertIn("증거 원본", report_payload["markdown"])
+            self.assertEqual(payload["case"]["bookmarks"][1]["note"], "Review this indicator pivot.")
             self.assertNotIn("### 검토한 지표와 파일 비교", report_payload["markdown"])
             self.assertNotIn("Review this indicator pivot.", report_payload["markdown"])
             self.assertIn("검색 인용", report_payload["markdown"])
@@ -3431,7 +3436,7 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(bundle_file_response.status_code, 200)
             self.assertEqual(bundle_file_response.content[:2], b"PK")
 
-            # Only an explicit request for the complete set can include the second bookmark.
+            # WHY: Only a request for the complete set includes the second verdict.
             full_report = client.post(
                 f"/api/runs/{run_id}/case-report", json={"template": "technical-appendix", "include_all": True}
             )
@@ -3446,7 +3451,7 @@ class RapidTriageApiTests(unittest.TestCase):
             root = tmp_path / "case-root"
             output_dir = tmp_path / "run-out"
             root.mkdir(parents=True, exist_ok=True)
-            build_run_fixture(root)
+            build_undamaged_run_fixture(root)
 
             client = api_test_client(RunJobStore(state_path=tmp_path / "state" / "runs.json"))
             run_response = client.post(

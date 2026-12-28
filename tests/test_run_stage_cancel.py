@@ -32,7 +32,7 @@ from rapidtriage.core.run.incremental_indexing import fingerprint
 from rapidtriage.core.run.plan import find_task
 from rapidtriage.core.timeline import builder
 from tests.schema_validation import validate
-from tests.test_rapidtriage_run import build_run_fixture
+from tests.test_rapidtriage_run import build_undamaged_run_fixture
 
 SCHEMAS = Path(__file__).resolve().parent.parent / "rapidtriage" / "schemas"
 
@@ -51,7 +51,7 @@ class StageCancelRunTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name) / "case-root"
         self.root.mkdir()
-        build_run_fixture(self.root)
+        build_undamaged_run_fixture(self.root)
         for index in range(6):
             (self.root / f"memo{index}.txt").write_text(f"password memo {index}", encoding="utf-8")
         self.output_dir = Path(self._tmp.name) / "run-out"

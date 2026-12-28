@@ -113,6 +113,7 @@ export interface EmailAttachment {
   sha256?: string;
   exportable?: boolean;
   truncated?: boolean;
+  incomplete_note_ko?: string;
   enclosed_attachments?: EnclosedAttachment[];
 }
 
@@ -147,6 +148,7 @@ export interface EmailMessage {
   attachment_count?: number;
   body_preview?: string;
   body_truncated?: boolean;
+  message_incomplete_note_ko?: string;
 }
 
 /** One thread of the mailbox (email.build_email_conversation_viewer). */
@@ -297,7 +299,7 @@ export interface SqliteTablePage {
   columns: string[];
   column_count: number;
   primary_key_columns?: string[];
-  rows: Array<{ row_number: number; rowid: number | string; values: Record<string, unknown> }>;
+  rows: Array<{ row_number: number; rowid: number | bigint | string; values: Record<string, unknown> }>;
   pagination: {
     offset: number;
     limit: number;

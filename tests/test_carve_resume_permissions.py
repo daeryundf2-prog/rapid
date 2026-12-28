@@ -41,6 +41,16 @@ class CarveResumePermissionTests(unittest.TestCase):
         report = self.base / dest / "carving/rapidtriage-carve.json"
         return json.loads(report.read_bytes())["summary"]["candidate_count"]
 
+    def restarted(self, dest="out"):
+        """Whether the report says that carving started over, and the unread files it says are gone or replaced."""
+        found = json.loads((self.base / dest / "rapidtriage-run-summary.json").read_bytes())["carving"].get("restarted")
+        markdown = (self.base / dest / "rapidtriage-run-report.md").read_text(encoding="utf-8")
+        self.assertEqual("카빙을 처음부터 다시 했습니다" in markdown, bool(found))
+        gone = [Path(name).name for name in found["unread_and_replaced"]] if found else []
+        for name in gone:
+            self.assertIn(name, markdown)
+        return bool(found), gone
+
     def test_listing_failure_does_not_reopen_a_known_directory(self):
         self.assertEqual(self.run_case(), 0)
         self.assertEqual(self.run_case(dest="control"), 0)
@@ -48,10 +58,12 @@ class CarveResumePermissionTests(unittest.TestCase):
         self.assertEqual(self.run_case("--resume"), 1)
         self.sub.chmod(0o700)
         (self.sub / "late.bin").write_bytes(self.pdf)
-        self.assertEqual((self.run_case("--resume", dest="control"), self.count("control")), (2, 1))
-        self.assertEqual((self.run_case("--resume"), self.count()), (2, 1))
+        # WHY: evidence: the folder was listed before, so the file is new: both start over instead of adding it to the old rows.
+        self.assertEqual((self.run_case("--resume", dest="control"), self.count("control")), (0, 2))
+        self.assertEqual((self.run_case("--resume"), self.count()), (0, 2))
+        self.assertEqual([self.restarted(dest) for dest in ("control", "out")], [(True, [])] * 2)
 
-    def test_replacement_at_pending_filename_is_refused(self):
+    def test_replacement_at_pending_filename_starts_over_and_is_said(self):
         pending = self.sub / "pending.bin"
         pending.write_bytes(self.pdf)
         self.sub.chmod(0o444)
@@ -64,7 +76,59 @@ class CarveResumePermissionTests(unittest.TestCase):
         pending.rename(self.base / "original.bin")
         pending.write_bytes(self.pdf.replace(b"synthetic", b"replacement"))
         self.assertNotEqual(pending.stat().st_ino, original_inode)
+        self.assertEqual((self.run_case("--resume"), self.count()), (0, 2))
+        self.assertEqual(self.restarted(), (True, ["pending.bin"]))
+
+    def test_a_folder_that_is_unlisted_later_leaves_a_checkpoint_that_still_resumes(self):
+        (self.sub / "pending.bin").write_bytes(self.pdf)
+        self.sub.chmod(0o444)
+        self.assertEqual((self.run_case(), self.count()), (1, 1))
+        self.sub.chmod(0o000)
         self.assertEqual((self.run_case("--resume"), self.count()), (2, 1))
+        self.sub.chmod(0o700)
+        self.assertEqual((self.run_case("--resume"), self.count()), (0, 2))
+        self.assertEqual(self.restarted(), (False, []))
+
+    def test_a_proven_change_starts_over_while_another_file_cannot_be_read(self):
+        for name in ("a", "z"):
+            folder = self.root / name
+            folder.mkdir()
+            self.addCleanup(folder.chmod, 0o700)
+            (folder / "file.bin").write_bytes(self.pdf)
+        for changed, unread in (("a", "z"), ("z", "a")):
+            with self.subTest(changed=changed):
+                dest = f"out-{changed}"
+                self.assertEqual((self.run_case(dest=dest), self.count(dest)), (0, 3))
+                (self.root / changed / "file.bin").write_bytes(self.pdf + changed.encode())
+                (self.root / unread).chmod(0o444)
+                self.assertEqual((self.run_case("--resume", dest=dest), self.count(dest)), (1, 2))
+                self.assertEqual(self.restarted(dest), (True, []))
+                (self.root / unread).chmod(0o700)
+                # WHY: evidence: the folder could not be listed when carving started over, so its files are found, not changed.
+                self.assertEqual((self.run_case("--resume", dest=dest), self.count(dest)), (0, 3))
+                report = json.loads((self.base / dest / "carving/rapidtriage-carve.json").read_bytes())["resume"]
+                self.assertTrue(report["resumed_from_checkpoint"])
+
+    def test_a_link_that_cannot_be_read_now_is_not_called_changed(self):
+        (self.base / "outside.bin").write_bytes(self.pdf)
+        (self.sub / "out.lnk").symlink_to(self.base / "outside.bin")
+        self.assertEqual((self.run_case(), self.count()), (0, 1))
+        self.sub.chmod(0o444)
+        self.assertEqual((self.run_case("--resume"), self.count()), (2, 1))
+        self.sub.chmod(0o700)
+        self.assertEqual((self.run_case("--resume"), self.count()), (0, 1))
+        self.assertEqual(self.restarted(), (False, []))
+
+    def test_a_change_only_the_content_shows_starts_over_beside_an_unlisted_folder(self):
+        self.assertEqual(self.run_case(), 0)
+        visible = self.root / "visible.bin"
+        info = visible.stat()
+        with visible.open("r+b") as stream:
+            stream.write(b"%PDF-9")
+        os.utime(visible, ns=(info.st_atime_ns, info.st_mtime_ns))
+        self.sub.chmod(0o000)
+        self.assertEqual(self.run_case("--resume"), 1)
+        self.assertEqual(self.restarted(), (True, []))
 
     def test_non_sources_do_not_block_a_pending_pdf(self):
         (self.sub / "hidden.bin").write_bytes(self.pdf)
@@ -77,16 +141,21 @@ class CarveResumePermissionTests(unittest.TestCase):
         self.assertEqual((self.run_case(dest="fresh"), self.count("fresh")), (0, 2))
         self.assertEqual((self.run_case("--resume"), self.count()), (0, 2))
 
-    def test_missing_pending_entry_and_replacement_symlink_are_refused(self):
+    def test_a_pending_entry_that_is_gone_is_named_and_a_link_in_its_place_is_not_followed(self):
         pending = self.sub / "hidden.bin"
         pending.write_bytes(self.pdf)
         self.sub.chmod(0o444)
         self.assertEqual((self.run_case(), self.count()), (1, 1))
         self.sub.chmod(0o700)
         pending.rename(self.base / "original.bin")
-        self.assertEqual((self.run_case("--resume"), self.count()), (2, 1))
-        pending.symlink_to("absent")
-        self.assertEqual((self.run_case("--resume"), self.count()), (2, 1))
+        self.assertEqual((self.run_case("--resume"), self.count()), (0, 1))
+        self.assertEqual(self.restarted(), (True, ["hidden.bin"]))
+        for target in ("absent", self.base / "original.bin"):
+            with self.subTest(target=str(target)):
+                pending.unlink(missing_ok=True)
+                pending.symlink_to(target)
+                self.assertEqual((self.run_case("--resume"), self.count()), (0, 1))
+                self.assertEqual(self.restarted(), (True, ["hidden.bin"]))
 
     def test_restored_listing_explains_unverifiable_single_file_spelling(self):
         stored = self.sub / "Sample.bin"

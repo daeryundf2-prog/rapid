@@ -282,8 +282,7 @@ def search_large_byte_window_file(
     start_offset -= (start_offset - encoding.start) % encoding.unit
     scan_stop = min(file_size, start_offset + max(4, int(max_scan_bytes)))
     terms = [keyword for keyword in keywords if keyword]
-    # A cut may fall between two terms at one byte, or inside another
-    # term's hit. Resume each term at its own first unconsumed byte.
+    # WHY: A search can stop inside overlapping hits. Each term resumes at its first unread byte.
     resume_ends = (resume_state or {}).get("term_ends")
     ends = [start_offset] * len(terms)
     if isinstance(resume_ends, list) and len(resume_ends) == len(terms):

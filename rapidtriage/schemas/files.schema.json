@@ -44,6 +44,10 @@
         "limit"
       ],
       "properties": {
+        "keep_deleted_files": {
+          "const": true,
+          "$comment": "Recovery runs: path_contains let every deleted file through"
+        },
         "categories": {
           "type": "array",
           "items": {
@@ -232,6 +236,66 @@
         },
         "limit_reached": {
           "type": "boolean"
+        },
+        "unread_files": {
+          "type": "object",
+          "additionalProperties": false,
+          "$comment": "Present when the system refused to let the file list read the start of a file",
+          "required": ["count", "listed"],
+          "properties": {
+            "count": {
+              "type": "integer"
+            },
+            "listed": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["path", "reason"],
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "unopened_folders": {
+          "type": "object",
+          "additionalProperties": false,
+          "$comment": "Present when a walk of the run was refused a folder of the evidence; system_only are those that Windows opens to no user",
+          "required": ["count", "listed", "system_only"],
+          "properties": {
+            "count": {
+              "type": "integer"
+            },
+            "listed": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["path", "reason"],
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "system_only": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
         },
         "attribute_counts": {
           "type": "object"

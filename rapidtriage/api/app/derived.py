@@ -450,8 +450,7 @@ def page_rows(
     needle = query.q
     kind = query.kind
 
-    # Older sidecars also carry the full normalized key. Read only possible
-    # display overflows on a prefix miss, in bounded batches rather than per seek.
+    # WHY: The sidecar stores the complete evidence key even when the displayed prefix is too short for a match.
     display_hits: set[int] = set()
     half = SEARCH_TEXT_CHARS // 2 - 1
     if needle:

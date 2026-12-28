@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 import os
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
+from ..artifact_profiles import resolve_records_path
 from ..indicator_kernel import WORKER_ENV, IndicatorBatch, Span
 from ..rules import (
     RuleSet,
@@ -44,6 +46,8 @@ from .ti_validation import (
     build_ioc_ti_evidence_fields,
 )
 from .tokens import classify_indicator, indicator_risk_flags, may_hold_indicator
+
+LOGGER = logging.getLogger(__name__)
 
 DEFAULT_MAX_INDICATORS = 1000
 INDICATOR_NATIVE_CAPABILITIES = {
@@ -86,8 +90,7 @@ class _ConditionalRules:
 
     def __init__(self, rule_set: RuleSet, rules: tuple[Rule, ...]) -> None:
         self._rules = rules
-        # The indicator itself supplies a hash. Never open a source file while
-        # checking the other conditions of a rule against a stored row.
+        # WHY: The indicator supplies its own digest. Stored conditions must not depend on the present file.
         self._evaluator = _RuleEvaluator(replace(rule_set, rules=tuple(replace(rule, hashes=()) for rule in rules)))
 
     def names(self, indicator_type: str, value: str) -> bool:
@@ -160,7 +163,7 @@ def build_indicator_summary(
                 continue
             reason = "invalid-json" if output_path.is_file() else "missing"
         except ValueError as exc:
-            # Keep malformed JSONL records visible to callers that handle decode failures.
+            # WHY: Callers must see malformed JSONL records to count losses.
             if output_name not in streamed:
                 raise
             reason = type(exc).__name__
@@ -300,6 +303,11 @@ def _scan_output(
     if payload is None:
         return False
     if output_name.startswith("artifacts_") and (payload.get("records_path") or payload.get("records_file")):
+        try:
+            resolve_records_path(payload, output_path)
+        except PermissionError as exc:
+            LOGGER.warning("%s is not scanned for indicators: %s", output_name, exc)
+            return False
         collect_indicators_from_artifact_records(
             payload,
             output_path,

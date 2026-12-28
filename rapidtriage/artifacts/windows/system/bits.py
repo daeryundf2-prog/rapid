@@ -8,11 +8,14 @@ import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ....core.sqlite_snapshot import DatabaseCopy
+from ....core.unread_evidence import note_zeroed_start
+from ..._places import EvidencePlaces
 from ..._shared import hashed_source_or_refusal, read_prefix, regex_candidates
 from ..._walk import sorted_evidence_files
-from ..common import isoformat_from_timestamp, open_sqlite_snapshot
+from ..common import open_sqlite_snapshot
 from .constants import PROVIDER_NAME
 from .sqlite_inventory import (
     safe_sqlite_identifier,
@@ -31,16 +34,19 @@ BITS_QMGR_SCAN_LIMIT = 16 * 1024 * 1024
 BITS_QMGR_CANDIDATE_LIMIT = 200
 BITS_QMGR_SQLITE_TABLE_LIMIT = 20
 BITS_QMGR_SQLITE_ROW_LIMIT = 100
+BITS_FOLDER = "network/downloader"
 BITS_QMGR_NAMES = {"qmgr0.dat", "qmgr1.dat", "qmgr.db", "qmgr.dat"}
 
 
-def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
+def collect_bits_qmgr_artifacts(root: Path, notes: list[str] | None = None) -> Iterable[ArtifactRecord]:
+    place = EvidencePlaces(root, (BITS_FOLDER,), "BITS 전송 기록으로")
     for path in sorted_evidence_files(root):
-        lower = str(path.relative_to(root)).lower().replace("\\", "/")
-        if path.name.lower() not in BITS_QMGR_NAMES and not (
-            "/network/downloader/" in "/" + lower and path.suffix.lower() in {".dat", ".db"}
-        ):
-            continue
+        if path.name.lower() not in BITS_QMGR_NAMES:
+            if path.suffix.lower() not in {".dat", ".db"}:
+                continue
+            if BITS_FOLDER not in place(path):
+                place.leave_out(path, lambda whole: BITS_FOLDER in whole)
+                continue
         stat_result = path.stat()
         database_copy = DatabaseCopy()
         sqlite_profile, blob = bits_qmgr_sqlite_profile(path, database_copy)
@@ -69,8 +75,7 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 **source_details(path, "bits-qmgr-file"),
                 **citation,
                 "size": stat_result.st_size,
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+                **file_modified(path, stat_result).fields("modified_at", "timestamp"),
                 "timestamp_source": "qmgr_file_modified_at",
                 "scan_bytes": len(blob),
                 "scan_truncated": stat_result.st_size > len(blob),
@@ -111,7 +116,7 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 details={
                     **source_details(path, "bits-qmgr-sqlite-row"),
                     **citation,
-                    "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+                    **file_modified(path, stat_result).fields("timestamp"),
                     "timestamp_source": "qmgr_file_modified_at",
                     "bits_qmgr_sqlite_row": candidate,
                     "table": candidate["table"],
@@ -144,6 +149,7 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                     ],
                 },
             )
+    place.tell(notes)
 
 
 def bits_qmgr_sqlite_profile(path: Path, database_copy: DatabaseCopy) -> tuple[dict[str, object], bytes]:
@@ -161,6 +167,8 @@ def bits_qmgr_sqlite_profile(path: Path, database_copy: DatabaseCopy) -> tuple[d
         "values_are_candidates": True,
     }
     if read_prefix(path, 16) != b"SQLite format 3\x00":
+        # WHY: format: up to Windows 8.1 the queue is a binary file, later the ESE or SQLite database qmgr.db.
+        note_zeroed_start(path)
         return profile, blob
     try:
         with open_sqlite_snapshot(path, database_copy=database_copy) as connection:
@@ -187,7 +195,7 @@ def bits_qmgr_sqlite_profile(path: Path, database_copy: DatabaseCopy) -> tuple[d
                 )
                 if not selected:
                     continue
-                # A declared rowid shadows the SQLite alias. WITHOUT ROWID tables have only their key.
+                # WHY: A declared rowid shadows the SQLite alias. WITHOUT ROWID tables have only their key.
                 names = {column.casefold() for column in columns}
                 alias = next((a for a in ("rowid", "_rowid_", "oid") if a not in names), "NULL")
                 key_info = connection.execute(f'PRAGMA table_info("{table_name}")').fetchall()

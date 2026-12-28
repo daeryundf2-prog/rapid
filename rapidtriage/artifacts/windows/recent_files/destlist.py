@@ -568,8 +568,7 @@ def enrich_destinations_with_destlist_candidates(
     for candidate in destlist_candidates:
         if not isinstance(candidate, dict):
             continue
-        # Multiple offsets of one legacy candidate can name the same stream.
-        # Count distinct entries, keeping all field offsets in the citation.
+        # WHY: Multiple offsets of a legacy candidate can refer to the same stream. Keep each offset in the citation.
         names = {
             str(match["stream_name_candidate"]).casefold()
             for match in candidate.get("matched_lnk_stream_candidates", [])

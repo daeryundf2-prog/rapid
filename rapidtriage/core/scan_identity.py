@@ -21,8 +21,7 @@ def scan_identity(row: Mapping[str, object], size: int, modified_ns: int, hashes
             matched = True
     if matched:
         return "matched"
-    # Only compare the host file's scan time, never an original filesystem
-    # time carried by an extracted copy. Document rows round to microseconds.
+    # WHY: The host timestamp and the time of the original file may differ. Documents round to microseconds.
     epoch = row.get("modified_epoch")
     if not isinstance(epoch, (int, float)) and row.get("modified_at_origin") == "acquisition-copy":
         try:

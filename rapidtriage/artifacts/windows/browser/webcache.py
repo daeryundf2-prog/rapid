@@ -6,10 +6,12 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from urllib.parse import urlparse
 
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
+from ....core.unread_evidence import note_damaged_start
+from ..._coverage import unread_page_rows
 from ..._walk import sorted_evidence_files
 from ..browser_webcache import WEBCACHE_PARSER, decode_webcache
-from ..common import isoformat_from_timestamp
 from ..ese import build_ese_page_map, build_ese_string_pivots, probe_ese_database
 from .constants import (
     PARSER_VERSION,
@@ -61,8 +63,7 @@ def collect_webcachev01_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "source_hashes": safe_browser_file_hashes(path),
                 "source_profile": profile,
                 "size": stat_result.st_size,
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+                **file_modified(path, stat_result).fields("modified_at", "timestamp"),
                 "timestamp_source": "webcache_file_modified_at",
                 "ese_header": ese_probe,
                 "ese_string_pivots": string_pivots,
@@ -98,6 +99,7 @@ def collect_webcachev01_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "webcache_decode": decode_summary,
             },
         )
+        yield from unread_page_rows(PROVIDER_NAME, path, decoded.unread_pages, cut_pages=decoded.cut_pages, damaged_pages=decoded.damaged_pages)
         context = BrowserRowContext(
             provider=PROVIDER_NAME,
             user=evidence_user_name(path, root) or str(profile.get("profile_name") or ""),
@@ -133,9 +135,11 @@ def collect_webcachev01_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                     source_table=table,
                     source_row_id=row_id,
                 )
+        if not ese_probe.get("signature_valid"):
+            note_damaged_start(path)
         if decoded.errors and not decoded.rows:
-            record = browser_parse_error_record(context, path, reason="webcache-ese-rows-not-decoded")
-            record.details.update({"parser": WEBCACHE_PARSER, "webcache_decode": decode_summary})
+            record = browser_parse_error_record(context, path, reason="방문 기록 표를 해석하지 못함", damaged_start=not ese_probe.get("signature_valid"))
+            record.details.update({"parser": WEBCACHE_PARSER, "webcache_decode": decode_summary, "decode_status": "webcache-ese-rows-not-decoded"})
             yield record
 
 

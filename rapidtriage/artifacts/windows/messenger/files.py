@@ -8,7 +8,7 @@ import zlib
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
-from ..common import isoformat_from_timestamp
+from ....core.files.recorded_times import FileTime, file_modified, newest
 from .apps import AppSpec
 
 GZIP_MAGIC = b"\x1f\x8b\x08"
@@ -82,7 +82,7 @@ def _key_file_presence(root: Path, names: Iterable[str]) -> list[dict[str, objec
                 "name": name,
                 "present": True,
                 "bytes": stat_result.st_size,
-                "modified": isoformat_from_timestamp(stat_result.st_mtime),
+                **file_modified(root / name, stat_result).fields("modified"),
                 "content_read": False,
             }
         )
@@ -117,7 +117,8 @@ def _walk_files(root: Path, limit: int) -> Iterator[Path]:
 
 
 def _inventory_counts(root: Path, limit: int) -> dict[str, object]:
-    count, total, latest = 0, 0, 0.0
+    count, total = 0, 0
+    modified: list[FileTime] = []
     for path in _walk_files(root, limit):
         count += 1
         try:
@@ -125,12 +126,12 @@ def _inventory_counts(root: Path, limit: int) -> dict[str, object]:
         except OSError:
             continue
         total += stat_result.st_size
-        latest = max(latest, stat_result.st_mtime)
+        modified.append(file_modified(path, stat_result))
     return {
         "file_count": count,
         "total_bytes": total,
         "truncated": count >= limit,
-        "last_modified": isoformat_from_timestamp(latest) if latest else "",
+        "last_modified": newest(modified),
     }
 
 

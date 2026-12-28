@@ -40,6 +40,7 @@ from ..constants import (
     WRITE_BLOCKER_ACQUISITION_METADATA_GAP_ID,
 )
 from ..custody import build_acquisition_hash_workflow, build_custody_workflow
+from ..earlier_decisions import earlier_decisions, earlier_targets
 from ..reporting import (
     attach_report_citation_profile,
     attach_report_warning_display_profile,
@@ -78,34 +79,28 @@ def load_report_sources(
     ).fetchone()
     if case is None:
         raise CaseDatabaseError(f"case not found: {case_id}")
-    # WHY: a cleared mark (toggled back to its defaults) is no reviewed item; the review board, the tallies and
-    # the run submission (review_submission) leave it out, so the case-DB export of the same evidence does too.
-    review_rows = connection.execute(
-        f"""
-        SELECT *
-        FROM review_mark
-        WHERE case_id = ?
-          AND (? OR include_in_report = 1)
-          AND {ACTIVE_MARK_SQL}
-        ORDER BY include_in_report DESC, updated_at DESC, id DESC
-        LIMIT ?
-        """,
-        (case_id, 1 if include_all else 0, item_limit),
-    ).fetchall()
-    selected_count = connection.execute(
-        f"SELECT COUNT(*) FROM review_mark WHERE case_id = ? AND (? OR include_in_report = 1) AND {ACTIVE_MARK_SQL}",
+    # WHY: evidence: a mark on earlier results of the run is not proven to be on this evidence.
+    apart = earlier_targets(connection, case_id)
+    waiting = {(item.target_type, item.target_id) for item in earlier_decisions(connection, case_id) if not item.notes_only}
+    marked = connection.execute(
+        f"SELECT id, target_type, target_id FROM review_mark WHERE case_id = ? AND (? OR include_in_report = 1) AND {ACTIVE_MARK_SQL} "
+        "ORDER BY include_in_report DESC, updated_at DESC, id DESC",
         (case_id, 1 if include_all else 0),
-    ).fetchone()[0]
+    ).fetchall()
+    selected = [int(row["id"]) for row in marked if (str(row["target_type"]), str(row["target_id"])) not in apart]
     items = [
-        build_review_export_item(connection, case_id, review_mark_to_dict(row))
-        for row in review_rows
+        build_review_export_item(
+            connection, case_id, review_mark_to_dict(connection.execute("SELECT * FROM review_mark WHERE id = ?", (mark_id,)).fetchone())
+        )
+        for mark_id in selected[:item_limit]
     ]
     items = [attach_report_citation_profile(item) for item in items]
     items = [attach_report_warning_display_profile(item) for item in items]
     return {
         "case": case,
         "items": items,
-        "omitted_item_count": int(selected_count) - len(items),
+        "omitted_item_count": len(selected) - len(items),
+        "earlier_decision_count": sum((str(row["target_type"]), str(row["target_id"])) in waiting for row in marked),
         "custody_workflow": build_custody_workflow(connection, case_id),
         "acquisition_hash_workflow": build_acquisition_hash_workflow(connection, case_id),
         "audit_integrity": build_audit_integrity_chain(connection, case_id),
@@ -293,6 +288,7 @@ def _export_summary(
         # WHY: marked evidence beyond max_items is not in this export; the counts say so.
         "selected_item_count": len(sources["items"]) + int(sources["omitted_item_count"]),
         "omitted_item_count": sources["omitted_item_count"],
+        "earlier_decision_count": sources["earlier_decision_count"],
         "review_status_counts": counts["review_status_counts"],
         "verification_status_counts": counts["verification_status_counts"],
         "review_workflow_gap_ids": ["#51"],

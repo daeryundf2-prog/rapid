@@ -198,8 +198,7 @@ def build_aggregates(
             ).fetchone()
             after_hours -= int(dup_after[0]) if dup_after else 0
     if facets:
-        # Count extra labels once per group, excluding any already counted
-        # as a primary label on another matching time of that group.
+        # WHY: A secondary label may already be primary on another timestamp of the same event.
         key = "group_id" if collapse else "doc_id"
         for primary, labels in connection.execute(
             f"SELECT group_concat(ts_kind), group_concat(ts_labels) FROM temp.m "

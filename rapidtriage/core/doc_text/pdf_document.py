@@ -402,7 +402,7 @@ class _PdfDocument:
     def pages(self) -> list[_PdfObject]:
         ordered = self._listed_pages()
         seen = {id(page) for page in ordered}
-        # Retain residual pages after the live tree for the existing recovery warning.
+        # WHY: Residual PDF pages follow the live tree so the recovery warning identifies them.
         return ordered + [obj for obj in self.objects.values() if id(obj) not in seen and _PDF_PAGE_RE.search(obj.dictionary)]
 
     def _page_tree_root(self) -> int | None:

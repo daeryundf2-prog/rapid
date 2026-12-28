@@ -108,6 +108,7 @@ attachments_indexed?: string[]
 }[]
 results: {
 name_invalid_unicode?: true
+noise_hint?: string
 title?: string
 item_kind?: string
 path: string

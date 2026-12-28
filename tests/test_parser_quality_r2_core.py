@@ -45,7 +45,6 @@ from rapidtriage.core.run.summary import (
     build_run_disclosures,
     infer_processing_profile_label,
 )
-from rapidtriage.core.run.timeline_reference import timeline_reference_time
 from rapidtriage.core.run_report import build_run_report
 from rapidtriage.core.timeline import (
     TimelineStats,
@@ -233,15 +232,15 @@ class TimelineDedupeTests(unittest.TestCase):
             {"artifact_type": "media-image", "path": "C:/e/c.jpg", "details": {
                 "timestamp": "2021-02-24T19:11:32.68", "timestamp_kind": "exif-datetime-original", "timestamp_timezone": "exif-local"}},
         ]
-        stats = TimelineStats(now=reference, reference_basis="acquisition")
+        stats = TimelineStats(now=reference, reference_basis="run-start")
         events = extract_artifact_events(artifacts_payload("mixed", rows), Path("m.json"), stats=stats)
         by_path = {event["path"]: event for event in events}
         self.assertNotIn("C:/e/$I1", by_path)
         self.assertNotIn("C:/e/$I2", by_path)
         self.assertIn("C:/e/$I3", by_path)
-        self.assertEqual(stats.out_of_range["after-acquisition-plus-1d"], 1)
+        self.assertEqual(stats.out_of_range["after-run-start-plus-1d"], 1)
         self.assertEqual(stats.out_of_range["dos-zero-sentinel"], 1)
-        self.assertEqual(stats.as_dict()["valid_range"]["max_basis"], "acquisition + 1 day")
+        self.assertEqual(stats.as_dict()["valid_range"]["max_basis"], "run-start + 1 day")
         install = by_path["C:/e/Amcache.hve"]
         self.assertEqual((install["timestamp"], install["timezone"]), ("2020-12-31T00:00:00", "local-unknown"))
         self.assertEqual((by_path["C:/e/a.jpg"]["timestamp"], by_path["C:/e/a.jpg"]["timezone"]), ("2021-01-26T22:50:59.311000+00:00", "UTC"))
@@ -316,12 +315,6 @@ class TimelineDedupeTests(unittest.TestCase):
             files_payload={}, docs_payload={}, timeline_payload={}, indicators_payload={}, artifact_payloads={}, steps=steps[1:2],
         )
         self.assertEqual(preview_only["input_row_truncation"]["level"], "notice")
-
-    def test_reference_time_from_complete_fingerprint_only(self) -> None:
-        start = dt.datetime(2026, 10, 14, tzinfo=dt.timezone.utc)
-        complete = {"summary": {"latest_mtime_epoch": dt.datetime(2026, 10, 7, tzinfo=dt.timezone.utc).timestamp(), "truncated": False}}
-        self.assertEqual(timeline_reference_time(complete, start)[1], "acquisition")
-        self.assertEqual(timeline_reference_time({**complete, "summary": {**complete["summary"], "truncated": True}}, start), (start, "run-start"))
 
     def test_compact_writer_is_valid_json_and_row_truncation_is_disclosed(self) -> None:
         rows = [

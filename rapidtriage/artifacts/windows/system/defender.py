@@ -7,9 +7,10 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core.audit import compute_sha256
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
+from ..._places import EvidencePlaces
 from ..._walk import sorted_evidence_files
-from ..common import isoformat_from_timestamp
 from ..registry_depth import unescape_reg_string
 from .constants import (
     PROVIDER_NAME,
@@ -31,7 +32,6 @@ DEFENDER_POLICY_SCAN_LIMIT = 1024 * 1024
 DEFENDER_POLICY_SUFFIXES = {".reg", ".txt", ".csv"}
 DEFENDER_POLICY_PATH_TERMS = (
     "windows defender",
-    "microsoft\\windows defender",
     "mppreference",
     "mpcmdrun",
 )
@@ -63,12 +63,17 @@ DEFENDER_PREFERENCE_VALUE_RE = re.compile(
 )
 
 
-def collect_defender_policy_artifacts(root: Path) -> Iterable[ArtifactRecord]:
+def _names_defender(place: str) -> bool:
+    return any(term in place for term in DEFENDER_POLICY_PATH_TERMS)
+
+
+def collect_defender_policy_artifacts(root: Path, notes: list[str] | None = None) -> Iterable[ArtifactRecord]:
+    place = EvidencePlaces(root, DEFENDER_POLICY_PATH_TERMS, "Defender 정책으로")
     for path in sorted_evidence_files(root):
         if path.suffix.lower() not in DEFENDER_POLICY_SUFFIXES:
             continue
-        lower_path = str(path).lower().replace("/", "\\")
-        if path.suffix.lower() != ".reg" and not any(term in lower_path for term in DEFENDER_POLICY_PATH_TERMS):
+        if not _names_defender(place(path)):
+            place.leave_out(path, lambda whole, path=path: _names_defender(whole) and defender_policy_profile(read_bounded_text(path, limit=DEFENDER_POLICY_SCAN_LIMIT))["policy_entries"])
             continue
         text = read_bounded_text(path, limit=DEFENDER_POLICY_SCAN_LIMIT)
         truncated = path.stat().st_size > DEFENDER_POLICY_SCAN_LIMIT
@@ -144,13 +149,13 @@ def collect_defender_policy_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                     "registry-transaction-replay-required",
                     "administrator-change-attribution-required",
                 ],
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+                **file_modified(path, stat_result).fields("modified_at", "timestamp"),
                 "timestamp_source": "defender_policy_source_modified_at",
                 "source_hashes": source_hashes,
                 "raw_preview": text[:600],
             }),
         )
+    place.tell(notes)
 
 
 def defender_policy_profile(text: str) -> dict[str, object]:
@@ -161,7 +166,7 @@ def defender_policy_profile(text: str) -> dict[str, object]:
         if not stripped:
             continue
         if stripped.startswith("[") and stripped.endswith("]"):
-            # WHY: a preference dump or script has lines such as "[2025]" or "[CmdletBinding()]"; a registry key names its hive.
+            # WHY: Scripts and preferences also contain bracketed lines. The registry export format requires the hive name.
             if "\\" in stripped or stripped[1:].upper().startswith("HK"):
                 current_key = stripped.strip("[]")
             continue
@@ -200,7 +205,7 @@ def defender_policy_entry_from_reg_line(line: str, current_key: str) -> dict[str
         return None
     key_lower = current_key.lower()
     name = unescape_reg_string(match.group("name").strip())
-    # WHY: an offline SOFTWARE hive is exported under the name it was loaded as.
+    # WHY: The export format gives an offline SOFTWARE hive its mount name.
     if not re.search(r"^[^\\]+\\[^\\]+\\(?:policies\\)?microsoft\\windows defender(?:\\|$)", key_lower):
         return None
     value = parse_defender_policy_value(match.group("value").strip())
@@ -339,7 +344,7 @@ def collect_defender_support(root: Path) -> Iterable[ArtifactRecord]:
                 ),
                 "commercial_grade_ready": False,
                 "commercial_grade_blockers": SYSTEM_REPORT_GRADE_BLOCKERS,
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+                **file_modified(path, stat_result).fields("modified_at"),
                 "timestamp": "",
                 "timestamp_source": "",
                 "source_hashes": source_hashes,

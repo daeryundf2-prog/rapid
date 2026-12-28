@@ -81,7 +81,7 @@ export function reviewLocatorTarget(
 }
 
 export function reviewTargetOf(row: GridRow): ReviewBatchTarget | null {
-  // The board ref retains the exact DB key, including analysis job/row IDs.
+  // WHY: The board retains the exact verdict target, including the analysis job and row IDs.
   const db = row.ref.collection === "review" ? /^case-db:([a-z_]+):(.+)$/.exec(row.ref.locator) : null;
   if (db?.[1] && db[2]) return { target_type: db[1], target_id: db[2] };
   if (isCaseDbRow(row))

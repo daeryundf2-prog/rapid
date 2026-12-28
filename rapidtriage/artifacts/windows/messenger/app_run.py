@@ -18,7 +18,7 @@ from .classify import Candidate, raw_field_sample
 from .vocabulary import FILE_URL_KEYS
 
 PARSER = "windows-messenger"
-PARSER_VERSION = "windows-messenger-v8"
+PARSER_VERSION = "windows-messenger-v9"
 # URL-like emitted fields: token query values are redacted, the raw URL's sha256 is kept beside them.
 URL_FIELDS = ("url", "leveldb_key_preview")
 
@@ -141,8 +141,7 @@ class AppRun:
         elif extra.get("deleted_basis") == "leveldb-tombstone-newer-than-value" or not (
             message_id or fields.get("timestamp") or fields.get("local_timestamp")
         ):
-            # A key may be written and deleted repeatedly. Only a copy of the same
-            # version (e.g. in both log and table) can confirm the same deletion.
+            # WHY: A key can be deleted repeatedly. Only matching versions in the log and table confirm the same artifact.
             sequence = extra.get("leveldb_sequence")
             key = extra.get("leveldb_key_sha256", extra.get("leveldb_key_preview"))
             source = (str(path.parent), key, sequence) if sequence is not None else (str(path),)
@@ -164,7 +163,7 @@ class AppRun:
         except Exception as exc:
             self.stores.append({"path": str(path), "kind": store_kind, "status": "parse-error"})
             self.parse_error(
-                path,
+                Path(exc.filename) if isinstance(exc, OSError) and isinstance(exc.filename, str) else path,
                 store_kind,
                 exc,
                 reason_ko=f"{self.spec.label_ko} 저장소를 읽지 못해 건너뜀({type(exc).__name__}); 나머지 저장소는 계속 처리",

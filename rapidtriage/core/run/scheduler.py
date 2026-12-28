@@ -320,7 +320,6 @@ def build_scheduler_event(
     started_at: str | None,
     completed_at: str | None,
     duration_ms: int,
-    delta_merged: bool = False,
 ) -> dict[str, object]:
     summary = payload.get("summary") if isinstance(payload.get("summary"), Mapping) else {}
     parser_errors = payload.get("parser_errors") if isinstance(payload.get("parser_errors"), list) else []
@@ -328,7 +327,6 @@ def build_scheduler_event(
         "kind": kind,
         "status": status,
         "reused": reused,
-        "delta_merged": delta_merged,
         "queued_order": queued_order,
         "deterministic_output_order": output_order,
         "started_at": started_at,
@@ -386,7 +384,6 @@ def build_parser_scheduler_manifest(
         "completed_count": completed_count,
         "completed_or_isolated_count": completed_count,
         "reused_count": reused_count,
-        "delta_merged_count": sum(1 for event in sorted_events if event.get("delta_merged")),
         "error_count": error_count,
         "max_workers": max_workers,
         "deterministic_output_order": list(kinds),

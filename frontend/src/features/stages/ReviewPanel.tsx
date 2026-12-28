@@ -59,7 +59,7 @@ export function ReviewPanel() {
   const { tags, notes, bookmarks } = useMemo(() => {
     const byTag = new Map<string, number>();
     let withNote = 0;
-    // Candidate and result locators can point at the same document mark.
+    // WHY: Candidate and result locators can identify the same stored verdict.
     for (const mark of new Set(map?.values())) {
       for (const tag of mark.tags) byTag.set(tag, (byTag.get(tag) ?? 0) + 1);
       if (mark.note) withNote += 1;

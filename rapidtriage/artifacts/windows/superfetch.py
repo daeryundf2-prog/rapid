@@ -29,17 +29,19 @@ the scan or of the candidate rows is disclosed with ``scan_truncated``.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ...core.audit import compute_sha256
+from ...core.files.recorded_times import file_modified
 from ...core.models import ArtifactRecord
-from .._coverage import isolated_rows
-from .._shared import read_prefix
-from .common import build_forensic_review, isoformat_from_timestamp
+from ...core.unread_evidence import note_zeroed_start
+from .._coverage import cut_source_rows, isolated_rows
+from .._shared import mapping_field, read_prefix
+from .common import build_forensic_review
 
 PARSER = "windows-superfetch-candidate-scan"
-PARSER_VERSION = "superfetch-candidate-v1"
+PARSER_VERSION = "superfetch-candidate-v3"
 SUPERFETCH_ROOT = ("Windows", "Prefetch")
 # ``Ag*.db`` plus the ``Ag*.db.trx`` transaction files of the same service.
 SUPERFETCH_NAME_PREFIX = "ag"
@@ -144,6 +146,8 @@ def superfetch_records(path: Path) -> Iterable[ArtifactRecord]:
         "validation_required": True,
         "validation_guidance": SUPERFETCH_VALIDATION_GUIDANCE,
     }
+    # WHY: format: AgAppLaunch.db of Windows 7 starts with a value of its own, so an unknown start alone is no damage.
+    note_zeroed_start(path)
     path_candidates = profile.pop("path_candidates")
     emitted = path_candidates[:MAX_SUPERFETCH_PATH_ROWS]
     yield ArtifactRecord(
@@ -159,8 +163,7 @@ def superfetch_records(path: Path) -> Iterable[ArtifactRecord]:
             "evidence_strength": "execution-lead",
             "size": stat_result.st_size,
             # Host mtime of the acquired copy is provenance, not an execution event.
-            "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-            "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+            **file_modified(path, stat_result).fields("modified_at", "timestamp"),
             "timestamp_source": "superfetch_db_modified_at",
             "timestamp_kind": "last-written",
             **profile,
@@ -194,6 +197,10 @@ def superfetch_records(path: Path) -> Iterable[ArtifactRecord]:
             ),
         },
     )
+    if superfetch_cut(profile, stat_result.st_size):
+        yield from cut_source_rows(
+            "windows-prefetch", path, f"{path.name} SuperFetch 파일이 잘렸거나 손상되어 앞부분에서만 실행 파일 경로를 찾았습니다."
+        )
     for index, candidate in enumerate(emitted):
         yield ArtifactRecord(
             provider="windows-prefetch",
@@ -220,6 +227,21 @@ def superfetch_records(path: Path) -> Iterable[ArtifactRecord]:
                 "note": "SuperFetch 파일에서 추출한 실행 파일 경로 문자열 후보입니다(레코드 디코딩 아님).",
             },
         )
+
+
+_MAM_DAMAGE = frozenset(f"mam-not-decompressed:{status}" for status in ("crc-mismatch", "declared-size-exceeds-stream", "decompress-error"))
+
+
+def superfetch_cut(profile: Mapping[str, object], size: int) -> bool:
+    """Whether the file holds less than its header states."""
+    status, declared = str(profile["decompression_status"]), int(str(profile["declared_uncompressed_size"]))
+    if status == "raw-scan":
+        return declared > size
+    if size > MAX_SUPERFETCH_SCAN_BYTES:
+        return False
+    held = int(str(mapping_field(profile, "decompression_detail").get("decompressed_size") or 0))
+    # WHY: evidence: a complete AgCx_SC4.db of Windows 7 ends 128 bytes before the stated size, within the last block.
+    return status == "mem0-decompressed" and declared - held >= MEM0_BLOCK_OUTPUT_BYTES or status in _MAM_DAMAGE
 
 
 def superfetch_profile(path: Path, size: int) -> dict[str, object]:

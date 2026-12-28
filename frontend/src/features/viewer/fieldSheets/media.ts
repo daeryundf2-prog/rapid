@@ -25,12 +25,7 @@ export const KAKAO_CORE: FieldDef[] = [
 export const MEDIA_CORE: FieldDef[] = [
   { key: ["entry_name", "file_name"], label: "파일" },
   { key: ["exif_datetime_original"], label: "촬영 시각(EXIF)", format: "time" },
-  // META_LABELS 의 긴 이름을 그대로 쓴다: "사본이면 복사 시각일 수 있음" 은 줄이면 안 되는 경고다.
-  {
-    key: ["source_file_mtime"],
-    label: "파일 수정 시각(파일 시스템 mtime, 분석한 파일 기준: 사본이면 복사 시각일 수 있음)",
-    format: "time",
-  },
+  { key: ["source_file_mtime"], label: "파일 수정 시각", format: "time" },
   { key: ["width"], label: "가로", format: "number" },
   { key: ["height"], label: "세로", format: "number" },
   { key: ["source_size", "file_size"], label: "용량", format: "bytes" },

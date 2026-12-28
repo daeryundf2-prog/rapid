@@ -22,6 +22,7 @@ from .case_db.schema import artifact_row_data_json, get_schema_version
 from .docs import write_result
 from .evidence_text import flagged, stored_path
 from .filetime import LOCAL_TIMEZONE_LABELS, is_date_only
+from .sqlite_files import SIDECAR_SUFFIXES, sidecar
 
 __all__ = [
     "CASE_UCO_CONTEXT",
@@ -30,6 +31,7 @@ __all__ = [
     "build_case_uco_document",
     "build_case_uco_export_receipt",
     "case_uco_default_output",
+    "check_case_export_path",
     "export_case_uco_jsonld",
     "resolve_case_uco_output",
 ]
@@ -578,16 +580,14 @@ def case_uco_default_output(database_path: Path, case_id: str) -> Path:
     return database_path.parent / "report" / f"{case_slug}-case-uco.jsonld"
 
 
-def check_export_path(database_path: Path, output: Path) -> None:
-    """Reject aliases of the database and SQLite's transient files before writing anything."""
+def check_case_export_path(database_path: Path, output: Path) -> None:
+    """Refuse the live database, SQLite sidecars and aliases before opening an export."""
     database = database_path.expanduser().resolve()
-    destination = output.expanduser().resolve()
-    for suffix in ("", "-wal", "-shm", "-journal"):
-        protected = database.with_name(database.name + suffix)
-        if destination == protected.resolve() or (
-            destination.exists() and protected.exists() and destination.samefile(protected)
-        ):
-            raise CaseExportError(f"output conflicts with case database: {destination}")
+    target = output.expanduser().resolve()
+    for suffix in ("", *SIDECAR_SUFFIXES):
+        protected = sidecar(database, suffix)
+        if target == protected or (target.exists() and protected.exists() and target.samefile(protected)):
+            raise CaseExportError(f"사건 DB 또는 SQLite 부속 파일에 내보낼 수 없습니다: {output}")
 
 
 def resolve_case_uco_output(
@@ -605,8 +605,8 @@ def resolve_case_uco_output(
         raise CaseExportError(
             "output path must stay under the case database directory"
         )
-    check_export_path(database_path, resolved)
-    check_export_path(database_path, resolved.with_name(resolved.name + ".receipt.json"))
+    check_case_export_path(database_path, resolved)
+    check_case_export_path(database_path, sidecar(resolved, ".receipt.json"))
     return resolved
 
 
@@ -645,7 +645,7 @@ def export_case_uco_jsonld(
         summary=summary,
         generated_at=generated_at,
     )
-    receipt_path = output_path.with_name(output_path.name + ".receipt.json")
+    receipt_path = sidecar(output_path, ".receipt.json")
     write_result(receipt, receipt_path)
     return {
         "command": "case-export-uco",

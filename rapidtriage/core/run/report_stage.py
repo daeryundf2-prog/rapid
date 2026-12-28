@@ -10,17 +10,16 @@ from ...artifacts.media import MEDIA_HASH_ALGORITHMS_BY_PROFILE
 from .. import collection_index
 from ..artifacts import media_hash_audit_files
 from ..audit import describe_file, write_audit_record, write_text_atomic
+from ..case_db.output_contents import output_contents, outputs_id
 from ..docs import write_result
+from ..evidence_state import EvidenceState, evidence_content
 from ..evidence_text import PLAIN_ERRORS
 from ..files import MOBILE_INNER_DIR_NAME, MOBILE_INNER_INDEX_NAME
-from ..incremental import (
-    EVIDENCE_DELTA_MANIFEST_NAME,
-    build_evidence_delta_manifest,
-    remove_delta_scope,
-)
+from ..files.recorded_times import FILE_TIME_PARSER_VERSION
 from ..input_root import InputRoot
 from ..mediascan_engine import execution_outcome as mediascan_execution_outcome
 from ..mediascan_engine import receipt_builds
+from ..merged_results import end_reading_again
 from .checkpoints import write_run_checkpoints
 from .columnar_sidecar import (
     COLUMNAR_ARTIFACTS_SIDECAR_NAME,
@@ -58,7 +57,6 @@ class StageResults:
     manifest: Mapping[str, object]
     docs: dict[str, object]
     files: dict[str, object]
-    files_profile_reused: bool
     carve: Mapping[str, object] | None
     docs_extract: dict[str, object]
     files_extract: dict[str, object]
@@ -69,6 +67,7 @@ class StageResults:
     timeline: dict[str, object]
     indicators: dict[str, object]
     case_db_record: Mapping[str, object]
+    evidence_state: EvidenceState
     extra_steps: Sequence[Mapping[str, object]]
 
 
@@ -96,18 +95,7 @@ def run_report_stage(
         resume_disabled_reason=proof.resume_disabled_reason,
         checkpoints=state.checkpoints,
     )
-    evidence_delta_manifest: dict[str, object] | None = None
-    if proof.delta is not None:
-        evidence_delta_manifest = build_evidence_delta_manifest(
-            delta=proof.delta,
-            context=proof.delta_context,
-            output_dir=paths.output_dir,
-            files_stage=results.files,
-            artifact_stages=results.artifacts,
-            resume_requested=options.resume,
-        )
-
-    outputs = _run_outputs(paths, image_result, results, has_evidence_delta=evidence_delta_manifest is not None)
+    outputs = _run_outputs(paths, image_result, results)
     preview_sandbox_policy = build_preview_sandbox_run_policy_manifest(outputs=outputs)
     write_result(preview_sandbox_policy, paths.preview_sandbox_policy)
     sqlite_fts_optimization = build_sqlite_fts_run_optimization_manifest(outputs=outputs)
@@ -135,7 +123,6 @@ def run_report_stage(
         outputs=outputs,
         safety={
             **_safety_settings(options, state, proof, results, final_plan),
-            "evidence_delta": evidence_delta_manifest or {},
             "input_fingerprint": proof.fingerprint,
             "artifact_scheduler": {
                 "strategy": "parallel-threaded-deterministic-output",
@@ -154,15 +141,23 @@ def run_report_stage(
             "sqlite_fts_optimization": sqlite_fts_optimization,
         },
         rule_set=options.rule_set,
-        source=build_run_source_record(input_root, image_result=image_result, outputs=outputs),
+        source={**build_run_source_record(input_root, image_result=image_result, outputs=outputs), "file_times": FILE_TIME_PARSER_VERSION},
         extra_steps=results.extra_steps,
         plan=final_plan,
         case_db_record=results.case_db_record,
+        unread_partitions=options.unread_partitions,
     )
     if changes := collection_index.collection_errors():
         summary_payload["collection_errors"] = changes
+    if proof.restart_notice:
+        summary_payload["disclosures"]["resume_restarted"] = proof.restart_notice
     if proof.replay_comparison:
         summary_payload["replay_input_comparison"] = proof.replay_comparison
+    summary_payload["evidence_state"] = {
+        **results.evidence_state.record(), "files": options.evidence_state.digest if results.evidence_state.digest else "", "outputs_id": outputs_id(output_contents(outputs)),
+        # WHY: evidence: nothing wrote to the evidence during the run, so the hashes made at its start hold for all it read.
+        "content": evidence_content(proof.fingerprint, summary_payload["source"]) if results.evidence_state.digest else "",
+    }
     summary_payload["audit"] = str(paths.audit)
     summary_payload["search_backend"] = str(results.case_db_record["search_backend"])
     summary_payload["case_db"] = dict(results.case_db_record)
@@ -183,6 +178,7 @@ def run_report_stage(
             "search_coverage": results.carve["search_coverage"],
             "partly_searched": results.carve["partly_searched"],
             "skipped_links": results.carve["skipped_links"],
+            **({"restarted": restarted} if (restarted := results.carve["resume"].get("restarted")) else {}),
             "summary": results.carve.get("summary", {}),
             "limitation": (
                 "Signature carving over the scan root is a bounded triage aid; "
@@ -212,20 +208,16 @@ def run_report_stage(
         errors=PLAIN_ERRORS,
     )
     write_result(summary_payload, paths.summary)
-    if state.delta_scope is not None:
-        # WHY: the copy of the changed evidence is deleted when the run ends; hashed by the audit, it made the untouched folder fail verify.
-        remove_delta_scope(state.delta_scope)
+    end_reading_again(paths.output_dir)
     _write_run_audit(
         input_root, scan_input_root, image_result,
         options=options, state=state, proof=proof, results=results, outputs=outputs,
-        final_plan=final_plan, has_evidence_delta=bool(evidence_delta_manifest), live_output=live_output,
+        final_plan=final_plan, live_output=live_output,
     )
     return summary_payload
 
 
-def _run_outputs(
-    paths: RunPaths, image_result: ImageExtraction | None, results: StageResults, *, has_evidence_delta: bool
-) -> dict[str, Path]:
+def _run_outputs(paths: RunPaths, image_result: ImageExtraction | None, results: StageResults) -> dict[str, Path]:
     """The run's named output files, as the summary lists them."""
     outputs = {
         "fingerprint": paths.fingerprint,
@@ -253,8 +245,6 @@ def _run_outputs(
         outputs["case_db"] = paths.case_db
     elif results.case_db_record.get("previous_database_kept") and paths.case_db.is_file():
         outputs["previous_case_db"] = paths.case_db
-    if has_evidence_delta:
-        outputs["evidence_delta"] = paths.output_dir / EVIDENCE_DELTA_MANIFEST_NAME
     if results.carve is not None:
         outputs["carve"] = paths.carve
     mobile_inner_index = paths.output_dir / MOBILE_INNER_DIR_NAME / MOBILE_INNER_INDEX_NAME
@@ -295,7 +285,6 @@ def _safety_settings(
         "skip_tasks": list(options.skip_tasks),
         "memory_residue": final_plan["options"]["memory_residue"],
         "reused_outputs": sorted(state.reused_outputs),
-        "delta_applied_outputs": sorted(state.delta_applied_outputs),
     }
 
 
@@ -310,14 +299,13 @@ def _write_run_audit(
     results: StageResults,
     outputs: Mapping[str, Path],
     final_plan: Mapping[str, object] | None,
-    has_evidence_delta: bool,
     live_output: bool,
 ) -> None:
     """Record the inputs, options and every output's hash; fail when a known-good feed changed meanwhile."""
     paths, rule_set = state.paths, options.rule_set
     listed_outputs = _labelled_outputs(
         paths, image_result, results, outputs,
-        columnar_store=options.columnar_store, has_evidence_delta=has_evidence_delta,
+        columnar_store=options.columnar_store,
     )
     approved_image_identity = (options.approved_inputs or {}).get(str(image_result.source_path)) if image_result else None
     rule_record = rule_set.source_record if rule_set else None
@@ -375,7 +363,6 @@ def _labelled_outputs(
     outputs: Mapping[str, Path],
     *,
     columnar_store: bool,
-    has_evidence_delta: bool,
 ) -> list[tuple[str, Path]]:
     """Every output a stage wrote with its audit label; the audit adds the rest of the folder itself."""
     labelled: list[tuple[str, Path]] = [
@@ -415,7 +402,6 @@ def _labelled_outputs(
             (f"artifacts-{kind}-jsonl", artifact_records_path(path))
             for kind, path in results.artifact_outputs.items()
         ],
-        *([("evidence-delta", paths.output_dir / EVIDENCE_DELTA_MANIFEST_NAME)] if has_evidence_delta else []),
         *([("carve", paths.carve)] if results.carve is not None else []),
         ("run-summary", paths.summary),
         ("run-report", paths.report),
@@ -503,7 +489,7 @@ def _audit_options(
                 **native_engine_executions(
                     recovered_root_manifest,
                     files_payload=results.files,
-                    files_profile_reused=results.files_profile_reused,
+                    files_profile_reused="files" in state.reused_outputs,
                 ),
                 **mediascan_execution_outcome(),
             },

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from ...core.evidence_json import evidence_json
 from ...core.models import ArtifactRecord
+from ...core.unread_evidence import note_damaged_start
 from .._shared import JSON_READ_ERRORS, quote_sqlite_identifier
 from ..url_redaction import redact_url
 from .clients import (
@@ -208,6 +209,7 @@ def google_drive_rows(collector: CloudSyncCollector, instance: ClientInstance) -
     parsed_rows: list[ArtifactRecord] = []
     for path in sorted(sqlite_paths, key=lambda item: item.name.lower()):
         if not is_sqlite(path):
+            note_damaged_start(path)
             instance.unparsed.append(f"{path.name}: SQLite 헤더 아님 — 인벤토리만")
             continue
         if file_size(path) > MAX_SQLITE_BYTES:

@@ -48,7 +48,7 @@ class WindowsExecutionProvider:
             collect_native_bam_dam_system_hives,
             collect_native_userassist_ntuser_hives,
             collect_powershell_history,
-            collect_srum_imports,
+            lambda evidence_root: collect_srum_imports(evidence_root, self.collection_notes),
             collect_srum_dat_inventory,
             lambda evidence_root: collect_pca_text_files(evidence_root, self.name),
         ):

@@ -30,7 +30,7 @@ from ..e01.workflow_records import (
     validation_command,
     vsc_handoff_stage,
 )
-from ..e01_native.media import contiguous_raw_parts
+from ..image_parts import raw_image_parts
 from ..vsc import build_vsc_image_workflow_handoff
 from .contract import (
     RAW_IMAGE_REPORT_GRADE_BLOCKERS,
@@ -312,7 +312,7 @@ def _raw_split_validation_commands(
     # WHY: the parts after a missing one sit at unknown byte offsets, so the Rapid run reads up to the gap
     # (extraction.py); the trusted Sleuth Kit commands it is compared with read the same parts.
     numbered = all(re.fullmatch(r"\.\d+", path.suffix) for path in parts)
-    read = contiguous_raw_parts(parts) if numbered else list(parts)
+    read = raw_image_parts(parts).readable if numbered else list(parts)
     image_arguments = [str(path) for path in read]
     gap_note = (
         f" Only {len(read)} of {len(parts)} parts: {', '.join(path.name for path in parts[len(read):])} come after a "

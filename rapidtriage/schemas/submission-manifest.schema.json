@@ -55,6 +55,7 @@
         },
         "hashed_item_count": { "type": "integer" },
         "folder_item_count": { "type": "integer" },
+        "unhashed_item_count": { "type": "integer", "description": "WHY: provenance: evidence files in the report without a hash; evidence.unhashed_reason says why" },
         "skipped_count": { "type": "integer" },
         "missing_count": {
           "type": "integer",
@@ -75,13 +76,31 @@
           "tags": { "type": "array", "items": { "type": "string" } },
           "note": { "type": "string" },
           "review": { "type": "object", "additionalProperties": true },
-          "reference": { "type": "object", "additionalProperties": true },
+          "reference": {
+            "type": "object",
+            "properties": {
+              "file_verification": {
+                "type": "object",
+                "required": ["status"],
+                "properties": {
+                  "status": { "enum": ["matched", "changed", "unknown"] },
+                  "recorded_size": { "type": ["integer", "null"] },
+                  "modified_differs": { "type": "boolean" },
+                  "algorithm": { "enum": ["sha256", "sha1", "md5"] },
+                  "recorded_by": { "enum": ["run", "review"] },
+                  "reviewed": { "type": "string" },
+                  "current": { "type": ["string", "null"] }
+                }
+              }
+            },
+            "additionalProperties": true
+          },
           "snapshot": { "type": "object", "additionalProperties": true },
           "evidence": {
             "type": "object",
             "additionalProperties": false,
             "required": ["path", "name", "hashes", "hash_source"],
-            "if": { "required": ["entry_type"] },
+            "if": { "anyOf": [{ "required": ["entry_type"] }, { "required": ["unhashed_reason"] }] },
             "then": { "properties": { "hashes": { "maxProperties": 0 } } },
             "else": {
               "required": ["size", "modified_at"],
@@ -118,8 +137,11 @@
                   "reason": { "type": "string" }
                 }
               },
-              "scan_identity": { "enum": ["changed", "time-changed", "matched", "unverified"] },
               "hash_source": { "type": "string" },
+              "unhashed_reason": {
+                "enum": ["content-not-recovered", "cannot-be-opened", "read-error"],
+                "description": "WHY: provenance: why no hash of this evidence file could be calculated"
+              },
               "hashes": {
                 "type": "object",
                 "additionalProperties": false,

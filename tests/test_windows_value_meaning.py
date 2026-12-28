@@ -35,6 +35,7 @@ from rapidtriage.artifacts.windows.registry import WindowsRegistryProvider
 from rapidtriage.artifacts.windows.registry_depth.network import channel_hints_ssid
 from rapidtriage.artifacts.windows.system.tasks import task_temporal_profile
 from rapidtriage.core.appid import appid_folder_matches
+from rapidtriage.core.files.recorded_times import FileTime
 from rapidtriage.core.report_evidence import evidence_facts
 from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
 from rapidtriage.core.triage_rules.catalog import load_catalog
@@ -199,7 +200,7 @@ class RegistryValueTests(unittest.TestCase):
 class TaskTimelineTests(unittest.TestCase):
     def test_task_registration_is_on_the_timeline(self) -> None:
         root = ET.fromstring("<Task><RegistrationInfo><Date>2025-05-30T10:00:00</Date></RegistrationInfo></Task>")
-        details = {"task_name": "Updater", "task_temporal_profile": task_temporal_profile(root, 0.0, [])}
+        details = {"task_name": "Updater", "task_temporal_profile": task_temporal_profile(root, FileTime(""), [])}
         events = list(iter_artifact_detail_events("task-scheduler-task", details))
         self.assertEqual(
             [(event["event_type"], event["timezone"]) for event in map(dict, events)],

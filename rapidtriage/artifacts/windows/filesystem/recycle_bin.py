@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import stat
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
@@ -28,10 +27,16 @@ from ....core.extraction_failures import (
     load_incomplete_copy_index,
     normalize_relative_key,
 )
+from ....core.files.recorded_times import file_modified
 from ....core.filetime import filetime_to_iso_7
 from ....core.models import ArtifactRecord
 from ....core.recovery import CANDIDATE_KIND_DELETED_ENTRY, build_recovery_record
-from ..._coverage import DAMAGED, failed_source_record, unreadable_path_record
+from ..._coverage import (
+    DAMAGED,
+    cut_source_rows,
+    failed_source_record,
+    unreadable_path_record,
+)
 from ..._walk import iter_evidence_paths
 from ..evidence_presence import EvidenceTree, Presence
 from .constants import PARSER_VERSION, PROVIDER_NAME
@@ -107,11 +112,10 @@ class _DeletedFiles:
             sid, name, in_folder = file.bin_entry()
             direct_bin = len(file.parts) >= 3 and file.parts[0].casefold() == "$recycle.bin" and file.parts[2] == name
             outside = file.complete_path and not direct_bin
-            # Even a partial path can identify a folder member. Neither its $I
-            # nor its $R lookalikes may claim an independent deletion.
+            # WHY: A partial path can still identify a folder member. Its $I and $R files are no separate deletion evidence.
             self._origins[key] = (sid, "/".join(file.parts) if outside or in_folder else "")
             if in_folder and not outside:
-                # WHY: a second, in-place copy can have the same record and original path.
+                # WHY: A second in-place copy can have the same NTFS record and original path.
                 self._members.setdefault(name.casefold(), {}).setdefault((file.record, file.parts), (sid, file))
 
     def origin(self, path: Path) -> tuple[str, str]:
@@ -218,7 +222,7 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
         observed_copy = None
         content = deleted_content(metadata_path) if index.deleted else ""
         if index.conflicting_path or content in (CONTENT_REUSED, CONTENT_PARTLY_REUSED):
-            # WHY: keep every decoded field for review without attributing a different file's path or time to this record.
+            # WHY: Decoded fields remain evidence even when the record cannot establish a file path or time.
             observed_copy = parsed
             parsed = {
                 "metadata_status": "unreadable",
@@ -262,6 +266,10 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
         if volume and index.deleted and observed_copy is None:
             presence = volume.tree.recorded_path(str(parsed["original_path"]))
         stat_result = metadata_path.stat()
+        if not metadata_complete and stat_result.st_size:
+            yield from cut_source_rows(
+                PROVIDER_NAME, metadata_path, f"휴지통 정보 파일 {metadata_path.name}이 잘렸거나 손상되어 삭제한 항목의 원래 위치나 삭제 시각을 읽지 못했습니다."
+            )
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
             artifact_type="recycle-bin-entry",
@@ -276,7 +284,7 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
                 "source_format": "recycle-bin-i-file",
                 "source_hashes": file_hashes(metadata_path),
                 "source_size": stat_result.st_size,
-                "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
+                **file_modified(metadata_path, stat_result).fields("modified_at"),
                 "recycle_id": index.name[2:],
                 "sid_hint": index.sid,
                 "index_file_state": "deleted" if index.deleted else "unknown" if bin_only else "live",

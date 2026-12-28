@@ -20,8 +20,10 @@ from rapidtriage.cli import main
 from rapidtriage.core.case_db import CaseDatabase
 from rapidtriage.core.case_report import build_case_report_markdown
 from rapidtriage.core.jobs import RunJobStore
+from rapidtriage.core.report_disclosures import collect_disclosures
 from rapidtriage.core.report_text import message_text
 from rapidtriage.core.run import run_triage_mode
+from rapidtriage.core.run.later_run import EARLIER_RESULT_NOTICE, RERUN_STOPPED
 from rapidtriage.core.run.plan import find_task, plan_outcome, settled_run_plan
 from rapidtriage.core.run.progress import RUN_PROGRESS_FILE_NAME
 from rapidtriage.core.triage_rules import stage as triage_stage
@@ -152,9 +154,10 @@ class RunOutcomeTests(unittest.TestCase):
         path.write_text(json.dumps(progress), encoding="utf-8")
 
         again = store.import_completed_run(self.output)
-        self.assertEqual((again.run_id, again.plan_outcome), (finished.run_id, "interrupted"))
-        self.assertIn("‘타임라인’ 단계", again.stated_failure["cause"])
-        self.assertEqual(self.store().get(again.run_id).plan_outcome, "interrupted")
+        self.assertEqual((again.run_id, again.plan_outcome), (finished.run_id, RERUN_STOPPED))
+        self.assertIn(EARLIER_RESULT_NOTICE, again.stated_failure["cause"])
+        self.assertIn("타임라인", " ".join(finding.text for finding in collect_disclosures(again.summary).affecting))
+        self.assertEqual(self.store().get(again.run_id).plan_outcome, RERUN_STOPPED)
 
     def test_a_resumed_run_after_a_failure_is_complete_and_rebuilds_what_depended_on_it(self) -> None:
         self.run_stages(failing_browser())
@@ -168,7 +171,8 @@ class RunOutcomeTests(unittest.TestCase):
 
 
 def limits_of(report: str) -> str:
-    return report.partition("### 결과에 영향을 주는 것")[2].partition("###")[0]
+    # WHY: provenance: the chapter of limits names the loss; the appendix lists only what that chapter does not.
+    return report.partition("## 3. 한계")[2].partition("## ")[0]
 
 
 class RecordedMessageTests(unittest.TestCase):
@@ -209,7 +213,7 @@ class RecordedMessageTests(unittest.TestCase):
                 self.assertEqual(summary["steps"][0]["warning_messages"], ["수집된 행 없음"])
                 problems = client.get(f"/api/runs/{run_id}/problems").json()["groups"]
             messages = {item["message"] for group in problems for item in group["items"]}
-            self.assertEqual(messages, {"다음 1개 항목은 확인했으나 증거에서 해당 기록을 찾지 못했습니다: 브라우저(캐시·WebCache 포함).", "Unlisted sentence.", "History: 다른 프로그램이 데이터베이스를 쓰고 있습니다 다시 실행하세요."})
+            self.assertEqual(messages, {"다음 1개 항목은 확인했으나 증거에서 해당 기록을 찾지 못했습니다: 브라우저(캐시·WebCache 포함).", "Unlisted sentence.", "History: 다른 프로그램이나 Windows가 쓰고 있어 열지 못한 파일. 다시 실행하세요."})
             self.assertEqual(store.get(run_id).summary["warnings"][0]["message"], english)
 
 

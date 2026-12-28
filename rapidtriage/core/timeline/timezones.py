@@ -100,7 +100,7 @@ def evidence_display_zone(summary: Mapping[str, object] | None) -> str | None:
         name = WINDOWS_TZ_NAMES.get(str(zone.get("name") or "").strip())
         if name and all(_utc_offset(name, month) == seconds for month in (1, 7)):
             return name
-        # IANA Etc/GMT names use POSIX signs and whole hours only.
+        # WHY: IANA Etc/GMT offsets use POSIX signs and whole hours.
         if seconds is None or abs(seconds) > 14 * 3600:
             return None
         if seconds % 3600 or seconds < -12 * 3600:

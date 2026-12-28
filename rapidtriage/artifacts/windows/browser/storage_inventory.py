@@ -10,9 +10,10 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ....core.evidence_json import evidence_json
+from ....core.files.recorded_times import file_modified
 from ..._shared import JSON_READ_ERRORS, mapping_field, read_prefix, stable_json_sha256
 from ..._walk import iter_evidence_paths
-from ..common import isoformat_from_timestamp, open_sqlite_snapshot
+from ..common import open_sqlite_snapshot
 from .constants import (
     BROWSER_COMMERCIAL_BLOCKERS,
     BROWSER_NATIVE_CAPABILITIES,
@@ -33,8 +34,7 @@ from .constants import (
 )
 from .values import SQLITE_HEADER, count_field, file_hashes, relative_profile_path
 
-# Read by core.run.parser_versions for checkpoint reuse. Directory alias
-# handling changes the inventory without changing how visits are parsed.
+# WHY: Directory aliases change the inventory of browser artifacts independently of visit parsing.
 STORAGE_INVENTORY_VERSION = 2
 
 
@@ -374,15 +374,14 @@ def inventory_browser_storage_artifacts(profile_dir: Path) -> list[dict[str, obj
         source = profile_dir.joinpath(*relative_parts)
         if not source.exists():
             continue
-        # Chromium "Extensions" and Firefox "extensions" can be aliases.
-        # A cached walk and a direct walk must inventory that folder once.
+        # WHY: Chromium and Firefox extension directories can alias the same evidence on a case-insensitive volume.
         key = str(source).casefold()
         if key in seen:
             try:
                 if source.samefile(seen[key]):
                     continue
             except OSError:
-                pass  # No proof of identity. Keep both paths.
+                pass  # WHY: Unverified aliases may represent separate evidence.
         seen[key] = source
         row = inventory_browser_storage_path(
             profile_dir=profile_dir,
@@ -429,7 +428,7 @@ def inventory_browser_storage_path(
             {
                 "relative_path": relative_profile_path(profile_dir, candidate),
                 "size": int(stat.st_size),
-                "modified_at": isoformat_from_timestamp(stat.st_mtime),
+                **file_modified(candidate, stat).fields("modified_at"),
                 "hashes": safe_sample_hashes(candidate, int(stat.st_size)),
             }
         )
@@ -553,7 +552,7 @@ def browser_storage_source_entry(
         "relative_path": relative_profile_path(profile_dir, file_path),
         "source_path": str(file_path.resolve()),
         "size": int(stat.st_size) if stat else 0,
-        "modified_at": isoformat_from_timestamp(stat.st_mtime) if stat else "",
+        **file_modified(file_path, stat).fields("modified_at"),
         "file_kind": browser_storage_file_kind(file_path, header),
         "signature_flags": browser_storage_signature_flags(file_path, header),
         "source_viewer_locator": {

@@ -14,10 +14,12 @@
  * own origin, and the popout accepts it only from `window.opener`; it is kept in sessionStorage.
  */
 
+import type { RunWithProgress } from "../../../api/runsProgress";
 import type { GridRow } from "../../../contracts/collection";
 import type { ViewerMode, ViewerTarget } from "../../../contracts/viewer";
 import type { Theme } from "../../../state/slices/prefs";
 import { readStoredJson, writeStored } from "../../../state/storage";
+import { parseExactJson } from "../../../utils/exactNumber";
 
 export const POPOUT_CHANNEL = "rapidforensic.viewer";
 export const POPOUT_WINDOW_NAME = "rapidforensic-viewer";
@@ -45,6 +47,8 @@ export const FORWARDED_COMMANDS: ReadonlySet<string> = new Set([
   "review.mark.bookmark",
   "review.mark.include-in-report",
   "review.clear",
+  "review.unreport",
+  "review.undo",
   // "같은 출처의 다른 행" from the window's toolbar: the main grid filters.
   "navigate.rows-for-source",
   "navigate.records-of-file",
@@ -63,6 +67,8 @@ export interface PopoutState {
   q?: string;
   runId: string | null;
   outputs?: { outputs_id?: string };
+  /** WHY: provenance: whether a file time is that of a copy is decided by what the run recorded. */
+  run?: RunWithProgress;
   scope?: { label: string; reason?: string };
 }
 
@@ -192,7 +198,7 @@ export function cloneable<T>(value: T): T {
   try {
     return structuredClone(value);
   } catch {
-    return JSON.parse(JSON.stringify(value ?? null)) as T;
+    return parseExactJson(JSON.stringify(value ?? null)) as T;
   }
 }
 

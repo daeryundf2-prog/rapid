@@ -71,8 +71,7 @@ def _export_rows(
     for index, _, row, line in iter_jsonl_records(records):
         positions = index + 1
         if row is not None:
-            # Keep readable evidence in a bulk export, without assigning the
-            # physical position of a shifted line as its original citation.
+            # WHY: A shifted JSONL line remains readable but its new position cannot serve as the original citation.
             if row.pop(STREAM_INDEX, index) != index and on_invalid is not None:
                 on_invalid(line)
             yield expand_profile(row, profiles, copy_templates=False, native=native) if profiles and row.get(PROFILE_REF_KEY) else row
@@ -141,6 +140,8 @@ def _write_workbook(
         resolve_records_path,
     )
     from ....core.json_stream import JsonStreamError
+    from ....core.report_sections import lacking_evidence
+    from ....core.run_summary_file import OUTPUTS_LEFT_OUT
     from ..helpers import default_artifact_export_path, served_run_output_dir
 
     run_id = job.run_id
@@ -152,7 +153,7 @@ def _write_workbook(
     type_sources: list[ArtifactTypeSource] = []
     unread: list[str] = []
     total_rows = 0
-    for output_name in outputs:
+    for output_name in (*(job.summary.get(OUTPUTS_LEFT_OUT) or ()), *outputs):  # type: ignore[misc]
         if not str(output_name).startswith("artifacts_"):
             continue
         kind = str(output_name).removeprefix("artifacts_")
@@ -180,8 +181,9 @@ def _write_workbook(
         records = None
         try:
             head = read_artifact_output_head(path)
-            records = resolve_records_path(head, path)
-            if records is not None and not records.resolve().is_relative_to(output_dir):
+            try:
+                resolve_records_path(head, path)
+            except PermissionError:
                 unread.append(f"{kind}: 처리 작업 결과 폴더 밖의 행 파일이라 읽지 않음")
                 continue
             for row_count, row in enumerate(_with_file_times(_export_rows(path, head, records, note_invalid), change), start=1):
@@ -202,7 +204,7 @@ def _write_workbook(
         if not row_count:
             continue
         type_id = str(head.get("kind") or kind)
-        header_pairs = with_evidence_paths(infer_header_pairs(dict.fromkeys(fields), detail_rows), extracted=bool(display.stage))
+        header_pairs = with_evidence_paths(infer_header_pairs(dict.fromkeys(fields), detail_rows, recorded_times=job.file_times_recorded), extracted=bool(display.stage))
         shown_rows = _with_file_times(_export_rows(path, head, records), change)
         rows = rows_with_evidence_paths(rows_with_detail_columns(shown_rows, header_pairs), display)
         type_sources.append(ArtifactTypeSource(type_id, rows, row_count, header_pairs))
@@ -220,6 +222,7 @@ def _write_workbook(
         evidence_integrity_state=_integrity_state(job.summary, load_run_audit(output_dir)),
     )
     cover["읽지 못한 산출물"] = "; ".join(unread) or "없음"
+    cover["증거에서 읽지 못한 자료"] = " / ".join(lacking_evidence(job.summary)) or "기록된 것 없음"
     output_path = default_artifact_export_path(store, run_id)
     # WHY: the background artifact-export job (analysis_kinds.py) reads this per-row callback to advance its progress.
     manifest_path = output_path.with_name(ARTIFACT_EXPORT_MANIFEST_NAME)

@@ -7,6 +7,7 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..files.recorded_times import file_modified
 from ..pst.mailbox import split_item_path, split_mailbox_path
 from ..source_paths import is_relative_to
 from ..submission import compute_hashes
@@ -120,12 +121,14 @@ def run_source_read(
         "extension": Path(str(archive_entry["archive_entry_name"])).suffix.lower() if archive_entry else source_path.suffix.lower(),
         "size": int(archive_entry["archive_entry_size"]) if archive_entry else stat.st_size,
         "container_size": stat.st_size if archive_entry else 0,
-        "modified_at": str(archive_entry["archive_entry_modified_at"])
-        if archive_entry
-        else dt.datetime.fromtimestamp(stat.st_mtime, dt.timezone.utc).isoformat(),
-        "container_modified_at": dt.datetime.fromtimestamp(stat.st_mtime, dt.timezone.utc).isoformat()
-        if archive_entry
-        else "",
+        **(
+            {
+                "modified_at": str(archive_entry["archive_entry_modified_at"]),
+                **file_modified(source_path, stat).fields("container_modified_at"),
+            }
+            if archive_entry
+            else {**file_modified(source_path, stat).fields("modified_at"), "container_modified_at": ""}
+        ),
         "archive_entry": archive_entry or {},
         "hashes": hashes,
         "preview": preview,

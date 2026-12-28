@@ -34,6 +34,7 @@ from .report_sections import (
     Fact,
     bullets,
     disclosure_section,
+    evidence_limits,
     fact_table,
     hash_section,
     item_blocks,
@@ -64,7 +65,7 @@ CASE_REPORT_EXPORTS = {
 }
 # WHY: the marks of the console are in the case DB, which goes on changing; these are the source records the report was made from.
 REVIEW_RECORDS_NAME = "rapidtriage-review-records.json"
-# WHY: the report states how many items were marked in all, so ``summary`` keeps those counts beside the submitted rows.
+# WHY: The report counts all verdicts while its appendix carries only the submitted ones.
 REVIEW_RECORDS_SCOPE = "제출한 항목의 기록만 담았습니다. summary의 건수는 제출하지 않은 항목까지 포함한 전체 표시 기준입니다."
 RUN_FOLDER_FILES = (
     (REVIEW_RECORDS_NAME, "이 보고서에 제출한 항목의 검토·북마크 기록"),
@@ -171,8 +172,8 @@ class _CaseReport:
         self.attachments_note = attachments_note
         with_pictures = template not in ("executive-summary", "hash-only")
         self.items: list[ReportItem] = included_items(manifest, run_summary, pictures=with_pictures)
-        self.disclosures: RunDisclosures = collect_disclosures(run_summary)
-        self.limits = key_limits(self.disclosures, self.items, run_summary, run_audit)
+        self.disclosures: RunDisclosures = collect_disclosures(run_summary, for_report=True)
+        self.limits = [*evidence_limits(case_payload, run_summary), *key_limits(self.disclosures, self.items, run_summary, run_audit)]
         self.pictures: list[bytes] = []
 
     def markdown(self) -> str:
@@ -286,7 +287,7 @@ class _CaseReport:
         appendices = [
             ("처리 기록", [*record, *([] if self.template == "hash-only" else reviewed_pivots(self.manifest))]),
             ("분석 프로그램", [*tool_section(self.summary, self.audit), *([*engine_table(self.audit), ""] if technical else [])]),
-            ("처리 한계 전체 목록", disclosure_section(self.disclosures, self.audit, limits=self.limits)),
+            ("그 밖의 처리 한계", disclosure_section(self.disclosures, self.audit, limits=self.limits)),
         ]
         if self.template != "hash-only":
             appendices.append(("증거 파일과 해시", hash_section(self.items, "4" if self.template == EXPERT_TEMPLATE else "2")))

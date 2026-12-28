@@ -16,6 +16,7 @@ from ...core.sqlite_snapshot import (
     open_sqlite_snapshot,
 )
 from ...core.submission import compute_hashes
+from ...core.unread_evidence import note_unknown_start
 from .._shared import changed_source_record, open_zone_labels, read_hashed_source
 from .._walk import iter_evidence_paths
 from .clients import (
@@ -297,7 +298,11 @@ class CloudSyncCollector:
     # -- inventory-only clients --
     def inventory_only(self, instance: ClientInstance) -> Iterator[ArtifactRecord]:
         for path, role in instance.files:
-            if role != "sqlite" or not is_sqlite(path):
+            if role != "sqlite":
+                continue
+            if not is_sqlite(path):
+                if path.suffix.lower() in (".db", ".sqlite"):
+                    note_unknown_start(path)
                 continue
             if file_size(path) > MAX_SQLITE_BYTES:
                 instance.error(path, f"SQLite 크기 상한 초과({file_size(path)} bytes)")

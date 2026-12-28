@@ -52,23 +52,6 @@ def job_progress_view(job: RunJob) -> dict[str, object] | None:
     return progress
 
 
-def unfinished_later_plan(summary: Mapping[str, object], output_dir: Path) -> dict[str, object] | None:
-    """The plan of a later run in ``output_dir`` that stopped before it could write a new summary, else ``None``.
-
-    That run already rewrote part of the outputs, so the earlier summary's outcome no longer describes the folder."""
-    progress = load_run_progress_view(output_dir)
-    plan = progress.get("plan") if progress is not None else None
-    finished = summary.get("plan")
-    if not isinstance(plan, Mapping) or progress["status"] not in {"interrupted", "failed"}:
-        return None
-    if isinstance(finished, Mapping):
-        prior = parse_utc(finished.get("started_at"))
-        later = parse_utc(plan.get("started_at"))
-        if later is None or (prior is not None and later <= prior):
-            return None
-    return dict(plan)
-
-
 def poke_run_control(output_dir: Path) -> None:
     """Apply a just-written control request now when the run executes in this process."""
     progress = active_run_progress(output_dir)

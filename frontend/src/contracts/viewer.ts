@@ -40,7 +40,7 @@ export interface ViewerTarget {
     offset?: number;
     length?: number;
     table?: string;
-    rowid?: number | string;
+    rowid?: number | bigint;
     /** The record's message in a mail file: 1-based position as the email preview numbers it. */
     message?: { index: number; subject?: string; messageId?: string };
   };

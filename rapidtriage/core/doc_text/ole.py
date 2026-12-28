@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import BinaryIO, NamedTuple
 
 from .. import collection_index
+from .decoding import CUT_SHORT_NOTE, DAMAGED_START_NOTE
 
 OLE_SIGNATURE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 STORAGE, STREAM = 1, 2
@@ -73,6 +74,11 @@ class OleFile:
         self.paths: dict[str, int] = {}
         self._members: dict[int, dict[str, int]] = {}
         self._link()
+
+    @property
+    def cut_short(self) -> bool:
+        """Whether the allocation table gives sectors past the end of the file a use."""
+        return any(use != _FREESECT for use in self.fat[self._sector_count :])
 
     def read_at(self, offset: int, size: int) -> bytes:
         self._source.seek(offset)
@@ -271,6 +277,18 @@ class OleStream:
 def read_document_bytes(path: Path) -> bytes:
     with collection_index.open_content(path) as stream:
         return stream.read()
+
+
+def ole_damage(path: Path) -> str:
+    """How the compound file at ``path`` is damaged so that text can be missing, in Korean; empty for any other file."""
+    data = read_document_bytes(path)
+    # WHY: format: no document format starts with zeros, so such a file lost its first bytes.
+    if data and not any(data[:512]):
+        return DAMAGED_START_NOTE
+    try:
+        return CUT_SHORT_NOTE if data.startswith(OLE_SIGNATURE) and OleFile(data).cut_short else ""
+    except OleError:
+        return DAMAGED_START_NOTE
 
 
 def open_ole(path: Path) -> OleFile:

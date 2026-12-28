@@ -16,6 +16,7 @@ from .constants import (
     REGISTRY_NATIVE_CAPABILITIES,
     REGISTRY_REPORT_GRADE_BLOCKERS,
 )
+from .hive_rows import IN_LOG
 
 SUMMARY_LIST_LIMIT = 100
 RECOVERY_ROW_TYPES = frozenset(
@@ -361,12 +362,14 @@ def registry_native_summary_facts(records: Sequence[ArtifactRecord]) -> dict[str
             if details.get("transaction_log_disclosure_status") in {
                 "newer-sequence-not-replayed",
                 "dirty-hive-log-not-replayed",
+                IN_LOG,
             }:
                 disclosures.append(
                     {
                         "hive_mount": details.get("hive_mount", ""),
                         "source_path": details.get("source_path", record.path),
                         "message_ko": details.get("transaction_log_disclosure", ""),
+                        "keys_not_read": details.get("transaction_log_disclosure_status") == IN_LOG,
                     }
                 )
         elif artifact_type == "windows-computer-name" and not facts["computer_name"]:

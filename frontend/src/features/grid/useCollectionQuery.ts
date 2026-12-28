@@ -102,10 +102,10 @@ export interface CollectionQueryResult {
   backend: string;
   truncated: boolean;
   countNotice?: string;
-  /** Lost output only: the rows found are matches, so their number is a floor for the real count. */
+  /** WHY: With missing evidence outputs the matches establish a minimum count only. */
   countIsLowerBound: boolean;
   documentTimeUnknown?: number;
-  /** Most recorded rows one loaded page reports as unreadable. */
+  /** WHY: A page can disclose unreadable evidence rows beyond those it returns. */
   unreadableRows: number;
   missingOutput: boolean;
   timeUndecidedRows: number;
@@ -378,8 +378,7 @@ export function useCollectionQuery(
 
   const getRow = useCallback(
     (index: number): GridRow | undefined => {
-      // Without a total the grid displays loadedCount slots. Unreadable records can
-      // shorten a page, so use dense positions while keeping each original locator.
+      // WHY: Unreadable evidence rows shorten pages. Dense display positions must preserve each source locator.
       if (def.source === "whole" || clientFiltering || serverTotal === null) return loadedRows[index];
       const page = Math.floor(index / pageSize);
       const row = mappedByPage.get(page)?.[index - page * pageSize];
@@ -472,7 +471,7 @@ export function useCollectionQuery(
         ? metaMatched
         : null;
   const confirmed = currentPages.find((page) => page?.confirmedTotal != null)?.confirmedTotal;
-  // A terminal cursor measures the rows returned, not whether all evidence was indexed.
+  // WHY: A terminal cursor counts returned rows without establishing coverage of the evidence.
   const provisional =
     firstData?.backend === "index" &&
     (firstData.indexStale || (searchCount?.count != null && !searchCount.exact));
@@ -492,7 +491,7 @@ export function useCollectionQuery(
     ? filteredCount(serverCount, unfilteredRows.length, loadedRows.length)
     : serverCount;
   const unreadableRows = Math.max(0, ...currentPages.map((page) => page?.unreadableRows ?? 0));
-  // Every row read is a match unless a review or time condition is still undecided for it.
+  // WHY: A pending verdict or time condition may still exclude an otherwise matching row.
   const countIsLowerBound = (missingOutput || unreadableRows > 0) && !reviewLimited && !unknownTimes;
   const countNotice = reviewLimited
     ? !reviewMap && !reviewMapError

@@ -73,6 +73,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ..evidence_zone import field_time_zone
+from ..files.recorded_times import is_copy_time
 from ..filetime import is_date_only, is_undetermined_time
 from ..json_safe import json_default
 from ..triage_rules.base import EVENT_DATA_KEYS, parse_time
@@ -472,7 +473,8 @@ def _row_time(details: Mapping[str, object], plan: FamilyPlan, artifact_type: st
     # WHY: a wall-clock timestamp of a row whose zone is unknown is no UTC instant, so it bounds no first or last sighting.
     hits = [hit for candidates in plan.time_keys if (hit := read_column(details, candidates)) is not None]
     for value, key in (*hits, (details.get("timestamp"), "timestamp")):
-        if is_undetermined_time(value, field_time_zone(artifact_type, details, key)) or is_date_only(value):
+        # WHY: provenance: the time of the examined copy says nothing about when the evidence was used.
+        if is_copy_time(details, key) or is_undetermined_time(value, field_time_zone(artifact_type, details, key)) or is_date_only(value):
             continue
         moment = parse_time(value)
         if moment is not None:

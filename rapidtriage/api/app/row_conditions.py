@@ -218,6 +218,15 @@ PARTIAL_TRUNCATION_KEYS = frozenset(
         "cache_body_truncated",
         "key_truncated",
         "native_records_truncated",
+        "hive_incomplete",
+        "prefetch_incomplete",
+        "message_incomplete",
+        "attachments_incomplete",
+        "message_bytes_truncated",
+        "record_limit_reached",
+        "schema_rows_truncated",
+        "jumplist_incomplete",
+        "lnk_incomplete",
         "message_rows_truncated",
         "archive_embedded_parse_truncated",
     }
@@ -480,8 +489,9 @@ def row_content_types(row: Mapping[str, object], collection: str) -> set[str]:
         if isinstance(value, str) and path_extension(value):
             target = path_extension(value)
             break
-    if collection == "timeline" and row.get("source") in ("files", "docs"):
-        target = path_extension(row.get("path")) or str(details.get("extension") or "").lower().lstrip(".") or target
+    if not target and collection == "timeline" and row.get("source") in ("files", "docs"):
+        # WHY: evidence: a file or document event describes the file of its path; the path of other events can be the container of the record.
+        target = path_extension(row.get("path")) or str(details.get("extension") or "").strip().lower().lstrip(".")
     if not target and collection == "artifacts" and path_is_content(artifact_type):
         target = path_extension(row.get("path"))
     for content_id, spec in CONTENT_TYPES.items():

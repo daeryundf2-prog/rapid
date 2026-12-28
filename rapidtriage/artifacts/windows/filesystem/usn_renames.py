@@ -76,8 +76,7 @@ def find_later_renames(path: Path, start: int) -> LaterRenames:
     opened: OrderedDict[bytes, tuple[int, bytes]] = OrderedDict()
     try:
         with collection_index.open_content(path) as journal:
-            # Rebuild pending OLD records across the scan boundary. Completed prefix pairs
-            # are already listed by the caller and must not consume the tail quota.
+            # WHY: A USN rename can span the scan boundary. The earlier scan already counted complete NTFS pairs.
             if start:
                 offset = max(0, start - NATIVE_SCAN_LIMIT)
                 journal.seek(offset)
@@ -109,13 +108,13 @@ def _record_phase(blob: bytes, base: int, nonzero: int) -> int | None:
 
     It is 0 in a whole journal. A copy cut at another place holds its records at a shifted phase. ``blob`` can start
     within a record whose bytes look like a header, so only a record that another one follows shows the phase."""
-    # Up to two low bytes of the little-endian record length can be zero.
+    # WHY: Up to two low bytes of the little-endian record length can be zero.
     for first in range(max(0, nonzero - 2), min(nonzero + 2 * _MAX_RECORD_BYTES, len(blob) - 6)):
         length, major = struct.unpack_from("<IH", blob, first)
         if _is_header(length, major) and first + length + 6 <= len(blob):
             if _is_header(*struct.unpack_from("<IH", blob, first + length)):
                 return (base + first) % 8
-    return None  # Another read may supply the next header.
+    return None  # WHY: The next byte range may complete the header.
 
 
 def _is_header(length: int, major: int) -> bool:
@@ -144,8 +143,7 @@ def _walk(
     if phase is None:
         first = _USN_NONZERO_BYTE.search(blob)
         if first is None:
-            # Only the two low bytes of a length can precede the first nonzero
-            # byte in the next read. Empty space establishes no alignment.
+            # WHY: Only two low bytes of a length can precede the first nonzero byte of the next read.
             return max(0, len(blob) - 2), None
         phase = _record_phase(blob, base, first.start())
     alignment = phase or 0

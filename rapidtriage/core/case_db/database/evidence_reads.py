@@ -34,7 +34,7 @@ class EvidenceReader:
 
     def __init__(self, locate: Callable[[str], str], allowed: Callable[[str], bool] | None) -> None:
         self.changed: set[str] = set()
-        # Same size, other modification time: read as usual, and named in the import record.
+        # WHY: A timestamp change alone does not prove a change of content.
         self.time_changed: set[str] = set()
         self._locate = locate
         self._allowed = allowed
@@ -58,8 +58,7 @@ class EvidenceReader:
         """Read what the import of ``outputs`` will ask for; the texts go to a file next to ``database``."""
         from ...run.persist import DocumentTextSpool
 
-        # Even without adding hashes, compare any existing digest before linking
-        # newly extracted text to the recorded file. Do not rehash unrelated files.
+        # WHY: The stored digest must agree before new text can be linked to the scanned file.
         documents = set()
         if texts and not hash_files:
             for path in _paths(outputs, "docs"):

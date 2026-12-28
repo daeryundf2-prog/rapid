@@ -17,6 +17,7 @@ import { usePanelLayout } from "../state/hooks";
 import { viewerPaneCollapsed } from "../state/slices/overlays";
 import { useAppStore } from "../state/store";
 import { PHONE_QUERY, useMediaQuery } from "./layoutQueries";
+import { MergedResultNotice } from "./MergedResultNotice";
 import { Slot } from "./slots";
 import { PANEL, TREE_DEFAULT, TreeColumn, TreeDrawer, useTreeFold } from "./treePanel";
 import { PopoutRail, ViewerRail, ViewerSlot } from "./viewerRail";
@@ -28,6 +29,7 @@ export const VIEWER_RAIL = "36px";
 export function GridPane() {
   return (
     <main id={MAIN_ID} tabIndex={-1} className="pane-frame" aria-label="목록" data-testid="grid-region">
+      <MergedResultNotice />
       <Slot name="grid" fallback={<WaitPanel className="view-state" label="목록을 불러오는 중…" />} />
     </main>
   );

@@ -143,7 +143,7 @@ class PstStore:
                     yield ItemEntry(node.nid, Folder(0, ()), STATE_PARENT_CONFLICT,
                                     listed_in=self._conflicting_items[node.nid], index_parent=node.parent_nid)
                     continue
-                # WHY: absence proves an orphan only after reading the parent's entire contents index.
+                # WHY: A missing child proves an orphan only after reading every source record in the parent index.
                 state = STATE_ORPHAN if node.parent_nid in self._complete_tables else STATE_UNLISTED
                 yield ItemEntry(node.nid, parents.get(node.parent_nid) or Folder(node.parent_nid, ()), state)
 
@@ -170,7 +170,7 @@ class PstStore:
             if node is None:
                 raise PstError("노드가 없음")
             if parent and node.parent_nid and node.parent_nid != parent.nid:
-                # WHY: a stale link under Trash must not mark a whole live subtree as deleted.
+                # WHY: A stale Trash link cannot establish deletion of a live subtree in the evidence.
                 # The other parent or the unlinked-folder pass can still recover it.
                 self.problems.note(FOLDER_PARENT_MISMATCH, f"폴더 0x{nid:X}: 목록 0x{parent.nid:X}, 부모 0x{node.parent_nid:X}")
                 return None

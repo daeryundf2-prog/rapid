@@ -72,6 +72,21 @@ def _sql_error(exc: Exception) -> QueryError:
     return QueryError(f"검색을 실행할 수 없습니다: {text}")
 
 
+def _partial_times(meta: Mapping[str, object], prepared: Prepared) -> bool:
+    ctx = prepared.ctx
+    if not ctx.uses_time:
+        return False
+    summary = meta.get("summary") or {}
+    skipped = summary.get("skipped") or {}
+    if not summary.get("merged_timeline_sources"):
+        ctx.warn("이전 색인에는 병합된 사건의 일부 출처 시각이 빠질 수 있습니다. 검색 색인을 다시 만드세요.")
+    elif skipped.get("times-capped"):
+        ctx.warn("한 기록의 시각이 너무 많아 일부를 색인에 넣지 않았으므로 날짜 검색에서 일부 기록이 빠질 수 있습니다.")
+    else:
+        return False
+    return True
+
+
 def truncated_warning(index: SearchIndex, prepared: Prepared) -> str | None:
     """The shortened rows this text search could reach, whether or not it returned any."""
     summary = index.meta.get("summary") if isinstance(index.meta.get("summary"), Mapping) else {}
@@ -200,6 +215,7 @@ def _run_query(
         parsed, request.options, review_provider=review_provider, hashset_resolver=hashset_resolver, row_mode=not wants_full
     )
     ctx = prepared.ctx
+    partial_times = _partial_times(meta, prepared)
     warnings = ctx.warnings
     missing_hash_counts = index.hash_coverage(ctx.hash_algorithms, warnings)
     warnings.extend(stale_index_warnings(stale_reasons))
@@ -242,7 +258,7 @@ def _run_query(
         if materialized:
             groups, docs = connection.execute("SELECT COALESCE(SUM(first), 0), COUNT(*) FROM temp.m").fetchone()
             total = int(groups if request.collapse else docs)
-            complete = truncated_reason is None and not capped and not gaps
+            complete = truncated_reason is None and not capped and not gaps and not partial_times
             if cursor_sort is None:
                 effective = sort
                 if sort in {"ts", "-ts"} and total > SORT_TS_CAP:
@@ -497,7 +513,7 @@ def run_count(
                     partial_review = prepared.ctx.uses_review and review_truncated is not None and review_truncated()
                     gaps = _query_gaps(index, prepared)
                     prepared.ctx.warnings.extend(gaps)
-                    item["count_exact"] = not (gaps or capped or prepared.regex_unchecked or prepared.regex_long_rows or partial_review)
+                    item["count_exact"] = not (_partial_times(meta, prepared) or gaps or capped or prepared.regex_unchecked or prepared.regex_long_rows or partial_review)
                     if prepared.regex_unchecked:
                         prepared.ctx.warnings.append(_regex_timeout_warning(prepared))
                     if prepared.regex_long_rows:

@@ -140,6 +140,26 @@ class EseDatabase:
         return len(self.blob) // self.page_size - 2 if self.page_size else 0
 
     @property
+    def cut_page_count(self) -> int:
+        """How many pages that the database gave out are past the end of the file.
+
+        WHY: format: the root page of the database names the tree of its extents (pgnoOE, the last field of its external
+        header); the key of an extent ends with its last page number, big-endian."""
+        failures = len(self.page_failures)
+        root = self.page(1)
+        header = root.external_header if root is not None and root.is_root else b""
+        last = max(
+            (
+                int.from_bytes(node.key[-4:], "big")
+                for node in self.iter_leaf_nodes(self.page(read_u32(header, 12)) if len(header) >= 16 else None)
+                if len(node.key) in (4, 5) and len(node.data) >= 4
+            ),
+            default=0,
+        )
+        del self.page_failures[failures:]
+        return max(0, last - self.page_count) if last <= ESE_MAX_PAGES else 0
+
+    @property
     def pages_read_count(self) -> int:
         return len(self._page_cache)
 

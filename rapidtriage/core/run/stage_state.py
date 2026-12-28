@@ -8,9 +8,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..approved_inputs import FileIdentity
+from ..evidence_state import EvidenceState
 from ..extract import DEFAULT_EXTRACT_MANIFEST_NAME
 from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
-from ..incremental import EvidenceDeltaContext
 from ..provider_progress import stage_control
 from ..rules import RuleSet
 from .checkpoints import record_run_checkpoint
@@ -53,6 +53,12 @@ class RunOptions:
     skip_tasks: Sequence[str]
     e01_partition_start_sector: int | None
     source_image: Mapping[str, object] | None
+    evidence_state: EvidenceState
+    """The state of the evidence before anything of it was read."""
+    image_partition: int | None
+    """Start sector of the part of an image that is read."""
+    unread_partitions: Mapping[str, object]
+    """The other partitions of the image that can hold evidence."""
 
     @property
     def scan_limit(self) -> int:
@@ -115,10 +121,7 @@ class StageState:
     paths: RunPaths
     reused_outputs: set[str] = field(default_factory=set)
     reused_decoder_history: dict[str, object] = field(default_factory=dict)
-    delta_applied_outputs: set[str] = field(default_factory=set)
     checkpoints: list[dict[str, object]] = field(default_factory=list)
-    # WHY: the delta scope this run copied the changed evidence into is removed when the run ends.
-    delta_scope: EvidenceDeltaContext | None = None
 
     def finish(self, stage: str, details: Mapping[str, object] | None = None) -> None:
         self.record_memory_cap(stage)
@@ -166,12 +169,11 @@ class StageState:
         path: Path,
         *,
         reused: bool,
-        delta_merged: bool = False,
         planned: tuple[str | None, str | None] | None = None,
     ) -> None:
         """Record ``stage``'s output; ``planned`` is its ``(plan status, reason)`` when the plan changed it."""
         status, reason = planned or (None, None)
         record_run_checkpoint(
             self.checkpoints, stage, path,
-            reused=reused, delta_merged=delta_merged, plan_status=status, plan_reason=reason,
+            reused=reused, plan_status=status, plan_reason=reason,
         )

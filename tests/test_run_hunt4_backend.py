@@ -18,7 +18,7 @@ from rapidtriage.core.input_root import InputRoot
 from rapidtriage.core.run.memory import current_memory_rss_bytes
 from rapidtriage.core.run.plan import REASON_NO_SPACE
 from rapidtriage.core.run.source import build_run_source_record, extraction_left_out
-from rapidtriage.core.run.timeline_reference import timeline_reference_time
+from rapidtriage.core.timeline import run_timeline
 from rapidtriage.core.virtual_disk import (
     VirtualDiskExtractionResult,
     extract_virtual_disk_to_directory,
@@ -32,15 +32,18 @@ class ImageRootTimelineBoundTests(unittest.TestCase):
         """A file copied onto the volume keeps an old mtime; its $SI/$FN/USN copy-day times must stay in range."""
         start = dt.datetime(2026, 12, 25, tzinfo=dt.timezone.utc)
         newest_mtime = dt.datetime(2025, 1, 10, tzinfo=dt.timezone.utc)
-        fingerprint = {"summary": {"latest_mtime_epoch": newest_mtime.timestamp(), "truncated": False}}
-        files = {
-            "summary": {"limit_reached": False, "time_origin": "acquisition-copy"},
-            "candidates": [{"source_file_mtime": newest_mtime.isoformat()}],
-        }
-        for kind in ("e01-derived", "disk-image-derived", "archive-image-derived", "mounted-image"):
-            with self.subTest(kind):
-                self.assertEqual(timeline_reference_time(fingerprint, start, files, input_kind=kind), (start, "run-start"))
-        self.assertEqual(timeline_reference_time(fingerprint, start, files, input_kind="folder"), (newest_mtime, "acquisition"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = root / "files.json"
+            copied = start - dt.timedelta(days=2)
+            files.write_text(json.dumps({
+                "command": "files", "summary": {"time_origin": "acquisition-copy"},
+                "candidates": [{"path": str(root / "a"), "name": "a", "fs_created_at": copied.isoformat(), "fs_modified_at": newest_mtime.isoformat()}],
+            }))
+            for kind in ("e01-derived", "disk-image-derived", "archive-image-derived", "mounted-image", "folder"):
+                with self.subTest(kind):
+                    result = run_timeline(root=root, input_kind=kind, files_inputs=[files], reference_time=start)
+                    self.assertIn(copied.isoformat(), [event["timestamp"] for event in result["events"]])
 
 
 def _raw_result(root: Path, manifest: dict[str, object], sector: int | None = 2048) -> DiskImageExtractionResult:

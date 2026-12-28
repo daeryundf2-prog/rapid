@@ -53,7 +53,7 @@ export async function filteredTimelineHistogram(
       text,
       filters.types,
     );
-    // Older responses do not confirm server predicates. Only those need the local fallback.
+    // WHY: Older response formats do not confirm which predicates the server applied.
     const legacy = !page.meta?.filtersApplied;
     if (page.truncated && !page.hasMore)
       throw new Error("일부 이벤트만 읽어 전체 건수를 확인할 수 없습니다.");

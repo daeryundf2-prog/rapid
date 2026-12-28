@@ -43,9 +43,13 @@ from ...core.case_report import (
     report_templates,
     write_case_report_exports,
 )
+from ...core.hash_cache import hash_stream
 from ...core.jobs import RunJobStore
+from ...core.local_paths import names_remote_or_device
+from ...core.moved_run import evidence_locator
 from ...core.report_run_record import load_run_audit
-from ...core.submission import REPORT_MAX_ITEMS
+from ...core.review_submission import split_earlier
+from ...core.submission import REPORT_MAX_ITEMS, bookmarks_here
 from .analyses import ACTIVE_STATUSES, ANALYSIS_RUNNER, public_state, run_scope
 from .analysis_kinds import ARTIFACT_EXPORT_KIND
 from .case_workspace import CaseWorkspace
@@ -96,6 +100,8 @@ _RUN_DELIVERABLE_LOCKS_GUARD = threading.Lock()
 #: Earlier deliverables are kept here (one ``<UTC time>/`` folder per replaced version).
 CASE_REPORT_HISTORY_DIR = "rapidtriage-case-report-history"
 REVIEWER_BUNDLE_HISTORY_DIR = "rapidtriage-reviewer-bundle-history"
+REVIEW_HASH_MAX_BYTES = 100 * 1024 * 1024
+"""The largest file of which a new verdict keeps the digest; the report compares a larger one by its size."""
 ARTIFACT_EXPORT_HISTORY_DIR = "rapidtriage-artifact-export-history"
 EXPORT_NOT_READY_MESSAGE = "아티팩트 내보내기가 아직 준비되지 않았습니다. POST로 작업을 시작하고 상태를 확인하세요"
 EXPORT_CONFLICT_MESSAGE = "아티팩트 내보내기 파일이 해시 목록과 맞지 않습니다. 내보내기를 다시 만드세요"
@@ -184,7 +190,7 @@ def _publish_report(store, run_id, request, draft, report_path: Path, actor: str
         write_case_report_exports(draft.markdown, report, generated_by=actor, published_path=report_path)
         write_submission_audit(store, run_id, listed, include_all=request.include_all, max_items=request.max_items)
         write_case_report_audit(store, run_id, report, request, generated_by=actor)
-        # Receipts hash staged bytes but must name the paths delivered to the reviewer.
+        # WHY: The receipt identifies the delivered paths even though the staged bytes supply the digest.
         names = {str(src.resolve()): str(dst) for src, dst in zip(staged, targets, strict=True)}
         for receipt in (submission_audit, report_audit):
             audit = json.loads(receipt.read_text(encoding="utf-8"))
@@ -273,6 +279,24 @@ def save_run_bookmark(store: RunJobStore, run_id: str, request: BookmarkCreateRe
     source_path = get_output_path(store, run_id, source_name)
     case_path = default_case_path(store, run_id)
     actor = recorded_actor()
+
+    # WHY: verdict: the digest is taken while the case JSON is locked, so a file that takes long to read would hold up other verdicts.
+    def review_hash(recorded: str) -> str | None:
+        job = get_job(store, run_id)
+        summary = job.summary or {}
+        path = evidence_locator(summary)(recorded)
+        if names_remote_or_device(path):
+            return None
+        try:
+            file = Path(path).resolve()
+            if any(file.is_relative_to(root) for root in allowed_source_roots(summary, job=job)) and file.is_file() and file.stat().st_size <= REVIEW_HASH_MAX_BYTES:
+                with file.open("rb") as stream:
+                    return hash_stream(stream, ("sha256",))["sha256"]
+        except (OSError, ValueError, RuntimeError):
+            # WHY: verdict: it is stored also when the source file cannot be read; the report then says that nothing was compared.
+            return None
+        return None
+
     try:
         with case_json_lock(case_path):
             try:
@@ -289,6 +313,7 @@ def save_run_bookmark(store: RunJobStore, run_id: str, request: BookmarkCreateRe
                     review_status=request.review_status,
                     include_in_report=request.include_in_report,
                     actor=actor,
+                    review_hash=review_hash,
                 )
             except (FileNotFoundError, CaseBookmarkError) as exc:
                 raise HTTPException(status_code=400, detail=str(exc))
@@ -358,7 +383,8 @@ def _register_submission_routes(router: APIRouter, store: RunJobStore) -> None:
         if not case_path.is_file():
             return {"exists": False, "case_path": str(case_path), "case": None}
         try:
-            return {"exists": True, "case_path": str(case_path), "case": load_case_payload(case_path)}
+            case = bookmarks_here(load_case_payload(case_path), evidence_locator(get_job(store, run_id).summary or {}))
+            return {"exists": True, "case_path": str(case_path), "case": split_earlier(case)}
         except CaseBookmarkError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
 

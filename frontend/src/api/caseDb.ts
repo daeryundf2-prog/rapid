@@ -68,6 +68,46 @@ export function saveSearch(body: {
   return api("/api/case-db/saved-searches", { method: "POST", body: JSON.stringify(body) });
 }
 
+/** WHY: evidence: a decision on earlier results that is not proven to be on the present evidence, and the row at its place now. */
+export interface EarlierDecision {
+  id: string;
+  source: "mark" | "memo" | "bookmark" | "original";
+  reason: string;
+  title: string;
+  path: string;
+  status: string;
+  tags: string[];
+  note: string;
+  memos?: string[];
+  include_in_report: boolean;
+  row_now: { collection: string; kind: string; locator: string } | null;
+  why_no_row: string;
+}
+
+export interface EarlierDecisionList {
+  outputs_id: string;
+  total: number;
+  in_report: number;
+  by_reason: { reason: string; count: number }[];
+  entries: EarlierDecision[];
+}
+
+export function getEarlierDecisions(runId: string, signal?: AbortSignal): Promise<EarlierDecisionList> {
+  return api<EarlierDecisionList>(`/api/runs/${encodeURIComponent(runId)}/earlier-decisions`, { signal });
+}
+
+export function answerEarlierDecision(
+  runId: string,
+  answer: "confirm" | "set-aside",
+  id: string,
+  outputsId: string,
+): Promise<{ answered: number; refused: { id: string; reason: string }[] }> {
+  return api(`/api/runs/${encodeURIComponent(runId)}/earlier-decisions`, {
+    method: "POST",
+    body: JSON.stringify({ answer, ids: [id], outputs_id: outputsId }),
+  });
+}
+
 /** One case-DB review mark with its run-output locator (`GET /api/runs/{id}/review-map`). */
 export interface ReviewMapMark {
   citation_id: string;

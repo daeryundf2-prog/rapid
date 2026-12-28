@@ -28,6 +28,7 @@ from .constants import (
 from .helpers import (
     stable_payload_sha256,
 )
+from .superseded import EvidenceImports, whole_imports_sql
 from .trusted_diffs import (
     clock_skew_core_accuracy_gates,
     missing_clock_skew_trusted_diff,
@@ -326,21 +327,32 @@ def build_timezone_report_grade_validation_plan(
     return {**plan_core, "validation_plan_hash": stable_payload_sha256(plan_core)}
 
 
+def _events(connection: sqlite3.Connection, case_id: str) -> list[sqlite3.Row]:
+    """The events of the case in time order; one that several imports of one evidence hold is given once."""
+    imports = EvidenceImports(connection, case_id)
+    whole, params = whole_imports_sql(connection, case_id, "event")
+    rows = connection.execute(
+        f"""
+        SELECT timestamp, timezone, timestamp_kind, source, event_type, description{', target, evidence_source_id' if imports else ''}
+        FROM event
+        WHERE case_id = ?{whole}
+        ORDER BY timestamp ASC, id ASC
+        """,
+        (case_id, *params),
+    ).fetchall()
+    if not imports:
+        return rows
+    names = ("timestamp", "timezone", "timestamp_kind", "source", "event_type", "description")
+    return imports.once(rows, lambda row: (*(row[name] for name in names), imports.place(row["evidence_source_id"], str(row["target"]))))
+
+
 def build_timezone_validation(
     connection: sqlite3.Connection,
     case_id: str,
     *,
     trusted_diff: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
-    rows = connection.execute(
-        """
-        SELECT timestamp, timezone, timestamp_kind, source, event_type
-        FROM event
-        WHERE case_id = ?
-        ORDER BY timestamp ASC, id ASC
-        """,
-        (case_id,),
-    ).fetchall()
+    rows = _events(connection, case_id)
     missing = 0
     timezone_counts: dict[str, int] = {}
     samples = []
@@ -683,15 +695,7 @@ def build_clock_skew_analysis(
     *,
     trusted_diff: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
-    rows = connection.execute(
-        """
-        SELECT timestamp, timezone, source, event_type, description
-        FROM event
-        WHERE case_id = ?
-        ORDER BY timestamp ASC, id ASC
-        """,
-        (case_id,),
-    ).fetchall()
+    rows = _events(connection, case_id)
     warnings = []
     parsed_count = 0
     instants: list[tuple[int, str]] = []

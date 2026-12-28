@@ -14,7 +14,7 @@ import datetime as dt
 import json
 import os
 from collections import deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -28,6 +28,7 @@ from ..extraction_failures.fat_listing import (
     STATUS_OVERWRITTEN,
     STATUS_RECOVERED,
 )
+from .damaged_files import FOLDER, TABLE, TABLE_COPY, DamagedContent
 from .disc_volume import DiscVolume
 from .exfat_volume import ExfatVolume, parse_exfat_boot_sector
 from .fat_volume import (
@@ -132,6 +133,7 @@ class _FatWalk:
         guard: ExtractSpaceGuard,
         on_progress: ExtractProgress | None,
         log: TextIO | None,
+        damaged: DamagedContent | None = None,
     ) -> None:
         self.volume = volume
         self.names = names
@@ -139,6 +141,7 @@ class _FatWalk:
         self.guard = guard
         self.on_progress = on_progress
         self.log = log
+        self.damaged = damaged
         self.claims = ClusterMap(volume.last_cluster)
         self.live: dict[int, tuple[object, str]] = {}
         """``_identity`` and path of each existing file and folder by its first cluster."""
@@ -187,7 +190,7 @@ class _FatWalk:
             return
         source = out_dir.source_path or ""
         try:
-            for entry in self.volume.entries(directory, self.claims):
+            for entry in self._listed(directory, source):
                 if isinstance(entry, FatEntryError):
                     self._skip(entry.reason, source)
                 elif entry.deleted:
@@ -201,6 +204,20 @@ class _FatWalk:
                     _notify_progress(self.on_progress, self.stats)
         except FatEntryError as exc:
             self._skip(exc.reason, source, directory)
+
+    def _listed(self, directory: FatNode | None, source: str) -> Iterator[FatNode | FatEntryError]:
+        """The entries of a folder; the damaged parts of its list are noted before the content of an entry is read."""
+        self.volume.content_ranges.clear()
+        entries = self.volume.entries(directory, self.claims)
+        while (entry := next(entries, None)) is not None:
+            self._note_list(source)
+            yield entry
+            self.volume.content_ranges.clear()
+        self._note_list(source)
+
+    def _note_list(self, source: str) -> None:
+        if self.damaged is not None:
+            self.damaged.note(source, self.volume.content_ranges, deleted=False, stream=FOLDER)
 
     @staticmethod
     def _identity(node: FatNode) -> tuple[bool, int, FatTime | None, FatTime | None]:
@@ -233,6 +250,7 @@ class _FatWalk:
             self.stats["disk_space_skips"] += 1
             return False
         assert target.parent is not None
+        self.volume.content_ranges.clear()
         try:
             parent = self.names.directory(target.parent)
             fd = None if parent is None else self.names.create_file(target, parent)
@@ -258,6 +276,8 @@ class _FatWalk:
             return False
         assert target.path is not None
         self._restore_times(node, target.path)
+        if self.damaged is not None:
+            self.damaged.note(source, self.volume.content_ranges, deleted=node.deleted)
         self.stats["files"] += 1
         self.stats["bytes"] += size
         if node.valid_size is not None and node.valid_size < size:
@@ -430,6 +450,7 @@ def extract_fat_partition(
     include_deleted: bool,
     on_progress: ExtractProgress | None,
     system_dir: Path | None,
+    damaged: DamagedContent | None = None,
 ) -> dict[str, Any]:
     """Copy ``volume`` into ``extract_dir``; the facts, collision report and entry log of the run."""
     # WHY: a FAT volume stores no file count; every file with content takes at least one cluster, which
@@ -442,10 +463,16 @@ def extract_fat_partition(
         if log_path is not None:
             log_path.parent.mkdir(parents=True, exist_ok=True)
             log = cleanup.enter_context(log_path.open("w", encoding="utf-8", newline="\n"))
-        walk = _FatWalk(volume, names, stats, guard=guard, on_progress=on_progress, log=log)
+        walk = _FatWalk(volume, names, stats, guard=guard, on_progress=on_progress, log=log, damaged=damaged)
         walk.walk(None, names.root)
         if include_deleted:
             walk.recover_deleted()
+    table = getattr(volume, "table", None)
+    if damaged is not None and table is not None:
+        for stream, ranges in ((TABLE, table.lost), (TABLE_COPY, table.copied)):
+            if ranges:
+                damaged.note("", list(dict.fromkeys(ranges)), deleted=False, stream=stream)
+    problem, doubt = volume.missing_end(unread=bool(stats[OUT_OF_VOLUME])) if isinstance(volume, DiscVolume) else ("", "")
     facts: dict[str, object] = {
         "profile_version": "fat-extraction-v1",
         "filesystem": volume.filesystem,
@@ -483,6 +510,9 @@ def extract_fat_partition(
             "files": walk.recovered,
         },
         "skipped_entries": walk.skipped,
+        **({"disc_end_problem": problem} if problem else {}),
+        **({"disc_end_doubt": doubt} if doubt else {}),
+        "listing_damaged": damaged is not None and any(row["stream"] in (FOLDER, TABLE) for row in damaged.files),
     }
     return {
         "fat_extraction": facts,
@@ -535,16 +565,30 @@ def fat_extraction_notes(facts: Mapping[str, Any], stats: Mapping[str, int]) -> 
             f"삭제 파일 {lost:,}개는 저장 위치를 다른 파일이 쓰고 있거나 위치 기록이 지워져 내용을 복구하지 못했습니다. "
             "파일 목록에는 이름, 크기, 시각만 있습니다."
         )
+    # WHY: provenance: with a damaged table or folder list the walk loses files that exist, and meets their entries again
+    # in what then looks like free space.
+    damaged = facts.get("listing_damaged")
     if stats["deleted_moved"]:
         notes.append(
             f"이전 이름으로 남은 항목 {stats['deleted_moved']:,}개는 저장 위치, 크기, 시각이 다른 이름의 항목과 같습니다. "
-            "이름을 바꾸거나 옮기기 전의 기록으로 보이므로 삭제 파일로 세지 않았습니다. "
+            + (
+                "이미지에서 파일 위치를 적은 자리가 손상되어 이전 기록인지 지금 있는 파일인지 구별하지 못했습니다. 삭제 파일로 세지 않았습니다. "
+                if damaged
+                else "이름을 바꾸거나 옮기기 전의 기록으로 보이므로 삭제 파일로 세지 않았습니다. "
+            )
+            +
             f"이전 경로(source_path)와 나중 경로(current_path)는 {FAT_ENTRY_LOG_NAME}에 있습니다."
         )
     if stats["fat_orphan_folders"]:
         notes.append(
-            f"빈 공간에서 어느 폴더에도 속하지 않은 삭제 폴더 {stats['fat_orphan_folders']:,}개를 찾아 그 안의 파일을 삭제 파일로 복구했습니다. "
-            "빠른 포맷을 했거나 상위 폴더 기록이 지워졌을 때 남습니다. 폴더 이름은 알 수 없어 시작 클러스터 번호로 적었습니다."
+            (
+                f"어느 폴더에도 속하지 않은 폴더 {stats['fat_orphan_folders']:,}개를 찾아 그 안의 파일을 삭제 파일로 복구했습니다. "
+                "이미지에서 파일 위치를 적은 자리가 손상되어, 삭제된 것이 아니라 지금 있는 폴더일 수도 있습니다. "
+                if damaged
+                else f"빈 공간에서 어느 폴더에도 속하지 않은 삭제 폴더 {stats['fat_orphan_folders']:,}개를 찾아 그 안의 파일을 삭제 파일로 복구했습니다. "
+                "빠른 포맷을 했거나 상위 폴더 기록이 지워졌을 때 남습니다. "
+            )
+            + "폴더 이름은 알 수 없어 시작 클러스터 번호로 적었습니다."
         )
     if stats["fat_foreign_folders"]:
         notes.append(

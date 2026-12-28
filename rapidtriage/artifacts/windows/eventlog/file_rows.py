@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import datetime as dt
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ..._shared import file_hashes, read_prefix, regex_candidates
 from .binxml_decoder import EVTX_DECODED_BINXML_STATUS, EVTX_NATIVE_DECODER_VERSION
@@ -37,28 +37,6 @@ from .values import (
     unique_texts,
 )
 
-MAX_CHUNK_COUNT = 0xFFFF  # WHY: the EVTX file header counts its chunks in 16 bits.
-
-
-def unread_part_ko(stats: Mapping[str, int]) -> str:
-    """Why an event log could not be read to its end; empty when it was, or when the read itself failed and has its own row."""
-    if stats.get("unreadable"):
-        return ""
-    if not stats.get("data_end_offset") and "declared_chunk_count" not in stats and not stats.get("chunk_count"):
-        return "이벤트 로그 파일에 읽을 수 있는 내용이 없습니다. 머리글이 깨졌거나 빈 파일입니다."
-    if stats.get("invalid_file_signature"):
-        return "이벤트 로그 파일의 머리글이 깨져 빠진 기록이 있는지 확인하지 못했습니다. 정해진 자리의 기록만 읽었습니다."
-    declared = int(stats.get("declared_chunk_count", 0))
-    if declared > MAX_CHUNK_COUNT:
-        return "이벤트 로그 파일의 머리글이 깨져 기록 구역(청크)이 몇 개 있어야 하는지 알 수 없습니다. 빠진 기록이 있을 수 있습니다."
-    unread = int(stats.get("missing_declared_chunk_count", 0)) + int(stats.get("short_active_chunk_count", 0))
-    if not unread and not stats.get("missing_declared_byte_count"):
-        return ""
-    return (
-        f"이벤트 로그를 끝까지 읽지 못했습니다. 파일에 있어야 할 기록 구역(청크) {declared:,}개 중 {unread:,}개가 없거나 깨져서 "
-        "그 구역의 기록이 목록과 타임라인에 없습니다."
-    )
-
 
 def build_eventlog_file_record(
     path: Path,
@@ -81,6 +59,8 @@ def build_eventlog_file_record(
         or stats.get("missing_declared_byte_count")
         or stats.get("short_active_chunk_count")
     )
+    missing_records = int(stats.get("missing_record_count", 0))
+    damaged_chunks = int(stats.get("damaged_chunk_count", 0))
     decoded_count = stats.get("decoded_record_count")
     fallback_count = stats.get("fallback_record_count")
     fully_decoded = bool(decoded_count and not fallback_count)
@@ -103,7 +83,11 @@ def build_eventlog_file_record(
                 "native_active_chunk_count": int(stats.get("active_chunk_count", 0)),
                 "native_inactive_chunk_count": int(stats.get("inactive_chunk_count", 0)),
                 "native_template_parse_count": int(stats.get("template_parse_count", 0)),
-                "native_records_truncated": declared_range_short,
+                "native_missing_record_count": missing_records,
+                "native_damaged_chunk_count": damaged_chunks,
+                "native_damaged_chunk_record_count": int(stats.get("damaged_chunk_record_count", 0)),
+                "native_undecoded_damaged_record_count": int(stats.get("undecoded_damaged_record_count", 0)),
+                "native_records_truncated": declared_range_short or bool(missing_records or damaged_chunks),
                 "native_record_limit": None,
                 "native_decoder_version": EVTX_NATIVE_DECODER_VERSION,
                 "native_parse_note_ko": (
@@ -122,7 +106,7 @@ def build_eventlog_file_record(
     if stats.get("invalid_file_signature"):
         parse_status = "invalid-file-signature"
     elif native_record_count and decoded_count:
-        chunk_walk = "partial-chunk-walk" if declared_range_short else "complete-chunk-walk"
+        chunk_walk = "partial-chunk-walk" if declared_range_short or missing_records or damaged_chunks else "complete-chunk-walk"
         parse_status = f"{chunk_walk}-decoded" if fully_decoded else f"{chunk_walk}-partial-decode"
     elif native_record_count:
         parse_status = "partial-record-scan"
@@ -191,6 +175,35 @@ def _declared_range_fields(stats: Mapping[str, int], declared_range_short: bool)
     return fields
 
 
+def cut_log_text(path: Path, details: Mapping[str, object]) -> str:
+    """What is missing from an event log that lacks a part its headers state."""
+    if "native_declared_chunk_count" not in details:
+        return f"{path.name} {details['native_parse_note_ko']}"
+    missing = [
+        f"{name} {count:,}개" for name, key in (("없는 구역", "native_missing_declared_chunk_count"), ("일부만 남은 구역", "native_short_active_chunk_count"))
+        if isinstance(count := details[key], int) and count
+    ]
+    parts = [f"파일에는 기록 구역 {details['native_declared_chunk_count']:,}개가 있어야 하는데 {', '.join(missing)}가 있습니다."] if missing else []
+    if lost := details["native_missing_record_count"]:
+        parts.append(f"읽은 구역의 머리글에 따르면 기록 {lost:,}개가 더 있어야 하지만 읽지 못했습니다.")
+    if details["native_missing_declared_chunk_count"]:
+        parts.append("없는 구역에 기록이 몇 개 있었는지는 알 수 없습니다.")
+    if chunks := details["native_damaged_chunk_count"]:
+        parts.append(f"검사값이 맞지 않는 구역이 {chunks:,}개 있어 그 안의 기록 {details['native_damaged_chunk_record_count']:,}개는 내용이 손상되었을 수 있습니다.")
+        if undecoded := details["native_undecoded_damaged_record_count"]:
+            parts.append(f"그중 {undecoded:,}개는 내용을 해석하지 못했습니다.")
+    recovered = sum(
+        details[key] for key in ("native_slack_recovered_record_count", "native_inactive_chunk_record_count", "native_unchunked_record_count")
+    )
+    read = f"읽은 기록은 {details['native_live_record_count'] + recovered:,}개입니다."
+    if recovered:
+        read = f"{read[:-1]}(정상 구역 {details['native_live_record_count']:,}개, 그 밖의 자리에서 되찾은 기록 {recovered:,}개)."
+    return (
+        f"{path.name} 이벤트 로그가 잘렸거나 일부가 손상되어 읽지 못한 기록이 있을 수 있습니다. "
+        f"{' '.join(parts) or '파일이 머리글에 적힌 크기보다 짧습니다.'} {read} 이 로그에 어떤 기록이 없다고 판단하지 마세요."
+    )
+
+
 def build_etl_trace_inventory_record(path: Path) -> ArtifactRecord:
     stat_result = path.stat()
     blob = read_prefix(path, ETL_SCAN_LIMIT)
@@ -219,8 +232,7 @@ def build_etl_trace_inventory_record(path: Path) -> ArtifactRecord:
             "source_format": "etl",
             "source_hashes": file_hashes(path),
             "size": stat_result.st_size,
-            "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
-            "timestamp": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
+            **file_modified(path, stat_result).fields("modified_at", "timestamp"),
             "timestamp_source": "etl_file_modified_at",
             "channel_hint": channel_hint_from_path(path),
             "scan_bytes": len(blob),

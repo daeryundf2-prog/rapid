@@ -42,7 +42,10 @@ from rapidtriage.core.run.progress import (
     active_run_progress,
     read_run_progress,
 )
-from tests.test_rapidtriage_run import build_run_fixture
+from tests.test_rapidtriage_run import (
+    build_run_fixture,
+    build_undamaged_run_fixture,
+)
 from tests.test_rapidtriage_run_plan import (
     DEAD_PID,
     control_when_running,
@@ -87,7 +90,7 @@ class ChainedResumeTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name) / "case-root"
         self.root.mkdir()
-        build_run_fixture(self.root)
+        build_undamaged_run_fixture(self.root)
         self.output_dir = Path(self._tmp.name) / "run-out"
 
     def test_cancelled_then_interrupted_resume_then_resume_rebuilds_stage_outputs(self) -> None:

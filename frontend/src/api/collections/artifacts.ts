@@ -149,7 +149,7 @@ async function pageAcrossKinds(
   const rows: RawRow[] = [];
   let total = 0;
   for (const [k, n] of counts) {
-    // Page only readable kinds. Their combined length is a lower bound.
+    // WHY: The readable artifact kinds provide only a lower bound.
     if (n === null) {
       pages.push({ records_status: "missing-output" });
       continue;

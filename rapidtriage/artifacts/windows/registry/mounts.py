@@ -134,7 +134,7 @@ class RegistryCollectionContext:
                 image = image.replace("/", "\\").rstrip("\\").casefold()
                 relative = re.sub(r"^(?:[a-z]:|%systemdrive%)?\\", "", image)
                 if relative and REGISTRY_SID_PATTERN.fullmatch(str(key.name)):
-                    # A basename shared with another directory is not evidence of ownership.
+                    # WHY: Equal basenames in different directories are insufficient evidence of ownership.
                     if sids.setdefault(relative, str(key.name)) != str(key.name):
                         sids[relative] = ""
         finally:

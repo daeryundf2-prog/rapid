@@ -30,6 +30,7 @@ JSON pointer a case bookmark cites, so review marks reach the submission
 
 from __future__ import annotations
 
+import copy
 import json
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -292,8 +293,6 @@ class RunLocatorIndex:
             connection, case_id, outputs, None if compares_rows else output_dir
         )
         self._replaced = frozenset() if compares_rows else replaced
-        self._shown_files: dict[tuple[str, str], list[ShownFile]] = {}
-        self._files_by_path: dict[str, ShownFile] | None = None
         previous_db = outputs.get("previous_case_db")
         if previous_db and not outputs.get("case_db") and not self.confirmed:
             # WHY: A retained review DB describes the previous evidence rows. Its ordinals can now name different files.
@@ -306,6 +305,13 @@ class RunLocatorIndex:
         self._docs_results: list[str] | None = None
         self._docs_candidates: list[str] | None = None
         self._file_candidate_count: int | None = None
+
+    def of_import(self, source_id: int) -> RunLocatorIndex:
+        """The same lookups for the rows of another import of the case."""
+        other = copy.copy(self)
+        other.evidence_source_id = source_id
+        other._first = {}
+        return other
 
     # -- helpers ------------------------------------------------------------
 
@@ -432,47 +438,14 @@ class RunLocatorIndex:
     def resolve(self, collection: str, locator: str, kind: str = "") -> tuple[str, str] | None:
         """Run-output locator -> (target_type, target_id), or None. The id is the one marks of an earlier import use."""
         found = self._resolve(collection, locator, kind)
-        if found is None or not self._same_row(*found, {**dict(zip(("collection", "kind"), normalize_collection(collection, kind))), "locator": locator}):
+        if found is None or not self._same_row({**dict(zip(("collection", "kind"), normalize_collection(collection, kind))), "locator": locator}):
             return None
         return found[0], self.links.named(*found)
 
-    def _same_row(self, target_type: str, row_id: str, location: Mapping[str, object]) -> bool:
+    def _same_row(self, location: Mapping[str, object]) -> bool:
         """Whether the place still shows the evidence of the case DB row: always, unless its output file was replaced."""
         source = location_source(location) if self._replaced else None
-        if source is None or source[0] not in self._replaced:
-            return True
-        # WHY: evidence: a place of a new list names the file of the verdict when path, size, times and digests agree.
-        shown = self._file_at(str(location["locator"]), source[0])
-        if target_type == "file_record":
-            record = "SELECT * FROM file_record WHERE id = ?"
-        elif target_type == "indexed_document":
-            record = "SELECT f.* FROM indexed_document d JOIN file_record f ON f.id = d.file_record_id WHERE d.id = ?"
-        else:
-            return False
-        cursor = self.connection.execute(record, (row_id,))
-        stored = cursor.fetchone()
-        return shown is not None and stored is not None and shown.is_record(dict(zip((column[0] for column in cursor.description), stored)))
-
-    def _file_at(self, locator: str, output: str) -> ShownFile | None:
-        """The file the present file list or document list names at ``locator``."""
-        member = locator.strip("/").partition("/")[0]
-        ordinal = _ordinal(locator, f"/{member}/")
-        if ordinal is None or member not in ("candidates", "inventory"):
-            return None
-        files = self._shown("files", member if output == "files" else "candidates")
-        if output == "files":
-            return files[ordinal] if ordinal < len(files) else None
-        documents = self._shown("docs", member)
-        if ordinal >= len(documents):
-            return None
-        if self._files_by_path is None:
-            self._files_by_path = {file.path: file for file in reversed(files)}
-        return self._files_by_path.get(documents[ordinal].path, documents[ordinal])
-
-    def _shown(self, output: str, member: str) -> list[ShownFile]:
-        if (output, member) not in self._shown_files:
-            self._shown_files[output, member] = [ShownFile.of(row) for row in _stream_rows(_output_path(self.outputs, output), member)]
-        return self._shown_files[output, member]
+        return source is None or source[0] not in self._replaced
 
     def _resolve(self, collection: str, locator: str, kind: str) -> tuple[str, str] | None:
         if collection.strip() == "analysis":
@@ -539,7 +512,7 @@ class RunLocatorIndex:
         location = self._locate(target_type, target_id)
         if location is None or target_type == ANALYSIS_ROW_TARGET:
             return location
-        return location if self._same_row(target_type, str(self._row_id(target_type, target_id)), location) else None
+        return location if self._same_row(location) else None
 
     def _row_id(self, target_type: str, target_id: str) -> int:
         """The row a mark names in the import these places belong to: the linked one, or its own when that import is older."""

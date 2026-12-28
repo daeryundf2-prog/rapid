@@ -95,13 +95,14 @@ def compact_run_progress(progress: Mapping[str, object] | None) -> dict[str, obj
 
 def register_lifecycle_routes(router: APIRouter, store: RunJobStore, run_waits: RunWaits, workspace: CaseWorkspace) -> None:
     """Create, import, list, read, remove, cancel and retry runs."""
-    counted: dict[str, tuple[object, dict[str, int]]] = {}
+    counted: dict[str, tuple[object, str | None, dict[str, int]]] = {}
 
     def problem_counts(job: RunJob) -> dict[str, int]:
-        summary, counts = counted.get(job.run_id, (None, {}))
-        if summary is not job.summary:
+        summary, outcome, counts = counted.get(job.run_id, (None, None, {}))
+        # WHY: provenance: a later run in the folder adds problems to those of the summary.
+        if summary is not job.summary or outcome != job.plan_outcome:
             counts = problem_level_counts(job.summary or {})
-            counted[job.run_id] = (job.summary, counts)
+            counted[job.run_id] = (job.summary, job.plan_outcome, counts)
         return counts
 
     @router.post("/api/runs", status_code=202)

@@ -2,6 +2,7 @@ name: RapidTriage CI
 
 # Actions minutes: macOS bills 10x and one hung macOS job (no timeout) used a whole month of
 # included minutes on 2026-11-30. So: pushes run only for main (PRs run via pull_request, not twice),
+# a merge with exactly the files that passed as a pull request is not checked again (job already-checked),
 # a newer push cancels the older PR run, every job has a timeout, and macOS legs run only on the
 # weekly schedule or a manual dispatch.
 on:
@@ -22,19 +23,38 @@ permissions:
   contents: read
 
 jobs:
-  # WHY: one job per OS/Python leg used to run the whole unittest suite and then every release
-  # evidence step in series (Windows 3.12: 54-57 min, the run's critical path). The suite now runs
-  # in shards (scripts/run-test-shard.py: same discovery, every module in exactly one shard) and the
-  # release checks run beside it; the `test` job below keeps the old check names and fails unless
-  # every shard of its leg reported, passed and together covered the suite.
-  test-shard:
-    name: Python tests (${{ matrix.os }}, ${{ matrix.python-version }}, shard ${{ matrix.shard }})
+  already-checked:
+    # A merge whose files are exactly those of a pull request that passed every check is not checked twice.
+    # Whatever is different, unknown or could not be read leaves `result` empty, and everything below runs.
+    # The frontend checks and the native wheels run for every merge.
+    # Skipped for pull requests, the schedule and manual runs, which always run everything.
+    name: Checked before the merge
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      result: ${{ steps.compare.outputs.result }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Compare the merge with the checked commit
+        id: compare
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/already-checked.py
+
+  test:
+    name: Python test and release checks
+    needs: already-checked
+    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    env:
-      # WHY: shards per OS. Change it together with the exclude list below; a shard index the
-      # matrix drops shows up as a missing shard report in the `test` job.
-      TEST_SHARD_COUNT: ${{ matrix.os == 'windows-latest' && 5 || matrix.os == 'ubuntu-latest' && 2 || 1 }}
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
@@ -42,30 +62,10 @@ jobs:
         python-version:
           - "3.11"
           - "3.12"
-        shard: [1, 2, 3, 4, 5]
-        # WHY: macOS bills 10x per minute (the 2026-11-30 minutes incident), so its weekly leg keeps one shard.
-        exclude:
-          - { os: ubuntu-latest, shard: 3 }
-          - { os: ubuntu-latest, shard: 4 }
-          - { os: ubuntu-latest, shard: 5 }
-          - { os: macos-latest, shard: 2 }
-          - { os: macos-latest, shard: 3 }
-          - { os: macos-latest, shard: 4 }
-          - { os: macos-latest, shard: 5 }
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Temporary files on the workspace drive (Windows)
-        # WHY: on windows-2025 runners TEMP is on C:, where writing many small files measured 2-6x
-        # slower than on D: (https://superci.dev/blog/github-actions-windows-runners); the suite
-        # writes its case directories and artifact fixtures under tempfile. RUNNER_TEMP is on D:.
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
-          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -76,7 +76,9 @@ jobs:
         run: |
           # WHY: pip-audit gates this job; the runner's bundled setuptools (79.x on Python 3.11) carries known advisories.
           python -m pip install -U pip build setuptools
-          python -m pip install -e ".[web,test]"
+          python -m pip install -e ".[web,test,native-e01]"
+          # The tests of E01 damage and stored hashes are skipped without pyewf, so it has to load.
+          python -c "import pyewf; pyewf.handle()"
 
       - name: Build the Rust engines (Windows, Python 3.12)
         # The suite below then runs on the default engines a Windows install gets (auto -> Rust),
@@ -86,12 +88,7 @@ jobs:
         if: matrix.os == 'windows-latest' && matrix.python-version == '3.12'
         run: python scripts/build-native-accel.py --json
 
-      # WHY: the pytest-style test files that `unittest discover` never collects get their own
-      # pytest step (saessak #395). That step must run once per OS/Python leg — only in shard 1
-      # (`if: matrix.shard == 1`) or in release-checks — never `pytest tests` in every shard and
-      # never in the aggregate `test` job, or the leg runs those files several times or not at all.
       - name: Run tests
-        id: tests
         env:
           RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
           RAPIDTRIAGE_REQUIRE_NATIVE_EVTX: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
@@ -99,65 +96,8 @@ jobs:
           RAPIDTRIAGE_REQUIRE_RAPID_NTFS: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
           RAPIDTRIAGE_REQUIRE_RUST_MEMSCAN: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
           RAPIDTRIAGE_REQUIRE_RUST_TEXTDUP: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
-        run: python scripts/run-test-shard.py --shard ${{ matrix.shard }} --of ${{ env.TEST_SHARD_COUNT }} --report shard-reports/shard-${{ matrix.shard }}.json
-
-      - name: Mark the shard report failed when the test step did not succeed
-        # WHY: the report is written in runTests' finally, before interpreter teardown; a crash or
-        # timeout after it leaves an ok:true report, which the `test` job would otherwise accept.
-        if: ${{ !cancelled() && steps.tests.outcome != 'success' }}
-        run: python scripts/run-test-shard.py --mark-failed shard-reports/shard-${{ matrix.shard }}.json
-
-      - name: Upload the shard report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: python-leg-${{ matrix.os }}-py${{ matrix.python-version }}-shard-${{ matrix.shard }}
-          path: shard-reports/shard-${{ matrix.shard }}.json
-          if-no-files-found: ignore
-          retention-days: 7
-          overwrite: true
-
-  release-checks:
-    name: Release checks (${{ matrix.os }}, ${{ matrix.python-version }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
-        python-version:
-          - "3.11"
-          - "3.12"
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Temporary files on the workspace drive (Windows)
-        # WHY: same C: versus D: small-file cost as in test-shard; the validation and benchmark
-        # packages write their evidence fixtures under tempfile.
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
-          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-
-      - name: Install package
-        run: |
-          # WHY: pip-audit gates this job; the runner's bundled setuptools (79.x on Python 3.11) carries known advisories.
-          python -m pip install -U pip build setuptools
-          python -m pip install -e ".[web,test]"
-
-      - name: Build the Rust engines (Windows, Python 3.12)
-        # The doctor report, validation package and benchmark below then see the engines a
-        # Windows install gets, as they did when this job also ran the suite.
-        if: matrix.os == 'windows-latest' && matrix.python-version == '3.12'
-        run: python scripts/build-native-accel.py --json
+        # Both kinds of tests: functions written for pytest never ran under `unittest discover`.
+        run: python scripts/run-tests.py
 
       - name: Show the engines doctor reports
         run: python -m rapidtriage doctor --no-write-probe
@@ -167,17 +107,17 @@ jobs:
 
       - name: Static analysis
         run: |
-          python -m ruff check rapidtriage tests scripts
+          python -m ruff check rapidtriage tests scripts .github/scripts
           # 텍스트 파일을 encoding 없이 여는 것을 거부한다. 리눅스에서는 UTF-8 이
           # 기본이라 통과하고 윈도우에서만 cp949 로 읽혀 한글이 조용히 깨진다 —
           # 포렌식 결과가 틀리는데 예외도 경고도 없다. preview 규칙이라 따로 부른다
           # (preview 를 통째로 켜면 관련 없는 수백 건이 따라온다).
-          python -m ruff check rapidtriage tests scripts --select PLW1514 --preview
+          python -m ruff check rapidtriage tests scripts .github/scripts --select PLW1514 --preview
           # ruff 는 받는 쪽이 Path 임을 알아볼 때만 잡는다. (a / b).read_text() 처럼
           # 괄호 식 위에서 부르면 놓친다 — 윈도우 CI 를 떨어뜨린 바로 그 모양이라
           # 받는 쪽을 보지 않는 검사를 함께 둔다.
           python -m unittest tests.test_text_encoding_is_explicit
-          python -m vulture rapidtriage tests scripts --min-confidence 80
+          python -m vulture rapidtriage tests scripts .github/scripts --min-confidence 80
 
       - name: Audit Python dependencies
         # Gate: fails the job when an installed dependency has a known
@@ -208,55 +148,8 @@ jobs:
       - name: Verify release evidence
         run: python scripts/verify-release-evidence.py --release-dir release-ci --validation-dir release-validation-ci --benchmark-dir release-benchmark-ci --minimum-smoke-count 0 --output-dir release-evidence-ci
 
-      - name: Record that this leg's release checks passed
-        shell: bash
-        run: mkdir -p release-marker && date -u +%Y-%m-%dT%H:%M:%SZ > release-marker/release-checks-passed
-
-      - name: Upload the release checks marker
-        uses: actions/upload-artifact@v4
-        with:
-          name: python-leg-${{ matrix.os }}-py${{ matrix.python-version }}-release
-          path: release-marker/
-          retention-days: 7
-          overwrite: true
-
-  test:
-    # WHY: the check names branch protection and PROJECT_STATUS.md count stay
-    # "Python test and release checks (<os>, <python>)"; each leg verifies its own shard reports
-    # (all of 1..N present, passed, every module exactly once) and its release checks marker.
-    name: Python test and release checks
-    needs: [test-shard, release-checks]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
-        python-version:
-          - "3.11"
-          - "3.12"
-
-    steps:
-      - name: Checkout the shard checker
-        uses: actions/checkout@v4
-        with:
-          sparse-checkout: scripts/run-test-shard.py
-          sparse-checkout-cone-mode: false
-
-      - name: Download this leg's shard reports and release checks marker
-        uses: actions/download-artifact@v4
-        with:
-          pattern: python-leg-${{ matrix.os }}-py${{ matrix.python-version }}-*
-          path: leg
-          merge-multiple: true
-
-      - name: Verify every shard ran and passed, and the release checks passed
-        run: |
-          python3 scripts/run-test-shard.py --verify leg
-          test -f leg/release-checks-passed || { echo "the release checks of this leg did not pass"; exit 1; }
-
   frontend:
+    # Never left out: its garden checks compare with the commit before, which main and the pull request may not share.
     name: Frontend checks
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -328,6 +221,8 @@ jobs:
 
   contract-drift:
     name: Vendored contract drift check
+    needs: already-checked
+    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -344,8 +239,29 @@ jobs:
         # drift from the sha256 pinned in contracts/PIN.json.
         run: python scripts/check-contract-drift.py
 
+      - name: Name the files that this run checks
+        # A pull request is checked as merged into the main of this moment. The job already-checked compares the tree
+        # of that merge with the one that main gets later, so files that were not checked are never taken for checked.
+        id: files
+        if: github.event_name == 'pull_request'
+        run: |
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          echo "$tree" > checked-tree.txt
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the name with the run
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: checked-tree-${{ steps.files.outputs.tree }}
+          path: checked-tree.txt
+          if-no-files-found: error
+          overwrite: true
+
   rust-worker:
     name: Rust worker checks
+    needs: already-checked
+    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -392,6 +308,8 @@ jobs:
     # build the PyO3 extension per OS and require zero row differences
     # against the Python decoder.
     name: Rust EVTX engine (${{ matrix.os }})
+    needs: already-checked
+    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
@@ -443,6 +361,8 @@ jobs:
 
   rust-indicators:
     name: Rust indicator differential (${{ matrix.os }})
+    needs: already-checked
+    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
@@ -476,6 +396,8 @@ jobs:
     # PyO3 extension build, the Python-vs-Rust differential suite (zero differences required),
     # the existing registry suites re-run on the Rust engine, and a benchmark smoke.
     name: Rust registry engine (${{ matrix.os }})
+    needs: already-checked
+    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
@@ -537,6 +459,8 @@ jobs:
     # (raw everywhere, a multi-segment E01 where ewfacquire exists), the existing E01 suite on the
     # Rust engine, and a benchmark smoke.
     name: Rust E01 extract engine (${{ matrix.os }})
+    needs: already-checked
+    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
@@ -605,6 +529,8 @@ jobs:
     # failure fallback; zero differences and no panic required), the residue suites on the Rust
     # engine, and a benchmark smoke.
     name: Rust memory residue scan (${{ matrix.os }})
+    needs: already-checked
+    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
@@ -672,6 +598,8 @@ jobs:
     # difflib and the Python reference (20,000 fuzzed pairs, pairs and budget accounting, whole-stage
     # rows byte-identical), the files suite on the Rust engine, and a benchmark smoke.
     name: Rust near-duplicate text (${{ matrix.os }})
+    needs: already-checked
+    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -733,6 +661,7 @@ jobs:
     # every one must load and be the default engine (RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES=1). The
     # wheels are uploaded for `scripts/install-native-engines.py --wheel` (start-rapidtriage
     # -NativeWheel / --native-wheel) on machines without a Rust toolchain.
+    # Also on main when the other jobs are left out: the bundle takes its wheel from the run of the released commit.
     name: Native wheel (${{ matrix.os }}, Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60

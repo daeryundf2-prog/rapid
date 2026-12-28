@@ -247,7 +247,7 @@ class CrossMatch(Rule):
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         linked: set[str] = set()
         for ref, vsn, target in self.shortcuts:
-            # An event without a serial number contradicts no device.
+            # WHY: An event without a serial number supplies no evidence against a device.
             serials = self.usb_vsns.get(vsn, set())
             serials = serials - {""} or serials
             if len(serials) == 1:

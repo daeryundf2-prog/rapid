@@ -22,6 +22,7 @@ from ..json_stream import RowSpool, update_rows
 from ..models import FileCandidate
 from ..provider_progress import StageCancelled, stage_tick
 from ..read_ahead import read_ahead
+from ..unread_evidence import note_unread
 from .categories import (
     _KNOWN_CATEGORY_EXTENSIONS,
     CATEGORY_MAGIC_HEADER_BYTES,
@@ -185,6 +186,7 @@ def scan_file_head(path: Path, name: str, extension: str) -> tuple[str | None, S
         # produced, with the profile counters base kept. An open that failed outright needs no
         # probe re-read: base's probe would have failed the same way and returned its silent
         # ``None``, so one failed attempt stays base's count instead of two (review P2-2).
+        note_unread(path, exc)
         magic_id = probe_category_magic(path, extension) if opened and magic_window else None
         scan = signature_scan_from_head(name, extension, b"", read_error=exc.__class__.__name__ if signature_bytes else "")
         return magic_id, scan._replace(unopened=not _has_no_copy(exc))
@@ -256,6 +258,8 @@ def apply_file_signature_profile(
         except OSError as exc:
             unread = signature_scan_from_head(name, extension, b"", read_error=exc.__class__.__name__)
             # WHY: evidence known from a listing alone (a deleted file, a name too long to write out) has no copy to open.
+            if not _has_no_copy(exc):
+                note_unread(path_text, exc)
             return unread._replace(unopened=not _has_no_copy(exc))
         except StageCancelled:
             return None
@@ -293,14 +297,20 @@ def apply_file_signature_profile(
         return {**signature_scan_from_head("", "", b"").signature, "status": "not-checked-cancelled",
                 "expected": sorted(rules["expected"].get(extension, set()))}
 
-    def record_mismatch(path_text: str, name: str, extension: str, size: object, modified_at: object, signature: Mapping[str, object]) -> None:
+    def listed_time(row: Mapping[str, object]) -> dict[str, object]:
+        """The modification time as the row of the file gives it: the one of the evidence, else that of the copy."""
+        recorded = row.get("fs_modified_at")
+        zone = {"modified_at_timezone": row["fs_timezone"]} if recorded and row.get("fs_timezone") else {}
+        return {"modified_at": recorded or row.get("source_file_mtime"), "modified_at_origin": row.get("modified_at_origin"), **zone}
+
+    def record_mismatch(path_text: str, name: str, extension: str, size: object, modified: Mapping[str, object], signature: Mapping[str, object]) -> None:
         mismatch_candidates.append(
             {
                 "path": path_text,
                 "name": name,
                 "extension": extension,
                 "size": size,
-                "modified_at": modified_at,
+                **modified,
                 "expected": signature.get("expected"),
                 "detected": signature.get("detected"),
                 "mismatch_direction": signature.get("mismatch_direction"),
@@ -321,7 +331,7 @@ def apply_file_signature_profile(
         signature = tally(outcome, candidate.path, candidate.extension)
         payload["file_signature"] = signature
         if signature and signature.get("mismatch"):
-            record_mismatch(candidate.path, candidate.name, candidate.extension, candidate.size, candidate.modified_at, signature)
+            record_mismatch(candidate.path, candidate.name, candidate.extension, candidate.size, listed_time(payload), signature)
 
     def inventory_target(record: Mapping[str, object]) -> tuple[str, str, str]:
         path_text = str(record.get("path") or "")
@@ -336,7 +346,7 @@ def apply_file_signature_profile(
                 record["file_signature"] = signature
             if signature and signature.get("mismatch"):
                 counts["inventory_mismatch"] += 1
-                record_mismatch(path_text, name, extension, record.get("size"), record.get("source_file_mtime") or record.get("fs_modified_at"), signature)
+                record_mismatch(path_text, name, extension, record.get("size"), listed_time(record), signature)
             yield record
 
     if inventory is not None:

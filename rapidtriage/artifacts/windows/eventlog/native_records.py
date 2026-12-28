@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ....core.models import ArtifactRecord
+from ....core.unread_evidence import note_damaged_start
 from ..._coverage import unreadable_path_record
 from ..._shared import (
     counter_items,
@@ -45,6 +46,7 @@ from .constants import (
     EVENTLOG_TRIAGE_PIVOT_KEYS,
     EVTX_CHUNK_SIZE,
     EVTX_FILE_HEADER_SIZE,
+    EVTX_FILE_SIGNATURE,
     EVTX_NATIVE_PARSER,
     EVTX_RECORD_HEADER_SIZE,
     EVTX_RECORD_STATE_INACTIVE,
@@ -75,6 +77,8 @@ from .evtx_profiles import (
 from .evtx_regions import (
     EvtxRecordSlot,
     NativeEvtxRecordCandidate,
+    blob_startswith,
+    evtx_chunk_record_count,
     iter_evtx_chunk_record_slots,
     iter_evtx_record_candidates,
     iter_native_evtx_regions,
@@ -160,6 +164,8 @@ def collect_native_evtx_events(
     counters = stats if stats is not None else {}
     try:
         with open_evtx_binary_view(path) as blob:
+            if not blob_startswith(blob, EVTX_FILE_SIGNATURE):
+                note_damaged_start(path)
             source_hashes = file_hashes(path)
             file_header = native_evtx_file_header(blob)
             if file_header["signature_valid"]:
@@ -262,12 +268,22 @@ def _native_chunk_rows(
         if native_decoder is not None
         else EvtxChunkDecoder(chunk)
     )
+    live_records = 0
+    undecoded_before = context.counters.get("decode_error_count", 0)
     for slot in iter_evtx_chunk_record_slots(chunk, active=active):
+        live_records += slot.state == EVTX_RECORD_STATE_LIVE
         record = _native_slot_row(
             context, slot, chunk=chunk, chunk_offset=chunk_offset, chunk_header=chunk_header, chunk_active=active, decoder=decoder
         )
         if record is not None:
             yield record
+    if active:
+        context.bump("missing_record_count", max(0, evtx_chunk_record_count(chunk_header) - live_records))
+        # WHY: format: the header of a chunk holds the CRC32 of its records; a cut chunk is counted as such above.
+        if len(chunk) == EVTX_CHUNK_SIZE and chunk_header["events_checksum"] not in (0, chunk_header["computed_records_crc32"]):
+            context.bump("damaged_chunk_count")
+            context.bump("damaged_chunk_record_count", live_records)
+            context.bump("undecoded_damaged_record_count", context.counters.get("decode_error_count", 0) - undecoded_before)
     context.bump("template_parse_count", decoder.template_parse_count)
     if isinstance(decoder, NativeEvtxChunkDecoder) and decoder.used_python:
         count_python_fallback(context.counters, decoder, chunk_index=chunk_index, chunk_offset=chunk_offset)
@@ -842,8 +858,7 @@ def _next_record_sequence(context: NativeEvtxFileContext, record_id: int, record
     return sequence
 
 
-# Optional metadata may be absent on a healthy record. EventData still belongs
-# in binxml_event_data_fields even when its name overlaps a projection field.
+# WHY: Optional EVTX metadata can be absent. Preserve EventData even when a projection uses the same name.
 _RESERVED_ROW_KEYS = frozenset(EVENTLOG_TRIAGE_IDENTITY_KEYS + EVENTLOG_TRIAGE_PIVOT_KEYS)
 
 

@@ -41,7 +41,6 @@ def record_run_checkpoint(
     path: Path,
     *,
     reused: bool,
-    delta_merged: bool = False,
     plan_status: str | None = None,
     plan_reason: str | None = None,
 ) -> None:
@@ -49,8 +48,7 @@ def record_run_checkpoint(
     records a run-plan cancel or skip, which ``--resume`` never reuses."""
     record = {
         "stage": stage,
-        "status": plan_status or ("delta-merged" if delta_merged else ("reused" if reused else "completed")),
-        "delta_merged": delta_merged,
+        "status": plan_status or ("reused" if reused else "completed"),
         "output": str(path),
         "exists": path.is_file(),
         "size_bytes": path.stat().st_size if path.is_file() else None,

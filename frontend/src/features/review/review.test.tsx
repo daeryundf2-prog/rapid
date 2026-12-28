@@ -7,7 +7,7 @@ import type { CaseTag } from "../../api/reviewTools";
 import { NO_RUN_REASON } from "../../commands/reasons";
 import { getCommand, registerCommands, resetCommandRegistry, runCommand } from "../../commands/registry";
 import { reviewCommands, tagKeyLabel } from "../../commands/review";
-import { NO_ROW_REASON } from "../../commands/verdict";
+import { NO_LIST_REASON } from "../../commands/verdict";
 import type { GridRow } from "../../contracts/collection";
 import type { ViewerTarget } from "../../contracts/viewer";
 import { dispatchShortcut } from "../../shortcuts";
@@ -34,6 +34,7 @@ import {
   propagateTagsByHash,
   propagationRows,
 } from "./gridTools";
+import { listRow } from "./listedRow.testSupport";
 import { visibleTagNodes } from "./ReviewTagNodes";
 import { registerRowSource, resetRowSources } from "./rowSource";
 import { TagManagerDialog } from "./TagManagerDialog";
@@ -212,7 +213,7 @@ describe("digit tag keys", () => {
       }),
     );
     useAppStore.getState().navigate({ runId: "r1", collection: "files" });
-    useAppStore.getState().setViewerTarget(target("/candidates/2"));
+    listRow(makeRow(makeRef("files", "/candidates/2"), { title: "file2.jpg" }));
     await loadCaseTags("r1");
     const row = document.createElement("div");
     row.setAttribute("role", "row");
@@ -241,10 +242,7 @@ describe("digit tag keys", () => {
       }),
     );
     useAppStore.getState().navigate({ runId: "r1", collection: "files" });
-    useAppStore.getState().setViewerTarget(target("/candidates/2"));
-    useAppStore.setState({
-      viewerRow: makeRow(makeRef("files", "/candidates/2"), { title: "file2.jpg", tags: ["dlp"] }),
-    });
+    listRow(makeRow(makeRef("files", "/candidates/2"), { title: "file2.jpg", tags: ["dlp"] }));
     expect(await runCommand("review.tagKey.7")).toEqual({ ok: true });
     expect(calls.find((c) => c.url === "/api/case-db/review-batch")?.body).toMatchObject({
       remove_tag_ids: [20],
@@ -255,8 +253,8 @@ describe("digit tag keys", () => {
   it("an unbound digit says why; without a case DB 1–5 still mean 우선순위 n", async () => {
     mockFetch(caseRoutes([...SYSTEM]));
     useAppStore.getState().navigate({ runId: "r1", collection: "files" });
-    expect(await runCommand("review.tagKey.6")).toEqual({ ok: false, reason: NO_ROW_REASON });
-    useAppStore.getState().setViewerTarget(target("/candidates/2"));
+    expect(await runCommand("review.tagKey.6")).toEqual({ ok: false, reason: NO_LIST_REASON });
+    listRow(makeRow(makeRef("files", "/candidates/2"), { title: "file2.jpg" }));
     await loadCaseTags("r1");
     expect(await runCommand("review.tagKey.6")).toEqual({ ok: false, reason: unboundKeyReason(6) });
 
@@ -321,7 +319,7 @@ describe("같은 해시 행에 태그 전파", () => {
       title: "a.jpg",
       tags: ["같은 사진", "북마크"],
     });
-    registerRowSource({ getSelectedRows: () => [selected] });
+    registerRowSource({ getFocusedRow: () => undefined, getSelectedRows: () => [selected] });
     expect(getCommand(PROPAGATE_COMMAND)?.disabledReason?.({ runId: "r1" } as never)).toBeUndefined();
     expect(await runCommand(PROPAGATE_COMMAND)).toEqual({ ok: true });
     expect(batches(calls)[0]).toMatchObject({
@@ -347,6 +345,7 @@ describe("같은 해시 행에 태그 전파", () => {
     useAppStore.getState().navigate({ runId: "r1", collection: "files" });
     // The grid selection is another row: the viewer menu must not touch it.
     registerRowSource({
+      getFocusedRow: () => undefined,
       getSelectedRows: () => [
         makeRow(makeRef("files", "/candidates/9"), { title: "z.jpg", tags: ["같은 사진"] }),
       ],
@@ -379,7 +378,7 @@ describe("같은 해시 행에 태그 전파", () => {
     });
   });
 
-  it("is a shell command: works with no grid mounted (썸네일 보기) on the viewer row, and says why when it cannot", async () => {
+  it("is a shell command: works in 썸네일 보기 on the highlighted picture, and says why when it cannot", async () => {
     const { calls } = mockFetch(
       caseRoutes([...SYSTEM, tag({ id: 40, name: "같은 사진" })], {
         "POST /api/case-db/review-batch": PROPAGATED,
@@ -391,11 +390,9 @@ describe("같은 해시 행에 태그 전파", () => {
     expect(command?.disabledReason?.({ runId: null } as never)).toBe(NO_RUN_REASON);
     expect(command?.disabledReason?.(ctx)).toBe(NO_PROPAGATE_ROW);
     useAppStore.getState().navigate({ runId: "r1", collection: "files", view: "thumbnails" });
-    useAppStore.getState().setViewerTarget(target("/candidates/5"));
+    const list = listRow(makeRow(makeRef("files", "/candidates/5"), { title: "file5.jpg" }));
     expect(command?.disabledReason?.(ctx)).toBe(NO_TAGS_TO_PROPAGATE);
-    useAppStore.setState({
-      viewerRow: makeRow(makeRef("files", "/candidates/5"), { title: "file5.jpg", tags: ["같은 사진"] }),
-    });
+    list.show(makeRow(makeRef("files", "/candidates/5"), { title: "file5.jpg", tags: ["같은 사진"] }));
     expect(command?.disabledReason?.(ctx)).toBeUndefined();
     expect(await runCommand(PROPAGATE_COMMAND)).toEqual({ ok: true });
     expect(batches(calls)[0]).toMatchObject({ targets: [{ collection: "files", locator: "/candidates/5" }] });
@@ -445,15 +442,8 @@ describe("digit tag keys: no race, palette labels", () => {
       }),
     );
     useAppStore.getState().navigate({ runId: "r1", collection: "files" });
-    useAppStore.getState().setViewerTarget(target("/candidates/2"));
     const shown = makeRow(makeRef("files", "/candidates/2"), { title: "file2.jpg", tags: [] });
-    useAppStore.setState({ viewerRow: shown });
-    let gridRow: GridRow = shown;
-    const patchRows = vi.fn((keys: string[], patch: (row: GridRow) => GridRow) => {
-      if (keys.includes(gridRow.rowKey)) gridRow = patch(gridRow);
-      return () => {};
-    });
-    registerRowSource({ getSelectedRows: () => [], patchRows });
+    const list = listRow(shown);
     await loadCaseTags("r1");
     // Two presses before the refetch: one POST (add), the second is dropped.
     await Promise.all([runCommand("review.tagKey.7"), runCommand("review.tagKey.7")]);
@@ -461,13 +451,13 @@ describe("digit tag keys: no race, palette labels", () => {
     expect(batches(calls)[0]).toMatchObject({ tag_ids: [20] });
     // The tags on screen follow at once (viewer row + the list's cached row), before any refetch.
     expect(useAppStore.getState().viewerRow?.tags).toEqual(["DLP"]);
-    expect(gridRow.tags).toEqual(["DLP"]);
+    expect(list.row().tags).toEqual(["DLP"]);
     // So the next press takes it off.
     expect(await runCommand("review.tagKey.7")).toEqual({ ok: true });
     expect(batches(calls)[1]).toMatchObject({ remove_tag_ids: [20] });
     expect(useAppStore.getState().viewerRow?.tags).toEqual([]);
     // After a refetch that brings the row back with the tag, the key removes it again.
-    useAppStore.setState({ viewerRow: { ...shown, tags: ["dlp"] } });
+    list.show({ ...shown, tags: ["dlp"] });
     await runCommand("review.tagKey.7");
     expect(batches(calls)[2]).toMatchObject({ remove_tag_ids: [20] });
   });
@@ -482,10 +472,7 @@ describe("digit tag keys: no race, palette labels", () => {
       }),
     );
     useAppStore.getState().navigate({ runId: "r1", collection: "files" });
-    useAppStore.getState().setViewerTarget(target("/candidates/2"));
-    useAppStore.setState({
-      viewerRow: makeRow(makeRef("files", "/candidates/2"), { title: "file2.jpg", tags: [] }),
-    });
+    listRow(makeRow(makeRef("files", "/candidates/2"), { title: "file2.jpg", tags: [] }));
     await loadCaseTags("r1");
     void runCommand("review.tagKey.7");
     await waitFor(() => expect(useAppStore.getState().viewerRow?.tags).toEqual(["DLP"]));
@@ -588,7 +575,7 @@ describe("media blur, CSV notice, tag nodes", () => {
     );
     if (!shown || !hidden) throw new Error("two rows expected");
     const isShown = (key: string) => key === shown.rowKey;
-    registerRowSource({ getSelectedRows: () => [shown, hidden], isShown });
+    registerRowSource({ getFocusedRow: () => undefined, getSelectedRows: () => [shown, hidden], isShown });
     expect(propagationRows("selection")).toEqual([shown]);
     const none = gridHost([hidden], { getSelectedRows: () => [hidden], isShown });
     expect(csvReason(none)).toContain("지금 목록에 보이지 않습니다");

@@ -21,11 +21,19 @@ export interface RunFailure {
   action: string;
 }
 
+/** WHY: provenance: a later run stopped or is at work in the folder of such a finished run, or the folder cannot be read now. */
+const RERUN_OUTCOMES: ReadonlySet<string> = new Set(["rerun-stopped", "rerun-running", "state-unknown"]);
+
+export function isRerun(run: { status?: unknown; plan_outcome?: string | null }): boolean {
+  return normalizeRunStatus(run.status) === "completed" && RERUN_OUTCOMES.has(run.plan_outcome ?? "");
+}
+
 // WHY: a run that ended without one of its stages lacks that stage's artifacts, so it never reads as 완료.
 export function shownRunStatus(run: { status?: unknown; plan_outcome?: string | null }): string {
   const status = normalizeRunStatus(run.status);
   const outcome = normalizeRunStatus(run.plan_outcome);
   if (status !== "completed" || outcome === "" || outcome === "complete") return status;
+  if (isRerun(run)) return outcome;
   return outcome === "cancelled" ? "cancelled" : "partial";
 }
 
@@ -58,6 +66,8 @@ export interface RunListItem {
   retry_of_run_id?: string | null;
   direct_read?: DirectReadStats | null;
   plan_outcome?: string | null;
+  /** WHY: schema: true when `source.file_times` of the summary says that the rows hold the file times of the evidence. */
+  file_times_recorded?: boolean;
   failure?: RunFailure | null;
   // WHY: `error` is the recorded exception text, often English; evidence for support, never the message shown.
   error?: string | null;

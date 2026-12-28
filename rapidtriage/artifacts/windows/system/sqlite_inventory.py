@@ -11,6 +11,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from ....core.sqlite_snapshot import sqlite_snapshot_reference
+from ....core.unread_evidence import note_zeroed_start
 from ..._markup import strip_certain_tags
 from ..._shared import mapping_field, read_prefix
 from ..common import open_sqlite_snapshot
@@ -45,6 +46,8 @@ def sqlite_schema_inventory(
     }
     if read_prefix(path, 16) != b"SQLite format 3\x00":
         inventory["open_status"] = "not-sqlite-header"
+        # WHY: format: newer versions of Windows encrypt the Recall database.
+        note_zeroed_start(path)
         return inventory
     provenance: dict[str, object] = {}
     try:

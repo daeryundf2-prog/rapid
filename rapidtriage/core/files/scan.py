@@ -9,12 +9,14 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import partial
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, NamedTuple
 
 from .. import collection_index
+from ..collection_scope import current_scope
+from ..collector_errors import REASON_LABELS_KO, classify_collector_error
 from ..extraction_failures import (
     CONTENT_LOST_STATUSES,
-    CONTENT_REUSED,
     DELETED_SWEEP_DIR,
     NATIVE_ADS_SOURCE_ID,
     PATH_COMPLETE,
@@ -25,14 +27,9 @@ from ..extraction_failures import (
     iso_to_epoch,
     iter_extraction_sidecar_files,
     iter_fat_entries,
-    load_deleted_listing,
-    load_extraction_inode_index,
-    load_fat_listing,
     load_incomplete_copy_index,
     normalize_relative_key,
-    open_existing_listing,
 )
-from ..extraction_failures.stage_files import RAW_IMAGE_STAGE_STATUS_NAME
 from ..hash_cache import (
     HASH_CACHE_GAP_ID,
     build_hash_cache_manifest,
@@ -40,26 +37,22 @@ from ..hash_cache import (
 )
 from ..input_root import InputRoot, resolve_input_root
 from ..json_stream import RowSpool, update_rows
+from ..link_safe_walk import is_system_only_folder, note_unopened_folder
 from ..models import FileCandidate
 from ..provider_progress import stage_tick
 from ..read_ahead import read_ahead
 from ..recovery import count_candidate_kinds
 from ..rules import RuleSet, annotate_files_payload
+from ..unread_evidence import watching
 from .candidates import (
     TIME_ORIGIN_ACQUISITION_COPY,
-    apply_deleted_file,
-    apply_existing_file,
-    apply_fat_entry,
     apply_incomplete_copy,
-    apply_listing_times,
     build_fat_lost_candidate,
     build_file_candidate,
     build_sidecar_file_candidate,
     build_unwritten_deleted_candidate,
     file_inventory_record,
     file_time_origin_for_input_kind,
-    load_listing_time_index,
-    mark_unlisted_deleted_file,
     sync_deletion_state,
 )
 from .categories import (
@@ -80,6 +73,7 @@ from .duplicate_report import (
     build_duplicate_content_manifest,
     duplicate_detection_assessment,
 )
+from .extraction_records import ExtractionRecords
 from .known_good import (
     DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
     DENISTING_GAP_ID,
@@ -107,7 +101,8 @@ from .text_duplicates import (
 )
 
 EXCLUSION_CATEGORY_NOT_SELECTED = "category-not-selected"
-MAX_UNREAD_PATHS = 200
+UNOPENED_FOLDERS_LISTED = 20
+UNREAD_FILES_LISTED = 200
 EXCLUSION_FILE_UNREADABLE = "file-unreadable"
 INVENTORY_NOTE = (
     "선택되지 않은 범주(기타 포함)의 파일도 경로·크기·시각·범주·속성만 inventory에 기록합니다 "
@@ -167,23 +162,26 @@ def run_files_scan(
         and not known_good_feed_records
     )
     signature_sink: dict[str, SignatureScan] | None = {} if single_open_scan else None
-    candidates, scanned_files = scan_file_candidates(
-        input_root.root_path,
-        categories=selected_categories,
-        name_contains=normalized_name_filters,
-        path_contains=normalized_path_filters,
-        extensions=normalized_extensions,
-        modified_after=modified_after_dt,
-        modified_before=modified_before_dt,
-        limit=limit,
-        time_origin=time_origin,
-        exclusions=exclusions,
-        inventory=inventory,
-        signature_sink=signature_sink,
-        keep_deleted_files=keep_deleted_files,
-        report_root=report_root,
-    )
+    with watching(input_root.root_path, opened=False) as watch:
+        candidates, scanned_files = scan_file_candidates(
+            input_root.root_path,
+            categories=selected_categories,
+            name_contains=normalized_name_filters,
+            path_contains=normalized_path_filters,
+            extensions=normalized_extensions,
+            modified_after=modified_after_dt,
+            modified_before=modified_before_dt,
+            limit=limit,
+            time_origin=time_origin,
+            exclusions=exclusions,
+            inventory=inventory,
+            signature_sink=signature_sink,
+            report_root=report_root,
+            keep_deleted_files=keep_deleted_files,
+        )
+    refused = watch.refused()
 
+    unopened = exclusions.pop("unopened_folders", {})
     known_good_index = load_known_good_hash_feeds(known_good_hash_feeds or [], archived=known_good_feed_records)
     known_good_result = apply_known_good_hash_profile(
         candidates,
@@ -203,22 +201,23 @@ def run_files_scan(
     )
     computed_hashes: dict[str, dict[str, str]] = {}
     computed_stats: dict[str, os.stat_result] = {}
-    signature_result = apply_file_signature_profile(
-        visible_candidates,
-        candidate_payloads,
-        inventory=inventory,
-        hash_targets=duplicate_hash_targets(visible_candidates) if combined_hashes else None,
-        hashes_out=computed_hashes if combined_hashes else None,
-        hash_stats_out=computed_stats if combined_hashes else None,
-        precomputed=signature_sink,
-    )
+    with watching(input_root.root_path, opened=False) as watch:
+        signature_result = apply_file_signature_profile(
+            visible_candidates,
+            candidate_payloads,
+            inventory=inventory,
+            hash_targets=duplicate_hash_targets(visible_candidates) if combined_hashes else None,
+            hashes_out=computed_hashes if combined_hashes else None,
+            hash_stats_out=computed_stats if combined_hashes else None,
+            precomputed=signature_sink,
+        )
+    refused.update(watch.refused())
     signature_profile = signature_result["profile"]
 
     duplicates = _find_duplicates(
         visible_candidates,
         candidate_payloads,
         exclusions,
-        report_root=report_root,
         hashes=computed_hashes if combined_hashes else None,
         hash_stats=computed_stats if combined_hashes else None,
     )
@@ -290,6 +289,15 @@ def run_files_scan(
         "fuzzy_text_duplicate_groups": duplicates.text_groups,
         "candidates": candidate_payloads,
     }
+    if refused:
+        payload["summary"]["unread_files"] = {
+            "count": len(refused),
+            "listed": [
+                {"path": path, "reason": REASON_LABELS_KO[classify_collector_error(exc)]} for path, exc in list(refused.items())[:UNREAD_FILES_LISTED]
+            ],
+        }
+    if unopened := unopened_folders(unopened):
+        payload["summary"]["unopened_folders"] = unopened
     if not change_check_complete:
         payload["summary"]["change_check_complete"] = False
     if inventory is not None:
@@ -297,6 +305,23 @@ def run_files_scan(
     if rule_set is not None:
         annotate_files_payload(payload, rule_set)
     return payload
+
+
+def unopened_folders(found: Mapping[str, str] = MappingProxyType({})) -> dict[str, object]:
+    """The folders that this scan, or an earlier walk of the same run, could not list: their number and the first ones."""
+    scope = current_scope()
+    if scope is not None:
+        with scope.lock:
+            found = {**scope.unopened_folders, **found}
+    system = sorted(folder for folder in found if is_system_only_folder(folder))
+    others = sorted(set(found) - set(system))
+    if not found:
+        return {}
+    return {
+        "count": len(others),
+        "listed": [{"path": folder, "reason": found[folder]} for folder in others[:UNOPENED_FOLDERS_LISTED]],
+        "system_only": system,
+    }
 
 
 class _Duplicates(NamedTuple):
@@ -313,7 +338,6 @@ def _find_duplicates(
     candidate_payloads: Sequence[dict[str, object]],
     exclusions: Mapping[str, object],
     *,
-    report_root: Path | None,
     hashes: dict[str, dict[str, str]] | None,
     hash_stats: dict[str, os.stat_result] | None,
 ) -> _Duplicates:
@@ -322,7 +346,7 @@ def _find_duplicates(
     fuzzy_stats: dict[str, object] = {}
     hashes_by_path: dict[str, dict[str, str]] = {}
     duplicate_groups = build_duplicate_content_groups(
-        visible_candidates, stats=duplicate_stats, hashes_by_path=hashes_by_path, report_root=report_root,
+        visible_candidates, stats=duplicate_stats, hashes_by_path=hashes_by_path,
         precomputed_hashes=hashes,
         precomputed_stats=hash_stats,
     )
@@ -336,7 +360,7 @@ def _find_duplicates(
     # WHY: On resume, a reused row whose bytes were unread or skipped at the cap could still match new text.
     text_status: dict[str, str] = {}
     fuzzy_text_groups = build_fuzzy_text_duplicate_groups(
-        visible_candidates, stats=fuzzy_stats, text_status=text_status, report_root=report_root,
+        visible_candidates, stats=fuzzy_stats, text_status=text_status,
     )
     for row in candidate_payloads:
         row["fuzzy_text_eligibility"] = text_status.get(row["path"], "ineligible")
@@ -443,7 +467,7 @@ def _add_unopened_files(exclusions: dict[str, Any], unopened: Sequence[str]) -> 
     """Count and name the listed files whose content did not open, beside the folders the walk could not open."""
     if unopened:
         exclusions["reasons"][EXCLUSION_FILE_UNREADABLE] = len(unopened)
-        exclusions["unread_paths"] = [*exclusions.get("unread_paths", ()), *unopened][:MAX_UNREAD_PATHS]
+        exclusions["unread_paths"] = [*exclusions.get("unread_paths", ()), *unopened][:UNREAD_FILES_LISTED]
 
 
 def _mark_changed_rows(candidates: list[dict[str, object]], inventory: list[dict[str, object]] | RowSpool | None) -> bool:
@@ -548,7 +572,7 @@ def scan_file_candidates(
     try:
         walk.scan_tree()
     finally:
-        walk.existing_listing.close()
+        walk.records.existing.close()
     if walk.extraction_stage is not None:
         walk.add_sidecar_files()
     walk.add_lost_fat_files()
@@ -608,10 +632,8 @@ class _CandidateWalk:
         self.limit_reached = False
         self.limit_text_file_count = 0
         self.reason_counts: Counter[str] = Counter()
+        self.unopened_folders: dict[str, str] = {}
         self.not_selected_counts: Counter[str] = Counter()
-        self.unread_paths: list[str] = []
-        # E01 extraction roots carry sidecars (inode map, long-path/zero-byte/ADS
-        # recoveries) written by the extraction gap stage; plain folders do not.
         # WHY: a run profile can list one folder of the extracted evidence tree; the logs name files from its root.
         inside = is_extraction_root(root.parent)
         tree = self.tree_root = root.parent if inside else root
@@ -619,18 +641,10 @@ class _CandidateWalk:
         self.key_prefix = f"{normalize_relative_key(root.name)}/" if inside else ""
         self.extraction_stage = extraction_stage_for_root(tree)
         extracted = self.extraction_stage is not None
-        self.inode_index = load_extraction_inode_index(tree) if extracted else {}
-        self.listing_times = load_listing_time_index(tree) if extracted else {}
         self.incomplete_copies = load_incomplete_copy_index(tree) if extracted else {}
-        self.fat_rows = load_fat_listing(tree)
-        self.deleted_listing = load_deleted_listing(tree)
-        self.existing_listing = open_existing_listing(tree)
-        # WHY: a folder of the evidence can have the name of the tool's own deleted-file folder.
-        self.has_sweep_folder = extracted or bool(self.fat_rows or self.deleted_listing.source or self.existing_listing) or (
-            is_extraction_root(tree) and (tree.parent / RAW_IMAGE_STAGE_STATUS_NAME).is_file()
-        )
+        self.records = ExtractionRecords(tree)
         self.on_disk_keys: set[str] | None = (
-            set() if extracted or self.fat_rows or self.deleted_listing.source else None
+            set() if extracted or self.records.fat_rows or self.records.deleted.source else None
         )
 
     def scan_tree(self) -> None:
@@ -664,9 +678,10 @@ class _CandidateWalk:
                             if not entry.is_file(follow_symlinks=False):
                                 continue
                             entry_stat = entry.stat(follow_symlinks=False)
-                        except (FileNotFoundError, PermissionError, OSError):
+                        except OSError as exc:
                             self.reason_counts["stat-error"] += 1
-                            self._add_unread(entry.path)
+                            if not isinstance(exc, FileNotFoundError):
+                                self._note_unopened(current, exc)
                             continue
                         self.scanned_files += 1
                         key = ""
@@ -674,17 +689,20 @@ class _CandidateWalk:
                             key = self.key_prefix + normalize_relative_key(entry.path[len(root_text) :])
                             self.on_disk_keys.add(key)
                         yield _ListedFile(Path(entry.path), entry_stat, key, self.root)
-            except OSError:
-                # WHY: an evidence folder past the path limit (ENAMETOOLONG) or on a failing medium is one unread folder, not the end of the run.
+            except OSError as exc:
                 self.reason_counts["directory-unreadable"] += 1
-                self._add_unread(current)
+                self._note_unopened(current, exc)
                 continue
         if self.prefix and self.on_disk_keys is not None:
             yield from self._deleted_files_of_folder(self.on_disk_keys)
 
+    def _note_unopened(self, folder: Path, exc: OSError) -> None:
+        if reason := note_unopened_folder(folder, exc):
+            self.unopened_folders.setdefault(str(folder), reason)
+
     def _deleted_files_of_folder(self, on_disk_keys: set[str]) -> Iterator[_ListedFile]:
         """The deleted files that were in the listed folder; their copies are in a folder beside it."""
-        for rows in (self.deleted_listing.rows, self.fat_rows):
+        for rows in (self.records.deleted.rows, self.records.fat_rows):
             for key, line in rows.items():
                 if not key.startswith(f"{DELETED_SWEEP_DIR}/") or key in on_disk_keys:
                     continue
@@ -709,7 +727,8 @@ class _CandidateWalk:
 
     def add_sidecar_files(self) -> None:
         """Add the files the extraction recovered or listed outside the tree."""
-        on_disk_inodes = {self.inode_index[key] for key in self.on_disk_keys or () if key in self.inode_index}
+        inodes = self.records.inodes
+        on_disk_inodes = {inodes[key] for key in self.on_disk_keys or () if key in inodes}
         for sidecar in iter_extraction_sidecar_files(self.tree_root):
             if stage_tick("파일 목록 만드는 중 · 파일", self.scanned_files):
                 return
@@ -732,7 +751,7 @@ class _CandidateWalk:
             candidate.is_deleted = False
             sync_deletion_state(candidate)
         elif candidate is not None and candidate.is_deleted is None and sidecar.inode is not None:
-            listing = self.listing_times.get(sidecar.inode)
+            listing = self.records.listing_times.get(sidecar.inode)
             if listing and isinstance(listing.get("deleted"), bool):
                 candidate.is_deleted = bool(listing["deleted"])
                 sync_deletion_state(candidate)
@@ -753,35 +772,19 @@ class _CandidateWalk:
         """Add the deleted files the log names that are not in the tree."""
         if self.on_disk_keys is None:
             return
-        for key, line in self.deleted_listing.rows.items():
+        for key, line in self.records.deleted.rows.items():
             if key in self.on_disk_keys:
                 continue
             if stage_tick("파일 목록 만드는 중 · 파일", self.scanned_files):
                 return
-            row = self._deleted_row(line)
+            row = self.records.deleted_row(line)
             if not self._was_in_scope(row):
                 continue
             self._add_listed_file(
                 Path(row["source_path"]),
                 int(row["size"] or 0),
-                partial(build_unwritten_deleted_candidate, self.tree_root, row, self.deleted_listing.source),
+                partial(build_unwritten_deleted_candidate, self.tree_root, row, self.records.deleted.source),
             )
-
-    def _deleted_row(self, line: str) -> dict[str, Any]:
-        """The log row of a deleted file, with the times and zone an ``fls`` extraction read from the volume itself."""
-        row = json.loads(line)
-        # WHY: a record another file uses now has that file's times, not those of the deleted evidence file.
-        own = not self.deleted_listing.covers_volume and row["content"] != CONTENT_REUSED
-        times = self.listing_times.get(row["record"]) if own else None
-        if times:
-            row.update(
-                created=times["crtime"],
-                modified=times["mtime"],
-                changed=times["ctime"],
-                accessed=times["atime"],
-                timezone=times.get("timezone"),
-            )
-        return row
 
     def _add_listed_file(self, path: Path, size: int, build: Callable[[Sequence[str]], FileCandidate | None]) -> None:
         """Add a file known from a listing only: a candidate, an inventory row or a counted exclusion."""
@@ -804,10 +807,6 @@ class _CandidateWalk:
             return
         self._add_candidate(candidate)
 
-    def _add_unread(self, path: str | Path) -> None:
-        if len(self.unread_paths) < MAX_UNREAD_PATHS:
-            self.unread_paths.append(str(path))
-
     def exclusions(self) -> dict[str, object]:
         """The disclosure of every scanned file that did not become a candidate."""
         reason_counts = self.reason_counts
@@ -818,7 +817,7 @@ class _CandidateWalk:
             "selected_categories": list(self.categories),
             "limit_reached": self.limit_reached,
             "limit_text_file_count": self.limit_text_file_count,
-            **({"unread_paths": self.unread_paths} if self.unread_paths else {}),
+            **({"unopened_folders": self.unopened_folders} if self.unopened_folders else {}),
         }
 
     def _visit_file(
@@ -856,33 +855,11 @@ class _CandidateWalk:
         )
         if candidate is None:
             return None
-        inode = self.inode_index.get(file.key)
-        if inode is not None:
-            candidate.recovery["mft_ref"] = inode
-            listing = self.listing_times.get(inode)
-            if listing:
-                apply_listing_times(candidate, listing)
-        self._apply_entry_log(candidate, file.key)
+        self.records.apply(candidate, file.key, self.prefix + candidate.relative_path)
         incomplete = self.incomplete_copies.get(file.key)
         if incomplete is not None:
             apply_incomplete_copy(candidate, incomplete)
         return candidate
-
-    def _apply_entry_log(self, candidate: FileCandidate, key: str) -> None:
-        """What the extraction recorded about this file: whether it was deleted, and its original path and times."""
-        fat_line = self.fat_rows.get(key)
-        deleted_line = self.deleted_listing.rows.get(key)
-        if fat_line is not None:
-            apply_fat_entry(candidate, json.loads(fat_line))
-        elif deleted_line is not None:
-            apply_deleted_file(candidate, self._deleted_row(deleted_line), self.deleted_listing.source, written=True)
-        elif key.startswith(f"{DELETED_SWEEP_DIR}/") and self.has_sweep_folder:
-            mark_unlisted_deleted_file(candidate)
-        elif (existing := self.existing_listing.find(self.prefix + candidate.relative_path)) is not None:
-            apply_existing_file(candidate, existing)
-        elif self.deleted_listing.covers_volume:
-            candidate.is_deleted = False
-            sync_deletion_state(candidate)
 
     def _classify(self, file: _ListedFile) -> tuple[FileClassification, SignatureScan | None]:
         """The file's categories, and its signature outcome when its head was read for them."""
@@ -946,7 +923,7 @@ class _CandidateWalk:
 
 
 def _compare_modified(candidate: FileCandidate, bound: dt.datetime) -> int:
-    # A naive bound or an undetermined file time only supports wall-clock comparison.
+    # WHY: Without offsets the timestamps can only be compared on a wall clock.
     if bound.tzinfo is not None:
         text = candidate.fs_modified_at
         moment = dt.datetime.fromisoformat(text) if text else None

@@ -158,7 +158,10 @@ class MovedRunSearchTests(MovedRunCase):
         for finish in (False, True):
             if finish:
                 run_triage_mode(self.source, mode="fraud", output_dir=folder, resume=True)
-            marks = self.client.get(f"{self.open(folder)}/review-map").json()["marks"]
+            url = self.open(folder)
+            # WHY: evidence: the outputs are not the imported ones, so the verdict gets its place with the import of these.
+            self.assertEqual(self.client.post(f"{url}/case-db/ensure", json={}).status_code, 200)
+            marks = self.client.get(f"{url}/review-map").json()["marks"]
             self.assertEqual([mark["locator"] for mark in marks], ["/candidates/1"], finish)
 
     def test_a_case_id_with_a_space_is_imported_once(self) -> None:
@@ -252,9 +255,14 @@ class OneRunInTwoImportsTests(MovedRunCase):
         self.assertEqual(self.found(database, case_id, review_status="relevant"), [("files", "relevant")])
         with closing(sqlite3.connect(database.path)) as connection:
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM file_record").fetchone()[0], 6)
-            connection.execute("DELETE FROM evidence_row_link")
+            connection.execute("DELETE FROM proven_row_link")
             connection.commit()
-        self.assertEqual(self.found(database, case_id, review_status="relevant"), [("files", "relevant")])
+        # WHY: evidence: without the proven link the verdict is one on earlier results; the search says so and the list holds it.
+        answer = database.search_case(case_id=case_id, keywords=[WORD, "memo"], review_status="relevant")
+        self.assertEqual(answer["matches"], [])
+        self.assertTrue(any("판정 1건" in warning for warning in answer["warnings"]), answer["warnings"])
+        url = self.open(folder)
+        self.assertEqual([entry["source"] for entry in self.client.get(f"{url}/earlier-decisions").json()["entries"]], ["mark"])
 
     def test_a_text_the_later_import_lost_is_still_found(self) -> None:
         def lose_a_text(connection: sqlite3.Connection, _previous: int, current: int) -> bool:

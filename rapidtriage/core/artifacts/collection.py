@@ -149,11 +149,14 @@ def run_artifact_collection(
         parser_errors.append(
             collector_error_entry(exc, kind=kind, collector_name=str(getattr(collector, "name", kind)))
         )
+    stopped = parser_errors[:]
     if collection_index.index_for(input_root.root_path) is not None:
         artifacts = [checked_artifact_row(row, indexed=True) for row in artifacts]
     artifact_type_counts = Counter()
     skip_reasons: Counter[str] = Counter()
     coverage = CoverageNotes()
+    for error in stopped:
+        coverage.stopped(error)
     collector_kind = str(getattr(collector, "collector_kind", kind))
     channels = ChannelCounter() if collector_kind == EVENTLOG_KIND else None
     for artifact in artifacts:

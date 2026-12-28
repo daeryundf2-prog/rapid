@@ -357,6 +357,11 @@
   background: var(--bg-selected);
 }
 
+/* WHY: the evidence message that the viewer shows and a verdict goes to. */
+.chat-row[aria-current="true"] .chat-bubble {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
 .chat-row.has-hit .chat-bubble {
   border-color: var(--warn);
 }

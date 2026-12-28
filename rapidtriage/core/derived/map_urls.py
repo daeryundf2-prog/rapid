@@ -131,7 +131,7 @@ def _google(path: str, query: dict[str, list[str]], full: str) -> dict[str, obje
         result["query"] = _text(unquote_plus(rest[1]))
     elif head == "dir":
         kind = "directions"
-        # A blank first slot means the current location. Only a trailing slash is punctuation.
+        # WHY: In the directions URL format a blank first slot means current location.
         slots = path.partition("/dir/")[2].split("/")
         stops = []
         for slot in slots:

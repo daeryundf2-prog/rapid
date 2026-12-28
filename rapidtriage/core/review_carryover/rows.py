@@ -217,7 +217,7 @@ class _Rows:
                 # WHY: EventData is literal evidence, even when a field looks like a derived ID or scan path.
                 if event_details and _event_payload_field(str(key)):
                     result[key] = item
-                elif not _location_bound(str(key), copy_times):
+                elif not _location_bound(str(key), copy_times, item):
                     result[self._normalize(key)] = self._normalize(item, event_details=event_row and key == "details")
             return result
         if isinstance(value, list):

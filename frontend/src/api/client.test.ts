@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { recordHighlight } from "../features/grid/columns/artifactSummary/recordHighlight";
+import { parseExactJson } from "../utils/exactNumber";
 import {
   type ApiError,
   api,
@@ -9,7 +10,6 @@ import {
   downloadFile,
   downloadNameFromDisposition,
   errorMessageFromDetail,
-  parseRecordJson,
   setAuthToken,
 } from "./client";
 
@@ -286,23 +286,23 @@ describe("errorMessageFromDetail Korean fallback (review #17)", () => {
 
 it("retains exact SQLite ids and column values without changing quoted text, floats or safe ids", () => {
   const text = String.raw`{"rows":[{"rowid":9007199254740992},{"rowid":9007199254740993,"id":-9223372036854775808}],"safe":9007199254740991,"real":1.0000000000000001,"text":"\"9007199254740993\""}`;
-  const page = parseRecordJson(text) as { rows: { rowid: string }[] };
+  const page = parseExactJson(text) as { rows: { rowid: bigint }[] };
   expect(page).toEqual({
-    rows: [{ rowid: "9007199254740992" }, { rowid: "9007199254740993", id: "-9223372036854775808" }],
+    rows: [{ rowid: 9007199254740992n }, { rowid: 9007199254740993n, id: -9223372036854775808n }],
     safe: Number.MAX_SAFE_INTEGER,
     real: 1,
     text: '"9007199254740993"',
   });
   expect(recordHighlight({ table: "a", rowid: page.rows[1]?.rowid })).toEqual({
     table: "a",
-    rowid: "9007199254740993",
+    rowid: 9007199254740993n,
   });
   expect(recordHighlight({ table: "a", rowid: Number.MAX_SAFE_INTEGER + 1 })).toBeUndefined();
 });
 
-it("preserves only row locators in artifact details", () => {
-  expect(parseRecordJson('{"source_rowid":-9223372036854775808,"ticks":12345678901234560}', false)).toEqual({
-    source_rowid: "-9223372036854775808",
-    ticks: 12345678901234560,
+it("preserves row locators and ticks in artifact details", () => {
+  expect(parseExactJson('{"source_rowid":-9223372036854775808,"ticks":12345678901234560}')).toEqual({
+    source_rowid: -9223372036854775808n,
+    ticks: 12345678901234560n,
   });
 });

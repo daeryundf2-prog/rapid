@@ -7,7 +7,8 @@ from pathlib import Path
 
 from ....core.evidence_volumes import windows_root_notes, windows_volumes
 from ....core.models import ArtifactRecord
-from ..._coverage import isolated_rows, unreadable_path_record
+from ....core.unread_evidence import note_damaged_start
+from ..._coverage import cut_source_rows, isolated_rows, unreadable_path_record
 from ..._shared import hashed_source_or_refusal
 from ..superfetch import collect_superfetch_databases
 from .constants import (
@@ -84,9 +85,18 @@ class WindowsPrefetchProvider:
         else:
             header = prefetch_blob_hints(blob)
         if not header.get("binary_format_detected"):
-            yield build_prefetch_invalid_content_record(
+            record = build_prefetch_invalid_content_record(
                 path, header, stat_result, prefix=blob[:4096], source_hashes=source_hashes
             )
+            yield record
+            if record.details["detected_content_kind"] == "mam-decompression-failed":
+                yield from cut_source_rows(
+                    self.name,
+                    path,
+                    f"{path.name} 프리패치 파일의 압축을 풀지 못했습니다. 파일이 잘렸거나 손상된 것으로 보이며, 실행 횟수와 실행 시각은 결과에 없습니다.",
+                )
+            elif record.details["prefetch_parse_status"] == "invalid-content":
+                note_damaged_start(path)
             return
         all_referenced_paths = list(header.pop("referenced_paths_all", None) or header.get("referenced_paths") or [])
         reference_offsets = list(header.pop("referenced_source_offsets_all", None) or [])
@@ -100,6 +110,13 @@ class WindowsPrefetchProvider:
             total_reference_count=len(all_referenced_paths),
             emitted_reference_count=len(emitted_paths),
         )
+        if header.get("prefetch_incomplete"):
+            yield from cut_source_rows(
+                self.name,
+                path,
+                f"{path.name} 프리패치 파일이 잘려 있습니다. 파일에 적힌 크기 {header['declared_file_size']:,}바이트 가운데 {header['available_bytes']:,}바이트만 있어 "
+                "참조한 파일과 볼륨의 목록이 일부만 있거나 없습니다.",
+            )
         for index, referenced_path in enumerate(emitted_paths):
             yield build_prefetch_reference_record(
                 path,

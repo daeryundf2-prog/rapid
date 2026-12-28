@@ -230,9 +230,11 @@ def _allowed_outputs(
         if admitted and name.startswith("artifacts_"):
             try:
                 records = resolve_records_path(read_artifact_output_head(path), path)
+                admitted = records is None or source_allowed(str(records))
+            except PermissionError:
+                admitted = False
             except (JsonStreamError, OSError, ValueError):
-                records = None
-            admitted = records is None or source_allowed(str(records))
+                pass
         if admitted:
             allowed[name] = path
         else:
@@ -277,9 +279,7 @@ def build_search_index(
     if mode != "full":
         raise ValueError(f"unknown search index build mode: {mode}")
     skipped: Counter[str] = Counter()
-    outputs = run_outputs(summary)
-    if source_allowed is not None:
-        outputs = _allowed_outputs(outputs, source_allowed, skipped)
+    outputs = _allowed_outputs(run_outputs(summary), source_allowed or (lambda _path: True), skipped)
     run_dir = output_dir.expanduser().resolve()
     for name, path in outputs.items():
         # WHY: an imported copy of a run still names the original's outputs; indexing them would attribute another evidence run's rows to this one.
@@ -294,9 +294,10 @@ def build_search_index(
     units = 1 + 1 + 1 + len(kinds) + 1 + len(analyses)  # timeline, docs, files, kinds, indicators, analyses
     hooks.set_total(units)
     timeline_path = outputs.get("timeline")
-    timeline = load_timeline_times(timeline_path, hooks.check_cancel, skipped)
+    unlisted: set[str] = set()
+    timeline = load_timeline_times(timeline_path, hooks.check_cancel, skipped, unlisted)
     hooks.advance("타임라인 시각을 읽었습니다")
-    ctx = BuildContext(output_dir=output_dir, roots=_evidence_roots(summary), domain_of=domain_of or default_domain_of, timeline=timeline, skipped=skipped)
+    ctx = BuildContext(output_dir=output_dir, roots=_evidence_roots(summary), domain_of=domain_of or default_domain_of, timeline=timeline, unlisted_paths=unlisted, skipped=skipped)
     sources: dict[str, object] = {}
     if timeline_path is not None and timeline_path.is_file():
         sources[str(timeline_path)] = source_signature(timeline_path)
@@ -333,6 +334,7 @@ def build_search_index(
         built_at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         build_summary: dict[str, object] = {
             "doc_count": writer.doc_count,
+            "merged_timeline_sources": True,
             "media_missing_hash_counts": media_missing_hash_counts(connection),
             "zone_undetermined_count": zone_undetermined_count(connection),
             "row_count": writer.row_count,

@@ -9,6 +9,7 @@ from collections.abc import Iterable, Sequence
 from fractions import Fraction
 from pathlib import Path
 
+from ...core.files.recorded_times import file_modified
 from ...core.sqlite_snapshot import DatabaseCopy
 from ...core.submission import compute_hashes
 from .._shared import normalize_key, quote_sqlite_identifier, sha256_text
@@ -86,8 +87,10 @@ def sqlite_rows_query(table_name: str, columns: Iterable[str]) -> str:
 
 
 def safe_source_hashes(path: Path) -> dict[str, str]:
-    stat_result = safe_stat(path)
-    size = int(stat_result.get("size", 0) or 0)
+    try:
+        size = path.stat().st_size
+    except OSError:
+        size = 0
     if size and size <= LARGE_FILE_HASH_DEFER_BYTES:
         try:
             hashes = compute_hashes(path)
@@ -122,15 +125,13 @@ def unhashed_source_hashes(path: Path, size: int) -> dict[str, str]:
     }
 
 
-def safe_stat(path: Path) -> dict[str, object]:
+def file_facts(path: Path) -> dict[str, object]:
+    """``source_size`` and ``source_file_mtime`` of a file for its row."""
     try:
         stat_result = path.stat()
     except OSError:
-        return {"size": 0, "modified_at": ""}
-    return {
-        "size": int(stat_result.st_size),
-        "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, tz=dt.timezone.utc).isoformat(),
-    }
+        return {"source_size": 0, "source_file_mtime": ""}
+    return {"source_size": int(stat_result.st_size), **file_modified(path, stat_result).fields("source_file_mtime")}
 
 
 def first_regex_match(value: str, pattern: re.Pattern[str]) -> str:

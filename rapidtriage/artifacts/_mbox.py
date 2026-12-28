@@ -20,7 +20,7 @@ MESSAGE_PARSE_ERRORS = (ValueError, LookupError, TypeError, AttributeError, Asse
 def mbox_separator(line: bytes) -> bool:
     if not line.startswith(b"From ") or not line.endswith(b"\n") or len(line) > _LINE_READ_BYTES:
         return False
-    # WHY: writers date the envelope in many forms (ISO, epoch, two-digit year, none), so a sender address is enough;
+    # WHY: The mbox format allows many envelope dates or none. The sender identifies the boundary.
     # a sentence such as "From Monday we serve tea" names neither an address nor a clock.
     parts = line.split()
     return len(parts) == 2 or parts[1:2] == [b"-"] or b"@" in b"".join(parts[1:2]) or bool(

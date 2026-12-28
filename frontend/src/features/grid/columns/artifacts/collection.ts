@@ -7,7 +7,7 @@ import { recordHighlight, summarizeArtifact } from "../artifactSummary";
 import { isRecord, makeRef, makeRow, recoveryFields, sha256Of, str, strOrNull } from "../common";
 import { isMailMessage, mailTimeZone } from "../mail";
 import { artifactColumnsForKind, artifactWidthPriority, defaultColumns } from "./layouts";
-import { artifactRowTime } from "./rowTime";
+import { artifactRowTime, artifactTimeKey, rowTimeOrigin } from "./rowTime";
 
 export const artifactsCollection: CollectionDef = {
   id: "artifacts",
@@ -46,7 +46,10 @@ export const artifactsCollection: CollectionDef = {
     const summary = summarizeArtifact(artifactType, details, path);
     const timestamp = artifactRowTime(details);
     // WHY: a mail record labels the source zone of `sent_at`, older outputs label none; the timestamp itself shows the wall clock.
-    const mailZone = isMailMessage(artifactType) ? mailTimeZone(timestamp) : null;
+    const zone =
+      strOrNull(details[`${artifactTimeKey(details)}_timezone`]) ??
+      (isMailMessage(artifactType) ? mailTimeZone(timestamp) : null);
+    const origin = rowTimeOrigin(artifactType, details);
     return makeRow(
       makeRef("artifacts", `/artifacts/${rowIndex}`, kind || undefined),
       {
@@ -73,7 +76,8 @@ export const artifactsCollection: CollectionDef = {
         matchedRules: Array.isArray(raw.matched_rules) ? raw.matched_rules.map(str).join(", ") : "",
         highlight: recordHighlight(details),
         ...recoveryFields(details.recovery),
-        ...(mailZone ? { tsZone: mailZone } : {}),
+        ...(zone ? { tsZone: zone } : {}),
+        ...(origin ? { modifiedOrigin: origin } : {}),
         // 특이사항 (U-F4): raw API value + the parsed list the cells read.
         ...(Array.isArray(raw.flags) ? { flags: raw.flags, flagList: parseFlags(raw.flags) } : {}),
         details,

@@ -382,7 +382,7 @@ def classify_row(
         return None
     details = row.get("details") if isinstance(row.get("details"), Mapping) else {}
     if kind == "recent-files":
-        # Jump List entries in saved runs carry the profile folder name but no template flag.
+        # WHY: Older Jump List artifacts contain the profile folder name without a template flag.
         from ..artifacts.windows.recent_files.constants import TEMPLATE_PROFILE_NAMES
 
         template = details.get("profile_template")

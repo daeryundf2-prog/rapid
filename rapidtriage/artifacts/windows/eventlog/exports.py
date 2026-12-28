@@ -76,7 +76,7 @@ def mapping_has_event_identity(row: object) -> bool:
 def collect_legacy_evt(path: Path) -> Iterable[ArtifactRecord]:
     common = {
         "parser": "windows-eventlog-evt-native",
-        "parser_version": "evt-v3",
+        "parser_version": "evt-v4",
         "source_format": "evt",
         "source_path": resolved_path_text(path),
         "source_hashes": file_hashes(path),

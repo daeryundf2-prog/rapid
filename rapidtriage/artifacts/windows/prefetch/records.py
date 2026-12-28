@@ -6,9 +6,12 @@ import os
 from collections.abc import Mapping
 from pathlib import Path, PureWindowsPath
 
+from ....core.collector_errors import REASON_CUT
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
+from ..._coverage import is_deleted_copy
 from ..._shared import hashed_source_or_refusal, mapping_field
-from ..common import build_forensic_review, isoformat_from_timestamp
+from ..common import build_forensic_review
 from ..filesystem import CONTENT_KIND_LABELS_KO, sniff_content_kind
 from .constants import (
     MAM_RUN_OUTPUT_BUDGET,
@@ -132,6 +135,12 @@ def build_prefetch_invalid_content_record(
                 f"{incomplete['required_bytes']} bytes required for header and file information"
             ),
             "risk_flags": ["prefetch-incomplete-input"],
+            "prefetch_incomplete": True,
+            **({} if is_deleted_copy(path) else {"collection_status": "unreadable-partial", "reason": REASON_CUT}),
+            "reason_ko": (
+                f"{path.name} 프리패치 파일이 잘려 있어(필요한 {incomplete['required_bytes']}바이트 중 {incomplete['available_bytes']}바이트만 있음) "
+                "실행 횟수와 실행 시각은 결과에 없습니다."
+            ),
             "note": (
                 f"SCCA 서명은 있으나 내용이 잘려 파일 정보 섹션이 끝까지 없습니다({content_label}). {_partial_fields_text(incomplete)} "
                 "실행 근거로 쓰지 않으며, 파일명에서 실행 파일명을 추정하지 않습니다. 원본 Prefetch를 다시 확보하거나 MFT/USN으로 확인하십시오."
@@ -170,7 +179,7 @@ def build_prefetch_invalid_content_record(
             "source_hashes": dict(source_hashes),
             "entry_name": path.name,
             "size": stat_result.st_size,
-            "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
+            **file_modified(path, stat_result).fields("source_file_mtime"),
             "prefetch_size_cap_bytes": MAX_PREFETCH_FILE_BYTES,
             "binary_format_detected": False,
             "detected_content_kind": content_kind,
@@ -235,7 +244,7 @@ def build_prefetch_file_record(
             "reference_row_count": emitted_reference_count,
             "reference_rows_truncated": total_reference_count > emitted_reference_count,
             # Host mtime of the acquired copy is provenance only, never an event.
-            "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
+            **file_modified(path, stat_result).fields("source_file_mtime"),
             "timestamp": header.get("last_run_at", ""),
             "timestamp_100ns": header.get("last_run_at_100ns", ""),
             "timestamp_source": "prefetch_last_run_time" if header.get("last_run_at") else "missing_prefetch_run_time",

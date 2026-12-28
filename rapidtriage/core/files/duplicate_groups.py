@@ -16,13 +16,6 @@ from ..provider_progress import StageCancelled, stage_tick
 DEDUPLICATE_CONTENT_GAP_ID = "#77"
 
 
-def _duplicate_report_path(candidate: FileCandidate, report_root: Path | None) -> str:
-    """Identify a delta-scope file by its path in the evidence for reporting and hashing group membership."""
-    if report_root is None:
-        return candidate.path
-    return str(report_root / candidate.relative_path)
-
-
 def duplicate_hash_targets(
     candidates: Sequence[FileCandidate],
     *,
@@ -58,7 +51,6 @@ def build_duplicate_content_groups(
     max_groups: int = 0,
     stats: dict[str, object] | None = None,
     hashes_by_path: dict[str, dict[str, str]] | None = None,
-    report_root: Path | None = None,
     precomputed_hashes: Mapping[str, dict[str, str]] | None = None,
     precomputed_stats: Mapping[str, os.stat_result] | None = None,
 ) -> list[dict[str, object]]:
@@ -137,7 +129,7 @@ def build_duplicate_content_groups(
         if len(bucket) < 2:
             continue
         sorted_bucket = sorted(bucket, key=lambda candidate: (candidate.path.lower(), candidate.modified_epoch))
-        paths = [_duplicate_report_path(candidate, report_root) for candidate in sorted_bucket[:20]]
+        paths = [candidate.path for candidate in sorted_bucket[:20]]
         group_core = {
             "sha256": sha256,
             "size": sorted_bucket[0].size,

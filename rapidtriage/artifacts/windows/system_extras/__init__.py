@@ -65,7 +65,6 @@ from .ssh import (
 from .values import (
     base_details,
     decode_text,
-    file_mtime,
     iter_lines,
     make_record,
     sha256_of,
@@ -94,7 +93,6 @@ __all__ = [
     "decode_text",
     "electrum_wallet_record",
     "file_holds_store_secret",
-    "file_mtime",
     "is_secret_store_path",
     "iter_lines",
     "make_record",

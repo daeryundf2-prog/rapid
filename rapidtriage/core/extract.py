@@ -21,6 +21,7 @@ from .files import (
     normalized_name_mismatch,
     normalized_path_mismatch,
 )
+from .files.recorded_times import file_modified
 from .input_root import InputRoot, resolve_input_root
 from .json_stream import ARRAY_TYPES
 
@@ -271,8 +272,7 @@ def _copy_source(source: Path, destination: Path) -> OSError | None:
             try:
                 shutil.copystat(source, staged)
             except OSError as exc:
-                # Metadata can become unreadable after the last read. Fail
-                # the export if the error instead concerns the output.
+                # WHY: Source metadata may become unreadable after the last byte. Output errors still prevent delivery.
                 if exc.filename == str(source):
                     return exc
                 raise
@@ -292,8 +292,7 @@ class _CopyTargets:
         self.directories = {Path(): output}
 
     def destination(self, relative: Path) -> Path:
-        # Sanitizing a component can turn a file and a folder into the same name.
-        # Reuse the renamed folder for every selected child.
+        # WHY: Sanitizing evidence paths can make a file and folder collide. Every child must use the same renamed folder.
         for directory in reversed(relative.parents):
             if directory not in self.directories:
                 path = self.directories[directory.parent] / directory.name
@@ -330,7 +329,7 @@ def _extracted_entry(
         "relative_path": destination_relative.as_posix(),
         # WHY: this identifies the exported bytes, not a separate acquisition-time source hash.
         "sha256": compute_sha256(destination_path),
-        "modified_at": dt.datetime.fromtimestamp(source_stat.st_mtime, tz=dt.timezone.utc).isoformat(),
+        **file_modified(source_path, source_stat).fields("modified_at"),
         "size": copied_size,
     }
     if isinstance(item.get("recovery"), dict):

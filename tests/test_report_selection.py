@@ -26,8 +26,10 @@ def _report(*identities, template="legal-handoff"):
     items = [
         {
             "bookmark_id": f"b{number}", "source_path": f"/case/{number}.txt",
-            "reference": {"command": "files", "pointer": f"/candidates/{number}"},
-            "evidence": {"scan_identity": identity, "hashes": {"sha256": str(number) * 64}},
+            "reference": {"command": "files", "pointer": f"/candidates/{number}", "file_verification": {
+                "status": "changed" if identity == "changed" else "unknown", "modified_differs": identity == "time-changed",
+            }},
+            "evidence": {"hashes": {"sha256": str(number) * 64}},
         }
         for number, identity in enumerate(identities)
     ]
@@ -37,13 +39,13 @@ def _report(*identities, template="legal-handoff"):
 
 
 def test_report_says_once_that_scan_time_content_is_unconfirmed():
-    doubt = "확인되지 않았습니다"
+    doubt = "파일 3건은 처리하거나 검토할 때 계산한 해시가 없어 현재 해시와 비교하지 못했습니다"
     for template in ("legal-handoff", "korean-expert"):
         assert _report("unverified", "unverified", "unverified", template=template).count(doubt) == 1
 
 
 def test_report_separates_another_file_time_from_changed_content():
     time_only = _report("time-changed", "unverified")
-    assert "수정 시각이 스캔 때와 다릅니다" in time_only and "파일 변경 감지" not in time_only
+    assert "파일의 수정 시각이 달라졌습니다" in time_only and "파일이 바뀌었습니다" not in time_only
     changed = _report("changed", "unverified")
-    assert "파일 변경 감지" in changed and "수정 시각이 스캔 때와 다릅니다" not in changed
+    assert "파일이 바뀌었습니다" in changed and "파일의 수정 시각이 달라졌습니다" not in changed

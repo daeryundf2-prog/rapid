@@ -232,7 +232,7 @@ UX Audit:
 - Use these commands for local validation after touching validation tooling:
 
 ```bash
-python -m unittest discover -s tests
+python scripts/run-tests.py
 python -m ruff check rapidtriage tests scripts
 python -m vulture rapidtriage tests scripts --min-confidence 80
 python -m compileall -q rapidtriage tests scripts

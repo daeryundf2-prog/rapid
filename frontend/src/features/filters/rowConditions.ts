@@ -165,6 +165,15 @@ const PARTIAL_TRUNCATION_KEYS = [
   "cache_body_truncated",
   "key_truncated",
   "native_records_truncated",
+  "hive_incomplete",
+  "prefetch_incomplete",
+  "message_incomplete",
+  "attachments_incomplete",
+  "message_bytes_truncated",
+  "record_limit_reached",
+  "schema_rows_truncated",
+  "jumplist_incomplete",
+  "lnk_incomplete",
   "message_rows_truncated",
   "archive_embedded_parse_truncated",
 ];
@@ -244,7 +253,7 @@ export interface RowConditionFilters extends ClockConditions {
   family?: readonly string[];
 }
 
-/** Results-only outputs and acquisition copies may lack an evidence modification time. */
+/** WHY: Some outputs and acquired copies have no evidence modification time. */
 export function documentTimeUnknown(row: GridRow): boolean {
   return row.ref.collection === "docs" && !parseInstant(row.timestamp);
 }

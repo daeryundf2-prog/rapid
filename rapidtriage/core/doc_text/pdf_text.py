@@ -7,7 +7,14 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
 
-from .decoding import DocumentText, clean_extracted_text, finalize
+from .decoding import (
+    CUT_SHORT_NOTE,
+    DAMAGED_START_NOTE,
+    UNREAD_PART_NOTE,
+    DocumentText,
+    clean_extracted_text,
+    finalize,
+)
 from .inflate import MAX_DECOMPRESSED_STREAM_BYTES, TextTooLarge
 from .ole import is_blank, read_document_bytes
 from .pdf_document import _PDF_NOT_TEXT_RE, _PDF_PAGE_RE, _PdfDocument
@@ -203,7 +210,7 @@ def _draw_content(
 
     def draw(name: bytes) -> str:
         obj = doc.get(int(refs[name])) if name in refs else None
-        # WHY: a watermark tile is drawn thousands of times on a page; its words are read once.
+        # WHY: Repeated PDF watermark tiles draw the same text thousands of times.
         if obj is None or obj.number in drawn or _pdf_dict_value(obj.dictionary, b"Subtype") != b"/Form":
             return ""
         if obj.number in active or len(active) >= 5:
@@ -252,6 +259,8 @@ PDF_WITHOUT_PAGES = "PDF 안에 페이지가 없음(파일 손상 가능성)"
 def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPRESSED_STREAM_BYTES) -> DocumentText:
     data = read_document_bytes(path)
     # WHY: PDF readers accept bytes before the header (Adobe PDF Reference, Appendix H: anywhere in the first 1,024 bytes).
+    if data and not any(data[:512]):
+        return DocumentText("", status="error", method="pdf-native", reason=DAMAGED_START_NOTE)
     displaced = not data.lstrip()[:5].startswith(b"%PDF")
     if displaced and b"%PDF-" not in data[:1024]:
         status = "error" if is_blank(data[:1024]) else "unsupported"
@@ -304,7 +313,7 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
         else ""
     )
     unread_note = (
-        f"페이지 내용 스트림 {len(unread_streams):,}개를 풀지 못함(손상 또는 미지원 필터): 그 텍스트는 검색되지 않음"
+        f"페이지 내용 스트림 {len(unread_streams):,}개를 풀지 못함(손상 또는 미지원 필터): {UNREAD_PART_NOTE}"
         if unread_streams
         else ""
     )
@@ -319,9 +328,14 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
         if removed_with_text
         else ""
     )
-    notes = [note for note in (glyph_note, unread_note, older_note, removed_note) if note]
+    # WHY: format: a PDF and each later change to it end with the marker %%EOF; other bytes can follow the last one, but no object.
+    end = data.rfind(b"%%EOF")
+    cut_note = f"PDF의 끝 표시가 없음: {CUT_SHORT_NOTE}" if end < 0 or re.search(rb"\d+ \d+ obj\b", data[end:]) else ""
+    notes = [note for note in (cut_note, glyph_note, unread_note, older_note, removed_note) if note]
     reason = ""
     if not clean_extracted_text(body):
+        if not pages or cut_note:
+            return DocumentText("", status="error", method="pdf-native", reason="PDF가 손상되어 본문을 읽지 못함", warnings=warnings + notes)
         image_note = f"텍스트 레이어 없음(이미지 전용 페이지 {image_only_pages}/{len(pages)}): OCR 필요" if image_only_pages else ""
         reason = " · ".join(item for item in (glyph_note or image_note, unread_note) if item)
         reason = reason or "텍스트 객체 없음 또는 ToUnicode 없는 CID 글꼴"

@@ -18,8 +18,10 @@ from ..docs import write_result
 from ..evidence_text import PLAIN_ERRORS
 from ..hash_cache import compute_hashes_fresh
 from ..moved_run import evidence_locator
+from ..review_submission import split_earlier
 from ..submission import (
     REPORT_MAX_ITEMS,
+    bookmarks_here,
     build_submission_manifest,
     missing_submission_message,
 )
@@ -185,7 +187,8 @@ def build_submission_bundle(
     case_json = case_json.expanduser().resolve()
     output_dir = output_dir.expanduser().resolve()
     if case_payload is None:
-        case_payload = load_case_payload(case_json)
+        locate = evidence_locator(run_summary) if run_summary else str
+        case_payload = split_earlier(bookmarks_here(load_case_payload(case_json), locate))
     manifest = build_submission_manifest(
         case_payload,
         allowed_roots=allowed_roots,

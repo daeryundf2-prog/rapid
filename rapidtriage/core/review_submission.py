@@ -19,19 +19,25 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
+from .bookmark_state import EARLIER_KEY, bookmark_waits, set_aside
 from .case import (
     CaseBookmarkError,
     build_bookmark_snapshot,
     build_case_summary,
     build_review_state,
+    load_case_payload,
     load_source_payload,
     normalize_tags,
     upsert_bookmark,
 )
+from .case_db.earlier_decisions import earlier_decisions, earlier_targets
 from .case_db.reading import reading_table
 from .case_db.review import load_review_target_match
 from .case_db.review_conflict import ACTIVE_MARK_SQL
+from .case_db.review_tools import target_hashes
 from .case_db.run_locator import RunLocatorIndex, location_source
+from .moved_run import evidence_locator
+from .submission import bookmarks_here
 
 # Why a mark has no citable output row (``reference.case_db.unresolved_reason``).
 MARK_ROW_NOT_FOUND = "review-mark-row-not-found"
@@ -48,6 +54,9 @@ def review_mark_bookmarks(
 ) -> list[dict[str, object]]:
     """Every active review mark of ``case_id`` as a case bookmark (oldest first).
 
+    A mark on a row of earlier results that waits for the examiner has the reason in ``earlier``; one that was confirmed on
+    the present row or set aside is left out.
+
     ``outputs`` is the run summary's output map; only outputs under
     ``output_dir`` are read. No case DB (or one without review tables) has no
     marks; one that cannot be read raises ``CaseDatabaseUnreadableError``."""
@@ -62,10 +71,14 @@ def review_mark_bookmarks(
             (case_id,),
         ).fetchall()
         index = RunLocatorIndex(connection, case_id, outputs, output_dir=output_root)
+        earlier = earlier_targets(connection, case_id, index.evidence_source_id)
+        waiting = {(item.target_type, item.target_id): item.reason for item in earlier_decisions(connection, case_id, index.evidence_source_id) if not item.notes_only} if earlier else {}
         sources: dict[Path, dict[str, object]] = {}
         bookmarks: list[dict[str, object]] = []
         for row in rows:
             citation_id, target_type, target_id = str(row[0]), str(row[1]), str(row[2])
+            if (target_type, target_id) in earlier and (target_type, target_id) not in waiting:
+                continue
             try:
                 tags = normalize_tags(json.loads(str(row[4] or "[]")))
             except json.JSONDecodeError:
@@ -87,7 +100,8 @@ def review_mark_bookmarks(
                 "target_id": target_id,
                 "reviewer": str(row[7] or ""),
             }
-            location = index.locate(target_type, target_id)
+            listed = waiting.get((target_type, target_id))
+            location = index.locate(target_type, target_id) if listed is None else None
             source = location_source(location) if location is not None else None
             reason = MARK_ROW_NOT_FOUND if location is None else MARK_NOT_CITABLE if source is None else ""
             bookmark = None
@@ -102,7 +116,13 @@ def review_mark_bookmarks(
             if bookmark is None:
                 match = load_review_target_match(connection, case_id, target_type=target_type, target_id=target_id)
                 bookmark = _unresolved_bookmark(mark, match)
-                case_db["unresolved_reason"] = reason
+                if listed is not None:
+                    bookmark[EARLIER_KEY] = {"reason": listed}
+                else:
+                    case_db["unresolved_reason"] = reason
+            elif target_type in ("file_record", "indexed_document") and not bookmark["snapshot"].get("hash"):
+                hashes = target_hashes(connection, target_type, target_id)
+                bookmark["snapshot"]["hash"] = hashes.get("hash_sha256") or hashes.get("hash_sha1") or hashes.get("hash_md5")
             bookmark["reference"]["case_db"] = case_db
             bookmarks.append(bookmark)
         return bookmarks
@@ -153,6 +173,25 @@ def _decided_at(bookmark: Mapping[str, object]) -> dt.datetime:
     except ValueError:
         return dt.datetime.min.replace(tzinfo=dt.timezone.utc)
     return moment if moment.tzinfo is not None else moment.replace(tzinfo=dt.timezone.utc)
+def present_case(case_path: Path, summary: Mapping[str, object]) -> dict[str, object]:
+    """The case JSON of a run with the decisions on its present results, its files where they are now (:func:`split_earlier`)."""
+    return split_earlier(bookmarks_here(load_case_payload(case_path), evidence_locator(summary)))
+
+
+def split_earlier(case_payload: Mapping[str, object]) -> dict[str, object]:
+    """``case_payload`` with only the decisions on rows of the present results in ``bookmarks``.
+
+    WHY: evidence: the others were made on evidence that is not proven the same. They go to ``earlier_decisions``, so that a
+    report counts them and carries none. One that the examiner set aside is in neither."""
+    bookmarks = case_payload.get("bookmarks")
+    here, waiting = [], []
+    for bookmark in bookmarks if isinstance(bookmarks, list) else []:
+        reason = bookmark_waits(bookmark) if isinstance(bookmark, Mapping) else ""
+        if not reason:
+            here.append(bookmark)
+        elif not set_aside(bookmark):
+            waiting.append({**bookmark, EARLIER_KEY: {"reason": reason}})
+    return {**case_payload, "bookmarks": here, "earlier_decisions": waiting, "summary": build_case_summary(here)}
 
 
 def _output_file(outputs: Mapping[str, object], output_name: str, output_root: Path) -> Path:

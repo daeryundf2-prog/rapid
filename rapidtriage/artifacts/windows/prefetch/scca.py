@@ -158,6 +158,8 @@ def prefetch_blob_hints(blob: bytes, budget: MamRunBudget = MAM_RUN_BUDGET) -> d
         }
         return hints
     hints["declared_file_size"] = read_u32(parse_blob, 0x0C)
+    if len(parse_blob) < hints["declared_file_size"]:
+        hints.update(prefetch_incomplete=True, available_bytes=len(parse_blob))
     decoded = decode_scca_structure(parse_blob, prefetch_version)
     version_metadata = dict(version_metadata)
     if decoded["run_count_offset"] is not None:

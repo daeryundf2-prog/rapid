@@ -3,7 +3,7 @@ import { announce, DisabledReason } from "../../a11y";
 import { getReviewHistory } from "../../api/reviewTools";
 import { KeyCap } from "../../commands/CommandButton";
 import { getCommand, runCommand } from "../../commands/registry";
-import { CLEAR_VERDICT_COMMAND } from "../../commands/review";
+import { CLEAR_VERDICT_COMMAND, UNREPORT_COMMAND } from "../../commands/review";
 import { noScopeReason, type ReviewScope, useReviewScope, verdictShortcut } from "../../commands/verdict";
 import { MenuButton, type MenuItem } from "../../components/MenuButton";
 import { STATUS_META } from "../../components/StatusChip";
@@ -21,7 +21,6 @@ import {
   ReviewConflictError,
   reviewTargetOf,
   storeNotice,
-  unmarkActionOf,
 } from "../grid/reviewActions";
 import { noteKey, sessionDraft, setSessionNote } from "../grid/sessionNotes";
 import { useJudgeCursor } from "../review/judgeCursor";
@@ -30,21 +29,20 @@ import { VIEWER_COMMAND_IDS } from "./commands";
 import { pivotItems, propagationItems, reviewToolItems } from "./menuItems";
 import { NoteForm } from "./NoteForm";
 import { markDisabledReason, targetAsGridRow } from "./reviewTarget";
-import { useRowVerdicts } from "./useRowVerdicts";
+import { hasVerdict } from "./rowVerdicts";
 
 /** The verdicts with a header button and a key (F20): 관련 있음 R · 재검토 I · 제외 X · 북마크 B. */
 const HEADER_VERDICTS: readonly string[] = ["relevant", "needs-review", "excluded", "bookmark"];
 
 interface ViewerToolbarProps {
   sourceCommands: Command[];
-  markCommands: Command[];
   ctx: CommandContext;
   onRun: (command: Command) => void;
   /** "같은 출처의 다른 행": its reason when it cannot run, and the action. */
   rowsForSource: { reason?: string; run: () => void };
 }
 
-const MARK_PREFIX = "viewer.mark.";
+const REPORT_COMMAND = "review.mark.include-in-report";
 
 function judgesOnly(scope: ReviewScope, target: ViewerTarget | null): boolean {
   const [row] = scope.rows;
@@ -68,13 +66,7 @@ const STAGE_BACK: Record<Exclude<MenuStage, "root">, MenuStage> = {
   pivot: "root",
 };
 
-export function ViewerToolbar({
-  sourceCommands,
-  markCommands,
-  ctx,
-  onRun,
-  rowsForSource,
-}: ViewerToolbarProps) {
+export function ViewerToolbar({ sourceCommands, ctx, onRun, rowsForSource }: ViewerToolbarProps) {
   const target = useViewerTarget();
   const row = useViewerRowContext();
   const { route, navigate } = useRoute();
@@ -89,7 +81,7 @@ export function ViewerToolbar({
   const key = target ? noteKey(target.runId, target.ref) : "";
   const noteReason = target ? markDisabledReason(target, "relevant", row) : "뷰어에 표시된 행이 없습니다.";
 
-  const { isPressed, markApplied, markCleared, unmark } = useRowVerdicts(target, row, key);
+  const isPressed = (action: string) => hasVerdict(row, action);
 
   // A different row closes the form and returns the menu to its first level.
   // biome-ignore lint/correctness/useExhaustiveDependencies: close on target change only
@@ -109,16 +101,6 @@ export function ViewerToolbar({
   const goStage = (next: MenuStage) => {
     setStage(next);
     setReopen((count) => count + 1);
-  };
-
-  const run = (command: Command) => {
-    const markAction = command.id.startsWith(MARK_PREFIX) ? command.id.slice(MARK_PREFIX.length) : "";
-    if (markAction && !command.disabledReason?.(ctx) && unmarkActionOf(markAction) && isPressed(markAction)) {
-      void unmark(markAction);
-      return;
-    }
-    onRun(command);
-    if (markAction && !command.disabledReason?.(ctx)) markApplied(key, markAction);
   };
 
   const noteRow = (): GridRow | null => (target ? (row ?? targetAsGridRow(target)) : null);
@@ -166,9 +148,6 @@ export function ViewerToolbar({
     }
   };
 
-  const markOf = (command: Command) => command.id.slice(MARK_PREFIX.length);
-  // 관련 있음 · 재검토 · 제외 · 북마크 are header buttons (F20); the menu keeps 보고서 포함.
-  const others = markCommands.filter((command) => !HEADER_VERDICTS.includes(markOf(command)));
   // The keys' scope (F17): the header buttons are the same commands, so they act on the same rows.
   const scope = useReviewScope(ctx);
   // WHY: the viewer window sends its verdicts to the main window, whose ticked rows this window cannot see.
@@ -177,32 +156,19 @@ export function ViewerToolbar({
     mainScope !== null || (scope.kind !== "row" && scope.label !== "" && !judgesOnly(scope, target));
 
   /**
-   * One verdict button: the shell's review.mark.* (scope, advance, Z) in the main window, the
-   * viewer's own mark command in the pop-out window. Pressed = this row has the verdict; pressing
-   * it again on this row clears it (판정 해제, also undoable with Z).
+   * WHY: a button and its key must store the same verdict on the same evidence row, so this is the shell's review.mark.* (scope, advance, Z); the viewer window's commands of the same names
+   * send them to the main window. Pressed = this row has the verdict; pressing it again on this row clears it (판정
+   * 해제, also undoable with Z).
    */
   const verdictButton = (action: string) => {
-    const shellId = `review.mark.${action}`;
-    const shell = getCommand(shellId);
-    const own = markCommands.find((command) => markOf(command) === action);
-    const command = shell ?? own;
+    const command = getCommand(`review.mark.${action}`);
     if (!command) return null;
     const reason = mainScope?.reason ?? command.disabledReason?.(ctx);
     const pressed = !judgesOthers && isPressed(action);
     const shortcut = verdictShortcut(action);
     const label = STATUS_META[action as keyof typeof STATUS_META]?.label ?? action;
     const onClick = () => {
-      if (!shell) {
-        run(command);
-        return;
-      }
-      const clear = pressed && unmarkActionOf(action) === "clear-review";
-      const judged = key; // the row the verdict is for (the list may move on right after)
-      void runCommand(clear ? CLEAR_VERDICT_COMMAND : shellId).then((result) => {
-        if (!result.ok || judgesOthers) return;
-        if (clear) markCleared(judged);
-        else markApplied(judged, action);
-      });
+      void runCommand(pressed && action !== "bookmark" ? CLEAR_VERDICT_COMMAND : command.id);
     };
     return (
       <DisabledReason key={action} reason={reason}>
@@ -223,25 +189,24 @@ export function ViewerToolbar({
     );
   };
 
-  /** The key that marks the row (R / X / I / B): the viewer command's own, else the shell's review.mark.*. */
-  const markShortcut = (command: Command, action: string) =>
-    command.shortcut ?? getCommand(`review.mark.${action}`)?.shortcut;
   /** 보고서 포함 (Shift+R) stays on the first level: it is the last step of the judging flow. */
-  const markItems: MenuItem[] = others.map((command, index) => {
-    const action = markOf(command);
-    const shell = judgesOthers ? getCommand(`review.mark.${action}`) : undefined;
-    return {
-      id: command.id,
-      label: command.label.replace(/^표시: /, ""),
-      command: command.id,
-      status: action,
-      checked: !judgesOthers && isPressed(action),
-      shortcut: markShortcut(command, action),
-      disabledReason: mainScope?.reason ?? (shell ?? command).disabledReason?.(ctx),
-      section: index === 0 ? "리뷰" : undefined,
-      onSelect: () => (shell ? void runCommand(shell.id) : run(command)),
-    };
-  });
+  const reportCommand = getCommand(REPORT_COMMAND);
+  const reported = !judgesOthers && isPressed("include-in-report");
+  const markItems: MenuItem[] = reportCommand
+    ? [
+        {
+          id: reportCommand.id,
+          label: STATUS_META["include-in-report"].label,
+          command: reportCommand.id,
+          status: "include-in-report",
+          checked: reported,
+          shortcut: reportCommand.shortcut,
+          disabledReason: mainScope?.reason ?? reportCommand.disabledReason?.(ctx),
+          section: "리뷰",
+          onSelect: () => void runCommand(reported ? UNREPORT_COMMAND : reportCommand.id),
+        },
+      ]
+    : [];
 
   const noteItem: MenuItem = {
     id: "viewer.note",
@@ -260,7 +225,7 @@ export function ViewerToolbar({
     shortcut: command.shortcut,
     disabledReason: command.disabledReason?.(ctx),
     section,
-    onSelect: () => run(command),
+    onSelect: () => onRun(command),
   });
   const openCommand = sourceCommands.find((command) => command.id === VIEWER_COMMAND_IDS.openOriginal);
   const citeCommand = sourceCommands.find((command) => command.id === VIEWER_COMMAND_IDS.cite);
@@ -345,7 +310,7 @@ export function ViewerToolbar({
               type="button"
               className="button primary"
               data-command={openCommand.id}
-              onClick={() => run(openCommand)}
+              onClick={() => onRun(openCommand)}
             >
               {openCommand.label}
             </button>

@@ -1031,6 +1031,33 @@ describe("chat model", () => {
 });
 
 describe("ChatView", () => {
+  it("the arrows go on from the message that Alt+← opened, not from the one chosen last", async () => {
+    installFetch({
+      "/artifacts": () =>
+        jsonResponse({ artifacts: { "mobile-export": { artifacts: CHAT_ROWS, total: CHAT_ROWS.length } } }),
+    });
+    useGridLocalStore.setState((s) => ({
+      route: { ...s.route, collection: { id: "artifacts", kind: "mobile-export" }, q: "" },
+    }));
+    act(() =>
+      useAppStore.getState().navigate({ runId: "run-1", collection: "artifacts", kind: "mobile-export" }),
+    );
+    renderQ(<ChatView />);
+    await waitFor(() => expect(document.querySelectorAll("[data-chat-index]").length).toBe(2));
+    const bubble = (i: number) => document.querySelector(`[data-chat-index="${i}"]`) as HTMLElement;
+    act(() => bubble(1).focus());
+    act(() =>
+      useAppStore.getState().setViewerTarget({
+        ref: { collection: "artifacts", kind: "mobile-export", locator: "/artifacts/3" },
+        runId: "run-1",
+        sourcePath: null,
+      }),
+    );
+    const opened = document.querySelector('[data-chat-index][aria-current="true"]') as HTMLElement;
+    expect(opened).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(opened));
+  });
+
   it("a message the open conversation does not list is no verdict target until one is chosen", async () => {
     installFetch({
       "/artifacts": () =>

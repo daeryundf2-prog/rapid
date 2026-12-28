@@ -111,7 +111,7 @@ MEDIA_TRANSCRIPT_SUFFIXES = (".srt", ".vtt", ".txt", ".transcript.txt", ".ocr.tx
 MEDIA_CUE_EXPORT_MAX_CHARS = 4000
 
 
-SOURCE_VIEWER_VERSION = "3"
+SOURCE_VIEWER_VERSION = "4"
 
 
 FUNCTIONAL_UI_BATCH_ID = "commercial-uplift-021-025"

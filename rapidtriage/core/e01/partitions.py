@@ -6,6 +6,7 @@ import re
 from collections.abc import Mapping, Sequence
 
 from ..e01_native import partition_at
+from ..e01_native.partitions import holds_data
 from .contract import E01ExtractionError
 
 
@@ -119,12 +120,12 @@ def _enrich_native_partitions(rows: list[dict[str, object]]) -> list[dict[str, o
 
 
 def unextracted_partitions_note(partitions: Sequence[Mapping[str, object]]) -> str:
-    """Korean statement of the partitions a run left out; empty when it read the only one."""
+    """Korean statement of the small or empty partitions a run left out; ``unread_partitions`` tells of the others."""
     left_out = [
         f"시작 섹터 {row.get('start_sector')} ({row.get('filesystem_guess') or 'unknown'}, "
         f"{int(row.get('size_bytes') or 0) / (1 << 20):,.0f} MB, {row.get('description') or '이름 없음'})"
         for row in partitions
-        if not row.get("selected_for_recovery")
+        if not row.get("selected_for_recovery") and not holds_data(row)
     ]
     if not left_out:
         return ""

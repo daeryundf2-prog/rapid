@@ -7,6 +7,7 @@
 
 import { fetchAnalysisRowsPage, locateAnalysisRow } from "../../../api/analyses";
 import type { ColumnFilter } from "../../../contracts/collection";
+import { isEvidenceNumber } from "../../../utils/exactNumber";
 import { CARVED_FROM_LABELS, INDICATOR_KIND_LABELS } from "../../filters/filterModel";
 import { artifactTypeLabel } from "../../filters/typeLabels";
 import { type CatalogFamily, familyById, familyForTypes } from "../../flags/catalog";
@@ -14,7 +15,7 @@ import { parseFlags } from "../../flags/flags";
 import type { CollectionDef, ColumnSpec } from "../types";
 import { type KindColumnDef, kindColumn } from "./artifacts";
 import { crossCaseCasesCell } from "./CrossCaseCell";
-import { baseName, col, isRecord, makeRef, makeRow, sha256Of, str, strOrNull } from "./common";
+import { baseName, col, hexOffset, isRecord, makeRef, makeRow, sha256Of, str, strOrNull } from "./common";
 import { familyLayout } from "./families";
 import { typeChipCell } from "./StatusCells";
 
@@ -30,11 +31,6 @@ const label = (map: Record<string, string>) => (value: unknown) => {
   const text = str(value);
   return map[text] ?? text;
 };
-
-export function hexOffset(value: unknown): string {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return str(value);
-  return `0x${Math.floor(value).toString(16).toUpperCase()}`;
-}
 
 /** §3.2 result row details → columns (header / keys). */
 export const ANALYSIS_COLUMNS: Record<string, KindColumnDef[]> = {
@@ -180,7 +176,7 @@ function details(raw: Record<string, unknown>): Record<string, unknown> {
 function firstText(record: Record<string, unknown>, keys: string[]): string | null {
   for (const key of keys) {
     const value = record[key];
-    if (typeof value === "string" || typeof value === "number") {
+    if (typeof value === "string" || isEvidenceNumber(value)) {
       const text = strOrNull(value);
       if (text) return text;
     }

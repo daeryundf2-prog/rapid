@@ -101,6 +101,12 @@ def _memory_case_ids(
                 # WHY: older imports record what was imported, but an independent case can
                 # import the same summary. A generated-looking id alone cannot prove provenance.
                 uncertain.add(case_id)
+    known = {str(row[0]) for row in source.execute("SELECT case_id FROM case_record")}
+    if not (owners | uncertain) & known:
+        # WHY: provenance: a folder that was moved and processed again keeps the case under the name of its first place.
+        uncertain = {str(row[0]) for row in source.execute("SELECT DISTINCT case_id FROM evidence_source WHERE adapter_name = 'run-output-import'")}
+        if len(uncertain) == 1:
+            return uncertain, set()
     return owners, uncertain - owners
 
 

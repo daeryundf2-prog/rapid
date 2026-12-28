@@ -152,6 +152,19 @@
               }
             }
           },
+          "earlier": {
+            "type": "object",
+            "$comment": "Set when the bookmark was made on earlier results that are not proven to come from the same evidence",
+            "additionalProperties": false,
+            "required": ["reason", "at"],
+            "properties": {
+              "reason": { "type": "string" },
+              "at": { "type": "string" },
+              "answer": { "const": "set-aside" },
+              "answered_by": { "type": "string" },
+              "answered_at": { "type": "string" }
+            }
+          },
           "review_history": {
             "type": "array",
             "items": {
@@ -243,6 +256,10 @@
               "row_sha256": {
                 "type": "string",
                 "pattern": "^[0-9a-f]{64}$"
+              },
+              "output_content": {
+                "type": "string",
+                "$comment": "Mark of the output file the bookmark was saved on (sizes and SHA-256)"
               },
               "case_db": {
                 "type": "object",

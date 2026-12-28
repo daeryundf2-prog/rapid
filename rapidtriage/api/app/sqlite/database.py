@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import sqlite3
 import struct
 from collections.abc import Collection, Sequence
 from pathlib import Path
 
+from ....core.files.recorded_times import file_modified
 from ....core.source_reader.sqlite_tables import (
     quote_sqlite_identifier,
     sqlite_number,
@@ -123,7 +123,7 @@ def sqlite_basic_sidecar_info(path: Path, kind: str) -> dict[str, object]:
         "path": str(path),
         "exists": True,
         "size_bytes": stat.st_size,
-        "modified_at": dt.datetime.fromtimestamp(stat.st_mtime, tz=dt.timezone.utc).isoformat(),
+        **file_modified(path, stat).fields("modified_at"),
         "hash_status": "not-computed-in-source-preview",
     }
 

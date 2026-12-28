@@ -10,6 +10,7 @@
 import type { GridRow } from "../../../contracts/collection";
 import { isServerSortKey } from "../../../router";
 import { shownValue } from "../../../state/evidenceView";
+import { isEvidenceNumber } from "../../../utils/exactNumber";
 import { clipValue, flatValue, isScalarish } from "../../../utils/flatValue";
 import { fieldLabel } from "../../viewer/fieldSheets/keyLabels";
 import type { ColumnSpec } from "../types";
@@ -201,7 +202,7 @@ export function promotedColumn(key: string, options: PromotedColumnOptions = {})
     fieldKeys: [key],
     value: (row) => {
       const v = detailOf(row, key);
-      return typeof v === "number" ? v : shownValue(v);
+      return isEvidenceNumber(v) ? v : shownValue(v);
     },
     format: (row) => clipValue(shownValue(detailOf(row, key))),
   };

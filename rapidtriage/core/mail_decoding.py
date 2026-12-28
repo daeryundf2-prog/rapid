@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import email
 import re
@@ -193,6 +194,58 @@ def iter_attachment_parts(message: EmailMessage, parts: Iterable[EmailMessage]) 
                 yield part
         elif id(part) not in alternatives or part.get_filename():
             yield part
+
+
+MESSAGE_INCOMPLETE_KO = "메일이 중간에서 끝납니다. 뒷부분의 본문과 첨부가 없을 수 있습니다."
+ATTACHMENT_INCOMPLETE_KO = "첨부의 내용이 중간에서 끝납니다. 크기와 SHA-256은 남아 있는 부분의 값이며 원래 첨부의 값이 아닙니다."
+
+
+def headers_end(raw: bytes) -> bool:
+    """Whether the empty line that ends the headers is there (RFC 5322 2.1); an mbox also puts one after every message (RFC 4155)."""
+    return re.search(rb"\r?\n\r?\n", raw) is not None
+
+
+def _lacks_end(part: EmailMessage) -> bool:
+    return any(isinstance(defect, (errors.CloseBoundaryNotFoundDefect, errors.StartBoundaryNotFoundDefect)) for defect in part.defects)
+
+
+def _open_parts(message: EmailMessage) -> Iterator[EmailMessage]:
+    """``message`` and the last part of each of its parts that is still open where the file ends."""
+    yield message
+    if message.is_multipart():
+        whole = message.get_content_maintype() == "multipart" and not _lacks_end(message)
+        for part in message.iter_parts():
+            if not (whole and is_enclosed_message(part)):
+                yield from _open_parts(part)
+
+
+def missing_end(message: EmailMessage, raw: bytes | None = None) -> tuple[bool, set[int]]:
+    """Whether ``message`` stops before its own end, and ``id(part)`` of the last part it still holds.
+
+    RFC 2046 5.1.1: a multipart ends with its closing delimiter. RFC 5322 2.1: an empty line ends the headers, so
+    ``raw`` (the bytes ``message`` was parsed from) without one that also lacks the last line break stops inside them.
+    A multipart that has its end is whole, also when a message attached to it is a shortened copy (RFC 3462 2)."""
+    cut = raw is not None and bool(raw.strip()) and not raw.endswith(b"\n") and not headers_end(raw)
+    last: set[int] = set()
+    for part in _open_parts(message):
+        if _lacks_end(part):
+            cut = True
+            while part.is_multipart() and part.get_payload():
+                part = part.get_payload()[-1]
+                last.add(id(part))
+    return cut, last
+
+
+def part_bytes(part: EmailMessage) -> tuple[bytes, bool]:
+    """The decoded content of ``part`` and whether its transfer encoding stops in the middle (RFC 2045 6.8)."""
+    data = part.get_payload(decode=True) or b""
+    if str(part.get("Content-Transfer-Encoding") or "").strip().lower() != "base64":
+        return data, False
+    if any(isinstance(defect, errors.InvalidBase64LengthDefect) for defect in part.defects):
+        # WHY: format: one character more than a multiple of four cannot be base64; the parser then returns the encoded text itself.
+        letters = re.sub(rb"[^A-Za-z0-9+/]", b"", data)
+        return base64.b64decode(letters[: len(letters) // 4 * 4]), True
+    return data, any(isinstance(defect, errors.InvalidBase64PaddingDefect) for defect in part.defects)
 
 
 _MERIDIEM_CLOCK = re.compile(r"\b(\d{1,2})(:\d{2}(?::\d{2})?)\s*([ap])\.?m\b\.?", re.IGNORECASE)

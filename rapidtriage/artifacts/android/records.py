@@ -6,6 +6,7 @@ import zipfile
 from pathlib import Path
 
 from ...core import collection_index
+from ...core.files.recorded_times import file_modified
 from ...core.models import ArtifactRecord
 from ...core.submission import compute_hashes
 from .._shared import (
@@ -145,7 +146,7 @@ def build_android_app_data_record(path: Path, package: str, *, relative: Path | 
         "source_path": str(resolved),
         "source_format": "android-export-file",
         "source_size": stat_result.st_size,
-        "source_mtime": stat_result.st_mtime,
+        **file_modified(resolved, stat_result).fields("source_mtime"),
         "hashes": compute_hashes(resolved),
         "package": package,
         "data_category": category,

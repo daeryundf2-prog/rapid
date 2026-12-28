@@ -57,10 +57,13 @@ ISO_LIKE_RE = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}([.,]\d+)?)?\s
 LONG_HEX_RE = re.compile(r"^(0x)?[0-9a-fA-F]{24,}$")
 EMPTY_VALUES = frozenset({"", "-", "0", "none", "null", "n/a", "{00000000-0000-0000-0000-000000000000}"})
 
-HASH_DETAIL_KEYS = ("md5", "sha1", "sha256", "media_sha256", "file_sha1", "file_sha256", "file_md5", "sha1_candidates")
+HASH_DETAIL_KEYS = ("md5", "sha1", "sha256", "media_sha256", "file_sha1", "file_sha256", "file_md5", "file_id", "sha1_candidates")
+FILE_HASH_FIELD = "file_hash"
 # Kinds/types whose ``source_hashes`` describe the row's own subject file.
 FILE_SUBJECT_KINDS = frozenset({"media-image", "synthetic-media", "generic-documents", "windows-filesystem", "android-apk", "email"})
 FILE_SUBJECT_TYPE_SUFFIXES = ("-file", "-hive", "-database")
+# WHY: provenance: rows of these kinds describe the whole evidence file at their ``path``, a few rows per file.
+WHOLE_FILE_KINDS = frozenset({"android-apk", "generic-documents", "media-image", "synthetic-media"})
 CONTAINER_KINDS = frozenset({"eventlog", "windows-registry", "windows-shellbags"})
 # WHY: an iOS backup row is a file the Manifest.db lists; the digests of the row's source are those of the Manifest.db.
 CONTAINER_TYPES = frozenset({"prefetch-reference", "ios-backup-file"})
@@ -151,6 +154,7 @@ class Doc:
     fields: dict[str, object] = field(default_factory=dict)
     search_fields: list[tuple[str, str, int | None]] = field(default_factory=list)
     hashes: list[tuple[str, str]] = field(default_factory=list)
+    file_hashes: list[str] = field(default_factory=list)
     times: list[DocTime] = field(default_factory=list)
     deleted: int = 0
     sig_mismatch: int = 0
@@ -172,6 +176,8 @@ class BuildContext:
     roots: list[str]
     domain_of: Callable[[str, str], str]
     timeline: dict[tuple[str, int], list[DocTime]]
+    unlisted_paths: set[str] = field(default_factory=set)
+    """Paths with a timeline event that stands for more rows than it lists."""
     doc_meta: dict[str, dict[str, str]] = field(default_factory=dict)
     skipped: Counter[str] = field(default_factory=Counter)
     skipped_fields: dict[str, Counter[str]] = field(default_factory=dict)
@@ -413,6 +419,16 @@ def _collect_hashes(details: Mapping[str, object], doc: Doc, *, include_source: 
         if isinstance(source, Mapping):
             for value in source.values():
                 add(value)
+
+
+def whole_file_hashes(kind: str, details: Mapping[str, object], raw_path: str, *, include_source: bool) -> list[str]:
+    """The hashes of the file at ``raw_path`` that its artifact row holds (not those of an attachment or record in it)."""
+    # WHY: provenance: a collector hashes the file it names in ``source_path``; the row can point at another one.
+    if not raw_path or details.get("source_path") != raw_path:
+        return []
+    held = [details.get("source_hashes") if include_source else None, details.get("hashes") if kind in WHOLE_FILE_KINDS else None]
+    digests = [normalize_hash(value) for item in held if isinstance(item, Mapping) for value in item.values() if isinstance(value, str)]
+    return list(dict.fromkeys(digest[1] for digest in digests if digest is not None))
 
 
 def _compact_fields(details: Mapping[str, object], *, preferred: Iterable[str] = ()) -> dict[str, object]:

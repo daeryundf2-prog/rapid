@@ -18,6 +18,7 @@ from ..artifacts import UNREADABLE_PARTIAL_STATUS
 from ..audit import compute_sha256
 from ..collection_scope import current_scope
 from ..docs import OFFICE_SEARCH_TEXT_VERSION
+from ..files.recorded_times import FILE_TIME_PARSER_VERSION
 from ..mediascan_engine import build_ref
 from ..rules import RuleSet
 from ..stream_digest import update_digests
@@ -53,7 +54,7 @@ def known_good_feed_sha256(path: Path) -> str | None:
 
 # WHY: an output made before damaged and unopened evidence was recorded (1), or while empty evidence counted as damaged (2),
 # would keep the outcome of a resumed run wrong.
-UNREAD_EVIDENCE_VERSION = 2
+UNREAD_EVIDENCE_VERSION = 3
 
 
 def run_stage_reuse_bindings(
@@ -94,7 +95,7 @@ def run_stage_reuse_bindings(
         media_options["image_video_algorithms"] = MEDIA_HASH_ALGORITHMS_BY_PROFILE["evidence"]
         # WHY: older checkpoints reported rejected headers as metadata-only evidence.
         media_options["image_header_policy"] = "distinguish-unreadable-v2"
-    common = {"mode": mode, "input_kind": input_kind, "rule_set": rules}
+    common = {"mode": mode, "input_kind": input_kind, "rule_set": rules, "file_times": FILE_TIME_PARSER_VERSION}
     docs = {**common, "max_file_count": max_file_count}
     if MEMORY_RESIDUE_TASK not in artifact_kinds:
         docs["memory_residue"] = False  # WHY: the document manifest includes memory-residue evidence counts.
@@ -148,14 +149,13 @@ def run_stage_reuse_bindings(
 
 
 def output_decoder_history(payload: Mapping[str, object]) -> list[object]:
-    """Collection-level observations for the output, including any contributing delta inputs."""
+    """Collection-level observations for the output."""
     # WHY: older outputs have no per-provider record. Never infer their provenance from today's
     # engine selection.
     current = payload.get("decoder_history")
     if not isinstance(current, list):
         current = [{"executed": "unknown"}]
-    inherited = payload.get("reused_decoder_history")
-    return [*(inherited if isinstance(inherited, list) else []), *current]
+    return current
 
 
 def load_reusable_artifact_payload(
@@ -166,8 +166,7 @@ def load_reusable_artifact_payload(
     """Reusable per-kind payload, or ``None`` when its JSONL rows are missing.
 
     With ``reuse_binding`` the payload must come from the same evidence and
-    options, with the fingerprint of the snapshot being reused. Another
-    build may have collected the rows: the run summary names it.
+    options. Another build may have collected the rows: the run summary names it.
     """
     payload = load_reusable_json(
         artifact_path,

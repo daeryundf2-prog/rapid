@@ -218,8 +218,7 @@ def build_ntfs_index(key: tuple[str, str, int, int], rows_path: Path) -> NtfsInd
             hashed = _hash_key(path_key)
             number = details.get("entry_number")
             if isinstance(number, str):
-                # Historical exports can store decimal strings. A damaged
-                # identifier such as "1_2" must not turn into entry 12.
+                # WHY: Historical exports use decimal strings. An underscore in an NTFS identifier signals damage.
                 digits = number.strip()
                 significant = digits.lstrip("0") or "0"
                 if digits.isdecimal() and len(significant) <= 19:
@@ -347,14 +346,13 @@ def detect_volume_prefix(
     if not top_level:
         return None, "no-sentinel-in-index"
     sample = [row for row in candidates[:PREFIX_SAMPLE_ROWS] if isinstance(row, Mapping)]
-    # Only Windows and Users identify a system tree. A $MFT can be
-    # exported separately, or be the sole sentinel in a partial copy.
+    # WHY: A separate $MFT export can be the only evidence in a partial copy.
     distinctive_names = top_level & (SENTINELS - {"$mft"})
     if mft_root is not None and any(mft_root.is_relative_to(root) for root in roots):
         beside = {parts[0].casefold() for row in sample if (parts := _relative_parts(row.get("path"), mft_root))}
         if beside & distinctive_names:
             return str(mft_root), "source-mft"
-        # With no competing tree, absence of Users/Windows is not a conflict.
+        # WHY: A partial copy of the evidence may omit Users and Windows.
         competing = any(
             name.casefold() in distinctive_names and root.joinpath(*parts[:depth]) != mft_root
             for root in roots for row in sample
@@ -365,7 +363,7 @@ def detect_volume_prefix(
             return str(mft_root), "source-mft"
         if any(not name.startswith("$") for name in beside):
             return None, "no-sentinel-at-mft-root"
-        # A separate export by itself does not compete with the system tree.
+        # WHY: A separate $MFT export in the evidence does not establish another Windows installation.
         top_level = distinctive_names
     for depth in range(MAX_PREFIX_DEPTH + 1):
         found: dict[Path, bool] = {}

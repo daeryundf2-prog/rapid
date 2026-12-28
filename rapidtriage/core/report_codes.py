@@ -39,6 +39,7 @@ CUT_FIELDS: Mapping[str, str] = {
     "box_walk_limit_reached": "영상 파일의 내부 구조 해석",
     "cache_body_truncated": "캐시에 남은 본문",
     "candidates_truncated": "후보 목록",
+    "capped": "로그인 기록 파일",
     "chat_databases_truncated": "대화 데이터베이스 목록",
     "command_line_truncated": "명령줄",
     "context_limit_reached": "대화 앞뒤 문맥",
@@ -57,6 +58,7 @@ CUT_FIELDS: Mapping[str, str] = {
     "destlist_unlinked_entry_candidates_truncated": "점프 목록에서 끊긴 항목 후보",
     "devices_truncated": "USB 설치 기록의 장치 목록",
     "directory_strings_truncated": "프리페치에 적힌 폴더 목록",
+    "enclosed_message_depth_limited": "메일 안에 여러 겹으로 든 메일",
     "duplicate_groups_truncated": "같은 내용의 파일 묶음 목록",
     "entries_truncated": "저장소 항목 목록",
     "entry_manifest_truncated": "압축 파일의 항목 목록",
@@ -79,12 +81,12 @@ CUT_FIELDS: Mapping[str, str] = {
     "key_samples_truncated": "웹 저장소 키 예시",
     "key_times_truncated": "키별 시각",
     "key_truncated": "브라우저 캐시 주소",
+    "line_cap_reached": "프로그램 호환성 기록 파일",
     "linked_source_refs_truncated": "연결된 원본 목록",
     "local_file_truncated": "로컬 파일 경로",
     "log_read_truncated": "백신 로그 읽기",
     "may_be_truncated": "형식상 뒷부분이 없을 수 있는 값이 있습니다.",
     "media_message_links_truncated": "메시지와 미디어의 연결 목록",
-    "message_bytes_truncated": "메일 원문",
     "message_limit_reached": "대화 메시지",
     "message_rows_truncated": "대화 메시지 목록",
     "message_text_truncated": "대화 본문",
@@ -94,39 +96,47 @@ CUT_FIELDS: Mapping[str, str] = {
     "native_records_truncated": "끝까지 읽지 못한 이벤트 로그가 있어 그 안의 기록 일부가 빠졌습니다.",
     "native_srum_row_candidates_truncated": "SRUM 기록 후보 목록",
     "ole_streams_truncated": "문서 내부 스트림 목록",
+    "origin_cap_reached": "웹 저장소를 쓴 사이트 목록",
     "output_truncated": "압축을 푼 내용",
     "parse_truncated": "파일 해석",
     "path_candidate_rows_truncated": "실행 파일 경로 후보",
     "persistence_candidate_truncated": "자동 실행 후보",
     "pivots_truncated": "메모리에서 찾은 단서 목록",
+    "preview_limited": "숨은 데이터의 미리보기",
     "preview_truncated": "화면용 미리보기",
     "read_truncated": "검색 색인 파일 읽기",
     "recent_items_truncated": "최근 항목 목록",
-    "record_limit_reached": "파일시스템 기록",
     "recovery_candidate_events_truncated": "복원한 이벤트 로그 후보",
     "reference_rows_truncated": "프리페치 참조 파일 목록",
-    "response_truncated": "캐시에 남은 서버 응답",
     "review_queue_truncated": "검토 대상 목록",
     "row_citations_truncated": "인용 목록",
     "sample_entries_truncated": "압축 파일의 항목 예시",
+    "scan_capped": "파일 검사",
     "scan_truncated": "파일 검사",
     "schema_entries_truncated": "내보내기 형식 목록",
-    "schema_rows_truncated": "SRUM 사용 기록",
     "source_value_hex_truncated": "웹 저장소 원문 값",
     "sources_truncated": "지표가 나온 원본 목록",
     "storage_key_hex_truncated": "웹 저장소 키 원문",
     "storage_key_truncated": "웹 저장소 키",
     "stream0_truncated": "브라우저 캐시 머리글",
     "string_candidate_truncated": "문자열 후보 목록",
-    "string_limit_reached": "레지스트리 문자열 검색",
+    "string_limit_reached": "레지스트리에서 찾은 문자열",
     "substring_expansion_truncated": "부분 일치 검색어 확장",
     "suppressed_candidates_truncated": "알려진 정상 파일이라 제외한 목록",
+    "table_inventory_capped": "데이터베이스 표 목록",
     "table_names_truncated": "데이터베이스 표 이름 목록",
     "tables_truncated": "데이터베이스 표 목록",
     "text_truncated": "본문",
     "timeline_event_truncated": "대화·활동 시간순 목록",
     "timeline_rows_truncated": "데이터베이스에서 뽑은 시각 기록",
     "timeline_samples_truncated": "데이터베이스의 시각 예시",
+    "truncated_by_cap": "ShimCache 항목",
+    "truncated_by_row_cap": "휴대폰 추출물의 표",
+    "truncated_by_row_limit": "아이폰 백업의 파일 목록",
+    "truncated_entries": "압축 파일의 항목 목록",
+    "truncated_export_count": "메일 내보내기",
+    "truncated_inventory_count": "브라우저 저장소 목록",
+    "truncated_tables": "데이터베이스 표 목록",
     "unified_contact_call_sms_view_truncated": "연락처·통화·메시지를 상대별로 모은 목록",
     "unified_timeline_truncated": "브라우저 활동 시간순 목록",
     "value_text_truncated": "웹 저장소 값",
@@ -134,6 +144,40 @@ CUT_FIELDS: Mapping[str, str] = {
     "walk_truncated": "백신 로그 읽기",
     "xmp_truncated": "사진 편집 정보",
 }
+LOST_RECORDS: Mapping[str, str] = {
+    "attachments_incomplete": "메일 {:,}통은 끝이 없는 첨부가 있습니다. 그 첨부의 크기와 SHA-256은 남아 있는 부분의 값입니다.",
+    "catalog_incomplete": "데이터베이스 {:,}개는 구조 정보가 손상되어 읽지 못한 값이 있습니다.",
+    "hive_incomplete": "레지스트리 하이브 {:,}개는 잘렸거나 일부가 손상되어 읽지 못한 키와 값이 있습니다.",
+    "jumplist_incomplete": "점프 목록 {:,}개는 잘렸거나 손상되어 읽지 못한 항목이 있습니다.",
+    "lnk_incomplete": "바로가기 파일 {:,}개는 잘렸거나 손상되어 대상 경로나 시각이 일부 없을 수 있습니다.",
+    "message_bytes_truncated": "메일 {:,}통은 크기 상한까지만 읽어 뒷부분의 본문과 첨부가 결과에 없습니다.",
+    "message_incomplete": "메일 {:,}통은 중간에서 끝나 뒷부분의 본문과 첨부가 없을 수 있습니다.",
+    "native_records_truncated": "이벤트 로그 파일 {:,}개는 잘렸거나 일부가 손상되어 읽지 못한 기록이 있습니다.",
+    "prefetch_incomplete": "프리패치 파일 {:,}개는 잘려 있어 실행 횟수, 실행 시각, 참조 파일이 일부만 있거나 없습니다.",
+    "record_limit_reached": "파일시스템 기록 파일 {:,}개는 앞부분의 기록만 읽어 나머지 기록이 목록과 타임라인에 없습니다.",
+    "response_truncated": "브라우저가 끝까지 받지 못한 서버 응답 {:,}건은 받은 부분만 캐시에 있습니다.",
+    "schema_rows_truncated": "SRUM 파일 {:,}개는 사용 기록을 상한까지만 읽어 나머지 기록이 결과에 없습니다.",
+    "truncated_records": "로그인 기록 {:,}건은 파일이 그 기록의 중간에서 끝나 읽지 못했습니다.",
+}
+"""What a flag of a source or record that lacks a part says; a report never calls it a shortened value."""
+# WHY: the rest of ``CUT_FIELDS`` are lists of which the evidence row keeps the first entries.
+_SHORT_VALUES = frozenset(
+    {
+        "banner_text_truncated", "body_truncated", "bounded_preview_truncated", "cache_body_truncated", "command_line_truncated",
+        "event_data_truncated", "event_message_truncated", "folder_path_truncated", "key_truncated", "local_file_truncated",
+        "message_text_truncated", "message_truncated", "preview_limited", "preview_truncated", "source_value_hex_truncated", "storage_key_hex_truncated",
+        "storage_key_truncated", "stream0_truncated", "text_truncated", "value_text_truncated", "value_truncated", "xmp_truncated",
+    }
+)
+_READ_LIMITS = frozenset(
+    {
+        "archive_embedded_parse_truncated", "box_walk_limit_reached", "capped", "context_limit_reached", "enclosed_message_depth_limited",
+        "export_truncated", "files_truncated", "index_table_truncated", "ioc_scanner_truncated", "line_cap_reached", "log_read_truncated",
+        "message_limit_reached", "message_rows_truncated", "origin_cap_reached", "output_truncated", "parse_truncated", "read_truncated",
+        "scan_capped", "scan_truncated", "timeline_rows_truncated", "truncated_by_cap", "truncated_by_row_cap",
+        "truncated_by_row_limit", "truncated_export_count", "walk_truncated",
+    }
+)
 # WHY: the event log collector cuts any of these fields and records ``<field>_truncated`` in the artifact row.
 _EVENT_VALUES = frozenset(f"{key}_truncated" for key in (*EVENTLOG_TRIAGE_IDENTITY_KEYS, *EVENTLOG_TRIAGE_PIVOT_KEYS))
 
@@ -177,7 +221,8 @@ _STEP_CODES: Mapping[str, str] = {
 _STEP_CODE_FAMILIES: Mapping[str, str] = {
     "scan-coverage": "검사하지 않은 후보 파일이 있습니다.",
     "ntfs-scan": "파일시스템 기록은 앞부분만 읽어 나머지 기록이 목록과 타임라인에 없습니다.",
-    "row-truncation": "긴 값은 일부만 저장한 기록이 있습니다.",
+    "records-not-read": "끝까지 읽지 못한 자료가 있어 나머지 기록이 결과에 없습니다.",
+    "row-truncation": "내용의 일부만 저장한 기록이 있습니다.",
 }
 REASON_TEXT: Mapping[str, str] = {
     **TEXT_STATUS_LABELS,
@@ -216,6 +261,8 @@ def limit_sentence(code: str) -> str | None:
         return "수집이 끝까지 가지 않아 일부 결과만 있습니다."
     parts = code.split(".")
     leaf = parts[-1]
+    if leaf in LOST_RECORDS:
+        return re.sub(r" \{:,\}(?:개|통|건)", "", LOST_RECORDS[leaf].replace("파일 {:,}개는", "파일은"))
     if leaf in ("truncated", "limit_reached"):
         cut = CUT_OBJECTS.get(parts[-2] if len(parts) > 1 else "summary")
     else:
@@ -243,7 +290,7 @@ def reasons_text(counts: Mapping[str, object]) -> tuple[str, list[str]]:
     return ", ".join(shown), unknown
 
 
-_ROW_CUT = re.compile(r"(?:[\w-]+: )?행 단위 절단 (\d+)행 — 원문 일부만 보존됨 \((.*)\)")
+_ROW_CUT = re.compile(r"(?:[\w-]+: )?(?:행 단위 절단 (\d+)행 — 원문 일부만 보존됨|일부만 읽음 (\d+)행, 나머지는 결과에 없음) \((.*)\)")
 _ROW_FLAG = re.compile(r"([\w.-]+)(?: |=)(\d+)(?:행)?")
 _CAP_LIST = re.compile(r"상한/절단 적용 — 결과가 전수가 아님: (.*?)(?: 외 \d+건)?$")
 _CUT_SHORT = "상한에 걸려 일부만 남겼습니다"
@@ -253,9 +300,9 @@ _CASE_DB_FAILED = re.compile(r"케이스 DB를 만들지 못했습니다\((.*)\)
 _MESSAGES = (
     (re.compile(r"문서 (\d+)건: 비인쇄 문자 비율 초과로 본문 미색인.*"), "문서 {0}건은 글자가 아닌 내용이 많아 본문을 검색 색인에 넣지 않았습니다."),
     (re.compile(r"문서 (\d+)건: 크기 상한 초과로 본문 미추출.*"), "문서 {0}건은 크기 상한을 넘어 본문을 추출하지 않았습니다."),
-    (re.compile(r"(?:[\w-]+: )?표시용 미리보기 절단 (\d+)행 .*"), "기록 {0}건은 화면용 미리보기만 줄였고 원래 값은 그대로 보존했습니다."),
+    (re.compile(r"(?:[\w-]+: )?표시용 미리보기 절단 (\d+)행 .*"), "기록 {0}건은 화면용 미리보기만 줄였습니다. 전체 값은 원본 파일에 있습니다."),
     (re.compile(r"(?:[\w-]+: )?후보 (\d+)개 중 (\d+)개 파일 미선별 \((.*)\)"), "후보 파일 {0}개 중 {1}개를 검사하지 않았습니다({2})."),
-    (re.compile(r"(\S+): 앞부분의 기록만 읽음 — .*"), "{0}는 앞부분의 기록만 읽어 나머지 기록이 목록과 타임라인에 없습니다."),
+    (re.compile(r"(\$.+?): 앞부분의 기록만 읽음 — .*"), "{0}는 앞부분의 기록만 읽어 나머지 기록이 목록과 타임라인에 없습니다."),
     (re.compile(r"(?:(?:[\w-]+ )?수집 건너뜀: )?(?:[\w-]+: )?옵션 꺼짐(?: \(\d+\))?"), NOT_CHOSEN),
     (re.compile(r"실행 전 제외\.?"), "실행하기 전에 제외한 항목입니다."),
     (re.compile(r"폴더 입력\.?"), "폴더를 입력해 이미지에서 추출할 것이 없었습니다."),
@@ -270,7 +317,7 @@ _MESSAGES = (
         "케이스 DB의 전체 색인을 만들지 못해({0}) 파일의 시각·크기·분류와 타임라인의 상세 값은 검색되지 않습니다.",
     ),
     (re.compile(r"읽지 못한 산출물이 있어 그 행은 케이스 DB에 없습니다: (.*)"), "처리 결과 일부를 읽지 못해 케이스 DB에 넣지 못했습니다({0})."),
-    (re.compile(r"이전 판정·북마크 ([\d,]+)건은 .*"), "이전 판정·북마크 {0}건은 새 결과에서 같은 증거를 찾지 못해 표시되지 않습니다."),
+    (re.compile(r"이전 판정·북마크 ([\d,]+)건은 .*"), "이 결과를 만들 때 이전 판정·북마크 {0}건은 같은 증거나 같은 행이라는 것을 확인하지 못해 붙이지 않았습니다. '다시 확인할 이전 판정'에 있습니다."),
 )
 
 
@@ -283,8 +330,7 @@ def message_sentences(message: str, step: str) -> tuple[list[str], list[str]]:
         return limit_sentences(re.split(r", ", listed[1]))
     cut = _ROW_CUT.match(message)
     if cut:
-        sentences, unknown = row_cut_sentence({name: int(count) for name, count in _ROW_FLAG.findall(cut[2])}, int(cut[1]))
-        return [sentences], unknown
+        return row_cut_sentences({name: int(count) for name, count in _ROW_FLAG.findall(cut[3])}, int(cut[1] or cut[2]))
     skipped = _SKIPPED_RULES.fullmatch(message)
     if skipped:
         # WHY: the reason names a construct of the YARA rule format in English, so it goes to the appendix as recorded.
@@ -318,19 +364,66 @@ def limit_sentences(codes: list[str]) -> tuple[list[str], list[str]]:
     return [*([f"{_CUT_SHORT}({', '.join(cut)})."] if cut else []), *sentences], unknown
 
 
-def row_cut_sentence(flags: Mapping[str, object], rows: int) -> tuple[str, list[str]]:
-    """What the collector shortened inside its rows: ``메일 본문 3건``, by flag."""
-    shown: dict[str, int] = {}
-    unknown = []
-    for name, count in flags.items():
-        cut = _cut_field(name.rsplit(".", 1)[-1])
-        if cut is None or cut.endswith("."):
-            unknown.extend([name] if cut is None else [])
-            continue
-        shown[cut] = shown.get(cut, 0) + (count if isinstance(count, int) else 0)
-    listed = ", ".join(f"{cut} {count:,}건" for cut, count in shown.items())
-    total = rows or sum(shown.values())
-    return f"기록 {total:,}건은 긴 값의 일부만 저장했습니다{f'({listed})' if listed else ''}.", unknown
+_OF_THE_SERVER = "response_truncated"
+_LOSSES = re.compile(
+    "|".join(
+        [
+            *(re.escape(text).replace(re.escape("{:,}"), r"[\d,]+") for leaf, text in LOST_RECORDS.items() if leaf != _OF_THE_SERVER),
+            *(re.escape(limit_sentence(leaf) or "") for leaf in LOST_RECORDS if leaf != _OF_THE_SERVER),
+            *(re.escape(_STEP_CODE_FAMILIES[family]) for family in ("scan-coverage", "ntfs-scan", "records-not-read")),
+            "상한까지만 읽은 자료가 있어 .*",
+        ]
+    )
+)
+
+
+def states_unread_evidence(sentence: str) -> bool:
+    """Whether a sentence of this module says that records of the evidence are not in the result."""
+    return _LOSSES.fullmatch(sentence) is not None
+
+
+def names_unread_records(flag: str) -> bool:
+    """Whether ``flag`` (``<artifact type>.<name>``) says that a part of a source was not read, not that a stored value or list is short."""
+    leaf = flag.rsplit(".", 1)[-1]
+    return leaf in LOST_RECORDS or leaf in _READ_LIMITS or flag == "collection-error.truncated"
+
+
+def row_cut_sentences(flags: Mapping[str, object], rows: int) -> tuple[list[str], list[str]]:
+    """What the rows of a collector say is missing from them, one sentence for each kind of loss, and the flags without a text.
+
+    ``rows``: how many rows carry a flag, 0 when that is not known. A flag without a text gives a sentence that holds for
+    every loss."""
+    lost: dict[str, int] = {}
+    kinds: dict[str, dict[str, int]] = {"value": {}, "list": {}, "read": {}}
+    counts: dict[str, list[int]] = {"value": [], "list": [], "read": []}
+    unknown: dict[str, int] = {}
+    for name, value in flags.items():
+        leaf, count = name.rsplit(".", 1)[-1], value if isinstance(value, int) else 0
+        cut = _cut_field(leaf)
+        if leaf in LOST_RECORDS:
+            lost[leaf] = lost.get(leaf, 0) + count
+        elif cut is None:
+            unknown[name] = count
+        elif not cut.endswith("."):
+            kind = "read" if leaf in _READ_LIMITS else "value" if leaf in _SHORT_VALUES or leaf in _EVENT_VALUES else "list"
+            kinds[kind][cut] = kinds[kind].get(cut, 0) + count
+            counts[kind].append(count)
+    groups = sum(map(bool, (lost, unknown, *kinds.values())))
+    sentences = [text.format(count) for leaf, text in LOST_RECORDS.items() if (count := lost.get(leaf))]
+    if kinds["read"]:
+        sentences.append(f"상한까지만 읽은 자료가 있어 그 뒤의 기록은 결과에 없습니다({_counted(kinds['read'])}).")
+    for kind, text in (("value", "긴 값의 일부만 저장"), ("list", "목록의 앞부분만 저장")):
+        if listed := _counted(kinds[kind]):
+            total = counts[kind][0] if len(counts[kind]) == 1 else rows if groups == 1 else 0
+            sentences.append(f"기록 {total:,}건은 {text}했습니다({listed})." if total else f"{text}한 기록이 있습니다({listed}).")
+    if unknown or (rows and not groups):
+        total = sum(unknown.values()) or rows
+        sentences.append(f"기록 {total:,}건은 내용의 일부만 결과에 있습니다.{' 해당 항목은 내부 코드에 있습니다.' if unknown else ''}")
+    return sentences, list(unknown)
+
+
+def _counted(cuts: Mapping[str, int]) -> str:
+    return ", ".join(f"{cut} {count:,}건" for cut, count in cuts.items())
 
 
 def _as_sentence(text: str) -> str:

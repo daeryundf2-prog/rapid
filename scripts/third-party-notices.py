@@ -2,20 +2,22 @@
 """Write the third-party licence notice of a Rapid distribution and block licences we cannot ship.
 
 The notice covers every Python distribution installed in ``--site-packages`` (metadata and licence
-files), the npm packages and fonts bundled in the console, and the Rust crates in the engines. The
-console and crate licences come from ``scripts/third-party-licenses.json``, which must name every
-runtime entry of ``frontend/package-lock.json`` and ``engines/rust/Cargo.lock``.
+files), the Rust crates and C++ libraries compiled into those distributions, the npm packages and fonts bundled in the
+console, and the Rust crates in the engines. The console and crate licences come from
+``scripts/third-party-licenses.json``, which must name every runtime entry of
+``frontend/package-lock.json`` and ``engines/rust/Cargo.lock`` and every embedded crate.
 
 Exit codes: 0 notice written; 1 notice written, but a package has an unknown or disallowed licence
 or is missing from the data file (each is listed on stderr); 2 nothing written.
 
 Usage:
     python scripts/third-party-notices.py --site-packages DIR --output THIRD-PARTY-NOTICES.txt [--json]
-    python scripts/third-party-notices.py --update-bundled --cargo-registry DIR --rust-toolchain DIR
+    python scripts/third-party-notices.py --update-bundled --site-packages DIR --cargo-registry DIR --rust-toolchain DIR
 
 The second form rebuilds the data file after a lock file changed. It reads an installed
 ``frontend/node_modules`` (``--node-modules``), ``~/.cargo/registry/src/<index>`` filled by
-``cargo fetch --locked``, and ``~/.rustup/toolchains/<toolchain>`` with its documentation.
+``cargo fetch --locked``, and ``~/.rustup/toolchains/<toolchain>`` with its documentation. The
+licence files of the crates embedded in the Python packages are downloaded from crates.io.
 """
 
 from __future__ import annotations
@@ -24,9 +26,12 @@ import argparse
 import hashlib
 import html
 import importlib.metadata
+import io
 import json
 import re
 import sys
+import tarfile
+import urllib.request
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -44,15 +49,17 @@ DATA_FILE = REPO_ROOT / "scripts" / "third-party-licenses.json"
 PACKAGE_LOCK = REPO_ROOT / "frontend" / "package-lock.json"
 CARGO_LOCK = REPO_ROOT / "engines" / "rust" / "Cargo.lock"
 PRETENDARD_LICENSE = REPO_ROOT / "frontend" / "src" / "assets" / "fonts" / "LICENSE-Pretendard.txt"
+CID_MAPS_LICENSE = REPO_ROOT / "rapidtriage" / "core" / "pdf_cid_maps" / "LICENSE.txt"
 TEXTDUP_LICENSE = REPO_ROOT / "engines" / "rust" / "crates" / "rapid-textdup" / "LICENSE.txt"
 OWN_DISTRIBUTION = "rapidtriage"
 
-PYTHON, NPM, CARGO, SOURCE = "python", "npm", "cargo", "source"
+PYTHON, EMBEDDED, NPM, CARGO, SOURCE = "python", "embedded", "npm", "cargo", "source"
 SECTIONS = (
     (PYTHON, "Python 패키지"),
+    (EMBEDDED, "Python 패키지 안에 든 Rust 크레이트와 C++ 라이브러리"),
     (NPM, "콘솔에 포함된 npm 패키지와 글꼴"),
     (CARGO, "Rust 엔진에 포함된 크레이트와 표준 라이브러리"),
-    (SOURCE, "소스 코드에 옮겨 쓴 코드"),
+    (SOURCE, "옮겨 쓴 코드와 자료"),
 )
 BUNDLED_DEV_PACKAGES = ("@fontsource-variable/jetbrains-mono", "pretendard", "rolldown", "vite")
 VITE_TOOLCHAIN_HEADING = "# Licenses of bundled dependencies"
@@ -61,11 +68,52 @@ RUST_STD_LICENSE = "(MIT OR Apache-2.0) AND Unicode-3.0 AND Apache-2.0 WITH LLVM
 RUST_STD_TEXTS = ("Apache-2.0.txt", "LLVM-exception.txt", "MIT.txt", "Unicode-3.0.txt")
 RUST_STD_CRATES = ("addr2line", "adler2", "cfg-if", "gimli", "hashbrown", "memchr", "miniz_oxide", "object", "rustc-demangle")
 
+RUST_BUILD_MARK = b"/rustc/"
+CRATE_URL = "https://static.crates.io/crates/{name}/{name}-{version}.crate"
+# WHY: provenance: dissect/util/_native.src/Cargo.lock of the dissect_util-3.24 source archive on PyPI; the wheel has no SBOM.
+CRATES_WITHOUT_SBOM = {
+    ("dissect.util", "3.24"): (
+        ("autocfg", "1.4.0"), ("byteorder", "1.5.0"), ("cfg-if", "1.0.0"), ("heck", "0.5.0"), ("indoc", "2.0.5"),
+        ("libc", "0.2.161"), ("lz4_flex", "0.11.3"), ("lzokay-native", "0.1.0"), ("memoffset", "0.9.1"),
+        ("once_cell", "1.21.3"), ("portable-atomic", "1.9.0"), ("proc-macro2", "1.0.89"), ("pyo3", "0.26.0"),
+        ("pyo3-build-config", "0.26.0"), ("pyo3-ffi", "0.26.0"), ("pyo3-macros", "0.26.0"),
+        ("pyo3-macros-backend", "0.26.0"), ("quote", "1.0.37"), ("static_assertions", "1.1.0"), ("syn", "2.0.85"),
+        ("target-lexicon", "0.13.2"), ("thiserror", "1.0.65"), ("thiserror-impl", "1.0.65"), ("twox-hash", "1.6.3"),
+        ("unicode-ident", "1.0.13"), ("unindent", "0.2.3"),
+    ),
+}
+# WHY: provenance: the wheel's LICENSE.txt leaves these out. The versions are those of .env (vcpkg baseline) and
+# cpp/thirdparty/versions.txt of apache-arrow-27.0.0; the names are in the DLLs the bundle ships, or their code is needed by them.
+CPP_LIBRARIES = {
+    ("pyarrow", "27.0.0"): (
+        ("abseil-cpp", "20260107.1"), ("bzip2", "1.0.8"), ("curl", "8.23.0"), ("mimalloc", "3.4.1"), ("nlohmann-json", "3.12.0"),
+        ("simdjson", "5.3.0"), ("uriparser", "1.0.3"), ("utf8proc", "2.12.0"), ("xsimd", "14.3.0"),
+    ),
+}
+# WHY: provenance: these leave no version in the DLLs; those of the others were read there.
+CPP_VERSIONS_NOT_IN_FILES = frozenset({"mimalloc", "uriparser", "utf8proc", "xsimd"})
+GITHUB = "https://raw.githubusercontent.com"
+CPP_LICENSES = {
+    "abseil-cpp": ("Apache-2.0", f"{GITHUB}/abseil/abseil-cpp/{{version}}/LICENSE"),
+    "bzip2": ("bzip2-1.0.6", "https://sourceware.org/git/?p=bzip2.git;a=blob_plain;f=LICENSE;hb=bzip2-{version}"),
+    "curl": ("curl", f"{GITHUB}/curl/curl/curl-{{version_}}/COPYING"),
+    "mimalloc": ("MIT", f"{GITHUB}/microsoft/mimalloc/v{{version}}/LICENSE"),
+    "nlohmann-json": ("MIT", f"{GITHUB}/nlohmann/json/v{{version}}/LICENSE.MIT"),
+    "simdjson": ("Apache-2.0", f"{GITHUB}/simdjson/simdjson/v{{version}}/LICENSE"),
+    "uriparser": ("BSD-3-Clause", f"{GITHUB}/uriparser/uriparser/uriparser-{{version}}/COPYING.BSD-3-Clause"),
+    "utf8proc": ("MIT AND Unicode-DFS-2015", f"{GITHUB}/JuliaStrings/utf8proc/v{{version}}/LICENSE.md"),
+    "xsimd": ("BSD-3-Clause", f"{GITHUB}/xtensor-stack/xsimd/{{version}}/LICENSE"),
+}
+WEBASSEMBLY_CRATES = frozenset({"wasi", "wit-bindgen-rt"})
+# WHY: provenance: Pillow's SBOM names every library it can use. A build with libimagequant has this attribute
+# name in PIL._imaging; FriBiDi is loaded from its own library file and is never compiled in.
+OPTIONAL_COMPONENTS = {"libimagequant": b"imagequant_version", "FriBiDi": b""}
+
 ALLOWED_LICENSES = frozenset(
     {
-        "0BSD", "Apache-2.0", "BlueOak-1.0.0", "BSD-2-Clause", "BSD-3-Clause", "BSL-1.0", "CC0-1.0", "HPND", "ISC",
+        "0BSD", "Apache-2.0", "BlueOak-1.0.0", "BSD-2-Clause", "BSD-3-Clause", "BSL-1.0", "CC0-1.0", "FTL", "HPND", "IJG", "ISC",
         "MIT", "MIT-0", "MIT-CMU", "MPL-2.0", "OFL-1.1", "PSF-2.0", "Python-2.0", "Python-2.0.1", "Unicode-3.0",
-        "Unicode-DFS-2016", "Unlicense", "Zlib",
+        "Unicode-DFS-2015", "Unicode-DFS-2016", "Unlicense", "X11", "Zlib", "bzip2-1.0.6", "curl", "libtiff",
     }
 )
 ALLOWED_EXCEPTIONS = frozenset({"LLVM-exception"})
@@ -108,6 +156,8 @@ class Package:
     license: str
     texts: list[tuple[str, str]]
     problem: str = ""
+    note: str = ""
+    crates: tuple[tuple[str, str], ...] = ()
 
     def summary(self) -> dict[str, object]:
         return {
@@ -212,7 +262,10 @@ def license_facts(metadata: importlib.metadata.PackageMetadata, texts: list[tupl
 
 
 def read_text(path: Path) -> str:
-    data = path.read_bytes()
+    return decode_text(path.read_bytes())
+
+
+def decode_text(data: bytes) -> str:
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -234,6 +287,60 @@ def distribution_files(distribution: importlib.metadata.Distribution) -> list[tu
     ]
 
 
+def component_licenses(component: Mapping[str, object]) -> list[str]:
+    """SPDX expressions of a CycloneDX component; all of them apply."""
+    names = []
+    for entry in component.get("licenses") or []:  # type: ignore[attr-defined]
+        stated = entry.get("license") or {}
+        names.append(str(entry.get("expression") or stated.get("id") or stated.get("name") or ""))
+    return names
+
+
+def is_left_out(component: str, files: list[tuple[str, Path]]) -> bool:
+    """Whether an optional library the SBOM names is absent from the installed files."""
+    if component not in OPTIONAL_COMPONENTS:
+        return False
+    if any(component.lower() in path.name.lower() for _name, path in files):
+        return False
+    mark = OPTIONAL_COMPONENTS[component]
+    return not mark or not any(mark in path.read_bytes() for _name, path in files if path.suffix.lower() in {".pyd", ".so"})
+
+
+def embedded_code(name: str, version: str, files: list[tuple[str, Path]]) -> tuple[tuple[tuple[str, str], ...], str]:
+    """Rust crates and C++ libraries compiled into a distribution, from its SBOM or the lists above, and why the
+    code inside cannot be shipped or stated."""
+    crates = set()
+    problems = []
+    for relative, path in files:
+        if PurePosixPath(relative).parent.name != "sboms" or path.suffix.lower() != ".json":
+            continue
+        for component in json.loads(path.read_text(encoding="utf-8")).get("components") or []:
+            inner = str(component.get("name") or "")
+            if str(component.get("purl") or "").startswith("pkg:cargo/"):
+                crates.add((inner, str(component["version"])))
+                continue
+            licenses = component_licenses(component)
+            allowed = licenses and all(is_allowed_name(license_name) for license_name in licenses)
+            if not allowed and not is_left_out(inner, files):
+                problems.append(f"안에 든 {inner}의 라이선스가 허용 목록에 없음: {', '.join(licenses) or '표시 없음'}")
+    if not crates:
+        crates.update(CRATES_WITHOUT_SBOM.get((name, version), ()))
+    libraries = CPP_LIBRARIES.get((name, version), ())
+    if not libraries and name in {listed for listed, _version in CPP_LIBRARIES}:
+        problems.append("이 버전에 든 C++ 라이브러리의 목록이 없음")
+    if not crates and any(RUST_BUILD_MARK in path.read_bytes() for _name, path in files if path.suffix.lower() in {".pyd", ".so"}):
+        problems.append("Rust 코드가 들어 있지만 크레이트 목록이 없음")
+    crates.update(libraries)
+    return tuple(sorted(crate for crate in crates if crate[0] not in WEBASSEMBLY_CRATES)), "; ".join(problems)
+
+
+def is_allowed_name(expression: str) -> bool:
+    try:
+        return allowed_expression(canonicalize_license_expression(expression))
+    except InvalidLicenseExpression:
+        return False
+
+
 def python_package(distribution: importlib.metadata.Distribution) -> Package:
     """One installed distribution. LGPL passes only for an extension module, which the user can
     replace with another build as LGPL section 4 requires."""
@@ -251,13 +358,23 @@ def python_package(distribution: importlib.metadata.Distribution) -> Package:
     problem = facts.problem
     if not problem and not allowed_expression(facts.expression, allow_lgpl=is_extension):
         problem = "허용 목록에 없는 라이선스"
+    name = str(distribution.metadata["Name"])
+    crates, inner_problem = embedded_code(name, distribution.version, files)
+    note = ""
+    if "LGPL" in facts.expression:
+        note = (
+            f"소스: https://pypi.org/project/{name}/{distribution.version}/#files 의 소스 묶음(.tar.gz). "
+            "이 라이브러리의 파일은 직접 고쳐 만든 것으로 바꿔 넣을 수 있습니다."
+        )
     return Package(
         PYTHON,
-        str(distribution.metadata["Name"]),
+        name,
         distribution.version,
         facts.expression or ", ".join(" ".join(name.split())[:LICENSE_NAME_MAX_CHARS] for name in facts.declared) or "표시 없음",
         texts,
-        problem,
+        "; ".join(part for part in (problem, inner_problem) if part),
+        note,
+        crates,
     )
 
 
@@ -326,8 +443,29 @@ def missing_bundled(
     ]
 
 
+def embedded_packages(data: Mapping[str, object], hosts: Iterable[Package]) -> list[Package]:
+    """The crates compiled into ``hosts``, each with the packages that hold it."""
+    held: dict[tuple[str, str], list[str]] = {}
+    for host in hosts:
+        for crate in host.crates:
+            held.setdefault(crate, []).append(f"{host.name} {host.version}")
+    known = {(package.name, package.version): package for package in bundled_packages(data) if package.ecosystem == EMBEDDED}
+    unknown = f"{DATA_FILE.name}에 라이선스 정보가 없음(--update-bundled로 갱신)"
+    packages = []
+    for crate, names in sorted(held.items()):
+        package = known.get(crate) or Package(EMBEDDED, *crate, "표시 없음", [], unknown)
+        package.note = f"들어 있는 곳: {', '.join(names)}"
+        if crate[0] in CPP_VERSIONS_NOT_IN_FILES:
+            package.note += ". 버전은 그 패키지의 공개 빌드 설정에 적힌 것이며, 실행 파일에서는 확인하지 못했습니다"
+        packages.append(package)
+    return packages
+
+
 def ported_sources() -> list[Package]:
-    return [Package(SOURCE, "CPython difflib (rapid-textdup)", "3.12.12", "Python-2.0", [("LICENSE.txt", read_text(TEXTDUP_LICENSE))])]
+    return [
+        Package(SOURCE, "CPython difflib (rapid-textdup)", "3.12.12", "Python-2.0", [("LICENSE.txt", read_text(TEXTDUP_LICENSE))]),
+        Package(SOURCE, "Adobe mapping-resources-pdf (PDF 문자표)", "2dd5e53", "BSD-3-Clause", [("LICENSE.txt", read_text(CID_MAPS_LICENSE))]),
+    ]
 
 
 def render_notice(packages: list[Package]) -> str:
@@ -348,6 +486,8 @@ def render_notice(packages: list[Package]) -> str:
         lines += ["", rule, f"{title} ({len(members)})", rule]
         for package in members:
             lines += ["", f"{package.name} {package.version}", f"  라이선스: {package.license}"]
+            if package.note:
+                lines.append(f"  {package.note}")
             for name, text in package.texts:
                 number = numbers.setdefault(text, len(numbers) + 1)
                 lines.append(f"  전문: [{number}] {name}")
@@ -361,7 +501,9 @@ def render_notice(packages: list[Package]) -> str:
 
 def write_notice(site_packages: Path, output: Path, *, as_json: bool) -> int:
     data = json.loads(DATA_FILE.read_text(encoding="utf-8"))
-    packages = [*python_packages(site_packages), *bundled_packages(data), *missing_bundled(data), *ported_sources()]
+    installed = python_packages(site_packages)
+    bundled = [package for package in bundled_packages(data) if package.ecosystem != EMBEDDED]
+    packages = [*installed, *embedded_packages(data, installed), *bundled, *missing_bundled(data), *ported_sources()]
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(render_notice(packages), encoding="utf-8", newline="\n")
     problems = [package for package in packages if package.problem]
@@ -413,6 +555,34 @@ def cargo_license(name: str, version: str, registry: Path) -> tuple[str, dict[st
     return str(manifest["package"].get("license") or "").replace("/", " OR "), license_files_in(folder)
 
 
+def crate_archive_license(name: str, version: str) -> tuple[str, dict[str, str]]:
+    """License and texts of a crate published on crates.io."""
+    with urllib.request.urlopen(CRATE_URL.format(name=name, version=version), timeout=60) as response:
+        archive = tarfile.open(fileobj=io.BytesIO(response.read()))
+    folder = f"{name}-{version}"
+    files = {}
+    manifest = ""
+    for member in archive.getmembers():
+        path = PurePosixPath(member.name)
+        handle = archive.extractfile(member) if path.parent.name == folder and len(path.parts) == 2 else None
+        if handle is None or not (path.name == "Cargo.toml" or is_license_file(path.name)):
+            continue
+        text = decode_text(handle.read())
+        if path.name == "Cargo.toml":
+            manifest = text
+        else:
+            files[path.name] = text
+    return str(tomllib.loads(manifest)["package"].get("license") or "").replace("/", " OR "), files
+
+
+def cpp_license(name: str, version: str) -> tuple[str, dict[str, str]]:
+    """License and text of a C++ library at the tag of its version."""
+    expression, template = CPP_LICENSES[name]
+    url = template.format(version=version, version_=version.replace(".", "_"))
+    with urllib.request.urlopen(url, timeout=60) as response:
+        return expression, {url.rpartition("/")[2] if name != "bzip2" else "LICENSE": decode_text(response.read())}
+
+
 def rust_std_license(toolchain: Path) -> tuple[str, str, dict[str, str]]:
     """Version, license and texts of the standard library every engine links statically. Of the crates
     in the toolchain's notice only ``RUST_STD_CRATES`` are compiled into it on the supported platforms;
@@ -434,11 +604,16 @@ def rust_std_license(toolchain: Path) -> tuple[str, str, dict[str, str]]:
     return version[1], RUST_STD_LICENSE, files
 
 
-def update_bundled(node_modules: Path, registry: Path, toolchain: Path) -> int:
-    """Rebuild ``DATA_FILE`` for the current lock files and Rust toolchain."""
+def update_bundled(node_modules: Path, registry: Path, toolchain: Path, site_packages: Path) -> int:
+    """Rebuild ``DATA_FILE`` for the current lock files, Rust toolchain and Python packages."""
     rows = [(CARGO, RUST_STD, *rust_std_license(toolchain))]
     rows += [(NPM, name, version, *npm_license(name, version, node_modules)) for name, version in npm_lock_entries()]
     rows += [(CARGO, name, version, *cargo_license(name, version, registry)) for name, version in cargo_lock_entries()]
+    embedded = {crate for package in python_packages(site_packages) for crate in package.crates}
+    rows += [
+        (EMBEDDED, name, version, *(cpp_license if name in CPP_LICENSES else crate_archive_license)(name, version))
+        for name, version in sorted(embedded)
+    ]
     texts: dict[str, str] = {}
     packages = []
     for ecosystem, name, version, license_name, files in sorted(rows, key=lambda row: row[:3]):
@@ -473,9 +648,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.update_bundled:
-            if args.cargo_registry is None or args.rust_toolchain is None:
-                parser.error("--update-bundled에는 --cargo-registry와 --rust-toolchain이 필요합니다")
-            return update_bundled(args.node_modules, args.cargo_registry, args.rust_toolchain)
+            if args.cargo_registry is None or args.rust_toolchain is None or args.site_packages is None:
+                parser.error("--update-bundled에는 --site-packages, --cargo-registry, --rust-toolchain이 필요합니다")
+            return update_bundled(args.node_modules, args.cargo_registry, args.rust_toolchain, args.site_packages)
         if args.site_packages is None or args.output is None:
             parser.error("--site-packages와 --output이 필요합니다")
         return write_notice(args.site_packages, args.output, as_json=args.json)

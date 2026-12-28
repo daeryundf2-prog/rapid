@@ -130,7 +130,7 @@ def _record(path: Path, fields: dict) -> ArtifactRecord:
     if diagnostic:
         details["reason"] = diagnostic
         details["format_reference"] = FORMAT_REFERENCE
-    details.update(parser="macos-unified-log", parser_version="unified-log-v3",
+    details.update(parser="macos-unified-log", parser_version="unified-log-v4",
                    coverage_status="partial", reportability="triage", source_path=str(path),
                    source_offset=details.pop("offset", 0), source_offset_unit="byte")
     kind = "diagnostic" if diagnostic else "event"

@@ -5,11 +5,9 @@
 
 import type { GridRow } from "../../contracts/collection";
 import { type Command, KEY_MAP } from "../../contracts/command";
-import type { MarkAction, ViewerTarget } from "../../contracts/viewer";
+import type { ViewerTarget } from "../../contracts/viewer";
 import { citationDisabledReason } from "../case/caseLink";
-import { MARK_LABELS, MARK_ORDER } from "./citation";
 import { REASONS } from "./modes";
-import { markDisabledReason } from "./reviewTarget";
 
 export const NO_TARGET_REASON = "뷰어에 표시된 행이 없습니다.";
 
@@ -24,7 +22,6 @@ export interface ViewerController {
   copyRecordJson(): Promise<void>;
   /** Korean reason the record JSON cannot be copied (no row, record still loading). */
   recordJsonReason(): string | undefined;
-  mark(action: MarkAction): Promise<void>;
   back(): void;
   forward(): void;
   canBack(): boolean;
@@ -39,7 +36,6 @@ export const VIEWER_COMMAND_IDS = {
   recordJson: "viewer.copyRecordJson",
   back: "viewer.back",
   forward: "viewer.forward",
-  mark: (action: MarkAction) => `viewer.mark.${action}`,
 } as const;
 
 /** Emitted by "같은 출처의 다른 행"; handled by the grid/tree streams. */
@@ -52,7 +48,7 @@ export function buildViewerCommands(controller: ViewerController): Command[] {
     if (!target) return NO_TARGET_REASON;
     return target.sourcePath ? undefined : REASONS.noPath;
   };
-  const commands: Command[] = [
+  return [
     {
       id: VIEWER_COMMAND_IDS.openOriginal,
       label: "원본 받기",
@@ -115,17 +111,6 @@ export function buildViewerCommands(controller: ViewerController): Command[] {
       run: () => controller.forward(),
     },
   ];
-  for (const action of MARK_ORDER) {
-    commands.push({
-      id: VIEWER_COMMAND_IDS.mark(action),
-      label: `표시: ${MARK_LABELS[action]}`,
-      group: "review",
-      icon: action === "bookmark" ? "bookmark" : "flag",
-      disabledReason: () => markDisabledReason(controller.getTarget(), action, controller.getRow?.()),
-      run: () => controller.mark(action),
-    });
-  }
-  return commands;
 }
 
 export { writeClipboard } from "../../utils/clipboard";
