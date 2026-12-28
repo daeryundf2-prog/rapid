@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 
 from fastapi import HTTPException
@@ -40,7 +40,7 @@ from ..artifact_sort_merged import (
     merged_page,
     merged_states,
 )
-from ..evidence_times import EvidenceFileTimes
+from ..evidence_times import EvidenceFileTimes, RowChange
 from ..helpers import get_job, get_output_path, run_not_finished_message
 from ..jsonl_records import jsonl_records_path, payload_profiles
 from ..list_view import project_artifact_row, project_page
@@ -132,6 +132,9 @@ class ArtifactFilters:
     conditions: RowConditions | None
     text_tokens: tuple[str, ...] | None
     flag_query: FlagQuery
+    shown: RowChange | None = field(default=None, repr=False, compare=False)
+    """Gives a row the file times the list shows (``evidence_times.for_filters``)."""
+    shown_revision: str = ""
 
     @property
     def selects_rows(self) -> bool:
@@ -147,11 +150,12 @@ class ArtifactFilters:
     @cached_property
     def row_filter(self) -> Callable[[Mapping[str, object]], bool | None] | None:
         """The row conditions and text query as one predicate."""
-        tokens = self.text_tokens
-        return combine_predicates(
+        tokens, shown = self.text_tokens, self.shown
+        accepts = combine_predicates(
             self.conditions.predicate("artifacts") if self.conditions is not None else None,
             (lambda row: row_matches_text(row, tokens, collection="artifacts")) if tokens else None,
         )
+        return accepts if shown is None or accepts is None else lambda row: accepts(shown(row))  # type: ignore[arg-type]
 
 
 def artifact_outputs(
@@ -236,6 +240,7 @@ def _matching_records(
             repr(filters.fields),
             conditions.cache_key() if conditions is not None else None,
             text_tokens,
+            filters.shown_revision,
         )
         if conditions is not None or text_tokens is not None
         else None
@@ -391,6 +396,7 @@ def _filtered_kind_page(
             repr(filters.fields),
             conditions.cache_key() if conditions is not None else None,
             filters.text_tokens,
+            filters.shown_revision,
         ),
         payload_path=payload_path,
         path_contains=filters.path_contains,
@@ -518,7 +524,7 @@ def time_sorted_across_kinds(
     ``building`` pages have no rows; an ``unsupported`` sort answers in record order with the reason."""
     sources = _kind_sources(store, run_id, outputs, kinds)
     try:
-        state, indexes = merged_states(run_id, sources)
+        state, indexes = merged_states(run_id, sources, EvidenceFileTimes.of_run(get_job(store, run_id).summary, run_id))
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc))
     allowed: list[set[int] | None] = [None] * len(sources)
@@ -596,6 +602,7 @@ def _listed_records(source: KindSource, filters: ArtifactFilters, join: FlagsJoi
             repr(filters.fields),
             conditions.cache_key() if conditions is not None else None,
             filters.text_tokens,
+            filters.shown_revision,
         ),
         records_path,
         payload_profiles(source.payload),

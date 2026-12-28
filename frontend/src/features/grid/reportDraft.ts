@@ -287,9 +287,7 @@ function sourceTime(row: GridRow, d: Fields, family: CatalogFamily | undefined, 
   const kind =
     col && reading && profile?.time !== "source_file_mtime" ? cellTsKind(col, d, reading.from) : undefined;
   const label = profile
-    ? kind
-      ? tsKindLabel(kind)
-      : `${col?.label || (profile.time === "timestamp" ? "기록" : profile.time)}${isCopyFileTime(d, profile.time) ? "(사본 기준)" : ""}`
+    ? `${kind ? tsKindLabel(kind) : col?.label || (profile.time === "timestamp" ? "기록" : profile.time)}${isCopyFileTime(d, reading?.from ?? profile.time) ? "(사본 기준)" : ""}`
     : scalar(f.timeKinds) ||
       (f.timeKind === "file-mtime" ? "파일 사본 수정" : row.ref.collection === "files" ? "수정" : "기록");
   if (!time) return `${label}: ${unknown}`;

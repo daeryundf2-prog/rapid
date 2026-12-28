@@ -19,11 +19,10 @@ from ....core.report_run_record import (
     rows,
 )
 from ..evidence_times import (
-    FILE_TIME_KEY,
-    FILE_TIME_ORIGIN_KEY,
     EvidenceFileTimes,
     RowChange,
     file_time_change,
+    file_time_origins,
 )
 from ..finished_runs import get_finished_job
 
@@ -83,12 +82,13 @@ def _with_file_times(rows: Iterable[dict[str, object]], change: RowChange) -> It
     """``rows`` with the file time the console shows, and where it comes from in words beside it."""
     for row in rows:
         details = row.get("details")
-        if not isinstance(details, dict) or not details.get(FILE_TIME_KEY):
+        origins = file_time_origins(details) if isinstance(details, dict) else {}
+        if not origins:
             yield row
             continue
         shown = change(row)
         origin = COPY_TIME_TEXT if shown is row else EVIDENCE_TIME_TEXT
-        yield {**shown, "details": {**shown["details"], FILE_TIME_ORIGIN_KEY: origin}}  # type: ignore[dict-item]
+        yield {**shown, "details": {**shown["details"], **dict.fromkeys(origins.values(), origin)}}  # type: ignore[dict-item]
 
 
 def build_run_artifact_export(

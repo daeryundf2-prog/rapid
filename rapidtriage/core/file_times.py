@@ -2,9 +2,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Generic, TypeVar
 
 from .evidence_text import path_key
+
+
+def timestamp_is_of_file(details: Mapping[str, object]) -> bool:
+    """Whether ``timestamp`` is when the file the row was read from was last modified, by the row's own words."""
+    source = details.get("timestamp_source")
+    if isinstance(source, str) and source:
+        # WHY: artifact format: "target_modified_at" is a time inside a shortcut; an export in a ZIP has the time of its entry.
+        return source.endswith("_modified_at") and not source.startswith("target_") and not details.get("archive_entry_modified_at")
+    return details.get("timestamp_label") == "modified" and details.get("timestamp") == details.get("modified_at")
 
 TimeT = TypeVar("TimeT")
 
@@ -38,6 +48,15 @@ class TimesByPath(Generic[TimeT]):
     def get(self, path: str) -> TimeT | None:
         found = self._find(path)
         return found[0] if found is not None else None
+
+    def of_row(self, path: str) -> TimeT | None:
+        """The time of the file a row at ``path`` was read from."""
+        return self.get(self.file_of_row(path))
+
+    def file_of_row(self, path: str) -> str:
+        """``path``, or the file before ``::`` when ``path`` names a member of it."""
+        # WHY: a file name of the evidence can hold "::" itself; only a path that is not listed names a member.
+        return path if path in self else path.partition("::")[0]
 
     def _find(self, path: str) -> tuple[TimeT | None] | None:
         key, spelled = path_key(path), path.replace("\\", "/")

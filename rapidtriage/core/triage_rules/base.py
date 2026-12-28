@@ -375,7 +375,7 @@ def evidence_file_time(row: RowView, ctx: FlagContext) -> dt.datetime | None:
 
     WHY: a collector's row has the time of the file it read. For a file taken out of an image or a folder of copies that can
     be the time of the copying, and a comparison with it finds an anomaly of the analysis, not of the evidence."""
-    return file_mtimes(ctx).get(row.path().partition("::")[0])
+    return file_mtimes(ctx).of_row(row.path())
 
 
 def file_mtimes(ctx: FlagContext) -> TimesByPath[dt.datetime]:
@@ -385,7 +385,8 @@ def file_mtimes(ctx: FlagContext) -> TimesByPath[dt.datetime]:
 
 def count_without_file_time(ctx: FlagContext, rule_id: str, path: str) -> None:
     """State that ``rule_id`` had no time of the evidence for the file ``path``: the evidence has none, or the listing did not say."""
-    listed = path.partition("::")[0] in file_mtimes(ctx)
+    times = file_mtimes(ctx)
+    listed = times.file_of_row(path) in times
     count_not_compared(ctx, rule_id, key=NO_FILE_TIME if listed else str(ctx.shared.get("file_listing_gap") or NO_FILE_TIME))
 
 

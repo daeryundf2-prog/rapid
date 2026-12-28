@@ -15,6 +15,8 @@ from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
 from rapidtriage.api.app import create_app
+from rapidtriage.api.app.artifact_sort import build_sort_index, times_for_sort
+from rapidtriage.api.app.evidence_times import EvidenceFileTimes
 from rapidtriage.api.app.runops.artifact_export import (
     COPY_TIME_TEXT,
     EVIDENCE_TIME_TEXT,
@@ -25,6 +27,7 @@ from rapidtriage.artifacts.media.constants import IMAGE_EXTENSIONS, PSD_EXTENSIO
 from rapidtriage.core.case_db import CaseDatabase
 from rapidtriage.core.case_db.helpers import normalize_path_for_db
 from rapidtriage.core.case_db.run_locator import canonical_run_case
+from rapidtriage.core.file_times import TimesByPath, timestamp_is_of_file
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.triage_rules import engine
@@ -301,6 +304,112 @@ def test_the_time_of_a_log_file_is_no_time_of_a_keyboard() -> None:
 
     assert judged("section_start") == (True, {})
     assert judged("setupapi_log_modified_at") == (False, {"without_evidence_file_time": 1})
+
+
+HISTORY = "Users/kim/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt"
+
+
+@pytest.fixture(scope="module")
+def history_run(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A run over a history file and a hosts file; the image keeps the time of the first alone."""
+    base = tmp_path_factory.mktemp("history").resolve()
+    for name, text in ((HISTORY, "whoami\nInvoke-Expression (x)\n"), ("Windows/System32/drivers/etc/hosts", "10.0.0.1 a.example\n")):
+        path = base / "evidence" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        os.utime(path, (COPY_EPOCH, COPY_EPOCH))
+    run_triage_mode(base / "evidence", mode="hacking", output_dir=base / "out", case_db=False)
+
+    def listed(payload: dict) -> None:
+        for row in payload["candidates"] + payload["inventory"]:
+            if row["name"] == "ConsoleHost_history.txt":
+                row.update(fs_modified_at=RECORDED, modified_at=RECORDED, modified_at_origin="listing")
+
+    _rewrite(base / "out/rapidtriage-files.json", listed)
+    return base / "out"
+
+
+def _client(output: Path) -> tuple[TestClient, str]:
+    store = RunJobStore()
+    run_id = store.import_completed_run(output).run_id
+    return TestClient(create_app(store, auth_token=TOKEN), headers={"X-RapidTriage-Token": TOKEN}), run_id
+
+
+def _found(client: TestClient, run_id: str, **params: object) -> list[dict]:
+    for _ in range(100):
+        response = client.get(f"/api/runs/{run_id}/artifacts", params={"limit": 50, "view": "list", **params})
+        assert response.status_code == 200, response.text
+        answer = response.json()
+        pages = [*answer["artifacts"].values(), answer.get("cross_kind") or {}]
+        if not any((page.get("sort") or {}).get("status") == "building" for page in pages):
+            return [row for page in answer["artifacts"].values() for row in page["artifacts"]]
+        time.sleep(0.05)
+    raise AssertionError("the sort never finished")
+
+
+KINDS = ["windows-execution", "windows-system"]
+
+
+# WHY: one kind, several kinds by record, and several kinds by time are three paths that give the rows of the evidence.
+@pytest.mark.parametrize("asked", [{"kind": KINDS[:1]}, {"kind": KINDS}, {"kind": KINDS, "sort": "timestamp"}, {"kind": KINDS[:1], "sort": "timestamp"}])
+def test_the_time_of_a_history_file_is_shown_filtered_and_sorted_as_the_evidence_has_it(history_run: Path, asked: dict) -> None:
+    client, run_id = _client(history_run)
+    types = {"artifact_type": ["powershell-history-command", "hosts-file"]}
+    rows = {row["artifact_type"]: row["details"] for row in _found(client, run_id, **types, **asked)}
+    history = rows["powershell-history-command"]
+    assert (history["timestamp"], history["timestamp_origin"]) == (RECORDED, "evidence")
+    assert history["source_file_copy_mtime"].startswith("2023-11-14")
+    if len(asked["kind"]) > 1:
+        assert rows["hosts-file"]["timestamp"].startswith("2023-11-14") and "timestamp_origin" not in rows["hosts-file"]
+
+    def names(**filters: object) -> set[str]:
+        return {row["artifact_type"] for row in _found(client, run_id, **types, **asked, **filters)}
+
+    assert names(**{"from": "2021-04-30T00:00:00Z", "to": "2021-05-02T00:00:00Z"}) == names(q="2021-05-01") == {"powershell-history-command"}
+    assert "powershell-history-command" not in names(**{"from": "2023-11-01T00:00:00Z", "to": "2023-11-30T00:00:00Z"}) | names(q="2023-11-14")
+    assert names(q="evidence whoami timestamp_origin") == set()
+
+
+def test_the_order_of_a_kind_follows_the_times_it_shows(tmp_path: Path) -> None:
+    records = tmp_path / "rows.jsonl"
+    rows = [{"path": name, "details": {"timestamp": at, "timestamp_source": "qmgr_file_modified_at"}} for name, at in (("/e/a", "2024-01-01"), ("/e/b", "2023-01-01"))]
+    records.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    listing = tmp_path / "files.json"
+    listing.write_text(json.dumps({"candidates": [{"path": "/e/a", "fs_modified_at": "2021-01-01T00:00:00Z"}]}), encoding="utf-8")
+    times = EvidenceFileTimes({"outputs": {"files": str(listing)}, "run_output_dir": str(tmp_path)}, "run", listing)
+    assert times_for_sort(times, "timestamp", {"summary": {"artifact_count": 2}}) is times
+    assert list(build_sort_index(records, "timestamp", None).order("asc")) == [1, 0]
+    assert list(build_sort_index(records, "timestamp", None, file_times=times).order("asc")) == [0, 1]
+
+
+@pytest.mark.parametrize(
+    ("details", "expected"),
+    [
+        ({"timestamp_source": "webcache_file_modified_at"}, True),
+        ({"timestamp_source": "etl_file_modified_at"}, True),
+        ({"timestamp_source": "target_modified_at"}, False),
+        ({"timestamp_source": "setupapi_context_timestamp"}, False),
+        ({"timestamp_source": "export_file_modified_at", "archive_entry_modified_at": "2024-01-01T00:00:00"}, False),
+        ({"timestamp_label": "modified", "modified_at": COPIED}, True),
+        ({"timestamp_label": "last_written", "modified_at": COPIED}, False),
+    ],
+)
+def test_the_rows_whose_timestamp_is_the_time_of_their_file(details: dict[str, object], expected: bool) -> None:
+    assert timestamp_is_of_file({"timestamp": COPIED, **details}) is expected
+
+
+def test_a_name_that_holds_two_colons_is_no_member_of_another_file() -> None:
+    times: TimesByPath[str] = TimesByPath()
+    times.add("/e/p.jpg", "2020-01-01")
+    times.add("/e/p.jpg::2.jpg", None)
+    assert [times.of_row(path) for path in ("/e/p.jpg::2.jpg", "/e/p.jpg::a.png", "/e/p.jpg")] == [None, "2020-01-01", "2020-01-01"]
+
+
+def test_a_document_without_a_time_in_the_evidence_is_counted_as_not_compared() -> None:
+    path = r"C:\Users\u\a.docx"
+    row = {"artifact_type": "document-metadata", "path": path, "details": {"source_path": path, "modified_at": "2020-01-01T00:00:00Z"}}
+    _flags, summary = run_rows({"generic-documents": [row]}, files={"candidates": [_listed(path, None)]})
+    assert summary["rule_limits"]["documents.modified_vs_fs"] == {"without_evidence_file_time": 1}
 
 
 def test_a_powershell_history_flag_cites_the_file_time_of_the_evidence() -> None:

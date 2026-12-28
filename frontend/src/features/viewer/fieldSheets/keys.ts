@@ -42,6 +42,7 @@ export const HIDDEN_KEYS = new Set([
   "namedMail",
   "source_file_mtime_origin",
   "source_file_mtime_timezone",
+  "timestamp_origin",
 ]);
 
 /** Provenance display order: path · locator/offsets · hashes · parser · decode state. */

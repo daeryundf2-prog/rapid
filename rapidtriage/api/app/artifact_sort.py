@@ -87,6 +87,7 @@ from .viewer_scan import native_scanner
 LOGGER = logging.getLogger(__name__)
 
 # Keep aligned with frontend/src/features/grid/columns/artifacts.ts TIME_KEYS.
+MAX_ROWS_SORTED_BY_SHOWN_TIME = 200_000
 TIME_KEYS: tuple[str, ...] = (
     "timestamp",
     # Coding-agent transcripts (agent-* rows) carry only this normalized time.
@@ -163,6 +164,18 @@ def parse_sort_key(sort: str) -> str:
         if name and not any(char.isspace() or char in ",:" for char in name):
             return key
     raise SortUnsupported(f"지원하지 않는 정렬 키입니다: {key!r} (timestamp 또는 details.<필드명>만 가능)")
+
+
+def times_for_sort(
+    file_times: EvidenceFileTimes | None, key: str, payload: Mapping[str, object]
+) -> EvidenceFileTimes | None:
+    """``file_times`` when the order by ``key`` needs them."""
+    if key == FILE_TIME_SORT_KEY:
+        return file_times
+    # WHY: only some rows of a kind have a file's time as their timestamp, and looking for them costs an event log of
+    # millions of records its native order; there the stored time of the copy still places those rows.
+    small = payload_record_count(payload) <= MAX_ROWS_SORTED_BY_SHOWN_TIME
+    return file_times if small and key in ("timestamp", "details.timestamp", "details.modified_at") else None
 
 
 def _is_empty(value: object) -> bool:
@@ -931,7 +944,7 @@ def paginate_sorted_artifact_output(
             raise too_many_records(payload_record_count(payload), max_records)
         state = cache.lookup(
             run_id=run_id, kind=kind, key=key, records_path=records_path, profiles=profiles, record_limit=record_limit,
-            file_times=file_times if key == FILE_TIME_SORT_KEY else None,
+            file_times=times_for_sort(file_times, key, payload),
         )
     except SortUnsupported as exc:
         state = SortState("unsupported", 0.0, reason=str(exc))

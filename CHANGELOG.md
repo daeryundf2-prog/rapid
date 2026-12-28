@@ -1073,7 +1073,10 @@
   where the evidence gives none is the time of the copy shown, marked `사본` in the cell and in the CSV.
   A run made by a version that did not record where its file times come from keeps that mark. The artifact
   workbook holds the same times as the lists and says beside each where it comes from. A run without a case
-  database shows the times of its own file listing.
+  database shows the times of its own file listing. PowerShell history, WebCache, BITS, Defender, Superfetch,
+  ETL, scheduled task, hosts and other rows dated by their file follow the same rule, and the date and text
+  filters and the order of these lists use the time that is shown. A kind of more than 200,000 rows is still
+  ordered by the stored time. A file whose own name holds `::` no longer gets the time of another file.
 - The 특이사항 rules that compare a file time (archives, pictures, documents, shortcuts, USB) use the time the
   evidence keeps, not that of the copy, which could flag the moment of the analysis. Without such a time
   the rule does not compare, and the run says how many rows that was, by the Korean name of the rule. It says

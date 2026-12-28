@@ -3,7 +3,7 @@
 A collector stats the file it reads, which for evidence taken out of an image can carry the time of the taking out. The
 run's file listing keeps the times the evidence itself gives (``case_db.database.run_rows.file_record_times``), and the
 run's case database the same times by path. The stored rows stay as the collector wrote them; a page of them, and the
-artifact workbook, show the time of the evidence where one is recorded.
+artifact workbook, show the time of the evidence where one is recorded, and the filters of the list compare what is shown.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from ...core.case_db.helpers import normalize_path_for_db
 from ...core.case_db.run_attribution import import_of_present_outputs
 from ...core.case_db.run_locator import canonical_run_case
 from ...core.extraction_failures import has_wall_clock
-from ...core.file_times import TimesByPath
+from ...core.file_times import TimesByPath, timestamp_is_of_file
 from ...core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from ...core.triage_rules.engine import FILES_COLLECTIONS, FilesOutput
 from .index_cache import SingleFlightIndexCache
@@ -30,6 +30,8 @@ LOGGER = logging.getLogger(__name__)
 FILE_TIME_KEY = "source_file_mtime"
 FILE_TIME_ORIGIN_KEY = f"{FILE_TIME_KEY}_origin"
 FILE_TIME_SORT_KEY = f"details.{FILE_TIME_KEY}"
+COPY_TIME_KEY = "source_file_copy_mtime"
+TIMESTAMP_ORIGIN_KEY = "timestamp_origin"
 EVIDENCE_ORIGIN = "evidence"
 
 RowChange = Callable[[dict[str, object]], dict[str, object]]
@@ -67,14 +69,22 @@ class _StoredTimes(NamedTuple):
         found = self.connection.execute("SELECT MAX(id) FROM file_record WHERE evidence_source_id = ?", (self.source_id,)).fetchone()
         return int(found[0] or 0)
 
-    def get(self, path: str) -> str | None:
+    def of_row(self, path: str) -> str | None:
+        times = self._listed(path)
+        if "::" in path and path not in times:
+            path = path.partition("::")[0]
+            times = self._listed(path)
+        return times.get(path)
+
+    def _listed(self, path: str) -> TimesByPath[str]:
+        """The files listed at ``path`` in any upper or lower case."""
         times: TimesByPath[str] = TimesByPath()
         for spelled, modified in self.connection.execute(
             "SELECT path, modified_at FROM file_record WHERE case_id = ? AND normalized_path = ? AND evidence_source_id = ? ORDER BY id",
             (self.case_id, normalize_path_for_db(path), self.source_id),
         ):
             times.add(str(spelled), modified)
-        return times.get(path)
+        return times
 
 
 @dataclass(frozen=True)
@@ -133,27 +143,50 @@ class EvidenceFileTimes:
                 # WHY: the pictures inside one ZIP are neighbouring rows of the same file, so the last answer is enough.
                 if path not in known:
                     known.clear()
-                    known[path] = times.get(path) or ""
+                    known[path] = times.of_row(path) or ""
                 return known[path]
 
             def change(row: dict[str, object]) -> dict[str, object]:
                 details = row.get("details")
-                if not isinstance(details, dict) or not details.get(FILE_TIME_KEY):
+                origins = file_time_origins(details) if isinstance(details, dict) else {}
+                if not origins or not isinstance(details, dict):
                     return row
-                path = str(details.get("source_path") or row.get("path") or "").partition("::")[0]
+                path = str(details.get("source_path") or row.get("path") or "")
                 modified = recorded(path) if path else ""
                 if not modified:
                     return row
-                times = {
-                    FILE_TIME_KEY: modified,
-                    FILE_TIME_ORIGIN_KEY: EVIDENCE_ORIGIN,
-                    "source_file_copy_mtime": details[FILE_TIME_KEY],
-                }
-                if has_wall_clock({"modified_at": modified}):
-                    times[f"{FILE_TIME_KEY}_timezone"] = UNDECLARED_WALL_CLOCK_TIMEZONE
+                copied = details[next(iter(origins))]
+                times: dict[str, object] = {COPY_TIME_KEY: copied, **dict.fromkeys(origins.values(), EVIDENCE_ORIGIN)}
+                fields = [*origins, "modified_at"] if "timestamp" in origins and details.get("modified_at") == copied else [*origins]
+                for field in fields:
+                    times[field] = modified
+                    if has_wall_clock({"modified_at": modified}):
+                        times[f"{field}_timezone"] = UNDECLARED_WALL_CLOCK_TIMEZONE
                 return {**row, "details": {**details, **times}}
 
             yield change
+
+
+def file_time_origins(details: Mapping[str, object]) -> dict[str, str]:
+    """``{field: field that says where its time comes from}`` of the fields that hold when the file read was last modified."""
+    found = {FILE_TIME_KEY: FILE_TIME_ORIGIN_KEY} if details.get(FILE_TIME_KEY) else {}
+    if details.get("timestamp") and timestamp_is_of_file(details):
+        found["timestamp"] = TIMESTAMP_ORIGIN_KEY
+    return found
+
+
+def for_filters(change: RowChange) -> RowChange:
+    """``change`` without the words and the copy's time it adds: a filter finds a row by the time the list shows."""
+
+    def shown(row: dict[str, object]) -> dict[str, object]:
+        changed = change(row)
+        if changed is row:
+            return row
+        hidden = (COPY_TIME_KEY, FILE_TIME_ORIGIN_KEY, TIMESTAMP_ORIGIN_KEY)
+        details = {key: value for key, value in changed["details"].items() if key not in hidden}  # type: ignore[attr-defined]
+        return {**changed, "details": details}
+
+    return shown
 
 
 @contextmanager
@@ -194,4 +227,4 @@ def show_evidence_file_times(response: Mapping[str, object], times: EvidenceFile
 
 def _has_file_time(row: object) -> bool:
     details = row.get("details") if isinstance(row, dict) else None
-    return isinstance(details, dict) and bool(details.get(FILE_TIME_KEY))
+    return isinstance(details, dict) and bool(file_time_origins(details))

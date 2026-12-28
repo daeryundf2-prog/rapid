@@ -45,6 +45,27 @@ describe("a file time says whether it is that of the evidence", () => {
     expect(column.exportFormat?.(EVIDENCE)).not.toContain("사본");
   });
 
+  it.each([
+    ["history_file_modified_at", {}, true],
+    ["qmgr_file_modified_at", { timestamp_origin: "evidence" }, false],
+    ["target_modified_at", {}, false],
+    ["export_file_modified_at", { archive_entry_modified_at: "2021-05-01T00:00:00" }, false],
+    ["System/TimeCreated", {}, false],
+  ])("marks a row time that is the copy's (%s)", (timestamp_source, more, copied) => {
+    const item = row({
+      source_file_mtime: undefined,
+      timestamp: MODIFIED,
+      modified_at: MODIFIED,
+      timestamp_source,
+      ...more,
+    });
+    for (const key of ["timestamp", "modified_at"]) {
+      const column = catalogColumn({ key, label: "시각", format: "time" });
+      expect(column.exportFormat?.(item).includes("사본")).toBe(copied);
+    }
+    expect(recordBanners(item).some((banner) => banner.id === "acquisition-copy")).toBe(copied);
+  });
+
   it("warns in the viewer and the report draft about a copy's time only", () => {
     setCatalog(FALLBACK_CATALOG);
     const warned = (item: GridRow) => recordBanners(item).some((banner) => banner.id === "acquisition-copy");
