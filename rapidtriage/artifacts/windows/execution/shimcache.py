@@ -70,7 +70,10 @@ def build_native_shimcache_records(path: Path, *, hive: object = None) -> Iterab
     occurrences = [] if schema_rows else list(iter_registry_like_string_occurrences(blob))
     clusters = collect_shimcache_candidate_clusters(occurrences)
     for index, schema_row in enumerate(schema_rows):
-        yield build_shimcache_schema_entry_record(path, source_hashes, schema_row, index)
+        record = build_shimcache_schema_entry_record(path, source_hashes, schema_row, index)
+        if not index:
+            record.details["schema_decode_profile"] = schema_decode_profile
+        yield record
     for index, cluster in enumerate(clusters[:STRING_CANDIDATE_LIMIT]):
         yield build_shimcache_string_candidate_record(
             path,
@@ -710,38 +713,37 @@ def decode_shimcache_schema_native(hive: object) -> tuple[list[dict[str, object]
         for cache_key in ("AppCompatCache", "AppCompatibility"):
             node = hive.open_key(rf"Control\Session Manager\{cache_key}", start=control_set)  # type: ignore[attr-defined]
             value = hive.value(node, "AppCompatCache") if node is not None else None  # type: ignore[attr-defined]
-            if value is not None:
-                break
-        else:
-            continue
-        profile["values_seen"] = int(profile["values_seen"]) + 1
-        entries, value_profile = decode_shimcache_value_data(hive.value_bytes(value))  # type: ignore[attr-defined]
-        profile[f"decode_{control_set.name}"] = value_profile  # type: ignore[attr-defined]
-        for entry in entries:
-            rows.append(
-                {
-                    "control_set": str(control_set.name),  # type: ignore[attr-defined]
-                    "cache_key": cache_key,
-                    "key_cell_offset": 4096 + int(node.offset or 0),  # type: ignore[attr-defined]
-                    "value_cell_offset": 4096 + int(value.offset or 0),  # type: ignore[attr-defined]
-                    "value_format": value_profile.get("format", ""),
-                    "cache_order": entry.get("cache_order", 0),
-                    "entry_offset": entry.get("entry_offset", 0),
-                    "executable_path": entry.get("path", ""),
-                    "last_mod_date": entry.get("last_mod_date", ""),
-                    "packaged_app": entry.get("packaged_app", ""),
-                    "exec_flag": entry.get("exec_flag", ""),
-                    "exec_flag_source": entry.get("exec_flag_source", ""),
-                    "size_bytes": entry.get("size_bytes", ""),
-                    "cache_entry_updated_at": entry.get("cache_entry_updated_at", ""),
-                    "entry_decode_status": entry.get("entry_decode_status", "decoded"),
-                    "cache_decode_status": value_profile.get("decode_status", ""),
-                    "cache_stopped_at_offset": value_profile.get("stopped_at_offset", ""),
-                    "cache_header_status": value_profile.get("header_status", ""),
-                    "cache_header_note_ko": value_profile.get("header_note_ko", ""),
-                    "key_last_written_at": node.last_written_at,  # type: ignore[attr-defined]
-                }
-            )
+            if value is None:
+                continue
+            profile["values_seen"] = int(profile["values_seen"]) + 1
+            entries, value_profile = decode_shimcache_value_data(hive.value_bytes(value))  # type: ignore[attr-defined]
+            profile[f"decode_{control_set.name}_{cache_key}"] = value_profile
+            profile[f"decode_{control_set.name}"] = value_profile  # type: ignore[attr-defined]
+            for entry in entries:
+                rows.append(
+                    {
+                        "control_set": str(control_set.name),  # type: ignore[attr-defined]
+                        "cache_key": cache_key,
+                        "key_cell_offset": 4096 + int(node.offset or 0),  # type: ignore[attr-defined]
+                        "value_cell_offset": 4096 + int(value.offset or 0),  # type: ignore[attr-defined]
+                        "value_format": value_profile.get("format", ""),
+                        "cache_order": entry.get("cache_order", 0),
+                        "entry_offset": entry.get("entry_offset", 0),
+                        "executable_path": entry.get("path", ""),
+                        "last_mod_date": entry.get("last_mod_date", ""),
+                        "packaged_app": entry.get("packaged_app", ""),
+                        "exec_flag": entry.get("exec_flag", ""),
+                        "exec_flag_source": entry.get("exec_flag_source", ""),
+                        "size_bytes": entry.get("size_bytes", ""),
+                        "cache_entry_updated_at": entry.get("cache_entry_updated_at", ""),
+                        "entry_decode_status": entry.get("entry_decode_status", "decoded"),
+                        "cache_decode_status": value_profile.get("decode_status", ""),
+                        "cache_stopped_at_offset": value_profile.get("stopped_at_offset", ""),
+                        "cache_header_status": value_profile.get("header_status", ""),
+                        "cache_header_note_ko": value_profile.get("header_note_ko", ""),
+                        "key_last_written_at": node.last_written_at,  # type: ignore[attr-defined]
+                    }
+                )
     profile["decode_status"] = "decoded" if rows else "no-decodable-rows"
     profile["schema_row_count"] = len(rows)
     return rows, profile
