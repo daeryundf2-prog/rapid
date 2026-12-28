@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
@@ -37,7 +37,9 @@ class WindowsSearchIndexProvider:
     description = "Windows Search index: files, mail copies, EDB inventory and CSV/JSON export imports"
     target_platform = "windows"
 
-    def __init__(self) -> None:
+    def __init__(self, *, verified_volumes: Mapping[Path, str] | None = None) -> None:
+        """Only the caller can attest to a complete volume copy and its original drive letter."""
+        self._verified_volumes = dict(verified_volumes or {})
         self.collection_notes: list[str] = []
 
     def supported(self) -> bool:
@@ -45,7 +47,9 @@ class WindowsSearchIndexProvider:
 
     def _index_rows(self, path: Path, inventory: ArtifactRecord, root: Path) -> list[ArtifactRecord]:
         """Rows of one index: its decoded items, or string candidates when its table cannot be decoded."""
-        records, summary = search_index_rows(path, mapping_field(inventory.details, "source_hashes"), root)
+        records, summary = search_index_rows(
+            path, mapping_field(inventory.details, "source_hashes"), root, verified_volumes=self._verified_volumes
+        )
         inventory.details["index_read"] = summary
         self.collection_notes.extend(search_index_notes(path, summary))
         from_edb = inventory.artifact_type != "windows-search-db"

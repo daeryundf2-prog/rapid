@@ -26,7 +26,7 @@ class IndexedEvidenceTests(unittest.TestCase):
             paths = [f"C:/{name}".replace("/", "\\") for name in names]
             for selected, state in ((root, True), (root / "ProgramData", None), (index.parent, None)):
                 with self.subTest(selected=selected):
-                    rows = list(WindowsSearchIndexProvider().collect(selected))
+                    rows = list(WindowsSearchIndexProvider(verified_volumes={root: "C:"}).collect(selected))
                     self.assertEqual(presence(rows), dict.fromkeys(paths, state))
 
     def test_known_names_and_both_clocks_survive_each_index_layout(self) -> None:

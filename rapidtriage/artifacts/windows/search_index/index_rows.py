@@ -27,7 +27,7 @@ from .file_items import (
 from .mail_items import MAIL_PROPERTIES, RECOVERY_METHOD, is_mail_item, mail_index_rows
 from .property_store import IndexItem, IndexReadStatus, read_db_items, read_edb_items
 
-ROWS_PARSER_VERSION = "windows-search-index-rows-v7"
+ROWS_PARSER_VERSION = "windows-search-index-rows-v8"
 # WHY: the evidence itself lists a file it still holds, so those rows may not crowd out the missing files.
 PRESENT_FILE_LIMIT = 50_000
 _MAIL, _FILE, _PRESENT_FILE, _PAGE, _NOTE = "mail", "file", "present_file", "page", "note"
@@ -86,12 +86,17 @@ def _index_volume(index_path: Path) -> Path | None:
     return index_path.parents[len(SEARCH_EDB_PATH) - 1] if at_home else None
 
 
-def search_index_rows(path: Path, inventory_hashes: Mapping[str, object], root: Path) -> tuple[list[ArtifactRecord], dict[str, object]]:
+def search_index_rows(
+    path: Path, inventory_hashes: Mapping[str, object], root: Path, *, verified_volumes: Mapping[Path, str] | None = None
+) -> tuple[list[ArtifactRecord], dict[str, object]]:
     """``(rows, what was read)`` of one ``Windows.edb`` or ``Windows.db``."""
     status = IndexReadStatus()
     reader = read_db_items if path.suffix.lower() == ".db" else read_edb_items
     volume = _index_volume(path)
-    tree = EvidenceTree(volume if volume is not None and volume.is_relative_to(root) else None, system_volume=True)
+    if volume is not None and not volume.is_relative_to(root):
+        volume = None
+    drive = verified_volumes.get(volume, "") if verified_volumes and volume is not None else ""
+    tree = EvidenceTree(volume, system_volume=True, verified_drive=drive)
     selection = _Selection(tree)
     mails: list[IndexItem] = []
     records: list[ArtifactRecord] = []

@@ -27,7 +27,7 @@ class NameLookupTests(unittest.TestCase):
         desktop = self.root / "Users" / "kim" / "Desktop"
         real = evidence_presence.scandir
         with mock.patch.object(evidence_presence, "scandir", lambda path: nullcontext(listing()) if path == desktop else real(path)):
-            tree = EvidenceTree(self.root, system_volume=True)
+            tree = EvidenceTree(self.root, system_volume=True, verified_drive="C:")
             return [tree.presence(f"C:\\Users\\kim\\Desktop\\{name}", folder=False).state for name in names]
 
     def entry(self, name: str) -> SimpleNamespace:

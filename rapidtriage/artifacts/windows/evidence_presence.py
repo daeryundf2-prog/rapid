@@ -24,7 +24,7 @@ from ...core.link_safe_walk import info_is_link
 
 # WHY: Windows cannot run without these, and artifact collectors (KAPE, CyLR and the like) do not copy them.
 SYSTEM_FILES = (("Windows", "explorer.exe"), ("Windows", "System32", "kernel32.dll"), ("Windows", "System32", "ntoskrnl.exe"))
-SYSTEM_DRIVE = "C:"
+UNCONFIRMED_KO = "전체 볼륨과 원래 드라이브 문자가 확인되지 않아 대조하지 않음"
 CACHED_FOLDERS = 1024
 # WHY: evidence copied from a live volume misses whole profiles (C:\Users\kim) and top folders its user could not open.
 PROFILE_DEPTH = 2
@@ -63,9 +63,10 @@ class _Folder(NamedTuple):
 class EvidenceTree:
     """The scanned volume folder ``root``; ``system_volume``: its records count only when Windows runs from it."""
 
-    def __init__(self, root: Path | None, *, system_volume: bool) -> None:
+    def __init__(self, root: Path | None, *, system_volume: bool, verified_drive: str = "") -> None:
         self._entries = lru_cache(maxsize=CACHED_FOLDERS)(_folder_entries)
         self.root = root
+        self._drive = verified_drive.upper()
         self.unknown_ko = ""
         self.caveat_ko = ""
         self._lists_empty_folders = False
@@ -80,6 +81,8 @@ class EvidenceTree:
             self.unknown_ko = OLD_WINDOWS_KO
         elif (system_volume or extraction is None) and not all(self._find(parts, folder=False).state for parts in SYSTEM_FILES):
             self.unknown_ko = PARTIAL_KO
+        elif system_volume and (len(self._drive) != 2 or self._drive[0] not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" or self._drive[1] != ":"):
+            self.unknown_ko = UNCONFIRMED_KO
         else:
             self._describe_volume(root, extraction)
 
@@ -102,8 +105,8 @@ class EvidenceTree:
         drive, separator, rest = path.partition("\\")
         if self.unknown_ko:
             return Presence(None, self.unknown_ko)
-        if drive.upper() != SYSTEM_DRIVE:
-            return Presence(None, f"색인이 있는 볼륨(C:)이 아닌 위치({drive})의 파일" if drive else "네트워크 위치의 파일")
+        if not self._drive or drive.upper() != self._drive:
+            return Presence(None, f"색인이 있는 볼륨({self._drive})이 아닌 위치({drive})의 파일" if drive else "네트워크 위치의 파일")
         parts = tuple(part for part in rest.split("\\") if part)
         if not parts:
             return Presence(True, is_folder=True) if separator and not rest else Presence(None, BAD_PATH_KO)

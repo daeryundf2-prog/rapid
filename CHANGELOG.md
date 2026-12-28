@@ -1068,6 +1068,22 @@
 
 ### Fixed
 
+- Windows Search keeps indexed files with unknown presence when the original drive or the extent of the
+  copy is unknown. A caller with verified full-volume copies can pass their exact roots and original drive
+  letters to `WindowsSearchIndexProvider(verified_volumes={root: "D:"})`. Extraction errors prevent a
+  missing-file finding. An ordinary folder scan defaults to unknown.
+- New artifact JSONL streams store the original zero-based ordinal in `_rapid_jsonl_index`. Readers check
+  it before reopening a citation. Older streams can be checked against the saved preview only. Keep the
+  summary and stream together. If a record is missing, preserve both files and check the original source.
+- ZIP searches and case imports keep the exact spelling of member and file names. Hash-based tag propagation
+  starts from the rows carrying each tag. Selection CSV files keep the original row pointer under
+  `원본 행 위치` alongside the physical offset.
+- Mail summaries distinguish creation, receipt and sending. Date-only records remain eligible for overlapping
+  time windows without acquiring an assumed UTC instant. File comparison preserves 100 ns differences.
+- Windows collectors keep separate stream copies when NTFS attribute numbers repeat. They report damaged
+  inputs and distinguish file modification times from events in WER, Defender and firewall logs. Registry,
+  task, USB and program activity records use the original key, user and path where available.
+
 - The lists of archives, pictures, documents and other files in the console show and sort by the file time
   the evidence keeps, also for a file taken out of an image; a time without a zone (FAT) stays unmoved. Only
   where the evidence gives none is the time of the copy shown, marked `사본` in the cell and in the CSV.
