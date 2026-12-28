@@ -445,6 +445,10 @@ class StatedCauseTests(SetCase):
             run_triage_mode(source, mode="fraud", output_dir=self.base / "out")
         return explain_failure(raised.exception)["code"]
 
+    def needs_reader(self, image: str) -> None:
+        if image.endswith(".E01") and not native_e01_available():
+            self.skipTest("needs pyewf and an NTFS engine")
+
     def test_a_run_that_fails_for_a_missing_or_cut_part_says_so(self) -> None:
         media = stamped(4 * CHUNK // SECTOR)
         (whole,), (part, _missing) = ewf_segments(media, chunks_per_segment=4), ewf_segments(media, chunks_per_segment=2)
@@ -456,6 +460,7 @@ class StatedCauseTests(SetCase):
             ("cut.E01", INCOMPLETE_IMAGE), ("part.E01", INCOMPLETE_IMAGE), ("other.001", INCOMPLETE_IMAGE), ("whole.E01", UNSUPPORTED_FILESYSTEM),
         ):
             with self.subTest(name), mock.patch("shutil.which", return_value=None):
+                self.needs_reader(name)
                 self.assertEqual(self.cause(self.base / name), code)
 
     def test_an_encrypted_volume_is_named_and_not_called_cut_or_ntfs(self) -> None:
@@ -473,6 +478,7 @@ class StatedCauseTests(SetCase):
             disk = bytes(table) + readable + bytes(volume)
             for image, data in (("volume.dd", bytes(volume)), ("disk.dd", disk), ("disk.E01", ewf_segments(disk + bytes(-len(disk) % CHUNK), chunks_per_segment=4096)[0])):
                 with self.subTest(name, image=image), mock.patch("shutil.which", return_value=None):
+                    self.needs_reader(image)
                     (self.base / image).write_bytes(data)
                     self.assertEqual(self.cause(self.base / image), ENCRYPTED_VOLUME)
             with mock.patch("shutil.which", return_value=None):
