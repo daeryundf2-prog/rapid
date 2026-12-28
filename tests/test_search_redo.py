@@ -178,6 +178,10 @@ class OutputTests(unittest.TestCase):
             self.assertEqual(client.get("/api/runs/x/docs", params={"q": ["memo", "copy"]}).status_code, 422)
             self.assertEqual(client.get("/api/runs/x/docs", params={"kind": ["pdf", "txt"]}).status_code, 200)
 
+    def test_unsupported_file_sort(self):
+        with self.client() as client:
+            self.assertEqual(client.get("/api/runs/x/files", params={"sort": "timestamp:desc"}).status_code, 422)
+
     def test_inventory_citation_and_key_times(self):
         from rapidtriage.core.timeline import run_timeline
         from tests.search_index_fixture import write_kind
