@@ -62,3 +62,21 @@ class ExportRegressionTests(unittest.TestCase):
         self.assertFalse(
             r["trusted_tool_profile"]["summary"]["ready_for_candidate_diff"]
         )
+
+    def test_wal_schema_tracks_page_reuse(self):
+
+        p = self.root / "notes.db"
+        db = self.database(p)
+        db.executescript(
+            "pragma journal_mode=wal;create table contacts(name text);insert into contacts values('Bo');"
+        )
+        self.assertEqual(
+            self.preview(p)["schema_profile"]["tables"][0]["name"], "contacts"
+        )
+        db.executescript(
+            "pragma wal_checkpoint(truncate);drop table contacts;create table notes(body text);insert into notes values('lunch');"
+        )
+        m = self.preview(p)["wal"]["frames"][-1]["page_profile"]["cell_profile"][
+            "cells"
+        ][0]["schema_mapping"]
+        self.assertEqual((m["table_name"], m["columns"][0]["name"]), ("notes", "body"))

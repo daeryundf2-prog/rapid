@@ -3,14 +3,21 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import shutil
 import subprocess
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
 from ..docs import write_result
 from ..evidence_text import PLAIN_ERRORS, json_sha256
-from .constants import SQLITE_WAL_PREVIEW_VERSION, SqliteWalPreviewError
+from .constants import (
+    SQLITE_WAL_FRAME_HEADER_SIZE,
+    SQLITE_WAL_HEADER_SIZE,
+    SQLITE_WAL_PREVIEW_VERSION,
+    SqliteWalPreviewError,
+)
 from .files import (
     file_row,
     fresh_directory,
@@ -65,7 +72,7 @@ def build_sqlite_wal_preview(
         else missing_wal_info(wal_path)
     )
     schema_profile = sqlite_schema_profile(analysis_database_path)
-    wal_info = annotate_wal_records_with_schema(wal_info, schema_profile)
+    schema_profile = annotate_transactions(analysis_database_path, wal_path, wal_info, schema_profile)
     freelist_profile = sqlite_freelist_profile(analysis_database_path, database_header_profile)
     trusted_tool_profile = sqlite_trusted_tool_profile(
         database_path=analysis_database_path,
@@ -131,6 +138,56 @@ def build_sqlite_wal_preview(
         markdown_path.write_text(render_sqlite_wal_preview_markdown(payload), encoding="utf-8", errors=PLAIN_ERRORS)
         payload["outputs"] = {"json": str(json_path), "markdown": str(markdown_path)}
     return payload
+
+
+def annotate_transactions(database: Path, wal: Path, info: dict, schema: dict) -> dict:
+    """Apply each committed schema to its entire transaction, including frames before page one."""
+    frames = info.get("frames", [])
+    if not any(frame["page_number"] == 1 for frame in frames):
+        annotate_wal_records_with_schema(info, schema)
+        return schema
+    page_size = info["header"]["page_size"]
+    pending = []
+    applied = 0
+    with tempfile.TemporaryDirectory() as directory:
+        snapshot = Path(directory) / "snapshot.db"
+        for frame in frames:
+            pending.append(frame)
+            if not frame["is_commit_frame"] or not frame["committed"]:
+                continue
+            if any(row["page_number"] == 1 for row in pending):
+                try:
+                    if not applied:
+                        shutil.copyfile(database, snapshot)
+                    with snapshot.open("r+b") as target, wal.open("rb") as source:
+                        limit = database.stat().st_size // page_size + len(frames)
+                        for row in frames[applied : frame["frame_index"]]:
+                            number = row["page_number"]
+                            if not 0 < number <= limit or row["commit_db_size_pages"] > limit:
+                                raise OSError("WAL page outside snapshot bounds")
+                            offset = SQLITE_WAL_HEADER_SIZE + (row["frame_index"] - 1) * (SQLITE_WAL_FRAME_HEADER_SIZE + page_size)
+                            source.seek(offset + SQLITE_WAL_FRAME_HEADER_SIZE)
+                            page = source.read(page_size)
+                            if hashlib.sha256(page).hexdigest() != row["page_sha256"]:
+                                raise OSError("WAL changed while reading")
+                            target.seek((number - 1) * page_size)
+                            target.write(page)
+                            if row["is_commit_frame"]:
+                                target.truncate(row["commit_db_size_pages"] * page_size)
+                    applied = frame["frame_index"]
+                    schema = sqlite_schema_profile(snapshot)
+                    schema["database_path"] = str(database)
+                except OSError as exc:
+                    applied = 0
+                    schema = {"status": "snapshot-unavailable", "error": str(exc)}
+            annotate_wal_records_with_schema({"frames": pending}, schema)
+            pending = []
+        if any(row["page_number"] == 1 for row in pending):
+            for row in pending:
+                row["page_profile"]["schema_mapping"] = {"status": "unconfirmed-transaction"}
+        else:
+            annotate_wal_records_with_schema({"frames": pending}, schema)
+    return schema
 
 
 def build_sqlite_safe_copy(database_path: Path, *, output_dir: Path) -> dict[str, object]:
