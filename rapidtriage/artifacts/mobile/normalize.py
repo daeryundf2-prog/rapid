@@ -232,8 +232,10 @@ def normalize_contact(row: Mapping[str, object], times: ExportTimes) -> dict[str
     phone = optional_text(first_value(row, CONTACT_PHONES))
     name = optional_text(first_value(row, CONTACT_NAMES))
     if not name:
-        parts = (optional_text(first_value(row, keys)) for keys in CONTACT_NAME_PARTS)
-        name = " ".join(part for part in parts if part)
+        parts = [part for keys in CONTACT_NAME_PARTS if (part := optional_text(first_value(row, keys)))]
+        # A Korean name is written family name first and without a space.
+        hangul = all("가" <= char <= "힣" for part in parts for char in part)
+        name = "".join(reversed(parts)) if hangul else " ".join(parts)
     return {
         "event_type": "contact",
         **times.row(row),
