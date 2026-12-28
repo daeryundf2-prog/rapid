@@ -104,6 +104,9 @@ class ReportItem:
     tags: tuple[str, ...] = ()
     hashes: Mapping[str, object] = field(default_factory=dict)
     hash_note: str = ""
+    file_warning: str = ""
+    unverified: bool = False
+    """No earlier digest of this file exists, and nothing says that it changed."""
     hash_limits: tuple[str, ...] = ()
     """Why the hash is missing, or why it is not that of the original file."""
     file_place: str = ""
@@ -157,8 +160,12 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
     )
     if command in ("files", "docs"):
         _fill_file(item, row, evidence, stored)
+        check = mapping(reference.get("file_verification"))
+        item.file_warning = _file_warning(check, item)
+        item.unverified = check.get("status") == "unknown" and not item.file_warning
     elif command == "indicators":
         _fill_indicator(item, row, entry)
+        item.hash_note = f"이 지표가 나온 파일 {markdown_code(display.name(stored) or file_name(stored))}의 해시"
     else:
         _fill_record(item, row, command, display, subject, recorded_times=recorded_times)
         item.hash_note = _holder_note(str(evidence.get("item_path") or ""), stored, display)
@@ -241,6 +248,34 @@ def _holder_note(item_path: str, stored: str, display: EvidenceDisplay) -> str:
     if item_path and ARCHIVED_SOURCE_SEPARATOR not in item_path:
         return "이 항목의 내용만 따로 추출한 파일의 해시"
     return f"이 기록이 들어 있는 파일 {markdown_code(display.name(stored) or file_name(stored))}의 해시"
+
+
+_READ_AGAIN = "발췌와 판정은 처리·검토 당시의 내용을 따른 것이므로, 현재 파일에 적용하려면 다시 검토해야 합니다."
+
+
+def _file_warning(check: Mapping[str, object], item: ReportItem) -> str:
+    """What differs between the file the examiner worked on and the file now; empty when nothing is known to differ."""
+    status, prior = check.get("status"), check.get("reviewed")
+    current = check.get("current") or item.hashes.get("sha256")
+    recorded_size = check.get("recorded_size")
+    sizes = ""
+    if isinstance(recorded_size, int) and isinstance(item.size, int) and recorded_size != item.size:
+        sizes = f"(처리할 때 {recorded_size:,}바이트, 현재 {item.size:,}바이트)"
+    if status == "changed" and prior and prior != current:
+        algorithm = {"sha1": "SHA-1", "md5": "MD5"}.get(str(check.get("algorithm")), "SHA-256")
+        return LINE_BREAK.join((
+            f"경고 — 파일이 바뀌었습니다{sizes}. {_READ_AGAIN}",
+            f"처리 또는 검토 때 기록한 {algorithm} {markdown_code(prior)}",
+            f"현재 {algorithm} {markdown_code(current) if current else '계산하지 못함'}",
+        ))
+    if status == "changed":
+        known = "검토할 때 계산한 해시는 현재 해시와 같으며, 처리할 때의 해시 기록은 없습니다." if prior else "이전 해시 기록은 없습니다."
+        return f"경고 — 처리한 뒤 파일이 바뀌었습니다{sizes}. {known} {_READ_AGAIN}"
+    if status == "unknown" and check.get("modified_differs"):
+        same = "내용은 검토할 때 계산한 해시와 같습니다. " if prior and prior == current else ""
+        when = "처리와 검토 사이에 내용이" if same else "내용이"
+        return f"주의 — 처리한 뒤 파일의 수정 시각이 달라졌습니다. {same}처리할 때의 해시 기록이 없어 {when} 바뀌었는지는 확인하지 못했습니다."
+    return ""
 
 
 def _fill_file(item: ReportItem, row: Mapping[str, object], evidence: Mapping[str, object], stored: str) -> None:

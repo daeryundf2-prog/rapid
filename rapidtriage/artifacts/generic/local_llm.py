@@ -11,6 +11,7 @@ from pathlib import Path
 from ...core.evidence_json import evidence_json
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
+from .._places import EvidencePlaces
 from .._shared import (
     JSON_READ_ERRORS,
     normalize_key,
@@ -47,11 +48,15 @@ from .values import (
 )
 
 
-def collect_local_llm_inventory(root: Path) -> Iterable[ArtifactRecord]:
+def collect_local_llm_inventory(root: Path, notes: list[str] | None = None) -> Iterable[ArtifactRecord]:
+    place = EvidencePlaces(root, LOCAL_LLM_PATH_TERMS, "로컬 AI 자료로")
     for path in sorted_evidence_files(root):
-        product = infer_local_llm_product(path)
+        where = place(path)
+        product = infer_local_llm_product(where)
         suffix = path.suffix.lower()
         if not product and suffix not in LOCAL_LLM_MODEL_SUFFIXES:
+            if suffix in LOCAL_LLM_CONFIG_SUFFIXES:
+                place.leave_out(path, infer_local_llm_product)
             continue
         model_magic = local_llm_model_magic(path) if suffix in LOCAL_LLM_MODEL_SUFFIXES else ""
         if suffix in LOCAL_LLM_MAGIC_REQUIRED_SUFFIXES and not model_magic:
@@ -84,10 +89,11 @@ def collect_local_llm_inventory(root: Path) -> Iterable[ArtifactRecord]:
                     "prompt-history-db-parser-not-complete",
                     "model-download-provenance-not-validated",
                 ],
-                "risk_flags": local_llm_risk_flags(path),
+                "risk_flags": local_llm_risk_flags(path, where),
             },
         )
         yield from collect_local_llm_prompt_candidates(path=path, product=product, source_hashes=source_hashes)
+    place.tell(notes)
 
 
 def collect_local_llm_prompt_candidates(
@@ -259,8 +265,9 @@ def local_llm_model_magic(path: Path) -> str:
     return ""
 
 
-def infer_local_llm_product(path: Path) -> str:
-    lowered = str(path).lower().replace("\\", "/").replace("_", " ")
+def infer_local_llm_product(place: str) -> str:
+    """The program that a path as :func:`place_in_evidence` gives it belongs to."""
+    lowered = place.replace("_", " ")
     for term, product in LOCAL_LLM_PATH_TERMS.items():
         if term in lowered:
             return product
@@ -285,12 +292,11 @@ def local_llm_model_name_hint(path: Path) -> str:
     return parent if parent.lower() not in {"models", "blobs", "manifests"} else path.stem
 
 
-def local_llm_risk_flags(path: Path) -> list[str]:
+def local_llm_risk_flags(path: Path, place: str) -> list[str]:
     flags = ["local-ai-artifact"]
     if path.suffix.lower() in LOCAL_LLM_MODEL_SUFFIXES:
         flags.append("local-model-file")
-    lowered = str(path).lower()
-    if any(term in lowered for term in ("history", "prompt", "chat", "conversation")):
+    if any(term in place for term in ("history", "prompt", "chat", "conversation")):
         flags.append("possible-prompt-history")
     return flags
 

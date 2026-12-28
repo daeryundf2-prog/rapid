@@ -12,6 +12,7 @@ from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ....core.sqlite_snapshot import DatabaseCopy
 from ....core.unread_evidence import note_zeroed_start
+from ..._places import EvidencePlaces
 from ..._shared import hashed_source_or_refusal, read_prefix, regex_candidates
 from ..._walk import sorted_evidence_files
 from ..common import open_sqlite_snapshot
@@ -34,16 +35,19 @@ BITS_QMGR_SCAN_LIMIT = 16 * 1024 * 1024
 BITS_QMGR_CANDIDATE_LIMIT = 200
 BITS_QMGR_SQLITE_TABLE_LIMIT = 20
 BITS_QMGR_SQLITE_ROW_LIMIT = 100
+BITS_FOLDER = "network/downloader"
 BITS_QMGR_NAMES = {"qmgr0.dat", "qmgr1.dat", "qmgr.db", "qmgr.dat"}
 
 
-def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
+def collect_bits_qmgr_artifacts(root: Path, notes: list[str] | None = None) -> Iterable[ArtifactRecord]:
+    place = EvidencePlaces(root, (BITS_FOLDER,), "BITS 전송 기록으로")
     for path in sorted_evidence_files(root):
-        lower = str(path).lower().replace("\\", "/")
-        if path.name.lower() not in BITS_QMGR_NAMES and not (
-            "network/downloader" in lower and path.suffix.lower() in {".dat", ".db"}
-        ):
-            continue
+        if path.name.lower() not in BITS_QMGR_NAMES:
+            if path.suffix.lower() not in {".dat", ".db"}:
+                continue
+            if BITS_FOLDER not in place(path):
+                place.leave_out(path, lambda whole: BITS_FOLDER in whole)
+                continue
         stat_result = path.stat()
         database_copy = DatabaseCopy()
         sqlite_profile, blob = bits_qmgr_sqlite_profile(path, database_copy)
@@ -146,6 +150,7 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                     ],
                 },
             )
+    place.tell(notes)
 
 
 def bits_qmgr_sqlite_profile(path: Path, database_copy: DatabaseCopy) -> tuple[dict[str, object], bytes]:

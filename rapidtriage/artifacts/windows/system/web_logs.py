@@ -477,15 +477,18 @@ def web_request_basename_sources(uri_samples: Sequence[object]) -> dict[str, dic
     return sources
 
 
-def is_web_server_log_path(path: Path) -> bool:
-    if path.suffix.lower() not in {".log", ".txt"}:
+WEB_LOG_FOLDERS = ("inetpub", "logfiles", "apache", "nginx")
+
+
+def is_web_server_log(place: str) -> bool:
+    """Whether a path as :func:`place_in_evidence` gives it is that of a web server log."""
+    if not place.endswith((".log", ".txt")):
         return False
-    lowered = path.as_posix().lower()
     # WHY: evidence: pfirewall.log below LogFiles\Firewall has W3C fields too, but no web request, and edb*.log below the
     # DBStore\LogFiles of old Edge are transaction logs of a database.
-    if any(folder in lowered for folder in ("logfiles/firewall/", "/dbstore/logfiles/")):
+    if any(folder in place for folder in ("logfiles/firewall/", "/dbstore/logfiles/")):
         return False
-    return any(token in lowered for token in ("inetpub", "logfiles", "apache", "nginx"))
+    return any(token in place for token in WEB_LOG_FOLDERS)
 
 
 def web_log_source_ip(row: Mapping[str, str]) -> str:

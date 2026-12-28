@@ -371,6 +371,31 @@ class RapidTriageCaseExportTests(unittest.TestCase):
             with self.assertRaises(CaseExportError):
                 export_case_uco_jsonld(database, case_id="CASE-MISSING")
 
+    def test_both_exports_preserve_database_and_sidecars(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "case.db"
+            _build_case_db(db)
+            before = db.read_bytes()
+            alias = db.with_name("alias")
+            alias.hardlink_to(db)
+            for command in ("case-export-uco", "case-db-report", "case-search", "cross-case-correlate"):
+                for target in (db, alias, *(Path(str(db) + suffix) for suffix in ("-wal", "-shm", "-journal"))):
+                    with self.subTest(command=command, path=target), contextlib.redirect_stderr(io.StringIO()) as errors:
+                        with self.assertRaises(SystemExit):
+                            words = ["-k", "x"] if command == "case-search" else [str(db)] if command == "cross-case-correlate" else []
+                            main([command, str(db), *words, "--case-id", "CASE-UCO-1", "--output", str(target)])
+                        self.assertIn("사건 DB", errors.getvalue())
+                        self.assertEqual(db.read_bytes(), before)
+
+    def test_receipt_collision_checked_before_writing_document(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "result.receipt.json"
+            _build_case_db(db)
+            output = db.with_name("result")
+            with self.assertRaises(CaseExportError):
+                export_case_uco_jsonld(open_case_database(db), case_id="CASE-UCO-1", output=output)
+            self.assertFalse(output.exists())
+
     def test_output_must_stay_under_case_directory(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "case" / "case.db"

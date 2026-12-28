@@ -94,6 +94,9 @@ def build_submission_manifest(
         snapshot = bookmark.get("snapshot")
         snapshot_payload = snapshot if isinstance(snapshot, Mapping) else {}
         raw_path = snapshot_payload.get("path")
+        holder_reference: Mapping[str, object] | None = None
+        if not raw_path and isinstance(reference, Mapping) and reference.get("command") == "indicators":
+            raw_path, holder_reference = _indicator_file(reference, source_cache, locate)
         if not isinstance(raw_path, str) or not raw_path:
             skipped.append(build_skip(bookmark, reason="no-source-path"))
             continue
@@ -107,7 +110,7 @@ def build_submission_manifest(
         item_path = ""
         withheld = verify_reference_row(reference_payload, source_cache)
         if not withheld and any(source_path.is_relative_to(root) for root in allowed) and not source_path.is_file():
-            holder = holding_file(raw_path, reference_payload, source_cache, locate)
+            holder = holding_file(raw_path, holder_reference or reference_payload, source_cache, locate)
             if holder and not names_remote_or_device(holder):
                 source_path, item_path = Path(holder).expanduser().resolve(), raw_path
         if not any(source_path.is_relative_to(root) for root in allowed):
@@ -124,6 +127,15 @@ def build_submission_manifest(
             skipped.append(build_skip(bookmark, path=source_path, reason=withheld))
             continue
 
+        if folder:
+            facts = _FOLDER_FACTS
+        elif lost_row is not None:
+            facts = _lost_file_facts(lost_row, reference_payload, source_path, source_cache)
+        else:
+            facts = _file_facts(source_path, reference_payload, source_cache)
+        if not folder and lost_row is None and not item_path and reference_payload.get("command") in ("files", "docs"):
+            reference_payload["file_verification"] = _file_verification(reference_payload, snapshot_payload, facts, source_cache)
+
         items.append(
             {
                 "bookmark_id": str(bookmark.get("bookmark_id") or ""),
@@ -137,13 +149,7 @@ def build_submission_manifest(
                     "path": str(source_path),
                     **({"item_path": item_path} if item_path else {}),
                     "name": source_path.name,
-                    **(
-                        _FOLDER_FACTS
-                        if folder
-                        else _lost_file_facts(lost_row, reference_payload, source_path, source_cache)
-                        if lost_row is not None
-                        else _file_facts(source_path, reference_payload, source_cache)
-                    ),
+                    **facts,
                 },
             }
         )
@@ -218,6 +224,79 @@ def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[
         "hash_source": "none-unreadable" if unhashed else "fresh-file-read",
         **unhashed,
     }
+
+
+def _indicator_file(
+    reference: Mapping[str, object], cache: dict[str, object], locate: Callable[[str], str]
+) -> tuple[str | None, Mapping[str, object]]:
+    """``(path, reference of its row)`` of the first place of the cited indicator that is still there, else of its first place.
+
+    An indicator row has no file of its own: its ``sources`` name files, or only the output rows that do."""
+    sources = (cited_row(reference, cache) or {}).get("sources")
+    first: tuple[str | None, Mapping[str, object]] = (None, reference)
+    for item in sources if isinstance(sources, list) else ():
+        if not isinstance(item, Mapping):
+            continue
+        # WHY: provenance: a moved run still names the folder of the original; its outputs lie beside the indicators output.
+        name = str(item.get("output_path") or "").replace("\\", "/").rsplit("/", 1)[-1]
+        folder = Path(str(reference.get("file"))).parent
+        output = next((path for path in (folder / "artifacts" / name, folder / name) if name and path.is_file()), None)
+        source = {"file": str(output or ""), "pointer": "/".join(str(item.get("pointer") or "").split("/")[:3])}
+        row = {} if item.get("source_path") or item.get("path") else cited_row(source, cache) or {}
+        details = row.get("details")
+        path = next((
+            value for value in (item.get("source_path"), item.get("path"), row.get("path"), details.get("source_path") if isinstance(details, Mapping) else None)
+            if isinstance(value, str) and value
+        ), None)
+        if path is None:
+            continue
+        found = locate(path)
+        if not names_remote_or_device(found) and (Path(found).is_file() or Path(holding_file(found, source, cache, locate)).is_file()):
+            return path, source
+        if first[0] is None:
+            first = path, source
+    return first
+
+
+def _file_verification(
+    reference: Mapping[str, object], snapshot: Mapping[str, object], facts: Mapping[str, object], cache: dict[str, object]
+) -> dict[str, object]:
+    """What the run and the review recorded of the file, against the file now.
+
+    ``changed``: another size or digest. ``unknown``: no digest was recorded, or the digest is that of the review and the
+    file was written to between the run and the review. ``modified_differs`` says whether the modification time is another
+    one than the run recorded (absent when it recorded none, or the run was moved)."""
+    from .case_db.database.run_rows import recorded_candidate_hashes
+
+    row = cited_row(reference, cache) or {}
+    path = row.get("path")
+    if not path or path not in (snapshot.get("path"), reference.get("recorded_path")):
+        row = {}
+    original = row
+    if row and reference.get("command") == "docs":
+        original = _file_row_beside(reference, str(path), cache) or row
+    recorded = recorded_candidate_hashes(original)
+    saved = str(snapshot.get("hash") or "").strip().lower()
+    fresh = facts.get("hashes") if isinstance(facts.get("hashes"), Mapping) else {}
+    size = row.get("size", original.get("size"))
+    resized = isinstance(size, int) and isinstance(facts.get("size"), int) and size != facts["size"]
+    comparison: dict[str, object] = {"recorded_size": size, "status": "changed" if resized else "unknown"}
+    # WHY: evidence: copying a finished run to another place can give every file a new time.
+    if original.get("source_file_mtime") and not reference.get("recorded_path"):
+        comparison["modified_differs"] = original["source_file_mtime"] != facts.get("modified_at")
+    for algorithm, length in (("sha256", 64), ("sha1", 40), ("md5", 32)):
+        prior = (recorded.get(algorithm) or saved).lower()
+        if len(prior) != length or not all(c in "0123456789abcdef" for c in prior):
+            continue
+        current = fresh.get(algorithm)
+        since_run = algorithm in recorded
+        comparison.update(algorithm=algorithm, reviewed=prior, current=current, recorded_by="run" if since_run else "review")
+        if current and prior != current:
+            comparison["status"] = "changed"
+        elif current and not resized and (since_run or not comparison.get("modified_differs")):
+            comparison["status"] = "matched"
+        break
+    return comparison
 
 
 def _row_of_lost_file(

@@ -36,7 +36,13 @@ from rapidtriage.core.search_index.schema import (
     INDEX_FILE_NAME,
     detect_tokenizer,
 )
-from tests.search_index_fixture import EXPECTED_DOCS, build_fixture_run, write_analysis
+from rapidtriage.core.timeline import run_timeline
+from tests.search_index_fixture import (
+    EXPECTED_DOCS,
+    build_fixture_run,
+    write_analysis,
+    write_kind,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -49,6 +55,89 @@ class TrackedConnection(sqlite3.Connection):
     def close(self) -> None:
         super().close()
         self.closed = True
+
+
+class TimelineSourcesTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.db = self.folder / INDEX_FILE_NAME
+
+    def build(self, kinds):
+        paths = {f"artifacts_{kind}": str(write_kind(self.folder, kind, rows)) for kind, rows in kinds.items()}
+        timeline = run_timeline(root=self.folder, artifacts_inputs=[Path(path) for path in paths.values()])
+        output = self.folder / "timeline.json"
+        output.write_text(json.dumps(timeline), encoding="utf-8")
+        build_search_index(self.folder, {"outputs": {**paths, "timeline": str(output)}})
+        return timeline["events"]
+
+    def dated(self, kind, day):
+        request = QueryRequest(f"type:{kind} time:2025-01-{day:02}")
+        page = run_query(self.db, index_meta(self.db), request, budget=Budget(5))
+        self.assertTrue(page["page"]["total_exact"])
+        return sorted(int(row["locator"].split("/")[-1]) for row in page["rows"])
+
+    def test_date_reaches_all_rows_of_a_merged_event(self) -> None:
+        stamp = "2025-01-15T05:00:00Z"
+        self.build({
+            "eventlog": [dict(artifact_type="eventlog-" + k, path="System.evtx", details=dict(record_id=14, event_id=7045, timestamp=stamp))
+                         for k in ("event", "detection")],
+            "windows-registry": [dict(artifact_type="execution-feature-usage", path="NTUSER.DAT",
+                                      details=dict(application=v, key_path="FeatureUsage", key_last_written_at=stamp)) for v in ("alpha", "beta")],
+            "browser": [dict(artifact_type="browser-bookmark", path="Bookmarks",
+                             details=dict(url="https://example.org", folder=v, timestamp=stamp, timestamp_kind="added")) for v in ("one", "two")],
+        })
+        self.assertEqual(self.dated("eventlog-event", 15), [0])
+        self.assertEqual(self.dated("eventlog-detection", 15), [1])
+        self.assertEqual(self.dated("execution-feature-usage", 15), [0, 1])
+        self.assertEqual(self.dated("browser-bookmark", 15), [0, 1])
+
+    def test_inventory_cites_a_key_at_the_dominant_second_but_indexes_each_key(self) -> None:
+        kind = "amcache-driver-binary"
+        keys = [
+            dict(artifact_type=kind, path="Amcache.hve", details=dict(
+                source_path="Amcache.hve", section="InventoryDriverBinary", key_name=name,
+                key_last_written_at=f"2025-01-{day:02}T03:00:00.{fraction}Z",
+            ))
+            for name, day, fraction in (("A", 1, 1), ("B", 2, 2), ("C", 2, 3))
+        ]
+        event, = self.build({"windows-execution": keys})
+        self.assertTrue(event["timestamp"].startswith("2025-01-02T03:00:00.2"))
+        self.assertEqual(event["details"]["source_record"]["row_index"], 1)
+        self.assertEqual(self.dated(kind, 1), [0])
+        self.assertEqual(self.dated(kind, 2), [1, 2])
+
+    def test_a_key_with_more_rows_than_the_timeline_lists_is_dated_whole(self) -> None:
+        stamp = "2025-01-20T13:00:00Z"
+        self.build({"windows-execution": [
+            dict(artifact_type="shimcache-schema-entry", path="SYSTEM", details=dict(
+                executable_path=f"C:\\p{index}.exe", record_id=index, key_path="AppCompatCache", key_last_written_at=stamp))
+            for index in range(1024)
+        ]})
+        page = run_query(self.db, index_meta(self.db), QueryRequest("type:shimcache-schema-entry time:2025-01-20"), budget=Budget(20))["page"]
+        self.assertEqual((page["total"], page["total_exact"]), (1024, True))
+
+    def test_a_date_reaches_the_rows_that_a_merged_event_does_not_list(self) -> None:
+        stamp = "2025-01-21T05:00:00Z"
+        event, = self.build({"recent-files": [
+            dict(artifact_type="jumplist-entry", path="a.automaticDestinations-ms", details=dict(
+                target_path="C:\\work.txt", entry_number=index, timestamp=stamp, timestamp_kind="target-created"))
+            for index in range(12)
+        ]})
+        self.assertTrue(event["details"]["also_in_truncated"])
+        self.assertEqual(self.dated("jumplist-entry", 21), list(range(12)))
+
+    def test_legacy_index_does_not_claim_exact_date_counts(self) -> None:
+        self.build({"browser": []})
+        meta = index_meta(self.db)
+        meta["summary"].pop("merged_timeline_sources")
+        for query in ("other NOT time:2025-01-15", "(time:2025-01-15 OR other)", "time:2025-01-15"):
+            page = run_query(self.db, meta, QueryRequest(query), budget=Budget(5))
+            self.assertFalse(page["page"]["total_exact"], query)
+            self.assertIn("다시", " ".join(page["query"]["parsed"]["warnings"]))
+        count = run_count(self.db, meta, [{"q": query}], SearchOptions(), offset=0, budget=Budget(5))
+        self.assertFalse(count["items"][0]["count_exact"])
 
 
 class SearchIndexBuildTests(unittest.TestCase):

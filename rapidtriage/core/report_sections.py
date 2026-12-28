@@ -135,6 +135,7 @@ def _item_facts(item: ReportItem, detail: str) -> list[Fact]:
     tags = markdown_text(", ".join(item.tags[1:])) if len(item.tags) > 1 else ""
     reviewed = ", ".join(part for part in (item.reviewer, korean_date(item.reviewed_at)) if part)
     facts: list[Fact] = [
+        ("파일 대조", item.file_warning),
         ("종류", item.kind),
         ("증거 안 위치", item.place),
         (item.time_label or "시각", f"{when}{note}" if when else UNKNOWN_TIME),
@@ -470,11 +471,11 @@ def review_facts(case_payload: Mapping[str, object], manifest: Mapping[str, obje
     ]
 
 
-def reviewed_pivots(case_payload: Mapping[str, object]) -> list[str]:
-    """Indicators and file comparisons the examiner reviewed, also those left out of the report."""
+def reviewed_pivots(manifest: Mapping[str, object]) -> list[str]:
+    """Only indicators and file comparisons selected for this submission."""
     names = {"indicators": "지표", "compare": "파일 비교"}
     body = []
-    for bookmark in rows(case_payload.get("bookmarks")):
+    for bookmark in rows(manifest.get("items")):
         kind = names.get(str(mapping(bookmark.get("reference")).get("command")))
         if not kind:
             continue
@@ -507,6 +508,8 @@ def hash_section(items: Sequence[ReportItem], number: str) -> list[str]:
         described = [f"{size_text(item.size) or '크기 기록 없음'}{f'{LINE_BREAK}{item.hash_note}' if item.hash_note else ''}", *(values or [UNKNOWN])]
         if not values and item.hash_note:
             described = [item.hash_note]
+        if item.file_warning:
+            described.insert(0, item.file_warning)
         if item.hash_limits:
             described = [*(described if values else described[:-1]), *item.hash_limits]
         if item.time:
@@ -515,6 +518,12 @@ def hash_section(items: Sequence[ReportItem], number: str) -> list[str]:
     if not body:
         return ["해시를 계산한 파일이 없습니다.", ""]
     fresh = "해시는 보고서를 만들 때 분석 사본을 다시 읽어 계산했습니다. 삭제된 파일은 복구한 사본의 해시입니다."
+    unverified = sum(item.unverified for item in items)
+    if unverified:
+        fresh += (
+            f" 파일 {unverified}건은 처리하거나 검토할 때 계산한 해시가 없어 현재 해시와 비교하지 못했습니다."
+            " 처리할 때 기록한 크기와 다른 파일은 그 가운데 없습니다."
+        )
     return [fresh, "", *table(("번호", "파일과 해시"), body)]
 
 

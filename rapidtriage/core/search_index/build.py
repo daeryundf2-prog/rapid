@@ -289,9 +289,10 @@ def build_search_index(
     units = 1 + 1 + 1 + len(kinds) + 1 + len(analyses)  # timeline, docs, files, kinds, indicators, analyses
     hooks.set_total(units)
     timeline_path = outputs.get("timeline")
-    timeline = load_timeline_times(timeline_path, hooks.check_cancel, skipped)
+    unlisted: set[str] = set()
+    timeline = load_timeline_times(timeline_path, hooks.check_cancel, skipped, unlisted)
     hooks.advance("타임라인 시각을 읽었습니다")
-    ctx = BuildContext(output_dir=output_dir, roots=_evidence_roots(summary), domain_of=domain_of or default_domain_of, timeline=timeline, skipped=skipped)
+    ctx = BuildContext(output_dir=output_dir, roots=_evidence_roots(summary), domain_of=domain_of or default_domain_of, timeline=timeline, unlisted_paths=unlisted, skipped=skipped)
     sources: dict[str, object] = {}
     if timeline_path is not None and timeline_path.is_file():
         sources[str(timeline_path)] = source_signature(timeline_path)
@@ -326,6 +327,7 @@ def build_search_index(
         built_at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         build_summary: dict[str, object] = {
             "doc_count": writer.doc_count,
+            "merged_timeline_sources": True,
             "media_missing_hash_counts": media_missing_hash_counts(connection),
             "zone_undetermined_count": zone_undetermined_count(connection),
             "row_count": writer.row_count,

@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from pathlib import Path
 
 from .._shared import normalize_key, optional_text
 from .constants import (
+    CONTACT_EMAILS,
+    CONTACT_FIELDS,
+    CONTACT_NAME_PARTS,
+    CONTACT_NAMES,
+    CONTACT_PHONES,
     MEDIA_REFERENCE_KEYS,
     MESSAGE_ID_KEYS,
     MESSAGE_TEXT_KEYS,
@@ -222,18 +228,29 @@ def normalize_call(row: Mapping[str, object], times: ExportTimes) -> dict[str, o
     }
 
 
+_EAST_ASIAN_NAME = re.compile("[\u1100-\u11ff\u3005\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3\uff66-\uff9f\U00020000-\U0003ffff]+")
+_KATAKANA = re.compile("[\u30a0-\u30ff\uff66-\uff9f]+")
+
+
 def normalize_contact(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
-    email = optional_text(first_value(row, ("email", "emailaddress", "mail")))
-    phone = optional_text(first_value(row, ("phone", "phonenumber", "mobile", "number")))
+    email = optional_text(first_value(row, CONTACT_EMAILS))
+    phone = optional_text(first_value(row, CONTACT_PHONES))
+    name = optional_text(first_value(row, CONTACT_NAMES))
+    if not name:
+        parts = [part for keys in CONTACT_NAME_PARTS if (part := optional_text(first_value(row, keys)))]
+        # WHY: evidence: Korean, Chinese and Japanese names are written family name first and without a space; an examiner looks for that form.
+        # A name in katakana alone is a foreign one, which keeps its order.
+        whole = "".join(parts)
+        name = "".join(reversed(parts)) if _EAST_ASIAN_NAME.fullmatch(whole) and not _KATAKANA.fullmatch(whole) else " ".join(parts)
     return {
         "event_type": "contact",
         **times.row(row),
-        "contact_name": optional_text(first_value(row, ("displayname", "fullname", "name", "contact", "contactname"))),
+        "contact_name": name,
         "phone_number": phone,
         "email": email,
         "organization": optional_text(first_value(row, ("organization", "company"))),
         "risk_flags": ["contact-identity"] if phone or email else [],
-        "validation_checks": row_validation_checks(row, required=("phone", "phonenumber", "email", "displayname", "fullname")),
+        "validation_checks": row_validation_checks(row, required=CONTACT_FIELDS),
         "commercial_grade_blockers": mobile_export_blockers("vendor-contact-export"),
         "raw": dict(row),
     }

@@ -124,6 +124,8 @@ class CompileContext:
     hash_algorithms: set[str] = field(default_factory=set)
     gap_seconds: int | None = None
     time_range: tuple[int | None, int | None] | None = None
+    uses_time: bool = False
+    """Any time condition, also inside NOT and OR, where there is no single ``time_range``."""
     text_terms: list[tuple[str, str]] = field(default_factory=list)  # (field, literal)
     regex_jobs: list[RegexJob] = field(default_factory=list)
     drivers: list[Driver] = field(default_factory=list)
@@ -369,6 +371,7 @@ class Compiler:
         self, instants: str, params: list[object], windows: list[int | None], negated: bool
     ) -> tuple[str, list[object]]:
         """``instants`` or a time of unknown zone that lies in one of ``windows`` (low, high, ...) whatever its zone."""
+        self.ctx.uses_time = True
         if self.ctx.fixed_offset_note:
             self.ctx.warn(self.ctx.fixed_offset_note)
         if not self.ctx.zone_undetermined:
