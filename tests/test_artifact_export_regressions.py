@@ -565,3 +565,22 @@ class ExportRegressionTests(unittest.TestCase):
             self.calendar()[0].details["attendees"],
             ["bo@example.org", "yu@example.org"],
         )
+
+    def test_mboxcl_body(self):
+        from rapidtriage.artifacts.email.sources import collect_mbox
+
+        p = self.root / "menu.mbox"
+        body = "오늘\n\nFrom me Tue Jun 10 10:00:00 2025\nSee you\n".encode()
+        p.write_bytes(
+            b"From a\nSubject: Lunch\nContent-Length: %d\n\n" % len(body)
+            + body
+            + b"\nFrom b\nSubject: Dinner\n\nHello"
+        )
+        self.assertEqual(
+            [
+                r.details["subject"]
+                for r in collect_mbox(p)
+                if r.artifact_type == "email-message"
+            ],
+            ["Lunch", "Dinner"],
+        )
