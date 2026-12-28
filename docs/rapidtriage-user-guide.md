@@ -151,7 +151,7 @@ rapidtriage sqlite-wal-preview ./History --output-dir ./qc/sqlite-wal --json
 rapidtriage email-external-parse ./mailbox.pst --output-dir ./qc/email-external --json
 ```
 
-`e01-hash` compares the hashes that the acquisition tool stored in an E01 or Ex01 with those of its content and says whether they differ, on standard error with `--json`. A mismatch does not change the exit code, so a script should read `media.stored_hash_check.status`.
+`e01-hash` compares the hashes that the acquisition tool stored in an E01 or Ex01 with those of its content and says whether they are the same. With `--json` it writes to standard error only when they differ or could not be compared. A mismatch does not change the exit code, so a script should read `media.stored_hash_check.status`.
 
 `email-external-parse` reads PST/OST/MSG evidence with an external parser when the built-in reading is not enough. It runs `pffexport`, `readpst`, `msg-extractor`, or an explicit `--preferred-tool` when available, inventories exported files, and writes `email-external-parser.json` plus a Markdown report. The JSON records the source hash, tool availability matrix, selected tool path, command argv hash, stdout/stderr hashes, export inventory hash, validation checks, an `email-external-parser-evidence-manifest-v1` hash, and an `email-external-export-review-profile-v1`. The review profile parses exported EML/MBOX candidates within bounded caps, summarizes message headers/body previews/attachment counts/folder candidates, and emits source-viewer locators and row hashes so analysts can review extracted mail without claiming native PST/OST decoding. If the tool is missing or the parser fails, the command still writes blocker evidence instead of pretending the mailbox was decoded.
 

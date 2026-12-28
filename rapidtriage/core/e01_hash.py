@@ -53,15 +53,23 @@ def compare_stored_hashes(media: Mapping[str, object]) -> dict[str, object]:
     stored, computed = (cast(Mapping[str, str], media[key]) for key in ("embedded_hashes", "digests"))
     results = {name: "matched" if computed[name] == value else "mismatched" for name, value in stored.items() if name in computed}
     different = [name for name, result in results.items() if result == "mismatched"]
-    names = ", ".join(name.upper() for name in different or results)
-    if different:
+    same = ", ".join(name.upper() for name in results if name not in different)
+    names = ", ".join(name.upper() for name in different)
+    if different and same:
+        # WHY: evidence: content that changed has neither hash, so with one of them equal the stored text of the other is what is wrong.
+        status = "mismatched"
+        said = (
+            f"이미지에 저장된 해시 가운데 {names}은(는) 이미지의 내용으로 계산한 값과 다르고 {same}은(는) 같습니다. 내용이 바뀌었다면 둘 다 "
+            f"다르므로, 저장된 {names} 값이 잘못되었을 수 있습니다. 취득 기록의 해시와 비교하세요."
+        )
+    elif different:
         status = "mismatched"
         said = (
             f"이미지에 저장된 해시와 이미지의 내용으로 계산한 해시가 다릅니다({names}). 이미지를 만든 뒤 내용이 바뀌었거나, 조각이 손상되었거나, "
             f"다른 이미지의 조각이 섞였을 수 있습니다{hash_damage_note(media)}. 보고에 쓰기 전에 취득 기록의 해시와 원본 이미지 파일을 확인하세요."
         )
     elif results:
-        status, said = "matched", f"이미지에 저장된 해시와 이미지의 내용으로 계산한 해시가 같습니다({names})."
+        status, said = "matched", f"이미지에 저장된 해시와 이미지의 내용으로 계산한 해시가 같습니다({same})."
     else:
         status = "not-compared"
         said = f"이미지에 저장된 해시와 비교하지 못했습니다. {media['reason'] or '이미지에 비교할 수 있는 해시가 저장되어 있지 않습니다.'}"
@@ -80,7 +88,7 @@ def compute_ewf_media_hash(
     container/segment bytes, so it can only be compared against a digest of this decoded stream.
     """
     if pyewf is None:
-        return _media_hash_unavailable("pyewf is not installed; cannot decode the EWF media stream")
+        return _media_hash_unavailable("pyewf가 설치되지 않아 EWF 매체를 읽을 수 없습니다")
     if (parts := ewf_image_parts(segment_paths)).fault:
         return _media_hash_unavailable(f"매체 해시를 계산하지 못했습니다. {parts.problem}")
     try:

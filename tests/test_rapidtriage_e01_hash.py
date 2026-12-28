@@ -163,6 +163,8 @@ class RapidTriageE01HashTests(unittest.TestCase):
                     check = payload["media"]["stored_hash_check"]
                     self.assertEqual((check["status"], check["algorithms"]), (status, algorithms))
                     self.assertEqual(check["message_ko"] in err.getvalue(), as_json and status != "matched")
+                    # WHY: evidence: one equal hash shows that the content did not change, so nothing may say that it did.
+                    self.assertNotIn("조각이 섞였을", check["message_ko"])
                     if as_json:
                         self.assertEqual(json.loads(out.getvalue())["media"]["stored_hash_check"], check)
                     else:
