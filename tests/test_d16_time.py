@@ -364,7 +364,8 @@ class ArtifactGridTimeSortTests(unittest.TestCase):
         self.assertEqual(artifact_sort.as_utc_ticks("2024-01-01"), BASE_TICKS)
         self.assertIsNone(artifact_sort.as_utc_ticks("not a time"))
         details = {"timestamp": "2024-01-01T00:00:00+00:00", "timestamp_100ns": "2024-01-01T00:00:00.0000007Z"}
-        self.assertEqual(artifact_sort.sort_value({"details": details}, "timestamp"), "2024-01-01T00:00:00.0000007Z")
+        chosen = artifact_sort.sort_value({"details": details}, "timestamp")
+        self.assertEqual(artifact_sort.as_utc_ticks(chosen), BASE_TICKS + 7)
         # A sibling of another instant is ignored.
         details["timestamp_100ns"] = "2024-01-01T00:00:05.0000007Z"
         self.assertEqual(artifact_sort.sort_value({"details": details}, "timestamp"), "2024-01-01T00:00:00+00:00")
