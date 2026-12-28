@@ -33,12 +33,18 @@ from .run.later_run import STATE_UNKNOWN, later_run_failure, later_unfinished_ru
 from .run.plan import (
     REASON_DAMAGED_IMAGE,
     REASON_SOURCE_NOT_READ,
+    REASON_UNREAD_PARTITION,
     iter_tasks,
     settled_run_plan,
     unfinished_tasks,
 )
 from .run.steps import NTFS_METADATA_SCAN_FLAGS, SCAN_CAP_FLAGS, partly_read_text
 from .run.summary.disclosures import cut_row_counts
+from .unread_partitions import (
+    chosen_by_examiner,
+    recorded_unread_partitions,
+    unread_partitions_sentence,
+)
 
 SILENT_STEP = "silent-failure-detector"
 FINISHED_STATUSES = frozenset({"completed", "reused", "ok"})
@@ -107,6 +113,8 @@ class RunDisclosures:
     skipped_paths: list[str] = field(default_factory=list)
     partly_searched: list[tuple[str, int, int]] = field(default_factory=list)
     skipped_links: list[str] = field(default_factory=list)
+    unread_partitions: str = ""
+    """The limit about the partitions of the image that were left out."""
     partly_read: list[str] = field(default_factory=list)
     """The sources of which this program read a part up to its own limit, with the counts."""
     recorded: bool = True
@@ -147,6 +155,8 @@ def collect_disclosures(run_summary: Mapping[str, object], *, for_report: bool =
         found.add(f"끝나지 않은 단계가 {len(left):,}개입니다: {_task_names(left)}.", missing=True)
     if _holds_merged_results(run_summary):
         found.add(MERGED_RESULT_NOTICE)
+    found.unread_partitions = unread_partitions_sentence(recorded_unread_partitions(run_summary))
+    found.add(found.unread_partitions, missing=not chosen_by_examiner(run_summary))
     if recorded.get("resume_restarted"):
         found.reading.append(str(recorded["resume_restarted"]))
     display = EvidenceDisplay.for_run(run_summary)
@@ -292,7 +302,10 @@ def _add_step(
         said, unknown = message_sentences(str(task.get("message") or task.get("reason") or ""), name)
         found.add_codes(unknown, name)
         # WHY: provenance: such an image was read to its end; the evidence lacks what the notes about the image name.
-        ending = "이미지에서 읽을 수 있는 파일은 꺼냈으나, 이미지에 없거나 손상된 부분이 있습니다." if task.get("reason") == REASON_DAMAGED_IMAGE else "끝까지 처리하지 못했습니다."
+        ending = {
+            REASON_DAMAGED_IMAGE: "이미지에서 읽을 수 있는 파일은 꺼냈으나, 이미지에 없거나 손상된 부분이 있습니다.",
+            REASON_UNREAD_PARTITION: "프로그램이 고른 파티션의 파일은 꺼냈으나, 처리하지 않은 파티션이 있습니다.",
+        }.get(str(task.get("reason")), "끝까지 처리하지 못했습니다.")
         sentences = [" ".join(text for text in (ending, *said, kept) if text)]
     for text in sentences:
         cut_mail = _names_cut_mail(text)

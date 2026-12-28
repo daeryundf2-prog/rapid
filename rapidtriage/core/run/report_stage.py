@@ -145,6 +145,7 @@ def run_report_stage(
         extra_steps=results.extra_steps,
         plan=final_plan,
         case_db_record=results.case_db_record,
+        unread_partitions=options.unread_partitions,
     )
     if changes := collection_index.collection_errors():
         summary_payload["collection_errors"] = changes

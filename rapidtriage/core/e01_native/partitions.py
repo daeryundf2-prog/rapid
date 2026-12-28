@@ -65,6 +65,28 @@ MBR_TYPE_DESCRIPTIONS = {
 
 SWAP_DESCRIPTIONS = ("swap",)
 NTFS_OEM_ID = b"NTFS    "
+DATA_PARTITION_BYTES = 2 << 30
+"""WHY: evidence: the boot and reserved partitions of a system are smaller, so what a user keeps is in a larger one."""
+RECOGNIZED_KEY = "filesystem_recognized"
+"""In a row of the partition table whose first sectors were looked at: whether they show a file system or an encrypted volume."""
+_OF_THE_SYSTEM = frozenset({
+    "EFI system partition", "Microsoft reserved partition", "Windows recovery environment", "Logical Disk Manager metadata partition",
+    "Linux swap", "Apple boot",
+})
+"""Descriptions of the partition types whose content is not what a user keeps."""
+_SIGNATURES = (
+    ("bitlocker", 3, b"-FVE-FS-"),
+    ("luks", 0, b"LUKS\xba\xbe"),
+    ("refs", 3, b"ReFS\0\0\0\0"),
+    ("ext", 1080, b"\x53\xef"),
+    ("hfs+", 1024, b"H+"),
+    ("hfs+", 1024, b"HX"),
+    ("apfs", 32, b"NXSB"),
+    ("xfs", 0, b"XFSB"),
+    ("btrfs", 65_600, b"_BHRfS_M"),
+    ("lvm", 512, b"LABELONE"),
+)
+"""Name, place and bytes of the volumes that no built-in reader reads."""
 
 
 def _boot_sector_filesystem(boot: bytes) -> str:
@@ -86,6 +108,27 @@ def _partition_filesystem(reader: EwfSectorReader, row: Mapping[str, Any]) -> st
         return ""
 
 
+def _unread_volume(reader: EwfSectorReader, row: Mapping[str, Any]) -> str:
+    """The name of a file system or encryption that is there but cannot be read, else ``""``."""
+    try:
+        for name, place, signature in _SIGNATURES:
+            reader.seek(int(row["byte_offset"]) + place)
+            if reader.read(len(signature)) == signature:
+                return name
+    except OSError:
+        pass
+    return ""
+
+
+def is_large(row: Mapping[str, Any]) -> bool:
+    return int(row.get("size_bytes") or 0) >= DATA_PARTITION_BYTES
+
+
+def holds_data(row: Mapping[str, Any]) -> bool:
+    """Whether a partition that was left out can lack evidence: a large one with a file system, not one of the system itself."""
+    return is_large(row) and row.get("description") not in _OF_THE_SYSTEM and bool(row.get(RECOGNIZED_KEY))
+
+
 def identify_partition_filesystems(handle: Any, partitions: Iterable[dict[str, object]]) -> None:
     """Record in each row the filesystem its boot sector shows, which the partition type often misstates."""
     reader = EwfSectorReader(handle)
@@ -93,6 +136,11 @@ def identify_partition_filesystems(handle: Any, partitions: Iterable[dict[str, o
         filesystem = _partition_filesystem(reader, row)
         if filesystem:
             row.update(filesystem_guess=filesystem, filesystem_verified=True)
+        elif unread := _unread_volume(reader, row):
+            # WHY: evidence: the partition type calls an encrypted volume NTFS, and the report names what is there.
+            row["filesystem_guess"] = unread
+            filesystem = unread
+        row[RECOGNIZED_KEY] = bool(filesystem)
         if filesystem in WALKED_FILESYSTEMS:
             row["supported_filesystem_hint"] = True
 

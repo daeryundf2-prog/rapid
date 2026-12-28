@@ -19,6 +19,7 @@ from ...core.moved_run import evidence_locator
 from ...core.report_disclosures import stopped_tasks
 from ...core.report_text import step_label
 from ...core.task_labels import TASK_LABELS
+from ...core.unread_partitions import partition_label, recorded_unread_partitions
 
 # WHY: keyed by the run_problems.py groups schema's reason_id; only "could not read" reasons appear.
 MISSING_KO: dict[str, str] = {
@@ -144,6 +145,17 @@ def build_unanalyzed_summary(
                 "label_ko": "증거 이미지에서 꺼내지 못한 파일",
                 "count": left_out,
                 "missing_ko": "출력 드라이브의 공간 확보나 파일 수 상한 조정 뒤 다시 처리",
+            }
+        )
+    partitions = recorded_unread_partitions(run_summary or {})
+    if partitions:
+        items.append(
+            {
+                "reason_id": "partition-not-processed",
+                "label_ko": "처리하지 않은 파티션",
+                "count": len(partitions),
+                "missing_ko": "시작 섹터를 적어 한 번 더 처리",
+                "detail_ko": [partition_label(row) for row in partitions],
             }
         )
     encrypted = _documents_encrypted_count(run_summary)

@@ -55,6 +55,7 @@ from .report_text import (
 )
 from .report_times import UNKNOWN_TIME, korean_date, short_time, time_cell
 from .submission import SKIP_REASON_LABELS
+from .unread_partitions import chosen_by_examiner, recorded_unread_partitions
 
 LIMIT_COUNT = 8
 _NAMED_SOURCES = 5
@@ -171,7 +172,7 @@ def key_limits(
 ) -> list[str]:
     """The limits that bear on the included items and this evidence, most relevant first."""
     limits = [finding.line for finding in disclosures.affecting if finding.text == MERGED_RESULT_NOTICE]
-    limits += [finding.line for finding in disclosures.affecting if finding.missing]
+    limits += [finding.line for finding in disclosures.affecting if finding.missing or finding.text == disclosures.unread_partitions]
     if disclosures.partly_read:
         limits.append(partly_read_sentence(disclosures.partly_read))
     deleted = sum(item.deleted for item in items)
@@ -416,6 +417,7 @@ def check_result(run_summary: Mapping[str, object], disclosures: RunDisclosures 
     if disclosures is not None:
         # WHY: provenance: the check reads the outputs of the steps; damage of the evidence image is recorded beside them.
         count += len(mapping(run_summary.get("disclosures")).get("image_damage_notes") or ())  # type: ignore[arg-type]
+        count += 0 if chosen_by_examiner(run_summary) else len(recorded_unread_partitions(run_summary))
         if not count and disclosures.lack_evidence:
             return "점검한 항목에는 이상이 없으나, 읽지 못한 자료가 있습니다."
     return f"확인 필요 {count}건" if count else "이상 없음"

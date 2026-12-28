@@ -8,6 +8,10 @@
   and SQLite, and says where the source of an LGPL library is. A package whose inner code has an unknown
   or disallowed licence stops the release. `docs/rapidtriage-third-party-licenses-ko.md` lists what others made.
 - The Windows bundle leaves out the parts of pyarrow for cloud storage and remote transfer, which Rapid does not use (28 MB).
+- An image of which only one of several partitions was processed no longer reads as complete. When a partition of
+  2 GB or more with a known file system or encryption was left out, the run is `일부 완료`, and 처리 문제, the limits
+  of the report and 분석 못 한 데이터 name its number, size, file system and start sector. EFI, reserved and recovery
+  partitions do not count, and a run whose start sector was given stays complete with the others in its limits.
 - The console has a dialog for hash lists (`해시 목록`): upload a text, CSV or NSRL list, see how much of
   it was read, search the open run for its files or hide them from the search results.
 - The comparison of cases (교차 케이스, `cross-case-correlate`) also lists the same phone number, mail

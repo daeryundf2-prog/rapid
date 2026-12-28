@@ -57,6 +57,8 @@ class RunOptions:
     """The state of the evidence before anything of it was read."""
     image_partition: int | None
     """Start sector of the part of an image that is read."""
+    unread_partitions: Mapping[str, object]
+    """The other partitions of the image that can hold evidence."""
 
     @property
     def scan_limit(self) -> int:

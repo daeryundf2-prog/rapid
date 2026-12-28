@@ -863,6 +863,7 @@ def extract_virtual_disk_to_directory(
     runner: CommandRunner = default_runner,
     tool_resolver: ToolResolver = shutil.which,
     source_state: str = "",
+    partition_start_sector: int | None = None,
 ) -> VirtualDiskExtractionResult:
     source_path = image_path.expanduser().resolve()
     if not source_path.is_file():
@@ -895,7 +896,9 @@ def extract_virtual_disk_to_directory(
     convert_dir = stage / "converted"
     converted_raw = convert_dir / f"{source_path.stem}.raw"
     try:
-        set_aside = claim_raw_extraction_folder(stage / "raw-extract", signed_paths, former_path=converted_raw, source_state=source_state)
+        set_aside = claim_raw_extraction_folder(
+            stage / "raw-extract", signed_paths, partition_start_sector=partition_start_sector, former_path=converted_raw, source_state=source_state
+        )
     except DiskImageExtractionError as exc:
         raise VirtualDiskExtractionError(str(exc)) from exc
     convert_dir.mkdir(parents=True, exist_ok=True)
@@ -927,6 +930,7 @@ def extract_virtual_disk_to_directory(
             signed_paths=signed_paths,
             source_state=source_state,
             media_note=references.short_note(),
+            partition_start_sector=partition_start_sector,
         )
     except DiskImageExtractionError as exc:
         raise VirtualDiskExtractionError(str(exc)) from exc
