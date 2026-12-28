@@ -276,7 +276,7 @@ class _CaseReport:
         technical = self.template == "technical-appendix"
         record = [*step_table(self.summary, self.disclosures), "### 검토 현황", "", *fact_table(review_facts(self.case, self.manifest))]
         appendices = [
-            ("처리 기록", [*record, *([] if self.template == "hash-only" else reviewed_pivots(self.case))]),
+            ("처리 기록", [*record, *([] if self.template == "hash-only" else reviewed_pivots(self.manifest))]),
             ("분석 프로그램", [*tool_section(self.summary, self.audit), *([*engine_table(self.audit), ""] if technical else [])]),
             ("처리 한계 전체 목록", disclosure_section(self.disclosures, self.audit, limits=self.limits)),
         ]

@@ -3225,6 +3225,7 @@ class RapidTriageApiTests(unittest.TestCase):
             output_dir = Path(tmp_dir) / "run-out"
             root.mkdir(parents=True, exist_ok=True)
             build_run_fixture(root)
+            (root / "pivot.txt").write_text("invoice https://single.example.org/bill", encoding="utf-8")
             client = api_test_client(RunJobStore())
 
             run_response = client.post(
@@ -3264,11 +3265,16 @@ class RapidTriageApiTests(unittest.TestCase):
             )
 
             self.assertEqual(bookmark_response.status_code, 200, bookmark_response.text)
+            indicators = json.loads((output_dir / "rapidtriage-indicators.json").read_text(encoding="utf-8"))["indicators"]
+            pivot = next(
+                i for i, row in enumerate(indicators)
+                if len(row["sources"]) == 1 and str(row["sources"][0].get("path")).endswith("pivot.txt")
+            )
             indicator_bookmark_response = client.post(
                 f"/api/runs/{run_id}/bookmarks",
                 json={
                     "source": "indicators",
-                    "pointer": "/indicators/0",
+                    "pointer": f"/indicators/{pivot}",
                     "tag": "ioc",
                     "note": "Review this indicator pivot.",
                     "review_status": "needs-review",
@@ -3342,8 +3348,8 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertIn("## 부록 5. 처리 설정", report_payload["markdown"])
             self.assertIn("추출 크기 상한", report_payload["markdown"])
             self.assertIn("증거 원본", report_payload["markdown"])
-            self.assertIn("### 검토한 지표와 파일 비교", report_payload["markdown"])
-            self.assertIn("Review this indicator pivot.", report_payload["markdown"])
+            self.assertNotIn("### 검토한 지표와 파일 비교", report_payload["markdown"])
+            self.assertNotIn("Review this indicator pivot.", report_payload["markdown"])
             self.assertIn("검색 인용", report_payload["markdown"])
             self.assertIn("credentials.txt line 3 offset 12 keyword password (원본 파일)", report_payload["markdown"])
             self.assertIn("상세 인용: SQLite row citation", report_payload["markdown"])
@@ -3424,6 +3430,15 @@ class RapidTriageApiTests(unittest.TestCase):
             bundle_file_response = client.get(f"/api/runs/{run_id}/reviewer-bundle/file")
             self.assertEqual(bundle_file_response.status_code, 200)
             self.assertEqual(bundle_file_response.content[:2], b"PK")
+
+            # Only an explicit request for the complete set can include the second bookmark.
+            full_report = client.post(
+                f"/api/runs/{run_id}/case-report", json={"template": "technical-appendix", "include_all": True}
+            )
+            self.assertEqual(full_report.status_code, 200, full_report.text)
+            report_payload = full_report.json()
+            self.assertIn("### 검토한 지표와 파일 비교", report_payload["markdown"])
+            self.assertIn("Review this indicator pivot.", report_payload["markdown"])
 
     def test_get_run_includes_live_progress_payload(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

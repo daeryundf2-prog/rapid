@@ -425,11 +425,11 @@ def review_facts(case_payload: Mapping[str, object], manifest: Mapping[str, obje
     ]
 
 
-def reviewed_pivots(case_payload: Mapping[str, object]) -> list[str]:
-    """Indicators and file comparisons the examiner reviewed, also those left out of the report."""
+def reviewed_pivots(manifest: Mapping[str, object]) -> list[str]:
+    """Only indicators and comparisons selected and carried in this submission."""
     names = {"indicators": "지표", "compare": "파일 비교"}
     body = []
-    for bookmark in rows(case_payload.get("bookmarks")):
+    for bookmark in rows(manifest.get("items")):
         kind = names.get(str(mapping(bookmark.get("reference")).get("command")))
         if not kind:
             continue
