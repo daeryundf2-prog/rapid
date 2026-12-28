@@ -879,3 +879,11 @@ class ExportRegressionTests(unittest.TestCase):
         self.assertEqual(
             (r["timestamp"], r["body_preview"]), ("2025-06-15T10:01:00+00:00", "Hello")
         )
+
+    def test_mixed_mail(self):
+        from rapidtriage.artifacts.cloud.mail import mbox_message_row
+
+        r = mbox_message_row(
+            b"Subject: menu\nContent-Type: multipart/mixed; boundary=m\n\n--m\nContent-Type: text/plain\n\ntea\n--m\nContent-Type: text/plain\n\ncake\n--m--\n"
+        )
+        self.assertEqual(r["body"].split(), ["tea", "cake"])

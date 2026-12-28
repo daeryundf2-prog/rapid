@@ -47,21 +47,24 @@ def mbox_message_row(raw: bytes) -> dict[str, object]:
 
 
 def extract_email_text_body(message: email.message.Message) -> str:
-    """The first text/plain part of the message's own body that has text, else its HTML part without markup."""
-    if message.is_multipart():
-        parts = list(message_body_parts(message))
-    else:
-        parts = [message] if message.get_content_type() in {"text/plain", "text/html"} else []
-    for content_type in ("text/plain", "text/html"):
-        for part in parts:
-            if part.get_content_type() != content_type:
-                continue
+    """Join body sections in MIME order, selecting one rendition of each alternative."""
+    allowed = {id(part) for part in message_body_parts(message)}
+
+    def render(part: email.message.Message) -> str:
+        if id(part) in allowed:
             text = optional_text(part_text(part))
-            if content_type == "text/html":
-                text = strip_html(text)
-            if text.strip():
-                return text
-    return ""
+            return strip_html(text) if part.get_content_type() == "text/html" else text
+        if not part.is_multipart() or part.get_content_maintype() == "message" or part.get_content_disposition() == "attachment":
+            return ""
+        children = part.get_payload()
+        if part.get_content_type() == "multipart/alternative":
+            for child in sorted(children, key=lambda child: child.get_content_type() != "text/plain"):
+                if (text := render(child)).strip():
+                    return text
+            return ""
+        return "\n".join(text for child in children if (text := render(child)).strip())
+
+    return render(message)
 
 
 def count_email_attachments(message: email.message.Message) -> int:
