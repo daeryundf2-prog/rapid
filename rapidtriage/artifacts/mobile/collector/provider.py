@@ -96,6 +96,11 @@ class MobileExportProvider:
             root_details = acquisition_root.to_details(root)
             try:
                 for record in self._collect_file(path, hint, acquisition_root):
+                    profile = record.details.get("ios_backup_root_profile")
+                    if isinstance(profile, dict) and profile.get("encrypted_backup_state") == "encrypted-or-unknown":
+                        note = f"{acquisition_root.path.name} iOS 백업에 암호화 징후가 있어 일부 자료를 읽지 못했을 수 있습니다."
+                        if note not in self.collection_notes:
+                            self.collection_notes.append(note)
                     record.details.update(root_details)
                     yield record
             except OSError as exc:
