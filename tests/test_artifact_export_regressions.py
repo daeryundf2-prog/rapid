@@ -739,3 +739,30 @@ class ExportRegressionTests(unittest.TestCase):
         self.assertEqual(
             rtf_content(rb"{\rtf1\ansi Today {\v internal}done}")[0], "Today done"
         )
+
+    def test_weekly_recurrence_boundary(self):
+        import struct
+
+        from rapidtriage.core.pst.calendar import read_recurrence
+
+        for first, day in enumerate(("SU", "MO")):
+            raw = struct.pack(
+                "<5H11I",
+                0x3004,
+                0x3004,
+                0x200B,
+                1,
+                0,
+                0,
+                2,
+                0,
+                3,
+                0x2022,
+                6,
+                first,
+                0,
+                0,
+                223027200,
+                223099200,
+            )
+            self.assertIn("WKST=" + day, read_recurrence(raw).rule)
