@@ -651,3 +651,6 @@ class ExportRegressionTests(unittest.TestCase):
 
     def test_caption_and_file(self):
         self.assertEqual(self.skype()[2]["attachment_count"], 1)
+
+    def test_zoom_plain_text(self):
+        self.assertEqual(self.zoom()[0]["message_text"], "<b>hi</b> &copy;")

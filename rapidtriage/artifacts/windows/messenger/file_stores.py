@@ -10,7 +10,7 @@ from ....core import collection_index
 from ..._shared import changed_source_record, read_prefix, sha256_text
 from ..common import isoformat_from_timestamp
 from .app_run import PARSER, AppRun
-from .classify import Candidate, clean_message_text
+from .classify import Candidate
 from .files import SQLITE_HEADER, _signature, _walk_files
 from .zoom import _zoom_folder_start, parse_zoom_chat_log
 
@@ -147,7 +147,9 @@ def read_zoom_chat_logs(run: AppRun, directory: Path) -> None:
                 local_time = f"{day.isoformat()}T{message['time']}"
             else:
                 local_time = str(message["time"])
-            body, _fmt, truncated = clean_message_text(message["text"], run.limits.max_text_chars)
+            plain = str(message["text"])
+            body = plain[: run.limits.max_text_chars]
+            truncated = len(plain) > len(body)
             sender = message["sender"]
             candidate = Candidate(
                 "chat-message",
