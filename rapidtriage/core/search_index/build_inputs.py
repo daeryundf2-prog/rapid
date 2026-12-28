@@ -158,7 +158,7 @@ def load_timeline_times(
         # Inventory rewrite times summarize a group. Index the individual key times from the rows.
         if details.get("scope") == "inventory":
             continue
-        if skipped is not None and (details.get("key_rows_truncated") or details.get("also_in_truncated")):
+        if skipped is not None and details.get("also_in_truncated"):
             skipped["timeline-sources-capped"] += 1
         labels = event.get("labels")
         time = doc_time(

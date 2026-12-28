@@ -47,19 +47,39 @@ class DocumentTimeTests(unittest.TestCase):
         changed = manifest()
         for template in TEMPLATES:
             text = build_case_report_markdown(run_summary={}, case_payload=case, submission_manifest=changed, metadata={"template": template})
-            self.assertIn("파일 변경 확인", text)
+            self.assertIn("파일이 바뀌었습니다", text)
             self.assertIn(saved, text)
             self.assertIn(current, text)
             if template == "legal-handoff":
-                self.assertLess(text.index("파일 변경 확인"), text.index("PAY 9000"))
-        self.assertIn("파일 변경 확인", render_reviewer_html(changed, {}))
+                self.assertLess(text.index("파일이 바뀌었습니다"), text.index("PAY 9000"))
+        self.assertIn("파일이 바뀌었습니다", render_reviewer_html(changed, {}))
         snapshot.pop("hash")
-        self.assertEqual(manifest()["items"][0]["reference"]["file_verification"]["status"], "unknown")
+        unknown = manifest()
+        self.assertEqual(unknown["items"][0]["reference"]["file_verification"]["status"], "unknown")
+        text = build_case_report_markdown(run_summary={}, case_payload=case, submission_manifest=unknown, metadata={"template": "legal-handoff"})
+        self.assertNotIn("파일 대조", text)
+        self.assertEqual(text.count("파일 1건은 처리하거나 검토할 때 계산한 해시가 없어"), 1)
         self.path.write_bytes(b"CANCELLED")
         self.assertEqual(manifest()["items"][0]["reference"]["file_verification"]["status"], "changed")
         files = {"candidates": [{"path": str(self.path), "hashes": {"sha256": saved}}]}
         (self.root / "rapidtriage-files.json").write_text(json.dumps(files), encoding="utf-8")
         self.assertEqual(manifest()["items"][0]["reference"]["file_verification"]["reviewed"], saved)
+
+    def test_a_file_changed_before_the_review_is_not_shown_as_two_equal_hashes(self) -> None:
+        row = {"path": str(self.path), "preview": "PAY 9000", "size": 54}
+        source = self.root / "rapidtriage-docs.json"
+        source.write_text(json.dumps({"command": "docs", "results": [row]}), encoding="utf-8")
+        digest = hashlib.sha256(self.path.read_bytes()).hexdigest()
+        case = {"bookmarks": [{
+            "snapshot": {"path": str(self.path), "hash": digest}, "review": {"include_in_report": True},
+            "reference": {"command": "docs", "file": str(source), "pointer": "/results/0", "row_sha256": source_row_sha256(row)},
+        }]}
+        manifest = build_submission_manifest(case, allowed_roots=[self.root])
+        self.assertEqual(manifest["items"][0]["reference"]["file_verification"]["status"], "changed")
+        text = build_case_report_markdown(run_summary={}, case_payload=case, submission_manifest=manifest, metadata={"template": "legal-handoff"})
+        warning = next(line for line in text.splitlines() if "파일 대조" in line)
+        self.assertIn("처리할 때 54바이트, 현재 2바이트", warning)
+        self.assertNotIn(digest, warning)
 
     def times(self, files: dict[str, object] | None) -> dict[str, object]:
         docs = {"command": "docs", "candidates": [{"path": str(self.path), "kind": "docx", "modified_at_origin": "acquisition-copy"}]}

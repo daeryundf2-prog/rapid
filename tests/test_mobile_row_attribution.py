@@ -52,6 +52,12 @@ class MobileRowAttributionTests(unittest.TestCase):
         _, row = normalized({"Name": "AB", "Given Name": "A", "Mobile": "123"}, "people.json")
         self.assertEqual(row["contact_name"], "AB")
         self.assertEqual(normalized({"Name": "A", "Number": "123"}, "calls.csv")[0], "mobile-call")
+        for name, fields, kind in (
+            ("Contacts/call_log.csv", {"Name": "A", "Number": "1", "Date": "2025-01-01"}, "mobile-call"),
+            ("contacts/accounts.csv", {"Username": "a", "Mail": "a@example.org"}, "mobile-account"),
+            ("contacts/files.csv", {"Name": "a", "Path": "/a/b", "Number": "3"}, "mobile-file"),
+        ):
+            self.assertEqual(normalized(fields, name)[0], kind, name)
 
     def test_null_fields_are_no_evidence_of_a_message_or_page(self) -> None:
         """RFC 8259 null is no value. Files of the public ALEAPP cases knownDataLogger and copilot: every line of the action log

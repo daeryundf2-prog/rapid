@@ -108,14 +108,24 @@ class TimelineSourcesTests(unittest.TestCase):
         self.assertEqual(self.dated(kind, 1), [0])
         self.assertEqual(self.dated(kind, 2), [1, 2])
 
+    def test_a_key_with_more_rows_than_the_timeline_lists_is_dated_whole(self) -> None:
+        stamp = "2025-01-20T13:00:00Z"
+        self.build({"windows-execution": [
+            dict(artifact_type="shimcache-schema-entry", path="SYSTEM", details=dict(
+                executable_path=f"C:\\p{index}.exe", record_id=index, key_path="AppCompatCache", key_last_written_at=stamp))
+            for index in range(1024)
+        ]})
+        page = run_query(self.db, index_meta(self.db), QueryRequest("type:shimcache-schema-entry time:2025-01-20"), budget=Budget(20))["page"]
+        self.assertEqual((page["total"], page["total_exact"]), (1024, True))
+
     def test_legacy_index_does_not_claim_exact_date_counts(self) -> None:
         self.build({"browser": []})
         meta = index_meta(self.db)
         meta["summary"].pop("merged_timeline_sources")
-        query = "time:2025-01-15"
-        page = run_query(self.db, meta, QueryRequest(query), budget=Budget(5))
-        self.assertFalse(page["page"]["total_exact"])
-        self.assertIn("다시", " ".join(page["query"]["parsed"]["warnings"]))
+        for query in ("other NOT time:2025-01-15", "(time:2025-01-15 OR other)", "time:2025-01-15"):
+            page = run_query(self.db, meta, QueryRequest(query), budget=Budget(5))
+            self.assertFalse(page["page"]["total_exact"], query)
+            self.assertIn("다시", " ".join(page["query"]["parsed"]["warnings"]))
         count = run_count(self.db, meta, [{"q": query}], SearchOptions(), offset=0, budget=Budget(5))
         self.assertFalse(count["items"][0]["count_exact"])
 
