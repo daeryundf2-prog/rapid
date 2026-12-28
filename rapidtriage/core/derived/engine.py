@@ -503,12 +503,14 @@ def collect_row(
     moment: dt.datetime | None = None
     timed = False
     row_hit = False
+    seen: set[tuple[str, str]] = set()
     for column in plan.columns:
         if column.when and not _matches(details, column):
             continue
         hit = read_column(details, column.candidates)
-        if hit is None:
+        if hit is None or (column.semantic, hit[1]) in seen:
             continue
+        seen.add((column.semantic, hit[1]))
         if not column.table:
             if untabled is not None:
                 untabled[column.semantic] = untabled.get(column.semantic, 0) + 1
@@ -523,7 +525,7 @@ def collect_row(
                 kind=kind,
                 family=plan.family,
                 record_index=record_index,
-                field=column.key,
+                field=hit[1],
                 artifact_type=artifact_type,
                 moment=moment,
                 details=details,
