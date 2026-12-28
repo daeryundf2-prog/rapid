@@ -22,9 +22,25 @@ class VolumePrefixTests(unittest.TestCase):
         self.assertIsNone(detect_volume_prefix([self.root], rows, self.sentinels)[0])
         self.assertEqual(detect_volume_prefix([self.root], rows, self.sentinels, mft_root=self.root / 'B')[0], str(self.root / 'B'))
 
+    def test_folders_every_volume_has_do_not_hide_the_system_volume(self):
+        names = self.sentinels | {'$recycle.bin', 'system volume information'}
+        rows = self.rows('C/Users/x', 'C/$Recycle.Bin/y', 'D/$RECYCLE.BIN/z', 'D/System Volume Information/t', 'D/Data/u')
+        self.assertEqual(detect_volume_prefix([self.root], rows, names)[0], str(self.root / 'C'))
+
     def test_an_mft_beside_another_volume_does_not_hide_the_system_volume(self):
         rows = self.rows('C/Users/x', 'C/$MFT', 'D/$MFT', 'D/Data/u')
         self.assertEqual(detect_volume_prefix([self.root], rows, self.sentinels | {'$mft'})[0], str(self.root / 'C'))
+
+    def test_data_only_volume_can_use_its_source_mft(self):
+        rows = self.rows('D/$MFT', 'D/Data/report.txt', 'E/$MFT')
+        self.assertEqual(detect_volume_prefix([self.root], rows, frozenset({'$mft'}), mft_root=self.root / 'D')[0], str(self.root / 'D'))
+
+    def test_an_exported_mft_cannot_identify_its_own_directory(self):
+        rows = self.rows('C/Users/x', 'C/$MFT', 'meta/$MFT')
+        names = self.sentinels | {'$mft'}
+        self.assertEqual(detect_volume_prefix([self.root], rows, names, mft_root=self.root / 'meta')[0], str(self.root / 'C'))
+        rows += self.rows('meta/Data/report.txt')
+        self.assertIsNone(detect_volume_prefix([self.root], rows, names, mft_root=self.root / 'meta')[0])
 
     def test_an_exported_mft_beside_no_files_still_finds_the_one_volume(self):
         rows = self.rows('C/Users/x', 'meta/$MFT')

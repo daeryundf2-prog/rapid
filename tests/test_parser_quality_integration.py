@@ -135,7 +135,7 @@ class NtfsJoinContractTests(unittest.TestCase):
         scope = SimpleNamespace(run_id="r", output_dir=self.base, source={"type": "folder"},
                                 summary={"scan_scope_root": str(evidence)})
         candidates = [{"path": str(evidence / "Users" / name)} for name in ("a", "bad", "b")]
-        for invalid in ("?", None, 2**63, False, -1, 1.5):
+        for invalid in ("?", "1_2", "9" * 5000, None, 2**63, False, -1, 1.5):
             for numbers in ((71, invalid), (invalid, 71)):
                 with self.subTest(numbers=numbers):
                     files_ntfs.clear_ntfs_index_cache()

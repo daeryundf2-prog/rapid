@@ -88,8 +88,8 @@ TIME_FIELDS = (
 SENTINELS = frozenset({"windows", "users", "$mft"})
 MAX_PREFIX_DEPTH = 3
 AMBIGUOUS_VOLUME = "ambiguous-volume-prefix"
-# WHY: every NTFS volume has an $MFT at its root, so it does not tell one volume from another.
-_EVERY_VOLUME_NAMES = frozenset({"$mft"})
+# These names occur on unrelated volumes as well as on the system volume.
+_EVERY_VOLUME_NAMES = frozenset({"$mft", "$recycle.bin", "system volume information"})
 PREFIX_SAMPLE_ROWS = 200_000
 INDEX_CACHE_MAX_RUNS = 4
 INDEX_MAX_BYTES = 512 * 1024 * 1024
@@ -219,10 +219,12 @@ def build_ntfs_index(key: tuple[str, str, int, int], rows_path: Path) -> NtfsInd
             hashed = _hash_key(path_key)
             number = details.get("entry_number")
             if isinstance(number, str):
-                try:
-                    number = int(number, 10)
-                except ValueError:
-                    number = None
+                # Historical exports can store decimal strings. A damaged
+                # identifier such as "1_2" must not turn into entry 12.
+                digits = number.strip()
+                significant = digits.lstrip("0") or "0"
+                if digits.isdecimal() and len(significant) <= 19:
+                    number = int(significant, 10)
             if type(number) is not int or not 0 <= number < 2**63:
                 # WHY: a namesake must not become the unique match of an evidence record that cannot be identified.
                 entries[hashed] = _AMBIGUOUS_IN_USE
@@ -346,9 +348,13 @@ def detect_volume_prefix(
     if not top_level:
         return None, "no-sentinel-in-index"
     sample = [row for row in candidates[:PREFIX_SAMPLE_ROWS] if isinstance(row, Mapping)]
+    distinctive_names = top_level - _EVERY_VOLUME_NAMES
     if mft_root is not None and any(mft_root.is_relative_to(root) for root in roots):
         beside = [parts for row in sample if (parts := _relative_parts(row.get("path"), mft_root))]
-        if any(parts[0].casefold() in top_level for parts in beside):
+        # A copy of $MFT cannot distinguish two system-volume candidates.
+        # On a data-only volume it may be the only sentinel in the index.
+        source_names = distinctive_names or top_level
+        if any(parts[0].casefold() in source_names for parts in beside):
             return str(mft_root), "source-mft"
         # WHY: an $MFT exported as evidence can lie in a folder of its own, away from the files of its volume.
         if any(not parts[0].startswith("$") for parts in beside):
@@ -360,7 +366,7 @@ def detect_volume_prefix(
                 parts = _relative_parts(row.get("path"), root)
                 if parts and len(parts) > depth and (name := parts[depth].casefold()) in top_level:
                     candidate = root.joinpath(*parts[:depth])
-                    found[candidate] = found.get(candidate, False) or name not in _EVERY_VOLUME_NAMES
+                    found[candidate] = found.get(candidate, False) or name in distinctive_names
         prefixes = [prefix for prefix, distinctive in found.items() if distinctive] or list(found)
         if len(prefixes) > 1:
             return None, AMBIGUOUS_VOLUME
