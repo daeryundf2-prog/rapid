@@ -92,6 +92,12 @@ OPINION_HINT = "> {}이 확인한 내용과 의견을 적는 곳입니다."
 _TOOL_NAME = re.compile(r"(?:rapidtriage[- ](?:case|run)\b.*|처리 작업 .+|run-.+|local-user|web-ui)", re.IGNORECASE)
 
 
+def checked_template(value: str) -> str:
+    if value not in TEMPLATES:
+        raise ValueError(f"알 수 없는 보고서 양식입니다 ({value})")
+    return value
+
+
 def report_templates() -> list[dict[str, object]]:
     """The report templates an examiner can pick, each with what it holds and its limits."""
     return [
@@ -119,9 +125,9 @@ def build_case_report_markdown(
     of its hash check; ``acquisitions`` are its acquisition records. ``attachments`` lists the files delivered or kept beside the report,
     ``attachments_note`` where."""
     metadata = metadata or {}
-    template = str(metadata.get("template") or DEFAULT_TEMPLATE)
+    template = checked_template(str(metadata.get("template", DEFAULT_TEMPLATE)))
     report = _CaseReport(
-        template=template if template in TEMPLATES else DEFAULT_TEMPLATE,
+        template=template,
         run_summary=run_summary,
         case_payload=case_payload,
         manifest=submission_manifest,
