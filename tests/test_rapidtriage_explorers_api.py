@@ -419,6 +419,27 @@ class ExplorersApiTests(unittest.TestCase):
                              [("LastKnownGood", 2)] if missing == 1 else [])
             self.assertIn(f"{2 - missing}개", result["reason"])
 
+    def test_damaged_key_counts_keep_the_tree_and_readable_values(self) -> None:
+        key = NativeRegistryHive.from_bytes(self.hive_bytes).open_key("Select")
+        data = bytearray(self.hive_bytes)
+        nk = 4096 + 4 + key.offset
+        data[nk + 0x24:nk + 0x28] = b"\xff" * 4
+        self.hive_path.write_bytes(data)
+        rows = key_tree_rows(bytes(data), str(self.hive_path), r"HKLM\SYSTEM")
+        (self.run_dir / "registry.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        result = self.get("/registry-values", hive=self.hive()["id"], key=r"HKLM\SYSTEM\Select")
+        self.assertEqual((result["values_status"], result["value_total"]), ("partial", 0xFFFFFFFF))
+        self.assertEqual([(v["name"], v["decoded"]) for v in result["values"]], [("Current", 1), ("LastKnownGood", 2)])
+
+    def test_missing_hive_preserves_the_declared_count_even_without_names(self) -> None:
+        rows = key_tree_rows(self.hive_bytes, str(self.hive_path), r"HKLM\SYSTEM")
+        for row in rows:
+            row["details"]["value_names"] = []
+        (self.run_dir / "registry.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        self.hive_path.unlink()
+        result = self.get("/registry-values", hive=self.hive()["id"], key=r"HKLM\SYSTEM\Select")
+        self.assertEqual((result["values_status"], result["value_total"], result["values"]), ("names-only", 2, []))
+
     def test_registry_values_fall_back_to_names_without_the_hive_file(self) -> None:
         hive = self.hive()
         self.hive_path.unlink()

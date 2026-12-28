@@ -281,7 +281,8 @@ def registry_key_values(
     elif hive_file is None or reason is not None:
         status = "names-only"
         names = collected_value_names(store, run_id, index, node)
-        value_total = len(names)
+        # The tree can retain the declared count even when only some names were collected.
+        value_total = max(len(names), index.value_counts[node])
         values = [
             {"name": name, "display_name": name or "(기본값)", "type": None, "type_code": None, "data_size": None,
              "data_hex": None, "data_truncated": False, "decoded": None, "decoded_kind": "unavailable"}
@@ -361,8 +362,8 @@ def _register_registry_routes(router: APIRouter, store: RunJobStore) -> None:
         limit: str | None = Query(default=None),
     ) -> dict[str, object]:
         """Values of one key: ``{hive, key, values: [{name, display_name, type, type_code, data_size,
-        data_hex, data_truncated, decoded, decoded_kind: text|number|list|binary|empty|too-large,
-        decoded_hex?}], value_total, values_status: parsed|names-only, reason?, citation,
+        data_hex, data_truncated, decoded, decoded_kind: text|number|list|binary|empty|too-large|partial|unavailable,
+        decoded_hex?}], value_total, values_status: parsed|partial|names-only, reason?, citation,
         artifact_rows: [{kind, record_index, artifact_type, label, locator}], artifact_row_total,
         artifact_types}``. Values are read from the hive file (inside the run's evidence roots only);
         when it cannot be read the collected value names are returned (``names-only``) with a Korean
