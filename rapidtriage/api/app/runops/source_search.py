@@ -10,7 +10,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from ....core.docs import SUPPORTED_DOC_EXTS, TEXT_EXTS, extract_text
+from ....core.docs import SUPPORTED_DOC_EXTS, TEXT_EXTS, extract_redacted_text
 from ....core.large_case_controls import build_source_search_full_cursor_contract
 from ....core.source_reader import SourceReadError
 from ....core.source_reader import (
@@ -160,9 +160,10 @@ def build_source_search(
                 )
                 message = "Large text file byte-window search completed."
             else:
-                text = extract_text(
+                text, _ = extract_redacted_text(
                     source_path,
                     kind,
+                    resolved=True,
                     max_input_bytes=max_plain_text_bytes,
                     max_archive_member_bytes=max_plain_text_bytes,
                     max_archive_total_bytes=max_plain_text_bytes,

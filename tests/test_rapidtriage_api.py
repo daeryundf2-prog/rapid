@@ -1763,7 +1763,7 @@ class RapidTriageApiTests(unittest.TestCase):
             preview_payload = preview_response.json()
             self.assertEqual(preview_payload["preview_type"], "text")
             self.assertIn("password", preview_payload["text"])
-            self.assertEqual(preview_payload["viewer_metadata"]["parser_version"], "2")
+            self.assertEqual(preview_payload["viewer_metadata"]["parser_version"], "3")
             self.assertIn("source-search", preview_payload["search_url"])
             self.assertIn("미리보기는 읽기 전용", preview_payload["viewer_limitations"][0])
             self.assertEqual(
