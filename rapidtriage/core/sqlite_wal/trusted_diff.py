@@ -39,7 +39,10 @@ def sqlite_trusted_semantic_diff_profile(wal_info: dict[str, object], trusted_to
         if path.suffix.lower() != ".csv":
             continue
         try:
-            export_rows = sqlite_read_trusted_csv_rows(path)
+            export_rows = sqlite_read_trusted_csv_rows(path, max_rows=10_001)
+            if len(export_rows) > 10_000:
+                export_rows.pop()
+                anomalies.append({"path": str(path), "error": "csv-row-limit", "limit": 10_000})
             rows.extend(export_rows)
             exports_checked.append({"path": str(path), "row_count": len(export_rows), "sha256": export.get("sha256")})
         except (OSError, UnicodeError, csv.Error) as exc:
@@ -59,7 +62,7 @@ def sqlite_trusted_semantic_diff_profile(wal_info: dict[str, object], trusted_to
     unmatched = [candidate for candidate in candidates if str(candidate["candidate_id"]) not in matched_ids]
     return {
         **profile,
-        "status": "matched" if matches and not unmatched else "partial-match" if matches else "no-match",
+        "status": "matched" if matches and not unmatched else "partial-match" if matches else "partial-comparison" if anomalies else "no-match",
         "trusted_csv_row_count": len(rows),
         "matched_candidate_count": len(matched_ids),
         "matches": matches[:50],

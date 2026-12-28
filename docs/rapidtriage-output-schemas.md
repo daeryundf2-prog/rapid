@@ -332,6 +332,7 @@ The sample JSON uses a few placeholders so the examples stay stable across machi
 ### SQLite WAL byte order
 
 - Each `sqlite-wal-preview` run uses fresh working and tool output directories. Read `safe_copy.copy_directory` and the individual export paths from the current report. Earlier runs remain on disk. A legacy sidecar without its database may move to an `orphan-sidecars` directory within the old copy.
+- The WAL schema follows committed page-one changes within the preview. If the transaction is incomplete, the preview leaves its mapping unconfirmed. For CSV comparisons, a file over 10,000 rows raises a `csv-row-limit` anomaly. A search without a hit then reports `partial-comparison`.
 - `header.endianness` (`sqlite-wal-preview`) and `sidecar_state_profile.sidecars.wal.header.endian` (source viewer) name the byte order of the WAL checksums: `little-endian` for magic `0x377f0682`, `big-endian` for `0x377f0683`.
 
 ### `ArtifactRecordV1`

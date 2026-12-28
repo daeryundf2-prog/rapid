@@ -701,3 +701,9 @@ class ExportRegressionTests(unittest.TestCase):
         self.assertEqual(
             (row["source_url"], row["tab_url"]), ("", "https://example.org/page")
         )
+
+    def test_incomplete_csv_cannot_prove_a_miss(self):
+
+        result = self.diff("9,1,Yu,coffee\n" * 10000 + "7,19,Bo,lunch\n")
+        self.assertEqual(result["status"], "partial-comparison")
+        self.assertTrue(result["anomalies"])
