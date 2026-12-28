@@ -221,3 +221,8 @@ class OutputTests(unittest.TestCase):
         rules = self.flags("mobile-export", rows)["by_rule"]
         for key in ("messenger.deleted_recovered", "mobile.deleted_calls_sms"):
             self.assertEqual(rules[key], 1)
+
+    def test_large_decimal_message_id_gap(self):
+        rows = [dict(artifact_type="mobile-message", details=dict(message_id=str(10**17 + i), conversation_id="room"))
+                for i in (0, 1, 2, 4, 5)]
+        self.assertEqual(self.flags("mobile-export", rows)["by_rule"]["messenger.id_gap"], 1)

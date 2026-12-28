@@ -53,8 +53,15 @@ def conversation(row: RowView) -> str:
 
 
 def numeric_id(row: RowView) -> int | None:
-    value = row.number("message_id", "msg_id", "log_id", "row_id", "id")
-    return int(value) if value is not None else None
+    value = row.get("message_id", "msg_id", "log_id", "row_id", "id")
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    try:
+        if isinstance(value, str):
+            value = re.sub(r"\.0+$", "", value.strip())
+        return int(value)
+    except (ValueError, OverflowError):
+        return None
 
 
 def message_store(row: RowView) -> str:
