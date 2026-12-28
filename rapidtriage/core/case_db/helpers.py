@@ -120,7 +120,7 @@ def metadata_matches(metadata: object, filters: Mapping[str, str]) -> bool:
         if isinstance(value, list):
             haystack = " ".join(str(item) for item in value)
         else:
-            haystack = str(value or "")
+            haystack = "" if value is None else str(value)
         if expected.lower() not in haystack.lower():
             return False
     return True
