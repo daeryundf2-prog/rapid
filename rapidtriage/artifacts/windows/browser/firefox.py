@@ -369,14 +369,15 @@ def extract_firefox_downloads(
             continue
         bucket = destinations if destination_id is not None and browser_int(row["anno_attribute_id"]) == destination_id else metadata
         bucket.setdefault(place_id, row)
-    started: dict[int, object] = {}
+    started: dict[int, list[int]] = {}
     if {"place_id", "visit_date", "visit_type"} <= sqlite_table_columns(connection, "moz_historyvisits"):
-        started = dict(
-            connection.execute(
-                "SELECT place_id, MAX(visit_date) FROM moz_historyvisits WHERE visit_type = ? AND place_id IS NOT NULL GROUP BY place_id",
-                (FIREFOX_VISIT_TYPE_DOWNLOAD,),
-            ).fetchall()
-        )
+        for place, visit in connection.execute(
+            "SELECT place_id, visit_date FROM moz_historyvisits WHERE visit_type = ?", (FIREFOX_VISIT_TYPE_DOWNLOAD,)
+        ):
+            date = browser_int(visit)
+            if place in destinations or place in metadata:
+                if date is not None:
+                    started.setdefault(place, []).append(date)
     downloads: list[dict[str, object]] = []
     for place_id in sorted(set(destinations) | set(metadata)):
         destination = destinations.get(place_id)
@@ -400,7 +401,11 @@ def extract_firefox_downloads(
         annotated_at = unix_micros_to_iso(anchor["dateAdded"])
         # WHY: the TRANSITION_DOWNLOAD visit carries the download start timestamp (the annotation date is the fallback);
         # a place's last_visit_date also moves with every later ordinary visit.
-        started_at = unix_micros_to_iso(started.get(place_id)) or annotated_at
+        end_ms = browser_int(payload.get("endTime"))
+        candidates = [date for date in started.get(place_id, []) if end_ms is None or date // 1000 <= end_ms]
+        started_at = unix_micros_to_iso(candidates[0]) if len(candidates) == 1 else None
+        if not started.get(place_id) and (end_ms is None or (browser_int(anchor["dateAdded"]) or 0) // 1000 <= end_ms):
+            started_at = annotated_at
         downloads.append(
             firefox_download(
                 source_table="moz_annos",
@@ -423,6 +428,7 @@ def extract_firefox_downloads(
                     "url_resolved": place_id in places,
                     "metadata_present": meta_row is not None,
                     "annotation_added_at": annotated_at,
+                    "start_visit_candidate_count": len(candidates),
                     **unread,
                 },
             )

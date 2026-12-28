@@ -219,3 +219,35 @@ class ExportRegressionTests(unittest.TestCase):
             (rows[0]["direction"], rows[0]["conversation_title"]), ("outgoing", "Lunch")
         )
         self.assertEqual(rows[1]["deleted_state"], "deleted-in-app")
+
+    def firefox(self):
+        from rapidtriage.artifacts.windows.browser.firefox import firefox_places_reader
+        from rapidtriage.artifacts.windows.browser.row_records import BrowserRowContext
+
+        ctx = BrowserRowContext(
+            provider="test", user="Bo", browser="firefox", profile="default"
+        )
+        c = self.database(":memory:")
+        c.row_factory = sqlite3.Row
+        c.executescript("""
+        create table moz_places(id,url,title,visit_count,last_visit_date);
+        insert into moz_places values(1,'https://example.org/file','June Report',2,1750086400000000),
+        (2,'https://example.org/book','Saved',0,null);
+        create table moz_bookmarks(id,type,fk,title);
+        insert into moz_bookmarks values(11,1,2,'Read later');
+        create table moz_anno_attributes(id,name);
+        insert into moz_anno_attributes values(1,'downloads/destinationFileURI'),(2,'downloads/metaData');
+        create table moz_annos(id,place_id,anno_attribute_id,content,dateAdded);
+        insert into moz_annos values(1,1,1,'file:///C:/June%20final.pdf',1750000000000000),
+        (2,1,2,'{"endTime":1750000005000,"state":1}',1750000005000000);
+        create table moz_historyvisits(id,place_id,visit_type,visit_date);
+        insert into moz_historyvisits values(1,1,7,1750000000000000),(2,1,7,1750086400000000);
+        """)
+        return next(
+            r.details
+            for r in firefox_places_reader(ctx)(c, Path("db"))
+            if r.artifact_type == "browser-download"
+        )
+
+    def test_firefox_start_before_completion(self):
+        self.assertEqual(self.firefox()["timestamp"], "2025-06-15T15:06:40+00:00")

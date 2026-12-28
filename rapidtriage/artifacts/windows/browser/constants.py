@@ -55,7 +55,7 @@ def profile_folder(user_root: Path, parts: Sequence[str]) -> Path:
 
 PROVIDER_NAME = "windows-browser-artifacts"
 FIREFOX_PROFILE_ROOT = ("AppData", "Roaming", "Mozilla", "Firefox", "Profiles")
-PARSER_VERSION = "windows-browser-v16"
+PARSER_VERSION = "windows-browser-v17"
 FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
 QC_PREP_BROWSER_CACHE_ITEM = 33
 QC_PREP_BROWSER_SESSION_ITEM = 34
