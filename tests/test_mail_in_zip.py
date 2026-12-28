@@ -173,6 +173,31 @@ class MailInZipTests(unittest.TestCase):
                 self.assertEqual(hit.get("matched_attachment"), name if in_attachment else None)
                 self.assertNotIn("matched_attachment", document_hit(candidate, body, "Cover")["metadata"])
 
+    def test_named_mime_text_in_an_archived_message_is_not_the_senders_text(self) -> None:
+        from rapidtriage.api.app.email.preview import build_email_preview
+        from rapidtriage.core.docs.mail_text import document_hit
+
+        message = EmailMessage()
+        message.set_content("Cover")
+        for index in range(10):
+            label = f"note{index}.txt"
+            message.add_attachment(f"https://drive.google.com/file/d/needle{index}", filename=label)
+            del message.get_payload()[-1]["Content-Disposition"]
+            message.get_payload()[-1].set_param("name", label)
+        source = self.root / "source.eml"
+        source.write_bytes(message.as_bytes())
+        preview = build_email_preview(source, ".eml")["email"]["messages"][0]
+        self.assertEqual(preview["share_links"], [])
+        self.assertEqual(preview["attachment_count"], 10)
+        archive = write_zip(self.root / "mail.zip", {"copy.eml": source.read_bytes()})
+        extracted = extract_document_text(Path(f"{archive}::copy.eml"), "eml")
+        names = [item["name"] for item in extracted.attachments if item.get("has_text")]
+        row = {"item_kind": "message", "attachments_indexed": names}
+        for index in range(10):
+            hit = document_hit(row, extracted.text, f"needle{index}")
+            self.assertEqual(hit["metadata"]["matched_attachment"], f"note{index}.txt")
+            self.assertEqual(extracted.text.count(f"needle{index}"), 1)
+
     def test_attachment_text_is_searchable_and_unread_attachments_are_counted(self) -> None:
         write_zip(
             self.root / "a.zip",
