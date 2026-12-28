@@ -16,7 +16,7 @@ from functools import lru_cache
 from typing import NamedTuple
 
 from ..evidence_text import stored_path
-from .helpers import SHARED_DETAILS_KEY, stable_payload_sha256
+from .helpers import SHARED_DETAILS_KEY, event_time_for_review, stable_payload_sha256
 from .row_fields import (
     DERIVED_BLOCKS,
     DERIVED_LABELS,
@@ -104,7 +104,7 @@ def _document_keys(row: sqlite3.Row, *, same_evidence: bool) -> list[object]:
 
 
 def _event_keys(row: sqlite3.Row, *, same_evidence: bool) -> list[object]:
-    named = [row[name] for name in ("event_type", "timestamp", "timestamp_kind", "timezone", "source")]
+    named = [row["event_type"], event_time_for_review(row), row["timestamp_kind"], row["timezone"], row["source"]]
     named.append(_linked_file_path(row, str(row["target"])))
     keys: list[object] = [[*named, row["description"]]]
     return [*keys, named] if same_evidence else keys

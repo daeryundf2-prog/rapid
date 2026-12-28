@@ -282,6 +282,15 @@ def bulk_import_run_artifacts(
     return count
 
 
+def recorded_event_timestamp(row: Mapping[str, object]) -> str:
+    """Discard the timeline's sort-only midnight when the source supplied just a date."""
+    timestamp = str(row.get("timestamp") or "")
+    details = row.get("details")
+    if isinstance(details, Mapping) and details.get("time_precision") == "date":
+        return timestamp[:10]
+    return timestamp
+
+
 def bulk_import_run_events(
     connection: sqlite3.Connection,
     citations: object,
@@ -311,7 +320,7 @@ def bulk_import_run_events(
     for row in rows:
         if not isinstance(row, Mapping):
             continue
-        timestamp = str(row.get("timestamp") or "")
+        timestamp = recorded_event_timestamp(row)
         if not timestamp:
             continue
         details = row.get("details") if isinstance(row.get("details"), Mapping) else {}

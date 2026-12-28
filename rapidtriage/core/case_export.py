@@ -17,7 +17,7 @@ from .. import __version__
 from .audit import compute_sha256
 from .case_db.base import CaseDatabaseError, normalize_identifier
 from .case_db.given_case_id import stored_case_id
-from .case_db.helpers import count_rows, parse_json_object
+from .case_db.helpers import count_rows, event_time_for_review, parse_json_object
 from .case_db.schema import artifact_row_data_json, get_schema_version
 from .docs import write_result
 from .evidence_text import flagged, stored_path
@@ -181,8 +181,12 @@ def _event_node(row: Mapping[str, object]) -> dict[str, object]:
         "rapidtriage:eventType": str(row["event_type"]),
         "rapidtriage:eventSource": str(row["source"] or ""),
     }
-    timestamp = _iso_literal(row["timestamp"])
-    if timestamp:
+    recorded = event_time_for_review(row)
+    timestamp = _iso_literal(recorded)
+    if is_date_only(recorded):
+        node["rapidtriage:startDate"] = {"@type": "xsd:date", "@value": recorded[:10]}
+        node["rapidtriage:timePrecision"] = "date"
+    elif timestamp:
         node["uco-action:startTime"] = timestamp
         # The time's zone basis travels with it: a wall clock of undetermined zone
         # (local-unknown) is written as recorded and must not be read as UTC.

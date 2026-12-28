@@ -287,7 +287,7 @@ def _range_endpoint(events: Iterable[Mapping[str, object]]) -> str | None:
     for event in events:
         if event.get("assumed_utc"):
             return str(event["assumed_utc"])
-        if event_utc_ticks(event) is not None:
+        if event.get("zone_status") == ZONE_UTC_INSTANT and not _day_only(event) and event_utc_ticks(event) is not None:
             return str(event["timestamp"])
     return None
 

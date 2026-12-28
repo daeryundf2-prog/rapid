@@ -747,3 +747,17 @@ def quote_fts_token(keyword: str) -> str:
 def matched_keywords(text: str, keywords: Iterable[str]) -> list[str]:
     haystack = normalize_search_text(text)
     return [keyword for keyword in keywords if normalize_search_term(keyword) in haystack]
+
+
+def event_time_for_review(row: Mapping[str, object]) -> str:
+    """Recover calendar precision for event rows from before date-only import."""
+    from ..filetime import is_date_only
+    from ..timeline.times import DATE_ONLY_NOTE
+
+    recorded = str(row["timestamp"] or "")
+    description = str(row["description"] or "")
+    legacy_day = (
+        row["source"] == "files" and f"파일 {row['timestamp_kind']}{DATE_ONLY_NOTE}:" in description
+        or row["source"] == "artifacts" and description.endswith(DATE_ONLY_NOTE)
+    )
+    return recorded[:10] if legacy_day and is_date_only(recorded[:10]) else recorded

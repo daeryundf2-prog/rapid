@@ -34,6 +34,7 @@ from ..bulk_import import (
     bulk_import_run_artifacts,
     bulk_import_run_events,
     iter_artifact_views,
+    recorded_event_timestamp,
 )
 from ..citations import CitationAllocator, next_citation_id_for_connection
 from ..fts import (
@@ -958,7 +959,7 @@ class RunImports:
             for row in rows:
                 if not isinstance(row, Mapping):
                     continue
-                timestamp = str(row.get("timestamp") or "")
+                timestamp = recorded_event_timestamp(row)
                 if not timestamp:
                     continue
                 details = row.get("details") if isinstance(row.get("details"), Mapping) else {}
