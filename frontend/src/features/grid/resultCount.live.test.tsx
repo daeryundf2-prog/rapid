@@ -780,3 +780,49 @@ it("replaces sort feedback that another announcement displaced before publicatio
     useAppStore.setState({ runs, runsStatus });
   }
 });
+
+it("does not announce zero when the final cursor belongs to an incomplete index", async () => {
+  route({ collection: { id: "search" }, search: { keywords: ["absent"], mode: "exact" } });
+  const index = { build_id: "partial", stale: true };
+  installFetch({
+    "/search/index": () => jsonResponse({ status: "stale", doc_count: 30 }),
+    "/search/count": () => jsonResponse({ index, items: [{ count: 0, count_exact: false }] }),
+    "/search/query": () =>
+      jsonResponse({ index, rows: [], page: { total: null, total_exact: false, next_cursor: null } }),
+  });
+  renderWithClient(view());
+  await settleAnnouncement();
+  expect([aria(), spoken()]).toEqual(["-1", ""]);
+});
+
+it("holds both visible and spoken zero while a note predicate waits for review data", async () => {
+  const filters = useFilterStore.getState().filters;
+  const { promise, resolve } = deferred();
+  route({ collection: { id: "files" } });
+  useFilterStore.setState({ filters: { ...filters, notes: true } });
+  installFetch({
+    "/files": filesHandler(1),
+    "/review-map": async () => {
+      await promise;
+      return jsonResponse({
+        marks: [
+          { collection: "files", locator: "/candidates/0", kind: "", tags: [], note: "found", version: 1 },
+        ],
+      });
+    },
+  });
+  try {
+    renderWithClient(view());
+    await settleAnnouncement();
+    expect(shown()).not.toBe("0건");
+    expect(spoken()).toBe("");
+    expect(screen.getByTestId("grid-empty").textContent).toContain("검토 정보를 확인");
+    await act(async () => resolve());
+    await settleAnnouncement();
+    expect([shown(), spoken()]).toEqual(["1건", expect.stringMatching(/^1건/)]);
+  } finally {
+    resolve();
+    cleanup();
+    useFilterStore.setState({ filters });
+  }
+});

@@ -143,7 +143,7 @@ export async function applyMark(
   action: MarkAction,
   row?: GridRow | null,
 ): Promise<ApplyResult> {
-  const reason = markDisabledReason(target, action);
+  const reason = markDisabledReason(target, action, row);
   if (reason) throw new Error(reason);
   return applyReviewAction(target.runId, [row ?? targetAsGridRow(target)], action, { surface: "viewer" });
 }

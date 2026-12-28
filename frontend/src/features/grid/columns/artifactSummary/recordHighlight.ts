@@ -5,7 +5,7 @@ export interface RecordHighlight {
   offset?: number;
   length?: number;
   table?: string;
-  rowid?: number;
+  rowid?: number | string;
   message?: { index: number; subject?: string; messageId?: string };
 }
 
@@ -23,6 +23,12 @@ const OFFSET_KEYS = [
 ];
 
 const LENGTH_KEYS = ["evtx_record_size", "record_size", "source_length", "candidate_length", "length"];
+
+export function sqliteRowId(value: unknown): number | string | undefined {
+  if (typeof value === "number" && Number.isSafeInteger(value)) return value;
+  if (typeof value === "string" && /^-?\d+$/.test(value)) return value;
+  return undefined;
+}
 
 /** Byte/record locator the viewer can jump to; undefined when the row has none. */
 export function recordHighlight(details: Details): RecordHighlight | undefined {
@@ -45,8 +51,8 @@ export function recordHighlight(details: Details): RecordHighlight | undefined {
   // SQLite row locators: `table`/`rowid`, or `source_table`/`source_rowid` (ai_agent_editor,
   // email_clients, generic.py, …): either way the selected record's own row (D30-2).
   const table = strOrNull(details.table) ?? strOrNull(details.source_table);
-  const rowid = num(details.rowid) ?? num(details.source_rowid);
-  if (table && rowid !== null) {
+  const rowid = sqliteRowId(details.rowid) ?? sqliteRowId(details.source_rowid);
+  if (table && rowid !== undefined) {
     out.table = table;
     out.rowid = rowid;
   }

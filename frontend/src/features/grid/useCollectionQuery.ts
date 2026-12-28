@@ -17,7 +17,9 @@ import {
   partitionFilters,
   TEXT_SERVER_COLLECTIONS,
 } from "../filters/filterModel";
+import { needsReview } from "../filters/filterModel/rowMatch";
 import { useFilterStore } from "../filters/filterStore";
+import { documentTimeUnknown, hasClock } from "../filters/rowConditions";
 import { useSearchTotal } from "../search/counts";
 import { categoryLabel } from "../tree/categories";
 import { useRoute } from "./adapter";
@@ -98,7 +100,10 @@ export interface CollectionQueryResult {
   refetchReviewMap: () => void;
   backend: string;
   truncated: boolean;
-  /** WHY: most recorded evidence rows one loaded page reports as unreadable (0: every row was read). */
+  countNotice?: string;
+  documentTimeUnknown?: number;
+  missingOutput?: boolean;
+  /** Most recorded rows one loaded page reports as unreadable. */
   unreadableRows: number;
   timeUndecidedRows: number;
   elapsedMs: number;
@@ -368,13 +373,15 @@ export function useCollectionQuery(
 
   const getRow = useCallback(
     (index: number): GridRow | undefined => {
-      if (def.source === "whole" || clientFiltering) return loadedRows[index];
+      // Without a total the grid displays loadedCount slots. Unreadable records can
+      // shorten a page, so use dense positions while keeping each original locator.
+      if (def.source === "whole" || clientFiltering || serverTotal === null) return loadedRows[index];
       const page = Math.floor(index / pageSize);
       const row = mappedByPage.get(page)?.[index - page * pageSize];
       if (row && overlay.size > 0) return applyOverlay(row);
       return row;
     },
-    [def.source, clientFiltering, loadedRows, mappedByPage, overlay, pageSize, applyOverlay],
+    [def.source, clientFiltering, serverTotal, loadedRows, mappedByPage, overlay, pageSize, applyOverlay],
   );
 
   const requestPages = useCallback(
@@ -460,16 +467,38 @@ export function useCollectionQuery(
         ? metaMatched
         : null;
   const confirmed = currentPages.find((page) => page?.confirmedTotal != null)?.confirmedTotal;
+  // A terminal cursor measures the rows returned, not whether all evidence was indexed.
+  const provisional =
+    firstData?.backend === "index" &&
+    (firstData.indexStale || (searchCount?.count != null && !searchCount.exact));
   const pageTotal =
-    firstData?.confirmedTotal ??
-    (firstData?.backend === "index" ? firstData.total : null) ??
-    confirmed ??
-    (currentPages.some((page) => page?.truncated) ? null : serverTotal);
-  const reviewLimited = currentPages.some((page) => page?.reviewMarksTruncated);
-  const serverCount = resolveGridCount(pageTotal, serverTotal, searchCount, reviewLimited);
+    confirmed ?? (provisional || currentPages.some((page) => page?.truncated) ? null : serverTotal);
+  const reviewLimited =
+    currentPages.some((page) => page?.reviewMarksTruncated) ||
+    (REVIEW_OVERLAY_COLLECTIONS.has(def.id) &&
+      needsReview(clientFilters) &&
+      (!reviewMap || !!reviewMapError));
+  const unknownTimes =
+    def.id === "docs" && (clientFilters.from || clientFilters.to || hasClock(clientFilters))
+      ? loadedRows.filter(documentTimeUnknown).length
+      : undefined;
+  const serverCount = resolveGridCount(pageTotal, serverTotal, searchCount, reviewLimited || !!unknownTimes);
   const result = clientFiltering
     ? filteredCount(serverCount, unfilteredRows.length, loadedRows.length)
     : serverCount;
+  const missingOutput = currentPages.some((page) => page?.missingOutput);
+  const unreadableRows = Math.max(0, ...currentPages.map((page) => page?.unreadableRows ?? 0));
+  const countNotice = reviewLimited
+    ? !reviewMap && !reviewMapError
+      ? "검토 정보를 확인하고 있습니다."
+      : "검토 정보를 모두 확인할 수 없어 일치 건수가 미확정입니다."
+    : unknownTimes
+      ? "수정 시각이 없는 행을 포함해 일치 건수가 미확정입니다."
+      : missingOutput || unreadableRows
+        ? "일부 결과를 읽지 못해 일치 건수가 미확정입니다."
+        : provisional && !result.exact
+          ? "색인에서 전체 일치 건수를 확인할 수 없습니다."
+          : undefined;
   const capped = clientFiltering && def.source === "paged" && canLoadMore;
   const filtering = hasActiveFilters(filters);
   useEffect(() => {
@@ -485,6 +514,7 @@ export function useCollectionQuery(
       shown: loadedRows.length,
       capped,
       truncated: truncatedFlag,
+      countNotice,
       ...(serverMatched !== undefined ? { matched: serverMatched } : {}),
       ...(category ? { scope: categoryScopeText(category) } : {}),
     });
@@ -496,6 +526,7 @@ export function useCollectionQuery(
     loadedRows.length,
     capped,
     truncatedFlag,
+    countNotice,
     serverMatched,
     setReport,
     passive,
@@ -528,7 +559,10 @@ export function useCollectionQuery(
     refetchReviewMap,
     backend: firstData?.backend ?? "",
     truncated: truncatedFlag,
-    unreadableRows: Math.max(0, ...pageData.map((page) => page?.unreadableRows ?? 0)),
+    documentTimeUnknown: unknownTimes,
+    missingOutput,
+    unreadableRows,
+    countNotice,
     timeUndecidedRows: Math.max(0, ...pageData.map((page) => page?.timeUndecidedRows ?? 0)),
     elapsedMs: firstData?.elapsedMs ?? 0,
     textFilterIsClientSide: !TEXT_SERVER_COLLECTIONS.has(query.ref.id),

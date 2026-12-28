@@ -8,13 +8,14 @@ import { baseName, str } from "../columns/common";
  * address cannot be bookmarked.
  */
 export function bookmarkTarget(row: GridRow): { source: string; pointer: string } | null {
+  if (row.ref.collection === "review") return reviewRowTarget(row);
   const raw = row.fields.pointer ? str(row.fields.pointer) : row.ref.locator;
   /*
    * WHY: A search locator such as "docs-index:/results/3" includes a scheme outside the source record’s
    * JSON pointer.
    */
   const pointer = raw.includes(":/") ? raw.slice(raw.indexOf(":/") + 1) : raw;
-  if (!pointer.startsWith("/")) return reviewRowTarget(row);
+  if (!pointer.startsWith("/")) return null;
   /*
    * WHY: The docs.json format shares the /candidates/ prefix with files (parser-quality r1), so the
    * collection, or for a run-search hit the output it came from, disambiguates them.
@@ -38,11 +39,11 @@ export function bookmarkTarget(row: GridRow): { source: string; pointer: string 
  * different row.
  */
 function reviewRowTarget(row: GridRow): { source: string; pointer: string } | null {
-  if (row.ref.collection !== "review") return null;
   const pointer = str(row.fields.pointer);
   if (!pointer.startsWith("/")) return null;
   const command = str(row.fields.sourceCommand);
-  const fileMatch = /artifacts_([A-Za-z0-9_-]+)/.exec(baseName(str(row.fields.sourceFile)));
+  if (/^artifacts:[A-Za-z0-9_-]+$/.test(command)) return { source: command, pointer };
+  const fileMatch = /^artifacts_([A-Za-z0-9_-]+)\.json$/.exec(baseName(str(row.fields.sourceFile)));
   if (fileMatch?.[1]) return { source: `artifacts:${fileMatch[1]}`, pointer };
   if (["files", "docs", "timeline", "indicators"].includes(command)) return { source: command, pointer };
   return null;
@@ -60,9 +61,11 @@ export function reviewLocatorTarget(
   row: GridRow,
 ): { collection: string; kind: string; locator: string } | null {
   // WHY: Each analysis uses its own /rows/ namespace, so the analysis ID is part of row identity.
-  if (row.ref.collection === "analysis") {
-    return row.ref.kind && row.ref.locator.startsWith("/rows/")
-      ? { collection: "analysis", kind: row.ref.kind, locator: row.ref.locator }
+  const boardAnalysis = row.ref.collection === "review" && row.fields.sourceCommand === "analysis";
+  if (row.ref.collection === "analysis" || boardAnalysis) {
+    const locator = boardAnalysis ? str(row.fields.pointer) : row.ref.locator;
+    return row.ref.kind && locator.startsWith("/rows/")
+      ? { collection: "analysis", kind: row.ref.kind, locator }
       : null;
   }
   const target = bookmarkTarget(row);
@@ -78,6 +81,9 @@ export function reviewLocatorTarget(
 }
 
 export function reviewTargetOf(row: GridRow): ReviewBatchTarget | null {
+  // The board ref retains the exact DB key, including analysis job/row IDs.
+  const db = row.ref.collection === "review" ? /^case-db:([a-z_]+):(.+)$/.exec(row.ref.locator) : null;
+  if (db?.[1] && db[2]) return { target_type: db[1], target_id: db[2] };
   if (isCaseDbRow(row))
     return { target_type: str(row.fields.targetType), target_id: String(row.ref.caseDbId) };
   const located = reviewLocatorTarget(row);

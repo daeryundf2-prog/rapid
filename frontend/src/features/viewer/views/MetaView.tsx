@@ -4,7 +4,7 @@ import type { GridRow } from "../../../contracts/collection";
 import type { ViewerTarget } from "../../../contracts/viewer";
 import { useTimezone } from "../../../state/hooks";
 import { evidenceTime } from "../../../utils/time";
-import { REVIEW_LABELS, rowTimeZone } from "../../grid/columns/common";
+import { rowTimeZone } from "../../grid/columns/common";
 import { NTFS_EMPTY_HINT, NTFS_RUN_COMMAND } from "../../grid/columns/files";
 import { EmptyHintLink } from "../../grid/EmptyHintLink";
 import { noteKey, useSessionNote } from "../../grid/sessionNotes";
@@ -42,7 +42,7 @@ export function MetaView({
   onOpenHex,
 }: MetaViewProps) {
   const { timezone } = useTimezone();
-  const sessionNote = useSessionNote(noteKey(target.runId, target.ref));
+  const sessionNote = useSessionNote(noteKey(target.runId, target.ref), row);
   const note = sessionNote ?? (typeof row?.fields.note === "string" ? row.fields.note : "");
   const formatTime = (value: number | string | undefined) => {
     const reading = evidenceTime(value ?? null, timezone);

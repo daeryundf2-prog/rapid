@@ -3,7 +3,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GridRow } from "../../contracts/collection";
 import { timestampKindLabel } from "../../utils/timeKinds";
-import { rowWallClock } from "../filters/rowConditions";
+import { rowContentTypes } from "../filters/contentTypes";
+import { applyClientFilters, EMPTY_FILTERS } from "../filters/filterModel";
+import { rowIsPartial, rowWallClock } from "../filters/rowConditions";
 import { useGridLocalStore } from "./adapter";
 import { docsCollection, textStatusLabel } from "./columns/docs";
 import { COPY_TIME_TITLE } from "./columns/FileCells";
@@ -296,4 +298,41 @@ describe("docs collection (every document, 일치만 toggle)", () => {
     expect(textStatusLabel("ok")).toBe("본문 있음");
     expect(textStatusLabel("no-text")).toBe("본문 없음");
   });
+});
+
+it("classifies document formats, paths and items inside mail stores", () => {
+  const types = (raw: Record<string, unknown>) =>
+    rowContentTypes(docsCollection.mapRow(raw, 0, { ref: { id: "docs" } }));
+  expect(types({ kind: "PDF" })).toContain("document");
+  expect(types({ path: "message.eml" })).toContain("mail");
+  expect(types({ item_kind: "message" })).toContain("mail");
+});
+
+it("uses evidence modification time and retains unknown document times", () => {
+  const docs = (modified_at?: string) => docsCollection.mapRow({ modified_at }, 0, { ref: { id: "docs" } });
+  const mon = docs("2026-04-06T12:00:00Z"),
+    tue = docs("2026-04-07T12:00:00Z"),
+    unknown = docs();
+  expect(
+    applyClientFilters(
+      [mon, tue, unknown],
+      { ...EMPTY_FILTERS, weekdays: ["mon"], hours: "09-17", from: "2026-04-06" },
+      "utc",
+    ),
+  ).toEqual([mon, unknown]);
+});
+
+it("distinguishes unread evidence and missing attachments from a searched empty document", () => {
+  const doc = (raw: Record<string, unknown>) =>
+    docsCollection.mapRow({ matched: false, ...raw }, 0, { ref: { id: "docs" } });
+  expect(
+    ["ok", "no-text", "encrypted", "error", "too-large"].map((text_status) =>
+      rowIsPartial(doc({ text_status })),
+    ),
+  ).toEqual([false, false, true, true, true]);
+  const mail = doc({ text_status: "ok", attachments_not_indexed: [{ name: "a.pdf", status: "encrypted" }] });
+  expect(rowIsPartial(mail)).toBe(true);
+  expect(column(docsCollection.columns, "matched").tooltip?.(mail)).toMatch(
+    /읽은 범위.*미색인 첨부 1개.*a.pdf.*암호화/,
+  );
 });

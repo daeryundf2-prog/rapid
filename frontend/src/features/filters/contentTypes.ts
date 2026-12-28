@@ -154,6 +154,17 @@ function detailsOf(row: GridRow): Record<string, unknown> {
 /** 콘텐츠 유형 ids of a loaded row (module doc). */
 export function rowContentTypes(row: GridRow): Set<ContentTypeId> {
   const found = new Set<ContentTypeId>();
+  if (row.ref.collection === "docs") {
+    const kind = String(row.artifactType ?? "")
+      .toLowerCase()
+      .replace(/^\./, "");
+    const ext = pathExtension(row.sourcePath);
+    if (row.fields.itemKind) found.add("mail");
+    for (const id of CONTENT_TYPE_IDS) {
+      const { extensions } = CONTENT_TYPES[id];
+      if (extensions.has(kind) || extensions.has(ext)) found.add(id);
+    }
+  }
   if (row.ref.collection === "files") {
     const categories = Array.isArray(row.fields.categories) ? row.fields.categories.map(String) : [];
     const ext = pathExtension(row.sourcePath ?? row.title);

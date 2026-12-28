@@ -339,3 +339,32 @@ describe("artifact_type across kinds: cursor paging (after=next_after)", () => {
     expect(calls.every((q) => new URLSearchParams(q).get("path_contains") === "C:/")).toBe(true);
   });
 });
+
+it("keeps missing outputs unknown across probes, restrictions and exhausted searches", async () => {
+  const missing = {
+    records_status: "missing-output",
+    record_count: null,
+    artifacts: [],
+    pagination: { truncated: true },
+  };
+  const ok = { record_count: 1, artifacts: [{ record_index: 0 }] };
+  installFetch({
+    "/artifacts": () =>
+      jsonResponse({
+        artifacts: { browser: ok, email: missing },
+        cross_kind: { missing_kinds: ["email"], matched: null, order: [], truncated: true },
+      }),
+  });
+  const get = (path?: string) => fetchArtifactsPage("mixed", undefined, 0, 250, undefined, path);
+  expect(await get()).toMatchObject({
+    total: null,
+    truncated: true,
+    missingOutput: true,
+    hasMore: false,
+    rows: [{ _kind: "browser" }],
+  });
+  expect(await get("absent")).toMatchObject({ total: null, truncated: true, missingOutput: true, rows: [] });
+  expect(
+    await fetchArtifactsPage("mixed", undefined, 0, 250, undefined, undefined, () => ["browser"]),
+  ).toMatchObject({ total: 1, truncated: false });
+});

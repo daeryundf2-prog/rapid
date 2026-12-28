@@ -20,6 +20,7 @@ export interface RawPage {
   total: number | null;
   reviewMarksTruncated?: boolean;
   indexBuild?: string;
+  indexStale?: boolean;
   indexRequestedAt?: number;
   confirmedTotal?: number | null;
   offset: number;
@@ -31,6 +32,7 @@ export interface RawPage {
   /** Rows scanned by a server-side filter. */
   scanned?: number;
   /** WHY: recorded evidence rows the result files no longer give; what they held is unknown. */
+  missingOutput?: boolean;
   unreadableRows?: number;
   /** WHY: rows left out only because their timestamp names no zone, so nothing decides whether it lies in the asked range. */
   timeUndecidedRows?: number;

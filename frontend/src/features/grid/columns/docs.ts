@@ -2,8 +2,20 @@ import { DOCS_MATCHED, DOCS_UNMATCHED, fetchDocsPage } from "../../../api/collec
 import type { GridRow } from "../../../contracts/collection";
 import { isRecovered } from "../../../state/evidenceView";
 import type { CollectionDef } from "../types";
-import { baseName, col, fieldStr, formatBytes, joinList, makeRef, makeRow, str, strOrNull } from "./common";
+import {
+  baseName,
+  col,
+  fieldStr,
+  formatBytes,
+  isRecord,
+  joinList,
+  makeRef,
+  makeRow,
+  str,
+  strOrNull,
+} from "./common";
 import { fileNameCell } from "./FileCells";
+import { modifiedTimeOf, modifiedTooltip } from "./files";
 import { mailItemLabel, mailItemTitle } from "./mail";
 
 /** `text_status` of a document (core/doc_text.py) → Korean. */
@@ -18,6 +30,21 @@ export const TEXT_STATUS_LABELS: Readonly<Record<string, string>> = {
   "too-large": "크기 초과",
   error: "추출 오류",
 };
+
+function matchTooltip(row: GridRow): string {
+  const omitted = row.fields.attachments_not_indexed;
+  const matched = row.fields.matched === true;
+  const message = matched ? `키워드 일치: ${fieldStr(row, "keywords")}` : unmatchedText(row);
+  if (!Array.isArray(omitted) || !omitted.length) return message;
+  const reasons = omitted
+    .filter(isRecord)
+    .map((a) => [str(a.name), textStatusLabel(str(a.status)), str(a.reason)].filter(Boolean).join(" · "));
+  return [
+    !matched && message === "키워드 일치 없음" ? "읽은 범위에서 키워드 일치 없음" : message,
+    `미색인 첨부 ${omitted.length}개`,
+    ...reasons,
+  ].join(" · ");
+}
 
 /** WHY: a document without a keyword match is evidence of absence only when read: its text was searched, or it was never read. */
 function unmatchedText(row: GridRow): string {
@@ -79,10 +106,15 @@ export const docsCollection: CollectionDef = {
     ),
   mapRow: (raw, position, ctx) => {
     const path = strOrNull(raw.path);
+    const modified = modifiedTimeOf(raw);
     // `candidates` rows (every document) vs the older `results` list (matches only).
     const list = ctx?.page?.meta?.docs_rows === "candidates" ? "candidates" : "results";
     const own = typeof raw.record_index === "number" ? raw.record_index : raw.candidate_index;
     const index = typeof own === "number" && Number.isInteger(own) && own >= 0 ? own : position;
+    const status = str(raw.text_status);
+    const omitted = Array.isArray(raw.attachments_not_indexed) ? raw.attachments_not_indexed : [];
+    const unread =
+      status === "no-text" ? !!unreadContent(str(raw.text_reason)) : status !== "" && status !== "ok";
     const keywords = Array.isArray(raw.matched_keywords) ? raw.matched_keywords : [];
     const matched =
       typeof raw.matched === "boolean" ? raw.matched : list === "results" || keywords.length > 0;
@@ -91,11 +123,16 @@ export const docsCollection: CollectionDef = {
       {
         title: mailItemTitle(raw) ?? (baseName(path) || `문서 ${index + 1}`),
         sourcePath: path,
+        timestamp: modified.origin === "acquisition-copy" ? null : modified.value,
         artifactType: strOrNull(raw.kind),
       },
       {
+        modifiedAt: modified.value,
+        modifiedOrigin: modified.origin,
+        ...(modified.origin === "zip-entry-local-time" ? { tsZone: "local-unknown" } : {}),
         kind: str(raw.kind),
         ...(isRecovered(path) ? { deletion: "deleted" } : {}),
+        itemKind: str(raw.item_kind),
         namedMail: mailItemTitle(raw) !== null,
         kindLabel: mailItemLabel(raw.item_kind) ?? str(raw.kind),
         keywords: joinList(raw.matched_keywords),
@@ -105,7 +142,9 @@ export const docsCollection: CollectionDef = {
         size:
           typeof raw.size === "number" && !(raw.size === 0 && mailItemTitle(raw) !== null) ? raw.size : null,
         matched,
-        textStatus: str(raw.text_status),
+        textStatus: status,
+        ...(omitted.length ? { attachments_not_indexed: omitted } : {}),
+        ...(unread || raw.encrypted === true || omitted.length ? { coverage: "partial" } : {}),
         textReason: str(raw.text_reason),
         encrypted: raw.encrypted === true,
         // 글자 수 (core/doc_text.DocumentText.as_metadata): what separates a document with
@@ -120,12 +159,14 @@ export const docsCollection: CollectionDef = {
     { ...col.title("이름", 260), render: fileNameCell },
     col.review(),
     col.field("kind", "형식", 80, ["analysis", "compact"], (r) => fieldStr(r, "kindLabel"), {
-      tooltip: (r) => fieldStr(r, "kind"),
+      tooltip: (r) => {
+        const time = modifiedTooltip(r);
+        return [fieldStr(r, "kind"), time ? `수정 시각 · ${time}` : ""].filter(Boolean).join(" · ");
+      },
     }),
     col.field("matched", "일치", 70, ["analysis", "compact"], (r) => r.fields.matched === true, {
       format: (r) => (r.fields.matched === true ? "일치" : "—"),
-      tooltip: (r) =>
-        r.fields.matched === true ? `키워드 일치: ${fieldStr(r, "keywords")}` : unmatchedText(r),
+      tooltip: matchTooltip,
     }),
     col.field("textStatus", "본문", 100, ["analysis", "source"], (r) => fieldStr(r, "textStatus") || null, {
       format: (r) =>

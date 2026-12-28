@@ -43,10 +43,14 @@ export function ActionDialog({ target, onClose }: { target: ActionDialogTarget; 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const baseId = useId();
+  const selected = target.mode === "analyze" ? rowsSelection(target.rows) : null;
+  const unresolved = selected?.unresolved;
   const selection: ActionSelection | null =
-    target.mode === "analyze"
-      ? rowsSelection(target.rows)
-      : relatedSelection(target.row, relation, Math.max(1, minutes) * 60);
+    target.mode === "related"
+      ? relatedSelection(target.row, relation, Math.max(1, minutes) * 60)
+      : unresolved
+        ? null
+        : selected;
   const profile = useQuery({
     queryKey: ["actions.select", target.runId, selection],
     queryFn: ({ signal }) =>
@@ -62,7 +66,9 @@ export function ActionDialog({ target, onClose }: { target: ActionDialogTarget; 
   const applyReason = !selection
     ? target.mode === "related"
       ? relationReason(target.row, relation)
-      : "표시할 수 있는 행이 없습니다"
+      : unresolved
+        ? `선택한 ${target.rows.length}건 중 ${unresolved.length}건의 출처 위치를 확인할 수 없어 일괄 표시를 보류했습니다. ${unresolved.slice(0, 3).join(", ")}`
+        : "표시할 수 있는 행이 없습니다"
     : profile.isPending
       ? "건수를 세는 중입니다"
       : profile.error

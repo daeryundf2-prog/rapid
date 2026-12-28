@@ -465,3 +465,21 @@ describe("condition panel sections", () => {
     expect(new Date(Date.parse(from as string)).toISOString()).toBe("2025-05-30T02:00:00.000Z");
   });
 });
+
+it("keeps exact record filters when saving and reading a condition set", () => {
+  const fields = { browser: ["ie-edge-legacy", "Firefox"], service: ["Slack"] };
+  saveCondition("기록 필드", { ...EMPTY_FILTERS, fields });
+  expect(savedConditions()[0]?.filters.fields).toEqual(fields);
+  expect(normalizeFilters({ fields: { browser: [false, "Edge"], unknown: ["x"] } }).fields).toEqual({
+    browser: ["Edge"],
+  });
+});
+
+it("recovers column-only sets written with an empty legacy name", () => {
+  const columns = [{ col: "path", op: ":", value: "logs" }];
+  localStorage.setItem(
+    "rapidtriage.v2.conditions.saved",
+    JSON.stringify([{ name: "", filters: { columns } }]),
+  );
+  expect(savedConditions()[0]).toMatchObject({ name: expect.stringContaining("logs"), filters: { columns } });
+});

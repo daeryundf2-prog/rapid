@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { recordHighlight } from "../features/grid/columns/artifactSummary/recordHighlight";
 import {
   type ApiError,
   api,
@@ -8,6 +9,7 @@ import {
   downloadFile,
   downloadNameFromDisposition,
   errorMessageFromDetail,
+  parseRecordJson,
   setAuthToken,
 } from "./client";
 
@@ -279,5 +281,28 @@ describe("errorMessageFromDetail Korean fallback (review #17)", () => {
       status: 500,
       message: "요청에 실패했습니다 (HTTP 500)",
     });
+  });
+});
+
+it("retains exact SQLite ids and column values without changing quoted text, floats or safe ids", () => {
+  const text = String.raw`{"rows":[{"rowid":9007199254740992},{"rowid":9007199254740993,"id":-9223372036854775808}],"safe":9007199254740991,"real":1.0000000000000001,"text":"\"9007199254740993\""}`;
+  const page = parseRecordJson(text) as { rows: { rowid: string }[] };
+  expect(page).toEqual({
+    rows: [{ rowid: "9007199254740992" }, { rowid: "9007199254740993", id: "-9223372036854775808" }],
+    safe: Number.MAX_SAFE_INTEGER,
+    real: 1,
+    text: '"9007199254740993"',
+  });
+  expect(recordHighlight({ table: "a", rowid: page.rows[1]?.rowid })).toEqual({
+    table: "a",
+    rowid: "9007199254740993",
+  });
+  expect(recordHighlight({ table: "a", rowid: Number.MAX_SAFE_INTEGER + 1 })).toBeUndefined();
+});
+
+it("preserves only row locators in artifact details", () => {
+  expect(parseRecordJson('{"source_rowid":-9223372036854775808,"ticks":12345678901234560}', false)).toEqual({
+    source_rowid: "-9223372036854775808",
+    ticks: 12345678901234560,
   });
 });

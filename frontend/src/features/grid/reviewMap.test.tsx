@@ -3,9 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReviewMapMark } from "../../api/caseDb";
 import type { CollectionQuery } from "../../contracts/collection";
 import { useAppStore } from "../../state/store";
-import { betweenReviewWrites, trackReviewWrite } from "../review/markVersions";
+import {
+  betweenReviewWrites,
+  currentVersion,
+  rememberReviewMarks,
+  trackReviewWrite,
+} from "../review/markVersions";
 import { COLLECTIONS } from "./columns";
 import { DataGrid } from "./DataGrid";
+import { applyNote, reviewLocatorTarget, reviewTargetOf } from "./reviewActions";
 import {
   buildReviewMap,
   invalidateReviewQueries,
@@ -249,4 +255,84 @@ describe("review map overlay", () => {
     fireEvent.click(retry as HTMLButtonElement);
     await waitFor(() => expect(screen.queryByTestId("grid-review-map-error")).toBeNull());
   });
+});
+
+it("keeps board DB identity separate from its source locator and bookmark file", () => {
+  const board = (raw: Record<string, unknown>) =>
+    COLLECTIONS.review.mapRow(raw, 0, { ref: { id: "review" } });
+  const doc = board({ ...mark({ collection: "docs", target_type: "indexed_document" }), _store: "case-db" });
+  expect(reviewLocatorTarget(doc)).toEqual({ collection: "docs", kind: "", locator: "/candidates/1" });
+  expect(reviewTargetOf(doc)).toEqual({ target_type: "indexed_document", target_id: "12" });
+  const analysis = board({
+    ...mark({
+      collection: "analysis",
+      kind: "job",
+      locator: "/rows/2",
+      target_type: "analysis_row",
+      target_id: "job/2",
+    }),
+    _store: "case-db",
+  });
+  expect(reviewLocatorTarget(analysis)).toEqual({ collection: "analysis", kind: "job", locator: "/rows/2" });
+  expect(reviewTargetOf(analysis)).toEqual({ target_type: "analysis_row", target_id: "job/2" });
+  const bookmark = board({
+    reference: { command: "artifacts", pointer: "/artifacts/4", file: "artifacts_browser.json" },
+  });
+  expect(reviewTargetOf(bookmark)).toEqual({
+    collection: "artifacts",
+    kind: "browser",
+    locator: "/artifacts/4",
+  });
+});
+
+it("links a document result to both visible and hidden candidate versions", () => {
+  const m = mark({
+    collection: "docs",
+    target_type: "indexed_document",
+    locator: "/candidates/7",
+    results_locator: "/results/0",
+    note: "memo",
+    tags: ["work"],
+    version: 3,
+  });
+  const result = COLLECTIONS.docs.mapRow({ path: "x" }, 0, { ref: { id: "docs" } });
+  expect(overlayReview(result, buildReviewMap([m], true))).toMatchObject({
+    reviewStatus: "relevant",
+    tags: ["work"],
+    fields: { note: "memo", markVersion: 3 },
+  });
+  expect(overlayReview(result, buildReviewMap([], true, [m])).fields.markVersion).toBe(3);
+  rememberReviewMarks("aliases", [m], false);
+  expect(currentVersion("aliases", { locator: "docs||/results/0" })).toBe(3);
+});
+
+it("does not infer absence or allow an unchecked note beyond the mark limit", async () => {
+  const calls = installFetch({
+    "/review-map": () => jsonResponse({ marks: [], truncated: true }),
+    "/case-db/ensure": () => jsonResponse({ database: "test", case_id: "test" }),
+    "/review-batch": () => jsonResponse({}),
+  });
+  const { wrapper } = queryWrapper();
+  const { result } = renderHook(() => useReviewMap("cut"), { wrapper });
+  await waitFor(() => expect(result.current.error?.message).toContain("한도"));
+  const row = overlayReview(
+    COLLECTIONS.files.mapRow({ path: "x" }, 0, { ref: { id: "files" } }),
+    result.current.map,
+  );
+  expect(row.fields.reviewUnknown).toBe(true);
+  await applyNote("cut", [row], "first");
+  expect(calls.at(-1)?.body).toMatchObject({ targets: [{ expected_version: 0 }] });
+});
+
+it("invalidates both live review search caches only for the edited run", async () => {
+  const { client } = queryWrapper();
+  const keys = [
+    ["collection", "one", "search", "", "", { keywords: ["review:relevant"] }, "page", 0],
+    ["search-count", "one", "(tag:ok OR note:x)"],
+    ["search-count", "two", "bookmark:true"],
+    ["search-count", "one", "ordinary"],
+  ];
+  for (const key of keys) client.setQueryData(key, {});
+  await invalidateReviewQueries(client, "one");
+  expect(keys.map((k) => client.getQueryState(k)?.isInvalidated)).toEqual([true, true, false, false]);
 });

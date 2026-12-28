@@ -139,6 +139,26 @@ export function errorMessageFromDetail(detail: unknown, status?: number): string
   return text || fallbackErrorMessage(status);
 }
 
+/** Preserve SQLite integer literals before JSON.parse can round two different IDs together.
+ * Consume whole JSON strings and floating-point tokens so their digits are never rewritten. */
+export function parseRecordJson(text: string, tablePage = true): unknown {
+  if (!/\d{16}/.test(text)) return JSON.parse(text);
+  // Outside a SQLite table, only change the type of SQLite locator fields.
+  const tokens =
+    /("(?:rowid|source_rowid|source_row_id)"\s*:\s*)?(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|"(?:[^"\\]|\\.)*"/g;
+  const exact = text.replace(tokens, (token, key: string | undefined, literal: string | undefined) => {
+    if (
+      !literal ||
+      (!tablePage && !key) ||
+      !/^-?\d{16,}$/.test(literal) ||
+      Number.isSafeInteger(Number(literal))
+    )
+      return token;
+    return (key ?? "") + JSON.stringify(literal);
+  });
+  return JSON.parse(exact);
+}
+
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = authToken();
   const response = await fetch(path, {
@@ -156,6 +176,12 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   }
   const contentType = response.headers.get("content-type") || "";
   const hasJson = response.status !== 204 && contentType.includes("application/json");
+  const tablePage = /\/source-sqlite-table(?:\?|$)/.test(path);
+  if (
+    hasJson &&
+    (tablePage || /\/(?:artifacts|timeline|search(?:\/query)?|analyses\/[^/]+\/rows)(?:\?|$)/.test(path))
+  )
+    return parseRecordJson(await response.text(), tablePage) as T;
   return (hasJson ? response.json() : response.text()) as Promise<T>;
 }
 

@@ -4,6 +4,7 @@
  * wrapped and the UI simply shows nothing to recall.
  */
 
+import { hasRecordFields, RECORD_FIELD_KEYS, type RecordFieldFilters } from "../../contracts/collection";
 import { normalizeContent, normalizeHours, normalizeWeekdays, parseGeo } from "./conditionValues";
 import { EMPTY_FILTERS, type FilterState, filtersEqual } from "./filterModel";
 
@@ -21,6 +22,7 @@ export interface SavedCondition {
   name: string;
   filters: FilterState;
   savedAt: string;
+  columnScope?: string;
 }
 
 function read<T>(key: string, guard: (value: unknown) => value is T): T | null {
@@ -79,6 +81,12 @@ export function normalizeFilters(raw: unknown): FilterState {
       typeof c.op === "string" &&
       typeof c.value === "string",
   );
+  const fields: RecordFieldFilters = {};
+  if (isRecordValue(src.fields))
+    for (const key of RECORD_FIELD_KEYS) {
+      const values = stringList(src.fields[key]);
+      if (values.length) fields[key] = values;
+    }
   const grade =
     src.flagGrade === "A" || src.flagGrade === "B" || src.flagGrade === "C" ? src.flagGrade : undefined;
   const flags = stringList(src.flags);
@@ -99,6 +107,7 @@ export function normalizeFilters(raw: unknown): FilterState {
     path: text(src.path) ?? "",
     ...(src.notes === true ? { notes: true } : {}),
     columns,
+    ...(hasRecordFields(fields) ? { fields } : {}),
     ...(flags.length ? { flags } : {}),
     ...(grade ? { flagGrade: grade } : {}),
     // Row conditions (r4 §2.3): saved condition sets carry them too.
@@ -113,17 +122,28 @@ export function normalizeFilters(raw: unknown): FilterState {
   };
 }
 
+function columnName(filters: FilterState): string {
+  return filters.columns
+    .map((c) => `${c.col} ${c.op} ${c.value}`)
+    .join(" · ")
+    .slice(0, 80);
+}
+
 function savedList(value: unknown): SavedCondition[] {
   if (!Array.isArray(value)) return [];
   const out: SavedCondition[] = [];
   const names = new Set<string>();
   for (const entry of value) {
-    if (!isRecordValue(entry) || typeof entry.name !== "string" || !entry.name || names.has(entry.name))
-      continue;
-    names.add(entry.name);
+    if (!isRecordValue(entry) || typeof entry.name !== "string") continue;
+    const filters = normalizeFilters(entry.filters);
+    // Old profiles wrote column-only conditions with an empty chip label.
+    const name = entry.name || columnName(filters);
+    if (!name || names.has(name)) continue;
+    names.add(name);
     out.push({
-      name: entry.name,
-      filters: normalizeFilters(entry.filters),
+      name,
+      filters,
+      ...(typeof entry.columnScope === "string" ? { columnScope: entry.columnScope } : {}),
       savedAt: typeof entry.savedAt === "string" ? entry.savedAt : "",
     });
   }
@@ -158,13 +178,18 @@ export function savedConditions(): SavedCondition[] {
  * Save a condition set. The same conditions replace their older entry; another set with the same
  * name gets " (2)", " (3)" … so names (the list keys, the delete target) stay unique.
  */
-export function saveCondition(name: string, filters: FilterState): SavedCondition[] {
-  const rest = savedConditions().filter((s) => !filtersEqual(s.filters, filters));
+export function saveCondition(name: string, filters: FilterState, columnScope?: string): SavedCondition[] {
+  if (!filters.columns.length) columnScope = undefined;
+  const rest = savedConditions().filter(
+    (s) => s.columnScope !== columnScope || !filtersEqual(s.filters, filters),
+  );
   const taken = new Set(rest.map((s) => s.name));
-  let unique = name;
-  for (let n = 2; taken.has(unique); n++) unique = `${name} (${n})`;
+  const base = name || columnName(filters);
+  let unique = base;
+  for (let n = 2; taken.has(unique); n++) unique = `${base} (${n})`;
   const entry: SavedCondition = {
     name: unique,
+    ...(columnScope ? { columnScope } : {}),
     filters: normalizeFilters(filters),
     savedAt: new Date().toISOString(),
   };

@@ -32,6 +32,7 @@ export function viewerActions({
 }: ViewerActionsInput): Omit<ViewerController, HistoryActions> {
   return {
     getTarget: () => target,
+    getRow: () => row,
     openOriginal: async () => {
       if (!target?.sourcePath) return;
       try {

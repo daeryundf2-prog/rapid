@@ -6,6 +6,7 @@ import {
   type SqliteSidecarStateProfile,
   type SqliteWalPreview,
 } from "../../../api/viewer";
+import { sqliteRowId } from "../../grid/columns/artifactSummary/recordHighlight";
 import { errorText, useAsync } from "../useAsync";
 import { ViewerSkeleton } from "../ViewerSkeleton";
 
@@ -145,12 +146,14 @@ function WalBanner({
 interface SqliteViewProps {
   runId: string;
   preview: SourcePreview;
-  highlight?: { table?: string; rowid?: number };
+  highlight?: { table?: string; rowid?: number | string };
   /** A record row: say when its own row cannot be located instead of implying the shown rows are it. */
   record?: boolean;
 }
 
 export function SqliteView({ runId, preview, highlight, record }: SqliteViewProps) {
+  const id = sqliteRowId(highlight?.rowid);
+  const sameRow = (rowid: unknown) => id !== undefined && String(sqliteRowId(rowid)) === String(id);
   const sqlite = preview.sqlite || {};
   const tables = sqlite.tables || [];
   const hiddenTables = Math.max(0, (sqlite.table_count ?? tables.length) - tables.length);
@@ -231,10 +234,12 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
             table === locatedTable &&
             highlight?.rowid !== undefined &&
             page.status === "ok" &&
-            !page.data.rows.some((row) => String(row.rowid) === String(highlight.rowid)) ? (
+            !page.data.rows.some((row) => sameRow(row.rowid)) ? (
               <p className="viewer-warning" role="note" data-testid="sqlite-record-unlocated">
-                선택한 행(rowid {highlight.rowid})은 이 페이지에 없습니다. 행 위치를 확인하지 못했으니 아래
-                행을 선택한 레코드로 보지 마세요.
+                {id === undefined
+                  ? "선택한 행의 식별자가 정확하지 않습니다."
+                  : `선택한 행(rowid ${id})은 이 페이지에 없습니다.`}{" "}
+                행 위치를 확인하지 못했으니 아래 행을 선택한 레코드로 보지 마세요.
               </p>
             ) : null}
             {page.status === "loading" ? <ViewerSkeleton label="행을 불러오는 중…" shape="table" /> : null}
@@ -266,9 +271,7 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
                     <tbody>
                       {page.data.rows.map((row) => {
                         const isTarget =
-                          highlight?.rowid !== undefined &&
-                          table === highlight.table &&
-                          String(row.rowid) === String(highlight.rowid);
+                          highlight?.rowid !== undefined && table === highlight.table && sameRow(row.rowid);
                         return (
                           <tr
                             key={`${row.row_number}-${row.rowid}`}

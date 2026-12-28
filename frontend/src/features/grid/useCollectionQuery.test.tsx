@@ -591,3 +591,29 @@ describe("useCollectionQuery optimistic overlay lifecycle", () => {
     expect(result.current.getRow(0)?.tags).toContain("긴급");
   });
 });
+
+it("keeps the last readable row reachable after a short, damaged artifact window", async () => {
+  installFetch({
+    "/artifacts": (url) => {
+      const next = url.searchParams.get("offset") === String(PAGE_SIZE);
+      return jsonResponse({
+        artifacts: {
+          browser: {
+            record_count: PAGE_SIZE + 1,
+            artifacts: [{ record_index: next ? PAGE_SIZE : 0, artifact_type: "browser-history", path: "x" }],
+            pagination: { unreadable_rows: next ? 0 : PAGE_SIZE - 1 },
+          },
+          email: { records_status: "missing-output" },
+        },
+      });
+    },
+  });
+  const { wrapper } = queryWrapper();
+  const query: CollectionQuery = { ref: { id: "artifacts" }, offset: 0, limit: PAGE_SIZE };
+  const { result } = renderHook(() => useCollectionQuery(query, { runId: "mixed-damage" }), { wrapper });
+  await waitFor(() => expect(result.current.canLoadMore).toBe(true));
+  act(() => result.current.loadMore());
+  await waitFor(() => expect(result.current.loadedCount).toBe(2));
+  expect(result.current.result.exact).toBe(false);
+  expect(result.current.getRow(1)?.ref.locator).toBe(`/artifacts/${PAGE_SIZE}`);
+});
