@@ -933,3 +933,6 @@ class ExportRegressionTests(unittest.TestCase):
 
     def test_odf_keywords(self):
         self.assertEqual(self.odf()["normalized_metadata"]["keywords"], "tea; coffee")
+
+    def test_odf_image_is_not_macro(self):
+        self.assertFalse(self.odf()["macro_profile"]["macro_present"])
