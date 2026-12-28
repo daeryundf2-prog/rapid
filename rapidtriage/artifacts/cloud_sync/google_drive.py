@@ -354,9 +354,11 @@ def drivefs_mirror(collector: CloudSyncCollector, instance: ClientInstance, path
         instance.unparsed.append(f"{path.name}/{table}: 파일 이름 열 없음")
         return []
     rows: list[ArtifactRecord] = []
-    for rowid, cells in select_cells(connection, table, col, MAX_FILE_ROWS_PER_SOURCE + 1):
-        if len(rows) >= MAX_FILE_ROWS_PER_SOURCE:
-            instance.unparsed.append(f"{path.name}/{table}: 파일 행 상한 {MAX_FILE_ROWS_PER_SOURCE:,}건에서 중단")
+    where = f" WHERE {quote_sqlite_identifier(col['folder'])} IS NOT 1" if col["folder"] else ""
+    candidates = select_cells(connection, table, col, MAX_FILE_ROWS_PER_SOURCE + 1, where=where)
+    for index, (rowid, cells) in enumerate(candidates):
+        if index >= MAX_FILE_ROWS_PER_SOURCE:
+            instance.unparsed.append(f"{path.name}/{table}: 후보 행 상한 {MAX_FILE_ROWS_PER_SOURCE:,}건에서 중단")
             break
         if as_flag(cells["folder"]):
             continue
@@ -419,9 +421,11 @@ def backup_sync_snapshot(collector: CloudSyncCollector, instance: ClientInstance
         names = item_names(connection, table, col["id"], col["name"])
     rows: list[ArtifactRecord] = []
     chains: ChainCache = {}
-    for rowid, cells in select_cells(connection, table, col, MAX_FILE_ROWS_PER_SOURCE + 1):
-        if len(rows) >= MAX_FILE_ROWS_PER_SOURCE:
-            instance.unparsed.append(f"{path.name}/{table}: 파일 행 상한 {MAX_FILE_ROWS_PER_SOURCE:,}건에서 중단")
+    where = f" WHERE {quote_sqlite_identifier(col['type'])} IS NOT 0" if col["type"] else ""
+    candidates = select_cells(connection, table, col, MAX_FILE_ROWS_PER_SOURCE + 1, where=where)
+    for index, (rowid, cells) in enumerate(candidates):
+        if index >= MAX_FILE_ROWS_PER_SOURCE:
+            instance.unparsed.append(f"{path.name}/{table}: 후보 행 상한 {MAX_FILE_ROWS_PER_SOURCE:,}건에서 중단")
             break
         if as_int(cells["type"]) == 0:
             continue  # doc_type 0 = folder in Backup and Sync snapshots

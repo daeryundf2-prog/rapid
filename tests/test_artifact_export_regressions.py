@@ -526,3 +526,13 @@ class ExportRegressionTests(unittest.TestCase):
         self.assertEqual(
             rows[0].details["local_modified_at"], "2025-06-15T15:06:40+00:00"
         )
+
+    def test_mirror_folder_cap(self):
+        from unittest.mock import patch
+
+        with patch(
+            "rapidtriage.artifacts.cloud_sync.google_drive.MAX_FILE_ROWS_PER_SOURCE", 2
+        ):
+            rows, unparsed = self.mirror()
+            self.assertEqual([row.details["file_name"] for row in rows], ["morning", "evening"])
+            self.assertFalse(unparsed)
