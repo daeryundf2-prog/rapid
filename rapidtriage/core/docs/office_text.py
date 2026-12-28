@@ -252,6 +252,8 @@ def _office_runs(node: ET.Element) -> list[_OfficeRun]:
         match tag:
             case "t" | "delText":
                 text = child.text or ""
+            case "noBreakHyphen":
+                text = "\u2011"
             case "tab":
                 text = "\t"
             case "br" | "cr":
@@ -307,9 +309,13 @@ def _docx_field_instructions(root: ET.Element) -> Iterator[str]:
         tag = node.tag.rsplit("}", 1)[-1]
         instruction = tag in {"instrText", "delInstrText"}
         # WHY: active and tracked-deleted field codes are separate evidence spans.
-        if parts and (tag in {"fldChar", "del", "p", "t", "delText", "tab", "br", "cr"} or (instruction and tag != previous)):
+        if parts and (tag in {"fldChar", "fldSimple", "noBreakHyphen", "del", "p", "t", "delText", "tab", "br", "cr"} or (instruction and tag != previous)):
             yield "".join(parts)
             parts.clear()
+        if tag == "fldSimple":
+            for key, value in node.attrib.items():
+                if key.rsplit("}", 1)[-1] == "instr" and value.strip():
+                    yield value
         if instruction and node.text:
             parts.append(node.text)
             previous = tag
