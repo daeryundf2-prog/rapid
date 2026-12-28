@@ -402,7 +402,7 @@ The decoded PC disk matched the published media MD5 `a49d1254c873808c58e6f1bcd60
 
 The Rapid run used commit `4a538c439` on Windows 11 with Python 3.11.0. The reference side used Python 3.11.9 and Sleuth Kit 4.15.0 for Windows. Its archive has SHA-256 `c2ebab8105b893d97bd8ce35b88e01985e2a106efc97f03adf95840a631b20ce` and a valid release signature. The reference parsers were regipy 6.6.0, python-registry 1.3.1, python-evtx 0.8.1, LnkParse3 1.7.0, olefile 0.47, windowsprefetch 4.0.3, dissect.esedb 3.18, dissect.ntfs 3.16, libfwsi-python 20260522 and libfwps-python 20260522. They need their own environment, which also needs Rapid's dependencies. dissect.ntfs is AGPL-licensed and was used for measurement only. Rapid does not include it.
 
-Replace the paths. `WORK` receives listings, exported files and per-row reports and must be outside the repository. The run took 8,800 seconds on a disk shared with other jobs. `public-nist-leakage-answers.py` reads the document text from the case database, so a run for that script leaves out `--no-case-db`.
+Replace the paths. `WORK` receives listings, exported files and per-row reports and must be outside the repository. The run took 8,800 seconds on a disk shared with other jobs.
 
 ```powershell
 python -m rapidtriage run "$IMAGES\cfreds_2015_data_leakage_pc.E01" --mode fraud --read-only --no-case-db `
@@ -487,28 +487,59 @@ A second event log comparison checked the payload fields of the Security and Sys
 
 ### Windows 7 published answers
 
-The answers were turned into 274 items. An item is found when a row carries the published values, and wrong when a row for the same object carries another value. Program execution must match in time and count.
+`scripts/public-nist-leakage-answers.py` compares a run of the PC image with the values printed in the answers. For each item it compares every published value that a row of the run can hold: times, paths, counts, versions, sender, recipient, subject, folder and attachment. An item is found when one row holds all of them. It is wrong when there are rows for the same object, but none holds all values, or when a second row contradicts an answer about a single object, such as an account or a Prefetch file. It is missing when there is no row. Times may differ by up to two seconds; four of the found ones differ by more than one. A program is found when its name begins with the published one. A second recipient of a mail, or text after the published one, is not noticed.
 
-| Published answer | Items | Found | Missing | Wrong |
-| --- | ---: | ---: | ---: | ---: |
-| System, accounts and network | 11 | 11 | 0 | 0 |
-| USB devices and installed programs | 14 | 14 | 0 | 0 |
-| Browser searches and pages, Explorer search | 57 | 57 | 0 | 0 |
-| Mail account | 1 | 1 | 0 | 0 |
-| Mail messages in the OST file | 12 | 0 | 12 | 0 |
-| Mail messages found only in Windows.edb | 4 | 0 | 4 | 0 |
-| Execution in Prefetch and UserAssist | 30 | 30 | 0 | 0 |
-| Execution in ShimCache | 11 | 0 | 11 | 0 |
-| Logon, power and CD burning events | 39 | 39 | 0 | 0 |
-| Folders and files opened | 26 | 26 | 0 | 0 |
-| Renamed files in $UsnJrnl | 48 | 0 | 48 | 0 |
-| Deleted Recycle Bin files recovered | 14 | 14 | 0 | 0 |
-| Volume shadow copy | 1 | 1 | 0 | 0 |
-| Google Drive log as parsed rows | 3 | 0 | 3 | 0 |
-| Google Drive log by document search | 3 | 3 | 0 | 0 |
-| **Total** | **274** | **196** | **78** | **0** |
+The table is the score of a full run of 25 December 2026. The files of that run do not name its commit.
 
-The OST messages need the external program `pffexport` or `readpst`, which was not installed. The answer document prints event ID 113 for CD burning. The log holds ID 133 at the four published times, so the script checks for 133. The items and their UTC conversion were written for this project and have not been reviewed by NIST.
+| Published answer | Question | Items | Found | Missing | Wrong | Disputed |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Image hashes | 1 | 1 | 1 | 0 | 0 | 0 |
+| Partitions | 2 | 2 | 0 | 0 | 2 | 2 |
+| System | 3, 4, 5, 8, 9, 13 | 6 | 6 | 0 | 0 | 0 |
+| Accounts | 6, 7 | 5 | 4 | 0 | 1 | 1 |
+| Installed programs | 10 | 9 | 7 | 0 | 2 | 2 |
+| USB devices | 22 | 5 | 5 | 0 | 0 | 0 |
+| Network drive | 24 | 2 | 2 | 0 | 0 | 0 |
+| Windows Search | 42 | 2 | 2 | 0 | 0 | 0 |
+| Volume shadow copy | 47, 50 | 2 | 2 | 0 | 0 | 0 |
+| Execution, Prefetch | 11 | 17 | 17 | 0 | 0 | 0 |
+| Execution, UserAssist | 11 | 16 | 16 | 0 | 0 | 0 |
+| Execution, ShimCache | 11 | 11 | 10 | 0 | 1 | 1 |
+| Execution, MuiCache | 11 | 3 | 2 | 1 | 0 | 1 |
+| Logon and power events | 12 | 36 | 35 | 1 | 0 | 1 |
+| CD burning, event log | 33 | 4 | 0 | 0 | 4 | 4 |
+| CD burning, $UsnJrnl | 33 | 4 | 0 | 4 | 0 | 0 |
+| CD burning, registry | 33 | 1 | 1 | 0 | 0 | 0 |
+| Browser history paths | 14 | 11 | 11 | 0 | 0 | 0 |
+| Browser pages | 15 | 74 | 71 | 1 | 2 | 3 |
+| Browser searches | 16 | 28 | 27 | 1 | 0 | 1 |
+| Explorer search | 17 | 1 | 1 | 0 | 0 | 0 |
+| Pages in Windows.edb | 44 | 46 | 46 | 0 | 0 | 0 |
+| Mail account | 19, 20 | 2 | 1 | 0 | 1 | 1 |
+| Mail messages in the OST | 21 | 12 | 11 | 1 | 0 | 0 |
+| Mail messages in Windows.edb | 45 | 16 | 15 | 0 | 1 | 1 |
+| Renamed files ($UsnJrnl) | 23 | 48 | 48 | 0 | 0 | 0 |
+| Folders opened (ShellBags) | 25, 26, 27 | 23 | 17 | 0 | 6 | 0 |
+| Files opened (LNK, jump lists, Office) | 26, 27, 28, 35 | 22 | 21 | 0 | 1 | 1 |
+| Files staged for the CD | 34 | 17 | 0 | 17 | 0 | 0 |
+| Resignation letter | 36, 37 | 4 | 3 | 1 | 0 | 0 |
+| Thumbnail cache files | 38 | 4 | 3 | 1 | 0 | 1 |
+| Sticky Notes | 40, 41 | 2 | 2 | 0 | 0 | 0 |
+| Kinds of data in Windows.edb | 43 | 2 | 2 | 0 | 0 | 0 |
+| Desktop files in Windows.edb | 46 | 23 | 23 | 0 | 0 | 0 |
+| Recycle Bin | 51 | 14 | 14 | 0 | 0 | 0 |
+| Wiped and deleted files ($UsnJrnl) | 52 | 12 | 8 | 4 | 0 | 0 |
+| Cloud service traces | 29 | 9 | 3 | 2 | 4 | 4 |
+| Google Drive log | 30, 31, 52 | 8 | 4 | 2 | 2 | 2 |
+| **Total** | | 504 | 441 | 36 | 27 | 26 |
+| not compared: 379 published values (questions 1, 6, 9, 11, 13, 15, 16, 18, 21, 23, 32, 33, 34, 37, 39, 43, 45, 48, 49, 52, 53, 54, 55, 56, 57, 58) | | | | | | |
+
+- **Disputed:** the published text has a slip or differs from the evidence. The published value stays the expected one and the item fails. The script prints the evidence and the reason for each. Examples are event ID 113 for CD burning where the log holds 133, event 4637 for 4634, and the swapped modified times of the two Google Drive files.
+- **Missing:** most of it is the change journal. The default run delivers the renames of user files and the first 5,000 other records, so it has no row for the 17 files staged for the CD, the temporary files of the four burns, and four wiped or deleted files. Also missing are the `$FILE_NAME` times of one document, the mail `It's me` in the free space of the OST, and the deletion of two Google Drive databases.
+- **Wrong and not disputed:** six ShellBags times. The answers print the last write of the parent key as the time of the folder. The row of the folder has the last write of its own key.
+- **Not compared:** the script counts the published values that no row can hold, or that repeat another item, and prints the reason for each question.
+
+An earlier version of the script scored 274 items and gave 196 found and 78 missing for commit `4a538c439`, and 274 found for later runs. It did not compare the times of visits, mails, renames, deleted files and folders, nor the sender and recipient of a mail, so these scores cannot be compared with the table. The items were written for this project and have not been reviewed by NIST.
 
 ### Windows 7 removable media
 
@@ -524,7 +555,7 @@ The disk has no SRUM database, BAM entries or Amcache hive, so this round says n
 
 ### Changed after round three
 
-The tables above describe commit `4a538c439`. A full run of 24 December 2026 found all 274 items, with none missing or wrong. That number does not measure how well Rapid reads an unknown disk: the gaps were closed while the same published answers were used to check them. These gaps were closed:
+The tables above describe commit `4a538c439`, except the one for the published answers. The score there does not measure how well Rapid reads an unknown disk: gaps were closed while the same published answers were used to check them. These gaps were closed:
 
 - Bytes behind the point a file was written to are zeros now, and named streams up to 1 MB are extracted.
 - The ShimCache of Windows 7 is decoded.
