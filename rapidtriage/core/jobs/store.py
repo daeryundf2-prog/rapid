@@ -34,8 +34,10 @@ from ..run.plan import (
 )
 from ..run.progress import load_run_progress_view
 from ..run_summary_file import (
+    OUTPUTS_LEFT_OUT,
     confine_imported_output_dir,
     imported_run_id,
+    leave_out_outside_outputs,
     read_run_summary_bytes,
 )
 from .execution import (
@@ -45,7 +47,6 @@ from .execution import (
     persist_step_message,
     poke_run_control,
     progress_belongs_to_job,
-    unfinished_later_plan,
 )
 from .jsonl_log import append_jsonl, read_jsonl
 from .output_cache import (
@@ -346,6 +347,8 @@ class RunJobStore:
         if not isinstance(outputs, Mapping):
             raise RuntimeError("run summary does not include outputs")
         if output_name not in outputs:
+            if output_name in (job.summary.get(OUTPUTS_LEFT_OUT) or ()):  # type: ignore[operator]
+                raise PermissionError(f"run output is outside output_dir: {output_name}")
             raise KeyError(output_name)
         output_path = Path(str(outputs[output_name])).expanduser().resolve()
         output_dir = confined_run_output_dir(job)
@@ -409,10 +412,7 @@ class RunJobStore:
         # WHY: the summary's output_dir and outputs are bytes of an imported artifact, not authority; served
         # files are confined to the folder the summary file was read from (already checked against the roots).
         output_dir_replaced = confine_imported_output_dir(summary, summary_path.parent)
-
-        unfinished_plan = unfinished_later_plan(summary, summary_path.parent)
-        if unfinished_plan is not None:
-            summary["plan"] = unfinished_plan
+        leave_out_outside_outputs(summary, follow_links=True)
 
         run_id = imported_run_id(str(summary_path.resolve()))
         request = _imported_run_request(summary)

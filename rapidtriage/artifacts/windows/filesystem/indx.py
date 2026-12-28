@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import datetime as dt
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ....core.ntfs_indx import ARTIFACT_TYPE_ALLOCATED as ARTIFACT_TYPE_INDX_ALLOCATED
 from ....core.ntfs_indx import ARTIFACT_TYPE_SLACK as ARTIFACT_TYPE_INDX_SLACK
@@ -261,7 +261,7 @@ def build_indx_inventory_record(
         "artifact_family": "indx",
         "index_directory": directory_name,
         "size": stat_result.st_size,
-        "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
+        **file_modified(path, stat_result).fields("modified_at"),
         **scan.summary(),
         "deleted_name_count": len(deleted_rows),
         "deleted_name_samples": [str(row.get("file_name") or "") for row in deleted_rows[:50]],

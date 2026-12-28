@@ -33,6 +33,7 @@ NO_VOLUME_KO = "색인이 원래 위치에 있지 않아 볼륨을 알 수 없�
 OLD_WINDOWS_KO = "이전 Windows(Windows.old)의 색인이라 파일이 새 위치로 옮겨졌을 수 있음"
 PARTIAL_KO = "볼륨 전체가 아니라 일부 파일만 모은 증거"
 CUT_EXTRACTION_KO = "이미지 추출이 파일 수 상한이나 디스크 공간에 걸려 끝까지 되지 않음"
+INCOMPLETE_IMAGE_KO = "이미지 조각이 빠지거나 잘려 볼륨 전체를 읽지 못함"
 UNCOUNTED_EXTRACTION_KO = "이미지 추출 기록에 빠진 파일 수가 없어 알 수 없음"
 NO_EMPTY_FOLDERS_KO = "추출한 증거에는 빈 폴더가 남지 않음"
 NO_PROFILE_KO = "사용자 폴더나 최상위 폴더 전체가 복사되지 않은 증거"
@@ -74,7 +75,9 @@ class EvidenceTree:
     def _describe_volume(self, root: Path, extraction: Mapping[str, object] | None) -> None:
         if extraction is not None:
             stats = extraction.get("native_extraction_stats")
-            if not isinstance(stats, Mapping):
+            if extraction.get("image_parts_problem"):
+                self.unknown_ko = INCOMPLETE_IMAGE_KO
+            elif not isinstance(stats, Mapping):
                 self.unknown_ko = UNCOUNTED_EXTRACTION_KO
             elif any(stats.get(key) for key in ("truncated", "disk_space_skips", "depth_skips", "refused_reads")):
                 self.unknown_ko = CUT_EXTRACTION_KO

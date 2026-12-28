@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import json
 from collections.abc import Mapping
 from pathlib import Path
 
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ....core.ntfs_set_back import SetBack
 from ....core.recovery import (
@@ -110,7 +110,7 @@ def build_mft_inventory_record(
             "source_format": "ntfs-mft",
             "source_hashes": dict(resolved_source_hashes),
             "size": stat_result.st_size,
-            "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
+            **file_modified(path, stat_result).fields("modified_at"),
             "scan_bytes": len(blob),
             "scan_truncated": scan_truncated or record_limit_reached,
             "native_record_count": len(mft_records),

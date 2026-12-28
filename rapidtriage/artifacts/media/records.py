@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ...core import mediascan_engine
 from ...core.collector_errors import REASON_CUT
+from ...core.files.recorded_times import file_modified
 from ...core.hash_cache import compute_hashes_cached
 from ...core.image_io import IMAGE_MAX_SOURCE_BYTES
 from ...core.models import ArtifactRecord
@@ -104,7 +105,7 @@ def build_media_av_record(
         "media_kind": media_kind,
         "hashes": hashes if hashes is not None else source_hashes(resolved),
         # Host mtime of the acquired copy, not an artifact event (never a timeline time).
-        "source_file_mtime": iso_utc_from_epoch(stat_result.st_mtime),
+        **file_modified(resolved, stat_result).fields("source_file_mtime"),
         "parser_confidence": 0.62,
         "parser_confidence_basis": "extension and bounded transcript sidecar inventory",
         "coverage_status": "media-file-inventory",
@@ -310,7 +311,7 @@ def build_image_record(
         "entry_name": resolved.name,
         "hashes": hashes,
         # Host mtime of the acquired copy, not an artifact event (never a timeline time).
-        "source_file_mtime": iso_utc_from_epoch(stat_result.st_mtime),
+        **file_modified(resolved, stat_result).fields("source_file_mtime"),
         "parser_confidence": 0.72,
         "parser_confidence_basis": "content signature, native container/EXIF parse, bounded decoder/OCR sidecar validation",
         "commercial_grade_ready": False,

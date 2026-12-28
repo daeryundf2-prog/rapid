@@ -19,7 +19,11 @@ from functools import lru_cache
 from typing import NamedTuple
 
 from ..evidence_text import stored_path
-from .helpers import SHARED_DETAILS_KEY, normalize_path_for_db, stable_payload_sha256
+from .helpers import (
+    SHARED_DETAILS_KEY,
+    normalize_path_for_db,
+    stable_payload_sha256,
+)
 from .row_fields import (
     DERIVED_BLOCKS,
     DERIVED_LABELS,
@@ -361,8 +365,8 @@ def _follow_reread_rows(
     Followed: a row and the only row of the same output, type and path that agrees with it in every evidence value both
     record, when they share a name or a record number, and a time if both record times. A row about the file itself, which
     records no name, is followed when it is the only one of its type for the file in both imports.
-    May differ: values only one of them records, values the older parser could not decode, and what the program derives,
-    counts or states about the row (``_DERIVED_NAME``).
+    May differ: values only one of them records, values the older parser could not decode, what the program derives,
+    counts or states about the row (``_DERIVED_NAME``), and in a row about the file itself the time of that file.
     Not followed: a row with another corrected evidence value, a row with a second candidate on either side, and a row of
     a file with more than ``REREAD_GROUP_ROWS_MAX`` rows. The position of a row in its file never decides."""
     wanted = {
@@ -379,4 +383,34 @@ def _follow_reread_rows(
         if rows <= REREAD_GROUP_ROWS_MAX and list(before[other]) == [row_id]:
             if _same_record(wanted[row_id], record, only_rows=rows == 1):
                 found[row_id] = other
+    rest = {record.group: row_id for row_id, record in wanted.items() if row_id not in found}
+    return {**found, **_follow_rows_with_file_times(connection, rest, wanted, previous, current, artifact_types)}
+
+
+def _follow_rows_with_file_times(
+    connection: sqlite3.Connection, groups: Mapping[_Group, int], wanted: Mapping[int, _Record], previous: int, current: int,
+    artifact_types: set[str],
+) -> dict[int, int]:
+    """Rows that are the only one of their type for a file in both imports and differ in the time of that file alone.
+
+    WHY: provenance: versions before 2026-12-27 gave the time of the extracted copy, or that of a FAT volume as UTC."""
+    if not groups:
+        return {}
+
+    def only_rows(source_id: int) -> dict[_Group, tuple[int, _Record]]:
+        rows = [(int(row["id"]), record) for row in _rows(connection, "artifact", source_id, artifact_types) if (record := _record(row, groups))]
+        count = Counter(record.group for _row_id, record in rows)
+        return {record.group: (row_id, record) for row_id, record in rows if count[record.group] == 1}
+
+    before, after = only_rows(previous), only_rows(current)
+    file_time = "SELECT modified_at FROM file_record WHERE evidence_source_id = ? AND normalized_path = ?"
+    found: dict[int, int] = {}
+    for group, row_id in groups.items():
+        old, new = before.get(group), after.get(group)
+        if old is None or new is None or old[1].title != new[1].title:
+            continue
+        file = connection.execute(file_time, (current, normalize_path_for_db(group[2]))).fetchone()
+        own = {field for field, value in new[1].values.items() if file is not None and value and value == file[0]}
+        if own and _agree({field: value for field, value in old[1].values.items() if field not in own}, new[1].values):
+            found[row_id] = new[0]
     return found

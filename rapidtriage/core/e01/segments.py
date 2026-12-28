@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from pathlib import Path
 
 from ..audit import compute_sha256
 from ..e01_native.media import is_ewf_file
 from ..ewf_chunks import acquisition_error_facts
+from ..image_parts import (
+    QUICK_LOOK_SECTIONS,
+    ewf_image_parts,
+    ewf_segment_end,
+    ewf_segment_number,
+)
 from .contract import (
     DIRECT_IMAGE_HASH_LIMIT_BYTES,
     E01_SUFFIXES,
@@ -20,28 +25,13 @@ try:
 except ImportError:  # pragma: no cover - environment dependent
     pyewf = None
 
-# WHY: an EWF file format 1 section list runs forward from the start: about 1 TB of evidence in one segment file.
-_PROFILE_SECTIONS = 6000
-
 
 def is_e01_path(path: Path) -> bool:
     return path.suffix.lower() in E01_SUFFIXES
 
 
-def ewf_segment_number(path: Path) -> int | None:
-    """1-based number in the EWF naming scheme, by extension alone: .E01 to .E99, then .EAA to .EZZ, .FAA to
-    .ZZZ; .Ex01 to .Ex99, then .ExAA to .EzZZ. A number over 99 also fits other extensions (.EXE, .TXT)."""
-    suffix = path.suffix
-    if match := re.fullmatch(r"\.Ex?(\d{2})", suffix, flags=re.IGNORECASE | re.ASCII):
-        return int(match.group(1))
-    for pattern, first in ((r"\.([E-Z])([A-Z])([A-Z])", "E"), (r"\.E([X-Z])([A-Z])([A-Z])", "X")):
-        if match := re.fullmatch(pattern, suffix.upper(), flags=re.ASCII):
-            lead, high, low = (ord(letter) for letter in match.groups())
-            return 100 + (lead - ord(first)) * 676 + (high - ord("A")) * 26 + low - ord("A")
-    return None
-
-
 def discover_e01_segments(source_path: Path) -> list[Path]:
+    """Every file of the E01 or Ex01 image; :func:`ewf_image_parts` says which of them can be read."""
     if ewf_segment_number(source_path) is None:
         return [source_path]
     # WHY: EWF: .E01 and .Ex01 sets can share a folder; the length of the extension tells the two schemes apart.
@@ -57,31 +47,12 @@ def discover_e01_segments(source_path: Path) -> list[Path]:
     return sorted(candidates or [source_path], key=lambda path: candidates.get(path, 0))
 
 
-def _expects_next_segment(path: Path) -> bool:
-    """Whether an EWF version 1 segment ends with the section descriptor (76 bytes) of a ``next`` section."""
-    try:
-        with path.open("rb") as handle:
-            end = handle.seek(0, 2)
-            handle.seek(max(end - 76, 0))
-            return handle.read(5) == b"next\0"
-    except OSError:
-        return False
-
-
 def build_e01_segment_set_profile(source_path: Path) -> dict[str, object]:
     segments = discover_e01_segments(source_path)
     numbers = [number for path in segments if (number := ewf_segment_number(path)) is not None]
-    warnings: list[str] = []
-    if numbers:
-        expected = list(range(min(numbers), max(numbers) + 1))
-        missing = sorted(set(expected) - set(numbers))
-        if missing:
-            warnings.append(f"EWF split sequence appears to have missing segment numbers: {missing}")
-        if min(numbers) != 1:
-            warnings.append(f"EWF split sequence starts at {min(numbers)}; select the first segment or confirm earlier segments are absent.")
-    if _expects_next_segment(segments[-1]):
-        warnings.append(f"EWF split sequence has a missing segment after {segments[-1].name}: its last section is 'next', not 'done'.")
-    acquisition_errors = acquisition_error_facts(segments, max_sections=_PROFILE_SECTIONS)
+    checked = ewf_image_parts(segments, max_sections=QUICK_LOOK_SECTIONS)
+    warnings = [note for note in (checked.problem, checked.doubt) if note]
+    acquisition_errors = acquisition_error_facts(segments, max_sections=QUICK_LOOK_SECTIONS)
     if source_path.resolve() != segments[0].resolve():
         warnings.append(f"Selected segment is not the first discovered EWF segment: first={segments[0].name}")
     return {
@@ -89,7 +60,8 @@ def build_e01_segment_set_profile(source_path: Path) -> dict[str, object]:
         "selected_segment": str(source_path.resolve()),
         "segment_count": len(segments),
         "segment_numbers": numbers,
-        "contiguous": not warnings or not any("missing segment" in warning for warning in warnings),
+        "contiguous": not checked.problem,
+        "readable_segment_count": len(checked.readable),
         "selected_is_first_segment": source_path.resolve() == segments[0].resolve(),
         "total_size_bytes": sum(path.stat().st_size for path in segments if path.is_file()),
         "segments": [
@@ -230,6 +202,9 @@ def e01_source_signature(path: Path, source_state: str = "") -> dict[str, object
             rows.append({"path": str(segment), "missing": True})
             continue
         rows.append({"path": str(segment), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns, **({"evidence_state": source_state} if source_state else {})})
+    if ewf_image_parts(segments, max_sections=QUICK_LOOK_SECTIONS).problem:
+        # WHY: versions without this mark could put evidence bytes of an incomplete set in the wrong place; their copies are not reused.
+        rows[0]["incomplete_set"] = True
     return {
         "profile_version": "e01-source-signature-v2",
         "selected_path": str(path),
@@ -245,11 +220,11 @@ def stored_acquisition_hashes(source_path: Path) -> dict[str, str] | None:
     if pyewf is None or not is_e01_path(source_path):
         return None
     segments = discover_e01_segments(source_path)
-    if _expects_next_segment(segments[-1]):
-        # WHY: EWF keeps the digests in the last segment file; libewf opens a set without it and reports no digests.
-        return None
     handle = pyewf.handle()
     try:
+        if ewf_segment_end(segments[-1], max_sections=QUICK_LOOK_SECTIONS) == "next":
+            # WHY: EWF keeps the digests in the last segment file; libewf opens a set without it and reports no digests.
+            return None
         handle.open([str(path) for path in segments])
         try:
             return {str(name).lower(): str(value).lower() for name, value in dict(handle.get_hash_values() or {}).items() if value}

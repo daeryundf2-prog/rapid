@@ -4296,6 +4296,7 @@
             "entry_hint": "5f7b5f1e01b83767",
             "size": 324,
             "source_file_mtime": "2024-03-05T06:08:09+00:00",
+            "source_file_mtime_origin": "acquisition-copy",
             "source_hashes": {
               "sha256": "ae143e19a1ddda24e8396b307d423f857ba63cbfcf31cbb4537c1e36d0c22eee"
             },
@@ -4941,6 +4942,7 @@
             "entry_hint": "9b9cdc69c1c24e2b",
             "size": 322,
             "source_file_mtime": "2024-03-05T06:09:10+00:00",
+            "source_file_mtime_origin": "acquisition-copy",
             "source_hashes": {
               "sha256": "c04f2f402446ea24335c08475374b0167bc59f82017cb8c64ef9cf95f2eb382d"
             },
@@ -5682,6 +5684,7 @@
             "entry_hint": "Case Notes",
             "size": 310,
             "source_file_mtime": "2024-03-05T06:07:08+00:00",
+            "source_file_mtime_origin": "acquisition-copy",
             "source_hashes": {
               "sha256": "9acc17da47c5d23d5d4c6307982fe7726fa5714d1fb26f5ae429d06b0a463f8d"
             },
@@ -6657,6 +6660,7 @@
             "user_name": "alice",
             "profile_path": "<ROOT>/Users/alice",
             "profile_modified_at": "2024-03-05T06:06:06+00:00",
+            "profile_modified_at_origin": "acquisition-copy",
             "ntuser_dat_present": false,
             "ntuser_dat_hashes": {},
             "usrclass_dat_present": false,
@@ -6688,7 +6692,8 @@
               "sha256": "fba689278af9583bb1c19b42000438c9006d37e09a63251ef444a4221949b734"
             },
             "size": 16384,
-            "modified_at": 1709618830.0,
+            "modified_at": "2024-03-05T06:07:10+00:00",
+            "modified_at_origin": "acquisition-copy",
             "ese_header": {
               "header_readable": true,
               "signature_valid": true,
@@ -15037,6 +15042,7 @@
             },
             "source_size": 119,
             "modified_at": "2024-03-05T06:18:19+00:00",
+            "modified_at_origin": "acquisition-copy",
             "host_file_name": "report.zip",
             "host_file_path_candidate": "<ROOT>/Users/alice/Downloads/report.zip",
             "host_file_present": false,
@@ -16919,6 +16925,7 @@
             "thumbnail_candidate_count": 0,
             "thumbnail_candidates": [],
             "source_file_mtime": "2024-03-05T06:07:12+00:00",
+            "source_file_mtime_origin": "acquisition-copy",
             "timestamp": "",
             "timestamp_source": "none-rdp-cache-modified-at-is-acquisition-copy-time",
             "note": "RDP cache file inventoried with bounded image signature pivots for remote-access thumbnail review; validate important screenshots with a dedicated RDP cache decoder."
@@ -16950,6 +16957,7 @@
               "gatewayhostname": "rd-gateway.example"
             },
             "source_file_mtime": "2024-03-05T06:07:11+00:00",
+            "source_file_mtime_origin": "acquisition-copy",
             "timestamp": "",
             "timestamp_source": "none-rdp-file-modified-at-is-acquisition-copy-time"
           }
@@ -17019,7 +17027,8 @@
               "sha256": "c2bfcaaa710b7e106d947789d62355b2b8159ad68e24a10fb6f1f43a5e65a91b"
             },
             "size": 16384,
-            "modified_at": 1709618830.0,
+            "modified_at": "2024-03-05T06:07:10+00:00",
+            "modified_at_origin": "acquisition-copy",
             "ese_header": {
               "header_readable": true,
               "signature_valid": true,
@@ -28476,6 +28485,7 @@
             "reference_row_count": 1,
             "reference_rows_truncated": false,
             "source_file_mtime": "2024-03-05T06:13:14+00:00",
+            "source_file_mtime_origin": "acquisition-copy",
             "timestamp": "2024-04-01T09:10:11+00:00",
             "timestamp_100ns": "2024-04-01T09:10:11.0000000Z",
             "timestamp_source": "prefetch_last_run_time",
@@ -29702,6 +29712,8 @@
             ],
             "modified_at": "2024-03-05T06:15:16+00:00",
             "timestamp": "2024-03-05T06:15:16+00:00",
+            "modified_at_origin": "acquisition-copy",
+            "timestamp_origin": "acquisition-copy",
             "timestamp_source": "defender_support_log_modified_at",
             "source_hashes": {
               "sha256": "122bb5f0a02d6904c5818a5d7f2da3553f01bdb37d85500fb4c69afe770ad731"
@@ -30261,6 +30273,8 @@
             ],
             "modified_at": "2024-03-05T06:16:17+00:00",
             "timestamp": "2024-03-05T06:16:17+00:00",
+            "modified_at_origin": "acquisition-copy",
+            "timestamp_origin": "acquisition-copy",
             "timestamp_source": "firewall_log_modified_at",
             "source_hashes": {
               "sha256": "a96274791ced73ab67dd0987a4e08f5f813c1c5b543fda3cc501d163bd462f3e"
@@ -30658,6 +30672,7 @@
               "profile_version": "task-temporal-profile-v1",
               "registration_date": "",
               "file_modified_at": "2024-03-05T06:14:15+00:00",
+              "file_modified_at_origin": "acquisition-copy",
               "start_boundaries": [],
               "end_boundaries": [],
               "enabled_trigger_count": 1,
@@ -30921,6 +30936,8 @@
             "risk_score": 60,
             "modified_at": "2024-03-05T06:14:15+00:00",
             "timestamp": "2024-03-05T06:14:15+00:00",
+            "modified_at_origin": "acquisition-copy",
+            "timestamp_origin": "acquisition-copy",
             "timestamp_source": "task_file_modified_at",
             "source_hashes": {
               "sha256": "67f0d7c2747654b49140ab0a51f30fcf2ff41d4792b2b60bc77725f32b897f79"
@@ -31562,6 +31579,7 @@
               "Sig[6].Value": "c0000005"
             },
             "source_file_mtime": "2024-03-05T06:17:18+00:00",
+            "source_file_mtime_origin": "acquisition-copy",
             "source_hashes": {
               "sha256": "83260608bb0ab69fd0500bc550a6d55a26881c92c36dd12f3b35cd13f2c01b36"
             },
@@ -31915,6 +31933,8 @@
             "size": 29,
             "modified_at": "2024-03-05T06:07:14+00:00",
             "timestamp": "2024-03-05T06:07:14+00:00",
+            "modified_at_origin": "acquisition-copy",
+            "timestamp_origin": "acquisition-copy",
             "timestamp_source": "wmi_repository_modified_at",
             "source_hashes": {
               "sha256": "460fe33f8af0c81663b71e4c639af092c35bcc4b79c00e4574b1ea2a21741148"
@@ -32482,6 +32502,7 @@
               "HostUrl": "https://download.example.com/report.zip"
             },
             "modified_at": "2024-03-05T06:18:19+00:00",
+            "modified_at_origin": "acquisition-copy",
             "raw_preview": "[ZoneTransfer]\nZoneId=3\nReferrerUrl=https://mail.example.com/message/1\nHostUrl=https://download.example.com/report.zip\n"
           }
         }

@@ -86,7 +86,7 @@ class SourceMetadataScopeTests(unittest.TestCase):
         log.parent.mkdir()
         log.write_text(f"{json.dumps({'log': EXISTING_FILE_LOG_VERSION})}\n{json.dumps(listed)}\n", encoding="utf-8")
         (stage.parent / E01_STAGE_STATUS_NAME).write_text("{}", encoding="utf-8")
-        for name in ("memo.txt", "not-in-db.txt"):
+        for name in ("memo.txt", "not-in-db.txt", "from-a-stick.txt"):
             (stage / "Users" / name).write_text("memo", encoding="utf-8")
         summary = {
             "root": str(stage), "output_dir": str(output), "mode": "fraud", "outputs": {},
@@ -100,11 +100,15 @@ class SourceMetadataScopeTests(unittest.TestCase):
         database.initialize()
         database.create_case(case_id=case_id, examiner="검사관 A")
         with database.connect() as connection:
-            file = str(stage / "Users" / "memo.txt")
-            connection.execute(
-                "INSERT INTO file_record (citation_id, case_id, path, normalized_path, created_at, modified_at) VALUES (?, ?, ?, ?, ?, ?)",
-                ("F-1", case_id, file, normalize_path_for_db(file), "2018-03-27T00:16:55+00:00", "2018-04-04T05:30:41+00:00"),
-            )
+            for name, created, modified in (
+                ("memo.txt", "2018-03-27T00:16:55+00:00", "2018-04-04T05:30:41+00:00"),
+                ("from-a-stick.txt", "2018-03-27T00:16:55.500000", "2018-04-04T05:30:42"),
+            ):
+                file = str(stage / "Users" / name)
+                connection.execute(
+                    "INSERT INTO file_record (citation_id, case_id, path, normalized_path, created_at, modified_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    (f"F-{name}", case_id, file, normalize_path_for_db(file), created, modified),
+                )
         client = TestClient(create_app(store, auth_token=TOKEN), headers={"X-RapidTriage-Token": TOKEN})
         self.addCleanup(client.close)
         os.utime(stage / "Users" / "not-in-db.txt", (1_500_000_000, 1_500_000_000))
@@ -113,6 +117,7 @@ class SourceMetadataScopeTests(unittest.TestCase):
         copy.write_bytes(b"copy")
         expected = {
             stage / "Users" / "memo.txt": ("2018-03-27T00:16:55+00:00", "2018-04-04T05:30:41+00:00"),
+            stage / "Users" / "from-a-stick.txt": ("2018-03-27T00:16:55.500000", "2018-04-04T05:30:42"),
             stage / "Users" / "not-in-db.txt": (None, "2017-07-14T02:40:00+00:00"),
             stage / "Users": ("2018-03-26T01:00:00+00:00", "2018-03-28T01:00:00+00:00"),
             stage / "Users" / "unlisted": (None, None),
@@ -122,6 +127,8 @@ class SourceMetadataScopeTests(unittest.TestCase):
             answer = client.get(f"/api/runs/{run_id}/source-metadata", params={"path": str(path)})
             self.assertEqual(answer.status_code, 200, answer.text)
             self.assertEqual((answer.json()["created_at"], answer.json()["modified_at"]), times, path)
+            zone = "local-unknown" if path.name == "from-a-stick.txt" else None
+            self.assertEqual([answer.json().get(f"{name}_at_timezone") for name in ("created", "modified")], [zone, zone], path)
 
     def test_a_folder_taken_out_of_an_image_has_the_time_of_the_image_or_none(self) -> None:
         temp = tempfile.TemporaryDirectory()

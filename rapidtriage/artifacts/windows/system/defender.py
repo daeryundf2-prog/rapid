@@ -7,9 +7,9 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core.audit import compute_sha256
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ..._walk import sorted_evidence_files
-from ..common import isoformat_from_timestamp
 from ..registry_depth import unescape_reg_string
 from .constants import (
     PROVIDER_NAME,
@@ -141,8 +141,7 @@ def collect_defender_policy_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                     "registry-transaction-replay-required",
                     "administrator-change-attribution-required",
                 ],
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+                **file_modified(path, stat_result).fields("modified_at", "timestamp"),
                 "timestamp_source": "defender_policy_source_modified_at",
                 "source_hashes": source_hashes,
                 "raw_preview": text[:600],
@@ -326,8 +325,7 @@ def collect_defender_support(root: Path) -> Iterable[ArtifactRecord]:
                 ),
                 "commercial_grade_ready": False,
                 "commercial_grade_blockers": SYSTEM_REPORT_GRADE_BLOCKERS,
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+                **file_modified(path, stat_result).fields("modified_at", "timestamp"),
                 "timestamp_source": "defender_support_log_modified_at",
                 "source_hashes": source_hashes,
                 "raw_preview": "\n".join(lines[:5]),

@@ -183,6 +183,8 @@ def extract_e01_external(
             checkpoint_payload=checkpoint_payload,
             checkpoint_path=checkpoint_path,
             command_history=command_history,
+            parts_problem=context.image_parts.problem,
+            parts_doubt=context.image_parts.doubt,
         )
         sector_size = table_sector_size(partition_table)
         if media.pyewf is None and media.is_ewf_file(raw_image) and tool_resolver("blkcat") is not None:

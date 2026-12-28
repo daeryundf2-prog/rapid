@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import json
 from collections.abc import Mapping
 from pathlib import Path
 
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ....core.recovery import (
     CANDIDATE_KIND_DELETED_ENTRY,
@@ -94,7 +94,7 @@ def build_usn_journal_inventory_record(
             "source_format": "ntfs-usn-journal",
             "source_hashes": dict(resolved_source_hashes),
             "size": stat_result.st_size,
-            "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
+            **file_modified(path, stat_result).fields("modified_at"),
             "scan_bytes": len(blob),
             "scan_truncated": bool(scan_metadata["scan_truncated"] or scan_metadata["record_limit_reached"]),
             "scan_start_offset": scan_metadata["scan_start_offset"],

@@ -23,6 +23,7 @@ from .row_records import (
 from .urls import extract_query_hint, normalize_host, safe_parse_url
 from .values import (
     browser_int,
+    chromium_time_to_iso,
     chromium_transition_profile,
     column_or_null,
     row_number,
@@ -603,7 +604,7 @@ def favicon_bitmaps(connection: sqlite3.Connection) -> tuple[dict[int, dict[str,
             if icon_id is None:
                 continue
             bitmap_count[icon_id] = bitmap_count.get(icon_id, 0) + 1
-            updated = webkit_micros_to_iso(row["last_updated"])
+            updated = chromium_time_to_iso(row["last_updated"])
             current = bitmap_latest.get(icon_id)
             if current is None or (updated or "") > str(current.get("last_updated") or ""):
                 bitmap_latest[icon_id] = {

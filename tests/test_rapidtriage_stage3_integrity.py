@@ -15,6 +15,7 @@ from rapidtriage.core.e01 import extract_e01_to_directory
 from rapidtriage.core.e01_hash import run_e01_streaming_hash
 from rapidtriage.core.hash_cache import compute_hashes_cached, reset_hash_cache
 from rapidtriage.core.submission import build_submission_manifest
+from tests.ewf_writer import CHUNK, ewf_segments
 
 
 def _fake_e01_runner(commands: list[list[str]], recovered_text: str = "recovered once"):
@@ -191,15 +192,15 @@ class Stage3E01ResumeIntegrityTests(unittest.TestCase):
             root = Path(temp)
             e01_path = root / "case.E01"
             e02_path = root / "case.E02"
-            e01_path.write_bytes(b"EVF-one")
-            e02_path.write_bytes(b"EVF-two")
+            for path, segment in zip((e01_path, e02_path), ewf_segments(bytes(2 * CHUNK), chunks_per_segment=1), strict=True):
+                path.write_bytes(segment)
             stage_dir = root / "stage"
             commands: list[list[str]] = []
 
             first = self._run_once(e01_path, stage_dir, commands)
             self.assertFalse(first.resume_status["resumed_from_checkpoint"])
 
-            e02_path.write_bytes(b"EVF-two-changed")
+            e02_path.write_bytes(ewf_segments(bytes(CHUNK) + b"changed!" * (CHUNK // 8), chunks_per_segment=1)[1])
             commands.clear()
             second = self._run_once(e01_path, stage_dir, commands)
 
@@ -276,8 +277,8 @@ class Stage3E01ResumeIntegrityTests(unittest.TestCase):
             root = Path(temp)
             e01_path = root / "case.E01"
             e02_path = root / "case.E02"
-            e01_path.write_bytes(b"EVF-one")
-            e02_path.write_bytes(b"EVF-two")
+            for path, segment in zip((e01_path, e02_path), ewf_segments(bytes(2 * CHUNK), chunks_per_segment=1), strict=True):
+                path.write_bytes(segment)
             stage_dir = root / "stage"
             commands: list[list[str]] = []
 
@@ -309,7 +310,7 @@ class Stage3RawResumeIntegrityTests(unittest.TestCase):
             commands: list[list[str]] = []
 
             self._run_once(image_path, stage_dir, commands)
-            second_part.write_bytes(b"part2-changed")
+            second_part.write_bytes(b"new")
             commands.clear()
 
             result = self._run_once(image_path, stage_dir, commands)

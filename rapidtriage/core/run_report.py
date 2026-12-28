@@ -7,7 +7,6 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from .evidence_display import EvidenceDisplay
 from .failures import partial_result_failure
-from .later_run import CHECK_LABEL, OUTCOME_LABEL
 from .report_disclosures import RunDisclosures, collect_disclosures
 from .report_document import meta_line
 from .report_evidence import evidence_facts, evidence_name, size_text
@@ -39,6 +38,7 @@ from .report_text import (
     output_label,
 )
 from .report_times import short_time, time_cell
+from .run.later_run import CHECK_LABEL, OUTCOME_LABEL
 from .run.plan import settled_run_plan, unfinished_tasks
 from .timeline import ActivityCounts
 

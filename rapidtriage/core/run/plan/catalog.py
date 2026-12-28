@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ...ai_agent_kinds import AI_AGENT_LABELS
-from ...failures import IMAGE_DAMAGED
+from ...failures import IMAGE_DAMAGED, UNREAD_PARTITION
 
 PLAN_FILE_NAME = "rapidtriage-run-plan.json"
 CONTROL_FILE_NAME = "rapidtriage-run-control.json"
@@ -30,7 +30,9 @@ REASON_FOLDER_INPUT = "폴더 입력"
 REASON_NO_SPACE = "출력 드라이브의 공간이 부족해 일부만 꺼냄"
 REASON_FILE_LIMIT = "파일 수 상한까지만 꺼냄"
 REASON_DAMAGED_IMAGE = IMAGE_DAMAGED
+REASON_UNREAD_PARTITION = UNREAD_PARTITION
 REASON_SOURCE_NOT_READ = "읽지 못한 자료가 있음"
+REASON_IMAGE_PARTS = "이미지 조각이 빠졌거나 온전하지 않음, 또는 온전한지 확정할 수 없음"
 REASON_OPTION_OFF = "옵션 꺼짐"
 REASON_CASE_DB_OFF = "케이스 DB 꺼짐"
 REASON_FINISH = "마치기 요청"

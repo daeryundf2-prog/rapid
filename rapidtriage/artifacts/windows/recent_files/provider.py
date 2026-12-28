@@ -7,10 +7,11 @@ from pathlib import Path
 from types import MappingProxyType
 
 from ....core.evidence_volumes import windows_root_notes, windows_volumes
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ....core.unread_evidence import note_damaged_start
 from ..._coverage import cut_source_rows, isolated_rows
-from ..common import collect_user_homes, isoformat_from_timestamp
+from ..common import collect_user_homes
 from .appid_index import build_appid_index
 from .constants import (
     PARSER_VERSION,
@@ -110,7 +111,7 @@ class WindowsRecentFilesProvider:
             "entry_hint": candidate.stem,
             "size": stat_result.st_size,
             # Host mtime of the acquired copy: provenance only, never an event.
-            "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
+            **file_modified(candidate, stat_result).fields("source_file_mtime"),
             **metadata,
         }
         if effective_type != artifact_type:

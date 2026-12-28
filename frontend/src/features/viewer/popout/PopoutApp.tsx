@@ -219,6 +219,7 @@ export function PopoutApp() {
         useAppStore.setState({
           theme: message.theme,
           timezone: message.tz,
+          runs: message.run ? [message.run] : [],
           route: { ...EMPTY_ROUTE, runId: message.runId, ...(message.q ? { q: message.q } : {}) },
         });
         if (message.runId) followOutputsId(message.runId, message.outputs ?? {});
@@ -244,6 +245,7 @@ export function PopoutApp() {
       applying = true;
       try {
         forgetRun(queryClient, runId);
+        useAppStore.setState({ runs: [] });
         lastTargetKey = viewerTargetKeyOf(getViewerTarget());
         setTitle(popoutTitle(getViewerTarget(), getViewerRow()));
         setLocator(getViewerTarget()?.ref.locator ?? "");

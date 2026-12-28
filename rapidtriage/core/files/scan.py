@@ -10,14 +10,13 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import partial
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 from .. import collection_index
 from ..collection_scope import current_scope
 from ..collector_errors import REASON_LABELS_KO, classify_collector_error
 from ..extraction_failures import (
     CONTENT_LOST_STATUSES,
-    CONTENT_REUSED,
     DELETED_SWEEP_DIR,
     NATIVE_ADS_SOURCE_ID,
     PATH_COMPLETE,
@@ -28,12 +27,8 @@ from ..extraction_failures import (
     iso_to_epoch,
     iter_extraction_sidecar_files,
     iter_fat_entries,
-    load_deleted_listing,
-    load_extraction_inode_index,
-    load_fat_listing,
     load_incomplete_copy_index,
     normalize_relative_key,
-    open_existing_listing,
 )
 from ..hash_cache import (
     HASH_CACHE_GAP_ID,
@@ -51,19 +46,13 @@ from ..rules import RuleSet, annotate_files_payload
 from ..unread_evidence import watching
 from .candidates import (
     TIME_ORIGIN_ACQUISITION_COPY,
-    apply_deleted_file,
-    apply_existing_file,
-    apply_fat_entry,
     apply_incomplete_copy,
-    apply_listing_times,
     build_fat_lost_candidate,
     build_file_candidate,
     build_sidecar_file_candidate,
     build_unwritten_deleted_candidate,
     file_inventory_record,
     file_time_origin_for_input_kind,
-    load_listing_time_index,
-    mark_unlisted_deleted_file,
     sync_deletion_state,
 )
 from .categories import (
@@ -85,6 +74,7 @@ from .duplicate_report import (
     duplicate_content_core_accuracy_gates,
     duplicate_detection_assessment,
 )
+from .extraction_records import ExtractionRecords
 from .known_good import (
     DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
     DENISTING_GAP_ID,
@@ -569,7 +559,7 @@ def scan_file_candidates(
     try:
         walk.scan_tree()
     finally:
-        walk.existing_listing.close()
+        walk.records.existing.close()
     if walk.extraction_stage is not None:
         walk.add_sidecar_files()
     walk.add_lost_fat_files()
@@ -629,8 +619,6 @@ class _CandidateWalk:
         self.reason_counts: Counter[str] = Counter()
         self.unopened_folders: dict[str, str] = {}
         self.not_selected_counts: Counter[str] = Counter()
-        # E01 extraction roots carry sidecars (inode map, long-path/zero-byte/ADS
-        # recoveries) written by the extraction gap stage; plain folders do not.
         # WHY: a run profile can list one folder of the extracted evidence tree; the logs name files from its root.
         inside = is_extraction_root(root.parent)
         tree = self.tree_root = root.parent if inside else root
@@ -638,14 +626,10 @@ class _CandidateWalk:
         self.key_prefix = f"{normalize_relative_key(root.name)}/" if inside else ""
         self.extraction_stage = extraction_stage_for_root(tree)
         extracted = self.extraction_stage is not None
-        self.inode_index = load_extraction_inode_index(tree) if extracted else {}
-        self.listing_times = load_listing_time_index(tree) if extracted else {}
         self.incomplete_copies = load_incomplete_copy_index(tree) if extracted else {}
-        self.fat_rows = load_fat_listing(tree)
-        self.deleted_listing = load_deleted_listing(tree)
-        self.existing_listing = open_existing_listing(tree)
+        self.records = ExtractionRecords(tree)
         self.on_disk_keys: set[str] | None = (
-            set() if extracted or self.fat_rows or self.deleted_listing.source else None
+            set() if extracted or self.records.fat_rows or self.records.deleted.source else None
         )
 
     def scan_tree(self) -> None:
@@ -705,7 +689,7 @@ class _CandidateWalk:
 
     def _deleted_files_of_folder(self, on_disk_keys: set[str]) -> Iterator[_ListedFile]:
         """The deleted files that were in the listed folder; their copies are in a folder beside it."""
-        for rows in (self.deleted_listing.rows, self.fat_rows):
+        for rows in (self.records.deleted.rows, self.records.fat_rows):
             for key, line in rows.items():
                 if not key.startswith(f"{DELETED_SWEEP_DIR}/") or key in on_disk_keys:
                     continue
@@ -730,7 +714,8 @@ class _CandidateWalk:
 
     def add_sidecar_files(self) -> None:
         """Add the files the extraction recovered or listed outside the tree."""
-        on_disk_inodes = {self.inode_index[key] for key in self.on_disk_keys or () if key in self.inode_index}
+        inodes = self.records.inodes
+        on_disk_inodes = {inodes[key] for key in self.on_disk_keys or () if key in inodes}
         for sidecar in iter_extraction_sidecar_files(self.tree_root):
             if stage_tick("파일 목록 만드는 중 · 파일", self.scanned_files):
                 return
@@ -753,7 +738,7 @@ class _CandidateWalk:
             candidate.is_deleted = False
             sync_deletion_state(candidate)
         elif candidate is not None and candidate.is_deleted is None and sidecar.inode is not None:
-            listing = self.listing_times.get(sidecar.inode)
+            listing = self.records.listing_times.get(sidecar.inode)
             if listing and isinstance(listing.get("deleted"), bool):
                 candidate.is_deleted = bool(listing["deleted"])
                 sync_deletion_state(candidate)
@@ -774,35 +759,19 @@ class _CandidateWalk:
         """Add the deleted files the log names that are not in the tree."""
         if self.on_disk_keys is None:
             return
-        for key, line in self.deleted_listing.rows.items():
+        for key, line in self.records.deleted.rows.items():
             if key in self.on_disk_keys:
                 continue
             if stage_tick("파일 목록 만드는 중 · 파일", self.scanned_files):
                 return
-            row = self._deleted_row(line)
+            row = self.records.deleted_row(line)
             if not self._was_in_scope(row):
                 continue
             self._add_listed_file(
                 Path(row["source_path"]),
                 int(row["size"] or 0),
-                partial(build_unwritten_deleted_candidate, self.tree_root, row, self.deleted_listing.source),
+                partial(build_unwritten_deleted_candidate, self.tree_root, row, self.records.deleted.source),
             )
-
-    def _deleted_row(self, line: str) -> dict[str, Any]:
-        """The log row of a deleted file, with the times and zone an ``fls`` extraction read from the volume itself."""
-        row = json.loads(line)
-        # WHY: a record another file uses now has that file's times, not those of the deleted evidence file.
-        own = not self.deleted_listing.covers_volume and row["content"] != CONTENT_REUSED
-        times = self.listing_times.get(row["record"]) if own else None
-        if times:
-            row.update(
-                created=times["crtime"],
-                modified=times["mtime"],
-                changed=times["ctime"],
-                accessed=times["atime"],
-                timezone=times.get("timezone"),
-            )
-        return row
 
     def _add_listed_file(self, path: Path, size: int, build: Callable[[Sequence[str]], FileCandidate | None]) -> None:
         """Add a file known from a listing only: a candidate, an inventory row or a counted exclusion."""
@@ -873,33 +842,11 @@ class _CandidateWalk:
         )
         if candidate is None:
             return None
-        inode = self.inode_index.get(file.key)
-        if inode is not None:
-            candidate.recovery["mft_ref"] = inode
-            listing = self.listing_times.get(inode)
-            if listing:
-                apply_listing_times(candidate, listing)
-        self._apply_entry_log(candidate, file.key)
+        self.records.apply(candidate, file.key, self.prefix + candidate.relative_path)
         incomplete = self.incomplete_copies.get(file.key)
         if incomplete is not None:
             apply_incomplete_copy(candidate, incomplete)
         return candidate
-
-    def _apply_entry_log(self, candidate: FileCandidate, key: str) -> None:
-        """What the extraction recorded about this file: whether it was deleted, and its original path and times."""
-        fat_line = self.fat_rows.get(key)
-        deleted_line = self.deleted_listing.rows.get(key)
-        if fat_line is not None:
-            apply_fat_entry(candidate, json.loads(fat_line))
-        elif deleted_line is not None:
-            apply_deleted_file(candidate, self._deleted_row(deleted_line), self.deleted_listing.source, written=True)
-        elif key.startswith(f"{DELETED_SWEEP_DIR}/") and is_extraction_root(self.tree_root):
-            mark_unlisted_deleted_file(candidate)
-        elif (existing := self.existing_listing.find(self.prefix + candidate.relative_path)) is not None:
-            apply_existing_file(candidate, existing)
-        elif self.deleted_listing.covers_volume:
-            candidate.is_deleted = False
-            sync_deletion_state(candidate)
 
     def _classify(self, file: _ListedFile) -> tuple[FileClassification, SignatureScan | None]:
         """The file's categories, and its signature outcome when its head was read for them."""

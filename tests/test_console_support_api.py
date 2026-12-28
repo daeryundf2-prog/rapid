@@ -50,6 +50,8 @@ class ConsoleSupportTests(unittest.TestCase):
         self.assertEqual(self.job("failed", error="boom").to_dict()["failure"]["code"], "not_recorded")
         self.assertEqual(self.job("interrupted").to_dict()["failure"]["code"], "interrupted")
         self.assertIsNone(self.job("cancelled").to_dict()["failure"])
+        (self.base / "out").mkdir()
+        (self.base / "out" / "rapidtriage-run-summary.json").write_text("{}", encoding="utf-8")
         self.assertIsNone(self.job("completed", summary={"plan": {"outcome": "complete"}}).to_dict()["failure"])
 
     def test_a_derived_failure_is_not_saved_as_a_recorded_one(self) -> None:

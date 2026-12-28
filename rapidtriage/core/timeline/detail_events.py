@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping, Sequence
 
+from ..files.recorded_times import is_copy_time
 from ..filetime import event_timestamp_utc_ticks, precise_time_value
 from .context import (
     TIMESTAMP_LIKE_KEY_RE,
@@ -249,6 +250,8 @@ def iter_artifact_detail_events(
 def explicit_row_timestamp(details: Mapping[str, object]) -> tuple[object, str, str] | None:
     """``(timestamp, kind, timezone)`` when a row declares its own evidence time
     (``timezone`` is ``""`` when the row declares no ``timestamp_timezone``)."""
+    if is_copy_time(details, "timestamp"):
+        return None  # WHY: evidence: the timestamp is that of the copy that was examined, no event of the evidence.
     value = precise_time_value(details, "timestamp", details.get("timestamp"))
     kind = details.get("timestamp_kind") or details.get("timestamp_label")
     if value in (None, "", 0) or not isinstance(kind, str) or not kind.strip():

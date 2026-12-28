@@ -11,6 +11,8 @@
 import { createElement } from "react";
 import type { GridRow } from "../../../contracts/collection";
 import { shownValue } from "../../../state/evidenceView";
+import { currentRun } from "../../../state/slices/runs";
+import { useAppStore } from "../../../state/store";
 import { isEvidenceNumber } from "../../../utils/exactNumber";
 import { clipValue, flatValue } from "../../../utils/flatValue";
 import { formatGridTime, preciseTimeOf, utcTicksOf } from "../../../utils/time";
@@ -45,7 +47,7 @@ import {
   strOrNull,
   TIME_MIN_WIDTH,
 } from "./common";
-import { isCopyTime } from "./FileCells";
+import { isCopyTime, isCopyTimeField, recordsFileTimes, withFileTime } from "./fileTimes";
 import { folderName, MAIL_TIME_HINT, mailTimeMeaning, mailTimeZone, peopleText } from "./mail";
 import { shownPathCell } from "./PathCell";
 
@@ -437,6 +439,12 @@ function mailColumn(def: CatalogColumn): ColumnSpec {
 /** Grid column of one catalogue column. `aux` columns start hidden (열 선택 › 카탈로그 보조 열). */
 export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
   if (def.derive) return derivedCatalogColumn({ ...def, derive: def.derive }, aux);
+  const column = plainColumn(def, aux);
+  if (!def.fileTime) return column;
+  return withFileTime(column, (row) => readColumn(detailsOf(row), def)?.from ?? null);
+}
+
+function plainColumn(def: CatalogColumn, aux: boolean): ColumnSpec {
   const numeric = def.format === "number" || def.format === "bytes";
   const sortable = !def.key.includes(".");
   const read = (row: { fields: Record<string, unknown> }) => readShown(detailsOf(row), def);
@@ -691,7 +699,8 @@ function rowFacts(row: GridRow): { facts: SummaryEntry[]; time: SummaryEntry | n
     if (def.format === "time") {
       if (time) continue;
       const copied =
-        hit.from === "source_file_mtime" || (isCopyTime(row) && strOrNull(hit.value) === row.timestamp);
+        (def.fileTime && isCopyTimeField(details, hit.from)) ||
+        (isCopyTime(row) && strOrNull(hit.value) === row.timestamp);
       const label = def.ts_kind ? tsKindLabel(def.ts_kind) : def.label;
       time = { label: copied ? COPY_TIME_LABEL : label, value, zone };
     } else if (facts.length < 3) facts.push({ label: def.label, value });
@@ -713,7 +722,8 @@ function rowFacts(row: GridRow): { facts: SummaryEntry[]; time: SummaryEntry | n
  */
 const factsCache = new WeakMap<GridRow, { key: string; facts: ReturnType<typeof rowFacts> }>();
 function factsOf(row: GridRow): ReturnType<typeof rowFacts> {
-  const key = `${currentTimezone()}|${getCatalog().version}`;
+  const recorded = recordsFileTimes(currentRun(useAppStore.getState()));
+  const key = `${currentTimezone()}|${getCatalog().version}|${recorded}`;
   const hit = factsCache.get(row);
   if (hit && hit.key === key) return hit.facts;
   const facts = rowFacts(row);

@@ -30,6 +30,14 @@ const OWN = file({
   modified_at_origin: "filesystem",
 });
 
+function openRun(run: { file_times_recorded?: boolean }) {
+  resetAppStore({
+    timezone: "Asia/Seoul",
+    runs: [{ run_id: "r1", status: "completed", ...run }],
+    route: { runId: "r1", collection: "artifacts" },
+  });
+}
+
 describe("a copy's time in the selection CSV", () => {
   beforeEach(() => resetAppStore({ timezone: "Asia/Seoul" }));
 
@@ -65,14 +73,59 @@ describe("a copy's time in the selection CSV", () => {
     expect(csvCells([row], reviewCollection.columns).column("사건 시각")[0]).toMatch(/ \(파일 수정\)$/);
   });
 
-  it("system and file system lists name the analysed copy in the heading", () => {
-    for (const kind of ["windows-system", "windows-filesystem"]) {
-      const column = artifactColumnsForKind(kind).find((spec) => spec.fieldKeys?.[0] === "modified_at");
-      expect(column?.header, kind).toBe("파일 수정(사본 기준)");
+  it("a list says of each file's time whether the evidence records it or it is that of the copy", () => {
+    setCatalog(normalizeCatalog(fallbackJson) as FamilyCatalog, "server");
+    const time = "2026-04-24T08:43:54Z";
+    const row = (artifact_type: string, details: Record<string, unknown>) =>
+      artifactsCollection.mapRow({ artifact_type, details }, 0, { ref: { id: "artifacts" } });
+    const lists: Array<[string, string]> = [
+      ["windows-system", "modified_at"],
+      ["windows-filesystem", "modified_at"],
+      ["windows-remote-access", "source_file_mtime"],
+      ["media-image", "source_file_mtime"],
+    ];
+    for (const [kind, key] of lists) {
+      const column = artifactColumnsForKind(kind).find((spec) => spec.fieldKeys?.[0] === key) as ColumnSpec;
+      const read = (...rows: GridRow[]) => {
+        const [heading, ...cells] = buildSelectionCsv(rows, [column], null)
+          .split("\r\n")
+          .filter(Boolean)
+          .map((line) => line.split(",")[2]);
+        return { heading, cells };
+      };
+      const own = row(kind, { [key]: time });
+      const copy = row(kind, { [key]: time, [`${key}_origin`]: "acquisition-copy" });
+      const unzoned = row(kind, { [key]: "2026-04-24T08:43:54", [`${key}_timezone`]: "local-unknown" });
+
+      openRun({});
+      expect(read(own).heading, kind).toBe("파일 수정 (모두 사본 시각)");
+      expect(read(own).cells[0]).toMatch(/^2026-04-24 17:43:54.*\(사본\)$/);
+
+      openRun({ file_times_recorded: true });
+      expect(read(own).heading, kind).toBe("파일 수정");
+      expect(read(own).cells[0]).not.toContain("사본");
+      expect(read(own, copy).heading).toBe("파일 수정 (사본 시각 포함)");
+      expect(read(copy).cells[0]).toMatch(/\(사본\)$/);
+      expect(read(unzoned).cells[0]).toMatch(/^2026-04-24 08:43:54/);
     }
-    const remote = artifactColumnsForKind("windows-remote-access");
-    expect(remote.find((spec) => spec.fieldKeys?.[0] === "source_file_mtime")?.header).toBe(
-      "파일 수정(사본 기준)",
+  });
+
+  it("a row time that is the file's own is a copy's only where the row or the version says so", () => {
+    setCatalog(normalizeCatalog(fallbackJson) as FamilyCatalog, "server");
+    const time = artifactColumnsForKind(undefined).find((spec) => spec.id === "timestamp") as ColumnSpec;
+    const shown = (details: Record<string, unknown>) => {
+      const row = artifactsCollection.mapRow({ artifact_type: "mft-file", details }, 0, {
+        ref: { id: "artifacts" },
+      });
+      return buildSelectionCsv([row], [time], null).split("\r\n")[1]?.split(",")[2];
+    };
+    openRun({ file_times_recorded: true });
+    expect(shown({ modified_at: "2026-04-24T08:43:54Z" })).not.toContain("사본");
+    expect(shown({ modified_at: "2026-04-24T08:43:54Z", modified_at_origin: "acquisition-copy" })).toMatch(
+      /\(사본\)$/,
+    );
+    expect(shown({ modified_at: "2026-04-24T08:43:54", modified_at_timezone: "local-unknown" })).toMatch(
+      /^2026-04-24 08:43:54/,
     );
   });
 

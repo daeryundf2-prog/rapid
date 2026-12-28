@@ -22,6 +22,13 @@ from ..e01_extract_engine import (
     load_extract_extension,
 )
 from ..ewf_chunks import ChunkDamageLog
+from ..image_parts import (
+    ImageParts,
+    ewf_image_parts,
+    ewf_segment_number,
+    is_numbered,
+    raw_image_parts,
+)
 from ..native_engines import AUTO, PYTHON, RUST, module_version, requested_engine
 from ..ntfs_volume import ntfs_name
 
@@ -201,6 +208,9 @@ class EwfSectorReader(io.RawIOBase):
 class EwfMediaHandle:
     """An open pyewf handle that notes in ``damage`` the chunks libewf replaced with zeros."""
 
+    parts_problem = ""
+    parts_doubt = ""
+
     def __init__(self, handle: Any, segments: Sequence[Path]) -> None:
         self._handle = handle
         self.damage = ChunkDamageLog(
@@ -239,6 +249,8 @@ class RawMediaHandle:
     and not at byte 512), where it is 4096."""
 
     bytes_per_sector = 512
+    parts_problem = ""
+    parts_doubt = ""
 
     def __init__(self, *parts: Path):
         self._files: list[BinaryIO] = []
@@ -307,40 +319,78 @@ def is_ewf_file(path: Path) -> bool:
         return False
 
 
-def contiguous_raw_parts(parts: Sequence[Path]) -> list[Path]:
-    """``parts`` of a raw image (media order) up to the first missing one: offsets after it are unknown."""
-    if len(parts) < 2:
-        return list(parts)
-    first = int(parts[0].suffix[1:])
-    return [part for index, part in enumerate(parts) if int(part.suffix[1:]) == first + index]
+def with_parts_problem(exc: Exception, problem: str) -> str:
+    """The message of a read that failed, with the missing files of the image, which can be its cause."""
+    text = str(exc)
+    return text if not problem or problem in text else f"{problem} 이 상태로는 파일 목록을 읽지 못했습니다({text})."
+
+
+def failure_cause(exc: Exception, problem: str) -> Exception:
+    """The cause to raise from. WHY: behind a missing part an empty place is no damage of the evidence, so it is not called that."""
+    return NativeImageError(str(exc)) if problem and isinstance(exc, DamagedImageError) else exc
+
+
+def image_parts(image: Path) -> ImageParts:
+    """The files of an E01/Ex01 or raw image, and which of them can be read."""
+    from ..disk_image import discover_split_image_parts
+    from ..e01 import discover_e01_segments
+
+    return ewf_image_parts(discover_e01_segments(image)) if is_ewf_file(image) else raw_image_parts(discover_split_image_parts(image))
+
+
+def later_part_refusal(path: Path) -> str:
+    """Why ``path`` is no input of its own when it is a later file of a split image, in Korean; ``""`` for any other file."""
+    if is_ewf_file(path):
+        number = ewf_segment_number(path) or 1
+        named = number <= 99
+    else:
+        number = int(path.suffix[1:]) if is_numbered(path) else 1
+        named = path.suffix.startswith(".0")
+    if number < 2:
+        return ""
+    parts = image_parts(path)
+    # WHY: a number alone does not make a file a part: report.2024 or an E01 image named disk.img is evidence of its own.
+    if not named and len(parts.found) == 1:
+        return ""
+    if not parts.readable:
+        return parts.problem
+    return f"{path.name}은 나뉜 이미지의 뒤 조각입니다. 첫 조각 {parts.found[0].name}을 고르세요."
 
 
 @contextlib.contextmanager
 def open_image_media(image: Path):
     """Yield ``(handle, media_kind)`` for an E01/Ex01 segment set (pyewf) or a raw image, split or not (stdlib).
 
-    Raises ``NativeImageError`` (Korean) when an EWF image needs pyewf and it is missing."""
-    from ..disk_image import discover_split_image_parts
-    from ..e01 import discover_e01_segments
-
+    ``handle.parts_problem`` names the files of the image that could not be read; empty for a set that can be whole.
+    ``handle.parts_doubt`` is a note on such a set.
+    Raises ``NativeImageError`` (Korean) when an EWF image needs pyewf and it is missing, or no file can be read."""
+    try:
+        parts = image_parts(Path(image))
+    except OSError as exc:
+        raise NativeImageError(f"이미지를 열 수 없습니다: {exc}") from exc
+    if not parts.readable:
+        raise NativeImageError(parts.problem)
     if is_ewf_file(image):
         if pyewf is None:
             raise NativeImageError(
                 "E01 이미지를 직접 읽으려면 pyewf(libewf-python)가 필요합니다. pyewf를 설치하거나 Sleuth Kit을 설치하세요"
             )
         try:
-            handle = open_ewf_segments(discover_e01_segments(Path(image)))
+            handle = open_ewf_segments(parts.readable)
         except Exception as exc:  # pyewf raises IOError/OSError subclasses with C messages
             raise NativeImageError(f"E01 이미지를 열 수 없습니다: {exc}") from exc
         kind = "ewf"
     else:
         try:
-            handle = RawMediaHandle(*contiguous_raw_parts(discover_split_image_parts(Path(image))))
+            handle = RawMediaHandle(*parts.readable)
         except OSError as exc:
             raise NativeImageError(f"이미지를 열 수 없습니다: {exc}") from exc
         kind = "raw"
+    handle.parts_problem, handle.parts_doubt = parts.problem, parts.doubt
     try:
         yield handle, kind
+    except NativeImageError as exc:
+        raise NativeImageError(with_parts_problem(exc, parts.problem)) from exc
     finally:
         with contextlib.suppress(Exception):
             handle.close()

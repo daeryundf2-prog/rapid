@@ -18,6 +18,7 @@ from ..artifacts import UNREADABLE_PARTIAL_STATUS
 from ..audit import compute_sha256
 from ..collection_scope import current_scope
 from ..docs import OFFICE_SEARCH_TEXT_VERSION
+from ..files.recorded_times import FILE_TIME_PARSER_VERSION
 from ..mediascan_engine import build_ref
 from ..rules import RuleSet
 from ..stream_digest import update_digests
@@ -89,7 +90,7 @@ def run_stage_reuse_bindings(
         media_options["image_video_algorithms"] = MEDIA_HASH_ALGORITHMS_BY_PROFILE["evidence"]
         # WHY: older checkpoints reported rejected headers as metadata-only evidence.
         media_options["image_header_policy"] = "distinguish-unreadable-v2"
-    common = {"mode": mode, "input_kind": input_kind, "rule_set": rules}
+    common = {"mode": mode, "input_kind": input_kind, "rule_set": rules, "file_times": FILE_TIME_PARSER_VERSION}
     docs = {**common, "max_file_count": max_file_count}
     if MEMORY_RESIDUE_TASK not in artifact_kinds:
         docs["memory_residue"] = False  # WHY: the document manifest includes memory-residue evidence counts.

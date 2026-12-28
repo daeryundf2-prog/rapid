@@ -7,11 +7,11 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ....core.audit import compute_sha256
+from ....core.files.recorded_times import FileTime, file_modified
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
 from ..._shared import local_name, unreadable_source_record
 from ..._walk import sorted_evidence_files
-from ..common import isoformat_from_timestamp
 from .constants import PROVIDER_NAME
 from .manifest import with_system_deep_parser_manifest
 from .review import (
@@ -106,7 +106,7 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
         context = action_details[0]["context"] if action_details else ""
         sole = principal_details[0] if len(principal_details) == 1 else {}
         principal = next((item for item in principal_details if item["id"] == context), sole)
-        temporal_profile = task_temporal_profile(xml_root, stat_result.st_mtime, trigger_details)
+        temporal_profile = task_temporal_profile(xml_root, file_modified(path, stat_result), trigger_details)
         risk_flags = task_scheduler_risk_flags(command, arguments, working_directory, uri)
         validation_checks = task_scheduler_validation_checks(
             command=command,
@@ -180,8 +180,7 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
                 ),
                 "risk_flags": risk_flags,
                 "risk_score": min(100, len(risk_flags) * 12),
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+                **file_modified(path, stat_result).fields("modified_at", "timestamp"),
                 "timestamp_source": "task_file_modified_at",
                 "source_hashes": source_hashes,
                 "raw_preview": preview_text(path),
@@ -287,7 +286,7 @@ def task_principal_details(root: ET.Element) -> list[dict[str, str]]:
 
 def task_temporal_profile(
     root: ET.Element,
-    file_modified_timestamp: float,
+    task_file_modified: FileTime,
     trigger_details: Sequence[Mapping[str, object]],
 ) -> dict[str, object]:
     registration_date = first_text(root, "Date")
@@ -297,7 +296,7 @@ def task_temporal_profile(
     return {
         "profile_version": "task-temporal-profile-v1",
         "registration_date": registration_date,
-        "file_modified_at": isoformat_from_timestamp(file_modified_timestamp),
+        **task_file_modified.fields("file_modified_at"),
         "start_boundaries": start_boundaries,
         "end_boundaries": end_boundaries,
         "enabled_trigger_count": sum(1 for value in enabled_values if bool(value)),

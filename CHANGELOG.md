@@ -4,6 +4,14 @@
 
 ### Added
 
+- The third-party notice also lists the Rust crates and C++ libraries compiled into Python packages, the PDF character maps
+  and SQLite, and says where the source of an LGPL library is. A package whose inner code has an unknown
+  or disallowed licence stops the release. `docs/rapidtriage-third-party-licenses-ko.md` lists what others made.
+- The Windows bundle leaves out the parts of pyarrow for cloud storage and remote transfer, which Rapid does not use (28 MB).
+- An image of which only one of several partitions was processed no longer reads as complete. When a partition of
+  2 GB or more with a known file system or encryption was left out, the run is `일부 완료`, and 처리 문제, the limits
+  of the report and 분석 못 한 데이터 name its number, size, file system and start sector. EFI, reserved and recovery
+  partitions do not count, and a run whose start sector was given stays complete with the others in its limits.
 - The console has a dialog for hash lists (`해시 목록`): upload a text, CSV or NSRL list, see how much of
   it was read, search the open run for its files or hide them from the search results.
 - The comparison of cases (교차 케이스, `cross-case-correlate`) also lists the same phone number, mail
@@ -1146,7 +1154,29 @@
 - `rapidtriage run` stops with a message when it is given a ZIP, TAR, 7z or another file that it cannot open as evidence. It
   used to end with 0 files.
 - When a run stops in the output folder of a finished one, the automatic report no longer calls the folder complete, and the
-  case report and 처리 문제 say why the run stopped and which steps did not end.
+  case report and 처리 문제 say why the run stopped and which steps did not end. The lists of the console show the finished run
+  as 다시 처리하다 멈춤 until a run in that folder ends (`plan_outcome` is `rerun-stopped`, or `rerun-running` meanwhile).
+  A run whose output folder cannot be read or no longer holds its results is shown as 상태 확인 못함 (`state-unknown`), with what to check.
+- Created and accessed times of files copied to a USB stick or CD are on the timeline. They were left out as impossible, because the
+  newest modification time was taken for the time of the acquisition. Only times before 1980 and more than a day after the start
+  of the run are left out now.
+- Every row gives a file the modification time that the file list gives it; only the document rows keep the time of the copy, marked as such. ZIP, picture, signature and about 90 other kinds of
+  rows took the time of the extracted copy, for FAT with the time zone of the examining PC. A time without a zone is marked
+  `local-unknown`, and the time of a copied evidence folder is marked as that of the copy.
+  The lists, the selection CSV and the Excel export of the console no longer call such a time that of the copy; in results of
+  an earlier version they still do (`file_times_recorded` of a run).
+- A split RAW image or E01 with a missing part is read only up to that part, and the part is named in the report and in 처리 문제. The
+  Sleuth Kit fallback put the later parts in the wrong place. E01 files are read in the order of the numbers they state themselves.
+- An E01 with a damaged or cut file is read with all its files as before. The run is now partly done and names the file, and says that
+  files behind it can be absent or have wrong content; when the tables hold as much as the image states, there is only a note.
+- RAW parts have no header, so nothing says for sure that one was cut. They are all read as before; when the image is shorter than it
+  states, or records something at another place, the run is partly done and says that files can have wrong content. When only the sizes
+  are uneven and nothing in the image proves them whole, a note says so.
+- `--resume` reads the rows with such times again. A verdict on a row that is not found again is listed for the examiner.
+- `$LogFile` without a `$MFT` is read by the NTFS meta analysis, and the check for unread evidence names it and 20 more file names
+  that a collector knows but had not read.
+- Saved logins of Chrome up to version 40 and icons stored by old versions no longer have a time in 1601.
+- The path check of run outputs applies to every way an imported run is read.
 - The Recycle Bin folder is read on Linux and macOS also when it is spelled `$RECYCLE.BIN`.
 - A compressed Prefetch file left undecoded by the run's 256 MiB limit is no longer called damaged; it is marked
   `run-budget-exhausted`, its state not checked. AnyDesk and TeamViewer run times no longer disappear when the Prefetch

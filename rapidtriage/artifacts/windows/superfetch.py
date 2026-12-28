@@ -33,11 +33,12 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ...core.audit import compute_sha256
+from ...core.files.recorded_times import file_modified
 from ...core.models import ArtifactRecord
 from ...core.unread_evidence import note_zeroed_start
 from .._coverage import cut_source_rows, isolated_rows
 from .._shared import mapping_field, read_prefix
-from .common import build_forensic_review, isoformat_from_timestamp
+from .common import build_forensic_review
 
 PARSER = "windows-superfetch-candidate-scan"
 PARSER_VERSION = "superfetch-candidate-v2"
@@ -162,8 +163,7 @@ def superfetch_records(path: Path) -> Iterable[ArtifactRecord]:
             "evidence_strength": "execution-lead",
             "size": stat_result.st_size,
             # Host mtime of the acquired copy is provenance, not an execution event.
-            "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-            "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+            **file_modified(path, stat_result).fields("modified_at", "timestamp"),
             "timestamp_source": "superfetch_db_modified_at",
             "timestamp_kind": "last-written",
             **profile,

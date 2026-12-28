@@ -7,10 +7,10 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ....core.audit import compute_sha256
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ..._shared import read_prefix, regex_candidates
 from ..._walk import sorted_evidence_files
-from ..common import isoformat_from_timestamp
 from .constants import PROVIDER_NAME
 from .strings import (
     WINDOWS_PATH_RE,
@@ -63,8 +63,7 @@ def collect_print_spooler_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "spooler_file_kind": path.suffix.lower().lstrip("."),
                 "job_name_hint": path.stem,
                 "size": stat_result.st_size,
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+                **file_modified(path, stat_result).fields("modified_at", "timestamp"),
                 "timestamp_source": "spooler_file_modified_at",
                 "scan_bytes": len(blob),
                 "extracted_string_count": len(strings),
@@ -145,7 +144,7 @@ def print_spooler_companion_profile(path: Path) -> dict[str, object]:
                 "path": str(sibling.resolve()),
                 "kind": suffix.lstrip("."),
                 "size": stat_result.st_size,
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+                **file_modified(sibling, stat_result).fields("modified_at"),
                 "sha256": compute_sha256(sibling),
             }
         )

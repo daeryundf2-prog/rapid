@@ -45,6 +45,7 @@ from rapidtriage.core.artifacts import (
     resolve_collector_options,
     run_artifact_collection,
 )
+from rapidtriage.core.collection_scope import evidence_of
 from rapidtriage.core.docs import write_result
 from rapidtriage.core.input_root import resolve_input_root
 from rapidtriage.core.json_stream import iter_jsonl_items
@@ -220,11 +221,10 @@ class ProviderRoundTripTests(unittest.TestCase):
                 options = resolve_collector_options(kind, None)
                 if options:
                     collector = collector.with_options(**options)
+                with evidence_of(input_root.kind):
+                    rows = [item.to_dict() for item in collect_rows(collector, input_root.root_path)]
                 baseline = attach_artifact_record_contracts(
-                    {
-                        "provider": {"name": collector.name},
-                        "artifacts": [item.to_dict() for item in collect_rows(collector, input_root.root_path)],
-                    },
+                    {"provider": {"name": collector.name}, "artifacts": rows},
                     kind=kind,
                     root=input_root.root_path,
                     include_fields=False,

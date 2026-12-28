@@ -162,7 +162,7 @@ class _CaseReport:
         self.attachments_note = attachments_note
         with_pictures = template not in ("executive-summary", "hash-only")
         self.items: list[ReportItem] = included_items(manifest, run_summary, pictures=with_pictures)
-        self.disclosures: RunDisclosures = collect_disclosures(run_summary)
+        self.disclosures: RunDisclosures = collect_disclosures(run_summary, for_report=True)
         self.limits = [*evidence_limits(case_payload, run_summary), *key_limits(self.disclosures, self.items, run_summary, run_audit)]
         self.pictures: list[bytes] = []
 

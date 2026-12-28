@@ -7,6 +7,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from ....core.evidence_volumes import windows_volumes
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ..._coverage import isolated_rows
 from ..common import collect_user_homes
@@ -15,7 +16,6 @@ from .values import (
     APPDATA_ROAMING,
     _is_guid,
     base_details,
-    file_mtime,
     file_size,
     folder_entries,
     make_record,
@@ -123,7 +123,7 @@ def _credential_rows(base: Path, provider: str, owner: str, family: str, family_
                     "vault_guid": container,
                     "user_sid": sid,
                     "file_size": size,
-                    "source_file_mtime": file_mtime(path),
+                    **file_modified(path).fields("source_file_mtime"),
                     "contents_stored": False,
                     "dpapi_decrypted": False,
                     "label": "Windows 저장된 자격 증명(존재만)",

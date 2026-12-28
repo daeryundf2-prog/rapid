@@ -53,7 +53,7 @@ from rapidtriage.core.image_io import IMAGE_MAX_PIXELS
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.ntfs_metadata import missing_ntfs_metadata_tools
 from rapidtriage.core.search_index.build import build_search_index
-from tests import carving_r3_fixtures, ntfs_r3_fixtures
+from tests import carving_r3_fixtures, ntfs_r3_fixtures, r5_l2_fixtures
 
 TOKEN = "analyses-test-token"
 JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + b"\x11" * 9 + b"\xff\xda\x00\x08\x01\x01\x00\x00\x3f\x00" + b"\x11" * 45 + b"\xff\xd9"
@@ -192,7 +192,7 @@ def build_case_db(path: Path, case_id: str, sha256: str, *, with_source: bool = 
 
 def write_run(base: Path, name: str, evidence: Path, *, extra_outputs: dict[str, object] | None = None) -> Path:
     run_dir = base / name
-    run_dir.mkdir()
+    run_dir.mkdir(exist_ok=True)
     outputs: dict[str, str] = {}
     for output_name, payload in (extra_outputs or {}).items():
         path = run_dir / f"{output_name}.json"
@@ -265,7 +265,8 @@ class AnalysisApiTests(unittest.TestCase):
         # Windows 8.3 short names on CI); analysis rows record the resolved paths their
         # walk saw, so expected row paths use this form.
         self.evidence_real = self.evidence.resolve()
-        self.media_records = self.base / "media-records.jsonl"
+        (self.base / "run").mkdir()
+        self.media_records = self.base / "run" / "media-records.jsonl"
         self.media_records.write_text(
             json.dumps({"artifact_type": "image", "path": str(self.evidence / "photo.png"), "details": {}}) + "\n",
             encoding="utf-8",
@@ -277,7 +278,7 @@ class AnalysisApiTests(unittest.TestCase):
             {"artifact_type": "webshell-source-candidate", "path": str(self.evidence / "cmd.aspx"), "details": {"n": 3}},
             {"artifact_type": "service", "path": str(self.evidence / "a-svc2"), "details": {"n": 4}},
         ]
-        self.system_records = self.base / "system-records.jsonl"
+        self.system_records = self.base / "run" / "system-records.jsonl"
         self.system_records.write_text("\n".join(json.dumps(row) for row in system_rows) + "\n", encoding="utf-8")
         files = {
             "candidates": [
@@ -1394,6 +1395,38 @@ class AnalysisApiTests(unittest.TestCase):
         self.assertEqual(off["summary"]["logfile_status"], "disabled")
         self.assertEqual(off["summary"]["timestamp_mismatch_status"], "disabled")
         self.assertIsNone(off["options"]["logfile_path"])
+
+    def test_ntfs_meta_reads_a_logfile_without_its_mft(self) -> None:
+        folder = self.evidence / "log only"
+        folder.mkdir()
+        log = folder / "$LogFile"
+        log.write_bytes(ntfs_r3_fixtures.logfile(bad_fixup_page=False))
+
+        def no_extract(*_args, **_kwargs):
+            raise AssertionError("an extracted $LogFile must not go through Sleuth Kit")
+
+        with patch.object(analysis_kinds.ntfs_meta, "NTFS_EXTRACTOR", no_extract):
+            state = self.wait(str(self.submit("ntfs-meta", {"image_path": str(log)})["analysis_id"]))
+        self.assertEqual(state["status"], "completed", state)
+        summary = state["summary"]
+        self.assertEqual((state["options"]["source"], summary["logfile_transaction_count"], summary["logfile_restart_page_count"]), ("logfile", 4, 2))
+        self.assertEqual((summary["extraction_status"], summary["timestamp_mismatch_status"]), ("not-needed-raw-logfile", "no-mft"))
+        self.assertIn("$MFT 없이", summary["limitation"])
+        self.assertEqual([entry["target"] for entry in summary["skipped"]], ["mft", "usn_journal", "boot"])
+        rows = self.rows(str(state["analysis_id"]), source="logfile-transaction")["rows"]
+        self.assertEqual(len(rows), 4)
+        self.assertEqual({row["details"].get("cluster_size_basis") for row in rows} - {None}, {"assumed-default-4096"})
+
+        boot = bytearray(r5_l2_fixtures.boot_sector())
+        boot[0x0D] = 16  # WHY: File format: sectors per cluster of the NTFS boot sector.
+        (folder / "$Boot").write_bytes(boot)
+        state = self.wait(str(self.submit("ntfs-meta", {"image_path": str(log)})["analysis_id"]))
+        self.assertEqual((state["summary"]["logfile_cluster_size"], state["summary"]["boot_volume_check"]), (8192, "unverified"))
+
+        other = self.evidence / "other.bin"
+        other.write_bytes(b"no log" * 100)
+        detail = self.submit("ntfs-meta", {"image_path": str(other), "source": "logfile"}, expect=400)["detail"]
+        self.assertIn("$LogFile", detail)
 
     def test_carve_r3_rows_carry_recovery_method_and_filter_by_family(self) -> None:
         (self.evidence / "slack.bin").write_bytes(

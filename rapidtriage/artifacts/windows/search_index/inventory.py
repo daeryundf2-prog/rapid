@@ -5,9 +5,10 @@ from __future__ import annotations
 import struct
 from pathlib import Path
 
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ..._shared import file_hashes, mapping_field
-from ..common import build_forensic_review, isoformat_from_timestamp
+from ..common import build_forensic_review
 from ..ese import build_ese_page_map, build_ese_string_pivots, probe_ese_database
 from ..ese_native import EseDatabase
 from ..system import sqlite_schema_inventory, windows_user_profile_attribution
@@ -169,7 +170,7 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
             "source_format": "ese-edb",
             "source_hashes": source_hashes,
             "size": stat_result.st_size,
-            "modified_at": stat_result.st_mtime,
+            **file_modified(path, stat_result).fields("modified_at"),
             "ese_header": ese_header,
             "ese_native_catalog": native_catalog,
             "parser_confidence": 0.65 if ese_header.get("signature_valid") else 0.35,
@@ -313,8 +314,7 @@ def build_windows_db_inventory_record(path: Path, *, root: Path | None = None) -
             "source_format": "windows-search-sqlite-db",
             "source_hashes": file_hashes(path),
             "size": stat_result.st_size,
-            "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-            "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+            **file_modified(path, stat_result).fields("modified_at", "timestamp"),
             "profile_attribution": profile_attribution,
             "sqlite_schema_inventory": schema_inventory,
             "table_count": schema_inventory.get("table_count", 0),

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from ....core.files.recorded_times import FileTime, file_modified, newest
 from ....core.link_safe_walk import RootLinkGuard
 from ....core.models import ArtifactRecord
 from ...ai_agent_records import clean as redact_secret_text
@@ -24,7 +25,6 @@ from ..browser_webstorage import (
     decode_web_storage_directory,
     web_storage_directories,
 )
-from ..common import isoformat_from_timestamp
 from .constants import BROWSER_PRIVACY_WARNING
 from .form_values import browser_pii_value
 from .row_records import (
@@ -126,13 +126,12 @@ def collect_chromium_web_storage_rows(
         except Exception as exc:  # one store must never stop the provider
             yield browser_parse_error_record(context, directory, reason=f"{store_kind}-store-failed", error=exc)
             continue
-        modified_at = web_storage_modified_at(directory, guard)
+        modified = web_storage_modified(directory, guard)
         for entry in result.entries:
-            mtime = result.file_mtimes.get(str(entry["source_file"]))
-            entry_modified_at = isoformat_from_timestamp(mtime) if mtime is not None else ""
-            yield web_storage_entry_record(context, entry, directory, entry_modified_at)
+            entry_modified = result.file_mtimes.get(str(entry["source_file"])) or FileTime("")
+            yield web_storage_entry_record(context, entry, directory, entry_modified)
         for summary in result.origins:
-            yield web_storage_origin_record(context, summary, result, directory, modified_at)
+            yield web_storage_origin_record(context, summary, result, directory, modified)
         if result.error_count or result.files_truncated or "entry-cap-reached" in result.notes:
             record = browser_parse_error_record(
                 context,
@@ -159,23 +158,15 @@ def collect_chromium_web_storage_rows(
             yield record
 
 
-def web_storage_modified_at(directory: Path, guard: RootLinkGuard) -> str:
+def web_storage_modified(directory: Path, guard: RootLinkGuard) -> FileTime:
     """Newest mtime of the store's files — the only time web storage itself carries."""
 
     if not guard.allows(directory):
-        return ""
-    newest = 0.0
+        return FileTime("")
     try:
-        for item in directory.iterdir():
-            if not guard.allows(item) or not item.is_file():
-                continue
-            try:
-                newest = max(newest, item.stat().st_mtime)
-            except OSError:
-                continue
+        return newest([file_modified(item) for item in directory.iterdir() if guard.allows(item) and item.is_file()])
     except OSError:
-        return ""
-    return isoformat_from_timestamp(newest) if newest else ""
+        return FileTime("")
 
 
 def web_storage_value_fields(entry: Mapping[str, object]) -> dict[str, object]:
@@ -207,7 +198,7 @@ def web_storage_value_fields(entry: Mapping[str, object]) -> dict[str, object]:
 
 
 def web_storage_entry_record(
-    context: BrowserRowContext, entry: Mapping[str, object], directory: Path, modified_at: str
+    context: BrowserRowContext, entry: Mapping[str, object], directory: Path, modified: FileTime
 ) -> ArtifactRecord:
     fields = {
         key: value for key, value in entry.items()
@@ -220,7 +211,7 @@ def web_storage_entry_record(
             "parser_version": WEB_STORAGE_PARSER_VERSION,
             "store_path": str(directory),
             "host": normalize_host(safe_parse_url(origin).netloc) if origin else "",
-            "source_file_modified_at": modified_at,
+            **modified.fields("source_file_modified_at", "timestamp"),
             "validation_status": "key-value-candidate",
             "values_are_candidates": True,
             **web_storage_value_fields(entry),
@@ -233,7 +224,7 @@ def web_storage_entry_record(
         context,
         "browser-web-storage-entry",
         Path(str(entry.get("source_file") or directory)),
-        timestamp=modified_at or None,
+        timestamp=modified.text or None,
         timestamp_kind="source-file-modified",
         fields=fields,
         source_table=str(entry.get("store_kind") or ""),
@@ -246,7 +237,7 @@ def web_storage_origin_record(
     summary: Mapping[str, object],
     result: WebStorageResult,
     directory: Path,
-    modified_at: str,
+    modified: FileTime,
 ) -> ArtifactRecord:
     origin = str(summary.get("origin") or "")
     fields = dict(summary)
@@ -255,7 +246,7 @@ def web_storage_origin_record(
             "parser": WEB_STORAGE_PARSER,
             "parser_version": WEB_STORAGE_PARSER_VERSION,
             "host": normalize_host(safe_parse_url(origin).netloc) if origin else "",
-            "source_file_modified_at": modified_at,
+            **modified.fields("source_file_modified_at", "timestamp"),
             "files_read": result.files_read,
             "files_truncated": result.files_truncated,
             "entries_truncated": "entry-cap-reached" in result.notes,
@@ -269,7 +260,7 @@ def web_storage_origin_record(
         context,
         "browser-web-storage-origin",
         directory,
-        timestamp=modified_at or None,
+        timestamp=modified.text or None,
         timestamp_kind="source-file-modified",
         fields=fields,
         source_table=str(summary.get("store_kind") or ""),

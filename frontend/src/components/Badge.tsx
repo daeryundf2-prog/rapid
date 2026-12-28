@@ -12,6 +12,9 @@ const STATUS_TONE: Record<string, BadgeTone> = {
   cancelled: "warn",
   partial: "warn",
   interrupted: "warn",
+  "rerun-stopped": "warn",
+  "rerun-running": "warn",
+  "state-unknown": "warn",
   skipped: "muted",
 };
 
@@ -23,6 +26,9 @@ const STATUS_LABEL: Record<string, string> = {
   cancelled: "취소됨",
   partial: "일부 완료",
   interrupted: "중단됨",
+  "rerun-stopped": "다시 처리하다 멈춤",
+  "rerun-running": "다시 처리 중",
+  "state-unknown": "상태 확인 못함",
   skipped: "건너뜀",
 };
 

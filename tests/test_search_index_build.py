@@ -454,9 +454,11 @@ class SearchIndexMutationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "폴더 밖에"):
             build_search_index(self.run_dir, summary, index_path=index, case_db=base / "absent.db")
         del summary["outputs"]["files"]
-        build_search_index(self.run_dir, summary, index_path=index, case_db=base / "absent.db")
+        result = build_search_index(self.run_dir, summary, index_path=index, case_db=base / "absent.db")
+        self.assertEqual(result["skipped"].get("output-outside-allowed-roots"), 1)
         with closing(sqlite3.connect(index)) as db:
-            self.assertGreater(db.execute("SELECT COUNT(*) FROM search_doc WHERE text LIKE '%OUTSIDE7731%'").fetchone()[0], 1)
+            found = [row[0] for row in db.execute("SELECT collection FROM search_doc WHERE text LIKE '%OUTSIDE7731%'")]
+        self.assertEqual(found, ["docs"])
 
     def add_legacy_docx(self, name: str, text: str, legacy_body: str, *, padding: int = 0) -> Path:
         """A DOCX row whose case-DB body was stored before the current Office text revision."""

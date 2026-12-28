@@ -12,6 +12,7 @@ from .form_values import BROWSER_MASKED_PREVIEW, browser_pii_value
 from .row_records import BrowserRowContext, browser_row_record
 from .values import (
     browser_int,
+    chromium_time_to_iso,
     column_or_null,
     select_columns,
     sqlite_table_columns,
@@ -56,7 +57,7 @@ def chromium_login_reader(context: BrowserRowContext):
         row_id = "id" if "id" in columns else "rowid"
         records = []
         for row in connection.execute(f"SELECT {row_id} AS source_rowid, {select}, {password_length} FROM logins ORDER BY date_created, {row_id}"):
-            created_at = webkit_micros_to_iso(row["date_created"])
+            created_at = chromium_time_to_iso(row["date_created"])
             records.append(
                 browser_row_record(
                     context,

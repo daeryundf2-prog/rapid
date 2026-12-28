@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ctypes
-import datetime as dt
 import errno
 import hashlib
 import os
@@ -21,6 +20,7 @@ from ....core.extraction_failures import (
     extended_length_path,
     iter_recovered_ads_rows,
 )
+from ....core.files.recorded_times import FileTime, file_modified
 from ....core.models import ArtifactRecord
 from ....core.unread_evidence import note_unread
 from ..._shared import mapping_field
@@ -83,7 +83,7 @@ def collect_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             source_format="ads-export-file",
             source_hashes=file_hashes(path),
             source_size=stat_result.st_size,
-            modified_at=dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
+            modified=file_modified(path, stat_result),
             host_path=host_path,
             host_present=host_path.is_file(),
             stream_name=parsed["stream_name"],
@@ -123,7 +123,7 @@ def _ads_stream_record(
     source_format: str,
     source_hashes: Mapping[str, str],
     source_size: int,
-    modified_at: str,
+    modified: FileTime,
     host_path: Path,
     host_present: bool,
     stream_name: str,
@@ -148,7 +148,7 @@ def _ads_stream_record(
             "source_format": source_format,
             "source_hashes": source_hashes,
             "source_size": source_size,
-            "modified_at": modified_at,
+            **modified.fields("modified_at"),
             "host_file_name": host_path.name,
             "host_file_path_candidate": str(host_path.resolve()),
             "host_file_present": host_present,
@@ -419,18 +419,13 @@ def _incomplete_scan_record(root: Path, reason: str, examined: int, unreadable: 
 def _live_stream_record(host_path: Path, stream_name: str, length: int) -> ArtifactRecord:
     stream_path = Path(f"{host_path}:{stream_name}:$DATA")
     content, source_hashes = read_live_stream(stream_path)
-    modified_at = ""
-    try:
-        modified_at = dt.datetime.fromtimestamp(host_path.stat().st_mtime, dt.timezone.utc).isoformat()
-    except OSError:
-        pass
     record = _ads_stream_record(
         coverage_status="native-ads-dir-r-inventory",
         source_path=str(stream_path),
         source_format="native-ntfs-ads",
         source_hashes=source_hashes,
         source_size=length,
-        modified_at=modified_at,
+        modified=file_modified(host_path),
         host_path=host_path,
         host_present=True,
         stream_name=stream_name,

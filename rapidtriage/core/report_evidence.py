@@ -30,6 +30,10 @@ FILESYSTEM_NAMES = {
     "iso9660": "ISO 9660",
     "udf": "UDF",
     "bitlocker": "BitLocker(암호화)",
+    "luks": "LUKS(암호화)",
+    "refs": "ReFS",
+    "btrfs": "Btrfs",
+    "lvm": "LVM",
 }
 # WHY: folder names the shell cannot take apart from the image it names; the digest is of the file named beside it.
 _NO_IMAGE_HASH = "폴더 입력이라 이미지 해시가 없습니다."

@@ -42,6 +42,23 @@ class CopyTimeHeadingTest(unittest.TestCase):
             },
         )
 
+    def test_workbook_of_recorded_times_names_the_copy_only_where_the_rows_do(self) -> None:
+        def headings(**rows: int) -> dict[str, str]:
+            pairs = infer_header_pairs({}, {"source_file_mtime": 3, **rows}, recorded_times=True)
+            return {key.removeprefix("details."): header for key, header in pairs}
+
+        self.assertEqual(headings()["source_file_mtime"], "파일 수정")
+        self.assertEqual(headings(source_file_mtime_origin=3)["source_file_mtime"], "파일 수정(사본 기준)")
+        some = headings(source_file_mtime_origin=1, source_file_mtime_timezone=1)
+        self.assertEqual(
+            some,
+            {
+                "source_file_mtime": "파일 수정(일부는 사본 기준)",
+                "source_file_mtime_origin": "파일 수정 출처",
+                "source_file_mtime_timezone": "파일 수정 시간대",
+            },
+        )
+
     def test_every_list_names_the_copy_in_the_heading_of_a_file_time(self) -> None:
         columns = [
             (family["id"], column["key"], column["label"])

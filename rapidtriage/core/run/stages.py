@@ -64,7 +64,6 @@ from .stage_reuse import (
     run_stage_reuse_bindings,
 )
 from .stage_state import RunOptions, StageState
-from .timeline_reference import timeline_reference_time
 
 # Run-pipeline indicator cap: ``None`` = uncapped (the CLI ``indicators
 # --limit N`` caps explicitly). Disclosed in the indicators summary.
@@ -142,7 +141,7 @@ def _run_triage_stages(
     docs_extract_payload, files_extract_payload = _run_extract_stage(options, state, docs_payload, files_payload, reuse)
     timeline_payload, partial_kinds = _run_timeline_stage(
         input_root, options, state, artifacts, docs_payload, files_payload, reuse,
-        input_fingerprint=proof.fingerprint, run_started_at=run_started_at,
+        run_started_at=run_started_at,
     )
     stage_outputs = {
         "manifest": paths.manifest,
@@ -669,13 +668,11 @@ def _run_timeline_stage(
     files_payload: dict[str, object],
     reuse: StageReuse,
     *,
-    input_fingerprint: Mapping[str, object],
     run_started_at: dt.datetime,
 ) -> tuple[dict[str, object], list[str]]:
     """The timeline payload, and the providers and stages whose rows are incomplete for the later stages."""
     paths = state.paths
     state.progress.begin_stage("timeline")
-    reference_time, reference_basis = timeline_reference_time(input_fingerprint, run_started_at, files_payload)
 
     planned = state.planned_out("timeline")
     # WHY: this output is evidence built from the provider rows and the docs/files rows; it names every incomplete one.
@@ -702,8 +699,9 @@ def _run_timeline_stage(
                         docs_inputs=[paths.docs],
                         artifacts_inputs=list(artifacts.outputs.values()),
                         rule_set=options.rule_set,
-                        reference_time=reference_time,
-                        reference_basis=reference_basis,
+                        # WHY: evidence: no file time tells when the evidence was acquired (a copied file keeps its old
+                        # modification time), so only a timestamp after this run is no date of an event.
+                        reference_time=run_started_at,
                         input_payloads={
                             str(paths.files.expanduser().resolve()): files_payload,
                             str(paths.docs.expanduser().resolve()): docs_payload,

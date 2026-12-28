@@ -41,7 +41,7 @@ CONTEXT_DROP_KEYS: frozenset[str] = frozenset(
         "source_record",
     }
 )
-CONTEXT_DROP_KEY_RE = re.compile(r"(_raw|_filetime|droid|_hex|_bytes|_b64|_base64|_mac_address)$|droid_")
+CONTEXT_DROP_KEY_RE = re.compile(r"(_raw|_filetime|droid|_hex|_bytes|_b64|_base64|_mac_address)$|droid_|^source_file_mtime_|(_at|timestamp)_origin$")
 
 
 def compact_event_context(context: Mapping[str, object], *, event_path: str) -> dict[str, object]:

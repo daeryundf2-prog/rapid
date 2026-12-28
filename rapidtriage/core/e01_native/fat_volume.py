@@ -680,6 +680,10 @@ class FatVolume(FatFamilyVolume):
         low, high = int.from_bytes(head[26:28], "little"), int.from_bytes(head[20:22], "little")
         return (high << 16 | low if self._geometry.bits == 28 else low) != cluster
 
+    def starts_folder(self, cluster: int, sector: bytes) -> bool:
+        """Whether ``sector`` is the first one of the folder at ``cluster``."""
+        return self._foreign_directory(sector, cluster) is False
+
     def orphan_entries(self, cluster: int) -> tuple[Iterator[FatNode | FatEntryError], bool]:
         return self.deleted_entries(FatNode("", True, 0, cluster, self.cluster_offset(cluster), ATTR_DIRECTORY))
 

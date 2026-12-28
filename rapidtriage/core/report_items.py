@@ -11,9 +11,10 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .case import source_row_time, source_row_zone
+from .case import TIMESTAMP_KEYS, source_row_time, source_row_zone
 from .evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay, EvidencePath
 from .evidence_zone import field_time_zone
+from .files.recorded_times import is_copy_time
 from .image_thumbnail import report_picture
 from .report_codes import comparison_text
 from .report_evidence import file_name, size_text
@@ -121,7 +122,8 @@ def included_items(manifest: Mapping[str, object], run_summary: Mapping[str, obj
     Tagged items are grouped by their first tag, the groups and the items in each by time."""
     display = EvidenceDisplay.for_run(run_summary)
     cache: dict[str, object] = {"zeroed files": _zeroed_files(run_summary)}
-    items = sorted((_item(row, display, cache, pictures=pictures) for row in rows(manifest.get("items"))), key=lambda item: item.sort_key)
+    recorded_times = bool(mapping(run_summary.get("source")).get("file_times"))
+    items = sorted((_item(row, display, cache, pictures=pictures, recorded_times=recorded_times) for row in rows(manifest.get("items"))), key=lambda item: item.sort_key)
     groups: dict[str, list[ReportItem]] = {}
     for item in items:
         groups.setdefault(item.tags[0] if item.tags else "", []).append(item)
@@ -129,7 +131,7 @@ def included_items(manifest: Mapping[str, object], run_summary: Mapping[str, obj
     return [item for group in (*groups.values(), untagged) for item in group]
 
 
-def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str, object], *, pictures: bool) -> ReportItem:
+def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str, object], *, pictures: bool, recorded_times: bool) -> ReportItem:
     evidence, snapshot = mapping(entry.get("evidence")), mapping(entry.get("snapshot"))
     review, reference = mapping(entry.get("review")), mapping(entry.get("reference"))
     row = mapping(cited_row(reference, cache)) if reference else {}
@@ -158,7 +160,7 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
     elif command == "indicators":
         _fill_indicator(item, row, entry)
     else:
-        _fill_record(item, row, command, display, subject)
+        _fill_record(item, row, command, display, subject, recorded_times=recorded_times)
         item.hash_note = _holder_note(str(evidence.get("item_path") or ""), stored, display)
         if command == "compare":
             item.kind, item.hash_note = "파일 비교", ""
@@ -174,6 +176,9 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
     if not item.time and snapshot.get("timestamp"):
         item.time = source_row_time(row) or snapshot["timestamp"]
         item.time_label, item.time_zone = "기록 시각", source_row_zone(row) or snapshot.get("time_zone")
+        details = mapping(row.get("details"))
+        if any(details[key] == item.time and is_copy_time(details, key) for key in TIMESTAMP_KEYS if key in details):
+            _mark_copy_time(item)
     _add_record_state(item, str(snapshot.get("record_state") or entry.get("record_state") or ""))
     item.hash_limits = tuple(_hash_limits(item, evidence, row if command == "files" else {}, display.locate(stored), cache))
     if pictures and Path(stored).suffix.lower() in PICTURE_SUFFIXES and not evidence.get("item_path"):
@@ -203,7 +208,11 @@ def _hash_limits(
 def _mark_folder_copy_time(item: ReportItem, row: Mapping[str, object]) -> None:
     # WHY: runs made before the rows of app folders had a ``timestamp_kind`` recorded the time the folder was extracted.
     if item.time and row.get("artifact_type") == "uwp-package" and not mapping(row.get("details")).get("timestamp_kind"):
-        item.time_label, item.time_note, item.copy_time = _COPY_TIME, _COPY_TIME_NOTE, True
+        _mark_copy_time(item)
+
+
+def _mark_copy_time(item: ReportItem) -> None:
+    item.time_label, item.time_note, item.copy_time = _COPY_TIME, _COPY_TIME_NOTE, True
 
 
 def _step_of(command: str, reference: Mapping[str, object]) -> str:
@@ -270,7 +279,7 @@ def _fill_file_time(item: ReportItem, row: Mapping[str, object], evidence: Mappi
     elif evidence.get("modified_at"):
         item.time_label, item.time = "파일 수정 시각", evidence["modified_at"]
         if evidence.get("modified_at_subject") != "original-filesystem":
-            item.time_label, item.time_note, item.copy_time = _COPY_TIME, _COPY_TIME_NOTE, True
+            _mark_copy_time(item)
 
 
 def _fill_indicator(item: ReportItem, row: Mapping[str, object], entry: Mapping[str, object]) -> None:
@@ -289,7 +298,8 @@ def record_heading(row: Mapping[str, object], kind: str) -> tuple[str, str]:
     return item.title, str(item.time) if own_time else ""
 
 
-def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, display: EvidenceDisplay, subject: str) -> None:
+def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, display: EvidenceDisplay, subject: str, *, recorded_times: bool = False) -> None:
+    """``recorded_times``: a file time in the row is the one the evidence records, unless the row says that it is the copy's."""
     fields = {**{key: value for key, value in row.items() if key not in ("details", "artifact_record")}, **mapping(row.get("details"))}
     catalog = load_catalog()
     family_id = catalog.family_for(str(fields.get("artifact_type") or ""), item.step.removeprefix("artifacts-"))
@@ -302,13 +312,20 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
     for name, column, value in _present(fields, columns):
         if column.get("format") == "time":
             shown, zone = _time_label(column, name, family), _zone_of(row, name)
+            if recorded_times and not is_copy_time(fields, name):
+                # WHY: timestamp: the heading of a list stands for rows of folders and images; this one row has the time the evidence records.
+                shown = shown.replace("(사본 기준)", "").replace("(사본 기준, ", "(")
             if value == row.get("timestamp"):
                 value = source_row_time(row)  # WHY: the timeline orders a recorded day at its midnight, which is no time of the evidence.
             if not item.time and time_lines(value) and not isinstance(value, list):
                 item.time, item.time_label, item.time_zone = value, shown, zone
+                if is_copy_time(fields, name):
+                    _mark_copy_time(item)
                 continue
             values = value if isinstance(value, list) else [value]
             cell = LINE_BREAK.join(time_cell(moment, zone) for moment in values[:8])
+            if cell and is_copy_time(fields, name):
+                cell += " (사본)"
         else:
             shown = str(column["label"])
             cell = _value_cell(value, column, display, subject)

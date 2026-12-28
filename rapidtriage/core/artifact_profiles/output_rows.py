@@ -49,19 +49,20 @@ def resolve_records_path(payload: Mapping[str, object], payload_path: Path | str
     directory reads its own rows and never the original's. ``records_path``
     (absolute, as recorded) is used for a payload without ``records_file`` or
     a caller without ``payload_path``. ``None`` means the payload carries its
-    records inline in ``artifacts``.
+    records inline in ``artifacts``. A stream outside the folder of ``payload_path`` raises :class:`PermissionError`.
     """
     raw = payload.get("records_path")
     name = payload.get("records_file")
-    if name and payload_path is not None:
-        return Path(payload_path).expanduser().resolve().parent / str(name)
-    if not raw:
-        return None
-    if payload_path is not None:
-        beside = Path(payload_path).expanduser().resolve().parent / PureWindowsPath(str(raw)).name
-        if beside.is_file():
-            return beside
-    return Path(str(raw))
+    if payload_path is None or not (name or raw):
+        return Path(str(raw)) if raw else None
+    folder = Path(payload_path).expanduser().resolve().parent
+    records = folder / (str(name) if name else PureWindowsPath(str(raw)).name)
+    if not name and not records.is_file():
+        records = Path(str(raw))
+    # WHY: security: an imported output is evidence data, no permission; the rows it names can be those of another case.
+    if not records.resolve().is_relative_to(folder):
+        raise PermissionError(f"artifact rows are outside the folder of their output: {records}")
+    return records
 
 
 def payload_row_kernels(payload: Mapping[str, object]) -> Any:

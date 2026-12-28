@@ -13,6 +13,7 @@ from urllib.parse import unquote_to_bytes
 
 from ....core.evidence_json import decimal_number
 from ....core.evidence_volumes import windows_volumes
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ..._coverage import isolated_rows
 from ..._shared import read_prefix
@@ -21,7 +22,6 @@ from .values import (
     APPDATA_ROAMING,
     MAX_KEY_FILE_BYTES,
     base_details,
-    file_mtime,
     file_size,
     folder_entries,
     iter_lines,
@@ -462,7 +462,7 @@ def ssh_key_file_record(path: Path, provider: str, *, user: str, scope: str) -> 
             "scope": scope,
             "file_name": path.name,
             "file_size": size,
-            "source_file_mtime": file_mtime(path),
+            **file_modified(path).fields("source_file_mtime"),
             **info,
             "key_role_label": role_label,
             "private_key_present": private,

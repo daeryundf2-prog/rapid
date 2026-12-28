@@ -3,12 +3,12 @@ import type { GridRow } from "../../contracts/collection";
 import { citedPath } from "../../state/evidenceView";
 import { preciseTimeOf } from "../../utils/time";
 import { INDICATOR_KIND_LABELS } from "../filters/filterModel";
-import { type CatalogFamily, type FamilyCatalog, familyForType } from "../flags/catalog";
+import { type CatalogColumn, type CatalogFamily, type FamilyCatalog, familyForType } from "../flags/catalog";
 import { flagCitation, isProvisional, rowFlags } from "../flags/flags";
 import { CSV_BOM, CSV_MAX_ROWS, csvCell, itemIdOf, parserVersionOf } from "../review/csv";
 import { isRecord, REVIEW_LABELS, rowSourceTicks, rowTimeZone, sha256Of } from "./columns/common";
-import { isCopyTime } from "./columns/FileCells";
 import { cellTsKind, readColumn, tsKindLabel } from "./columns/families";
+import { isCopyTime, isCopyTimeField } from "./columns/fileTimes";
 import type { ColumnSpec } from "./types";
 
 const unknown = "미확인";
@@ -265,11 +265,18 @@ function facts(d: Fields, family: CatalogFamily | undefined, keys: string, omitt
     .filter(Boolean)
     .map((key) => {
       const c = field(family, key);
-      const value = scalar(reportValue(d, family, key, omitted)?.value);
-      return pair(c?.label || key, value.length > 300 ? `${value.slice(0, 300)}… [발췌]` : value);
+      const reading = reportValue(d, family, key, omitted);
+      const value = scalar(reading?.value);
+      return pair(
+        c ? timeLabel(c, d, reading?.from) : key,
+        value.length > 300 ? `${value.slice(0, 300)}… [발췌]` : value,
+      );
     })
     .filter(Boolean)
     .join(" · ");
+}
+function timeLabel(col: CatalogColumn, d: Fields, from: string | undefined) {
+  return col.fileTime && isCopyTimeField(d, from ?? col.key) ? `${col.label}(사본 기준)` : col.label;
 }
 function sourceTime(row: GridRow, d: Fields, family: CatalogFamily | undefined, profile?: Profile) {
   const f = row.fields;
@@ -279,12 +286,15 @@ function sourceTime(row: GridRow, d: Fields, family: CatalogFamily | undefined, 
   const raw = scalar(reading?.value);
   const time = reading && raw ? preciseTimeOf(d, reading.from, raw) : profile ? "" : scalar(row.timestamp);
   // WHY: A generic “modified” label hides whether the timestamp belongs to the source or a copy.
-  const kind =
-    col && reading && profile?.time !== "source_file_mtime" ? cellTsKind(col, d, reading.from) : undefined;
+  const kind = col && reading && !col.fileTime ? cellTsKind(col, d, reading.from) : undefined;
   const label = profile
     ? kind
       ? tsKindLabel(kind)
-      : col?.label || (profile.time === "timestamp" ? "기록" : profile.time)
+      : col
+        ? timeLabel(col, d, reading?.from)
+        : profile.time === "timestamp"
+          ? "기록"
+          : profile.time
     : scalar(f.timeKinds) ||
       (f.timeKind === "file-mtime" ? "파일 사본 수정" : row.ref.collection === "files" ? "수정" : "기록");
   if (!time) return `${label}: ${unknown}`;

@@ -104,7 +104,10 @@ def iter_kind_output(path: Path) -> Iterator[tuple[int, dict[str, object] | None
     native = payload_row_kernels(head) if profiles else None
     large = large_types(head)
     if head.get("records_path") or head.get("records_file"):
-        records = resolve_records_path(head, path)
+        try:
+            records = resolve_records_path(head, path)
+        except PermissionError:
+            return
         if records is None or not records.is_file():
             return
         rows: Iterable[tuple[int, dict[str, object] | None]] = iter_jsonl_rows(records)

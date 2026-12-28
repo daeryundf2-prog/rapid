@@ -19,6 +19,7 @@ from .base import (
     extension,
     hamming64,
     hex_hash,
+    is_wall_clock,
     parse_local_time,
     parse_time,
     register,
@@ -64,6 +65,12 @@ def file_time(row: RowView) -> dt.datetime | None:
     return row.time("source_file_mtime", "fs_modified_at", "modified_at")
 
 
+def capture_on_clock_of(row: RowView, modified: dt.datetime | None, captured: dt.datetime) -> dt.datetime:
+    """``captured``, or the clock of the camera when ``modified`` is a wall clock too (a memory card is FAT)."""
+    local = capture_local(row)
+    return captured if modified is None or local is None or not is_wall_clock(modified) else local.replace(tzinfo=modified.tzinfo)
+
+
 def image_format(row: RowView) -> str:
     return (row.text("content_format", "source_format", "format") or extension(row.path())).lower()
 
@@ -86,6 +93,7 @@ class ExifVsFsTime(Rule):
         modified = file_time(row)
         if captured is None or modified is None:
             return None
+        captured = capture_on_clock_of(row, modified, captured)
         gap = abs((modified - captured).total_seconds()) / 3600
         if gap <= float(self.param("max_gap_hours", 24)):
             return None
@@ -105,6 +113,7 @@ class ExifFutureOrPreDevice(Rule):
         if captured.year < int(self.param("min_year", 1995)):
             return RuleResult(evidence(datetime_original=row.text("exif_datetime_original"), camera=row.text("exif_model")), note="기기 시대보다 이른 촬영 시각")
         modified = file_time(row)
+        captured = capture_on_clock_of(row, modified, captured)
         if modified is not None and captured > modified + dt.timedelta(hours=float(self.param("future_slack_hours", 24))):
             return RuleResult(evidence(datetime_original=row.text("exif_datetime_original"), fs_modified=modified), note="촬영 시각이 파일 수정 시각보다 늦음")
         return None

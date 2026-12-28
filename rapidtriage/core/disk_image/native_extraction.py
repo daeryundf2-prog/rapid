@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,9 +31,12 @@ from ..e01_native import (
     ntfs_engine_choice,
 )
 from ..e01_native.extraction import check_start
-from ..e01_native.media import contiguous_raw_parts
-from ..e01_native.partitions import select_native_partition
+from ..e01_native.media import failure_cause, with_parts_problem
+from ..e01_native.partitions import cut_media_note, select_native_partition
+from ..image_parts import ImageParts, raw_image_parts
 from .contract import DiskImageExtractionError
+
+LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -49,9 +53,11 @@ class NativeRawRecovery:
 def native_raw_filesystems(image_paths: Sequence[Path]) -> list[str]:
     """Filesystems of the image's partitions that the built-in readers can recover, by boot sector.
 
+    ``image_paths`` are the files whose place in the image is certain (:func:`raw_image_parts`).
+
     Reads the partition table and one sector per partition; empty for an image they cannot open."""
     try:
-        with contextlib.closing(e01_native.RawMediaHandle(*contiguous_raw_parts(image_paths))) as handle:
+        with contextlib.closing(e01_native.RawMediaHandle(*image_paths)) as handle:
             partitions, _sector_size = native_partition_table(handle)
             identify_partition_filesystems(handle, partitions)
     except OSError:
@@ -63,7 +69,7 @@ def native_raw_filesystems(image_paths: Sequence[Path]) -> list[str]:
 def damaged_start(image_paths: Sequence[Path], requested_sector: int | None) -> e01_native.DamagedImageError | None:
     """Why no file system of the image can be read, when the first sector of the image or of the partition is empty."""
     try:
-        with contextlib.closing(e01_native.RawMediaHandle(*contiguous_raw_parts(image_paths))) as handle:
+        with contextlib.closing(e01_native.RawMediaHandle(*raw_image_parts(image_paths).readable)) as handle:
             partitions, sector_size = native_partition_table(handle)
             identify_partition_filesystems(handle, partitions)
             start = select_native_partition(partitions, preferred_start_sector=requested_sector)
@@ -78,6 +84,24 @@ def damaged_start(image_paths: Sequence[Path], requested_sector: int | None) -> 
 def is_readable_disc(image_paths: Sequence[Path]) -> bool:
     """Whether the image is a UDF or ISO 9660 disc. Only the built-in reader sees its older states."""
     return not DISC_FILESYSTEMS.isdisjoint(native_raw_filesystems(image_paths))
+
+
+def raw_image_problem(parts: ImageParts) -> str:
+    """What is missing of a RAW image: files of the set, or else the end that its own partition table names."""
+    if parts.problem or not parts.readable or is_readable_disc(parts.readable):
+        return parts.problem
+    try:
+        with contextlib.closing(e01_native.RawMediaHandle(*parts.readable)) as handle:
+            return cut_media_note(handle)
+    except Exception:
+        # WHY: evidence: the note is no condition for reading the image.
+        LOGGER.warning("the stated size of %s could not be compared", parts.readable[0], exc_info=True)
+        return ""
+
+
+def raw_image_refusal(parts: ImageParts) -> str:
+    """Why nothing can read a RAW image with these files, in Korean: its first one is missing. ``""`` for any other."""
+    return "" if parts.readable else parts.problem
 
 
 def is_disc_image_path(path: Path) -> bool:
@@ -100,13 +124,15 @@ def recover_raw_image(
     stage: Path,
     extract_dir: Path,
     *,
+    parts_problem: str,
+    parts_doubt: str,
     partition_start_sector: int | None,
     on_progress: ExtractProgress | None,
 ) -> NativeRawRecovery:
     try:
         result = e01_native.extract_e01_native(
             source_path,
-            contiguous_raw_parts(image_paths),
+            list(image_paths),
             extract_dir,
             partition_start_sector=partition_start_sector,
             system_dir=stage / "_system",
@@ -114,14 +140,15 @@ def recover_raw_image(
             raw=True,
         )
     except Exception as exc:
-        raise DiskImageExtractionError(f"내장 판독기로 RAW 이미지를 추출하지 못했습니다: {exc}") from exc
+        reason = with_parts_problem(exc, parts_problem or parts_doubt)
+        raise DiskImageExtractionError(f"내장 판독기로 RAW 이미지를 추출하지 못했습니다: {reason}") from failure_cause(exc, parts_problem)
     rows = _enrich_native_partitions(list(result["partition_table"]))
     start_sector = int(result["selected_start_sector"])
     partitions = mark_selected_partition(
         rows, start_sector, recommended_start_sector=default_native_partition(rows)
     )
     engine = _reader_label(result)
-    manifest = {**native_recovered_manifest(extract_dir, result, partitions), "engine": engine}
+    manifest = {**native_recovered_manifest(extract_dir, result, partitions, parts_problem=parts_problem, parts_doubt=parts_doubt), "engine": engine}
     return NativeRawRecovery(
         start_sector=start_sector,
         whole_image=bool(result["selected_partition"].get("whole_media")),

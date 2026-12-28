@@ -50,14 +50,17 @@ def _default_native_extractor(*args, **kwargs):
 NTFS_NATIVE_EXTRACTOR = _default_native_extractor
 
 
-def mismatch_reference_time(image: Path) -> tuple[dt.datetime, str]:
+def mismatch_reference_time(image: Path | None) -> tuple[dt.datetime, str]:
     """Reference of the ``future_time`` reason: the acquisition time when known.
 
-    No time on the volume can be later than the image (or extracted $MFT) file that holds it, so
-    its modification time is used (``image-mtime``) when it is not in the future; otherwise the
-    analysis start (``analysis-start``).
+    No time on the volume can be later than the image file that holds it, so its modification time is
+    used (``image-mtime``) when it is not in the future; otherwise the analysis start
+    (``analysis-start``). ``None``: the volume is read from files taken out of it.
     """
     now = dt.datetime.now(dt.timezone.utc)
+    if image is None:
+        # WHY: evidence: an extracted $MFT keeps the timestamp of its own record, usually the day of the format.
+        return now, "analysis-start"
     try:
         acquired = dt.datetime.fromtimestamp(image.stat().st_mtime, dt.timezone.utc)
     except (OSError, OverflowError, ValueError):
@@ -224,6 +227,26 @@ def _raw_mft_manifest(ctx: AnalysisContext, options: NtfsMetaOptions, image: Pat
     return manifest
 
 
+def _raw_logfile_manifest(ctx: AnalysisContext, options: NtfsMetaOptions, logfile: Path) -> dict[str, object]:
+    """Extraction manifest of an already-extracted ``$LogFile``, with a ``$Boot`` next to it for the cluster size."""
+    from ....core.ntfs_metadata import raw_logfile_manifest
+
+    ctx.set_total(2, unit="단계·레코드", message="추출한 $LogFile을 바로 파싱합니다")
+    try:
+        manifest = raw_logfile_manifest(logfile)
+        if options.boot_path:
+            boot = Path(str(options.boot_path))
+            manifest["outputs"]["boot"] = {  # type: ignore[index]
+                "path": str(boot), "size_bytes": boot.stat().st_size, "sha256": None, "extraction_mode": "sibling-boot-input",
+            }
+            manifest["skipped"] = [row for row in manifest["skipped"] if row["target"] != "boot"]  # type: ignore[attr-defined]
+            ctx.summary["boot_volume_check"] = "unverified"
+            ctx.summary["boot_volume_check_note"] = "$MFT가 없어 $Boot와 $LogFile이 같은 볼륨의 것인지 확인하지 못했습니다"
+    except OSError as exc:
+        raise AnalysisFailure(f"$LogFile을 읽을 수 없습니다: {exc}") from exc
+    return manifest
+
+
 def _image_manifest(ctx: AnalysisContext, options: NtfsMetaOptions, image: Path) -> Mapping[str, object]:
     """Extraction manifest of a disk image (Sleuth Kit, or the built-in reader without it)."""
     from ....core.ntfs_metadata import NTFSMetadataError
@@ -265,7 +288,7 @@ def _parse_mft_stage(
         )
         return False
     ctx.set_total(2 + estimated, message="MFT 파싱 중")
-    reference, basis = mismatch_reference_time(image) if options.timestamp_mismatch else (None, "")
+    reference, basis = mismatch_reference_time(image if options.source in (None, "image") else None) if options.timestamp_mismatch else (None, "")
     ctx.summary.update(parse_mft_file(ctx, mft_path, nodes, record_size, mismatch_reference=reference))
     if reference is not None:
         ctx.summary["timestamp_mismatch_reference_basis"] = basis
@@ -286,11 +309,11 @@ def _parse_logfile_stage(
     mft_path = _output_path(outputs, "mft")
     boot_path = _output_path(outputs, "boot")
     cluster = ntfs_cluster_size(
-        image if options.source != "mft" else None,
+        image if options.source == "image" else None,
         partition if isinstance(partition, Mapping) else None,
         [logfile_path, *([mft_path] if mft_path else [])],
         # source="mft": only the $Boot that passed the same-volume check is used.
-        sibling_boot=options.source != "mft",
+        sibling_boot=options.source == "image",
         boot_files=[boot_path] if boot_path else [],
     )
     mft_size = int(ctx.summary.get("mft_record_size") or MFT_RECORD_SIZE)
@@ -302,14 +325,15 @@ def run_ntfs_meta(ctx: AnalysisContext) -> None:
     image = Path(str(options.image_path))
     ctx.summary["image"] = str(image)
     ctx.summary["source"] = options.source or "image"
-    manifest = _raw_mft_manifest(ctx, options, image) if options.source == "mft" else _image_manifest(ctx, options, image)
+    read_manifest = {"mft": _raw_mft_manifest, "logfile": _raw_logfile_manifest}.get(str(options.source), _image_manifest)
+    manifest = read_manifest(ctx, options, image)
     outputs = manifest.get("outputs") if isinstance(manifest.get("outputs"), Mapping) else {}
     ctx.summary.update(
         {
             "extraction_status": manifest.get("extraction_status"),
             "partition": manifest.get("partition"),
             "skipped": manifest.get("skipped"),
-            **({"container_damage": manifest["container_damage"]} if manifest.get("container_damage") else {}),
+            **{key: manifest[key] for key in ("container_damage", "image_parts_problem") if manifest.get(key)},
             "outputs": {
                 name: {
                     **{key: entry.get(key) for key in ("path", "size_bytes", "sha256", "extraction_mode")},
@@ -322,7 +346,8 @@ def run_ntfs_meta(ctx: AnalysisContext) -> None:
             "filesystem": "NTFS",
         }
     )
-    ctx.advance(2, message="추출 생략(추출한 $MFT 입력)" if options.source == "mft" else "추출 완료")
+    given = {"mft": "$MFT", "logfile": "$LogFile"}.get(str(options.source))
+    ctx.advance(2, message=f"추출 생략(추출한 {given} 입력)" if given else "추출 완료")
     ctx.check_cancel()
     if not options.parse:
         write_volume_information_row(ctx, outputs)
@@ -372,7 +397,13 @@ def run_ntfs_meta(ctx: AnalysisContext) -> None:
     write_volume_information_row(ctx, outputs)
     ctx.summary["source_counts"] = dict(_ntfs_source_counts(ctx.summary))
     ctx.summary["source_in_use_counts"] = _ntfs_source_in_use_counts(ctx.summary)
+    if options.source == "logfile":
+        from ....core.ntfs_metadata import LOGFILE_ONLY_NOTE
+
+        ctx.summary["limitation"] = LOGFILE_ONLY_NOTE
+        return
+    problem = str(manifest.get("image_parts_problem") or "")
     ctx.summary["limitation"] = (
-        "경로는 MFT 부모 참조로 재구성한 후보입니다(경로 상태 path_status 참고). "
+        f"{problem} " * bool(problem) + "경로는 MFT 부모 참조로 재구성한 후보입니다(경로 상태 path_status 참고). "
         "USN 오프셋은 희소 구간을 뺀 추출 파일 기준일 수 있습니다."
     )

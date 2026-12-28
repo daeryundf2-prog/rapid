@@ -8,6 +8,7 @@ import hashlib
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..files.recorded_times import file_modified
 from ..report_grade import as_mapping
 from .policy import CompareError
 
@@ -52,7 +53,7 @@ def describe_path(path: Path, *, label: str, hash_files: bool) -> dict[str, obje
         return record
     stat_result = path.stat()
     record["size"] = stat_result.st_size
-    record["modified_at"] = dt.datetime.fromtimestamp(stat_result.st_mtime, tz=dt.timezone.utc).isoformat()
+    record.update(file_modified(path, stat_result).fields("modified_at"))
     if path.is_dir():
         raise CompareError("general compare accepts files only; use vsc-compare for directory tree comparisons")
     if not path.is_file():

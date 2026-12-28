@@ -658,7 +658,7 @@ def build_run_tree(store: RunJobStore, run_id: str) -> dict[str, Any]:
     unread = unread_outputs(store, run_id, outputs)
     kind_summaries: dict[str, dict[str, Any]] = {
         name.removeprefix("artifacts_"): {} if name in unread else read_output_summary(get_output_path(store, run_id, name))
-        for name in sorted(outputs)
+        for name in sorted({*outputs, *unread})
         if name.startswith("artifacts_")
     }
 

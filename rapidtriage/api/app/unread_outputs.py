@@ -20,6 +20,7 @@ from fastapi import HTTPException
 
 from ...core.artifact_profiles import payload_record_count
 from ...core.jobs import RunJobStore, read_output_json
+from ...core.run_summary_file import OUTPUTS_LEFT_OUT
 from .helpers import get_output_path
 from .json_rows import Revision, file_revision
 from .jsonl_records import iter_artifact_records, jsonl_records_path
@@ -90,13 +91,16 @@ def unread_output(store: RunJobStore, run_id: str, name: str) -> str | None:
         return CUT_OFF
 
 
+def has_rows(name: str) -> bool:
+    """Whether the console shows rows of the output ``name``."""
+    return name.startswith("artifacts_") or name in ROW_OUTPUTS
+
+
 def unread_outputs(store: RunJobStore, run_id: str, outputs: Mapping[str, object]) -> dict[str, str]:
     """``{output name: reason}`` of the recorded outputs with console rows that cannot be read."""
-    problems = {
-        name: unread_output(store, run_id, name)
-        for name in sorted(outputs)
-        if name.startswith("artifacts_") or name in ROW_OUTPUTS
-    }
+    # WHY: evidence: an output left out of an imported run holds rows nobody saw, so it is unread and not absent.
+    left_out = (store.get(run_id).summary or {}).get(OUTPUTS_LEFT_OUT) or ()
+    problems = {name: unread_output(store, run_id, name) for name in sorted({*outputs, *map(str, left_out)}) if has_rows(name)}  # type: ignore[call-overload]
     return {name: reason for name, reason in problems.items() if reason is not None}
 
 

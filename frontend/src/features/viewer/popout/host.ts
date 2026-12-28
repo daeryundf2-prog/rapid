@@ -18,6 +18,7 @@ import { noScopeReason, reviewScope } from "../../../commands/verdict";
 import { type Command, KEY_MAP } from "../../../contracts/command";
 import { encodeRowRef, sameEvidenceRow } from "../../../contracts/rowRef";
 import { NO_VIEWER_REASON, parseHash, stageHasViewer, stageOf } from "../../../router";
+import { currentRun } from "../../../state/slices/runs";
 import { useAppStore } from "../../../state/store";
 import { currentTimezone } from "../../grid/columns/common";
 import { useJudgeCursor } from "../../review/judgeCursor";
@@ -84,6 +85,7 @@ function scopeField(): Pick<PopoutState, "scope"> {
 
 function stateMessage(): PopoutState {
   const s = useAppStore.getState();
+  const run = currentRun(s);
   return {
     type: "state",
     target: s.viewerTarget,
@@ -94,6 +96,7 @@ function stateMessage(): PopoutState {
     ...(s.route.q ? { q: s.route.q } : {}),
     runId: s.route.runId,
     ...(s.route.runId ? { outputs: outputsIdField(s.route.runId) } : {}),
+    ...(run ? { run } : {}),
     ...scopeField(),
   };
 }
@@ -116,6 +119,7 @@ function stateKey(message: PopoutState): string {
     message.q ?? "",
     message.runId,
     message.outputs?.outputs_id ?? "",
+    message.run?.file_times_recorded ?? "",
     message.scope ?? "",
   ]);
 }

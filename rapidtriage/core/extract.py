@@ -18,6 +18,7 @@ from .files import (
     normalized_name_mismatch,
     normalized_path_mismatch,
 )
+from .files.recorded_times import file_modified
 from .input_root import InputRoot, resolve_input_root
 from .json_stream import ARRAY_TYPES
 
@@ -211,7 +212,7 @@ def _extracted_entry(
         "relative_path": destination_relative.as_posix(),
         # WHY: this identifies the exported bytes, not a separate acquisition-time source hash.
         "sha256": compute_sha256(destination_path),
-        "modified_at": dt.datetime.fromtimestamp(source_stat.st_mtime, tz=dt.timezone.utc).isoformat(),
+        **file_modified(source_path, source_stat).fields("modified_at"),
         "size": destination_path.stat().st_size,
     }
     if isinstance(item.get("recovery"), dict):

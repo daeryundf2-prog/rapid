@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from ..e01.contract import ToolResolver
+from ..image_parts import is_numbered, raw_image_parts
 from .contract import RAW_IMAGE_REQUIRED_TOOLS, RAW_IMAGE_SUFFIXES
 
 
@@ -20,40 +21,18 @@ def missing_raw_image_tools(tool_resolver: ToolResolver = shutil.which) -> list[
 
 
 def discover_split_image_parts(source_path: Path) -> list[Path]:
-    suffix = source_path.suffix.lower()
-    if not re.fullmatch(r"\.\d+", suffix):
+    """Every file of the split RAW image; :func:`raw_image_parts` says which of them can be read."""
+    if not is_numbered(source_path):
         return [source_path]
-
-    stem = source_path.stem
-    candidates: list[Path] = []
-    for candidate in source_path.parent.iterdir():
-        if candidate.stem != stem:
-            continue
-        if not re.fullmatch(r"\.\d+", candidate.suffix.lower()):
-            continue
-        candidates.append(candidate.resolve())
-
-    if not candidates:
-        return [source_path]
-    return sorted(candidates, key=lambda path: int(path.suffix.lstrip(".")))
-
-
-def validate_split_image_parts(image_paths: Sequence[Path]) -> list[str]:
-    if len(image_paths) <= 1:
-        return []
-    numbers: list[int] = []
-    for path in image_paths:
-        if not re.fullmatch(r"\.\d+", path.suffix.lower()):
-            return []
-        numbers.append(int(path.suffix.lstrip(".")))
-    warnings: list[str] = []
-    expected = list(range(min(numbers), max(numbers) + 1))
-    missing = sorted(set(expected) - set(numbers))
-    if missing:
-        warnings.append(f"Split image sequence appears to have missing segment numbers: {missing}")
-    if numbers and min(numbers) not in {0, 1}:
-        warnings.append(f"Split image sequence starts at {min(numbers)}; confirm no earlier segment exists.")
-    return warnings
+    # WHY: evidence of two sets can share a folder: disk.1 is no part of disk.001, but disk.1000 goes on after disk.999.
+    width = len(source_path.suffix) - 1
+    own_number = re.compile(rf"\.(\d{{{width}}}|[1-9]\d{{{width},}})", flags=re.ASCII)
+    candidates = [
+        candidate.resolve()
+        for candidate in source_path.parent.iterdir()
+        if candidate.stem == source_path.stem and own_number.fullmatch(candidate.suffix)
+    ]
+    return sorted(candidates or [source_path], key=lambda path: int(path.suffix[1:]))
 
 
 def build_split_set_profile(
@@ -62,11 +41,9 @@ def build_split_set_profile(
     selected_path: Path | None = None,
 ) -> dict[str, object]:
     parts = list(image_paths)
-    warnings = validate_split_image_parts(parts)
-    numbers: list[int] = []
-    for path in parts:
-        if re.fullmatch(r"\.\d+", path.suffix.lower()):
-            numbers.append(int(path.suffix.lstrip(".")))
+    checked = raw_image_parts(parts)
+    warnings = [note for note in (checked.problem, checked.doubt) if note]
+    numbers = [int(path.suffix[1:]) for path in parts if is_numbered(path)]
     selected = selected_path.resolve() if selected_path else (parts[0].resolve() if parts else None)
     first = parts[0].resolve() if parts else None
     if selected and first and selected != first:
@@ -80,14 +57,15 @@ def build_split_set_profile(
         "part_count": len(parts),
         "segment_numbers": numbers,
         "missing_segment_numbers": missing,
-        "contiguous": not missing,
+        "contiguous": not checked.problem,
+        "readable_part_count": len(checked.readable),
         "starts_at_expected_segment": min(numbers) in {0, 1} if numbers else None,
         "total_size_bytes": sum(path.stat().st_size for path in parts if path.is_file()),
         "parts": [
             {
                 "path": str(path),
                 "name": path.name,
-                "segment_number": int(path.suffix.lstrip(".")) if re.fullmatch(r"\.\d+", path.suffix.lower()) else None,
+                "segment_number": int(path.suffix[1:]) if is_numbered(path) else None,
                 "size": path.stat().st_size if path.is_file() else 0,
                 "mtime_ns": path.stat().st_mtime_ns if path.is_file() else None,
             }

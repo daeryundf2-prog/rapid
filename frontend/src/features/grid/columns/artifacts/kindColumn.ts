@@ -12,6 +12,7 @@ import {
   isRecord,
   TIME_MIN_WIDTH,
 } from "../common";
+import { withFileTime } from "../fileTimes";
 
 /** An ISO 8601 date-time as the parsers write it ("2026-10-13T01:51:39.506937+00:00"). */
 const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/;
@@ -44,6 +45,7 @@ export interface KindColumnDef {
   number?: boolean;
   /** ISO timestamp: shown in the display timezone, filtered from/to. */
   time?: boolean;
+  fileTime?: boolean;
   /** Presets the column is visible in (default analysis + axiom). */
   presets?: ColumnSpec["presets"];
 }
@@ -71,7 +73,7 @@ export function kindColumn(def: KindColumnDef): ColumnSpec {
     const details = detailsOf(row);
     return detailTimeZone(details, def.keys.find((key) => details[key] === value) ?? first, value);
   };
-  return {
+  const column: ColumnSpec = {
     id: `d:${def.keys[0]}`,
     header: def.header,
     width: def.width ?? 150,
@@ -135,6 +137,8 @@ export function kindColumn(def: KindColumnDef): ColumnSpec {
       ? { tooltip: (row) => (def.tooltip as (d: Record<string, unknown>) => string)(detailsOf(row)) }
       : {}),
   };
+  if (!def.fileTime) return column;
+  return withFileTime(column, (row) => def.keys.find((key) => detailsOf(row)[key]) ?? null);
 }
 
 export const firstOfList = (key: string) => (details: Record<string, unknown>) => {

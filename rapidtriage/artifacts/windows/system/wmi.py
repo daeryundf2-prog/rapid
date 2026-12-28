@@ -6,6 +6,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from ....core.files.recorded_times import FileTime, file_modified
 from ....core.hash_cache import read_hashed_prefix
 from ....core.models import ArtifactRecord
 from ....core.unread_evidence import note_zeroed_start
@@ -13,7 +14,6 @@ from ....core.wmi import WMI_COMMAND
 from ..._coverage import isolated_rows
 from ..._shared import regex_candidates
 from ..._walk import sorted_evidence_files
-from ..common import isoformat_from_timestamp
 from ..execution import (
     iter_ascii_string_occurrences,
     iter_utf16le_string_occurrences,
@@ -104,7 +104,7 @@ def collect_wmi_repository(root: Path) -> Iterable[ArtifactRecord]:
 def _repository_file_rows(repository: Path, path: Path) -> Iterable[ArtifactRecord]:
     note_zeroed_start(path)
     stat_result = path.stat()
-    modified_at = isoformat_from_timestamp(stat_result.st_mtime)
+    modified = file_modified(path, stat_result)
     blob, sha256 = read_hashed_prefix(path, WMI_SCAN_LIMIT)
     source_hashes = {"sha256": sha256}
     occurrences = wmi_repository_string_occurrences(blob)
@@ -126,8 +126,7 @@ def _repository_file_rows(repository: Path, path: Path) -> Iterable[ArtifactReco
             "entry_name": path.name,
             "relative_repository_path": str(path.relative_to(repository)),
             "size": stat_result.st_size,
-            "modified_at": modified_at,
-            "timestamp": modified_at,
+            **modified.fields("modified_at", "timestamp"),
             "timestamp_source": "wmi_repository_modified_at",
             "source_hashes": source_hashes,
             **pivots,
@@ -153,7 +152,7 @@ def _repository_file_rows(repository: Path, path: Path) -> Iterable[ArtifactReco
                 candidate,
                 index=index,
                 source_hashes=source_hashes,
-                modified_at=modified_at,
+                modified=modified,
                 scan_bytes=len(blob),
                 scan_truncated=scan_truncated,
                 total=len(candidates),
@@ -168,7 +167,7 @@ def wmi_persistence_candidate_details(
     *,
     index: int,
     source_hashes: Mapping[str, str],
-    modified_at: str,
+    modified: FileTime,
     scan_bytes: int,
     scan_truncated: bool,
     total: int,
@@ -200,9 +199,8 @@ def wmi_persistence_candidate_details(
         "recovery_method": "carved",
         "coverage_status": "bounded-string-pivot",
         "reportability": "triage",
-        "timestamp": modified_at,
+        **modified.fields("timestamp", "modified_at"),
         "timestamp_source": "wmi_repository_modified_at",
-        "modified_at": modified_at,
         **candidate,
         "scan_bytes": scan_bytes,
         "scan_window_bytes": WMI_PERSISTENCE_WINDOW_BYTES,

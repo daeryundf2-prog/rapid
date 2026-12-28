@@ -18,7 +18,7 @@ from .constants import (
 )
 from .ole import ole_document_profile
 from .pdf import pdf_document_profile
-from .values import decode_ansi_text, safe_source_hashes, safe_stat
+from .values import decode_ansi_text, file_facts, safe_source_hashes
 from .zip_document import zip_document_profile
 
 DOCUMENT_CONTENT_KEYS = (
@@ -149,7 +149,6 @@ def document_lock_owner_record(path: Path) -> ArtifactRecord | None:
     owner = parse_office_lock_owner(data)
     if not owner:
         return None
-    stat_result = safe_stat(path)
     target_name = path.name[2:]
     return ArtifactRecord(
         provider=PROVIDER_NAME,
@@ -161,8 +160,7 @@ def document_lock_owner_record(path: Path) -> ArtifactRecord | None:
             "parser_version": PARSER_VERSION,
             "source_path": str(path.resolve()),
             "source_hashes": safe_source_hashes(path),
-            "source_size": stat_result.get("size", 0),
-            "source_file_mtime": stat_result.get("modified_at", ""),
+            **file_facts(path),
             "lock_format": owner["lock_format"],
             "lock_owner": owner.get("lock_owner", ""),
             "lock_owner_host": owner.get("lock_owner_host", ""),

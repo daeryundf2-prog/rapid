@@ -422,25 +422,42 @@ FIELD_LABELS: Mapping[str, str] = {
     "modified_at": "수정(사본의 시각일 수 있음)",
     DETAILS_KEY: "그 밖의 세부 항목",
 }
+_FILE_TIMES = {"source_file_mtime": "파일 수정", "modified_at": "수정"}
+_TIME_FACTS = {"_timezone": "시간대", "_origin": "출처"}
 
 
-def infer_header_pairs(sample_row: Mapping[str, object], detail_rows: Mapping[str, int] | None = None) -> list[tuple[str, str]]:
+def _file_time_labels(detail_rows: Mapping[str, int]) -> dict[str, str]:
+    """Headers of the file times of a run that takes them from the evidence: a row with the time of a copy says so in ``<field>_origin``."""
+    labels = {}
+    for key, label in _FILE_TIMES.items():
+        copies = detail_rows.get(f"{key}_origin", 0)
+        whose = "" if not copies else "(사본 기준)" if copies >= detail_rows.get(key, 0) else "(일부는 사본 기준)"
+        labels[key] = label + whose
+        labels.update({f"{key}{suffix}": f"{label} {fact}" for suffix, fact in _TIME_FACTS.items()})
+    return labels
+
+
+def infer_header_pairs(
+    sample_row: Mapping[str, object], detail_rows: Mapping[str, int] | None = None, *, recorded_times: bool = False
+) -> list[tuple[str, str]]:
     """Header columns (field key, Korean header) from one sample row's keys: no per-type Korean
     column catalog exists server-side yet, so a field missing from FIELD_LABELS keeps its raw key.
 
     ``detail_rows``: how many rows have each key of ``details``. The :data:`MAX_DETAIL_COLUMNS` most frequent get a
     column (field key ``details.<key>``, for :func:`rows_with_detail_columns`), the others share the ``details`` one.
+    ``recorded_times``: the rows hold the file times the evidence records.
     """
+    labels = {**FIELD_LABELS, **(_file_time_labels(detail_rows or {}) if recorded_times else {})}
     keys = [key for key in sample_row.keys() if not key.startswith("_")]
     split = [key for key, _ in Counter(detail_rows or {}).most_common(MAX_DETAIL_COLUMNS)]
     if len(split) < len(detail_rows or {}) and DETAILS_KEY not in keys:
         keys.append(DETAILS_KEY)
     # WHY: format: a detail can have the name of a field of the row itself ("path", "artifact_type"); its header then says which it is.
-    headers = {f"{_DETAIL_PREFIX}{key}": FIELD_LABELS.get(key, key) for key in split if key not in sample_row}
+    headers = {f"{_DETAIL_PREFIX}{key}": labels.get(key, key) for key in split if key not in sample_row}
     keys += [f"{_DETAIL_PREFIX}{key}" for key in split]
     # WHY: a timestamp column is the report's time basis and reads left-most by forensic report convention.
     keys.sort(key=lambda key: (0 if "timestamp" in key or key.endswith("_utc") else 1, key))
-    return [(key, headers.get(key) or FIELD_LABELS.get(key, key)) for key in keys]
+    return [(key, headers.get(key) or labels.get(key, key)) for key in keys]
 
 
 def rows_with_detail_columns(rows: Iterable[Mapping[str, object]], pairs: Sequence[tuple[str, str]]) -> Iterator[Mapping[str, object]]:

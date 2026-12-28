@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+from ..e01_native.media import later_part_refusal
 from .result import EvidenceAdapterResult
 
 
@@ -109,6 +110,7 @@ class UnsupportedAdapter:
     supported_suffixes: tuple[str, ...] = ()
 
     def identify(self, source: Path) -> EvidenceAdapterResult:
+        refusal = later_part_refusal(source) if source.is_file() else ""
         return EvidenceAdapterResult(
             adapter=self.name,
             source_path=str(source),
@@ -118,13 +120,13 @@ class UnsupportedAdapter:
             can_extract=False,
             required_tools=[],
             missing_tools=[],
-            message="Evidence format is not supported yet. Mount or extract it first, then scan the resulting folder.",
+            message=refusal or "Evidence format is not supported yet. Mount or extract it first, then scan the resulting folder.",
             support_level="unsupported",
             scan_strategy="manual-export-first",
             next_actions=[
                 "Identify the source format with the acquisition tool or case notes.",
                 "Mount/export the contents to a folder and run RapidTriage on that folder.",
             ],
-            warnings=["Unknown evidence format."],
+            warnings=[refusal or "Unknown evidence format."],
             external_validation_required=True,
         )

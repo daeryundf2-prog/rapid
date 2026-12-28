@@ -32,7 +32,7 @@ class TimelineStats:
 
     ``now`` is the reference time of the plausibility window (upper bound =
     reference + 1 day); ``reference_basis`` says where it came from
-    (``now``, ``run-start``, ``acquisition``).
+    (``now``, ``run-start``).
     """
 
     def __init__(self, *, now: dt.datetime | None = None, reference_basis: str = REFERENCE_BASIS_NOW) -> None:

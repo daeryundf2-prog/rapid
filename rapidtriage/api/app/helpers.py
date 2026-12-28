@@ -28,6 +28,7 @@ from ...core.disk_image import (
     is_raw_image_path,
     missing_raw_image_tools,
     native_raw_filesystems,
+    raw_image_refusal,
 )
 from ...core.e01 import (
     is_e01_path,
@@ -36,8 +37,10 @@ from ...core.e01 import (
     sleuthkit_direct_fs_probe,
 )
 from ...core.e01_lazy import on_demand_problem
+from ...core.e01_native.media import later_part_refusal
 from ...core.evidence import identify_evidence
 from ...core.forensic_accuracy import build_accuracy_gate
+from ...core.image_parts import raw_image_parts
 from ...core.jobs import (
     UNCONFINED_IMPORT_MESSAGE,
     RunJob,
@@ -302,10 +305,12 @@ def _approved_image_blocker(path: Path, identities: Mapping[str, FileIdentity]) 
                     return ""
     elif is_raw_image_path(path):
         missing = missing_raw_image_tools()
-        if missing:
-            with approved_image(path, identities) as image_path:
-                if native_raw_filesystems(discover_split_image_parts(image_path)):
-                    return ""
+        with approved_image(path, identities) as image_path:
+            parts = raw_image_parts(discover_split_image_parts(image_path))
+            if refusal := raw_image_refusal(parts):
+                return refusal
+            if missing and native_raw_filesystems(parts.readable):
+                return ""
     elif is_archive_image_path(path):
         missing = missing_archive_image_tools(path.suffix)
         if missing:
@@ -315,7 +320,7 @@ def _approved_image_blocker(path: Path, identities: Mapping[str, FileIdentity]) 
     elif is_virtual_disk_path(path):
         missing = missing_virtual_disk_tools(path.suffix)
     else:
-        return f"This evidence file cannot be scanned directly ({path.suffix})."
+        return later_part_refusal(path) or f"This evidence file cannot be scanned directly ({path.suffix})."
     return f"Missing image extraction tools: {', '.join(missing)}." if missing else ""
 
 

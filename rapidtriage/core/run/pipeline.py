@@ -26,12 +26,12 @@ from ..files import (
     unregister_tool_output_dir,
 )
 from ..input_root import InputRoot
-from ..later_run import mark_earlier_report
 from ..merged_results import start_reading_again
 from ..native_engines import collection_index_enabled
 from ..provider_progress import stage_control
 from ..rules import RuleSet
 from ..run_resources import collect_run_resources
+from ..unread_partitions import unread_partitions
 from ..wsl import warn_wsl_drive_paths
 from .constants import IMPLEMENTED_RUN_MODES, SUPPORTED_RUN_MODES
 from .feed_archive import archive_known_good_feeds
@@ -41,12 +41,14 @@ from .input_preparation import (
     refuse_unreadable_file,
     set_unproven_copy_aside,
 )
+from .later_run import mark_earlier_report
 from .memory import enforce_memory_cap, memory_cap_source, resolve_memory_cap_bytes
 from .output_check import BLOCK, check_run_output
 from .output_claim import OutputFolderBusy, claimed_output_dir
 from .plan import (
     MEMORY_RESIDUE_TASK,
     REASON_FOLDER_INPUT,
+    REASON_UNREAD_PARTITION,
     RunControlWatcher,
     build_run_plan,
     find_task,
@@ -63,7 +65,7 @@ from .profiles import (
     resolve_scan_root,
 )
 from .progress import RunProgress, read_run_progress
-from .source import extraction_left_out
+from .source import extraction_left_out, image_is_whole
 from .stage_reuse import known_good_feed_sha256
 from .stage_state import RunOptions, RunPaths, StageState
 from .stages import _run_triage_stages
@@ -295,7 +297,10 @@ def run_triage_mode(
             progress.set_run_root(str(input_root.root_path))
             if image_result is None:
                 progress.task_finished("image-extract", status="skipped", reason=REASON_FOLDER_INPUT)
-            elif left_out := extraction_left_out(image_result):
+            left_partitions = unread_partitions(image_result, e01_partition_start_sector, whole=image_is_whole(image_result))
+            # WHY: evidence: an examiner who names the partition knows that the image has others.
+            unasked = REASON_UNREAD_PARTITION if left_partitions["rows"] and not left_partitions["examiner_chose"] else None
+            if image_result is not None and (left_out := extraction_left_out(image_result) or unasked):
                 progress.task_finished("image-extract", status="partial", reason=left_out)
             progress.complete_stage("prepare")
             with _evidence_scope(input_root, profile, output_dir, progress) as live_output:
@@ -333,6 +338,7 @@ def run_triage_mode(
                         source_image=source_image,
                         evidence_state=evidence_before,
                         image_partition=getattr(image_result, "partition_start_sector", None),
+                        unread_partitions=left_partitions,
                     ),
                     state=StageState(progress, record_memory_cap, RunPaths(output_dir)),
                     memory_cap_stage_checks=memory_cap_stage_checks,

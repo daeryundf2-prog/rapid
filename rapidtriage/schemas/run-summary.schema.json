@@ -68,6 +68,12 @@
         "type": {
           "type": "string"
         },
+        "file_times": {
+          "type": "string"
+        },
+        "image_parts_missing": {
+          "type": "boolean"
+        },
         "source_path": {
           "type": "string"
         },
