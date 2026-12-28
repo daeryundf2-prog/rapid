@@ -24,7 +24,6 @@ class _InventoryGroup:
         timezone: str,
         kind: str,
         provider: str,
-        source_record: dict[str, object],
     ) -> None:
         self.event_type = event_type
         self.timestamp_kind = timestamp_kind
@@ -32,7 +31,7 @@ class _InventoryGroup:
         self.timezone = timezone
         self.kind = kind
         self.provider = provider
-        self.source_record = source_record
+        self.source_record: dict[str, dict[str, object]] = {}
         self.times: Counter[str] = Counter()
         self.first_value: dict[str, str] = {}
         self.sample_key: dict[str, str] = {}
@@ -72,11 +71,11 @@ class InventoryKeyTimes:
                 timezone=timezone,
                 kind=kind,
                 provider=provider,
-                source_record=dict(source_record),
             )
             self._groups[key] = group
         second = _second_key(timestamp)
         group.times[second] += 1
+        group.source_record.setdefault(second, dict(source_record))
         group.first_value.setdefault(second, timestamp)
         group.sample_key.setdefault(second, str(details.get("key_name") or details.get("key_path") or ""))
 
@@ -110,7 +109,7 @@ class InventoryKeyTimes:
                         "provider": group.provider,
                         "artifact_type": artifact_type,
                         "field_path": group.field_path,
-                        "source_record": group.source_record,
+                        "source_record": group.source_record[dominant],
                         "scope": "inventory",
                         "section": section,
                         "source_path": source_path,

@@ -301,6 +301,8 @@ def build_search_index(
     sources: dict[str, object] = {}
     if timeline_path is not None and timeline_path.is_file():
         sources[str(timeline_path)] = source_signature(timeline_path)
+    elif timeline_path is not None:
+        ctx.rows_not_read("timeline", 1)
     connection = open_writable(building, bulk=True)
     try:
         create_schema(connection, tokenizer, with_indexes=False)

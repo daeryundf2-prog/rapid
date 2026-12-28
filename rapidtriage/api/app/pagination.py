@@ -27,6 +27,11 @@ from .viewer_core import (
 )
 
 
+def page_offset(offset: int, cursor: str | None) -> int:
+    """Resolve the requested start before choosing a filtered or indexed reader."""
+    return decode_pagination_cursor(cursor) if cursor else offset
+
+
 def paginate_payload(
     payload: dict[str, object],
     collection_name: str,
@@ -46,8 +51,7 @@ def paginate_payload(
     """
     if limit <= 0:
         return payload
-    if cursor:
-        offset = decode_pagination_cursor(cursor)
+    offset = page_offset(offset, cursor)
     windowed = row_window is not None and window_total is not None
     rows = payload.get(collection_name)
     if not isinstance(rows, list):

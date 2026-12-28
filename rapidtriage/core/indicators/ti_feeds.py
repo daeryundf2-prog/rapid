@@ -25,7 +25,6 @@ from .tokens import (
     hash_type,
     indicator_compare_key,
     normalize_url,
-    valid_ipv4,
 )
 
 
@@ -216,7 +215,7 @@ def lookup_ti_enrichment(
     if indicator_type == "url":
         host = urlparse(value).hostname
         if host:
-            keys.append(("domain", host.lower(), "url-host-domain"))
+            keys.append(("domain", normalize_feed_value("domain", host), "url-host-domain"))
     if indicator_type == "ip" and classify_indicator("ip", value) == "global":
         # WHY: like rules, a range never matches a private, reserved or other non-global address of the evidence.
         keys.extend(("cidr", network, "cidr-range") for network in enclosing_networks(value))
@@ -374,7 +373,11 @@ def normalize_feed_type(stated: str, value: str) -> str:
     text = value.strip()
     if URL_RE.search(text):
         return "url"
-    if valid_ipv4(text):
+    try:
+        ipaddress.ip_address(text)
+    except ValueError:
+        pass
+    else:
         return "ip"
     if HASH_RE.fullmatch(text):
         return hash_type(text)

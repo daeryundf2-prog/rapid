@@ -151,6 +151,16 @@ def _decode_meta(raw: Mapping[str, str]) -> dict[str, object]:
     return meta
 
 
+def coverage_warnings(meta: Mapping[str, object], *, include_bodies: bool = True) -> list[str]:
+    reasons: list[str] = []
+    if unread := rows_not_read(meta):
+        named = ", ".join(f"{name} {count:,}행 이상" for name, count in sorted(unread.items()))
+        reasons.append(f"색인할 때 읽지 못한 결과 행이 있어 그 안에 검색어가 있는지 확인할 수 없습니다({named}). 결과 파일을 되돌린 뒤 색인을 다시 만드세요")
+    if include_bodies and (missing := _skipped_count(meta, "doc-body-unavailable")):
+        reasons.append(f"문서 {missing:,}개의 본문을 읽지 못했습니다. 원본을 다시 연결한 뒤 색인을 다시 만드세요")
+    return reasons
+
+
 def stale_reasons(meta: Mapping[str, object], summary: Mapping[str, object], output_dir: Path, load_state: Callable[[Path, str], Mapping[str, object] | None] | None = None) -> list[str]:
     """Korean reasons the index no longer matches the run outputs (empty: fresh)."""
     reasons: list[str] = []
@@ -178,9 +188,7 @@ def stale_reasons(meta: Mapping[str, object], summary: Mapping[str, object], out
         reasons.append(
             f"허용된 출력 루트 밖에 있는 처리 작업 출력 {outside_outputs:,}개는 색인하지 않았습니다. 서버의 RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS 설정을 확인한 뒤 색인을 다시 만드세요"
         )
-    if unread := rows_not_read(meta):
-        named = ", ".join(f"{name} {count:,}행 이상" for name, count in sorted(unread.items()))
-        reasons.append(f"색인할 때 읽지 못한 결과 행이 있어 그 안에 검색어가 있는지 확인할 수 없습니다({named}). 결과 파일을 되돌린 뒤 색인을 다시 만드세요")
+    reasons.extend(coverage_warnings(meta))
     if meta.get("source_summary_sha256") not in (summary_sha256(summary), summary_sha256({"outputs": recorded_outputs(summary)})):
         reasons.append("처리 작업 출력 목록이 바뀌었습니다")
     sources = meta.get("sources") if isinstance(meta.get("sources"), Mapping) else {}

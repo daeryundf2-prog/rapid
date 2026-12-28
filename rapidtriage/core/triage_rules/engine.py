@@ -59,7 +59,7 @@ from .base import (
 )
 from .catalog import Catalog, load_catalog
 from .records import iter_artifact_rows, iter_jsonl_rows
-from .usb import vbr_serial
+from .usb import _compatible_usb_bus, vbr_serial
 
 FLAGS_FILE_NAME = "flags.jsonl"
 SUMMARY_FILE_NAME = "summary.json"
@@ -345,18 +345,18 @@ def _collect_context(view: RowView, ctx: FlagContext) -> None:
         if name:
             ctx.hostnames.add(name)
     elif row_type in {"windows-usb-device", "registry-usb"}:
-        arrival = parse_time(view.get("last_arrival_at"))
+        arrival = view.time("last_arrival_at")
         if arrival is not None:
             ctx.shared.setdefault("usb_arrivals", []).append(arrival)
     elif kind == "eventlog":
         computer = view.text("computer")
         if computer and len(ctx.hostnames) < 64:
             ctx.hostnames.add(computer.split(".")[0])
-        moment = parse_time(view.get("timestamp"))
+        moment = view.time("timestamp")
         if moment is not None and not view.is_duplicate():
             ctx.shared.setdefault("activity_days", Counter())[moment.date().isoformat()] += 1
         _count_policy(view, ctx)
-        if view.event_id() == "1006" and view.channel() == _PARTITION_DIAGNOSTIC:
+        if view.event_id() == "1006" and view.channel() == _PARTITION_DIAGNOSTIC and _compatible_usb_bus(view.ev_text("BusType")):
             for name in ("Vbr0", "Vbr1", "Vbr2", "Vbr3"):
                 vsn = vbr_serial(view.ev_text(name))
                 if vsn:
@@ -569,20 +569,22 @@ def run_triage_flags(
         progress.begin(source.kind, position, len(sources))
         cache: dict[tuple[str, str], list[Rule]] = {}
         count = 0
+        unread = 0
         reached = 0
         failed = False
         try:
             for index, row in source.rows():
+                reached = max(reached, index + 1)
+                if reached % CANCEL_CHECK_EVERY == 0:
+                    progress.check_cancel()
+                    progress.rows(source.kind, count)
                 if row is None:
+                    unread += 1
                     failed = True
                     error = errors.setdefault(f"source:{source.kind}", {"count": 0, "message": f"읽기 실패: 행 {index}"})
                     error["count"] = int(error["count"]) + 1
                     continue
                 count += 1
-                reached = max(reached, index + 1)
-                if count % CANCEL_CHECK_EVERY == 0:
-                    progress.check_cancel()
-                    progress.rows(source.kind, count)
                 view = RowView(
                     kind=source.kind,
                     collection=source.collection,
@@ -617,7 +619,7 @@ def run_triage_flags(
             failed = True
             errors.setdefault(f"source:{source.kind}", {"count": 1, "message": f"읽기 실패: {exc}"[:300]})
         scanned[source.kind] = count
-        coverage[source.kind] = {"expected": source.total, "reached": reached, "error": failed}
+        coverage[source.kind] = {"expected": source.total, "reached": reached, "error": failed, **({"unread": unread} if unread else {})}
         progress.rows(source.kind, count)
     progress.check_cancel()
     for rule in rules:
@@ -682,12 +684,12 @@ def rules_not_evaluated(
 
 
 def coverage_block(coverage: Mapping[str, Mapping[str, object]]) -> dict[str, object]:
-    """``{complete, incomplete: [kind], sources: {kind: {expected, reached, error}}}``: a source is incomplete
-    when it failed to load or read, or fewer records were reached than its ``record_count``."""
+    """Count parse gaps even when the last record reached the declared record count."""
     incomplete = sorted(
         kind
         for kind, entry in coverage.items()
         if entry.get("error")
+        or entry.get("unread")
         or (isinstance(entry.get("expected"), int) and int(entry.get("reached") or 0) < int(entry["expected"]))
     )
     return {"complete": not incomplete, "incomplete": incomplete, "sources": {kind: dict(entry) for kind, entry in sorted(coverage.items())}}

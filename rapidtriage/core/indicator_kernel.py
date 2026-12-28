@@ -387,7 +387,12 @@ class IndicatorBatch:
         self._size = 0
         # Count and match the same subset; never encode a surrogate or turn
         # Unicode character offsets into UTF-8 byte offsets.
-        indexes = [i for i, (text, _) in enumerate(rows) if text.isascii() and len(text) <= _MAX_SCALAR]
+        # IPv6 literals need the Python URL and field parser. Keep them
+        # in this batch so replay preserves source order and citation caps.
+        indexes = [
+            i for i, (text, _) in enumerate(rows)
+            if text.isascii() and len(text) <= _MAX_SCALAR and text.count(":") < 2
+        ]
         hits: dict[int, list[Span]] = {}
         if indexes:
             try:

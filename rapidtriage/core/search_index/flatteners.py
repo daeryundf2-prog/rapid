@@ -6,6 +6,7 @@ import os
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from ..docs.archive_members import split_member_path
 from ..docs.mail_text import UNTITLED_MAIL, document_title
 from .row_values import (
     ACTOR_KEYS,
@@ -96,6 +97,13 @@ def _base_doc(ctx: BuildContext, kind: str, record_index: int, row: Mapping[str,
     if not include_source and (kind in CONTAINER_KINDS or artifact_type in CONTAINER_TYPES):
         doc.text_path = False
     doc.times = list(ctx.timeline.get((f"artifacts_{kind}", record_index), ()))
+    from ..timeline.field_map import TIMELINE_FIELD_MAP, field_timezone
+
+    for field in TIMELINE_FIELD_MAP.get(artifact_type, ()):
+        if field.scope == "inventory":
+            time = doc_time(details.get(field.path), field_timezone(field, details), field.label)
+            if time is not None and time not in doc.times:
+                doc.times.append(time)
     return doc, details
 
 
@@ -365,6 +373,7 @@ def flatten_doc(ctx: BuildContext, index: int, row: Mapping[str, object], body: 
     """Document candidate: title + whole body + metadata (author, last saved by, template, company)."""
     raw_path = str(row.get("path") or "")
     doc = Doc(collection="docs", locator=f"/candidates/{index}", domain="media", artifact_type=f"document-{row.get('kind') or 'file'}", path=raw_path)
+    doc.in_archive = int(split_member_path(raw_path) is not None)
     doc.title = document_title(row)
     doc.size = _int_or_none(row.get("size"))
     doc.text_cap = DOCUMENT_TEXT_MAX_CHARS
@@ -407,6 +416,8 @@ def flatten_analysis_row(ctx: BuildContext, analysis_id: str, analysis_kind: str
         artifact_type=str(row.get("artifact_type") or f"{analysis_kind}-row"),
         path=raw_path,
     )
+    if analysis_kind == "ocr-batch":
+        doc.text_cap = TEXT_MAX_CHARS
     doc.title = _first_text(details, ("path", "name", "file_name", "signature_kind", "indicator")) or Path(raw_path.replace("\\", "/")).name or doc.artifact_type
     doc.size = _int_or_none(details.get("size") if details.get("size") is not None else details.get("length"))
     if details.get("in_use") is False or details.get("status") == "deleted" or details.get("deleted") is True:

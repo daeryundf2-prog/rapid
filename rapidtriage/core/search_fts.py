@@ -62,6 +62,8 @@ from .search import (
     match_keywords,
     normalize_document_extraction_error,
 )
+from .search.filters import matching_path
+from .search.sources import iter_file_matches
 from .search_budget import SearchBudget, SourceScan
 from .sqlite_files import sqlite_file_uri
 from .textnorm import json_search_text, normalize_nfc, normalize_search_text
@@ -417,9 +419,10 @@ class MatchCollector:
 
     def add(self, match: dict[str, object]) -> bool:
         """Keep ``match``; True when it counts as a visible result."""
-        if not self.accepts_path(str(match.get("path") or "")):
+        path = matching_path(match, self.extensions, self.path_fragment)
+        if path is None:
             return False
-        self.matches.append(match)
+        self.matches.append({**match, "path": path})
         if self.hide_known_good and is_known_good_search_match(match):
             return False
         self.visible += 1
@@ -570,6 +573,8 @@ def fts_unified_matches(
             "timeline": _timeline,
         }
         total_sources = len(wanted) + (1 if want_ocr else 0)
+        if "documents" in wanted:
+            document_errors = _document_errors(outputs)
         for position, source in enumerate(wanted):
             if collector.full:
                 budget.skip_source(source, "limit")
@@ -577,9 +582,9 @@ def fts_unified_matches(
             scan = budget.start_source(source, sources_left=total_sources - position)
             before = len(collector.matches)
             handlers[source](connection, context, scan, sources)
+            if source == "documents":
+                scan.unread_documents += len(document_errors)
             scan.finish(matches=len(collector.matches) - before, limit_reached=collector.full)
-        if "documents" in wanted:
-            document_errors = _document_errors(outputs)
     except sqlite3.Error as exc:
         raise CaseIndexError(f"case DB query failed: {exc}") from exc
     finally:
@@ -793,6 +798,14 @@ def _files(connection: sqlite3.Connection, context: _SearchContext, scan: Source
         )
         if collector.full:
             return
+
+    # Case imports index whole candidate rows only. Read the inventory from the
+    # same output even for existing databases, preserving its own ordinal.
+    if not scan.stopped:
+        for match in iter_file_matches(context.outputs, "inventory", context.keywords, search_options=context.search_options, scan=scan):
+            collector.add(match)
+            if collector.full:
+                return
 
 
 def _artifacts(connection: sqlite3.Connection, context: _SearchContext, scan: SourceScan, sources: set[str]) -> None:

@@ -469,7 +469,7 @@ def parse_known_good_csv_text(path: Path, text: str, *, archive_member: str | No
     records = []
     reader = csv.DictReader(io.StringIO(text, newline=""))
     header_fields = [str(field or "") for field in (reader.fieldnames or [])]
-    hash_column_fields: list[str] = []
+    hash_column_fields = [field for field in header_fields if known_good_csv_hash_algorithm(field) is not None]
     row_count = 0
     feed_format = "nsrl-rds-csv" if is_nsrl_rds_csv_headers(header_fields) else "csv"
     for row_number, row in enumerate(reader, start=2):
@@ -479,8 +479,6 @@ def parse_known_good_csv_text(path: Path, text: str, *, archive_member: str | No
             if algorithm_hint is None:
                 continue
             field_name = str(key or "")
-            if field_name and field_name not in hash_column_fields:
-                hash_column_fields.append(field_name)
             for token in HASH_TOKEN_RE.findall(value or ""):
                 records.append(
                     {
@@ -495,7 +493,7 @@ def parse_known_good_csv_text(path: Path, text: str, *, archive_member: str | No
                         ),
                     }
                 )
-    if not records:
+    if not hash_column_fields:
         for token in HASH_TOKEN_RE.findall(text):
             records.append(
                 {
@@ -653,6 +651,8 @@ def apply_known_good_hash_profile(
                     candidate_payload["known_good_error"] = exc.__class__.__name__
                 else:
                     hashed_candidate_count += 1
+                    candidate_payload["hashes"] = dict(hashes)
+                    candidate_payload["hash_scope"] = "file-content"
                     known_good_match = first_known_good_hash_match(
                         hashes,
                         known_good_hashes,

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from ....core.jobs import RunJobStore
 from ..constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from ..helpers import get_named_output
-from ..pagination import DOCS_MATCHED_REQUIRES_ALL, docs_page
+from ..pagination import DOCS_MATCHED_REQUIRES_ALL, docs_page, page_offset
 from ..query_filters import strict_query_filters, with_applied_filters
 from ..text_filter import (
     combine_predicates,
@@ -49,6 +49,7 @@ def register_document_routes(router: APIRouter, store: RunJobStore) -> None:
         (all candidates) and ``matched_count`` (keyword hits). An undeclared query parameter is a Korean
         422 listing the supported ones; ``applied_filters`` echoes the filters.
         """
+        offset = page_offset(offset, cursor)
         if matched is False and not all_candidates:
             raise HTTPException(status_code=400, detail=DOCS_MATCHED_REQUIRES_ALL)
         wanted_kinds = parse_type_values_or_422(kind, param="kind")

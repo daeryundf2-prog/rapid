@@ -131,7 +131,8 @@ class IndexWriter:
         data_lines = []
         for part in parts:
             if isinstance(part, DataPair):
-                data_lines.append(str(line))
+                # A single EventData value can occupy multiple lines.
+                data_lines.append(f"{line}:{part.count(chr(10)) + 1}" if "\n" in part else str(line))
             line += part.count("\n") + 1
         truncated = 1 if doc.cuts else 0
         for key, count in doc.cuts.items():

@@ -126,6 +126,8 @@ class CompileContext:
     connection_aliases: dict[str, str] = field(default_factory=dict)
     temp_tables: int = 0
     uses_review: bool = False
+    searches_text: bool = False
+    text_domains: set[str] = field(default_factory=set)
     zone_undetermined: int = 0
     # WHY: the ranges asked for; evidence times of unknown zone at their limits are counted once the result is there.
     undecided_windows: list[Window] = field(default_factory=list)
@@ -303,6 +305,8 @@ class Compiler:
     def term(self, term: Term, negated: bool, top: bool) -> tuple[str, list[object]]:
         name = term.field
         value = term.value
+        if name in {"kw", "word", "re", "near"} or name.startswith("data."):
+            self.ctx.searches_text = True
         if name in {"kw", "word", "re", "near"}:
             return self.text_term(term, value, negated, top)
         if name.startswith("data."):
@@ -312,7 +316,7 @@ class Compiler:
         handler = getattr(self, "field_" + name, None)
         if handler is None:
             raise QueryError(f"알 수 없는 필드입니다: {name}", term.pos)
-        if name in {"time", "around"}:
+        if name in {"time", "around", "in"}:
             return handler(term, value, negated, top)
         return handler(term, value, negated)
 
@@ -449,7 +453,7 @@ class Compiler:
             params.extend([family, label, f"%,{like_escape(label)},%"])
         return " OR ".join(f"({clause})" for clause in clauses), params
 
-    def field_in(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+    def field_in(self, term: Term, value: Value, negated: bool, top: bool) -> tuple[str, list[object]]:
         names: list[str] = []
         for item in _items(value):
             name = fold(_scalar(item, "in"))
@@ -457,6 +461,9 @@ class Compiler:
             if name not in DOMAINS and name not in COLLECTIONS:
                 raise QueryError(f"알 수 없는 도메인입니다: {name}", item.pos or term.pos)
             names.append(name)
+        if top and not negated and not {"artifacts", "analysis"}.intersection(names):
+            domains = {"files": "filesystem", "docs": "media", "indicators": "incident"}
+            self.ctx.text_domains.update(domains.get(name, name) for name in names)
         marks = ", ".join("?" for _ in names)
         return f"d.domain IN ({marks}) OR d.collection IN ({marks})", [*names, *names]
 

@@ -95,10 +95,13 @@ def sx_data(text: object, data_lines: object, name: object, value: object, prefi
     wanted_name = fold(name)
     wanted = fold(value)
     lines = text.split("\n")
-    for number in str(data_lines).split(","):
-        if int(number) >= len(lines):  # WHY: the evidence text of the row was cut before this pair
+    for entry in str(data_lines).split(","):
+        number, _, count = entry.partition(":")
+        start = int(number)
+        stop = start + int(count or 1)  # Existing indexes stored only the first line.
+        if stop > len(lines):
             break
-        key, sep, rest = lines[int(number)].partition("=")
+        key, sep, rest = "\n".join(lines[start:stop]).partition("=")
         if not sep or fold(key) != wanted_name:
             continue
         candidate = fold(rest)

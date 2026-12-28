@@ -91,7 +91,8 @@ def state_says_deleted(state: str) -> bool:
     words = _WORD.findall(state)
     if _NEGATIONS.intersection(words):
         return False
-    return state.strip() in DELETED_STATES or any("deleted" in word and not word.startswith("un") for word in words)
+    return bool(DELETED_STATES.intersection(words) or "freepage" in words or "free" in words and "page" in words
+                or any("deleted" in word and not word.startswith("un") for word in words))
 
 
 @register("mobile.deleted_calls_sms")

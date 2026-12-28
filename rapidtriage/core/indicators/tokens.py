@@ -10,6 +10,7 @@ from .field_policy import has_ip_context_key
 
 # WHY: chat evidence writes a link as "<https://host|label>", so "|" ends a URL directly after "<"; elsewhere it is part of the URL.
 URL_RE = re.compile(
+    r"https?://\[[a-f0-9:.]+\][^\s\]\[\)\(\}\{\"'<>|]*|"
     r"https?://(?:(?:(?<=<http://)|(?<=<https://))[^\s\]\[\)\(\}\{\"'<>|]+"
     r"|(?<!<http://)(?<!<https://)[^\s\]\[\)\(\}\{\"'<>]+)",
     re.IGNORECASE,
@@ -25,7 +26,7 @@ HASH_RE = re.compile(r"\b(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})\b")
 
 def may_hold_indicator(text: str) -> bool:
     """False when none of the three patterns above can match ``text``."""
-    return "://" in text or text.count(".") >= 3 or (len(text) >= 32 and HASH_RE.search(text) is not None)
+    return text.count(":") >= 2 or "://" in text or text.count(".") >= 3 or (len(text) >= 32 and HASH_RE.search(text) is not None)
 
 
 # Hex blobs that are not hashes: SOCKADDR (ClientAddress/RemoteAddress),
@@ -243,7 +244,11 @@ def indicator_risk_flags(indicator_type: str, value: str) -> list[str]:
         flags.append("global-ip")
     if indicator_type == "url":
         parsed = urlparse(value)
-        if parsed.hostname and valid_ipv4(parsed.hostname):
+        try:
+            ipaddress.ip_address(parsed.hostname or "")
+        except ValueError:
+            pass
+        else:
             flags.append("url-ip-host")
         if parsed.scheme == "http":
             flags.append("cleartext-url")
@@ -264,7 +269,7 @@ def normalize_url(value: str) -> str:
     """Trim trailing punctuation and an unpaired closing parenthesis; the original case is kept (paths and
     queries are case-sensitive). :func:`indicator_compare_key` folds."""
     text = value.strip()
-    while text and (text[-1] in ".,;]" or (text[-1] == ")" and text.count(")") > text.count("("))):
+    while text and (text[-1] in ".,;" or (text[-1] == "]" and text.count("]") > text.count("[")) or (text[-1] == ")" and text.count(")") > text.count("("))):
         text = text[:-1]
     return text
 

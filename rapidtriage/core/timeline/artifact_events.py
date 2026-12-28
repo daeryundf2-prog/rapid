@@ -152,7 +152,9 @@ def _artifact_events(
             record_identity = "" if artifact_type in ROW_RECORD_TYPES else _record_identity(details)
             identity = detail_event.get("identity") or record_identity or f"row={row_index}"
             table, row_id = details.get("source_table"), details.get("source_row_id")
-            if artifact_type == "browser-visit" and row_id is not None and table in _VISIT_TABLES.values():
+            if artifact_type == "browser-bookmark" and row_id not in (None, ""):
+                identity = f"bookmark={table}:{row_id}"
+            elif artifact_type == "browser-visit" and row_id is not None and table in _VISIT_TABLES.values():
                 identity = f"visit={table}:{row_id}"
             elif artifact_type == "browser-history" and visits is not None and isinstance(table, str) and table in _VISIT_TABLES and row_id is not None:
                 key = _visit_key(artifact_path, _VISIT_TABLES[table], row_id, timestamp)

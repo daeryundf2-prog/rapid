@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ipaddress
+import json
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, MutableMapping
@@ -26,6 +28,7 @@ from .field_policy import (
     PROVENANCE_SUBTREE_KEYS,
     PROVENANCE_SUBTREE_PREFIX,
     PROVENANCE_SUBTREE_SUFFIXES,
+    has_ip_context_key,
     is_evidence_hash_field,
     is_evidence_named_map,
     is_payload_head,
@@ -36,6 +39,7 @@ from .field_policy import (
 from .row_walk import (
     CONTEXT_KEYS,
     MAX_SCALAR_LENGTH,
+    RowRules,
     context_from_mapping,
     escape_pointer,
     iter_scalar_contexts,
@@ -73,6 +77,7 @@ def collect_indicators_from_artifact_records(
     max_sources_per_indicator: int,
     rejections: Counter[str] | None = None,
     batch: IndicatorBatch | None = None,
+    row_rules: RowRules | None = None,
 ) -> None:
     """Scan a JSONL-backed per-kind payload one row at a time.
 
@@ -83,7 +88,7 @@ def collect_indicators_from_artifact_records(
     head = {key: value for key, value in payload.items() if key != "artifacts"}
     wanted = may_hold_indicator if batch is None else None
     nested_hits = list(iter_ioc_hit_contexts(head, pointer="", include_root=False))
-    for pointer, value, context in iter_scalar_contexts(head, wanted=wanted):
+    for pointer, value, context in iter_scalar_contexts(head, wanted=wanted, rejections=rejections, row_rules=row_rules):
         collect_indicators_from_text(
             value,
             accumulator,
@@ -103,7 +108,7 @@ def collect_indicators_from_artifact_records(
         if rows_hold_hits:
             nested_hits.extend(iter_ioc_hit_contexts(row, pointer=row_pointer, include_root=False))
         scalars = 0
-        for pointer, value, context in iter_scalar_contexts(row, row_pointer, wanted=wanted):
+        for pointer, value, context in iter_scalar_contexts(row, row_pointer, wanted=wanted, rejections=rejections, row_rules=row_rules):
             scalars += 1
             collect_indicators_from_text(
                 value,
@@ -125,7 +130,7 @@ def collect_indicators_from_artifact_records(
             spans=spans,
         )
 
-    if batch is not None and records_path is not None and records_path.is_file():
+    if row_rules is None and batch is not None and records_path is not None and records_path.is_file():
         # Rows the worker returns are scanned here with Python, unbatched,
         # so they stay in file order between natively matched rows.
         batch.scan_jsonl(records_path, NATIVE_FIELD_POLICY, apply_hit, lambda index, row: scan_row(index, row, None))
@@ -176,14 +181,15 @@ def collect_indicators_from_text(
         batch.add(text, source)
         return
     if spans is None:
-        urls = [text[match.start() : url_end(text, match.start(), match.end())] for match in URL_RE.finditer(text)]
+        urls = [(match.start(), text[match.start() : url_end(text, match.start(), match.end())]) for match in URL_RE.finditer(text)]
         ip_spans = map(re.Match.span, IP_RE.finditer(text))
         hash_spans = map(re.Match.span, HASH_RE.finditer(text))
     else:
-        urls = [text[start : url_end(text, start, end)] for family, start, end in spans if family == 0]
+        urls = [(start, text[start : url_end(text, start, end)]) for family, start, end in spans if family == 0]
         ip_spans = ((start, end) for family, start, end in spans if family == 1)
         hash_spans = ((start, end) for family, start, end in spans if family == 2)
-    for raw_url in urls:
+    hosts: list[tuple[int, int]] = []
+    for url_start, raw_url in urls:
         url = normalize_url(raw_url)
         if not url:
             continue
@@ -193,7 +199,17 @@ def collect_indicators_from_text(
                 rejections[f"url:{url_status}"] += 1
             continue
         add_indicator(accumulator, "url", url, source, max_sources_per_indicator=max_sources_per_indicator)
-        host = (urlparse(url).hostname or "").lower()
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            pass
+        else:
+            begin = url_start + url.index("://") + 3 + parsed.netloc.lower().rindex(host)
+            hosts.append((begin, begin + len(host)))
+            add_indicator(accumulator, "ip", str(address), source, max_sources_per_indicator=max_sources_per_indicator)
+            continue
         domain_status = domain_indicator_status(host)
         if domain_status == "accept":
             add_indicator(accumulator, "domain", host, source, max_sources_per_indicator=max_sources_per_indicator)
@@ -201,7 +217,17 @@ def collect_indicators_from_text(
             rejections[f"domain:{domain_status}"] += 1
     pointer = str(source.get("pointer") or "")
     field_key = pointer_field_key(pointer)
+    if ":" in text and has_ip_context_key(field_key):
+        try:
+            address = ipaddress.IPv6Address(text.strip().removeprefix("[").removesuffix("]"))
+        except ValueError:
+            pass
+        else:
+            add_indicator(accumulator, "ip", str(address), source, max_sources_per_indicator=max_sources_per_indicator)
+            hosts.append((0, len(text)))
     for start, end in ip_spans:
+        if any(left <= start and end <= right for left, right in hosts):
+            continue
         status = ipv4_indicator_status(text, start, end, field_key)
         if status not in {"accept", "private"}:
             if rejections is not None:
@@ -268,6 +294,9 @@ def add_indicator(
     if not isinstance(sources, list):
         return
     compact_source = {key: val for key, val in source.items() if val}
+    # Keep confirmed rule ids even when the display cap drops this source.
+    if encoded := compact_source.pop("_rule_ids", ""):
+        record.setdefault("_rule_ids", set()).update(json.loads(encoded))
     if compact_source in sources:
         return
     if len(sources) < max_sources_per_indicator:
@@ -287,12 +316,13 @@ def collect_indicators_from_stream(
     max_sources_per_indicator: int,
     rejections: Counter[str] | None = None,
     batch: IndicatorBatch | None = None,
+    row_rules: RowRules | None = None,
 ) -> None:
     """Collect indicators and scanner IOC hits from an output too large to load.
 
     Performs a single ``json_stream`` walk so each array item or object
     member is materialized one at a time. Scalar coverage matches
-    ``iter_scalar_contexts`` — only mapping members are yielded — but the
+    ``iter_scalar_contexts`` — one evidence row at a time — but the
     per-object emit order differs (siblings are buffered so their context
     is complete), which can change which capped sources are recorded. The
     nested-before-root ``ioc_hits`` fallback matches
@@ -301,7 +331,7 @@ def collect_indicators_from_stream(
     pending_root_hits: list[tuple[str, Mapping[str, object], dict[str, str]]] = []
     nested_hit_seen = False
     with open_json(path) as root:
-        for event in _iter_stream_events(root, pointer=""):
+        for event in _iter_stream_events(root, pointer="", rejections=rejections, row_rules=row_rules):
             kind = event[0]
             if kind == "scalar":
                 _, pointer, text, context = event
@@ -342,6 +372,8 @@ def collect_indicators_from_stream(
 def _iter_stream_events(
     node: object,
     pointer: str,
+    rejections: Counter[str] | None,
+    row_rules: RowRules | None,
 ) -> Iterable[tuple]:
     """Yield ``("scalar"|"ioc"|"ioc_root", pointer, payload, context)``.
 
@@ -353,7 +385,19 @@ def _iter_stream_events(
         return
     if isinstance(node, LazyArray):
         for index, item in enumerate(node.items(lazy=True)):
-            yield from _iter_stream_events(item, f"{pointer}/{index}")
+            row_pointer = f"{pointer}/{index}"
+            if pointer == "/providers":
+                yield from _iter_stream_events(item, row_pointer, rejections, row_rules)
+                continue
+            # Materialize one row, never the whole array. Fields can precede
+            # artifact_type or source_url, so a decision needs the entire row.
+            row = item.materialize()
+            if isinstance(row, Mapping) and str(row.get("artifact_type") or "") in INDICATOR_EXCLUDED_ARTIFACT_TYPES:
+                continue
+            for entry in iter_scalar_contexts(row, row_pointer, rejections=rejections, row_rules=row_rules):
+                yield "scalar", *entry
+            for hit in iter_ioc_hit_contexts(row, pointer=row_pointer, include_root=False):
+                yield "ioc", *hit
         return
     if not isinstance(node, LazyObject):
         return
@@ -379,13 +423,15 @@ def _iter_stream_events(
             # Lazy containers must be consumed while the parent members()
             # cursor is positioned on them — deferring past the loop leaves
             # the reader beyond the child's bytes.
-            yield from _iter_stream_events(child, f"{pointer}/{escape_pointer(str(key))}")
+            yield from _iter_stream_events(child, f"{pointer}/{escape_pointer(str(key))}", rejections, row_rules)
     context = context_from_mapping(scalars)
     for key in scalar_order:
         item = scalars[key]
         if item is None:
             continue
         text = str(item)
+        if len(text) > MAX_SCALAR_LENGTH and rejections is not None:
+            rejections["field:too-long"] += 1
         if text and len(text) <= MAX_SCALAR_LENGTH:
             yield "scalar", f"{pointer}/{escape_pointer(str(key))}", text, context
     tag = "ioc_root" if not pointer else "ioc"

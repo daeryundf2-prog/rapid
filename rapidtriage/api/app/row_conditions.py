@@ -348,6 +348,12 @@ def records_day_only(row: Mapping[str, object], collection: str) -> bool:
     return is_date_only(next((details[key] for key in TIME_KEYS if parse_moment(details.get(key)) is not None), None))
 
 
+def artifact_sort_time(row: Mapping[str, object]) -> str | None:
+    """The listing instant with the original seventh fractional digit."""
+    raw, moment, _wall = _row_time(row, "artifacts", None)
+    return _iso_100ns(moment, _tenth_microsecond(raw)) if moment is not None else None
+
+
 def row_reading(
     row: Mapping[str, object], collection: str, ntfs_time: NtfsTime | None = None
 ) -> tuple[dt.datetime | None, bool]:
@@ -474,6 +480,8 @@ def row_content_types(row: Mapping[str, object], collection: str) -> set[str]:
         if isinstance(value, str) and path_extension(value):
             target = path_extension(value)
             break
+    if collection == "timeline" and row.get("source") in ("files", "docs"):
+        target = path_extension(row.get("path")) or str(details.get("extension") or "").lower().lstrip(".") or target
     if not target and collection == "artifacts" and path_is_content(artifact_type):
         target = path_extension(row.get("path"))
     for content_id, spec in CONTENT_TYPES.items():
@@ -888,7 +896,13 @@ def parse_row_conditions(
             until, until_tenth = end, _tenth_microsecond(time_to) + 1
         else:
             try:
-                until = end + bound_unit(time_to)
+                unit = bound_unit(time_to)
+                # Dates span a local calendar day. A selected clock unit spans
+                # elapsed time, even when the clock repeats or skips an hour.
+                if unit == dt.timedelta(days=1):
+                    until = end + unit
+                else:
+                    until = end.replace(tzinfo=dt.timezone(end.utcoffset())) + unit
             except OverflowError:
                 until = None  # 9999-12-31: no upper bound left
     if start is not None and until is not None and (start, from_tenth) >= (until, until_tenth):
