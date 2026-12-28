@@ -127,6 +127,22 @@ class HeldItemTests(unittest.TestCase):
         self.assertEqual((skipped["path"], skipped["reason"]), (str(paths[1]), "source-unreadable"))
         self.assertIn("해시", missing_submission_message(manifest))
 
+    def test_denied_source_stat_keeps_the_remaining_bookmarks(self) -> None:
+        blocked, readable = self.root / "blocked.txt", self.root / "ok.txt"
+        readable.write_bytes(b"visible")
+        bookmarks = [{"snapshot": {"path": str(path)}} for path in (blocked, readable)]
+        stat_path = Path.stat
+
+        def deny_stat(path, *args, **kwargs):
+            if path == blocked:
+                raise PermissionError("directory denied")
+            return stat_path(path, *args, **kwargs)
+
+        with patch.object(Path, "stat", deny_stat):
+            result = build_submission_manifest({"bookmarks": bookmarks}, allowed_roots=[self.root], include_all=True)
+        self.assertEqual([row["reason"] for row in result["skipped"]], ["source-unreadable"])
+        self.assertEqual([row["evidence"]["path"] for row in result["items"]], [str(readable)])
+
     def file_manifest(self, name: str, **row: object) -> dict[str, object]:
         path = self.root / name
         source = self.root / "files.json"

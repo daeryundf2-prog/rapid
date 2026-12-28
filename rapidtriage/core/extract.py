@@ -268,7 +268,14 @@ def _copy_source(source: Path, destination: Path) -> OSError | None:
                     if not block:
                         break
                     writer.write(block)
-            shutil.copystat(source, staged)
+            try:
+                shutil.copystat(source, staged)
+            except OSError as exc:
+                # Metadata can become unreadable after the last read. Fail
+                # the export if the error instead concerns the output.
+                if exc.filename == str(source):
+                    return exc
+                raise
             staged.replace(destination)
         finally:
             staged.unlink(missing_ok=True)

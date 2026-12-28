@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import stat
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
@@ -48,6 +49,15 @@ def bookmarks_here(case_payload: Mapping[str, object], locate: Callable[[str], s
         return {**bookmark, "snapshot": snapshot, "reference": reference}
 
     return {**case_payload, "bookmarks": [moved(bookmark) for bookmark in bookmarks]}
+
+
+def _source_mode(path: Path) -> int:
+    # Path.is_file() can treat permission failures as absence. Only missing
+    # paths are candidates for resolution as items inside another file.
+    try:
+        return path.stat().st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return 0
 
 
 def build_submission_manifest(
@@ -98,22 +108,32 @@ def build_submission_manifest(
             skipped.append(build_skip(bookmark, path=Path(raw_path), reason="outside-allowed-roots"))
             continue
         reference_payload = dict(reference) if isinstance(reference, Mapping) else {}
-        source_path = Path(raw_path).expanduser().resolve()
+        source_path = Path(raw_path)
         item_path = ""
         withheld = verify_reference_row(reference_payload, source_cache)
-        if not withheld and any(source_path.is_relative_to(root) for root in allowed) and not source_path.is_file():
-            holder = holding_file(raw_path, reference_payload, source_cache, locate)
-            if holder and not names_remote_or_device(holder):
-                source_path, item_path = Path(holder).expanduser().resolve(), raw_path
-        if not any(source_path.is_relative_to(root) for root in allowed):
-            skipped.append(build_skip(bookmark, path=source_path, reason="outside-allowed-roots"))
+        try:
+            source_path = source_path.expanduser().resolve()
+            if not any(source_path.is_relative_to(root) for root in allowed):
+                skipped.append(build_skip(bookmark, path=source_path, reason="outside-allowed-roots"))
+                continue
+            mode = _source_mode(source_path)
+            if not withheld and not stat.S_ISREG(mode):
+                holder = holding_file(raw_path, reference_payload, source_cache, locate)
+                if holder and not names_remote_or_device(holder):
+                    source_path, item_path = Path(holder).expanduser().resolve(), raw_path
+                    if not any(source_path.is_relative_to(root) for root in allowed):
+                        skipped.append(build_skip(bookmark, path=source_path, reason="outside-allowed-roots"))
+                        continue
+                    mode = _source_mode(source_path)
+        except OSError:
+            skipped.append(build_skip(bookmark, path=source_path, reason="source-unreadable"))
             continue
-        folder = source_path.is_dir()
+        folder = stat.S_ISDIR(mode)
         if folder and str(reference_payload.get("command") or "") in {"files", "docs"}:
             # WHY: the rows of these outputs are files: a folder of that name is not the marked evidence.
             skipped.append(build_skip(bookmark, path=source_path, reason="file-became-folder"))
             continue
-        if not folder and not source_path.is_file():
+        if not folder and not stat.S_ISREG(mode):
             skipped.append(build_skip(bookmark, path=source_path, reason="missing-or-not-file"))
             continue
 

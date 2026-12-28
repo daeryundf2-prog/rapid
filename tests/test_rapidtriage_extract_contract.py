@@ -73,6 +73,23 @@ class RapidTriageExtractContractTests(unittest.TestCase):
                     run_extract(root / "files.json", out, payload=payload, overwrite=True)
             self.assertEqual(sorted(p.name for p in out.iterdir()), ["a.bin", "b.bin", "c.bin"])
 
+    def test_source_metadata_error_does_not_publish_a_partial_copy_or_stop_the_batch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            out = root / "out"
+            paths = [root / "live.txt", root / "stable.txt"]
+            for path in paths:
+                path.write_bytes(path.name.encode())
+            payload = {"command": "files", "root": str(root), "candidates": [{"path": str(p)} for p in paths]}
+            source_error = PermissionError(errno.EACCES, "metadata denied", str(paths[0]))
+            with patch("rapidtriage.core.extract.shutil.copystat", side_effect=[source_error, None]):
+                result = run_extract(root / "files.json", out, payload=payload)
+            self.assertEqual([row["reason"] for row in result["skipped"]], ["source-unreadable"])
+            self.assertEqual([path.name for path in out.iterdir()], ["stable.txt"])
+            with patch("rapidtriage.core.extract.shutil.copystat", side_effect=PermissionError("output denied")):
+                with self.assertRaisesRegex(PermissionError, "output denied"):
+                    run_extract(root / "files.json", root / "another", payload=payload)
+
     def test_copy_whose_output_path_is_too_long_is_skipped_and_the_rest_copied(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir).resolve()
