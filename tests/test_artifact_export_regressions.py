@@ -465,3 +465,11 @@ class ExportRegressionTests(unittest.TestCase):
             self.pdf("(Use endobj in PDF) Tj ( today) Tj"),
             "Use endobj in PDF today\nnext",
         )
+
+    def test_pdf_form_invocation(self):
+        extra = "/XObject << /D 6 0 R >>"
+        self.assertEqual(self.pdf("(final) Tj", extra), "final\nnext")
+        self.assertEqual(
+            self.pdf("(final) Tj ET /D Do BT (after) Tj", extra),
+            "final\ndraft\nafter\nnext",
+        )
