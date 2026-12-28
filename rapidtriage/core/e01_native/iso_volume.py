@@ -58,10 +58,11 @@ class IsoVolume(DiscVolume):
         """Where a session ends by its own size, by the block of its root: when the size counts from the disc, and from the session."""
         self._cut_sessions: list[tuple[int, int]] = []
         """Block of the descriptor and of the root of each session whose root lies behind the end of the image."""
-        # WHY: File format: a session has its root behind its descriptors. Those of an ISO file stored on the disc can name the root of an
-        # earlier session, which they must not put in force.
-        found = sorted(self._find_sessions(), key=lambda item: item[0] < item[1][1].first_cluster)
-        self._sessions = [session for _number, session in found]
+        # WHY: File format: a session has its root behind its descriptors. Those of an ISO file stored on the disc can name an earlier folder of
+        # the disc, which is no state of it; they serve only where no session has descriptors of its own.
+        found = list(self._find_sessions())
+        own = [session for number, session in found if number < session[1].first_cluster]
+        self._sessions = own or [session for _number, session in found]
         if not self._sessions:
             raise NativeImageError("ISO 9660 볼륨 정보를 읽지 못해 파일을 추출할 수 없습니다(이미지가 잘렸거나 디스크가 손상됨)")
         self.volume_name, self._root, self._joliet = self._sessions[-1]

@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import random
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -211,6 +212,27 @@ class IsoTests(DiscCase):
         rows = {(row["status"], row["source_path"]) for row in self.rows()}
         self.assertEqual(rows, {("allocated", "memo.txt"), ("allocated", "setup.iso"), ("deleted-earlier-state", "gone.txt")})
         self.assertEqual(result["volume_name"], "OUTER")
+
+    def test_an_iso_file_does_not_make_a_folder_the_root(self) -> None:
+        disc = IsoDisc("OUTER")
+        disc.session({"docs": {"plan.pptx": PLAN}, "setup.iso": b""})
+        folder = self.folder_block(disc.image())
+        inner = IsoDisc("INNER")
+        inner.session({"inner.bin": PLAN * (folder // 3)})
+        stored = bytearray(inner.image()[: 19 * BLOCK])
+        for descriptor in (16, 17):
+            stored[descriptor * BLOCK + 158 : descriptor * BLOCK + 166] = struct.pack("<I", folder) + struct.pack(">I", folder)
+        disc = IsoDisc("OUTER")
+        disc.session({"docs": {"plan.pptx": PLAN}, "setup.iso": bytes(stored)})
+        self.extract(disc.image())
+        self.assertEqual({(row["status"], row["source_path"]) for row in self.rows()}, {("allocated", "docs/plan.pptx"), ("allocated", "setup.iso")})
+
+    @staticmethod
+    def folder_block(image: bytes) -> int:
+        """Block of the folder ``docs``, whose own record is the first in it."""
+        name = "docs".encode("utf-16-be")
+        record = image.index(bytes((len(name),)) + name) - 32
+        return int(struct.unpack_from("<I", image, record + 2)[0])
 
     @staticmethod
     def session_image() -> bytes:
