@@ -44,6 +44,15 @@ class MobileRowAttributionTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
 
+    def test_contact_columns_are_shared_by_detection_and_normalization(self) -> None:
+        for column in ("Mobile", "Mobile Number", "MobilePhone", "Cell Phone", "Number"):
+            kind, row = normalized({"FirstName": "A", "Last Name": "B", column: "05550001"}, "contacts.csv")
+            self.assertEqual((kind, row["contact_name"], row["phone_number"]), ("mobile-contact", "A B", "05550001"))
+            self.assertTrue(row["validation_checks"]["has_required_field_candidate"])
+        _, row = normalized({"Name": "AB", "Given Name": "A", "Mobile": "123"}, "people.json")
+        self.assertEqual(row["contact_name"], "AB")
+        self.assertEqual(normalized({"Name": "A", "Number": "123"}, "calls.csv")[0], "mobile-call")
+
     def test_null_fields_are_no_evidence_of_a_message_or_page(self) -> None:
         """RFC 8259 null is no value. Files of the public ALEAPP cases knownDataLogger and copilot: every line of the action log
         has the message fields, null for a system event, and every chat session has ``"url": null``."""

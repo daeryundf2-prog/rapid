@@ -13,7 +13,10 @@ from .constants import (
     CALL_KEYS,
     CHAT_APP_PROFILES,
     CHAT_KEYS,
-    CONTACT_KEYS,
+    CONTACT_FIELDS,
+    CONTACT_IDENTIFIERS,
+    CONTACT_MOBILE_KEYS,
+    CONTACT_NAME_KEYS,
     FILE_KEYS,
     HEALTH_KEYS,
     LOCATION_KEYS,
@@ -88,7 +91,10 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
         return "mobile-health"
     if keys.intersection(CALL_KEYS):
         return "mobile-call"
-    if keys.intersection(CONTACT_KEYS) and any(key in keys for key in ("phone", "phonenumber", "email", "displayname", "fullname")):
+    # Ambiguous headers such as Number also occur in calls and account exports.
+    if keys.intersection(CONTACT_IDENTIFIERS) or (
+        _hint_has(words, ("contact", "addressbook")) and filled.intersection(CONTACT_FIELDS)
+    ):
         return "mobile-contact"
     if _hint_has(words, ("call",)) and any(key in keys for key in ("phone", "phonenumber", "number", "date", "timestamp")):
         return "mobile-call"
@@ -101,6 +107,8 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
         return "mobile-media"
     if keys.intersection(FILE_KEYS) and any(key in keys for key in ("filepath", "path", "originalpath", "logicalpath", "filename")):
         return "mobile-file"
+    if filled.intersection(CONTACT_MOBILE_KEYS) and filled.intersection(CONTACT_NAME_KEYS):
+        return "mobile-contact"
     return ""
 
 

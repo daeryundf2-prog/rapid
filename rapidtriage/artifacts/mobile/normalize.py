@@ -5,6 +5,11 @@ from pathlib import Path
 
 from .._shared import normalize_key, optional_text
 from .constants import (
+    CONTACT_EMAILS,
+    CONTACT_FIELDS,
+    CONTACT_NAME_PARTS,
+    CONTACT_NAMES,
+    CONTACT_PHONES,
     MEDIA_REFERENCE_KEYS,
     MESSAGE_ID_KEYS,
     MESSAGE_TEXT_KEYS,
@@ -223,17 +228,21 @@ def normalize_call(row: Mapping[str, object], times: ExportTimes) -> dict[str, o
 
 
 def normalize_contact(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
-    email = optional_text(first_value(row, ("email", "emailaddress", "mail")))
-    phone = optional_text(first_value(row, ("phone", "phonenumber", "mobile", "number")))
+    email = optional_text(first_value(row, CONTACT_EMAILS))
+    phone = optional_text(first_value(row, CONTACT_PHONES))
+    name = optional_text(first_value(row, CONTACT_NAMES))
+    if not name:
+        parts = (optional_text(first_value(row, keys)) for keys in CONTACT_NAME_PARTS)
+        name = " ".join(part for part in parts if part)
     return {
         "event_type": "contact",
         **times.row(row),
-        "contact_name": optional_text(first_value(row, ("displayname", "fullname", "name", "contact", "contactname"))),
+        "contact_name": name,
         "phone_number": phone,
         "email": email,
         "organization": optional_text(first_value(row, ("organization", "company"))),
         "risk_flags": ["contact-identity"] if phone or email else [],
-        "validation_checks": row_validation_checks(row, required=("phone", "phonenumber", "email", "displayname", "fullname")),
+        "validation_checks": row_validation_checks(row, required=CONTACT_FIELDS),
         "commercial_grade_blockers": mobile_export_blockers("vendor-contact-export"),
         "raw": dict(row),
     }
