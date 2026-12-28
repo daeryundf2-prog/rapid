@@ -798,3 +798,8 @@ class ExportRegressionTests(unittest.TestCase):
 
     def test_direct_contact_email(self):
         self.assertEqual(self.phone()["phone-link-contact"]["email"], "bo@example.test")
+
+    def test_logon_case_and_padding(self):
+        self.assertEqual(
+            self.sessions("pc", "bo", "0x000010", "LOCAL"), [("closed", 3600)]
+        )
