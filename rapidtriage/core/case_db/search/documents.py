@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import itertools
+import functools
 import sqlite3
+import sys
 from collections.abc import Mapping
 
-from ...textnorm import normalize_nfc
+from ...textnorm import normalize_nfc, normalize_search_term, normalize_search_text
 from ..helpers import build_fts_query, matched_keywords, parse_json_object
 from ..schema import DOCUMENT_TRIGRAM_TABLE, document_trigram_available
 from .row_filter import NO_ROW_FILTER, CaseRowFilter
@@ -24,58 +25,25 @@ def search_indexed_documents(
     carries no metadata, so a metadata condition matches none."""
     if row_filter.metadata:
         return []
-    where, filter_params = row_filter.where("indexed_document")
-    if document_trigram_available(connection):
-        long_terms = [keyword for keyword in keywords if len(normalize_nfc(keyword.strip())) >= 3]
-        short_terms = [keyword for keyword in keywords if keyword not in long_terms]
-        results: list[dict[str, object]] = []
-        seen: set[str] = set()
-        if long_terms:
-            for row in _document_rows(connection, case_id, DOCUMENT_TRIGRAM_TABLE, build_fts_query(long_terms), limit, row_filter):
-                if row["target_id"] not in seen:
-                    seen.add(str(row["target_id"]))
-                    results.append(_document_match(connection, row, keywords))
-        if short_terms:
-            # Parser-quality r2: trigram cannot match 1-2 character terms and
-            # unicode61 prefix terms miss them inside words ("근로계약서" for
-            # "계약"): scan the document bodies for the substring (bounded).
-            for match in _document_substring_matches(connection, case_id, short_terms, keywords, limit, row_filter):
-                if match["target_id"] not in seen:
-                    seen.add(str(match["target_id"]))
-                    results.append(match)
-        return results[:limit] if limit else results
-    query = build_fts_query(keywords)
-    rows = connection.execute(
-        f"""
-        SELECT
-            indexed_document.citation_id,
-            indexed_document.id,
-            indexed_document.source_type,
-            indexed_document.field_name,
-            indexed_document.title,
-            snippet(indexed_document_fts, 1, '[', ']', ' ... ', 16) AS snippet
-        FROM indexed_document_fts
-        JOIN indexed_document ON indexed_document_fts.rowid = indexed_document.id
-        WHERE indexed_document.case_id = ?
-          AND indexed_document_fts MATCH ?{where}
-        ORDER BY rank
-        LIMIT ?
-        """,
-        (case_id, query, *filter_params, limit or -1),
-    ).fetchall()
-    return [
-        {
-            "source": "documents",
-            "citation_id": str(row["citation_id"]),
-            "target_type": "indexed_document",
-            "target_id": str(row["id"]),
-            "title": str(row["title"]),
-            "kind": str(row["field_name"]),
-            "matched_keywords": _document_keywords(connection, row["id"], keywords),
-            "preview": str(row["snippet"]),
-        }
-        for row in rows
-    ]
+    trigram = document_trigram_available(connection)
+    table = DOCUMENT_TRIGRAM_TABLE if trigram else "indexed_document_fts"
+    indexed_terms = [keyword for keyword in keywords if not trigram or len(normalize_nfc(keyword.strip())) >= 3]
+    scan_terms = [keyword for keyword in keywords if _needs_scan(keyword)]
+    results: list[dict[str, object]] = []
+    seen: set[str] = set()
+    if indexed_terms:
+        for row in _document_rows(connection, case_id, table, build_fts_query(indexed_terms), limit, row_filter):
+            if row["target_id"] not in seen:
+                seen.add(str(row["target_id"]))
+                results.append(_document_match(connection, row, keywords))
+    # Both FTS tokenizers can miss case expansions. Neither finds every
+    # short substring inside words ("근로계약서" for "계약").
+    if scan_terms and (not limit or len(results) < limit):
+        for match in _document_substring_matches(connection, case_id, scan_terms, keywords, limit, row_filter):
+            if match["target_id"] not in seen:
+                seen.add(str(match["target_id"]))
+                results.append(match)
+    return results[:limit] if limit else results
 
 
 # Documents scanned by the short-term substring fallback (newest rows past
@@ -83,20 +51,20 @@ def search_indexed_documents(
 DOCUMENT_SUBSTRING_SCAN_BUDGET = 200_000
 
 
-def _letter_case_spellings(term: str) -> list[str]:
-    """Every upper/lower-case spelling of a short ``term``, A-Z in lower case.
+@functools.cache
+def _fold_expansions() -> frozenset[str]:
+    """Multi-codepoint case folds SQLite's simple trigram tokenizer cannot represent."""
+    return frozenset(folded for char in map(chr, range(sys.maxunicode + 1)) if len(folded := char.casefold()) > 1)
 
-    WHY: SQLite lower() folds A-Z only, so other letters must be compared in each case they can have in a document.
-    """
-    if not term:
-        return []
-    choices = [{char.lower()} if char.isascii() else {char, char.lower(), char.upper()} for char in term]
-    return sorted("".join(chars) for chars in itertools.product(*choices))
+
+def _needs_scan(term: str) -> bool:
+    folded = normalize_search_term(term.strip())
+    return len(normalize_nfc(term.strip())) < 3 or any(expansion in folded for expansion in _fold_expansions())
 
 
 def document_substring_scan_capped(connection: sqlite3.Connection, case_id: str, keywords: list[str]) -> bool:
-    """Whether a 1-2 character keyword is looked up in fewer documents than the case holds."""
-    if not document_trigram_available(connection) or all(len(normalize_nfc(keyword.strip())) >= 3 for keyword in keywords):
+    """Whether a short or expanded keyword is looked up in fewer documents than the case holds."""
+    if not any(map(_needs_scan, keywords)):
         return False
     row = connection.execute(
         "SELECT 1 FROM indexed_document WHERE case_id = ? LIMIT 1 OFFSET ?", (case_id, DOCUMENT_SUBSTRING_SCAN_BUDGET)
@@ -120,21 +88,22 @@ def _document_substring_matches(
     ).fetchone()[0]
     capped = int(total or 0) > budget
     note = (
-        f"1~2글자 검색어는 문서 본문 부분 문자열 검사(최대 {budget}건)로 찾았습니다"
+        f"짧거나 대소문자 변환으로 길이가 달라지는 검색어는 문서 본문 부분 문자열 검사(최대 {budget}건)로 찾았습니다"
         + (f": 전체 {total}건 중 {budget}건만 검사해 일부 누락될 수 있습니다." if capped else ".")
     )
     matches: list[dict[str, object]] = []
     seen: set[str] = set()
+    # The original bodies remain the content of existing FTS tables. Apply
+    # the same NFC + full case fold on both sides of the bounded fallback.
+    connection.create_function("case_search_text", 1, normalize_search_text, deterministic=True)
     for term in terms:
-        spellings = _letter_case_spellings(normalize_nfc(term.strip()))
-        if not spellings:
+        needle = normalize_search_term(term.strip())
+        if not needle:
             continue
-        found_in = " OR ".join(f"instr(lower({column}), ?) > 0" for column in ("body", "title") for _ in spellings)
-        first_hit = ", ".join("instr(lower(body), ?) - 40" for _ in spellings)
         rows = connection.execute(
             f"""
             SELECT id, citation_id, field_name, title,
-                   substr(body, max(1, {first_hit}), 120) AS snippet
+                   substr(body, max(1, instr(case_search_text(body), ?) - 40), 120) AS snippet
             FROM (
                 SELECT id, citation_id, field_name, title, body
                 FROM indexed_document
@@ -142,11 +111,11 @@ def _document_substring_matches(
                 ORDER BY id
                 LIMIT ?
             )
-            WHERE {found_in}
+            WHERE instr(case_search_text(body), ?) > 0 OR instr(case_search_text(title), ?) > 0
             ORDER BY id
             LIMIT ?
             """,
-            (*spellings, case_id, *filter_params, budget, *spellings, *spellings, limit or -1),
+            (needle, case_id, *filter_params, budget, needle, needle, limit or -1),
         ).fetchall()
         for row in rows:
             target_id = str(row["id"])

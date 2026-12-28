@@ -134,7 +134,7 @@ def build_case_search_execution_plan(
     if documents["requested"] and document_substring_scan_capped(connection, case_id, list(keywords)):
         documents["partial_coverage_warning"] = True
         documents["notes"].append(
-            f"1-2 character keywords are looked up by a substring scan of the first {DOCUMENT_SUBSTRING_SCAN_BUDGET:,} documents only"
+            f"1-2 character keywords and Unicode case expansions are looked up by a substring scan of the first {DOCUMENT_SUBSTRING_SCAN_BUDGET:,} documents only"
         )
     file_requested = case_search_source_requested(source_filter, "files")
     file_uses_fts = file_requested and fts_has_rows(connection, "file_record", case_id)
