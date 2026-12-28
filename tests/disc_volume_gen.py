@@ -135,12 +135,14 @@ class IsoDisc:
     """Joliet names in every session; extents count from the start of the disc.
 
     With ``attribute_blocks`` an extended attribute record of that many blocks precedes every file and folder. A session states its size
-    from its own start, or from that of the disc with ``size_of_disc``, and includes ``padding`` blocks behind its files."""
+    from its own start, or from that of the disc with ``size_of_disc``, and includes ``padding`` blocks behind its files. With ``root_first``
+    the root folder lies right behind the descriptors and its files behind it."""
 
-    def __init__(self, label: str, *, attribute_blocks: int = 0, size_of_disc: bool = False, padding: int = 0) -> None:
+    def __init__(self, label: str, *, attribute_blocks: int = 0, size_of_disc: bool = False, padding: int = 0, root_first: bool = False) -> None:
         self.label = label
         self.size_of_disc = size_of_disc
         self.padding = padding
+        self.root_first = root_first
         self.attribute_blocks = attribute_blocks
         self.data = bytearray()
         self.stored: dict[bytes, int] = {}
@@ -187,7 +189,15 @@ class IsoDisc:
         self.data += bytes(16 * BLOCK)
         descriptors = len(self.data)
         self.data += bytes(3 * BLOCK)
+        root, behind = len(self.data), b""
+        if self.root_first:
+            self.data += bytes(BLOCK)
+            for node in files.values():
+                self._write(node)
+            behind = bytes(self.data[root + BLOCK :])
+            del self.data[root:]
         extent, size = self._write(files)
+        self.data += behind
         self.data += bytes(self.padding * BLOCK)
         blocks = (len(self.data) - start) // BLOCK
         for index, (kind, encoding, escape) in enumerate(((1, "ascii", b""), (2, "utf-16-be", b"%/E"))):

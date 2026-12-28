@@ -186,6 +186,51 @@ class IsoTests(DiscCase):
                     self.assertEqual(self.end_of(whole[: cut * BLOCK]), found)
                     self.assertEqual(sorted(name for name in self.files() if "/" not in name), names)
 
+    def test_descriptors_in_a_stored_file_are_not_those_of_the_disc(self) -> None:
+        large = IsoDisc("LARGE", root_first=True)
+        large.session({"inner.bin": PLAN * 30})
+        for stored in (large.image()[: 30 * BLOCK], self.session_image()):
+            disc = IsoDisc("DISC", root_first=True)
+            disc.session({"stored.iso": stored, "plan.pptx": PLAN})
+            whole = disc.image()
+            self.assertEqual(self.end_of(whole), "")
+            self.assertEqual(self.files(), {"stored.iso": stored, "plan.pptx": PLAN})
+            self.assertEqual(self.end_of(whole[:-BLOCK]), "problem")
+            self.assertEqual(self.files(), {"stored.iso": stored})
+
+    @staticmethod
+    def session_image() -> bytes:
+        """The second session of another disc alone, with its size counted from the start of that disc."""
+        other = IsoDisc("OTHER", size_of_disc=True, root_first=True)
+        other.session({"first.bin": PLAN * 30})
+        begin = len(other.data)
+        other.session({"second.bin": MEMO})
+        return other.image()[begin:]
+
+    def test_a_cut_session_larger_than_all_before_it_is_told(self) -> None:
+        disc = IsoDisc("DISC", root_first=True)
+        disc.session({"memo.txt": MEMO})
+        before = len(disc.data) // BLOCK
+        disc.session({"memo.txt": MEMO, "large.bin": PLAN * 40})
+        self.assertGreater(len(disc.data) // BLOCK - before, before)
+        self.assertEqual(self.end_of(disc.image()), "")
+        self.assertEqual(self.end_of(disc.image()[:-BLOCK]), "problem")
+        self.assertEqual(self.files(), {"memo.txt": MEMO})
+
+    def test_a_rewritten_first_descriptor_tells_of_a_later_session(self) -> None:
+        disc = IsoDisc("DISC")
+        ends = [0]
+        for files in ({"gone.txt": PLAN}, {"memo.txt": MEMO}, {"last.txt": PLAN}):
+            disc.session(files)
+            ends.append(len(disc.data) // BLOCK)
+        image = bytearray(disc.image())
+        last = (ends[2] + 16) * BLOCK
+        image[16 * BLOCK : 19 * BLOCK] = image[last : last + 3 * BLOCK]
+        self.assertEqual(self.end_of(bytes(image)), "")
+        self.assertIn("last.txt", self.files())
+        self.assertEqual(self.end_of(bytes(image[: ends[2] * BLOCK])), "problem")
+        self.assertIn("memo.txt", self.files())
+
     def test_a_multisession_disc_gives_its_last_session_and_what_was_dropped(self) -> None:
         disc = IsoDisc("CCTV 반출")
         disc.session({"원래 폴더": {"계획.pptx": PLAN}})

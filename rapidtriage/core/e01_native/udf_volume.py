@@ -199,8 +199,8 @@ class UdfVolume(DiscVolume):
     def missing_end(self, *, unread: bool) -> tuple[str, str]:
         if self._recorded_behind_vat:
             return (
-                "이 디스크에서 찾은 마지막 파일 위치표(VAT) 뒤에 기록이 더 있는데, 그 기록의 위치표가 이미지에 없습니다. 이미지의 끝이 잘렸거나, 굽기가 "
-                "끝까지 되지 않았거나, 다른 방식으로 이어 구운 디스크일 수 있어 어느 쪽인지 확정할 수 없습니다. 찾은 위치표의 상태로 파일을 읽었습니다. "
+                "이 디스크에서 찾은 마지막 파일 위치표(VAT) 뒤에 기록이 더 있는데, 그 기록의 위치표를 찾지 못했습니다. 이미지의 끝이 잘렸거나, 위치표가 "
+                "손상되었거나, 굽기가 끝까지 되지 않았거나, 다른 방식으로 이어 구운 디스크일 수 있어 어느 쪽인지 확정할 수 없습니다. 찾은 위치표의 상태로 파일을 읽었습니다. "
                 f"{OLDER_STATE_SHOWN}"
             ), ""
         # WHY: File format: the partition of a write-once disc is as large as the blank disc, so its end says nothing there.

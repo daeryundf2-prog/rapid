@@ -53,8 +53,10 @@ class IsoVolume(DiscVolume):
         super().__init__(handle, base, size)
         self.serial = 0
         self._set_blocks(SECTOR)
-        self._stated_end = 0
-        self._newer_session_cut = False
+        self._stated_ends: dict[int, tuple[int, int]] = {}
+        """Where a session ends by its own size, by the block of its root: when the size counts from the disc, and from the session."""
+        self._cut_sessions: list[tuple[int, int]] = []
+        """Block of the descriptor and of the root of each session whose root lies behind the end of the image."""
         self._sessions = list(self._find_sessions())
         if not self._sessions:
             raise NativeImageError("ISO 9660 볼륨 정보를 읽지 못해 파일을 추출할 수 없습니다(이미지가 잘렸거나 디스크가 손상됨)")
@@ -86,13 +88,13 @@ class IsoVolume(DiscVolume):
         head = self._try_read(start * SECTOR, 34)
         # WHY: ISO 9660 extents count from the start of the disc, so only a session of this disc finds its root there.
         if not isinstance(head, bytes) or head[0] < 34 or head[32:34] != b"\x01\0" or struct.unpack_from("<I", head, 2)[0] != extent:
-            # WHY: File format: the root of a session lies inside it, and an ISO file stored whole on the disc has none past the end of the disc.
-            self._newer_session_cut |= self._image_end <= start * SECTOR < begin + stated
+            # WHY: File format: a root lies inside its session. The first descriptor is that of the disc; a rewritable one has the last session there.
+            if self._image_end <= start * SECTOR and (not begin or start * SECTOR < begin + stated):
+                self._cut_sessions.append((number, start))
             return None
-        # WHY: File format: a burner counts the size of a later session from the start of that session or from that of the disc. A size that
-        # ends before the root folder is of the first kind; for any other the nearer end is taken, so that no whole disc is called cut.
-        self._stated_end = begin + stated if stated <= start * SECTOR else stated
-        self._newer_session_cut = False
+        # WHY: File format: a session has its root behind its descriptors; those of an ISO file stored on the disc name an earlier block.
+        if number < start:
+            self._stated_ends[start] = stated, begin + stated
         root = DiscNode("", True, size, start, 0, ATTR_DIRECTORY, extents=((start, size),))
         return _text(chosen[40:72], joliet), root, joliet
 
@@ -103,19 +105,31 @@ class IsoVolume(DiscVolume):
         return blocks * struct.unpack_from("<H", primary, 128)[0] if blocks == same else 0
 
     def missing_end(self, *, unread: bool) -> tuple[str, str]:
-        if self._newer_session_cut:
+        assert self._root is not None
+        root = self._root.first_cluster
+        if any(newer > root and not self._in_a_file(number) for number, newer in self._cut_sessions):
             return (
                 "마지막에 구운 세션의 폴더 목록이 이미지의 끝보다 뒤에 있습니다. 이미지의 끝이 잘려 그 앞 세션의 파일 목록으로 읽었습니다. "
                 f"{OLDER_STATE_SHOWN}"
             ), ""
-        if self._stated_end <= self._image_end:
+        # WHY: File format: a burner counts the size of a later session from the start of that session or from that of the disc. A size that
+        # ends before the root is of the first kind. Else only a file behind the end of the image tells, so that no whole disc is called cut.
+        of_disc, of_session = self._stated_ends.get(root, (0, 0))
+        end = of_session if unread or of_disc <= root * SECTOR else of_disc
+        if end <= self._image_end:
             return "", ""
         return (
-            f"이미지가 디스크에 적힌 크기보다 {self._stated_end - self._image_end:,}바이트 짧습니다"
-            f"(적힌 끝 {self._stated_end:,}바이트, 이미지의 끝 {self._image_end:,}바이트). 이미지의 끝이 잘린 것으로 보입니다. "
+            f"이미지가 디스크에 적힌 크기보다 {end - self._image_end:,}바이트 짧습니다"
+            f"(적힌 끝 {end:,}바이트, 이미지의 끝 {self._image_end:,}바이트). 이미지의 끝이 잘린 것으로 보입니다. "
             "빠진 자리에 있던 파일은 결과에 없습니다. 그 뒤에 이어 구운 세션이 있었다면 이 이미지로는 알 수 없고, "
             "그때는 지워진 파일이 지금 있는 파일로 나올 수 있습니다. 이미지를 원본 디스크나 취득 기록의 크기, 해시와 비교하세요."
         ), ""
+
+    def _in_a_file(self, block: int) -> bool:
+        """Whether ``block`` is content of a listed file, such as an image of another disc."""
+        return any(
+            first is not None and first <= block < first + self.clusters_for(length) for _path, node in self._tree() for first, length in node.extents
+        )
 
     def entries(self, directory: FatNode | None, claims: ClusterMap) -> Iterator[FatNode | FatEntryError]:
         folder = self._root if directory is None else directory

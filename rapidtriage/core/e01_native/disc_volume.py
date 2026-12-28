@@ -51,7 +51,7 @@ class DiscVolume(FatFamilyVolume):
     def missing_end(self, *, unread: bool) -> tuple[str, str]:
         """``(problem, doubt)`` in Korean when the image seems to lack the end of the disc, else two empty texts.
 
-        ``unread``: part of a file or folder lies behind the end of the image. WHY: evidence: this only says so; what is read stays the same,
+        ``unread``: a file or folder lies behind the end of the volume or of the image. WHY: evidence: this only says so; what is read stays the same,
         since a disc that is whole can look alike."""
         raise NotImplementedError
 
