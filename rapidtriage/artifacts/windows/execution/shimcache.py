@@ -383,7 +383,7 @@ def decode_entry_table_cache(
             profile["stopped_at_offset"] = at
             break
         size, _maximum, offset = table_path_bounds(data, at, layout)
-        readable = offset + size <= len(data)
+        readable = size % 2 == 0 and size <= _maximum and header_size + table_count * layout.entry_size <= offset <= len(data) - size
         entries.append(
             {
                 "cache_order": index,
@@ -400,7 +400,7 @@ def decode_entry_table_cache(
         profile["flag_words"] = "file-size"
         for entry, (low, high) in zip(entries, words, strict=True):
             entry["size_bytes"] = low | high << 32
-    elif name == "nt6.1" or any(low for low, _high in words):
+    elif name == "nt6.1" or any(high for _low, high in words):
         profile["flag_words"] = "insertion-and-shim-flags"
         for entry, (low, _high) in zip(entries, words, strict=True):
             entry["exec_flag"] = bool(low & 0x2)
@@ -434,13 +434,20 @@ def decode_winxp_cache(
         at = WINXP_HEADER_SIZE + slot * WINXP_SLOT_SIZE
         entry: dict[str, object] = {"cache_order": order, "entry_offset": at, "path": ""}
         entries.append(entry)
-        if slot in seen or at + WINXP_SLOT_SIZE > len(data):
+        if slot in seen or at + WINXP_PATH_BYTES > len(data):
             entry["entry_offset"] = lru_at
             entry["entry_decode_status"] = "slot-repeated" if slot in seen else "slot-out-of-bounds"
             continue
         seen.add(slot)
         path = data[at : at + WINXP_PATH_BYTES].decode("utf-16le", errors="replace")
         entry["path"] = path.partition("\0")[0]
+        if at + WINXP_SLOT_SIZE > len(data):
+            entry["entry_decode_status"] = "partial-slot"
+            if at + WINXP_PATH_BYTES + 8 <= len(data):
+                entry["last_mod_date"] = filetime_to_iso_ticks(read_u64(data, at + WINXP_PATH_BYTES))
+            if at + WINXP_PATH_BYTES + 16 <= len(data):
+                entry["size_bytes"] = read_u64(data, at + WINXP_PATH_BYTES + 8)
+            continue
         entry["last_mod_date"] = filetime_to_iso_ticks(read_u64(data, at + WINXP_PATH_BYTES))
         entry["size_bytes"] = read_u64(data, at + WINXP_PATH_BYTES + 8)
         entry["cache_entry_updated_at"] = filetime_to_iso_ticks(read_u64(data, at + WINXP_PATH_BYTES + 16))
@@ -478,6 +485,12 @@ def decode_shimcache_value_data(data: bytes) -> tuple[list[dict[str, object]], d
         return decode_entry_table_cache(data, profile, *SHIMCACHE_ENTRY_TABLES[magic])
     position = magic
     layout = SHIMCACHE_LAYOUTS.get((position, data[position : position + 4]))
+    if layout == "win8.1":
+        earlier = layout_behind_damaged_header(data, magic)
+        if earlier and earlier[0] < position:
+            first = earlier[0]
+            if first + 12 + read_u32(data, first + 8) == position:
+                layout = None
     if layout is None:
         profile["magic_hex"] = hex(magic)
         found = layout_behind_damaged_header(data, magic)
@@ -543,8 +556,9 @@ def decode_shimcache_value_data(data: bytes) -> tuple[list[dict[str, object]], d
                 entry["exec_flag_source"] = "insertion-flag-0x2"
                 entry["last_mod_date"] = filetime_to_iso_ticks(int.from_bytes(body[cursor + 8 : cursor + 16], "little"))
         else:
-            if cursor + 12 <= len(body):
+            if cursor + 8 <= len(body):
                 entry["last_mod_date"] = filetime_to_iso_ticks(read_u64(body, cursor))
+            if cursor + 12 <= len(body):
                 tags = win10_data_tags(body[cursor + 12 :], read_u32(body, cursor + 8))
                 if tags is not None:
                     entry["exec_flag"] = WIN10_EXECUTED_TAG in tags
