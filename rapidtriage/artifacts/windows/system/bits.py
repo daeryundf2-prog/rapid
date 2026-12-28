@@ -37,9 +37,9 @@ BITS_QMGR_NAMES = {"qmgr0.dat", "qmgr1.dat", "qmgr.db", "qmgr.dat"}
 
 def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
-        lower = str(path).lower().replace("\\", "/")
+        lower = str(path.relative_to(root)).lower().replace("\\", "/")
         if path.name.lower() not in BITS_QMGR_NAMES and not (
-            "network/downloader" in lower and path.suffix.lower() in {".dat", ".db"}
+            "/network/downloader/" in "/" + lower and path.suffix.lower() in {".dat", ".db"}
         ):
             continue
         stat_result = path.stat()
@@ -239,7 +239,7 @@ def bits_qmgr_row_candidate(table_name: str, selected: list[str], row: sqlite3.R
     rowid = row["__rapid_rowid__"]
     primary = {key: stringify_sqlite_value(row[key]) for key in keys} if rowid is None else {}
     row_values = {column: stringify_sqlite_value(row[column]) for column in selected}
-    row_text = " ".join(value for value in row_values.values() if value)
+    cells = list(row_values.values())
     url_columns = bits_column_values(row_values, ("url", "uri", "remote"))
     path_columns = bits_column_values(row_values, ("local", "path", "file"))
     row_hash = hashlib.sha256(
@@ -254,11 +254,11 @@ def bits_qmgr_row_candidate(table_name: str, selected: list[str], row: sqlite3.R
         "rowid": rowid,
         "columns": selected,
         "values": row_values,
-        "url_candidates": unique_preserve_order([*url_columns, *regex_candidates([row_text], URL_RE)])[:10],
-        "path_candidates": unique_preserve_order([*path_columns, *regex_candidates([row_text], WINDOWS_PATH_RE)])[:10],
+        "url_candidates": unique_preserve_order([*url_columns, *regex_candidates(cells, URL_RE)])[:10],
+        "path_candidates": unique_preserve_order([*path_columns, *regex_candidates(cells, WINDOWS_PATH_RE)])[:10],
         "owner_candidates": bits_column_values(row_values, ("owner", "user", "account", "sid")),
-        "state_candidates": bits_column_values(row_values, ("state", "status", "priority", "type")),
-        "job_id_candidates": bits_column_values(row_values, ("job", "id", "name", "display")),
+        "state_candidates": bits_column_values(row_values, ("state", "status")),
+        "job_id_candidates": bits_column_values(row_values, ("jobid", "job_id", "jobguid")),
         "row_hash": row_hash,
         "citation_text": f"SQLite table {table_name} rowid {rowid}" if rowid is not None else f"SQLite table {table_name} key {primary}",
         "source_locator": {
@@ -318,7 +318,7 @@ def stringify_sqlite_value(value: object) -> str:
         return ""
     if isinstance(value, bytes):
         return " ".join(extract_ascii_strings(value)[:5])[:500]
-    return " ".join(str(value).split())[:500]
+    return str(value)
 
 
 def bits_qmgr_risk_flags(
