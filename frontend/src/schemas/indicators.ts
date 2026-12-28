@@ -62,6 +62,11 @@ severity_counts?: {
 rejected_token_counts?: {
 [k: string]: unknown | undefined
 }
+complete?: boolean
+max_scalar_length?: number
+output_errors?: {
+[k: string]: string | undefined
+}[]
 scanned_outputs?: unknown[]
 field_policy?: (string | null)
 rule_count?: number

@@ -10,6 +10,8 @@ generated_at: string
 summary: {
 plan_status?: ("skipped" | "cancelled" | "partial")
 unread_document_count?: number
+candidate_limit?: number
+candidate_listing_reason?: ("limit" | "cancelled")
 candidate_listing_complete?: false
 plan_reason?: string
 candidate_count: number
@@ -84,6 +86,7 @@ details: {
 }[]
 }
 candidates: {
+zip_index?: number
 name_invalid_unicode?: true
 path: string
 kind: string
