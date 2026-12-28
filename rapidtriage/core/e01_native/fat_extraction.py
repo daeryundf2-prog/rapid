@@ -468,6 +468,8 @@ def extract_fat_partition(
         for stream, ranges in ((TABLE, table.lost), (TABLE_COPY, table.copied)):
             if ranges:
                 damaged.note("", list(dict.fromkeys(ranges)), deleted=False, stream=stream)
+    unread = bool(stats[OUT_OF_VOLUME] or stats[UNREADABLE])
+    problem, doubt = volume.missing_end(unread=unread) if isinstance(volume, DiscVolume) else ("", "")
     facts: dict[str, object] = {
         "profile_version": "fat-extraction-v1",
         "filesystem": volume.filesystem,
@@ -505,6 +507,8 @@ def extract_fat_partition(
             "files": walk.recovered,
         },
         "skipped_entries": walk.skipped,
+        **({"disc_end_problem": problem} if problem else {}),
+        **({"disc_end_doubt": doubt} if doubt else {}),
         "listing_damaged": damaged is not None and any(row["stream"] in (FOLDER, TABLE) for row in damaged.files),
     }
     return {

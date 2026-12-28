@@ -713,6 +713,8 @@ Sources, checked against the publisher's hash (image 1 of the last item has none
 
 UDF 1.02, 1.50, 2.00, 2.01, 2.50 and ISO 9660 with Joliet names were also read from images written by the Windows disc writer (IMAPI2): all files were equal to their sources, Korean names included. Sleuth Kit does not read UDF.
 
+The end of a disc was cut off medium 3 at 55 places. 45 of the images are told as cut, and one lacks only the blank last block. The other nine, chosen for it, end at an earlier file table or in the seven blank blocks behind it and look like a whole disc of that time. The whole image, eight images of the Windows disc writer, 19 empty ones of `mkudffs` and nine of `genisoimage` with one to three sessions give no such notice.
+
 Not covered by a public image: a multisession ISO 9660 disc, a quick-formatted exFAT stick, DVD-RAM and packet-written CD-RW, and cards larger than 4 GB. The first two are covered by synthetic tests only.
 
 ## Existing NTFS files and the change journal (NIST data leakage PC)

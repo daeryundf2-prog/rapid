@@ -127,6 +127,10 @@
   records the disc still holds, with name, times and content as they were. From the NIST Data Leakage
   CD-R all 17 deleted documents are recovered, equal by SHA-1. Discs with a sparing table (some CD-RW,
   DVD-RW and DVD-RAM) are refused with the reason.
+- An image that lacks the end of its disc is told. Its files are read as before, but deleted files can then
+  look like existing ones, and later files are absent. The run is `일부 완료` and names what is not certain:
+  records behind the last file table of a CD-R, a last ISO 9660 session whose folders are not in the image,
+  or an image shorter than the disc states.
 - The run report names the partitions of an image that were not extracted. An image with NTFS and
   FAT partitions still extracts the NTFS one unless a start sector is given.
 - 메일 is an entry of its own in the console tree and a tile on the intake page. It counts every

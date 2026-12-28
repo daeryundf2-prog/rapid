@@ -14,11 +14,12 @@ from unittest.mock import patch
 from rapidtriage.core import e01_native
 from rapidtriage.core.disk_image import extract_raw_image_to_directory
 from rapidtriage.core.e01 import extract_e01_to_directory
+from rapidtriage.core.e01.native_extraction import native_recovered_manifest
 from rapidtriage.core.e01_native import NativeImageError
 from rapidtriage.core.evidence import identify_evidence
 from rapidtriage.core.files import run_files_scan
 from rapidtriage.core.run.input_preparation import prepare_run_input_root
-from tests.disc_volume_gen import BLOCK, STAMP, START, IsoDisc, UdfDisc
+from tests.disc_volume_gen import BLOCK, LINK, STAMP, START, IsoDisc, UdfDisc
 from tests.ewf_writer import write_e01
 
 PLAN = b"plan " * 900
@@ -47,6 +48,14 @@ class DiscCase(unittest.TestCase):
 
     def rows(self) -> list[dict[str, Any]]:
         return [json.loads(line) for line in (self.out / "_system" / "fat_entries.jsonl").read_text(encoding="utf-8").splitlines()]
+
+    def end_of(self, image: bytes) -> str:
+        """``problem`` or ``doubt`` for an image that seems to lack the end of its disc, else an empty text."""
+        manifest = native_recovered_manifest(self.base, self.extract(image), [])
+        if manifest["image_parts_problem"]:
+            self.assertIn(manifest["image_parts_problem"], manifest["extraction_notes_ko"])
+            return "problem"
+        return "doubt" if any("확정할 수 없습니다" in note for note in manifest["extraction_reading_notes_ko"]) else ""
 
     def assert_deleted_and_renamed(self, result: dict[str, Any]) -> None:
         rows = {(row["status"], row["source_path"]): row for row in self.rows()}
@@ -97,6 +106,39 @@ class UdfTests(DiscCase):
             self.extract(disc.image()[:-BLOCK])
         self.assertIn("VAT", str(raised.exception))
 
+    def test_records_behind_the_last_file_table_are_told(self) -> None:
+        disc, ends = UdfDisc("cut"), []
+        for files in ({"gone.txt": PLAN}, {"new.txt": PLAN + MEMO, "memo.txt": MEMO}, {"memo.txt": MEMO, "last.txt": PLAN * 9}):
+            disc.session(files)
+            ends.append(len(disc.image()) // BLOCK)
+        whole = disc.image()
+        for blocks in range(ends[0], ends[-1] + 1):
+            with self.subTest(blocks):
+                blank = min(blocks - end for end in ends if end <= blocks) <= LINK
+                self.assertEqual(self.end_of(whole[: blocks * BLOCK]), "" if blank else "problem")
+                state = [["gone.txt"], ["memo.txt", "new.txt"], ["last.txt", "memo.txt"]][sum(blocks >= end for end in ends[1:])]
+                self.assertEqual(sorted(name for name in self.files() if "/" not in name), state)
+
+    def test_what_a_drive_returns_behind_the_last_packet_is_no_record(self) -> None:
+        whole = self.disc().image()
+        for tail in (bytes(40 * BLOCK), b"\xaa" * (40 * BLOCK), random.Random(1).randbytes(7 * BLOCK) + bytes(9 * BLOCK)):
+            self.assertEqual(self.end_of(whole + tail), "")
+
+    def test_a_rewritable_disc_is_compared_with_its_partition(self) -> None:
+        disc = UdfDisc("RW", rewritable=True)
+        disc.stored[PLAN] = 20
+        disc.session({"plan.pptx": PLAN, "memo.txt": MEMO})
+        disc.blocks += [bytes(BLOCK)] * (20 - len(disc.blocks)) + [PLAN[at : at + BLOCK] for at in range(0, len(PLAN), BLOCK)]
+        disc.blocks[-1] = disc.blocks[-1].ljust(BLOCK, b"\0")
+        used = len(disc.image())
+        disc.blocks += [bytes(BLOCK)] * 9
+        whole = disc.image()
+        both = {"plan.pptx": PLAN, "memo.txt": MEMO}
+        for size, found, files in ((len(whole), "", both), (used, "doubt", both), (used - BLOCK, "problem", {"memo.txt": MEMO})):
+            with self.subTest(found):
+                self.assertEqual(self.end_of(whole[:size]), found)
+                self.assertEqual(self.files(), files)
+
     def test_random_damage_ends_in_a_result_or_a_refusal(self) -> None:
         clean = self.disc().image()
         rng = random.Random(20261223)
@@ -115,6 +157,35 @@ class UdfTests(DiscCase):
 
 
 class IsoTests(DiscCase):
+    def test_a_whole_disc_is_not_called_cut(self) -> None:
+        inner = IsoDisc("INNER")
+        inner.session({"inner.txt": PLAN})
+        for size_of_disc in (False, True):
+            disc = IsoDisc("DISC", size_of_disc=size_of_disc, padding=3)
+            for number, files in enumerate(({"a.bin": PLAN * 40}, {"b.txt": MEMO}, {"cut.iso": inner.image()[: -2 * BLOCK]}, {"c.bin": PLAN * 90})):
+                disc.session(files)
+                for tail in (b"", bytes(150 * BLOCK)):
+                    with self.subTest(size_of_disc=size_of_disc, sessions=number + 1, tail=len(tail)):
+                        self.assertEqual(self.end_of(disc.image() + tail), "")
+
+    def test_a_disc_without_its_end_is_told(self) -> None:
+        for size_of_disc in (False, True):
+            disc = IsoDisc("DISC", size_of_disc=size_of_disc, padding=3)
+            disc.session({"gone.txt": PLAN, "memo.txt": MEMO})
+            before = len(disc.data) // BLOCK
+            disc.session({"memo.txt": MEMO, "new.txt": PLAN * 9})
+            whole = disc.image()
+            blocks = len(whole) // BLOCK
+            for cut, found, names in (
+                (before + 16, "", ["gone.txt", "memo.txt"]),
+                (before + 19, "problem", ["gone.txt", "memo.txt"]),
+                (blocks - 4, "problem", ["gone.txt", "memo.txt"]),
+                (blocks - 1, "problem", ["memo.txt", "new.txt"]),
+            ):
+                with self.subTest(size_of_disc=size_of_disc, cut=cut):
+                    self.assertEqual(self.end_of(whole[: cut * BLOCK]), found)
+                    self.assertEqual(sorted(name for name in self.files() if "/" not in name), names)
+
     def test_a_multisession_disc_gives_its_last_session_and_what_was_dropped(self) -> None:
         disc = IsoDisc("CCTV 반출")
         disc.session({"원래 폴더": {"계획.pptx": PLAN}})

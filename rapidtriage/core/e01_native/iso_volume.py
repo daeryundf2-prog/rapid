@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from ..iso9660 import FIRST_DESCRIPTOR_SECTOR, JOLIET_ESCAPES, SECTOR, _name, _text
-from .disc_volume import MAX_STATES, DiscNode, DiscVolume, Extent
+from .disc_volume import MAX_STATES, OLDER_STATE_SHOWN, DiscNode, DiscVolume, Extent
 from .fat_volume import (
     ATTR_DIRECTORY,
     CHAIN_LOOP,
@@ -53,6 +53,8 @@ class IsoVolume(DiscVolume):
         super().__init__(handle, base, size)
         self.serial = 0
         self._set_blocks(SECTOR)
+        self._stated_end = 0
+        self._newer_session_cut = False
         self._sessions = list(self._find_sessions())
         if not self._sessions:
             raise NativeImageError("ISO 9660 볼륨 정보를 읽지 못해 파일을 추출할 수 없습니다(이미지가 잘렸거나 디스크가 손상됨)")
@@ -80,12 +82,40 @@ class IsoVolume(DiscVolume):
                 joliet, chosen = True, data
         extent, size = struct.unpack_from("<I4xI", chosen, 158)
         start = extent + chosen[157]  # WHY: ISO 9660 puts an extended attribute record before the content
+        begin, stated = (number - FIRST_DESCRIPTOR_SECTOR) * SECTOR, self._stated_size(primary)
         head = self._try_read(start * SECTOR, 34)
         # WHY: ISO 9660 extents count from the start of the disc, so only a session of this disc finds its root there.
         if not isinstance(head, bytes) or head[0] < 34 or head[32:34] != b"\x01\0" or struct.unpack_from("<I", head, 2)[0] != extent:
+            # WHY: File format: the root of a session lies inside it, and an ISO file stored whole on the disc has none past the end of the disc.
+            self._newer_session_cut |= self._image_end <= start * SECTOR < begin + stated
             return None
+        # WHY: File format: a burner counts the size of a later session from the start of that session or from that of the disc. A size that
+        # ends before the root folder is of the first kind; for any other the nearer end is taken, so that no whole disc is called cut.
+        self._stated_end = begin + stated if stated <= start * SECTOR else stated
+        self._newer_session_cut = False
         root = DiscNode("", True, size, start, 0, ATTR_DIRECTORY, extents=((start, size),))
         return _text(chosen[40:72], joliet), root, joliet
+
+    @staticmethod
+    def _stated_size(primary: bytes) -> int:
+        """Bytes of the volume by its descriptor, which has the number of blocks in both byte orders; 0 when they differ."""
+        blocks, same = struct.unpack_from("<I", primary, 80)[0], struct.unpack_from(">I", primary, 84)[0]
+        return blocks * struct.unpack_from("<H", primary, 128)[0] if blocks == same else 0
+
+    def missing_end(self, *, unread: bool) -> tuple[str, str]:
+        if self._newer_session_cut:
+            return (
+                "마지막에 구운 세션의 폴더 목록이 이미지의 끝보다 뒤에 있습니다. 이미지의 끝이 잘려 그 앞 세션의 파일 목록으로 읽었습니다. "
+                f"{OLDER_STATE_SHOWN}"
+            ), ""
+        if self._stated_end <= self._image_end:
+            return "", ""
+        return (
+            f"이미지가 디스크에 적힌 크기보다 {self._stated_end - self._image_end:,}바이트 짧습니다"
+            f"(적힌 끝 {self._stated_end:,}바이트, 이미지의 끝 {self._image_end:,}바이트). 이미지의 끝이 잘린 것으로 보입니다. "
+            "빠진 자리에 있던 파일은 결과에 없습니다. 그 뒤에 이어 구운 세션이 있었다면 이 이미지로는 알 수 없고, "
+            "그때는 지워진 파일이 지금 있는 파일로 나올 수 있습니다. 이미지를 원본 디스크나 취득 기록의 크기, 해시와 비교하세요."
+        ), ""
 
     def entries(self, directory: FatNode | None, claims: ClusterMap) -> Iterator[FatNode | FatEntryError]:
         folder = self._root if directory is None else directory
