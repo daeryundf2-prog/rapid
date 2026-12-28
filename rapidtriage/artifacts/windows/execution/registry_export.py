@@ -77,8 +77,6 @@ def collect_execution_reg_exports(root: Path) -> Iterable[ArtifactRecord]:
         except OSError:
             continue
         text = decode_export_bytes(raw)
-        if not any(token.lower() in text.lower() for tokens in EXECUTION_KEYWORDS.values() for token in tokens):
-            continue
         yield from reg_export_records(path, {"sha256": hashlib.sha256(raw).hexdigest()}, text)
 
 
@@ -92,12 +90,12 @@ def reg_export_records(path: Path, source_hashes: Mapping[str, str], text: str) 
         # regedit wraps long hex values over "\"-terminated continuation lines; join them so
         # multi-line binary values (UserAssist 72-byte records, BAM FILETIMEs) are not truncated.
         if pending:
-            if stripped and not stripped.startswith("["):
+            if stripped and not stripped.startswith(("[", '"', "@=")) and "=" not in stripped:
                 stripped = pending + stripped
                 pending = ""
             else:
                 # A cut-off export: keep the octets read so far and handle this line normally.
-                name, value = parse_reg_value(pending)
+                name, value = parse_reg_value(pending + "\\")
                 pending = ""
                 if current_key and name:
                     values[name] = value
@@ -120,6 +118,8 @@ def reg_export_records(path: Path, source_hashes: Mapping[str, str], text: str) 
 def build_execution_registry_key_records(
     path: Path, source_hashes: Mapping[str, str], key: str, values: Mapping[str, str]
 ) -> Iterable[ArtifactRecord]:
+    if key.startswith("-"):
+        return
     programs = [name for name in values if name.lower() not in BAM_METADATA_NAMES] if execution_key_type(key)[0] == "bam-entry" else []
     if programs:
         metadata = {name: value for name, value in values.items() if name.lower() in BAM_METADATA_NAMES}
@@ -131,7 +131,7 @@ def build_execution_registry_key_records(
     if record is not None:
         yield record
     parts = key.split("\\")
-    if len(parts) < 3 or parts[-1].casefold() != "count" or parts[-3].casefold() != "userassist":
+    if record is None or len(parts) < 3 or parts[-1].casefold() != "count" or parts[-3].casefold() != "userassist":
         return
     for index, row in enumerate(userassist_reg_export_rows(parts[-2], values)):
         yield build_userassist_schema_entry_record(
@@ -180,9 +180,9 @@ def execution_key_type(key: str) -> tuple[str, str]:
         return "amcache-entry", "program-presence-or-execution"
     if names("shimcache"):
         return "shimcache-entry", "program-presence-not-proof-of-execution"
-    if "userassist" in lowered_key:
+    if re.search(r"(?:^|\\)software\\microsoft\\windows\\currentversion\\explorer\\userassist(?:\\|$)", lowered_key):
         return "userassist-entry", "user-execution-indicator"
-    if names("bam"):
+    if re.fullmatch(r"(?:hkey_local_machine|hklm)\\system\\(?:currentcontrolset|controlset\d+)\\services\\(?:bam|dam)\\(?:state\\)?usersettings\\s-1(?:-\d+)+", lowered_key):
         return "bam-entry", "execution-indicator"
     return "", ""
 
@@ -288,7 +288,7 @@ def build_execution_registry_record(
 ) -> ArtifactRecord | None:
     """Row of an exported key, or of the BAM/DAM value named ``program`` in it."""
     artifact_type, evidence_strength = execution_key_type(key)
-    if not artifact_type:
+    if key.startswith("-") or not artifact_type:
         return None
     decoded_values = (
         {decode_userassist_name(name): value for name, value in values.items()}
@@ -542,6 +542,8 @@ def parse_reg_value(line: str) -> tuple[str, str]:
     elif value.lower().startswith("hex:"):
         octets = value.split(":", 1)[1]
         # WHY: Damaged octets are evidence: they stay as written instead of becoming an empty value.
+        if octets.rstrip().endswith("\\"):
+            return name, value
         value = parse_hex_bytes(octets).hex() or (value if octets.strip() else "")
     elif value.lower().startswith("dword:"):
         try:
