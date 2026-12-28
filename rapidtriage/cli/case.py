@@ -18,7 +18,11 @@ from ..core.case import (
 )
 from ..core.case_catalog import CaseCatalog, CaseCatalogError
 from ..core.case_db import CaseDatabaseError, open_case_database
-from ..core.case_export import CaseExportError, export_case_uco_jsonld
+from ..core.case_export import (
+    CaseExportError,
+    check_case_export_path,
+    export_case_uco_jsonld,
+)
 from ..core.cross_case import (
     CrossCaseError,
     correlate_case_databases,
@@ -403,16 +407,20 @@ def handle_case_review(args: argparse.Namespace, parser: argparse.ArgumentParser
 
 def handle_case_db_report(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
-            database = open_case_database(resolved_path(args.database))
+            database_path = resolved_path(args.database)
+            output = optional_path(args.output)
+            if output:
+                check_case_export_path(database_path, output)
+            database = open_case_database(database_path)
             payload = database.export_reviewed_items(
                 case_id=args.case_id,
                 include_all=args.include_all,
                 max_items=args.max_items,
             )
-        except CaseDatabaseError as exc:
+        except (CaseDatabaseError, CaseExportError, OSError) as exc:
             parser.error(str(exc))
-        if args.output:
-            write_result(payload, resolved_path(args.output))
+        if output:
+            write_result(payload, output)
         if args.json or args.output:
             print_json(payload)
         else:

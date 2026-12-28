@@ -367,6 +367,8 @@ The sample JSON uses a few placeholders so the examples stay stable across machi
 
 ### `case-db-report`
 
+Both `case-db-report` and `case-export-uco` reject output or receipt paths that point to the input case database or its SQLite sidecars.
+
 - Output: `case-db-report` JSON from `rapidtriage case-db-report`.
 - Top-level keys include `command`, `generated_at`, `database`, `case`, `options`, `summary`, `citation_index`, and `items`.
 - `citation_index` links #64 review decision citations to source-record citations with target type/id, title, path, source-reference metadata, optional `source_citation_package_hash`, `source_review_handoff`, report-use hints, `copy_safe_citation`, `citation_row_hash`, source-viewer locator metadata, upstream parser-native `source_viewer_locator` metadata, parser manifest hashes, and citation `core_accuracy_gates` where available. `report_citation_manager.citation_index_manifest` (`report-citation-index-manifest-v1`) records citation row hashes, source-viewer locator counts, source-hash/parser-version coverage, a citation rows head hash, and the manifest hash used by #64 `commercial_uplift_evidence`. `report_citation_manager.report_citation_report_grade_validation_plan` (`report-citation-report-grade-validation-plan-v1`) separates ready slots for review/source citation pairs, copy-safe strings, row hashes, source locators, source-reference coverage, and the citation-index manifest from external-required slots for source-hash/parser-version completeness, trusted citation-index diff, exhibit numbering UI, jurisdiction template review, and reviewer signoff corpus.
