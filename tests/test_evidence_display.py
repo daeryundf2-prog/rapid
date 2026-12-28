@@ -93,6 +93,11 @@ def test_only_extraction_roots_treat_the_sweep_folder_as_deleted(tmp_path: Path)
     summary, root = image_run(tmp_path)
     image = EvidenceDisplay.for_run(summary)
     plain = EvidenceDisplay.for_run({"root": str(root)})
+    for n in range(10):
+        path = str(root / f"_deleted_mft/{n}-plan.txt")
+        assert plain.name(path) == f"{n}-plan.txt"
+        assert not plain.locate(path).recovered
+        assert image.locate(path).recovered
     for name in ("a.doc", "B.doc", "3.txt", "other/1-x", "photos/a.jpg"):
         assert not plain.locate(str(root / name)).recovered
     path = str(root / "_deleted_mft/99-x.txt")

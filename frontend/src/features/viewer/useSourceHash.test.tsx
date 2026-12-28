@@ -17,13 +17,13 @@ it("shares a digest within an opening, but re-reads after leaving and returning"
     });
     expect(await hook.result.current.ensureSha256()).toBe(expected);
   };
-  for (let n = 1; n <= 5; n++) {
+  for (let n = 1; n <= 10; n++) {
     hook.rerender(props(`${n}.txt`));
     await cite(`digest-${n}`);
   }
-  expect(metadata).toHaveBeenCalledTimes(5);
+  expect(metadata).toHaveBeenCalledTimes(10);
   hook.rerender(props("other.txt"));
-  hook.rerender(props("5.txt"));
+  hook.rerender(props("10.txt"));
   await cite("changed");
-  expect(metadata).toHaveBeenCalledTimes(6);
+  expect(metadata).toHaveBeenCalledTimes(11);
 });

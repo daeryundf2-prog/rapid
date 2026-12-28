@@ -29,7 +29,7 @@ class LongPathViewerTests(unittest.TestCase):
             base = Path(tmp).resolve()
             evidence = base / 'evidence'
             evidence.mkdir()
-            for i in range(5):
+            for i in range(10):
                 (evidence / str(i)).write_bytes(bytes([i]))
             run = ReviewRun(base, timeline=b'{}', files=b'{}')
             copy = run.dir / '41.bin'
@@ -43,7 +43,7 @@ class LongPathViewerTests(unittest.TestCase):
             run.paths['files'].write_text(json.dumps({'inventory': rows}, default=str), encoding="utf-8")
             def fetch(name):
                 return run.client.get(f'/api/runs/{run.run_id}/source-file', params={'path': str(evidence / name)})
-            for i in range(5):
+            for i in range(10):
                 self.assertEqual(fetch(str(i)).content, bytes([i]))
             self.assertEqual(fetch('empty.docx').status_code, 404)
             self.assertEqual(fetch('original.docx').content, b'doc')
