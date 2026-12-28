@@ -4261,7 +4261,7 @@
           "supported": true,
           "details": {
             "parser": "windows-recent-files",
-            "parser_version": "windows-recent-files-v12",
+            "parser_version": "windows-recent-files-v13",
             "user": "alice",
             "location": "recent",
             "profile_template": false,
@@ -4750,7 +4750,7 @@
             },
             "jumplist_destlist_depth_manifest": {
               "manifest_version": "jumplist-destlist-depth-manifest-v1",
-              "parser_version": "windows-recent-files-v12",
+              "parser_version": "windows-recent-files-v13",
               "commercial_batch_id": "commercial-uplift-011-015",
               "item_number": 14,
               "qc_prep_item_number": 29,
@@ -4907,7 +4907,7 @@
           "supported": true,
           "details": {
             "parser": "windows-recent-files",
-            "parser_version": "windows-recent-files-v12",
+            "parser_version": "windows-recent-files-v13",
             "user": "alice",
             "location": "recent",
             "profile_template": false,
@@ -5396,7 +5396,7 @@
             },
             "jumplist_destlist_depth_manifest": {
               "manifest_version": "jumplist-destlist-depth-manifest-v1",
-              "parser_version": "windows-recent-files-v12",
+              "parser_version": "windows-recent-files-v13",
               "commercial_batch_id": "commercial-uplift-011-015",
               "item_number": 14,
               "qc_prep_item_number": 29,
@@ -5553,7 +5553,7 @@
           "supported": true,
           "details": {
             "parser": "windows-recent-files",
-            "parser_version": "windows-recent-files-v12",
+            "parser_version": "windows-recent-files-v13",
             "artifact_type": "jumplist-entry",
             "user": "alice",
             "location": "recent",
@@ -5607,7 +5607,7 @@
           "supported": true,
           "details": {
             "parser": "windows-recent-files",
-            "parser_version": "windows-recent-files-v12",
+            "parser_version": "windows-recent-files-v13",
             "artifact_type": "jumplist-entry",
             "user": "alice",
             "location": "recent",
@@ -5661,7 +5661,7 @@
           "supported": true,
           "details": {
             "parser": "windows-recent-files",
-            "parser_version": "windows-recent-files-v12",
+            "parser_version": "windows-recent-files-v13",
             "user": "alice",
             "location": "recent",
             "profile_template": false,
@@ -5975,7 +5975,7 @@
             "artifact_type": "recent-shortcut",
             "lnk_target_context_citation_profile": {
               "profile_version": "lnk-target-context-citation-profile-v1",
-              "parser_version": "windows-recent-files-v12",
+              "parser_version": "windows-recent-files-v13",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 17,
               "gap_id": "#17",
@@ -6195,9 +6195,9 @@
                   "LECmd or known-answer corpus attached for critical shortcuts"
                 ]
               },
-              "profile_sha256": "1e1ad71199b4c094ef7029f329c61b6da0e865ac2841e879c3bbbe74af093bd4"
+              "profile_sha256": "ec92855e843a13426fcd0c5407661773f46c58fee0b8dc83ba27fd153dca580f"
             },
-            "lnk_target_context_citation_profile_hash": "1e1ad71199b4c094ef7029f329c61b6da0e865ac2841e879c3bbbe74af093bd4",
+            "lnk_target_context_citation_profile_hash": "ec92855e843a13426fcd0c5407661773f46c58fee0b8dc83ba27fd153dca580f",
             "commercial_uplift_evidence": {
               "batch_id": "commercial-uplift-016-020",
               "item_numbers": [
@@ -6232,11 +6232,11 @@
                 "source_sha256:9acc17da47c5d23d5d4c6307982fe7726fa5714d1fb26f5ae429d06b0a463f8d",
                 "target_path:C:\\Users\\alice\\Documents\\Case Notes.docx",
                 "artifact_type:recent-shortcut",
-                "target_context_profile_sha256:1e1ad71199b4c094ef7029f329c61b6da0e865ac2841e879c3bbbe74af093bd4"
+                "target_context_profile_sha256:ec92855e843a13426fcd0c5407661773f46c58fee0b8dc83ba27fd153dca580f"
               ],
               "implemented_controls": {
                 "target_context_citation_profile_present": true,
-                "target_context_citation_profile_hash": "1e1ad71199b4c094ef7029f329c61b6da0e865ac2841e879c3bbbe74af093bd4",
+                "target_context_citation_profile_hash": "ec92855e843a13426fcd0c5407661773f46c58fee0b8dc83ba27fd153dca580f",
                 "field_source_count": 14,
                 "extra_data_bound_count": 1
               },
@@ -6313,7 +6313,7 @@
                 "max_extra_data_blocks": 64,
                 "max_shell_items": 128,
                 "target_context_citation_profile_present": true,
-                "target_context_citation_profile_hash": "1e1ad71199b4c094ef7029f329c61b6da0e865ac2841e879c3bbbe74af093bd4",
+                "target_context_citation_profile_hash": "ec92855e843a13426fcd0c5407661773f46c58fee0b8dc83ba27fd153dca580f",
                 "property_store_decode_required_for_commercial_claims": true
               },
               "next_internal_step": "Finish Shell Item property store semantics and tracker/LinkInfo known-answer corpus validation.",
@@ -6346,7 +6346,7 @@
                 "target_modified_at",
                 "target_accessed_at"
               ],
-              "target_context_citation_profile_hash": "1e1ad71199b4c094ef7029f329c61b6da0e865ac2841e879c3bbbe74af093bd4",
+              "target_context_citation_profile_hash": "ec92855e843a13426fcd0c5407661773f46c58fee0b8dc83ba27fd153dca580f",
               "source_field_values": {
                 "target_path": "C:\\Users\\alice\\Documents\\Case Notes.docx",
                 "working_dir": "C:\\Users\\alice\\Documents",
@@ -6388,7 +6388,7 @@
             },
             "lnk_metadata_depth_manifest": {
               "manifest_version": "lnk-metadata-depth-manifest-v1",
-              "parser_version": "windows-recent-files-v12",
+              "parser_version": "windows-recent-files-v13",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 17,
               "gap_id": "#17",
@@ -6482,7 +6482,7 @@
               },
               "target_context_citation_profile": {
                 "profile_version": "lnk-target-context-citation-profile-v1",
-                "profile_sha256": "1e1ad71199b4c094ef7029f329c61b6da0e865ac2841e879c3bbbe74af093bd4",
+                "profile_sha256": "ec92855e843a13426fcd0c5407661773f46c58fee0b8dc83ba27fd153dca580f",
                 "field_source_count": 14,
                 "extra_data_bound_count": 1,
                 "viewer": "lnk-shell-link"
@@ -6522,7 +6522,7 @@
                 },
                 {
                   "kind": "lnk-target-context-profile",
-                  "profile_sha256": "1e1ad71199b4c094ef7029f329c61b6da0e865ac2841e879c3bbbe74af093bd4",
+                  "profile_sha256": "ec92855e843a13426fcd0c5407661773f46c58fee0b8dc83ba27fd153dca580f",
                   "target_identity_hash": "77fc2b6f245a33fef9db6f91bb2056cb01e033595ad499cb4a1c8b49b099932d"
                 }
               ],
