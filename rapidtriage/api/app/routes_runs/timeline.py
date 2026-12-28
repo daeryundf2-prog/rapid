@@ -17,7 +17,7 @@ from ..evidence_sort import timeline_order
 from ..helpers import get_named_output, get_output_path
 from ..json_rows import LazyRows, StaleIndexError, file_revision, large_output_index
 from ..list_view import parse_view, project_page
-from ..pagination import paginate_payload
+from ..pagination import page_offset, paginate_payload
 from ..query_filters import strict_query_filters, with_applied_filters
 from ..row_conditions import (
     MATCH_CACHE,
@@ -290,6 +290,7 @@ def register_timeline_routes(router: APIRouter, store: RunJobStore) -> None:
         """
         started = time.perf_counter()
 
+        offset = page_offset(offset, cursor)
         list_view = parse_view(view)
         reject_geo(geo)
         conditions = row_conditions_or_422(

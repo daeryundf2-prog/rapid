@@ -19,6 +19,7 @@ from ..evidence_times import (
 )
 from ..helpers import get_job, run_output_dir_or_none
 from ..list_view import parse_view
+from ..pagination import page_offset
 from ..query_filters import strict_query_filters
 from ..row_conditions import RowConditions
 from ..text_filter import parse_text_query_or_422
@@ -183,6 +184,7 @@ def register_artifact_routes(router: APIRouter, store: RunJobStore) -> None:
         without ``sort`` is ignored. ``locate=<record_index>`` adds
         ``sort.position`` (that record's 0-based position in the sorted order).
         """
+        offset = page_offset(offset, cursor)
         list_view = parse_view(view)
         job = get_job(store, run_id)
         wanted_kinds = {item.strip() for item in kind if item.strip()}

@@ -138,6 +138,30 @@ class OutputTests(unittest.TestCase):
         self.assertTrue(hit["source_verification_profile"]["source_hash_available"])
         self.assertEqual(hit["advanced_search_hit_manifest"]["source_sha256"], digest)
 
+    def client(self):
+        from types import SimpleNamespace
+
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from rapidtriage.api.app.routes_runs.documents import register_document_routes
+        from rapidtriage.api.app.routes_runs.files import register_file_routes
+
+        app = FastAPI()
+        rows = [dict(path=name + ".pdf", kind="pdf") for name in ("memo", "memo copy")]
+        store = SimpleNamespace(
+            get=lambda run_id: SimpleNamespace(origin="web", status="completed", run_id=run_id, summary=self.summary),
+            read_output=lambda run_id, name: {"results": rows, "candidates": rows},
+        )
+        register_document_routes(app, store)
+        register_file_routes(app, store)
+        return TestClient(app)
+
+    def test_filtered_cursor(self):
+        with self.client() as client:
+            page = client.get("/api/runs/x/docs", params={"q": "memo", "limit": 1, "cursor": "offset:1"})
+            self.assertEqual(page.json()["results"][0]["path"], "memo copy.pdf")
+
     def test_inventory_citation_and_key_times(self):
         from rapidtriage.core.timeline import run_timeline
         from tests.search_index_fixture import write_kind

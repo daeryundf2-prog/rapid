@@ -42,7 +42,7 @@ from ..json_rows import (
     large_output_index,
 )
 from ..list_view import parse_view, project_page
-from ..pagination import paginate_payload, with_record_index
+from ..pagination import page_offset, paginate_payload, with_record_index
 from ..query_filters import strict_query_filters
 from ..row_conditions import RowConditions, needs_ntfs_time
 from ..text_filter import (
@@ -487,6 +487,7 @@ def register_file_routes(router: APIRouter, store: RunJobStore) -> None:
         An undeclared query parameter is a Korean 422 listing the supported
         ones; every page echoes the filters it applied as ``applied_filters``.
         """
+        offset = page_offset(offset, cursor)
         list_view = parse_view(view)
         categories = frozenset(item.strip() for item in category if item.strip())
         sort_flags = is_flags_sort(sort)
