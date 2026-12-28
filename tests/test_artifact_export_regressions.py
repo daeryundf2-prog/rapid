@@ -536,3 +536,32 @@ class ExportRegressionTests(unittest.TestCase):
             rows, unparsed = self.mirror()
             self.assertEqual([row.details["file_name"] for row in rows], ["morning", "evening"])
             self.assertFalse(unparsed)
+
+    def calendar(self):
+        from rapidtriage.artifacts.email_clients.provider import (
+            EmailClientsProvider,
+            _ClientRun,
+        )
+
+        p = self.root / "calendar.sqlite"
+        c = self.database(p)
+        c.executescript("""
+        create table cal_events(cal_id,id,title,event_start);
+        insert into cal_events values(1,'a','Lunch',1750000000000000),(1,'b','School',1750000000000000);
+        create table cal_attendees(cal_id,item_id,icalstring);
+        insert into cal_attendees values(1,'a','ATTENDEE;CN=Bo:mailto:bo@example.org'),(1,'a','ATTENDEE;CN=Yu;SENT-BY="mailto:pa@example.org":mailto:yu@example.org');
+        """)
+        c.executemany(
+            "insert into cal_attendees values(1,'b',?)",
+            [(f"ATTENDEE:mailto:s{i}@example.org",) for i in range(101)],
+        )
+        c.commit()
+        run = _ClientRun("Thunderbird", "demo", self.root)
+        EmailClientsProvider()._calendar(run, p)
+        return run.rows
+
+    def test_attendee_sent_by(self):
+        self.assertEqual(
+            self.calendar()[0].details["attendees"],
+            ["bo@example.org", "yu@example.org"],
+        )

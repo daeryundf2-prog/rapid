@@ -477,8 +477,17 @@ class EmailClientsProvider:
                     if not key[1]:
                         continue
                     text = str(row.get("icalstring") or row.get("attendee_id") or "")
-                    match = re.search(r"mailto:([^\s;:\r\n]+)", text, re.IGNORECASE)
-                    attendees.setdefault(key, []).append(match.group(1) if match else text[:200])
+                    # The property delimiter is the first colon outside quoted parameters.
+                    text = re.sub(r"\r?\n[ \t]", "", text)
+                    if text.lower().startswith("attendee"):
+                        quoted = False
+                        for index, char in enumerate(text):
+                            if char == '"':
+                                quoted = not quoted
+                            elif char == ":" and not quoted:
+                                text = text[index + 1 :]
+                                break
+                    attendees.setdefault(key, []).append(re.sub("^mailto:", "", text, flags=re.IGNORECASE).strip())
             base = self._store_base(run, path, "thunderbird-calendar", "sqlite-table")
             if "cal_events" in tables:
                 for row in self._table_rows(run, connection, tables["cal_events"]):
