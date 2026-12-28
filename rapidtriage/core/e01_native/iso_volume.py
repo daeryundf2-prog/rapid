@@ -6,9 +6,10 @@ start of the disc. The last session is the disc as it is shown; the ones before 
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import struct
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from typing import Any
 
 from ..iso9660 import FIRST_DESCRIPTOR_SECTOR, JOLIET_ESCAPES, SECTOR, _name, _text
@@ -130,10 +131,14 @@ class IsoVolume(DiscVolume):
         ), ""
 
     def _in_a_file(self, block: int) -> bool:
-        """Whether ``block`` is content of a listed file, such as an image of another disc."""
-        return any(
-            first is not None and first <= block < first + self.clusters_for(length) for _path, node in self._tree() for first, length in node.extents
-        )
+        """Whether ``block`` is content of a file that a session lists, such as an image of another disc."""
+
+        def listed() -> bool:
+            extents = (extent for _path, node in self._tree() for extent in node.extents)
+            return any(first is not None and first <= block < first + self.clusters_for(length) for first, length in extents)
+
+        with contextlib.closing(self._earlier_states()) as older:
+            return listed() or any(listed() for _ in older)
 
     def entries(self, directory: FatNode | None, claims: ClusterMap) -> Iterator[FatNode | FatEntryError]:
         folder = self._root if directory is None else directory
@@ -182,7 +187,7 @@ class IsoVolume(DiscVolume):
             extents=extents,
         )
 
-    def _earlier_states(self) -> Iterator[None]:
+    def _earlier_states(self) -> Generator[None, None, None]:
         newest = self._root, self._joliet
         try:
             for session in self._sessions[-2 : -MAX_STATES : -1]:

@@ -197,6 +197,9 @@ class IsoTests(DiscCase):
             self.assertEqual(self.files(), {"stored.iso": stored, "plan.pptx": PLAN})
             self.assertEqual(self.end_of(whole[:-BLOCK]), "problem")
             self.assertEqual(self.files(), {"stored.iso": stored})
+            disc.session({"plan.pptx": PLAN})
+            self.assertEqual(self.end_of(disc.image()), "")
+            self.assertEqual(self.files()["plan.pptx"], PLAN)
 
     def test_an_iso_file_in_a_later_session_does_not_bring_back_the_first(self) -> None:
         inner = IsoDisc("INNER", root_first=True)
