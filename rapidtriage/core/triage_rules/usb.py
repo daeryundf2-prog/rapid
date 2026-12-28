@@ -54,6 +54,17 @@ def device_serial(row: RowView) -> str:
     return normalize_serial(row.get("serial_number", "serial", "usb_serial_number"))
 
 
+def _compatible_usb_bus(value: str) -> bool:
+    """Partition Diagnostic uses STORAGE_BUS_TYPE (BusTypeUsb = 7), or its label."""
+    text = value.strip().casefold()
+    if not text or text == "usb":
+        return True
+    try:
+        return int(text, 16 if text.startswith("0x") else 10) == 7
+    except ValueError:
+        return False
+
+
 def is_usbstor(row: RowView) -> bool:
     key = row.text("key_path", "key").lower()
     return "\\usbstor\\" in key or "usbstor" in row.text("device_class_id").lower() or row.text("device_class_id").lower().startswith("disk&")
@@ -207,7 +218,7 @@ class CrossMatch(Rule):
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.usb_vsns: dict[str, str] = {}
+        self.usb_vsns: dict[str, set[str]] = defaultdict(set)
         self.shortcuts: list[tuple[RowRef, str, str]] = []
         self.devices: list[tuple[RowRef, str, str]] = []
         self.serial_vsns: dict[str, set[str]] = defaultdict(set)
@@ -215,11 +226,13 @@ class CrossMatch(Rule):
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if row.type == "eventlog-event":
             if row.event_id() == "1006" and row.channel() == PARTITION_CHANNEL:
+                if not _compatible_usb_bus(row.ev_text("BusType")):
+                    return None
                 serial = normalize_serial(row.ev_text("SerialNumber"))
                 for name in ("Vbr0", "Vbr1", "Vbr2", "Vbr3"):
                     vsn = vbr_serial(row.ev_text(name))
                     if vsn:
-                        self.usb_vsns[vsn] = serial
+                        self.usb_vsns[vsn].add(serial)
                         if serial:
                             self.serial_vsns[serial].add(vsn)
             return None
@@ -234,9 +247,9 @@ class CrossMatch(Rule):
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         linked: set[str] = set()
         for ref, vsn, target in self.shortcuts:
-            if vsn in self.usb_vsns:
+            if len(self.usb_vsns.get(vsn, ())) == 1:
                 linked.add(vsn)
-                yield ref, RuleResult(evidence(volume_serial=vsn, usb_serial=self.usb_vsns[vsn], target=target))
+                yield ref, RuleResult(evidence(volume_serial=vsn, usb_serial=next(iter(self.usb_vsns[vsn])), target=target))
         for ref, serial, name in self.devices:
             vsns = sorted(self.serial_vsns.get(serial, set()) & linked)
             if vsns:
