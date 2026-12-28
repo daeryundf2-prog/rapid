@@ -127,6 +127,21 @@ def iter_kind_output(path: Path) -> Iterator[tuple[int, dict[str, object] | None
         yield index, row, row.get("details") if isinstance(row.get("details"), Mapping) else {}
 
 
+def _timeline_sources(details: Mapping[str, object]) -> Iterator[tuple[str, int]]:
+    """A merged event can cite the same row both directly and in a key's value list."""
+    for name in ("source_record", "also_in", "key_rows", "detections"):
+        records = details.get(name)
+        if name == "source_record":
+            records = [records]
+        if not isinstance(records, list):
+            continue
+        for record in records:
+            if name == "detections" and isinstance(record, dict):
+                record = record.get("source_record")
+            if isinstance(record, dict) and isinstance(record.get("row_index"), int):
+                yield str(record.get("output") or ""), record["row_index"]
+
+
 def load_timeline_times(
     timeline_path: Path | None, check_cancel: Callable[[], None], skipped: Counter[str] | None = None
 ) -> dict[tuple[str, int], list[DocTime]]:
@@ -140,9 +155,8 @@ def load_timeline_times(
         if not isinstance(event, dict):
             continue
         details = event.get("details") if isinstance(event.get("details"), dict) else {}
-        source = details.get("source_record") if isinstance(details.get("source_record"), dict) else None
-        if source is None or not isinstance(source.get("row_index"), int):
-            continue
+        if skipped is not None and (details.get("key_rows_truncated") or details.get("also_in_truncated")):
+            skipped["timeline-sources-capped"] += 1
         labels = event.get("labels")
         time = doc_time(
             event.get("timestamp"),
@@ -153,11 +167,14 @@ def load_timeline_times(
         )
         if time is None:
             continue
-        bucket = times.setdefault((str(source.get("output") or ""), int(source["row_index"])), [])
-        if len(bucket) < MAX_TIMES_PER_ROW:
-            bucket.append(time)
-        elif skipped is not None:
-            skipped["times-capped"] += 1
+        for source in _timeline_sources(details):
+            bucket = times.setdefault(source, [])
+            if time in bucket:
+                continue
+            if len(bucket) < MAX_TIMES_PER_ROW:
+                bucket.append(time)
+            elif skipped is not None:
+                skipped["times-capped"] += 1
     return times
 
 

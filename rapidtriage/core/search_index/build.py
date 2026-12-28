@@ -326,6 +326,7 @@ def build_search_index(
         built_at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         build_summary: dict[str, object] = {
             "doc_count": writer.doc_count,
+            "merged_timeline_sources": True,
             "media_missing_hash_counts": media_missing_hash_counts(connection),
             "zone_undetermined_count": zone_undetermined_count(connection),
             "row_count": writer.row_count,
