@@ -360,3 +360,15 @@ class OutputTests(unittest.TestCase):
         counts = run_count(self.db, self.meta, queries, SearchOptions(), offset=0, budget=Budget(5))["items"]
         self.assertEqual([item["count_exact"] for item in counts], [False, True])
         self.assertTrue(counts[0]["warnings"])
+
+    def test_secondary_label_in_rows_and_facets(self):
+        from tests.search_index_fixture import build_fixture_run
+
+        fixture = build_fixture_run(self.run)
+        self.run, self.summary = fixture["run_dir"], fixture["summary"]
+        self.build()
+        result = self.query("tskind:last_written")
+        self.assertEqual(len(result["rows"]), 2)
+        for row in result["rows"]:
+            self.assertIn("last-written", row["ts_kinds"])
+        self.assertIn({"key": "last-written", "count": 2}, result["facets"]["ts_kind"])

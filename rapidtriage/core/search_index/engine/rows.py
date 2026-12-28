@@ -116,6 +116,7 @@ def _row_payload(
     fields.pop(INVALID_UNICODE_FIELD, None)
     names = indexed_attachments(fields) if first is not None else []
     ts = row["ts"]
+    labels = row["ts_labels"].split(",") if "ts_labels" in row.keys() else []
     payload: dict[str, object] = {
         "doc_id": int(row["doc_id"]),
         "group_id": int(row["group_id"]),
@@ -133,7 +134,7 @@ def _row_payload(
         "ts_local": ms_to_iso(ts, tz) if ts is not None else None,
         "ts_wall": row["ts_wall"] or None,
         "ts_kind": row["ts_kind"] or None,
-        "ts_kinds": ts_kinds if ts_kinds is not None else ([row["ts_kind"]] if row["ts_kind"] else []),
+        "ts_kinds": ts_kinds if ts_kinds is not None else list(dict.fromkeys(filter(None, (row["ts_kind"], *labels)))),
         "actor": row["actor"],
         "computer": row["computer"],
         "hashes": {"md5": row["md5"] or None, "sha1": row["sha1"] or None, "sha256": row["sha256"] or None},
