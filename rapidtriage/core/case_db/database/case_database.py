@@ -275,6 +275,10 @@ class CaseDatabase(RunImports):
             apply_schema(connection)
             if not connection.in_transaction:
                 connection.execute("BEGIN IMMEDIATE")
+            # "case-1" next to "Case-1" is far more often a slip than another case.
+            same = next((row[0] for row in connection.execute("SELECT case_id FROM case_record") if row[0].casefold() == record.case_id.casefold()), None)
+            if same is not None:
+                raise CaseDatabaseError(f"case already exists: {same}")
             if not citation_prefix:
                 record = replace(record, citation_prefix=available_citation_prefix(connection, record.citation_prefix))
             try:
@@ -412,7 +416,7 @@ class CaseDatabase(RunImports):
             normalized_case_id = stored_case_id(connection, case_id)
             revision = connection.execute(
                 "SELECT max(id) FROM review_mark_history WHERE case_id = ?", (normalized_case_id,)
-            ).fetchone()[0]
+            ).fetchone()[0] if review_status or verification_status else None
             cursor_scope = case_search_cursor_scope(
                 case_id=normalized_case_id,
                 review_revision=revision,

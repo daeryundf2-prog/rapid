@@ -314,7 +314,8 @@ it("does not infer absence or allow an unchecked note beyond the mark limit", as
   });
   const { wrapper } = queryWrapper();
   const { result } = renderHook(() => useReviewMap("cut"), { wrapper });
-  await waitFor(() => expect(result.current.error?.message).toContain("한도"));
+  await waitFor(() => expect(result.current.limited).toBe(true));
+  expect(result.current.error).toBeNull();
   const row = overlayReview(
     COLLECTIONS.files.mapRow({ path: "x" }, 0, { ref: { id: "files" } }),
     result.current.map,

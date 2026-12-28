@@ -399,6 +399,7 @@ class RunImports:
             unread["changed_evidence"] = sorted(reader.changed)
         if index_error:
             unread["search_index_error"] = index_error
+        touched = {"time_changed_evidence": sorted(reader.time_changed)} if reader.time_changed else {}
         audit_id = self.add_audit_event(
             case_id=case_id,
             action=RUN_IMPORTED_ACTION,
@@ -410,6 +411,7 @@ class RunImports:
                 {
                     "counts": counts,
                     **unread,
+                    **touched,
                     **attribution,
                     **({"input_fingerprint": input_fingerprint} if input_fingerprint is not None else {}),
                 },
@@ -422,6 +424,7 @@ class RunImports:
             "audit_citation_id": audit_id,
             "summary": counts,
             **unread,
+            **touched,
             **completed,
         }
 

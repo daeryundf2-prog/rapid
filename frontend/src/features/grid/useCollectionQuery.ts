@@ -97,6 +97,7 @@ export interface CollectionQueryResult {
   error: Error | null;
   refetch: () => void;
   reviewMapError: Error | null;
+  reviewMapLimited: boolean;
   refetchReviewMap: () => void;
   backend: string;
   truncated: boolean;
@@ -317,6 +318,7 @@ export function useCollectionQuery(
   const {
     map: reviewMap,
     error: reviewMapError,
+    limited: reviewMapLimited,
     refetch: refetchReviewMap,
   } = useReviewMap(runId, REVIEW_OVERLAY_COLLECTIONS.has(query.ref.id));
 
@@ -480,7 +482,7 @@ export function useCollectionQuery(
     currentPages.some((page) => page?.reviewMarksTruncated) ||
     (REVIEW_OVERLAY_COLLECTIONS.has(def.id) &&
       needsReview(clientFilters) &&
-      (!reviewMap || !!reviewMapError));
+      (!reviewMap || !!reviewMapError || reviewMapLimited));
   const unknownTimes =
     def.id === "docs" && (clientFilters.from || clientFilters.to || hasClock(clientFilters))
       ? loadedRows.filter(documentTimeUnknown).length
@@ -560,6 +562,7 @@ export function useCollectionQuery(
       for (const r of results) void r.refetch();
     },
     reviewMapError,
+    reviewMapLimited,
     refetchReviewMap,
     backend: firstData?.backend ?? "",
     truncated: truncatedFlag,

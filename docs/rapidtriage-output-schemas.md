@@ -41,7 +41,7 @@ The sample JSON uses a few placeholders so the examples stay stable across machi
 
 ### `case-search`
 
-- A cursor also binds the review revision. If review marks change between pages, repeat the query from the first page.
+- A cursor also binds the review revision. If review marks change between pages of a search with a review or verification filter, repeat the query from the first page.
 - Output: JSON from `rapidtriage case-search`.
 - Top-level keys include `summary`, `documents`, `large_case_search_plan`, `review_workflow_summary`, `case_search_result_window_manifest`, `reportability_decision`, and `matches`.
 - XLSX document search indexes formula text as well as cached values. The worksheet preview shows the cached value if present, and shows the formula in the cell when no cached value exists.
@@ -386,7 +386,7 @@ The sample JSON uses a few placeholders so the examples stay stable across machi
 ### `submission-manifest`
 
 - An indicator with one source cites that file via the verified indicator row. For multiple sources, select the source row to submit.
-- For files, `evidence.scan_identity` is `matched`, `changed` or `unverified`. A verified reference identifies the saved row. Only a matching digest confirms the current file content. On a mismatch the report calls for review, and case import retains the scan record, withholds conflicting current hashes and text, and records `changed_evidence` in the partial import audit.
+- For files, `evidence.scan_identity` is `matched`, `changed`, `time-changed` (same size, another modification time) or `unverified`. A verified reference identifies the saved row. Only a matching digest confirms the current file content. Another modification time alone keeps the text and hashes and is listed as `time_changed_evidence` in the import audit. On a size or digest mismatch the report calls for review, and case import retains the scan record, withholds conflicting current hashes and text, and records `changed_evidence` in the partial import audit.
 - Schema: `rapidtriage/schemas/submission-manifest.schema.json`
 - Top-level keys:
   - `command`
@@ -843,7 +843,7 @@ What a collector could not read, or read only in part, is stated in the output. 
 ### Run, resume and case outputs
 
 - Skipping or interrupting upstream work prevents reuse of dependent results as complete outputs.
-- A writer taking over a run folder retires earlier job IDs. Follow `superseded_by` to view the replacement. A retired ID cannot download the replacement’s files.
+- A writer taking over a run folder retires earlier job IDs. Follow `superseded_by` to view the replacement. A retired ID cannot download the replacement’s files. If the later run fails without a summary, the finished run serves the folder again and its plan shows that the later run stopped.
 - Run summary `tool_version`: version of the program that made the run.
 - `disclosures.reused_from_other_builds`: outputs a `--resume` kept from another build (collected provider rows, extracted copies, carved entries). `stage_reuse` binds the build (`package_source_sha256`, `python_version`); manifest, docs, files, timeline and indicators of another build are built again.
 - Run audit: `inventory_truncated`, `inventory_unreadable_count` (folders and files the input inventory could not read),

@@ -34,6 +34,8 @@ class EvidenceReader:
 
     def __init__(self, locate: Callable[[str], str], allowed: Callable[[str], bool] | None) -> None:
         self.changed: set[str] = set()
+        # Same size, other modification time: read as usual, and named in the import record.
+        self.time_changed: set[str] = set()
         self._locate = locate
         self._allowed = allowed
         self._hashes: dict[str, tuple[_Stamp, dict[str, str]]] = {}
@@ -100,9 +102,12 @@ class EvidenceReader:
         if path in self.changed:
             return True
         if self.allowed(path) and (stamp := self._stamp(path)) is not None:
-            if scan_identity(row, *stamp, hashes or {}) == "changed":
+            identity = scan_identity(row, *stamp, hashes or {})
+            if identity == "changed":
                 self.changed.add(path)
                 return True
+            if identity == "time-changed":
+                self.time_changed.add(path)
         return False
 
     def hashes(self, path: str) -> dict[str, str]:

@@ -23,3 +23,76 @@ def test_casefold_and_literal_hits_survive_review_refresh(tmp_path):
     with pytest.raises(CaseDatabaseError, match="cursor"):
         db.search_case(**query, cursor=page["summary"]["next_cursor"])
     assert db.search_case(**query)["matches"][0]["target_id"] != hit["target_id"]
+
+
+def _documents(tmp_path, *texts):
+    rows = []
+    for number, text in enumerate(texts):
+        file = tmp_path / f"{number}.txt"
+        file.write_text(text, encoding="utf-8")
+        rows.append({"path": str(file), "kind": "txt"})
+    docs = tmp_path / "docs.json"
+    docs.write_text(json.dumps({"command": "docs", "candidates": rows}))
+    db = CaseDatabase(tmp_path / "case.db")
+    db.import_run_output({"root": str(tmp_path), "outputs": {"docs": str(docs)}}, case_id="A")
+    return db
+
+
+def test_a_mark_between_pages_does_not_stop_an_unfiltered_search(tmp_path):
+    db = _documents(tmp_path, "invoice one", "invoice two", "invoice three")
+    query = dict(case_id="A", sources=["documents"], keywords=["invoice"], limit=1)
+    page = db.search_case(**query)
+    found = [page["matches"][0]["target_id"]]
+    db.mark_review(case_id="A", target_type=page["matches"][0]["target_type"], target_id=found[0], status="relevant")
+    while cursor := page["summary"].get("next_cursor"):
+        page = db.search_case(**query, cursor=cursor)
+        found += [match["target_id"] for match in page["matches"]]
+    assert len(found) == len(set(found)) == 3
+
+
+def test_letter_pairs_like_ss_use_the_index_and_still_find_the_single_letter(tmp_path, monkeypatch):
+    from rapidtriage.core.case_db.search import documents
+
+    db = _documents(tmp_path, "the first office password", "Hauptstraße 7", "nothing here")
+    monkeypatch.setattr(documents, "_document_substring_matches", lambda *args, **kwargs: pytest.fail("scanned every document"))
+    for keyword, expected in (("password", 1), ("office", 1), ("FIRST", 1), ("strasse", 1), ("STRAßE", 1), ("passport", 0)):
+        assert len(db.search_case(case_id="A", sources=["documents"], keywords=[keyword])["matches"]) == expected, keyword
+
+
+def test_case_id_differing_only_in_letter_case_is_refused(tmp_path):
+    db = CaseDatabase(tmp_path / "case.db")
+    db.create_case(case_id="Case-1")
+    for typed in ("case-1", "CASE-1"):
+        with pytest.raises(CaseDatabaseError, match="Case-1"):
+            db.create_case(case_id=typed)
+    department = "Digital-Forensics-Department-Seoul-Central-"
+    prefixes = {db.create_case(case_id=department + name).citation_prefix for name in "AB"}
+    assert len(prefixes) == 2
+
+
+def test_date_only_events_and_letter_case_names_keep_the_whole_row_index(tmp_path):
+    from rapidtriage.core.case_db.run_search_rows import event_row_index, file_row_index
+
+    names = ["Report.txt", "report.txt"]
+    event = {
+        "timestamp": "2026-01-03T00:00:00Z", "event_type": "account", "path": "/etc/shadow", "source": "artifacts",
+        "details": {"time_precision": "date", "password_last_changed_on": "2026-01-03"},
+    }
+    payloads = {
+        "files": {"candidates": [{"path": "a.txt", "category": "documents"}], "inventory": [{"path": name} for name in names]},
+        "timeline": {"events": [event]},
+    }
+    outputs = {}
+    for name, payload in payloads.items():
+        output = tmp_path / f"{name}.json"
+        output.write_text(json.dumps({"command": name, **payload}))
+        outputs[name] = str(output)
+    db = CaseDatabase(tmp_path / "case.db")
+    result = db.import_run_output({"root": str(tmp_path), "outputs": outputs}, case_id="A")
+    assert "search_index_error" not in result
+    for _ in range(2):
+        with db.connect() as connection:
+            source = connection.execute("SELECT id FROM evidence_source").fetchone()[0]
+            for index, word in ((event_row_index(source), "password_last_changed_on"), (file_row_index(source), "documents")):
+                assert connection.execute(f"SELECT count(*) FROM {index} WHERE {index} MATCH ?", (f'"{word}"',)).fetchone()[0] == 1
+        assert db.rebuild_search_indexes("A")["status"] == "rebuilt"

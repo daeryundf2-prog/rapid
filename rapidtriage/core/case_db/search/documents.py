@@ -27,17 +27,16 @@ def search_indexed_documents(
         return []
     trigram = document_trigram_available(connection)
     table = DOCUMENT_TRIGRAM_TABLE if trigram else "indexed_document_fts"
+    # Trigram cannot match 1-2 character terms: scan the document bodies for those.
     indexed_terms = [keyword for keyword in keywords if not trigram or len(normalize_nfc(keyword.strip())) >= 3]
-    scan_terms = [keyword for keyword in keywords if _needs_scan(keyword)]
+    scan_terms = [keyword for keyword in keywords if keyword not in indexed_terms] if trigram else []
     results: list[dict[str, object]] = []
     seen: set[str] = set()
     if indexed_terms:
-        for row in _document_rows(connection, case_id, table, build_fts_query(indexed_terms), limit, row_filter):
+        for row in _document_rows(connection, case_id, table, build_fts_query([form for term in indexed_terms for form in index_spellings(term)]), limit, row_filter):
             if row["target_id"] not in seen:
                 seen.add(str(row["target_id"]))
                 results.append(_document_match(connection, row, keywords))
-    # Both FTS tokenizers can miss case expansions. Neither finds every
-    # short substring inside words ("근로계약서" for "계약").
     if scan_terms and (not limit or len(results) < limit):
         for match in _document_substring_matches(connection, case_id, scan_terms, keywords, limit, row_filter):
             if match["target_id"] not in seen:
@@ -51,20 +50,40 @@ def search_indexed_documents(
 DOCUMENT_SUBSTRING_SCAN_BUDGET = 200_000
 
 
+MAX_INDEX_SPELLINGS = 32
+
+
 @functools.cache
-def _fold_expansions() -> frozenset[str]:
-    """Multi-codepoint case folds SQLite's simple trigram tokenizer cannot represent."""
-    return frozenset(folded for char in map(chr, range(sys.maxunicode + 1)) if len(folded := char.casefold()) > 1)
+def _expanding_letters() -> dict[str, tuple[str, ...]]:
+    """Case folds of several characters and the letters that have them ("ss": ß), by their first character."""
+    found: dict[str, dict[str, str]] = {}
+    for char in map(chr, range(sys.maxunicode + 1)):
+        folded = char.casefold()
+        if len(folded) > 1:
+            found.setdefault(folded, {}).setdefault(char.lower(), char)
+    return {folded: tuple(letters.values()) for folded, letters in found.items()}
 
 
-def _needs_scan(term: str) -> bool:
+def index_spellings(term: str) -> list[str]:
+    """``term`` as typed, then the other spellings of the same letters: SQLite's tokenizers fold case one character
+    at a time, so "strasse" does not find "Straße" by itself."""
     folded = normalize_search_term(term.strip())
-    return len(normalize_nfc(term.strip())) < 3 or any(expansion in folded for expansion in _fold_expansions())
+    expansions = [(fold, letters) for fold, letters in _expanding_letters().items() if fold in folded]
+    forms = [folded] if expansions or len(folded) != len(normalize_nfc(term.strip())) else []
+    for fold, letters in expansions:
+        for form in list(forms):
+            parts = form.split(fold)
+            for letter in letters:
+                forms += [letter.join(parts)] if len(parts) == 2 else [
+                    fold.join([*parts[:cut - 1], letter.join(parts[cut - 1:cut + 1]), *parts[cut + 1:]]) for cut in range(1, len(parts))
+                ]
+        forms = forms[:MAX_INDEX_SPELLINGS]
+    return list(dict.fromkeys([term, *forms]))
 
 
 def document_substring_scan_capped(connection: sqlite3.Connection, case_id: str, keywords: list[str]) -> bool:
-    """Whether a short or expanded keyword is looked up in fewer documents than the case holds."""
-    if not any(map(_needs_scan, keywords)):
+    """Whether a 1-2 character keyword is looked up in fewer documents than the case holds."""
+    if not document_trigram_available(connection) or all(len(normalize_nfc(keyword.strip())) >= 3 for keyword in keywords):
         return False
     row = connection.execute(
         "SELECT 1 FROM indexed_document WHERE case_id = ? LIMIT 1 OFFSET ?", (case_id, DOCUMENT_SUBSTRING_SCAN_BUDGET)
@@ -88,7 +107,7 @@ def _document_substring_matches(
     ).fetchone()[0]
     capped = int(total or 0) > budget
     note = (
-        f"짧거나 대소문자 변환으로 길이가 달라지는 검색어는 문서 본문 부분 문자열 검사(최대 {budget}건)로 찾았습니다"
+        f"1~2글자 검색어는 문서 본문 부분 문자열 검사(최대 {budget}건)로 찾았습니다"
         + (f": 전체 {total}건 중 {budget}건만 검사해 일부 누락될 수 있습니다." if capped else ".")
     )
     matches: list[dict[str, object]] = []

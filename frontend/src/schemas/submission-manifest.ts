@@ -69,7 +69,7 @@ incomplete_copy?: {
 original_size: (number | null)
 reason: string
 }
-scan_identity?: ("changed" | "matched" | "unverified")
+scan_identity?: ("changed" | "time-changed" | "matched" | "unverified")
 hash_source: string
 hashes: {
 md5?: string

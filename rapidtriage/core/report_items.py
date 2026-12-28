@@ -199,13 +199,11 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
     _add_record_state(item, str(snapshot.get("record_state") or entry.get("record_state") or ""))
     if pictures and Path(stored).suffix.lower() in PICTURE_SUFFIXES and not item_path:
         item.picture = report_picture(Path(stored), PICTURE_SIZE)
-    identity = evidence.get("scan_identity")
-    if identity in ("changed", "unverified"):
-        warning = (
-            "스캔 후 파일 변경 감지. 발췌는 이전 기록이며 해시는 현재 파일의 값입니다. 제출 전 재검토가 필요합니다."
-            if identity == "changed" else "현재 파일의 해시입니다. 스캔 당시 내용과 동일한지는 확인되지 않았습니다."
-        )
-        item.identity_note = warning
+    # "unverified" holds for almost every item, so the hash section says it once.
+    item.identity_note = {
+        "changed": "스캔 후 파일 변경 감지. 발췌는 이전 기록이며 해시는 현재 파일의 값입니다. 제출 전 재검토가 필요합니다.",
+        "time-changed": "수정 시각이 스캔 때와 다릅니다(크기는 같음). 해시는 현재 파일의 값이므로 발췌와 같은 내용인지 확인하세요.",
+    }.get(str(evidence.get("scan_identity")), "")
     return item
 
 

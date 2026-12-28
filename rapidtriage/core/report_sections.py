@@ -477,7 +477,7 @@ def hash_section(items: Sequence[ReportItem], number: str) -> list[str]:
         if item.citation:
             described.append(f"인용 번호 {markdown_code(item.citation)}")
         body.append([f"{number}.{index}", LINE_BREAK.join([item.file_place, *described])])
-    fresh = "해시는 보고서를 만들 때 분석 사본을 다시 읽어 계산했습니다. 삭제된 파일은 복구한 사본의 해시입니다."
+    fresh = "해시는 보고서를 만들 때 분석 사본을 다시 읽어 계산했습니다. 삭제된 파일은 복구한 사본의 해시입니다. 처리할 때 기록한 해시가 없는 파일은 그때와 같은 내용인지 확인되지 않았습니다."
     return [fresh if has_digest else "해시를 계산한 파일이 없습니다.", "", *table(("번호", "파일과 해시"), body)]
 
 

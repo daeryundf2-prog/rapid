@@ -240,10 +240,7 @@ def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[
     if reference.get("command") in {"docs", "files"} and recorded and ARCHIVED_SOURCE_SEPARATOR not in recorded:
         scan = _file_row_beside(reference, recorded, cache) or {}
         observations = [scan_identity(r, hashed_bytes, stat_result.st_mtime_ns, hashes) for r in (row, scan)]
-        if "changed" in observations:
-            identity = "changed"
-        elif "matched" in observations:
-            identity = "matched"
+        identity = next(found for found in ("changed", "matched", "time-changed", "unverified") if found in observations)
     return {
         "scan_identity": identity,
         "size": stat_result.st_size,

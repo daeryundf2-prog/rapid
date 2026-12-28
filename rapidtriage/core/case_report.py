@@ -64,8 +64,10 @@ CASE_REPORT_EXPORTS = {
 }
 # WHY: the marks of the console are in the case DB, which goes on changing; these are the source records the report was made from.
 REVIEW_RECORDS_NAME = "rapidtriage-review-records.json"
+# WHY: the report states how many items were marked in all, so ``summary`` keeps those counts beside the submitted rows.
+REVIEW_RECORDS_SCOPE = "제출한 항목의 기록만 담았습니다. summary의 건수는 제출하지 않은 항목까지 포함한 전체 표시 기준입니다."
 RUN_FOLDER_FILES = (
-    (REVIEW_RECORDS_NAME, "이 보고서를 만들 때 읽은 검토·북마크 기록"),
+    (REVIEW_RECORDS_NAME, "이 보고서에 제출한 항목의 검토·북마크 기록"),
     ("rapidtriage-submission-manifest.json", "제출 증거 해시 목록"),
     ("rapidtriage-submission-manifest.audit.json", "제출 증거 해시 목록을 만든 기록"),
     ("rapidtriage-run-report.md", "자동 분석 보고서"),

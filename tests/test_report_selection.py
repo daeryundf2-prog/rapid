@@ -20,3 +20,30 @@ def test_template_typo_never_enables_a_more_detailed_report():
         CaseReportCreateRequest(template="hash_only")
     with pytest.raises(ValueError):
         build_case_report_markdown(run_summary={}, case_payload={}, submission_manifest={}, metadata={"template": ""})
+
+
+def _report(*identities, template="legal-handoff"):
+    items = [
+        {
+            "bookmark_id": f"b{number}", "source_path": f"/case/{number}.txt",
+            "reference": {"command": "files", "pointer": f"/candidates/{number}"},
+            "evidence": {"scan_identity": identity, "hashes": {"sha256": str(number) * 64}},
+        }
+        for number, identity in enumerate(identities)
+    ]
+    return build_case_report_markdown(
+        run_summary={}, case_payload={"bookmarks": []}, submission_manifest={"items": items}, metadata={"template": template},
+    )
+
+
+def test_report_says_once_that_scan_time_content_is_unconfirmed():
+    doubt = "확인되지 않았습니다"
+    for template in ("legal-handoff", "korean-expert"):
+        assert _report("unverified", "unverified", "unverified", template=template).count(doubt) == 1
+
+
+def test_report_separates_another_file_time_from_changed_content():
+    time_only = _report("time-changed", "unverified")
+    assert "수정 시각이 스캔 때와 다릅니다" in time_only and "파일 변경 감지" not in time_only
+    changed = _report("changed", "unverified")
+    assert "파일 변경 감지" in changed and "수정 시각이 스캔 때와 다릅니다" not in changed

@@ -31,7 +31,6 @@ export const OUTPUTS_CHANGED_NOTICE =
 export const reviewMapKey = (runId: string | null) => ["review-map", runId] as const;
 
 /** Maps that list every mark of the run (not truncated): a row without one there has no mark. */
-const limitWarning = new Error("검토 목록의 조회 한도를 넘어 일부 표시와 메모만 확인했습니다.");
 const limitedMaps = new WeakSet<ReviewMap>();
 const completeMaps = new WeakSet<ReviewMap>();
 /** Per map: version tokens of the marks the board leaves out (cleared / assignment-only), by key. */
@@ -122,6 +121,8 @@ async function readAgainOnceConfirmed(queryClient: QueryClient, runId: string): 
 export interface ReviewMapState {
   map: ReviewMap | undefined;
   error: Error | null;
+  /** Read, but more marks exist than one answer carries. */
+  limited: boolean;
   refetch: () => void;
 }
 
@@ -167,7 +168,8 @@ export function useReviewMap(runId: string | null, enabled = true): ReviewMapSta
     query.error instanceof Error ? query.error : query.error ? new Error(String(query.error)) : null;
   return {
     map,
-    error: error ?? (map && limitedMaps.has(map) ? limitWarning : null),
+    error,
+    limited: map !== undefined && limitedMaps.has(map),
     refetch: () => {
       void query.refetch();
     },

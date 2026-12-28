@@ -7,7 +7,7 @@ from collections.abc import Mapping
 
 
 def scan_identity(row: Mapping[str, object], size: int, modified_ns: int, hashes: Mapping[str, str]) -> str:
-    """Metadata alone can disprove identity but cannot prove it."""
+    """Size or a digest can disprove identity; another modification time only leaves it open (a copy, a restore)."""
     if isinstance(row.get("size"), int) and row["size"] != size:
         return "changed"
     recorded = row.get("hashes")
@@ -32,5 +32,5 @@ def scan_identity(row: Mapping[str, object], size: int, modified_ns: int, hashes
         except (ValueError, OverflowError, OSError):
             pass
     if isinstance(epoch, (int, float)) and abs(modified_ns / 1e9 - epoch) > 0.000001:
-        return "changed"
+        return "time-changed"
     return "unverified"

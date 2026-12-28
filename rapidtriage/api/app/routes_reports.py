@@ -38,6 +38,7 @@ from ...core.case import (
 )
 from ...core.case_report import (
     REVIEW_RECORDS_NAME,
+    REVIEW_RECORDS_SCOPE,
     case_report_export_paths,
     report_templates,
     write_case_report_exports,
@@ -179,7 +180,7 @@ def _publish_report(store, run_id, request, draft, report_path: Path, actor: str
         listed, records, submission_audit, report_audit = staged[:4]
         report = listed.with_name(report_path.name)
         write_json_file(listed, draft.manifest)
-        write_json_file(records, draft.records)
+        write_json_file(records, {"scope": REVIEW_RECORDS_SCOPE, **draft.records})
         write_case_report_exports(draft.markdown, report, generated_by=actor, published_path=report_path)
         write_submission_audit(store, run_id, listed, include_all=request.include_all, max_items=request.max_items)
         write_case_report_audit(store, run_id, report, request, generated_by=actor)

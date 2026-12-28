@@ -139,6 +139,14 @@ def _imported_run_request(summary: Mapping[str, object]) -> RunRequest:
     )
 
 
+def _folder_or_none(job: RunJob) -> Path | None:
+    """The job's output folder; ``None`` when a saved path no longer resolves on this machine."""
+    try:
+        return job.output_dir()
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
 class RunJobStore:
     def __init__(self, *, max_workers: int = 2, state_path: Path | None = None) -> None:
         self._jobs: dict[str, RunJob] = {}
@@ -845,6 +853,7 @@ class RunJobStore:
             summary = execute_run_request(job.request, run_id=run_id, control_since=job.created_at)
         except Exception as exc:
             with self._lock:
+                self._give_back_folder_locked(job)
                 self._fail_locked(job, exc, step="triage")
             raise
         plan = summary.get("plan") if isinstance(summary, Mapping) else None
@@ -877,6 +886,26 @@ class RunJobStore:
         if not cancelled:
             self._run_completion_hooks(job)
         return summary
+
+    def _give_back_folder_locked(self, failed: RunJob) -> None:
+        """Serve the finished run of the folder again when ``failed`` left no summary of its own.
+
+        Its plan then says that a later run stopped in the folder, as a re-import does."""
+        target = _folder_or_none(failed)
+        if target is None:
+            return
+        finished = [
+            job for job in self._jobs.values()
+            if job.summary is not None and job.superseded_by in (None, failed.run_id)
+            and (directory := _folder_or_none(job)) is not None and _same_dir(directory, target)
+        ]
+        if not finished:
+            return
+        job = max(finished, key=lambda item: item.completed_at or "")
+        job.superseded_by = None
+        plan = unfinished_later_plan(job.summary, target)
+        if plan is not None:
+            job.summary = {**job.summary, "plan": plan}
 
     def _fail_locked(self, job: RunJob, exc: Exception, *, step: str) -> None:
         """End ``job`` as failed because of ``exc``, also when the run list cannot be saved."""
@@ -978,10 +1007,10 @@ class RunJobStore:
         for writer in sorted(jobs, key=lambda item: parse_utc(item.started_at) or earliest, reverse=True):
             if not writer.started_at or writer.origin == "imported" or writer.superseded_by:
                 continue
-            try:
-                directory = writer.output_dir()
-            except (OSError, RuntimeError, ValueError):
+            if writer.summary is None:
+                self._give_back_folder_locked(writer)
                 continue
+            directory = _folder_or_none(writer)
             if directory is not None and (newer := latest.setdefault(directory, writer)) is not writer:
                 writer.superseded_by = newer.run_id
                 changed = True

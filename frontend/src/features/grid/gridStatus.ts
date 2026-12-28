@@ -33,6 +33,11 @@ export function gridStatusLines(
   shownCount: number | null,
 ): { id: string; text: string }[] {
   const statusLines: { id: string; text: string }[] = [];
+  if (cq.reviewMapLimited)
+    statusLines.push({
+      id: "review-limit",
+      text: "검토 표시가 조회 한도를 넘어 일부 행의 판정과 메모는 보이지 않습니다.",
+    });
   if (cq.documentTimeUnknown !== undefined)
     statusLines.push({
       id: "docs-time",
