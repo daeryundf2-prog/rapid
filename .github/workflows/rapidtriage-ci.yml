@@ -2,6 +2,7 @@ name: RapidTriage CI
 
 # Actions minutes: macOS bills 10x and one hung macOS job (no timeout) used a whole month of
 # included minutes on 2026-11-30. So: pushes run only for main (PRs run via pull_request, not twice),
+# a merge with exactly the files that passed as a pull request is not checked again (job already-checked),
 # a newer push cancels the older PR run, every job has a timeout, and macOS legs run only on the
 # weekly schedule or a manual dispatch.
 on:
@@ -22,10 +23,38 @@ permissions:
   contents: read
 
 jobs:
+  already-checked:
+    # A merge whose files are exactly those of a pull request that passed every check is not checked twice.
+    # Whatever is different, unknown or could not be read leaves `result` empty, and everything below runs.
+    # The frontend checks and the native wheels run for every merge.
+    # Skipped for pull requests, the schedule and manual runs, which always run everything.
+    name: Checked before the merge
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      result: ${{ steps.compare.outputs.result }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Compare the merge with the checked commit
+        id: compare
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/already-checked.py
+
   test:
     name: Python test and release checks
+    needs: already-checked
+    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
@@ -78,17 +107,17 @@ jobs:
 
       - name: Static analysis
         run: |
-          python -m ruff check rapidtriage tests scripts
+          python -m ruff check rapidtriage tests scripts .github/scripts
           # 텍스트 파일을 encoding 없이 여는 것을 거부한다. 리눅스에서는 UTF-8 이
           # 기본이라 통과하고 윈도우에서만 cp949 로 읽혀 한글이 조용히 깨진다 —
           # 포렌식 결과가 틀리는데 예외도 경고도 없다. preview 규칙이라 따로 부른다
           # (preview 를 통째로 켜면 관련 없는 수백 건이 따라온다).
-          python -m ruff check rapidtriage tests scripts --select PLW1514 --preview
+          python -m ruff check rapidtriage tests scripts .github/scripts --select PLW1514 --preview
           # ruff 는 받는 쪽이 Path 임을 알아볼 때만 잡는다. (a / b).read_text() 처럼
           # 괄호 식 위에서 부르면 놓친다 — 윈도우 CI 를 떨어뜨린 바로 그 모양이라
           # 받는 쪽을 보지 않는 검사를 함께 둔다.
           python -m unittest tests.test_text_encoding_is_explicit
-          python -m vulture rapidtriage tests scripts --min-confidence 80
+          python -m vulture rapidtriage tests scripts .github/scripts --min-confidence 80
 
       - name: Audit Python dependencies
         # Gate: fails the job when an installed dependency has a known
@@ -120,6 +149,7 @@ jobs:
         run: python scripts/verify-release-evidence.py --release-dir release-ci --validation-dir release-validation-ci --benchmark-dir release-benchmark-ci --minimum-smoke-count 0 --output-dir release-evidence-ci
 
   frontend:
+    # Never left out: its garden checks compare with the commit before, which main and the pull request may not share.
     name: Frontend checks
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -191,6 +221,8 @@ jobs:
 
   contract-drift:
     name: Vendored contract drift check
+    needs: already-checked
+    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -207,8 +239,29 @@ jobs:
         # drift from the sha256 pinned in contracts/PIN.json.
         run: python scripts/check-contract-drift.py
 
+      - name: Name the files that this run checks
+        # A pull request is checked as merged into the main of this moment. The job already-checked compares the tree
+        # of that merge with the one that main gets later, so files that were not checked are never taken for checked.
+        id: files
+        if: github.event_name == 'pull_request'
+        run: |
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          echo "$tree" > checked-tree.txt
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the name with the run
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: checked-tree-${{ steps.files.outputs.tree }}
+          path: checked-tree.txt
+          if-no-files-found: error
+          overwrite: true
+
   rust-worker:
     name: Rust worker checks
+    needs: already-checked
+    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -255,6 +308,8 @@ jobs:
     # build the PyO3 extension per OS and require zero row differences
     # against the Python decoder.
     name: Rust EVTX engine (${{ matrix.os }})
+    needs: already-checked
+    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
@@ -306,6 +361,8 @@ jobs:
 
   rust-indicators:
     name: Rust indicator differential (${{ matrix.os }})
+    needs: already-checked
+    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
@@ -339,6 +396,8 @@ jobs:
     # PyO3 extension build, the Python-vs-Rust differential suite (zero differences required),
     # the existing registry suites re-run on the Rust engine, and a benchmark smoke.
     name: Rust registry engine (${{ matrix.os }})
+    needs: already-checked
+    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
@@ -400,6 +459,8 @@ jobs:
     # (raw everywhere, a multi-segment E01 where ewfacquire exists), the existing E01 suite on the
     # Rust engine, and a benchmark smoke.
     name: Rust E01 extract engine (${{ matrix.os }})
+    needs: already-checked
+    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
@@ -468,6 +529,8 @@ jobs:
     # failure fallback; zero differences and no panic required), the residue suites on the Rust
     # engine, and a benchmark smoke.
     name: Rust memory residue scan (${{ matrix.os }})
+    needs: already-checked
+    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
@@ -535,6 +598,8 @@ jobs:
     # difflib and the Python reference (20,000 fuzzed pairs, pairs and budget accounting, whole-stage
     # rows byte-identical), the files suite on the Rust engine, and a benchmark smoke.
     name: Rust near-duplicate text (${{ matrix.os }})
+    needs: already-checked
+    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -596,6 +661,7 @@ jobs:
     # every one must load and be the default engine (RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES=1). The
     # wheels are uploaded for `scripts/install-native-engines.py --wheel` (start-rapidtriage
     # -NativeWheel / --native-wheel) on machines without a Rust toolchain.
+    # Also on main when the other jobs are left out: the bundle takes its wheel from the run of the released commit.
     name: Native wheel (${{ matrix.os }}, Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
