@@ -10,7 +10,9 @@ from dataclasses import dataclass
 
 # WHY: PDF format: a number starts where its first digit is; trying every digit of a long run made hexadecimal data slow.
 _PDF_OBJ_START_RE = re.compile(rb"(?<!\d)(\d+)\s+(\d+)\s+obj\b")
-_PDF_OBJ_END_RE = re.compile(rb"\bendobj\b")
+# WHY: some writers put the next object number or "xref" right behind the word.
+_PDF_OBJ_END_RE = re.compile(rb"\bendobj")
+_PDF_STREAM_AND_OBJ_END_RE = re.compile(rb"\bendstream\s+endobj")
 _PDF_REF_RE = re.compile(rb"(?<!\d)(\d+)\s+(\d+)\s+R\b")
 _PDF_STREAM_SPLIT_RE = re.compile(rb"\bstream\r?\n", re.DOTALL)
 _PDF_ENDSTREAM_RE = re.compile(rb"\r?\n?endstream\s*$", re.DOTALL)
@@ -28,9 +30,10 @@ def pdf_objects(data: bytes) -> Iterator[tuple[int, int, bytes, int]]:
             if stop >= 0 and data[stop : stop + 12].lstrip().startswith(b"endstream"):
                 end = _PDF_OBJ_END_RE.search(data, stop) or end
             elif b"endstream" not in data[stream.end() : end.start()]:
-                terminator = re.search(rb"\bendstream\s+endobj\b", data[end.start() :])
-                if terminator and not _PDF_OBJ_START_RE.search(data, end.start(), end.start() + terminator.start()):
-                    end = _PDF_OBJ_END_RE.search(data, end.start() + terminator.start()) or end
+                following = _PDF_OBJ_START_RE.search(data, end.start())
+                terminator = _PDF_STREAM_AND_OBJ_END_RE.search(data, end.start(), following.start() if following else len(data))
+                if terminator:
+                    end = _PDF_OBJ_END_RE.search(data, terminator.start()) or end
         yield int(start[1]), int(start[2]), data[start.end() : end.start()], start.start()
         position = end.end()
 

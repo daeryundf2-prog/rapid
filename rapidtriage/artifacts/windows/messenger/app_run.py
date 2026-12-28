@@ -18,7 +18,7 @@ from .classify import Candidate, raw_field_sample
 from .vocabulary import FILE_URL_KEYS
 
 PARSER = "windows-messenger"
-PARSER_VERSION = "windows-messenger-v7"
+PARSER_VERSION = "windows-messenger-v8"
 # URL-like emitted fields: token query values are redacted, the raw URL's sha256 is kept beside them.
 URL_FIELDS = ("url", "leveldb_key_preview")
 

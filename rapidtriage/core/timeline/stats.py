@@ -57,6 +57,7 @@ class TimelineStats:
         self.unmapped_types: Counter[str] = Counter()
         self.excluded_types: Counter[str] = Counter()
         self.copy_time_candidates = 0
+        self.unselected_files = 0
         self.recycle_indexes_without_time = 0
         self.legacy_file_time_events = 0
         self.evidence_timezone: dict[str, object] | None = None
@@ -75,6 +76,7 @@ class TimelineStats:
             "unmapped_artifact_type_counts": dict(self.unmapped_types.most_common()),
             "excluded_artifact_type_counts": dict(self.excluded_types.most_common()),
             "acquisition_copy_time_candidates_not_emitted": self.copy_time_candidates,
+            **({"unselected_category_files_not_emitted": self.unselected_files} if self.unselected_files else {}),
             **({"recycle_indexes_without_time": self.recycle_indexes_without_time} if self.recycle_indexes_without_time else {}),
             "legacy_file_time_events": self.legacy_file_time_events,
             "label_variants_merged": sum(self.label_merges.values()),

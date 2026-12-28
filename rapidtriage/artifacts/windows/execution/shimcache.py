@@ -399,11 +399,12 @@ def decode_entry_table_cache(
         words.append((read_u32(data, at + layout.flags_at), read_u32(data, at + layout.flags_at + 4)))
     # WHY: format ambiguity: Windows 2003 stores the file size where Vista and 2008 store insertion and shim flags. Vista
     # uses the two low flag bits only, so one larger value means sizes (ShimCacheParser); all zero says neither.
+    # One entry alone can be a file of 1-3 bytes, a table of them cannot.
     if name == "nt5.2" and any(low > 3 for low, _high in words):
         profile["flag_words"] = "file-size"
         for entry, (low, high) in zip(entries, words, strict=True):
             entry["size_bytes"] = low | high << 32
-    elif name == "nt6.1" or any(high for _low, high in words):
+    elif name == "nt6.1" or any(high or (low and len(words) > 1) for low, high in words):
         profile["flag_words"] = "insertion-and-shim-flags"
         for entry, (low, _high) in zip(entries, words, strict=True):
             entry["exec_flag"] = bool(low & 0x2)

@@ -199,14 +199,17 @@ def _draw_content(
 ) -> str:
     xobjects = doc.resolve_dict(_pdf_dict_value(resources, b"XObject"))
     refs = dict(_PDF_NAMED_REF_RE.findall(xobjects))
+    drawn: set[int] = set()
 
     def draw(name: bytes) -> str:
         obj = doc.get(int(refs[name])) if name in refs else None
-        if obj is None or _pdf_dict_value(obj.dictionary, b"Subtype") != b"/Form":
+        # WHY: a watermark tile is drawn thousands of times on a page; its words are read once.
+        if obj is None or obj.number in drawn or _pdf_dict_value(obj.dictionary, b"Subtype") != b"/Form":
             return ""
         if obj.number in active or len(active) >= 5:
             unread.add(obj.number)
             return ""
+        drawn.add(obj.number)
         nested = doc.resolve_dict(_pdf_dict_value(obj.dictionary, b"Resources")) or resources
         return _draw_content(doc, [obj], nested, {**fonts, **_pdf_font_map(doc, nested)}, default_font, unread, (*active, obj.number))
 

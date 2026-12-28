@@ -165,10 +165,12 @@ def match_usbstor_to_usb(
     if len(candidates) == 1:
         usbstor_first = sorted(candidates, key=lambda entry: entry.get("usb_service", "").lower() != "usbstor")
         return usbstor_first[0], "container-id", []
-    if ambiguous:
-        return {}, "ambiguous-serial", ambiguous
-    if candidates:
-        return {}, "ambiguous-container-id", candidates
+    for rivals, method in ((ambiguous, "ambiguous-serial"), (candidates, "ambiguous-container-id")):
+        if rivals:
+            # WHY: two instances of one model leave the port and its times open, not the vendor and product.
+            models = {(entry["vid"], entry["pid"]) for entry in rivals}
+            vid, pid = models.pop() if len(models) == 1 else ("", "")
+            return ({"vid": vid, "pid": pid} if vid else {}), method, list(rivals)
     return {}, "", []
 
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ipaddress
-import json
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, MutableMapping
@@ -43,6 +42,7 @@ from .row_walk import (
     context_from_mapping,
     escape_pointer,
     iter_scalar_contexts,
+    note_long_field,
 )
 from .scanner_hits import add_ioc_scanner_hit_from_dict, iter_ioc_hit_contexts
 from .tokens import (
@@ -295,8 +295,8 @@ def add_indicator(
         return
     compact_source = {key: val for key, val in source.items() if val}
     # Keep confirmed rule ids even when the display cap drops this source.
-    if encoded := compact_source.pop("_rule_ids", ""):
-        record.setdefault("_rule_ids", set()).update(json.loads(encoded))
+    if (row := compact_source.pop("_rule_ids", None)) and (ids := row.ids(indicator_type, value)):
+        record.setdefault("_rule_ids", set()).update(ids)
     if compact_source in sources:
         return
     if len(sources) < max_sources_per_indicator:
@@ -430,9 +430,9 @@ def _iter_stream_events(
         if item is None:
             continue
         text = str(item)
-        if len(text) > MAX_SCALAR_LENGTH and rejections is not None:
-            rejections["field:too-long"] += 1
-        if text and len(text) <= MAX_SCALAR_LENGTH:
+        if len(text) > MAX_SCALAR_LENGTH:
+            note_long_field(text, rejections)
+        elif text:
             yield "scalar", f"{pointer}/{escape_pointer(str(key))}", text, context
     tag = "ioc_root" if not pointer else "ioc"
     for hit_pointer, hit in hits:

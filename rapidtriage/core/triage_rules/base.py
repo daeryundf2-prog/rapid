@@ -556,7 +556,7 @@ def evidence(**values: object) -> dict[str, object]:
 
 # --- network / mail helpers --------------------------------------------------------------
 
-_IP_PORT = re.compile(r"(?:\[([0-9a-fA-F:.]+)\](?::\d+)?|([0-9.]+):\d+)")
+_IP_PORT = re.compile(r"(?:\[([0-9a-fA-F:.%\w]+)\](?::\d+)?|((?:::ffff:)?[0-9.]+):\d*)", re.IGNORECASE)
 
 
 def clean_ip(value: object) -> str:

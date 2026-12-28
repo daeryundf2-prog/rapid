@@ -72,26 +72,30 @@ def _sql_error(exc: Exception) -> QueryError:
     return QueryError(f"검색을 실행할 수 없습니다: {text}")
 
 
-def truncated_warning(meta: Mapping[str, object], domains: Iterable[str]) -> str | None:
-    """Searchable domains with cut rows, including those that returned no hits."""
-    summary = meta.get("summary") if isinstance(meta.get("summary"), Mapping) else {}
+def truncated_warning(index: SearchIndex, prepared: Prepared) -> str | None:
+    """The shortened rows this text search could reach, whether or not it returned any."""
+    summary = index.meta.get("summary") if isinstance(index.meta.get("summary"), Mapping) else {}
     by_domain = summary.get("truncated_by_domain") if isinstance(summary.get("truncated_by_domain"), Mapping) else {}
-    wanted = set(domains) or set(by_domain)
-    hits = {str(name): int(count) for name, count in by_domain.items() if name in wanted and isinstance(count, int) and count > 0}
+    hits = Counter({str(name): count for name, count in by_domain.items() if isinstance(count, int) and count > 0})
     if not hits:
         return None
-    detail = ", ".join(f"{name} {count:,}건" for name, count in sorted(hits.items(), key=lambda item: -item[1])[:6])
-    named = summary.get("truncated_names") if isinstance(summary.get("truncated_names"), Mapping) else {}
-    names = [str(item) for domain in hits for item in named.get(domain) or ()][:CUT_ROW_NAMES]
+    rows = index.cut_rows_in_reach(prepared)
+    names: list[str] = []
+    if rows is not None:
+        hits = Counter(domain for domain, _name in rows)
+        names = list(dict.fromkeys(name for _domain, name in rows if name))[:CUT_ROW_NAMES]
+    if not hits:
+        return None
+    detail = ", ".join(f"{name} {count:,}건" for name, count in hits.most_common(6))
     listed = f". 해당 자료: {', '.join(names)}{' 등' if sum(hits.values()) > len(names) else ''}" if names else ""
     return f"색인 상한에서 본문 일부가 잘린 행이 있어 그 부분은 검색되지 않습니다({detail}){listed}"
 
 
-def _query_gaps(meta: Mapping[str, object], prepared: Prepared) -> list[str]:
+def _query_gaps(index: SearchIndex, prepared: Prepared) -> list[str]:
     domains = prepared.ctx.text_domains
-    gaps = coverage_warnings(meta, include_bodies=prepared.ctx.searches_text and (not domains or "media" in domains))
+    gaps = coverage_warnings(index.meta, include_bodies=prepared.ctx.searches_text and (not domains or "media" in domains))
     if prepared.ctx.searches_text:
-        warning = truncated_warning(meta, prepared.ctx.text_domains)
+        warning = truncated_warning(index, prepared)
         if warning:
             gaps.append(warning)
     return gaps
@@ -201,7 +205,7 @@ def _run_query(
     warnings.extend(stale_index_warnings(stale_reasons))
     warnings.extend(_shared_value_warnings(meta, ctx.text_terms))
     truncated_reason = _regex_pre_pass(index, prepared, warnings)
-    gaps = _query_gaps(meta, prepared)
+    gaps = _query_gaps(index, prepared)
     warnings.extend(message for message in gaps if message not in stale_reasons)
     connection = index.connection
     total: int | None = None
@@ -491,7 +495,7 @@ def run_count(
                     total, first, last = index.connection.execute("SELECT COALESCE(SUM(first), 0), MIN(ts), MAX(ts) FROM temp.m").fetchone()
                     item["count"] = int(total)
                     partial_review = prepared.ctx.uses_review and review_truncated is not None and review_truncated()
-                    gaps = _query_gaps(meta, prepared)
+                    gaps = _query_gaps(index, prepared)
                     prepared.ctx.warnings.extend(gaps)
                     item["count_exact"] = not (gaps or capped or prepared.regex_unchecked or prepared.regex_long_rows or partial_review)
                     if prepared.regex_unchecked:

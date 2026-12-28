@@ -129,6 +129,7 @@ CREATE INDEX IF NOT EXISTS search_doc_artifact_type ON search_doc(artifact_type)
 CREATE INDEX IF NOT EXISTS search_doc_analysis_id ON search_doc(analysis_id);
 CREATE INDEX IF NOT EXISTS search_doc_group ON search_doc(group_id);
 CREATE INDEX IF NOT EXISTS search_doc_locator ON search_doc(locator, collection, kind);
+CREATE INDEX IF NOT EXISTS search_doc_truncated ON search_doc(group_id) WHERE truncated = 1;
 CREATE INDEX IF NOT EXISTS search_field_name_value ON search_field(name, value_fold);
 CREATE INDEX IF NOT EXISTS search_field_name_int ON search_field(name, value_int);
 CREATE INDEX IF NOT EXISTS search_field_doc ON search_field(doc_id);

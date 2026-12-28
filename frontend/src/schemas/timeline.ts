@@ -71,6 +71,7 @@ excluded_artifact_type_counts?: {
 [k: string]: unknown | undefined
 }
 acquisition_copy_time_candidates_not_emitted?: number
+unselected_category_files_not_emitted?: number
 recycle_indexes_without_time?: number
 legacy_file_time_events?: number
 valid_range?: {

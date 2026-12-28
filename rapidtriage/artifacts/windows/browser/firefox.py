@@ -403,7 +403,8 @@ def extract_firefox_downloads(
         # a place's last_visit_date also moves with every later ordinary visit.
         end_ms = browser_int(payload.get("endTime"))
         candidates = [date for date in started.get(place_id, []) if end_ms is None or date // 1000 <= end_ms]
-        started_at = unix_micros_to_iso(candidates[0]) if len(candidates) == 1 else None
+        # WHY: a repeated download replaces the annotations of its place, so they belong to the last start that can precede the end.
+        started_at = unix_micros_to_iso(max(candidates)) if candidates else None
         if not started.get(place_id) and (end_ms is None or (browser_int(anchor["dateAdded"]) or 0) // 1000 <= end_ms):
             started_at = annotated_at
         downloads.append(

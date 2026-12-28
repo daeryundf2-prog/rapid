@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import json
 import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
+from typing import Protocol
 
 from ..json_stream import ARRAY_TYPES
 from .field_policy import (
@@ -16,13 +16,38 @@ from .field_policy import (
     is_provenance_leaf,
     is_provenance_subtree,
 )
+from .tokens import holds_indicator
 
 MAX_SCALAR_LENGTH = 4096
 
 
-RowRules = Callable[[Mapping[str, object]], list[str]]
+class RowRules(Protocol):
+    """Rules with conditions beside the indicator value."""
+
+    def names(self, indicator_type: str, value: str) -> bool: ...
+
+    def matching(self, row: Mapping[str, object]) -> list[str]: ...
+
+
 _ROW = re.compile(r"(?:/providers/\d+)?/(?:artifacts|candidates|results|inventory)/\d+")
 _PLAIN_TYPES = frozenset({str, int, float, bool})
+
+
+class _RowRuleIds:
+    """The conditional rules a row satisfies, worked out once and only when a rule names an indicator of the row."""
+
+    __slots__ = ("_ids", "_row", "_rules")
+
+    def __init__(self, rules: RowRules, row: Mapping[str, object]) -> None:
+        self._rules, self._row = rules, row
+        self._ids: list[str] | None = None
+
+    def ids(self, indicator_type: str, value: str) -> list[str]:
+        if not self._rules.names(indicator_type, value):
+            return []
+        if self._ids is None:
+            self._ids = self._rules.matching(self._row)
+        return self._ids
 
 
 def iter_scalar_contexts(
@@ -40,7 +65,7 @@ def iter_scalar_contexts(
         if inherited and "_rule_ids" in inherited:
             context["_rule_ids"] = inherited["_rule_ids"]
         if row_rules is not None and _ROW.fullmatch(pointer):
-            context["_rule_ids"] = json.dumps(row_rules(value))
+            context["_rule_ids"] = _RowRuleIds(row_rules, value)
         head = is_payload_head(pointer)
         for key, item in value.items():
             if item is None:
@@ -75,10 +100,15 @@ def iter_scalar_contexts(
 
 def _eligible(text: str, wanted: Callable[[str], bool] | None, rejections: Counter[str] | None) -> bool:
     if len(text) > MAX_SCALAR_LENGTH:
-        if rejections is not None:
-            rejections["field:too-long"] += 1
+        note_long_field(text, rejections)
         return False
     return bool(text) and (wanted is None or wanted(text))
+
+
+def note_long_field(text: str, rejections: Counter[str] | None) -> None:
+    """Count a field left out for its length when it holds something an indicator scan would have read."""
+    if rejections is not None and holds_indicator(text):
+        rejections["field:too-long"] += 1
 
 
 CONTEXT_KEYS: tuple[str, ...] = ("path", "source_path", "artifact_type", "kind", "event_type", "source", "parser")

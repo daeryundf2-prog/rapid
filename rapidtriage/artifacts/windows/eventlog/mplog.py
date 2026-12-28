@@ -9,6 +9,7 @@ from pathlib import Path
 from ....core.models import ArtifactRecord
 from ..._walk import sorted_evidence_files
 from .constants import (
+    MPLOG_DEFENDER_NAME_RE,
     MPLOG_FILENAME_RE,
     MPLOG_LINE_RE,
     MPLOG_PARSER_VERSION,
@@ -21,9 +22,11 @@ from .values import event_record, resolved_path_text
 def candidate_mplog_paths(root: Path) -> Iterable[Path]:
     # WHY: Support/MPLog-*.log carries scan/detection/exclusion evidence even without winevt presence.
     for path in sorted_evidence_files(root):
-        if path.parent.name.casefold() != "support" or path.parent.parent.name.casefold() != "windows defender":
+        if path.suffix.lower() != ".log" or not MPLOG_FILENAME_RE.match(path.name):
             continue
-        if path.suffix.lower() == ".log" and MPLOG_FILENAME_RE.match(path.name):
+        # WHY: another program can write an mplog-*.log; away from the Defender folder only Defender's own name form counts.
+        at_home = path.parent.name.casefold() == "support" and path.parent.parent.name.casefold() == "windows defender"
+        if at_home or MPLOG_DEFENDER_NAME_RE.match(path.name):
             yield path
 
 

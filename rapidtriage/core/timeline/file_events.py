@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import itertools
 import os
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
@@ -91,11 +90,11 @@ def iter_file_events(
     root = Path(str(payload.get("root") or ""))
     mft_path = str((root.parent if is_extraction_root(root.parent) else root) / "$MFT")
     candidates = payload.get("candidates", [])
-    inventory = payload.get("inventory") or []
-    total = len(candidates) + len(inventory)
-    seen: set[tuple[str, str, str, str]] = set()
-    for index, candidate in enumerate(itertools.chain(candidates, inventory)):
-        if index % STAGE_CHECK_EVENTS == 0 and stage_tick("타임라인 만드는 중 · 파일", index, total):
+    if stats is not None:
+        # WHY: the system and program files outside the selected categories would bury the events; the summary counts them.
+        stats.unselected_files += len(payload.get("inventory") or ())
+    for index, candidate in enumerate(candidates):
+        if index % STAGE_CHECK_EVENTS == 0 and stage_tick("타임라인 만드는 중 · 파일", index, len(candidates)):
             break
         if not isinstance(candidate, dict):
             continue
@@ -129,11 +128,6 @@ def iter_file_events(
             if normalized is None:
                 continue
             timestamp, timezone, _source_timezone = normalized
-            if inventory:
-                identity = (path, label, timestamp, timezone)
-                if index >= len(candidates) and identity in seen:
-                    continue
-                seen.add(identity)
             # WHY: FAT stores the day of the last access only; midnight here is not a recorded time.
             date_only = is_date_only(raw)
             if file_times is not None and field in {"fs_modified_at", "modified_at"}:

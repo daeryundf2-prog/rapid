@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 from collections.abc import Iterable, Iterator, Mapping
+from itertools import chain
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
@@ -48,7 +49,8 @@ class WindowsMessengerProvider:
         found_any = False
         homes = collect_user_homes(self.name, root, self._collect_user)
         if (root / "Documents" / "Zoom").is_dir() and not (root / "AppData").is_dir() and not (root / "Application Data").is_dir():
-            homes = self._collect_user(root)
+            # WHY: a data drive can hold Documents beside a Users folder; its chat logs add to those of the profiles.
+            homes = chain(homes, self._collect_user(root))
         for record in homes:
             found_any = True
             yield record

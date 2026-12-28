@@ -147,7 +147,7 @@ class DocumentFormatTests(Hunt5Case):
 
     def test_odt_text_after_an_inline_element_is_kept(self) -> None:
         write_minimal_odt(self.root / "memo.odt", "앞<text:span>계약</text:span>서를 확인<text:s/>했습니다")
-        self.assertEqual(extract_text(self.root / "memo.odt", "odt"), "앞 계약 서를 확인 했습니다")
+        self.assertEqual(extract_text(self.root / "memo.odt", "odt"), "앞계약서를 확인 했습니다")
 
 
 if __name__ == "__main__":

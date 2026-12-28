@@ -56,7 +56,9 @@ class MailHeaders:
 
     @property
     def date(self) -> dt.datetime | None:
-        return parse_mail_date(header_text(self.parsed, "Date")) or self.submitted or self.delivered
+        written = parse_mail_date(header_text(self.parsed, "Date"))
+        # WHY: a Date header without an offset is a wall clock; the stored submit time is an instant.
+        return written if written is not None and written.tzinfo is not None else self.submitted or self.delivered or written
 
 
 def mail_headers(item: StoredItem) -> MailHeaders:
@@ -79,10 +81,12 @@ def mail_headers(item: StoredItem) -> MailHeaders:
     handed_in = _address(sender_name, sender_smtp if "@" in sender_smtp else sender_address)
     from_header = header_text(parsed, "From")
     transport_sender = header_text(parsed, "Sender")
-    if from_header:
-        authors = getaddresses([from_header])
-        smtp = authors[0][1] if len(authors) == 1 else ""
-        address = ""
+    written = [found for _name, found in getaddresses([from_header]) if "@" in found]
+    if written and smtp.casefold() not in {found.casefold() for found in written}:
+        # The stored sender is somebody else than the author the header names; several authors leave it open.
+        smtp, address = written[0] if len(written) == 1 else "", ""
+    if written and transport_sender and [found.casefold() for _name, found in getaddresses([transport_sender])] == [found.casefold() for found in written]:
+        transport_sender = handed_in = ""
     people: dict[str, list[str]] = {"to": [], "cc": [], "bcc": []}
     for recipient in item.recipients:
         people[recipient.kind].append(str(recipient))

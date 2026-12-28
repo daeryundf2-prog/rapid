@@ -7,6 +7,7 @@ unknown charset; a collector turns it into a row and goes on with the next messa
 from __future__ import annotations
 
 import re
+import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import BinaryIO
@@ -19,9 +20,10 @@ MESSAGE_PARSE_ERRORS = (ValueError, LookupError, TypeError, AttributeError, Asse
 def mbox_separator(line: bytes) -> bool:
     if not line.startswith(b"From ") or not line.endswith(b"\n") or len(line) > _LINE_READ_BYTES:
         return False
-    # Accommodate a bare envelope sender as well as traditional ctime envelopes.
+    # WHY: writers date the envelope in many forms (ISO, epoch, two-digit year, none), so a sender address is enough;
+    # a sentence such as "From Monday we serve tea" names neither an address nor a clock.
     parts = line.split()
-    return len(parts) == 2 or (len(parts) == 3 and parts[1] == b"-") or bool(
+    return len(parts) == 2 or parts[1:2] == [b"-"] or b"@" in b"".join(parts[1:2]) or bool(
         re.search(rb"\b\d{1,2}:\d{2}(?::\d{2})?\b", line) and re.search(rb"\b\d{4}\b", line)
     )
 
@@ -56,7 +58,8 @@ class MboxBoundaries:
 
     def _valid_boundary(self, end: int) -> bool:
         stream = self.stream
-        if not stream.seekable() or (self.read_limit is not None and end > self.read_limit):
+        # WHY: a ZIP member seeks back by inflating it again from its start, once per message.
+        if isinstance(stream, zipfile.ZipExtFile) or not stream.seekable() or (self.read_limit is not None and end > self.read_limit):
             return False
         position = stream.tell()
         try:

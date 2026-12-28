@@ -199,7 +199,7 @@ class IndicatorTests(unittest.TestCase):
         self.assertEqual(urls[0]["count"], 2)
         rejected = payload["summary"]["rejected_token_counts"]
         self.assertEqual(rejected["url:malformed-netloc"], 1)
-        self.assertEqual(rejected["url:loopback-host"], 1)
+        self.assertEqual(rejected["url:loopback-host"], 2, "localhost and [::1]")
         self.assertEqual(url_indicator_status("https://127.0.0.1:39091:127.0.0.1/"), "malformed-netloc")
         self.assertEqual(url_indicator_status("http://[::1]:8080/y"), "loopback-host")
 

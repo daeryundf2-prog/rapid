@@ -13,6 +13,7 @@ from .constants import PROVIDER_NAME
 from .values import decode_text_auto, preview_text, source_details
 
 ZONE_IDENTIFIER_PATTERN = re.compile(r"(?i)(?P<target>.+)(?::Zone\.Identifier|\.Zone\.Identifier)$")
+ZONE_EXPORT_SUFFIX = re.compile(r"(?i)(?:%3A|[\uf022_-])?Zone\.Identifier$")
 #: ZoneId 숫자의 뜻(URLZONE_*). 숫자만 보여주면 3 이 인터넷이라는 걸 외우게 된다.
 ZONE_ID_NAMES_KO = {
     "0": "로컬 컴퓨터",
@@ -36,8 +37,9 @@ def zone_host_file_path(path: Path) -> str:
 def zone_fields_from_text(text: str) -> dict[str, str]:
     canonical = {name.casefold(): name for name in ("ZoneId", "HostUrl", "ReferrerUrl", "LastWriterPackageFamilyName", "AppZoneId")}
     fields = {}
-    active = False
-    for raw in text.lstrip("\ufeff").splitlines():
+    lines = text.lstrip("\ufeff").splitlines()
+    active = not any(line.lstrip().startswith("[") for line in lines)
+    for raw in lines:
         line = raw.strip(" \t\0")
         if line.startswith("["):
             active = line.casefold() == "[zonetransfer]"
@@ -54,10 +56,12 @@ def collect_zone_identifier_ads(root: Path) -> Iterable[ArtifactRecord]:
         if not path.is_file():
             continue
         match = ZONE_IDENTIFIER_PATTERN.match(path.name)
-        if not match:
+        text = decode_text_auto(path.read_bytes())
+        if not match and "[zonetransfer]" not in text.casefold():
             continue
-        target_name = match.group("target")
-        fields = zone_fields_from_text(decode_text_auto(path.read_bytes()))
+        # WHY: collectors that cannot write ":" export the stream under another separator (%3A, U+F022, "_" or none).
+        target_name = match.group("target") if match else ZONE_EXPORT_SUFFIX.sub("", path.name) or path.name
+        fields = zone_fields_from_text(text)
         stat_result = path.stat()
         zone_id = fields.get("ZoneId", "")
         yield ArtifactRecord(

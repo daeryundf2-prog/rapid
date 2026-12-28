@@ -67,6 +67,10 @@ class EvidenceTree:
         self._entries = lru_cache(maxsize=CACHED_FOLDERS)(_folder_entries)
         self.root = root
         self._drive = verified_drive.upper()
+        # WHY: an unreduced image extraction and a mounted volume are whole by themselves; a folder copy needs the caller's word.
+        whole = root is not None and (os.path.ismount(root) or _extraction_manifest(root) is not None)
+        if system_volume and not self._drive and whole:
+            self._drive = _windows_drive(root)
         self.unknown_ko = ""
         self.caveat_ko = ""
         self._lists_empty_folders = False
@@ -187,6 +191,24 @@ def _folder_entries(directory: str) -> _Folder | None:
         key = name.casefold()
         folded[key] = None if key in folded else entry
     return _Folder(exact, folded, complete)
+
+
+def _windows_drive(root: Path) -> str:
+    """The letter Windows of this volume ran under, from its own SOFTWARE hive (``SystemRoot`` = ``C:\\Windows``)."""
+    from .registry.hive import NativeRegistryHive
+    from .registry.mounts import find_child_case_insensitive
+    from .registry.values import registry_text
+
+    software = find_child_case_insensitive(root, "Windows", "System32", "config", "SOFTWARE")
+    hive = NativeRegistryHive.open(software) if software is not None else None
+    if hive is None:
+        return ""
+    try:
+        key = hive.open_key(r"Microsoft\Windows NT\CurrentVersion")
+        found = registry_text(hive.values_dict(key).get("SystemRoot")) if key is not None else ""
+    finally:
+        hive.close()
+    return found[:2].upper() if found[1:3] == ":\\" else ""
 
 
 def _extraction_manifest(root: Path) -> Mapping[str, object] | None:

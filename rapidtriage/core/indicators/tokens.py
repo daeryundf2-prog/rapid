@@ -26,7 +26,13 @@ HASH_RE = re.compile(r"\b(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})\b")
 
 def may_hold_indicator(text: str) -> bool:
     """False when none of the three patterns above can match ``text``."""
-    return text.count(":") >= 2 or "://" in text or text.count(".") >= 3 or (len(text) >= 32 and HASH_RE.search(text) is not None)
+    # WHY: an IPv6 address has "::" or at least six colons; a time of day has two and is in almost every row.
+    return "://" in text or "::" in text or text.count(":") >= 6 or text.count(".") >= 3 or (len(text) >= 32 and HASH_RE.search(text) is not None)
+
+
+def holds_indicator(text: str) -> bool:
+    """Whether one of the three patterns above occurs in ``text``."""
+    return may_hold_indicator(text) and any(pattern.search(text) is not None for pattern in (URL_RE, IP_RE, HASH_RE))
 
 
 # Hex blobs that are not hashes: SOCKADDR (ClientAddress/RemoteAddress),

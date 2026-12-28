@@ -42,7 +42,8 @@ def collect_print_spooler_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         if path.suffix.lower() not in {".spl", ".shd"}:
             continue
         lower = str(path.relative_to(root)).lower()
-        if "spool" not in lower and "printer" not in lower:
+        # WHY: the spool folder itself can be the evidence root.
+        if "spool" not in lower and "printer" not in lower and root.name.lower() not in {"spool", "printers"}:
             continue
         try:
             stat_result = path.stat()

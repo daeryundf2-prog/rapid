@@ -60,7 +60,7 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     keys = set(row)
     # WHY: format: a JSON log names every field of its schema on every line; a null party, conversation or URL is no evidence
     # of a message or page. In a CSV row None is a cell that a short line lacks.
-    filled = keys if path.suffix.lower() == ".csv" else {key for key, value in row.items() if value not in (None, "")}
+    filled = keys if path.suffix.lower() == ".csv" else {key for key, value in row.items() if value is not None}
     chat_context = filled.intersection(CHAT_KEYS) or _hint_has(words, ("sms", "message", "chat", "conversation", "imessage", "whatsapp"))
     if chat_context and (
         (row.get("type") == "service" and row.get("action") and row.get("id") not in (None, ""))
@@ -101,11 +101,13 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
         return "mobile-media"
     if keys.intersection(CALL_KEYS):
         return "mobile-call"
-    if _hint_has(words, ("call",)) and filled.intersection({"phone", "phonenumber", "number"}) and "type" in filled:
+    # WHY: a contact list inside an account or call folder still lists contacts.
+    listed_contacts = _hint_has(words, ("contact",))
+    if not listed_contacts and _hint_has(words, ("call",)) and filled.intersection({"phone", "phonenumber", "number"}) and "type" in filled:
         return "mobile-call"
-    if _hint_has(words, ("account", "profile", "owner", "identity")) and filled.intersection({"accountid", "userid", "profileid"}):
+    if not listed_contacts and _hint_has(words, ("account", "profile", "owner", "identity")) and filled.intersection({"accountid", "userid", "profileid"}):
         return "mobile-account"
-    if _hint_has(words, ("contact",)) and row.get("mobile") and filled.intersection({"name", "firstname", "lastname", "contactname"}):
+    if listed_contacts and row.get("mobile") and filled.intersection({"name", "firstname", "lastname", "contactname"}):
         return "mobile-contact"
     if keys.intersection(CONTACT_KEYS) and any(key in keys for key in ("phone", "phonenumber", "email", "displayname", "fullname")):
         return "mobile-contact"

@@ -161,7 +161,9 @@ def defender_policy_profile(text: str) -> dict[str, object]:
         if not stripped:
             continue
         if stripped.startswith("[") and stripped.endswith("]"):
-            current_key = stripped.strip("[]")
+            # WHY: a preference dump or script has lines such as "[2025]" or "[CmdletBinding()]"; a registry key names its hive.
+            if "\\" in stripped or stripped[1:].upper().startswith("HK"):
+                current_key = stripped.strip("[]")
             continue
         entry = defender_policy_entry_from_reg_line(stripped, current_key)
         if entry is None and not current_key:
@@ -198,7 +200,8 @@ def defender_policy_entry_from_reg_line(line: str, current_key: str) -> dict[str
         return None
     key_lower = current_key.lower()
     name = unescape_reg_string(match.group("name").strip())
-    if not re.match(r"^(?:hkey_local_machine|hklm)\\software\\(?:policies\\)?microsoft\\windows defender(?:\\|$)", key_lower):
+    # WHY: an offline SOFTWARE hive is exported under the name it was loaded as.
+    if not re.search(r"^[^\\]+\\[^\\]+\\(?:policies\\)?microsoft\\windows defender(?:\\|$)", key_lower):
         return None
     value = parse_defender_policy_value(match.group("value").strip())
     category = defender_policy_category(name, current_key, value)

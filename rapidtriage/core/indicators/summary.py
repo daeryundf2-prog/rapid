@@ -81,21 +81,35 @@ def _conditional(rule: Rule) -> bool:
                 or groups > 1 or rule.match_all)
 
 
-def _row_evaluator(rule_set: RuleSet | None) -> RowRules | None:
-    if not rule_set:
-        return None
-    # The indicator itself supplies a hash. Never open a source file while
-    # checking the other conditions of a rule against a stored row.
-    rules = tuple(replace(rule, hashes=()) for rule in rule_set.rules if _conditional(rule))
-    if not rules:
-        return None
-    evaluator = _RuleEvaluator(replace(rule_set, rules=rules))
+class _ConditionalRules:
+    """:class:`RowRules` of the rules whose other conditions a stored row must meet."""
 
-    def matches(row: Mapping[str, object]) -> list[str]:
+    def __init__(self, rule_set: RuleSet, rules: tuple[Rule, ...]) -> None:
+        self._rules = rules
+        # The indicator itself supplies a hash. Never open a source file while
+        # checking the other conditions of a rule against a stored row.
+        self._evaluator = _RuleEvaluator(replace(rule_set, rules=tuple(replace(rule, hashes=()) for rule in rules)))
+
+    def names(self, indicator_type: str, value: str) -> bool:
+        return any(_rule_names(rule, indicator_type, value.lower()) for rule in self._rules)
+
+    def matching(self, row: Mapping[str, object]) -> list[str]:
         context = context_from_artifact(row if "details" in row else {**row, "details": row})
-        return evaluator.evaluate_context(replace(context, hash_path=None))[0]
+        return self._evaluator.evaluate_context(replace(context, hash_path=None))[0]
 
-    return matches
+
+def _row_evaluator(rule_set: RuleSet | None) -> RowRules | None:
+    rules = tuple(rule for rule in rule_set.rules if _conditional(rule)) if rule_set else ()
+    return _ConditionalRules(rule_set, rules) if rules else None
+
+
+def _rule_names(rule: Rule, indicator_type: str, value: str) -> bool:
+    """Whether ``rule`` lists the lower-case indicator ``value``."""
+    return (
+        (indicator_type == "domain" and any(domain_term_matches(item, value) for item in rule.domains))
+        or (indicator_type == "url" and any(item.lower() in value for item in rule.urls))
+        or (indicator_type in {"md5", "sha1", "sha256"} and value in rule.hashes)
+    )
 
 
 def build_indicator_summary(
@@ -442,10 +456,6 @@ def match_indicator_rules(indicator: Mapping[str, object], rule_set: RuleSet | N
             continue
         if rule.hashes and (indicator_type not in {"md5", "sha1", "sha256"} or (rule.match_all and len(rule.hashes) > 1)):
             continue
-        if (
-            (indicator_type == "domain" and any(domain_term_matches(item, value) for item in rule.domains))
-            or (indicator_type == "url" and any(item.lower() in value for item in rule.urls))
-            or (indicator_type in {"md5", "sha1", "sha256"} and value in rule.hashes)
-        ):
+        if _rule_names(rule, indicator_type, value):
             matched.append(rule.id)
     return sorted(set(matched))

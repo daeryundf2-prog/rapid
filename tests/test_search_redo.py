@@ -283,7 +283,7 @@ class OutputTests(unittest.TestCase):
         rows = [
             dict(artifact_type="browser-download", details=dict(url_chain=chain, source_url=chain[0])),
             dict(artifact_type="registry-key-tree-node", details=dict(name="https://skip.test/")),
-            dict(artifact_type="chat-message", details=dict(message_text="x" * 4100)),
+            dict(artifact_type="chat-message", details=dict(message_text="x " * 2100 + "https://long.test/")),
         ]
         self.save("artifacts_test", artifacts=rows)
         records = self.run / "rows.jsonl"
@@ -295,6 +295,46 @@ class OutputTests(unittest.TestCase):
             self.assertEqual(urls, dict.fromkeys(chain, 1))
             self.assertFalse(result["summary"]["complete"])
             self.assertEqual(result["summary"]["rejected_token_counts"]["field:too-long"], 1)
+
+    def test_long_field_without_an_indicator_leaves_the_scan_complete(self):
+        self.save("artifacts_test", artifacts=[dict(artifact_type="chat-message", details=dict(message_text="plain words. " * 500))])
+        for streamed in ([], ["artifacts_test"]):
+            summary = self.indicators(streamed_outputs=streamed)["summary"]
+            self.assertTrue(summary["complete"])
+            self.assertNotIn("field:too-long", summary["rejected_token_counts"])
+
+    def test_only_searches_that_reach_a_shortened_row_are_partial(self):
+        from rapidtriage.core.search_index.engine import (
+            Budget,
+            SearchOptions,
+            run_count,
+        )
+        from rapidtriage.core.timeline import run_timeline
+        from tests.search_index_fixture import write_kind
+
+        stamp = "2025-01-15T05:00:00Z"
+        rows = [
+            dict(artifact_type="recent-shortcut", details=dict(target_path="C:/long/a.txt", note="alpha " + "filler " * 3000 + "omega", target_created_at=stamp)),
+            dict(artifact_type="recent-shortcut", details=dict(target_path="C:/short/b.txt", note="alpha", target_created_at="2025-02-15T05:00:00Z")),
+        ]
+        self.outputs["artifacts_recent-files"] = str(write_kind(self.run, "recent-files", rows))
+        self.outputs["artifacts_eventlog"] = str(write_kind(
+            self.run, "eventlog", [dict(artifact_type="eventlog-event", details=dict(event_id="1", message="alpha", timestamp=stamp))]))
+        root = self.run / "empty"
+        root.mkdir()
+        self.save("timeline", **run_timeline(root=root, artifacts_inputs=[Path(path) for path in self.outputs.values()]))
+        self.build()
+        self.assertEqual(sum(self.meta["summary"]["truncated_by_domain"].values()), 1)
+        reach = ["omega", "omega path:long", "omega time:2025-01-15", "alpha -omega", "type:eventlog-event OR omega", "type:recent-shortcut -(path:short OR omega)"]
+        apart = ["alpha type:eventlog-event", "omega time:2025-02-15", "alpha path:short", "path:short time:2025-02-15", "alpha -path:long", "type:recent-shortcut"]
+        for terms, partial in ((reach, True), (apart, False)):
+            for term in terms:
+                with self.subTest(term=term):
+                    result = self.query(term)
+                    self.assertEqual((result["truncated"], result["page"]["total_exact"]), (partial, not partial))
+                    self.assertEqual("잘린 행" in str(result["query"]["parsed"]["warnings"]), partial)
+                    counted = run_count(self.db, self.meta, [dict(q=term)], SearchOptions(), offset=0, budget=Budget(5))["items"][0]
+                    self.assertEqual(counted["count_exact"], not partial)
 
     def test_rule_must_match_one_source_even_beyond_display_cap(self):
         from rapidtriage.core.rules.model import Rule, RuleSet
@@ -359,13 +399,16 @@ class OutputTests(unittest.TestCase):
         self.assertFalse(scan["complete"])
         self.assertEqual(scan["unread_documents"], 1)
 
-    def test_inventory_time_and_duplicate_candidate(self):
+    def test_files_outside_the_selected_categories_are_counted_not_listed(self):
         from rapidtriage.core.timeline.file_events import extract_file_events
+        from rapidtriage.core.timeline.stats import TimelineStats
 
         item = dict(path="note.txt", fs_modified_at="2025-01-15T05:00:00Z")
         for candidates in ([], [item]):
-            events = extract_file_events(dict(candidates=candidates, inventory=[item]), self.run / "files.json")
-            self.assertEqual(len(events), 1)
+            stats = TimelineStats()
+            events = extract_file_events(dict(candidates=candidates, inventory=[item]), self.run / "files.json", stats=stats)
+            self.assertEqual(len(events), len(candidates))
+            self.assertEqual(stats.as_dict()["unselected_category_files_not_emitted"], 1)
 
     def test_archive_filter_uses_member_path(self):
         from zipfile import ZipFile
@@ -444,13 +487,14 @@ class OutputTests(unittest.TestCase):
         feed.write_text('["portal.test"]')
         self.assertEqual(self.indicators(ti_feeds=[feed])["summary"]["enriched_indicator_count"], 2)
 
-    def test_first_fall_back_minute_is_sixty_seconds(self):
+    def test_an_end_minute_shown_twice_keeps_both_readings_unless_an_offset_picks_one(self):
         from rapidtriage.api.app.row_conditions import parse_row_conditions
 
-        minute = "2025-11-02T01:59"
-        cond = parse_row_conditions(time_from=minute, time_to=minute, tz="America/New_York")
-        self.assertTrue(cond.matches({"timestamp": "2025-11-02T05:59:30Z"}, "timeline"))
-        self.assertFalse(cond.matches({"timestamp": "2025-11-02T06:30:00Z"}, "timeline"))
+        shown_0130_again = {"timestamp": "2025-11-02T06:30:00Z"}
+        for end, inside in (("2025-11-02T01:59", True), ("2025-11-02T01:59-04:00", False)):
+            cond = parse_row_conditions(time_from="2025-11-02T00:00", time_to=end, tz="America/New_York")
+            self.assertTrue(cond.matches({"timestamp": "2025-11-02T05:59:30Z"}, "timeline"))
+            self.assertEqual(cond.matches(shown_0130_again, "timeline"), inside)
 
     def test_member_citations_and_ids_are_distinct(self):
         from zipfile import ZipFile

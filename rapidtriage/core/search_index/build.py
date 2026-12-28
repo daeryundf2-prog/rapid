@@ -98,7 +98,6 @@ from .staleness import (
     skipped_fields_payload,
     stale_reasons,
     truncated_by_domain,
-    truncated_names,
 )
 from .textutil import format_offset
 from .writer import (
@@ -342,7 +341,6 @@ def build_search_index(
             "skipped": dict(ctx.skipped),
             "skipped_fields": skipped_fields_payload(ctx.skipped_fields),
             "truncated_by_domain": truncated_by_domain(connection),
-            "truncated_names": truncated_names(connection),
             "shared_values": ctx.shared_values,
             "tokenizer": tokenizer,
         }
@@ -534,7 +532,6 @@ def _build_incremental(
             "skipped": dict(skipped),
             "skipped_fields": skipped_fields,
             "truncated_by_domain": truncated_by_domain(connection),
-            "truncated_names": truncated_names(connection),
             "zone_undetermined_count": zone_undetermined_count(connection),
             "tokenizer": meta.get("tokenizer") or "",
         }

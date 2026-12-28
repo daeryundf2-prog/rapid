@@ -60,18 +60,6 @@ def drop_skipped_fields(total: Mapping[str, Mapping[str, int]], replaced: Mappin
 CUT_ROW_NAMES = 5
 
 
-def truncated_names(connection: sqlite3.Connection) -> dict[str, list[str]]:
-    """The first few rows cut at a cap, per domain, by the path or title a reader knows them by."""
-    names: dict[str, list[str]] = {}
-    for domain, name in connection.execute(
-        "SELECT domain, COALESCE(NULLIF(path, ''), title) FROM search_doc WHERE truncated = 1 AND doc_id = group_id"
-    ):
-        listed = names.setdefault(str(domain), [])
-        if name and len(listed) < CUT_ROW_NAMES and str(name) not in listed:
-            listed.append(str(name))
-    return names
-
-
 def truncated_by_domain(connection: sqlite3.Connection) -> dict[str, int]:
     """Primary rows cut at a cap, per domain (the query warns when matched domains have some)."""
     return {

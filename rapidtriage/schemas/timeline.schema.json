@@ -192,6 +192,9 @@
         "acquisition_copy_time_candidates_not_emitted": {
           "type": "integer"
         },
+        "unselected_category_files_not_emitted": {
+          "type": "integer"
+        },
         "recycle_indexes_without_time": {
           "type": "integer"
         },

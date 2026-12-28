@@ -204,12 +204,12 @@ class TaskMismatch(Rule):
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         if not self.files or not self.tree:
             return  # one side was not collected: no comparison
-        # A detached SOFTWARE hive has no installation prefix. Only compare
-        # its task names locally when the run contains a single installation.
-        scopes = {scope for scope, _ in (*self.tree, *self.files) if scope}
-        if len(scopes) == 1 and all(not scope for scope, _ in self.tree):
-            scope, = scopes
-            self.tree = {(scope, name): value for (_, name), value in self.tree.items()}
+        # A detached SOFTWARE hive or Tasks folder has no installation prefix. Its
+        # names belong to the installation only when the run contains a single one.
+        if len({scope for scope, _ in (*self.tree, *self.files) if scope}) <= 1:
+            self.tree = {("", name): value for (_, name), value in self.tree.items()}
+            self.files = {("", name): ref for (_, name), ref in self.files.items()}
+            self.unreadable = {("", name) for _, name in self.unreadable}
         for uri, (ref, has_sd) in self.tree.items():
             if not has_sd:
                 yield ref, RuleResult(evidence(task=uri[1]), note="TaskCache 키에 SD 값이 없음(숨김 작업 기법)")

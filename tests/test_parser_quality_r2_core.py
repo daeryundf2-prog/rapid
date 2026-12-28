@@ -404,7 +404,7 @@ class IndicatorFalsePositiveTests(unittest.TestCase):
         rejected = payload["summary"]["rejected_token_counts"]
         self.assertGreaterEqual(rejected["hash:binary-blob-field"], 5)
         self.assertGreaterEqual(rejected["url:wildcard-host"], 2)
-        self.assertEqual(rejected["domain:ip-address"], 1)
+        self.assertNotIn("domain:ip-address", rejected, "an IP host is read as an address, not tried as a domain")
         self.assertEqual(payload["summary"]["cap_policy"]["mode"], "uncapped")
 
     def test_run_and_cli_defaults_are_uncapped_and_disclosed(self) -> None:

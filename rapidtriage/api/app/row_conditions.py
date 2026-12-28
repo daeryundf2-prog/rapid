@@ -896,13 +896,9 @@ def parse_row_conditions(
             until, until_tenth = end, _tenth_microsecond(time_to) + 1
         else:
             try:
-                unit = bound_unit(time_to)
-                # Dates span a local calendar day. A selected clock unit spans
-                # elapsed time, even when the clock repeats or skips an hour.
-                if unit == dt.timedelta(days=1):
-                    until = end + unit
-                else:
-                    until = end.replace(tzinfo=dt.timezone(end.utcoffset())) + unit
+                # WHY: a minute typed without an offset names every reading of the clock that shows it; on the day the
+                # clock goes back it is shown twice, and leaving the second one out hid evidence inside the range.
+                until = end + bound_unit(time_to)
             except OverflowError:
                 until = None  # 9999-12-31: no upper bound left
     if start is not None and until is not None and (start, from_tenth) >= (until, until_tenth):

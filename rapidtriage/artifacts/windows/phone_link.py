@@ -43,7 +43,7 @@ from .._coverage import isolated_rows
 from .common import collect_user_homes, open_sqlite_snapshot
 
 PARSER = "windows-phone-link"
-PARSER_VERSION = "windows-phone-link-v2"
+PARSER_VERSION = "windows-phone-link-v3"
 SQLITE_HEADER = b"SQLite format 3\x00"
 PACKAGE_DIRS = ("Microsoft.YourPhone_8wekyb3d8bbwe",)
 MAX_DB_BYTES = 512 * 1024 * 1024
@@ -459,6 +459,12 @@ class WindowsPhoneLinkProvider:
             _rk, recipients = _pick(row, TO_ALIASES)
             _ak, address = _pick(row, ("address",))
             counterpart = _text(recipients) or (threads.get(str(thread), "") if thread is not None else "") or _text(address) or _text(sender)
+            # WHY: from_address of an outgoing row may name the other side; only a sole participant of the thread is a sender.
+            author = _text(sender)
+            if direction == "outgoing":
+                author = ""
+            elif direction == "incoming" and not author:
+                author = _text(address) or ("" if re.search(r"[,;|\n]", counterpart) else counterpart)
             _sk, status = _pick(row, STATUS_ALIASES)
             _rd, read = _pick(row, READ_ALIASES)
             details = {
@@ -469,7 +475,7 @@ class WindowsPhoneLinkProvider:
                 "thread_id": _text(thread, 120),
                 "conversation_title": threads.get(str(thread), "") if thread is not None else "",
                 "counterpart": counterpart,
-                "sender": _text(sender) or (_text(address) if direction == "incoming" else ""),
+                "sender": author,
                 "recipient": counterpart if direction == "outgoing" else "",
                 "direction": direction,
                 "direction_ko": direction_ko,

@@ -19,6 +19,9 @@ USER_ACTIVITY_KEY_PATTERNS: tuple[tuple[str, str, str], ...] = (
     ("recentdocs", "recent-document", "RecentDocs MRU"),
     ("\\currentversion\\run", "persistence", "CurrentVersion Run persistence"),
     ("\\currentversion\\runonce", "persistence", "CurrentVersion RunOnce persistence"),
+    ("\\currentversion\\runonceex", "persistence", "CurrentVersion RunOnceEx persistence"),
+    ("\\currentversion\\runservices", "persistence", "CurrentVersion RunServices persistence"),
+    ("\\currentversion\\runservicesonce", "persistence", "CurrentVersion RunServicesOnce persistence"),
     ("\\policies\\explorer\\run", "persistence", "Explorer policy Run persistence"),
     ("\\explorer\\comdlg32\\opensavepidlmru", "file-dialog-mru", "OpenSavePidlMRU file dialog history"),
     ("\\explorer\\comdlg32\\lastvisitedpidlmru", "file-dialog-mru", "LastVisitedPidlMRU file dialog history"),
@@ -40,11 +43,16 @@ ROT13_TRANS = str.maketrans(
 )
 
 
+def _names_run_key(key: str, pattern: str) -> bool:
+    # WHY: format: RunOnceEx keeps its commands one level down, in numbered sections.
+    return key.endswith(pattern) or (pattern.endswith("\\runonceex") and key.rpartition("\\")[0].endswith(pattern))
+
+
 def classify_user_activity_key(value: str) -> dict[str, str] | None:
     lowered = value.lower()
     normalized = lowered.replace("/", "\\")
     for pattern, category, label in USER_ACTIVITY_KEY_PATTERNS:
-        if category == "persistence" and not normalized.rstrip("\\").endswith(pattern):
+        if category == "persistence" and not _names_run_key(normalized.rstrip("\\"), pattern):
             continue
         if pattern in normalized and (category != "network-share" or USER_NETWORK_KEY.match(normalized)):
             return {"category": category, "label": label, "matched_pattern": pattern}

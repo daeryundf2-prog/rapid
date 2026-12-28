@@ -134,7 +134,7 @@ def mail_time_fields(row: Mapping[str, object], order: DayMonthOrder | None = No
         if value:
             fields = cloud_time_fields(value, order)
             if "timestamp_status" in fields and "timestamp_timezone" not in fields:
-                unread = unread or {"timestamp_raw": optional_text(value), **fields}
+                unread = unread or {"timestamp_raw": optional_text(value), **fields, **({} if key in MAIL_TIME_KINDS else {"date": fields["timestamp"]})}
                 continue
             if key in MAIL_TIME_KINDS:
                 fields["timestamp_kind"] = MAIL_TIME_KINDS[key]
@@ -145,7 +145,9 @@ def mail_time_fields(row: Mapping[str, object], order: DayMonthOrder | None = No
             received = cloud_time_fields(first_value(row, ("receivedDateTime",)), order)
             if received["timestamp"]:
                 fields["delivery_time"] = received["timestamp"]
-            return {"timestamp_raw": optional_text(value), **fields}
+            # WHY: the date the mail itself states stays readable beside the time taken from another column.
+            stated = {"date": unread["date"]} if unread and "date" in unread and "date" not in fields else {}
+            return {"timestamp_raw": optional_text(value), **fields, **stated}
     return unread or {"timestamp": ""}
 
 

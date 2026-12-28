@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import datetime as dt
 from collections import Counter
 from collections.abc import Mapping
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ..filetime import iso_offset_seconds
 from .times import _is_wall_clock, _is_zone_undetermined
@@ -69,6 +71,14 @@ def detect_evidence_timezone(artifact_type: str, details: Mapping[str, object]) 
     return None
 
 
+def _utc_offset(name: str, month: int) -> float | None:
+    try:
+        offset = dt.datetime(2025, month, 1, tzinfo=ZoneInfo(name)).utcoffset()
+    except (ZoneInfoNotFoundError, ValueError):
+        return None
+    return offset.total_seconds() if offset is not None else None
+
+
 def evidence_display_zone(summary: Mapping[str, object] | None) -> str | None:
     """IANA zone or fixed offset the console shows a run's times in: the evidence system's Windows zone name from the
     summary's ``disclosures.timezone.evidence_timezone`` mapped to IANA; ``None`` when the name is unknown."""
@@ -77,12 +87,19 @@ def evidence_display_zone(summary: Mapping[str, object] | None) -> str | None:
     zone = disclosure.get("evidence_timezone") if isinstance(disclosure, Mapping) else None
     if not isinstance(zone, Mapping):
         return None
+    from ...artifacts.email_pst.constants import WINDOWS_TZ_NAMES
+
     if zone.get("dynamic_daylight_time_disabled") == 1:
         offset = str(zone.get("utc_offset") or "")
         seconds = iso_offset_seconds(offset) if offset else None
         bias = zone.get("bias_minutes")
         if seconds is None and type(bias) is int:
             seconds = -60 * bias
+        # WHY: a zone without daylight saving (Asia/Seoul) is the same clock under a name an examiner can read;
+        # "Etc/GMT-9" for UTC+9 invites the wrong sign.
+        name = WINDOWS_TZ_NAMES.get(str(zone.get("name") or "").strip())
+        if name and all(_utc_offset(name, month) == seconds for month in (1, 7)):
+            return name
         # IANA Etc/GMT names use POSIX signs and whole hours only.
         if seconds is None or abs(seconds) > 14 * 3600:
             return None
@@ -90,8 +107,6 @@ def evidence_display_zone(summary: Mapping[str, object] | None) -> str | None:
             hours, minutes = divmod(abs(seconds) // 60, 60)
             return f"{'+' if seconds > 0 else '-'}{hours:02d}:{minutes:02d}"
         return f"Etc/GMT{-seconds // 3600:+d}" if seconds else "UTC"
-    from ...artifacts.email_pst.constants import WINDOWS_TZ_NAMES
-
     # WHY: the registry utc_offset is -ActiveTimeBias, the offset at acquisition including daylight saving; a
     # fixed Etc/GMT zone built from it would shift wall clocks of the other season by an hour, so only a known
     # Windows zone name maps to a display zone.

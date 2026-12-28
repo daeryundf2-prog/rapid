@@ -66,6 +66,7 @@ from ...core.filetime import (
     FILETIME_TICKS_PER_SECOND,
     FILETIME_UNIX_OFFSET_TICKS,
     event_timestamp_utc_ticks,
+    precise_time_value,
 )
 from .artifact_filter import filter_artifact_page, mark_unreadable_rows
 from .evidence_times import FILE_TIME_SORT_KEY, EvidenceFileTimes
@@ -182,6 +183,11 @@ def _is_empty(value: object) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
 
+_OFFSET_TIME_RE = re.compile(
+    r"(?:19[89]|20)\d{1,2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|1\d|2[0-8])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,7})?(?:Z|[+-](?:0\d|1[0-3]):[0-5]\d)"
+)
+
+
 def sort_value(row: Mapping[str, object], key: str) -> object:
     """Raw sort value of an (expanded) row; ``None`` when missing or empty.
 
@@ -191,6 +197,14 @@ def sort_value(row: Mapping[str, object], key: str) -> object:
     if not isinstance(details, Mapping):
         return None
     if key == "timestamp":
+        for name in TIME_KEYS:
+            value = details.get(name)
+            if _is_empty(value) or isinstance(value, (Mapping, list)):
+                continue
+            # WHY: almost every stored time names its own offset; only the others need the listing's zone rules.
+            if isinstance(value, str) and _OFFSET_TIME_RE.fullmatch(value):
+                return precise_time_value(details, name, value)
+            break
         from .row_conditions import artifact_sort_time
 
         return artifact_sort_time(row)

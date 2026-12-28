@@ -41,6 +41,7 @@ REGEX_FETCH = 16  # WHY: a document row holds its whole evidence text, up to 50 
 REGEX_CHECK_ROWS = 64
 UNDECIDED_COUNT_MAX = 10_000
 UNDECIDED_COUNT_SECONDS = 0.5
+CUT_ROWS_SECONDS = 1.0
 
 
 @dataclass
@@ -52,6 +53,8 @@ class Prepared:
     ctx: CompileContext
     row_where: str | None = None
     row_params: list[object] = field(default_factory=list)
+    reach_where: str = ""
+    reach_params: list[object] = field(default_factory=list)
     regex_spans: dict[str, dict[int, tuple[int, int]]] = field(default_factory=dict)
     regex_unchecked: int = 0
     regex_long_rows: int = 0
@@ -230,6 +233,10 @@ class SearchIndex:
         for sql in hidden:
             where = f"({where}) AND NOT ({sql})"
         prepared = Prepared(where=where, params=params, ctx=ctx)
+        if ctx.searches_text:
+            prepared.reach_where, prepared.reach_params = Compiler(ctx, mode="reach").compile(parsed.root)
+            for sql in hidden:
+                prepared.reach_where = f"({prepared.reach_where}) AND NOT ({sql})"
         if row_mode and not ctx.regex_jobs:
             row_compiler = Compiler(ctx, mode="row")
             row_where, row_params = row_compiler.compile(parsed.root)
@@ -296,6 +303,27 @@ class SearchIndex:
                 cursor.close()
                 if found:
                     self.connection.executemany(f"INSERT OR IGNORE INTO temp.{job.table} VALUES (?, ?, ?)", found)
+
+    def cut_rows_in_reach(self, prepared: Prepared) -> list[tuple[str, str]] | None:
+        """``(domain, path or title)`` of the shortened rows the other conditions of a text search let through.
+
+        ``None``: not known within its own short time (an index of an earlier build has no list of its shortened rows)."""
+        search, self.budget = self.budget, Budget(CUT_ROWS_SECONDS, self.budget.cancel_event)
+        try:
+            return [
+                (str(domain), str(name or ""))
+                for domain, name in self.connection.execute(
+                    "SELECT p.domain, COALESCE(NULLIF(p.path, ''), p.title) FROM search_doc p WHERE p.truncated = 1 AND p.doc_id = p.group_id "
+                    f"AND EXISTS (SELECT 1 FROM search_doc d WHERE d.group_id = p.doc_id AND ({prepared.reach_where}))",
+                    prepared.reach_params,
+                )
+            ]
+        except sqlite3.OperationalError:
+            if not self.budget.expired():
+                raise
+            return None
+        finally:
+            self.budget = search
 
     def _row_name(self, doc_id: int) -> str:
         path, title = self.connection.execute("SELECT path, title FROM search_doc WHERE doc_id = ?", (doc_id,)).fetchone()

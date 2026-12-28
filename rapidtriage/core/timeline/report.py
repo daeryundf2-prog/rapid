@@ -74,7 +74,8 @@ def _report_lines(payload: Mapping[str, object]) -> Iterator[str]:
         ),
         f"- 파일 시각 출처: {label(TIME_ORIGIN_LABELS, summary.get('file_time_origin') or 'unknown')}",
         "- 취득 사본 시각(호스트 mtime/ctime/atime)은 증거 시각이 아니므로 이벤트로 넣지 않았습니다"
-        f" (사본 시각만 있는 파일 후보 {summary.get('acquisition_copy_time_candidates_not_emitted', 0)}건).",
+        f" (사본 시각만 있는 파일 후보 {summary.get('acquisition_copy_time_candidates_not_emitted', 0)}건,"
+        f" 선택하지 않은 범주라 시각을 싣지 않은 파일 {summary.get('unselected_category_files_not_emitted', 0)}건).",
         f"- 범위 밖 시각 제외: {summary.get('out_of_range_excluded_count', 0)}건 (1980-01-01 이전, DOS 0 시각, "
         f"{_valid_range_max_text(summary)} 이후)",
         f"- 해석 불가 시각: {summary.get('unparseable_timestamp_count', 0)}건",

@@ -155,7 +155,10 @@ def after_hours_sql(column: str, offset: str) -> str:
 
 
 class Compiler:
-    """``mode="set"`` for the whole index, ``mode="row"`` for checking known candidates."""
+    """``mode="set"`` for the whole index, ``mode="row"`` for checking known candidates.
+
+    ``mode="reach"`` takes every text condition as undecided: the rows it keeps are those a text search could still
+    return if the part of their text that was cut at a cap held what is asked."""
 
     def __init__(self, ctx: CompileContext, *, mode: str = "set") -> None:
         self.ctx = ctx
@@ -307,6 +310,8 @@ class Compiler:
         value = term.value
         if name in {"kw", "word", "re", "near"} or name.startswith("data."):
             self.ctx.searches_text = True
+            if self.mode == "reach":
+                return ("0" if negated else "1"), []
         if name in {"kw", "word", "re", "near"}:
             return self.text_term(term, value, negated, top)
         if name.startswith("data."):

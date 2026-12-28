@@ -288,7 +288,7 @@ def parse_wifi_profile(path: Path) -> dict[str, object]:
                     decoded = bytes.fromhex(raw).decode("utf-8")
                 except ValueError:
                     pass
-            networks.append({"name": name, "hex": raw, "ssid": decoded or (name if not raw else ""),
+            networks.append({"name": name, "hex": raw, "ssid": decoded or name,
                              "needs_review": bool(raw and (not decoded or (name and name != decoded)))})
     first = networks[0] if networks else {}
     key_material = text("MSM/security/sharedKey/keyMaterial")
@@ -452,7 +452,8 @@ def parse_firewall_log(path: Path) -> Iterable[dict[str, str]]:
             if not line or line.startswith("#"):
                 continue
             values = line.split()
-            if len(fields) != len(values) or len(set(fields)) != len(fields) or "action" not in fields:
+            # WHY: a Windows upgrade appends its new last column (pid) under the header the older version wrote.
+            if not 0 < len(fields) <= len(values) or len(set(fields)) != len(fields) or "action" not in fields:
                 yield {"parse_error": "missing or inconsistent #Fields", "line_number": str(number)}
                 continue
-            yield {**dict(zip(fields, values, strict=True)), "line_number": str(number)}
+            yield {**dict(zip(fields, values, strict=False)), "line_number": str(number)}

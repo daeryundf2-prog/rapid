@@ -228,7 +228,7 @@ def android_app_data_category(path: Path) -> str:
         return "database"
     if any(token in lowered for token in ("shared_prefs", ".xml", ".json", ".plist")):
         return "configuration"
-    if any(part.casefold() in {"cache", "tmp", "code_cache", "caches"} for part in path.parts[:-1]):
+    if any(part.casefold() in {"tmp", "caches"} or part.casefold().endswith("cache") for part in path.parts[:-1]):
         return "cache"
     if any(token in lowered for token in ("media", "image", "video", "audio", ".jpg", ".png", ".mp4", ".m4a")):
         return "media"

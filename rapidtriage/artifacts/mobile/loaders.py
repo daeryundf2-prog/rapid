@@ -12,6 +12,7 @@ from ...core.evidence_json import evidence_json
 from .._export_rows import DAMAGED_TEXT_ERRORS, export_text_reading
 from .._json_prefix import CUT_MARK, json_until_break
 from .._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS
+from .constants import CHAT_KEYS, MESSAGE_ID_KEYS
 from .detect import (
     ACCOUNT_SECTION,
     EXPORT_SECTION_KEY,
@@ -170,6 +171,18 @@ def flatten_mapping(value: Mapping[str, object], *, prefix: str = "") -> dict[st
     return flattened
 
 
+
+# A message object that stands alone names one of these.
+MESSAGE_IDENTITY_KEYS = (
+    *MESSAGE_ID_KEYS, *sorted(CHAT_KEYS), "sender", "from", "fromphone", "author", "recipient", "to", "tophone",
+    "address", "phone", "phonenumber", "number", "direction",
+)
+
+
 def looks_like_row(value: Mapping[str, object], hint: Path = Path()) -> bool:
     normalized = normalize_keys(value)
-    return bool(detect_artifact_type(normalized, hint))
+    artifact_type = detect_artifact_type(normalized, hint)
+    # WHY: a settings or manifest object in a chat folder also has a text and a date; a message names a party, a chat or itself.
+    if artifact_type == "mobile-message" and not detect_artifact_type(normalized, Path()):
+        return any(normalized.get(key) not in (None, "") for key in MESSAGE_IDENTITY_KEYS)
+    return bool(artifact_type)

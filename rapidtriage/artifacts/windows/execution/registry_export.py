@@ -183,7 +183,8 @@ def execution_key_type(key: str) -> tuple[str, str]:
         return "shimcache-entry", "program-presence-not-proof-of-execution"
     if re.search(r"(?:^|\\)software\\microsoft\\windows\\currentversion\\explorer\\userassist(?:\\|$)", lowered_key):
         return "userassist-entry", "user-execution-indicator"
-    if re.fullmatch(r"(?:hkey_local_machine|hklm)\\system\\(?:currentcontrolset|controlset\d+)\\services\\(?:bam|dam)\\(?:state\\)?usersettings\\s-1(?:-\d+)+", lowered_key):
+    # WHY: an offline SYSTEM hive is exported under the name it was loaded as (HKLM\OFFLINE_SYSTEM\ControlSet001\...).
+    if re.search(r"(?:^|\\)(?:currentcontrolset|controlset\d+)\\services\\(?:bam|dam)\\(?:state\\)?usersettings\\s-1(?:-\d+)+$", lowered_key):
         return "bam-entry", "execution-indicator"
     return "", ""
 
@@ -490,13 +491,15 @@ def execution_artifact_metadata(artifact_type: str) -> dict[str, object]:
 def extract_execution_fields(artifact_type: str, key: str, values: Mapping[str, str]) -> dict[str, object]:
     lowered = {normalize_key(name): value for name, value in values.items()}
     if artifact_type == "amcache-entry":
+        # WHY: format: a Root\\File row of Windows 7/8 numbers its values: 15 is the full path, 101 the FileId.
+        legacy_path, legacy_sha1 = (("15",), ("101",)) if "\\root\\file\\" in key.lower() else ((), ())
         return {
             "executable_path": str(
-                first_value(lowered, "lowercaselongpath", "path", "fullpath", "filepath", "filename") or ""
+                first_value(lowered, "lowercaselongpath", "path", "fullpath", "filepath", "filename", *legacy_path) or ""
             ),
             "program_name": str(first_value(lowered, "name", "programname", "filename") or display_name_for_execution_key(key)),
             "publisher": str(first_value(lowered, "publisher", "companyname", "company") or ""),
-            "sha1": amcache_file_id_sha1(str(lowered.get("fileid") or lowered.get("sha1") or "")),
+            "sha1": amcache_file_id_sha1(str(first_value(lowered, "fileid", "sha1", *legacy_sha1) or "")),
             "file_description": str(first_value(lowered, "filedescription", "description") or ""),
             "product_name": str(first_value(lowered, "productname", "product") or ""),
         }
@@ -579,6 +582,10 @@ def bam_value_timestamp(value: str) -> str:
         return filetime_to_iso_ticks(value)
     if isinstance(value, RegistryBinary) and len(value) >= 16:
         return filetime_to_iso_ticks(int.from_bytes(bytes.fromhex(value[:16]), "little"))
+    # WHY: an export cut inside the value still holds the whole FILETIME when its first 8 octets are complete.
+    cut = re.match(r"hex:\s*((?:[0-9a-f]{2},\s*){8})", value, re.IGNORECASE)
+    if cut:
+        return filetime_to_iso_ticks(int.from_bytes(bytes.fromhex(cut[1].replace(",", " ")), "little"))
     return ""
 
 

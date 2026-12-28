@@ -247,9 +247,12 @@ class CrossMatch(Rule):
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         linked: set[str] = set()
         for ref, vsn, target in self.shortcuts:
-            if len(self.usb_vsns.get(vsn, ())) == 1:
+            # An event without a serial number contradicts no device.
+            serials = self.usb_vsns.get(vsn, set())
+            serials = serials - {""} or serials
+            if len(serials) == 1:
                 linked.add(vsn)
-                yield ref, RuleResult(evidence(volume_serial=vsn, usb_serial=next(iter(self.usb_vsns[vsn])), target=target))
+                yield ref, RuleResult(evidence(volume_serial=vsn, usb_serial=next(iter(serials)), target=target))
         for ref, serial, name in self.devices:
             vsns = sorted(self.serial_vsns.get(serial, set()) & linked)
             if vsns:

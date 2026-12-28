@@ -148,10 +148,10 @@ def build_logon_session_records(root: Path, records: Sequence[ArtifactRecord]) -
         # A missing domain does not contradict the only observed domain. With
         # multiple domains, keep unqualified events separate from all of them.
         buckets: dict[str, tuple[list[_LogonSessionEntry], list[_LogonSessionEntry]]] = {}
+        spellings = {str(entry[0]["target_domain_name"]).casefold() for entry in (*events, *candidates)}
         for index, entries in enumerate((events, candidates)):
             for entry in entries:
-                name = str(entry[0]["target_domain_name"])
-                domain = name.casefold() if name != "-" else ""
+                domain = _account_domain(str(entry[0]["target_domain_name"]).casefold(), spellings)
                 buckets.setdefault(domain, ([], []))[index].append(entry)
         if len(buckets.keys() - {""}) <= 1:
             add_sessions(key, key_basis, events, candidates, "")
@@ -159,6 +159,14 @@ def build_logon_session_records(root: Path, records: Sequence[ArtifactRecord]) -
             for domain, (active, recovered) in buckets.items():
                 add_sessions(key, key_basis, active, recovered, domain)
     return session_records
+
+
+def _account_domain(name: str, spellings: set[str]) -> str:
+    """One name per domain: a Kerberos logon records the DNS name (``CORP.LOCAL``), its logoff the NetBIOS name (``CORP``)."""
+    if name in {"-", "microsoftaccount"}:
+        return ""
+    labels = name.split(".")
+    return next((label for label in labels if label in spellings), labels[0])
 
 
 def _is_second_copy(details: Mapping[str, object], counted: set[tuple[str, str, str, int]]) -> bool:

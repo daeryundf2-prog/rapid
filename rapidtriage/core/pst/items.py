@@ -355,7 +355,12 @@ class PstItem(StoredItem):
 
 
 _INVISIBLE = re.compile(r"<(script|style|title)\b.*?</\1\s*>|<!--.*?-->", re.IGNORECASE | re.DOTALL)
-_LINE_ENDS = re.compile(r"<(?:br|/?(?:p|div|tr|li|h[1-6]|section|blockquote|ul|ol|table))\b[^>]*>", re.IGNORECASE)
+_LINE_ENDS = re.compile(
+    r"<(?:[bh]r|/?(?:p|div|tr|li|h[1-6]|section|blockquote|ul|ol|dl|dt|dd|table|caption|thead|tbody|tfoot|pre|address|article|aside|center"
+    r"|header|footer|main|nav|figure|figcaption|form|fieldset|legend|option|details|summary))\b[^>]*>",
+    re.IGNORECASE,
+)
+_CELLS = re.compile(r"</?t[dh]\b[^>]*>", re.IGNORECASE)
 # WHY: the HTML specification (13.2.5.6, tag open state) starts a tag only at a letter, "/", "!" or "?"; any other "<" is text.
 _TAGS = re.compile(r"<(?=[A-Za-z/!?])[^>]*>")
 
@@ -366,5 +371,5 @@ def html_text(content: str) -> str:
         return ""
     text = _INVISIBLE.sub("", content)
     text = _LINE_ENDS.sub("\n", " ".join(text.split()))
-    lines = (" ".join(line.split()) for line in html.unescape(_TAGS.sub("", re.sub(r"</t[dh]\s*>", " ", text, flags=re.IGNORECASE))).splitlines())
+    lines = (" ".join(line.split()) for line in html.unescape(_TAGS.sub("", _CELLS.sub(" ", text))).splitlines())
     return "\n".join(line for line in lines if line)
