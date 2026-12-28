@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections.abc import Mapping, Sequence
 
 from ....core.evidence_json import decimal_number
@@ -41,7 +42,9 @@ AMCACHE_PARTIAL_SHA1_NOTE = "파일 앞 31,457,280바이트의 SHA-1입니다. �
 
 def amcache_file_id_sha1(file_id: str) -> str:
     """SHA-1 of a ``FileId`` (``0000`` + 40 hexadecimal digits, or the bare digits)."""
-    if len(file_id) == 44 and file_id.startswith("0000"):
+    if not re.fullmatch(r"(?:0000)?[0-9A-Fa-f]{40}", file_id):
+        return ""
+    if len(file_id) == 44:
         return file_id[4:].lower()
     return file_id.lower() if len(file_id) == 40 else ""
 
@@ -139,7 +142,7 @@ def amcache_inventory_fields(section: str, key_name: str, values: Mapping[str, s
             "driver_signed": get("DriverSigned") == "1",
             "driver_in_box": get("DriverInBox") == "1",
             "driver_is_kernel_mode": get("DriverIsKernelMode") == "1",
-            "sha1": get("DriverId")[4:].lower() if len(get("DriverId")) == 44 else "",
+            "sha1": amcache_file_id_sha1(get("DriverId")),
             "driver_last_write_time": amcache_us_datetime_iso(get("DriverLastWriteTime")),
             "driver_link_time": link_time,
         }

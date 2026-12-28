@@ -65,7 +65,6 @@ from .values import (
     RegistryQword,
     display_name_for_execution_key,
     execution_device_path,
-    first_hash_value,
     looks_like_executable_path,
     parse_timestamp_value,
     without_userassist_event,
@@ -300,6 +299,8 @@ def build_execution_registry_record(
     source_path = str(path.resolve())
     execution_fields = extract_execution_fields(artifact_type, key, decoded_values)
     executable_path = program or str(execution_fields.get("executable_path") or "") or extract_executable_path(key, decoded_values)
+    if artifact_type == "amcache-entry":
+        executable_path = str(execution_fields.get("executable_path") or "")
     if artifact_type == "userassist-entry":
         executable_path = without_userassist_event(executable_path)
     device_path = execution_device_path(executable_path)
@@ -495,7 +496,7 @@ def extract_execution_fields(artifact_type: str, key: str, values: Mapping[str, 
             ),
             "program_name": str(first_value(lowered, "name", "programname", "filename") or display_name_for_execution_key(key)),
             "publisher": str(first_value(lowered, "publisher", "companyname", "company") or ""),
-            "sha1": amcache_file_id_sha1(str(lowered.get("fileid") or "")) or first_hash_value(values, 40),
+            "sha1": amcache_file_id_sha1(str(lowered.get("fileid") or lowered.get("sha1") or "")),
             "file_description": str(first_value(lowered, "filedescription", "description") or ""),
             "product_name": str(first_value(lowered, "productname", "product") or ""),
         }
