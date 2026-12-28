@@ -10,7 +10,7 @@ from ....core.models import ArtifactRecord
 from ..._walk import iter_evidence_paths
 from ..common import isoformat_from_timestamp
 from .constants import PROVIDER_NAME
-from .values import parse_key_value_file, preview_text, source_details
+from .values import decode_text_auto, preview_text, source_details
 
 ZONE_IDENTIFIER_PATTERN = re.compile(r"(?i)(?P<target>.+)(?::Zone\.Identifier|\.Zone\.Identifier)$")
 #: ZoneId 숫자의 뜻(URLZONE_*). 숫자만 보여주면 3 이 인터넷이라는 걸 외우게 된다.
@@ -33,13 +33,31 @@ def zone_host_file_path(path: Path) -> str:
     return text
 
 
+def zone_fields_from_text(text: str) -> dict[str, str]:
+    canonical = {name.casefold(): name for name in ("ZoneId", "HostUrl", "ReferrerUrl", "LastWriterPackageFamilyName", "AppZoneId")}
+    fields = {}
+    active = False
+    for raw in text.lstrip("\ufeff").splitlines():
+        line = raw.strip(" \t\0")
+        if line.startswith("["):
+            active = line.casefold() == "[zonetransfer]"
+        elif active and "=" in line and not line.startswith((";", "#")):
+            key, value = line.split("=", 1)
+            key = key.strip()
+            if key:
+                fields[canonical.get(key.casefold(), key)] = value.strip(" \t\0")
+    return fields
+
+
 def collect_zone_identifier_ads(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted(iter_evidence_paths(root, "*Zone.Identifier"), key=lambda item: str(item).lower()):
         if not path.is_file():
             continue
         match = ZONE_IDENTIFIER_PATTERN.match(path.name)
-        target_name = match.group("target") if match else path.name
-        fields = parse_key_value_file(path)
+        if not match:
+            continue
+        target_name = match.group("target")
+        fields = zone_fields_from_text(decode_text_auto(path.read_bytes()))
         stat_result = path.stat()
         zone_id = fields.get("ZoneId", "")
         yield ArtifactRecord(

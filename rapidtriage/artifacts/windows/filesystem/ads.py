@@ -254,6 +254,7 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             "source_size": int(row.get("size") or 0),
             "listing_size": row.get("listing_size"),
             "content_status": status,
+            "scan_truncated": int(row.get("size") or 0) > len(blob),
             "parser_error": status != "recovered",
             "mft_ref": row.get("inode"),
             "attribute_type": row.get("attr_type"),
@@ -446,6 +447,7 @@ def _live_stream_record(host_path: Path, stream_name: str, length: int) -> Artif
     if stream_name.casefold() == "zone.identifier":
         record.artifact_type = "zone-identifier"
         record.details.update(parser="windows-zone-identifier", target_name=host_path.name)
+    record.details["scan_truncated"] = length > len(content)
     record.details["host_is_directory"] = host_path.is_dir()
     return record
 
@@ -472,16 +474,12 @@ def parse_ads_export_name(name: str) -> dict[str, str] | None:
 
 
 def parse_ads_zone_identifier_fields(blob: bytes) -> dict[str, str]:
+    from ..system.zone_identifier import zone_fields_from_text
+
     text = decode_ads_text(blob)
-    fields: dict[str, str] = {}
-    for line in text.splitlines():
-        if "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        cleaned_key = key.strip()
-        if cleaned_key:
-            fields[cleaned_key] = value.strip()
-    return fields
+    if len(blob) >= ADS_PREFIX_SCAN_LIMIT and not text.endswith(("\r", "\n")):
+        text = text[:max(text.rfind("\r"), text.rfind("\n")) + 1]
+    return zone_fields_from_text(text)
 
 
 def decode_ads_text(blob: bytes) -> str:
