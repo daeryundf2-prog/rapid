@@ -9,9 +9,10 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.evidence_json import decimal_number
 from ....core.models import ArtifactRecord
-from ..._walk import iter_evidence_paths
 from ..._shared import unreadable_source_record
+from ..._walk import iter_evidence_paths
 from ..common import isoformat_from_timestamp
+from ..registry.values import filetime_to_iso_ticks
 from .constants import (
     PROVIDER_NAME,
     WER_REPORT_GRADE_BLOCKERS,
@@ -127,7 +128,6 @@ def normalized_wer_report(
         "application_name": app_name,
         "application_path": first_field(fields, "ApplicationPath", "AppPath"),
         "target_app_id": first_field(fields, "TargetAppId"),
-        "cab_id": first_field(fields, "CabId"),
         "fault_module_name": module_name,
         "fault_module_path": first_field(fields, "FaultModulePath", "ModulePath"),
         "exception_code": exception_code,
@@ -210,12 +210,11 @@ def wer_time_to_iso(value: str) -> str:
         except ValueError:
             return ""
         if number > 10_000_000_000:
-            try:
-                base = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
-                return (base + dt.timedelta(microseconds=number // 10)).isoformat()
-            except (OverflowError, ValueError):
-                return ""
+            stamp = filetime_to_iso_ticks(number)
+            return stamp if number % 10 or "." not in stamp else stamp[:-7] + stamp[-6:]
         return isoformat_from_timestamp(number) or ""
+    if len(cleaned) == 10:
+        return ""
     try:
         parsed = dt.datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
     except ValueError:
