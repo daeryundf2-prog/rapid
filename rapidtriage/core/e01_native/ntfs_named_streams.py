@@ -80,7 +80,14 @@ def recover_named_streams(
     except (NativeImageError, OSError) as exc:
         warnings.append(f"$MFT를 끝까지 읽지 못해 대체 스트림이 빠졌을 수 있습니다({exc}).")
     streams = sorted(found, key=lambda item: (item[1].casefold() != ZONE_IDENTIFIER, item))
-    rows = [row for item in streams[:max_streams] if (row := _recover(volume, stage, item, max_stream_bytes)) is not None]
+    rows = []
+    addresses: set[tuple[int, int]] = set()
+    for index, item in enumerate(streams[:max_streams]):
+        address = item[0], item[2]
+        suffix = f"-{index}" if address in addresses else ""
+        addresses.add(address)
+        if (row := _recover(volume, stage, item, max_stream_bytes, suffix)) is not None:
+            rows.append(row)
     unread = sum(1 for row in rows if row["status"] == "read-failed")
     cut = sum(1 for row in rows if row["status"] == SIZE_MISMATCH_STATUS)
     oversized = sum(1 for row in rows if row["status"] == "skipped-size-cap")
@@ -110,7 +117,7 @@ def recover_named_streams(
 
 
 def _recover(
-    volume: NtfsMetadataStreams, stage: Path, item: tuple[int, str, int], max_stream_bytes: int
+    volume: NtfsMetadataStreams, stage: Path, item: tuple[int, str, int], max_stream_bytes: int, suffix: str = ""
 ) -> dict[str, object] | None:
     """The map row of one stream; ``None`` for the volume's own files below ``$Extend``."""
     number, name, attribute_id = item
@@ -126,7 +133,7 @@ def _recover(
         "timestamps": {},
         "recovered_path": None,
     }
-    target = stage / ADS_DIR_NAME / f"{number}-{_ATTR_DATA}-{attribute_id}.bin"
+    target = stage / ADS_DIR_NAME / f"{number}-{_ATTR_DATA}-{attribute_id}{suffix}.bin"
     try:
         attributes = volume.record(number)
         path = volume.path_of(attributes)
