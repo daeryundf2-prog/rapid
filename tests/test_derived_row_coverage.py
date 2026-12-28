@@ -1,0 +1,22 @@
+import json
+
+from rapidtriage.core.derived.engine import TriageInputs, run_derived
+
+
+def _people(tmp_path, messages):
+    source = tmp_path / "rows.jsonl"
+    source.write_text("\n".join(
+        json.dumps(dict(artifact_type="email-message", details=message)) if message else "{" for message in messages
+    ) + "\n")
+    summary = run_derived(
+        TriageInputs(tmp_path, analyses=[("a", "email", source, len(messages))]), tmp_path, source_label="synthetic"
+    )
+    return summary, [json.loads(line) for line in (tmp_path / "people.jsonl").read_text().splitlines()]
+
+
+def test_malformed_middle_row_does_not_hide_the_gap_or_renumber_survivors(tmp_path):
+    summary, rows = _people(tmp_path, [{"to": "a@example.org"}, None, {"to": "b@example.org"}])
+    assert summary["status"] == "partial"
+    assert summary["coverage"]["sources"]["analysis:a"] == {"expected": 3, "reached": 3, "error": True}
+    assert {row["normalized"] for row in rows} == {"a@example.org", "b@example.org"}
+    assert {row["samples"][0]["record_index"] for row in rows} == {0, 2}

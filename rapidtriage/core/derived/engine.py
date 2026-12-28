@@ -585,6 +585,11 @@ def run_derived(
         failed = False
         try:
             for index, row in source.rows():
+                if row is None:
+                    failed = True
+                    error = errors.setdefault(f"source:{source.kind}", {"count": 0, "message": f"읽기 실패: 행 {index}"})
+                    error["count"] = int(error["count"]) + 1
+                    continue
                 count += 1
                 reached = max(reached, index + 1)
                 if count % CANCEL_CHECK_EVERY == 0:

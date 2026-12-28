@@ -105,7 +105,7 @@ class RowSource:
     kind: str
     collection: str
     source_kind: str
-    rows: Callable[[], Iterable[tuple[int, Mapping[str, object]]]]
+    rows: Callable[[], Iterable[tuple[int, Mapping[str, object] | None]]]
     total: int | None = None
     types: frozenset[str] | None = None
 
@@ -433,7 +433,7 @@ def _row_sources(inputs: TriageInputs, files: FilesOutput, load_errors: dict[str
             )
     for analysis_id, analysis_kind, rows_path, row_count in inputs.analyses:
         def analysis_rows(rows_path: Path = rows_path, row_count: int = row_count):
-            return ((index, row) for index, row in iter_jsonl_rows(rows_path, limit=row_count) if row is not None)
+            return iter_jsonl_rows(rows_path, limit=row_count)
 
         sources.append(RowSource(f"analysis:{analysis_id}", "analysis", analysis_kind, analysis_rows, row_count))
     return sources
@@ -573,6 +573,11 @@ def run_triage_flags(
         failed = False
         try:
             for index, row in source.rows():
+                if row is None:
+                    failed = True
+                    error = errors.setdefault(f"source:{source.kind}", {"count": 0, "message": f"읽기 실패: 행 {index}"})
+                    error["count"] = int(error["count"]) + 1
+                    continue
                 count += 1
                 reached = max(reached, index + 1)
                 if count % CANCEL_CHECK_EVERY == 0:
