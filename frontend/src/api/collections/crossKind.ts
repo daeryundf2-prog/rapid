@@ -15,6 +15,7 @@ import { asNumber, asRows, enc, now, type RawPage, type RawRow, timeUndecided } 
 
 /** `cross_kind` block of a typed request over 0 / 2+ kinds (cursor paging, `after=`). */
 interface CrossKindBlock {
+  missing_kinds?: unknown;
   kinds?: unknown;
   order?: unknown;
   record_count?: unknown;
@@ -28,6 +29,10 @@ interface CrossKindBlock {
   /** WHY: recorded evidence rows the result files no longer give, counted from the first page on. */
   unreadable_rows?: unknown;
   time_undecided_rows?: unknown;
+}
+
+function missingKinds(cross: CrossKindBlock): boolean {
+  return Array.isArray(cross.missing_kinds) && cross.missing_kinds.length > 0;
 }
 
 async function crossKindRequest(
@@ -103,7 +108,8 @@ async function sortedCrossKindPage(
     const row = byKind.get(kind)?.get(index);
     return row ? [withLocator(row, kind, index)] : [];
   });
-  const total = asNumber(cross.matched);
+  const missingOutput = missingKinds(cross);
+  const total = missingOutput ? null : asNumber(cross.matched);
   const unreadable = asNumber(cross.unreadable_rows) ?? 0;
   return {
     rows,
@@ -111,7 +117,8 @@ async function sortedCrossKindPage(
     offset,
     backend: "file",
     hasMore: cross.has_more === true,
-    truncated: unreadable > 0,
+    missingOutput,
+    truncated: missingOutput || unreadable > 0 || cross.truncated === true,
     elapsedMs: Math.round(now() - started),
     meta: { matched: total, crossKind: true },
     sort: sortStateOf({ sort: cross.sort }, sort),
@@ -192,6 +199,7 @@ export async function fetchCrossKindPage(
   let scanned = 0;
   let truncated = false;
   let unreadable = 0;
+  let missingOutput = false;
   let undecided = {};
   let exhausted = false;
   let matched: number | null = null;
@@ -215,7 +223,8 @@ export async function fetchCrossKindPage(
     });
     scanned += asNumber(cross.scanned) ?? 0;
     truncated = cross.truncated === true;
-    unreadable = asNumber(cross.unreadable_rows) ?? 0;
+    missingOutput ||= missingKinds(cross);
+    unreadable = Math.max(unreadable, asNumber(cross.unreadable_rows) ?? 0);
     undecided = timeUndecided(cross);
     const nextAfter = typeof cross.next_after === "string" && cross.next_after ? cross.next_after : null;
     const nextPos = (nextAfter ? cursorPosition(nextAfter) : null) ?? pos + order.length;
@@ -225,7 +234,7 @@ export async function fetchCrossKindPage(
     if (!nextAfter) {
       exhausted = true;
       // WHY: what unreadable evidence rows held is unknown, so the rows found are no exact count.
-      matched = unreadable ? null : (asNumber(cross.matched) ?? pos);
+      matched = missingOutput || unreadable || truncated ? null : (asNumber(cross.matched) ?? pos);
       break;
     }
     if (rows.length >= limit) break;
@@ -237,7 +246,9 @@ export async function fetchCrossKindPage(
     offset,
     backend: "file",
     hasMore: !exhausted,
-    truncated: unreadable > 0 || (!exhausted && rows.length < limit),
+    missingOutput,
+    truncated:
+      missingOutput || (exhausted && truncated) || unreadable > 0 || (!exhausted && rows.length < limit),
     scanned: scanned || undefined,
     elapsedMs: Math.round(now() - started),
     meta: {

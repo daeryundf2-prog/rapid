@@ -1055,6 +1055,7 @@ export function DataGrid(props: DataGridProps = {}) {
         total={exactResultCount}
         shown={displayCount}
         truncated={cq.truncated}
+        missingOutput={cq.missingOutput}
         unreadableRows={cq.unreadableRows}
         timeUndecidedRows={cq.timeUndecidedRows}
         filtering={needle !== ""}

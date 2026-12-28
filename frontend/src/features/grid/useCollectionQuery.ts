@@ -100,6 +100,7 @@ export interface CollectionQueryResult {
   backend: string;
   truncated: boolean;
   /** WHY: most recorded evidence rows one loaded page reports as unreadable (0: every row was read). */
+  missingOutput?: boolean;
   unreadableRows: number;
   timeUndecidedRows: number;
   elapsedMs: number;
@@ -369,13 +370,15 @@ export function useCollectionQuery(
 
   const getRow = useCallback(
     (index: number): GridRow | undefined => {
-      if (def.source === "whole" || clientFiltering) return loadedRows[index];
+      // Without a total the grid displays loadedCount slots. Unreadable records can
+      // shorten a page, so use dense positions while keeping each original locator.
+      if (def.source === "whole" || clientFiltering || serverTotal === null) return loadedRows[index];
       const page = Math.floor(index / pageSize);
       const row = mappedByPage.get(page)?.[index - page * pageSize];
       if (row && overlay.size > 0) return applyOverlay(row);
       return row;
     },
-    [def.source, clientFiltering, loadedRows, mappedByPage, overlay, pageSize, applyOverlay],
+    [def.source, clientFiltering, serverTotal, loadedRows, mappedByPage, overlay, pageSize, applyOverlay],
   );
 
   const requestPages = useCallback(
@@ -533,6 +536,7 @@ export function useCollectionQuery(
     refetchReviewMap,
     backend: firstData?.backend ?? "",
     truncated: truncatedFlag,
+    missingOutput: currentPages.some((page) => page?.missingOutput),
     unreadableRows: Math.max(0, ...pageData.map((page) => page?.unreadableRows ?? 0)),
     timeUndecidedRows: Math.max(0, ...pageData.map((page) => page?.timeUndecidedRows ?? 0)),
     elapsedMs: firstData?.elapsedMs ?? 0,
