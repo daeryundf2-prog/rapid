@@ -76,15 +76,16 @@ export function markRows(runId: string, request: MarkRequest) {
   });
 }
 
-/** The rows' run-output locators (rows without one, e.g. unsaved search hits, are left out). */
-export function rowsSelection(rows: readonly GridRow[]): { rows: RowTarget[] } {
+/** Keep unresolved rows for the dialog. Never submit a subset as the selection. */
+export function rowsSelection(rows: readonly GridRow[]): { rows: RowTarget[]; unresolved?: string[] } {
+  const unresolved: string[] = [];
   const targets: RowTarget[] = [];
   for (const row of rows) {
     const target = reviewLocatorTarget(row);
-    if (target)
-      targets.push(target.kind ? target : { collection: target.collection, locator: target.locator });
+    if (!target) unresolved.push(row.title || row.rowKey);
+    else targets.push(target.kind ? target : { collection: target.collection, locator: target.locator });
   }
-  return { rows: targets };
+  return unresolved.length ? { rows: [], unresolved } : { rows: targets };
 }
 
 /**
