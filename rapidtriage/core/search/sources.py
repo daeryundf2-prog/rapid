@@ -168,9 +168,24 @@ def search_files(
     scan: SourceScan | None = None,
 ) -> list[dict[str, object]]:
     matches = []
-    plan = build_keyword_match_plan(keywords, search_options=search_options)
     bound = _match_limit(limit)
-    for index, candidate in enumerate(iter_output_array(outputs, "files", "candidates", scan=scan)):
+    for member in ("candidates", "inventory"):
+        for match in iter_file_matches(outputs, member, keywords, search_options=search_options, scan=scan):
+            if bound.add(matches, match):
+                return matches
+    return matches
+
+
+def iter_file_matches(
+    outputs: Mapping[str, object],
+    member: str,
+    keywords: Sequence[str],
+    *,
+    search_options: Mapping[str, object] | None,
+    scan: SourceScan | None,
+) -> Iterable[dict[str, object]]:
+    plan = build_keyword_match_plan(keywords, search_options=search_options)
+    for index, candidate in enumerate(iter_output_array(outputs, "files", member, scan=scan)):
         if not isinstance(candidate, Mapping):
             continue
         if scan is not None and not scan.tick():
@@ -180,23 +195,17 @@ def search_files(
         if not matched:
             continue
         path = str(candidate.get("path", ""))
-        reached = bound.add(
-            matches,
-            {
-                "source": "files",
-                "kind": ",".join(str(item) for item in candidate.get("categories", [])),
-                "path": path,
-                "title": str(candidate.get("name") or Path(path).name),
-                "matched_keywords": matched,
-                "preview": path,
-                "search_match": build_search_match_metadata(haystack, keywords, search_options=search_options),
-                "pointer": f"/candidates/{index}",
-                "metadata": dict(candidate),
-            },
-        )
-        if reached:
-            break
-    return matches
+        yield {
+            "source": "files",
+            "kind": ",".join(str(item) for item in candidate.get("categories") or []),
+            "path": path,
+            "title": str(candidate.get("name") or Path(path).name),
+            "matched_keywords": matched,
+            "preview": path,
+            "search_match": build_search_match_metadata(haystack, keywords, search_options=search_options),
+            "pointer": f"/{member}/{index}",
+            "metadata": dict(candidate),
+        }
 
 
 def search_artifacts(

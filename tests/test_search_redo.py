@@ -161,3 +161,12 @@ class OutputTests(unittest.TestCase):
         warnings = str(result["query"]["parsed"]["warnings"])
         self.assertIn("timeline", warnings)
         self.assertIn("본문", warnings)
+
+    def search(self, source, word, **options):
+        from rapidtriage.core.search import run_unified_search
+
+        return run_unified_search(self.summary, [word], sources=[source], include_ocr=False, use_case_db=False, **options)
+
+    def test_inventory_pointer(self):
+        self.save("files", candidates=[], inventory=[{"name": "Security.evtx", "path": "logs/Security.evtx"}])
+        self.assertEqual(self.search("files", "Security.evtx")["matches"][0]["pointer"], "/inventory/0")

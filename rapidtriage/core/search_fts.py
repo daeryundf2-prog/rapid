@@ -62,6 +62,7 @@ from .search import (
     match_keywords,
     normalize_document_extraction_error,
 )
+from .search.sources import iter_file_matches
 from .search_budget import SearchBudget, SourceScan
 from .sqlite_files import sqlite_file_uri
 from .textnorm import json_search_text, normalize_nfc, normalize_search_text
@@ -793,6 +794,14 @@ def _files(connection: sqlite3.Connection, context: _SearchContext, scan: Source
         )
         if collector.full:
             return
+
+    # Case imports index whole candidate rows only. Read the inventory from the
+    # same output even for existing databases, preserving its own ordinal.
+    if not scan.stopped:
+        for match in iter_file_matches(context.outputs, "inventory", context.keywords, search_options=context.search_options, scan=scan):
+            collector.add(match)
+            if collector.full:
+                return
 
 
 def _artifacts(connection: sqlite3.Connection, context: _SearchContext, scan: SourceScan, sources: set[str]) -> None:
