@@ -13,7 +13,7 @@ import tempfile
 import unittest
 import uuid
 import zlib
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from unittest import mock
 
@@ -21,7 +21,7 @@ from rapidtriage.api.app.run_problems import build_run_problems
 from rapidtriage.core.case_report import build_case_report_markdown
 from rapidtriage.core.disk_image import DiskImageExtractionResult
 from rapidtriage.core.e01 import E01ExtractionResult
-from rapidtriage.core.e01_native import native_partition_table, open_image_media
+from rapidtriage.core.e01_native import native_e01_available
 from rapidtriage.core.e01_native import partitions as native_partitions
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.run import run_triage_mode
@@ -191,10 +191,12 @@ class UnreadPartitionTests(unittest.TestCase):
         }.items():
             with self.subTest(name):
                 self.assertLeftOut(disk, expected, name=f"{name}.dd")
+
+    @unittest.skipUnless(native_e01_available(), "needs pyewf and an NTFS engine")
+    def test_a_second_data_partition_of_an_e01_makes_the_run_partial(self) -> None:
         first = len(self.small) // SECTOR + START
-        image = mbr([boot, d, c])
-        with self.subTest("E01"):
-            self.assertLeftOut(b"".join(ewf_segments(image + bytes(-len(image) % CHUNK), chunks_per_segment=1 << 20)), ["파티션 3 FAT16"], name="disk.E01", start=first)
+        image = mbr([(FAT_TYPE, self.small), (FAT_TYPE, self.big), (FAT_TYPE, self.medium)])
+        self.assertLeftOut(b"".join(ewf_segments(image + bytes(-len(image) % CHUNK), chunks_per_segment=1 << 20)), ["파티션 3 FAT16"], name="disk.E01", start=first)
 
     def test_a_volume_that_no_reader_opens_is_named(self) -> None:
         for name, data in {
@@ -258,38 +260,48 @@ class UnreadPartitionTests(unittest.TestCase):
         seen = self.seen(summary)
         self.assertEqual((seen["outcome"], seen["cause"], seen["problems"], seen["unanalyzed"]), ("complete", "", [], []))
 
-    def test_a_partition_whose_start_is_damaged_or_missing_is_told_beside_the_damage(self) -> None:
-        """Such sectors read as zeros or not at all, as those of a partition that was never formatted do."""
+    def damaged_starts(self) -> Iterator[tuple[Path, int]]:
+        """E01 sets whose second partition starts in a damaged or a missing segment, and the sector where it starts."""
         disk = mbr([(FAT_TYPE, self.big), (FAT_TYPE, self.medium)])
         disk += bytes(-len(disk) % CHUNK)
         second = START + len(self.big) // SECTOR
-        place = second * SECTOR // CHUNK
-        segments = ewf_segments(disk, chunks_per_segment=place)
+        segments = ewf_segments(disk, chunks_per_segment=second * SECTOR // CHUNK)
         damaged = bytearray(segments[1])
         sectors = damaged.index(b"sectors\0") + 76
         damaged[sectors : sectors + 64] = bytes(byte ^ 0x5A for byte in damaged[sectors : sectors + 64])
         for name, files in (("damaged", [segments[0], bytes(damaged), *segments[2:]]), ("missing", segments[:1])):
-            with self.subTest(name):
-                folder = self.base / name
-                folder.mkdir()
-                for number, data in enumerate(files, start=1):
-                    (folder / f"disk.E{number:02d}").write_bytes(data)
+            folder = self.base / name
+            folder.mkdir()
+            for number, data in enumerate(files, start=1):
+                (folder / f"disk.E{number:02d}").write_bytes(data)
+            yield folder / "disk.E01", second
+
+    @unittest.skipUnless(native_e01_available(), "needs pyewf and an NTFS engine")
+    def test_a_partition_whose_start_is_damaged_or_missing_is_told_beside_the_damage(self) -> None:
+        """Such sectors read as zeros or not at all, as those of a partition that was never formatted do."""
+        for image, second in self.damaged_starts():
+            with self.subTest(image.parent.name):
                 with contextlib.redirect_stderr(io.StringIO()):
-                    summary = run_triage_mode(folder / "disk.E01", mode="fraud", output_dir=folder / "out")
+                    summary = run_triage_mode(image, mode="fraud", output_dir=image.parent / "out")
                 seen = self.seen(summary)
                 self.assertEqual((seen["outcome"], seen["limits"], len(seen["problems"])), ("partial", True, 1))  # type: ignore[arg-type]
                 self.assertRegex(str(seen["unanalyzed"]), rf"파티션 2 \(파일 시스템 확인 못 함, .*시작 섹터 {second}")
                 self.assertRegex(str(seen["cause"]), "손상|이미지의 파일 일부")
-                table = [{key: row[key] for key in ("start_sector", "size_bytes", "byte_offset", "description")} for row in self.table(folder / "disk.E01")]
-                for row in table:
-                    row["description"] = "Win95 FAT16 (0x0e)"
-                external = E01ExtractionResult(folder / "disk.E01", folder, folder, folder, folder, START, partition_table=tuple(table))
-                self.assertEqual([row["filesystem"] for row in unread_partitions(external, None)["rows"]], ["unknown"])  # type: ignore[attr-defined]
 
-    @staticmethod
-    def table(image: Path) -> list[dict[str, object]]:
-        with open_image_media(image) as (handle, _kind):
-            return native_partition_table(handle)[0]
+    def test_sleuth_kit_that_finds_a_partition_with_a_damaged_start_gives_the_same_judgement(self) -> None:
+        """Its table names the type only. Where no reader opens an E01, the partition cannot be looked at either."""
+        for image, second in self.damaged_starts():
+            with self.subTest(image.parent.name):
+                table = tuple(
+                    {"start_sector": first, "size_bytes": len(data), "byte_offset": first * SECTOR, "description": "Win95 FAT16 (0x0e)"}
+                    for first, data in ((START, self.big), (second, self.medium))
+                )
+                folder = image.parent
+                result = E01ExtractionResult(image, folder, folder, folder, folder, START, partition_table=table)
+                self.assertEqual(
+                    [(row["start_sector"], row["filesystem"]) for row in unread_partitions(result, None)["rows"]],  # type: ignore[attr-defined]
+                    [(second, "unknown")],
+                )
 
     def test_sleuth_kit_that_prints_the_name_of_a_partition_gives_the_same_judgement(self) -> None:
         """mmls (Sleuth Kit 4.15) prints the name of a GPT partition and not its type."""
