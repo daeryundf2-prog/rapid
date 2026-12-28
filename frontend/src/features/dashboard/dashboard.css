@@ -400,6 +400,8 @@ button.dash-figure:disabled {
 
   .dash-case-evidence .data-table tbody th,
   .dash-case-evidence .data-table tbody td {
+    /* The row height of a table cell would cut a block of several lines. */
+    height: auto;
     min-block-size: 0;
     display: block;
     padding: 0;
