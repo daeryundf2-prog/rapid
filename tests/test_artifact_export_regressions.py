@@ -183,3 +183,39 @@ class ExportRegressionTests(unittest.TestCase):
 
     def test_zoom_without_installation(self):
         self.assertEqual(len(self.zoom()), 2)
+
+    def skype(self):
+        from rapidtriage.artifacts.windows.messenger.provider import (
+            WindowsMessengerProvider,
+        )
+
+        p = self.root / "AppData/Roaming/Skype/me/main.db"
+        p.parent.mkdir(parents=True)
+        caps = True
+        c = sqlite3.connect(p)
+        schema = "create table Accounts(skypename,fullname); create table Conversations(id,displayname); create table Messages(id,author,body_xml,convo_id,timestamp,edited_timestamp,filename,filesize);"
+        c.executescript(
+            (schema.upper() if caps else schema)
+            + """
+        insert into Accounts values ('me','My Name');
+        insert into Conversations values(8,'Lunch');
+        insert into Messages values(1,'me','hello',8,1750000000,null,null,null);
+        insert into Messages values(2,'Bo','',8,1750000001,1750000002,null,null);
+        insert into Messages values(3,'Bo','menu',8,1750000003,null,'menu.jpg',123);
+        """
+        )
+        c.close()
+        return [
+            r.details
+            for r in WindowsMessengerProvider().collect(self.root)
+            if r.artifact_type == "chat-message"
+        ]
+
+    def test_skype_uppercase_columns(self):
+
+        rows = self.skype()
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(
+            (rows[0]["direction"], rows[0]["conversation_title"]), ("outgoing", "Lunch")
+        )
+        self.assertEqual(rows[1]["deleted_state"], "deleted-in-app")
