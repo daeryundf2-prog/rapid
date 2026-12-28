@@ -136,6 +136,12 @@ class RereadRowTests(unittest.TestCase):
                 self.assertEqual(follow([{**times, field: one}], [{**times, field: other, "added": 1}]), {})
                 self.assertEqual(follow([{**times, field: one}], [{**times, field: one, "added": 1}]), {0: 0})
 
+    def test_a_count_or_open_check_of_the_program_is_no_evidence_value(self) -> None:
+        row = {"entry_name": "a.exe", "timestamp": "2024-01-01T00:00:00+00:00"}
+        for field, one, other in (("source_scope_blockers", ["a"], ["a", "b"]), ("normalized_key_count", 4, 5)):
+            with self.subTest(field):
+                self.assertEqual(follow([{**row, field: one}], [{**row, field: other}]), {0: 0})
+
     def test_only_a_mapping_is_a_statement_of_the_program(self) -> None:
         row = {"entry_name": "a.exe"}
         block = [{**row, "validation_plan": {"slots": count}} for count in (1, 2)]

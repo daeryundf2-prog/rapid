@@ -53,6 +53,10 @@ class ExtractedCopyTimeTests(unittest.TestCase):
             self.assertTrue(times["first_log_seen"])
             self.assertEqual(times["relation"], "not-compared-modification-time-of-the-copy")
             self.assertEqual((times["source_modified_at"], times["seconds_from_modified_to_first_log"]), ("", None))
+            row = next(r for r in collect_webshell_and_server_log_artifacts(root) if r.path.endswith("up.php")).details
+            kinds = [ref["kind"] for ref in row["webshell_report_citation_package"]["evidence_refs"]]
+            self.assertIn("web-log-correlation", kinds)
+            self.assertNotIn("filesystem-log-timeline", kinds)
 
     def test_a_page_with_the_time_of_the_extraction_gives_no_time_and_cites_no_order(self) -> None:
         for restored in (True, False):
