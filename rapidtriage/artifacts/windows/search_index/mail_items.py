@@ -213,17 +213,17 @@ def _message_fields(item: IndexItem) -> dict[str, object]:
     sent, received = item.time("System_Message_DateSent"), item.time("System_Message_DateReceived")
     folder = item.text("System_ItemFolderPathDisplay")
     excerpt = item.text("System_Search_AutoSummary")
-    author, addresses = _people(item, "From")
-    sender, sender_addresses = _people(item, "Sender")
+    author, addresses = _participants(item, "From")
+    sender, sender_addresses = _participants(item, "Sender")
     has_sender = bool(sender or sender_addresses)
     address_fields = sender_addresses if has_sender else addresses
     flags = item.integer("System_Message_Flags")
     fields: dict[str, object] = {
         "from": author or (sender if not addresses else "") or item.text("System_ItemAuthors"),
         **({"sender": sender} if sender else {}),
-        "to": _people(item, "To")[0],
-        "cc": _people(item, "Cc")[0],
-        "bcc": _people(item, "Bcc")[0],
+        "to": _participants(item, "To")[0],
+        "cc": _participants(item, "Cc")[0],
+        "bcc": _participants(item, "Bcc")[0],
         "sender_smtp_address": next((address for address in address_fields if "@" in address), ""),
         "sender_x500_address": next((address for address in address_fields if "@" not in address), ""),
         **({"from_addresses": addresses} if addresses and has_sender else {}),
@@ -248,7 +248,7 @@ def _message_fields(item: IndexItem) -> dict[str, object]:
     return fields
 
 
-def _people(item: IndexItem, role: str) -> tuple[str, list[str]]:
+def _participants(item: IndexItem, role: str) -> tuple[str, list[str]]:
     """Match names and addresses before dropping blank or unreadable slots in either property."""
     names = item.texts(f"System_Message_{role}Name", keep_empty=True)
     addresses = item.texts(f"System_Message_{role}Address", keep_empty=True)

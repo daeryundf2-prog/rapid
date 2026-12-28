@@ -115,6 +115,21 @@ class TemplateShortcutTests(unittest.TestCase):
             actions = [a for r in links if (a := classify_row(r.artifact_type, "recent-files", r.to_dict()))]
             self.assertEqual([(a.user_raw, a.action, a.direct) for a in actions], [("DefaultAlice", "document-open", True)])
 
+    def test_template_destlist_entries_keep_the_record_without_attributing_an_open(self) -> None:
+        entry = destlist_v3_entry(number=1, host=b"host", path=r"C:\Docs\plan.docx", modified=OPENED, pin=-1, access_count=2)
+        data = build_minimal_ole_jumplist_streams([("DestList", struct.pack("<II", 3, 1).ljust(32, b"\0") + entry)])
+        users = ["Default01", "PublicA", "alpha", "건우", "lab.user", "J Smith", "bob", "usr9", "test_2", "summer"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for user in [*users, "Default", "DEFAULT USER", "All Users"]:
+                recent = root / "Users" / user / "AppData/Roaming/Microsoft/Windows/Recent/AutomaticDestinations"
+                recent.mkdir(parents=True)
+                (recent / "1.automaticDestinations-ms").write_bytes(data)
+            rows = [r for r in get_artifact_collector("recent-files").collect(root) if r.artifact_type == "jumplist-entry"]
+            self.assertEqual(len(rows), len(users) + 3)
+            actions = [a for r in rows if (a := classify_row(r.artifact_type, "recent-files", r.to_dict()))]
+            self.assertCountEqual([(a.user_raw, a.action) for a in actions], [(name, "document-open") for name in users])
+
 
 class CollectedActivityTests(unittest.TestCase):
     rows: dict[str, list[ActivityRow]]

@@ -21,6 +21,7 @@ from .constants import (
     EVTX_RECORD_STATE_INACTIVE,
     EVTX_RECORD_STATE_LIVE,
     EVTX_RECORD_STATE_SLACK,
+    EVTX_RECORD_STATE_UNKNOWN,
     MAX_NATIVE_EVTX_RECORD_SIZE,
 )
 
@@ -322,19 +323,21 @@ def _corroborated_size(chunk: bytes, start: int, declared: int, walk_end: int) -
     return declared
 
 
-def iter_evtx_chunk_record_slots(chunk: bytes, *, active: bool) -> Iterable[EvtxRecordSlot]:
+def iter_evtx_chunk_record_slots(chunk: bytes, *, active: bool | None) -> Iterable[EvtxRecordSlot]:
     """Live records (header walk up to the free-space offset), then the records behind the first break of that walk.
 
     Behind the break a record is still live when it lies before the free-space offset and continues the record
     identifiers that the chunk header declares; every other one is a slack hit.
 
     ``active`` is False for chunks past the file header's chunk count; their
-    records are labelled ``inactive-chunk``.
+    records are labelled ``inactive-chunk``. None means the file signature is invalid.
     """
     limit = min(len(chunk), EVTX_CHUNK_SIZE)
     free_space = native_evtx_chunk_free_space_offset(chunk)
     walk_end = min(free_space, limit) if free_space >= EVTX_CHUNK_HEADER_SIZE else EVTX_CHUNK_HEADER_SIZE
     state = EVTX_RECORD_STATE_LIVE if active else EVTX_RECORD_STATE_INACTIVE
+    if active is None:
+        state = EVTX_RECORD_STATE_UNKNOWN
     position = EVTX_CHUNK_HEADER_SIZE
     previous_id = max(0, read_u64(chunk, 24) - 1)
     while position + EVTX_RECORD_HEADER_SIZE <= walk_end:

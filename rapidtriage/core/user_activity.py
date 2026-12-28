@@ -376,8 +376,13 @@ def classify_row(
     if not rules:
         return None
     details = row.get("details") if isinstance(row.get("details"), Mapping) else {}
-    if kind == "recent-files" and details.get("profile_template") is True:
-        return None
+    if kind == "recent-files":
+        # Jump List entries in saved runs carry the profile folder name but no template flag.
+        from ..artifacts.windows.recent_files.constants import TEMPLATE_PROFILE_NAMES
+
+        template = details.get("profile_template")
+        if template is True or (template is None and str(details.get("user", "")).lower() in TEMPLATE_PROFILE_NAMES):
+            return None
     rule = next((item for item in rules if item.accepts(details)), None)
     if rule is None:
         return None

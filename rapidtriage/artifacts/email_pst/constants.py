@@ -7,7 +7,7 @@ import subprocess
 from collections.abc import Callable
 
 PARSER_VERSION = "email-pst-normalizer-v3"
-NATIVE_PARSER_VERSION = "email-pst-native-v3"
+NATIVE_PARSER_VERSION = "email-pst-native-v4"
 MSG_PARSER_VERSION = "email-msg-native-v1"
 ICS_PARSER_VERSION = "ics-vevent-v2"
 PROVIDER_NAME = "email-artifacts"

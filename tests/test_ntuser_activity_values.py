@@ -117,6 +117,23 @@ class NtuserActivityTests(unittest.TestCase):
                     {"a": ("cmd", 1, ""), "b": ("\\\\srv\\c$", 0, KEY_TIME_TEXT)},
                 )
 
+    def test_run_dialog_slot_lookup_uses_registry_case_and_keeps_the_stored_name(self) -> None:
+        for letter in "abcdefghij":
+            with self.subTest(letter=letter):
+                name = letter.upper()
+                values = [text(name, "calc.exe\\1"), text("z", "cmd.exe\\1"), text("MrULiSt", letter + "Z")]
+                rows = self.rows({f"{EXPLORER}\\RunMRU": values}, "run-dialog-mru")
+                self.assertEqual(
+                    {slot: (row["mru_position"], row["timestamp"]) for (_, slot), row in rows.items()},
+                    {name: (0, KEY_TIME_TEXT), "z": (1, "")},
+                )
+
+    def test_run_dialog_binary_order_is_not_a_command(self) -> None:
+        values = [text("1", "calc.exe\\1"), mru_list_ex(1)]
+        rows = self.rows({f"{EXPLORER}\\RunMRU": values}, "run-dialog-mru")
+        self.assertEqual([(name, row["activity_value"], row["mru_position"]) for (_, name), row in rows.items()],
+                         [("1", "calc.exe", 0)])
+
     def test_typed_url_time_belongs_to_the_url_of_the_same_name(self) -> None:
         """TypedURLsTime\\urlN is the FILETIME of TypedURLs\\urlN; url1 is the newest."""
         typed = datetime(2023, 12, 31, 15, 0, 1, tzinfo=timezone.utc)

@@ -69,7 +69,7 @@ class BrowserVisitParityTests(unittest.TestCase):
                 "url",
                 "visit_time",
                 browser.chromium_history_row_reader,
-                "6a54d31c336a43e75a34c884305c73e8e24235d396d9a38dcd298724337c2e1c",
+                "1e4e19d9f2f1ee8872b15371ecc187b5dba3f64b3b69e33a00303f50f336b6e7",
             ),
             (
                 "firefox",
@@ -78,7 +78,7 @@ class BrowserVisitParityTests(unittest.TestCase):
                 "place_id",
                 "visit_date",
                 browser.firefox_places_reader,
-                "83484ed8a995ab01f3bc62f54dedce4097bc6265cb0b752cbc7ac316ca44b99b",
+                "533b5fb45cd634b0b17303685220184e5e32eda9e67e80ca0bef5d511e9d246c",
             ),
         ):
             with (
@@ -125,6 +125,9 @@ class BrowserVisitParityTests(unittest.TestCase):
                 self.assertEqual(
                     by_visit[1]["from_url"], "https://example.invalid/한글"
                 )
+                # Zero is a real key here. A missing key cannot point at the row with id -1.
+                self.assertEqual((by_visit[0]["url"], by_visit[2]["url"]), ("https://zero.invalid/", ""))
+                self.assertEqual((by_visit[3]["from_url"], by_visit[5]["from_url"]), ("", "https://zero.invalid/"))
                 data = json.dumps(
                     [vars(r) for r in rows], ensure_ascii=True, separators=(",", ":")
                 ).encode("ascii")
@@ -137,8 +140,8 @@ class BrowserOddUrlParityTests(unittest.TestCase):
         domains = [domain for _, domain in ODD_URL_DOMAINS]
         count = len(urls)
         expected_hashes = {  # captured from the unoptimized readers
-            "chromium": "c6027a5a279230d8c34b80e5ff7dc16510f60366ccc533b03e3b66e705b54c07",
-            "firefox": "2bf523a37271bfa1c61fde892a22fa2f249162e8640205ae7e61d9be1fb35f32",
+            "chromium": "a91aa06b98d373d110de4e7e27910ce720796333c81abdd640f3b8cbd7dc9e0b",
+            "firefox": "beb4d04161fdc338a76c4b9c6c293136d6d099c9ea567a3f792c2f80302f9a8a",
         }
         for family, url_table, visit_table, url_id, stamp, reader in READERS:
             with self.subTest(browser=family), closing(sqlite3.connect(":memory:")) as db:

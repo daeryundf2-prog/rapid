@@ -79,6 +79,28 @@ class MessengerMessageIdentityTests(unittest.TestCase):
         events = [r.details for r in rows if r.artifact_type == "chat-unlinked-row"]
         self.assertEqual([(e["source_table"], e["source_row"]) for e in events], [("Events", i) for i in range(4, 8)])
 
+    def test_viber_missing_or_duplicate_foreign_keys_do_not_name_a_person_or_chat(self) -> None:
+        path = viber(self.root / "Users/kim")
+        db = sqlite3.connect(path)
+        self.addCleanup(db.close)
+        with db:
+            db.execute("INSERT INTO Contact VALUES (NULL, 'Other', '', ''), (1, 'Another', '', '')")
+            db.execute("INSERT INTO ChatInfo VALUES (NULL, 'Other room'), (50, 'Another room')")
+            db.execute("UPDATE Events SET ContactID = NULL, ChatID = NULL WHERE EventID = 100")
+        rows = self.messages()
+        self.assertEqual([(r["sender"], r["recipient"], r["conversation_title"]) for r in rows],
+                         [("", path.parent.name, ""), (path.parent.name, "", "")])
+        self.assertEqual({r["message_text"] for r in rows}, {"hello from viber", "reply from owner"})
+
+    def test_viber_identical_orphans_belong_to_distinct_accounts(self) -> None:
+        for account in ("100", "200"):
+            db = sqlite3.connect(viber(self.root / "Users/kim", number=account))
+            self.addCleanup(db.close)
+            with db:
+                db.execute("DELETE FROM Events")
+        self.assertCountEqual([(m["account_owner"], m["message_text"]) for m in self.messages()],
+                              [(account, body) for account in ("100", "200") for body in ("hello from viber", "reply from owner")])
+
     def test_viber_event_without_a_direction_names_no_sender(self) -> None:
         path = viber(self.root / "Users/kim")
         db = sqlite3.connect(path)
@@ -163,6 +185,20 @@ class MessengerMessageIdentityTests(unittest.TestCase):
             (store / name).write_bytes(log)
         self.assertEqual([(m["recipient"], m.get("duplicate_count")) for m in self.messages()],
                          [("A", 1), ("B", 1), ("A", 1)])
+
+    def test_timestamp_cannot_merge_distinct_recipients(self) -> None:
+        self.slack(json.dumps([{"user": "U", "text": "안내", "to": to, "ts": "1705282200"} for to in ("A", "B")]).encode())
+        self.assertCountEqual([m["recipient"] for m in self.messages()], ["A", "B"])
+
+    def test_every_rewrite_between_deletions_survives_compaction(self) -> None:
+        store = self.root / "Users/kim/AppData/Roaming/Slack/IndexedDB/test.indexeddb.leveldb"
+        store.mkdir(parents=True)
+        msg = b'{"id":"m","text":"ok","user":"U","channel":"C"}'
+        changes = [(b"k", value) for value in (msg, None, msg, None, msg)]
+        (store / "1.log").write_bytes(leveldb_log([write_batch(1, changes)]))
+        (store / "2.ldb").write_bytes(leveldb_table([(b"k", 3, msg)]))
+        self.assertEqual([(m["leveldb_sequence"], m["deleted_state"], m.get("duplicate_count", 0)) for m in self.messages()],
+                         [(1, "deleted", 0), (3, "deleted", 1), (5, "unknown", 0)])
 
     def test_carved_records(self) -> None:
         message = {"channel": "C1", "user": "U1", "text": "ok"}

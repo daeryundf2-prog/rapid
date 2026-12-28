@@ -648,6 +648,25 @@ class LegacyChromiumDownloadTests(_Temp):
              ("browser-top-site", "https://a.example/", 0, INSTANT, "thumbnail-updated")],
         )
 
+    def test_equal_invalid_clocks_do_not_link_a_transition_to_a_summary(self) -> None:
+        path = self.root / "History"
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript("""
+                CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, last_visit_time INTEGER);
+                CREATE TABLE visits(id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, transition INTEGER, visit_duration INTEGER);
+            """)
+            for i, clock in enumerate(("bad", 0, 2**63 - 1), 1):
+                db.execute("INSERT INTO urls VALUES (?, ?, '', 1, ?)", (i, f"https://{i}.example", clock))
+                db.execute("INSERT INTO visits VALUES (?, ?, ?, 1, 300)", (i, i, clock))
+            db.commit()
+        rows, _ = extract_chromium_history_and_downloads(path)
+        self.assertEqual(len(rows), 3)
+        for row in rows:
+            self.assertIsNone(row["last_visited_at"])
+            self.assertIsNone(row["visit_id"])
+            self.assertEqual(row["transition_core"], "")
+            self.assertIsNone(row["visit_duration_micros"])
+
     def test_only_a_unique_visit_at_the_summary_time_supplies_details(self) -> None:
         path = self.root / "History"
         with closing(sqlite3.connect(path)) as db:

@@ -225,6 +225,35 @@ class FilesystemRecoveryTests(unittest.TestCase):
         self.assertEqual(reused["source_hashes"], resident["source_hashes"])
         self.assertEqual(reused["observed_index_copy"]["original_path"], resident["original_path"])
 
+    def test_deleted_index_needs_a_compatible_location_and_intact_storage(self) -> None:
+        for folder, content, issue in (
+            ("Users/Lab", "resident", "index-location-conflict"),
+            (f"$Recycle.Bin/{USER}/$RARCHIV", "resident", "index-location-conflict"),
+            (f"$Recycle.Bin/{USER}", "partly-reused", "index-storage-partly-reused"),
+        ):
+            with self.subTest(folder=folder, content=content), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / "fs"
+                swept = root / "_deleted_mft"
+                swept.mkdir(parents=True)
+                name, body = "10-$IAAAAAA", "11-$RAAAAAA"
+                (swept / name).write_bytes(index_file(r"C:\other.docx", 4))
+                (swept / body).write_bytes(b"data")
+                logs = [logged(name, folder=folder, content=content, path_state="complete"), logged(body, path_state="complete")]
+                if content == "resident":
+                    # The copy cannot compete with an actual $I for that user's recovered body.
+                    (swept / "12-$IAAAAAA").write_bytes(index_file(r"C:\own.docx", 4))
+                    logs.append(logged("12-$IAAAAAA", path_state="complete"))
+                write_deleted_log(Path(tmp), "mft", logs)
+                rows = {Path(r.path).name: r.details for r in collect_recycle_bin_artifacts(root)}
+                row = rows[name]
+                self.assertEqual(row["metadata_issue"], issue)
+                self.assertEqual(row["observed_index_copy"]["original_path"], r"C:\other.docx")
+                self.assertEqual((row["original_path"], row["deleted_at"], row["recovery"]["confidence"]), ("", "", "unknown"))
+                if content == "resident":
+                    self.assertEqual(row["conflicting_index_path"], f"{folder}/$IAAAAAA")
+                    self.assertFalse(row["paired_payload_path"])
+                    self.assertEqual(rows["12-$IAAAAAA"]["paired_payload_path"], str((swept / body).resolve()))
+
     def _write_recycle_bin(self, root: Path, *, with_payload: bool) -> Path:
         recycle_dir = root / "$Recycle.Bin" / "S-1-5-21-test"
         recycle_dir.mkdir(parents=True)
@@ -287,6 +316,8 @@ class FilesystemRecoveryTests(unittest.TestCase):
             (outside / "12-$R222222").write_bytes(b"y")
             rows = {r.details["recycle_id"]: r.details for r in collect_recycle_bin_artifacts(selected)}
             self.assertEqual(set(rows), {"ABCDEF", "222222"})
+            for row in rows.values():
+                self.assertEqual((row["index_file_state"], row["recovery"]["deletion_state"]), ("unknown", "unknown"))
             self.assertEqual((rows["ABCDEF"]["sid_hint"], rows["ABCDEF"]["paired_payload_path"]), (USER, str((sid / "$RABCDEF").resolve())))
             self.assertEqual(rows["222222"]["paired_payload_path"], "")
 
