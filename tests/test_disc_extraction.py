@@ -198,6 +198,17 @@ class IsoTests(DiscCase):
             self.assertEqual(self.end_of(whole[:-BLOCK]), "problem")
             self.assertEqual(self.files(), {"stored.iso": stored})
 
+    def test_an_iso_file_in_a_later_session_does_not_bring_back_the_first(self) -> None:
+        inner = IsoDisc("INNER", root_first=True)
+        inner.session({"inner.txt": b"inner"})
+        disc = IsoDisc("OUTER", root_first=True)
+        disc.session({"gone.txt": PLAN, "memo.txt": MEMO})
+        disc.session({"memo.txt": MEMO, "setup.iso": inner.image()})
+        result = self.extract(disc.image())
+        rows = {(row["status"], row["source_path"]) for row in self.rows()}
+        self.assertEqual(rows, {("allocated", "memo.txt"), ("allocated", "setup.iso"), ("deleted-earlier-state", "gone.txt")})
+        self.assertEqual(result["volume_name"], "OUTER")
+
     @staticmethod
     def session_image() -> bytes:
         """The second session of another disc alone, with its size counted from the start of that disc."""

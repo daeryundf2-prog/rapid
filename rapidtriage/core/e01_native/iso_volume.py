@@ -57,20 +57,25 @@ class IsoVolume(DiscVolume):
         """Where a session ends by its own size, by the block of its root: when the size counts from the disc, and from the session."""
         self._cut_sessions: list[tuple[int, int]] = []
         """Block of the descriptor and of the root of each session whose root lies behind the end of the image."""
-        self._sessions = list(self._find_sessions())
+        # WHY: File format: a session has its root behind its descriptors. Those of an ISO file stored on the disc can name the root of an
+        # earlier session, which they must not put in force.
+        found = sorted(self._find_sessions(), key=lambda item: item[0] < item[1][1].first_cluster)
+        self._sessions = [session for _number, session in found]
         if not self._sessions:
             raise NativeImageError("ISO 9660 볼륨 정보를 읽지 못해 파일을 추출할 수 없습니다(이미지가 잘렸거나 디스크가 손상됨)")
         self.volume_name, self._root, self._joliet = self._sessions[-1]
 
-    def _find_sessions(self) -> Iterator[tuple[str, DiscNode, bool]]:
+    def _find_sessions(self) -> Iterator[tuple[int, tuple[str, DiscNode, bool]]]:
+        """Each session with the block of its first descriptor."""
         for offset in range(0, self._size, COPY_BYTES):
             data = self._try_read(offset, min(COPY_BYTES, self._size - offset))
             position = data.find(_PRIMARY) if isinstance(data, bytes) else -1
             while position >= 0:
                 if position % SECTOR == 0 and position + SECTOR <= len(data):
-                    session = self._session((offset + position) // SECTOR, data[position : position + SECTOR])
+                    number = (offset + position) // SECTOR
+                    session = self._session(number, data[position : position + SECTOR])
                     if session is not None:
-                        yield session
+                        yield number, session
                 position = data.find(_PRIMARY, position + 1)
 
     def _session(self, number: int, primary: bytes) -> tuple[str, DiscNode, bool] | None:
@@ -92,7 +97,6 @@ class IsoVolume(DiscVolume):
             if self._image_end <= start * SECTOR and (not begin or start * SECTOR < begin + stated):
                 self._cut_sessions.append((number, start))
             return None
-        # WHY: File format: a session has its root behind its descriptors; those of an ISO file stored on the disc name an earlier block.
         if number < start:
             self._stated_ends[start] = stated, begin + stated
         root = DiscNode("", True, size, start, 0, ATTR_DIRECTORY, extents=((start, size),))
