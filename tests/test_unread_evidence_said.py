@@ -18,7 +18,11 @@ from rapidtriage.api.app import create_app
 from rapidtriage.api.app.email.messages import (
     read_email_messages_with_diagnostics,
 )
-from rapidtriage.artifacts._coverage import with_unread_files, without_empty_sources
+from rapidtriage.artifacts._coverage import (
+    failed_source_record,
+    with_unread_files,
+    without_empty_sources,
+)
 from rapidtriage.artifacts._shared import unreadable_source_record
 from rapidtriage.artifacts.email.sources import collect_eml
 from rapidtriage.artifacts.generic import GenericDocumentArtifactProvider
@@ -382,10 +386,13 @@ def test_empty_files_and_macos_companions_are_listed_and_are_no_damage(tmp_path:
     assert archives["new.egg"]["coverage_status"] == archives["new.zip"]["coverage_status"] == "empty-file"
 
 
-def test_a_refused_empty_file_is_still_refused(tmp_path: Path) -> None:
-    refused = unreadable_source_record("x", _put(tmp_path, "a.eml", b""), PermissionError(errno.EACCES, "refused"))
-    (row,) = without_empty_sources([refused])
-    assert row.details["parser_error"] is True
+def test_a_file_refused_or_cut_to_nothing_while_it_was_read_stays_unread(tmp_path: Path) -> None:
+    path = _put(tmp_path, "a.eml", b"")
+    refused = unreadable_source_record("x", path, PermissionError(errno.EACCES, "refused"))
+    cut = failed_source_record("x", path, "expected 12288 bytes, read 0", reason="io")
+    damaged = failed_source_record("x", path, "no header")
+    rows = list(without_empty_sources([refused, cut, damaged]))
+    assert [row.details.get("parser_error", False) for row in rows] == [True, True, False]
 
 
 def test_an_empty_custom_jump_list_is_whole(tmp_path: Path) -> None:

@@ -15,11 +15,13 @@ from pathlib import Path
 
 from ..core.collection_index import ChangedDuringCollectionError
 from ..core.collector_errors import (
+    REASON_CORRUPT,
     REASON_LABELS_KO,
     REASON_LOCKED,
     REASON_PERMISSION,
     REASON_UNSUPPORTED,
     classify_collector_error,
+    classify_row_parser_error,
 )
 from ..core.link_safe_walk import info_is_link
 from ..core.models import ArtifactRecord
@@ -150,8 +152,13 @@ def without_empty_sources(records: Iterable[ArtifactRecord]) -> Iterator[Artifac
             if companions[path]:
                 continue
         details = getattr(record, "details", None)
-        # WHY: an errno is a refused read: the size on disk says nothing about evidence that did not open.
-        if isinstance(details, dict) and details.get("parser_error") is True and "errno" not in details and is_empty_file(Path(path)):
+        # WHY: evidence that was refused, or cut while it was read, had content; only bytes that did not parse can be missing ones.
+        if (
+            isinstance(details, dict)
+            and details.get("parser_error") is True
+            and classify_row_parser_error(details) == REASON_CORRUPT
+            and is_empty_file(Path(path))
+        ):
             for key in ("parser_error", "error_type", "collection_status", "reason"):
                 details.pop(key, None)
             text = _empty_file_text(Path(path))
