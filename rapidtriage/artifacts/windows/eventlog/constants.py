@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 EVENT_LOG_ROOT = ("Windows", "System32", "winevt", "Logs")
-PARSER_VERSION = "eventlog-normalized-v27"
+PARSER_VERSION = "eventlog-normalized-v28"
 PROVIDER_NAME = "windows-eventlog"
 EVENT_EXPORT_SUFFIXES = {".xml", ".json", ".jsonl", ".ndjson", ".csv"}
 ETL_SUFFIXES = {".etl"}

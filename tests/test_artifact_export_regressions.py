@@ -352,3 +352,38 @@ class ExportRegressionTests(unittest.TestCase):
             [rows[key]["sender"] for key in ("1", "2", "4")], ["", "", "Bo"]
         )
         self.assertEqual(rows["1"]["conversation_title"], "Bo,Yu")
+
+    def sessions(self, pc, user, lid, domain):
+        from rapidtriage.artifacts.windows.eventlog.logon_sessions import (
+            build_logon_session_records,
+        )
+        from rapidtriage.core.models import ArtifactRecord
+
+        def event(n, host, who, logon, dom):
+            return ArtifactRecord(
+                provider="test",
+                artifact_type="eventlog-event",
+                path="Security.csv",
+                supported=True,
+                details=dict(
+                    channel="Security",
+                    event_id=["4624", "4634"][n],
+                    record_id=n + 1,
+                    computer=host,
+                    user_name=who,
+                    logon_id=logon,
+                    target_domain_name=dom,
+                    timestamp=f"2025-06-15T1{n}:00:00+00:00",
+                ),
+            )
+
+        rows = build_logon_session_records(
+            Path("."),
+            [event(0, "PC", "Bo", "0x10", "LOCAL"), event(1, pc, user, lid, domain)],
+        )
+        return [
+            (x.details["session_status"], x.details["duration_seconds"]) for x in rows
+        ]
+
+    def test_different_logon_domains(self):
+        self.assertEqual(len(self.sessions("PC", "Bo", "0x10", "OFFICE")), 2)
