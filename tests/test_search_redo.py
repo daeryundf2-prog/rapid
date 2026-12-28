@@ -131,6 +131,13 @@ class OutputTests(unittest.TestCase):
         events = run_timeline(root=root, artifacts_inputs=[path])["events"]
         self.assertEqual(len(events), 2)
 
+    def test_file_manifest_uses_nested_digest(self):
+        digest = hashlib.sha256(b"example").hexdigest()
+        self.save("files", candidates=[dict(path="memo.txt", hashes={"sha256": digest})])
+        hit = self.search("files", "memo")["matches"][0]
+        self.assertTrue(hit["source_verification_profile"]["source_hash_available"])
+        self.assertEqual(hit["advanced_search_hit_manifest"]["source_sha256"], digest)
+
     def test_inventory_citation_and_key_times(self):
         from rapidtriage.core.timeline import run_timeline
         from tests.search_index_fixture import write_kind
