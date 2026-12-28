@@ -203,7 +203,11 @@ def collect_wifi_profile_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         normalized = str(path).lower().replace("\\", "/")
         if WIFI_PROFILE_ROOT_MARKER not in normalized and "wlan" not in path.name.lower():
             continue
-        profile = parse_wifi_profile(path)
+        try:
+            profile = parse_wifi_profile(path)
+        except (ET.ParseError, UnsafeXmlError, LookupError, ValueError, OSError) as exc:
+            yield unreadable_source_record(PROVIDER_NAME, path, OSError(f"WLAN XML: {type(exc).__name__}"))
+            continue
         if not profile:
             continue
         stat_result = path.stat()
@@ -252,10 +256,7 @@ def collect_wifi_profile_artifacts(root: Path) -> Iterable[ArtifactRecord]:
 
 
 def parse_wifi_profile(path: Path) -> dict[str, object]:
-    try:
-        tree = safe_xml_parse(path)
-    except (ET.ParseError, UnsafeXmlError, OSError):
-        return {}
+    tree = safe_xml_parse(path)
     root = tree.getroot()
     if local_name(root.tag).lower() != "wlanprofile" and not any(local_name(element.tag).lower() == "ssidconfig" for element in root.iter()):
         return {}
