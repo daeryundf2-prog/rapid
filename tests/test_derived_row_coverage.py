@@ -27,3 +27,10 @@ def test_cc_without_to_counts_once_and_names_the_recorded_column(tmp_path):
     assert summary["status"] == "completed"
     assert len(rows) == 1 and rows[0]["count"] == 1
     assert [sample["field"] for sample in rows[0]["samples"]] == ["cc"]
+
+
+def test_missing_origin_does_not_move_the_destination():
+    from rapidtriage.core.derived.map_urls import parse_map_url
+
+    route = parse_map_url("https://www.google.com/maps/dir//B/@37,127,15z")
+    assert (route["origin"], route["destination"]) == ("", "B")

@@ -131,13 +131,20 @@ def _google(path: str, query: dict[str, list[str]], full: str) -> dict[str, obje
         result["query"] = _text(unquote_plus(rest[1]))
     elif head == "dir":
         kind = "directions"
-        stops = [_text(unquote_plus(item)) for item in rest[1:] if not item.startswith("@") and not item.startswith("data=")]
-        stops = [stop for stop in stops if stop]
+        # A blank first slot means the current location. Only a trailing slash is punctuation.
+        slots = path.partition("/dir/")[2].split("/")
+        stops = []
+        for slot in slots:
+            if slot.startswith(("@", "data=")):
+                break
+            stops.append(_text(unquote_plus(slot)))
+        if stops and not stops[-1]:
+            stops.pop()
         if stops:
             result["origin"] = stops[0]
         if len(stops) > 1:
             result["destination"] = stops[-1]
-            result["waypoints"] = stops[1:-1][:10]
+            result["waypoints"] = [stop for stop in stops[1:-1] if stop][:10]
     api_query = _first(query, "q", "query")
     if api_query and not result["query"]:
         result["query"] = _text(api_query)
