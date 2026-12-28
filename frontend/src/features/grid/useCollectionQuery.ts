@@ -100,6 +100,7 @@ export interface CollectionQueryResult {
   truncated: boolean;
   /** WHY: most recorded evidence rows one loaded page reports as unreadable (0: every row was read). */
   unreadableRows: number;
+  missingOutput: boolean;
   timeUndecidedRows: number;
   elapsedMs: number;
   /** True when no page has total info for server-side text filtering: text is applied to loaded rows. */
@@ -302,7 +303,8 @@ export function useCollectionQuery(
             (page.indexRequestedAt ?? 0) >= (firstData.indexRequestedAt ?? 0),
         )
       : pageData;
-  const total0 = currentPages.find((d) => d && d.total !== null)?.total ?? gateTotal;
+  const missingOutput = currentPages.some((page) => page?.missingOutput);
+  const total0 = missingOutput ? null : (currentPages.find((d) => d && d.total !== null)?.total ?? gateTotal);
   const signature = `${firstPass.join(",")}|${results.map((r) => r.dataUpdatedAt).join(",")}`;
 
   // Stored review state (case DB) overlays rows by run-output locator; the review board is the map itself.
@@ -528,6 +530,7 @@ export function useCollectionQuery(
     refetchReviewMap,
     backend: firstData?.backend ?? "",
     truncated: truncatedFlag,
+    missingOutput,
     unreadableRows: Math.max(0, ...pageData.map((page) => page?.unreadableRows ?? 0)),
     timeUndecidedRows: Math.max(0, ...pageData.map((page) => page?.timeUndecidedRows ?? 0)),
     elapsedMs: firstData?.elapsedMs ?? 0,

@@ -22,15 +22,15 @@ import { asRows, now, type RawPage, type RawRow } from "./page";
 const COUNTS_TTL_MS = 30_000;
 
 /** Per-kind record counts (sorted by kind), via a limit=1 probe; cached briefly. */
-async function artifactKindCounts(runId: string, signal?: AbortSignal): Promise<[string, number][]> {
+async function artifactKindCounts(runId: string, signal?: AbortSignal): Promise<[string, number | null][]> {
   const cache = artifactPagingCache(runId);
   const cached = cache.counts;
   if (cached && Date.now() - cached.at < COUNTS_TTL_MS) return cached.counts;
   const window = await artifactWindow(runId, { limit: 1 }, signal);
   const counts = Object.keys(window)
     .sort()
-    .map((kind): [string, number] => [kind, kindTotal(window[kind] as ArtifactKindPage) ?? 0]);
-  cache.counts = { at: Date.now(), counts };
+    .map((kind): [string, number | null] => [kind, kindTotal(window[kind] as ArtifactKindPage)]);
+  if (counts.every(([, n]) => n !== null)) cache.counts = { at: Date.now(), counts };
   return counts;
 }
 
@@ -133,21 +133,27 @@ export async function fetchArtifactsPage(
   }
   const counts = await artifactKindCounts(runId, signal);
   const page = await pageAcrossKinds(runId, counts, offset, limit, signal);
-  return { ...page, offset, backend: "file", truncated: false, elapsedMs: Math.round(now() - started) };
+  return { ...page, offset, backend: "file", elapsedMs: Math.round(now() - started) };
 }
 
 /** Concatenate kinds in `counts` order and fetch the [offset, offset+limit) window (one `kind=` request per kind touched). */
 async function pageAcrossKinds(
   runId: string,
-  counts: [string, number][],
+  counts: [string, number | null][],
   offset: number,
   limit: number,
   signal?: AbortSignal,
-): Promise<Required<Pick<RawPage, "artifactKindStarts">> & { rows: RawRow[]; total: number }> {
+) {
   const artifactKindStarts = new Map<string, number>();
   const rows: RawRow[] = [];
   let total = 0;
+  let missing = false;
   for (const [k, n] of counts) {
+    // Page only readable kinds. Their combined length is a lower bound.
+    if (n === null) {
+      missing = true;
+      continue;
+    }
     const base = total;
     artifactKindStarts.set(k, base);
     total += n;
@@ -161,7 +167,13 @@ async function pageAcrossKinds(
       }
     }
   }
-  return { rows, total, artifactKindStarts };
+  return {
+    rows,
+    total: missing ? null : total,
+    artifactKindStarts,
+    truncated: missing,
+    ...(missing ? { missingOutput: true, hasMore: offset + limit < total } : {}),
+  };
 }
 
 /** Category window: page across the kinds `restrict` keeps (one `kind=` per kind, or repeated `kind=` with a path filter). */
@@ -186,6 +198,18 @@ async function fetchArtifactKindsPage(
   if (kinds.length === 0) {
     return { rows: [], total: 0, offset, backend: "file", truncated: false, elapsedMs: 0, kinds };
   }
+  if (counts.length === 1 && counts[0]?.[1] === null) {
+    return {
+      rows: [],
+      total: null,
+      offset,
+      backend: "file",
+      truncated: true,
+      missingOutput: true,
+      elapsedMs: Math.round(now() - started),
+      kinds,
+    };
+  }
   if (filter || types || channels || hasFlagFilter(flags) || textQuery) {
     return fetchCrossKindPage(
       runId,
@@ -207,7 +231,6 @@ async function fetchArtifactKindsPage(
     ...page,
     offset,
     backend: "file",
-    truncated: false,
     elapsedMs: Math.round(now() - started),
     kinds,
   };

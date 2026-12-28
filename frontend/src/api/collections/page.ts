@@ -32,6 +32,7 @@ export interface RawPage {
   scanned?: number;
   /** WHY: recorded evidence rows the result files no longer give; what they held is unknown. */
   unreadableRows?: number;
+  missingOutput?: boolean;
   /** WHY: rows left out only because their timestamp names no zone, so nothing decides whether it lies in the asked range. */
   timeUndecidedRows?: number;
   /** Artifact kinds the page was drawn from when a category restricted them (category nodes). */

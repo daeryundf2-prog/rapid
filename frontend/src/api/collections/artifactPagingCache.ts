@@ -3,7 +3,7 @@ import { useAppStore } from "../../state/store";
 
 interface ArtifactPagingCache {
   revision: string | null;
-  counts?: { at: number; counts: [string, number][] };
+  counts?: { at: number; counts: [string, number | null][] };
   /** WHY: each filtered listing resumes from its own cursor, so a page at a given offset keeps its source record order. */
   cursors: Map<string, Map<number, string>>;
 }
