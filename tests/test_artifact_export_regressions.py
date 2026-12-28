@@ -732,3 +732,10 @@ class ExportRegressionTests(unittest.TestCase):
         from rapidtriage.core.pst.items import html_text
 
         self.assertEqual(html_text("<p>in<b>voice</b>42</p>"), "invoice42")
+
+    def test_rtf_hidden_groups(self):
+        from rapidtriage.core.pst.rtf import rtf_content
+
+        self.assertEqual(
+            rtf_content(rb"{\rtf1\ansi Today {\v internal}done}")[0], "Today done"
+        )
