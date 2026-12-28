@@ -29,7 +29,7 @@ from rapidtriage.core.e01_native import (
     native_e01_available,
     open_image_media,
 )
-from rapidtriage.core.e01_native.media import later_part_refusal
+from rapidtriage.core.e01_native.media import image_parts, later_part_refusal
 from rapidtriage.core.evidence import identify_evidence
 from rapidtriage.core.image_parts import (
     ewf_image_parts,
@@ -44,10 +44,11 @@ from rapidtriage.core.ntfs_metadata import (
 from rapidtriage.core.ntfs_unalloc import NtfsUnallocError, open_unallocated_image
 from rapidtriage.core.run import RunModeError, run_triage_mode
 from rapidtriage.core.run.input_preparation import prepare_run_input_root
+from rapidtriage.core.run.source import image_incomplete
 from rapidtriage.core.virtual_disk_references import disk_references
 from tests import ntfs_volume_gen
 from tests.ewf_writer import CHUNK, ewf_segments
-from tests.fat_volume_gen import FatBuilder
+from tests.fat_volume_gen import FatBuilder, mbr
 
 SECTOR = 512
 PART = 100 * SECTOR
@@ -374,6 +375,42 @@ class EwfSetTests(SetCase):
             found = identify_evidence(source).to_dict()
         self.assertFalse(found["can_extract"])
         self.assertTrue(any("disk.E02" in warning for warning in found["warnings"]))
+
+    def test_the_other_tools_copy_and_errors_come_with_the_warning(self) -> None:
+        one, two, three, four = self.segments()
+        listing = "Units are in 512-byte sectors\n002:  000:000   0000002048   0000206847   0000204800   NTFS / exFAT (0x07)\n"
+        for name, segments, word in (("cut", [one, two[: len(two) // 2], three, four], "disk.E02"), ("one more", [one, two, three, four, two], "disk.E05")):
+            source = self.write_set(segments)
+            for failing in ("", "tsk_recover", "mmls"):
+
+                def tool(command: list[str], failing: str = failing) -> subprocess.CompletedProcess[str]:
+                    if command[0] in (failing, "fsstat") and command[1:] not in (["--version"], ["-V"]):
+                        return subprocess.CompletedProcess(command, 1, "", "Cannot determine file system type")
+                    return subprocess.CompletedProcess(command, 0, listing if command[0] == "mmls" else "", "")
+
+                stage = self.base / f"{name}-{failing or 'read'}"
+                with self.subTest(name, failing=failing):
+                    options = {"engine": "external", "runner": tool, "tool_resolver": lambda name: None if name == "ewfmount" else name}
+                    if failing:
+                        with self.assertRaisesRegex(E01ExtractionError, word):
+                            extract_e01_to_directory(source, stage, **options)
+                        continue
+                    result = extract_e01_to_directory(source, stage, **options)
+                    self.assertIn(word, result.recovered_root_manifest["image_parts_problem"])
+                    self.assertTrue(any("내용이 틀릴 수 있습니다" in text for text in result.warnings))
+                    self.assertTrue(image_incomplete(result))
+
+    def test_a_note_on_the_files_is_not_the_cause_of_a_damaged_image(self) -> None:
+        image = mbr([(6, bytes(700 * SECTOR))])
+        image += bytes(-len(image) % CHUNK)
+        one, two, *rest = ewf_segments(image, chunks_per_segment=2)
+        segments = self.write_set([two, one, *rest])
+        for number, (start, end) in enumerate(((0, 100), (100, 380), (380, 500), (500, len(image) // SECTOR)), start=1):
+            (self.base / f"disk.{number:03d}").write_bytes(image[start * SECTOR : end * SECTOR])
+        for source in (segments, self.base / "disk.001"):
+            with self.subTest(source.name), self.assertRaisesRegex(RunModeError, "확인할 수 없습니다.*증거에 파일이 없다는 뜻이 아닙니다"):
+                self.assertTrue(image_parts(source).doubt)
+                prepare_run_input_root(source, input_kind=None, output_dir=self.base / f"out{source.suffix}")
 
     def test_the_built_in_extraction_names_the_segment(self) -> None:
         volume = FatBuilder(16, 5000)

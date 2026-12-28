@@ -141,7 +141,7 @@ def recover_raw_image(
         )
     except Exception as exc:
         reason = with_parts_problem(exc, parts_problem or parts_doubt)
-        raise DiskImageExtractionError(f"내장 판독기로 RAW 이미지를 추출하지 못했습니다: {reason}") from failure_cause(exc, parts_problem or parts_doubt)
+        raise DiskImageExtractionError(f"내장 판독기로 RAW 이미지를 추출하지 못했습니다: {reason}") from failure_cause(exc, parts_problem)
     rows = _enrich_native_partitions(list(result["partition_table"]))
     start_sector = int(result["selected_start_sector"])
     partitions = mark_selected_partition(

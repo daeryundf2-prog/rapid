@@ -32,7 +32,6 @@ from ..e01_native import (
 )
 from ..e01_native.media import failure_cause, with_parts_problem
 from ..e01_native.partitions import select_native_partition
-from ..image_parts import ewf_image_parts
 from .checkpoint import (
     NATIVE_PARTITION_TOOL,
     build_e01_resume_status,
@@ -54,7 +53,7 @@ from .recovered_root import (
     recovered_inventory_fingerprint,
 )
 from .result import E01ExtractionResult
-from .segments import describe_source_integrity, discover_e01_segments
+from .segments import describe_source_integrity
 
 LOGFILE_UNREAD_NOTE = (
     "NTFS 볼륨의 변경 로그($LogFile)는 이 처리에서 읽지 않았습니다. 최근의 파일 생성·삭제·이름 변경 흔적이 필요하면 "
@@ -89,7 +88,7 @@ def _extract_e01_native_fallback(
     checkpoint_payload = _native_checkpoint_payload(context, engine_note, ntfs_engine_label(ntfs_engine_choice()[0]))
     write_e01_stage_checkpoint(checkpoint_path, checkpoint_payload)
 
-    parts = ewf_image_parts(discover_e01_segments(source_path))
+    parts = context.image_parts
     try:
         if not parts.readable:
             raise e01_native.NativeImageError(parts.problem)
@@ -105,7 +104,8 @@ def _extract_e01_native_fallback(
     except Exception as exc:
         set_checkpoint_stage(checkpoint_payload, "native-filesystem-recovery", {"status": "failed", "error": str(exc)})
         write_e01_stage_checkpoint(checkpoint_path, checkpoint_payload)
-        raise E01ExtractionError(f"native E01 extraction failed: {with_parts_problem(exc, parts.problem)}") from failure_cause(exc, parts.problem)
+        reason = with_parts_problem(exc, parts.problem or parts.doubt)
+        raise E01ExtractionError(f"native E01 extraction failed: {reason}") from failure_cause(exc, parts.problem)
 
     partition_table = _enrich_native_partitions(list(result.get("partition_table") or []))
     selected_start_sector = int(result.get("selected_start_sector") or 0)
