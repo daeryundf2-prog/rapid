@@ -221,6 +221,7 @@ def _native_gap_rows(context: NativeEvtxFileContext, start: int, end: int) -> It
                 decoded=None,
                 decode_error="",
                 chunk_header=None,
+                chunk_active=False,
             )
             continue
         context.bump("candidate_count")
@@ -259,11 +260,9 @@ def _native_chunk_rows(
         if native_decoder is not None
         else EvtxChunkDecoder(chunk)
     )
-    for slot in iter_evtx_chunk_record_slots(chunk, active=active is not False):
-        if active is None and slot.state == EVTX_RECORD_STATE_LIVE:
-            slot = slot._replace(state=EVTX_RECORD_STATE_UNKNOWN)
+    for slot in iter_evtx_chunk_record_slots(chunk, active=active):
         record = _native_slot_row(
-            context, slot, chunk=chunk, chunk_offset=chunk_offset, chunk_header=chunk_header, decoder=decoder
+            context, slot, chunk=chunk, chunk_offset=chunk_offset, chunk_header=chunk_header, chunk_active=active, decoder=decoder
         )
         if record is not None:
             yield record
@@ -279,6 +278,7 @@ def _native_slot_row(
     chunk: bytes,
     chunk_offset: int,
     chunk_header: Mapping[str, object],
+    chunk_active: bool | None,
     decoder: EvtxChunkDecoder | NativeEvtxChunkDecoder,
 ) -> ArtifactRecord | None:
     """The row of one record slot; ``None`` for a structure row that is only counted."""
@@ -326,6 +326,7 @@ def _native_slot_row(
         decoded=decoded,
         decode_error=decode_error,
         chunk_header=chunk_header,
+        chunk_active=chunk_active,
         chunk=chunk,
     )
     if slot.state not in {EVTX_RECORD_STATE_LIVE, EVTX_RECORD_STATE_UNKNOWN}:
@@ -564,6 +565,7 @@ def build_native_evtx_event_record(
     decoded: Mapping[str, object] | None,
     decode_error: str,
     chunk_header: Mapping[str, object] | None,
+    chunk_active: bool | None,
     chunk: bytes | None = None,
 ) -> ArtifactRecord:
     path = context.path
@@ -664,7 +666,7 @@ def build_native_evtx_event_record(
             "timestamp_status": timestamp_status,
             "timestamp_source": fields.timestamp_source,
             "record_header_filetime": header_filetime,
-            "evtx_chunk_active": None if not context.file_header["signature_valid"] else record_state in {EVTX_RECORD_STATE_LIVE, EVTX_RECORD_STATE_SLACK},
+            "evtx_chunk_active": chunk_active,
             "evtx_validation_required": validation_required,
             "evtx_validation_reasons": validation_reasons,
             "evtx_validation_guidance": (

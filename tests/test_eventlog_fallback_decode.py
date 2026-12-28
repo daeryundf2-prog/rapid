@@ -24,6 +24,7 @@ from tests.evtx_engine_corpus import (
     Event,
     Sub,
     add_event,
+    add_slack_event,
     el,
     file_bytes,
     filetime,
@@ -47,6 +48,24 @@ def event_details(blob: bytes) -> list[dict[str, object]]:
 
 
 class DamagedFileHeaderTests(unittest.TestCase):
+    def test_slack_has_the_activity_of_its_containing_chunk(self) -> None:
+        chunks = []
+        for number in range(1, 11):
+            chunk = Chunk()
+            self.assertTrue(add_event(chunk, Event(number, WHEN)))
+            self.assertTrue(add_slack_event(chunk, Event(100 + number, WHEN)))
+            chunks.append(chunk.finish())
+        for count in (5, 10):
+            rows = event_details(file_bytes(chunks, declared_chunks=count))
+            self.assertEqual(len(rows), 20)
+            for number, (record, slack) in enumerate(zip(rows[::2], rows[1::2]), 1):
+                self.assertEqual(record["record_id"], str(number))
+                self.assertEqual(slack["record_id"], str(100 + number))
+                self.assertEqual(slack["evtx_record_state"], "slack-recovered")
+                self.assertIs(record["evtx_chunk_active"], number <= count)
+                self.assertIs(slack["evtx_chunk_active"], number <= count)
+
+
     def test_aligned_chunks_survive_without_claiming_the_records_are_live(self) -> None:
         chunks = []
         for number in (1, 2):
