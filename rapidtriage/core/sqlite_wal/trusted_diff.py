@@ -97,7 +97,11 @@ def sqlite_flatten_deleted_record_candidates(wal_info: dict[str, object]) -> lis
                 {
                     "candidate_id": candidate_id,
                     "table_name": mapping.get("table_name") if isinstance(mapping, dict) else None,
-                    "rowid": str(candidate.get("rowid")),
+                    "rowid": str(candidate["rowid"]) if candidate.get("rowid") is not None else "",
+                    "rowid_aliases": [
+                        str(column["name"]).lower() for column in mapping.get("columns", [])
+                        if isinstance(column, dict) and "rowid_alias_value" in column and column.get("name")
+                    ],
                     "column_values": column_values,
                     "payload_sha256": candidate.get("payload_sha256"),
                 }
@@ -140,10 +144,14 @@ def sqlite_candidate_matches_trusted_row(candidate: dict[str, object], trusted_r
     row_table = trusted_row.get("table") or trusted_row.get("table_name") or trusted_row.get("tbl_name") or ""
     if table_name and row_table and table_name != normalize_match_text(row_table):
         return {"matched": False, "reason": "table-mismatch"}
-    rowid = normalize_match_text(str(candidate.get("rowid") or ""))
-    rowid_match = any(normalize_match_text(trusted_row.get(key, "")) == rowid for key in ("rowid", "_rowid_", "oid", "id"))
+    rowid = normalize_match_text(str(candidate["rowid"])) if candidate.get("rowid") is not None else ""
     column_values = candidate.get("column_values") if isinstance(candidate.get("column_values"), dict) else {}
-    if rowid and not rowid_match and trusted_row_names_other_rowid(trusted_row, rowid, column_values):
+    names = {str(name).lower() for name in column_values}
+    keys = [key for key in ("rowid", "_rowid_", "oid") if key not in names]
+    keys.extend(candidate.get("rowid_aliases", []))
+    exported = next((normalize_match_text(trusted_row[key]) for key in keys if trusted_row.get(key)), "")
+    rowid_match = bool(rowid and rowid == exported)
+    if rowid and exported and not rowid_match:
         return {"matched": False, "reason": "rowid-mismatch"}
     matched_columns = []
     for name, value in column_values.items():
@@ -154,15 +162,6 @@ def sqlite_candidate_matches_trusted_row(candidate: dict[str, object], trusted_r
     value_threshold = min(2, max(1, non_empty_value_count))
     matched = (rowid_match and bool(matched_columns)) or len(matched_columns) >= value_threshold
     return {"matched": matched, "rowid_match": rowid_match, "matched_columns": matched_columns}
-
-
-def trusted_row_names_other_rowid(trusted_row: dict[str, str], rowid: str, column_values: dict[str, object]) -> bool:
-    """Whether the export gives this row a rowid; a table column with one of these names counts only as rowid alias."""
-    columns = {str(name).strip().lower(): normalize_match_text(str(value)) for name, value in column_values.items()}
-    for key in ("rowid", "_rowid_", "oid", "id"):
-        if normalize_match_text(trusted_row.get(key, "")) and columns.get(key, None if key == "id" else rowid) == rowid:
-            return True
-    return False
 
 
 def normalize_match_text(value: str) -> str:

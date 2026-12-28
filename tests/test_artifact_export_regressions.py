@@ -80,3 +80,37 @@ class ExportRegressionTests(unittest.TestCase):
             "cells"
         ][0]["schema_mapping"]
         self.assertEqual((m["table_name"], m["columns"][0]["name"]), ("notes", "body"))
+
+    def diff(self, data):
+        from rapidtriage.core.sqlite_wal.trusted_diff import (
+            sqlite_trusted_semantic_diff_profile,
+        )
+
+        path = self.root / "export.csv"
+        path.write_text("rowid,id,name,body\n" + data)
+        cols = [
+            {"name": k, "value_preview": {"text_preview": v}}
+            for k, v in [("id", "19"), ("name", "Bo"), ("body", "lunch")]
+        ]
+        candidate = {
+            "candidate_index": 1,
+            "rowid": 7,
+            "schema_mapping": {"columns": cols},
+        }
+        wal = {
+            "frames": [
+                {
+                    "page_profile": {
+                        "deleted_record_candidate_profile": {"candidates": [candidate]}
+                    }
+                }
+            ]
+        }
+        return sqlite_trusted_semantic_diff_profile(
+            wal, {"status": "complete", "exports": [{"path": str(path)}]}
+        )
+
+    def test_explicit_rowid_outranks_ordinary_id(self):
+
+        self.assertEqual(self.diff("12,7,Bo,dinner\n")["status"], "no-match")
+        self.assertEqual(self.diff("7,19,Bo,lunch\n")["status"], "matched")
