@@ -277,3 +277,9 @@ class OutputTests(unittest.TestCase):
         for folder, expected in [("/b/", ["/b/two.log"]), ("/a/", [])]:
             hits = self.search("indicators", "page.test", path_contains=folder, extensions=["log"])["matches"]
             self.assertEqual([h["path"] for h in hits], expected)
+
+    def test_fuzzy_zero_is_exact(self):
+        self.save("files", candidates=[dict(name="AnyDesk", path="AnyDesk")])
+        for distance in (0, 1):
+            hits = self.search("files", "anydesq", search_mode="fuzzy", fuzzy_distance=distance)["matches"]
+            self.assertEqual(len(hits), distance)
