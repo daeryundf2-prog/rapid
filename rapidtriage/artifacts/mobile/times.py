@@ -76,14 +76,19 @@ class ExportTimes:
         return unread
 
     def _first_read(self, values: Iterable[object], unread: list[dict[str, str]]) -> dict[str, str]:
-        """The first of these cells that is a time; the cells passed over go to ``unread``."""
+        """Prefer instants, then clocks, then dates within a group of equivalent columns."""
+        best = {"timestamp": ""}
         for value in values:
             fields = self.cell(value)
-            if fields["timestamp"]:
+            if _is_instant(fields):
                 return fields
+            if fields["timestamp"]:
+                if not best["timestamp"] or (_has_clock(fields) and not _has_clock(best)):
+                    best = fields
+                continue
             if "timestamp_raw" in fields and fields not in unread:
                 unread.append(fields)
-        return {"timestamp": ""}
+        return best
 
     def _row_time(self, row: Mapping[str, object], extra_keys: tuple[str, ...], unread: list[dict[str, str]]) -> dict[str, str]:
         exact = self._first_read(_filled(row, (*EXACT_KEYS, *WHOLE_KEYS)), unread)

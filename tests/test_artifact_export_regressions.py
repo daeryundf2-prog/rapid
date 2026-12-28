@@ -615,3 +615,17 @@ class ExportRegressionTests(unittest.TestCase):
             '[{"latitude":null,"longitude":null,"phone":"5550001","name":"Kim"}]',
         )
         self.assertEqual(records[0].artifact_type, "mobile-contact")
+
+    def test_precise_instant(self):
+        records = self.mobile(
+            "messages.csv",
+            "Sender,Text,Timestamp,DateTime\nBo,Hi,2025-06-10,2025-06-10T10:22:00+09:00",
+        )
+        from datetime import datetime, timezone
+
+        written = records[0].details["timestamp"]
+        self.assertEqual(written, "2025-06-10T10:22:00+09:00")
+        self.assertEqual(
+            datetime.fromisoformat(written).astimezone(timezone.utc).isoformat(),
+            "2025-06-10T01:22:00+00:00",
+        )
