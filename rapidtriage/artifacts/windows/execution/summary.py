@@ -134,6 +134,10 @@ def add_execution_signal(group: dict[str, object], artifact_type: str, details: 
     targets = checks.get("correlation_targets") if isinstance(checks, Mapping) else None
     if isinstance(targets, list):
         cast_set(group["correlation_targets"]).update(str(target) for target in targets)
+    if artifact_type in {"bam-entry", "bam-schema-entry"}:
+        return ""
+    if artifact_type == "shimcache-schema-entry":
+        return str(details.get("packaged_app") or "").casefold()
     command_line = str(details.get("command_line") or "")
     samples = group["command_line_samples"]
     if command_line and isinstance(samples, list) and command_line not in samples and len(samples) < 3:
@@ -144,6 +148,10 @@ def execution_group_key(artifact_type: str, details: Mapping[str, object]) -> st
     executable_path = str(details.get("executable_path") or "").strip()
     if executable_path:
         return normalize_execution_path(executable_path)
+    if artifact_type in {"bam-entry", "bam-schema-entry"}:
+        return ""
+    if artifact_type == "shimcache-schema-entry":
+        return str(details.get("packaged_app") or "").casefold()
     command_line = str(details.get("command_line") or "").strip()
     if command_line:
         return normalize_command_execution_key(command_line)

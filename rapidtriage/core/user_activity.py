@@ -173,6 +173,9 @@ ARTIFACT_ACTION_MAP: dict[str, dict[str, tuple[ArtifactActionRule, ...]]] = {
                 PROGRAM_EXECUTION, ("timestamp",), ("executable_path", "display_path"), needs_any=("timestamp", "run_counter")
             ),
         ),
+        "bam-entry": (
+            ArtifactActionRule(PROGRAM_EXECUTION, ("timestamp",), ("executable_path",), needs_any=("timestamp", "executable_path")),
+        ),
         "bam-schema-entry": (
             ArtifactActionRule(PROGRAM_EXECUTION, ("timestamp",), ("executable_path",), needs_any=("timestamp",)),
         ),
@@ -313,7 +316,7 @@ def classify_user(details: Mapping[str, object], evidence_roots: tuple[str, ...]
         sid = str(details.get(name) or "")
         if _SID_RE.match(sid):
             return sid, True, name
-    if str(details.get("source_format", "")).startswith("reg-export"):
+    if details.get("source_format") == "reg" or str(details.get("source_format", "")).startswith("reg-export"):
         return "", False, ""
     source_path = _first_present(details, ("source_path", "path"))
     owner = profile_owner(source_path, evidence_roots) if source_path else ""

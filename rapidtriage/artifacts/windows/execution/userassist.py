@@ -25,7 +25,7 @@ from .validation import (
     execution_risk_flags,
     execution_validation_matrix,
 )
-from .values import looks_like_executable_path, without_userassist_event
+from .values import RegistryBinary, looks_like_executable_path, without_userassist_event
 
 
 def userassist_reg_export_rows(guid: str, values: Mapping[str, str]) -> list[dict[str, object]]:
@@ -37,7 +37,7 @@ def userassist_reg_export_rows(guid: str, values: Mapping[str, str]) -> list[dic
             continue
         try:
             # WHY: A literal left as "hex:..." has damaged octets; its program is still evidence, without counters.
-            data = b"" if value.lower().startswith("hex:") else bytes.fromhex(value)
+            data = bytes.fromhex(value) if isinstance(value, RegistryBinary) else b""
         except ValueError:
             continue
         size = len(data)

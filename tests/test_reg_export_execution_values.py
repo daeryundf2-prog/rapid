@@ -41,6 +41,13 @@ class ExecutionExportTests(unittest.TestCase):
         self.assertEqual(row["executable_path"], "\\Device\\HarddiskVolume3\\Windows\\notepad.exe")
         return row
 
+    def test_hex_looking_text_is_not_binary_execution_evidence(self) -> None:
+        for literal in (f'"{NEW_YEAR_2024.hex()}"', '"note 2024-01-01T00:00:00Z"'):
+            row = self.bam(literal)
+            self.assertFalse(row["timestamp"])
+            self.assertNotEqual(row["timestamp_source"], "bam_value_filetime")
+            self.assertIn(literal.strip('"'), row["values"].values())
+
     def test_bam_binary_value_starts_with_the_last_run_time(self) -> None:
         row = self.bam(binary(NEW_YEAR_2024))
         self.assertEqual((row["timestamp"], row["timestamp_source"]), ("2024-01-01T00:00:00+00:00", "bam_value_filetime"))

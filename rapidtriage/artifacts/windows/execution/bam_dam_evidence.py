@@ -431,7 +431,7 @@ def collect_bam_dam_candidate_clusters(occurrences: Sequence[Mapping[str, object
     clusters: dict[str, dict[str, object]] = {}
     for item in sorted(path_occurrences, key=lambda row: int(row.get("offset") or 0)):
         executable_path = str(item.get("text") or "")
-        normalized_path = normalize_execution_path(executable_path)
+        normalized_path = executable_path.replace("/", "\\").casefold()
         if not normalized_path:
             continue
         source_offset = int(item.get("offset") or 0)

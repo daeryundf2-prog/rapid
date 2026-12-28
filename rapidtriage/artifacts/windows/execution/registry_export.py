@@ -61,6 +61,8 @@ from .validation import (
     execution_validation_matrix,
 )
 from .values import (
+    RegistryBinary,
+    RegistryQword,
     display_name_for_execution_key,
     execution_device_path,
     first_hash_value,
@@ -304,6 +306,8 @@ def build_execution_registry_record(
     if program:
         timestamp = bam_value_timestamp(values[program])
         timestamp_source = "bam_value_filetime" if timestamp else ""
+        if not timestamp and parse_timestamp_value(values[program]) and not isinstance(values[program], (RegistryBinary, RegistryQword)):
+            timestamp_source = "unverified-text"
     else:
         timestamp, timestamp_source = extract_execution_timestamp(decoded_values)
     user_sid = user_sid_from_key(key)
@@ -537,14 +541,16 @@ def parse_reg_value(line: str) -> tuple[str, str]:
         # WHY: .reg format: string data is escaped like the value names above.
         value = re.sub(r'\\([\\"])', r"\1", value[1:-1])
     elif value.lower().startswith("hex(b):"):
-        parsed_time = parse_timestamp_value(value)
-        value = parsed_time or value
+        raw = parse_hex_bytes(value.split(":", 1)[1])
+        if len(raw) == 8:
+            value = RegistryQword(int.from_bytes(raw, "little"))
     elif value.lower().startswith("hex:"):
         octets = value.split(":", 1)[1]
         # WHY: Damaged octets are evidence: they stay as written instead of becoming an empty value.
         if octets.rstrip().endswith("\\"):
             return name, value
-        value = parse_hex_bytes(octets).hex() or (value if octets.strip() else "")
+        raw = parse_hex_bytes(octets)
+        value = RegistryBinary(raw.hex()) if raw or not octets.strip() else value
     elif value.lower().startswith("dword:"):
         try:
             value = str(int(value.split(":", 1)[1], 16))
@@ -568,9 +574,11 @@ def extract_executable_path(key: str, values: Mapping[str, str]) -> str:
 
 def bam_value_timestamp(value: str) -> str:
     """Last-run time of a BAM/DAM value: the FILETIME in the first 8 of its REG_BINARY octets, as in a SYSTEM hive."""
-    if re.fullmatch(r"(?:[0-9a-f]{2}){8,}", value):
+    if isinstance(value, RegistryQword):
+        return filetime_to_iso_ticks(value)
+    if isinstance(value, RegistryBinary) and len(value) >= 16:
         return filetime_to_iso_ticks(int.from_bytes(bytes.fromhex(value[:16]), "little"))
-    return parse_timestamp_value(value)
+    return ""
 
 
 def extract_execution_timestamp(values: Mapping[str, str]) -> tuple[str, str]:
