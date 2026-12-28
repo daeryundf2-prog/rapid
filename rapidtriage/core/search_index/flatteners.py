@@ -96,7 +96,8 @@ def _base_doc(ctx: BuildContext, kind: str, record_index: int, row: Mapping[str,
         doc.text_path = False
     doc.times = list(ctx.timeline.get((f"artifacts_{kind}", record_index), ()))
     for field in TIMELINE_FIELD_MAP.get(artifact_type, ()):
-        if field.scope == "inventory":
+        # WHY: the timeline shows one event for the key and lists only its first rows; each row holds the key time itself.
+        if field.scope in ("inventory", "key"):
             value = details.get(field.path)
             normalized = normalize_event_time(value, stats=None, event_type=artifact_type, field_path=field.path, timezone=field_timezone(field, details))
             if normalized and (time := doc_time(normalized[0], normalized[1], field.label)):

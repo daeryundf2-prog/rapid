@@ -518,6 +518,12 @@ def hash_section(items: Sequence[ReportItem], number: str) -> list[str]:
     if not body:
         return ["해시를 계산한 파일이 없습니다.", ""]
     fresh = "해시는 보고서를 만들 때 분석 사본을 다시 읽어 계산했습니다. 삭제된 파일은 복구한 사본의 해시입니다."
+    unverified = sum(item.unverified for item in items)
+    if unverified:
+        fresh += (
+            f" 파일 {unverified}건은 처리하거나 검토할 때 계산한 해시가 없어 현재 해시와 비교하지 못했습니다."
+            " 처리할 때 기록한 크기와 다른 파일은 그 가운데 없습니다."
+        )
     return [fresh, "", *table(("번호", "파일과 해시"), body)]
 
 

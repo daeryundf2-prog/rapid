@@ -378,11 +378,12 @@ class RapidTriageCaseExportTests(unittest.TestCase):
             before = db.read_bytes()
             alias = db.with_name("alias")
             alias.hardlink_to(db)
-            for command in ("case-export-uco", "case-db-report"):
+            for command in ("case-export-uco", "case-db-report", "case-search", "cross-case-correlate"):
                 for target in (db, alias, *(Path(str(db) + suffix) for suffix in ("-wal", "-shm", "-journal"))):
                     with self.subTest(command=command, path=target), contextlib.redirect_stderr(io.StringIO()) as errors:
                         with self.assertRaises(SystemExit):
-                            main([command, str(db), "--case-id", "CASE-UCO-1", "--output", str(target)])
+                            words = ["-k", "x"] if command == "case-search" else [str(db)] if command == "cross-case-correlate" else []
+                            main([command, str(db), *words, "--case-id", "CASE-UCO-1", "--output", str(target)])
                         self.assertIn("사건 DB", errors.getvalue())
                         self.assertEqual(db.read_bytes(), before)
 

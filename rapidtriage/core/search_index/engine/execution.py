@@ -74,7 +74,7 @@ def _sql_error(exc: Exception) -> QueryError:
 
 def _partial_times(meta: Mapping[str, object], prepared: Prepared) -> bool:
     ctx = prepared.ctx
-    if not (ctx.time_range or ctx.undecided_windows):
+    if not ctx.uses_time:
         return False
     summary = meta.get("summary") or {}
     skipped = summary.get("skipped") or {}

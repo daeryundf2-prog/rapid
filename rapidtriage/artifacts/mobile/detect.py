@@ -91,10 +91,7 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
         return "mobile-health"
     if keys.intersection(CALL_KEYS):
         return "mobile-call"
-    # Ambiguous headers such as Number also occur in calls and account exports.
-    if keys.intersection(CONTACT_IDENTIFIERS) or (
-        _hint_has(words, ("contact", "addressbook")) and filled.intersection(CONTACT_FIELDS)
-    ):
+    if keys.intersection(CONTACT_IDENTIFIERS):
         return "mobile-contact"
     if _hint_has(words, ("call",)) and any(key in keys for key in ("phone", "phonenumber", "number", "date", "timestamp")):
         return "mobile-call"
@@ -107,7 +104,11 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
         return "mobile-media"
     if keys.intersection(FILE_KEYS) and any(key in keys for key in ("filepath", "path", "originalpath", "logicalpath", "filename")):
         return "mobile-file"
-    if filled.intersection(CONTACT_MOBILE_KEYS) and filled.intersection(CONTACT_NAME_KEYS):
+    # Last: headers such as Number and Mail, and a folder named Contacts, also belong to calls, accounts and files.
+    if filled.intersection(CONTACT_NAME_KEYS) and (
+        filled.intersection(CONTACT_MOBILE_KEYS)
+        or (_hint_has(words, ("contact", "addressbook")) and filled.intersection(CONTACT_FIELDS))
+    ):
         return "mobile-contact"
     return ""
 

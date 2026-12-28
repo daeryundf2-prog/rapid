@@ -592,7 +592,7 @@ def resolve_case_uco_output(
     resolved = (
         output.expanduser().resolve()
         if output is not None
-        else case_uco_default_output(database_path, case_id).resolve()
+        else case_uco_default_output(database_path, case_id)
     )
     case_dir = database_path.expanduser().resolve().parent
     if resolved != case_dir and case_dir not in resolved.parents:

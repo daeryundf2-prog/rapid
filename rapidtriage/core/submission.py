@@ -130,7 +130,7 @@ def build_submission_manifest(
             facts = _lost_file_facts(lost_row, reference_payload, source_path, source_cache)
         else:
             facts = _file_facts(source_path, reference_payload, source_cache)
-        if not folder and not item_path and reference_payload.get("command") in ("files", "docs"):
+        if not folder and lost_row is None and not item_path and reference_payload.get("command") in ("files", "docs"):
             reference_payload["file_verification"] = _file_verification(reference_payload, snapshot_payload, facts, source_cache)
 
         items.append(
@@ -226,7 +226,11 @@ def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[
 def _file_verification(
     reference: Mapping[str, object], snapshot: Mapping[str, object], facts: Mapping[str, object], cache: dict[str, object]
 ) -> dict[str, object]:
-    """Compare file bytes separately from the digest of the cited result row."""
+    """What the run and the review recorded of the file, against the file now.
+
+    ``changed``: another size or digest. ``unknown``: no digest was recorded, or the digest is that of the review and the
+    file was written to between the run and the review. ``modified_differs`` says whether the modification time is another
+    one than the run recorded (absent when it recorded none, or the run was moved)."""
     from .case_db.database.run_rows import recorded_candidate_hashes
 
     row = cited_row(reference, cache) or {}
@@ -236,20 +240,26 @@ def _file_verification(
     original = row
     if row and reference.get("command") == "docs":
         original = _file_row_beside(reference, str(path), cache) or row
-    saved = str(snapshot.get("hash") or "").strip()
     recorded = recorded_candidate_hashes(original)
+    saved = str(snapshot.get("hash") or "").strip().lower()
     fresh = facts.get("hashes") if isinstance(facts.get("hashes"), Mapping) else {}
     size = row.get("size", original.get("size"))
-    changed = isinstance(size, int) and isinstance(facts.get("size"), int) and size != facts["size"]
-    comparison = {"recorded_size": size, "status": "changed" if changed else "unknown"}
+    resized = isinstance(size, int) and isinstance(facts.get("size"), int) and size != facts["size"]
+    comparison: dict[str, object] = {"recorded_size": size, "status": "changed" if resized else "unknown"}
+    # WHY: copying a finished run to another place can give every file a new time.
+    if original.get("source_file_mtime") and not reference.get("recorded_path"):
+        comparison["modified_differs"] = original["source_file_mtime"] != facts.get("modified_at")
     for algorithm, length in (("sha256", 64), ("sha1", 40), ("md5", 32)):
-        prior = saved or recorded.get(algorithm, "")
-        if len(prior) != length or not all(c in "0123456789abcdefABCDEF" for c in prior):
+        prior = (recorded.get(algorithm) or saved).lower()
+        if len(prior) != length or not all(c in "0123456789abcdef" for c in prior):
             continue
         current = fresh.get(algorithm)
-        if current:
-            comparison["status"] = "changed" if changed or prior.lower() != current else "matched"
-        comparison.update(algorithm=algorithm, reviewed=prior, current=current)
+        since_run = algorithm in recorded
+        comparison.update(algorithm=algorithm, reviewed=prior, current=current, recorded_by="run" if since_run else "review")
+        if current and prior != current:
+            comparison["status"] = "changed"
+        elif current and not resized and (since_run or not comparison.get("modified_differs")):
+            comparison["status"] = "matched"
         break
     return comparison
 
