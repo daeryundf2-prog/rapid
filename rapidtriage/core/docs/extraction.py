@@ -463,7 +463,7 @@ def _extract_text(
     if kind in {"ost", "pst"}:
         return _extract_bounded_container_text(path), False
     if kind in HTML_EXTS:
-        return _strip_markup(decode_text_bytes(read_document_bytes(path))), False
+        return _strip_markup(decode_text_bytes(read_document_bytes(path)), html_inline=True), False
     if kind in OFFICE_OPEN_XML_EXTS:
         return _extract_office_open_xml_text(
             path,

@@ -18,3 +18,13 @@ def test_enclosed_message_owns_body_and_attachments(tmp_path):
     assert texts[0].index("letter.eml") < texts[0].index("invoice") < texts[0].index("meeting")
     assert result["candidates"][0]["attachments_indexed"] == ["letter.eml"]
     assert result["summary"]["attachments"]["not_indexed_status_counts"] == {"empty": 1}
+
+
+def test_markup_keeps_inline_word_and_block_boundary():
+    from rapidtriage.core.docs.mail_text import _strip_markup
+    from rapidtriage.core.docs.office_text import _extract_xml_text
+
+    text = "<doc><p>Nova<span>Pay</span>Day</p><p>Next <b>word</b></p></doc>"
+    expected = "NovaPayDay Next word"
+    assert _strip_markup(text, html_inline=True) == expected
+    assert " ".join(_extract_xml_text(text.encode(), odf=True)) == expected

@@ -12,7 +12,12 @@ from pathlib import Path
 from ...artifacts._mbox import MboxReader
 from .. import collection_index
 from ..doc_text import decode_text_bytes, read_document_bytes
-from ..mail_decoding import is_enclosed_message, parse_mail, part_content, unknown_charset
+from ..mail_decoding import (
+    is_enclosed_message,
+    parse_mail,
+    part_content,
+    unknown_charset,
+)
 from ..pst.mailbox import MAIL_KINDS
 from ..text_runs import ascii_runs, utf16le_runs
 from ..textnorm import locate_normalized
@@ -123,7 +128,7 @@ def _email_part_to_text(part: EmailMessage) -> str:
     if not isinstance(content, str):
         return ""
     if content_type == "text/html":
-        content = _strip_markup(content)
+        content = _strip_markup(content, html_inline=True)
     name = part.get_filename()
     # WHY: evidence mail attaches WinSCP.ini as text/plain; its saved-password rule keys on the attached file's name.
     return redact_document_text(Path(name), content).strip() if name else content.strip()
@@ -167,10 +172,19 @@ def _without_elements(text: str, opening: re.Pattern[str], closing: re.Pattern[s
     return "".join((*kept, text[position:]))
 
 
-def _strip_markup(text: str) -> str:
+_INLINE_TAG = re.compile(
+    r"</?(?:a|abbr|b|bdi|bdo|big|cite|code|del|em|font|i|ins|kbd|mark|s|small|span|strike|strong|sub|sup|u|var|wbr)(?=[\s/>])",
+    re.IGNORECASE,
+)
+
+
+def _strip_markup(text: str, *, html_inline: bool = False) -> str:
     text = _without_elements(text, *_SCRIPT)
     text = _without_elements(text, *_STYLE)
     # WHY: the HTML specification (13.2.5.6, tag open state) starts a tag only at a letter, "/", "!" or "?"; any other "<" is text.
     last = text.rfind(">") + 1
-    text = re.sub(r"<(?=[A-Za-z/!?])[^>]+>", " ", text[:last]) + text[last:]
+    def separator(tag: re.Match[str]) -> str:
+        return "" if html_inline and _INLINE_TAG.match(tag.group()) else " "
+
+    text = re.sub(r"<(?=[A-Za-z/!?])[^>]+>", separator, text[:last]) + text[last:]
     return re.sub(r"\s+", " ", html.unescape(text)).strip()

@@ -486,11 +486,11 @@ def _extract_open_document_text(
             max_member_count=max_member_count,
         )
         with archive.open("content.xml") as handle:
-            return " ".join(_extract_xml_text(handle.read()))
+            return " ".join(_extract_xml_text(handle.read(), odf=True))
 
 
-def _extract_xml_text(xml_data: bytes) -> list[str]:
-    """Every non-blank text node, stripped, in document order: an element's text, its children, then its tail."""
+def _extract_xml_text(xml_data: bytes, *, odf: bool = False) -> list[str]:
+    """Preserve mixed content within ODF paragraphs. Separate blocks and explicit spaces."""
     root = safe_xml_fromstring(xml_data)
     texts = []
     # WHY: ODF specification, mixed content: text after an inline element (a span, a link) is that element's tail.
@@ -498,9 +498,15 @@ def _extract_xml_text(xml_data: bytes) -> list[str]:
     while pending:
         node, closed = pending.pop()
         value = node.tail if closed else node.text
-        if value and value.strip():
+        if odf:
+            tag = node.tag.rsplit("}", 1)[-1]
+            if tag in {"p", "h", "table-cell", "line-break", "s", "tab", "list-item"}:
+                texts.append(" ")
+            if value:
+                texts.append(value)
+        elif value and value.strip():
             texts.append(value.strip())
         if not closed:
             pending.append((node, True))
             pending.extend((child, False) for child in reversed(node))
-    return texts
+    return "".join(texts).split() if odf else texts
