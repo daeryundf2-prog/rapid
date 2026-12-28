@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GridRow } from "../../contracts/collection";
 import { timestampKindLabel } from "../../utils/timeKinds";
+import { rowContentTypes } from "../filters/contentTypes";
 import { rowWallClock } from "../filters/rowConditions";
 import { useGridLocalStore } from "./adapter";
 import { docsCollection, textStatusLabel } from "./columns/docs";
@@ -296,4 +297,12 @@ describe("docs collection (every document, 일치만 toggle)", () => {
     expect(textStatusLabel("ok")).toBe("본문 있음");
     expect(textStatusLabel("no-text")).toBe("본문 없음");
   });
+});
+
+it("classifies document formats, paths and items inside mail stores", () => {
+  const types = (raw: Record<string, unknown>) =>
+    rowContentTypes(docsCollection.mapRow(raw, 0, { ref: { id: "docs" } }));
+  expect(types({ kind: "PDF" })).toContain("document");
+  expect(types({ path: "message.eml" })).toContain("mail");
+  expect(types({ item_kind: "message" })).toContain("mail");
 });

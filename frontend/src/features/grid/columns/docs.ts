@@ -96,6 +96,7 @@ export const docsCollection: CollectionDef = {
       {
         kind: str(raw.kind),
         ...(isRecovered(path) ? { deletion: "deleted" } : {}),
+        itemKind: str(raw.item_kind),
         namedMail: mailItemTitle(raw) !== null,
         kindLabel: mailItemLabel(raw.item_kind) ?? str(raw.kind),
         keywords: joinList(raw.matched_keywords),
