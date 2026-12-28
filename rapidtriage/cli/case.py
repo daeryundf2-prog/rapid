@@ -10,15 +10,19 @@ from ..core.audit import audit_path_for, write_audit_record
 from ..core.backup import BackupError, build_case_backup, restore_case_backup
 from ..core.bundle import BundleError, build_submission_bundle
 from ..core.case import (
-        CaseBookmarkError,
-        case_json_lock,
-        create_or_update_case_payload,
-        load_case_payload,
-        save_case_payload,
+    CaseBookmarkError,
+    case_json_lock,
+    create_or_update_case_payload,
+    load_case_payload,
+    save_case_payload,
 )
 from ..core.case_catalog import CaseCatalog, CaseCatalogError
 from ..core.case_db import CaseDatabaseError, open_case_database
-from ..core.case_export import CaseExportError, check_export_path, export_case_uco_jsonld
+from ..core.case_export import (
+    CaseExportError,
+    check_export_path,
+    export_case_uco_jsonld,
+)
 from ..core.cross_case import (
     CrossCaseError,
     correlate_case_databases,
@@ -424,6 +428,9 @@ def handle_case_db_report(args: argparse.Namespace, parser: argparse.ArgumentPar
             print_json(payload)
         else:
             print(f"Case DB report candidates: {payload['summary']['exported_item_count']}")
+            summary = payload["summary"]
+            if summary["omitted_item_count"]:
+                print(f"선택 {summary['selected_item_count']:,}건 중 최대 항목 수 제한으로 {summary['omitted_item_count']:,}건 생략")
             changed = payload["audit_integrity"]["summary"]["recorded_head_mismatch_count"]
             if changed:
                 print(f"경고: 감사 기록이 이전에 저장한 해시 {changed}개와 다릅니다. 그 뒤에 감사 기록이 바뀌었습니다.")
