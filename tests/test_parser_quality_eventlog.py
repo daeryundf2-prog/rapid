@@ -491,6 +491,16 @@ class NativeEvtxDecodeTests(unittest.TestCase):
             self.assertEqual(details["evtx_record_provenance"]["record_offset"], 4608)
             self.assertEqual(details["binxml_event_data_fields"], {"evtx_record_offset": offset, "record_id": "other"})
 
+    def test_eventdata_cannot_invent_optional_parser_diagnostics(self) -> None:
+        keys = ("evtx_lone_surrogate_references", "evtx_recovery_report_citation_manifest_hash",
+                "event_data_key_status", "timestamp_raw_iso")
+        event = Event(record_id=17, provider=SECURITY, event_id=4624, channel="Security", when=filetime(BASE_TIME),
+                      data=[(key, wstr("payload")) for key in keys])
+        details = self._single(event)
+        self.assertEqual(details["binxml_event_data_fields"], dict.fromkeys(keys, "payload"))
+        for key in keys:
+            self.assertNotIn(key, details)
+
     def test_decodes_4624_eventdata_with_korean_strings_and_sid(self) -> None:
         details = self._single(logon_event(653881, filetime(BASE_TIME, 4109), user="홍길동", logon_id=0x1A2B))
         self.assertEqual(details["evtx_binxml_status"], "decoded")
@@ -795,13 +805,14 @@ class SlackAndRangeTests(unittest.TestCase):
         writer = EvtxWriter()
         when = filetime(BASE_TIME)
         records = writer.build_chunk([logon_event(i, when, user="kim", logon_id=i) for i in (1, 2, 3)])
-        struct.pack_into("<I", writer.chunks[0], 512 + 4, len(records[0]) + len(records[1]))
-        with tempfile.TemporaryDirectory() as tmp:
-            rows, _ = collect(write_evtx(Path(tmp) / "Security.evtx", writer), structure_rows=True)
-        events = events_of(rows)
-        self.assertEqual([e["record_id"] for e in events], ["1", "2", "3"])
-        self.assertFalse(events[0]["evtx_record_integrity"]["declared_size_valid"])
-        self.assertEqual(events[1]["evtx_record_offset"], 4608 + len(records[0]))
+        for overrun in (1, 2, 3, len(records[1])):
+            with self.subTest(overrun=overrun), tempfile.TemporaryDirectory() as tmp:
+                struct.pack_into("<I", writer.chunks[0], 512 + 4, len(records[0]) + overrun)
+                rows, _ = collect(write_evtx(Path(tmp) / "Security.evtx", writer), structure_rows=True)
+                events = events_of(rows)
+                self.assertEqual([e["record_id"] for e in events], ["1", "2", "3"])
+                self.assertFalse(events[0]["evtx_record_integrity"]["declared_size_valid"])
+                self.assertEqual(events[1]["evtx_record_offset"], 4608 + len(records[0]))
 
     def test_slack_copy_of_live_record_is_not_an_event(self) -> None:
         writer = EvtxWriter()

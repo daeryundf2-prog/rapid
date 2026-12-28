@@ -41,6 +41,8 @@ from .citations import (
 from .constants import (
     EVENTLOG_RECORD_DETAIL_FULL,
     EVENTLOG_RECORD_DETAIL_TRIAGE,
+    EVENTLOG_TRIAGE_IDENTITY_KEYS,
+    EVENTLOG_TRIAGE_PIVOT_KEYS,
     EVTX_CHUNK_SIZE,
     EVTX_FILE_HEADER_SIZE,
     EVTX_NATIVE_PARSER,
@@ -838,6 +840,11 @@ def _next_record_sequence(context: NativeEvtxFileContext, record_id: int, record
     return sequence
 
 
+# Optional metadata may be absent on a healthy record. EventData still belongs
+# in binxml_event_data_fields even when its name overlaps a projection field.
+_RESERVED_ROW_KEYS = frozenset(EVENTLOG_TRIAGE_IDENTITY_KEYS + EVENTLOG_TRIAGE_PIVOT_KEYS)
+
+
 def _native_row_data(
     fields: _NativeRecordFields,
     *,
@@ -873,7 +880,8 @@ def _native_row_data(
         "Computer": native_indicators.get("computer", ""),
     }
     for key, value in fields.promoted["flat_fields"].items():
-        data.setdefault(key, value)
+        if key not in _RESERVED_ROW_KEYS and not key.startswith(("evtx_", "binxml_")):
+            data.setdefault(key, value)
     return data
 
 

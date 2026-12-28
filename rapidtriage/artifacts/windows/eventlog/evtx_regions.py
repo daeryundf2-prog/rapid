@@ -306,6 +306,22 @@ def native_evtx_chunk_free_space_offset(chunk: bytes) -> int:
     return free_space
 
 
+def _corroborated_size(chunk: bytes, start: int, declared: int, walk_end: int) -> int:
+    """Shorten a damaged record only when its footer and the next record agree on the boundary."""
+    minimum = EVTX_RECORD_HEADER_SIZE + 4
+    # Even a one-byte overrun hides the next signature. Its start must precede
+    # the declared end, but the remaining signature bytes may extend beyond it.
+    stop = min(walk_end, start + declared + len(EVTX_RECORD_MAGIC) - 1)
+    cursor = start + minimum
+    while (hit := chunk.find(EVTX_RECORD_MAGIC, cursor, stop)) >= 0:
+        if read_u32(chunk, hit - 4) == hit - start and hit + minimum <= walk_end:
+            following = read_u32(chunk, hit + 4)
+            if minimum <= following <= walk_end - hit and read_u32(chunk, hit + following - 4) == following:
+                return hit - start
+        cursor = hit + len(EVTX_RECORD_MAGIC)
+    return declared
+
+
 def iter_evtx_chunk_record_slots(chunk: bytes, *, active: bool) -> Iterable[EvtxRecordSlot]:
     """Live records (header walk up to the free-space offset), then the records behind the first break of that walk.
 
@@ -328,17 +344,7 @@ def iter_evtx_chunk_record_slots(chunk: bytes, *, active: bool) -> Iterable[Evtx
         if size < EVTX_RECORD_HEADER_SIZE + 4 or position + size > limit:
             break
         if read_u32(chunk, position + size - 4) != size:
-            # WHY: a bad trailer alone does not hide a readable record; its byte span is shortened only at a boundary
-            # corroborated on both sides.
-            hit = chunk.find(EVTX_RECORD_MAGIC, position + EVTX_RECORD_HEADER_SIZE + 4, position + size)
-            while hit >= 0:
-                following = read_u32(chunk, hit + 4)
-                if (read_u32(chunk, hit - 4) == hit - position
-                        and EVTX_RECORD_HEADER_SIZE + 4 <= following <= walk_end - hit
-                        and read_u32(chunk, hit + following - 4) == following):
-                    size = hit - position
-                    break
-                hit = chunk.find(EVTX_RECORD_MAGIC, hit + 4, position + size)
+            size = _corroborated_size(chunk, position, size, walk_end)
         yield EvtxRecordSlot(position, size, True, "record-size-plausible", state)
         position += size
         previous_id = read_u64(chunk, position - size + 8)
