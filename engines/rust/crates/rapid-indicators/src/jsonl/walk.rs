@@ -141,6 +141,10 @@ impl Walker<'_> {
         members: &[(Cow<[u8]>, Value)],
         context: &mut Option<Vec<u8>>,
     ) -> Result<(), ()> {
+        // Python interprets explicit IPv6 fields and bracketed URL hosts.
+        if text.iter().filter(|&&byte| byte == b':').nth(1).is_some() {
+            return Err(());
+        }
         let tag = if text.is_ascii() {
             if text.len() > self.policy.max_scalar {
                 return Err(());

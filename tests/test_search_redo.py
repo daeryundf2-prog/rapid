@@ -372,3 +372,10 @@ class OutputTests(unittest.TestCase):
         for row in result["rows"]:
             self.assertIn("last-written", row["ts_kinds"])
         self.assertIn({"key": "last-written", "count": 2}, result["facets"]["ts_kind"])
+
+    def test_ip_hosts_and_explicit_ipv6(self):
+        self.save("artifacts_test", artifacts=[dict(artifact_type="eventlog-event", details={
+            "source_ip": "2001:db8::7", "url": "http://[2001:db8::8]/help", "referrer": "http://8.8.8.8/help",
+        })])
+        ips = {item["value"]: item["count"] for item in self.indicators()["indicators"] if item["type"] == "ip"}
+        self.assertEqual(ips, {"2001:db8::7": 1, "2001:db8::8": 1, "8.8.8.8": 1})

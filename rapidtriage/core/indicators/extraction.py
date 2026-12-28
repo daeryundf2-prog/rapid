@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 from collections import Counter
@@ -27,6 +28,7 @@ from .field_policy import (
     PROVENANCE_SUBTREE_KEYS,
     PROVENANCE_SUBTREE_PREFIX,
     PROVENANCE_SUBTREE_SUFFIXES,
+    has_ip_context_key,
     is_evidence_hash_field,
     is_evidence_named_map,
     is_payload_head,
@@ -179,14 +181,15 @@ def collect_indicators_from_text(
         batch.add(text, source)
         return
     if spans is None:
-        urls = [text[match.start() : url_end(text, match.start(), match.end())] for match in URL_RE.finditer(text)]
+        urls = [(match.start(), text[match.start() : url_end(text, match.start(), match.end())]) for match in URL_RE.finditer(text)]
         ip_spans = map(re.Match.span, IP_RE.finditer(text))
         hash_spans = map(re.Match.span, HASH_RE.finditer(text))
     else:
-        urls = [text[start : url_end(text, start, end)] for family, start, end in spans if family == 0]
+        urls = [(start, text[start : url_end(text, start, end)]) for family, start, end in spans if family == 0]
         ip_spans = ((start, end) for family, start, end in spans if family == 1)
         hash_spans = ((start, end) for family, start, end in spans if family == 2)
-    for raw_url in urls:
+    hosts: list[tuple[int, int]] = []
+    for url_start, raw_url in urls:
         url = normalize_url(raw_url)
         if not url:
             continue
@@ -196,7 +199,17 @@ def collect_indicators_from_text(
                 rejections[f"url:{url_status}"] += 1
             continue
         add_indicator(accumulator, "url", url, source, max_sources_per_indicator=max_sources_per_indicator)
-        host = (urlparse(url).hostname or "").lower()
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            pass
+        else:
+            begin = url_start + url.index("://") + 3 + parsed.netloc.lower().rindex(host)
+            hosts.append((begin, begin + len(host)))
+            add_indicator(accumulator, "ip", str(address), source, max_sources_per_indicator=max_sources_per_indicator)
+            continue
         domain_status = domain_indicator_status(host)
         if domain_status == "accept":
             add_indicator(accumulator, "domain", host, source, max_sources_per_indicator=max_sources_per_indicator)
@@ -204,7 +217,17 @@ def collect_indicators_from_text(
             rejections[f"domain:{domain_status}"] += 1
     pointer = str(source.get("pointer") or "")
     field_key = pointer_field_key(pointer)
+    if ":" in text and has_ip_context_key(field_key):
+        try:
+            address = ipaddress.IPv6Address(text.strip().removeprefix("[").removesuffix("]"))
+        except ValueError:
+            pass
+        else:
+            add_indicator(accumulator, "ip", str(address), source, max_sources_per_indicator=max_sources_per_indicator)
+            hosts.append((0, len(text)))
     for start, end in ip_spans:
+        if any(left <= start and end <= right for left, right in hosts):
+            continue
         status = ipv4_indicator_status(text, start, end, field_key)
         if status not in {"accept", "private"}:
             if rejections is not None:
