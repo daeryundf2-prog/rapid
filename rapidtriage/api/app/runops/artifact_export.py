@@ -59,6 +59,7 @@ def _export_rows(
         payload_record_count,
         payload_row_kernels,
     )
+    from ....core.artifact_profiles.output_rows import STREAM_INDEX
     from ..jsonl_records import iter_jsonl_records, payload_profiles
 
     if records is None:
@@ -70,6 +71,10 @@ def _export_rows(
     for index, _, row, line in iter_jsonl_records(records):
         positions = index + 1
         if row is not None:
+            # Keep readable evidence in a bulk export, without assigning the
+            # physical position of a shifted line as its original citation.
+            if row.pop(STREAM_INDEX, index) != index and on_invalid is not None:
+                on_invalid(line)
             yield expand_profile(row, profiles, copy_templates=False, native=native) if profiles and row.get(PROFILE_REF_KEY) else row
         elif on_invalid is not None:
             on_invalid(line)

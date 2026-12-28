@@ -60,6 +60,7 @@ from pathlib import Path
 from typing import Any
 
 from ...core.artifact_profiles import payload_record_count
+from ...core.artifact_profiles.output_rows import matches_saved_record
 from ...core.eventlog_channels import ChannelFilter
 from ...core.filetime import (
     FILETIME_TICKS_PER_SECOND,
@@ -790,6 +791,8 @@ def read_rows_at(
                 row = None
             if not isinstance(row, dict):
                 raise StaleSortIndex(STALE_INDEX_MESSAGE)
+            if not matches_saved_record({"records_path": records_path}, record_index, row):
+                raise StaleSortIndex(STALE_INDEX_MESSAGE)
             yield record_index, expand_row(row, profiles)
 
 
@@ -968,9 +971,16 @@ def paginate_sorted_artifact_output(
 
     index = state.index
 
+    mismatched = 0
+
     def guarded(rows: Iterator[tuple[int, dict[str, object]]]) -> Iterator[tuple[int, dict[str, object]]]:
+        nonlocal mismatched
         try:
-            yield from rows
+            for position, row in rows:
+                if profiles or matches_saved_record(payload, position, row):
+                    yield position, row
+                else:
+                    mismatched += 1
         except StaleSortIndex:
             if state.cache_key is not None:
                 cache.evict(state.cache_key)
@@ -1010,6 +1020,6 @@ def paginate_sorted_artifact_output(
             page["pagination"]["filtered"] = True
             page["pagination"]["total"] = len(ordered)
     recorded = payload_record_count(payload) if record_limit is None else min(record_limit, payload_record_count(payload))
-    mark_unreadable_rows(page, recorded - (index.total - len(index.invalid)))
+    mark_unreadable_rows(page, mismatched + recorded - (index.total - len(index.invalid)))
     page["sort"] = sort_descriptor(key, order, state, locate, filtered=filtered)
     return page

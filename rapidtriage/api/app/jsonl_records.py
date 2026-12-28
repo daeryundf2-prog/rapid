@@ -28,6 +28,7 @@ from ...core.artifact_profiles import (
     expand_profile,
     resolve_records_path,
 )
+from ...core.artifact_profiles.output_rows import matches_saved_record
 from .helpers import CASE_GRANTS_APPLY
 
 LOGGER = logging.getLogger(__name__)
@@ -87,7 +88,7 @@ def iter_record_range(
             if not stripped.startswith(b"{"):
                 continue
             row = parse_record_line(stripped, path=records_path, line_number=line_number)
-            if row is not None:
+            if row is not None and matches_saved_record(payload, index, row):
                 yield index, expand_row(row, profiles)
             index += 1
 
@@ -149,6 +150,9 @@ def iter_artifact_records(
         if end is not None and index >= end:
             return
         if row is not None:
+            if not matches_saved_record(payload, index, row):
+                LOGGER.warning("JSONL row %d differs from its saved citation in %s", index, records_path)
+                continue
             yield index, expand_row(row, profiles)
 
 
@@ -178,7 +182,7 @@ def iter_records_at(
                 continue
             if index == target:
                 row = parse_record_line(stripped, path=records_path, line_number=line_number)
-                if row is not None:
+                if row is not None and matches_saved_record(payload, index, row):
                     yield index, expand_row(row, profiles)
                 target = next(targets, None)
                 if target is None:

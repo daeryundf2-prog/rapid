@@ -15,6 +15,7 @@ from dataclasses import field as dataclass_field
 from pathlib import Path
 
 from ...core.artifact_profiles import payload_record_count
+from ...core.artifact_profiles.output_rows import matches_saved_record
 from ...core.eventlog_channels import GROUP_LABELS, ChannelFilter
 from .json_rows import Revision, file_revision, open_file_revision
 from .jsonl_records import (
@@ -306,7 +307,7 @@ class KindMatches:
             for position in window:
                 handle.seek(self.offsets[position])
                 row = parse_record_line(handle.readline().strip(), path=records_path, line_number=0)
-                if row is None:
+                if row is None or not matches_saved_record({"records_path": records_path}, self.records[position], row):
                     return None
                 rows.append(expand_row(row, self.profiles))
         return rows

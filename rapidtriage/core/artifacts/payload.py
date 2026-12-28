@@ -12,6 +12,7 @@ from ..artifact_profiles import (
     iter_payload_records,
     payload_record_count,
 )
+from ..artifact_profiles.output_rows import numbered_record
 from ..json_safe import json_default
 from ..json_stream import JsonStreamError
 
@@ -141,7 +142,7 @@ def write_artifact_records_jsonl(rows: list[object], records_path: Path) -> int:
     count = 0
     with temporary.open("w", encoding="utf-8", errors="backslashreplace", newline="\n") as handle:
         for row in rows:
-            handle.write(json.dumps(row, ensure_ascii=False, separators=(",", ":"), default=json_default))
+            handle.write(json.dumps(numbered_record(row, count), ensure_ascii=False, separators=(",", ":"), default=json_default))
             handle.write("\n")
             count += 1
     temporary.replace(records_path)
