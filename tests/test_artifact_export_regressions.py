@@ -968,3 +968,12 @@ class ExportRegressionTests(unittest.TestCase):
         row = self.reg(key, "Notes", "Notes.exe")
         self.assertIn("RunOnce", classify_user_activity_key(key)["label"])
         self.assertEqual(row["persistence_values"][0]["command"], "Notes.exe")
+
+    def test_usb_value_case(self):
+        row = self.reg(
+            r"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Enum\USBSTOR\Disk\0123",
+            "friendlyname",
+            "Blue Drive",
+        )
+        self.assertEqual(row["usb_device"]["friendly_name"], "Blue Drive")
+        self.assertIn("friendlyname", row["values"])
