@@ -21,7 +21,12 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 
 from ..evidence_text import json_text
-from .base import CaseDatabaseError, normalize_identifier, now_iso
+from .base import (
+    CaseDatabaseError,
+    available_citation_prefix,
+    normalize_identifier,
+    now_iso,
+)
 from .constants import CITATION_KIND_PREFIXES, CITATION_WIDTH
 
 LOGGER = logging.getLogger(__name__)
@@ -343,13 +348,7 @@ class CaseIntake:
 
     def _unique_prefix(self, connection: sqlite3.Connection, case_number: str) -> str:
         base = normalize_identifier(case_number.upper(), fallback="CASE")[:36]
-        used = {str(row[0]) for row in connection.execute("SELECT citation_prefix FROM case_record")}
-        candidate = base
-        index = 2
-        while candidate in used:
-            candidate = f"{base}-{index}"
-            index += 1
-        return candidate
+        return available_citation_prefix(connection, base)
 
     def create_case(self, *, case_id: str, fields: Mapping[str, str], case_root: str, actor: str) -> dict[str, object]:
         case_number = str(fields.get("case_number") or "").strip()

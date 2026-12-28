@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 
 from ...evidence_text import EvidenceConnection, json_text, plain_text
@@ -16,6 +17,7 @@ from ..base import (
     CaseDatabaseBusy,
     CaseDatabaseError,
     CaseRecord,
+    available_citation_prefix,
     case_record_from_row,
     default_citation_prefix,
     normalize_identifier,
@@ -271,6 +273,10 @@ class CaseDatabase(RunImports):
         )
         with self.connect() as connection:
             apply_schema(connection)
+            if not connection.in_transaction:
+                connection.execute("BEGIN IMMEDIATE")
+            if not citation_prefix:
+                record = replace(record, citation_prefix=available_citation_prefix(connection, record.citation_prefix))
             try:
                 connection.execute(
                     """
@@ -294,6 +300,8 @@ class CaseDatabase(RunImports):
                     ),
                 )
             except sqlite3.IntegrityError as exc:
+                if "case_record.citation_prefix" in str(exc):
+                    raise CaseDatabaseError(f"citation prefix already exists: {record.citation_prefix}") from exc
                 raise CaseDatabaseError(f"case already exists: {record.case_id}") from exc
             record_given_case_id(connection, record.case_id, case_id)
         return record
