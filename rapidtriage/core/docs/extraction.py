@@ -33,7 +33,7 @@ from ..doc_text import (
 )
 from ..doc_text import finalize as finalize_document_text
 from ..doc_text.pdf_text import PDF_HEADER_MISSING
-from ..mail_decoding import iter_attachment_parts
+from ..mail_decoding import is_enclosed_message, iter_attachment_parts
 from ..memory_file import MemoryFile
 from ..no_content import (
     APPLEDOUBLE_MAGIC,
@@ -72,6 +72,7 @@ from .mail_text import (
     attachment_heading,
     email_message_to_text,
     iter_mail_messages,
+    message_parts,
 )
 from .mailbox_members import extract_item_text
 from .office_text import _extract_office_open_xml_text, _extract_open_document_text
@@ -256,7 +257,7 @@ def _extract_mail_text(path: Path, kind: str, *, max_input_bytes: int, depth: in
     attachments: list[dict[str, object]] = []
     title = ""
     for message in iter_mail_messages(path, kind):
-        attached_parts = dict.fromkeys(iter_attachment_parts(message, message.walk()))
+        attached_parts = dict.fromkeys(iter_attachment_parts(message, message_parts(message)))
         texts.append(email_message_to_text(message, attached_parts))
         if kind == "eml":
             title = " ".join(str(message.get("Subject") or "").split())
@@ -280,16 +281,23 @@ def _extract_attachment(
 ) -> tuple[DocumentText, str, int, list[dict[str, object]]]:
     """``(text and status, kind, size, attachments of an attached mail)`` of one attachment.
 
-    Enclosed messages have their own parts in the caller's message walk.
+    Enclosed messages pass through the same bounded attachment reader as .eml files.
     """
     content_type = part.get_content_type()
     suffix = Path(name).suffix.lower() or (mimetypes.guess_extension(content_type) or "")
     kind = suffix.lstrip(".")
+    if is_enclosed_message(part):
+        if depth >= MAX_ATTACHED_MAIL_DEPTH:
+            return DocumentText("", status="unsupported", reason="첨부 메일 중첩 한도 초과"), "eml", 0, []
+        data = part.get_payload(0).as_bytes()
+        return _extract_file_bytes(mail, name or "message.eml", ".eml", data, max_input_bytes=max_input_bytes, depth=depth)
     if part.is_multipart():
-        return DocumentText(""), "eml", 0, []
+        return DocumentText("", status="no-text", reason="다중 부분 첨부"), kind, 0, []
     data = part.get_payload(decode=True) or b""
-    if content_type in {"text/plain", "text/html"}:
-        return DocumentText(_email_part_to_text(part)), kind or "txt", len(data), []
+    if data and content_type in {"text/plain", "text/html"}:
+        text = _email_part_to_text(part)
+        result = DocumentText(text) if text else DocumentText("", status="no-text", reason="첨부에서 본문을 찾지 못함")
+        return result, kind or "txt", len(data), []
     return _extract_file_bytes(mail, name, suffix, data, max_input_bytes=max_input_bytes, depth=depth)
 
 

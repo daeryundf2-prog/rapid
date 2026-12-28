@@ -12,7 +12,7 @@ from pathlib import Path
 from ...artifacts._mbox import MboxReader
 from .. import collection_index
 from ..doc_text import decode_text_bytes, read_document_bytes
-from ..mail_decoding import parse_mail, part_content, unknown_charset
+from ..mail_decoding import is_enclosed_message, parse_mail, part_content, unknown_charset
 from ..pst.mailbox import MAIL_KINDS
 from ..text_runs import ascii_runs, utf16le_runs
 from ..textnorm import locate_normalized
@@ -86,6 +86,16 @@ def _read_prefix(path: Path, limit: int) -> bytes:
         return handle.read(limit)
 
 
+def message_parts(message: EmailMessage) -> Iterator[EmailMessage]:
+    """Walk one message only. Enclosed messages own their descendants."""
+    pending = [message]
+    while pending:
+        part = pending.pop()
+        yield part
+        if part.is_multipart() and (part is message or not is_enclosed_message(part)):
+            pending.extend(reversed(list(part.iter_parts())))
+
+
 def email_message_to_text(message: EmailMessage, attachments: Collection[EmailMessage]) -> str:
     header_names = ("From", "To", "Cc", "Bcc", "Subject", "Date", "Message-ID", "In-Reply-To")
     sections: list[str] = []
@@ -93,7 +103,7 @@ def email_message_to_text(message: EmailMessage, attachments: Collection[EmailMe
         value = message.get(name)
         if value:
             sections.append(f"{name}: {value}")
-    for part in message.walk():
+    for part in message_parts(message):
         if part not in attachments:
             body = _email_part_to_text(part)
             if body:
