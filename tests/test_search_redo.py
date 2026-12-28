@@ -124,3 +124,10 @@ class OutputTests(unittest.TestCase):
                 "utc_offset_minutes": minutes,
             })
             self.assertEqual(evidence_display_zone({"disclosures": {"timezone": {"evidence_timezone": zone}}}), name)
+
+    def test_timeline_content_belongs_to_file_and_document(self):
+        from rapidtriage.api.app.row_conditions import row_content_types
+
+        for source in ("files", "docs"):
+            self.assertIn("document", row_content_types({"source": source, "path": "a.pdf"}, "timeline"))
+        self.assertNotIn("document", row_content_types({"source": "artifacts", "path": "a.pdf"}, "timeline"))

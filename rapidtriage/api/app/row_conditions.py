@@ -474,6 +474,8 @@ def row_content_types(row: Mapping[str, object], collection: str) -> set[str]:
         if isinstance(value, str) and path_extension(value):
             target = path_extension(value)
             break
+    if collection == "timeline" and row.get("source") in ("files", "docs"):
+        target = path_extension(row.get("path")) or str(details.get("extension") or "").lower().lstrip(".") or target
     if not target and collection == "artifacts" and path_is_content(artifact_type):
         target = path_extension(row.get("path"))
     for content_id, spec in CONTENT_TYPES.items():
