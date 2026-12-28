@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 from ..artifact_profiles import (
     PROFILES_PAYLOAD_KEY,
     hoist_constant_blocks,
     iter_payload_records,
+    payload_record_count,
 )
 from ..json_safe import json_default
+from ..json_stream import JsonStreamError
 
 # Rows kept inline in a JSONL-backed per-kind payload (``artifacts``); the
 # full row stream lives in ``records_path`` (run-pipeline-mitigations I13).
@@ -96,6 +98,22 @@ class IncompleteRecordStream(ValueError):
     """The saved summary and its readable rows disagree."""
 
 
+def checked_artifact_records(
+    payload: Mapping[str, object], *, payload_path: Path | None, expand: bool
+) -> Iterator[dict[str, object]]:
+    """A checkpoint must be readable through its last declared row before reuse."""
+    count = 0
+    try:
+        for row in iter_payload_records(payload, payload_path=payload_path, expand=expand):
+            count += 1
+            yield row
+    except (OSError, UnicodeError, JsonStreamError) as exc:
+        raise IncompleteRecordStream(f"이전 결과의 {count + 1}번째 행을 읽지 못했습니다. {exc}") from exc
+    expected = payload_record_count(payload)
+    if count != expected:
+        raise IncompleteRecordStream(f"이전 결과에 기록된 행 {expected}개 중 {count}개를 읽었습니다.")
+
+
 def materialize_artifact_payload(
     payload: Mapping[str, object],
     *,
@@ -105,9 +123,7 @@ def materialize_artifact_payload(
 
     Used where whole-row lists are required (evidence-delta merges).
     """
-    rows = list(iter_payload_records(payload, payload_path=payload_path, expand=True))
-    if "record_count" in payload and payload["record_count"] != len(rows):
-        raise IncompleteRecordStream(f"이전 결과에 기록된 행 {payload['record_count']}개 중 {len(rows)}개를 읽었습니다.")
+    rows = list(checked_artifact_records(payload, payload_path=payload_path, expand=True))
     materialized = {
         key: value
         for key, value in payload.items()

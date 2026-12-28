@@ -145,6 +145,52 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             wal.write_bytes(contents)
             self.assertEqual(visits(resume=True), [11, 12])
 
+    def test_interrupted_resume_cannot_reuse_visits_from_a_removed_wal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            root = build_wal_only_history(base, ("sample",))
+            out = base / "run"
+
+            def visits(resume: bool) -> list[int]:
+                run_module.run_triage_mode(root, mode="fraud", output_dir=out, case_db=False, resume=resume)
+                path = out / "artifacts" / "rapidtriage-artifacts-browser.json"
+                rows = iter_payload_records(json.loads(path.read_bytes()), payload_path=path)
+                return sorted(row["details"]["source_row_id"] for row in rows if row["artifact_type"] == "browser-visit")
+
+            self.assertEqual(visits(False), [11, 12])
+            next(root.rglob("History-wal")).unlink()
+            with mock.patch.object(run_module.stages, "collect_artifact_stages", side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    visits(True)
+            (root / "added.txt").write_bytes(b"new")
+            self.assertEqual(visits(True), [])
+
+    def test_unchanged_evidence_still_requires_a_complete_record_stream(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            root = build_wal_only_history(base, ("sample",))
+            out = base / "run"
+            run_module.run_triage_mode(root, mode="fraud", output_dir=out, case_db=False)
+            path = out / "artifacts" / "rapidtriage-artifacts-browser.json"
+            path.with_suffix(".jsonl").write_bytes(b"")
+            run_module.run_triage_mode(root, mode="fraud", output_dir=out, case_db=False, resume=True)
+            rows = iter_payload_records(json.loads(path.read_bytes()), payload_path=path)
+            self.assertEqual(sorted(row["details"]["source_row_id"] for row in rows if row["artifact_type"] == "browser-visit"), [11, 12])
+
+    def test_delta_recollects_browser_when_jsonl_ends_inside_a_record(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            root = build_wal_only_history(base, ("sample",))
+            out = base / "run"
+            run_module.run_triage_mode(root, mode="fraud", output_dir=out, case_db=False)
+            path = out / "artifacts" / "rapidtriage-artifacts-browser.json"
+            records = path.with_suffix(".jsonl")
+            records.write_bytes(records.read_bytes().rstrip()[:-1])
+            (root / "added.txt").write_bytes(b"new")
+            run_module.run_triage_mode(root, mode="fraud", output_dir=out, case_db=False, resume=True)
+            rows = iter_payload_records(json.loads(path.read_bytes()), payload_path=path)
+            self.assertEqual(sorted(row["details"]["source_row_id"] for row in rows if row["artifact_type"] == "browser-visit"), [11, 12])
+
     def test_delta_recollects_browser_when_previous_record_stream_is_short(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp).resolve()

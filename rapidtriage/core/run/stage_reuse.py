@@ -166,8 +166,7 @@ def load_reusable_artifact_payload(
     """Reusable per-kind payload, or ``None`` when its JSONL rows are missing.
 
     With ``reuse_binding`` the payload must come from the same evidence and
-    options; its input fingerprint may differ (evidence-delta merge), so a
-    whole-output reuse also checks ``stage_reuse_binding_matches``. Another
+    options, with the fingerprint of the snapshot being reused. Another
     build may have collected the rows: the run summary names it.
     """
     payload = load_reusable_json(
@@ -175,7 +174,6 @@ def load_reusable_artifact_payload(
         expected_command="artifacts",
         required_keys=("summary", "artifacts"),
         reuse_binding=reuse_binding,
-        same_input=False,
         same_producer=False,
     )
     if payload is None:

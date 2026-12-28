@@ -267,6 +267,7 @@ def _plan_evidence_delta(
         artifacts_delta_enabled=True,
         blockers=tuple(blockers),
         scope_manifest=scope_manifest,
+        previous_fingerprint=delta["previous_fingerprint"],
     )
     if blockers:
         delta["blockers"] = blockers

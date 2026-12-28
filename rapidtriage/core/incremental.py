@@ -80,6 +80,11 @@ class EvidenceDeltaContext:
     artifacts_delta_enabled: bool
     blockers: tuple[str, ...]
     scope_manifest: Mapping[str, object]
+    previous_fingerprint: str = ""
+
+    def previous_binding(self, current: Mapping[str, str]) -> dict[str, str]:
+        """Only rows from the snapshot this delta was calculated against can be merged."""
+        return {**current, "input_fingerprint": self.previous_fingerprint}
 
 
 def media_delta_needs_source_tree(delta: EvidenceDeltaContext) -> bool:

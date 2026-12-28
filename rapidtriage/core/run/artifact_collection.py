@@ -25,7 +25,7 @@ from ..artifacts import (
     materialize_artifact_payload,
     run_artifact_collection,
 )
-from ..artifacts.payload import IncompleteRecordStream
+from ..artifacts.payload import IncompleteRecordStream, checked_artifact_records
 from ..collection_scope import capture_provider_decoders, decoder_audit_fields
 from ..collection_scope import scopes as collection_scopes
 from ..docs import write_result
@@ -49,7 +49,7 @@ from .artifact_processes import (
 )
 from .artifact_processes import init_worker as init_artifact_worker
 from .artifact_processes import worker_state as artifact_worker_state
-from .incremental_indexing import other_build_producer, stage_reuse_binding_matches
+from .incremental_indexing import other_build_producer
 from .parser_isolation import isolated_parser_error_payload
 from .progress import RunProgress
 from .scheduler import (
@@ -183,15 +183,22 @@ class _ArtifactStage:
         for kind in self.kinds:
             path = self.artifacts_dir / f"rapidtriage-artifacts-{kind}.json"
             binding = self._binding(kind)
+            if delta is not None and binding is not None:
+                binding = delta.previous_binding(binding)
             reusable = (
                 load_reusable_artifact_payload(path, reuse_binding=binding)
                 if (resume or delta is not None)
                 else None
             )
-            same_input = reusable is not None and (
-                binding is None or stage_reuse_binding_matches(reusable, binding, same_producer=False)
-            )
-            if same_input and resume and (progress is None or progress.task_should_run(kind)):
+            if reusable is not None and resume and delta is None and (progress is None or progress.task_should_run(kind)):
+                # Whole-output reuse bypasses the delta merge. Check the saved
+                # stream without materializing it or expanding profiles.
+                try:
+                    for _ in checked_artifact_records(reusable, payload_path=path, expand=False):
+                        pass
+                except IncompleteRecordStream as exc:
+                    self._recollect_incomplete(_QueuedKind("full", kind, path, reusable), str(exc))
+                    continue
                 self.results[kind] = (reusable, path, True, False)
                 if progress is not None:
                     progress.provider_reused(
