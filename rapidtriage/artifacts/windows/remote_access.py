@@ -10,6 +10,7 @@ from ...core.evidence_volumes import windows_root_notes
 from ...core.files.recorded_times import file_modified
 from ...core.models import ArtifactRecord
 from .._coverage import isolated_rows, without_repeated_refusals
+from .._places import place_in_evidence
 from .._shared import hashed_source_or_refusal, regex_candidates
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .common import (
@@ -25,7 +26,7 @@ from .system import (
     extract_ascii_strings,
     extract_utf16_strings,
     read_prefix,
-    remote_control_product_for_path,
+    remote_control_product,
     remote_control_risk_flags,
     remote_control_session_profile,
     teamviewer_connection_sessions,
@@ -177,8 +178,9 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
     """
     # WHY: evidence: collectors run side by side, so a budget shared with the Prefetch collector would cost this one run times.
     budget = MamRunBudget()
+    place = place_in_evidence(root)
     for path in sorted_evidence_files(root):
-        product = remote_control_product_for_path(path)
+        product = remote_control_product(place(path))
         if not product:
             continue
         # WHY: a catalog-only file (RAPIDTRIAGE_E01_SELECTIVE) has no real NTFS path a bare

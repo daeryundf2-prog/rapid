@@ -17,6 +17,7 @@ from ....core.evidence_volumes import EvidenceVolume, containing_volume, windows
 from ....core.files.recorded_times import file_modified, from_image
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
+from ..._places import place_in_evidence
 from ..._shared import (
     JSON_READ_ERRORS,
     hashed_source_or_refusal,
@@ -33,7 +34,7 @@ from .web_logs import (
     build_web_server_log_record,
     decode_url_for_triage,
     extract_query_keys,
-    is_web_server_log_path,
+    is_web_server_log,
     normalize_web_log_time,
     script_uri_name,
     web_log_source_ip,
@@ -69,7 +70,8 @@ EXECUTION_PRIMITIVES = {
 def collect_webshell_and_server_log_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     files = sorted_evidence_files(root)
     sources = [path for path in files if path.suffix.lower() in WEB_SOURCE_SUFFIXES]
-    logs = [path for path in files if is_web_server_log_path(path)]
+    place = place_in_evidence(root)
+    logs = [path for path in files if is_web_server_log(place(path))]
     files_by_name: dict[str, list[Path]] = {}
     if logs:
         for path in files:

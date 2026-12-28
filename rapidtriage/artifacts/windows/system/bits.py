@@ -12,6 +12,7 @@ from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ....core.sqlite_snapshot import DatabaseCopy
 from ....core.unread_evidence import note_zeroed_start
+from ..._places import place_in_evidence
 from ..._shared import hashed_source_or_refusal, read_prefix, regex_candidates
 from ..._walk import sorted_evidence_files
 from ..common import open_sqlite_snapshot
@@ -38,10 +39,10 @@ BITS_QMGR_NAMES = {"qmgr0.dat", "qmgr1.dat", "qmgr.db", "qmgr.dat"}
 
 
 def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
+    place = place_in_evidence(root)
     for path in sorted_evidence_files(root):
-        lower = str(path).lower().replace("\\", "/")
         if path.name.lower() not in BITS_QMGR_NAMES and not (
-            "network/downloader" in lower and path.suffix.lower() in {".dat", ".db"}
+            "network/downloader" in place(path) and path.suffix.lower() in {".dat", ".db"}
         ):
             continue
         stat_result = path.stat()

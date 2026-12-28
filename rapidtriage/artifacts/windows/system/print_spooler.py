@@ -9,6 +9,7 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
+from ..._places import place_in_evidence
 from ..._shared import read_prefix, regex_candidates
 from ..._walk import sorted_evidence_files
 from .constants import PROVIDER_NAME
@@ -40,11 +41,12 @@ PRINT_PRINTER_TERMS = ("printer", "laserjet", "officejet", "canon", "epson", "br
 
 
 def collect_print_spooler_artifacts(root: Path) -> Iterable[ArtifactRecord]:
+    place = place_in_evidence(root)
     for path in sorted_evidence_files(root):
         if path.suffix.lower() not in {".spl", ".shd"}:
             continue
-        lower = str(path).lower()
-        if "spool" not in lower and "printer" not in lower:
+        where = place(path)
+        if "spool" not in where and "printer" not in where:
             continue
         stat_result = path.stat()
         blob = read_prefix(path, SPOOLER_SCAN_LIMIT)

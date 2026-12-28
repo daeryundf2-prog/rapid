@@ -173,7 +173,7 @@ class LocalLlmDesktopAppPathTests(unittest.TestCase):
         }
         for raw, product in cases.items():
             with self.subTest(path=raw):
-                self.assertEqual(infer_local_llm_product(Path(raw)), product)
+                self.assertEqual(infer_local_llm_product("/" + Path(raw).as_posix().lower()), product)
 
     def test_a_folder_that_merely_contains_jan_is_not_jan(self) -> None:
         for raw in (
@@ -184,7 +184,7 @@ class LocalLlmDesktopAppPathTests(unittest.TestCase):
             r"C:\Users\alice\Documents\Finance\Jan\data\ledger.db",
         ):
             with self.subTest(path=raw):
-                self.assertEqual(infer_local_llm_product(Path(raw)), "")
+                self.assertEqual(infer_local_llm_product("/" + Path(raw).as_posix().lower()), "")
 
     def test_user_folder_named_jan_yields_no_local_llm_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

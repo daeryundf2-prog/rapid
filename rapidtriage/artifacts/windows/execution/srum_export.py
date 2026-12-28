@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._export_rows import ExportRows
+from ..._places import place_in_evidence
 from ..._shared import (
     SNAPSHOT_MEMORY_LIMIT,
     hashed_source_or_refusal,
@@ -74,10 +75,12 @@ def srum_export_row_has_required_columns(row: Mapping[str, object]) -> bool:
 
 
 def collect_srum_imports(root: Path) -> Iterable[ArtifactRecord]:
+    place = place_in_evidence(root)
     for path in sorted_evidence_files(root):
         if path.suffix.lower() not in SRUM_IMPORT_SUFFIXES:
             continue
-        if "srum" not in str(path).lower() and "srudb" not in str(path).lower():
+        where = place(path)
+        if "srum" not in where and "srudb" not in where:
             continue
         snapshot = hashed_source_or_refusal(
             PROVIDER_NAME, path, algorithms=("sha256",), memory_limit=SNAPSHOT_MEMORY_LIMIT

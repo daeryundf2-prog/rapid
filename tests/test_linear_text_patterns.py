@@ -11,7 +11,7 @@ from pathlib import Path
 
 from rapidtriage.artifacts.linux_packages import apt_packages
 from rapidtriage.artifacts.windows.system.web_logs import (
-    is_web_server_log_path,
+    is_web_server_log,
     parse_apache_combined_line,
     parse_web_log_line,
     split_shell_words,
@@ -28,8 +28,8 @@ KEYS = "(?:password|proxypassword|tunnelpassword|encryptedpassword|passphrase)"
 
 def test_transaction_logs_of_a_browser_database_are_no_web_logs() -> None:
     edge = "Users/kim/AppData/Local/Packages/Microsoft.MicrosoftEdge_8wekyb3d8bbwe/AC/MicrosoftEdge/User/Default/DataStore/Data/nouser1/120712-0049/DBStore/LogFiles/edb00001.log"
-    assert not is_web_server_log_path(Path(edge))
-    assert is_web_server_log_path(Path("inetpub/logs/LogFiles/W3SVC1/u_ex260501.log"))
+    assert not is_web_server_log(Path(edge).as_posix().lower())
+    assert is_web_server_log("/inetpub/logs/logfiles/w3svc1/u_ex260501.log")
 
 
 def old_strip_markup(text: str) -> str:

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
+from .._places import place_in_evidence
 from .._shared import normalize_key, sha256_text, sqlite_table_names
 from .._walk import sorted_evidence_files
 from .constants import (
@@ -38,10 +39,11 @@ from .values import (
 
 
 def collect_desktop_ai_app_inventory(root: Path) -> Iterable[ArtifactRecord]:
+    place = place_in_evidence(root)
     for path in sorted_evidence_files(root):
         if path.suffix.lower() not in DESKTOP_AI_APP_SUFFIXES:
             continue
-        product = infer_desktop_ai_product(path)
+        product = infer_desktop_ai_product(place(path))
         if not product:
             continue
         database_copy = DatabaseCopy()
@@ -183,8 +185,9 @@ def collect_desktop_ai_conversation_candidates(
                 )
 
 
-def infer_desktop_ai_product(path: Path) -> str:
-    lowered = str(path).lower().replace("\\", "/").replace("_", " ")
+def infer_desktop_ai_product(place: str) -> str:
+    """The program that a path as :func:`place_in_evidence` gives it belongs to."""
+    lowered = place.replace("_", " ")
     if not any(marker in lowered for marker in DESKTOP_AI_APP_STORAGE_MARKERS):
         return ""
     for term, product in DESKTOP_AI_APP_PATH_TERMS.items():
