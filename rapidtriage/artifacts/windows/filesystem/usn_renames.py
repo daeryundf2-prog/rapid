@@ -82,17 +82,14 @@ def find_later_renames(path: Path, start: int) -> LaterRenames:
                 offset = max(0, start - NATIVE_SCAN_LIMIT)
                 journal.seek(offset)
                 prefix = journal.read(start - offset)
-                phase = _record_phase(prefix, offset) or 0
-                _walk(prefix, offset, opened, deque(maxlen=0), LaterRenames(), reserve=0, phase=phase)
+                _walk(prefix, offset, opened, deque(maxlen=0), LaterRenames(), reserve=0, phase=None)
             journal.seek(start)
             base, blob, phase = start, b"", None
             while chunk := journal.read(NATIVE_SCAN_LIMIT):
                 blob += chunk
-                if phase is None:
-                    phase = _record_phase(blob, base)
-                used = _walk(blob, base, opened, kept, result, reserve=_MAX_RECORD_BYTES, phase=phase or 0)
+                used, phase = _walk(blob, base, opened, kept, result, reserve=_MAX_RECORD_BYTES, phase=phase)
                 base, blob = base + used, blob[used:]
-            _walk(blob, base, opened, kept, result, reserve=0, phase=phase or 0)
+            _walk(blob, base, opened, kept, result, reserve=0, phase=phase)
     except OSError as exc:
         result.error = str(exc)
     for pair in kept:
@@ -107,16 +104,13 @@ def find_later_renames(path: Path, start: int) -> LaterRenames:
     return result
 
 
-def _record_phase(blob: bytes, base: int) -> int | None:
+def _record_phase(blob: bytes, base: int, nonzero: int) -> int | None:
     """The journal offset modulo 8 at which records start.
 
     It is 0 in a whole journal. A copy cut at another place holds its records at a shifted phase. ``blob`` can start
     within a record whose bytes look like a header, so only a record that another one follows shows the phase."""
-    found = _USN_NONZERO_BYTE.search(blob)
-    if found is None:
-        return None
     # Up to two low bytes of the little-endian record length can be zero.
-    for first in range(max(0, found.start() - 2), min(found.start() + 2 * _MAX_RECORD_BYTES, len(blob) - 6)):
+    for first in range(max(0, nonzero - 2), min(nonzero + 2 * _MAX_RECORD_BYTES, len(blob) - 6)):
         length, major = struct.unpack_from("<IH", blob, first)
         if _is_header(length, major) and first + length + 6 <= len(blob):
             if _is_header(*struct.unpack_from("<IH", blob, first + length)):
@@ -140,21 +134,29 @@ def _walk(
     result: LaterRenames,
     *,
     reserve: int,
-    phase: int,
-) -> int:
-    """Read the records of ``blob``, which starts at offset ``base`` of the journal; returns the bytes used.
+    phase: int | None,
+) -> tuple[int, int | None]:
+    """Read the records of ``blob``, which starts at offset ``base`` of the journal; return bytes used and the detected phase.
 
     A record in the last ``reserve`` bytes may go on in the next part and is left for it."""
     if len(blob) <= reserve:
-        return 0
-    offset, end = (phase - base) % 8, len(blob) - reserve
+        return 0, phase
+    if phase is None:
+        first = _USN_NONZERO_BYTE.search(blob)
+        if first is None:
+            # Only the two low bytes of a length can precede the first nonzero
+            # byte in the next read. Empty space establishes no alignment.
+            return max(0, len(blob) - 2), None
+        phase = _record_phase(blob, base, first.start())
+    alignment = phase or 0
+    offset, end = (alignment - base) % 8, len(blob) - reserve
     while offset + 60 <= end:
         length, major = struct.unpack_from("<IH", blob, offset)
         if not length:
             padding = _USN_NONZERO_BYTE.search(blob, offset, end)
             # WHY: Record format: records start at multiples of 8 bytes of the journal, not of this read buffer.
             next_byte = padding.start() if padding is not None else end
-            aligned = next_byte - (base + next_byte - phase) % 8
+            aligned = next_byte - (base + next_byte - alignment) % 8
             offset = max(aligned, offset + 8)
             continue
         if not _is_header(length, major) or offset + length > len(blob):
@@ -168,7 +170,7 @@ def _walk(
                 file = record[1][layout["file_reference_offset"] :][: layout["reference_size"]]
                 _pair(record, file, bool(reason & _RENAME_NEW), opened, kept, result)
         offset += length
-    return min(offset, len(blob))
+    return min(offset, len(blob)), phase
 
 
 def _pair(

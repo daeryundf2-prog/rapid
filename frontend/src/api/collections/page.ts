@@ -31,8 +31,9 @@ export interface RawPage {
   hasMore?: boolean;
   /** Rows scanned by a server-side filter. */
   scanned?: number;
-  /** WHY: recorded evidence rows the result files no longer give; what they held is unknown. */
+  /** A kind's result file is gone: the rows shown are a lower bound, never the total. */
   missingOutput?: boolean;
+  /** WHY: recorded evidence rows the result files no longer give; what they held is unknown. */
   unreadableRows?: number;
   /** WHY: rows left out only because their timestamp names no zone, so nothing decides whether it lies in the asked range. */
   timeUndecidedRows?: number;

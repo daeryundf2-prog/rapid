@@ -368,3 +368,78 @@ it("keeps missing outputs unknown across probes, restrictions and exhausted sear
     await fetchArtifactsPage("mixed", undefined, 0, 250, undefined, undefined, () => ["browser"]),
   ).toMatchObject({ total: 1, truncated: false });
 });
+
+it.each(["all", "filtered", "sorted", "category"])(
+  "keeps readable rows without claiming a total after a lost output (%s)",
+  async (mode) => {
+    const browser = Array.from({ length: 3 }, (_, record_index) => ({ path: "e", record_index }));
+    const lost = {
+      artifacts: [],
+      records_status: "missing-output",
+      record_count: null,
+      pagination: { truncated: true },
+    };
+    installFetch({
+      "/artifacts": (url) => {
+        const params = url.searchParams;
+        const artifacts = { browser: { artifacts: browser, record_count: 3 }, eventlog: lost };
+        if (params.has("path_contains") || params.has("sort")) {
+          return jsonResponse({
+            artifacts,
+            cross_kind: {
+              order: browser.map((r) => ["browser", r.record_index]),
+              matched: null,
+              missing_kinds: ["eventlog"],
+              truncated: true,
+            },
+          });
+        }
+        return jsonResponse({ artifacts });
+      },
+    });
+    const sort = { key: "timestamp", order: "asc" } as const;
+    const result =
+      mode === "sorted"
+        ? await fetchCrossKindPage(
+            "r1",
+            ["browser", "eventlog"],
+            0,
+            10,
+            undefined,
+            "e",
+            [],
+            0,
+            undefined,
+            undefined,
+            undefined,
+            sort,
+          )
+        : await fetchArtifactsPage(
+            "r1",
+            undefined,
+            0,
+            10,
+            undefined,
+            mode === "filtered" ? "e" : undefined,
+            mode === "category" ? () => ["eventlog"] : undefined,
+          );
+    expect(keys(result.rows)).toEqual(mode === "category" ? [] : ["browser:0", "browser:1", "browser:2"]);
+    expect(result).toMatchObject({ total: null, truncated: true, missingOutput: true });
+    if (mode === "filtered" || mode === "sorted") expect(result.meta?.matched).toBeNull();
+  },
+);
+
+it("does not add the recorded count of a kind whose record stream is gone", async () => {
+  installFetch({
+    "/artifacts": () =>
+      jsonResponse({
+        artifacts: {
+          browser: { artifacts: [{ record_index: 0 }], record_count: 1 },
+          email: { artifacts: [], records_status: "missing-record-stream", record_count: 99 },
+        },
+      }),
+  });
+  const page = await fetchArtifactsPage("lost-stream", undefined, 0, 10);
+  expect(keys(page.rows)).toEqual(["browser:0"]);
+  expect(page).toMatchObject({ total: null, truncated: true, missingOutput: true, hasMore: false });
+});

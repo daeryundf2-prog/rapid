@@ -188,6 +188,7 @@ export const TIMESTAMP_KIND_LABELS: Readonly<Record<string, string>> = {
   "local-change": "PC에서 변경 감지",
   "transfer-started": "동기화 시작",
   "cloud-modified": "클라우드 수정",
+  "local-modified": "로컬 수정",
   "cloud-viewed": "클라우드 열람",
   "cloud-shared-with-me": "나와 공유됨",
   // DriveFS local copy times (timeline.py cloud-sync-file).

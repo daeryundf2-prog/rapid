@@ -410,14 +410,11 @@ export function GridFooter(props: GridFooterProps) {
       ) : null}
       {props.truncated ? (
         <span className="grid-note grid-warn" role="note">
-          {props.missingOutput
-            ? "일부 종류의 결과 파일이 없어 전체 건수를 알 수 없습니다. 처리 문제를 확인하세요. "
-            : null}
+          {props.missingOutput &&
+            "일부 유형의 결과 파일이 없어 전체 건수를 알 수 없습니다. 처리 문제에서 원인을 확인하세요. "}
           {props.unreadableRows
             ? unreadableRowsNotice(props.unreadableRows)
-            : props.missingOutput
-              ? null
-              : TRUNCATED_NOTICE}
+            : !props.missingOutput && TRUNCATED_NOTICE}
         </span>
       ) : null}
       {props.timeUndecidedRows ? (

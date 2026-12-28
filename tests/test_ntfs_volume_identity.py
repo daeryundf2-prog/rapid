@@ -31,6 +31,17 @@ class VolumePrefixTests(unittest.TestCase):
         rows = self.rows('C/Users/x', 'C/$MFT', 'D/$MFT', 'D/Data/u')
         self.assertEqual(detect_volume_prefix([self.root], rows, self.sentinels | {'$mft'})[0], str(self.root / 'C'))
 
+    def test_only_a_competing_system_tree_disqualifies_a_partial_copy(self):
+        for prefix in ("", "C", "case/C"):
+            volume = self.root / prefix
+            for marker in ("windows", "users"):
+                with self.subTest(prefix=prefix, marker=marker):
+                    names = frozenset({marker, "$mft"})
+                    rows = self.rows(*(str(volume / path) for path in ("$MFT", "ProgramData/x.txt", "inetpub/y.log")))
+                    self.assertEqual(detect_volume_prefix([self.root], rows, names, mft_root=volume), (str(volume), "source-mft"))
+                    rows += self.rows(f"other/{marker}/file")
+                    self.assertIsNone(detect_volume_prefix([self.root], rows, names, mft_root=volume)[0])
+
     def test_data_only_volume_can_use_its_source_mft(self):
         rows = self.rows('D/$MFT', 'D/Data/report.txt', 'E/$MFT')
         self.assertEqual(detect_volume_prefix([self.root], rows, frozenset({'$mft'}), mft_root=self.root / 'D')[0], str(self.root / 'D'))

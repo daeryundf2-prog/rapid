@@ -338,6 +338,20 @@ class LaterRenameTests(unittest.TestCase):
         found = self.find(body)
         self.assertEqual([r["file_name"] for r in found.listed], ["c.docx", "d.docx"])
 
+    def test_empty_reads_are_searched_once_and_keep_a_split_length(self) -> None:
+        size = 131072
+        old = "a" * 92 + ".docx"
+        pair = rename(old, "new.docx", 42, 10)
+        self.assertEqual(pair[:2], b"\x00\x01")
+        start = 3 * size - 1
+        pattern = usn_renames._USN_NONZERO_BYTE
+        with patch.object(usn_renames, "NATIVE_SCAN_LIMIT", size), patch.object(
+            usn_renames, "_USN_NONZERO_BYTE", wraps=pattern
+        ) as scan:
+            found = self.find(bytes(start) + pair)
+        self.assertEqual([r["record_offset"] for r in found.listed], [start, start + 256])
+        self.assertEqual(sum(len(call.args[0]) >= size for call in scan.search.call_args_list), 3)
+
     def test_alignment_uses_the_first_whole_pair_after_empty_reads(self) -> None:
         old = "a" * 92 + ".docx"
         pair = usn_v2(old, OLD, 42, 5, 1, JOURNAL_TIME) + usn_v2("new.docx", NEW, 42, 5, 2, JOURNAL_TIME)

@@ -530,10 +530,6 @@ def ios_backup_root_file_profile(path: Path) -> dict[str, object]:
     return profile
 
 
-def load_ios_plist_metadata(path: Path) -> dict[str, object]:
-    return _read_ios_plist(path)[0]
-
-
 def _read_ios_plist(path: Path) -> tuple[dict[str, object], str]:
     """Return selected fields and any problem reading the plist."""
     try:

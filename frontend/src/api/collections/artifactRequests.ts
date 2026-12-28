@@ -4,8 +4,8 @@ import { type ArtifactsQuery, artifactsQueryString } from "../runs";
 import { asNumber, asRows, enc, type RawRow, timeUndecided } from "./page";
 
 export interface ArtifactKindPage {
-  records_status?: string;
   artifacts?: unknown;
+  records_status?: unknown;
   total?: unknown;
   record_count?: unknown;
   has_more?: unknown;
@@ -118,8 +118,13 @@ export async function fetchArtifactRecord(
   return row && row.record_index === recordIndex ? row : null;
 }
 
+/** The kind's result file, or the record stream it names, is gone: any count it still records is not a total. */
+export function missingOutput(page: ArtifactKindPage): boolean {
+  return page.records_status === "missing-output" || page.records_status === "missing-record-stream";
+}
+
 export function kindTotal(page: ArtifactKindPage): number | null {
-  if (page.records_status === "missing-output") return null;
+  if (missingOutput(page)) return null;
   // A filtered page counts its matches (`matched`; null while the scan stopped early).
   if (page.pagination?.filtered === true) return asNumber(page.matched ?? page.pagination.matched);
   const direct = asNumber(page.total) ?? asNumber(page.record_count);
@@ -128,15 +133,14 @@ export function kindTotal(page: ArtifactKindPage): number | null {
 }
 
 export function pageFlags(pages: ArtifactKindPage[]) {
+  const missing = pages.some(missingOutput);
   const unreadable = pages.reduce((sum, p) => sum + (asNumber(p.pagination?.unreadable_rows) ?? 0), 0);
   return {
+    ...(missing ? { missingOutput: true } : {}),
     ...(unreadable ? { unreadableRows: unreadable } : {}),
     ...timeUndecided(...pages.map((p) => p.pagination)),
     hasMore: pages.some((p) => p.pagination?.has_more === true || p.has_more === true),
-    truncated:
-      unreadable > 0 ||
-      pages.some((p) => p.pagination?.truncated === true || p.records_status === "missing-output"),
-    ...(pages.some((p) => p.records_status === "missing-output") ? { missingOutput: true } : {}),
+    truncated: missing || unreadable > 0 || pages.some((p) => p.pagination?.truncated === true),
     scanned: pages.reduce((sum, p) => sum + (asNumber(p.pagination?.scanned) ?? 0), 0) || undefined,
   };
 }

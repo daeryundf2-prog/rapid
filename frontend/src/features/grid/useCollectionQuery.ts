@@ -101,10 +101,12 @@ export interface CollectionQueryResult {
   backend: string;
   truncated: boolean;
   countNotice?: string;
+  /** Lost output only: the rows found are matches, so their number is a floor for the real count. */
+  countIsLowerBound: boolean;
   documentTimeUnknown?: number;
-  missingOutput?: boolean;
   /** Most recorded rows one loaded page reports as unreadable. */
   unreadableRows: number;
+  missingOutput: boolean;
   timeUndecidedRows: number;
   elapsedMs: number;
   /** True when no page has total info for server-side text filtering: text is applied to loaded rows. */
@@ -307,7 +309,8 @@ export function useCollectionQuery(
             (page.indexRequestedAt ?? 0) >= (firstData.indexRequestedAt ?? 0),
         )
       : pageData;
-  const total0 = currentPages.find((d) => d && d.total !== null)?.total ?? gateTotal;
+  const missingOutput = currentPages.some((page) => page?.missingOutput);
+  const total0 = missingOutput ? null : (currentPages.find((d) => d && d.total !== null)?.total ?? gateTotal);
   const signature = `${firstPass.join(",")}|${results.map((r) => r.dataUpdatedAt).join(",")}`;
 
   // Stored review state (case DB) overlays rows by run-output locator; the review board is the map itself.
@@ -486,15 +489,16 @@ export function useCollectionQuery(
   const result = clientFiltering
     ? filteredCount(serverCount, unfilteredRows.length, loadedRows.length)
     : serverCount;
-  const missingOutput = currentPages.some((page) => page?.missingOutput);
   const unreadableRows = Math.max(0, ...currentPages.map((page) => page?.unreadableRows ?? 0));
+  // Every row read is a match unless a review or time condition is still undecided for it.
+  const countIsLowerBound = (missingOutput || unreadableRows > 0) && !reviewLimited && !unknownTimes;
   const countNotice = reviewLimited
     ? !reviewMap && !reviewMapError
       ? "검토 정보를 확인하고 있습니다."
       : "검토 정보를 모두 확인할 수 없어 일치 건수가 미확정입니다."
     : unknownTimes
       ? "수정 시각이 없는 행을 포함해 일치 건수가 미확정입니다."
-      : missingOutput || unreadableRows
+      : countIsLowerBound
         ? "일부 결과를 읽지 못해 일치 건수가 미확정입니다."
         : provisional && !result.exact
           ? "색인에서 전체 일치 건수를 확인할 수 없습니다."
@@ -563,6 +567,7 @@ export function useCollectionQuery(
     missingOutput,
     unreadableRows,
     countNotice,
+    countIsLowerBound,
     timeUndecidedRows: Math.max(0, ...pageData.map((page) => page?.timeUndecidedRows ?? 0)),
     elapsedMs: firstData?.elapsedMs ?? 0,
     textFilterIsClientSide: !TEXT_SERVER_COLLECTIONS.has(query.ref.id),

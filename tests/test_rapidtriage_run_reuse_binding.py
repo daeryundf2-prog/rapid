@@ -355,7 +355,11 @@ class ProducingBuildTests(unittest.TestCase):
                     self.run_case()
                 (self.root / "note.txt").write_text("second note, revised", encoding="utf-8")
                 resumed = self.run_case(resume=True)
-                merged = [] if other_build else ["artifacts-eventlog", "files"]
+                # Event log summaries cover the whole tree even on the same build.
+                merged = [] if other_build else ["files"]
+                eventlog = read_json(self.out / "artifacts/rapidtriage-artifacts-eventlog.json")
+                self.assertEqual(eventlog["summary"]["artifact_type_counts"]["eventlog-summary"], 1)
+                self.assertNotIn("incremental_delta", eventlog)
                 self.assertEqual(resumed["safety"]["delta_applied_outputs"], merged)
                 self.assertEqual(resumed["disclosures"]["reused_from_other_builds"], {})
                 self.assertEqual(len(eventlog_events(self.out)), 1)

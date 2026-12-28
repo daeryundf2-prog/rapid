@@ -30,7 +30,7 @@ async function artifactKindCounts(runId: string, signal?: AbortSignal): Promise<
   const counts = Object.keys(window)
     .sort()
     .map((kind): [string, number | null] => [kind, kindTotal(window[kind] as ArtifactKindPage)]);
-  cache.counts = { at: Date.now(), counts };
+  if (counts.every(([, n]) => n !== null)) cache.counts = { at: Date.now(), counts };
   return counts;
 }
 
@@ -143,18 +143,19 @@ async function pageAcrossKinds(
   offset: number,
   limit: number,
   signal?: AbortSignal,
-) {
+): Promise<Omit<RawPage, "offset" | "backend" | "elapsedMs">> {
   const pages: ArtifactKindPage[] = [];
   const artifactKindStarts = new Map<string, number>();
   const rows: RawRow[] = [];
   let total = 0;
   for (const [k, n] of counts) {
-    const base = total;
-    artifactKindStarts.set(k, base);
+    // Page only readable kinds. Their combined length is a lower bound.
     if (n === null) {
       pages.push({ records_status: "missing-output" });
       continue;
     }
+    const base = total;
+    artifactKindStarts.set(k, base);
     total += n;
     const start = Math.max(offset, base);
     const end = Math.min(offset + limit, total);

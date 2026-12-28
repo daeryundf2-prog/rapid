@@ -32,6 +32,7 @@ from ..docs import write_result
 from ..files import MOBILE_INNER_DIR_NAME
 from ..incremental import (
     EvidenceDeltaContext,
+    NeedsSourceTree,
     media_delta_needs_source_tree,
     merge_delta_artifact_payload,
 )
@@ -459,14 +460,14 @@ class _ArtifactStage:
         kind, path, previous = item.kind, item.path, item.previous
         try:
             prior_rows = materialize_artifact_payload(previous, payload_path=path)
-        except IncompleteRecordStream as exc:
+            merged = merge_delta_artifact_payload(
+                prior_rows,
+                materialize_artifact_payload(collected) if collected is not None else None,
+                delta=self.delta,
+            )
+        except (IncompleteRecordStream, NeedsSourceTree) as exc:
             self._recollect_incomplete(item, str(exc))
             return
-        merged = merge_delta_artifact_payload(
-            prior_rows,
-            materialize_artifact_payload(collected) if collected is not None else None,
-            delta=self.delta,
-        )
         delta_counts = merged["incremental_delta"]
         merged["reused_decoder_history"] = (
             output_decoder_history(previous)

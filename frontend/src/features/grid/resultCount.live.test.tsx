@@ -147,6 +147,7 @@ it("rows that could not be read are named as such, not as a cap", async () => {
   renderWithClient(<DataGrid collection={{ id: "artifacts", kind: "eventlog" }} />);
   await advance(10);
   expect(screen.getByText(unreadableRowsNotice(301)).textContent).toContain("301행 이상을 읽지 못해");
+  expect(screen.getByTestId("filter-result-count").textContent).toBe("1건 이상");
   expect(screen.queryByText(TRUNCATED_NOTICE)).toBeNull();
 });
 
@@ -825,4 +826,29 @@ it("holds both visible and spoken zero while a note predicate waits for review d
     cleanup();
     useFilterStore.setState({ filters });
   }
+});
+
+it("discloses the missing kind instead of displaying an exact count or a scan cap", async () => {
+  installFetch({
+    "/artifacts": () =>
+      jsonResponse({
+        artifacts: {
+          browser: {
+            artifacts: [{ path: "e", artifact_type: "browser-visit", details: {} }],
+            record_count: 1,
+          },
+          eventlog: {
+            artifacts: [],
+            records_status: "missing-output",
+            record_count: null,
+            pagination: { truncated: true },
+          },
+        },
+      }),
+  });
+  renderWithClient(<DataGrid collection={{ id: "artifacts" }} />);
+  await advance(10);
+  expect(screen.getByTestId("filter-result-count").textContent).toBe("1건 이상");
+  expect(screen.getByText(/결과 파일이 없어/)).toBeTruthy();
+  expect(screen.queryByText(TRUNCATED_NOTICE)).toBeNull();
 });

@@ -484,7 +484,9 @@ class IosBackupTests(_Temp):
         }.items():
             with self.subTest(name):
                 path = self.write("Info.plist", data)
-                self.assertEqual(ios_backup.load_ios_plist_metadata(path), {})
+                metadata, problem = ios_backup._read_ios_plist(path)
+                self.assertEqual(metadata, {})
+                self.assertTrue(problem)
                 self.assertFalse(collect_ios_plist_metadata(path).details["validation_checks"]["plist_parseable"])
                 details, error = parse_launch_agent_plist(data)
                 self.assertEqual(details, {})
@@ -492,7 +494,7 @@ class IosBackupTests(_Temp):
                 self.assertEqual(emlx_trailer_metadata(data)["trailer_format"], "unparsed")
         deep = whole.replace(b"<string>x</string>", b"<array>" * 5_000 + b"</array>" * 5_000)
         path = self.write("Info.plist", deep)
-        self.assertIsInstance(ios_backup.load_ios_plist_metadata(path), dict)
+        self.assertIsInstance(ios_backup._read_ios_plist(path)[0], dict)
         self.assertEqual(collect_ios_plist_metadata(path).artifact_type, "ios-backup-metadata")
         self.assertIn(emlx_trailer_metadata(deep)["trailer_format"], ("unparsed", "apple-property-list"))
 
@@ -501,13 +503,16 @@ class IosBackupTests(_Temp):
         inside its trailer (32 bytes at the end) has no usable object table."""
         info = {"Device Name": "시험 폰", "Product Version": "17.1", "Last Backup Date": dt.datetime(2023, 11, 14, 22, 13, 20), "Applications": {}}
         for fmt in (plistlib.FMT_BINARY, plistlib.FMT_XML):
-            metadata = ios_backup.load_ios_plist_metadata(self.write("Info.plist", plistlib.dumps(info, fmt=fmt)))
+            metadata, problem = ios_backup._read_ios_plist(self.write("Info.plist", plistlib.dumps(info, fmt=fmt)))
+            self.assertEqual(problem, "")
             self.assertEqual((metadata["device_name"], metadata["product_version"], metadata["last_backup_date"]), ("시험 폰", "17.1", "2023-11-14T22:13:20+00:00"))
             self.assertEqual(metadata["available_key_count"], 4)
         cut = self.write("Info.plist", plistlib.dumps(info, fmt=plistlib.FMT_BINARY)[:-20])
-        self.assertEqual(ios_backup.load_ios_plist_metadata(cut), {})
+        for path in (cut, self.root / "Status.plist"):
+            metadata, problem = ios_backup._read_ios_plist(path)
+            self.assertEqual(metadata, {})
+            self.assertTrue(problem)
         self.assertFalse(collect_ios_plist_metadata(cut).details["validation_checks"]["plist_parseable"])
-        self.assertEqual(ios_backup.load_ios_plist_metadata(self.root / "Status.plist"), {})
 
     def test_root_profile_names_what_is_missing(self) -> None:
         manifest = self.write("Manifest.db", b"x")
