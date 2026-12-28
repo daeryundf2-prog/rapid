@@ -633,3 +633,12 @@ class ExportRegressionTests(unittest.TestCase):
     def test_heart_rate(self):
         records = self.mobile("health.csv", "Date,HeartbeatsPerMinute\n2025-06-10,72")
         self.assertEqual(records[0].details["metric_value"], "72")
+
+    def test_typed_count(self):
+        records = self.mobile(
+            "browser.csv", "URL,Title,TypedCount\nhttps://example.org/,Home,3"
+        )
+        self.assertEqual(
+            (records[0].details["visit_count"], records[0].details["typed_count"]),
+            ("", "3"),
+        )
