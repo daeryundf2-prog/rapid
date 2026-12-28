@@ -541,3 +541,21 @@ it("distinguishes a cut attachment with unknown length from an empty one", () =>
   expect(screen.getByText(/크기 모름.*잘림/)).toBeTruthy();
   expect(screen.getAllByText(/0 B/)).toHaveLength(1);
 });
+
+it("discloses a limited XML outline even with a complete body", () => {
+  render(
+    <SourceView
+      runId="xml"
+      onOpenHex={() => undefined}
+      terms={[]}
+      preview={preview({
+        extension: ".xml",
+        preview_type: "xml",
+        text: "<r/>",
+        truncated: false,
+        xml: { root_tag: "r", nodes: [{ tag: "r" }], truncated: true },
+      })}
+    />,
+  );
+  expect(screen.getByText(/XML 구조.*구조 요약이 제한/)).toBeTruthy();
+});
