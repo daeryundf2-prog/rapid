@@ -887,3 +887,16 @@ class ExportRegressionTests(unittest.TestCase):
             b"Subject: menu\nContent-Type: multipart/mixed; boundary=m\n\n--m\nContent-Type: text/plain\n\ntea\n--m\nContent-Type: text/plain\n\ncake\n--m--\n"
         )
         self.assertEqual(r["body"].split(), ["tea", "cake"])
+
+    def test_android_acquisition_root(self):
+        from rapidtriage.artifacts.android.provider import AndroidApkProvider
+
+        root = self.root / "tmp"
+        p = root / "Android/media/demo.app/map.jpg"
+        p.parent.mkdir(parents=True)
+        p.write_bytes(b"sample")
+        for selected in (root, root / "Android", root / "Android/media", p.parent):
+            with self.subTest(selected=selected):
+                row = next(iter(AndroidApkProvider().collect(selected)))
+                self.assertEqual(row.details["package"], "demo.app")
+                self.assertEqual(row.details["data_category"], "media")

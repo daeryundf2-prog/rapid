@@ -133,11 +133,12 @@ def build_apk_record(path: Path) -> ArtifactRecord:
     )
 
 
-def build_android_app_data_record(path: Path, package: str) -> ArtifactRecord:
+def build_android_app_data_record(path: Path, package: str, *, relative: Path | None = None) -> ArtifactRecord:
     resolved = path.resolve()
     stat_result = resolved.stat()
-    category = android_app_data_category(path)
-    app_data_profile = build_android_app_data_profile(path, package, category)
+    relative = relative or path
+    category = android_app_data_category(relative)
+    app_data_profile = build_android_app_data_profile(path, package, category, relative=relative)
     details = {
         "parser": "android-app-data-export",
         "parser_version": PARSER_VERSION,
@@ -148,7 +149,7 @@ def build_android_app_data_record(path: Path, package: str) -> ArtifactRecord:
         "hashes": compute_hashes(resolved),
         "package": package,
         "data_category": category,
-        "risk_flags": android_app_data_risk_flags(path, category),
+        "risk_flags": android_app_data_risk_flags(relative, category),
         "android_app_data_profile": app_data_profile,
         "validation_checks": {
             "package_inferred_from_path": True,
