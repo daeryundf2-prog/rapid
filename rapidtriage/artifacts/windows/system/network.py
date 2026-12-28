@@ -347,14 +347,21 @@ def wifi_profile_risk_flags(profile: Mapping[str, object], review_profile: Mappi
 
 
 def collect_firewall_logs(root: Path) -> Iterable[ArtifactRecord]:
-    for parts in FIREWALL_LOG_PATHS:
-        path = root.joinpath(*parts)
-        if not path.is_file():
+    folder = root.joinpath(*FIREWALL_LOG_PATHS[0][:-1])
+    if not folder.is_dir():
+        return
+    for path in sorted(folder.iterdir()):
+        if not path.name.lower().endswith((".log", ".log.old")) or not path.is_file():
             continue
         try:
+            initial = path.stat()
+            invalid = 0
             samples: list[dict[str, str]] = []
             entry_count = blocked_count = allowed_count = 0
             for row in parse_firewall_log(path):
+                if "parse_error" in row:
+                    invalid += 1
+                    continue
                 entry_count += 1
                 action = row.get("action", "").upper()
                 blocked_count += action == "DROP"
@@ -363,6 +370,11 @@ def collect_firewall_logs(root: Path) -> Iterable[ArtifactRecord]:
                     samples.append(row)
             stat_result = path.stat()
             source_hashes = {"sha256": compute_sha256(path)}
+            current = path.stat()
+            if (initial.st_ino, initial.st_size, initial.st_mtime_ns, initial.st_ctime_ns) != (
+                current.st_ino, current.st_size, current.st_mtime_ns, current.st_ctime_ns
+            ):
+                raise OSError("firewall log changed while reading")
             validation_checks = {
                 "w3c_fields_present": bool(entry_count),
                 "blocked_entries_present": bool(blocked_count),
@@ -378,6 +390,8 @@ def collect_firewall_logs(root: Path) -> Iterable[ArtifactRecord]:
                 details=with_system_deep_parser_manifest("firewall", {
                     **source_details(path, "w3c-log"),
                     "entry_count": entry_count,
+                    "unparsed_line_count": invalid,
+                    "collection_status": "unreadable-partial" if invalid else "completed",
                     "blocked_count": blocked_count,
                     "sample_entries": samples,
                     "coverage_status": "firewall-w3c-log-normalized",
@@ -395,8 +409,8 @@ def collect_firewall_logs(root: Path) -> Iterable[ArtifactRecord]:
                     "commercial_grade_ready": False,
                     "commercial_grade_blockers": SYSTEM_REPORT_GRADE_BLOCKERS,
                     "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                    "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
-                    "timestamp_source": "firewall_log_modified_at",
+                    "timestamp": "",
+                    "timestamp_source": "",
                     "source_hashes": source_hashes,
                     "raw_preview": preview_text(path),
                 }),
@@ -408,10 +422,16 @@ def collect_firewall_logs(root: Path) -> Iterable[ArtifactRecord]:
 def parse_firewall_log(path: Path) -> Iterable[dict[str, str]]:
     """Every entry of a W3C firewall log, one at a time (the log can hold hundreds of thousands)."""
     fields: list[str] = []
-    for line in read_lines(path, limit=None):
-        if line.startswith("#Fields:"):
-            fields = line.removeprefix("#Fields:").strip().split()
-            continue
-        if not line or line.startswith("#") or not fields:
-            continue
-        yield dict(zip(fields, line.split()))
+    with path.open("rb") as stream:
+        for number, raw in enumerate(stream, 1):
+            line = raw.decode("utf-8-sig", errors="replace").strip()
+            if line.lower().startswith("#fields:"):
+                fields = line.partition(":")[2].lower().split()
+                continue
+            if not line or line.startswith("#"):
+                continue
+            values = line.split()
+            if len(fields) != len(values) or len(set(fields)) != len(fields) or "action" not in fields:
+                yield {"parse_error": "missing or inconsistent #Fields", "line_number": str(number)}
+                continue
+            yield {**dict(zip(fields, values, strict=True)), "line_number": str(number)}
