@@ -288,6 +288,8 @@ class SrumBulkUpload(Rule):
     selector = select(prefixes=("srum-",))
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        if row.type != "srum-network-usage":
+            return None
         sent = row.number("bytes_sent", "BytesSent")
         if sent is None or sent < float(self.param("min_bytes_sent", 500 * 1024 * 1024)):
             return None

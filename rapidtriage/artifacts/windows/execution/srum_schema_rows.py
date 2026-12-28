@@ -319,6 +319,8 @@ def srum_schema_row_user_sid(row: Mapping[str, object]) -> str:
     blob = row.get("IdBlob")
     if not srum_id_map_row_is_user_sid(row) or not isinstance(blob, (bytes, bytearray)):
         return ""
+    if len(blob) < 12 or blob[0] != 1 or not 1 <= blob[1] <= 15 or len(blob) != 8 + blob[1] * 4:
+        return ""
     return decode_sid(bytes(blob))
 
 
@@ -335,6 +337,9 @@ def srum_schema_row_identity(row: Mapping[str, object]) -> str:
     if isinstance(row.get("AppId"), str):
         return str(row["AppId"])
     text = srum_id_blob_text(row)
+    if "\\" in text or "/" in text.split("!", 1)[0]:
+        if not text.startswith("!"):
+            return text
     # SruDbIdMapTable IdBlob values are "!"-separated: identity, install
     # timestamp, and context tokens; the leading segment is the app/user path.
     return next((part for part in text.split("!") if part.strip()), text.strip())
@@ -352,6 +357,10 @@ def srum_schema_row_identities(row: Mapping[str, object], id_map: object) -> dic
     user = entries.get(row.get("UserId"))
     if isinstance(row.get("AppId"), str):
         app = row
+    if app and app.get("deleted"):
+        app = None
+    if user and user.get("deleted"):
+        user = None
     identities = {
         "app_identity": srum_schema_row_identity(app or {}),
         "app_id_text": srum_id_blob_text(app or {}),
@@ -364,6 +373,8 @@ def srum_schema_row_identities(row: Mapping[str, object], id_map: object) -> dic
             status = "not-in-id-map"
         else:
             status = "resolved" if value else "id-map-entry-without-value"
+            if "\ufffd" in value:
+                status = "damaged-id-map-entry"
         identities["app_id_status" if column == "AppId" else "user_id_status"] = status
     return identities
 
