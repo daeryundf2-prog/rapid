@@ -803,3 +803,16 @@ class ExportRegressionTests(unittest.TestCase):
         self.assertEqual(
             self.sessions("pc", "bo", "0x000010", "LOCAL"), [("closed", 3600)]
         )
+
+    def test_mixed_log(self):
+        from rapidtriage.artifacts.windows.system.web_logs import (
+            parse_web_server_log_lines,
+        )
+
+        a = '192.0.2.1 - - [15/Jun/2025:10:00:00 +0900] "GET /tea HTTP/1.1" 200 3'
+        b = '{"timestamp":"2025-06-15T10:01:00+09:00","uri":"/cake","status":201,"method":"POST"}'
+        p = parse_web_server_log_lines([a, b])
+        self.assertEqual(
+            (p["format"], p["uri_samples"], p["parsed_row_count"]),
+            ("mixed", ["/tea", "/cake"], 2),
+        )

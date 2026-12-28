@@ -79,7 +79,8 @@ def parse_web_server_log_lines(
 ) -> dict[str, object]:
     """Profile of all ``lines``; ``on_request`` gets every parsed row with its URI and log format."""
     fields: list[str] = []
-    tallies = {log_format: _LogTally() for log_format in WEB_LOG_FORMATS}
+    tally = _LogTally()
+    formats: set[str] = set()
     unparsed_count = 0
     for line in lines:
         if line.startswith("#Fields:"):
@@ -92,11 +93,11 @@ def parse_web_server_log_lines(
             unparsed_count += 1
             continue
         uri = normalized_request_uri(row)
-        tallies[log_format].add(row, uri)
+        formats.add(log_format)
+        tally.add(row, uri)
         if on_request is not None:
             on_request(row, uri, log_format)
-    log_format = next((name for name in WEB_LOG_FORMATS if tallies[name].row_count), "")
-    tally = tallies[log_format] if log_format else _LogTally()
+    log_format = "mixed" if len(formats) > 1 else next(iter(formats), "")
     return {
         "profile_version": "web-server-log-parse-profile-v1",
         "format": log_format or "unknown",
