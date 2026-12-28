@@ -174,12 +174,25 @@ export function useReviewMap(runId: string | null, enabled = true): ReviewMapSta
   };
 }
 
+/** The index reads these fields live from case DB, including in compound searches. */
+function reviewSearch(key: readonly unknown[]): boolean {
+  const [head, , spec] = key;
+  const text =
+    head === "search-count"
+      ? spec
+      : head === "collection" && spec === "search"
+        ? JSON.stringify(key[5])
+        : null;
+  return typeof text === "string" && /\b(?:review|tag|note|bookmark)\s*:/i.test(text);
+}
+
 export function invalidateReviewQueries(queryClient: QueryClient, runId: string): Promise<void> {
   return queryClient.invalidateQueries({
     predicate: (query) => {
       const [head, run, collection] = query.queryKey as unknown[];
       if (run !== runId) return false;
       return (
+        reviewSearch(query.queryKey) ||
         head === "review-counts" ||
         head === "review-map" ||
         head === "timeline-grid-histogram" ||

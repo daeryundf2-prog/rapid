@@ -323,3 +323,16 @@ it("does not infer absence or allow an unchecked note beyond the mark limit", as
   await applyNote("cut", [row], "first");
   expect(calls.at(-1)?.body).toMatchObject({ targets: [{ expected_version: 0 }] });
 });
+
+it("invalidates both live review search caches only for the edited run", async () => {
+  const { client } = queryWrapper();
+  const keys = [
+    ["collection", "one", "search", "", "", { keywords: ["review:relevant"] }, "page", 0],
+    ["search-count", "one", "(tag:ok OR note:x)"],
+    ["search-count", "two", "bookmark:true"],
+    ["search-count", "one", "ordinary"],
+  ];
+  for (const key of keys) client.setQueryData(key, {});
+  await invalidateReviewQueries(client, "one");
+  expect(keys.map((k) => client.getQueryState(k)?.isInvalidated)).toEqual([true, true, false, false]);
+});
