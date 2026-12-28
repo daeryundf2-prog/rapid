@@ -550,7 +550,7 @@ def evidence(**values: object) -> dict[str, object]:
 
 # --- network / mail helpers --------------------------------------------------------------
 
-_IP_PORT = re.compile(r"^\[?([0-9a-fA-F:.]+?)\]?(?::(\d+))?$")
+_IP_PORT = re.compile(r"(?:\[([0-9a-fA-F:.]+)\](?::\d+)?|([0-9.]+):\d+)")
 
 
 def clean_ip(value: object) -> str:
@@ -558,15 +558,14 @@ def clean_ip(value: object) -> str:
     text = str(value or "").strip()
     if not text or text == "-":
         return ""
-    if text.count(":") == 1 and "." in text:
-        text = text.split(":", 1)[0]
-    match = _IP_PORT.match(text)
-    candidate = match.group(1) if match else text
     try:
-        address = ipaddress.ip_address(candidate)
+        address = ipaddress.ip_address(text)
     except ValueError:
+        match = _IP_PORT.fullmatch(text)
+        if not match:
+            return ""
         try:
-            address = ipaddress.ip_address(text)
+            address = ipaddress.ip_address(match.group(1) or match.group(2))
         except ValueError:
             return ""
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:

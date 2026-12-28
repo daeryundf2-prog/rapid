@@ -226,3 +226,9 @@ class OutputTests(unittest.TestCase):
         rows = [dict(artifact_type="mobile-message", details=dict(message_id=str(10**17 + i), conversation_id="room"))
                 for i in (0, 1, 2, 4, 5)]
         self.assertEqual(self.flags("mobile-export", rows)["by_rule"]["messenger.id_gap"], 1)
+
+    def test_ipv6_port_is_unambiguous(self):
+        from rapidtriage.core.triage_rules.base import clean_ip
+
+        self.assertEqual(clean_ip("2001:db8::1:1234"), "2001:db8::1:1234")
+        self.assertEqual(clean_ip("[2001:db8::1]:1234"), "2001:db8::1")
