@@ -316,10 +316,13 @@ def resolve_cross_case_output(
     database_paths: Sequence[Path],
     output: Path | None,
 ) -> Path:
-    if output is not None:
-        return output.expanduser().resolve()
+    from .case_export import check_export_path
+
     first = Path(database_paths[0]).expanduser().resolve()
-    return first.parent / CROSS_CASE_DEFAULT_REPORT_NAME
+    path = output.expanduser().resolve() if output is not None else first.parent / CROSS_CASE_DEFAULT_REPORT_NAME
+    for database in database_paths:
+        check_export_path(Path(database), path)
+    return path
 
 
 def write_cross_case_report(payload: Mapping[str, object], output: Path) -> Path:

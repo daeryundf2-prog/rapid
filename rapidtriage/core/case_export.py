@@ -572,6 +572,18 @@ def case_uco_default_output(database_path: Path, case_id: str) -> Path:
     return database_path.parent / "report" / f"{case_slug}-case-uco.jsonld"
 
 
+def check_export_path(database_path: Path, output: Path) -> None:
+    """Reject aliases of the database and SQLite's transient files before writing anything."""
+    database = database_path.expanduser().resolve()
+    destination = output.expanduser().resolve()
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        protected = database.with_name(database.name + suffix)
+        if destination == protected.resolve() or (
+            destination.exists() and protected.exists() and destination.samefile(protected)
+        ):
+            raise CaseExportError(f"output conflicts with case database: {destination}")
+
+
 def resolve_case_uco_output(
     database_path: Path,
     case_id: str,
@@ -580,13 +592,15 @@ def resolve_case_uco_output(
     resolved = (
         output.expanduser().resolve()
         if output is not None
-        else case_uco_default_output(database_path, case_id)
+        else case_uco_default_output(database_path, case_id).resolve()
     )
     case_dir = database_path.expanduser().resolve().parent
     if resolved != case_dir and case_dir not in resolved.parents:
         raise CaseExportError(
             "output path must stay under the case database directory"
         )
+    check_export_path(database_path, resolved)
+    check_export_path(database_path, resolved.with_name(resolved.name + ".receipt.json"))
     return resolved
 
 

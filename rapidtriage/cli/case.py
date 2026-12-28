@@ -18,7 +18,7 @@ from ..core.case import (
 )
 from ..core.case_catalog import CaseCatalog, CaseCatalogError
 from ..core.case_db import CaseDatabaseError, open_case_database
-from ..core.case_export import CaseExportError, export_case_uco_jsonld
+from ..core.case_export import CaseExportError, check_export_path, export_case_uco_jsonld
 from ..core.cross_case import (
     CrossCaseError,
     correlate_case_databases,
@@ -345,7 +345,12 @@ def handle_case_search(args: argparse.Namespace, parser: argparse.ArgumentParser
         except CaseDatabaseError as exc:
             parser.error(str(exc))
         if args.output:
-            write_result(payload, resolved_path(args.output))
+            output = resolved_path(args.output)
+            try:
+                check_export_path(database.path, output)
+            except CaseExportError as exc:
+                parser.error(str(exc))
+            write_result(payload, output)
         if args.json or args.output:
             print_json(payload)
         else:
@@ -409,7 +414,12 @@ def handle_case_db_report(args: argparse.Namespace, parser: argparse.ArgumentPar
         except CaseDatabaseError as exc:
             parser.error(str(exc))
         if args.output:
-            write_result(payload, resolved_path(args.output))
+            output = resolved_path(args.output)
+            try:
+                check_export_path(database.path, output)
+            except CaseExportError as exc:
+                parser.error(str(exc))
+            write_result(payload, output)
         if args.json or args.output:
             print_json(payload)
         else:
@@ -466,7 +476,7 @@ def handle_cross_case_correlate(args: argparse.Namespace, parser: argparse.Argum
                 Path(args.output) if args.output else None,
             ),
         )
-    except (CrossCaseError, OSError) as exc:
+    except (CrossCaseError, CaseExportError, OSError) as exc:
         parser.error(str(exc))
     payload["output"] = str(output_path)
     if args.json:
