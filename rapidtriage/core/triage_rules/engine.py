@@ -345,14 +345,14 @@ def _collect_context(view: RowView, ctx: FlagContext) -> None:
         if name:
             ctx.hostnames.add(name)
     elif row_type in {"windows-usb-device", "registry-usb"}:
-        arrival = parse_time(view.get("last_arrival_at"))
+        arrival = view.time("last_arrival_at")
         if arrival is not None:
             ctx.shared.setdefault("usb_arrivals", []).append(arrival)
     elif kind == "eventlog":
         computer = view.text("computer")
         if computer and len(ctx.hostnames) < 64:
             ctx.hostnames.add(computer.split(".")[0])
-        moment = parse_time(view.get("timestamp"))
+        moment = view.time("timestamp")
         if moment is not None and not view.is_duplicate():
             ctx.shared.setdefault("activity_days", Counter())[moment.date().isoformat()] += 1
         _count_policy(view, ctx)

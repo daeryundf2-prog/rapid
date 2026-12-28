@@ -30,6 +30,7 @@ from ..filetime import (
     WALL_CLOCK_MAX_WEST,
     clock_in_window,
     is_date_only,
+    iso_offset_seconds,
 )
 
 GRADES = ("A", "B", "C")
@@ -163,11 +164,14 @@ class RowView:
     def time_zone(self, key: str) -> str:
         """Zone of an offset-free ``key``: the record's label or declaration. An event log export is read
         as UTC (``timestamp_utc_basis``), anything else without a statement as undetermined."""
+        declared = field_time_zone(self.type, self.details, key)
+        if declared and iso_offset_seconds(declared) is not None:
+            return declared
         if self.collection == "files":
             return str(self.details.get("fs_timezone") or "UTC")
         if self.source_kind == "eventlog" or self.type in ("eventlog-event", "eventlog-detection"):
             return "UTC"
-        return field_time_zone(self.type, self.details, key) or UNDECLARED_WALL_CLOCK_TIMEZONE
+        return declared or UNDECLARED_WALL_CLOCK_TIMEZONE
 
     def number(self, *keys: str) -> float | None:
         return as_number(self.get(*keys))
@@ -467,6 +471,8 @@ def parse_time(value: object, zone: str | None = None) -> dt.datetime | None:
         return None
     if moment.tzinfo is None:
         undetermined = WALL_CLOCK if zone in LOCAL_TIMEZONE_LABELS else dt.timezone.utc
+        if zone and (seconds := iso_offset_seconds(zone)) is not None:
+            undetermined = dt.timezone(dt.timedelta(seconds=seconds))
         moment = moment.replace(tzinfo=DAY_ONLY if zone is not None and is_date_only(text) else undetermined)
     if moment.year < 1971:
         return None  # 1601/1970 placeholders are "no time"

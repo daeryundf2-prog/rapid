@@ -109,6 +109,15 @@ class OutputTests(unittest.TestCase):
         self.assertTrue(result["coverage"]["complete"])
         self.assertNotIn("lnk.removable_target", result["by_rule"])
 
+    def test_usb_field_offset(self):
+        from rapidtriage.core.triage_rules.base import RowView
+
+        row = dict(artifact_type="windows-usb-device", details={
+            "first_install_at": "2025-01-02T08:30:00", "first_install_at_timezone": "+09:00",
+        })
+        view = RowView(kind="windows-registry", source_kind="windows-registry", collection="artifacts", index=0, row=row)
+        self.assertEqual(view.time("first_install_at").isoformat(), "2025-01-01T23:30:00+00:00")
+
     def test_inventory_citation_and_key_times(self):
         from rapidtriage.core.timeline import run_timeline
         from tests.search_index_fixture import write_kind
