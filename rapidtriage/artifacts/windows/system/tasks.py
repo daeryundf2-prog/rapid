@@ -90,8 +90,11 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
             record.details["task_uri"] = path_uri
             yield record
             continue
-        except (ET.ParseError, UnsafeXmlError) as exc:
+        except (ET.ParseError, UnsafeXmlError, LookupError, ValueError) as exc:
             yield damaged_task_record(path, exc, path_uri)
+            continue
+        if local_name(xml_root.tag) != "Task":
+            yield damaged_task_record(path, ValueError("Task 루트가 없습니다"), path_uri)
             continue
         stat_result = path.stat()
         source_hashes = {"sha256": compute_sha256(path)}
@@ -114,7 +117,8 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
         # the user whose logon or session change starts it.
         context = action_details[0]["context"] if action_details else ""
         sole = principal_details[0] if len(principal_details) == 1 else {}
-        principal = next((item for item in principal_details if item["id"] == context), sole)
+        matching = [item for item in principal_details if item["id"] == context]
+        principal = (matching[0] if len(matching) == 1 else {}) if context else sole
         temporal_profile = task_temporal_profile(xml_root, stat_result.st_mtime, trigger_details)
         # WHY: every action of the task artifact runs; an Exec appended after a benign one is judged as the first is.
         risk_flags = unique_preserve_order([
@@ -274,6 +278,7 @@ def task_trigger_details(root: ET.Element) -> list[dict[str, object]]:
         details.append(
             {
                 "trigger_type": local_name(trigger.tag),
+                "user_id": first_text(trigger, "UserId"),
                 # WHY: the schema default of a trigger's Enabled is true ([MS-TSCH] 2.5.3).
                 "enabled": parse_bool_text(first_text(trigger, "Enabled") or "true"),
                 "start_boundary": first_text(trigger, "StartBoundary"),
