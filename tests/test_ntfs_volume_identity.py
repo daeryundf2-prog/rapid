@@ -31,3 +31,14 @@ class VolumePrefixTests(unittest.TestCase):
         self.assertEqual(detect_volume_prefix([self.root], rows, self.sentinels, mft_root=self.root / 'meta')[0], str(self.root / 'C'))
         rows += self.rows('meta/Data/report.txt')
         self.assertIsNone(detect_volume_prefix([self.root], rows, self.sentinels, mft_root=self.root / 'meta')[0])
+
+    def test_selected_mft_wins_regardless_of_sample_order_or_file_count(self):
+        for number in range(10):
+            volume = self.root / f'volume-{number}'
+            rows = self.rows(f'{volume}/Users/a.txt', *[f'other/Users/{i}.txt' for i in range(number + 1)])
+            for sample in (rows, rows[::-1]):
+                with self.subTest(volume=volume, first=sample[0]):
+                    self.assertEqual(
+                        detect_volume_prefix([self.root], sample, self.sentinels, mft_root=volume)[0],
+                        str(volume),
+                    )
