@@ -202,3 +202,15 @@ class OutputTests(unittest.TestCase):
             self.assertEqual(urls, dict.fromkeys(chain, 1))
             self.assertFalse(result["summary"]["complete"])
             self.assertEqual(result["summary"]["rejected_token_counts"]["field:too-long"], 1)
+
+    def test_rule_must_match_one_source_even_beyond_display_cap(self):
+        from rapidtriage.core.rules.model import Rule, RuleSet
+
+        rule = Rule("mail", "", domains=("page.test",), artifact_types=("email-message",))
+        rules = RuleSet("example", "json", (rule,))
+        rows = [dict(artifact_type="browser-history", details={"url": "https://page.test/"})]
+        for expected in (0, 1):
+            self.save("artifacts_test", artifacts=rows)
+            result = self.indicators(rule_set=rules, max_sources_per_indicator=1)
+            self.assertEqual(result["summary"]["matched_indicator_count"], expected)
+            rows.append(dict(artifact_type="email-message", details=rows[0]["details"]))

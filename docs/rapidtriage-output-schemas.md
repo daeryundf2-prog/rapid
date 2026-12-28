@@ -793,6 +793,7 @@ Current Linux parser rows include user inventory, shell history commands, SSH au
   - `time_policy.inventory_key_times` describes the rule.
   - `valid_range.max_basis` is `acquisition + 1 day` (complete input fingerprint), `acquisition-listing + 1 day` (newest `source_file_mtime` of an uncapped acquisition-copy files listing, candidates + inventory) or `run-start + 1 day`.
 - **indicators.json.**
+  - A conditional rule requires one source row satisfying its conditions, even when the display limit omits that citation.
   - Evidence string arrays retain element pointers. A redirect copied into `source_url` counts once. Fields longer than `summary.max_scalar_length` increment `summary.rejected_token_counts["field:too-long"]` and set `summary.complete` to false.
   - Missing and unreadable JSON outputs appear in `summary.output_errors` with the output name, path and reason. They set `summary.complete` to false. Successfully scanned outputs remain in `summary.scanned_outputs`.
   - URL indicators keep the original case in `value` and add `value_fold` (lower-case). Dedupe, TI lookup and rule URL matching use the folded form.

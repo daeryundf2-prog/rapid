@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, MutableMapping
@@ -36,6 +37,7 @@ from .field_policy import (
 from .row_walk import (
     CONTEXT_KEYS,
     MAX_SCALAR_LENGTH,
+    RowRules,
     context_from_mapping,
     escape_pointer,
     iter_scalar_contexts,
@@ -73,6 +75,7 @@ def collect_indicators_from_artifact_records(
     max_sources_per_indicator: int,
     rejections: Counter[str] | None = None,
     batch: IndicatorBatch | None = None,
+    row_rules: RowRules | None = None,
 ) -> None:
     """Scan a JSONL-backed per-kind payload one row at a time.
 
@@ -83,7 +86,7 @@ def collect_indicators_from_artifact_records(
     head = {key: value for key, value in payload.items() if key != "artifacts"}
     wanted = may_hold_indicator if batch is None else None
     nested_hits = list(iter_ioc_hit_contexts(head, pointer="", include_root=False))
-    for pointer, value, context in iter_scalar_contexts(head, wanted=wanted, rejections=rejections):
+    for pointer, value, context in iter_scalar_contexts(head, wanted=wanted, rejections=rejections, row_rules=row_rules):
         collect_indicators_from_text(
             value,
             accumulator,
@@ -103,7 +106,7 @@ def collect_indicators_from_artifact_records(
         if rows_hold_hits:
             nested_hits.extend(iter_ioc_hit_contexts(row, pointer=row_pointer, include_root=False))
         scalars = 0
-        for pointer, value, context in iter_scalar_contexts(row, row_pointer, wanted=wanted, rejections=rejections):
+        for pointer, value, context in iter_scalar_contexts(row, row_pointer, wanted=wanted, rejections=rejections, row_rules=row_rules):
             scalars += 1
             collect_indicators_from_text(
                 value,
@@ -125,7 +128,7 @@ def collect_indicators_from_artifact_records(
             spans=spans,
         )
 
-    if batch is not None and records_path is not None and records_path.is_file():
+    if row_rules is None and batch is not None and records_path is not None and records_path.is_file():
         # Rows the worker returns are scanned here with Python, unbatched,
         # so they stay in file order between natively matched rows.
         batch.scan_jsonl(records_path, NATIVE_FIELD_POLICY, apply_hit, lambda index, row: scan_row(index, row, None))
@@ -268,6 +271,9 @@ def add_indicator(
     if not isinstance(sources, list):
         return
     compact_source = {key: val for key, val in source.items() if val}
+    # Keep confirmed rule ids even when the display cap drops this source.
+    if encoded := compact_source.pop("_rule_ids", ""):
+        record.setdefault("_rule_ids", set()).update(json.loads(encoded))
     if compact_source in sources:
         return
     if len(sources) < max_sources_per_indicator:
@@ -287,6 +293,7 @@ def collect_indicators_from_stream(
     max_sources_per_indicator: int,
     rejections: Counter[str] | None = None,
     batch: IndicatorBatch | None = None,
+    row_rules: RowRules | None = None,
 ) -> None:
     """Collect indicators and scanner IOC hits from an output too large to load.
 
@@ -301,7 +308,7 @@ def collect_indicators_from_stream(
     pending_root_hits: list[tuple[str, Mapping[str, object], dict[str, str]]] = []
     nested_hit_seen = False
     with open_json(path) as root:
-        for event in _iter_stream_events(root, pointer="", rejections=rejections):
+        for event in _iter_stream_events(root, pointer="", rejections=rejections, row_rules=row_rules):
             kind = event[0]
             if kind == "scalar":
                 _, pointer, text, context = event
@@ -343,6 +350,7 @@ def _iter_stream_events(
     node: object,
     pointer: str,
     rejections: Counter[str] | None,
+    row_rules: RowRules | None,
 ) -> Iterable[tuple]:
     """Yield ``("scalar"|"ioc"|"ioc_root", pointer, payload, context)``.
 
@@ -356,14 +364,14 @@ def _iter_stream_events(
         for index, item in enumerate(node.items(lazy=True)):
             row_pointer = f"{pointer}/{index}"
             if pointer == "/providers":
-                yield from _iter_stream_events(item, row_pointer, rejections)
+                yield from _iter_stream_events(item, row_pointer, rejections, row_rules)
                 continue
             # Materialize one row, never the whole array. Fields can precede
             # artifact_type or source_url, so a decision needs the entire row.
             row = item.materialize()
             if isinstance(row, Mapping) and str(row.get("artifact_type") or "") in INDICATOR_EXCLUDED_ARTIFACT_TYPES:
                 continue
-            for entry in iter_scalar_contexts(row, row_pointer, rejections=rejections):
+            for entry in iter_scalar_contexts(row, row_pointer, rejections=rejections, row_rules=row_rules):
                 yield "scalar", *entry
             for hit in iter_ioc_hit_contexts(row, pointer=row_pointer, include_root=False):
                 yield "ioc", *hit
@@ -392,7 +400,7 @@ def _iter_stream_events(
             # Lazy containers must be consumed while the parent members()
             # cursor is positioned on them — deferring past the loop leaves
             # the reader beyond the child's bytes.
-            yield from _iter_stream_events(child, f"{pointer}/{escape_pointer(str(key))}", rejections)
+            yield from _iter_stream_events(child, f"{pointer}/{escape_pointer(str(key))}", rejections, row_rules)
     context = context_from_mapping(scalars)
     for key in scalar_order:
         item = scalars[key]

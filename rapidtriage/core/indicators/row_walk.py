@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 
@@ -18,12 +20,14 @@ from .field_policy import (
 MAX_SCALAR_LENGTH = 4096
 
 
+RowRules = Callable[[Mapping[str, object]], list[str]]
+_ROW = re.compile(r"(?:/providers/\d+)?/(?:artifacts|candidates|results|inventory)/\d+")
 _PLAIN_TYPES = frozenset({str, int, float, bool})
 
 
 def iter_scalar_contexts(
     value: object, pointer: str = "", *, wanted: Callable[[str], bool] | None = None,
-    rejections: Counter[str] | None = None, inherited: dict[str, str] | None = None,
+    row_rules: RowRules | None = None, rejections: Counter[str] | None = None, inherited: dict[str, str] | None = None,
 ) -> Iterable[tuple[str, str, dict[str, str]]]:
     """``(pointer, text, context)`` of the scalar members of every mapping in ``value`` that may hold evidence.
 
@@ -32,7 +36,11 @@ def iter_scalar_contexts(
     if isinstance(value, Mapping):
         if str(value.get("artifact_type") or "") in INDICATOR_EXCLUDED_ARTIFACT_TYPES:
             return
-        context = {**(inherited or {}), **context_from_mapping(value)}
+        context = context_from_mapping(value)
+        if inherited and "_rule_ids" in inherited:
+            context["_rule_ids"] = inherited["_rule_ids"]
+        if row_rules is not None and _ROW.fullmatch(pointer):
+            context["_rule_ids"] = json.dumps(row_rules(value))
         head = is_payload_head(pointer)
         for key, item in value.items():
             if item is None:
@@ -45,7 +53,7 @@ def iter_scalar_contexts(
                     if not is_evidence_named_map(pointer) and is_provenance_leaf(key_text):
                         continue
                     yield from iter_scalar_contexts(
-                        item, f"{pointer}/{escape_pointer(key_text)}", wanted=wanted, rejections=rejections, inherited=context
+                        item, f"{pointer}/{escape_pointer(key_text)}", wanted=wanted, rejections=rejections, row_rules=row_rules, inherited=context
                     )
                 continue
             if is_provenance_leaf(key_text) and not is_evidence_named_map(pointer):
@@ -62,7 +70,7 @@ def iter_scalar_contexts(
             if isinstance(item, str) and _eligible(item, wanted, rejections):
                 yield f"{pointer}/{index}", item, inherited or {}
             elif type(item) not in _PLAIN_TYPES:
-                yield from iter_scalar_contexts(item, f"{pointer}/{index}", wanted=wanted, rejections=rejections, inherited=inherited)
+                yield from iter_scalar_contexts(item, f"{pointer}/{index}", wanted=wanted, rejections=rejections, row_rules=row_rules, inherited=inherited)
 
 
 def _eligible(text: str, wanted: Callable[[str], bool] | None, rejections: Counter[str] | None) -> bool:

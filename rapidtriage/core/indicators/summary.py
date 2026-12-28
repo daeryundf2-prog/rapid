@@ -7,6 +7,7 @@ import json
 import os
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from ..indicator_kernel import WORKER_ENV, IndicatorBatch, Span
@@ -16,6 +17,9 @@ from ..rules import (
     rule_set_record,
     skipped_rules_message,
 )
+from ..rules.annotate import context_from_artifact
+from ..rules.matching import _RuleEvaluator
+from ..rules.model import Rule
 from ..run_summary_file import RunSummaryFileError, localize_run_outputs
 from .extraction import (
     collect_indicators_from_artifact_records,
@@ -23,7 +27,7 @@ from .extraction import (
     collect_indicators_from_text,
 )
 from .field_policy import INDICATOR_SCANNED_OUTPUTS
-from .row_walk import MAX_SCALAR_LENGTH, iter_scalar_contexts
+from .row_walk import MAX_SCALAR_LENGTH, RowRules, iter_scalar_contexts
 from .scanner_hits import (
     build_ioc_scanner_manifest,
     collect_ioc_scanner_hits_from_payload,
@@ -71,6 +75,29 @@ YARA_STATUS = {
 }
 
 
+def _conditional(rule: Rule) -> bool:
+    groups = sum(bool(items) for items in (rule.keywords, rule.domains, rule.urls, rule.hashes))
+    return bool(rule.artifact_types or rule.ext or rule.path_terms or rule.date_on or rule.date_after or rule.date_before
+                or groups > 1 or rule.match_all)
+
+
+def _row_evaluator(rule_set: RuleSet | None) -> RowRules | None:
+    if not rule_set:
+        return None
+    # The indicator itself supplies a hash. Never open a source file while
+    # checking the other conditions of a rule against a stored row.
+    rules = tuple(replace(rule, hashes=()) for rule in rule_set.rules if _conditional(rule))
+    if not rules:
+        return None
+    evaluator = _RuleEvaluator(replace(rule_set, rules=rules))
+
+    def matches(row: Mapping[str, object]) -> list[str]:
+        context = context_from_artifact(row if "details" in row else {**row, "details": row})
+        return evaluator.evaluate_context(replace(context, hash_path=None))[0]
+
+    return matches
+
+
 def build_indicator_summary(
     run_output: Path | Mapping[str, object],
     *,
@@ -99,6 +126,7 @@ def build_indicator_summary(
         )
 
     batch = IndicatorBatch(apply_row) if os.environ.get(WORKER_ENV) == "1" else None
+    row_rules = _row_evaluator(rule_set)
     errors = []
     for output_name, output_path in iter_run_json_outputs(outputs):
         try:
@@ -108,6 +136,7 @@ def build_indicator_summary(
                 accumulator,
                 scanner_accumulator,
                 streamed=output_name in streamed,
+                row_rules=row_rules,
                 payload=(output_payloads or {}).get(output_name),
                 max_sources_per_indicator=max_sources_per_indicator,
                 rejections=rejections,
@@ -227,6 +256,7 @@ def _scan_output(
     scanner_accumulator: dict[tuple[str, str, str], dict[str, object]],
     *,
     streamed: bool,
+    row_rules: RowRules | None,
     payload: Mapping[str, object] | None,
     max_sources_per_indicator: int,
     rejections: Counter[str],
@@ -248,6 +278,7 @@ def _scan_output(
             max_sources_per_indicator=max_sources_per_indicator,
             rejections=rejections,
             batch=batch,
+            row_rules=row_rules,
         )
         return True
     if payload is None:
@@ -264,6 +295,7 @@ def _scan_output(
             max_sources_per_indicator=max_sources_per_indicator,
             rejections=rejections,
             batch=batch,
+            row_rules=row_rules,
         )
         return True
     collect_ioc_scanner_hits_from_payload(
@@ -272,7 +304,7 @@ def _scan_output(
         source=source,
         max_sources_per_hit=max_sources_per_indicator,
     )
-    for pointer, value, context in iter_scalar_contexts(payload, wanted=may_hold_indicator if batch is None else None, rejections=rejections):
+    for pointer, value, context in iter_scalar_contexts(payload, wanted=may_hold_indicator if batch is None else None, rejections=rejections, row_rules=row_rules):
         collect_indicators_from_text(
             value,
             accumulator,
@@ -367,7 +399,7 @@ def finalize_indicator(
         "commercial_gap_ids": [IOC_TI_GAP_ID],
         "ready_for_court_report": False,
     }
-    matched_rules = match_indicator_rules(indicator, rule_set)
+    matched_rules = match_indicator_rules(record, rule_set)
     if matched_rules:
         indicator["matched_rules"] = matched_rules
         indicator["rule_provenance"] = [
@@ -406,8 +438,9 @@ def match_indicator_rules(indicator: Mapping[str, object], rule_set: RuleSet | N
     if indicator_type == "ip" and classify_indicator(indicator_type, value) in {"private", "loopback"}:
         return []  # private addresses are flagged, never rule-matched
     for rule in rule_set.rules:
-        if rule.match_all and len(rule.keywords) + len(rule.hashes) + len(rule.domains) + len(rule.urls) > 1:
-            # WHY: one indicator value is no evidence that every string of the rule is present.
+        if _conditional(rule) and rule.id not in (indicator.get("_rule_ids") or ()):
+            continue
+        if rule.hashes and (indicator_type not in {"md5", "sha1", "sha256"} or (rule.match_all and len(rule.hashes) > 1)):
             continue
         if (
             (indicator_type == "domain" and any(domain_term_matches(item, value) for item in rule.domains))
