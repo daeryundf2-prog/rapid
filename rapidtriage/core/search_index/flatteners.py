@@ -6,6 +6,7 @@ import os
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from ..docs.archive_members import split_member_path
 from ..docs.mail_text import UNTITLED_MAIL, document_title
 from .row_values import (
     ACTOR_KEYS,
@@ -372,6 +373,7 @@ def flatten_doc(ctx: BuildContext, index: int, row: Mapping[str, object], body: 
     """Document candidate: title + whole body + metadata (author, last saved by, template, company)."""
     raw_path = str(row.get("path") or "")
     doc = Doc(collection="docs", locator=f"/candidates/{index}", domain="media", artifact_type=f"document-{row.get('kind') or 'file'}", path=raw_path)
+    doc.in_archive = int(split_member_path(raw_path) is not None)
     doc.title = document_title(row)
     doc.size = _int_or_none(row.get("size"))
     doc.text_cap = DOCUMENT_TEXT_MAX_CHARS

@@ -312,3 +312,14 @@ class OutputTests(unittest.TestCase):
         for candidates in ([], [item]):
             events = extract_file_events(dict(candidates=candidates, inventory=[item]), self.run / "files.json")
             self.assertEqual(len(events), 1)
+
+    def test_archive_filter_uses_member_path(self):
+        from zipfile import ZipFile
+
+        archive = self.run / "reports.zip"
+        with ZipFile(archive, "w") as stream:
+            stream.writestr("memo.txt", "budgetmemo")
+        self.save("docs", candidates=[dict(path=f"{archive}::memo.txt", kind="txt", zip_index=0, text_status="ok")])
+        self.build()
+        self.assertEqual(self.query("budgetmemo archive:true")["page"]["total"], 1)
+        self.assertEqual(self.query("budgetmemo archive:false")["page"]["total"], 0)
