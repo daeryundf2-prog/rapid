@@ -23,7 +23,7 @@
 
 ## 검증
 
-- CI(`.github/workflows/rapidtriage-ci.yml`): 우분투·윈도우 × Python 3.11·3.12 테스트, Rust 엔진별 Python 대비 차이 검사, 프론트 검사, 릴리스 패키지 검사. main 최신 커밋 기준 23개 검사 통과.
+- CI(`.github/workflows/rapidtriage-ci.yml`): 우분투·윈도우 × Python 3.11·3.12 테스트, Rust 엔진별 Python 대비 차이 검사, 프론트 검사, 릴리스 패키지 검사. PR마다 23개 검사를 모두 돌리고, 통과한 파일 그대로 합쳐지면 main에서는 프론트 검사와 휠 빌드만 다시 돌립니다.
 - 로컬 전체 실행: `python -m unittest discover -s tests` (약 4,500개). 그다음 `ruff check rapidtriage tests scripts`와 `vulture rapidtriage tests scripts --min-confidence 80`도 실행합니다.
 
 ## 실사용 테스트 준비

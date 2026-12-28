@@ -1155,6 +1155,8 @@
   were compared, so two rows that changed places could go unnoticed and the verdict could be stored on the other one.
 - `rapidtriage run` stops with a message when it is given a ZIP, TAR, 7z or another file that it cannot open as evidence. It
   used to end with 0 files.
+- A run that ended as 일부 완료 and during which the clock of the PC was set back is no longer said to have been processed again
+  in its folder; the reason that is given is the real one.
 - When a run stops in the output folder of a finished one, the automatic report no longer calls the folder complete, and the
   case report and 처리 문제 say why the run stopped and which steps did not end. The lists of the console show the finished run
   as 다시 처리하다 멈춤 until a run in that folder ends (`plan_outcome` is `rerun-stopped`, or `rerun-running` meanwhile).
