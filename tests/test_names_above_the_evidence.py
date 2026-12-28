@@ -78,6 +78,7 @@ class NamesAboveTheEvidenceTests(unittest.TestCase):
             ("D:\\case\\C\\ProgramData\\AnyDesk\\logs", "D:\\case\\C\\ProgramData\\AnyDesk\\logs\\a", "/programdata/anydesk/logs/a"),
             ("C:\\Users\\me\\AppData\\Local\\Temp\\AnyDesk\\x", "C:\\Users\\me\\AppData\\Local\\Temp\\AnyDesk\\x\\a", "/x/a"),
             ("C:\\Users\\me\\AppData\\Local\\RapidTriage\\nginx\\filesystem", "C:\\Users\\me\\AppData\\Local\\RapidTriage\\nginx\\filesystem\\a", "/filesystem/a"),
+            ("D:\\nginx\\C\\ProgramData\\AnyDesk\\etc\\x", "D:\\nginx\\C\\ProgramData\\AnyDesk\\etc\\x\\a", "/programdata/anydesk/etc/x/a"),
             ("C:\\ProgramData\\nginx\\filesystem\\Users", "C:\\ProgramData\\nginx\\filesystem\\Users\\a", "/users/a"),
         ):
             with self.subTest(root):

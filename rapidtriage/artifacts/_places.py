@@ -26,9 +26,8 @@ def place_in_evidence(root: Path) -> Callable[[Path], str]:
     WHY: provenance: folders above the chosen one are named by the examiner (a case called "AnyDesk"), not by the evidence. They count only
     from a system folder on, as when ``AppData\\Roaming`` was chosen, and never where RapidTriage or a temporary folder holds a copy."""
     *above, _name = map(str.lower, root.parts)
-    start = max((index for index, part in enumerate(above) if part in _SYSTEM_FOLDERS), default=len(above))
-    if not _WORK_FOLDERS.isdisjoint(above[start:]):
-        start = len(above)
+    starts = (index for index, part in enumerate(above) if part in _SYSTEM_FOLDERS and _WORK_FOLDERS.isdisjoint(above[index:]))
+    start = next(starts, len(above))
     top, base = "/".join([*above[start:], root.name.lower()]), str(root)
 
     def place(path: Path) -> str:
