@@ -449,7 +449,8 @@ class RunJobStore:
                 if (
                     prior_digest == digest
                     and imported_summary_path(existing) is not None
-                    and existing.plan_outcome == job.plan_outcome
+                    and not existing.superseded_by
+                    and (existing.summary or {}).get("plan") == summary.get("plan")
                 ):
                     return existing  # the same bytes again: nothing to record
                 self._record_reimport_locked(job, existing, prior_digest=prior_digest, details=details, archived_at=imported_at)

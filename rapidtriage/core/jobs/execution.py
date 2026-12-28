@@ -61,8 +61,11 @@ def unfinished_later_plan(summary: Mapping[str, object], output_dir: Path) -> di
     finished = summary.get("plan")
     if not isinstance(plan, Mapping) or progress["status"] not in {"interrupted", "failed"}:
         return None
-    if isinstance(finished, Mapping) and finished.get("started_at") == plan.get("started_at"):
-        return None
+    if isinstance(finished, Mapping):
+        prior = parse_utc(finished.get("started_at"))
+        later = parse_utc(plan.get("started_at"))
+        if later is None or (prior is not None and later <= prior):
+            return None
     return dict(plan)
 
 

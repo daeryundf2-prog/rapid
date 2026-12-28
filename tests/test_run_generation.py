@@ -22,3 +22,24 @@ def test_repeated_submission_retires_old_generation_even_after_reload(tmp_path):
         with pytest.raises(PermissionError):
             current.read_output(jobs[0], "docs")
         assert current.read_output(jobs[1], "docs") == {}
+
+
+def test_reimport_uses_latest_plan_in_utc_even_when_outcome_repeats(tmp_path):
+    import json
+
+    store = RunJobStore()
+    initial = "2026-01-02T00:00:00Z"
+    summary = dict(root=str(tmp_path), mode="fraud", output_dir=str(tmp_path), plan=dict(started_at=initial, outcome="complete"))
+    docs = tmp_path / "docs.json"
+    docs.write_text("{}")
+    summary["outputs"] = {"docs": str(docs)}
+    (tmp_path / "rapidtriage-run-summary.json").write_text(json.dumps(summary))
+    progress = tmp_path / "rapidtriage-run-progress.json"
+    for stamp, expected in [
+        ("2026-01-02T01:00:00+09:00", initial),
+        ("2026-01-03T00:00:00Z", "2026-01-03T00:00:00Z"),
+        ("2026-01-04T00:00:00Z", "2026-01-04T00:00:00Z"),
+    ]:
+        progress.write_text(json.dumps(dict(status="failed", plan=dict(started_at=stamp, outcome="failed"))))
+        job = store.import_completed_run(tmp_path)
+        assert job.summary["plan"]["started_at"] == expected
