@@ -916,3 +916,20 @@ class ExportRegressionTests(unittest.TestCase):
             result = parse_manifest(z, set())
         self.assertEqual(result["permissions"], ["android.permission.CAMERA"])
         self.assertEqual(result["permission_declarations"][0]["min_sdk"], 23)
+
+    def odf(self):
+        import zipfile
+
+        from rapidtriage.artifacts.generic.zip_document import zip_document_profile
+
+        p = self.root / "work.odt"
+        with zipfile.ZipFile(p, "w") as z:
+            z.writestr(
+                "meta.xml",
+                "<meta><keyword>tea</keyword><keyword>coffee</keyword></meta>",
+            )
+            z.writestr("Pictures/description.png", b"sample")
+        return zip_document_profile(p, ".odt")
+
+    def test_odf_keywords(self):
+        self.assertEqual(self.odf()["normalized_metadata"]["keywords"], "tea; coffee")
