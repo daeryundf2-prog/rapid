@@ -7,6 +7,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ..docs.mail_text import UNTITLED_MAIL, document_title
+from ..timeline.field_map import TIMELINE_FIELD_MAP, field_timezone
+from ..timeline.times import normalize_event_time
 from .row_values import (
     ACTOR_KEYS,
     CONTAINER_KINDS,
@@ -93,6 +95,12 @@ def _base_doc(ctx: BuildContext, kind: str, record_index: int, row: Mapping[str,
     if not include_source and (kind in CONTAINER_KINDS or artifact_type in CONTAINER_TYPES):
         doc.text_path = False
     doc.times = list(ctx.timeline.get((f"artifacts_{kind}", record_index), ()))
+    for field in TIMELINE_FIELD_MAP.get(artifact_type, ()):
+        if field.scope == "inventory":
+            value = details.get(field.path)
+            normalized = normalize_event_time(value, stats=None, event_type=artifact_type, field_path=field.path, timezone=field_timezone(field, details))
+            if normalized and (time := doc_time(normalized[0], normalized[1], field.label)):
+                doc.times.append(time)
     return doc, details
 
 

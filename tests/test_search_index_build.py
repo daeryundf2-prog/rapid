@@ -93,6 +93,21 @@ class TimelineSourcesTests(unittest.TestCase):
         self.assertEqual(self.dated("execution-feature-usage", 15), [0, 1])
         self.assertEqual(self.dated("browser-bookmark", 15), [0, 1])
 
+    def test_inventory_cites_a_key_at_the_dominant_second_but_indexes_each_key(self) -> None:
+        kind = "amcache-driver-binary"
+        keys = [
+            dict(artifact_type=kind, path="Amcache.hve", details=dict(
+                source_path="Amcache.hve", section="InventoryDriverBinary", key_name=name,
+                key_last_written_at=f"2025-01-{day:02}T03:00:00.{fraction}Z",
+            ))
+            for name, day, fraction in (("A", 1, 1), ("B", 2, 2), ("C", 2, 3))
+        ]
+        event, = self.build({"windows-execution": keys})
+        self.assertTrue(event["timestamp"].startswith("2025-01-02T03:00:00.2"))
+        self.assertEqual(event["details"]["source_record"]["row_index"], 1)
+        self.assertEqual(self.dated(kind, 1), [0])
+        self.assertEqual(self.dated(kind, 2), [1, 2])
+
     def test_legacy_index_does_not_claim_exact_date_counts(self) -> None:
         self.build({"browser": []})
         meta = index_meta(self.db)
