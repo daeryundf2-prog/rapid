@@ -417,3 +417,51 @@ class ExportRegressionTests(unittest.TestCase):
 
     def test_text_false_is_not_deleted(self):
         self.assertEqual(self.chat()[0]["deleted_state"], "")
+
+    def pdf(self, body, extra="", font="/WinAnsiEncoding", order="3 0 R 7 0 R"):
+        from rapidtriage.core.doc_text import extract_pdf_document_text
+
+        p = self.root / "report.pdf"
+
+        def stream(txt, meta=""):
+            return f"<<{meta} /Length {len(txt)}>>\nstream\n{txt}\nendstream"
+
+        res = "/Font << /F 4 0 R >> " + extra
+
+        def page(i):
+            return f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << {res} >> /Contents {i} 0 R >>"
+
+        objs = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            f"<< /Type /Pages /Kids [{order}] /Count 2 >>",
+            page(5),
+            f"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding {font} >>",
+            stream("BT /F 12 Tf 20 600 Td " + body + " ET"),
+            stream(
+                "BT /F 12 Tf (draft) Tj ET",
+                " /Type /XObject /Subtype /Form /BBox [0 0 100 100] /Resources << /Font << /F 4 0 R >> >>",
+            ),
+            page(8),
+            stream("BT /F 12 Tf 20 600 Td (next) Tj ET"),
+        ]
+        data = "%PDF-1.4\n"
+        x = "xref\n0 9\n0000000000 65535 f \n"
+        for n, o in enumerate(objs, 1):
+            x += f"{len(data):010} 00000 n \n"
+            data += f"{n} 0 obj\n{o}\nendobj\n"
+        p.write_bytes(
+            (
+                data
+                + x
+                + f"trailer\n<< /Size 9 /Root 1 0 R >>\nstartxref\n{len(data)}\n%%EOF\n"
+            ).encode()
+        )
+        r = extract_pdf_document_text(p)
+        self.assertEqual(r.status, "ok")
+        return r.text
+
+    def test_pdf_stream_keywords(self):
+        self.assertEqual(
+            self.pdf("(Use endobj in PDF) Tj ( today) Tj"),
+            "Use endobj in PDF today\nnext",
+        )
