@@ -266,7 +266,7 @@ def _hash_limits(
     if reason := _UNHASHED.get(str(evidence.get("unhashed_reason") or "")):
         yield reason
     elif item.hashes.get("sha256"):
-        if mapping(row.get("recovery")).get("content_status"):
+        if not item.incomplete[1] and mapping(row.get("recovery")).get("content_status"):
             yield _CUT_COPY
         if located and located.path.replace("\\", "/").strip("/").casefold() in cache["zeroed files"]:  # type: ignore[operator]
             yield _ZEROED
