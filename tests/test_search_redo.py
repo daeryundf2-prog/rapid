@@ -435,3 +435,19 @@ class OutputTests(unittest.TestCase):
         cond = parse_row_conditions(time_from=minute, time_to=minute, tz="America/New_York")
         self.assertTrue(cond.matches({"timestamp": "2025-11-02T05:59:30Z"}, "timeline"))
         self.assertFalse(cond.matches({"timestamp": "2025-11-02T06:30:00Z"}, "timeline"))
+
+    def test_member_citations_and_ids_are_distinct(self):
+        from zipfile import ZipFile
+
+        from rapidtriage.api.app.runops.source_search import build_archived_source_search
+
+        archive = self.run / "notes.zip"
+        members = ["one.txt", "two.txt"]
+        with ZipFile(archive, "w") as stream:
+            for name in members:
+                stream.writestr(name, "work")
+        hits = [build_archived_source_search(archive, name, ["work"])["matches"][0] for name in members]
+        self.assertNotEqual(hits[0]["match_id"], hits[1]["match_id"])
+        for name, hit in zip(members, hits, strict=True):
+            self.assertIn(name, hit["citation_profile"]["citation"])
+            self.assertEqual(hit["citation_profile"]["citation"], hit["citation"])
