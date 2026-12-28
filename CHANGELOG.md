@@ -1179,6 +1179,8 @@
   that a collector knows but had not read.
 - Saved logins of Chrome up to version 40 and icons stored by old versions no longer have a time in 1601.
 - The path check of run outputs applies to every way an imported run is read.
+- A note names the CSV and JSON tables that were read as MFT or USN records only because a folder above them has "mft" or "usn" in
+  its name, also one of the examining PC. Rows of an unrelated table there are no file records.
 - The Recycle Bin folder is read on Linux and macOS also when it is spelled `$RECYCLE.BIN`.
 - A compressed Prefetch file left undecoded by the run's 256 MiB limit is no longer called damaged; it is marked
   `run-budget-exhausted`, its state not checked. AnyDesk and TeamViewer run times no longer disappear when the Prefetch

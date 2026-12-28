@@ -67,17 +67,33 @@ class WindowsFilesystemProvider:
         # \System Volume Information VSS catalog -> vss-store-catalog / vss-shadow-copy.
         yield from collect_vss_shadow_copies(root, self.name, self.collection_notes)
         report_provider_progress("MFT·USN 내보내기 파일(CSV/JSON) 검사 중")
+        by_folder: list[str] = []
         for path in sorted_evidence_files(root):
             if path.suffix.lower() not in SUPPORTED_SUFFIXES:
                 continue
             family = artifact_family(path)
             if not family:
                 continue
+            taken_for_records = False
             for record in _collect_import_records(path, family, root):
                 journal_read = journal_read or record.artifact_type == "usn-record"
+                taken_for_records = taken_for_records or record.artifact_type in ("mft-record", "usn-record")
                 yield record
+            if taken_for_records and not artifact_family(Path(path.name)):
+                by_folder.append(path.name)
+        if by_folder:
+            self.collection_notes.append(_read_by_folder_note(by_folder))
         if table_read and not journal_read:
             self.collection_notes.append(JOURNAL_ABSENT_NOTE)
+
+
+def _read_by_folder_note(names: list[str]) -> str:
+    # WHY: evidence: exports of these tools have no name or column in common, so none of the tables is left out; what they were taken for is said.
+    more = f" 외 {len(names) - 3:,}개" if len(names) > 3 else ""
+    return (
+        f"표 {len(names):,}개를 폴더 이름에 mft나 usn이 있어 MFT·USN 기록으로 읽었습니다: {', '.join(names[:3])}{more}. "
+        "관계없는 표라면 그 행은 파일 기록이 아닙니다. 사건 폴더나 출력 폴더의 이름에 mft나 usn이 있으면 다른 이름의 폴더에서 다시 처리하세요."
+    )
 
 
 # WHY: the journal is the $J stream of an evidence file without other data: a copy made by a tool other than our image extraction lacks it.
