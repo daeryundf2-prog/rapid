@@ -378,7 +378,8 @@ def remove_delta_scope(context: EvidenceDeltaContext) -> None:
 
 
 def _relative_to_root(path_value: object, source_root: Path) -> str | None:
-    text = str(path_value or "").strip()
+    # A trailing space is part of a POSIX filename, just like a literal backslash.
+    text = str(path_value or "")
     if not text:
         return None
     candidate = Path(text)

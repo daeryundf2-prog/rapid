@@ -125,6 +125,13 @@ def stage_payload_incomplete(payload: Mapping[str, object]) -> bool:
             return True
         if holder.get("inputs_partial"):
             return True
+    # A shortened but valid JSON list must not become the new baseline.
+    # A legacy output without counts still follows its own binding checks.
+    if payload.get("command") == "files":
+        for member, count in (("candidates", "candidate_count"), ("inventory", "inventory_count")):
+            rows = payload.get(member)
+            if summary.get(count) is not None and (not isinstance(rows, list) or len(rows) != summary[count]):
+                return True
     # WHY: Older files checkpoints could leave digests in the media cache but
     # omit them from candidate rows, so those checkpoints cannot be resumed.
     if payload.get("command") == "files" and isinstance(payload.get("candidates"), list):

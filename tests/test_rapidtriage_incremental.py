@@ -271,6 +271,37 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
         current = {**previous, "files": [{**old, "relative_path_exact": r"part\memo.txt"}]}
         self.assertFalse(build_evidence_delta(previous, current)["usable"])
 
+    @unittest.skipUnless(os.name == "posix", "a trailing space can be part of a POSIX name")
+    def test_resume_preserves_the_exact_inventory_name_with_trailing_space(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, out = Path(tmp).resolve() / "root", Path(tmp).resolve() / "run"
+            root.mkdir()
+            (root / "report.txt ").write_bytes(b"inventory")
+            (root / "report.txt").write_bytes(b"old")
+            run_module.run_triage_mode(root, mode="fraud", output_dir=out, case_db=False)
+            (root / "report.txt").write_bytes(b"changed")
+            run_module.run_triage_mode(root, mode="fraud", output_dir=out, case_db=False, resume=True)
+            payload = json.loads((out / "rapidtriage-files.json").read_bytes())
+            self.assertEqual({row["name"]: row["size"] for key in ("inventory", "candidates") for row in payload[key]},
+                             {"report.txt ": 9, "report.txt": 7})
+
+    def test_resume_rebuilds_a_short_inventory_instead_of_carrying_the_loss_forward(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, out = Path(tmp).resolve() / "root", Path(tmp).resolve() / "run"
+            root.mkdir()
+            for name in ("one.exe", "two.exe", "note.txt"):
+                (root / name).write_bytes(b"file")
+            run_module.run_triage_mode(root, mode="fraud", output_dir=out, case_db=False)
+            path = out / "rapidtriage-files.json"
+            payload = json.loads(path.read_bytes())
+            payload["inventory"].pop()
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            (root / "note.txt").write_bytes(b"changed")
+            run_module.run_triage_mode(root, mode="fraud", output_dir=out, case_db=False, resume=True)
+            result = json.loads(path.read_bytes())
+            self.assertCountEqual([row["name"] for row in result["inventory"]], ["one.exe", "two.exe"])
+            self.assertEqual(result["summary"]["inventory_count"], 2)
+
     def test_delta_keeps_current_inventory_and_removes_deleted_entries(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             evidence, output = Path(tmp).resolve() / "E", Path(tmp).resolve() / "O"
