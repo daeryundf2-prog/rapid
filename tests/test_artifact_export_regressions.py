@@ -387,3 +387,30 @@ class ExportRegressionTests(unittest.TestCase):
 
     def test_different_logon_domains(self):
         self.assertEqual(len(self.sessions("PC", "Bo", "0x10", "OFFICE")), 2)
+
+    def chat(self):
+        from rapidtriage.artifacts.kakaotalk_messages import (
+            DatabaseResult,
+            message_details,
+            read_chat_messages,
+        )
+
+        p = self.root / "chatLogs_77.edb"
+        self.database(p).executescript("""
+            create table chatlogs(id,chat_id,sender,type,message,sent_at,is_deleted);
+            create table messages(id,sender,type,message,sent_at);
+            insert into messages values(3,'C',1,'coffee',1750000000);
+            insert into chatlogs values(1,0,'Bo',1,'ok',1750000000,'false');
+            insert into chatlogs values(2,3,'Yu',1,'tea','2025-06-15T16:00:00Z',0);
+        """)
+        rows, cap = read_chat_messages(p, remaining_rows=20)
+        self.assertFalse(cap)
+        return [
+            message_details(row, result=DatabaseResult(p, "test"), source_sha256="")
+            for row in rows
+        ]
+
+    def test_multiple_chat_tables(self):
+        self.assertEqual(
+            [r["message_text"] for r in self.chat()], ["ok", "tea", "coffee"]
+        )

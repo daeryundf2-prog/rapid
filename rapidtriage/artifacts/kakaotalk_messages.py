@@ -455,7 +455,7 @@ def pick_column(columns: Sequence[str], role: str) -> str:
     return ""
 
 
-def pick_message_table(connection: sqlite3.Connection) -> tuple[str, list[str]]:
+def message_tables(connection: sqlite3.Connection):
     tables = [str(row[0]) for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
     ranked = sorted(
         tables,
@@ -464,8 +464,7 @@ def pick_message_table(connection: sqlite3.Connection) -> tuple[str, list[str]]:
     for table in ranked:
         columns = [str(row[1]) for row in connection.execute(f"PRAGMA table_info({quote(table)})")]
         if pick_column(columns, "text") and (pick_column(columns, "time") or pick_column(columns, "author")):
-            return table, columns
-    return "", []
+            yield table, columns
 
 
 def quote(identifier: str) -> str:
@@ -494,22 +493,21 @@ def epoch_to_iso(value: object) -> str:
 def read_chat_messages(sqlite_path: Path, *, remaining_rows: int) -> tuple[list[dict[str, object]], bool]:
     connection = sqlite3.connect(f"{sqlite_path.resolve().as_uri()}?mode=ro&immutable=1", uri=True)
     try:
-        table, columns = pick_message_table(connection)
-        if not table:
-            return [], False
-        mapping = {role: pick_column(columns, role) for role in COLUMN_HINTS}
-        selected = ["rowid", *dict.fromkeys(column for column in mapping.values() if column)]
-        order = mapping["time"] or "rowid"
-        sql = f"SELECT {', '.join(quote(c) if c != 'rowid' else c for c in selected)} FROM {quote(table)} ORDER BY {quote(order) if order != 'rowid' else order}, rowid LIMIT ?"
-        rows = connection.execute(sql, (max(remaining_rows, 0) + 1,)).fetchall()
+        messages: list[dict[str, object]] = []
+        for table, columns in message_tables(connection):
+            mapping = {role: pick_column(columns, role) for role in COLUMN_HINTS}
+            selected = ["rowid", *dict.fromkeys(column for column in mapping.values() if column)]
+            order = mapping["time"] or "rowid"
+            fields = ", ".join(quote(c) for c in selected)
+            sql = f"SELECT {fields} FROM {quote(table)} ORDER BY {quote(order)}, rowid LIMIT ?"
+            for values in connection.execute(sql, (max(remaining_rows - len(messages), 0) + 1,)):
+                if len(messages) >= remaining_rows:
+                    return messages, True
+                record = dict(zip(selected, values))
+                messages.append({"table": table, **{role: record.get(column) for role, column in mapping.items() if column}, "rowid": record["rowid"]})
+        return messages, False
     finally:
         connection.close()
-    truncated = len(rows) > remaining_rows
-    messages: list[dict[str, object]] = []
-    for values in rows[:remaining_rows]:
-        record = dict(zip(selected, values))
-        messages.append({"table": table, **{role: record.get(column) for role, column in mapping.items() if column}, "rowid": record["rowid"]})
-    return messages, truncated
 
 
 def message_attachments(raw: object, message_type: int) -> list[dict[str, object]]:
