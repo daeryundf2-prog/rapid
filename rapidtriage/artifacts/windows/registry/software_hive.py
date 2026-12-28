@@ -141,26 +141,35 @@ def persistence_records(context: NativeHiveRowContext, *, prefix: str) -> Iterab
         key = hive.open_key(relative)
         if key is None:
             continue
-        for value in hive.values(key):
-            command = registry_text(hive.value_data(value))
-            name = str(value.name) or "(default)"
-            yield context.row(
-                "registry-persistence-entry",
-                label="자동 실행(Run/RunOnce)",
-                relative_key=relative,
-                key=key,
-                fields={
-                    "persistence_category": suffix.rsplit("\\", 1)[-1],
-                    "value_name": name,
-                    "command": command,
-                    "executable_hint": executable_hint(command),
-                    "evidence_note": "자동 실행 등록은 실행 증거가 아닙니다(등록 사실).",
-                },
-                timestamp=key.last_written_at,
-                timestamp_label="last_written",
-                raw_preview=f"{name} = {command}",
-                risk_flags=suspicious_value_flags(command),
-            )
+        sections = [(relative, key)]
+        if suffix.endswith("RunOnceEx"):
+            for child in hive.subkeys(key):
+                name = str(child.name)
+                sections.append((f"{relative}\\{name}", child))
+        for location, section in sections:
+            for value in hive.values(section):
+                if suffix.endswith("RunOnceEx") and (section is key or not value.name or str(value.name).casefold() == "depend"):
+                    continue
+                command = registry_text(hive.value_data(value))
+                name = str(value.name) or "(default)"
+                yield context.row(
+                    "registry-persistence-entry",
+                    label="자동 실행(Run/RunOnce)",
+                    relative_key=location,
+                    key=section,
+                    fields={
+                        "persistence_category": suffix.rsplit("\\", 1)[-1],
+                        "value_name": name,
+                        "command": command,
+                        "executable_hint": executable_hint(command),
+                        "evidence_note": "자동 실행 등록은 실행 증거가 아닙니다(등록 사실).",
+                    },
+                    timestamp=section.last_written_at,
+                    timestamp_label="last_written",
+                    raw_preview=f"{name} = {command}",
+                    risk_flags=suspicious_value_flags(command),
+                )
+
 
 
 def winlogon_records(context: NativeHiveRowContext, relative: str, key: NativeRegistryKey) -> Iterable[ArtifactRecord]:
