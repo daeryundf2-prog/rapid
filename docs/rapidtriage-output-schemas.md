@@ -140,6 +140,7 @@ The sample JSON uses a few placeholders so the examples stay stable across machi
 
 ### `docs`
 
+- For a ZIP member, the optional nonnegative `zip_index` records its ordinal within the archive.
 - Sample: `docs/rapidtriage-output-samples/docs-keyword-search.json`
 - Top-level keys:
   - `command`

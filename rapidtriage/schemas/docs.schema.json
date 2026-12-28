@@ -261,6 +261,7 @@
           "modified_at"
         ],
         "properties": {
+          "zip_index": { "type": "integer", "minimum": 0 },
           "name_invalid_unicode": { "const": true },
           "path": {
             "type": "string"
