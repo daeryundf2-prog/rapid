@@ -473,3 +473,20 @@ class ExportRegressionTests(unittest.TestCase):
             self.pdf("(final) Tj ET /D Do BT (after) Tj", extra),
             "final\ndraft\nafter\nnext",
         )
+
+    def test_manifest_filename(self):
+        import zipfile
+
+        from rapidtriage.core.doc_text import extract_hwpx_text
+
+        p = self.root / "test.hwpx"
+        with zipfile.ZipFile(p, "w") as z:
+            z.writestr(
+                "Contents/section0.xml",
+                '<s xmlns="urn:example"><p><run><t>주간 회의</t></run></p></s>',
+            )
+            z.writestr(
+                "META-INF/manifest.xml",
+                '<manifest><file-entry full-path="BinData/encryption-guide.txt"/></manifest>',
+            )
+        self.assertEqual(extract_hwpx_text(p).text, "주간 회의")
