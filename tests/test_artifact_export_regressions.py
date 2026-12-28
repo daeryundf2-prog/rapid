@@ -660,3 +660,33 @@ class ExportRegressionTests(unittest.TestCase):
 
     def test_firefox_target_name(self):
         self.assertEqual(self.firefox()["file_name"], "June final.pdf")
+
+    def chrome(self):
+        from rapidtriage.artifacts.windows.browser.chromium_history import (
+            chromium_history_row_reader,
+        )
+        from rapidtriage.artifacts.windows.browser.row_records import BrowserRowContext
+
+        c = self.database(":memory:")
+        c.row_factory = sqlite3.Row
+        ctx = BrowserRowContext(
+            provider="test", user="Bo", browser="chrome", profile="default"
+        )
+        c.executescript("""
+        create table urls(id,url,title,visit_count,last_visit_time);
+        insert into urls values(1,'https://example.org','home',1,13394473600000000);
+        create table Visits(id,url,transition,visit_time);
+        insert into visits values(11,1,1,13394473600000000);
+        create table downloads(id,target_path,tab_url,danger_type,opened,start_time);
+        insert into downloads values(1,'a.pdf','https://example.org/page',0,0,13394473600000000),
+        (2,'b.pdf','https://example.org/page','','0',13394473600000000);
+        create table downloads_url_chains(id,chain_index,url);
+        insert into downloads_url_chains values(1,0,'https://example.org/a.pdf');
+        """)
+        return {
+            (r.artifact_type, r.details["source_row_id"]): r.details
+            for r in chromium_history_row_reader(ctx)(c, Path("db"))
+        }
+
+    def test_capitalized_visits(self):
+        self.assertIn(("browser-visit", 11), self.chrome())
