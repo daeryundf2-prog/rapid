@@ -11,7 +11,7 @@ import datetime as dt
 import platform
 import sqlite3
 from collections.abc import Mapping, Sequence
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from .. import __version__
 from .audit import compute_sha256
@@ -96,7 +96,8 @@ def _hash_facets(row: Mapping[str, object]) -> list[dict[str, object]]:
 
 def _file_record_node(row: Mapping[str, object]) -> dict[str, object]:
     path = str(row["path"] or "")
-    name = Path(path).name or path or str(row["citation_id"])
+    parsed = PureWindowsPath(path) if PureWindowsPath(path).drive or ("\\" in path and "/" not in path) else Path(path)
+    name = parsed.name or path or str(row["citation_id"])
     file_facet: dict[str, object] = {
         "@type": "uco-observable:FileFacet",
         "uco-observable:fileName": name,
