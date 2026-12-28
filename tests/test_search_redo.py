@@ -92,6 +92,23 @@ class OutputTests(unittest.TestCase):
         for kind, count in (("eventlog-event", 1), ("eventlog-detection", 1), ("execution-feature-usage", 2)):
             self.assertEqual(self.query(f"type:{kind} time:2025-01-15")["page"]["total"], count)
 
+    def test_non_usb_volume_is_not_a_removable_target(self):
+        from rapidtriage.core.triage_rules.engine import TriageInputs, run_triage_flags
+
+        vbr = bytearray(512)
+        vbr[3:11] = b"NTFS    "
+        vbr[72:76] = bytes.fromhex("78563412")
+        event = dict(artifact_type="eventlog-event", details=dict(
+            channel="Microsoft-Windows-Partition/Diagnostic", event_id=1006,
+            event_data=dict(BusType="NVMe", Vbr0=vbr.hex(), SerialNumber="DEV")))
+        link = dict(artifact_type="recent-shortcut", details=dict(
+            target_path="C:/docs/a.txt", drive_type=3, volume_serial_number="12345678"))
+        paths = {key: self.save(key, artifacts=[item], record_count=1)
+                 for key, item in (("eventlog", event), ("recent-files", link))}
+        result = run_triage_flags(TriageInputs(self.run, paths), self.run / "flags", source_label="synthetic")
+        self.assertTrue(result["coverage"]["complete"])
+        self.assertNotIn("lnk.removable_target", result["by_rule"])
+
     def test_inventory_citation_and_key_times(self):
         from rapidtriage.core.timeline import run_timeline
         from tests.search_index_fixture import write_kind

@@ -59,7 +59,7 @@ from .base import (
 )
 from .catalog import Catalog, load_catalog
 from .records import iter_artifact_rows, iter_jsonl_rows
-from .usb import vbr_serial
+from .usb import _compatible_usb_bus, vbr_serial
 
 FLAGS_FILE_NAME = "flags.jsonl"
 SUMMARY_FILE_NAME = "summary.json"
@@ -356,7 +356,7 @@ def _collect_context(view: RowView, ctx: FlagContext) -> None:
         if moment is not None and not view.is_duplicate():
             ctx.shared.setdefault("activity_days", Counter())[moment.date().isoformat()] += 1
         _count_policy(view, ctx)
-        if view.event_id() == "1006" and view.channel() == _PARTITION_DIAGNOSTIC:
+        if view.event_id() == "1006" and view.channel() == _PARTITION_DIAGNOSTIC and _compatible_usb_bus(view.ev_text("BusType")):
             for name in ("Vbr0", "Vbr1", "Vbr2", "Vbr3"):
                 vsn = vbr_serial(view.ev_text(name))
                 if vsn:
