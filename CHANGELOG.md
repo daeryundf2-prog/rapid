@@ -4,6 +4,7 @@
 
 ### Added
 
+- 증거 소스 has a button that processes another partition of the image as its own job.
 - `LICENSE` states that Rapid is not open source and that its copyright belongs to yohak2; the wheel and
   the Windows bundle carry it.
 - The third-party notice also lists the Rust crates and C++ libraries compiled into Python packages, the PDF character maps
@@ -1090,6 +1091,17 @@
 
 ### Fixed
 
+- `전체 처리` lists the files and documents of the whole evidence, not only those below `Users`. A case processed before needs a new run.
+- A run whose evidence disappears while it is read (a drive that was pulled) fails with that reason. A run with documents that could not
+  be opened, or with evidence that holds no file, is `일부 완료`. 분석 못 한 데이터 counts unread files, unopened folders and damaged parts.
+- 이어서 실행 of a job that went on as a later job is refused; it wrote over the later results and verdicts.
+- The case report names each time by the event it is of (다운로드 완료, 대상 접근, the n-th last run of Prefetch), says that a deleted file has
+  no content when none was recovered, and no longer calls an item without a verdict reviewed or prints how often an indicator is in the outputs.
+  It claims Korean time only for times whose zone is known, reads the date of a mail header, and has one number for one content.
+- A result opened on another computer, the submission manifest and the exported lists carry the case and evidence numbers.
+- `rapidtriage verify` calls a report or workbook on its own unverifiable instead of failed.
+- An empty file or another file named `.E01` is refused as no image. The console says when it lost the connection to the program.
+- The report page shows the processing state and the items without a verdict before the export.
 - The report screen shows a verdict that was still being saved when the screen was opened, and a report asked for at that moment waits
   for the verdict instead of leaving it out. A verdict that cannot be stored stops the export with a message.
 - A note of an indicator or file comparison that was left out of the report no longer appears in the report or the

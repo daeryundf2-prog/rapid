@@ -428,7 +428,8 @@ def _files_summary(
         "duplicate_hash_profile": duplicates.stats,
         "duplicate_groups_truncated": bool(duplicates.stats.get("truncated")),
         "fuzzy_text_duplicate_profile": duplicates.text_stats,
-        "fuzzy_text_duplicates_truncated": bool(duplicates.text_stats.get("truncated")),
+        # WHY: evidence: a file that could not be opened is told as unread, not as a limit that was reached.
+        "fuzzy_text_duplicates_truncated": bool(set(duplicates.text_stats.get("truncation_reasons") or ()) - {"read_error"}),
         "mismatch_candidates_truncated": bool(signature_profile.get("mismatch_candidates_truncated")),
         "duplicate_group_count": len(duplicates.groups),
         "duplicate_file_count": sum(int(group["file_count"]) for group in duplicates.groups),

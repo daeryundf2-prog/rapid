@@ -25,6 +25,7 @@ from ._coverage import (
     COLLECTION_ERROR_TYPE,
     damaged_start_rows,
     failed_source_record,
+    is_filler,
     named_in_passing,
     row_reason,
     says_error,
@@ -164,8 +165,8 @@ def collect_rows(provider: object, root_path: Path) -> Iterator[object]:
 
 def _cannot_be_damaged(kind: str, place: Path) -> bool:
     """Whether a reader that finds no file of its format at ``place`` met no damage: the file is empty, or it is the record
-    that Windows keeps of a recycled file under the extension of that file."""
-    return is_empty_file(place) or kind != "windows-filesystem" and is_recycle_record(place)
+    that Windows keeps of a recycled file under the extension of that file, or holds none (:func:`is_filler`)."""
+    return is_empty_file(place) or is_filler(place) or kind != "windows-filesystem" and is_recycle_record(place)
 
 
 MAX_PASSED_OVER = 1000

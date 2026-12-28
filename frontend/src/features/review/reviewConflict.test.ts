@@ -340,6 +340,7 @@ describe("board model (F12/F16, P2-1, P3-6)", () => {
     expect(check.included).toHaveLength(3);
     expect(check.relevantLeftOut).toHaveLength(1);
     expect([check.unnamed, check.unnamedIncluded]).toEqual([2, 1]);
+    expect(check.unjudgedIncluded).toBe(1);
     expect(reviewerCounts(rows)).toEqual([
       { label: "kim", count: 2 },
       { label: "이름 없음", count: 2 },

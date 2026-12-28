@@ -97,7 +97,7 @@ export function IntakeCards({
             "unanalyzed",
             unanalyzed && !noResults ? `${unanalyzed.total.toLocaleString("ko-KR")}건` : undefined,
             noResults ? (
-              <CardEmpty>처리가 실패해 세지 못했습니다. 아무것도 분석되지 않은 것으로 보세요.</CardEmpty>
+              <CardEmpty>처리가 끝나지 않아 세지 못했습니다. 아무것도 분석되지 않은 것으로 보세요.</CardEmpty>
             ) : intake.problems.isPending ? (
               <CardLoading />
             ) : intake.problems.isError || !intake.problems.data ? (

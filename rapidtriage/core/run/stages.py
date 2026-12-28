@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import datetime as dt
+import errno
 import itertools
 import json
+import os
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
@@ -44,7 +46,7 @@ from .input_preparation import ImageExtraction, image_metadata_output
 from .input_proof import InputProof, prove_run_input
 from .parser_isolation import build_parser_crash_isolation_ledger
 from .persist import DocumentTextSpool, build_run_case_db, skipped_case_db_record
-from .plan import REASON_OPTION_OFF, REASON_SOURCE_NOT_READ
+from .plan import REASON_NO_FILES, REASON_OPTION_OFF, REASON_SOURCE_NOT_READ
 from .planned_out import (
     cancelled_stage_names,
     mark_inputs_partial,
@@ -121,14 +123,17 @@ def _run_triage_stages(
     bindings = _stage_bindings(input_root, options, proof)
 
     artifacts = _run_artifacts_stage(input_root, options, state, proof, bindings)
+    _require_evidence(input_root)
     # Stage outputs (manifest .. indicators) are reused only after a run whose
     # plan finished without cancels/skips (they are built from all providers).
     reuse = StageReuse(proof.resume and not stage_reuse_blocked, bindings)
     manifest_payload = _run_manifest_stage(input_root, options, state, artifacts, reuse)
     release_evidence_listings()
     docs_payload = _run_docs_stage(scan_input_root, options, state, manifest_payload, reuse)
+    _require_evidence(input_root)
     with RowSpool(paths.inventory_spool) as inventory_spool:
         files_payload = _run_files_stage(scan_input_root, options, state, reuse, inventory_spool)
+        _require_evidence(input_root)
         carve_payload, carve_step = _run_carve_stage(scan_input_root, options, state) if options.carve else (None, None)
 
         write_result(docs_payload, paths.docs)
@@ -350,6 +355,14 @@ def _run_manifest_stage(
     return payload
 
 
+def _require_evidence(input_root: InputRoot) -> None:
+    """WHY: evidence: every read of a drive that was pulled fails like that of a missing file, and the result would pass as empty evidence."""
+    try:
+        os.stat(input_root.root_path)
+    except OSError as exc:
+        raise OSError(errno.ENODEV, f"처리하는 동안 증거에 접근할 수 없게 되었습니다: {exc}") from exc
+
+
 def _run_docs_stage(
     scan_input_root: InputRoot,
     options: RunOptions,
@@ -408,6 +421,8 @@ def _run_docs_stage(
             producer=lambda: state.run_cancellable("docs", produce, _read_document_count),
         )
         planned = _plan_status(payload)
+    if planned is None and payload["summary"].get("not_opened_count"):  # type: ignore[attr-defined]
+        planned = "partial", REASON_SOURCE_NOT_READ
     if reused:
         state.reused_outputs.add("docs")
     else:
@@ -416,7 +431,10 @@ def _run_docs_stage(
     state.checkpoint("docs", paths.docs, reused=reused, planned=planned)
     payload["manifest"] = manifest_summary
     payload["scan_scope_root"] = str(scan_input_root.root_path)
-    state.finish_cancellable("docs", payload, _read_document_count(payload))
+    if planned == ("partial", REASON_SOURCE_NOT_READ):
+        state.finish("docs", {"status": planned[0], "reason": planned[1], "artifact_count": _read_document_count(payload)})
+    else:
+        state.finish_cancellable("docs", payload, _read_document_count(payload))
     return payload
 
 
@@ -483,6 +501,8 @@ def _run_files_stage(
     planned = _plan_status(payload)
     if planned is None and (payload["summary"].get("unopened_folders") or {}).get("count"):  # type: ignore[attr-defined]
         planned = "partial", REASON_SOURCE_NOT_READ
+    if planned is None and not _listed_file_count(payload):
+        planned = "partial", REASON_NO_FILES
     if reused:
         state.reused_outputs.add("files")
     state.checkpoint(

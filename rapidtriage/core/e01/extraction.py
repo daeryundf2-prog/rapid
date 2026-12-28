@@ -18,11 +18,13 @@ from ..e01_native import (
     ntfs_engine_label,
     open_ewf_segments,
 )
-from ..e01_native.media import with_parts_problem
+from ..e01_native.media import is_ewf_file, with_parts_problem
 from ..extraction_failures import StreamRunner
 from ..failures import (
     DISK_FULL,
+    NOT_AN_IMAGE,
     explain_failure,
+    image_error,
     incomplete_image_error,
     missing_tools_error,
 )
@@ -389,4 +391,4 @@ def _record_missing_tools(context: ExtractionContext, native_failure: E01Extract
     if native_failure is None:
         return missing_tools_error(error, context.missing_tools)
     error.__cause__ = native_failure
-    return error
+    return error if is_ewf_file(context.source_path) else image_error(error, NOT_AN_IMAGE)

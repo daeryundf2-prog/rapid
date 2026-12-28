@@ -42,6 +42,7 @@ DATABASE_DAMAGED = "database_damaged"
 DEVICE_ERROR = "device_error"
 MISSING_TOOL = "missing_tool"
 INCOMPLETE_IMAGE = "incomplete_image"
+NOT_AN_IMAGE = "not_an_image"
 ENCRYPTED_VOLUME = "encrypted_volume"
 UNSUPPORTED_FILESYSTEM = "unsupported_filesystem"
 UNKNOWN = "unknown"
@@ -100,6 +101,10 @@ _TEXT: dict[str, tuple[str, str]] = {
         "증거 이미지의 조각이 빠졌거나 잘려 있어 이미지 안의 파일을 읽지 못했습니다.",
         "이미지의 조각(E01, E02 … 또는 001, 002 …)이 모두 같은 폴더에 있는지, 조각마다 크기나 해시가 취득 기록과 같은지 확인하세요. "
         "온전한 조각을 모두 둔 뒤 새로 처리하세요. 어느 조각인지는 ‘오류 코드’에 있습니다.",
+    ),
+    NOT_AN_IMAGE: (
+        "고른 파일의 내용이 E01 이미지가 아닙니다. 비어 있거나, 다른 파일의 확장자가 E01로 바뀐 것일 수 있습니다.",
+        "취득 기록에 있는 이미지 이름과 크기를 확인하고, 이미지의 첫 조각(.E01)을 다시 고르세요.",
     ),
     ENCRYPTED_VOLUME: (
         "증거 이미지의 파티션이 암호화되어 있어 파일을 읽지 못했습니다.",

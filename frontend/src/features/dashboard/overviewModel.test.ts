@@ -177,7 +177,7 @@ describe("먼저 할 일 (F7)", () => {
     // A cancelled / failed run counted no indicators or marks: it does not claim it did.
     const cancelled = todoNoneSentence(sealState([evidence("matched")]), false);
     expect(cancelled).not.toContain(done);
-    expect(cancelled).toContain("지표 후보와 보고서 포함은 세지 않았습니다");
+    expect(cancelled).toContain("처리를 끝까지 하지 못했습니다");
   });
 
   it("is empty when nothing applies (hashing, matched, computed, no seal, notices only, all reviewed)", () => {

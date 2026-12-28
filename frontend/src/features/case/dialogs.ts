@@ -26,7 +26,6 @@ export interface CaseDialogTarget {
   runId?: string;
   reasonId?: string;
   reasonLabel?: string;
-  /** Options a new processing job starts with, such as the partition of an image. */
   form?: Partial<RunForm>;
 }
 

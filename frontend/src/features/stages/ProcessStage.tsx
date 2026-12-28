@@ -107,7 +107,7 @@ export function ProcessPage() {
   const queryClient = useQueryClient();
   const { timezone } = useTimezone();
   const runId = route.runId;
-  const now = useNow(isRunActive(currentRun));
+  const now = useNow(isRunActive(currentRun) && runsStatus !== "error");
   const plan = useRunPlan(runId ?? null, currentRun?.status);
   if (!runId) return <p className="pane-empty">케이스를 먼저 선택하세요.</p>;
   const run = currentRun;

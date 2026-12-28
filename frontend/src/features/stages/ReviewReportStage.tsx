@@ -35,7 +35,7 @@ import "./stages.css";
 
 const DataGrid = lazyFeature(() => import("../grid/DataGrid").then((m) => m.DataGrid));
 
-/** Whether the evidence was processed to the end: what the report lacks is not in any verdict list. */
+/** WHY: evidence: what a stopped run did not read is missing from the report, and no verdict list shows it. */
 function ReportRunCheck({ runId }: { runId: string }) {
   const run = useRuns().runs.find((item) => item.run_id === runId);
   if (!run) return null;

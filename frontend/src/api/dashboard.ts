@@ -13,7 +13,6 @@ export interface EvidencePartition {
   /** Partition the run recovered files from. */
   selected: boolean;
   recommended: boolean;
-  /** Rapid reads its file system; false or absent (older server) for the others. */
   readable?: boolean;
 }
 

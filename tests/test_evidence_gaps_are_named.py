@@ -497,7 +497,7 @@ class RefusedFileTests(RunCase):
         other = self.put("Users/kim/Documents/data.xyz", b"data " * 900)
         prefetch = self.put("Windows/Prefetch/SAMPLE.EXE-1A2B3C4D.pf", v23_prefetch())
         summary, report = self.run_refused(text, other, prefetch)
-        self.assertEqual(self.partial_tasks(summary), ["windows-prefetch"])
+        self.assertEqual(self.partial_tasks(summary), ["windows-prefetch", "docs"])
         self.assertIn("memo.txt", report)
         self.assertIn("data.xyz", report)
         self.assertNotIn("Errno", report)

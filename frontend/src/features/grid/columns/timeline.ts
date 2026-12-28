@@ -294,7 +294,7 @@ export const timelineCollection: CollectionDef = {
       minWidth: 144,
       // Server sort of the whole (filtered) timeline (`GET /timeline?sort=timestamp`).
       sortKey: "timestamp",
-      // 시각 tooltip: the formatted time plus what it means ("수정", "최근 3번째 실행", …) and its zone note.
+      // WHY: timestamp: 시각 tooltip: the formatted time plus what it means ("수정", "최근 3번째 실행", …) and its zone note.
       tooltip: (r) => {
         const time = r.timestamp
           ? (exactEvidenceTime(r.timestamp, currentTimezone(), {

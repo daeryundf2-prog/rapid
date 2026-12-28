@@ -59,7 +59,7 @@ export interface ReportChecklist {
   unnamed: number;
   /** Of them, rows in the report (a report item nobody signed). */
   unnamedIncluded: number;
-  /** Rows in the report without a verdict: the report prints 판정 기록 없음 for each. */
+  /** WHY: verdict: the report prints 판정 기록 없음 for each of these rows. */
   unjudgedIncluded: number;
 }
 

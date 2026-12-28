@@ -41,7 +41,8 @@ function TokenForm({ onSaved }: { onSaved: () => void }) {
       }}
     >
       <p id={hintId} className="landing-note">
-        서버를 시작한 콘솔에 출력된 API 토큰을 붙여넣으세요. 토큰은 이 브라우저 세션에만 저장됩니다.
+        이 창은 전에 켠 Rapid의 화면입니다. 프로그램을 다시 켜면(Windows는 start-rapidtriage.bat) 쓸 수 있는
+        화면이 새로 열리니 이 창은 닫아도 됩니다. 서버 관리자에게 API 토큰을 받았다면 아래에 붙여넣으세요.
       </p>
       <div className="landing-token-row">
         <input
