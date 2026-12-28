@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+from email.utils import parsedate_to_datetime
 
 from .filetime import LOCAL_TIMEZONE_LABELS, is_date_only, parse_iso_utc
 from .report_markdown import markdown_text
@@ -16,12 +17,25 @@ _OFFSET = re.compile(r"(?:[Zz]|[+-]\d{2}:?\d{2}(?::?\d{2})?)$")
 _OFFSET_LABEL = re.compile(r"[+-]\d{2}:\d{2}")
 _CLOCK = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
 
+_MAIL_DATE = re.compile(r"(?:[A-Z][a-z]{2}, *)?\d{1,2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}")
+"""The date of a mail header (RFC 5322)."""
+
+
+def _mail_instant(text: str) -> dt.datetime | None:
+    try:
+        moment = parsedate_to_datetime(text)
+    except ValueError:
+        return None
+    return moment.astimezone(dt.timezone.utc) if moment.tzinfo else None
+
 
 def instant(value: object, zone: object = None) -> dt.datetime | None:
     """``value`` as an instant; ``None`` when its offset is unknown or it is no time.
 
     An offset written in the value is what the evidence states of it; ``zone``, the label of the row, is read only without one."""
     text = str(value or "").strip()
+    if _MAIL_DATE.match(text):
+        return _mail_instant(text)
     if not _CLOCK.match(text):
         return None
     if not _OFFSET.search(text):

@@ -53,7 +53,7 @@ from .report_text import (
     step_label,
     yes_no,
 )
-from .report_times import UNKNOWN_TIME, korean_date, short_time, time_cell
+from .report_times import UNKNOWN_TIME, instant, korean_date, short_time, time_cell
 from .submission import SKIP_REASON_LABELS
 from .unread_partitions import chosen_by_examiner, recorded_unread_partitions
 
@@ -92,9 +92,22 @@ def bullets(lines: Iterable[str]) -> list[str]:
     return [*listed, ""] if listed else []
 
 
+def time_heading(items: Sequence[ReportItem]) -> str:
+    return "시각(한국 표준시)" if any(instant(item.time, item.time_zone) for item in items) else "시각"
+
+
+def time_sentence(items: Sequence[ReportItem]) -> str:
+    """How the times of these items are written; only what is true of them."""
+    zoned = [instant(item.time, item.time_zone) is not None for item in items if item.time]
+    said = "시각은 한국 표준시(KST)로 적고 UTC를 함께 적었습니다." if any(zoned) else ""
+    if all(zoned):
+        return said
+    return f"{said} 시간대를 알 수 없는 시각은 증거에 적힌 대로 적고 그 사실을 표시했습니다.".strip()
+
+
 def summary_table(items: Sequence[ReportItem], number: str) -> list[str]:
     tagged = any(item.tags for item in items)
-    header = ["번호", "내용", "종류", "시각(한국 표준시)", "판정", *(["태그"] if tagged else [])]
+    header = ["번호", "내용", "종류", time_heading(items), "판정", *(["태그"] if tagged else [])]
     body = [
         [
             f"{number}.{index}",
@@ -143,7 +156,9 @@ def _item_facts(item: ReportItem, detail: str) -> list[Fact]:
     ]
     if detail != "brief":
         facts += [("크기", size_text(item.size) if not item.hash_note else ""), *item.details, ("본문 일부", item.excerpt)]
-    facts += [("판정", markdown_text(f"{item.status}{f' ({reviewed})' if reviewed else ''}")), ("분석관 메모", item.note)]
+    # WHY: verdict: the name stands for who chose the item; without a verdict it must not read as "looked at, not reviewed".
+    chosen = f" ({'' if item.judged else '보고서에 넣은 사람: '}{reviewed})" if reviewed else ""
+    facts += [("판정", markdown_text(f"{item.status}{chosen}")), ("분석관 메모", item.note)]
     if detail != "brief":
         facts += [(f"검색 인용 {index}" if len(item.quotes) > 1 else "검색 인용", quote) for index, quote in enumerate(item.quotes, start=1)]
         digest = item.hashes.get("sha256")
@@ -176,7 +191,10 @@ def key_limits(
     limits += [finding.line for finding in disclosures.affecting if finding.missing or finding.text == disclosures.unread_partitions]
     if disclosures.partly_read:
         limits.append(partly_read_sentence(disclosures.partly_read))
-    deleted = sum(item.deleted for item in items)
+    deleted = sum(item.deleted and not item.name_only for item in items)
+    names = sum(item.deleted and item.name_only for item in items)
+    if names:
+        limits.append(f"이 보고서의 항목 중 {names}건은 삭제된 파일의 이름과 기록만 남은 것입니다. 내용은 복구하지 못해 확인할 수 없습니다.")
     if deleted:
         limits.append(
             f"이 보고서의 항목 중 {deleted}건은 삭제된 파일에서 복구한 것입니다. 삭제된 뒤 그 자리에 다른 내용이 기록되었을 수 있어,"

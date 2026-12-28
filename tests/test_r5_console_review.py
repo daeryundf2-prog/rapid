@@ -70,13 +70,6 @@ KIND_PATTERNS = (
 )
 
 
-def ts_labels(path: Path) -> set[str]:
-    """Keys of a ``Record<string, string>`` literal (``TIMESTAMP_KIND_LABELS``)."""
-    text = path.read_text(encoding="utf-8")
-    body = text.split("TIMESTAMP_KIND_LABELS", 1)[1].split("};", 1)[0]
-    return set(re.findall(r'^\s*"?([a-z0-9_-]+)"?:\s*"', body, flags=re.MULTILINE))
-
-
 def ts_string_array(text: str, name: str) -> list[str]:
     body = text.split(f"{name} = [", 1)[1].split("]", 1)[0]
     return re.findall(r'"([^"]+)"', body)
@@ -131,7 +124,7 @@ class TimelineTests(unittest.TestCase):
         self.assertIn("location-url-candidate", TIMELINE_EXCLUDED_TYPES)
 
     def test_every_r5_time_kind_has_a_korean_label(self) -> None:
-        labels = ts_labels(FRONTEND / "utils" / "timeKinds.ts")
+        labels = json.loads((ROOT / "rapidtriage/core/timeline/time_kinds.json").read_text("utf-8"))
         raw: set[str] = set()
         for module in R5_MODULES:
             text = (ROOT / module).read_text(encoding="utf-8")

@@ -145,7 +145,7 @@ def _build_reviewer_bundle(
             detail="보고서 포함으로 지정된 검토 항목이 없어 리뷰어 번들을 만들지 않았습니다. 항목을 북마크하거나 검토 표시에서 보고서 포함을 지정하세요.",
         )
     bundle_dir = default_reviewer_bundle_dir_path(store, run_id)
-    linked = linked_case(workspace.intake, run_id, job.summary)
+    linked = linked_case(workspace.intake, run_id, job.summary, served_run_output_dir(job))
     try:
         return build_submission_bundle(
             case_json=default_case_path(store, run_id),
@@ -317,16 +317,18 @@ def save_run_bookmark(store: RunJobStore, run_id: str, request: BookmarkCreateRe
 
 
 def _write_submission_manifest(
-    store: RunJobStore, run_id: str, *, include_all: bool, max_items: int
+    store: RunJobStore, run_id: str, workspace: CaseWorkspace, *, include_all: bool, max_items: int
 ) -> tuple[Path, dict[str, object], bytes]:
     """The run's submission manifest, its path and file bytes; the evidence is hashed at every call.
 
     The file and its audit record are written only when something but the time differs from the stored one, so
     repeated requests serve one file and its audit record stays that of the first."""
     manifest_path = default_submission_manifest_path(store, run_id)
+    job = get_finished_job(store, run_id)
+    linked = linked_case(workspace.intake, run_id, job.summary, served_run_output_dir(job))
     # WHY: a report being generated is moved and rewritten under this lock; the manifest must not describe half of that evidence.
     with run_deliverable_lock(run_id):
-        manifest = build_run_submission_manifest(store, run_id, include_all=include_all, max_items=max_items)
+        manifest = build_run_submission_manifest(store, run_id, include_all=include_all, max_items=max_items, case=linked)
         stored = _stored_submission_manifest(manifest_path, manifest)
         if stored is not None:
             return manifest_path, *stored
@@ -367,19 +369,21 @@ def _register_submission_routes(router: APIRouter, store: RunJobStore) -> None:
     @router.get("/api/runs/{run_id}/submission-manifest")
     def get_submission_manifest(
         run_id: str,
+        http_request: Request,
         include_all: bool = False,
         max_items: int = Query(REPORT_MAX_ITEMS, ge=1, le=REPORT_MAX_ITEMS),
     ) -> dict[str, object]:
-        return _write_submission_manifest(store, run_id, include_all=include_all, max_items=max_items)[1]
+        return _write_submission_manifest(store, run_id, http_request.app.state.case_workspace, include_all=include_all, max_items=max_items)[1]
 
 
     @router.get("/api/runs/{run_id}/submission-manifest/file")
     def download_submission_manifest(
         run_id: str,
+        http_request: Request,
         include_all: bool = False,
         max_items: int = Query(REPORT_MAX_ITEMS, ge=1, le=REPORT_MAX_ITEMS),
     ) -> Response:
-        manifest_path, _, content = _write_submission_manifest(store, run_id, include_all=include_all, max_items=max_items)
+        manifest_path, _, content = _write_submission_manifest(store, run_id, http_request.app.state.case_workspace, include_all=include_all, max_items=max_items)
         return Response(
             content,
             media_type="application/json",

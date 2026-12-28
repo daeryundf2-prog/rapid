@@ -6,7 +6,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.core.extraction_failures import log_index
-from rapidtriage.core.extraction_failures.deleted_listing import SOURCE_MFT, load_deleted_listing, write_deleted_log
+from rapidtriage.core.extraction_failures.deleted_listing import (
+    SOURCE_MFT,
+    load_deleted_listing,
+    write_deleted_log,
+)
 
 
 class DeletedLogRowsTests(unittest.TestCase):

@@ -8,12 +8,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { fetchOutputRows } from "../../api/collections";
+import { shownRunStatus } from "../../api/runs";
 import { CommandButton } from "../../commands/CommandButton";
 import { useCommandState } from "../../commands/registry";
+import { statusLabel } from "../../components/Badge";
 import { lazyFeature } from "../../components/lazyFeature";
+import { problemCountText } from "../../components/RunFailure";
 import { WaitPanel } from "../../components/WaitPanel";
 import { serializeRoute } from "../../router";
-import { useRoute } from "../../state/hooks";
+import { useRoute, useRuns } from "../../state/hooks";
 import { useCaseLinks } from "../case/caseLink";
 import { BUNDLE_LIMIT, OTHER_EXPORT_ACTIONS, REPORT_ACTION, reportCapNotice } from "../case/exports";
 import { useCaseDetail } from "../case/integrity";
@@ -31,6 +34,32 @@ import { useReviewCounts } from "./useReviewCounts";
 import "./stages.css";
 
 const DataGrid = lazyFeature(() => import("../grid/DataGrid").then((m) => m.DataGrid));
+
+/** Whether the evidence was processed to the end: what the report lacks is not in any verdict list. */
+function ReportRunCheck({ runId }: { runId: string }) {
+  const run = useRuns().runs.find((item) => item.run_id === runId);
+  if (!run) return null;
+  const status = shownRunStatus(run);
+  const problems = problemCountText(run.problem_counts);
+  return (
+    <ul className="report-checklist" aria-label="처리 상태 점검">
+      <li data-state={status === "completed" ? "ok" : "bad"} data-testid="report-check-run">
+        <span className="report-check-label">처리 상태</span>
+        <strong className="report-check-count">{statusLabel(status)}</strong>
+        <span className="report-check-help">
+          {status === "completed"
+            ? (problems && `처리 문제 ${problems}`) || "처리 문제로 기록된 것이 없습니다."
+            : "끝까지 처리하지 못한 결과입니다. 빠진 자료가 있을 수 있으니 ‘증거에 없다’고 적지 마세요."}
+        </span>
+        {status !== "completed" || problems ? (
+          <a className="report-check-link" href={serializeRoute({ runId, collection: "process" })}>
+            처리 문제 보기
+          </a>
+        ) : null}
+      </li>
+    </ul>
+  );
+}
 
 function ReportEvidenceHashCheck({ runId }: { runId: string }) {
   const caseId = useCaseLinks((s) => s.byRun[runId]?.caseId ?? null);
@@ -108,6 +137,7 @@ export function ReportPage() {
         ref={checklistRef}
       >
         <h2 id="report-check-title">보고 전 점검</h2>
+        <ReportRunCheck runId={runId} />
         <ReportEvidenceHashCheck runId={runId} />
         {reloadingBoard ? (
           <WaitPanel label="판정 목록을 불러오는 중…" />
@@ -163,6 +193,20 @@ export function ReportPage() {
                 </span>
               ) : null}
             </li>
+            <li data-state={check.unjudgedIncluded > 0 ? "todo" : "ok"} data-testid="report-check-unjudged">
+              <span className="report-check-label">판정 없는 보고서 항목</span>
+              <strong className="report-check-count">{formatCount(check.unjudgedIncluded)}건</strong>
+              {check.unjudgedIncluded > 0 ? (
+                <>
+                  <span className="report-check-help">
+                    보고서에 ‘판정 기록 없음’으로 적힙니다. 검토 보드에서 관련 여부를 정하세요.
+                  </span>
+                  <a className="report-check-link" href={serializeRoute({ runId, collection: "review" })}>
+                    검토 보드에서 보기
+                  </a>
+                </>
+              ) : null}
+            </li>
             <li data-state={check.unnamed > 0 ? "todo" : "ok"}>
               <span className="report-check-label">검토자 이름 없는 판정</span>
               <strong className="report-check-count">{formatCount(check.unnamed)}건</strong>
@@ -172,7 +216,7 @@ export function ReportPage() {
                     {check.unnamedIncluded > 0
                       ? `보고서 포함 항목 중 ${formatCount(check.unnamedIncluded)}건. `
                       : ""}
-                    누가 판정했는지 기록에 이름이 없습니다(보고서 본문에는 검토자가 들어가지 않습니다).
+                    누가 판정했는지 기록에 이름이 없습니다. 보고서에도 이름 없이 나갑니다.
                   </span>
                   <a
                     className="report-check-link"

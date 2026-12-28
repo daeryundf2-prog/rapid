@@ -50,6 +50,7 @@ from .report_sections import (
     step_table,
     summary_table,
     table,
+    time_sentence,
     tool_section,
 )
 from .report_text import step_label
@@ -64,7 +65,8 @@ CASE_REPORT_EXPORTS = {
     "manifest": "rapidtriage-case-report.exports.json",
 }
 RUN_FOLDER_FILES = (
-    ("rapidtriage-case.json", "검토·북마크 기록"),
+    ("rapidtriage-case.db", "판정·메모 기록"),
+    ("rapidtriage-case.json", "명령줄에서 만든 북마크 기록"),
     ("rapidtriage-submission-manifest.json", "제출 증거 해시 목록"),
     ("rapidtriage-submission-manifest.audit.json", "제출 증거 해시 목록을 만든 기록"),
     ("rapidtriage-run-report.md", "자동 분석 보고서"),
@@ -158,7 +160,9 @@ class _CaseReport:
         self.intake = intake
         self.acquisition_facts = acquisition_facts(acquisitions)
         self.write_blocker = any(item.get("write_blocker") for item in acquisitions)
-        self.attachments = attachments
+        folder = Path(str(run_summary.get("output_dir") or ""))
+        here = attachments is RUN_FOLDER_FILES and run_summary.get("output_dir") and folder.is_dir()
+        self.attachments = [row for row in attachments if (folder / row[0]).is_file()] if here else attachments
         self.attachments_note = attachments_note
         with_pictures = template not in ("executive-summary", "hash-only")
         self.items: list[ReportItem] = included_items(manifest, run_summary, pictures=with_pictures)
@@ -194,9 +198,9 @@ class _CaseReport:
         return _own_name(self._given("investigator")) or ", ".join(name for name in reviewers if name)
 
     def _report_id(self) -> str:
-        """The same report made again at another time, or with other items, has another number."""
-        identity = [str(self.manifest.get("generated_at") or ""), self.template, self._case_number()]
-        identity += [f"{item.citation}:{item.hashes.get('sha256')}" for item in self.items]
+        """One number for one content: the files of a report in several formats carry the same, a changed verdict or note another."""
+        identity = [self.template, self._case_number(), json.dumps(self.metadata, ensure_ascii=False, sort_keys=True, default=str)]
+        identity += [f"{item.citation}:{item.hashes.get('sha256')}:{item.status}:{item.reviewer}:{item.note}:{','.join(item.tags)}" for item in self.items]
         return f"R-{hashlib.sha256('|'.join(identity).encode('utf-8')).hexdigest()[:12].upper()}"
 
     def _cover(self, title: str, case_number: str) -> list[Fact]:
@@ -241,8 +245,8 @@ class _CaseReport:
         if not self.items:
             return ["보고서에 넣기로 표시한 항목이 없습니다.", "", *skipped_items(self.manifest)]
         count = mapping(self.case.get("summary")).get("bookmark_count")
-        chosen = f"검토한 {count:,}건 가운데 " if isinstance(count, int) and count > len(self.items) else ""
-        intro = f"{chosen or '보고서에 넣기로 한 항목은 '}{len(self.items):,}건{'을 보고서에 담았습니다' if chosen else '입니다'}. 시각은 한국 표준시(KST)로 적고 UTC를 함께 적었습니다."
+        chosen = f"표시한 {count:,}건 가운데 " if isinstance(count, int) and count > len(self.items) else ""
+        intro = f"{chosen or '보고서에 넣기로 한 항목은 '}{len(self.items):,}건{'을 보고서에 담았습니다' if chosen else '입니다'}. {time_sentence(self.items)}".strip()
         detail = {"executive-summary": "brief", "technical-appendix": "technical"}.get(self.template, "full")
         blocks, pictures = item_blocks(self.items, number, detail=detail)
         self.pictures += pictures

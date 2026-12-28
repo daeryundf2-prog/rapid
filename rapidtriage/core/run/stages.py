@@ -56,7 +56,7 @@ from .planned_out import (
     planned_out_step,
     planned_out_timeline_payload,
 )
-from .profiles import RUN_PROFILES, RunModeError, resolve_scan_root
+from .profiles import RUN_PROFILES, RunModeError
 from .report_stage import StageResults, run_report_stage
 from .stage_reuse import (
     artifact_records_path,
@@ -104,13 +104,12 @@ def _run_triage_stages(
     )
     progress.begin_stage("fingerprint")
     run_started_at = dt.datetime.now(dt.timezone.utc)
-    scan_root = resolve_scan_root(input_root.root_path, options.profile)
-    scan_input_root = derive_child_input_root(input_root, scan_root)
+    scan_input_root = derive_child_input_root(input_root, input_root.root_path)
     if image_result is not None:
         write_result(image_result.to_dict(), image_metadata_output(image_result, paths.output_dir).path)
     proof = prove_run_input(
         input_root,
-        scan_root=scan_root,
+        scan_root=input_root.root_path,
         options=options,
         state=state,
         stage_reuse_blocked=stage_reuse_blocked,

@@ -154,6 +154,7 @@ def evidence_facts(
     facts = [
         *([("증거 번호", markdown_text(intake["evidence_number"]))] if intake.get("evidence_number") else []),
         ("증거 이름", markdown_code(name) if name else UNKNOWN),
+        *([("등록한 이름", markdown_text(intake["display_name"]))] if intake.get("display_name") not in (None, "", name) else []),
         ("종류", markdown_text(SOURCE_KIND_LABELS.get(kind) or kind or UNKNOWN) + (f", 파일 {files}개로 나뉨" if files > 1 else "")),
     ]
     if size_text(size):

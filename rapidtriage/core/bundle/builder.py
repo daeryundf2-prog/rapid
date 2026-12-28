@@ -20,6 +20,7 @@ from ..submission import (
     REPORT_MAX_ITEMS,
     bookmarks_here,
     build_submission_manifest,
+    case_identity,
     missing_submission_message,
 )
 from .constants import BUNDLE_CONTENT_NOTE, BUNDLE_MEMBERS, BundleError
@@ -54,6 +55,7 @@ def _member_manifest(
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         **attribution,
         "case_id": manifest.get("case_id", ""),
+        "case": manifest.get("case", {}),
         "output_dir": str(output_dir),
         "archive": str(zip_path),
         "archive_hashes": {},
@@ -147,6 +149,7 @@ def build_submission_bundle(
         include_all=include_all,
         max_items=max_items,
         locate=evidence_locator(run_summary) if run_summary else str,
+        case=case_identity(report_details, intake_evidence),
     )
     missing = missing_submission_message(manifest)
     if missing:

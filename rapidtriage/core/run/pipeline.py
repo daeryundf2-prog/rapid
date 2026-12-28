@@ -62,7 +62,6 @@ from .profiles import (
     OutputFolderRefused,
     RunModeError,
     RunProfile,
-    resolve_scan_root,
 )
 from .progress import RunProgress, read_run_progress
 from .source import extraction_left_out, image_is_whole
@@ -443,7 +442,7 @@ def _evidence_scope(
                     )
                 else:
                     enable_evidence_path_cache(
-                        input_root.root_path, scan_root=resolve_scan_root(input_root.root_path, profile),
+                        input_root.root_path, scan_root=input_root.root_path,
                         # Fingerprint, media and duplicate digests belong to their tasks,
                         # where progress and cooperative cancellation are available.
                         prefetch_hashes=False,

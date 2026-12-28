@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -29,8 +30,10 @@ from ....core.source_handling import acquisition_records
 from ....core.submission import (
     bookmarks_here,
     build_submission_manifest,
+    case_identity,
     missing_submission_message,
 )
+from ..case_workspace import SNAPSHOT_FILE_NAME
 from ..dashboard import apply_case_notes_to_report_metadata
 from ..finished_runs import get_finished_job
 from ..helpers import (
@@ -100,6 +103,7 @@ def build_run_submission_manifest(
     include_all: bool,
     max_items: int,
     case_payload: Mapping[str, object] | None = None,
+    case: LinkedCase | None = None,
 ) -> dict[str, object]:
     job = get_finished_job(store, run_id)
     try:
@@ -109,6 +113,7 @@ def build_run_submission_manifest(
             include_all=include_all,
             max_items=max_items,
             locate=evidence_locator(job.summary),
+            case=case_identity(case.details, case.evidence) if case else None,
         )
     except OSError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -131,25 +136,41 @@ class LinkedCase:
     acquisitions: Sequence[Mapping[str, object]] = ()
 
 
-def linked_case(intake: CaseIntake, run_id: str, summary: Mapping[str, object]) -> LinkedCase:
+def recorded_case(output_dir: Path) -> LinkedCase:
+    """The case as the result folder records it: the only record of it on another computer."""
+    try:
+        snapshot = json.loads((output_dir / SNAPSHOT_FILE_NAME).read_text("utf-8"))
+        case, evidence = snapshot["case"], snapshot["evidence"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return LinkedCase()
+    if not isinstance(case, Mapping) or not isinstance(evidence, Mapping):
+        return LinkedCase()
+    return LinkedCase(_case_details(case), evidence)
+
+
+def _case_details(case: Mapping[str, object]) -> dict[str, object]:
+    details = {
+        "case_number": case.get("case_number"),
+        "case_name": case.get("name"),
+        "investigator": case.get("examiner"),
+        "requester": case.get("requester"),
+        "organization": case.get("organization"),
+    }
+    return {key: value for key, value in details.items() if value}
+
+
+def linked_case(intake: CaseIntake, run_id: str, summary: Mapping[str, object], output_dir: Path | None = None) -> LinkedCase:
     try:
         acquisitions = acquisition_records(*canonical_run_case(summary, run_id))
     except CaseDatabaseUnreadableError as exc:
         raise unreadable_case_database(exc) from exc
     snapshot = intake.get_snapshot(run_id)
     if snapshot is None:
-        return LinkedCase(acquisitions=acquisitions)
+        return replace(recorded_case(output_dir), acquisitions=acquisitions) if output_dir else LinkedCase(acquisitions=acquisitions)
     case_id, citation = str(snapshot["case_id"]), str(snapshot["evidence_citation_id"] or "")
     case = intake.get_case(case_id)
-    details = {
-        "case_number": case["case_number"],
-        "case_name": case["name"],
-        "investigator": case["examiner"],
-        "requester": case["requester"],
-        "organization": case["organization"],
-    }
     evidence = intake.get_evidence(case_id, citation) if citation else None
-    return LinkedCase({key: value for key, value in details.items() if value}, evidence, acquisitions)
+    return LinkedCase(_case_details(case), evidence, acquisitions)
 
 
 def build_run_case_report(
@@ -164,7 +185,7 @@ def build_run_case_report(
     candidate cannot be carried: a report never leaves a marked item out.
     Empty request fields are filled from the linked case, then from the dashboard case notes."""
     job = get_finished_job(store, run_id)
-    linked = linked_case(intake, run_id, job.summary)
+    linked = linked_case(intake, run_id, job.summary, served_run_output_dir(job))
     case_path = default_case_path(store, run_id)
     case_payload = load_run_review_payload(store, run_id)
     manifest = build_run_submission_manifest(
@@ -173,6 +194,7 @@ def build_run_case_report(
         include_all=request.include_all,
         max_items=request.max_items,
         case_payload=case_payload,
+        case=linked,
     )
     manifest_path = default_submission_manifest_path(store, run_id)
     write_json_file(manifest_path, manifest)

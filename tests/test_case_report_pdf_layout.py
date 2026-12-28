@@ -34,9 +34,7 @@ def test_a_sha256_value_stands_on_one_line_inside_the_page() -> None:
     assert line.right <= PAGE_WIDTH - MARGIN
 
 
-def test_characters_outside_the_basic_plane_are_encoded_as_the_font_reads_them() -> None:
+def test_a_character_the_fonts_cannot_show_is_named() -> None:
     pdf = render_report_pdf("- \U0001f600.jpg")
 
-    # WHY: UniKS-UCS2-H reads two-byte codes only; the format's UniKS-UTF16-H reads the surrogate pair as one character.
-    assert b"/Encoding /UniKS-UTF16-H" in pdf
-    assert "\U0001f600.jpg" in ReadPdf(pdf).text
+    assert "[U+1F600].jpg" in ReadPdf(pdf).text

@@ -17,7 +17,9 @@ from ....core.report_run_record import (
     mapping,
     rows,
 )
+from ....core.submission import case_identity
 from ..finished_runs import get_finished_job
+from .submission import recorded_case
 
 
 def _integrity_state(summary: Mapping[str, object], audit: Mapping[str, object] | None) -> str:
@@ -130,14 +132,16 @@ def build_run_artifact_export(
         total_rows += row_count
 
     generated_at = dt.datetime.now(dt.timezone.utc).isoformat()
+    recorded = recorded_case(output_dir)
+    case = case_identity(recorded.details, recorded.evidence)
     cover = build_cover_fields(
         run_id=run_id,
-        case_id=str(job.summary.get("case_id") or run_id),
+        case_id=" ".join(filter(None, (case.get("case_number"), case.get("case_name")))) or str(job.summary.get("case_id") or run_id),
         generated_at=generated_at,
         generated_by=generated_by,
         total_rows=total_rows,
         time_zone_label=f"행마다 다를 수 있음, 증거의 시간대: {evidence_timezone(job.summary) or '증거에서 확인되지 않음'}",
-        evidence_name=display.evidence,
+        evidence_name=" ".join(filter(None, (case.get("evidence_number"), case.get("evidence_name")))) or display.evidence,
         evidence_integrity_state=_integrity_state(job.summary, load_run_audit(output_dir)),
     )
     cover["읽지 못한 산출물"] = "; ".join(unread) or "없음"
