@@ -149,10 +149,8 @@ class IndexWriter:
         primary = self.next_id
         size = self._indexed_integer("size", doc.size)
         fields = doc.fields
-        size = doc.size
-        if size is not None and not -(1 << 63) <= size < (1 << 63):
-            fields = {**fields, "size_raw": str(size), "size_status": "outside-integer-range"}
-            size = None
+        if size is None and doc.size is not None:
+            fields = {**fields, "size_raw": str(doc.size), "size_status": "outside-integer-range"}
         if is_invalid_unicode(display_path):
             fields = {INVALID_UNICODE_FIELD: True, ORIGINAL_PATH_FIELD: display_path, **fields}
         fields_json = capped_fields_json(fields) if fields else "{}"

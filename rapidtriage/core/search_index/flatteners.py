@@ -36,6 +36,7 @@ from .row_values import (
 )
 from .textutil import fold, normalize_hash
 
+EMPTY_EVENT_DATA = EMPTY_VALUES - {"0"}
 MESSAGE_TYPES = frozenset({"email-message", "cloud-mail"})
 
 ANALYSIS_DOMAINS = {
@@ -123,9 +124,14 @@ def flatten_eventlog(ctx: BuildContext, kind: str, record_index: int, row: Mappi
     for name, value in event_data.items():
         if isinstance(value, (str, int)) and not isinstance(value, bool):
             shown = str(value).strip()
-            if (shown != "0" and shown.lower() in EMPTY_VALUES) or shown.startswith("%%") or f"{name}={shown}" in seen:
+            if shown.lower() in EMPTY_EVENT_DATA or shown.startswith("%%"):
                 continue
-            seen.add(f"{name}={shown}")
+            pair = f"{name}={shown}"
+            if pair in seen and pair in parts:
+                # WHY: the rendered message can be the exact pair. Keep one line and its field identity.
+                parts[parts.index(pair)] = DataPair(pair)
+                continue
+            seen.add(pair)
             seen.add(shown)  # the same value under details (script_block_text, command_line) is not repeated
             kept = capped_value(shown, str(name), budget - len(str(name)) - 2, doc.cuts)
             if kept:

@@ -70,6 +70,35 @@ class PartialValueTests(unittest.TestCase):
                 self.assertEqual([r["path"] for r in query(f"data.ExitCode:{value}")], [f"/ev/{i}.evtx"])
         self.assertCountEqual([r["path"] for r in query("data.ExitCode:0")], ["/ev/5.evtx", "/ev/6.evtx"])
 
+    def test_rendered_message_cannot_mask_the_recorded_eventdata_pair(self):
+        root = self.run_dir()
+        rows = [
+            {"artifact_type": "eventlog-event", "path": f"/ev/{i}.evtx",
+             "details": {"event_message": f"ExitCode={i}", "event_data": {"ExitCode": i}}}
+            for i in range(10)
+        ]
+        query = self.query_rows(root, {"artifacts_eventlog": write_kind(root, "eventlog", rows)})
+        for i in range(10):
+            with self.subTest(code=i):
+                (hit,) = query(f"data.ExitCode:{i}")
+                self.assertEqual(hit["path"], f"/ev/{i}.evtx")
+                self.assertEqual(hit["snippet"]["text"].count(f"ExitCode={i}"), 1)
+
+    def test_boolean_timeline_references_do_not_cite_the_first_two_records(self):
+        root = self.run_dir()
+        rows = [{"artifact_type": "browser-visit", "path": f"/ev/{i}", "details": {"title": "sample"}} for i in range(3)]
+        event = {
+            "timestamp": "2024-05-20T12:00:00Z",
+            "details": {
+                "source_record": {"output": "artifacts_browser", "row_index": False},
+                "also_in": [{"output": "artifacts_browser", "row_index": i, "label": "visited"} for i in (True, 2)],
+            },
+        }
+        timeline = root / "timeline.json"
+        timeline.write_text(json.dumps({"command": "timeline", "events": [event]}), encoding="utf-8")
+        query = self.query_rows(root, {"artifacts_browser": write_kind(root, "browser", rows), "timeline": timeline})
+        self.assertEqual([hit["path"] for hit in query("sample time:2024-05-20")], ["/ev/2"])
+
     def test_deleted_file_row_keeps_its_own_path_and_the_original_one(self):
         root = self.run_dir()
         row = {"artifact_type": "recycle-bin-entry", "path": "/ev/bin/$I123.txt", "details": {"original_path": "C:\\Docs\\memo.txt"}}

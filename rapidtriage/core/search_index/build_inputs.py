@@ -136,7 +136,11 @@ def load_timeline_times(
     if timeline_path is None or not timeline_path.is_file():
         return times
 
-    def add(output: str, index: int, time: DocTime) -> None:
+    def add(source: dict[str, object], time: DocTime) -> None:
+        output, index = source.get("output"), source.get("row_index")
+        # WHY: JSON true and false compare equal to row indices 1 and 0 in Python.
+        if not isinstance(output, str) or not output or type(index) is not int or index < 0:
+            return
         bucket = times.setdefault((output, index), [])
         if len(bucket) < MAX_TIMES_PER_ROW:
             bucket.append(time)
@@ -163,13 +167,12 @@ def load_timeline_times(
         )
         if time is None:
             continue
-        if source is not None and isinstance(source.get("row_index"), int):
-            add(str(source.get("output") or ""), source["row_index"], time)
+        if source is not None:
+            add(source, time)
         if isinstance(also_in, list):
             for other in also_in:
-                if (isinstance(other, dict) and other.get("output") and type(other.get("row_index")) is int
-                        and isinstance(other.get("label"), str) and other["label"]):
-                    add(str(other["output"]), other["row_index"], time._replace(label=other["label"], labels=()))
+                if isinstance(other, dict) and isinstance(other.get("label"), str) and other["label"]:
+                    add(other, time._replace(label=other["label"], labels=()))
     return times
 
 
