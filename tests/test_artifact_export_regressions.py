@@ -997,3 +997,24 @@ class ExportRegressionTests(unittest.TestCase):
 
     def test_calendar_total(self):
         self.assertEqual(self.calendar()[1].details["attendee_count"], 101)
+
+    def test_gloda_docid_lookup(self):
+        from unittest.mock import patch
+
+        from rapidtriage.artifacts.email_clients.provider import (
+            EmailClientsProvider,
+            _ClientRun,
+        )
+
+        p = self.root / "global-messages-db.sqlite"
+        db = self.database(p)
+        db.executescript("""
+        create table messages(id integer primary key,headerMessageID);
+        insert into messages values(3,'lunch@example.org');
+        create table messagesText_content(docid integer primary key,c0body,c1subject);
+        insert into messagesText_content values(1,'a','a'),(2,'b','b'),(3,'tea','Lunch');""")
+        run = _ClientRun("Thunderbird", "demo", self.root)
+        with patch("rapidtriage.artifacts.email_clients.readers.MAX_SQLITE_ROWS", 2):
+            EmailClientsProvider()._gloda(run, p)
+        row = run.rows[0].details
+        self.assertEqual((row["subject"], row["body_length"]), ("Lunch", 3))
