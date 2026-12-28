@@ -176,11 +176,14 @@ class InstalledProgramRow:
     linked_trace_count: int
     match_basis: str
     source_keys: list[str] = field(default_factory=list)
+    count_unknown: bool = False
 
     @property
     def run_count(self) -> int | None:
         """The run count when one source states it; ``None`` when several do: each counts the same runs in its
         own way, so neither their sum nor one of them is the number of runs."""
+        if self.count_unknown and not self.run_counts:
+            return None
         return next(iter(self.run_counts.values()), 0) if len(self.run_counts) < 2 else None
 
     def as_dict(self) -> dict[str, object]:
@@ -232,15 +235,28 @@ def build_installed_program_rows(
     def aggregate(indexes: Sequence[int]) -> tuple[dict[str, int], str]:
         run_counts: dict[str, int] = {}
         last_run = ""
+        counters: dict[tuple[str, str, str], int] = {}
         for index in indexes:
             count, stamp = _execution_run_count_and_last_run(execution_rows[index])
             if count:
                 artifact_type = _norm(execution_rows[index].get("artifact_type"))
                 source = RUN_COUNT_SOURCES.get(artifact_type, artifact_type)
-                run_counts[source] = run_counts.get(source, 0) + count
+                if source == "UserAssist":
+                    row = execution_rows[index]
+                    key = tuple(_norm(row.get(k)).casefold() for k in ("user_sid", "guid", "raw_value_name"))
+                    counters[key] = max(count, counters.get(key, 0))
+                    run_counts[source] = sum(counters.values())
+                else:
+                    run_counts[source] = run_counts.get(source, 0) + count
             last_run = max(last_run, stamp)
         return run_counts, last_run
 
+    def unknown(indexes: Sequence[int]) -> bool:
+        return any(execution_rows[i].get("artifact_type") == "userassist-schema-entry"
+                   and execution_rows[i].get("run_counter") in ("", None) for i in indexes)
+
+    paths = {name: {p.casefold() for i in ids if (p := _execution_executable_name_and_path(execution_rows[i])[1])}
+             for name, ids in exec_by_name.items()}
     programs: list[InstalledProgramRow] = []
     matched: set[int] = set()
     for row in registry_rows:
@@ -254,7 +270,7 @@ def build_installed_program_rows(
         if candidate_path and candidate_path.casefold() in exec_by_path:
             indexes = exec_by_path[candidate_path.casefold()]
             match_basis = MATCH_EXACT_PATH
-        elif candidate_name and candidate_name in exec_by_name:
+        elif candidate_name and candidate_name in exec_by_name and len(paths[candidate_name]) <= 1:
             indexes = exec_by_name[candidate_name]
             match_basis = MATCH_NAME_ONLY
         matched.update(indexes)
@@ -271,6 +287,7 @@ def build_installed_program_rows(
                 uninstall_time=uninstall_time,
                 last_run=last_run,
                 run_counts=run_counts,
+                count_unknown=unknown(indexes),
                 risk_tags=risk_tags_for_name(f"{display_name} {candidate_name}"),
                 is_system_component=is_system_component(publisher),
                 linked_trace_count=len(indexes),
@@ -281,16 +298,16 @@ def build_installed_program_rows(
 
     # WHY: an execution-trace source record no registry Uninstall row claimed is a trace-only program
     # (removed, or never registered -- e.g. a portable executable); still surfaced per the 흔적만 status spec.
-    unmatched_by_name: dict[str, list[int]] = {}
+    unmatched_by_name: dict[tuple[str, str], list[int]] = {}
     for index, row in enumerate(execution_rows):
         if index in matched or not _is_program_trace(row):
             continue
         name, _path = _execution_executable_name_and_path(row)
         if not name:
             continue
-        unmatched_by_name.setdefault(name, []).append(index)
+        unmatched_by_name.setdefault((name, _path.casefold() if len(paths[name]) > 1 else ""), []).append(index)
 
-    for name, indexes in unmatched_by_name.items():
+    for (name, _), indexes in unmatched_by_name.items():
         run_counts, last_run = aggregate(indexes)
         programs.append(
             InstalledProgramRow(
@@ -302,6 +319,7 @@ def build_installed_program_rows(
                 uninstall_time="",
                 last_run=last_run,
                 run_counts=run_counts,
+                count_unknown=unknown(indexes),
                 risk_tags=risk_tags_for_name(name),
                 is_system_component=False,
                 linked_trace_count=len(indexes),
