@@ -36,7 +36,13 @@ from rapidtriage.core.search_index.schema import (
     INDEX_FILE_NAME,
     detect_tokenizer,
 )
-from tests.search_index_fixture import EXPECTED_DOCS, build_fixture_run, write_analysis
+from rapidtriage.core.timeline import run_timeline
+from tests.search_index_fixture import (
+    EXPECTED_DOCS,
+    build_fixture_run,
+    write_analysis,
+    write_kind,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -49,6 +55,54 @@ class TrackedConnection(sqlite3.Connection):
     def close(self) -> None:
         super().close()
         self.closed = True
+
+
+class TimelineSourcesTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.db = self.folder / INDEX_FILE_NAME
+
+    def build(self, kinds):
+        paths = {f"artifacts_{kind}": str(write_kind(self.folder, kind, rows)) for kind, rows in kinds.items()}
+        timeline = run_timeline(root=self.folder, artifacts_inputs=[Path(path) for path in paths.values()])
+        output = self.folder / "timeline.json"
+        output.write_text(json.dumps(timeline), encoding="utf-8")
+        build_search_index(self.folder, {"outputs": {**paths, "timeline": str(output)}})
+        return timeline["events"]
+
+    def dated(self, kind, day):
+        request = QueryRequest(f"type:{kind} time:2025-01-{day:02}")
+        page = run_query(self.db, index_meta(self.db), request, budget=Budget(5))
+        self.assertTrue(page["page"]["total_exact"])
+        return sorted(int(row["locator"].split("/")[-1]) for row in page["rows"])
+
+    def test_date_reaches_all_rows_of_a_merged_event(self) -> None:
+        stamp = "2025-01-15T05:00:00Z"
+        self.build({
+            "eventlog": [dict(artifact_type="eventlog-" + k, path="System.evtx", details=dict(record_id=14, event_id=7045, timestamp=stamp))
+                         for k in ("event", "detection")],
+            "windows-registry": [dict(artifact_type="execution-feature-usage", path="NTUSER.DAT",
+                                      details=dict(application=v, key_path="FeatureUsage", key_last_written_at=stamp)) for v in ("alpha", "beta")],
+            "browser": [dict(artifact_type="browser-bookmark", path="Bookmarks",
+                             details=dict(url="https://example.org", folder=v, timestamp=stamp, timestamp_kind="added")) for v in ("one", "two")],
+        })
+        self.assertEqual(self.dated("eventlog-event", 15), [0])
+        self.assertEqual(self.dated("eventlog-detection", 15), [1])
+        self.assertEqual(self.dated("execution-feature-usage", 15), [0, 1])
+        self.assertEqual(self.dated("browser-bookmark", 15), [0, 1])
+
+    def test_legacy_index_does_not_claim_exact_date_counts(self) -> None:
+        self.build({"browser": []})
+        meta = index_meta(self.db)
+        meta["summary"].pop("merged_timeline_sources")
+        query = "time:2025-01-15"
+        page = run_query(self.db, meta, QueryRequest(query), budget=Budget(5))
+        self.assertFalse(page["page"]["total_exact"])
+        self.assertIn("다시", " ".join(page["query"]["parsed"]["warnings"]))
+        count = run_count(self.db, meta, [{"q": query}], SearchOptions(), offset=0, budget=Budget(5))
+        self.assertFalse(count["items"][0]["count_exact"])
 
 
 class SearchIndexBuildTests(unittest.TestCase):
