@@ -457,6 +457,57 @@ class FirefoxProviderEndToEndTests(unittest.TestCase):
 
 
 class MissingVisitDictionaryTests(unittest.TestCase):
+    def test_saved_rows_without_url_or_visit_tables_still_identify_their_source(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            appdata = root / "Users/kim/AppData"
+            sqlite_file(
+                appdata / "Local/Google/Chrome/User Data/Default/History",
+                "CREATE TABLE keyword_search_terms(keyword_id INTEGER, url_id INTEGER, term TEXT);",
+                {"keyword_search_terms": [(2, 7, "retained")]},
+            )
+            sqlite_file(
+                appdata / "Roaming/Mozilla/Firefox/Profiles/a.default/places.sqlite",
+                "CREATE TABLE moz_bookmarks(id INTEGER PRIMARY KEY, type INTEGER, fk INTEGER, title TEXT);",
+                {"moz_bookmarks": [(41, 1, 7, "saved")]},
+            )
+            rows = list(WindowsBrowserArtifactsProvider().collect(root))
+        search, = details_by_type(rows, "browser-search")
+        bookmark, = details_by_type(rows, "browser-bookmark")
+        self.assertEqual((search["term"], search["url_id"], search["url"]), ("retained", 7, ""))
+        self.assertEqual((bookmark["name"], bookmark["source_row_id"], bookmark["url"]), ("saved", 41, ""))
+        self.assertEqual(len(details_by_type(rows, "browser-parse-error")), 2)
+        self.assertFalse(details_by_type(rows, "browser-visit"))
+
+    def test_zero_and_missing_references_never_borrow_a_negative_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            appdata = root / "Users/kim/AppData"
+            urls = [(-1, "https://other.example/"), (0, "https://zero.example/")]
+            sqlite_file(
+                appdata / "Local/Google/Chrome/User Data/Default/History",
+                """
+                CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT);
+                CREATE TABLE visits(id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER);
+                CREATE TABLE keyword_search_terms(keyword_id INTEGER, url_id INTEGER, term TEXT);
+                """,
+                {"urls": urls, "visits": [(1, None, 1), (2, 0, 2)], "keyword_search_terms": [(2, None, "a"), (3, 0, "b")]},
+            )
+            sqlite_file(
+                appdata / "Roaming/Mozilla/Firefox/Profiles/a.default/places.sqlite",
+                """
+                CREATE TABLE moz_places(id INTEGER PRIMARY KEY, url TEXT);
+                CREATE TABLE moz_historyvisits(id INTEGER PRIMARY KEY, place_id INTEGER, visit_date INTEGER);
+                """,
+                {"moz_places": urls, "moz_historyvisits": [(1, None, 1), (2, 0, 2)]},
+            )
+            rows = list(WindowsBrowserArtifactsProvider().collect(root))
+        for kind, copies in (("browser-visit", 2), ("browser-search", 1)):
+            self.assertCountEqual(
+                [(r["url_id"], r["url"]) for r in details_by_type(rows, kind)],
+                [(None, ""), (0, "https://zero.example/")] * copies,
+            )
+
     def test_search_terms_without_url_clock_do_not_erase_visits(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
