@@ -101,6 +101,28 @@ class ArtifactFamilyFilterTests(unittest.TestCase):
         self.assertEqual(missing["preview"], [{"artifact_type": "media-video"}])
         self.assertEqual(self.client.get(f"{self.base}/artifacts", params={"kind": "first", "limit": 1}).status_code, 404)
 
+    def test_missing_kind_header_keeps_sibling_rows_and_cannot_claim_a_total(self):
+        self.records.with_name("artifacts_first.json").unlink()
+        page = self.get_json("artifacts", {"limit": 3})
+        self.assertEqual([row["record_index"] for row in page["artifacts"]["second"]["artifacts"]], [0, 1, 2])
+        missing = page["artifacts"]["first"]
+        self.assertEqual(missing["records_status"], "missing-output")
+        self.assertIsNone(missing["record_count"])
+        self.assertTrue(missing["pagination"]["truncated"])
+        for params in ({"path_contains": "synthetic"}, {"kind": ["first", "second"], "sort": "timestamp"}):
+            with self.subTest(params=params):
+                page = self.get_json("artifacts", {**params, "limit": 3, "view": "list"})
+                self.assertEqual(page["artifacts"]["first"]["records_status"], "missing-output")
+                cross = page["cross_kind"]
+                if "sort" in params:
+                    self.assertEqual(cross["sort"]["status"], "unsupported")
+                self.assertIn(["second", 2], cross["order"])
+                self.assertEqual(cross["missing_kinds"], ["first"])
+                self.assertIsNone(cross["matched"])
+                self.assertIsNone(cross["record_count"])
+                self.assertTrue(cross["truncated"])
+        self.assertEqual(self.client.get(f"{self.base}/artifacts", params={"kind": "first"}).status_code, 404)
+
     def test_a_family_combines_with_the_date_bounds(self):
         scope = {"from": "2025-05-26", "to": "2025-05-26", "tz": "Asia/Seoul"}
         self.assertEqual(self.grid_ids(["browser-visit"], **scope), [("first", 0), ("first", 2)])

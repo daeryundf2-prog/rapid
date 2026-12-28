@@ -426,16 +426,10 @@ def artifact_kind_pages(
     locate: int | None,
 ) -> dict[str, dict[str, object]]:
     """``{kind: page}`` of the wanted kinds (none wanted: every kind), each paged on its own."""
-    payloads: dict[str, dict[str, object]] = {}
-    pages: dict[str, dict[str, object]] = {}
-    for name in sorted(outputs):
-        if not name.startswith("artifacts_"):
-            continue
-        kind = name.removeprefix("artifacts_")
-        if wanted_kinds and kind not in wanted_kinds:
-            continue
+    sources, pages = _kind_sources(store, run_id, outputs, sorted(wanted_kinds))
+    for source in sources:
+        kind, payload, path = source.kind, source.payload, source.payload_path
         try:
-            payload = payloads[kind] = store.read_output(run_id, name)
             if sort_key:
                 pages[kind] = _sorted_kind_page(
                     store,
@@ -456,7 +450,6 @@ def artifact_kind_pages(
             elif filters.selects_rows:
                 pages[kind] = _filtered_kind_page(store, run_id, kind, payload, filters, offset=offset, limit=limit)
             else:
-                path = get_output_path(store, run_id, name)
                 try:
                     pages[kind] = paginate_artifact_output(payload, payload_path=path, offset=offset, limit=limit, cursor=cursor)
                 except FileNotFoundError as exc:
@@ -475,9 +468,7 @@ def artifact_kind_pages(
             raise HTTPException(status_code=403, detail=str(exc))
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc))
-    for kind, page in pages.items():
-        if isinstance(page, dict):
-            annotate_page_counts(page, payloads[kind], filtered=filters.filtered)
+        annotate_page_counts(pages[kind], payload, filtered=filters.filtered)
     return pages
 
 
@@ -490,20 +481,39 @@ def _sort_supported(pages: Mapping[str, Mapping[str, object]]) -> bool:
     return bool(statuses) and all(status != "unsupported" for status in statuses)
 
 
-def _kind_sources(store: RunJobStore, run_id: str, outputs: Mapping[str, object], kinds: list[str]) -> list[KindSource]:
+def _kind_sources(
+    store: RunJobStore, run_id: str, outputs: Mapping[str, object], kinds: list[str]
+) -> tuple[list[KindSource], dict[str, dict[str, object]]]:
+    """Separate missing outputs from readable kinds before paging, filtering or sorting."""
+    missing: dict[str, dict[str, object]] = {}
     available = [name.removeprefix("artifacts_") for name in sorted(outputs) if name.startswith("artifacts_")]
     sources = []
     for item in [item for item in kinds if item in available] if kinds else available:
         name = f"artifacts_{item}"
         try:
-            sources.append(KindSource(item, store.read_output(run_id, name), get_output_path(store, run_id, name)))
+            sources.append(KindSource(item, store.read_output(run_id, name), store.output_path(run_id, name)))
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="처리 작업 출력을 찾을 수 없습니다") from exc
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc))
         except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc))
-    return sources
+            if len(kinds) == 1:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            # WHY: without the header even the recorded count is unknown; do not infer zero or guess a JSONL filename.
+            missing[item] = {
+                "artifacts": [], "records_status": "missing-output", "record_count": None, "matched": None,
+                "pagination": {"returned": 0, "has_more": False, "truncated": True},
+            }
+    return sources, missing
+
+
+def _include_missing_outputs(page: dict[str, object], missing: dict[str, dict[str, object]]) -> dict[str, object]:
+    if missing:
+        page["artifacts"].update(missing)
+        page["cross_kind"].update(missing_kinds=list(missing), matched=None, record_count=None, truncated=True)
+    return page
 
 
 def time_sorted_across_kinds(
@@ -522,7 +532,7 @@ def time_sorted_across_kinds(
 
     ``unreadable_rows`` counts recorded rows the files no longer give: what they held is unknown, so ``matched`` is no total.
     ``building`` pages have no rows; an ``unsupported`` sort answers in record order with the reason."""
-    sources = _kind_sources(store, run_id, outputs, kinds)
+    sources, missing = _kind_sources(store, run_id, outputs, kinds)
     try:
         state, indexes = merged_states(run_id, sources, EvidenceFileTimes.of_run(get_job(store, run_id).summary, run_id))
     except PermissionError as exc:
@@ -557,7 +567,7 @@ def time_sorted_across_kinds(
         rows, listed = merged_page(sources, indexes, merged, offset=offset, limit=limit)
         matched = len(merged[1])
     has_more = matched is not None and offset + len(listed) < matched
-    return {
+    page = {
         "artifacts": {kind: {"artifacts": rows[kind], "record_count": count} for kind, count in counts.items()},
         "cross_kind": {
             "collection": "artifacts",
@@ -576,6 +586,7 @@ def time_sorted_across_kinds(
             "sort": descriptor,
         },
     }
+    return _include_missing_outputs(page, missing)
 
 
 def _listed_records(source: KindSource, filters: ArtifactFilters, join: FlagsJoin) -> tuple[set[int] | None, int]:
@@ -643,15 +654,16 @@ def _artifacts_across_kinds(
     after: str | None,
 ) -> dict[str, object]:
     """The matches of every wanted kind paged as one collection."""
+    available, missing = _kind_sources(store, run_id, outputs, kinds)
     sources = [
         (item.kind, item.payload, item.payload_path)
-        for item in _kind_sources(store, run_id, outputs, kinds)
+        for item in available
         if _may_hold(item.payload, filters.artifact_types)
     ]
     flag_query, conditions = filters.flag_query, filters.conditions
     rows_for, recorded_for = kind_rows_for_flags(join, flag_query) if flag_query.filtered else (None, None)
     try:
-        return filter_across_kinds(
+        page = filter_across_kinds(
             sources,
             path_contains=filters.path_contains,
             artifact_types=filters.artifact_types,
@@ -671,3 +683,4 @@ def _artifacts_across_kinds(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    return _include_missing_outputs(page, missing)

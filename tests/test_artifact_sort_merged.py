@@ -99,6 +99,16 @@ class MergedSortTests(unittest.TestCase):
         self.assertEqual((first["cross_kind"]["has_more"], last["cross_kind"]["has_more"]), (True, False))
         self.assertEqual(self.subjects(last), ["b", "c", "d"])
 
+    def test_missing_header_leaves_the_readable_kind_in_time_order(self) -> None:
+        (self.run_dir / "artifacts_email.json").unlink()
+        first, last = self.page(limit=1), self.page(offset=1)
+        self.assertEqual(self.subjects(first) + self.subjects(last), ["b", "d"])
+        for page in (first, last):
+            self.assertEqual(page["cross_kind"]["missing_kinds"], ["email"])
+            self.assertIsNone(page["cross_kind"]["matched"])
+        self.assertTrue(first["cross_kind"]["has_more"])
+        self.assertFalse(last["cross_kind"]["has_more"])
+
     def test_a_kind_that_cannot_be_sorted_is_named_and_the_rows_stay_listed(self) -> None:
         body = self.page(("email", "browser"))
         self.assertEqual(body["cross_kind"]["sort"]["status"], "unsupported")
