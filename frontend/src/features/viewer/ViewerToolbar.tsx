@@ -85,7 +85,7 @@ export function ViewerToolbar({
   const [noteForm, setNoteForm] = useState<{ pin: ExpectedVersions; initial: string } | null>(null);
   const moreRef = useRef<HTMLSpanElement>(null);
   const key = target ? noteKey(target.runId, target.ref) : "";
-  const noteReason = target ? markDisabledReason(target, "relevant") : "뷰어에 표시된 행이 없습니다.";
+  const noteReason = target ? markDisabledReason(target, "relevant", row) : "뷰어에 표시된 행이 없습니다.";
 
   const { isPressed, markApplied, markCleared, unmark } = useRowVerdicts(target, row, key);
 

@@ -6,6 +6,7 @@ import { useAppStore } from "../../state/store";
 import { betweenReviewWrites, trackReviewWrite } from "../review/markVersions";
 import { COLLECTIONS } from "./columns";
 import { DataGrid } from "./DataGrid";
+import { reviewLocatorTarget, reviewTargetOf } from "./reviewActions";
 import {
   buildReviewMap,
   invalidateReviewQueries,
@@ -248,5 +249,33 @@ describe("review map overlay", () => {
     fail = false;
     fireEvent.click(retry as HTMLButtonElement);
     await waitFor(() => expect(screen.queryByTestId("grid-review-map-error")).toBeNull());
+  });
+});
+
+it("keeps board DB identity separate from its source locator and bookmark file", () => {
+  const board = (raw: Record<string, unknown>) =>
+    COLLECTIONS.review.mapRow(raw, 0, { ref: { id: "review" } });
+  const doc = board({ ...mark({ collection: "docs", target_type: "indexed_document" }), _store: "case-db" });
+  expect(reviewLocatorTarget(doc)).toEqual({ collection: "docs", kind: "", locator: "/candidates/1" });
+  expect(reviewTargetOf(doc)).toEqual({ target_type: "indexed_document", target_id: "12" });
+  const analysis = board({
+    ...mark({
+      collection: "analysis",
+      kind: "job",
+      locator: "/rows/2",
+      target_type: "analysis_row",
+      target_id: "job/2",
+    }),
+    _store: "case-db",
+  });
+  expect(reviewLocatorTarget(analysis)).toEqual({ collection: "analysis", kind: "job", locator: "/rows/2" });
+  expect(reviewTargetOf(analysis)).toEqual({ target_type: "analysis_row", target_id: "job/2" });
+  const bookmark = board({
+    reference: { command: "artifacts", pointer: "/artifacts/4", file: "artifacts_browser.json" },
+  });
+  expect(reviewTargetOf(bookmark)).toEqual({
+    collection: "artifacts",
+    kind: "browser",
+    locator: "/artifacts/4",
   });
 });

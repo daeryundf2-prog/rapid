@@ -3,6 +3,7 @@
  * same objects are registered with the command registry (palette/keymap).
  */
 
+import type { GridRow } from "../../contracts/collection";
 import { type Command, KEY_MAP } from "../../contracts/command";
 import type { MarkAction, ViewerTarget } from "../../contracts/viewer";
 import { citationDisabledReason } from "../case/caseLink";
@@ -14,6 +15,7 @@ export const NO_TARGET_REASON = "뷰어에 표시된 행이 없습니다.";
 
 export interface ViewerController {
   getTarget(): ViewerTarget | null;
+  getRow?(): GridRow | null;
   openOriginal(): Promise<void>;
   copyHash(): Promise<void>;
   copyPath(): Promise<void>;
@@ -119,7 +121,7 @@ export function buildViewerCommands(controller: ViewerController): Command[] {
       label: `표시: ${MARK_LABELS[action]}`,
       group: "review",
       icon: action === "bookmark" ? "bookmark" : "flag",
-      disabledReason: () => markDisabledReason(controller.getTarget(), action),
+      disabledReason: () => markDisabledReason(controller.getTarget(), action, controller.getRow?.()),
       run: () => controller.mark(action),
     });
   }

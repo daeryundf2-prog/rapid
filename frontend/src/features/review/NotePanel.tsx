@@ -19,7 +19,7 @@ import {
   applyNote,
   pinExpected,
   ReviewConflictError,
-  reviewLocatorTarget,
+  reviewTargetOf,
   storeNotice,
 } from "../grid/reviewActions";
 import { noteKey, setSessionNote } from "../grid/sessionNotes";
@@ -110,7 +110,7 @@ export function NotePanel({ target, onClose }: { target: NotePanelTarget; onClos
   const { runId, row } = target;
   const { timezone } = useTimezone();
   const queryClient = useQueryClient();
-  const locator = reviewLocatorTarget(row);
+  const locator = reviewTargetOf(row);
   const history = useQuery({
     queryKey: ["review-history", runId, row.rowKey],
     queryFn: ({ signal }) =>
