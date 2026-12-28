@@ -76,6 +76,14 @@ def find_later_renames(path: Path, start: int) -> LaterRenames:
     opened: OrderedDict[bytes, tuple[int, bytes]] = OrderedDict()
     try:
         with collection_index.open_content(path) as journal:
+            # Rebuild pending OLD records across the scan boundary. Completed prefix pairs
+            # are already listed by the caller and must not consume the tail quota.
+            if start:
+                offset = max(0, start - NATIVE_SCAN_LIMIT)
+                journal.seek(offset)
+                prefix = journal.read(start - offset)
+                phase = _record_phase(prefix, offset) or 0
+                _walk(prefix, offset, opened, deque(maxlen=0), LaterRenames(), reserve=0, phase=phase)
             journal.seek(start)
             base, blob, phase = start, b"", None
             while chunk := journal.read(NATIVE_SCAN_LIMIT):
@@ -89,6 +97,8 @@ def find_later_renames(path: Path, start: int) -> LaterRenames:
         result.error = str(exc)
     for pair in kept:
         for record in pair:
+            if record[0] < start:
+                continue
             parsed = _parsed(*record)
             if parsed:
                 result.listed.append(parsed)
