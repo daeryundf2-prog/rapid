@@ -310,3 +310,45 @@ class ExportRegressionTests(unittest.TestCase):
             props={(0x007D, STRING): "Date: Mon, 05 Jan 2026 00:00:00 +0000\r\n"}
         )
         self.assertEqual(msg["Date"].datetime.minute, 0)
+
+    def phone(self):
+        from rapidtriage.artifacts.windows.phone_link import WindowsPhoneLinkProvider
+
+        root = self.root
+        base = (
+            root
+            / "AppData/Local/Packages/Microsoft.YourPhone_8wekyb3d8bbwe/LocalCache/Indexed/test/System/Database"
+        )
+        base.mkdir(parents=True)
+        c = sqlite3.connect(base / "phone.db")
+        c.executescript("""
+        create table conversation(id,recipient_list);
+        insert into conversation values(1,'Bo,Yu');
+        create table message(id,thread_id,address,type,body,timestamp,date,read);
+        insert into message values(1,1,null,1,'who?',1750000000,null,1),
+        (2,1,'Bo',3,'draft',0,1750000001000,0),
+        (3,1,'Yu',2,'ok',1750000002,null,1),
+        (4,1,'Bo',1,'hi',1750000003,null,'true');
+        create table mms(id,msg_box,date);
+        insert into mms values(5,1,1750000004);
+        create table mms_part(mid,ct,name,text);
+        insert into mms_part values(5,'text/plain','list.txt',null),(5,'image/png','map.png',null);
+        create table contact(id,name,number,email);
+        insert into contact values(6,'Bo','5550001','bo@example.test');
+        create table photo(id,name,date_taken);
+        insert into photo values(7,'park.jpg',1750000005000);
+        create table call_history(number,type,start_time,duration);
+        insert into call_history values('5550001',3,1750000006,0);
+        """)
+        c.close()
+        return {
+            r.details.get("message_id", r.artifact_type): r.details
+            for r in WindowsPhoneLinkProvider().collect(root)
+        }
+
+    def test_phone_link_counterpart_is_not_sender(self):
+        rows = self.phone()
+        self.assertEqual(
+            [rows[key]["sender"] for key in ("1", "2", "4")], ["", "", "Bo"]
+        )
+        self.assertEqual(rows["1"]["conversation_title"], "Bo,Yu")

@@ -43,7 +43,7 @@ from .._coverage import isolated_rows
 from .common import collect_user_homes, open_sqlite_snapshot
 
 PARSER = "windows-phone-link"
-PARSER_VERSION = "windows-phone-link-v1"
+PARSER_VERSION = "windows-phone-link-v2"
 SQLITE_HEADER = b"SQLite format 3\x00"
 PACKAGE_DIRS = ("Microsoft.YourPhone_8wekyb3d8bbwe",)
 MAX_DB_BYTES = 512 * 1024 * 1024
@@ -69,7 +69,7 @@ PHOTO_TABLES = frozenset({"photo", "photos", "media", "mediaitem", "media_item"}
 
 TIME_ALIASES = ("timestamp", "date", "time", "datetime", "sent_time", "received_time", "last_updated_time", "creation_time")
 BODY_ALIASES = ("body", "text", "message_body", "content", "subject")
-FROM_ALIASES = ("from_address", "address", "sender", "from", "sender_address")
+FROM_ALIASES = ("from_address", "sender", "from", "sender_address")
 TO_ALIASES = ("recipient_list", "recipients", "to", "to_address")
 TYPE_ALIASES = ("type", "msg_box", "message_type", "box", "direction")
 THREAD_ALIASES = ("thread_id", "conversation_id", "threadid")
@@ -447,7 +447,8 @@ class WindowsPhoneLinkProvider:
             _tk, thread = _pick(row, THREAD_ALIASES)
             _fk, sender = _pick(row, FROM_ALIASES)
             _rk, recipients = _pick(row, TO_ALIASES)
-            counterpart = _text(recipients) or (threads.get(str(thread), "") if thread is not None else "") or _text(sender)
+            _ak, address = _pick(row, ("address",))
+            counterpart = _text(recipients) or (threads.get(str(thread), "") if thread is not None else "") or _text(address) or _text(sender)
             _sk, status = _pick(row, STATUS_ALIASES)
             _rd, read = _pick(row, READ_ALIASES)
             details = {
@@ -458,7 +459,7 @@ class WindowsPhoneLinkProvider:
                 "thread_id": _text(thread, 120),
                 "conversation_title": threads.get(str(thread), "") if thread is not None else "",
                 "counterpart": counterpart,
-                "sender": "" if direction == "outgoing" else (_text(sender) or counterpart),
+                "sender": _text(sender) or (_text(address) if direction == "incoming" else ""),
                 "recipient": counterpart if direction == "outgoing" else "",
                 "direction": direction,
                 "direction_ko": direction_ko,
