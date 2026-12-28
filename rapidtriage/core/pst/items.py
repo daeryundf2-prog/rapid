@@ -7,6 +7,7 @@ import re
 import uuid
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from email.headerregistry import Address
 from functools import cached_property
 from typing import Protocol
 
@@ -61,6 +62,18 @@ _FLAG_RENDERED_IN_BODY = 0x4
 _SMTP_SHAPE = re.compile(r"[^\s<>@]+@[^\s<>@]+")
 
 
+def display_address(name: str, address: str) -> str:
+    if not name or not address or name == address:
+        return address or name
+    local, separator, domain = address.rpartition("@")
+    if separator and local and domain:
+        try:
+            return str(Address(display_name=name, username=local, domain=domain))
+        except ValueError:
+            pass
+    return f"{name} <{address}>"
+
+
 @dataclass(frozen=True)
 class Recipient:
     kind: str
@@ -74,7 +87,7 @@ class Recipient:
 
     def __str__(self) -> str:
         address = self.best_address
-        return f"{self.name} <{address}>" if self.name and address and self.name != address else address or self.name
+        return display_address(self.name, address)
 
 
 class StoredData(Protocol):

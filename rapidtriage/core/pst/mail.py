@@ -30,7 +30,7 @@ def header_text(headers: EmailMessage, name: str) -> str:
 
 
 def _address(name: str, address: str) -> str:
-    return f"{name} <{address}>" if name and address and name != address else address or name
+    return props.display_address(name, address)
 
 
 @dataclass(frozen=True)

@@ -251,3 +251,35 @@ class ExportRegressionTests(unittest.TestCase):
 
     def test_firefox_start_before_completion(self):
         self.assertEqual(self.firefox()["timestamp"], "2025-06-15T15:06:40+00:00")
+
+    def pst(self, **kw):
+        import io
+
+        from rapidtriage.core.pst.mail import to_message
+        from rapidtriage.core.pst.store import PstStore
+        from tests.pst_builder import PLAIN, PstBuilder, mail
+
+        builder = PstBuilder(crypt=PLAIN)
+        builder.message(builder.folder("Inbox"), mail("Tea", **kw))
+        data = builder.build()
+        store = PstStore(io.BytesIO(data), len(data))
+        item = store.item(next(iter(store.entries())).nid)
+        return item, to_message(item, attachment_limit=100)
+
+    def test_pst_comma_in_recipient(self):
+
+        from email.parser import BytesParser
+        from email.policy import default
+
+        _, msg = self.pst(
+            recipients=[{0x0C15: 1, 0x3001: "Kim, Bo", 0x3003: "bo@example.test"}]
+        )
+        self.assertEqual(
+            [
+                (a.display_name, a.addr_spec)
+                for a in BytesParser(policy=default)
+                .parsebytes(msg.as_bytes())["To"]
+                .addresses
+            ],
+            [("Kim, Bo", "bo@example.test")],
+        )
