@@ -4,6 +4,7 @@
  * wrapped and the UI simply shows nothing to recall.
  */
 
+import { hasRecordFields, RECORD_FIELD_KEYS, type RecordFieldFilters } from "../../contracts/collection";
 import { normalizeContent, normalizeHours, normalizeWeekdays, parseGeo } from "./conditionValues";
 import { EMPTY_FILTERS, type FilterState, filtersEqual } from "./filterModel";
 
@@ -79,6 +80,12 @@ export function normalizeFilters(raw: unknown): FilterState {
       typeof c.op === "string" &&
       typeof c.value === "string",
   );
+  const fields: RecordFieldFilters = {};
+  if (isRecordValue(src.fields))
+    for (const key of RECORD_FIELD_KEYS) {
+      const values = stringList(src.fields[key]);
+      if (values.length) fields[key] = values;
+    }
   const grade =
     src.flagGrade === "A" || src.flagGrade === "B" || src.flagGrade === "C" ? src.flagGrade : undefined;
   const flags = stringList(src.flags);
@@ -99,6 +106,7 @@ export function normalizeFilters(raw: unknown): FilterState {
     path: text(src.path) ?? "",
     ...(src.notes === true ? { notes: true } : {}),
     columns,
+    ...(hasRecordFields(fields) ? { fields } : {}),
     ...(flags.length ? { flags } : {}),
     ...(grade ? { flagGrade: grade } : {}),
     // Row conditions (r4 §2.3): saved condition sets carry them too.
