@@ -480,7 +480,7 @@ class WindowsPhoneLinkProvider:
                 "attachments": attachments,
                 "attachment_count": len(attachments),
                 "status": _text(status, 60),
-                "read_state": "" if read is None else ("읽음" if _int(read) else "읽지 않음"),
+                "read_state": {"1": "읽음", "true": "읽음", "0": "읽지 않음", "false": "읽지 않음"}.get(_text(read).casefold(), ""),
                 "timestamp": iso,
                 "timestamp_kind": "message" if iso else "",
                 "timestamp_source": f"column:{time_key}" if iso else ("unparsed:" + time_key if time_key else "none"),

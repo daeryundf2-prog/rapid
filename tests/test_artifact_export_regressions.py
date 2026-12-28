@@ -789,3 +789,6 @@ class ExportRegressionTests(unittest.TestCase):
 
     def test_phone_link_time_fallback(self):
         self.assertEqual(self.phone()["2"]["timestamp"], "2025-06-15T15:06:41+00:00")
+
+    def test_read_flag(self):
+        self.assertEqual(self.phone()["4"]["read_state"], "읽음")
