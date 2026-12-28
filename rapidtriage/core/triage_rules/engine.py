@@ -580,9 +580,6 @@ def run_triage_flags(
                     progress.rows(source.kind, count)
                 if row is None:
                     unread += 1
-                    failed = True
-                    error = errors.setdefault(f"source:{source.kind}", {"count": 0, "message": f"읽기 실패: 행 {index}"})
-                    error["count"] = int(error["count"]) + 1
                     continue
                 count += 1
                 view = RowView(
