@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GridRow } from "../../contracts/collection";
 import { COLLECTIONS } from "./columns";
 import { applyNote, resetCaseDbHandles } from "./reviewActions";
+import { getSessionNote, noteKey, setSessionNote } from "./sessionNotes";
 import { installFetch, jsonResponse } from "./testSupport";
 
 afterEach(() => {
@@ -64,4 +65,16 @@ describe("applyNote", () => {
   it("rejects an empty note", async () => {
     await expect(applyNote("r1", [fileRow(1)], "   ")).rejects.toThrow();
   });
+});
+
+it("uses a session draft only until a row catches up, including a cleared note", () => {
+  const row = fileRow(0);
+  const key = noteKey("fresh", row.ref);
+  row.fields.markVersion = 3;
+  setSessionNote(key, "old");
+  expect(getSessionNote(key, row)).toBeUndefined();
+  setSessionNote(key, "new", 4);
+  expect(getSessionNote(key, row)).toBe("new");
+  row.fields.markVersion = 4;
+  expect(getSessionNote(key, row)).toBeUndefined();
 });

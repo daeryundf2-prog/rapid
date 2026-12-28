@@ -22,7 +22,7 @@ import {
   reviewTargetOf,
   storeNotice,
 } from "../grid/reviewActions";
-import { noteKey, setSessionNote } from "../grid/sessionNotes";
+import { noteKey, sessionDraft, setSessionNote } from "../grid/sessionNotes";
 import { currentReviewer, DEFAULT_REVIEWER, reviewerLabel, setReviewer, undoText } from "./author";
 import type { NotePanelTarget } from "./uiStore";
 import "./review.css";
@@ -127,16 +127,19 @@ export function NotePanel({ target, onClose }: { target: NotePanelTarget; onClos
   const unknown = row.fields.reviewUnknown === true;
   const latest = entries[0];
   const pending = unknown && (!history.data || history.isFetching || !!history.error);
-  const current = unknown
-    ? (latest?.note_after ?? "")
-    : typeof row.fields.note === "string"
-      ? row.fields.note
-      : (lastNote?.note_after ?? "");
+  const [cached] = useState(() => (unknown ? undefined : sessionDraft(noteKey(runId, row.ref), row)));
+  const current =
+    cached?.text ??
+    (unknown
+      ? (latest?.note_after ?? "")
+      : typeof row.fields.note === "string"
+        ? row.fields.note
+        : (lastNote?.note_after ?? ""));
   const [draft, setDraft] = useState<string | null>(null);
   const text = draft ?? current;
   // The mark version this panel shows, pinned when it opened (P1-1): a background review-map reload
   // must not make another examiner's newer note the one this save expects.
-  const [pin, setPin] = useState(() => pinExpected(runId, [row]));
+  const [pin, setPin] = useState(() => (cached ? [cached.version] : pinExpected(runId, [row])));
   const [author, setAuthor] = useState(() =>
     currentReviewer() === DEFAULT_REVIEWER ? "" : currentReviewer(),
   );
@@ -149,14 +152,15 @@ export function NotePanel({ target, onClose }: { target: NotePanelTarget; onClos
     setBusy(true);
     setError(null);
     if (author.trim()) setReviewer(author);
-    const saved = async (notice: string) => {
+    const saved = async (notice: string, version?: number) => {
       setAuthor(currentReviewer() === DEFAULT_REVIEWER ? "" : currentReviewer());
-      setSessionNote(noteKey(runId, row.ref), text.trim());
+      setSessionNote(noteKey(runId, row.ref), text.trim(), version);
       announce(`메모를 저장했습니다 (작성자 ${reviewerLabel(currentReviewer())}).${notice}`);
       await queryClient.invalidateQueries({ queryKey: ["review-history", runId, row.rowKey] });
     };
     try {
-      await saved(storeNotice(await applyNote(runId, [row], text, { expected: pin })));
+      const answer = await applyNote(runId, [row], text, { expected: pin });
+      await saved(storeNotice(answer), answer.versions?.[0]);
     } catch (failure) {
       if (failure instanceof ReviewConflictError) {
         // The conflict prompt decides: "내 판정으로" saved this note; "그대로 두기" keeps the text
