@@ -281,11 +281,12 @@ def collect_defender_support(root: Path) -> Iterable[ArtifactRecord]:
         # Every line is counted: the summary counts cover the whole log. Only the
         # quoted excerpt list is bounded, and that bound is stated in the row.
         lines = read_lines(path, limit=None)
-        all_interesting = [
-            line
-            for line in lines
+        entries = [
+            (i, line)
+            for i, line in enumerate(lines, 1)
             if any(token in line.lower() for token in ("threat", "malware", "quarantine", "exclusion", "remediation"))
         ]
+        all_interesting = [line for _, line in entries]
         interesting = all_interesting[:DEFENDER_INTERESTING_EXCERPT_LIMIT]
         stat_result = path.stat()
         source_hashes = {"sha256": compute_sha256(path)}
@@ -310,6 +311,7 @@ def collect_defender_support(root: Path) -> Iterable[ArtifactRecord]:
                 "entry_count": len(lines),
                 "interesting_entry_count": len(all_interesting),
                 "interesting_entries": interesting,
+                "interesting_line_numbers": [i for i, _ in entries[:len(interesting)]],
                 "interesting_entries_limit": DEFENDER_INTERESTING_EXCERPT_LIMIT,
                 "interesting_entries_truncated": len(all_interesting) > len(interesting),
                 "coverage_status": "defender-mplog-triage",
@@ -327,8 +329,8 @@ def collect_defender_support(root: Path) -> Iterable[ArtifactRecord]:
                 "commercial_grade_ready": False,
                 "commercial_grade_blockers": SYSTEM_REPORT_GRADE_BLOCKERS,
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp_source": "defender_support_log_modified_at",
+                "timestamp": "",
+                "timestamp_source": "",
                 "source_hashes": source_hashes,
                 "raw_preview": "\n".join(lines[:5]),
             }),

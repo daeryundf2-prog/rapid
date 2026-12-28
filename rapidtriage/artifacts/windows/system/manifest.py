@@ -420,6 +420,8 @@ def system_field_citations(
                             "field": field,
                             "value": citation_value,
                             "value_index": index,
+                            **({"line_number": details["interesting_line_numbers"][index]}
+                               if field == "interesting_entries" and index < len(details.get("interesting_line_numbers") or []) else {}),
                             **({"line_number": item["line_number"]} if isinstance(item, Mapping) and "line_number" in item else {}),
                             "structure": system_field_structure(artifact_family, field),
                             "reportability": "source-context-candidate",

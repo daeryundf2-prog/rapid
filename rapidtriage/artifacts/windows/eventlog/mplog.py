@@ -21,12 +21,15 @@ from .values import event_record, resolved_path_text
 def candidate_mplog_paths(root: Path) -> Iterable[Path]:
     # WHY: Support/MPLog-*.log carries scan/detection/exclusion evidence even without winevt presence.
     for path in sorted_evidence_files(root):
+        if path.parent.name.casefold() != "support" or path.parent.parent.name.casefold() != "windows defender":
+            continue
         if path.suffix.lower() == ".log" and MPLOG_FILENAME_RE.match(path.name):
             yield path
 
 
 def mplog_event_kind(body: str) -> str:
-    lowered = body.lower()
+    match = MPLOG_PATH_RE.search(body)
+    lowered = (body[:match.start()] if match else body).lower()
     if "exclusion" in lowered:
         return "exclusion"
     if "process image" in lowered or "image path" in lowered:
@@ -40,7 +43,12 @@ def mplog_event_kind(body: str) -> str:
 
 def mplog_path_from_body(body: str) -> str:
     match = MPLOG_PATH_RE.search(body)
-    return match.group(0).rstrip() if match else ""
+    if not match:
+        return ""
+    text = match.group(0)
+    if match.start() and body[match.start() - 1] == '"':
+        text = text.partition('"')[0]
+    return text.rstrip()
 
 
 def decode_mplog_text(data: bytes) -> tuple[str, str, list[str]]:
