@@ -15934,7 +15934,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-reg-export",
-            "parser_version": "registry-native-walk-v17",
+            "parser_version": "registry-native-walk-v18",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/NTUSER-shellbags.reg",
@@ -16001,7 +16001,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-reg-export",
-            "parser_version": "registry-native-walk-v17",
+            "parser_version": "registry-native-walk-v18",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/config/rdp.reg",
@@ -16066,7 +16066,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-reg-export",
-            "parser_version": "registry-native-walk-v17",
+            "parser_version": "registry-native-walk-v18",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/config/software.reg",
@@ -16143,7 +16143,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-summary",
-            "parser_version": "registry-native-walk-v17",
+            "parser_version": "registry-native-walk-v18",
             "coverage_status": "summarized",
             "reportability": "triage",
             "source_path": "<ROOT>",
@@ -16412,7 +16412,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-reg-export",
-            "parser_version": "registry-native-walk-v17",
+            "parser_version": "registry-native-walk-v18",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/config/software.reg",
@@ -16482,7 +16482,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-user-hive-activity",
-            "parser_version": "registry-native-walk-v17",
+            "parser_version": "registry-native-walk-v18",
             "coverage_status": "mapped-reg-export",
             "reportability": "review",
             "source_path": "<ROOT>/Users/alice/NTUSER-shellbags.reg",
@@ -16741,7 +16741,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-user-hive-activity",
-            "parser_version": "registry-native-walk-v17",
+            "parser_version": "registry-native-walk-v18",
             "coverage_status": "mapped-reg-export",
             "reportability": "review",
             "source_path": "<ROOT>/Windows/System32/config/software.reg",
@@ -27955,7 +27955,7 @@
           "supported": true,
           "details": {
             "parser": "windows-shellbags-reg-export",
-            "parser_version": "registry-native-walk-v17",
+            "parser_version": "registry-native-walk-v18",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/NTUSER-shellbags.reg",

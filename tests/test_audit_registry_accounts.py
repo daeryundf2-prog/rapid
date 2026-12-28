@@ -830,6 +830,21 @@ class ProfileHiveTests(CollectorTestCase):
         self.assertEqual(context.user_sid_for_hive(self.root / "Users/Lab/NTUSER.DAT"), ("S-1-5-21-1-2-3-1001", "software-profilelist"))
         self.assertEqual(context.user_sid_for_hive(self.root / "Users/Other/NTUSER.DAT"), ("", ""))
 
+    def test_profile_list_requires_a_unique_matching_directory(self) -> None:
+        from rapidtriage.artifacts.windows.registry import RegistryCollectionContext
+
+        software = Key("ROOT")
+        profiles = software.path(r"Microsoft\Windows NT\CurrentVersion\ProfileList")
+        paths = (r"C:\Profiles\Lee", r"C:\Users\Kim", r"%SystemDrive%\Users\KIM", "D:/USERS/Park/")
+        for rid, path in enumerate(paths, 1001):
+            profiles.path(f"S-1-5-21-1-2-3-{rid}").value("ProfileImagePath", REG_SZ, sz(path))
+        write_hive(self.root, "Windows/System32/config/SOFTWARE", HiveWriter().build(software))
+        context = RegistryCollectionContext(self.root)
+        self.assertEqual(context.user_sid_for_hive(self.root / "Users/Lee/NTUSER.DAT"), ("", ""))
+        self.assertEqual(context.user_sid_for_hive(self.root / "Users/Kim/NTUSER.DAT"), ("", ""))
+        classes = self.root / "Users/park/AppData/Local/Microsoft/Windows/UsrClass.dat"
+        self.assertEqual(context.user_sid_for_hive(classes), ("S-1-5-21-1-2-3-1004", "software-profilelist"))
+
     def test_sid_comes_from_the_profile_list_of_a_real_size_hive(self) -> None:
         """ProfileList\\<SID>\\ProfileImagePath of the SOFTWARE hive; that hive is tens of megabytes on any system."""
         from rapidtriage.artifacts.windows.system.profile_attribution import (
