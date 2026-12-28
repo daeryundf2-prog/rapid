@@ -173,6 +173,11 @@ class OutputTests(unittest.TestCase):
         self.assertIsNotNone(ticks)
         self.assertEqual(ticks, as_utc_ticks(sort_value(reference, "timestamp")))
 
+    def test_only_list_filters_are_repeatable(self):
+        with self.client() as client:
+            self.assertEqual(client.get("/api/runs/x/docs", params={"q": ["memo", "copy"]}).status_code, 422)
+            self.assertEqual(client.get("/api/runs/x/docs", params={"kind": ["pdf", "txt"]}).status_code, 200)
+
     def test_inventory_citation_and_key_times(self):
         from rapidtriage.core.timeline import run_timeline
         from tests.search_index_fixture import write_kind
