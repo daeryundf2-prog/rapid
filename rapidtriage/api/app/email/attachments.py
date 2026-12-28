@@ -65,7 +65,7 @@ def email_attachment_package_profile(
         "commercial_gap_ids": [VIEWER_WORKFLOW_GAP_IDS["email"]],
         "endpoint": "/api/runs/{run_id}/source-email-attachment",
         "attachment_count": len(links),
-        "links": links[:50],
+        "links": links,
         "max_inline_content_bytes": EMAIL_ATTACHMENT_EXPORT_MAX_BYTES,
         "supports_hash_inventory": True,
         "supports_bounded_content_export": True,

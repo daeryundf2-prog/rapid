@@ -19,9 +19,9 @@ from ....artifacts.email import (
     message_body_parts,
     unknown_body_charsets,
 )
-from ....artifacts.email.message_parts import attachment_parts
+from ....artifacts.email.message_parts import attachment_limit_fields, attachment_parts
 from ....core.docs import redact_document_text
-from ....core.mail_decoding import MAIL_POLICY, parse_mail, parse_mail_date, part_text
+from ....core.mail_decoding import parse_mail, parse_mail_date, part_text
 from ..constants import (
     EMAIL_ATTACHMENT_EXPORT_MAX_BYTES,
     EMAIL_BODY_PREVIEW_CHARS,
@@ -74,22 +74,19 @@ def parse_mbox_messages_with_diagnostics(source_path: Path) -> tuple[list[EmailS
     raw, diagnostics = read_bounded_email_bytes(source_path)
     messages: list[EmailSource] = []
     message_size_truncated_count = 0
-    for record in MboxReader(io.BytesIO(raw), message_limit=EMAIL_PREVIEW_MESSAGE_LIMIT):
-        parse_chunk = record.raw
+    reader = MboxReader(io.BytesIO(raw), message_limit=EMAIL_PREVIEW_MESSAGE_LIMIT, max_bytes=EMAIL_PREVIEW_MESSAGE_MAX_BYTES)
+    for record in reader:
         # WHY: read_bounded_email_bytes stops at EMAIL_PREVIEW_MAX_BYTES, so the last message of a longer file is cut.
         cut = record.truncated or (bool(diagnostics["source_truncated"]) and record.offset + record.size == len(raw))
-        if len(parse_chunk) > EMAIL_PREVIEW_MESSAGE_MAX_BYTES:
-            parse_chunk = parse_chunk[:EMAIL_PREVIEW_MESSAGE_MAX_BYTES]
+        if record.truncated:
             message_size_truncated_count += 1
-            cut = True
-        messages.append(EmailSource(email.message_from_bytes(parse_chunk, policy=MAIL_POLICY), parse_chunk, record.offset, cut))
-        if len(messages) >= EMAIL_PREVIEW_MESSAGE_LIMIT:
-            break
+        message, start = parse_mail(record.raw)
+        messages.append(EmailSource(message, record.raw[start:], record.offset + start, cut))
     diagnostics.update(
         {
             "parse_mode": "bounded-mbox",
             "message_limit": EMAIL_PREVIEW_MESSAGE_LIMIT,
-            "message_limit_reached": len(messages) >= EMAIL_PREVIEW_MESSAGE_LIMIT,
+            "message_limit_reached": reader.total > reader.read,
             "max_message_bytes": EMAIL_PREVIEW_MESSAGE_MAX_BYTES,
             "message_size_truncated_count": message_size_truncated_count,
             "parsed_message_count": len(messages),
@@ -224,6 +221,7 @@ def summarize_email_message(source: EmailSource, index: int, *, source_path: Pat
         "references": str(message.get("references") or ""),
         "attachments": attachments,
         "attachment_count": len(attachments),
+        **attachment_limit_fields(message, attachments),
         "body_preview": body[:EMAIL_BODY_PREVIEW_CHARS],
         "body_truncated": len(body) > EMAIL_BODY_PREVIEW_CHARS,
         **unknown_body_charsets(message),
