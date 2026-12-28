@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import re
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -372,10 +373,16 @@ class RapidTriageCaseExportTests(unittest.TestCase):
                 export_case_uco_jsonld(database, case_id="CASE-MISSING")
 
     def test_both_exports_preserve_database_and_sidecars(self) -> None:
+        def stored(path: Path) -> list[str]:
+            # WHY: closing a connection can move SQLite log pages into the file, so its bytes may change with the same rows.
+            with contextlib.closing(sqlite3.connect(path)) as connection:
+                return list(connection.iterdump())
+
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "case.db"
             _build_case_db(db)
-            before = db.read_bytes()
+            before = stored(db)
+            self.assertTrue(any("CASE-UCO-1" in line for line in before))
             alias = db.with_name("alias")
             alias.hardlink_to(db)
             for command in ("case-export-uco", "case-db-report", "case-search", "cross-case-correlate"):
@@ -385,7 +392,7 @@ class RapidTriageCaseExportTests(unittest.TestCase):
                             words = ["-k", "x"] if command == "case-search" else [str(db)] if command == "cross-case-correlate" else []
                             main([command, str(db), *words, "--case-id", "CASE-UCO-1", "--output", str(target)])
                         self.assertIn("사건 DB", errors.getvalue())
-                        self.assertEqual(db.read_bytes(), before)
+                        self.assertEqual(stored(db), before)
 
     def test_receipt_collision_checked_before_writing_document(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
