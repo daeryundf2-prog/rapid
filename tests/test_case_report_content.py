@@ -87,6 +87,19 @@ def body(text: str) -> str:
     return text.partition("\n")[2].partition("\n## 부록 1.")[0]
 
 
+class SubmissionScopeTests(unittest.TestCase):
+    def test_appendix_uses_the_same_selection_as_the_report(self) -> None:
+        for command in ("indicators", "compare"):
+            public = item("public.txt", "", reference={"command": command}, note="ExternalNote")
+            private = item("private.txt", "", reference={"command": command}, note="InternalNote", review={"include_in_report": False})
+            for template in TEMPLATES:
+                text = report(public, case={"bookmarks": [private, public]}, template=template)
+                self.assertNotIn("InternalNote", text)
+                self.assertNotIn("private.txt", text)
+                if template != "hash-only":
+                    self.assertIn("ExternalNote", text.split("### 검토한 지표와 파일 비교")[1])
+
+
 class CoverTests(unittest.TestCase):
     def test_an_empty_field_is_a_line_to_fill_in_and_never_a_name_the_tool_made_up(self) -> None:
         text = report(case={"case_id": "rapidtriage-case", "title": "rapidtriage run out"}, investigator="local-user")
