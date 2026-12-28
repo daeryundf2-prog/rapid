@@ -7,6 +7,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterator, Mapping
 
+from ..filetime import iso_offset_seconds
 from ..image_color import colors_agree, parse_color_signature
 from .base import (
     FlagContext,
@@ -338,6 +339,24 @@ class LivePhotoOrphan(Rule):
         return RuleResult(evidence(file=base_name(row.path())), note="짝 MOV 없음(메신저 전송 시 분리될 수 있음)")
 
 
+def _metadata_instant(row: RowView, key: str, local: dt.datetime) -> dt.datetime | None:
+    raw = row.text(key, "xmp_createdate") if key == "xmp_create_date" else row.text(key)
+    try:
+        explicit = dt.datetime.fromisoformat(raw[:10].replace(":", "-") + raw[10:])
+    except ValueError:
+        explicit = local
+    if explicit.tzinfo is not None:
+        return explicit
+    offset = capture_offset(row) if key == "exif_datetime_original" else None
+    zone = row.text("exif_offset_time_digitized", "offset_time_digitized") if key == "exif_datetime_digitized" else ""
+    zone = zone or row.time_zone(key)
+    if offset is None and (seconds := iso_offset_seconds(zone)) is not None:
+        offset = dt.timedelta(seconds=seconds)
+    if offset is not None and abs(offset) < dt.timedelta(days=1):
+        return local.replace(tzinfo=dt.timezone(offset))
+    return None
+
+
 @register("media.metadata_conflict")
 class MetadataConflict(Rule):
     """EXIF DateTimeOriginal / DateTimeDigitized / XMP CreateDate / IPTC dates disagree by more than ``tolerance_minutes``.
@@ -363,7 +382,13 @@ class MetadataConflict(Rule):
                 present[key] = day
         if len(present) < 2:
             return None
-        spread = (max(present.values()) - min(present.values())).total_seconds()
+        # Compare known instants with each other, keeping the original wall
+        # readings for pairs whose offsets are unknown or date-only.
+        instants = {key: _metadata_instant(row, key, value) for key, value in present.items() if values[key] is not None}
+        spread = max(
+            abs((instants[a] - instants[b] if instants.get(a) and instants.get(b) else present[a] - present[b]).total_seconds())
+            for a in present for b in present if a != b
+        )
         if spread <= float(self.param("tolerance_minutes", 1)) * 60:
             return None
-        return RuleResult(evidence(**{key: value.isoformat() for key, value in present.items()}, spread_seconds=int(spread)))
+        return RuleResult(evidence(**{key: (instants.get(key) or value).isoformat() for key, value in present.items()}, spread_seconds=int(spread)))

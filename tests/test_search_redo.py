@@ -264,3 +264,9 @@ class OutputTests(unittest.TestCase):
             operation="upload", client="sync", account="a", file_path=key, size=size, timestamp=f"2025-01-01T{at}:00Z"))
             for at, key, size in (("09:00", "a", 600000000), ("09:55", "a", 100), ("10:05", "b", 100))]
         self.assertNotIn("cloud.bulk_upload", self.flags("cloud-sync", rows)["by_rule"])
+
+    def test_exif_and_xmp_same_instant(self):
+        rows = [dict(artifact_type="media-image", details=dict(
+            exif_datetime_original="2025:01:01 09:00:00", exif_offset_time_original="+09:00",
+            xmp_create_date="2025-01-01T00:00:00Z"))]
+        self.assertNotIn("media.metadata_conflict", self.flags("media-image", rows)["by_rule"])
