@@ -287,12 +287,15 @@ def extract_document_body(path: str, kind: str) -> tuple[str, bool] | None:
     """Fallback without a case DB: re-extract the text (bounded); ``(body, cut)``."""
     try:
         source = Path(path)
-        from ..docs import extract_text
+        from ..docs import extract_document_text, extract_text
         from ..docs.archive_members import split_member_path
 
         if split_member_path(path) is None and (not source.is_file() or source.stat().st_size > DOC_BODY_MAX_FILE_BYTES):
             return None
-        text = extract_text(source, kind, max_input_bytes=DOC_BODY_MAX_FILE_BYTES)
+        if split_member_path(path):
+            text = extract_document_text(path, kind, max_input_bytes=DOC_BODY_MAX_FILE_BYTES).text
+        else:
+            text = extract_text(source, kind, max_input_bytes=DOC_BODY_MAX_FILE_BYTES)
         return text[:DOCUMENT_TEXT_MAX_CHARS], len(text) > DOCUMENT_TEXT_MAX_CHARS
     except Exception:  # extraction failures never stop the build
         return None

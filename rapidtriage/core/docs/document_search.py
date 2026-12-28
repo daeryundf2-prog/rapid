@@ -217,7 +217,7 @@ def _member_candidates(
     """The items of a mailbox inside a ZIP file; the member itself when it is another document or cannot be read."""
     if f".{member.kind}" in MAILBOX_SUFFIXES and member.size:
         unreadable = mailbox_scan.unreadable_count
-        yield from mailbox_scan.candidates(Path(member.path), archives.mailboxes)
+        yield from mailbox_scan.candidates(member.path, archives.mailboxes)
         if mailbox_scan.unreadable_count == unreadable:
             return
     yield member
@@ -255,7 +255,7 @@ def _extract_candidate_text(candidate: DocumentCandidate, archives: ContainerDoc
             return DocumentText("", status=candidate.text_status, reason=candidate.text_reason), "", None
         if candidate.text_status == "error":
             raise collection_index.ChangedDuringCollectionError(path)
-        return extract_document_text(path, candidate.kind, archives=archives), "", None
+        return extract_document_text(candidate.path, candidate.kind, archives=archives, zip_index=getattr(candidate, "zip_index", None)), "", None
     except TextExtractionTooLarge as exc:
         return (
             DocumentText("", status="too-large", reason=f"{exc}"),

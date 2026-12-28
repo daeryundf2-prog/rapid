@@ -46,7 +46,7 @@ def split_member_path(path: Path | str) -> tuple[Path, str] | None:
     match = _MEMBER_PATH.fullmatch(str(path))
     if match is None or isinstance(path, MemoryFile):
         return None
-    return Path(match[1]), match[2].replace("\\", "/")
+    return Path(match[1]), match[2]
 
 
 class ContainerDocuments:
@@ -82,14 +82,16 @@ class ContainerDocuments:
             self._context, self._path = context, path
         return self._archive
 
-    def document(self, path: Path, *, max_bytes: int = MAX_EXTRACT_TEXT_BYTES) -> Path:
+    def document(self, path: Path | str, *, zip_index: int | None = None, max_bytes: int = MAX_EXTRACT_TEXT_BYTES) -> Path:
         """``path`` itself, or the bytes of the ZIP member it names (:class:`MemoryFile`)."""
         member = split_member_path(path)
         if member is None:
-            return path
+            return Path(path) if isinstance(path, str) else path
         archive = self.archive(member[0])
         try:
-            _, info = find_zip_entry(archive, member[1])
+            index, info = find_zip_entry(archive, member[1], exact_only=True)
+            if zip_index is not None and index != zip_index:
+                raise SourceReadError("ZIP 항목 순번이 수집 당시와 다릅니다")
         except KeyError as exc:
             raise ArchiveEntryError(MISSING_ENTRY_MESSAGE, status=404) from exc
         except SourceReadError as exc:
@@ -102,6 +104,16 @@ class ContainerDocuments:
         if 0 < max_bytes < info.file_size:
             raise TextExtractionTooLarge(f"{info.file_size:,}-byte ZIP member exceeds text extraction size limit")
         return MemoryFile.holding(path, archive.read(info))
+
+
+@dataclass
+class ZipDocumentCandidate(DocumentCandidate):
+    """Only a ZIP member has an ordinal in the central directory."""
+
+    zip_index: int = 0
+
+    def to_dict(self) -> dict[str, object]:
+        return {**super().to_dict(), "zip_index": self.zip_index}
 
 
 @dataclass
@@ -125,7 +137,7 @@ class ArchiveScan:
             if len(self.unreadable) < _UNREADABLE_LISTED:
                 self.unreadable.append({"path": str(path), "reason": f"{exc}"})
             return
-        for info in infos:
+        for index, info in enumerate(infos):
             if info.is_dir():
                 continue
             name = zip_entry_name(info)[0]
@@ -137,10 +149,11 @@ class ArchiveScan:
                     self.unread_members[entry_kind(name, is_directory=False)] += 1
                 continue
             self.document_count += 1
-            yield DocumentCandidate(
+            yield ZipDocumentCandidate(
                 path=f"{path}{ARCHIVED_SOURCE_SEPARATOR}{name}",
                 kind=suffix.lstrip("."),
                 size=info.file_size,
+                zip_index=index,
                 modified_at=zip_datetime_iso(info),
                 modified_at_origin=ZIP_ENTRY_TIME_ORIGIN,
             )

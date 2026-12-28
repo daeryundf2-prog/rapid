@@ -61,28 +61,33 @@ def entry_name(entry: ItemEntry) -> str:
     return f"{folder_text(entry.folder.path) or UNNAMED_FOLDER}/0x{entry.nid:X}"
 
 
-def split_item_path(path: Path | str) -> tuple[Path, int] | None:
+def split_item_path(path: Path | str) -> tuple[Path | str, int] | None:
     """``(container, node id)`` of ``mail.pst::folder/0x200024``; ``None`` for any other path."""
     if isinstance(path, MemoryFile):
         return None
     match = _ITEM_PATH.fullmatch(str(path))
     node = _NODE_NAME.fullmatch(match[2].replace("\\", "/")) if match else None
-    return (Path(match[1]), int(node[1], 16)) if node else None
+    if not node:
+        return None
+    container = match[1]
+    return (container if ARCHIVED_SOURCE_SEPARATOR in container else Path(container)), int(node[1], 16)
 
 
 def split_mailbox_path(path: Path | str) -> tuple[str, str]:
     """``(file on disk, ZIP member)`` of a mailbox; the member is empty for a mailbox that is a file itself."""
     file, _separator, member = str(path).partition(ARCHIVED_SOURCE_SEPARATOR)
-    return file, member.replace("\\", "/")
+    return file, member
 
 
 @contextmanager
-def open_store(path: Path) -> Iterator[PstStore]:
+def open_store(path: Path | str) -> Iterator[PstStore]:
     file, member = split_mailbox_path(path)
     if member:
         data = _member_bytes(Path(file), member)
         yield PstStore(io.BytesIO(data), len(data))
         return
+    if isinstance(path, str):
+        path = Path(path)
     with collection_index.open_content(path) as stream:
         size = stream.seek(0, 2)
         yield PstStore(stream, size)
@@ -110,7 +115,7 @@ class MailboxItems:
         if context is not None:
             context.__exit__(None, None, None)
 
-    def store(self, path: Path) -> PstStore:
+    def store(self, path: Path | str) -> PstStore:
         if self._store is None or self._path != path:
             self.close()
             context = open_store(path)

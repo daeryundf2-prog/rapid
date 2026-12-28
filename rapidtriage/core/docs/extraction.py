@@ -100,11 +100,12 @@ DOCUMENT_READ_ERRORS = (
 
 
 def extract_document_text(
-    path: Path,
+    path: Path | str,
     kind: str,
     *,
     max_input_bytes: int = MAX_EXTRACT_TEXT_BYTES,
     archives: ContainerDocuments | None = None,
+    zip_index: int | None = None,
 ) -> DocumentText:
     """Text plus status (ok/encrypted/no-text/binary-rejected/unsupported; ``error`` for a damaged file).
 
@@ -117,7 +118,7 @@ def extract_document_text(
     if split_item_path(path) is not None:
         return _extract_mailbox_item(path, max_input_bytes, archives)
     try:
-        path = _document_source(path, max_input_bytes, archives)
+        path = _document_source(path, max_input_bytes, archives, zip_index)
     except EncryptedMemberError as exc:
         return DocumentText("", status="encrypted", method="zip-member", encrypted=True, reason=str(exc))
     collection_index.validate_content(path)
@@ -130,7 +131,7 @@ def extract_document_text(
     finally:
         # A parse failure can also be the first symptom of a concurrent edit.
         collection_index.validate_content(path)
-    return _redacted(path, result)
+    return _redacted(Path(path) if isinstance(path, str) else path, result)
 
 
 def _redacted(path: Path, result: DocumentText) -> DocumentText:
@@ -138,24 +139,24 @@ def _redacted(path: Path, result: DocumentText) -> DocumentText:
     return result if (text, title) == (result.text, result.title) else replace(result, text=text, title=title)
 
 
-def _extract_mailbox_item(path: Path, max_input_bytes: int, archives: ContainerDocuments | None = None) -> DocumentText:
+def _extract_mailbox_item(path: Path | str, max_input_bytes: int, archives: ContainerDocuments | None = None) -> DocumentText:
     if archives is None:
         with ContainerDocuments() as opened:
             return _extract_mailbox_item(path, max_input_bytes, opened)
     limit = max_input_bytes if max_input_bytes > 0 else MAX_EXTRACT_TEXT_BYTES
 
     def read_file(name: str, suffix: str, data: bytes) -> tuple[DocumentText, str, int, list[dict[str, object]]]:
-        return _extract_file_bytes(path, name, suffix, data, max_input_bytes=limit, depth=1)
+        return _extract_file_bytes(Path(path), name, suffix, data, max_input_bytes=limit, depth=1)
 
     result = extract_item_text(archives.mailboxes.item(path), read_file, max_bytes=limit, max_depth=MAX_ATTACHED_MAIL_DEPTH)
-    return _redacted(path, result)
+    return _redacted(Path(path) if isinstance(path, str) else path, result)
 
 
-def _document_source(path: Path, max_input_bytes: int, archives: ContainerDocuments | None = None) -> Path:
+def _document_source(path: Path | str, max_input_bytes: int, archives: ContainerDocuments | None = None, zip_index: int | None = None) -> Path:
     if archives is not None:
-        return archives.document(path, max_bytes=max_input_bytes)
+        return archives.document(path, max_bytes=max_input_bytes, zip_index=zip_index)
     with ContainerDocuments() as opened:
-        return opened.document(path, max_bytes=max_input_bytes)
+        return opened.document(path, max_bytes=max_input_bytes, zip_index=zip_index)
 
 
 def _extract_document_text(path: Path, kind: str, *, max_input_bytes: int, depth: int = 0) -> DocumentText:
@@ -234,7 +235,7 @@ def _extract_msg_text(path: Path, *, max_input_bytes: int, depth: int = 0) -> Do
     limit = max_input_bytes if max_input_bytes > 0 else MAX_EXTRACT_TEXT_BYTES
 
     def read_file(name: str, suffix: str, data: bytes) -> tuple[DocumentText, str, int, list[dict[str, object]]]:
-        return _extract_file_bytes(path, name, suffix, data, max_input_bytes=limit, depth=depth + 1)
+        return _extract_file_bytes(Path(path), name, suffix, data, max_input_bytes=limit, depth=depth + 1)
 
     try:
         with collection_index.open_content(path) as stream:

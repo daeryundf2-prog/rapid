@@ -47,10 +47,10 @@ class MailboxScan:
     damaged: list[dict[str, object]] = field(default_factory=list)
     truncated: list[str] = field(default_factory=list)
 
-    def candidates(self, path: Path, mailboxes: MailboxItems) -> Iterator[DocumentCandidate]:
+    def candidates(self, path: Path | str, mailboxes: MailboxItems) -> Iterator[DocumentCandidate]:
         """One document per item of the mailbox ``path``; none, and an ``unreadable`` entry, when it cannot be opened."""
         self.mailbox_count += 1
-        kind = path.suffix.lower().lstrip(".")
+        kind = Path(path).suffix.lower().lstrip(".")
         try:
             store = mailboxes.store(path)
             listed = 0

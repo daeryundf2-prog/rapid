@@ -94,7 +94,12 @@ class EvidenceReader:
         return path not in self._documents or self._documents[path] == self._stamp(path)
 
     def extract(self, path: str, kind: str) -> tuple[str, str]:
-        return safe_extract_text(Path(self._locate(path)), kind) if self.allowed(path) else ("", NOT_ALLOWED)
+        if not self.allowed(path):
+            return "", NOT_ALLOWED
+        member = split_member_path(path)
+        if member:
+            return safe_extract_text(f"{self._locate(str(member[0]))}::{member[1]}", kind)
+        return safe_extract_text(Path(self._locate(path)), kind)
 
 
 def _create_held(path: Path) -> int:

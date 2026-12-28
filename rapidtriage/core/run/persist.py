@@ -146,7 +146,7 @@ def _resume_document_texts(
             yield source, previous["body"], previous["error"]
             continue
         try:
-            result = extract_document_text(Path(source), kind, archives=archives)
+            result = extract_document_text(source, kind, archives=archives, zip_index=row.get("zip_index"))
         except Exception as exc:
             yield source, "", f"{type(exc).__name__}: {exc}"
         else:

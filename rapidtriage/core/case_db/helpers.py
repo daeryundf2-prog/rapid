@@ -43,7 +43,7 @@ def read_json_path(path: Path) -> dict[str, object]:
     return payload if isinstance(payload, dict) else {}
 
 
-def safe_extract_text(path: Path, kind: str) -> tuple[str, str]:
+def safe_extract_text(path: Path | str, kind: str) -> tuple[str, str]:
     """The text and why it is missing: a failure, or an encrypted, unsupported or binary document."""
     try:
         result = extract_document_text(path, kind)
