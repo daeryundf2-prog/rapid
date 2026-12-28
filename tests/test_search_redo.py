@@ -283,3 +283,11 @@ class OutputTests(unittest.TestCase):
         for distance in (0, 1):
             hits = self.search("files", "anydesq", search_mode="fuzzy", fuzzy_distance=distance)["matches"]
             self.assertEqual(len(hits), distance)
+
+    def test_skipped_document_is_unread(self):
+        path = str(self.run / "letter.txt")
+        self.save("docs", candidates=[dict(path=path, kind="txt", text_status="error")],
+                  extraction_errors=[dict(path=path, kind="txt", message="read failed")])
+        scan = self.search("documents", "memo")["scanned"]["documents"]
+        self.assertFalse(scan["complete"])
+        self.assertEqual(scan["unread_documents"], 1)

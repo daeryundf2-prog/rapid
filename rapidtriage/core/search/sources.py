@@ -96,6 +96,8 @@ def search_docs(
             break
         path = Path(str(candidate.get("path", "")))
         if str(path) in skipped_paths:
+            if scan is not None:
+                scan.unread_documents += 1
             continue
         kind = str(candidate.get("kind", ""))
         try:
