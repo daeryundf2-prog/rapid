@@ -727,3 +727,8 @@ class ExportRegressionTests(unittest.TestCase):
             }
         )
         self.assertEqual(item.body()[0], "OK")
+
+    def test_pst_inline_html(self):
+        from rapidtriage.core.pst.items import html_text
+
+        self.assertEqual(html_text("<p>in<b>voice</b>42</p>"), "invoice42")
