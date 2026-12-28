@@ -14,6 +14,7 @@ from ..files.duplicate_report import (
     build_duplicate_content_manifest,
     duplicate_detection_assessment,
 )
+from ..files.output_dirs import EXCLUSION_TOOL_OUTPUT_DIR
 from ..models import FileCandidate
 
 
@@ -62,16 +63,23 @@ def refresh_duplicate_groups(payload: dict, root: Path) -> bool:
 def exclusions_recoverable(payload: dict) -> bool:
     """Only merge totals whose individual paths and reasons are known."""
     reasons = Counter(row.get("inventory_reason") for row in payload.get("inventory", []))
-    return bool(not reasons.get(None) and reasons == payload["summary"].get("exclusion_reason_counts", {})
+    counted = {
+        reason: count for reason, count in payload["summary"].get("exclusion_reason_counts", {}).items()
+        if reason != EXCLUSION_TOOL_OUTPUT_DIR  # WHY: counts folders, which have no inventory row and are not in the total.
+    }
+    return bool(not reasons.get(None) and reasons == counted
                 and reasons.total() == payload["summary"].get("excluded_file_count", 0))
 
 
-def refresh_exclusions(payload: dict) -> None:
+def refresh_exclusions(payload: dict, previous: dict) -> None:
     inventory = payload.get("inventory", [])
     reasons = Counter(row["inventory_reason"] for row in inventory)
     categories = Counter(
         name for row in inventory if row["inventory_reason"] == "category-not-selected" for name in row.get("categories", [])
     )
+    # A rescan of a narrower folder sees only some of the tool's own output folders.
+    if folders := max(run["summary"].get("exclusion_reason_counts", {}).get(EXCLUSION_TOOL_OUTPUT_DIR, 0) for run in (payload, previous)):
+        reasons[EXCLUSION_TOOL_OUTPUT_DIR] = folders
     payload["file_exclusions"].update(total=len(inventory), reasons=dict(reasons), category_not_selected=dict(categories))
     payload["summary"].update(
         excluded_file_count=len(inventory), exclusion_reason_counts=dict(reasons), excluded_category_counts=dict(categories),

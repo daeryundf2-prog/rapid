@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import io
+import os
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from ...core.evidence_json import evidence_json
+from ...core.hash_cache import hash_stream, store_hashes
 from ...core.submission import compute_hashes
 from .._shared import JSON_READ_ERRORS, mapping_field
 from .constants import AV_EXTENSIONS, CODEC_METADATA_SIDECAR_MAX_BYTES
@@ -217,26 +220,28 @@ def find_transcript_sidecars(
     for candidate in _adoptable_sidecars(path, av_metadata_candidates(path, TRANSCRIPT_SUFFIXES)):
         encoding = "utf-8-sig"
         error = ""
+        with candidate.open("rb") as stream:
+            opened = os.fstat(stream.fileno())
+            raw = stream.read()
+        media_sha256 = source_sha256 or source_hashes(path)["sha256"]
+        hashes = hash_stream(io.BytesIO(raw))
+        store_hashes(candidate, hashes, stat_result=opened)
+        if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+            encoding = "utf-32"
+        elif raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+            encoding = "utf-16"
         try:
-            raw = candidate.read_bytes()
-            if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
-                encoding = "utf-32"
-            elif raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-                encoding = "utf-16"
-            try:
-                text = raw.decode(encoding)
-            except UnicodeDecodeError as exc:
-                error = str(exc)
-                text = raw.decode(encoding, errors="replace")
-        except OSError as exc:
-            text, error = "", str(exc)
+            text = raw.decode(encoding)
+        except UnicodeDecodeError as exc:
+            error = str(exc)
+            text = raw.decode(encoding, errors="replace")
         sidecars.append(
             {
                 "path": str(candidate.resolve()),
-                "source_sha256": source_sha256 or source_hashes(path)["sha256"],
-                "sidecar_hashes": compute_hashes(candidate),
+                "source_sha256": media_sha256,
+                "sidecar_hashes": hashes,
                 "format": candidate.suffix.lower().lstrip("."),
-                "size": candidate.stat().st_size,
+                "size": len(raw),
                 "encoding": encoding,
                 "decode_error": error,
                 "contains_hangul": contains_hangul(text),

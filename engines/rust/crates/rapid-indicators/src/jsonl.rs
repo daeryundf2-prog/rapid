@@ -293,7 +293,7 @@ mod tests {
     fn mirrors_python_traversal_and_routes_the_rest_verbatim() {
         let input = concat!(
             "{\"path\":\"p\",\"kind\":7,\"a/~b\":\"see 10.0.0.1\",\"output\":\"10.0.0.2\",\"n\":null,",
-            "\"x_sha256\":\"10.0.0.3\",\"citations\":{\"u\":\"10.0.0.4\"},\"l\":[\"10.0.0.5\",{\"v\":\"10.0.0.6\"}]}\r\n",
+            "\"x_sha256\":\"10.0.0.3\",\"citations\":{\"u\":\"10.0.0.4\"},\"l\":[{\"v\":\"10.0.0.6\"}]}\r\n",
             " \t\x0c\r",
             "[1,2]\n",
             "{\"f\":1.5,\"u\":\"10.0.0.7\"}\r",
@@ -319,7 +319,7 @@ mod tests {
                 ),
                 Record::Hit(
                     0,
-                    "/artifacts/0/l/1/v".into(),
+                    "/artifacts/0/l/0/v".into(),
                     "10.0.0.6".into(),
                     vec![],
                     vec![[1, 0, 8]]
@@ -393,7 +393,10 @@ mod tests {
 
     #[test]
     fn scalar_limit_and_python_string_conversion() {
-        let long = format!("{{\"a\":\"1.2.3.4 {}\",\"b\":\"1.2.3.4 {}\",\"c\":true,\"d\":12345678901234567890123456789012}}", "x".repeat(56), "x".repeat(57));
+        let long = format!(
+            "{{\"a\":\"1.2.3.4 {}\",\"c\":true,\"d\":12345678901234567890123456789012}}",
+            "x".repeat(56)
+        );
         let records = scan_text(long.as_bytes());
         assert_eq!(records.len(), 4);
         assert!(matches!(&records[0], Record::Hit(_, pointer, ..) if pointer == "/artifacts/0/a"));
@@ -404,11 +407,24 @@ mod tests {
     }
 
     #[test]
+    fn rows_only_python_reads_whole_are_routed_verbatim() {
+        for row in [
+            "{\"u\":\"10.0.0.1\",\"l\":[\"10.0.0.5\"]}".to_string(),
+            "{\"remote_address\":\"2001:db8::1\"}".to_string(),
+            format!("{{\"a\":\"1.2.3.4 {}\"}}", "x".repeat(57)),
+            format!("{{\"a\":\"{}://\"}}", "\u{e9}".repeat(62)),
+        ] {
+            let records = scan_text(row.as_bytes());
+            assert_eq!(records.len(), 3, "{row}");
+            assert!(matches!(&records[0], Record::Line(.., text) if *text == row));
+        }
+    }
+
+    #[test]
     fn non_ascii_scalars_go_to_python_only_when_a_candidate_is_possible() {
         let fits = format!("{}://", "\u{e9}".repeat(61));
-        let over = format!("{}://", "\u{e9}".repeat(62));
         let line = format!(
-            "{{\"a\":\"{fits}\",\"b\":\"{over}\",\"c\":\"\\uD55C 1.2.3\",\"d\":\"\u{d55c} {}\",\"e\":\"\u{d55c}.a.b.c\"}}",
+            "{{\"a\":\"{fits}\",\"c\":\"\\uD55C 1.2.3\",\"d\":\"\u{d55c} {}\",\"e\":\"\u{d55c}.a.b.c\"}}",
             "aB".repeat(16)
         );
         let records = scan_text(line.as_bytes());

@@ -7,11 +7,11 @@ def _people(tmp_path, messages):
     source = tmp_path / "rows.jsonl"
     source.write_text("\n".join(
         json.dumps(dict(artifact_type="email-message", details=message)) if message else "{" for message in messages
-    ) + "\n")
+    ) + "\n", encoding="utf-8")
     summary = run_derived(
         TriageInputs(tmp_path, analyses=[("a", "email", source, len(messages))]), tmp_path, source_label="synthetic"
     )
-    return summary, [json.loads(line) for line in (tmp_path / "people.jsonl").read_text().splitlines()]
+    return summary, [json.loads(line) for line in (tmp_path / "people.jsonl").read_text(encoding="utf-8").splitlines()]
 
 
 def test_malformed_middle_row_does_not_hide_the_gap_or_renumber_survivors(tmp_path):

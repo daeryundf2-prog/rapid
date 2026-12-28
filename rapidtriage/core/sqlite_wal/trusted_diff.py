@@ -156,6 +156,13 @@ def sqlite_candidate_matches_trusted_row(candidate: dict[str, object], trusted_r
     rowid_match = bool(rowid and rowid == exported)
     if rowid and exported and not rowid_match:
         return {"matched": False, "reason": "rowid-mismatch"}
+    if rowid and not exported:
+        # WHY: without a schema, a column named like a rowid that holds the carved rowid can refute a match, never confirm one.
+        for name, value in column_values.items():
+            key = str(name).strip().lower()
+            other = normalize_match_text(trusted_row.get(key, ""))
+            if key in {"id", "rowid", "_rowid_", "oid"} and normalize_match_text(str(value)) == rowid and other and other != rowid:
+                return {"matched": False, "reason": "rowid-mismatch"}
     matched_columns = []
     for name, value in column_values.items():
         normalized_name = str(name).strip().lower()

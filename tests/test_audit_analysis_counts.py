@@ -52,9 +52,9 @@ class TimelineCountTests(unittest.TestCase):
         )
 
     def test_every_reviewed_indicator_is_in_the_case_report(self) -> None:
-        """The appendix lists the examiner's own reviewed indicators: none may be missing without a word."""
-        bookmarks = [{"summary": f"ioc-{index}", "reference": {"command": "indicators"}, "review": {}} for index in range(25)]
-        text = self._report("legal-handoff", run_summary={"steps": []}, bookmarks=bookmarks, items=[])
+        """The appendix lists the reviewed indicators that are handed over: none may be missing without a word."""
+        items = [{"summary": f"ioc-{index}", "reference": {"command": "indicators"}, "review": {}} for index in range(25)]
+        text = self._report("legal-handoff", run_summary={"steps": []}, bookmarks=[], items=items)
         self.assertEqual([index for index in range(25) if f"| ioc-{index} |" not in text], [])
 
     def test_expert_report_lists_every_item_with_its_hash(self) -> None:

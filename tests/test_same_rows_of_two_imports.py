@@ -18,7 +18,7 @@ from tests import no_browser  # noqa: F401
 RULES = {
     "yara": ("a.yar", 'rule {name} {{ strings: $a = "{value}" condition: any of them }}'),
     "yaml": ("a.yaml", 'rules:\n  - name: {name}\n    keywords: ["{value}"]\n'),
-    "indicators": ("a.json", '{{"rules": [{{"name": "{name}", "domains": ["{value}"], "hashes": ["{digest}"]}}]}}'),
+    "indicators": ("a.json", '{{"rules": [{{"name": "{name}", "domains": ["{value}"]}}, {{"name": "{name}-file", "hashes": ["{digest}"]}}]}}'),
 }
 KEYWORDS = ("AlphaCase", "BetaCase", "site3.example", "site4.example", "memo", "계약서", "a0@site3.example", "2024")
 

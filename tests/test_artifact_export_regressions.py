@@ -24,10 +24,10 @@ class ExportRegressionTests(unittest.TestCase):
         first = self.preview(p, output)
         directory = Path(first["safe_copy"]["copy_directory"])
         memo = directory / "review.txt"
-        memo.write_text("keep")
+        memo.write_text("keep", encoding="utf-8")
         second = self.preview(p, output)
         self.assertNotEqual(str(directory), second["safe_copy"]["copy_directory"])
-        self.assertEqual(memo.read_text(), "keep")
+        self.assertEqual(memo.read_text(encoding="utf-8"), "keep")
 
     def preview(self, p, output=None):
         from rapidtriage.core.sqlite_wal import build_sqlite_wal_preview
@@ -46,7 +46,7 @@ class ExportRegressionTests(unittest.TestCase):
         output = self.root / "review"
         self.preview(p, output)
         old = output / "trusted-tool-output" / "old.csv"
-        old.write_text("rowid,name\n1,Tea\n")
+        old.write_text("rowid,name\n1,Tea\n", encoding="utf-8")
         from rapidtriage.core.sqlite_wal import build_sqlite_wal_preview
 
         r = build_sqlite_wal_preview(
@@ -87,7 +87,7 @@ class ExportRegressionTests(unittest.TestCase):
         )
 
         path = self.root / "export.csv"
-        path.write_text("rowid,id,name,body\n" + data)
+        path.write_text("rowid,id,name,body\n" + data, encoding="utf-8")
         cols = [
             {"name": k, "value_preview": {"text_preview": v}}
             for k, v in [("id", "19"), ("name", "Bo"), ("body", "lunch")]

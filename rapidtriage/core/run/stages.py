@@ -567,7 +567,7 @@ def _merge_files_delta(
     if not payload.get("plan_status"):
         if not refresh_duplicate_groups(payload, context.source_root):
             return None, False
-        refresh_exclusions(payload)
+        refresh_exclusions(payload, previous)
     payload["stage_reuse"] = dict(binding)
     if payload.get("plan_status"):
         mark_stage_cancelled(payload, str(payload.get("plan_reason") or ""), kept_rows=_listed_file_count(payload))

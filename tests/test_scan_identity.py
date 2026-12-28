@@ -23,7 +23,7 @@ def test_external_import_checks_recorded_digest_even_when_not_adding_hashes(tmp_
     outputs = {}
     for key, fields in (("files", {"size": 3, "sha256": old_digest}), ("docs", {"kind": "txt"})):
         output = tmp_path / f"{key}.json"
-        output.write_text(json.dumps({"command": key, "candidates": [{"path": str(file), **fields}]}))
+        output.write_text(json.dumps({"command": key, "candidates": [{"path": str(file), **fields}]}), encoding="utf-8")
         outputs[key] = str(output)
     db = CaseDatabase(tmp_path / "case.db")
     db.import_run_output({"root": str(tmp_path), "outputs": outputs}, case_id="A", hash_files=False)
@@ -43,7 +43,7 @@ def _import(tmp_path, *, size):
     outputs = {}
     for key, fields in (("files", {"size": size, "modified_epoch": 1}), ("docs", {"kind": "txt"})):
         output = tmp_path / f"{key}.json"
-        output.write_text(json.dumps({"command": key, "candidates": [{"path": str(file), **fields}]}))
+        output.write_text(json.dumps({"command": key, "candidates": [{"path": str(file), **fields}]}), encoding="utf-8")
         outputs[key] = str(output)
     db = CaseDatabase(tmp_path / "case.db")
     result = db.import_run_output({"root": str(tmp_path), "outputs": outputs}, case_id="A")

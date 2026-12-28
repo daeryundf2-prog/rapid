@@ -9,7 +9,7 @@ def test_repeated_submission_retires_old_generation_even_after_reload(tmp_path):
     state = tmp_path / "jobs.json"
     store = RunJobStore(state_path=state)
     doc = tmp_path / "docs.json"
-    doc.write_text("{}")
+    doc.write_text("{}", encoding="utf-8")
     data = {"output_dir": str(tmp_path), "outputs": {"docs": str(doc)}}
     with patch("rapidtriage.core.jobs.store.execute_run_request", return_value=data):
         jobs = []
@@ -31,16 +31,16 @@ def test_reimport_uses_latest_plan_in_utc_even_when_outcome_repeats(tmp_path):
     initial = "2026-01-02T00:00:00Z"
     summary = dict(root=str(tmp_path), mode="fraud", output_dir=str(tmp_path), plan=dict(started_at=initial, outcome="complete"))
     docs = tmp_path / "docs.json"
-    docs.write_text("{}")
+    docs.write_text("{}", encoding="utf-8")
     summary["outputs"] = {"docs": str(docs)}
-    (tmp_path / "rapidtriage-run-summary.json").write_text(json.dumps(summary))
+    (tmp_path / "rapidtriage-run-summary.json").write_text(json.dumps(summary), encoding="utf-8")
     progress = tmp_path / "rapidtriage-run-progress.json"
     for stamp, expected in [
         ("2026-01-02T01:00:00+09:00", initial),
         ("2026-01-03T00:00:00Z", "2026-01-03T00:00:00Z"),
         ("2026-01-04T00:00:00Z", "2026-01-04T00:00:00Z"),
     ]:
-        progress.write_text(json.dumps(dict(status="failed", plan=dict(started_at=stamp, outcome="failed"))))
+        progress.write_text(json.dumps(dict(status="failed", plan=dict(started_at=stamp, outcome="failed"))), encoding="utf-8")
         job = store.import_completed_run(tmp_path)
         assert job.summary["plan"]["started_at"] == expected
 
@@ -67,19 +67,19 @@ def test_rejected_cancellation_has_no_success_transition(tmp_path):
 
     state = tmp_path / "runs.json"
     store = RunJobStore(state_path=state)
-    control_path(tmp_path).write_text("{")
+    control_path(tmp_path).write_text("{", encoding="utf-8")
     request = RunRequest(str(tmp_path), "fraud", str(tmp_path))
     job = store._jobs["running"] = RunJob(run_id="running", request=request, status="running")
     with pytest.raises(RunControlConflict):
         store.cancel(job.run_id)
     assert not job.cancellation_requested
     assert job.transition_log[-1]["event_type"] == "running-cancel-failed"
-    assert control_path(tmp_path).read_text() == "{"
+    assert control_path(tmp_path).read_text(encoding="utf-8") == "{"
 
 
 def _finished_then_failed(folder, state):
     doc = folder / "docs.json"
-    doc.write_text("{}")
+    doc.write_text("{}", encoding="utf-8")
     data = {"output_dir": str(folder), "outputs": {"docs": str(doc)}}
     store = RunJobStore(state_path=state)
     ids = []
@@ -106,10 +106,10 @@ def test_saved_list_with_a_failed_rerun_still_opens_the_finished_run(tmp_path, c
 
     state = tmp_path / "jobs.json"
     _, (finished, failed) = _finished_then_failed(tmp_path, state)
-    saved = json.loads(state.read_text())
+    saved = json.loads(state.read_text(encoding="utf-8"))
     for run in saved["runs"]:
         run["superseded_by"] = failed if claimed and run["run_id"] == finished else None
-    state.write_text(json.dumps(saved))
+    state.write_text(json.dumps(saved), encoding="utf-8")
     assert RunJobStore(state_path=state).read_output(finished, "docs") == {}
 
 
@@ -118,17 +118,17 @@ def test_failed_run_with_an_unresolvable_folder_does_not_stop_the_list_from_load
 
     state = tmp_path / "jobs.json"
     _, (finished, failed) = _finished_then_failed(tmp_path, state)
-    saved = json.loads(state.read_text())
+    saved = json.loads(state.read_text(encoding="utf-8"))
     for run in saved["runs"]:
         if run["run_id"] == failed:
             run["request"]["output_dir"] = "~no-such-user-here/out"
-    state.write_text(json.dumps(saved))
+    state.write_text(json.dumps(saved), encoding="utf-8")
     assert RunJobStore(state_path=state).read_output(finished, "docs") == {}
 
 
 def test_run_whose_successor_was_removed_says_to_import_the_folder_again(tmp_path):
     doc = tmp_path / "docs.json"
-    doc.write_text("{}")
+    doc.write_text("{}", encoding="utf-8")
     store = RunJobStore()
     with patch("rapidtriage.core.jobs.store.execute_run_request", return_value={"output_dir": str(tmp_path), "outputs": {"docs": str(doc)}}):
         ids = []

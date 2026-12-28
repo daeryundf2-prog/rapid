@@ -8,7 +8,7 @@ def test_mixed_archive_and_plain_bookmarks(tmp_path):
     with zipfile.ZipFile(tmp_path / "items.zip", "w") as archive:
         for directory in ("first", "second"):
             archive.writestr(f"{directory}/order.txt", "invoice")
-    (tmp_path / "order.txt").write_text("invoice")
+    (tmp_path / "order.txt").write_text("invoice", encoding="utf-8")
     docs = tmp_path / "docs.json"
     result = run_docs_search(tmp_path, ["invoice"])
     write_result(result, docs)

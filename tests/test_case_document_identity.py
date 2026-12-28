@@ -12,7 +12,7 @@ def test_casefold_and_literal_hits_survive_review_refresh(tmp_path):
         file.write_text("invoice Straße", encoding="utf-8")
         rows.append({"path": str(file), "kind": "txt"})
     docs = tmp_path / "docs.json"
-    docs.write_text(json.dumps({"command": "docs", "candidates": rows}))
+    docs.write_text(json.dumps({"command": "docs", "candidates": rows}), encoding="utf-8")
     db = CaseDatabase(tmp_path / "case.db")
     db.import_run_output({"root": str(tmp_path), "outputs": {"docs": str(docs)}}, case_id="A")
     query = dict(case_id="A", sources=["documents"], keywords=["STRASSE", "[invoice]"], limit=1, review_status="unreviewed")
@@ -32,7 +32,7 @@ def _documents(tmp_path, *texts):
         file.write_text(text, encoding="utf-8")
         rows.append({"path": str(file), "kind": "txt"})
     docs = tmp_path / "docs.json"
-    docs.write_text(json.dumps({"command": "docs", "candidates": rows}))
+    docs.write_text(json.dumps({"command": "docs", "candidates": rows}), encoding="utf-8")
     db = CaseDatabase(tmp_path / "case.db")
     db.import_run_output({"root": str(tmp_path), "outputs": {"docs": str(docs)}}, case_id="A")
     return db
@@ -85,7 +85,7 @@ def test_date_only_events_and_letter_case_names_keep_the_whole_row_index(tmp_pat
     outputs = {}
     for name, payload in payloads.items():
         output = tmp_path / f"{name}.json"
-        output.write_text(json.dumps({"command": name, **payload}))
+        output.write_text(json.dumps({"command": name, **payload}), encoding="utf-8")
         outputs[name] = str(output)
     db = CaseDatabase(tmp_path / "case.db")
     result = db.import_run_output({"root": str(tmp_path), "outputs": outputs}, case_id="A")

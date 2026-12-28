@@ -75,10 +75,6 @@
     1,
     "Model format detection reads the magic bytes separately from the size-limited whole-file digest."
   ],
-  "split-open|rapidtriage/artifacts/media/av_sidecars.py|find_transcript_sidecars|6adfd71c4fa4923fddb3": [
-    1,
-    "Legacy text sidecar decoding has its own error and newline semantics; migrate with parity cases."
-  ],
   "split-open|rapidtriage/artifacts/media/text_sidecars.py|load_ocr_sidecar|6adfd71c4fa4923fddb3": [
     1,
     "Legacy text sidecar decoding has its own error and newline semantics; migrate with parity cases."

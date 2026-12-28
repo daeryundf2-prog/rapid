@@ -31,9 +31,9 @@ def test_markup_keeps_inline_word_and_block_boundary():
 
 
 def test_limit_disclosed_only_when_listing_cut(tmp_path):
-    (tmp_path / "a.txt").write_text("invoice")
+    (tmp_path / "a.txt").write_text("invoice", encoding="utf-8")
     assert run_docs_search(tmp_path, [], limit=1, manifest={})["summary"].get("candidate_listing_complete", True)
-    (tmp_path / "b.txt").write_text("invoice")
+    (tmp_path / "b.txt").write_text("invoice", encoding="utf-8")
     summary = run_docs_search(tmp_path, [], limit=1, manifest={})["summary"]
     assert summary["candidate_listing_complete"] is False
     assert summary["candidate_listing_reason"] == "limit" and summary["candidate_limit"] == 1

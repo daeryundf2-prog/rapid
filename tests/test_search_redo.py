@@ -18,12 +18,12 @@ class FileTests(unittest.TestCase):
         self.feed = self.root.parent / "feed.csv"
 
     def test_reference_is_never_authoritative(self):
-        self.feed.write_text(f"sha256,reference\n,{self.sha}\n")
+        self.feed.write_text(f"sha256,reference\n,{self.sha}\n", encoding="utf-8")
         scan = run_files_scan(self.root, known_good_hash_feeds=[self.feed], hide_known_good=True)
         self.assertEqual(len(scan["candidates"]), 1)
 
     def test_unique_file_retains_feed_hash(self):
-        self.feed.write_text(f"sha256,name\n{self.sha},a.txt\n")
+        self.feed.write_text(f"sha256,name\n{self.sha},a.txt\n", encoding="utf-8")
         scan = run_files_scan(self.root, known_good_hash_feeds=[self.feed])
         self.assertEqual(scan["candidates"][0]["hashes"]["sha256"], self.sha)
         self.assertEqual(scan["summary"]["hashed_candidate_count"], 1)
@@ -34,7 +34,7 @@ class FileTests(unittest.TestCase):
 
         for name, clock in (("early", "05:50"), ("late", "06:10")):
             path = self.root / (name + ".txt")
-            path.write_text(name)
+            path.write_text(name, encoding="utf-8")
             stamp = dt.datetime.fromisoformat(f"2025-11-02T{clock}+00:00").timestamp()
             os.utime(path, (stamp, stamp))
         scan = run_files_scan(self.root, modified_after="2025-11-02T01:00-05:00")
@@ -231,7 +231,7 @@ class OutputTests(unittest.TestCase):
         from rapidtriage.core.triage_rules.engine import TriageInputs, run_triage_flags
 
         path = self.run / (kind + ".jsonl")
-        path.write_text("".join((json.dumps(r) if r else "{") + "\n" for r in rows))
+        path.write_text("".join((json.dumps(r) if r else "{") + "\n" for r in rows), encoding="utf-8")
         output = self.save(kind, records_path=str(path), record_count=len(rows))
         result = run_triage_flags(TriageInputs(self.run, {kind: output}), self.run / "flags", source_label="synthetic")
         self.assertFalse(result["rule_errors"])
@@ -271,7 +271,7 @@ class OutputTests(unittest.TestCase):
 
     def test_missing_and_broken_indicator_sources_are_named(self):
         self.outputs["artifacts_one"] = str(self.run / "missing.json")
-        self.save("artifacts_two").write_text("{")
+        self.save("artifacts_two").write_text("{", encoding="utf-8")
         summary = self.indicators()["summary"]
         self.assertFalse(summary["complete"])
         self.assertEqual({e["output"] for e in summary["output_errors"]}, set(self.outputs))
@@ -287,7 +287,7 @@ class OutputTests(unittest.TestCase):
         ]
         self.save("artifacts_test", artifacts=rows)
         records = self.run / "rows.jsonl"
-        records.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        records.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
         results = [self.indicators(), self.indicators(streamed_outputs=["artifacts_test"])]
         self.save("artifacts_test", records_path=str(records), record_count=len(rows))
         for result in [*results, self.indicators()]:
@@ -484,7 +484,7 @@ class OutputTests(unittest.TestCase):
     def test_absolute_dns_name_matches_feed_twice(self):
         self.save("artifacts_test", artifacts=[dict(artifact_type="browser-history", details={"url": "https://portal.test./"})])
         feed = self.run / "feed.json"
-        feed.write_text('["portal.test"]')
+        feed.write_text('["portal.test"]', encoding="utf-8")
         self.assertEqual(self.indicators(ti_feeds=[feed])["summary"]["enriched_indicator_count"], 2)
 
     def test_an_end_minute_shown_twice_keeps_both_readings_unless_an_offset_picks_one(self):
@@ -518,7 +518,7 @@ class OutputTests(unittest.TestCase):
         from rapidtriage.api.app.runops.source_search import build_source_search
 
         path = self.run / "memo.txt"
-        path.write_text("invoice.pdf " + "work " * 20)
+        path.write_text("invoice.pdf " + "work " * 20, encoding="utf-8")
         for keys in (["invoice", "invoice.pdf"], ["invoice.pdf", "invoice"]):
             token = None
             found = []
