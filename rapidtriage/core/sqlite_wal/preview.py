@@ -13,6 +13,7 @@ from ..evidence_text import PLAIN_ERRORS, json_sha256
 from .constants import SQLITE_WAL_PREVIEW_VERSION, SqliteWalPreviewError
 from .files import (
     file_row,
+    fresh_directory,
     missing_file_row,
     missing_safe_copy,
     path_is_relative_to,
@@ -136,9 +137,16 @@ def build_sqlite_safe_copy(database_path: Path, *, output_dir: Path) -> dict[str
     copy_dir = output_dir / "sqlite-wal-evidence-copy"
     if path_is_relative_to(database_path, copy_dir):
         raise SqliteWalPreviewError("SQLite WAL output copy directory must not contain the source database")
-    if copy_dir.exists():
-        shutil.rmtree(copy_dir)
-    copy_dir.mkdir(parents=True, exist_ok=True)
+    # Legacy interrupted copies can leave sidecars without their database. Keep those
+    # bytes, but take them out of the database namespace before the next run.
+    if copy_dir.is_dir() and not copy_dir.is_symlink() and not (copy_dir / database_path.name).exists():
+        orphans = [copy_dir / source.name for source in sqlite_sidecar_paths(database_path)[1:] if not source.exists()]
+        orphans = [path for path in orphans if path.is_file() and not path.is_symlink()]
+        if orphans:
+            archive = fresh_directory(copy_dir / "orphan-sidecars")
+            for path in orphans:
+                path.rename(archive / path.name)
+    copy_dir = fresh_directory(copy_dir)
     copy_rows = []
     for source_path in sqlite_sidecar_paths(database_path):
         destination_path = copy_dir / source_path.name

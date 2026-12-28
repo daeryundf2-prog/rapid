@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ..artifact_store import sha256_file as file_sha256
 from .constants import SQLITE_TRUSTED_TOOL_PROFILE_VERSION
-from .files import file_row, missing_file_row, tail_text
+from .files import file_row, fresh_directory, missing_file_row, tail_text
 
 
 def sqlite_trusted_tool_profile(
@@ -26,7 +26,7 @@ def sqlite_trusted_tool_profile(
     selected = select_sqlite_trusted_tool(preferred_tool=preferred_tool, tool_resolver=tool_resolver)
     export_dir = output_dir / "trusted-tool-output" if output_dir is not None else None
     if export_dir is not None:
-        export_dir.mkdir(parents=True, exist_ok=True)
+        export_dir = fresh_directory(export_dir)
     command: list[str] = []
     completed: subprocess.CompletedProcess[str] | None = None
     status = "blocked"
