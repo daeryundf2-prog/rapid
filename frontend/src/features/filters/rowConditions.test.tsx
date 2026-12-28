@@ -474,3 +474,12 @@ it("keeps exact record filters when saving and reading a condition set", () => {
     browser: ["Edge"],
   });
 });
+
+it("recovers column-only sets written with an empty legacy name", () => {
+  const columns = [{ col: "path", op: ":", value: "logs" }];
+  localStorage.setItem(
+    "rapidtriage.v2.conditions.saved",
+    JSON.stringify([{ name: "", filters: { columns } }]),
+  );
+  expect(savedConditions()[0]).toMatchObject({ name: expect.stringContaining("logs"), filters: { columns } });
+});

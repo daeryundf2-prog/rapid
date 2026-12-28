@@ -34,6 +34,11 @@ import "./filters.css";
 
 const SEARCH_DEBOUNCE_MS = 200;
 
+function columnScope() {
+  const { collection, kind } = useAppStore.getState().route;
+  return JSON.stringify([collection, kind]);
+}
+
 /** Toolbar of a stage (visual-polish S2): 탐색 = full filter popover, 검토 / 보고 = their own controls. */
 export type FilterBarVariant = "explore" | "review" | "report";
 
@@ -322,9 +327,15 @@ export function FilterBar(props: FilterBarProps) {
                   // WHY: Only the timeline listing schema supports `family`; retaining it elsewhere would show an unapplied filter.
                   const offTimeline = useAppStore.getState().route.collection !== "timeline";
                   const dropFamily = offTimeline && Boolean(saved.filters.family?.length);
+                  if (saved.columnScope && saved.columnScope !== columnScope()) {
+                    const message =
+                      "이 열 조건은 저장한 목록에서만 적용할 수 있습니다. 현재 조건을 유지했습니다.";
+                    useAppStore.getState().showNotice(message);
+                    announce(message);
+                    return;
+                  }
                   setFilters({
                     ...saved.filters,
-                    columns: filters.columns,
                     ...(dropFamily ? { family: undefined } : {}),
                   });
                   announce(
@@ -410,11 +421,16 @@ export function FilterBar(props: FilterBarProps) {
             data-testid="filter-save"
             title="지금 조건을 저장해 조건 패널의 '저장한 조건'에서 다시 적용합니다"
             onClick={() => {
-              const name = chips
-                .map((chip) => chip.label)
+              const name = activeChips(own, (s) => REVIEW_LABELS[s], {
+                channelGroupLabels: props.channelGroupLabels,
+                timezone,
+                typeLabel: artifactTypeLabel,
+                columnLabel: (col) => (col === "path" ? "경로" : col),
+              })
+                .map(chipLabel)
                 .join(" · ")
                 .slice(0, 80);
-              saveCondition(name, filters);
+              saveCondition(name, filters, columnScope());
               window.dispatchEvent(new Event("rapidtriage:conditions-saved"));
               announce(`조건을 저장했습니다: ${name}`);
             }}

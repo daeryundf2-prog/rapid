@@ -22,6 +22,7 @@ export interface SavedCondition {
   name: string;
   filters: FilterState;
   savedAt: string;
+  columnScope?: string;
 }
 
 function read<T>(key: string, guard: (value: unknown) => value is T): T | null {
@@ -121,17 +122,28 @@ export function normalizeFilters(raw: unknown): FilterState {
   };
 }
 
+function columnName(filters: FilterState): string {
+  return filters.columns
+    .map((c) => `${c.col} ${c.op} ${c.value}`)
+    .join(" · ")
+    .slice(0, 80);
+}
+
 function savedList(value: unknown): SavedCondition[] {
   if (!Array.isArray(value)) return [];
   const out: SavedCondition[] = [];
   const names = new Set<string>();
   for (const entry of value) {
-    if (!isRecordValue(entry) || typeof entry.name !== "string" || !entry.name || names.has(entry.name))
-      continue;
-    names.add(entry.name);
+    if (!isRecordValue(entry) || typeof entry.name !== "string") continue;
+    const filters = normalizeFilters(entry.filters);
+    // Old profiles wrote column-only conditions with an empty chip label.
+    const name = entry.name || columnName(filters);
+    if (!name || names.has(name)) continue;
+    names.add(name);
     out.push({
-      name: entry.name,
-      filters: normalizeFilters(entry.filters),
+      name,
+      filters,
+      ...(typeof entry.columnScope === "string" ? { columnScope: entry.columnScope } : {}),
       savedAt: typeof entry.savedAt === "string" ? entry.savedAt : "",
     });
   }
@@ -166,13 +178,18 @@ export function savedConditions(): SavedCondition[] {
  * Save a condition set. The same conditions replace their older entry; another set with the same
  * name gets " (2)", " (3)" … so names (the list keys, the delete target) stay unique.
  */
-export function saveCondition(name: string, filters: FilterState): SavedCondition[] {
-  const rest = savedConditions().filter((s) => !filtersEqual(s.filters, filters));
+export function saveCondition(name: string, filters: FilterState, columnScope?: string): SavedCondition[] {
+  if (!filters.columns.length) columnScope = undefined;
+  const rest = savedConditions().filter(
+    (s) => s.columnScope !== columnScope || !filtersEqual(s.filters, filters),
+  );
   const taken = new Set(rest.map((s) => s.name));
-  let unique = name;
-  for (let n = 2; taken.has(unique); n++) unique = `${name} (${n})`;
+  const base = name || columnName(filters);
+  let unique = base;
+  for (let n = 2; taken.has(unique); n++) unique = `${base} (${n})`;
   const entry: SavedCondition = {
     name: unique,
+    ...(columnScope ? { columnScope } : {}),
     filters: normalizeFilters(filters),
     savedAt: new Date().toISOString(),
   };
