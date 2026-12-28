@@ -213,11 +213,15 @@ def native_recovered_manifest(
 ) -> dict[str, object]:
     """Recovered-root manifest of an ``extract_e01_native`` result, with what it left out; the caller adds ``engine``.
 
-    ``parts_problem``: the files of the image that are missing or not whole, ``parts_doubt``: that nothing proves them whole, in Korean."""
+    ``parts_problem``: the files of the image that are missing or not whole, ``parts_doubt``: that nothing proves them whole, in Korean.
+    What the file system of a disc says about its missing end is added to both."""
     stats = dict(result.get("stats") or {})
     # Present only when the Rust engine ran or a requested/attempted one fell back (e01_native).
     extract_engine = dict(result.get("extract_engine") or {})
     fat_extraction = result.get("fat_extraction")
+    if isinstance(fat_extraction, Mapping):
+        parts_problem = " ".join(filter(None, (parts_problem, fat_extraction.get("disc_end_problem"))))
+        parts_doubt = " ".join(filter(None, (parts_doubt, fat_extraction.get("disc_end_doubt"))))
     notes = [note for note in (parts_problem, unextracted_partitions_note(partitions)) if note]
     reading: list[str] = []
     if isinstance(fat_extraction, Mapping):
