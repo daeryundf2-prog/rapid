@@ -76,7 +76,7 @@ Attach Gatekeeper assessment output and notarytool log to the
 # deb (fpm example; dpkg-deb works from a control-dir layout too)
 fpm -s dir -t deb -n rapidtriage -v 0.2.0 \
   --description "Local-first rapid forensic triage console" \
-  --license "Proprietary" \
+  --license "LicenseRef-Rapid" --vendor "yohak2" \
   <staged install folder>/=/opt/rapidtriage
 
 # rpm

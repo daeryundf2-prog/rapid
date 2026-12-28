@@ -1,0 +1,31 @@
+Rapid (rapidtriage)
+Copyright (c) 2026 yohak2. All rights reserved.
+
+Rapid은 오픈소스 소프트웨어가 아닙니다. 이 저장소의 코드, 문서, 화면, 규칙의
+저작권은 yohak2에게 있습니다. 코드를 볼 수 있다는 사실은 사용권을 주지
+않습니다.
+
+yohak2와 맺은 서면 계약이 있을 때에만 그 계약이 정한 범위에서 Rapid을
+사용할 수 있습니다. 계약이나 yohak2의 서면 동의 없이 복제, 수정, 배포,
+판매, 대여, 재사용허락을 할 수 없습니다. 법령이 허용하는 이용은 이 문서로
+제한하지 않습니다.
+
+Rapid에 들어 있거나 함께 배포되는 제3자 소프트웨어, 글꼴, 자료에는 각각의
+라이선스가 적용됩니다. 이 문서는 그 라이선스가 주는 권리를 제한하지 않습니다.
+배포 묶음의 THIRD-PARTY-NOTICES.txt에 목록과 전문이 있습니다.
+
+------------------------------------------------------------------------------
+
+Rapid is not open source software. The copyright in the code, documents, user
+interface and rules of this repository belongs to yohak2. Being able to read
+the code grants no licence to use it.
+
+Rapid may be used only under a written agreement with yohak2 and within its
+terms. Without such an agreement or written permission from yohak2 you may not
+copy, modify, distribute, sell, rent or sublicense it. Uses permitted by law
+are not restricted by this file.
+
+Third-party software, fonts and data included in or shipped with Rapid are
+governed by their own licences. This file does not restrict the rights those
+licences grant. THIRD-PARTY-NOTICES.txt in each distribution lists them with
+their full texts.

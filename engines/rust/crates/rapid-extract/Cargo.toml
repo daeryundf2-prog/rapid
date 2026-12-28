@@ -2,7 +2,8 @@
 name = "rapid-extract"
 version = "0.1.0"
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+authors.workspace = true
 repository.workspace = true
 description = "NTFS file extraction walk mirroring rapidtriage's native E01 path (dissect.ntfs semantics), with optional PyO3 bindings"
 
