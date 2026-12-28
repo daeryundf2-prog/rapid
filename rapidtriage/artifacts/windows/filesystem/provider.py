@@ -126,6 +126,11 @@ def collect_native_ntfs_artifacts(root: Path, notes: list[str] | None = None) ->
             mft_source_hashes = file_hashes(path)
             inventory = build_mft_inventory_record(path, source_hashes=mft_source_hashes)
             inventory.details.update(engine.provenance("mft"))
+            if not mft_source_hashes:
+                inventory.details.update(parser_error=True, read_error="MFT content or hash unavailable",
+                                         collection_status="unreadable-partial")
+                if notes is not None:
+                    notes.append(f"{path.name} 원본을 모두 읽지 못해 레코드 수를 확인할 수 없습니다.")
             yield inventory
             mft_records = mft_records_by_path.get(resolved) or parse_mft_record_headers(read_prefix(path, NATIVE_SCAN_LIMIT))
             bounded_path_cache = mft_path_caches_by_volume.get(resolved.parent) or build_mft_bounded_path_cache(mft_records)
