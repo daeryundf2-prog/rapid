@@ -110,7 +110,8 @@ class CaseDatabase(RunImports):
         self.bulk_load = bulk_load
         # Link maps filled by an import (reset per ``import_run_outputs``) so
         # the ``_import_*`` steps also work when called on their own.
-        self._file_ids: dict[str, int] = {}
+        self._file_ids: dict[str, int | None] = {}
+        self._folded_ids: dict[str, int | None] = {}
         self._resolved_path_keys: dict[str, str] = {}
         self._artifact_ids: dict[tuple[str, int], int] = {}
         self._hash_record_count = 0

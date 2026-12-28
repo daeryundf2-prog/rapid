@@ -356,6 +356,7 @@ class RunImports:
         # Parser-quality r1: rows link to each other (file_record <- artifact /
         # indexed_document / event, artifact <- event) through these maps.
         self._file_ids = {}
+        self._folded_ids = {}
         self._resolved_path_keys = {}
         self._artifact_ids = {}
         self._hash_record_count = 0
@@ -589,6 +590,7 @@ class RunImports:
         reader: EvidenceReader | None = None,
     ) -> int:
         reader = reader or EvidenceReader(str, None)
+        self._folded_ids = {}
         # Candidates first, then the lightweight inventory of every other
         # scanned file (parser-quality r2): events/artifacts link to both;
         # inventory rows are never hashed here (only recorded hashes).
@@ -608,7 +610,7 @@ class RunImports:
                 if not isinstance(row, Mapping):
                     continue
                 path = str(row.get("path") or "")
-                if inventory_only and normalize_path_for_db(path) in self._file_ids:
+                if inventory_only and path in self._file_ids:
                     continue
                 rehash = hash_files and not inventory_only and reader.allowed(path)
                 # WHY: a file gone since the run hashes to {} (hash_existing_file); test_case_import_recorded_hashes
@@ -649,7 +651,9 @@ class RunImports:
                     ),
                 )
                 file_id = int(cursor.lastrowid)
-                self._file_ids.setdefault(normalize_path_for_db(path), file_id)
+                self._file_ids[path] = None if path in self._file_ids else file_id
+                folded = normalize_path_for_db(path)
+                self._folded_ids[folded] = None if folded in self._folded_ids else file_id
                 for algorithm, value in hashes.items():
                     connection.execute(
                         """
@@ -795,9 +799,8 @@ class RunImports:
         if split_member_path(source) is None:
             return self._file_id_for(source)
         normalized = normalize_path_for_db(source)
-        known = self._file_ids.get(normalized)
-        if known is not None:
-            return known
+        if source in self._file_ids:
+            return self._file_ids[source]
         cursor = connection.execute(
             """
             INSERT INTO file_record (
@@ -816,7 +819,7 @@ class RunImports:
             ),
         )
         file_id = int(cursor.lastrowid)
-        self._file_ids[normalized] = file_id
+        self._file_ids[source] = file_id
         sync_fts_row_nfc(connection, "file_record_fts", file_id, {"path": source, "extension": f".{row.get('kind') or ''}"})
         return file_id
 
@@ -892,9 +895,11 @@ class RunImports:
     def _file_id_for(self, path: str) -> int | None:
         if not path:
             return None
-        found = self._file_ids.get(normalize_path_for_db(path))
-        if found is not None:
-            return found
+        if path in self._file_ids or split_member_path(path):
+            return self._file_ids.get(path)
+        folded = normalize_path_for_db(path)
+        if folded in self._folded_ids:
+            return self._folded_ids[folded]
         # Files rows carry resolved paths; an event/artifact path may still use
         # an unresolved alias (macOS /var -> /private/var, Windows 8.3 short
         # names such as RUNNER~1). Resolve once per distinct path.
@@ -902,12 +907,16 @@ class RunImports:
         if resolved is None:
             try:
                 # WHY: an event path is evidence text and is compared by its spelling, not looked up on this computer.
-                resolved = "" if names_remote_or_device(path) else normalize_path_for_db(os.path.realpath(path))
+                resolved = "" if names_remote_or_device(path) else os.path.realpath(path)
             except (OSError, ValueError):
                 resolved = ""
             if len(self._resolved_path_keys) < RESOLVED_PATH_CACHE_LIMIT:
                 self._resolved_path_keys[path] = resolved
-        return self._file_ids.get(resolved) if resolved else None
+        if not resolved or resolved in self._file_ids:
+            return self._file_ids.get(resolved) if resolved else None
+        # Older import contexts carry a single map already keyed by normalized path.
+        normalized = normalize_path_for_db(resolved)
+        return self._folded_ids.get(normalized) if self._folded_ids else self._file_ids.get(normalized)
 
     def _link_counts(self, evidence_source_id: int) -> dict[str, int]:
         with self.connect() as connection:
