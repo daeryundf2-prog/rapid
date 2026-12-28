@@ -214,3 +214,10 @@ class OutputTests(unittest.TestCase):
             result = self.indicators(rule_set=rules, max_sources_per_indicator=1)
             self.assertEqual(result["summary"]["matched_indicator_count"], expected)
             rows.append(dict(artifact_type="email-message", details=rows[0]["details"]))
+
+    def test_negated_export_states(self):
+        rows = [dict(artifact_type="mobile-message", details=dict(deleted_state=state))
+                for state in ("not deleted", "undeleted", "deleted")]
+        rules = self.flags("mobile-export", rows)["by_rule"]
+        for key in ("messenger.deleted_recovered", "mobile.deleted_calls_sms"):
+            self.assertEqual(rules[key], 1)
