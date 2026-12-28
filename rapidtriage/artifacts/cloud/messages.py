@@ -26,7 +26,7 @@ def normalize_cloud_message_text(value: object) -> str:
         if content:
             text = optional_text(content)
             return " ".join(strip_html(text).split()) if optional_text(value.get("contentType")).lower() == "html" else text
-        return preview_json(value)
+        return "" if "content" in value else preview_json(value)
     return optional_text(value)
 
 

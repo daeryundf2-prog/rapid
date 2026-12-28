@@ -850,3 +850,16 @@ class ExportRegressionTests(unittest.TestCase):
                 }
             )
         )
+
+    def test_hosted_image(self):
+        from rapidtriage.artifacts.cloud.messages import normalize_cloud_message
+
+        r = normalize_cloud_message(
+            {
+                "body": {"contentType": "text", "content": ""},
+                "attachments": [],
+                "hostedContents": [{"name": "cake.jpg"}],
+            },
+            source_path="Teams/messages.json",
+        )
+        self.assertEqual((r["message_text_preview"], r["attachment_count"]), ("", 1))
