@@ -301,3 +301,12 @@ class ExportRegressionTests(unittest.TestCase):
         self.assertEqual(fields["sender_smtp_address"], "team@example.test")
         self.assertEqual(fields["sent_by"], "Kim <kim@example.test>")
         self.assertEqual(str(msg["Sender"]), fields["sent_by"])
+
+    def test_pst_original_date(self):
+
+        from tests.pst_builder import STRING
+
+        _, msg = self.pst(
+            props={(0x007D, STRING): "Date: Mon, 05 Jan 2026 00:00:00 +0000\r\n"}
+        )
+        self.assertEqual(msg["Date"].datetime.minute, 0)

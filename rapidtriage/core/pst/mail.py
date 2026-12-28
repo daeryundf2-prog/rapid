@@ -56,7 +56,7 @@ class MailHeaders:
 
     @property
     def date(self) -> dt.datetime | None:
-        return self.submitted or self.delivered or parse_mail_date(header_text(self.parsed, "Date"))
+        return parse_mail_date(header_text(self.parsed, "Date")) or self.submitted or self.delivered
 
 
 def mail_headers(item: StoredItem) -> MailHeaders:
