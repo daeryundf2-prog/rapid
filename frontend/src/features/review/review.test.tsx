@@ -636,6 +636,17 @@ describe("media blur", () => {
 });
 
 describe("selection CSV", () => {
+  it("keeps a source pointer alongside the physical offset", () => {
+    const row = makeRow(makeRef("files", "/candidates/0"), { title: "a" }, { sourceOffset: 64 });
+    const columns: ColumnSpec[] = [
+      { id: "pointer", header: "위치", width: 80, presets: ["analysis"], value: () => "/artifacts/48" },
+    ];
+    const csv = buildSelectionCsv([row], columns, null);
+    expect(csv).toContain("원본 행 위치");
+    expect(csv).toContain("/artifacts/48");
+    expect(csv).toContain("오프셋 64");
+  });
+
   it("BOM, leading 태그/메모, visible columns, then the seven trailing columns filled or 없음", () => {
     const columns: ColumnSpec[] = [
       { id: "title", header: "이름", width: 100, presets: ["analysis"], value: (r) => r.title },

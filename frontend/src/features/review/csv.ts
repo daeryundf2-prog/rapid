@@ -111,7 +111,11 @@ export function buildSelectionCsv(
   context: Partial<ExportContext> | null,
 ): string {
   const reserved = new Set<string>([...LEADING_HEADERS, ...TRAILING_HEADERS]);
-  const middle = columns.filter((column) => !reserved.has(column.header));
+  const middle = columns
+    .map((column) =>
+      column.id === "pointer" && column.header === "위치" ? { ...column, header: "원본 행 위치" } : column,
+    )
+    .filter((column) => !reserved.has(column.header));
   const middleHeaders = middle.flatMap((column) => [
     column.header,
     ...(column.exportExtras ?? []).map((extra) => extra.header),
