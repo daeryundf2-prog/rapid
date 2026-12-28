@@ -54,6 +54,9 @@ def _spans(window: Window, form: _Form, *, undecided: bool) -> tuple[list[object
     first, last = (-WALL_CLOCK_MAX_WEST, WALL_CLOCK_MAX_EAST) if undecided else (WALL_CLOCK_MAX_EAST, -WALL_CLOCK_MAX_WEST)
     outer = [_text(window.low, first - form.unit, form, "0"), _text(window.high, last + form.unit, form, ":")]
     sure = [_text(window.low, first + form.unit, form, "0"), _text(window.high, last - form.unit, form, ":")]
+    if not undecided and form.unit == _DAY:
+        # A known UTC date can intersect a window even when no floating day is certain.
+        outer = [_text(window.low, -_DAY, form, "0"), _text(window.high, _DAY, form, ":")]
     return outer, sure
 
 

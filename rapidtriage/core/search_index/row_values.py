@@ -121,7 +121,10 @@ def doc_time(value: object, zone: str | None, label: str, labels: tuple[str, ...
     """The indexed time of ``value``; offset-free text in an undetermined ``zone`` and a day without a
     time of day stay as written: a time condition holds only where every zone puts them inside (``sx_wall``)."""
     if day_only or is_date_only(value):
-        return DocTime(None, label, labels, str(value).strip()[:10])
+        day = str(value).strip()[:10]
+        if zone == "UTC" or str(value).endswith(("Z", "+00:00")):
+            return DocTime(None, label, labels, day + "Z")
+        return DocTime(None, label, labels, day)
     if is_undetermined_time(value, zone):
         return DocTime(None, label, labels, str(value).strip())
     millis = parse_ts_ms(value)

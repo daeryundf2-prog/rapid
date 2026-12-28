@@ -165,6 +165,11 @@ def build_unified_timeline_export(
     }
 
 
+def _day_only(event: Mapping[str, object]) -> bool:
+    details = event.get("details")
+    return isinstance(details, Mapping) and details.get("time_precision") == "date"
+
+
 def normalize_event(
     event: Mapping[str, object],
     *,
@@ -198,7 +203,12 @@ def normalize_event(
         "details": event.get("details") if isinstance(event.get("details"), Mapping) else {},
         "raw": dict(event),
     }
-    if zone_status == ZONE_UNDETERMINED and assumed_zone is not None:
+    if _day_only(event) and zone_status != TIME_UNREADABLE:
+        normalized["zone_status"] = ZONE_UNDETERMINED
+        normalized["time_precision"] = "date"
+        if assumed_zone is not None and timezone in LOCAL_TIMEZONE_LABELS:
+            normalized["assumed_timezone"] = assumed_zone[1]
+    elif zone_status == ZONE_UNDETERMINED and assumed_zone is not None:
         candidates = _assumed_utc_candidates(timestamp, assumed_zone[0])
         if candidates is not None:
             normalized["assumed_timezone"] = assumed_zone[1]
@@ -318,9 +328,21 @@ def _may_fall_in_range(event: Mapping[str, object], start: str | None, end: str 
         return False
     start_ticks = event_utc_ticks({"timestamp": start}) if start else None
     end_ticks = _end_ticks(end) if end else None
-    if start_ticks is not None and wall < start_ticks - _MAX_WEST_TICKS:
+    earliest, latest = wall - _MAX_EAST_TICKS, wall + _MAX_WEST_TICKS
+    if _day_only(event):
+        day = 86400 * FILETIME_TICKS_PER_SECOND
+        if event.get("timezone") == "UTC" or _OFFSET_RE.search(str(event.get("timestamp") or "")[-6:]) or str(event.get("timestamp")).endswith("Z"):
+            earliest, latest = wall, wall + day - 1
+        elif zone := _assumed_zone(event.get("assumed_timezone")):
+            date = str(event["timestamp"])[:10]
+            first = _assumed_utc_candidates(date + "T00:00:00", zone[0])
+            last = _assumed_utc_candidates(date + "T23:59:59.9999999", zone[0])
+            earliest, latest = min(first or [earliest]), max(last or [latest + day - 1])
+        else:
+            latest += day - 1
+    if start_ticks is not None and latest < start_ticks:
         return False
-    return not (end_ticks is not None and wall > end_ticks + _MAX_EAST_TICKS)
+    return not (end_ticks is not None and earliest > end_ticks)
 
 
 def _assumed_zone(value: str | None) -> tuple[dt.tzinfo, str] | None:

@@ -119,6 +119,12 @@ def sx_wall(text: object, windows: str) -> int | None:
 
     ``None``: its zone decides (:func:`clock_in_window`). WHY: SQLite before 3.48 passes a function at most 127 values, and
     the times of one evidence reference can ask for more windows."""
+    if isinstance(text, str) and len(text) in (9, 11) and text.endswith("Z") and is_date_only(text[:-1]):
+        date = parse_iso_utc(text[:-1])
+        if date is None:
+            return None
+        return int(any((first is None or first <= date.replace(hour=23, minute=59, second=59, microsecond=999999))
+                       and (last is None or last >= date) for first, last in _wall_windows(windows)))
     clock = parse_iso_utc(text)
     if clock is None:
         return None
