@@ -7,7 +7,6 @@ import { registerCommand, resetCommandRegistry } from "../../../commands/registr
 import type { GridRow } from "../../../contracts/collection";
 import type { ViewerTarget } from "../../../contracts/viewer";
 import { parseHash } from "../../../router";
-import { currentRun } from "../../../state/slices/runs";
 import { useAppStore } from "../../../state/store";
 import { forgetRun } from "../../case/forgetRun";
 import { commandContext, renderWithQuery } from "../../case/testUtils";

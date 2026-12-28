@@ -1106,6 +1106,7 @@
 - A run that fails for a missing or cut part of an image, an encrypted partition (BitLocker, LUKS) or a file system that Rapid
   does not read says which of them it is, in the console too. An image of a BitLocker volume is no longer called cut, and the
   report no longer calls an encrypted partition NTFS.
+- The first page no longer calls the files of one partition those of the whole image.
 - The summary on the first page says 일부 완료 for a run that left steps undone. The 처리 문제 of an open page are read again when a
   later run in the folder starts or stops. The separate viewer window keeps what it knows of its run when another one is imported.
 - A verdict goes only to the row that the list on screen highlights and the viewer shows. A screen without a list
