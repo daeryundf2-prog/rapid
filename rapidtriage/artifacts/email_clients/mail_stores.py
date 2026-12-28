@@ -297,10 +297,10 @@ def address_candidates(blob: bytes, limit: int = MAX_ADDRESS_CANDIDATES) -> list
             return list(found)
     for shift in (0, 1):
         try:
-            text = blob[shift: len(blob) - ((len(blob) - shift) % 2)].decode("utf-16-le", errors="ignore")
+            text = blob[shift: len(blob) - ((len(blob) - shift) % 2)].decode("utf-16-le", errors="replace")
         except ValueError:  # pragma: no cover - errors=ignore never raises
             continue
-        for match in EMAIL_RE.finditer(text.encode("ascii", "ignore")):
+        for match in EMAIL_RE.finditer(text.encode("ascii", "replace")):
             found.setdefault(match.group(0).decode("ascii", "ignore").lower(), None)
             if len(found) >= limit:
                 return list(found)

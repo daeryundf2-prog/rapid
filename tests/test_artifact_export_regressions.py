@@ -1018,3 +1018,11 @@ class ExportRegressionTests(unittest.TestCase):
             EmailClientsProvider()._gloda(run, p)
         row = run.rows[0].details
         self.assertEqual((row["subject"], row["body_length"]), ("Lunch", 3))
+
+    def test_unicode_address_delimiters(self):
+        from rapidtriage.artifacts.email_clients.mail_stores import address_candidates
+
+        self.assertEqual(
+            address_candidates("Kim（bo@example.org）".encode("utf-16le")),
+            ["bo@example.org"],
+        )
