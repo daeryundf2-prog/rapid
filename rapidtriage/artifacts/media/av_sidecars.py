@@ -215,10 +215,21 @@ def find_transcript_sidecars(
 ) -> list[dict[str, object]]:
     sidecars: list[dict[str, object]] = []
     for candidate in _adoptable_sidecars(path, av_metadata_candidates(path, TRANSCRIPT_SUFFIXES)):
+        encoding = "utf-8-sig"
+        error = ""
         try:
-            text = candidate.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            text = ""
+            raw = candidate.read_bytes()
+            if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+                encoding = "utf-32"
+            elif raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+                encoding = "utf-16"
+            try:
+                text = raw.decode(encoding)
+            except UnicodeDecodeError as exc:
+                error = str(exc)
+                text = raw.decode(encoding, errors="replace")
+        except OSError as exc:
+            text, error = "", str(exc)
         sidecars.append(
             {
                 "path": str(candidate.resolve()),
@@ -226,6 +237,8 @@ def find_transcript_sidecars(
                 "sidecar_hashes": compute_hashes(candidate),
                 "format": candidate.suffix.lower().lstrip("."),
                 "size": candidate.stat().st_size,
+                "encoding": encoding,
+                "decode_error": error,
                 "contains_hangul": contains_hangul(text),
                 "preview": text[:500],
                 "cue_count": len(parse_transcript_cues(text)),

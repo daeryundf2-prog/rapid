@@ -936,3 +936,15 @@ class ExportRegressionTests(unittest.TestCase):
 
     def test_odf_image_is_not_macro(self):
         self.assertFalse(self.odf()["macro_profile"]["macro_present"])
+
+    def test_utf16_subtitle(self):
+        from rapidtriage.artifacts.media.av_sidecars import find_transcript_sidecars
+
+        p = self.root / "show.mp4"
+        p.write_bytes(b"sample")
+        p.with_suffix(".srt").write_bytes(
+            "1\n00:00:01,000 --> 00:00:02,000\n안녕\n\n".encode("utf-16")
+        )
+        self.assertEqual(
+            find_transcript_sidecars(p)[0]["cue_samples"][0]["text"], "안녕"
+        )
