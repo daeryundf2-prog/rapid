@@ -146,6 +146,21 @@ def test_readable_recovery_paths_on_both_sides_of_a_damaged_line(tmp_path: Path,
         assert view["recovery_log_issues"] == {log.name: [3]}
 
 
+def test_damaged_log_values_do_not_invent_paths_or_hide_following_records(tmp_path: Path) -> None:
+    summary, root = image_run(tmp_path)
+    log = deleted_log_path(root.parent)
+    damaged = [
+        b'{"output_path":"_deleted_mft/1-x","source_path":["wrong"]}',
+        b"[" * 2000 + b"]" * 2000,
+        b"\xff",
+    ]
+    lines = [json.dumps({"output_path": f"_deleted_mft/{n}-x", "source_path": f"folder/{n}/x"}).encode() for n in range(10)]
+    log.write_bytes(b"\n".join(lines[:5] + damaged + lines[5:]))
+    view = EvidenceDisplay.for_run(summary).console_view()
+    assert view["recovered"] == {f"folder/{n}/": [f"{n}-x"] for n in range(10)}
+    assert view["recovery_log_issues"] == {log.name: [6, 7, 8]}
+
+
 def test_the_console_view_names_every_recovered_copy_once(tmp_path: Path) -> None:
     summary, root = image_run(tmp_path)
     view = EvidenceDisplay.for_run(summary).console_view()
