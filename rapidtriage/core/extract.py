@@ -107,7 +107,7 @@ def run_extract(
     extracted_entries: list[dict[str, object]] = []
     skipped_entries: list[dict[str, object]] = []
     copied_bytes = 0
-    reserved = {str(path.resolve()).casefold() for path in reserved_outputs}
+    targets = _CopyTargets(output_dir, reserved_outputs)
     copied_sources: dict[tuple[int, int], Path] = {}
     for item, source_path in selected_items:
         if split_member_path(source_path) is not None:
@@ -132,6 +132,7 @@ def run_extract(
         destination_relative = build_destination_relative_path(source_path, root)
         destination_path = output_dir / destination_relative
         try:
+            destination_path = targets.destination(destination_relative)
             if destination_path.is_symlink() or not destination_path.resolve().is_relative_to(resolved_output_dir):
                 skipped_entries.append(
                     {
@@ -144,9 +145,9 @@ def run_extract(
             if copied_sources and destination_path.is_file():
                 existing = destination_path.stat()
                 prior_source = copied_sources.get((existing.st_dev, existing.st_ino))
-            if str(destination_path.resolve()).casefold() in reserved or (prior_source is not None and prior_source != source_path):
-                destination_path = _unused_copy_path(destination_path, reserved)
-                destination_relative = destination_path.relative_to(output_dir)
+            if prior_source is not None and prior_source != source_path:
+                destination_path = targets.unused(destination_path)
+            destination_relative = destination_path.relative_to(output_dir)
             destination_path.parent.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             skipped_entries.append(_long_destination_skip(source_path, destination_path, exc))
@@ -274,13 +275,36 @@ def _copy_source(source: Path, destination: Path) -> OSError | None:
     return None
 
 
-def _unused_copy_path(path: Path, reserved: set[str]) -> Path:
-    number = 1
-    while True:
-        candidate = path.with_name(f"{path.stem}-{number}{path.suffix}")
-        if not os.path.lexists(candidate) and str(candidate.resolve()).casefold() not in reserved:
-            return candidate
-        number += 1
+class _CopyTargets:
+    """Keep metadata and copies disjoint, even when one needs the other's name as a directory."""
+
+    def __init__(self, output: Path, metadata: Sequence[Path]) -> None:
+        paths = [path.resolve() for path in metadata]
+        self.files = {str(path).casefold() for path in paths}
+        self.reserved = self.files | {str(parent).casefold() for path in paths for parent in path.parents}
+        self.directories = {Path(): output}
+
+    def destination(self, relative: Path) -> Path:
+        # Sanitizing a component can turn a file and a folder into the same name.
+        # Reuse the renamed folder for every selected child.
+        for directory in reversed(relative.parents):
+            if directory not in self.directories:
+                path = self.directories[directory.parent] / directory.name
+                if path.is_file() or str(path.resolve()).casefold() in self.files:
+                    path = self.unused(path)
+                self.directories[directory] = path
+        path = self.directories[relative.parent] / relative.name
+        if not path.is_symlink() and (path.is_dir() or str(path.resolve()).casefold() in self.reserved):
+            return self.unused(path)
+        return path
+
+    def unused(self, path: Path) -> Path:
+        number = 1
+        while True:
+            candidate = path.with_name(f"{path.stem}-{number}{path.suffix}")
+            if not os.path.lexists(candidate) and str(candidate.resolve()).casefold() not in self.reserved:
+                return candidate
+            number += 1
 
 
 def _extracted_entry(
