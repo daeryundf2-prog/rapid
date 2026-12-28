@@ -270,3 +270,10 @@ class OutputTests(unittest.TestCase):
             exif_datetime_original="2025:01:01 09:00:00", exif_offset_time_original="+09:00",
             xmp_create_date="2025-01-01T00:00:00Z"))]
         self.assertNotIn("media.metadata_conflict", self.flags("media-image", rows)["by_rule"])
+
+    def test_path_and_extension_must_match_the_same_source(self):
+        self.save("indicators", indicators=[dict(type="domain", value="page.test",
+                  sources=[dict(path="/a/one.txt"), dict(path="/b/two.log")])])
+        for folder, expected in [("/b/", ["/b/two.log"]), ("/a/", [])]:
+            hits = self.search("indicators", "page.test", path_contains=folder, extensions=["log"])["matches"]
+            self.assertEqual([h["path"] for h in hits], expected)

@@ -18,6 +18,23 @@ def normalize_extensions(values: Sequence[str]) -> set[str]:
     return normalized
 
 
+def matching_path(match: Mapping[str, object], extensions: set[str], path_fragment: str) -> str | None:
+    """Apply all path predicates to a single cited source."""
+    paths = [str(match.get("path") or "")]
+    metadata = match.get("metadata")
+    if match.get("source") == "indicators" and isinstance(metadata, Mapping):
+        sources = metadata.get("sources")
+        if isinstance(sources, list):
+            paths.extend(str(row.get("path") or row.get("source_path") or "") for row in sources if isinstance(row, Mapping))
+    for path in paths:
+        if extensions and Path(path).suffix.lower() not in extensions:
+            continue
+        if path_fragment and path_fragment not in normalize_search_text(path):
+            continue
+        return path
+    return None
+
+
 def filter_matches(
     matches: Sequence[Mapping[str, object]],
     *,
@@ -30,15 +47,11 @@ def filter_matches(
     filtered: list[dict[str, object]] = []
     for match in matches:
         source = str(match.get("source") or "").lower()
-        path = str(match.get("path") or "")
-        suffix = Path(path).suffix.lower()
         if sources and source not in sources:
             continue
-        if extensions and suffix not in extensions:
-            continue
-        if path_fragment and path_fragment not in normalize_search_text(path):
-            continue
-        filtered.append(dict(match))
+        path = matching_path(match, extensions, path_fragment)
+        if path is not None:
+            filtered.append({**match, "path": path})
     return filtered
 
 

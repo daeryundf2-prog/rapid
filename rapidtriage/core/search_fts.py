@@ -62,6 +62,7 @@ from .search import (
     match_keywords,
     normalize_document_extraction_error,
 )
+from .search.filters import matching_path
 from .search.sources import iter_file_matches
 from .search_budget import SearchBudget, SourceScan
 from .sqlite_files import sqlite_file_uri
@@ -418,9 +419,10 @@ class MatchCollector:
 
     def add(self, match: dict[str, object]) -> bool:
         """Keep ``match``; True when it counts as a visible result."""
-        if not self.accepts_path(str(match.get("path") or "")):
+        path = matching_path(match, self.extensions, self.path_fragment)
+        if path is None:
             return False
-        self.matches.append(match)
+        self.matches.append({**match, "path": path})
         if self.hide_known_good and is_known_good_search_match(match):
             return False
         self.visible += 1
