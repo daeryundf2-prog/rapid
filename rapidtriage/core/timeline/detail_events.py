@@ -306,6 +306,8 @@ def _resolve_field(
                         yield from walk(item, index + 1, item, f"{identity}/{part[:-2]}:{item_identity}")
             return
         child = node.get(part) if isinstance(node, Mapping) else None
+        if index == 1 and parts[0] == "decoded_values" and isinstance(node, Mapping) and child is None:
+            child = next((v for k, v in node.items() if str(k).casefold() == part.casefold()), None)
         if index == len(parts) - 1:
             # A 100 ns sibling (``<field>_100ns``) of the same instant keeps the FILETIME ticks.
             child = precise_time_value(node, part, child)
