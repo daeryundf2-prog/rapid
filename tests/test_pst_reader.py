@@ -344,6 +344,31 @@ class DamageTests(PstCase):
                          [("AAA", 111), ("BBB", 222)])
         self.assertEqual(result["summary"]["mailboxes"]["damaged"][0]["counts"]["value-unreadable"], 1)
 
+    def test_missing_id_bit_cannot_hide_another_messages_matrix_row(self) -> None:
+        builder = PstBuilder()
+        folder = builder.folder("Inbox")
+        first, second = [builder.message(folder, mail(title, "needle", props={(0x0E08, INT32): size}))
+                         for title, size in (("first", 111), ("second", 222))]
+        heap = builder._heap
+
+        def overwrite(client, items, root):
+            if client == 0x7C and items[-1].startswith(struct.pack("<I", first)):
+                # Replace the first row with the second and clear its row ID presence bit.
+                bits, size = struct.unpack_from("<HH", items[0], 6)
+                matrix = bytearray(items[-1])
+                self.assertEqual(struct.unpack_from("<I", matrix, size)[0], second)
+                matrix[:size] = matrix[size:]
+                matrix[bits] &= 0x7F
+                items[-1] = bytes(matrix)
+            return heap(client, items, root)
+
+        with mock.patch.object(builder, "_heap", overwrite):
+            self.write(builder.build())
+        result = run_docs_search(self.root, ["needle"])
+        self.assertEqual({c["title"]: c["size"] for c in result["candidates"] if "::" in c["path"]},
+                         {"first": 111, "second": 222})
+        self.assertEqual(result["summary"]["mailboxes"]["damaged"][0]["counts"]["value-unreadable"], 1)
+
     def test_unreadable_folder_uses_its_verified_hierarchy_name(self) -> None:
         builder, _, _ = self.mailbox()
         trash = builder.folder("Trash")

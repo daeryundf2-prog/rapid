@@ -295,10 +295,14 @@ class TableContext:
         for key, value in self._heap.records(self._index):
             row_id = int.from_bytes(key, "little")
             try:
-                row = TableRow(self, row_id, self._row_data(int.from_bytes(value, "little")))
-                stored_id = row.find(0x67F2)  # WHY: PidTagLtpRowId, whose bytes the matrix stores independently
-                if stored_id is not None and stored_id[0] == INT32 and int.from_bytes(stored_id[1], "little") != row_id:
-                    raise PstError("행 색인과 데이터의 행 ID가 다름")
+                data = self._row_data(int.from_bytes(value, "little"))
+                # PidTagLtpRowId is the matrix's own ID. A damaged existence bit
+                # must not disable this check and transfer a neighbour's fields.
+                if 0x67F2 in self.columns:
+                    kind, offset, size, _bit = self.columns[0x67F2]
+                    if kind != INT32 or size != 4 or data[offset : offset + size] != key:
+                        raise PstError("행 색인과 데이터의 행 ID가 다름")
+                row = TableRow(self, row_id, data)
             except PstError as exc:
                 self.ndb.problems.note(VALUE_UNREADABLE, f"{self.where} 행 0x{row_id:X}: {exc}")
                 row = None
