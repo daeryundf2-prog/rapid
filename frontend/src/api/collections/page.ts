@@ -20,6 +20,7 @@ export interface RawPage {
   total: number | null;
   reviewMarksTruncated?: boolean;
   indexBuild?: string;
+  indexStale?: boolean;
   indexRequestedAt?: number;
   confirmedTotal?: number | null;
   offset: number;

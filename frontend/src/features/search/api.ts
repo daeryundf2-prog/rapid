@@ -104,6 +104,7 @@ export interface SearchIndexPage {
   readonly rows: RawRow[];
   /** Resumes after this page; null on the last page. */
   readonly nextCursor: string | null;
+  readonly indexStale?: boolean;
   readonly reviewMarksTruncated: boolean;
   readonly confirmedTotal: number | null;
   readonly elapsedMs: number;
@@ -142,6 +143,7 @@ export async function querySearchIndex(
   const parsed = isRecord(body.query) && isRecord(body.query.parsed) ? body.query.parsed : {};
   return {
     indexBuild: indexBuild(body),
+    ...(isRecord(body.index) && body.index.stale === true ? { indexStale: true } : {}),
     rows: Array.isArray(body.rows) ? body.rows.filter(isRecord) : [],
     nextCursor: typeof page.next_cursor === "string" && page.next_cursor ? page.next_cursor : null,
     reviewMarksTruncated:

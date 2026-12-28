@@ -110,7 +110,9 @@ export function useSearchTotal(
     firstPage.indexBuild === counted.data.indexBuild &&
     counted.dataUpdatedAt >= (firstPage.indexRequestedAt ?? 0);
   const needsCount =
-    firstPage?.backend === "index" && firstPage.total === null && firstPage.confirmedTotal == null;
+    firstPage?.backend === "index" &&
+    (firstPage.total === null || firstPage.indexStale === true) &&
+    firstPage.confirmedTotal == null;
   const { refetch } = counted;
   useEffect(() => {
     if (!needsCount || current || !counted.data || counted.isFetching || requested.current === firstPage)

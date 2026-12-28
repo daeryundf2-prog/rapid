@@ -780,3 +780,17 @@ it("replaces sort feedback that another announcement displaced before publicatio
     useAppStore.setState({ runs, runsStatus });
   }
 });
+
+it("does not announce zero when the final cursor belongs to an incomplete index", async () => {
+  route({ collection: { id: "search" }, search: { keywords: ["absent"], mode: "exact" } });
+  const index = { build_id: "partial", stale: true };
+  installFetch({
+    "/search/index": () => jsonResponse({ status: "stale", doc_count: 30 }),
+    "/search/count": () => jsonResponse({ index, items: [{ count: 0, count_exact: false }] }),
+    "/search/query": () =>
+      jsonResponse({ index, rows: [], page: { total: null, total_exact: false, next_cursor: null } }),
+  });
+  renderWithClient(view());
+  await settleAnnouncement();
+  expect([aria(), spoken()]).toEqual(["-1", ""]);
+});

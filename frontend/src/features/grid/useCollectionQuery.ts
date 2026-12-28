@@ -464,11 +464,12 @@ export function useCollectionQuery(
         ? metaMatched
         : null;
   const confirmed = currentPages.find((page) => page?.confirmedTotal != null)?.confirmedTotal;
+  // A terminal cursor measures the rows returned, not whether all evidence was indexed.
+  const provisional =
+    firstData?.backend === "index" &&
+    (firstData.indexStale || (searchCount?.count != null && !searchCount.exact));
   const pageTotal =
-    firstData?.confirmedTotal ??
-    (firstData?.backend === "index" ? firstData.total : null) ??
-    confirmed ??
-    (currentPages.some((page) => page?.truncated) ? null : serverTotal);
+    confirmed ?? (provisional || currentPages.some((page) => page?.truncated) ? null : serverTotal);
   const reviewLimited =
     currentPages.some((page) => page?.reviewMarksTruncated) ||
     (REVIEW_OVERLAY_COLLECTIONS.has(def.id) &&
