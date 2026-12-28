@@ -85,6 +85,7 @@ def amcache_legacy_file_times(row: Mapping[str, object]) -> dict[str, str]:
     if row.get("section") != "File":
         return {}
     values = row.get("values") if isinstance(row.get("values"), Mapping) else {}
+    values = {key: value for key, value in values.items() if key not in row.get("invalid_qwords", [])}
     return {
         "file_modified_at": filetime_to_iso_ticks(values.get("11")),  # type: ignore[union-attr]
         "file_created_at": filetime_to_iso_ticks(values.get("12")),  # type: ignore[union-attr]
@@ -139,7 +140,7 @@ def amcache_inventory_fields(section: str, key_name: str, values: Mapping[str, s
             "product_version": get("ProductVersion"),
             "service": get("Service"),
             "inf": get("Inf"),
-            "driver_signed": get("DriverSigned") == "1",
+            "driver_signed": {"0": False, "1": True}.get(get("DriverSigned")),
             "driver_in_box": get("DriverInBox") == "1",
             "driver_is_kernel_mode": get("DriverIsKernelMode") == "1",
             "sha1": amcache_file_id_sha1(get("DriverId")),
@@ -269,6 +270,7 @@ def decode_amcache_schema_rows_native(hive: object) -> tuple[list[dict[str, obje
         allocation = amcache_entry_cell_allocation(hive, ancestors, entry, native_values)
         return {
             "section": section,
+            "invalid_qwords": [str(v.name) for v in native_values if v.value_type == 11 and v.data_size != 8],
             "key_name": key_name,
             "cell_offset": 4096 + int(entry.offset or 0),  # type: ignore[attr-defined]
             "last_written_at": entry.last_written_at,  # type: ignore[attr-defined]

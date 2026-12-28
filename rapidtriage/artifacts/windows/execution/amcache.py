@@ -116,6 +116,7 @@ def build_amcache_schema_row_record(
             "timestamp_semantics": "Amcache 항목 키 최종 수정 시각(최초 기록·갱신) — 실행 시각이 아닙니다.",
             "decoded_value_count": len(row.get("values") or {}),
             "decoded_values": dict(row.get("values") or {}),
+            "invalid_qwords": row.get("invalid_qwords", []),
             "native_schema_decoding_available": True,
             "validation_checks": validation_checks,
             "validation_required": True,
