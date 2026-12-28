@@ -629,3 +629,7 @@ class ExportRegressionTests(unittest.TestCase):
             datetime.fromisoformat(written).astimezone(timezone.utc).isoformat(),
             "2025-06-10T01:22:00+00:00",
         )
+
+    def test_heart_rate(self):
+        records = self.mobile("health.csv", "Date,HeartbeatsPerMinute\n2025-06-10,72")
+        self.assertEqual(records[0].details["metric_value"], "72")

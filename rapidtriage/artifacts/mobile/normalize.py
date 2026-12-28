@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .._shared import normalize_key, optional_text
 from .constants import (
+    HEART_RATE_KEYS,
     MEDIA_REFERENCE_KEYS,
     MESSAGE_ID_KEYS,
     MESSAGE_TEXT_KEYS,
@@ -382,7 +383,7 @@ def normalize_location(row: Mapping[str, object], times: ExportTimes) -> dict[st
 
 def normalize_health(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
     metric_type = optional_text(first_value(row, ("metric", "type", "activitytype", "workout", "category")))
-    metric_value = optional_text(first_value(row, ("value", "steps", "stepcount", "heartrate", "calories", "distance", "duration")))
+    metric_value = optional_text(first_value(row, ("value", "steps", "stepcount", *HEART_RATE_KEYS, "calories", "distance", "duration")))
     if not metric_type:
         metric_type = first_present_health_metric(row)
     return {
@@ -397,7 +398,7 @@ def normalize_health(row: Mapping[str, object], times: ExportTimes) -> dict[str,
         "health_review_profile": mobile_health_review_profile(metric_type, metric_value),
         "risk_flags": ["mobile-health-fitness-candidate"] + ([f"health-metric:{normalize_key(metric_type)}"] if metric_type else []),
         "validation_checks": {
-            **row_validation_checks(row, required=("steps", "stepcount", "heartrate", "sleep", "workout")),
+            **row_validation_checks(row, required=("steps", "stepcount", *HEART_RATE_KEYS, "sleep", "workout")),
             "metric_present": bool(metric_type or metric_value),
             "health_review_profile_emitted": True,
         },

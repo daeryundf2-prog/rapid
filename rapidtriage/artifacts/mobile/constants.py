@@ -301,11 +301,12 @@ LOCATION_KEYS = {
 }
 
 
+HEART_RATE_KEYS = ("heartrate", "heartbeatsperminute")
+
 HEALTH_KEYS = {
     "steps",
     "stepcount",
-    "heartrate",
-    "heartbeatsperminute",
+    *HEART_RATE_KEYS,
     "sleep",
     "sleepstart",
     "sleepend",
