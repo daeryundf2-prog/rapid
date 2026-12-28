@@ -394,6 +394,8 @@ class RunImports:
             attribution["api_run_id"] = api_run_id
         # WHY: an output the import could not read leaves evidence rows out of the case; the result and the audit event name it.
         unread = {"unread_outputs": sorted(self._unread_outputs)} if self._unread_outputs else {}
+        if reader.changed:
+            unread["changed_evidence"] = sorted(reader.changed)
         if index_error:
             unread["search_index_error"] = index_error
         audit_id = self.add_audit_event(
@@ -615,7 +617,9 @@ class RunImports:
                 rehash = hash_files and not inventory_only and reader.allowed(path)
                 # WHY: a file gone since the run hashes to {} (hash_existing_file); test_case_import_recorded_hashes
                 # shows the run's recorded digests must then stay, as with hash_files=False.
-                hashes = (reader.hashes(path) if rehash else {}) or recorded_candidate_hashes(row)
+                hashes = reader.hashes(path) if rehash else {}
+                if not hashes or reader.changed_since_scan(row, hashes):
+                    hashes = recorded_candidate_hashes(row)
                 recovery = recovery_record_from_payload(row)
                 candidate_kind = str(recovery.get("candidate_kind") or "")
                 times = file_record_times(row)
@@ -724,7 +728,9 @@ class RunImports:
                 in_step = supplied is not None and supplied[0] == source
                 if supplied is not None and not in_step:
                     texts = None  # out of step: extract the rest directly
-                if in_step and reader.text_is_current(source):
+                if not (in_step and document_texts is not None) and reader.changed_since_scan(row):
+                    body, extraction_error = "", "스캔 뒤 원본 변경으로 현재 본문을 색인하지 않았습니다."
+                elif in_step and reader.text_is_current(source):
                     body, extraction_error = supplied[1], supplied[2]
                 else:
                     body, extraction_error = reader.extract(source, kind)

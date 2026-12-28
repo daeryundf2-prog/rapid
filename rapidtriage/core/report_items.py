@@ -107,6 +107,7 @@ class ReportItem:
     tags: tuple[str, ...] = ()
     hashes: Mapping[str, object] = field(default_factory=dict)
     hash_note: str = ""
+    identity_note: str = ""
     file_place: str = ""
     step: str = ""
 
@@ -198,6 +199,13 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
     _add_record_state(item, str(snapshot.get("record_state") or entry.get("record_state") or ""))
     if pictures and Path(stored).suffix.lower() in PICTURE_SUFFIXES and not item_path:
         item.picture = report_picture(Path(stored), PICTURE_SIZE)
+    identity = evidence.get("scan_identity")
+    if identity in ("changed", "unverified"):
+        warning = (
+            "스캔 후 파일 변경 감지. 발췌는 이전 기록이며 해시는 현재 파일의 값입니다. 제출 전 재검토가 필요합니다."
+            if identity == "changed" else "현재 파일의 해시입니다. 스캔 당시 내용과 동일한지는 확인되지 않았습니다."
+        )
+        item.identity_note = warning
     return item
 
 

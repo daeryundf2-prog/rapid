@@ -16,8 +16,9 @@ from pathlib import Path
 from ...audit import try_lock_file
 from ...docs.archive_members import split_member_path
 from ...private_files import OWNER_ONLY
+from ...scan_identity import scan_identity
 from ..helpers import hash_existing_file, safe_extract_text
-from .run_rows import iter_output_member
+from .run_rows import iter_output_member, recorded_candidate_hashes
 
 NOT_ALLOWED = "document outside the run's allowed roots was not read"
 
@@ -32,6 +33,7 @@ class EvidenceReader:
     """Digests and document texts of a run's evidence files, each used only while its file is unchanged."""
 
     def __init__(self, locate: Callable[[str], str], allowed: Callable[[str], bool] | None) -> None:
+        self.changed: set[str] = set()
         self._locate = locate
         self._allowed = allowed
         self._hashes: dict[str, tuple[_Stamp, dict[str, str]]] = {}
@@ -54,11 +56,22 @@ class EvidenceReader:
         """Read what the import of ``outputs`` will ask for; the texts go to a file next to ``database``."""
         from ...run.persist import DocumentTextSpool
 
-        if hash_files:
-            for path in _paths(outputs, "files"):
-                if path not in self._hashes and self.allowed(path):
+        # Even without adding hashes, compare any existing digest before linking
+        # newly extracted text to the recorded file. Do not rehash unrelated files.
+        documents = set()
+        if texts and not hash_files:
+            for path in _paths(outputs, "docs"):
+                member = split_member_path(path)
+                documents.add(str(member[0]) if member else path)
+        if hash_files or documents:
+            for row in _rows(outputs, "files"):
+                path = str(row.get("path") or "")
+                if not (hash_files or path in documents) or not self.allowed(path):
+                    continue
+                if path not in self._hashes and (hash_files or recorded_candidate_hashes(row)):
                     stamp = self._stamp(path)
                     self._hashes[path] = (stamp, hash_existing_file(self._locate(path)))
+                self.changed_since_scan(row, self._hashes[path][1] if path in self._hashes else None)
         if texts:
             _remove_left_texts(database)
             self._texts = database.with_name(f".{database.name}.{uuid.uuid4().hex}{_TEXTS_SUFFIX}")
@@ -67,7 +80,10 @@ class EvidenceReader:
                 for row in _rows(outputs, "docs"):
                     path = str(row.get("path") or "")
                     self._documents[path] = self._stamp(path)
-                    spool.write(path, *self.extract(path, str(row.get("kind") or "")))
+                    if self.changed_since_scan(row):
+                        spool.write(path, "", "스캔 뒤 원본 변경")
+                    else:
+                        spool.write(path, *self.extract(path, str(row.get("kind") or "")))
 
     def close(self) -> None:
         if self._held is not None:
@@ -75,6 +91,19 @@ class EvidenceReader:
             self._held = None
         if self._texts is not None:
             self._texts.unlink(missing_ok=True)
+
+    def changed_since_scan(self, row: Mapping[str, object], hashes: dict[str, str] | None = None) -> bool:
+        path = str(row.get("path") or "")
+        member = split_member_path(path)
+        if member:
+            return str(member[0]) in self.changed
+        if path in self.changed:
+            return True
+        if self.allowed(path) and (stamp := self._stamp(path)) is not None:
+            if scan_identity(row, *stamp, hashes or {}) == "changed":
+                self.changed.add(path)
+                return True
+        return False
 
     def hashes(self, path: str) -> dict[str, str]:
         known = self._hashes.get(path)

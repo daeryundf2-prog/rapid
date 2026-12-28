@@ -11,6 +11,7 @@ from .artifact_profiles import iter_payload_records, resolve_records_path
 from .filetime import unix_ns_to_iso
 from .hash_cache import compute_hashes_cached, hash_stream
 from .local_paths import lexically_within, names_remote_or_device
+from .scan_identity import scan_identity
 from .zip_members import ARCHIVED_SOURCE_SEPARATOR
 
 HASH_ALGORITHMS = ("md5", "sha1", "sha256")
@@ -214,12 +215,23 @@ def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[
             stat_result = os.fstat(handle.fileno())
             hashes = hash_stream(handle)
             hashed_bytes = handle.tell()
+            after = os.fstat(handle.fileno())
     except OSError:
         return "source-unreadable"
-    if hashed_bytes != stat_result.st_size:
-        # WHY: evidence claim: size and hash of an item name the same bytes. A change that keeps the length is not seen.
+    if hashed_bytes != stat_result.st_size or after.st_size != hashed_bytes or after.st_mtime_ns != stat_result.st_mtime_ns:
         return "changed-while-read"
+    row = cited_row(reference, cache) or {}
+    recorded = str(row.get("path") or "")
+    identity = "unverified"
+    if reference.get("command") in {"docs", "files"} and recorded and ARCHIVED_SOURCE_SEPARATOR not in recorded:
+        scan = _file_row_beside(reference, recorded, cache) or {}
+        observations = [scan_identity(r, hashed_bytes, stat_result.st_mtime_ns, hashes) for r in (row, scan)]
+        if "changed" in observations:
+            identity = "changed"
+        elif "matched" in observations:
+            identity = "matched"
     return {
+        "scan_identity": identity,
         "size": stat_result.st_size,
         # Integer nanoseconds, not the float: 100 ns apart stays apart.
         "modified_at": unix_ns_to_iso(stat_result.st_mtime_ns),

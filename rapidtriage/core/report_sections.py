@@ -138,6 +138,7 @@ def _item_facts(item: ReportItem, detail: str) -> list[Fact]:
     if detail != "brief":
         facts.append(("크기", size_text(item.size) if not item.hash_note else ""))
     facts.append(item.incomplete)
+    facts.append(("원본 대조", item.identity_note))
     if detail != "brief":
         facts += [*item.details, ("본문 일부", item.excerpt)]
     facts += [("판정", markdown_text(f"{item.status}{f' ({reviewed})' if reviewed else ''}")), ("분석관 메모", item.note)]
@@ -461,6 +462,8 @@ def hash_section(items: Sequence[ReportItem], number: str) -> list[str]:
         values = [f"{name} {markdown_code(item.hashes[key])}" for key, name in _HASH_NAMES if item.hashes.get(key)]
         has_digest = has_digest or bool(values)
         described = [f"{size_text(item.size) or '크기 기록 없음'}{f'{LINE_BREAK}{item.hash_note}' if item.hash_note else ''}", *(values or [UNKNOWN])]
+        if item.identity_note:
+            described.append(item.identity_note)
         if not values and item.hash_note:
             described = [item.hash_note]
         if item.incomplete[1]:

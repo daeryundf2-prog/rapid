@@ -118,6 +118,7 @@
                   "reason": { "type": "string" }
                 }
               },
+              "scan_identity": { "enum": ["changed", "matched", "unverified"] },
               "hash_source": { "type": "string" },
               "hashes": {
                 "type": "object",

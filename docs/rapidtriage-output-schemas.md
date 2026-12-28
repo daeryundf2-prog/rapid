@@ -379,6 +379,7 @@ The sample JSON uses a few placeholders so the examples stay stable across machi
 
 ### `submission-manifest`
 
+- For files, `evidence.scan_identity` is `matched`, `changed` or `unverified`. A verified reference identifies the saved row. Only a matching digest confirms the current file content. On a mismatch the report calls for review, and case import retains the scan record, withholds conflicting current hashes and text, and records `changed_evidence` in the partial import audit.
 - Schema: `rapidtriage/schemas/submission-manifest.schema.json`
 - Top-level keys:
   - `command`
