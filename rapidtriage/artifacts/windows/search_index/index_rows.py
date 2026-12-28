@@ -27,7 +27,7 @@ from .file_items import (
 from .mail_items import MAIL_PROPERTIES, RECOVERY_METHOD, is_mail_item, mail_index_rows
 from .property_store import IndexItem, IndexReadStatus, read_db_items, read_edb_items
 
-ROWS_PARSER_VERSION = "windows-search-index-rows-v4"
+ROWS_PARSER_VERSION = "windows-search-index-rows-v5"
 # WHY: the evidence itself lists a file it still holds, so those rows may not crowd out the missing files.
 PRESENT_FILE_LIMIT = 50_000
 _MAIL, _FILE, _PRESENT_FILE, _PAGE, _NOTE = "mail", "file", "present_file", "page", "note"

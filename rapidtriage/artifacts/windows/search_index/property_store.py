@@ -125,26 +125,37 @@ class IndexItem:
 
     def texts(self, name: str, *, keep_empty: bool = False) -> list[str]:
         value = self.values.get(name)
+        if value is None:
+            return []
         parts = value if isinstance(value, list) else [value]
         found: list[str] = []
         for part in parts:
             if isinstance(part, bytes):
-                decoded = self._text_of_bytes(name, part)
-                found.extend(decoded or [""])
-            elif part is not None:
-                found.extend(str(part).split("\x00") if keep_empty else [str(part)])
-            elif keep_empty:
-                found.append("")
-        return [text if text.strip() else "" for text in (part.strip("\x00") for part in found) if keep_empty or text.strip()]
+                text = self._text_of_bytes(name, part)
+            else:
+                text = "" if part is None else str(part)
+            if keep_empty:
+                # Each ESE multivalue element occupies one position, even if
+                # unreadable. A terminating NUL is not an extra recipient.
+                slots = [text] if isinstance(value, list) else text.split("\x00")
+            else:
+                slots = text.split("\x00") if isinstance(part, bytes) and not self.packed else [text]
+            for slot in slots:
+                clean = slot.strip("\x00")
+                if clean.strip():
+                    found.append(clean)
+                elif keep_empty:
+                    found.append("")
+        return found
 
-    def _text_of_bytes(self, name: str, data: bytes) -> list[str]:
+    def _text_of_bytes(self, name: str, data: bytes) -> str:
         if not self.packed:
-            return data.decode("utf-16-le", errors="replace").split("\x00")
+            return data.decode("utf-16-le", errors="replace")
         try:
-            return [decode_packed_text(data)]
+            return decode_packed_text(data)
         except ValueError:
             self.status.unreadable_values[name] += 1
-            return []
+            return ""
 
     def text(self, name: str) -> str:
         return "; ".join(self.texts(name))

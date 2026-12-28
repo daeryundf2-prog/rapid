@@ -172,6 +172,20 @@ class SearchIndexMailTests(unittest.TestCase):
             if kind == "received":
                 self.assertFalse(row.details["sent_at"])
 
+    def test_address_slots_survive_missing_and_nul_terminated_ese_values(self) -> None:
+        values = {}
+        for role in ("From", "Sender", "To", "Cc", "Bcc"):
+            values[f"System_Message_{role}Name"] = ["Kim\0".encode("utf-16-le"), None, "Lee"]
+            values[f"System_Message_{role}Address"] = [None, "b@example.invalid", "l@example.invalid"]
+        item = IndexItem(1, values, IndexReadStatus(), False, {"table": "PropertyStore"})
+        records, _ = mail_index_rows([item], {"source_path": "Windows.edb"})
+        details = records[0].details
+        for key in ("from", "sender", "to", "cc", "bcc"):
+            with self.subTest(role=key):
+                self.assertEqual(details[key], "Kim, b@example.invalid, Lee <l@example.invalid>")
+        self.assertEqual(details["sender_smtp_address"], "b@example.invalid")
+        self.assertEqual(details["missing_property_positions"]["System_Message_ToName"], [2])
+
     def test_from_and_sending_delegate_keep_their_own_addresses(self) -> None:
         for props, expected in (
             ({"FromName": "A"}, "A"),

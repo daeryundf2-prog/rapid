@@ -181,23 +181,21 @@ def _message_fields(item: IndexItem) -> dict[str, object]:
     sent, received = item.time("System_Message_DateSent"), item.time("System_Message_DateReceived")
     folder = item.text("System_ItemFolderPathDisplay")
     excerpt = item.text("System_Search_AutoSummary")
-    names = item.texts("System_Message_FromName")
-    addresses = item.texts("System_Message_FromAddress")
-    sender_names = item.texts("System_Message_SenderName")
-    sender_addresses = item.texts("System_Message_SenderAddress")
-    sender = _people(sender_names, sender_addresses)
-    from_person = _people(names, addresses) if names or addresses else sender
-    address_fields = sender_addresses if sender_names or sender_addresses else addresses
+    sender, sender_addresses = _participants(item, "Sender")
+    from_person, addresses = _participants(item, "From")
+    if not from_person and not addresses:
+        from_person = sender
+    address_fields = sender_addresses if sender or sender_addresses else addresses
     flags = item.integer("System_Message_Flags")
     fields: dict[str, object] = {
         "from": from_person or item.text("System_ItemAuthors"),
         **({"sender": sender} if sender else {}),
-        "to": _recipients(item, "To"),
-        "cc": _recipients(item, "Cc"),
-        "bcc": _recipients(item, "Bcc"),
+        "to": _participants(item, "To")[0],
+        "cc": _participants(item, "Cc")[0],
+        "bcc": _participants(item, "Bcc")[0],
         "sender_smtp_address": next((address for address in address_fields if "@" in address), ""),
         "sender_x500_address": next((address for address in address_fields if "@" not in address), ""),
-        **({"from_addresses": addresses} if addresses and (sender_names or sender_addresses) else {}),
+        **({"from_addresses": addresses} if addresses and (sender or sender_addresses) else {}),
         "subject": item.text("System_Subject") or item.text("System_Title") or item.text("System_ItemName"),
         "date": sent or received,
         "sent_at": sent,
@@ -219,14 +217,14 @@ def _message_fields(item: IndexItem) -> dict[str, object]:
     return fields
 
 
-def _recipients(item: IndexItem, role: str) -> str:
+def _participants(item: IndexItem, role: str) -> tuple[str, list[str]]:
     names = item.texts(f"System_Message_{role}Name", keep_empty=True)
     addresses = item.texts(f"System_Message_{role}Address", keep_empty=True)
     while len(names) > len(addresses) and not names[-1]:
         names.pop()
     while len(addresses) > len(names) and not addresses[-1]:
         addresses.pop()
-    return _people(names, addresses)
+    return _people(names, addresses), [address for address in addresses if address]
 
 
 def _people(names: list[str], addresses: list[str]) -> str:
