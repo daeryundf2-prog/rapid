@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 
 from ..core.collection_index import ChangedDuringCollectionError
@@ -18,6 +18,7 @@ from ..core.collector_errors import (
     REASON_LABELS_KO,
     REASON_LOCKED,
     REASON_PERMISSION,
+    REASON_UNSUPPORTED,
     classify_collector_error,
 )
 from ..core.link_safe_walk import info_is_link
@@ -87,6 +88,7 @@ def _topmost_denied_folder(path: Path) -> Path:
 
 # WHY: a source with damaged bytes was read as far as it can be, and reading it again gives the same.
 DAMAGED = "damaged"
+UNSUPPORTED_COMPRESSION = "compressed-unsupported"
 
 
 def failed_source_record(provider: str, path: Path, reason_ko: str, **details: object) -> ArtifactRecord:
@@ -123,22 +125,41 @@ def _coverage_record(provider: str, path: Path, reason_ko: str, details: dict[st
 
 
 def with_unread_files(
-    provider: str, records: Iterable[ArtifactRecord], *, subject_ko: str, is_loss: Callable[[ArtifactRecord], bool]
+    provider: str,
+    records: Iterable[ArtifactRecord],
+    *,
+    subject_ko: str,
+    is_loss: Callable[[ArtifactRecord], bool],
+    lost_values: Callable[[ArtifactRecord], Iterable[Mapping[str, object]]] = lambda _record: (),
 ) -> Iterator[ArtifactRecord]:
     """``records``, then one row per file that their diagnostic rows (``supported`` false) say was not read to its end.
 
     A diagnostic names one place of a file by its ``reason``; the run counts files. ``is_loss`` leaves out diagnostics that
-    cost no record. One with an ``errno`` is a refused read, a reason ending in ``-limit`` a limit of this program, any
-    other damage."""
+    cost no record. One with an ``errno`` is a refused read, a reason ending in ``-limit`` a limit of this program,
+    ``compressed-unsupported`` a compression this program cannot unpack here, any other damage. ``lost_values`` gives the
+    same kind of notes for the values that are missing from a record that was read."""
     refused: dict[str, OSError] = {}
     damaged: dict[str, Counter[str]] = {}
     limited: dict[str, Counter[str]] = {}
+    packed: dict[str, Counter[str]] = {}
     read: Counter[str] = Counter()
+    noted: set[tuple[str, object]] = set()
     for record in records:
         yield record
         reason = str(record.details.get("reason") or "")
         if record.supported:
             read[record.path] += 1
+            for note in lost_values(record):
+                # WHY: the entries of a journal artifact share one stored value, which is one place of the file.
+                place = (record.path, note.get("source_offset"))
+                if place in noted:
+                    continue
+                noted.add(place)
+                missing = str(note.get("reason") or "")
+                if missing == UNSUPPORTED_COMPRESSION:
+                    packed.setdefault(record.path, Counter())[str(note.get("codec") or "")] += 1
+                else:
+                    (limited if missing.endswith("-limit") else damaged).setdefault(record.path, Counter())[missing] += 1
         elif not is_loss(record):
             continue
         elif isinstance(number := record.details.get("errno"), int):
@@ -147,6 +168,20 @@ def with_unread_files(
             (limited if reason.endswith("-limit") else damaged).setdefault(record.path, Counter())[reason] += 1
     for path, exc in refused.items():
         yield unreadable_path_record(provider, Path(path), exc, subject_ko=subject_ko)
+    for path, codecs in packed.items():
+        if path in refused:
+            continue
+        name = " · ".join(sorted(codecs))
+        yield failed_source_record(
+            provider,
+            Path(path),
+            f"{Path(path).name}: {subject_ko} 읽었지만 값 {codecs.total():,}개는 {name}로 압축돼 있고 이 컴퓨터의 Rapid에 {name} 지원이 없어 "
+            "풀지 못했습니다. 파일이 손상된 것은 아닙니다. 해당 항목에는 메시지 같은 내용이 빠져 있으니 journalctl --file로 원본에서 확인하세요.",
+            collection_status=UNSUPPORTED_COMPRESSION,
+            reason=REASON_UNSUPPORTED,
+            unread_reasons={f"{UNSUPPORTED_COMPRESSION}:{codec}": count for codec, count in codecs.items()},
+            rows_read=read[path],
+        )
     for path, reasons in damaged.items():
         if path in refused:
             continue
@@ -161,7 +196,7 @@ def with_unread_files(
             rows_read=read[path],
         )
     for path, reasons in limited.items():
-        if path in refused or path in damaged:
+        if path in refused or path in damaged or path in packed:
             continue
         yield truncated_source_record(
             provider,

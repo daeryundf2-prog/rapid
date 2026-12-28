@@ -14,7 +14,7 @@ from typing import BinaryIO
 
 from ..core.evidence_volumes import unix_volume_roots
 from ..core.models import ArtifactRecord
-from ._coverage import with_unread_files
+from ._coverage import UNSUPPORTED_COMPRESSION, with_unread_files
 from ._lz4 import Lz4Error, decode_lz4_block
 from ._walk import iter_evidence_paths
 from ._zstd import zstd_module
@@ -141,7 +141,7 @@ def _row(path: Path, kind: str, offset: int, **details: object) -> ArtifactRecor
         provider=JournaldProvider.name, artifact_type="linux-journald-" + kind,
         path=str(path), supported=kind == "entry",
         details={
-            "parser": "linux-journald", "parser_version": "journald-v4",
+            "parser": "linux-journald", "parser_version": "journald-v5",
             "source_path": str(path), "source_offset": offset, "source_offset_unit": "byte",
             "reportability": "triage", "coverage_status": "partial", **details,
         },
@@ -264,7 +264,7 @@ class _Reader:
     def unpacked_zstd(self, payload: bytes, offset: int) -> bytes:
         zstd = zstd_module()
         if zstd is None:
-            raise JournalError("compressed-unsupported", offset, codec="ZSTD", format_reference=FORMAT_REFERENCE)
+            raise JournalError(UNSUPPORTED_COMPRESSION, offset, codec="ZSTD", format_reference=FORMAT_REFERENCE)
         decoder = zstd.ZstdDecompressor()
         try:
             unpacked = decoder.decompress(payload, max_length=min(self.budget.bytes_left, MAX_PAYLOAD) + 1)
@@ -501,6 +501,19 @@ def _costs_entries(diagnostic: ArtifactRecord) -> bool:
     return diagnostic.details["reason"] != "online-state"
 
 
+# WHY: these notes of an entry say what is odd about its bytes; the values themselves are in the record.
+_VALUES_PRESENT = frozenset(
+    {
+        "item-hash-mismatch", "data-hash-mismatch", "boot-id-mismatch", "reserved-timestamp-field",
+        "invalid-sequence-number", "timestamp-out-of-range", "monotonic-out-of-range",
+    }
+)
+
+
+def _lost_values(entry: ArtifactRecord) -> list[dict]:
+    return [note for note in entry.details["limitations"] if note["reason"] not in _VALUES_PRESENT]  # type: ignore[attr-defined]
+
+
 class JournaldProvider:
     name = "linux-journald"
     collector_kind = "linux-journald"
@@ -512,7 +525,13 @@ class JournaldProvider:
 
     def collect(self, root: Path) -> Iterator[ArtifactRecord]:
         for volume in unix_volume_roots(root):
-            yield from with_unread_files(self.name, self.collect_volume(volume), subject_ko="시스템 저널을", is_loss=_costs_entries)
+            yield from with_unread_files(
+                self.name,
+                self.collect_volume(volume),
+                subject_ko="시스템 저널을",
+                is_loss=_costs_entries,
+                lost_values=_lost_values,
+            )
 
     def collect_volume(self, root: Path) -> Iterator[ArtifactRecord]:
         directory = root.resolve()
