@@ -152,3 +152,10 @@ class ExportRegressionTests(unittest.TestCase):
             )[0].details["sender"],
             "Bo",
         )
+
+    def test_mobile_contact(self):
+        records = self.mobile("contacts.csv", "FirstName,LastName,Mobile\nA,B,5550001")
+        self.assertEqual(
+            (records[0].details["contact_name"], records[0].details["phone_number"]),
+            ("A B", "5550001"),
+        )

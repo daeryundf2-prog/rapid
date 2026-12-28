@@ -242,7 +242,7 @@ MESSAGE_KEYS = {
 }
 
 
-CONTACT_KEYS = {"contact", "contactname", "displayname", "fullname", "name", "phone", "phonenumber", "email"}
+CONTACT_KEYS = {"mobile", "contact", "contactname", "displayname", "fullname", "name", "phone", "phonenumber", "email"}
 
 
 CALL_KEYS = {"calltype", "duration", "durationseconds", "endtime", "answered", "missed"}

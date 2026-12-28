@@ -99,6 +99,8 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
         return "mobile-health"
     if keys.intersection(CALL_KEYS):
         return "mobile-call"
+    if _hint_has(words, ("contact",)) and row.get("mobile") and filled.intersection({"name", "firstname", "lastname", "contactname"}):
+        return "mobile-contact"
     if keys.intersection(CONTACT_KEYS) and any(key in keys for key in ("phone", "phonenumber", "email", "displayname", "fullname")):
         return "mobile-contact"
     if _hint_has(words, ("call",)) and any(key in keys for key in ("phone", "phonenumber", "number", "date", "timestamp")):
