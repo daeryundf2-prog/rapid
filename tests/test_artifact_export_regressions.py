@@ -133,3 +133,22 @@ class ExportRegressionTests(unittest.TestCase):
             "messages.json", '{"text":"hello","date":"2025-06-10","address":"5550001"}'
         )
         self.assertEqual(records[0].details["message_text"], "hello")
+
+    def test_non_text_messages(self):
+        records = self.mobile(
+            "Telegram/result.json",
+            '{"id":9,"type":"personal_chat","name":"Bo","messages":[{"id":1,"from":"Bo","date_unixtime":"1750000000","text":["hi ",{"type":"bold","text":"all"}]},{"id":2,"type":"service","actor":"Bo","action":"pin_message","message_id":1,"date_unixtime":"1750000001"}]}',
+        )
+        self.assertEqual(
+            [
+                (r.details["message_id"], r.details["reply_to_message_id"])
+                for r in records
+            ],
+            [("1", ""), ("2", "1")],
+        )
+        self.assertEqual(
+            self.mobile(
+                "messages.csv", "Date,Sender,Attachment\n2025-06-10,Bo,park.jpg"
+            )[0].details["sender"],
+            "Bo",
+        )

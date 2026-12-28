@@ -139,6 +139,7 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
         "conversation_id": optional_text(first_value(row, ("conversationid", "chatid", "threadid", "groupid", "roomid"))),
         "conversation_title": optional_text(first_value(row, ("conversationname", "chatname", "chattitle", "roomname", "groupname"))),
         "message_id": message_id,
+        **({"service_action": row["action"], "actor": optional_text(row.get("actor"))} if service_message else {}),
         "message_id_sha256": sha256_text(message_id) if message_id else "",
         "direction": message_direction(row),
         "message_role_basis": "explicit-export-fields",
