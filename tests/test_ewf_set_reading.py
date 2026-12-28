@@ -137,6 +137,49 @@ class SetTests(unittest.TestCase):
                 self.assertIn("같은 번호가 적힌 조각이 있습니다", parts.problem)
                 self.assertIn(paths[-1].name, parts.problem)
 
+    def test_only_a_missing_number_takes_files_out(self) -> None:
+        # WHY: provenance: where names differ in case, .E02 and .e02 lie side by side; folders stand in for that here.
+        segments = ewf_segments(self.media, chunks_per_segment=2)
+        for numbers in ((1, 2, 2, 3, 4), (1, 1, 2, 2, 3, 3, 4, 4), (1, 1, 2), (1, 2, 2, 4, 4), (2, 2, 3)):
+            with self.subTest(numbers=numbers):
+                paths = []
+                for index, number in enumerate(numbers):
+                    path = self.base / str(numbers) / str(index % 2) / f"disk.E0{number}"
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(segments[number - 1])
+                    paths.append(path)
+                gap = min(set(range(1, 6)) - set(numbers))
+                parts = ewf_image_parts(paths)
+                self.assertEqual(parts.readable, tuple(path for path, number in zip(paths, numbers, strict=True) if number < gap))
+                self.assertIn("같은 번호가 적힌 조각이 있습니다", parts.problem)
+
+    def test_names_with_a_gap_take_nothing_out_when_the_headers_have_none(self) -> None:
+        segments = ewf_segments(self.media, chunks_per_segment=2)
+        for order in ((0, 1, 2, 3), (0, 1, 1, 2, 3), (3, 0, 0, 1, 2)):
+            with self.subTest(order=order):
+                paths = self.write([segments[number] for number in order], [".E01", ".E02", ".E04", ".E05", ".E07"][: len(order)])
+                self.assertAllReadAndSaid(paths, self.media)
+                self.assertEqual(self.chunks(ewf_image_parts(paths).readable, self.media)[0], set(range(CHUNKS)))
+                twice = [path.name for path, number in zip(paths, order, strict=True) if order.count(number) > 1]
+                self.assertIn(", ".join(twice), ewf_image_parts(paths).problem)
+
+    def test_a_first_look_at_some_sections_makes_no_claim_about_the_rest(self) -> None:
+        with mock.patch.object(ewf_writer, "CHUNKS_PER_TABLE", 1):
+            segments = ewf_segments(self.media, chunks_per_segment=4)
+        whole = self.write(segments)
+        for limit in (None, *range(1, 45)):
+            with self.subTest(limit=limit):
+                parts = ewf_image_parts(whole, max_sections=limit)
+                self.assertEqual((parts.readable, parts.problem, parts.doubt), (tuple(whole), "", ""))
+        harmless = bytearray(segments[0])
+        harmless[[offset for offset, kind in descriptors(segments[0]) if kind == b"next"][0] + 30] ^= 1
+        damaged = self.write([bytes(harmless), segments[1]])
+        for limit in (None, *range(1, 45)):
+            with self.subTest(limit=limit, damaged=True):
+                parts = ewf_image_parts(damaged, max_sections=limit)
+                self.assertEqual((parts.readable, parts.problem), (tuple(damaged), ""))
+                self.assertTrue(limit is not None or damaged[0].name in parts.doubt)
+
     def test_a_check_that_fails_leaves_every_file_in(self) -> None:
         paths = self.write(ewf_segments(self.media, chunks_per_segment=2))
         for failure in (OSError("x"), ValueError("x"), MemoryError()):

@@ -7,11 +7,13 @@ from here, so none of them joins what is left as if the files were adjacent.
 
 from __future__ import annotations
 
+import bisect
 import itertools
 import logging
 import re
 import struct
 import zlib
+from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -195,10 +197,11 @@ def ewf_segment_suffixes(selected_suffix: str) -> Iterator[str]:
 class _Segment(NamedTuple):
     """How the section list of an EWF segment file ends (:func:`ewf_segment_end`), and what libewf finds in it.
 
-    ``chunks`` is the number of chunks in its tables, ``total`` that of the image (0: not stated here), both of version 1 only."""
+    ``chunks`` is the number of chunks in its tables, ``total`` that of the image (0: not stated here), both of version 1 only.
+    ``chunks`` is ``None`` when tables were passed over or could not be looked at."""
 
     end: str
-    chunks: int = 0
+    chunks: int | None = 0
     total: int = 0
 
 
@@ -230,15 +233,16 @@ def _ewf_segment(path: Path, max_sections: int | None) -> _Segment:
             descriptor = handle.read(_EWF1_DESCRIPTOR)
             body = handle.read(_EWF1_TABLE_HEADER)
             past = number > (max_sections or number)
+            counted = None if past else chunks
             if not _checksum_holds(descriptor):
                 # WHY: evidence: libewf, too, reads a segment file only up to a section that it cannot read.
-                return _Segment("unknown" if past else "cut", chunks, total)
+                return _Segment("unknown" if past else "cut", counted, total)
             raw_kind, following = struct.unpack_from("<16sQ", descriptor)
             kind = raw_kind.rstrip(b"\0")
             if kind in (b"next", b"done"):
-                return _Segment(kind.decode(), chunks, total)
+                return _Segment(kind.decode(), counted, total)
             if past:
-                return _Segment("unknown", chunks, total)
+                return _Segment("unknown", counted, total)
             if kind == b"table" and _checksum_holds(body):
                 chunks += int.from_bytes(body[:4], "little")
             elif kind in (b"volume", b"disk"):
@@ -275,17 +279,21 @@ def ewf_image_parts(found: Sequence[Path], *, max_sections: int | None = None) -
         return ImageParts(found, found)
     reasons, warnings, notes = [], [], []
     stated = [_ewf_header_number(path) for path in found]
-    if stated != numbers and sorted(stated) == list(range(1, len(found) + 1)):
+    times = Counter(stated)
+    if twice := [path.name for path, number in zip(found, stated, strict=True) if number and times[number] > 1]:
+        # WHY: File format: libewf goes by the number in the header, so of two files with one number it reads only one.
+        warnings.append(f"같은 번호가 적힌 조각이 있습니다: {_listed(iter(twice), len(twice))}. {_OTHER_IMAGE}")
+    gap_in_names_only = _missing(numbers, 1)[1] and all(stated) and not _missing(sorted(stated), 1)[1]
+    if stated != numbers and (gap_in_names_only or sorted(stated) == list(range(1, len(found) + 1))):
         # WHY: evidence: a file can be renamed; the number in its header is the one that the acquisition tool gave it.
         moved = [path.name for path, number, named in zip(found, stated, numbers, strict=True) if number != named]
         notes.append(f"파일 이름의 번호가 조각 안에 적힌 번호와 다릅니다: {_listed(iter(moved), len(moved))}. 조각 안에 적힌 번호의 순서로 읽었습니다.")
         found, numbers = tuple(path for _number, path in sorted(zip(stated, found, strict=True))), sorted(stated)
-    if twice := [path.name for path, number in zip(found, stated, strict=True) if number and stated.count(number) > 1]:
-        # WHY: File format: libewf goes by the number in the header, so of two files with one number it reads only one.
-        warnings.append(f"같은 번호가 적힌 조각이 있습니다: {_listed(iter(twice), len(twice))}. {_OTHER_IMAGE}")
     absent, count = _missing(numbers, 1)
-    in_place = sum(1 for _ in itertools.takewhile(lambda pair: pair[0] == pair[1], enumerate(numbers, start=1)))
+    in_place = len(found)
     if count:
+        first_absent = next(absent)
+        in_place, absent = bisect.bisect_left(numbers, first_absent), itertools.chain([first_absent], absent)
         reasons.append(f"이미지 조각이 없습니다: {_listed((_ewf_name(found[0], number) for number in absent), count)}.")
     segments: list[_Segment] = []
     for path in found[:in_place]:
@@ -293,19 +301,23 @@ def ewf_image_parts(found: Sequence[Path], *, max_sections: int | None = None) -
             segments.append(_ewf_segment(path, max_sections))
         except Exception as exc:
             LOGGER.warning("the end of %s could not be checked", path, exc_info=True)
-            segments.append(_Segment("unknown"))
+            segments.append(_Segment("unknown", None))
             why = getattr(exc, "strerror", None) or type(exc).__name__
             warnings.append(f"이미지 조각이 온전한지 확인하지 못했습니다: {path.name}({why}). 모든 조각을 이어 읽었습니다. {_COMPARE}")
     total = segments[0].total if segments else 0
     last = next((index for index, segment in enumerate(segments) if segment.end == "done"), None)
-    whole = bool(total) and sum(segment.chunks for segment in segments[: None if last is None else last + 1]) == total
+    chunks = [segment.chunks for segment in segments[: None if last is None else last + 1]]
+    counted = None not in chunks
+    whole = bool(total) and counted and sum(filter(None, chunks)) == total
     if damaged := [found[index].name for index, segment in enumerate(segments) if segment.end == "cut" or index < len(found) - 1 and not segment.end]:
         text = f"이미지 조각이 손상되었거나 잘렸습니다: {_listed(iter(damaged), len(damaged))}."
         if whole:
             notes.append(f"{text} 표에 적힌 자료의 수는 이미지에 적힌 수와 같아, 모든 조각을 이어 읽었습니다. {_COMPARE}")
+        elif not counted and max_sections is not None:
+            notes.append(f"{text} {_CUT_COULD_BE}")
         else:
             warnings.append(f"{text} 모든 조각을 이어 읽었습니다. 그 조각부터 뒤에 있던 파일은 결과에 없거나 내용이 틀릴 수 있습니다. {_COMPARE}")
-    elif total and not whole and last is not None and not count and all(segment.end != "unknown" for segment in segments):
+    elif total and counted and not whole and last is not None and not count:
         notes.append(f"이미지 조각의 표에 적힌 자료의 수가 이미지에 적힌 수와 다릅니다. {_CUT_COULD_BE}")
     if last is not None and last < len(found) - 1 and not count:
         behind = [path.name for path in found[last + 1 :]]
