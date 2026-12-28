@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 
 from ..core.benchmark import BenchmarkError, run_benchmark
 from ..core.e01_hash import E01StreamingHashError, run_e01_streaming_hash
@@ -59,6 +60,10 @@ def handle_e01_hash(args: argparse.Namespace, parser: argparse.ArgumentParser, r
             print(f"Saved E01 hash JSON: {payload['outputs']['json']}")
             print(f"Saved E01 hash report: {payload['outputs']['markdown']}")
             print(f"SHA256: {payload['digests'].get('sha256', '')}")
+        check = payload["media"].get("stored_hash_check")
+        if check and (check["status"] != "matched" or not args.json):
+            # WHY: format: standard output may be JSON that a program reads.
+            print(check["message_ko"], file=sys.stderr if args.json else sys.stdout)
         return 0
 
 

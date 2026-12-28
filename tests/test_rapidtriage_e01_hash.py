@@ -142,6 +142,34 @@ class RapidTriageE01HashTests(unittest.TestCase):
         self.assertTrue(payload["media"]["available"])
         self.assertNotEqual(payload["media"]["digests"]["md5"], payload["media"]["embedded_hashes"]["md5"])
 
+    def test_the_command_says_whether_the_stored_hash_agrees(self) -> None:
+        media = b"decoded evidence bytes" * 10
+        sha1, md5 = hashlib.sha1(media).hexdigest(), hashlib.md5(media).hexdigest()
+        cases: tuple[tuple[dict[str, str], str, dict[str, str]], ...] = (
+            ({"MD5": md5.upper(), "SHA1": sha1}, "matched", {"md5": "matched", "sha1": "matched"}),
+            ({"MD5": "0" * 32, "SHA1": sha1}, "mismatched", {"md5": "mismatched", "sha1": "matched"}),
+            ({}, "not-compared", {}),
+        )
+        for stored, status, algorithms in cases:
+            for as_json in (False, True):
+                with self.subTest(status, json=as_json), tempfile.TemporaryDirectory() as temp:
+                    source = Path(temp) / "case.E01"
+                    source.write_bytes(b"EVF container bytes, not the media")
+                    command = ["e01-hash", str(source), "--output-dir", str(Path(temp) / "out"), *(["--json"] if as_json else [])]
+                    out, err = io.StringIO(), io.StringIO()
+                    with patch.object(e01_hash, "pyewf", _FakePyewf(media, stored)), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                        self.assertEqual(main(command), 0)
+                    payload = json.loads((Path(temp) / "out" / "e01-streaming-hash.json").read_text(encoding="utf-8"))
+                    check = payload["media"]["stored_hash_check"]
+                    self.assertEqual((check["status"], check["algorithms"]), (status, algorithms))
+                    self.assertEqual(check["message_ko"] in err.getvalue(), as_json and status != "matched")
+                    # WHY: evidence: one equal hash shows that the content did not change, so nothing may say that it did.
+                    self.assertNotIn("조각이 섞였을", check["message_ko"])
+                    if as_json:
+                        self.assertEqual(json.loads(out.getvalue())["media"]["stored_hash_check"], check)
+                    else:
+                        self.assertIn(check["message_ko"], out.getvalue())
+
     def test_a_source_that_changes_while_it_is_hashed_has_no_hash(self) -> None:
         """FIPS 180-4 digests one message: bytes read before and after a write belong to no state of the file."""
         for change in ("grow", "same-size"):
