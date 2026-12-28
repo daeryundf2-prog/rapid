@@ -690,3 +690,8 @@ class ExportRegressionTests(unittest.TestCase):
 
     def test_capitalized_visits(self):
         self.assertIn(("browser-visit", 11), self.chrome())
+
+    def test_download_text_flags(self):
+        row = self.chrome()["browser-download", 2]
+        self.assertEqual(row["danger_type_name"], "")
+        self.assertIs(row["opened"], False)

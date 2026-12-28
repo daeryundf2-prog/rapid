@@ -262,7 +262,7 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
                 "state_name": CHROMIUM_DOWNLOAD_STATES.get(numbers["state"], ""),
                 "danger_type": danger_type,
                 "danger_type_name": (
-                    CHROMIUM_DOWNLOAD_DANGER.get(danger_type or 0, "") if row["danger_type"] is not None else ""
+                    CHROMIUM_DOWNLOAD_DANGER.get(danger_type, "") if danger_type is not None else ""
                 ),
                 "interrupt_reason": browser_int(row["interrupt_reason"]),
                 "referrer": str(row["referrer"] or ""),
@@ -271,7 +271,7 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
                 "url_chain": url_chain,
                 "mime_type": str(row["mime_type"] or ""),
                 "original_mime_type": str(row["original_mime_type"] or ""),
-                "opened": bool(row["opened"]) if row["opened"] is not None else None,
+                "opened": {0: False, 1: True}.get(browser_int(row["opened"])),
                 "last_accessed_at": isoformat_from_webkit_micros(row["last_access_time"]),
                 "guid": str(row["guid"] or ""),
                 "by_extension_id": str(row["by_ext_id"] or ""),
