@@ -58,3 +58,20 @@ def test_failed_removal_keeps_the_job_and_completion_future(tmp_path, failure):
     assert store.get(job.run_id) is job
     assert store.completion_future(job.run_id) is future
     assert RunJobStore(state_path=state).get(job.run_id).status == job.status
+
+
+def test_rejected_cancellation_has_no_success_transition(tmp_path):
+    from rapidtriage.core.jobs.execution import RunControlConflict
+    from rapidtriage.core.jobs.records import RunJob
+    from rapidtriage.core.run.plan.control_file import control_path
+
+    state = tmp_path / "runs.json"
+    store = RunJobStore(state_path=state)
+    control_path(tmp_path).write_text("{")
+    request = RunRequest(str(tmp_path), "fraud", str(tmp_path))
+    job = store._jobs["running"] = RunJob(run_id="running", request=request, status="running")
+    with pytest.raises(RunControlConflict):
+        store.cancel(job.run_id)
+    assert not job.cancellation_requested
+    assert job.transition_log[-1]["event_type"] == "running-cancel-failed"
+    assert control_path(tmp_path).read_text() == "{"

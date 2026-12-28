@@ -613,11 +613,11 @@ class RunJobStore:
             if job.status not in ACTIVE_JOB_STATUSES:
                 return job
             future = self._futures.get(run_id)
-            job.cancellation_requested = True
             append_job_transition(
                 job, event_type="cancel-requested", status=job.status, message="Cancellation requested", details={"actor": by or "web"}
             )
             if job.status == "queued":
+                job.cancellation_requested = True
                 if future is not None:
                     future.cancel()
                 job.status = "cancelled"
@@ -625,6 +625,18 @@ class RunJobStore:
                 job.steps = update_step(job.steps, "prepare", "cancelled", message="Canceled before execution")
                 append_job_transition(job, event_type="job-cancelled", status="cancelled", step="prepare", message="Canceled before execution")
             elif job.status == "running":
+                control_dir = job.output_dir()
+                try:
+                    if control_dir is None:
+                        raise RunControlConflict("출력 폴더를 확인할 수 없습니다.")
+                    control_dir.mkdir(parents=True, exist_ok=True)
+                    append_control_request(control_dir, "cancel_all", (), actor="web", by=by)
+                except (ControlFileError, OSError, RunControlConflict) as exc:
+                    append_job_transition(job, event_type="running-cancel-failed", status=job.status, message=str(exc))
+                    job.updated_at = now_iso()
+                    self._save_settled_locked(job)
+                    raise RunControlConflict(str(exc)) from exc
+                job.cancellation_requested = True
                 job.steps = update_step(
                     job.steps,
                     "triage",
@@ -638,15 +650,9 @@ class RunJobStore:
                     step="triage",
                     message="cancel_all written to the run control file",
                 )
-                control_dir = job.output_dir()
             job.updated_at = now_iso()
             self._save_settled_locked(job)
         if control_dir is not None:
-            control_dir.mkdir(parents=True, exist_ok=True)
-            try:
-                append_control_request(control_dir, "cancel_all", (), actor="web", by=by)
-            except ControlFileError as exc:
-                raise RunControlConflict(str(exc)) from exc
             poke_run_control(control_dir)
         return job
 
