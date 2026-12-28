@@ -900,3 +900,19 @@ class ExportRegressionTests(unittest.TestCase):
                 row = next(iter(AndroidApkProvider().collect(selected)))
                 self.assertEqual(row.details["package"], "demo.app")
                 self.assertEqual(row.details["data_category"], "media")
+
+    def test_sdk_permission(self):
+        import zipfile
+
+        from rapidtriage.artifacts.android.apk_archive import parse_manifest
+
+        p = self.root / "demo.apk"
+        with zipfile.ZipFile(p, "w") as z:
+            z.writestr(
+                "AndroidManifest.xml",
+                '<manifest package="demo.app"><uses-permission-sdk-23 name="android.permission.CAMERA"/></manifest>',
+            )
+        with zipfile.ZipFile(p) as z:
+            result = parse_manifest(z, set())
+        self.assertEqual(result["permissions"], ["android.permission.CAMERA"])
+        self.assertEqual(result["permission_declarations"][0]["min_sdk"], 23)
