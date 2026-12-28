@@ -214,6 +214,24 @@ class ReviewFindingTests(unittest.TestCase):
         self.assertNotEqual(original[0]["message_hash"], changed[0]["message_hash"])
         self.assertEqual(original[2:], changed[2:])
 
+    def test_long_reply_chain_and_a_tail_before_a_cycle(self) -> None:
+        from rapidtriage.api.app.email.conversation import build_email_threads
+
+        rows = [{"index": i, "message_id": f"<{i}>", "in_reply_to": f"<{i-1}>" if i else ""}
+                for i in range(2000)]
+        for order in (rows, rows[::-1]):
+            thread, = build_email_threads(order)
+            self.assertEqual(sorted(thread["message_indices"]), list(range(2000)))
+        # An earlier-sorting ID leads into a cycle but cannot become its root.
+        cycle = [{"index": 1, "message_id": "b", "in_reply_to": "c"},
+                 {"index": 2, "message_id": "c", "in_reply_to": "b"}]
+        tail = {"index": 3, "message_id": "a", "in_reply_to": "b"}
+        first = {"index": 4, "message_id": "0", "in_reply_to": "a"}
+        expected, = build_email_threads(cycle)
+        thread, = build_email_threads([first, tail, *cycle])
+        self.assertEqual(thread["thread_id"], expected["thread_id"])
+        self.assertEqual(thread["message_count"], 4)
+
     def test_reciprocal_references_do_not_split_on_storage_order(self) -> None:
         from rapidtriage.api.app.email.conversation import build_email_threads
 

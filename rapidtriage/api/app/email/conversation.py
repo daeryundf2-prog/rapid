@@ -17,15 +17,19 @@ from ..helpers import stable_payload_sha256
 from .messages import parsed_message_date
 
 
-def _thread_root(key: str, parents: Mapping[str, str | None]) -> str:
-    """Follow only unambiguous IDs. Use a stable key for a cycle, regardless of where we entered it."""
-    path: list[str] = []
-    while (parent := parents.get(key)) and parent != key:
+def _thread_root(key: str, parents: Mapping[str, str | None], roots: dict[str, str]) -> str:
+    """Resolve each unambiguous parent once. Only cycle members can name the cycle."""
+    path: dict[str, int] = {}
+    while key not in roots and (parent := parents.get(key)) and parent != key:
         if key in path:
-            return min(path[path.index(key):])
-        path.append(key)
+            key = min(node for node, index in path.items() if index >= path[key])
+            break
+        path[key] = len(path)
         key = parent
-    return key
+    root = roots.get(key, key)
+    for node in path:
+        roots[node] = root
+    return root
 
 
 def build_email_threads(messages: list[dict[str, object]]) -> list[dict[str, object]]:
@@ -35,9 +39,10 @@ def build_email_threads(messages: list[dict[str, object]]) -> list[dict[str, obj
         identifier = str(message.get("message_id") or "").strip()
         if identifier:
             parents[identifier] = key if identifier not in parents else None
+    roots: dict[str, str] = {}
     buckets: dict[str, list[dict[str, object]]] = {}
     for message, key in zip(messages, keys):
-        buckets.setdefault(_thread_root(key, parents), []).append(message)
+        buckets.setdefault(_thread_root(key, parents, roots), []).append(message)
     threads = []
     # Mailbox order is storage order (a Sent folder exported first puts the reply before the
     # original); a conversation's first → last and its message order follow the parsed Date header.
