@@ -18,7 +18,7 @@ Sort keys are ``timestamp`` or ``details.<name>`` (a scalar key directly
 under ``details``; ``name`` is taken literally and may not contain
 whitespace, ``,`` or ``:``). Unsupported keys and payloads report
 ``status: "unsupported"`` with a Korean ``reason`` shown to the examiner.
-``timestamp`` takes the first non-empty value among ``TIME_KEYS`` -- keep
+``timestamp`` takes the first parseable value among ``TIME_KEYS`` -- keep
 that tuple aligned with ``TIME_KEYS`` in
 ``frontend/src/features/grid/columns/artifacts.ts``.
 
@@ -26,7 +26,7 @@ Comparison:
 
 * ``timestamp`` compares chronologically as integer UTC 100 ns ticks
   (ISO-8601 with any UTC offset and up to seven fraction digits, naive
-  values as UTC; a ``<key>_100ns`` sibling of the same instant, e.g. EVTX
+  values use their field offset or UTC; a ``<key>_100ns`` sibling of the same instant, e.g. EVTX
   ``timestamp_100ns``, is read instead of the microsecond text);
   unparseable values follow every parsed one in both orders, in JSONL order.
 * Other keys compare numerically when every non-empty value is a number or a
@@ -66,7 +66,6 @@ from ...core.filetime import (
     FILETIME_TICKS_PER_SECOND,
     FILETIME_UNIX_OFFSET_TICKS,
     event_timestamp_utc_ticks,
-    precise_time_value,
 )
 from .artifact_filter import filter_artifact_page, mark_unreadable_rows
 from .evidence_times import FILE_TIME_SORT_KEY, EvidenceFileTimes
@@ -192,11 +191,9 @@ def sort_value(row: Mapping[str, object], key: str) -> object:
     if not isinstance(details, Mapping):
         return None
     if key == "timestamp":
-        for name in TIME_KEYS:
-            value = details.get(name)
-            if not _is_empty(value) and not isinstance(value, (Mapping, list)):
-                return precise_time_value(details, name, value)
-        return None
+        from .row_conditions import artifact_sort_time
+
+        return artifact_sort_time(row)
     value = details.get(key[len(DETAILS_PREFIX):])
     if _is_empty(value):
         return None
@@ -486,7 +483,9 @@ def _scan(
     a running analysis' unflushed tail, are not indexed).
     """
     # WHY: the native scan sorts by the stored bytes of a row, but the file time a row shows comes from the case DB.
-    native = native_scanner() if file_times is None else None
+    # The byte scanner cannot resolve a sibling offset or fall through
+    # unparseable timestamps. Use the same reading as the listing.
+    native = native_scanner() if file_times is None and key != "timestamp" else None
     if native is not None:
         from .artifact_sort_native import scan
 

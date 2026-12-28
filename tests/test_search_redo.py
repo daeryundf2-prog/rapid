@@ -162,6 +162,17 @@ class OutputTests(unittest.TestCase):
             page = client.get("/api/runs/x/docs", params={"q": "memo", "limit": 1, "cursor": "offset:1"})
             self.assertEqual(page.json()["results"][0]["path"], "memo copy.pdf")
 
+    def test_sort_follows_first_parseable_field_and_its_offset(self):
+        from rapidtriage.api.app.artifact_sort import as_utc_ticks, sort_value
+
+        row = dict(artifact_type="eventlog-event", details={
+            "timestamp": "unknown", "modified_at": "2025-01-01T09:00:00", "modified_at_timezone": "+09:00",
+        })
+        reference = dict(artifact_type="eventlog-event", details={"timestamp": "2025-01-01T00:00:00Z"})
+        ticks = as_utc_ticks(sort_value(row, "timestamp"))
+        self.assertIsNotNone(ticks)
+        self.assertEqual(ticks, as_utc_ticks(sort_value(reference, "timestamp")))
+
     def test_inventory_citation_and_key_times(self):
         from rapidtriage.core.timeline import run_timeline
         from tests.search_index_fixture import write_kind

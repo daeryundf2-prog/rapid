@@ -348,6 +348,12 @@ def records_day_only(row: Mapping[str, object], collection: str) -> bool:
     return is_date_only(next((details[key] for key in TIME_KEYS if parse_moment(details.get(key)) is not None), None))
 
 
+def artifact_sort_time(row: Mapping[str, object]) -> str | None:
+    """The listing instant with the original seventh fractional digit."""
+    raw, moment, _wall = _row_time(row, "artifacts", None)
+    return _iso_100ns(moment, _tenth_microsecond(raw)) if moment is not None else None
+
+
 def row_reading(
     row: Mapping[str, object], collection: str, ntfs_time: NtfsTime | None = None
 ) -> tuple[dt.datetime | None, bool]:
