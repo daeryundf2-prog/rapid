@@ -43,6 +43,11 @@ from .artifact_collection import (
 from .incremental_indexing import load_or_build_json, load_reusable_json
 from .input_preparation import ImageExtraction, image_metadata_output
 from .input_proof import InputProof, prove_run_input
+from .merged_files import (
+    exclusions_recoverable,
+    refresh_duplicate_groups,
+    refresh_exclusions,
+)
 from .parser_isolation import build_parser_crash_isolation_ledger
 from .persist import DocumentTextSpool, build_run_case_db, skipped_case_db_record
 from .plan import REASON_OPTION_OFF
@@ -531,6 +536,8 @@ def _merge_files_delta(
     )
     if previous is None or (options.profile.inventory_all_files and not isinstance(previous.get("inventory"), list)):
         return None, False
+    if not exclusions_recoverable(previous):
+        return None, False
     rescanned = (
         state.run_cancellable(
             "files",
@@ -549,12 +556,18 @@ def _merge_files_delta(
         if context.scope_file_count
         else None
     )
+    if rescanned is not None and not exclusions_recoverable(rescanned):
+        return None, False
     payload = merge_delta_files_payload(
         previous,
         rescanned,
         delta=context,
         current_fingerprint=binding["input_fingerprint"],
     )
+    if not payload.get("plan_status"):
+        if not refresh_duplicate_groups(payload, context.source_root):
+            return None, False
+        refresh_exclusions(payload)
     payload["stage_reuse"] = dict(binding)
     if payload.get("plan_status"):
         mark_stage_cancelled(payload, str(payload.get("plan_reason") or ""), kept_rows=_listed_file_count(payload))

@@ -163,6 +163,7 @@ The sample JSON uses a few placeholders so the examples stay stable across machi
 
 ### `files`
 
+- After an incremental merge, exact duplicate groups and exclusion counts cover the merged candidates and inventory. Fuzzy text comparison keeps its own coverage limits.
 - Sample: `docs/rapidtriage-output-samples/files-default-scan.json`
 - Top-level keys:
   - `command`
