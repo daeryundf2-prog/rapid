@@ -41,6 +41,7 @@ The sample JSON uses a few placeholders so the examples stay stable across machi
 
 ### `case-search`
 
+- A cursor also binds the review revision. If review marks change between pages, repeat the query from the first page.
 - Output: JSON from `rapidtriage case-search`.
 - Top-level keys include `summary`, `documents`, `large_case_search_plan`, `review_workflow_summary`, `case_search_result_window_manifest`, `reportability_decision`, and `matches`.
 - XLSX document search indexes formula text as well as cached values. The worksheet preview shows the cached value if present, and shows the formula in the cell when no cached value exists.

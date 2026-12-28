@@ -29,6 +29,7 @@ def case_search_cursor_scope(
     metadata_filter: Mapping[str, str],
     review_status: str | None,
     verification_status: str | None,
+    review_revision: int | None = None,
 ) -> str:
     payload = {
         "case_id": case_id,
@@ -38,6 +39,8 @@ def case_search_cursor_scope(
         "review_status": review_status or "",
         "verification_status": verification_status or "",
     }
+    if review_revision is not None:
+        payload["review_revision"] = review_revision
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
 
 
@@ -66,7 +69,7 @@ def decode_case_search_cursor(cursor: str, *, expected_scope: str) -> tuple[int,
     if not isinstance(payload, Mapping) or payload.get("version") != CASE_SEARCH_CURSOR_VERSION:
         raise CaseDatabaseError("invalid case-search cursor version")
     if str(payload.get("scope") or "") != expected_scope:
-        raise CaseDatabaseError("case-search cursor does not match the current query")
+        raise CaseDatabaseError("case-search cursor does not match the current query or review state. 처음부터 다시 검색하세요.")
     offset = optional_int(payload.get("offset"))
     if offset is None or offset < 0:
         raise CaseDatabaseError("invalid case-search cursor offset")

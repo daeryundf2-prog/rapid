@@ -394,31 +394,36 @@ class CaseDatabase(RunImports):
         normalized_keywords = _keyword_list(keywords)
         if not normalized_keywords:
             raise CaseDatabaseError("at least one keyword is required")
-        normalized_case_id = normalize_identifier(case_id, fallback="case")
         source_filter, metadata_filter, review_status, verification_status = checked_search_conditions(
             sources, metadata_filters, review_status, verification_status
         )
-        cursor_scope = case_search_cursor_scope(
-            case_id=normalized_case_id,
-            keywords=normalized_keywords,
-            sources=source_filter,
-            metadata_filter=metadata_filter,
-            review_status=review_status,
-            verification_status=verification_status,
-        )
-        page_offset, pinned_scan_limit = (
-            decode_case_search_cursor(cursor, expected_scope=cursor_scope) if cursor else (0, None)
-        )
-        page_size = max(0, int(limit))
-        retrieval_limit = page_offset + page_size + 1 if page_size else 0
-        # WHY: matches are ranked by review priority within whole windows of each source. A later page adds windows and
-        # leaves the order of the evidence rows before them as it was, so no page repeats or skips one.
-        windows = -(-retrieval_limit // CASE_SEARCH_STABLE_WINDOW)
-        query_limit = windows * CASE_SEARCH_STABLE_WINDOW if retrieval_limit else limit
-        scan_candidate_limit = pinned_scan_limit or case_search_scan_candidate_limit(retrieval_limit or limit)
         with self.connect() as connection:
             apply_schema(connection)
+            if not connection.in_transaction:
+                connection.execute("BEGIN")
             normalized_case_id = stored_case_id(connection, case_id)
+            revision = connection.execute(
+                "SELECT max(id) FROM review_mark_history WHERE case_id = ?", (normalized_case_id,)
+            ).fetchone()[0]
+            cursor_scope = case_search_cursor_scope(
+                case_id=normalized_case_id,
+                review_revision=revision,
+                keywords=normalized_keywords,
+                sources=source_filter,
+                metadata_filter=metadata_filter,
+                review_status=review_status,
+                verification_status=verification_status,
+            )
+            page_offset, pinned_scan_limit = (
+                decode_case_search_cursor(cursor, expected_scope=cursor_scope) if cursor else (0, None)
+            )
+            page_size = max(0, int(limit))
+            retrieval_limit = page_offset + page_size + 1 if page_size else 0
+            # WHY: matches are ranked by review priority within whole windows of each source. A later page adds windows and
+            # leaves the order of the evidence rows before them as it was, so no page repeats or skips one.
+            windows = -(-retrieval_limit // CASE_SEARCH_STABLE_WINDOW)
+            query_limit = windows * CASE_SEARCH_STABLE_WINDOW if retrieval_limit else limit
+            scan_candidate_limit = pinned_scan_limit or case_search_scan_candidate_limit(retrieval_limit or limit)
             if connection.execute("SELECT 1 FROM case_record WHERE case_id = ?", (normalized_case_id,)).fetchone() is None:
                 raise CaseDatabaseError(f"case not found: {normalized_case_id}")
             large_case_search_plan = build_case_search_execution_plan(
