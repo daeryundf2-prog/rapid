@@ -195,6 +195,7 @@ The sample JSON uses a few placeholders so the examples stay stable across machi
 
 ### `extract`
 
+- Resume verifies the recorded sizes and SHA-256 digests of the copies. A mismatch preserves the old extraction separately and triggers extraction again.
 - Samples:
   - `docs/rapidtriage-output-samples/extract-from-files.json`
   - `docs/rapidtriage-output-samples/extract-from-docs.json`

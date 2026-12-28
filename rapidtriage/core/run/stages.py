@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ...artifacts import all_providers, clear_collect_cache
+from ..audit import compute_sha256
 from ..carving import CarvingError, run_bounded_carving
 from ..derived.stage import run_derived_stage
 from ..docs import (
@@ -593,6 +594,26 @@ def _run_carve_stage(
     return payload, None
 
 
+def _copies_match(cached: Mapping[str, object], directory: Path, count: int) -> bool:
+    summary = as_mapping(cached.get("summary"))
+    entries = cached.get("entries")
+    if summary.get("input_count") != count or not isinstance(entries, list) or len(entries) != summary.get("extracted_count"):
+        return False
+    try:
+        root = directory.resolve()
+        for entry in entries:
+            if not isinstance(entry, Mapping) or not isinstance(entry.get("extracted_path"), str):
+                return False
+            path = Path(entry["extracted_path"]).resolve()
+            if not path.is_relative_to(root) or not path.is_file() or path.stat().st_size != entry.get("size"):
+                return False
+            if compute_sha256(path) != entry.get("sha256"):
+                return False
+    except (OSError, RuntimeError, ValueError):
+        return False
+    return True
+
+
 def _run_extract_stage(
     options: RunOptions,
     state: StageState,
@@ -655,7 +676,7 @@ def _run_extract_stage(
         extracted, reused = load_or_build_json(
             manifest,
             resume=reuse.resume and complete,
-            valid=lambda cached: as_mapping(cached.get("summary")).get("input_count") == count,
+            valid=lambda cached: _copies_match(cached, directory, count),
             expected_command="extract",
             required_keys=("summary", "entries", "skipped"),
             reuse_binding=reuse.bindings[stage] if complete else None,
