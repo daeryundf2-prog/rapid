@@ -513,7 +513,7 @@ class EmailClientsProvider:
                         "location": extra.get("LOCATION", ""),
                         "description": extra.get("DESCRIPTION", ""),
                         "organizer": extra.get("ORGANIZER", ""),
-                        "attendees": attendees.get(key, [])[:100],
+                        "attendees": attendees.get(key, []),
                         "uid": key[1],
                         "status": str(row.get("ical_status") or ""),
                         "created": prtime_iso(row.get("time_created")),

@@ -994,3 +994,6 @@ class ExportRegressionTests(unittest.TestCase):
             row["ProviderName"]["activity_value"], "Microsoft Windows Network"
         )
         self.assertEqual(row["RemotePath"]["activity_value"], r"\\srv\family")
+
+    def test_calendar_total(self):
+        self.assertEqual(self.calendar()[1].details["attendee_count"], 101)
