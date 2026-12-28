@@ -61,8 +61,15 @@ class NamesAboveTheEvidenceTests(unittest.TestCase):
         self.assertIn("파일 1개", note)
 
     def test_an_image_taken_out_into_such_a_folder_tells_nothing(self) -> None:
-        self.rows("AnyDesk", FILES, input_kind="disk-image-derived")
+        copy = {f"fs/{name}": text for name, text in FILES.items()}
+        self.rows("AnyDesk", copy, "fs", input_kind="disk-image-derived")
         self.assertEqual(self.told, [])
+        self.rows("AnyDesk", copy, "fs", input_kind="folder")
+        self.assertEqual(len(self.told), 1)
+
+    def test_a_damaged_file_that_is_only_counted_makes_no_gap(self) -> None:
+        plain = self.rows("case", {"broken.csv": "\0" * 5000})
+        self.assertEqual(self.rows("SRUM Windows Defender", {"broken.csv": "\0" * 5000}), plain)
 
     def test_a_folder_below_the_evidence_or_the_evidence_itself_still_names_the_product(self) -> None:
         for chosen in ("", "AnyDesk"):

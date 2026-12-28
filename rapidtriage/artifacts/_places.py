@@ -10,6 +10,7 @@ from ..core.extraction_failures import (
     E01_EXTRACT_DIR_NAME,
     E01_LEGACY_EXTRACT_DIR_NAMES,
 )
+from ..core.unread_evidence import adopt
 
 PLACE_RULE_VERSION = "place-in-evidence-v1"
 """Part of the reuse key of every collector that imports this module. WHY: provenance: a rule on places adds or drops whole rows and changes no
@@ -42,9 +43,9 @@ class EvidencePlaces:
         self._base, self._taken_for_ko = str(root), taken_for_ko
         self._top, self._whole = "/".join([*parts[start:], name]), "/".join([*parts, name])
         self._above = root.parts[:start]
-        kind = evidence_kind.get()
-        extracted = kind in IMAGE_COPY_INPUT_KINDS or (not kind and not {name, *parts}.isdisjoint(_EXTRACT_FOLDERS))
-        # WHY: provenance: the folders above a copy that RapidTriage took out of an image are never evidence.
+        # WHY: provenance: the folders above a copy that RapidTriage took out of an image are never evidence. The kind alone does not tell:
+        # a folder with "ewf" in its path is taken for such a copy.
+        extracted = evidence_kind.get() in {"", *IMAGE_COPY_INPUT_KINDS} and not {name, *parts}.isdisjoint(_EXTRACT_FOLDERS)
         self._terms = [] if extracted else [term for term in terms if self._folder_of(term)]
         self._left_out: Counter[str] = Counter()
 
@@ -65,7 +66,9 @@ class EvidencePlaces:
             return
         whole = self._text(self._whole, path)
         try:
-            taken = rule(whole)
+            # WHY: evidence: a file that is only looked at for the count is no source of this step, so a damaged one is no gap in it.
+            with adopt(None):
+                taken = rule(whole)
         except OSError:
             # WHY: evidence: the rule may look into the file, and a file that cannot be read gives no row either way.
             return
