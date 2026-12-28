@@ -38,6 +38,7 @@ from tests.pst_builder import (
     BOOL,
     CYCLIC,
     INT32,
+    INT64,
     MV_BINARY,
     OST_4K,
     PERMUTE,
@@ -344,6 +345,19 @@ class DamageTests(PstCase):
                          [("AAA", 111), ("BBB", 222)])
         self.assertEqual(result["summary"]["mailboxes"]["damaged"][0]["counts"]["value-unreadable"], 1)
 
+    def test_invalid_row_id_column_cannot_supply_metadata_for_a_readable_item(self) -> None:
+        builder = PstBuilder()
+        builder.listed_columns = [(0x67F2, INT64)]  # The table now describes the ID twice, with incompatible widths.
+        nid = builder.message(builder.folder("Inbox"), mail("Keep", "needle", props={(0x0E08, INT32): 123}))
+        builder._subjects[nid][0x0E08, INT32] = 999
+        data = builder.build()
+        rows = self.rows(data)
+        [message] = self.of(rows, "email-message")
+        self.assertEqual(message["subject"], "Keep")
+        self.assertIn("value-unreadable", rows[-1].details["damage_counts"])
+        [result] = run_docs_search(self.root, ["needle"])["results"]
+        self.assertEqual((result["title"], result["size"]), ("Keep", 123))
+
     def test_unreadable_folder_uses_its_verified_hierarchy_name(self) -> None:
         builder, _, _ = self.mailbox()
         trash = builder.folder("Trash")
@@ -394,6 +408,38 @@ class DamageTests(PstCase):
         rows = self.of(self.rows(builder.build()), "email-message")
         self.assertEqual([r["folder"] for r in rows if r["node_id"] in {f"0x{n:X}" for n in nids}], [f"{TOP}/{INBOX}"] * len(nids))
         self.assertEqual([(r["folder"], r["deleted_state"]) for r in rows if r["subject"] == "Recovered"], [("Trash/Child", "deleted-folder")])
+
+    def test_a_stale_hierarchy_row_cannot_move_a_child_to_trash(self) -> None:
+        for linked in (True, False):
+            with self.subTest(linked=linked):
+                builder = PstBuilder()
+                trash, inbox = builder.folder("Trash"), builder.folder("Inbox")
+                child = builder.folder("Child", inbox)
+                builder._children[trash].append(child)
+                if not linked:
+                    builder._children[inbox].remove(child)
+                builder.message(child, mail("Keep"))
+                rows = self.rows(builder.build())
+                [message] = self.of(rows, "email-message")
+                self.assertEqual((message["folder"], message["deleted_state"]), ("Inbox/Child", ""))
+                self.assertEqual(rows[-1].details["damage_counts"], {"folder-parent-mismatch": 1})
+
+    def test_orphan_requires_a_complete_listing_of_the_index_parent(self) -> None:
+        builder = PstBuilder()
+        folder = builder.folder("Incomplete")
+        missing = builder.message(folder, mail("Unknown parent"), listed=False)
+        data, subnodes, _ = builder._nodes[missing]
+        builder._nodes[missing] = data, subnodes, 0x19002
+        wrong = builder.folder("Not a message", folder)
+        builder._subjects[wrong] = {}
+        builder._folders[folder][2].append(wrong)
+        builder.message(folder, mail("Bad index"), listed=False)
+        builder.message(builder.folder("Intact"), mail("Unlisted"), listed=False)
+        rows = self.rows(builder.build())
+        messages = self.of(rows, "email-message")
+        self.assertEqual({m["subject"] for m in messages if m.get("folder_table_damaged")}, {"Unknown parent", "Bad index"})
+        self.assertEqual([m["subject"] for m in messages if m["deleted_state"]], ["Unlisted"])
+        self.assertEqual(rows[-1].details["orphan_item_count"], 1)
 
     def test_a_folder_in_the_contents_table_does_not_make_a_message(self) -> None:
         builder, inbox, nids = self.mailbox()
@@ -559,6 +605,29 @@ class IntegrationTests(PstCase):
             with self.subTest(subject=subject):
                 self.assertEqual(rows[subject]["size"], size)
                 self.assertTrue(rows[subject]["modified_at"].startswith("2026-01-05"))
+
+    def test_partial_listing_preserves_item_size_and_modification_before_delivery(self) -> None:
+        builder = PstBuilder()
+        folder = builder.folder("Inbox")
+        for number in range(10):
+            item = mail(f"Item {number}", "needle", props={(0x0E08, INT32): number, (0x3008, TIME): "2026-02-01T00:00:00"})
+            nid = builder.message(folder, item)
+            del builder._subjects[nid][0x0E08, INT32]
+            del builder._subjects[nid][0x3008, TIME]
+        self.write(builder.build())
+        result = run_docs_search(self.root, ["needle"])
+        expected = {f"Item {n}": n for n in range(10)}
+        self.assertEqual({row["title"]: row["size"] for row in result["results"]}, expected)
+        self.assertEqual({row["modified_at"] for row in result["candidates"]}, {"2026-02-01T00:00:00+00:00"})
+
+    def test_delivery_survives_when_neither_source_has_a_modification_time(self) -> None:
+        builder = PstBuilder()
+        item = mail("Only delivery", submitted="2026-02-05T10:00:00")
+        del item.props[0x3008, TIME]
+        builder.message(builder.folder("Inbox"), item, listed=False)
+        self.write(builder.build())
+        [candidate] = run_docs_search(self.root, ["delivery"])["candidates"]
+        self.assertEqual(candidate["modified_at"], "2026-02-05T10:00:00+00:00")
 
     def test_text_of_items_and_attachments_is_searchable(self) -> None:
         self.write(self.build())

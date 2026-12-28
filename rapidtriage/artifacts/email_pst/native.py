@@ -245,8 +245,7 @@ class NativeMailbox(ItemRows):
                 self.counts["errors"] += 1
                 store.problems.note(ITEM_UNREADABLE, f"{name}: {exc}")
                 row = entry.row
-                # WHY: the row stores PidTagLtpRowId itself; one that disagrees with the table index is not evidence of this item.
-                if row is None or row.integer(0x67F2) & 0xFFFFFFFF != entry.nid:
+                if row is None:
                     return
                 records = [ArtifactRecord(
                     provider=PROVIDER_NAME, artifact_type="outlook-contents-table-entry",

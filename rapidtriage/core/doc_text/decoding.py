@@ -25,6 +25,7 @@ class DocumentText:
     """Mail and Outlook items only: ``message``, ``mailbox`` (an mbox file) or a kind of ``pst.mailbox.item_kind``."""
     item_size: int | None = None
     item_modified_at: str = ""
+    item_delivered_at: str = ""
 
     def as_metadata(self) -> dict[str, object]:
         meta: dict[str, object] = {
