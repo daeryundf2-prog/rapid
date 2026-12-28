@@ -444,12 +444,15 @@ def handle_case_export_uco(args: argparse.Namespace, parser: argparse.ArgumentPa
     database_path = resolved_path(args.database)
     if not database_path.is_file():
         parser.error(f"case database not found: {database_path}")
+    output = optional_path(args.output)
     try:
+        if output:
+            check_case_export_path(database_path, output)
         database = open_case_database(database_path)
         payload = export_case_uco_jsonld(
             database,
             case_id=args.case_id,
-            output=optional_path(args.output),
+            output=output,
             max_rows=args.max_rows,
         )
     except (CaseDatabaseError, CaseExportError, OSError) as exc:

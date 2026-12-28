@@ -51,7 +51,7 @@ class MobileRowAttributionTests(unittest.TestCase):
             self.assertTrue(row["validation_checks"]["has_required_field_candidate"])
         _, row = normalized({"First Name": "민수", "Last Name": "김", "Mobile": "123"}, "contacts.csv")
         self.assertEqual(row["contact_name"], "김민수")
-        for first, last, name in (("太郎", "山田", "山田太郎"), ("John", "Smith", "John Smith"), ("민수", "Kim", "민수 Kim"), ("", "박", "박")):
+        for first, last, name in (("太郎", "山田", "山田太郎"), ("John", "Smith", "John Smith"), ("민수", "Kim", "민수 Kim"), ("", "박", "박"), ("ジョン", "スミス", "ジョン スミス"), ("エリ", "山田", "山田エリ")):
             _, row = normalized({"First Name": first, "Last Name": last, "Mobile": "123"}, "contacts.csv")
             self.assertEqual(row["contact_name"], name)
         _, row = normalized({"First Name": "Ana", "Middle Name": "M.", "Last Name": "López", "Mobile": "123"}, "contacts.csv")
@@ -62,6 +62,8 @@ class MobileRowAttributionTests(unittest.TestCase):
         for name, fields, kind in (
             ("Contacts/call_log.csv", {"Name": "A", "Number": "1", "Date": "2025-01-01"}, "mobile-call"),
             ("contacts/accounts.csv", {"Username": "a", "Mail": "a@example.org"}, "mobile-account"),
+            ("cell_towers.csv", {"Name": "Tower 1", "Cell": "45012"}, ""),
+            ("devices.csv", {"Name": "a", "Mobile": "yes"}, ""),
             ("contacts/files.csv", {"Name": "a", "Path": "/a/b", "Number": "3"}, "mobile-file"),
         ):
             self.assertEqual(normalized(fields, name)[0], kind, name)

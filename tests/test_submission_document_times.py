@@ -11,6 +11,7 @@ from pathlib import Path
 from rapidtriage.core.bundle.reviewer_html import render_reviewer_html
 from rapidtriage.core.case import source_row_sha256
 from rapidtriage.core.case_report import TEMPLATES, build_case_report_markdown
+from rapidtriage.core.review_carryover.resume_bookmarks import _put_on_row
 from rapidtriage.core.submission import build_submission_manifest, recorded_file_times
 
 ORIGINAL = "2020-11-16T11:36:23.1238044+00:00"
@@ -77,9 +78,18 @@ class DocumentTimeTests(unittest.TestCase):
         text = build_case_report_markdown(run_summary={}, case_payload=case, submission_manifest=manifest, metadata={"template": "legal-handoff"})
         self.assertIn("내용은 검토할 때 계산한 해시와 같습니다", text)
 
+    def test_the_digest_of_the_review_stays_when_a_resumed_run_moves_the_bookmark(self) -> None:
+        row = {"path": str(self.path), "size": 2}
+        payload = {"command": "docs", "candidates": [row]}
+        bookmark = {"reference": {"command": "docs"}, "snapshot": {"path": str(self.path), "hash": "a" * 64}, "review": {}}
+        _put_on_row(bookmark, self.root / "rapidtriage-docs.json", payload, "/candidates/0", actor="run --resume")
+        self.assertEqual((bookmark["reference"]["pointer"], bookmark["snapshot"]["hash"]), ("/candidates/0", "a" * 64))
+
     def test_an_indicator_for_the_report_is_submitted_with_a_file_it_was_found_in(self) -> None:
         row = {"type": "url", "value": "http://a.example", "count": 2, "sources": [
-            {"output": "docs"}, {"source_path": str(self.root / "gone.txt")}, {"source_path": str(self.path)}]}
+            {"output": "docs"}, {"source_path": str(self.root / "gone.txt")},
+            {"output_path": "D:\\other\\rapidtriage-docs.json", "pointer": "/candidates/0/preview"}]}
+        (self.root / "rapidtriage-docs.json").write_text(json.dumps({"command": "docs", "candidates": [{"path": str(self.path)}]}), encoding="utf-8")
         source = self.root / "rapidtriage-indicators.json"
         source.write_text(json.dumps({"command": "indicators", "indicators": [row]}), encoding="utf-8")
         case = {"bookmarks": [{

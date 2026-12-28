@@ -46,6 +46,11 @@ def _hint_has(words: set[str], tokens: Iterable[str]) -> bool:
     return any(token in words or f"{token}s" in words for token in tokens)
 
 
+def _may_be_phone_number(value: object) -> bool:
+    text = optional_text(value)
+    return not text or sum(char.isdigit() for char in text) >= 3
+
+
 def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     """Classify a normalized row.
 
@@ -104,9 +109,10 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
         return "mobile-media"
     if keys.intersection(FILE_KEYS) and any(key in keys for key in ("filepath", "path", "originalpath", "logicalpath", "filename")):
         return "mobile-file"
-    # WHY: format: this rule comes last, because calls, accounts and files also have columns such as Number and Mail or lie below Contacts.
+    # WHY: format: this rule comes last, because calls, accounts and files also have columns such as Number and Mail or
+    # lie below Contacts. A column Cell alone can hold the number of a radio cell.
     if filled.intersection(CONTACT_NAME_KEYS) and (
-        filled.intersection(CONTACT_MOBILE_KEYS)
+        any(_may_be_phone_number(row[key]) for key in filled.intersection(CONTACT_MOBILE_KEYS) - {"cell"})
         or (_hint_has(words, ("contact", "addressbook")) and filled.intersection(CONTACT_FIELDS))
     ):
         return "mobile-contact"

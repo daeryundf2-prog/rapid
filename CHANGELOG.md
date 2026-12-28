@@ -1102,7 +1102,7 @@
 - Phone contacts with a column such as `Mobile` or with a first and a last name are read. A run made before needs
   `--resume` and a new index.
 - A timeline event of Amcache cites the row that has its time. A run made before needs `--resume`.
-- Commands that write a file refuse the case database as their output.
+- `case-search`, `case-db-report`, `case-export-uco` and `cross-case-correlate` refuse the case database as their output.
 - A verdict goes only to the row that the list on screen highlights and the viewer shows. A screen without a list
   (통합 보기, 레지스트리 탐색기, 사용자 행위, 설치 프로그램, 히스토그램) judges nothing and says so; the map and the chat
   judge the photo or message opened there and mark it. After 뒤로, 앞으로 and Alt+← the list goes to the row that the

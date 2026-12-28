@@ -94,8 +94,9 @@ def build_submission_manifest(
         snapshot = bookmark.get("snapshot")
         snapshot_payload = snapshot if isinstance(snapshot, Mapping) else {}
         raw_path = snapshot_payload.get("path")
+        holder_reference: Mapping[str, object] | None = None
         if not raw_path and isinstance(reference, Mapping) and reference.get("command") == "indicators":
-            raw_path = _indicator_file(reference, source_cache, locate)
+            raw_path, holder_reference = _indicator_file(reference, source_cache, locate)
         if not isinstance(raw_path, str) or not raw_path:
             skipped.append(build_skip(bookmark, reason="no-source-path"))
             continue
@@ -109,7 +110,7 @@ def build_submission_manifest(
         item_path = ""
         withheld = verify_reference_row(reference_payload, source_cache)
         if not withheld and any(source_path.is_relative_to(root) for root in allowed) and not source_path.is_file():
-            holder = holding_file(raw_path, reference_payload, source_cache, locate)
+            holder = holding_file(raw_path, holder_reference or reference_payload, source_cache, locate)
             if holder and not names_remote_or_device(holder):
                 source_path, item_path = Path(holder).expanduser().resolve(), raw_path
         if not any(source_path.is_relative_to(root) for root in allowed):
@@ -225,12 +226,36 @@ def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[
     }
 
 
-def _indicator_file(reference: Mapping[str, object], cache: dict[str, object], locate: Callable[[str], str]) -> str | None:
-    """A file in which the cited indicator was found, first one that is still there; an indicator row names its files only in ``sources``."""
+def _indicator_file(
+    reference: Mapping[str, object], cache: dict[str, object], locate: Callable[[str], str]
+) -> tuple[str | None, Mapping[str, object]]:
+    """``(path, reference of its row)`` of the first place of the cited indicator that is still there, else of its first place.
+
+    An indicator row has no file of its own: its ``sources`` name files, or only the output rows that do."""
     sources = (cited_row(reference, cache) or {}).get("sources")
-    paths = [path for item in (sources if isinstance(sources, list) else ()) if isinstance(item, Mapping) and isinstance(path := item.get("source_path"), str) and path]
-    present = (path for path in paths if not names_remote_or_device(locate(path)) and Path(locate(path)).is_file())
-    return next(present, paths[0] if paths else None)
+    first: tuple[str | None, Mapping[str, object]] = (None, reference)
+    for item in sources if isinstance(sources, list) else ():
+        if not isinstance(item, Mapping):
+            continue
+        # WHY: provenance: a moved run still names the folder of the original; its outputs lie beside the indicators output.
+        name = str(item.get("output_path") or "").replace("\\", "/").rsplit("/", 1)[-1]
+        folder = Path(str(reference.get("file"))).parent
+        output = next((path for path in (folder / "artifacts" / name, folder / name) if name and path.is_file()), None)
+        source = {"file": str(output or ""), "pointer": "/".join(str(item.get("pointer") or "").split("/")[:3])}
+        row = {} if item.get("source_path") or item.get("path") else cited_row(source, cache) or {}
+        details = row.get("details")
+        path = next((
+            value for value in (item.get("source_path"), item.get("path"), row.get("path"), details.get("source_path") if isinstance(details, Mapping) else None)
+            if isinstance(value, str) and value
+        ), None)
+        if path is None:
+            continue
+        found = locate(path)
+        if not names_remote_or_device(found) and (Path(found).is_file() or Path(holding_file(found, source, cache, locate)).is_file()):
+            return path, source
+        if first[0] is None:
+            first = path, source
+    return first
 
 
 def _file_verification(

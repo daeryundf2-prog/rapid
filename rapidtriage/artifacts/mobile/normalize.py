@@ -228,7 +228,8 @@ def normalize_call(row: Mapping[str, object], times: ExportTimes) -> dict[str, o
     }
 
 
-_EAST_ASIAN_NAME = re.compile("[\u1100-\u11ff\u3005\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]+")
+_EAST_ASIAN_NAME = re.compile("[\u1100-\u11ff\u3005\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3\uff66-\uff9f\U00020000-\U0003ffff]+")
+_KATAKANA = re.compile("[\u30a0-\u30ff\uff66-\uff9f]+")
 
 
 def normalize_contact(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
@@ -238,7 +239,9 @@ def normalize_contact(row: Mapping[str, object], times: ExportTimes) -> dict[str
     if not name:
         parts = [part for keys in CONTACT_NAME_PARTS if (part := optional_text(first_value(row, keys)))]
         # WHY: evidence: Korean, Chinese and Japanese names are written family name first and without a space; an examiner looks for that form.
-        name = "".join(reversed(parts)) if all(_EAST_ASIAN_NAME.fullmatch(part) for part in parts) else " ".join(parts)
+        # A name in katakana alone is a foreign one, which keeps its order.
+        whole = "".join(parts)
+        name = "".join(reversed(parts)) if _EAST_ASIAN_NAME.fullmatch(whole) and not _KATAKANA.fullmatch(whole) else " ".join(parts)
     return {
         "event_type": "contact",
         **times.row(row),
