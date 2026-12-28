@@ -345,7 +345,9 @@ def drivefs_mirror(collector: CloudSyncCollector, instance: ClientInstance, path
         "name": find_column(columns, "local_filename", "filename", "local_title", "name", "title"),
         "id": find_column(columns, "cloud_id", "cloud_stable_id", "local_stable_id", "id"),
         "size": find_column(columns, "size", "file_size", "local_size"),
-        "modified": find_column(columns, "local_mtime", "mtime", "modified_time", "cloud_mtime"),
+        "modified": find_column(columns, "mtime", "modified_time"),
+        "local": find_column(columns, "local_mtime"),
+        "cloud": find_column(columns, "cloud_mtime"),
         "folder": find_column(columns, "is_folder", "is_directory"),
     }
     if not col["name"]:
@@ -359,7 +361,10 @@ def drivefs_mirror(collector: CloudSyncCollector, instance: ClientInstance, path
         if as_flag(cells["folder"]):
             continue
         name = str(cells["name"] or "")
-        modified = epoch_to_iso(cells["modified"])
+        local = epoch_to_iso(cells["local"])
+        cloud = epoch_to_iso(cells["cloud"])
+        modified = cloud or local or epoch_to_iso(cells["modified"])
+        kind = "cloud-modified" if cloud else "local-modified" if local else "modified"
         record = collector.record(
             instance,
             path,
@@ -373,8 +378,10 @@ def drivefs_mirror(collector: CloudSyncCollector, instance: ClientInstance, path
             item_id=scalar(cells["id"]),
             size=as_int(cells["size"]),
             timestamp=modified,
-            timestamp_kind="cloud-modified" if modified else None,
+            timestamp_kind=kind if modified else None,
             modified_at=modified,
+            local_modified_at=local,
+            cloud_modified_at=cloud,
             sync_state="mirror",
             sync_state_semantics="drivefs-mirror-local-copy",
             source_table=table,

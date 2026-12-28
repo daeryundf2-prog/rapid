@@ -490,3 +490,39 @@ class ExportRegressionTests(unittest.TestCase):
                 '<manifest><file-entry full-path="BinData/encryption-guide.txt"/></manifest>',
             )
         self.assertEqual(extract_hwpx_text(p).text, "주간 회의")
+
+    def mirror(self):
+        from rapidtriage.artifacts.cloud_sync.collector import (
+            ClientInstance,
+            CloudSyncCollector,
+        )
+        from rapidtriage.artifacts.cloud_sync.google_drive import drivefs_mirror
+
+        path = self.root / "mirror.db"
+        db = self.database(path)
+        db.row_factory = sqlite3.Row
+        db.executescript("""create table mirror_item(local_filename,local_mtime,cloud_mtime,is_folder);
+            insert into mirror_item values('morning',1750000000,1750086400,0),('album',null,null,1),('school',null,null,1),('evening',null,null,0);""")
+        instance = ClientInstance("google-drive", "g", str(self.root))
+        rows = drivefs_mirror(
+            CloudSyncCollector(self.root),
+            instance,
+            path,
+            db,
+            {
+                "mirror_item": (
+                    "local_filename",
+                    "local_mtime",
+                    "cloud_mtime",
+                    "is_folder",
+                )
+            },
+        )
+        return rows, instance.unparsed
+
+    def test_mirror_time_sources(self):
+        rows, _ = self.mirror()
+        self.assertEqual(rows[0].details["timestamp"], "2025-06-16T15:06:40+00:00")
+        self.assertEqual(
+            rows[0].details["local_modified_at"], "2025-06-15T15:06:40+00:00"
+        )
