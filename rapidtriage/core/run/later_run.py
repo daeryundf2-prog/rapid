@@ -96,9 +96,9 @@ def _later_unfinished_run(summary: Mapping[str, object], output_dir: Path) -> di
 def _is_later(started_at: object, summary: Mapping[str, object]) -> bool:
     recorded = summary.get("plan")
     own = recorded.get("started_at") if isinstance(recorded, Mapping) else None
-    # WHY: provenance: the clock of the PC can be set back between two runs, so another start time is another run.
-    if own and own != started_at:
-        return True
+    # WHY: provenance: the clock of the PC can be set back between two runs or during one, so only the start time tells a run apart.
+    if own:
+        return own != started_at
     began, written = parse_utc(started_at), parse_utc(summary.get("generated_at"))
     return began is not None and written is not None and began > written
 
