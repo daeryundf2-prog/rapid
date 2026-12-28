@@ -504,7 +504,10 @@ def read_chat_messages(sqlite_path: Path, *, remaining_rows: int) -> tuple[list[
                 if len(messages) >= remaining_rows:
                     return messages, True
                 record = dict(zip(selected, values))
-                messages.append({"table": table, **{role: record.get(column) for role, column in mapping.items() if column}, "rowid": record["rowid"]})
+                fields_by_role = {role: record.get(column) for role, column in mapping.items() if column}
+                if mapping["deleted"].lower() in {"deletedat", "deleted_at"} and epoch_to_iso(fields_by_role.get("deleted")):
+                    fields_by_role["deleted"] = True
+                messages.append({"table": table, **fields_by_role, "rowid": record["rowid"]})
         return messages, False
     finally:
         connection.close()
@@ -539,8 +542,11 @@ def message_attachments(raw: object, message_type: int) -> list[dict[str, object
 
 def deleted_state(message: Mapping[str, object], message_type: int | None) -> str:
     flag = message.get("deleted")
-    if flag not in (None, "", 0, "0", False):
+    value = str(flag).strip().casefold() if flag is not None else ""
+    if value in {"1", "true", "yes", "deleted"}:
         return "deleted"
+    if value not in {"", "0", "false", "no"}:
+        return "확인 못 함(삭제 표식 미상)"
     if message_type is None:
         return "확인 못 함(메시지 종류 값 손상)"
     if message_type >= DELETED_TYPE_FLAG:

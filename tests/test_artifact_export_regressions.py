@@ -414,3 +414,6 @@ class ExportRegressionTests(unittest.TestCase):
         self.assertEqual(
             [r["message_text"] for r in self.chat()], ["ok", "tea", "coffee"]
         )
+
+    def test_text_false_is_not_deleted(self):
+        self.assertEqual(self.chat()[0]["deleted_state"], "")
