@@ -175,14 +175,18 @@ class TaskMismatch(Rule):
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.files: dict[str, RowRef] = {}
-        self.unreadable: set[str] = set()
-        self.tree: dict[str, tuple[RowRef, bool]] = {}
+        self.files: dict[tuple[str, str], RowRef] = {}
+        self.unreadable: set[tuple[str, str]] = set()
+        self.tree: dict[tuple[str, str], tuple[RowRef, bool]] = {}
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        path = str(row.row.get("path") or row.get("source_path") or "").replace("/", "\\").casefold()
+        volume, marker_path, _ = path.rpartition("\\windows\\system32\\")
+        scope = volume if marker_path else ""
         if row.type in {"task-scheduler-task", "collection-error"}:
             uri = _task_key(row.text("task_uri"))
             if uri:
+                uri = (scope, uri)
                 self.files[uri] = row.ref
                 if row.type == "collection-error":
                     self.unreadable.add(uri)
@@ -194,22 +198,28 @@ class TaskMismatch(Rule):
         names = {str(name).lower() for name in as_list(row.get("value_names"))}
         if "id" not in names:
             return None  # a folder node, not a task
-        self.tree[_task_key(key[marker + len("\\schedule\\taskcache\\tree\\") :])] = (row.ref, "sd" in names)
+        self.tree[scope, _task_key(key[marker + len("\\schedule\\taskcache\\tree\\") :])] = (row.ref, "sd" in names)
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         if not self.files or not self.tree:
             return  # one side was not collected: no comparison
+        # A detached SOFTWARE hive has no installation prefix. Only compare
+        # its task names locally when the run contains a single installation.
+        scopes = {scope for scope, _ in (*self.tree, *self.files) if scope}
+        if len(scopes) == 1 and all(not scope for scope, _ in self.tree):
+            scope, = scopes
+            self.tree = {(scope, name): value for (_, name), value in self.tree.items()}
         for uri, (ref, has_sd) in self.tree.items():
             if not has_sd:
-                yield ref, RuleResult(evidence(task=uri), note="TaskCache 키에 SD 값이 없음(숨김 작업 기법)")
+                yield ref, RuleResult(evidence(task=uri[1]), note="TaskCache 키에 SD 값이 없음(숨김 작업 기법)")
             elif uri not in self.files:
-                yield ref, RuleResult(evidence(task=uri), note="TaskCache에는 있으나 작업 파일이 없음")
+                yield ref, RuleResult(evidence(task=uri[1]), note="TaskCache에는 있으나 작업 파일이 없음")
             elif uri in self.unreadable:
-                yield ref, RuleResult(evidence(task=uri), note="작업 파일은 있으나 읽지 못함(손상 또는 읽기 오류): 삭제 아님, 파일 확인 필요")
+                yield ref, RuleResult(evidence(task=uri[1]), note="작업 파일은 있으나 읽지 못함(손상 또는 읽기 오류): 삭제 아님, 파일 확인 필요")
         for uri, ref in self.files.items():
             if uri not in self.tree:
-                yield ref, RuleResult(evidence(task=uri), note="작업 파일은 있으나 TaskCache 키가 없음")
+                yield ref, RuleResult(evidence(task=uri[1]), note="작업 파일은 있으나 TaskCache 키가 없음")
 
 
 @register("accounts.service_suspicious")
