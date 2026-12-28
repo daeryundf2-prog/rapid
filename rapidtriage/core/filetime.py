@@ -193,9 +193,11 @@ def iso_utc(moment: dt.datetime) -> str:
 _ISO_ZONE_SUFFIX = re.compile(r"(?P<zone>[+-]\d{2}:?\d{2})$")
 
 
-def _iso_offset_seconds(zone: str) -> int | None:
+def iso_offset_seconds(zone: str) -> int | None:
     if not zone or zone.upper() == "Z":
         return 0
+    if not _ISO_ZONE_SUFFIX.fullmatch(zone):
+        return None
     digits = zone[1:].replace(":", "")
     hours, minutes = int(digits[:2]), int(digits[2:])
     if hours > 23 or minutes > 59:
@@ -211,7 +213,7 @@ def parse_iso_utc(value: object) -> dt.datetime | None:
     if not text:
         return None
     offset = _ISO_ZONE_SUFFIX.search(text)
-    if offset and _iso_offset_seconds(offset.group("zone")) is None:
+    if offset and iso_offset_seconds(offset.group("zone")) is None:
         return None
     if text.endswith(("Z", "z")):
         text = text[:-1] + "+00:00"
@@ -243,7 +245,7 @@ _FILETIME_EPOCH_NAIVE = dt.datetime(1601, 1, 1)
 
 def filetime_ticks_at_offset(base: dt.datetime, fraction: str, zone: str) -> int | None:
     """FILETIME ticks for a naive civil clock and an explicit or assumed UTC offset."""
-    offset_seconds = _iso_offset_seconds(zone)
+    offset_seconds = iso_offset_seconds(zone)
     if offset_seconds is None:
         return None
     delta = base - _FILETIME_EPOCH_NAIVE

@@ -251,6 +251,18 @@ class ZoneUndeterminedOrderTests(unittest.TestCase):
         self.assertEqual(by_path[rows[0]["path"]]["timestamp"], STAMP + "+00:00")
         self.assertEqual(by_path[rows[3]["path"]]["timestamp"], "2024-11-02T16:30:00+00:00")
 
+    def test_explicit_zone_wins_even_at_minute_precision(self) -> None:
+        for text in ("2024-11-03T01:30Z", "2024-11-03T01:30:00z", "2024-11-03T10:30+09:00"):
+            for label in ("+09:00", "+24:00"):
+                result = normalize_event_time(text, stats=None, event_type="observed", field_path="time", timezone=label)
+                self.assertEqual(result, (STAMP + "+00:00", "UTC", label))
+
+    def test_malformed_offset_does_not_create_an_instant(self) -> None:
+        for label in ("+9:70", "+24:00 ", "-0060", "-03:"):
+            text = STAMP + ".0000007"
+            result = normalize_event_time(text, stats=None, event_type="observed", field_path="time", timezone=label)
+            self.assertEqual(result, (text, "local-unknown", label))
+
     def test_wall_clocks_are_not_interleaved_with_instants_as_if_utc(self) -> None:
         early = builder_event("2025-03-01T05:00:00+00:00", "UTC", "early")
         late = builder_event("2025-03-01T12:00:00+00:00", "UTC", "late")
