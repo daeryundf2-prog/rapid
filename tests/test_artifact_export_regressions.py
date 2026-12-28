@@ -657,3 +657,6 @@ class ExportRegressionTests(unittest.TestCase):
 
     def test_zoom_offsets(self):
         self.assertEqual([r["source_offset"] for r in self.zoom()], [3, 51])
+
+    def test_firefox_target_name(self):
+        self.assertEqual(self.firefox()["file_name"], "June final.pdf")
