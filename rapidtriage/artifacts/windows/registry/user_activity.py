@@ -44,6 +44,8 @@ def classify_user_activity_key(value: str) -> dict[str, str] | None:
     lowered = value.lower()
     normalized = lowered.replace("/", "\\")
     for pattern, category, label in USER_ACTIVITY_KEY_PATTERNS:
+        if category == "persistence" and not normalized.rstrip("\\").endswith(pattern):
+            continue
         if pattern in normalized and (category != "network-share" or USER_NETWORK_KEY.match(normalized)):
             return {"category": category, "label": label, "matched_pattern": pattern}
     return None
@@ -105,8 +107,9 @@ def decode_user_activity_values(key: str, values: Mapping[str, str]) -> dict[str
             item["mount_point_hint"] = name.strip("#")
             item["activity_value"] = item["mount_point_hint"]
         elif "\\network\\" in lowered_key:
-            item["network_share_hint"] = key.split("\\Network\\", 1)[-1] if "\\Network\\" in key else cleaned
-            item["activity_value"] = item["network_share_hint"]
+            item["drive_letter"] = key.rstrip("\\").rsplit("\\", 1)[-1]
+            item["network_share_hint"] = item["drive_letter"]
+            item["activity_value"] = cleaned
         else:
             item["value"] = cleaned
             item["activity_value"] = cleaned

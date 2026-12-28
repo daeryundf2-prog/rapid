@@ -370,10 +370,11 @@ class EmailClientsProvider:
                 for row in self._table_rows(run, connection, tables["folderlocations"]):
                     folders[str(row.get("id"))] = str(row.get("name") or row.get("folderuri") or "")
             texts: dict[str, dict[str, object]] = {}
-            if "messagestext_content" in tables:
-                texts = _gloda_texts(connection, tables["messagestext_content"])
             if "messages" in tables:
-                for index, row in enumerate(self._table_rows(run, connection, tables["messages"])):
+                messages = self._table_rows(run, connection, tables["messages"])
+                if "messagestext_content" in tables:
+                    texts = _gloda_texts(connection, tables["messagestext_content"], [row["id"] for row in messages if row.get("id") is not None])
+                for index, row in enumerate(messages):
                     indexed += 1
                     header_id = normalize_message_id(row.get("headermessageid"))
                     if header_id and header_id in run.message_ids:
@@ -400,7 +401,7 @@ class EmailClientsProvider:
                         "thread_id": str(row.get("conversationid") or ""),
                         "body_preview": " ".join(body.split())[:500],
                         "body_sha256": hashlib.sha256(body.encode("utf-8", "replace")).hexdigest() if body and body_complete else "",
-                        "body_length": int(text.get("body_length") or 0),
+                        "body_length": text.get("body_length"),
                         "attachment_names": attachment_names,
                         "attachment_count": len(attachment_names),
                         "deleted_state": "deleted-or-recovered-candidate" if str(row.get("deleted") or "0") not in ("0", "", "None") else "index-only",
@@ -477,8 +478,17 @@ class EmailClientsProvider:
                     if not key[1]:
                         continue
                     text = str(row.get("icalstring") or row.get("attendee_id") or "")
-                    match = re.search(r"mailto:([^\s;:\r\n]+)", text, re.IGNORECASE)
-                    attendees.setdefault(key, []).append(match.group(1) if match else text[:200])
+                    # The property delimiter is the first colon outside quoted parameters.
+                    text = re.sub(r"\r?\n[ \t]", "", text)
+                    if text.lower().startswith("attendee"):
+                        quoted = False
+                        for index, char in enumerate(text):
+                            if char == '"':
+                                quoted = not quoted
+                            elif char == ":" and not quoted:
+                                text = text[index + 1 :]
+                                break
+                    attendees.setdefault(key, []).append(re.sub("^mailto:", "", text, flags=re.IGNORECASE).strip())
             base = self._store_base(run, path, "thunderbird-calendar", "sqlite-table")
             if "cal_events" in tables:
                 for row in self._table_rows(run, connection, tables["cal_events"]):
@@ -504,7 +514,7 @@ class EmailClientsProvider:
                         "location": extra.get("LOCATION", ""),
                         "description": extra.get("DESCRIPTION", ""),
                         "organizer": extra.get("ORGANIZER", ""),
-                        "attendees": attendees.get(key, [])[:100],
+                        "attendees": attendees.get(key, []),
                         "uid": key[1],
                         "status": str(row.get("ical_status") or ""),
                         "created": prtime_iso(row.get("time_created")),

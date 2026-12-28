@@ -97,7 +97,8 @@ def build_registry_record(
     artifact_type = "registry-key"
     if "usb" in lowered_key or "usbstor" in lowered_key:
         artifact_type = "registry-usb"
-    if "run\\" in lowered_key or lowered_key.endswith("\\run"):
+    activity = classify_user_activity_key(key)
+    if activity and activity["category"] == "persistence":
         artifact_type = "registry-run-key"
     persistence_values = registry_persistence_values(values) if artifact_type == "registry-run-key" else []
     usb_device = registry_usb_device(key, values) if artifact_type == "registry-usb" else {}
@@ -109,6 +110,7 @@ def build_registry_record(
         supported=True,
         details={
             "parser": "windows-registry-reg-export",
+            **({"persistence_kind": key.rstrip("\\").rsplit("\\", 1)[-1]} if persistence_values else {}),
             "parser_version": PARSER_VERSION,
             "coverage_status": "mapped",
             "reportability": "triage",
@@ -225,6 +227,7 @@ def registry_persistence_values(values: Mapping[str, str]) -> list[dict[str, obj
 
 
 def registry_usb_device(key: str, values: Mapping[str, str]) -> dict[str, object]:
+    values = {name.casefold(): value for name, value in values.items()}
     parts = [part for part in key.split("\\") if part]
     try:
         usbstor_index = next(index for index, part in enumerate(parts) if part.upper() == "USBSTOR")
@@ -235,6 +238,6 @@ def registry_usb_device(key: str, values: Mapping[str, str]) -> dict[str, object
     return {
         "device_class": device_class,
         "serial_hint": serial,
-        "friendly_name": clean_reg_value(values.get("FriendlyName", "")),
-        "parent_id_prefix": clean_reg_value(values.get("ParentIdPrefix", "")),
+        "friendly_name": clean_reg_value(values.get("friendlyname", "")),
+        "parent_id_prefix": clean_reg_value(values.get("parentidprefix", "")),
     }

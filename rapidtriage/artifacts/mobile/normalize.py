@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from .._shared import normalize_key, optional_text
 from .constants import (
+    HEART_RATE_KEYS,
     MEDIA_REFERENCE_KEYS,
     MESSAGE_ID_KEYS,
     MESSAGE_TEXT_KEYS,
@@ -139,6 +140,7 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
         "conversation_id": optional_text(first_value(row, ("conversationid", "chatid", "threadid", "groupid", "roomid"))),
         "conversation_title": optional_text(first_value(row, ("conversationname", "chatname", "chattitle", "roomname", "groupname"))),
         "message_id": message_id,
+        **({"service_action": row["action"], "actor": optional_text(row.get("actor"))} if service_message else {}),
         "message_id_sha256": sha256_text(message_id) if message_id else "",
         "direction": message_direction(row),
         "message_role_basis": "explicit-export-fields",
@@ -275,7 +277,7 @@ def normalize_file(row: Mapping[str, object], times: ExportTimes) -> dict[str, o
         "event_type": "file",
         **times.row(row),
         "file_path": file_path,
-        "file_name": Path(file_path).name if file_path else optional_text(first_value(row, ("filename", "name"))),
+        "file_name": optional_text(row.get("filename")) or PureWindowsPath(file_path).name or optional_text(row.get("name")),
         "size": optional_text(first_value(row, ("size", "filesize", "length"))),
         "mime_type": optional_text(first_value(row, ("mime", "mimetype", "contenttype"))),
         "md5": optional_text(first_value(row, ("md5", "hashmd5"))),
@@ -315,7 +317,7 @@ def normalize_media(row: Mapping[str, object], times: ExportTimes) -> dict[str, 
         "event_type": "media",
         **times.row(row),
         "media_path": media_path,
-        "file_name": Path(media_path).name if media_path else optional_text(first_value(row, ("mediafilename", "filename", "name"))),
+        "file_name": optional_text(first_value(row, ("mediafilename", "filename"))) or PureWindowsPath(media_path).name or optional_text(row.get("name")),
         "mime_type": mime_type,
         "size": optional_text(first_value(row, ("size", "filesize", "length"))),
         "width": optional_text(first_value(row, ("width", "pixelwidth"))),
@@ -341,7 +343,8 @@ def normalize_browser(row: Mapping[str, object], times: ExportTimes) -> dict[str
         "url": url,
         "url_sha256": sha256_text(url) if url else "",
         "title": title,
-        "visit_count": optional_text(first_value(row, ("visitcount", "visits", "typedcount"))),
+        "visit_count": optional_text(first_value(row, ("visitcount", "visits"))),
+        "typed_count": optional_text(row.get("typedcount")),
         "risk_flags": browser_risk_flags(url, title),
         "validation_checks": row_validation_checks(row, required=("url", "uri", "timestamp", "lastvisited")),
         "commercial_grade_blockers": mobile_export_blockers("vendor-browser-export"),
@@ -381,7 +384,7 @@ def normalize_location(row: Mapping[str, object], times: ExportTimes) -> dict[st
 
 def normalize_health(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
     metric_type = optional_text(first_value(row, ("metric", "type", "activitytype", "workout", "category")))
-    metric_value = optional_text(first_value(row, ("value", "steps", "stepcount", "heartrate", "calories", "distance", "duration")))
+    metric_value = optional_text(first_value(row, ("value", "steps", "stepcount", *HEART_RATE_KEYS, "calories", "distance", "duration")))
     if not metric_type:
         metric_type = first_present_health_metric(row)
     return {
@@ -396,7 +399,7 @@ def normalize_health(row: Mapping[str, object], times: ExportTimes) -> dict[str,
         "health_review_profile": mobile_health_review_profile(metric_type, metric_value),
         "risk_flags": ["mobile-health-fitness-candidate"] + ([f"health-metric:{normalize_key(metric_type)}"] if metric_type else []),
         "validation_checks": {
-            **row_validation_checks(row, required=("steps", "stepcount", "heartrate", "sleep", "workout")),
+            **row_validation_checks(row, required=("steps", "stepcount", *HEART_RATE_KEYS, "sleep", "workout")),
             "metric_present": bool(metric_type or metric_value),
             "health_review_profile_emitted": True,
         },

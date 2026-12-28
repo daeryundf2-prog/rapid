@@ -157,7 +157,7 @@ def normalize_cloud_actor(value: object) -> str:
 
 
 def sequence_value(row: Mapping[str, object], keys: Iterable[str]) -> list[object]:
-    value = first_value(row, keys)
+    value = next((item for key in keys if (item := first_value(row, (key,))) not in (None, "", [], (), {})), "")
     if isinstance(value, list):
         return value
     if isinstance(value, tuple):

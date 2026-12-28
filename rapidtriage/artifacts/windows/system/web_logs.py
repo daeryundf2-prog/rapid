@@ -29,6 +29,7 @@ class _LogTally:
 
     def __init__(self) -> None:
         self.row_count = 0
+        self.time_errors = 0
         self.status_counts: dict[str, int] = {}
         self.method_counts: dict[str, int] = {}
         self.uri_samples: list[str] = []
@@ -49,15 +50,17 @@ class _LogTally:
             self.uri_samples.append(uri)
         if len(self.row_samples) < 25:
             self.row_samples.append(row)
-        if len(self.timeline_samples) < 50:
-            time_profile = normalize_web_log_time(row)
-            if time_profile["iso8601"] or time_profile.get("local_time"):
+        time_profile = normalize_web_log_time(row)
+        if time_profile["iso8601"] or time_profile.get("local_time"):
+            if len(self.timeline_samples) < 50:
                 self.timeline_samples.append(web_log_timeline_sample(row, uri, time_profile))
+        elif time_profile["raw"]:
+            self.time_errors += 1
         if web_request_risk_flags(row, uri):
             self.suspicious_request_count += 1
             if len(self.suspicious_requests) < 25:
                 self.suspicious_requests.append(
-                    web_request_suspicion_profile(row, uri, time_profile=normalize_web_log_time(row))
+                    web_request_suspicion_profile(row, uri, time_profile=time_profile)
                 )
 
 
@@ -79,7 +82,8 @@ def parse_web_server_log_lines(
 ) -> dict[str, object]:
     """Profile of all ``lines``; ``on_request`` gets every parsed row with its URI and log format."""
     fields: list[str] = []
-    tallies = {log_format: _LogTally() for log_format in WEB_LOG_FORMATS}
+    tally = _LogTally()
+    formats: set[str] = set()
     unparsed_count = 0
     for line in lines:
         if line.startswith("#Fields:"):
@@ -92,11 +96,11 @@ def parse_web_server_log_lines(
             unparsed_count += 1
             continue
         uri = normalized_request_uri(row)
-        tallies[log_format].add(row, uri)
+        formats.add(log_format)
+        tally.add(row, uri)
         if on_request is not None:
             on_request(row, uri, log_format)
-    log_format = next((name for name in WEB_LOG_FORMATS if tallies[name].row_count), "")
-    tally = tallies[log_format] if log_format else _LogTally()
+    log_format = "mixed" if len(formats) > 1 else next(iter(formats), "")
     return {
         "profile_version": "web-server-log-parse-profile-v1",
         "format": log_format or "unknown",
@@ -106,6 +110,7 @@ def parse_web_server_log_lines(
         "status_counts": tally.status_counts,
         "method_counts": tally.method_counts,
         "uri_samples": tally.uri_samples,
+        "time_parse_error_count": tally.time_errors,
         "timeline_sample_count": len(tally.timeline_samples),
         "timeline_samples": tally.timeline_samples,
         "suspicious_request_count": tally.suspicious_request_count,
@@ -301,7 +306,7 @@ def normalize_web_log_time(row: Mapping[str, str]) -> dict[str, object]:
     if date_value and time_value and re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_value):
         raw = f"{date_value} {time_value}"
         try:
-            moment = dt.datetime.strptime(raw, "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.timezone.utc)
+            moment = dt.datetime.strptime(raw, "%Y-%m-%d %H:%M:%S.%f" if "." in time_value else "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.timezone.utc)
             return {"raw": raw, "iso8601": moment.isoformat(), "parse_status": "iis-w3c-utc"}
         except ValueError:
             return {"raw": raw, "iso8601": None, "parse_status": "iis-w3c-unrecognized"}

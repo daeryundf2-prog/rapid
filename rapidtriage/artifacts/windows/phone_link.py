@@ -43,7 +43,7 @@ from .._coverage import isolated_rows
 from .common import collect_user_homes, open_sqlite_snapshot
 
 PARSER = "windows-phone-link"
-PARSER_VERSION = "windows-phone-link-v1"
+PARSER_VERSION = "windows-phone-link-v2"
 SQLITE_HEADER = b"SQLite format 3\x00"
 PACKAGE_DIRS = ("Microsoft.YourPhone_8wekyb3d8bbwe",)
 MAX_DB_BYTES = 512 * 1024 * 1024
@@ -69,7 +69,7 @@ PHOTO_TABLES = frozenset({"photo", "photos", "media", "mediaitem", "media_item"}
 
 TIME_ALIASES = ("timestamp", "date", "time", "datetime", "sent_time", "received_time", "last_updated_time", "creation_time")
 BODY_ALIASES = ("body", "text", "message_body", "content", "subject")
-FROM_ALIASES = ("from_address", "address", "sender", "from", "sender_address")
+FROM_ALIASES = ("from_address", "sender", "from", "sender_address")
 TO_ALIASES = ("recipient_list", "recipients", "to", "to_address")
 TYPE_ALIASES = ("type", "msg_box", "message_type", "box", "direction")
 THREAD_ALIASES = ("thread_id", "conversation_id", "threadid")
@@ -144,6 +144,16 @@ def _pick(row: Mapping[str, object], aliases: Sequence[str]) -> tuple[str, objec
         if value not in (None, ""):
             return alias, value
     return "", None
+
+
+def _pick_time(row: Mapping[str, object], aliases: Sequence[str]) -> tuple[str, object, str, str]:
+    for key in aliases:
+        value = row.get(key)
+        if value not in (None, ""):
+            iso, encoding = decode_phone_time(value)
+            if iso:
+                return key, value, iso, encoding
+    return *_pick(row, aliases), "", ""
 
 
 def _text(value: object, limit: int = 512) -> str:
@@ -405,11 +415,12 @@ class WindowsPhoneLinkProvider:
                 bucket = parts.setdefault(str(message_id), {"text": [], "files": []})
                 content_type = _text(row.get("content_type") or row.get("ct"))
                 _tk, text = _pick(row, ("text", "body", "content"))
-                if text is not None and (not content_type or content_type.startswith("text/")):
+                if text is not None and (not content_type or content_type.lower().startswith("text/")):
                     bucket["text"].append(_text(text, MAX_TEXT_CHARS))
-                elif content_type and not content_type.startswith(("text/", "application/smil")):
+                elif not content_type.lower().startswith("application/smil"):
                     _nk, file_name = _pick(row, ("name", "file_name", "filename", "cl", "fn"))
-                    bucket["files"].append(_text(file_name) or content_type)
+                    if _text(file_name) or (content_type and not content_type.lower().startswith("text/")):
+                        bucket["files"].append(_text(file_name) or content_type)
         return parts
 
     @staticmethod
@@ -439,15 +450,15 @@ class WindowsPhoneLinkProvider:
             if part and part.get("text"):
                 text = " ".join([text, *part["text"]]).strip()[:MAX_TEXT_CHARS]
             attachments = list(part.get("files", [])) if part else []
-            time_key, time_value = _pick(row, TIME_ALIASES)
-            iso, encoding = decode_phone_time(time_value)
+            time_key, time_value, iso, encoding = _pick_time(row, TIME_ALIASES)
             type_key, type_value = _pick(row, TYPE_ALIASES)
             code = _int(type_value)
             direction, direction_ko = SMS_TYPE_LABELS.get(code, ("unknown", "불명")) if code is not None else ("unknown", "불명")
             _tk, thread = _pick(row, THREAD_ALIASES)
             _fk, sender = _pick(row, FROM_ALIASES)
             _rk, recipients = _pick(row, TO_ALIASES)
-            counterpart = _text(recipients) or (threads.get(str(thread), "") if thread is not None else "") or _text(sender)
+            _ak, address = _pick(row, ("address",))
+            counterpart = _text(recipients) or (threads.get(str(thread), "") if thread is not None else "") or _text(address) or _text(sender)
             _sk, status = _pick(row, STATUS_ALIASES)
             _rd, read = _pick(row, READ_ALIASES)
             details = {
@@ -458,7 +469,7 @@ class WindowsPhoneLinkProvider:
                 "thread_id": _text(thread, 120),
                 "conversation_title": threads.get(str(thread), "") if thread is not None else "",
                 "counterpart": counterpart,
-                "sender": "" if direction == "outgoing" else (_text(sender) or counterpart),
+                "sender": _text(sender) or (_text(address) if direction == "incoming" else ""),
                 "recipient": counterpart if direction == "outgoing" else "",
                 "direction": direction,
                 "direction_ko": direction_ko,
@@ -470,7 +481,7 @@ class WindowsPhoneLinkProvider:
                 "attachments": attachments,
                 "attachment_count": len(attachments),
                 "status": _text(status, 60),
-                "read_state": "" if read is None else ("읽음" if _int(read) else "읽지 않음"),
+                "read_state": {"1": "읽음", "true": "읽음", "0": "읽지 않음", "false": "읽지 않음"}.get(_text(read).casefold(), ""),
                 "timestamp": iso,
                 "timestamp_kind": "message" if iso else "",
                 "timestamp_source": f"column:{time_key}" if iso else ("unparsed:" + time_key if time_key else "none"),
@@ -487,8 +498,7 @@ class WindowsPhoneLinkProvider:
         for index, row in enumerate(rows):
             _nk, number = _pick(row, CALL_NUMBER_ALIASES)
             _dk, name = _pick(row, CALL_NAME_ALIASES)
-            time_key, time_value = _pick(row, CALL_TIME_ALIASES)
-            iso, encoding = decode_phone_time(time_value)
+            time_key, time_value, iso, encoding = _pick_time(row, CALL_TIME_ALIASES)
             type_key, type_value = _pick(row, CALL_TYPE_ALIASES)
             code = _int(type_value)
             _durk, duration = _pick(row, DURATION_ALIASES)
@@ -522,6 +532,9 @@ class WindowsPhoneLinkProvider:
             for key in ("phone_number", "number"):
                 if not numbers and _text(row.get(key)):
                     numbers.append(_text(row.get(key)))
+            for key in ("email_address", "email"):
+                if not mails and _text(row.get(key)):
+                    mails.append(_text(row.get(key)))
             details = {
                 **self._base(run, path, "sqlite-table", table=table),
                 "source_row": index,
@@ -543,10 +556,8 @@ class WindowsPhoneLinkProvider:
     def _photos(self, run: _DeviceRun, path: Path, table: str, rows: list[dict[str, object]]) -> None:
         for index, row in enumerate(rows):
             _nk, name = _pick(row, PHOTO_NAME_ALIASES)
-            taken_key, taken = _pick(row, PHOTO_TAKEN_ALIASES)
-            updated_key, updated = _pick(row, PHOTO_UPDATED_ALIASES)
-            taken_iso, taken_encoding = decode_phone_time(taken)
-            updated_iso, updated_encoding = decode_phone_time(updated)
+            taken_key, taken, taken_iso, taken_encoding = _pick_time(row, PHOTO_TAKEN_ALIASES)
+            updated_key, updated, updated_iso, updated_encoding = _pick_time(row, PHOTO_UPDATED_ALIASES)
             _sk, size = _pick(row, PHOTO_SIZE_ALIASES)
             _uk, uri = _pick(row, PHOTO_URI_ALIASES)
             _mk, mime = _pick(row, PHOTO_MIME_ALIASES)

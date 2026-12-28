@@ -47,21 +47,24 @@ def mbox_message_row(raw: bytes) -> dict[str, object]:
 
 
 def extract_email_text_body(message: email.message.Message) -> str:
-    """The first text/plain part of the message's own body that has text, else its HTML part without markup."""
-    if message.is_multipart():
-        parts = list(message_body_parts(message))
-    else:
-        parts = [message] if message.get_content_type() in {"text/plain", "text/html"} else []
-    for content_type in ("text/plain", "text/html"):
-        for part in parts:
-            if part.get_content_type() != content_type:
-                continue
+    """Join body sections in MIME order, selecting one rendition of each alternative."""
+    allowed = {id(part) for part in message_body_parts(message)}
+
+    def render(part: email.message.Message) -> str:
+        if id(part) in allowed:
             text = optional_text(part_text(part))
-            if content_type == "text/html":
-                text = strip_html(text)
-            if text.strip():
-                return text
-    return ""
+            return strip_html(text) if part.get_content_type() == "text/html" else text
+        if not part.is_multipart() or part.get_content_maintype() == "message" or part.get_content_disposition() == "attachment":
+            return ""
+        children = part.get_payload()
+        if part.get_content_type() == "multipart/alternative":
+            for child in sorted(children, key=lambda child: child.get_content_type() != "text/plain"):
+                if (text := render(child)).strip():
+                    return text
+            return ""
+        return "\n".join(text for child in children if (text := render(child)).strip())
+
+    return render(message)
 
 
 def count_email_attachments(message: email.message.Message) -> int:
@@ -125,10 +128,14 @@ def html_or_text_body(value: object) -> str:
 
 
 def mail_time_fields(row: Mapping[str, object], order: DayMonthOrder | None = None) -> dict[str, str]:
-    for key in ("date", "sentDateTime", "time", "timestamp", "receivedDateTime", "createdDateTime"):
+    unread = None
+    for key in ("sentDateTime", "date", "time", "timestamp", "receivedDateTime", "createdDateTime"):
         value = first_value(row, (key,))
         if value:
             fields = cloud_time_fields(value, order)
+            if "timestamp_status" in fields and "timestamp_timezone" not in fields:
+                unread = unread or {"timestamp_raw": optional_text(value), **fields}
+                continue
             if key in MAIL_TIME_KINDS:
                 fields["timestamp_kind"] = MAIL_TIME_KINDS[key]
             elif fields["timestamp"]:
@@ -139,7 +146,7 @@ def mail_time_fields(row: Mapping[str, object], order: DayMonthOrder | None = No
             if received["timestamp"]:
                 fields["delivery_time"] = received["timestamp"]
             return {"timestamp_raw": optional_text(value), **fields}
-    return {"timestamp": ""}
+    return unread or {"timestamp": ""}
 
 
 def mail_attachment_fields(row: Mapping[str, object]) -> dict[str, object]:
@@ -162,7 +169,11 @@ def mail_attachment_fields(row: Mapping[str, object]) -> dict[str, object]:
 
 def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str, order: DayMonthOrder | None = None) -> dict[str, object]:
     subject = optional_text(first_value(row, ("subject", "Subject", "title")))
-    body = html_or_text_body(first_value(row, ("body", "snippet", "text", "plainText", "bodyPreview")))
+    body = ""
+    for key in ("body", "snippet", "text", "plainText", "bodyPreview"):
+        body = html_or_text_body(first_value(row, (key,)))
+        if body.strip():
+            break
     thread_profile = mapping_field(row, "gmailThreadProfile")
     archive_fields = {
         key: row[key]

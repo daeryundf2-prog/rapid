@@ -41,6 +41,8 @@ class _PdfFont:
             if parsed is not None:
                 self.code_bytes, self._code_cids = parsed
         self.codec = "cp1252"
+        if not self.composite:
+            encoding = doc.resolve_dict(encoding)
         if b"MacRoman" in encoding:
             self.codec = "mac_roman"
         to_unicode = doc.get(_pdf_ref(_pdf_dict_value(dictionary, b"ToUnicode")))
@@ -53,6 +55,21 @@ class _PdfFont:
             # Simple fonts are single-byte by definition, whatever codespace
             # range the ToUnicode CMap declares (writers often say <0000>-<FFFF>).
             self.code_bytes = 1
+            differences = doc.resolve_dict(_pdf_dict_value(encoding, b"Differences"))
+            if differences:
+                code = -1
+                for token in re.findall(rb"/[^\s\[\]/]+|\d+", differences):
+                    if token.isdigit():
+                        code = int(token) if len(token) <= 3 else -1
+                    elif 0 <= code <= 255:
+                        name = token[1:].decode("latin-1")
+                        text = pdf_cid.glyph_name_text(name)
+                        if not text and code not in self.cmap:
+                            doc.warnings.append(f"PDF 글리프 이름 해석 불가: {name[:80]}")
+                        self.cmap.setdefault(code, text or "\ufffd")
+                        code += 1
+                for code in range(256):
+                    self.cmap.setdefault(code, bytes([code]).decode(self.codec, errors="replace"))
 
     def _cid_layers(self) -> list[Mapping[int, str]]:
         """CID -> text sources of a CIDFont, in PDF 32000-1 §9.10.2 order.

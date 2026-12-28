@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from email import policy
 from email.message import EmailMessage
 from email.parser import HeaderParser
-from email.utils import format_datetime
+from email.utils import format_datetime, getaddresses
 
 from ..filetime import filetime_to_datetime
 from ..mail_decoding import MAIL_HEADER_FACTORY, MAIL_POLICY, parse_mail_date
@@ -30,7 +30,7 @@ def header_text(headers: EmailMessage, name: str) -> str:
 
 
 def _address(name: str, address: str) -> str:
-    return f"{name} <{address}>" if name and address and name != address else address or name
+    return props.display_address(name, address)
 
 
 @dataclass(frozen=True)
@@ -56,7 +56,7 @@ class MailHeaders:
 
     @property
     def date(self) -> dt.datetime | None:
-        return self.submitted or self.delivered or parse_mail_date(header_text(self.parsed, "Date"))
+        return parse_mail_date(header_text(self.parsed, "Date")) or self.submitted or self.delivered
 
 
 def mail_headers(item: StoredItem) -> MailHeaders:
@@ -78,6 +78,11 @@ def mail_headers(item: StoredItem) -> MailHeaders:
     author = _address(author_name, smtp if "@" in smtp else address)
     handed_in = _address(sender_name, sender_smtp if "@" in sender_smtp else sender_address)
     from_header = header_text(parsed, "From")
+    transport_sender = header_text(parsed, "Sender")
+    if from_header:
+        authors = getaddresses([from_header])
+        smtp = authors[0][1] if len(authors) == 1 else ""
+        address = ""
     people: dict[str, list[str]] = {"to": [], "cc": [], "bcc": []}
     for recipient in item.recipients:
         people[recipient.kind].append(str(recipient))
@@ -89,7 +94,7 @@ def mail_headers(item: StoredItem) -> MailHeaders:
         raw=raw,
         parsed=parsed,
         sender=from_header or author,
-        sent_by=handed_in if author and handed_in and handed_in != author else "",
+        sent_by=transport_sender or (handed_in if author and handed_in and handed_in != author else ""),
         sender_smtp=smtp if "@" in smtp else address if "@" in address else "",
         sender_x500=x500,
         address_type="SMTP" if from_header and address_type != "EX" else address_type,

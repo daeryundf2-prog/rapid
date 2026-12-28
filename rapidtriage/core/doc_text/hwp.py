@@ -199,8 +199,14 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
             except ZIP_MEMBER_ERRORS as exc:
                 manifest = b""
                 warnings.append(f"META-INF/manifest.xml: {type(exc).__name__}")
-            if b"encryption-data" in manifest or b"encrypt" in manifest.lower():
-                return finalize("", method="hwpx-zip", encrypted=True, empty_reason="암호화된 HWPX(manifest encryption-data)")
+            if manifest:
+                try:
+                    entries = safe_xml_fromstring(manifest)
+                except (ET.ParseError, ValueError) as exc:
+                    warnings.append(f"META-INF/manifest.xml: {type(exc).__name__}")
+                else:
+                    if any(node.tag.split("}")[-1] == "encryption-data" for node in entries.iter()):
+                        return finalize("", method="hwpx-zip", encrypted=True, empty_reason="암호화된 HWPX(manifest encryption-data)")
         sections = sorted(
             (name for name in names if re.match(r"(?i)^contents/section\d+\.xml$", name)),
             key=lambda name: int(re.sub(r"\D", "", name) or 0),

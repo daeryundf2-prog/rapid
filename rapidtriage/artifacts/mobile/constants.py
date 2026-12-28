@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-PARSER_VERSION = "mobile-export-v10"
+PARSER_VERSION = "mobile-export-v11"
 
 
 FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
@@ -242,7 +242,7 @@ MESSAGE_KEYS = {
 }
 
 
-CONTACT_KEYS = {"contact", "contactname", "displayname", "fullname", "name", "phone", "phonenumber", "email"}
+CONTACT_KEYS = {"mobile", "contact", "contactname", "displayname", "fullname", "name", "phone", "phonenumber", "email"}
 
 
 CALL_KEYS = {"calltype", "duration", "durationseconds", "endtime", "answered", "missed"}
@@ -301,11 +301,12 @@ LOCATION_KEYS = {
 }
 
 
+HEART_RATE_KEYS = ("heartrate", "heartbeatsperminute")
+
 HEALTH_KEYS = {
     "steps",
     "stepcount",
-    "heartrate",
-    "heartbeatsperminute",
+    *HEART_RATE_KEYS,
     "sleep",
     "sleepstart",
     "sleepend",
@@ -322,6 +323,7 @@ SCREEN_TIME_KEYS = {
     "appusage",
     "foregroundtime",
     "duration",
+    "durationseconds",
     "screenon",
     "screenoff",
     "unlockcount",

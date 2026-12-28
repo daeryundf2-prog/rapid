@@ -67,6 +67,7 @@ def parse_apk_zip(archive: zipfile.ZipFile) -> dict[str, object]:
         "entry_hashes": entry_hashes,
         "native_architectures": native_architectures(native_libraries),
         "permissions": permissions,
+        "permission_declarations": manifest.get("permission_declarations", []),
         "dangerous_permissions": dangerous_permissions(permissions),
         "string_pivots": string_pivots,
         "risk_flags": risk_flags,
@@ -130,6 +131,7 @@ def parse_manifest(archive: zipfile.ZipFile, unreadable_entries: set[str]) -> di
         }
     package = root.attrib.get("package", "")
     permissions = []
+    declarations = []
     uses_features = []
     components: dict[str, list[dict[str, str]]] = {
         "activity": [],
@@ -139,10 +141,12 @@ def parse_manifest(archive: zipfile.ZipFile, unreadable_entries: set[str]) -> di
     }
     for element in root.iter():
         tag = local_name(element.tag)
-        if tag == "uses-permission":
+        if tag in {"uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m"}:
             name = element.attrib.get(f"{ANDROID_NAMESPACE}name") or element.attrib.get("name")
             if name:
                 permissions.append(name)
+                declarations.append({"name": name, "tag": tag, "min_sdk": 23 if tag != "uses-permission" else None,
+                                     "max_sdk": sdk_attr(element, "maxSdkVersion")})
             continue
         if tag == "uses-feature":
             name = element.attrib.get(f"{ANDROID_NAMESPACE}name") or element.attrib.get("name")
@@ -163,6 +167,7 @@ def parse_manifest(archive: zipfile.ZipFile, unreadable_entries: set[str]) -> di
         "target_sdk": sdk_attr(uses_sdk, "targetSdkVersion"),
         "application_label": sdk_attr(application, "label"),
         "permissions": permissions,
+        "permission_declarations": declarations,
         "uses_features": sorted(uses_features)[:50],
         "components": {key: value[:50] for key, value in components.items()},
         "component_counts": {key: len(value) for key, value in components.items()},

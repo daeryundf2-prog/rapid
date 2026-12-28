@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 # WHY: PDF format: a number starts where its first digit is; trying every digit of a long run made hexadecimal data slow.
 _PDF_OBJ_START_RE = re.compile(rb"(?<!\d)(\d+)\s+(\d+)\s+obj\b")
-_PDF_OBJ_END_RE = re.compile(rb"\bendobj")
+_PDF_OBJ_END_RE = re.compile(rb"\bendobj\b")
 _PDF_REF_RE = re.compile(rb"(?<!\d)(\d+)\s+(\d+)\s+R\b")
 _PDF_STREAM_SPLIT_RE = re.compile(rb"\bstream\r?\n", re.DOTALL)
 _PDF_ENDSTREAM_RE = re.compile(rb"\r?\n?endstream\s*$", re.DOTALL)
@@ -20,6 +20,17 @@ def pdf_objects(data: bytes) -> Iterator[tuple[int, int, bytes, int]]:
     """``(number, generation, body, offset)`` of every ``n g obj … endobj``, each object up to the next ``endobj``."""
     position = 0
     while (start := _PDF_OBJ_START_RE.search(data, position)) and (end := _PDF_OBJ_END_RE.search(data, start.end())):
+        stream = _PDF_STREAM_SPLIT_RE.search(data, start.end(), end.start())
+        if stream:
+            length = _pdf_dict_value(data[start.end() : stream.start()], b"Length") or b""
+            # Only trust a direct length if the next token is the stream terminator.
+            stop = stream.end() + int(length) if length.isdigit() and len(length) < 16 else -1
+            if stop >= 0 and data[stop : stop + 12].lstrip().startswith(b"endstream"):
+                end = _PDF_OBJ_END_RE.search(data, stop) or end
+            elif b"endstream" not in data[stream.end() : end.start()]:
+                terminator = re.search(rb"\bendstream\s+endobj\b", data[end.start() :])
+                if terminator and not _PDF_OBJ_START_RE.search(data, end.start(), end.start() + terminator.start()):
+                    end = _PDF_OBJ_END_RE.search(data, end.start() + terminator.start()) or end
         yield int(start[1]), int(start[2]), data[start.end() : end.start()], start.start()
         position = end.end()
 

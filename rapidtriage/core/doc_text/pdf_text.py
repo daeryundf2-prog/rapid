@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
 
@@ -98,7 +98,7 @@ def _pdf_content_tokens(contents: Iterable[bytes | None]) -> Iterator[bytes]:
         if content is None:
             in_text = True
             continue
-        if not in_text and b"BT" not in content and b"Tf" not in content:
+        if not in_text and b"BT" not in content and b"Tf" not in content and b"Do" not in content:
             continue
         position = unclosed = 0
         while match := _PDF_TOKEN_RE.search(content, position):
@@ -120,7 +120,8 @@ def _pdf_content_tokens(contents: Iterable[bytes | None]) -> Iterator[bytes]:
             yield token
 
 
-def _pdf_content_text(contents: Iterable[bytes | None], fonts: Mapping[bytes, _PdfFont], default_font: _PdfFont) -> str:
+def _pdf_content_text(contents: Iterable[bytes | None], fonts: Mapping[bytes, _PdfFont], default_font: _PdfFont,
+                      draw: Callable[[bytes], str] | None = None) -> str:
     layout = _TextLayout()
     font: object = default_font
     operands: list[bytes] = []
@@ -135,6 +136,12 @@ def _pdf_content_text(contents: Iterable[bytes | None], fonts: Mapping[bytes, _P
         numbers = [_pdf_number(item) for item in operands]
         if operator == b"BT":
             layout.begin_text()
+        elif operator == b"Do" and draw and operands:
+            form = draw(operands[-1].lstrip(b"/"))
+            if form:
+                layout.newline()
+                layout.out.append(form)
+                layout.newline()
         elif operator == b"Tf" and len(operands) >= 2:
             # A resource-less page (minimal writers) uses a simple font; an
             # unknown name among known fonts is undecodable (likely CID).
@@ -186,31 +193,24 @@ def _pdf_stream_contents(doc: _PdfDocument, streams: Iterable[_PdfObject], unrea
 _PDF_NAMED_REF_RE = re.compile(rb"/([^\s/<>\[\]()]+)\s+(\d+)\s+\d+\s+R")
 
 
-def _pdf_form_texts(
-    doc: _PdfDocument,
-    resources: bytes,
-    fonts: Mapping[bytes, _PdfFont],
-    default_font: _PdfFont,
-    *,
-    depth: int,
-) -> list[str]:
-    """Text of Form XObjects drawn by a page, with their own font resources."""
-    if depth > 4:
-        return []
-    texts: list[str] = []
+def _draw_content(
+    doc: _PdfDocument, streams: list[_PdfObject], resources: bytes, fonts: Mapping[bytes, _PdfFont],
+    default_font: _PdfFont, unread: set[int], active: tuple[int, ...] = (),
+) -> str:
     xobjects = doc.resolve_dict(_pdf_dict_value(resources, b"XObject"))
-    for _name, number in _PDF_NAMED_REF_RE.findall(xobjects):
-        obj = doc.get(int(number))
-        if obj is None or not re.search(rb"/Subtype\s*/Form", obj.dictionary):
-            continue
-        form_resources = doc.resolve_dict(_pdf_dict_value(obj.dictionary, b"Resources"))
-        form_fonts = {**fonts, **_pdf_font_map(doc, form_resources)}
-        content = doc.stream_bytes(obj)
-        if content and b"BT" in content:
-            texts.append(_pdf_content_text([content], form_fonts, default_font))
-        if form_resources:
-            texts.extend(_pdf_form_texts(doc, form_resources, form_fonts, default_font, depth=depth + 1))
-    return texts
+    refs = dict(_PDF_NAMED_REF_RE.findall(xobjects))
+
+    def draw(name: bytes) -> str:
+        obj = doc.get(int(refs[name])) if name in refs else None
+        if obj is None or _pdf_dict_value(obj.dictionary, b"Subtype") != b"/Form":
+            return ""
+        if obj.number in active or len(active) >= 5:
+            unread.add(obj.number)
+            return ""
+        nested = doc.resolve_dict(_pdf_dict_value(obj.dictionary, b"Resources")) or resources
+        return _draw_content(doc, [obj], nested, {**fonts, **_pdf_font_map(doc, nested)}, default_font, unread, (*active, obj.number))
+
+    return _pdf_content_text(_pdf_stream_contents(doc, streams, unread), fonts, default_font, draw if refs else None).strip("\n")
 
 
 def _pdf_has_older_text(doc: _PdfDocument, pages: Iterable[_PdfObject], fonts: Mapping[bytes, _PdfFont], default_font: _PdfFont, body: str) -> bool:
@@ -278,9 +278,7 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
         resources = doc.page_resources(page)
         fonts = {**global_fonts, **_pdf_font_map(doc, resources)}
         streams = [obj for ref in _pdf_content_refs(doc, page.dictionary) if (obj := doc.get(ref)) is not None]
-        page_text = [_pdf_content_text(_pdf_stream_contents(doc, streams, unread_streams), fonts, default_font)]
-        page_text.extend(_pdf_form_texts(doc, resources, fonts, default_font, depth=0))
-        text = "\n".join(item for item in page_text if item)
+        text = _draw_content(doc, streams, resources, fonts, default_font, unread_streams)
         if not text.strip() and b"/XObject" in resources and unread_streams.isdisjoint(obj.number for obj in streams):
             image_only_pages += 1
         if text.strip() and id(page) in removed_pages:

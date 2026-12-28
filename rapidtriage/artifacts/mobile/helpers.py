@@ -21,6 +21,7 @@ from .._shared import (
 )
 from .constants import (
     CHAT_APP_GAP_IDS,
+    HEART_RATE_KEYS,
 )
 
 
@@ -239,7 +240,7 @@ def mobile_location_risk_flags(latitude: float | None, longitude: float | None) 
 
 
 def first_present_health_metric(row: Mapping[str, object]) -> str:
-    for key in ("steps", "stepcount", "heartrate", "sleep", "sleepstart", "workout", "calories", "distance"):
+    for key in ("steps", "stepcount", *HEART_RATE_KEYS, "sleep", "sleepstart", "workout", "calories", "distance"):
         if optional_text(first_value(row, (key,))):
             return key
     return ""

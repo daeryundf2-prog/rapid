@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -51,7 +52,7 @@ _LOGON_SESSION_INPUT_KEYS = (
     "evtx_record_state",
     "evtx_record_offset",
 )
-_LOGON_ID_DATA_KEYS = frozenset({"targetlogonid", "logonid", "subjectlogonid"})
+_LOGON_ID_DATA_KEYS = frozenset({"targetlogonid", "logonid", "subjectlogonid", "targetdomainname"})
 
 
 def logon_session_input_record(record: ArtifactRecord) -> ArtifactRecord:
@@ -97,6 +98,7 @@ def build_logon_session_records(root: Path, records: Sequence[ArtifactRecord]) -
     (state, source file, offset) and never change status, end time or duration.
     """
     groups: dict[str, tuple[str, list[_LogonSessionEntry], list[_LogonSessionEntry]]] = {}
+    display_keys: dict[str, str] = {}
     counted: set[tuple[str, str, str, int]] = set()
     for record in records:
         if record.artifact_type != "eventlog-event" or not isinstance(record.details, Mapping):
@@ -105,6 +107,8 @@ def build_logon_session_records(root: Path, records: Sequence[ArtifactRecord]) -
         if not is_logon_session_event(details):
             continue
         key, key_basis = logon_session_key_and_basis(details)
+        original, _basis = logon_session_key_and_basis(details, canonical=False)
+        key = display_keys.setdefault(key, original)
         if not key:
             continue
         if is_active_event_record(details) and _is_second_copy(details, counted):
@@ -119,7 +123,10 @@ def build_logon_session_records(root: Path, records: Sequence[ArtifactRecord]) -
         (events if is_active_event_record(details) else candidates).append(entry)
 
     session_records: list[ArtifactRecord] = []
-    for key, (key_basis, events, candidates) in groups.items():
+
+    def add_sessions(key: str, key_basis: str, events: list[_LogonSessionEntry], candidates: list[_LogonSessionEntry], domain: str) -> None:
+        if domain:
+            key += "|" + domain
         segments = split_logon_session_segments(sorted(events, key=logon_session_entry_order))
         candidates_by_segment = assign_logon_recovery_candidates(segments, sorted(candidates, key=logon_session_entry_order))
         if not segments:
@@ -136,6 +143,21 @@ def build_logon_session_records(root: Path, records: Sequence[ArtifactRecord]) -
                     recovery_candidates=candidates_by_segment[occurrence],
                 )
             )
+
+    for key, (key_basis, events, candidates) in groups.items():
+        # A missing domain does not contradict the only observed domain. With
+        # multiple domains, keep unqualified events separate from all of them.
+        buckets: dict[str, tuple[list[_LogonSessionEntry], list[_LogonSessionEntry]]] = {}
+        for index, entries in enumerate((events, candidates)):
+            for entry in entries:
+                name = str(entry[0]["target_domain_name"])
+                domain = name.casefold() if name != "-" else ""
+                buckets.setdefault(domain, ([], []))[index].append(entry)
+        if len(buckets.keys() - {""}) <= 1:
+            add_sessions(key, key_basis, events, candidates, "")
+        else:
+            for domain, (active, recovered) in buckets.items():
+                add_sessions(key, key_basis, active, recovered, domain)
     return session_records
 
 
@@ -301,10 +323,14 @@ def build_logon_session_record(
     )
 
 
-def logon_session_key_and_basis(details: Mapping[str, object]) -> tuple[str, str]:
+def logon_session_key_and_basis(details: Mapping[str, object], *, canonical: bool = True) -> tuple[str, str]:
     data = mapping_field(details, "data")
     logon_id = str(details.get("logon_id") or "") or first_data_text(data, "TargetLogonId", "LogonId", "SubjectLogonId")
     computer = str(details.get("computer") or "")
+    if canonical:
+        computer = computer.casefold()
+    if canonical and re.fullmatch(r"0[xX][a-fA-F0-9]+", logon_id):
+        logon_id = hex(int(logon_id, 16))
     user = str(details.get("user_name") or details.get("target_user_name") or details.get("subject_user_name") or "")
     if logon_id:
         return "|".join(item for item in (computer, user.casefold(), logon_id.lower()) if item), "user-and-logon-id"
@@ -331,7 +357,7 @@ def logon_session_event_ref(details: Mapping[str, object]) -> dict[str, object]:
         "channel": details.get("channel") or "",
         "computer": details.get("computer") or "",
         "user_name": details.get("user_name") or details.get("target_user_name") or details.get("subject_user_name") or "",
-        "target_domain_name": details.get("target_domain_name") or "",
+        "target_domain_name": str(details.get("target_domain_name") or first_data_text(data, "TargetDomainName") or ""),
         "logon_type": details.get("logon_type") or "",
         "logon_id": str(details.get("logon_id") or "") or first_data_text(data, "TargetLogonId", "LogonId", "SubjectLogonId"),
         "source_ip": details.get("source_ip") or "",

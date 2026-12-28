@@ -18,6 +18,7 @@ from .constants import (
     HEALTH_KEYS,
     LOCATION_KEYS,
     MEDIA_KEYS,
+    MEDIA_REFERENCE_KEYS,
     MESSAGE_KEYS,
     MESSAGE_TEXT_KEYS,
     MOBILE_REPORT_GRADE_BLOCKERS,
@@ -59,11 +60,16 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     keys = set(row)
     # WHY: format: a JSON log names every field of its schema on every line; a null party, conversation or URL is no evidence
     # of a message or page. In a CSV row None is a cell that a short line lacks.
-    filled = keys if path.suffix.lower() == ".csv" else {key for key, value in row.items() if value is not None}
+    filled = keys if path.suffix.lower() == ".csv" else {key for key, value in row.items() if value not in (None, "")}
+    chat_context = filled.intersection(CHAT_KEYS) or _hint_has(words, ("sms", "message", "chat", "conversation", "imessage", "whatsapp"))
+    if chat_context and (
+        (row.get("type") == "service" and row.get("action") and row.get("id") not in (None, ""))
+        or (any(row.get(key) for key in MEDIA_REFERENCE_KEYS) and filled.intersection({"sender", "from", "fromphone", "author"}))
+    ):
+        return "mobile-message"
     if keys.intersection(MESSAGE_KEYS) and (
         filled.intersection({"sender", "from", "fromphone", "recipient", "to", "tophone", "direction"})
-        or filled.intersection(CHAT_KEYS)
-        or _hint_has(words, ("sms", "message", "chat", "conversation", "imessage", "whatsapp"))
+        or chat_context
         or detect_chat_service(row, path)
     ):
         return "mobile-message"
@@ -85,14 +91,22 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     ):
         return "mobile-browser"
     if keys.intersection(LOCATION_KEYS) and (
-        keys.intersection({"latitude", "longitude", "latitudee7", "longitudee7", "lat", "lon", "lng"})
+        filled.intersection({"latitude", "longitude", "latitudee7", "longitudee7", "lat", "lon", "lng"})
         or _hint_has(words, ("location", "gps", "geofence", "map"))
     ):
         return "mobile-location"
     if keys.intersection(HEALTH_KEYS) and _hint_has(words, ("health", "fitness", "steps", "workout", "activity", "sleep")):
         return "mobile-health"
+    if filled.intersection({"mediapath", "mediafilename"}) and not filled.intersection({"calltype", "answered", "missed"}):
+        return "mobile-media"
     if keys.intersection(CALL_KEYS):
         return "mobile-call"
+    if _hint_has(words, ("call",)) and filled.intersection({"phone", "phonenumber", "number"}) and "type" in filled:
+        return "mobile-call"
+    if _hint_has(words, ("account", "profile", "owner", "identity")) and filled.intersection({"accountid", "userid", "profileid"}):
+        return "mobile-account"
+    if _hint_has(words, ("contact",)) and row.get("mobile") and filled.intersection({"name", "firstname", "lastname", "contactname"}):
+        return "mobile-contact"
     if keys.intersection(CONTACT_KEYS) and any(key in keys for key in ("phone", "phonenumber", "email", "displayname", "fullname")):
         return "mobile-contact"
     if _hint_has(words, ("call",)) and any(key in keys for key in ("phone", "phonenumber", "number", "date", "timestamp")):

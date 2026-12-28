@@ -160,18 +160,18 @@ def file_hashes(path: Path) -> dict[str, str]:
 
 def sqlite_table_exists(connection: sqlite3.Connection, table_name: str) -> bool:
     row = connection.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ? LIMIT 1",
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ? COLLATE NOCASE LIMIT 1",
         (table_name,),
     ).fetchone()
     return row is not None
 
 
 def sqlite_table_columns(connection: sqlite3.Connection, table_name: str) -> set[str]:
-    return {str(row[1]) for row in connection.execute(f"PRAGMA table_info({table_name})")}
+    return {str(row[1]).lower() for row in connection.execute(f"PRAGMA table_info({table_name})")}
 
 
 def column_or_null(columns: set[str], name: str) -> str:
-    if name in columns:
+    if name.lower() in columns:
         return name
     return f"NULL AS {name}"
 

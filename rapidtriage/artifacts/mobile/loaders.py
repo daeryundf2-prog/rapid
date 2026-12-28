@@ -46,7 +46,7 @@ def export_text(binary: BinaryIO, path: Path, encoding: str, damage: str, errors
     )
 
 
-def load_rows(path: Path, *, stream: TextIO | None = None, errors: list[str] | None = None) -> list[Mapping[str, object]]:
+def load_rows(path: Path, *, hint: Path | None = None, stream: TextIO | None = None, errors: list[str] | None = None) -> list[Mapping[str, object]]:
     """Rows of an export; one that breaks keeps the whole records before the break, and the reason goes to ``errors``."""
     errors = [] if errors is None else errors
     suffix = path.suffix.lower()
@@ -68,7 +68,7 @@ def load_rows(path: Path, *, stream: TextIO | None = None, errors: list[str] | N
                         rows.append(row)
                 return rows
             if suffix not in {".jsonl", ".ndjson"}:
-                return list(extract_mapping_rows(json_until_break(handle.read(), errors)))
+                return list(extract_mapping_rows(json_until_break(handle.read(), errors), hint or Path(path.name)))
             damaged: list[int] = []
             for number, line in enumerate(handle, 1):
                 line = line.strip()
@@ -96,9 +96,9 @@ def load_rows(path: Path, *, stream: TextIO | None = None, errors: list[str] | N
         return []
 
 
-def extract_mapping_rows(value: object) -> Iterable[Mapping[str, object]]:
+def extract_mapping_rows(value: object, hint: Path = Path()) -> Iterable[Mapping[str, object]]:
     if isinstance(value, Mapping):
-        if CUT_MARK not in value and looks_like_row(value):
+        if CUT_MARK not in value and looks_like_row(value, hint):
             yield flatten_mapping(value)
         one_chat = value.get("type") in TELEGRAM_CHAT_TYPES
         for key, child in value.items():
@@ -170,6 +170,6 @@ def flatten_mapping(value: Mapping[str, object], *, prefix: str = "") -> dict[st
     return flattened
 
 
-def looks_like_row(value: Mapping[str, object]) -> bool:
+def looks_like_row(value: Mapping[str, object], hint: Path = Path()) -> bool:
     normalized = normalize_keys(value)
-    return bool(detect_artifact_type(normalized, Path("")))
+    return bool(detect_artifact_type(normalized, hint))

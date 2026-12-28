@@ -67,7 +67,7 @@ from ..core.submission import compute_hashes
 from ._shared import JSON_READ_ERRORS, read_numbers
 from ._walk import iter_evidence_paths
 
-PARSER_VERSION = "kakaotalk-windows-messages-v1"
+PARSER_VERSION = "kakaotalk-windows-messages-v2"
 PROVIDER_NAME = "kakaotalk-windows-correlation"
 SQLITE_HEADER = b"SQLite format 3\x00"
 PAGE_SIZE = 4096
@@ -455,7 +455,7 @@ def pick_column(columns: Sequence[str], role: str) -> str:
     return ""
 
 
-def pick_message_table(connection: sqlite3.Connection) -> tuple[str, list[str]]:
+def message_tables(connection: sqlite3.Connection):
     tables = [str(row[0]) for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
     ranked = sorted(
         tables,
@@ -464,8 +464,7 @@ def pick_message_table(connection: sqlite3.Connection) -> tuple[str, list[str]]:
     for table in ranked:
         columns = [str(row[1]) for row in connection.execute(f"PRAGMA table_info({quote(table)})")]
         if pick_column(columns, "text") and (pick_column(columns, "time") or pick_column(columns, "author")):
-            return table, columns
-    return "", []
+            yield table, columns
 
 
 def quote(identifier: str) -> str:
@@ -478,6 +477,13 @@ def epoch_to_iso(value: object) -> str:
     try:
         number = float(value)
     except (TypeError, ValueError, OverflowError):
+        if isinstance(value, str):
+            try:
+                moment = dt.datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+                if moment.tzinfo:
+                    return moment.astimezone(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+            except (ValueError, OverflowError):
+                pass
         return ""
     if not math.isfinite(number) or number <= 0:
         return ""
@@ -494,22 +500,24 @@ def epoch_to_iso(value: object) -> str:
 def read_chat_messages(sqlite_path: Path, *, remaining_rows: int) -> tuple[list[dict[str, object]], bool]:
     connection = sqlite3.connect(f"{sqlite_path.resolve().as_uri()}?mode=ro&immutable=1", uri=True)
     try:
-        table, columns = pick_message_table(connection)
-        if not table:
-            return [], False
-        mapping = {role: pick_column(columns, role) for role in COLUMN_HINTS}
-        selected = ["rowid", *dict.fromkeys(column for column in mapping.values() if column)]
-        order = mapping["time"] or "rowid"
-        sql = f"SELECT {', '.join(quote(c) if c != 'rowid' else c for c in selected)} FROM {quote(table)} ORDER BY {quote(order) if order != 'rowid' else order}, rowid LIMIT ?"
-        rows = connection.execute(sql, (max(remaining_rows, 0) + 1,)).fetchall()
+        messages: list[dict[str, object]] = []
+        for table, columns in message_tables(connection):
+            mapping = {role: pick_column(columns, role) for role in COLUMN_HINTS}
+            selected = ["rowid", *dict.fromkeys(column for column in mapping.values() if column)]
+            order = mapping["time"] or "rowid"
+            fields = ", ".join(quote(c) for c in selected)
+            sql = f"SELECT {fields} FROM {quote(table)} ORDER BY {quote(order)}, rowid LIMIT ?"
+            for values in connection.execute(sql, (max(remaining_rows - len(messages), 0) + 1,)):
+                if len(messages) >= remaining_rows:
+                    return messages, True
+                record = dict(zip(selected, values))
+                fields_by_role = {role: record.get(column) for role, column in mapping.items() if column}
+                if mapping["deleted"].lower() in {"deletedat", "deleted_at"} and epoch_to_iso(fields_by_role.get("deleted")):
+                    fields_by_role["deleted"] = True
+                messages.append({"table": table, **fields_by_role, "rowid": record["rowid"]})
+        return messages, False
     finally:
         connection.close()
-    truncated = len(rows) > remaining_rows
-    messages: list[dict[str, object]] = []
-    for values in rows[:remaining_rows]:
-        record = dict(zip(selected, values))
-        messages.append({"table": table, **{role: record.get(column) for role, column in mapping.items() if column}, "rowid": record["rowid"]})
-    return messages, truncated
 
 
 def message_attachments(raw: object, message_type: int) -> list[dict[str, object]]:
@@ -541,8 +549,11 @@ def message_attachments(raw: object, message_type: int) -> list[dict[str, object
 
 def deleted_state(message: Mapping[str, object], message_type: int | None) -> str:
     flag = message.get("deleted")
-    if flag not in (None, "", 0, "0", False):
+    value = str(flag).strip().casefold() if flag is not None else ""
+    if value in {"1", "true", "yes", "deleted"}:
         return "deleted"
+    if value not in {"", "0", "false", "no"}:
+        return "확인 못 함(삭제 표식 미상)"
     if message_type is None:
         return "확인 못 함(메시지 종류 값 손상)"
     if message_type >= DELETED_TYPE_FLAG:
@@ -704,7 +715,11 @@ def message_details(
     text = text_raw.decode("utf-8", errors="replace") if isinstance(text_raw, bytes) else str(text_raw or "")
     author = str(message.get("author") if message.get("author") is not None else "")
     chat_match = CHATLOG_PATTERN.match(result.path.name)
-    chat_id = str(message.get("chat") or (chat_match.group("chat_id") if chat_match else ""))
+    stored_id = message.get("chat")
+    chat_id = str(stored_id) if stored_id not in (None, "") else ""
+    inferred = not chat_id and chat_match is not None
+    if not chat_id and chat_match:
+        chat_id = chat_match.group("chat_id")
     attachments = message_attachments(message.get("attachment"), message_type or 0)
     direction = ""
     if user_hash and author:
@@ -712,9 +727,11 @@ def message_details(
     return {
         "service": "KakaoTalk PC",
         "conversation_id": chat_id,
+        "conversation_id_inferred": inferred,
         "sender": author,
         "direction": direction,
         "timestamp": epoch_to_iso(message.get("time")),
+        "timestamp_raw": str(message["time"]) if message.get("time") is not None else "",
         "message_id": str(message.get("id") if message.get("id") is not None else message.get("rowid")),
         "message_type": message_type,
         "message_text": text[:MESSAGE_TEXT_LIMIT],

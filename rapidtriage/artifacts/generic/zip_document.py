@@ -27,7 +27,7 @@ def zip_document_profile(path: Path, suffix: str) -> dict[str, object]:
                 props = extract_ooxml_properties(archive, names, unreadable_parts)
                 field_map = OOXML_TOP_LEVEL_KEYS
                 macro_paths = sorted(
-                    name for name in names if name in OOXML_VBA_PATHS or name.lower().endswith("vbaproject.bin")
+                    name for name in names if name in OOXML_VBA_PATHS or name.lower().split("/")[-1] == "vbaproject.bin"
                 )
                 relationships = ooxml_relationships(archive, names, unreadable_parts)
                 external_refs = extract_ooxml_external_references(relationships)
@@ -37,7 +37,9 @@ def zip_document_profile(path: Path, suffix: str) -> dict[str, object]:
             elif suffix in {".odt", ".ods", ".odp"} or "meta.xml" in names:
                 props = extract_odf_properties(archive, names, unreadable_parts)
                 field_map = ODF_TOP_LEVEL_KEYS
-                macro_paths = sorted(name for name in names if "script" in name.lower() or "basic/" in name.lower())
+                macro_paths = sorted(
+                    name for name in names if not name.endswith("/") and {"scripts", "basic"}.intersection(name.lower().split("/")[:-1])
+                )
                 external_refs = []
                 family = suffix.lstrip(".")
                 container = "odf-zip"
@@ -91,7 +93,7 @@ def zip_document_profile(path: Path, suffix: str) -> dict[str, object]:
             "macro_present": bool(macro_paths),
             "macro_paths": macro_paths[:20],
             "macro_path_count": len(macro_paths),
-            "macro_scan_status": "vba-project-present" if macro_paths else "not-detected",
+            "macro_scan_status": ("vba-project-present" if container == "ooxml-zip" else "script-present") if macro_paths else "not-detected",
         },
         "external_reference_candidates": external_refs[:50],
         "external_reference_count": len(external_refs),
@@ -251,11 +253,17 @@ def extract_xml_leaf_text(xml_data: bytes) -> dict[str, str]:
     except (ET.ParseError, UnsafeXmlError):
         return {}
     props: dict[str, str] = {}
+    keywords = []
     for node in root.iter():
         if not node.text or not node.text.strip():
             continue
         tag = node.tag.rsplit("}", 1)[-1]
-        props.setdefault(tag, node.text.strip()[:500])
+        if tag == "keyword":
+            keywords.append(node.text.strip())
+        else:
+            props.setdefault(tag, node.text.strip()[:500])
+    if keywords:
+        props["keyword"] = "; ".join(keywords)
     return props
 
 

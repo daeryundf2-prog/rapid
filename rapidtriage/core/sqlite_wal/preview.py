@@ -3,16 +3,24 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import shutil
 import subprocess
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
 from ..docs import write_result
 from ..evidence_text import PLAIN_ERRORS, json_sha256
-from .constants import SQLITE_WAL_PREVIEW_VERSION, SqliteWalPreviewError
+from .constants import (
+    SQLITE_WAL_FRAME_HEADER_SIZE,
+    SQLITE_WAL_HEADER_SIZE,
+    SQLITE_WAL_PREVIEW_VERSION,
+    SqliteWalPreviewError,
+)
 from .files import (
     file_row,
+    fresh_directory,
     missing_file_row,
     missing_safe_copy,
     path_is_relative_to,
@@ -64,7 +72,7 @@ def build_sqlite_wal_preview(
         else missing_wal_info(wal_path)
     )
     schema_profile = sqlite_schema_profile(analysis_database_path)
-    wal_info = annotate_wal_records_with_schema(wal_info, schema_profile)
+    schema_profile = annotate_transactions(analysis_database_path, wal_path, wal_info, schema_profile)
     freelist_profile = sqlite_freelist_profile(analysis_database_path, database_header_profile)
     trusted_tool_profile = sqlite_trusted_tool_profile(
         database_path=analysis_database_path,
@@ -132,13 +140,70 @@ def build_sqlite_wal_preview(
     return payload
 
 
+def annotate_transactions(database: Path, wal: Path, info: dict, schema: dict) -> dict:
+    """Apply each committed schema to its entire transaction, including frames before page one."""
+    frames = info.get("frames", [])
+    if not any(frame["page_number"] == 1 for frame in frames):
+        annotate_wal_records_with_schema(info, schema)
+        return schema
+    page_size = info["header"]["page_size"]
+    pending = []
+    applied = 0
+    with tempfile.TemporaryDirectory() as directory:
+        snapshot = Path(directory) / "snapshot.db"
+        for frame in frames:
+            pending.append(frame)
+            if not frame["is_commit_frame"] or not frame["committed"]:
+                continue
+            if any(row["page_number"] == 1 for row in pending):
+                try:
+                    if not applied:
+                        shutil.copyfile(database, snapshot)
+                    with snapshot.open("r+b") as target, wal.open("rb") as source:
+                        limit = database.stat().st_size // page_size + len(frames)
+                        for row in frames[applied : frame["frame_index"]]:
+                            number = row["page_number"]
+                            if not 0 < number <= limit or row["commit_db_size_pages"] > limit:
+                                raise OSError("WAL page outside snapshot bounds")
+                            offset = SQLITE_WAL_HEADER_SIZE + (row["frame_index"] - 1) * (SQLITE_WAL_FRAME_HEADER_SIZE + page_size)
+                            source.seek(offset + SQLITE_WAL_FRAME_HEADER_SIZE)
+                            page = source.read(page_size)
+                            if hashlib.sha256(page).hexdigest() != row["page_sha256"]:
+                                raise OSError("WAL changed while reading")
+                            target.seek((number - 1) * page_size)
+                            target.write(page)
+                            if row["is_commit_frame"]:
+                                target.truncate(row["commit_db_size_pages"] * page_size)
+                    applied = frame["frame_index"]
+                    schema = sqlite_schema_profile(snapshot)
+                    schema["database_path"] = str(database)
+                except OSError as exc:
+                    applied = 0
+                    schema = {"status": "snapshot-unavailable", "error": str(exc)}
+            annotate_wal_records_with_schema({"frames": pending}, schema)
+            pending = []
+        if any(row["page_number"] == 1 for row in pending):
+            for row in pending:
+                row["page_profile"]["schema_mapping"] = {"status": "unconfirmed-transaction"}
+        else:
+            annotate_wal_records_with_schema({"frames": pending}, schema)
+    return schema
+
+
 def build_sqlite_safe_copy(database_path: Path, *, output_dir: Path) -> dict[str, object]:
     copy_dir = output_dir / "sqlite-wal-evidence-copy"
     if path_is_relative_to(database_path, copy_dir):
         raise SqliteWalPreviewError("SQLite WAL output copy directory must not contain the source database")
-    if copy_dir.exists():
-        shutil.rmtree(copy_dir)
-    copy_dir.mkdir(parents=True, exist_ok=True)
+    # Legacy interrupted copies can leave sidecars without their database. Keep those
+    # bytes, but take them out of the database namespace before the next run.
+    if copy_dir.is_dir() and not copy_dir.is_symlink() and not (copy_dir / database_path.name).exists():
+        orphans = [copy_dir / source.name for source in sqlite_sidecar_paths(database_path)[1:] if not source.exists()]
+        orphans = [path for path in orphans if path.is_file() and not path.is_symlink()]
+        if orphans:
+            archive = fresh_directory(copy_dir / "orphan-sidecars")
+            for path in orphans:
+                path.rename(archive / path.name)
+    copy_dir = fresh_directory(copy_dir)
     copy_rows = []
     for source_path in sqlite_sidecar_paths(database_path):
         destination_path = copy_dir / source_path.name

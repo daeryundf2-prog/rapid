@@ -353,6 +353,6 @@ def _select(
         for column, value in zip(chosen, row):
             if isinstance(value, bytes):
                 continue  # BLOBs (thumbnails, encrypted columns) are not message text
-            record[column] = value
+            record[column.lower()] = value
         out.append(record)
     return out
