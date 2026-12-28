@@ -246,7 +246,7 @@ def _file_verification(
     size = row.get("size", original.get("size"))
     resized = isinstance(size, int) and isinstance(facts.get("size"), int) and size != facts["size"]
     comparison: dict[str, object] = {"recorded_size": size, "status": "changed" if resized else "unknown"}
-    # WHY: copying a finished run to another place can give every file a new time.
+    # WHY: copying a finished run to another place can give every file a new timestamp.
     if original.get("source_file_mtime") and not reference.get("recorded_path"):
         comparison["modified_differs"] = original["source_file_mtime"] != facts.get("modified_at")
     for algorithm, length in (("sha256", 64), ("sha1", 40), ("md5", 32)):

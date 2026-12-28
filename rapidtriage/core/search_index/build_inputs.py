@@ -155,7 +155,7 @@ def load_timeline_times(
         if not isinstance(event, dict):
             continue
         details = event.get("details") if isinstance(event.get("details"), dict) else {}
-        # Inventory rewrite times summarize a group. Index the individual key times from the rows.
+        # WHY: an inventory event carries one timestamp for a group; its rows hold the time of each key.
         if details.get("scope") == "inventory":
             continue
         if skipped is not None and details.get("also_in_truncated"):

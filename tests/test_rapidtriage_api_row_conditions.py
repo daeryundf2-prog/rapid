@@ -842,7 +842,7 @@ class RowConditionUnitTests(unittest.TestCase):
             self.assertEqual(row_content_types({"source": source, "path": "work.PDF"}, "timeline"), {"document"})
             self.assertEqual(row_content_types({"source": source, "path": "work", "details": {"extension": ".JPG"}}, "timeline"), {"image"})
         self.assertEqual(row_content_types({"source": "artifacts", "path": "places.sqlite"}, "timeline"), set())
-        # Without a known file source, the event path may name a container.
+        # WHY: without a known file source, the path of an artifact event may name a container.
         self.assertEqual(row_content_types({"path": r"C:\x\a.pdf", "details": {"artifact_type": "file"}}, "timeline"), set())
 
     def test_row_reading_falls_through_and_resolves_ntfs(self) -> None:

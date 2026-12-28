@@ -355,7 +355,7 @@ def upsert_bookmark(
         stable_key=stable_key,
         review_status=review_status,
     )
-    # Keep the original review digest through note/tag edits, outside the stable row identity.
+    # WHY: a note or tag edit must keep the digest the file had at its first review.
     if source_command in ("docs", "files") and extracted_path:
         previous = existing.get("snapshot") if existing and not reassigned else None
         hashes = item.get("hashes")

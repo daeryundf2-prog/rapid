@@ -444,7 +444,7 @@ def row_content_types(row: Mapping[str, object], collection: str) -> set[str]:
             target = path_extension(value)
             break
     if not target and collection == "timeline" and row.get("source") in ("files", "docs"):
-        # The event describes this file itself. Other sources can name a container.
+        # WHY: this event describes the file itself; an artifact event can name its container instead.
         target = path_extension(row.get("path")) or str(details.get("extension") or "").strip().lower().lstrip(".")
     if not target and collection == "artifacts" and path_is_content(artifact_type):
         target = path_extension(row.get("path"))

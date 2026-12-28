@@ -124,7 +124,7 @@ class CompileContext:
     hash_algorithms: set[str] = field(default_factory=set)
     gap_seconds: int | None = None
     time_range: tuple[int | None, int | None] | None = None
-    uses_time: bool = False  # any time condition, also inside NOT and OR, where there is no single time_range
+    uses_time: bool = False
     text_terms: list[tuple[str, str]] = field(default_factory=list)  # (field, literal)
     regex_jobs: list[RegexJob] = field(default_factory=list)
     drivers: list[Driver] = field(default_factory=list)

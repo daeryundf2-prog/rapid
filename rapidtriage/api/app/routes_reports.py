@@ -265,7 +265,7 @@ def save_run_bookmark(store: RunJobStore, run_id: str, request: BookmarkCreateRe
                 with file.open("rb") as stream:
                     return hash_stream(stream, ("sha256",))["sha256"]
         except (OSError, ValueError, RuntimeError):
-            # An unavailable source must not cost the examiner the review decision.
+            # WHY: a source file that cannot be read must not cost the examiner the verdict on it.
             return None
         return None
 
