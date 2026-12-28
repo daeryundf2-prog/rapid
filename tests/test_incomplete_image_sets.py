@@ -306,9 +306,7 @@ class EwfSetTests(SetCase):
             ("whole set", [one, two, three, four], 4 * each, ""),
             ("middle missing", [one, None, three, four], each, "disk.E02"),
             ("last missing", [one, two, three], 3 * each, "disk.E04"),
-            ("middle cut in its data", [one, two[: len(two) // 2], three, four], each, "disk.E02"),
             ("middle cut behind its tables", [one, two[:-76], three, four], 4 * each, ""),
-            ("middle with a damaged section", [one, self.damaged(two, b"table"), three, four], each, "disk.E02"),
             ("last cut", [one, two, three, four[: len(four) // 3]], 3 * each, "disk.E04"),
         )
         for name, segments, sectors, named in cases:
@@ -319,6 +317,15 @@ class EwfSetTests(SetCase):
                 self.assertIn(named, problem)
                 self.assertEqual(bool(problem), bool(named))
 
+    def test_a_damaged_middle_segment_is_named_and_its_content_warned_of(self) -> None:
+        one, two, three, four = self.segments()
+        for name, changed in (("cut", two[: len(two) // 2]), ("damaged table", self.damaged(two, b"table"))):
+            with self.subTest(name):
+                self.write_set([one, changed, three, four])
+                parts = ewf_image_parts(sorted(self.base.glob("disk.E*")))
+                self.assertEqual(len(parts.readable), 4)
+                self.assertRegex(parts.problem, r"disk\.E02.*내용이 틀릴 수 있습니다")
+
     @staticmethod
     def with_bad_checksum(segment: bytes, kind: bytes) -> bytes:
         """``segment`` with one changed byte in the checksum that closes the descriptor of its first ``kind`` section."""
@@ -327,21 +334,15 @@ class EwfSetTests(SetCase):
             offset = struct.unpack_from("<Q", segment, offset + 16)[0]
         return segment[: offset + 75] + bytes([segment[offset + 75] ^ 1]) + segment[offset + 76 :]
 
-    def test_nothing_is_left_out_that_can_be_read_at_its_place(self) -> None:
-        """Every section kind with a bad checksum: no byte from another place, and all of the media where libewf needs no such section."""
+    def test_damage_behind_the_tables_moves_nothing(self) -> None:
         segments = self.segments()
-        whole = len(self.MEDIA) // SECTOR
-        for index, kind, harmless in (
-            (0, b"table2", True), (0, b"next", True), (1, b"table2", True), (1, b"next", True), (3, b"digest", True), (3, b"hash", True),
-            (3, b"done", True), (1, b"sectors", False), (1, b"table", False),
-        ):
+        for index, kind in ((0, b"table2"), (0, b"next"), (1, b"table2"), (1, b"next"), (3, b"digest"), (3, b"hash"), (3, b"done")):
             with self.subTest(segment=index + 1, kind=kind):
                 changed = [self.with_bad_checksum(data, kind) if number == index else data for number, data in enumerate(segments)]
-                source = self.write_set(changed)
-                found, _problem = self.sectors(source)
-                self.assertEqual([number for number, data in found.items() if data != self.MEDIA[number * SECTOR : (number + 1) * SECTOR]], [])
-                parts = ewf_image_parts(sorted(self.base.glob("disk.E*")))
-                self.assertEqual((len(found) == whole, bool(parts.problem), f"disk.E0{index + 1}" in parts.doubt), (harmless, not harmless, harmless))
+                found, problem = self.sectors(self.write_set(changed))
+                self.assertEqual(b"".join(found[number] for number in sorted(found)), self.MEDIA)
+                self.assertEqual(problem, "")
+                self.assertIn(f"disk.E0{index + 1}", ewf_image_parts(sorted(self.base.glob("disk.E*"))).doubt)
 
     def test_renamed_files_are_read_in_the_order_they_state(self) -> None:
         one, two, three, four = self.segments()
@@ -358,8 +359,8 @@ class EwfSetTests(SetCase):
         source = self.write_set([*segments, segments[1]])
         found, problem = self.sectors(source)
         self.assertEqual(b"".join(found[number] for number in sorted(found)), self.MEDIA)
-        self.assertEqual(problem, "")
-        self.assertIn("조각이 더 있습니다: disk.E05", ewf_image_parts(sorted(self.base.glob("disk.E*"))).doubt)
+        self.assertIn("같은 번호가 적힌 조각이 있습니다: disk.E02, disk.E05", problem)
+        self.assertIn("조각이 더 있습니다: disk.E05", problem)
 
     def test_the_tools_that_say_nothing_about_a_gap_are_not_used(self) -> None:
         one, _two, three, four = self.segments()

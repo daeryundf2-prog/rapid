@@ -1,4 +1,4 @@
-"""No check of an E01 set leaves out a chunk that libewf, given every file, reads at its place; and none comes from another place."""
+"""No check of an E01 set leaves out a file, and no chunk comes from another place without a word."""
 
 from __future__ import annotations
 
@@ -70,24 +70,25 @@ class SetTests(unittest.TestCase):
             handle.close()
         return right, wrong
 
-    def assertNothingLess(self, paths: Sequence[Path], image: bytes) -> None:
+    def assertAllReadAndSaid(self, paths: Sequence[Path], image: bytes) -> None:
         parts = ewf_image_parts(discover_e01_segments(paths[0]))
-        all_files, _wrong = self.chunks(paths, image)
-        read, wrong = self.chunks(parts.readable, image)
-        self.assertLessEqual(all_files, read)
-        self.assertEqual(wrong, set())
+        self.assertEqual(sorted(parts.readable), sorted(paths))
+        if self.chunks(parts.readable, image)[1]:
+            self.assertIn("내용이 틀릴 수 있습니다", parts.problem + parts.doubt)
 
-    def test_any_damaged_byte_of_a_section_descriptor(self) -> None:
+    def test_any_damaged_bytes_of_descriptors_and_table_headers(self) -> None:
         chance = random.Random(5)
         for per_table in (1, 2):
             with mock.patch.object(ewf_writer, "CHUNKS_PER_TABLE", per_table):
                 segments = ewf_segments(self.media, chunks_per_segment=2, read_errors=[(3, 2)])
-            places = [(number, offset + byte) for number, data in enumerate(segments) for offset, _kind in descriptors(data) for byte in range(DESCRIPTOR)]
-            for number, at in chance.sample(places, 250):
-                damaged = bytearray(segments[number])
-                damaged[at] ^= 1 << chance.randrange(8)
-                with self.subTest(per_table=per_table, segment=number + 1, at=at):
-                    self.assertNothingLess(self.write([bytes(damaged) if index == number else data for index, data in enumerate(segments)]), self.media)
+            places = [(number, offset + byte) for number, data in enumerate(segments) for offset, kind in descriptors(data) for byte in range(DESCRIPTOR + 24 * (kind == b"table"))]
+            for count in (1, 2, 3):
+                for _ in range(100):
+                    changed, hit = [bytearray(data) for data in segments], chance.sample(places, count)
+                    for number, at in hit:
+                        changed[number][at] ^= 1 << chance.randrange(8)
+                    with self.subTest(per_table=per_table, hit=hit):
+                        self.assertAllReadAndSaid(self.write([bytes(data) for data in changed]), self.media)
 
     def test_a_segment_cut_at_any_place(self) -> None:
         chance = random.Random(6)
@@ -96,7 +97,7 @@ class SetTests(unittest.TestCase):
             number = chance.randrange(4)
             length = chance.choice((len(segments[number]) - chance.randrange(1, 400), chance.randrange(20, len(segments[number]))))
             with self.subTest(segment=number + 1, length=length):
-                self.assertNothingLess(self.write([data[:length] if index == number else data for index, data in enumerate(segments)]), self.media)
+                self.assertAllReadAndSaid(self.write([data[:length] if index == number else data for index, data in enumerate(segments)]), self.media)
 
     def test_names(self) -> None:
         segments = ewf_segments(self.media, chunks_per_segment=2)
@@ -124,6 +125,17 @@ class SetTests(unittest.TestCase):
                 parts = ewf_image_parts(discover_e01_segments(paths[0]))
                 self.assertEqual((parts.readable, parts.problem, parts.doubt), (tuple(paths), "", ""))
                 self.assertEqual(self.chunks(parts.readable, image), (set(range(len(image) // CHUNK)), set()))
+
+    def test_a_segment_of_another_image_behind_a_whole_set_is_warned_of(self) -> None:
+        segments = ewf_segments(self.media, chunks_per_segment=2)
+        other = ewf_segments(bytes(reversed(self.media)), chunks_per_segment=2)
+        for number, foreign in enumerate(other, start=1):
+            with self.subTest(number=number):
+                paths = self.write([*segments, foreign])
+                self.assertAllReadAndSaid(paths, self.media)
+                parts = ewf_image_parts(paths)
+                self.assertIn("같은 번호가 적힌 조각이 있습니다", parts.problem)
+                self.assertIn(paths[-1].name, parts.problem)
 
     def test_a_check_that_fails_leaves_every_file_in(self) -> None:
         paths = self.write(ewf_segments(self.media, chunks_per_segment=2))

@@ -1161,9 +1161,10 @@
   `local-unknown`, and the time of a copied evidence folder is marked as that of the copy.
   The lists, the selection CSV and the Excel export of the console no longer call such a time that of the copy; in results of
   an earlier version they still do (`file_times_recorded` of a run).
-- A split RAW image with a missing part, or an E01 with a missing or damaged one, is read only up to that part, and the part is named in
-  the report and in 처리 문제. The Sleuth Kit fallback, and libewf for E01, put the later parts in the wrong place. E01 files are read in the order of
-  the numbers they state themselves, and damage that loses no part of the image takes none of them out; a note says so.
+- A split RAW image or E01 with a missing part is read only up to that part, and the part is named in the report and in 처리 문제. The
+  Sleuth Kit fallback put the later parts in the wrong place. E01 files are read in the order of the numbers they state themselves.
+- An E01 with a damaged or cut file is read with all its files as before. The run is now partly done and names the file, and says that
+  files behind it can be absent or have wrong content; when the tables hold as much as the image states, there is only a note.
 - RAW parts have no header, so nothing says for sure that one was cut. They are all read as before; when the image is shorter than it
   states, or records something at another place, the run is partly done and says that files can have wrong content. When only the sizes
   are uneven and nothing in the image proves them whole, a note says so.

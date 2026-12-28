@@ -88,7 +88,7 @@ def compute_ewf_media_hash(
         digests = {name: hasher.hexdigest() for name, hasher in hashers.items()}
         damage = {**damaged_chunk_rows(handle.damage), **acquisition_error_rows(handle.damage.container)}
     except OSError as exc:
-        return _media_hash_unavailable(f"EWF 매체를 끝까지 읽지 못해 매체 해시를 계산하지 못했습니다(세그먼트 누락 또는 손상): {exc}")
+        return _media_hash_unavailable(f"EWF 매체를 끝까지 읽지 못해 매체 해시를 계산하지 못했습니다(세그먼트 누락 또는 손상): {exc} {parts.problem}".rstrip())
     finally:
         handle.close()
     return {
