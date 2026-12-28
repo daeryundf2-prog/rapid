@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Mapping
 
+from ..filetime import iso_offset_seconds
 from .times import _is_wall_clock, _is_zone_undetermined
 
 # --- timezone disclosure -----------------------------------------------------
@@ -19,7 +20,14 @@ TIMEZONE_KEYS: tuple[str, ...] = (
     "timezone",
     "time_zone",
 )
-TIMEZONE_BIAS_KEYS: tuple[str, ...] = ("bias_minutes", "active_time_bias_minutes", "utc_offset_minutes", "bias")
+TIMEZONE_BIAS_KEYS: tuple[str, ...] = ("bias_minutes", "active_time_bias_minutes", "bias")
+
+
+def _bias_minutes(mapping: Mapping[str, object]) -> int | None:
+    minutes = mapping.get("utc_offset_minutes")
+    if type(minutes) is int and abs(minutes) <= 14 * 60:
+        return -minutes
+    return next((mapping[key] for key in TIMEZONE_BIAS_KEYS if type(mapping.get(key)) is int), None)
 
 
 def detect_evidence_timezone(artifact_type: str, details: Mapping[str, object]) -> dict[str, object] | None:
@@ -30,8 +38,9 @@ def detect_evidence_timezone(artifact_type: str, details: Mapping[str, object]) 
     if isinstance(structured, Mapping) and structured:
         # registry-summary.details.timezone (W2): {utc_offset, bias, key_name, label}
         name = structured.get("key_name") or structured.get("time_zone_key_name") or structured.get("label") or structured.get("standard_name")
-        bias = structured.get("bias") if isinstance(structured.get("bias"), int) else structured.get("bias_minutes")
+        bias = _bias_minutes(structured)
         return {
+            "dynamic_daylight_time_disabled": structured.get("dynamic_daylight_time_disabled", details.get("dynamic_daylight_time_disabled")),
             "name": name,
             "label": structured.get("label"),
             "utc_offset": structured.get("utc_offset"),
@@ -47,9 +56,10 @@ def detect_evidence_timezone(artifact_type: str, details: Mapping[str, object]) 
     for mapping in candidates:
         name = next((mapping.get(key) for key in TIMEZONE_KEYS if isinstance(mapping.get(key), str) and mapping.get(key)), None)
         if name:
-            bias = next((mapping.get(key) for key in TIMEZONE_BIAS_KEYS if isinstance(mapping.get(key), int)), None)
+            bias = _bias_minutes(mapping)
             utc_offset = mapping.get("utc_offset") if isinstance(mapping.get("utc_offset"), str) else None
             return {
+                "dynamic_daylight_time_disabled": mapping.get("dynamic_daylight_time_disabled", details.get("dynamic_daylight_time_disabled")),
                 "name": name,
                 "utc_offset": utc_offset or None,
                 "bias_minutes": bias,
@@ -60,13 +70,26 @@ def detect_evidence_timezone(artifact_type: str, details: Mapping[str, object]) 
 
 
 def evidence_display_zone(summary: Mapping[str, object] | None) -> str | None:
-    """IANA zone the console shows a run's times in: the evidence system's Windows zone name from the
+    """IANA zone or fixed offset the console shows a run's times in: the evidence system's Windows zone name from the
     summary's ``disclosures.timezone.evidence_timezone`` mapped to IANA; ``None`` when the name is unknown."""
     disclosures = summary.get("disclosures") if isinstance(summary, Mapping) else None
     disclosure = disclosures.get("timezone") if isinstance(disclosures, Mapping) else None
     zone = disclosure.get("evidence_timezone") if isinstance(disclosure, Mapping) else None
     if not isinstance(zone, Mapping):
         return None
+    if zone.get("dynamic_daylight_time_disabled") == 1:
+        offset = str(zone.get("utc_offset") or "")
+        seconds = iso_offset_seconds(offset) if offset else None
+        bias = zone.get("bias_minutes")
+        if seconds is None and type(bias) is int:
+            seconds = -60 * bias
+        # IANA Etc/GMT names use POSIX signs and whole hours only.
+        if seconds is None or abs(seconds) > 14 * 3600:
+            return None
+        if seconds % 3600 or seconds < -12 * 3600:
+            hours, minutes = divmod(abs(seconds) // 60, 60)
+            return f"{'+' if seconds > 0 else '-'}{hours:02d}:{minutes:02d}"
+        return f"Etc/GMT{-seconds // 3600:+d}" if seconds else "UTC"
     from ...artifacts.email_pst.constants import WINDOWS_TZ_NAMES
 
     # WHY: the registry utc_offset is -ActiveTimeBias, the offset at acquisition including daylight saving; a

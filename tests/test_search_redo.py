@@ -114,3 +114,13 @@ class OutputTests(unittest.TestCase):
         for day, expected in [(1, ["0"]), (2, ["1", "2"])]:
             hits = self.query(f"type:amcache-driver-binary time:2025-01-0{day}")["rows"]
             self.assertCountEqual([h["locator"].split("/")[-1] for h in hits], expected)
+
+    def test_fixed_evidence_offset(self):
+        from rapidtriage.core.timeline.timezones import detect_evidence_timezone, evidence_display_zone
+
+        for minutes, name in ((-480, "Etc/GMT+8"), (330, "+05:30")):
+            zone = detect_evidence_timezone("windows-timezone", {
+                "time_zone_key_name": "Pacific Standard Time", "dynamic_daylight_time_disabled": 1,
+                "utc_offset_minutes": minutes,
+            })
+            self.assertEqual(evidence_display_zone({"disclosures": {"timezone": {"evidence_timezone": zone}}}), name)
