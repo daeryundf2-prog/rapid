@@ -40,3 +40,77 @@ class FileTests(unittest.TestCase):
         scan = run_files_scan(self.root, modified_after="2025-11-02T01:00-05:00")
         self.assertEqual({r["name"] for r in scan["candidates"]} & {"early.txt", "late.txt"}, {"late.txt"})
         self.assertIsNotNone(dt.datetime.fromisoformat(scan["filters"]["modified_after"]).tzinfo)
+
+
+class OutputTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.run = Path(tmp.name)
+        self.outputs = {}
+        self.summary = {"outputs": self.outputs}
+
+    def save(self, key, **values):
+        import json
+
+        path = self.run / (key + ".json")
+        path.write_text(json.dumps(values), encoding="utf-8")
+        self.outputs[key] = str(path)
+        return path
+
+    def build(self):
+        from rapidtriage.core.search_index.build import build_search_index, index_meta
+
+        build_search_index(self.run, self.summary)
+        self.db = self.run / "rapidtriage-search.db"
+        self.meta = index_meta(self.db)
+
+    def query(self, term):
+        from rapidtriage.core.search_index.engine import Budget, QueryRequest, run_query
+
+        return run_query(self.db, self.meta, QueryRequest(term), budget=Budget(5))
+
+    def test_merged_event_and_key_references_retain_their_dates(self):
+        from rapidtriage.core.timeline import run_timeline
+        from tests.search_index_fixture import write_kind
+
+        stamp = "2025-01-15T05:00:00Z"
+        rows = {
+            "eventlog": [dict(artifact_type="eventlog-" + kind, path="System.evtx",
+                              details=dict(record_id=14, event_id=7045, timestamp=stamp)) for kind in ("event", "detection")],
+            "windows-registry": [dict(artifact_type="execution-feature-usage", path="NTUSER.DAT",
+                                      details=dict(application=v, key_path="FeatureUsage", key_last_written_at=stamp))
+                                 for v in ("one", "two")],
+        }
+        root = self.run / "empty"
+        root.mkdir()
+        paths = [write_kind(self.run, kind, items) for kind, items in rows.items()]
+        for kind, path in zip(rows, paths, strict=True):
+            self.outputs["artifacts_" + kind] = str(path)
+        self.save("timeline", **run_timeline(root=root, artifacts_inputs=paths))
+        self.build()
+        for kind, count in (("eventlog-event", 1), ("eventlog-detection", 1), ("execution-feature-usage", 2)):
+            self.assertEqual(self.query(f"type:{kind} time:2025-01-15")["page"]["total"], count)
+
+    def test_inventory_citation_and_key_times(self):
+        from rapidtriage.core.timeline import run_timeline
+        from tests.search_index_fixture import write_kind
+
+        root = self.run / "empty"
+        root.mkdir()
+        rows = [
+            dict(artifact_type="amcache-driver-binary", path="Amcache.hve",
+                 details=dict(source_path="Amcache.hve", section="InventoryDriverBinary",
+                              key_name=k, key_last_written_at=f"2025-01-0{day}T03:00:00Z"))
+            for k, day in zip("ABC", (1, 2, 2), strict=True)
+        ]
+        path = write_kind(self.run, "windows-execution", rows)
+        self.outputs["artifacts_windows-execution"] = str(path)
+        timeline = run_timeline(root=root, artifacts_inputs=[path])
+        ref = timeline["events"][0]["details"]["source_record"]
+        self.assertIn(ref["row_index"], (1, 2))
+        self.save("timeline", **timeline)
+        self.build()
+        for day, expected in [(1, ["0"]), (2, ["1", "2"])]:
+            hits = self.query(f"type:amcache-driver-binary time:2025-01-0{day}")["rows"]
+            self.assertCountEqual([h["locator"].split("/")[-1] for h in hits], expected)

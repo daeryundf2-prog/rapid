@@ -96,6 +96,13 @@ def _base_doc(ctx: BuildContext, kind: str, record_index: int, row: Mapping[str,
     if not include_source and (kind in CONTAINER_KINDS or artifact_type in CONTAINER_TYPES):
         doc.text_path = False
     doc.times = list(ctx.timeline.get((f"artifacts_{kind}", record_index), ()))
+    from ..timeline.field_map import TIMELINE_FIELD_MAP, field_timezone
+
+    for field in TIMELINE_FIELD_MAP.get(artifact_type, ()):
+        if field.scope == "inventory":
+            time = doc_time(details.get(field.path), field_timezone(field, details), field.label)
+            if time is not None and time not in doc.times:
+                doc.times.append(time)
     return doc, details
 
 

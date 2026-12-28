@@ -142,6 +142,8 @@ def load_timeline_times(
         if not isinstance(output, str) or not output or type(index) is not int or index < 0:
             return
         bucket = times.setdefault((output, index), [])
+        if time in bucket:
+            return
         if len(bucket) < MAX_TIMES_PER_ROW:
             bucket.append(time)
         elif skipped is not None:
@@ -155,7 +157,10 @@ def load_timeline_times(
         details = event.get("details") if isinstance(event.get("details"), dict) else {}
         source = details.get("source_record") if isinstance(details.get("source_record"), dict) else None
         also_in = details.get("also_in")
-        if source is None and not also_in:
+        if details.get("scope") == "inventory":
+            # Section summaries cite one example. Each row carries its own key time.
+            continue
+        if source is None and not also_in and not details.get("detections") and not details.get("key_rows"):
             continue
         labels = event.get("labels")
         time = doc_time(
@@ -169,6 +174,14 @@ def load_timeline_times(
             continue
         if source is not None:
             add(source, time)
+        for key in ("detections", "key_rows"):
+            entries = details.get(key)
+            if isinstance(entries, list):
+                for entry in entries:
+                    if isinstance(entry, dict):
+                        ref = entry.get("source_record", entry)
+                        if isinstance(ref, dict):
+                            add(ref, time)
         if isinstance(also_in, list):
             for other in also_in:
                 if isinstance(other, dict) and isinstance(other.get("label"), str) and other["label"]:
