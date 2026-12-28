@@ -82,7 +82,7 @@ def find_later_renames(path: Path, start: int) -> LaterRenames:
                 blob += chunk
                 if phase is None:
                     phase = _record_phase(blob, base)
-                used = _walk(blob, base, opened, kept, result, reserve=_MAX_RECORD_BYTES, phase=phase)
+                used = _walk(blob, base, opened, kept, result, reserve=_MAX_RECORD_BYTES, phase=phase or 0)
                 base, blob = base + used, blob[used:]
             _walk(blob, base, opened, kept, result, reserve=0, phase=phase or 0)
     except OSError as exc:
@@ -97,24 +97,29 @@ def find_later_renames(path: Path, start: int) -> LaterRenames:
     return result
 
 
-def _record_phase(blob: bytes, base: int) -> int:
+def _record_phase(blob: bytes, base: int) -> int | None:
     """The journal offset modulo 8 at which records start.
 
     It is 0 in a whole journal. A copy cut at another place holds its records at a shifted phase. ``blob`` can start
     within a record whose bytes look like a header, so only a record that another one follows shows the phase."""
     found = _USN_NONZERO_BYTE.search(blob)
     if found is None:
-        return 0
-    for first in range(found.start(), min(found.start() + 2 * _MAX_RECORD_BYTES, len(blob) - 6)):
+        return None
+    # Up to two low bytes of the little-endian record length can be zero.
+    for first in range(max(0, found.start() - 2), min(found.start() + 2 * _MAX_RECORD_BYTES, len(blob) - 6)):
         length, major = struct.unpack_from("<IH", blob, first)
         if _is_header(length, major) and first + length + 6 <= len(blob):
             if _is_header(*struct.unpack_from("<IH", blob, first + length)):
                 return (base + first) % 8
-    return 0
+    return None  # Another read may supply the next header.
 
 
 def _is_header(length: int, major: int) -> bool:
-    return not length % 8 and 60 <= length <= _MAX_RECORD_BYTES and major in (2, 3, 4)
+    if length % 8 or length > _MAX_RECORD_BYTES:
+        return False
+    if major == 4:
+        return length >= 64
+    return major in _LAYOUTS and length >= _LAYOUTS[major]["minimum_length"]
 
 
 def _walk(
@@ -130,13 +135,15 @@ def _walk(
     """Read the records of ``blob``, which starts at offset ``base`` of the journal; returns the bytes used.
 
     A record in the last ``reserve`` bytes may go on in the next part and is left for it."""
+    if len(blob) <= reserve:
+        return 0
     offset, end = (phase - base) % 8, len(blob) - reserve
     while offset + 60 <= end:
         length, major = struct.unpack_from("<IH", blob, offset)
         if not length:
-            padding = _USN_NONZERO_BYTE.search(blob, offset)
+            padding = _USN_NONZERO_BYTE.search(blob, offset, end)
             # WHY: Record format: records start at multiples of 8 bytes of the journal, not of this read buffer.
-            next_byte = padding.start() if padding is not None else len(blob)
+            next_byte = padding.start() if padding is not None else end
             aligned = next_byte - (base + next_byte - phase) % 8
             offset = max(aligned, offset + 8)
             continue

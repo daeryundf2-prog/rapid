@@ -331,6 +331,23 @@ class LaterRenameTests(unittest.TestCase):
         found = self.find(body)
         self.assertEqual([(r["file_name"], r["record_offset"]) for r in found.listed], [("a.docx", 8), ("b.docx", 80)])
 
+    def test_short_v3_header_cannot_hide_a_later_pair(self) -> None:
+        short = bytearray(usn_v3("a.docx", OLD, 42, 5, 1, JOURNAL_TIME)[:64])
+        struct.pack_into("<I", short, 0, len(short))
+        body = short + usn_v3("b.docx", NEW, 42, 5, 2, JOURNAL_TIME) + rename("c.docx", "d.docx", 43, 3)
+        found = self.find(body)
+        self.assertEqual([r["file_name"] for r in found.listed], ["c.docx", "d.docx"])
+
+    def test_alignment_uses_the_first_whole_pair_after_empty_reads(self) -> None:
+        old = "a" * 92 + ".docx"
+        pair = usn_v2(old, OLD, 42, 5, 1, JOURNAL_TIME) + usn_v2("new.docx", NEW, 42, 5, 2, JOURNAL_TIME)
+        self.assertEqual(pair[:2], b"\x00\x01")
+        with patch.object(usn_renames, "NATIVE_SCAN_LIMIT", 70_000):
+            for start in (3, 69_999, 70_003, 140_003):
+                with self.subTest(start=start):
+                    found = self.find(bytes(start) + pair)
+                    self.assertEqual([r["record_offset"] for r in found.listed], [start, start + 256])
+
     def test_tail_start_in_padding_uses_journal_alignment(self) -> None:
         body = bytes(4096) + rename("a.docx", "b.docx", 42, 10)
         for start in (1, 5, 4093, 4096):
