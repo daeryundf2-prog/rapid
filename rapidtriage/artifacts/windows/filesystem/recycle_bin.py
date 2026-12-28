@@ -68,6 +68,7 @@ class _Index(NamedTuple):
     volume: Path
     record: int | None
     """MFT record of a deleted ``$I`` file."""
+    conflicting_path: str = ""
 
     @property
     def deleted(self) -> bool:
@@ -99,32 +100,34 @@ class _DeletedFiles:
 
     def __init__(self, volume: Path) -> None:
         self._siblings, self.listed = recycle_bin_sibling_index(volume / DELETED_SWEEP_DIR)
-        self._recycled = recycled_files(volume)
         self._volume = volume
         self._members: dict[str, dict[tuple[int, tuple[str, ...]], tuple[str, RecycledFile]]] = {}
-        # WHY: the evidence log names a deleted file that a folder still lists twice; its copy in the deleted-file folder comes first.
-        for file in self._recycled.values():
+        self._origins: dict[str, tuple[str, str]] = {}
+        for key, file in recycled_files(volume).items():
             sid, name, in_folder = file.bin_entry()
             direct_bin = len(file.parts) >= 3 and file.parts[0].casefold() == "$recycle.bin" and file.parts[2] == name
-            if file.complete_path and (not direct_bin or in_folder):
-                if (paths := self._siblings.get(Path(file.output_path).name.partition("-")[2].casefold())):
-                    copy = volume / file.output_path
-                    if copy in paths:
-                        paths.remove(copy)
-            if in_folder and (not file.complete_path or direct_bin):
+            outside = file.complete_path and not direct_bin
+            # WHY: flattening a deleted folder can leave both $I and $R lookalikes beside real entries.
+            self._origins[key] = (sid, "/".join(file.parts) if outside or in_folder else "")
+            if in_folder and not outside:
+                # WHY: a second, in-place copy can have the same record and original path.
                 self._members.setdefault(name.casefold(), {}).setdefault((file.record, file.parts), (sid, file))
 
-    def sid_of(self, path: Path) -> str:
-        """SID of the bin folder a file of the deleted-file folder was in, as far as its folders are still known."""
-        file = self._recycled.get(normalize_relative_key(f"{DELETED_SWEEP_DIR}/{path.name}"))
-        return file.bin_entry()[0] if file else ""
+    def origin(self, path: Path) -> tuple[str, str]:
+        """SID and any logged source path ruling out a direct entry in this bin."""
+        key = normalize_relative_key(f"{DELETED_SWEEP_DIR}/{path.name}")
+        return self._origins.get(key, ("", ""))
 
     def payload_for(self, index: _Index, index_owners: Counter[str]) -> _Payload:
         """The recovered ``$R`` file, or the recovered files of the ``$R`` folder, that belongs to ``index`` and to no other ``$I``.
 
         WHY: two users, or two deletions of one user, can have used one name; the SID in the evidence tells the users apart."""
         name = f"$R{index.name[2:]}".casefold()
-        bodies = [(self.sid_of(path), path) for path in self._siblings.get(name, [])]
+        bodies = []
+        for path in self._siblings.get(name, []):
+            sid, conflict = self.origin(path)
+            if not conflict:
+                bodies.append((sid, path))
         members = list(self._members.get(name, {}).values())
         exact = bool(index.sid) and any(sid == index.sid for sid, _path in (*bodies, *members))
 
@@ -201,20 +204,24 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
             volumes[index.volume] = _Volume(index.volume)
         volume = volumes.get(index.volume)
         if volume and not index.in_bin:
-            index = index._replace(sid=volume.deleted.sid_of(metadata_path))
+            sid, conflict = volume.deleted.origin(metadata_path)
+            index = index._replace(sid=sid, conflicting_path=conflict)
         indexes.append(index)
-        owners.setdefault((index.volume, index.name.casefold()), Counter())[index.sid] += 1
+        if not index.conflicting_path:
+            owners.setdefault((index.volume, index.name.casefold()), Counter())[index.sid] += 1
 
     for index in indexes:
         metadata_path = index.path
         volume = volumes.get(index.volume)
         parsed = parse_recycle_bin_i_file(metadata_path)
         observed_copy = None
-        if index.deleted and deleted_content(metadata_path) == CONTENT_REUSED:
-            # WHY: these bytes are readable, but belong to the new occupant rather than this $I record.
+        content = deleted_content(metadata_path) if index.deleted else ""
+        if index.conflicting_path or content in (CONTENT_REUSED, CONTENT_PARTLY_REUSED):
+            # WHY: keep every decoded field for review without attributing a different file's path or time to this record.
             observed_copy = parsed
             parsed = {
-                "metadata_status": "unreadable", "metadata_issue": "index-storage-reused",
+                "metadata_status": "unreadable",
+                "metadata_issue": "index-location-conflict" if index.conflicting_path else f"index-storage-{content}",
                 "format_version": None, "deleted_file_size": None, "original_path": "",
                 "deleted_at": "", "deleted_at_100ns": "", "deleted_at_filetime": 0,
             }
@@ -234,7 +241,7 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
             listed = listed and siblings.complete
             payload = recycle_bin_payload_for(index.name, siblings.by_name)
         # WHY: Sleuth Kit writes the deleted files of a folder of the evidence to their old place, which makes the folder again.
-        if volume and (payload.path is None or payload.kind == "directory" and holds_only_deleted_files(payload.path)):
+        if volume and not index.conflicting_path and (payload.path is None or payload.kind == "directory" and holds_only_deleted_files(payload.path)):
             payload = volume.deleted.payload_for(index, owners[index.volume, index.name.casefold()])
         paired_payload, payload_kind = payload.path, payload.kind
         copy_failure = volume.incomplete_copy(paired_payload) if volume and paired_payload else None
@@ -244,7 +251,9 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
                 deleted_content(paired_payload) if volume and paired_payload and payload_kind == "file" else "",
             )
         )
-        if body_status == "missing" and not listed:
+        if index.conflicting_path:
+            body_status = "unknown"
+        elif body_status == "missing" and not listed:
             body_status = "unlisted"
         unreadable += body_status == "unreadable"
         unlisted += body_status == "unlisted"
@@ -271,6 +280,7 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
                 "sid_hint": index.sid,
                 "index_file_state": "deleted" if index.deleted else "unknown" if bin_only else "live",
                 **({"index_mft_record": index.record, "observed_index_copy": observed_copy} if observed_copy is not None else {}),
+                **({"conflicting_index_path": index.conflicting_path} if index.conflicting_path else {}),
                 **({} if presence is None else {"original_path_in_evidence": presence.state, "presence_note_ko": presence.note_ko}),
                 **({"original_path_kind": "folder" if presence.is_folder else "file"} if presence is not None and presence.state else {}),
                 "original_path": parsed["original_path"],
@@ -304,7 +314,7 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
                     subtype="recycle-bin-i-file",
                     confidence="high" if metadata_complete else ("low" if metadata_status == "partial" else "unknown"),
                     validation_status="unverified" if metadata_complete else metadata_status_validation(metadata_status),
-                    deletion_state=recycle_deletion_state(metadata_complete, presence),
+                    deletion_state="unknown" if bin_only else recycle_deletion_state(metadata_complete, presence),
                     source_path=str(metadata_path.resolve()),
                     source_record_id=index.name[2:],
                     limitation=recycle_bin_limitation(metadata_status, parsed["metadata_issue"], payload, body_status, copy_failure)
