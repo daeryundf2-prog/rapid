@@ -52,6 +52,7 @@ function runMarks(runId: string): RunMarks {
 interface OpenWrites {
   started: number;
   open: number;
+  failed: number;
   settled: Promise<void>;
 }
 
@@ -59,21 +60,32 @@ const openWrites = new Map<string, OpenWrites>();
 
 /** WHY: the grid shows a verdict from the key press on; its write is noted here until the server answers. */
 export function trackReviewWrite<T>(runId: string, write: Promise<T>): Promise<T> {
-  const writes = openWrites.get(runId) ?? { started: 0, open: 0, settled: Promise.resolve() };
+  const writes = openWrites.get(runId) ?? { started: 0, open: 0, failed: 0, settled: Promise.resolve() };
   openWrites.set(runId, writes);
   writes.started += 1;
   writes.open += 1;
   const done = () => {
     writes.open -= 1;
   };
+  const lost = () => {
+    writes.failed += 1;
+    done();
+  };
   const before = writes.settled;
-  writes.settled = write.then(done, done).then(() => before);
+  writes.settled = write.then(done, lost).then(() => before);
   return write;
 }
 
 /** WHY: a list that a verdict overtook is read again once the server has answered the open writes. */
 export async function reviewWritesSettled(runId: string): Promise<void> {
   while ((openWrites.get(runId)?.open ?? 0) > 0) await openWrites.get(runId)?.settled;
+}
+
+/** WHY: evidence: like `reviewWritesSettled`; false when a verdict on its way was not stored, so what is read next lacks it. */
+export async function reviewWritesStored(runId: string): Promise<boolean> {
+  const failed = openWrites.get(runId)?.failed ?? 0;
+  await reviewWritesSettled(runId);
+  return (openWrites.get(runId)?.failed ?? 0) === failed;
 }
 
 /** WHY: a verdict list read before the stored verdicts would put the judged evidence rows back as they were, so

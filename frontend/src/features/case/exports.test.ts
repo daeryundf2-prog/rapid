@@ -113,6 +113,38 @@ describe("report item cap", () => {
     expect(manifestFile?.url).toContain("max_items=5000");
   });
 
+  it("waits for a verdict that is being saved, and makes no report when it was not stored", async () => {
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    const { calls } = mockFetch({
+      "POST /api/runs/run-1/case-report": { markdown: "" },
+      "GET /api/runs/run-1/case-report/file/html": () => new Response(new Blob(["x"]), { status: 200 }),
+    });
+    const { performExport } = await import("./exports");
+    const { trackReviewWrite } = await import("../review/markVersions");
+    let store = () => {};
+    void trackReviewWrite(
+      "run-1",
+      new Promise<void>((resolve) => {
+        store = resolve;
+      }),
+    );
+    const exported = performExport("case-report", "run-1", { format: "html" });
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(calls).toHaveLength(0);
+    store();
+    await exported;
+    expect(calls).toHaveLength(2);
+
+    trackReviewWrite("run-1", Promise.reject(new Error("offline"))).catch(() => undefined);
+    await expect(performExport("case-report", "run-1", { format: "html" })).rejects.toThrow(
+      "저장하지 못했습니다",
+    );
+    expect(calls).toHaveLength(2);
+    await performExport("case-report", "run-1", { format: "html" });
+    expect(calls).toHaveLength(4);
+  });
+
   it("refuses before export above the cap, naming how many fit and how many to remove", async () => {
     const { exportDisabledReason, OTHER_EXPORT_ACTIONS, REPORT_ACTION, reportCapNotice } = await import(
       "./exports"
