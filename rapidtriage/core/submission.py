@@ -124,6 +124,15 @@ def build_submission_manifest(
             skipped.append(build_skip(bookmark, path=source_path, reason=withheld))
             continue
 
+        if folder:
+            facts = _FOLDER_FACTS
+        elif lost_row is not None:
+            facts = _lost_file_facts(lost_row, reference_payload, source_path, source_cache)
+        else:
+            facts = _file_facts(source_path, reference_payload, source_cache)
+        if not folder and not item_path and reference_payload.get("command") in ("files", "docs"):
+            reference_payload["file_verification"] = _file_verification(reference_payload, snapshot_payload, facts, source_cache)
+
         items.append(
             {
                 "bookmark_id": str(bookmark.get("bookmark_id") or ""),
@@ -137,13 +146,7 @@ def build_submission_manifest(
                     "path": str(source_path),
                     **({"item_path": item_path} if item_path else {}),
                     "name": source_path.name,
-                    **(
-                        _FOLDER_FACTS
-                        if folder
-                        else _lost_file_facts(lost_row, reference_payload, source_path, source_cache)
-                        if lost_row is not None
-                        else _file_facts(source_path, reference_payload, source_cache)
-                    ),
+                    **facts,
                 },
             }
         )
@@ -218,6 +221,37 @@ def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[
         "hash_source": "none-unreadable" if unhashed else "fresh-file-read",
         **unhashed,
     }
+
+
+def _file_verification(
+    reference: Mapping[str, object], snapshot: Mapping[str, object], facts: Mapping[str, object], cache: dict[str, object]
+) -> dict[str, object]:
+    """Compare file bytes separately from the digest of the cited result row."""
+    from .case_db.database.run_rows import recorded_candidate_hashes
+
+    row = cited_row(reference, cache) or {}
+    path = row.get("path")
+    if not path or path not in (snapshot.get("path"), reference.get("recorded_path")):
+        row = {}
+    original = row
+    if row and reference.get("command") == "docs":
+        original = _file_row_beside(reference, str(path), cache) or row
+    saved = str(snapshot.get("hash") or "").strip()
+    recorded = recorded_candidate_hashes(original)
+    fresh = facts.get("hashes") if isinstance(facts.get("hashes"), Mapping) else {}
+    size = row.get("size", original.get("size"))
+    changed = isinstance(size, int) and isinstance(facts.get("size"), int) and size != facts["size"]
+    comparison = {"recorded_size": size, "status": "changed" if changed else "unknown"}
+    for algorithm, length in (("sha256", 64), ("sha1", 40), ("md5", 32)):
+        prior = saved or recorded.get(algorithm, "")
+        if len(prior) != length or not all(c in "0123456789abcdefABCDEF" for c in prior):
+            continue
+        current = fresh.get(algorithm)
+        if current:
+            comparison["status"] = "changed" if changed or prior.lower() != current else "matched"
+        comparison.update(algorithm=algorithm, reviewed=prior, current=current)
+        break
+    return comparison
 
 
 def _row_of_lost_file(

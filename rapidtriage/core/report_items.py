@@ -104,6 +104,7 @@ class ReportItem:
     tags: tuple[str, ...] = ()
     hashes: Mapping[str, object] = field(default_factory=dict)
     hash_note: str = ""
+    file_warning: str = ""
     hash_limits: tuple[str, ...] = ()
     """Why the hash is missing, or why it is not that of the original file."""
     file_place: str = ""
@@ -157,6 +158,7 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
     )
     if command in ("files", "docs"):
         _fill_file(item, row, evidence, stored)
+        item.file_warning = _file_warning(mapping(reference.get("file_verification")), item)
     elif command == "indicators":
         _fill_indicator(item, row, entry)
     else:
@@ -241,6 +243,23 @@ def _holder_note(item_path: str, stored: str, display: EvidenceDisplay) -> str:
     if item_path and ARCHIVED_SOURCE_SEPARATOR not in item_path:
         return "이 항목의 내용만 따로 추출한 파일의 해시"
     return f"이 기록이 들어 있는 파일 {markdown_code(display.name(stored) or file_name(stored))}의 해시"
+
+
+def _file_warning(check: Mapping[str, object], item: ReportItem) -> str:
+    if not check or check.get("status") == "matched":
+        return ""
+    reason = "파일 변경 확인" if check.get("status") == "changed" else "파일 동일성 확인 불가"
+    algorithm = {"sha1": "SHA-1", "md5": "MD5"}.get(str(check.get("algorithm")), "SHA-256")
+    prior = check.get("reviewed")
+    current = check.get("current") or item.hashes.get("sha256")
+    sizes = ""
+    if isinstance(check.get("recorded_size"), int) and isinstance(item.size, int) and check["recorded_size"] != item.size:
+        sizes = f" (검토 당시 {check['recorded_size']:,}바이트, 현재 {item.size:,}바이트)"
+    return LINE_BREAK.join((
+        f"경고 — {reason}{sizes}. 기존 발췌와 판정을 현재 파일에 적용하기 전에 다시 검토하세요.",
+        f"검토 당시 {algorithm} {markdown_code(prior) if prior else '기록 없음'}",
+        f"현재 {algorithm} {markdown_code(current) if current else '계산 불가'}",
+    ))
 
 
 def _fill_file(item: ReportItem, row: Mapping[str, object], evidence: Mapping[str, object], stored: str) -> None:

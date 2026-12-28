@@ -135,6 +135,7 @@ def _item_facts(item: ReportItem, detail: str) -> list[Fact]:
     tags = markdown_text(", ".join(item.tags[1:])) if len(item.tags) > 1 else ""
     reviewed = ", ".join(part for part in (item.reviewer, korean_date(item.reviewed_at)) if part)
     facts: list[Fact] = [
+        ("파일 대조", item.file_warning),
         ("종류", item.kind),
         ("증거 안 위치", item.place),
         (item.time_label or "시각", f"{when}{note}" if when else UNKNOWN_TIME),
@@ -507,6 +508,8 @@ def hash_section(items: Sequence[ReportItem], number: str) -> list[str]:
         described = [f"{size_text(item.size) or '크기 기록 없음'}{f'{LINE_BREAK}{item.hash_note}' if item.hash_note else ''}", *(values or [UNKNOWN])]
         if not values and item.hash_note:
             described = [item.hash_note]
+        if item.file_warning:
+            described.insert(0, item.file_warning)
         if item.hash_limits:
             described = [*(described if values else described[:-1]), *item.hash_limits]
         if item.time:

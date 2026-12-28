@@ -36,7 +36,9 @@ from ...core.case_report import (
     report_templates,
     write_case_report_exports,
 )
+from ...core.hash_cache import hash_stream
 from ...core.jobs import RunJobStore
+from ...core.local_paths import names_remote_or_device
 from ...core.moved_run import evidence_locator
 from ...core.report_run_record import load_run_audit
 from ...core.review_submission import split_earlier
@@ -250,6 +252,23 @@ def save_run_bookmark(store: RunJobStore, run_id: str, request: BookmarkCreateRe
     source_path = get_output_path(store, run_id, source_name)
     case_path = default_case_path(store, run_id)
     actor = recorded_actor()
+
+    def review_hash(recorded: str) -> str | None:
+        job = get_job(store, run_id)
+        summary = job.summary or {}
+        path = evidence_locator(summary)(recorded)
+        if names_remote_or_device(path):
+            return None
+        try:
+            file = Path(path).resolve()
+            if any(file.is_relative_to(root) for root in allowed_source_roots(summary, job=job)) and file.is_file():
+                with file.open("rb") as stream:
+                    return hash_stream(stream, ("sha256",))["sha256"]
+        except (OSError, ValueError, RuntimeError):
+            # An unavailable source must not cost the examiner the review decision.
+            return None
+        return None
+
     try:
         with case_json_lock(case_path):
             try:
@@ -266,6 +285,7 @@ def save_run_bookmark(store: RunJobStore, run_id: str, request: BookmarkCreateRe
                     review_status=request.review_status,
                     include_in_report=request.include_in_report,
                     actor=actor,
+                    review_hash=review_hash,
                 )
             except (FileNotFoundError, CaseBookmarkError) as exc:
                 raise HTTPException(status_code=400, detail=str(exc))
