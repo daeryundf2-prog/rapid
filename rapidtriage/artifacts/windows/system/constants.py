@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-PARSER_VERSION = "windows-system-v25"
+PARSER_VERSION = "windows-system-v26"
 PROVIDER_NAME = "windows-system-artifacts"
 WMI_SCAN_LIMIT = 8 * 1024 * 1024
 WER_REPORT_GRADE_BLOCKERS = [
