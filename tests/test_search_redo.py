@@ -197,7 +197,10 @@ class OutputTests(unittest.TestCase):
             self.assertCountEqual([h["locator"].split("/")[-1] for h in hits], expected)
 
     def test_fixed_evidence_offset(self):
-        from rapidtriage.core.timeline.timezones import detect_evidence_timezone, evidence_display_zone
+        from rapidtriage.core.timeline.timezones import (
+            detect_evidence_timezone,
+            evidence_display_zone,
+        )
 
         for minutes, name in ((-480, "Etc/GMT+8"), (330, "+05:30")):
             zone = detect_evidence_timezone("windows-timezone", {
@@ -395,7 +398,11 @@ class OutputTests(unittest.TestCase):
         self.assertEqual(self.query("re:/START.*END/")["page"]["total"], 1)
 
     def test_count_scopes_coverage_by_domain_even_without_a_hit(self):
-        from rapidtriage.core.search_index.engine import Budget, SearchOptions, run_count
+        from rapidtriage.core.search_index.engine import (
+            Budget,
+            SearchOptions,
+            run_count,
+        )
 
         self.event_data(Description="description " * 100 + "tailword")
         queries = [{"q": "tailword"}, {"q": "in:files tailword"}]
@@ -439,7 +446,9 @@ class OutputTests(unittest.TestCase):
     def test_member_citations_and_ids_are_distinct(self):
         from zipfile import ZipFile
 
-        from rapidtriage.api.app.runops.source_search import build_archived_source_search
+        from rapidtriage.api.app.runops.source_search import (
+            build_archived_source_search,
+        )
 
         archive = self.run / "notes.zip"
         members = ["one.txt", "two.txt"]
@@ -451,3 +460,20 @@ class OutputTests(unittest.TestCase):
         for name, hit in zip(members, hits, strict=True):
             self.assertIn(name, hit["citation_profile"]["citation"])
             self.assertEqual(hit["citation_profile"]["citation"], hit["citation"])
+
+    def test_resume_between_keywords_at_one_byte_offset(self):
+        from rapidtriage.api.app.runops.source_search import build_source_search
+
+        path = self.run / "memo.txt"
+        path.write_text("invoice.pdf " + "work " * 20)
+        for keys in (["invoice", "invoice.pdf"], ["invoice.pdf", "invoice"]):
+            token = None
+            found = []
+            for _ in range(10):
+                result = build_source_search(path, keys, limit=1, max_plain_text_bytes=40, file_resume_token=token)
+                found.extend((m["keyword"], m["offset"]) for m in result["matches"])
+                token = result["summary"].get("file_resume_token")
+                if not token:
+                    break
+            self.assertIsNone(token)
+            self.assertEqual(found, [(k, 0) for k in keys])

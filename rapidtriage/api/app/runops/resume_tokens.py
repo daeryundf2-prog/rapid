@@ -107,7 +107,7 @@ def decode_source_search_resume_token(
 def encode_source_search_file_resume_token(*, source_path: Path, keywords: Sequence[str], state: Mapping[str, object]) -> str:
     return _encode_token(
         FILE_TOKEN_PROFILE,
-        ("next_offset", "reason", "scanned_bytes", "match_count", "last_match_offset"),
+        ("next_offset", "reason", "scanned_bytes", "match_count", "last_match_offset", "term_ends"),
         source_path=source_path,
         keywords=keywords,
         state=state,
@@ -129,4 +129,5 @@ def decode_source_search_file_resume_token(
         "scanned_bytes": optional_int_for_api(state.get("scanned_bytes")) or 0,
         "match_count": optional_int_for_api(state.get("match_count")) or 0,
         "last_match_offset": optional_int_for_api(state.get("last_match_offset")),
+        **({"term_ends": state["term_ends"]} if isinstance(state.get("term_ends"), list) else {}),
     }
