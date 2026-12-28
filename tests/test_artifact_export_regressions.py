@@ -786,3 +786,6 @@ class ExportRegressionTests(unittest.TestCase):
             self.assertEqual(
                 detect_and_decode_text("Meet 10".encode(codec)), ("Meet 10", codec)
             )
+
+    def test_phone_link_time_fallback(self):
+        self.assertEqual(self.phone()["2"]["timestamp"], "2025-06-15T15:06:41+00:00")

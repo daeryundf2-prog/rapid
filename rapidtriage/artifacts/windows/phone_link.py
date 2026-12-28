@@ -146,6 +146,16 @@ def _pick(row: Mapping[str, object], aliases: Sequence[str]) -> tuple[str, objec
     return "", None
 
 
+def _pick_time(row: Mapping[str, object], aliases: Sequence[str]) -> tuple[str, object, str, str]:
+    for key in aliases:
+        value = row.get(key)
+        if value not in (None, ""):
+            iso, encoding = decode_phone_time(value)
+            if iso:
+                return key, value, iso, encoding
+    return *_pick(row, aliases), "", ""
+
+
 def _text(value: object, limit: int = 512) -> str:
     if value is None or isinstance(value, (bytes, bytearray)):
         return ""
@@ -439,8 +449,7 @@ class WindowsPhoneLinkProvider:
             if part and part.get("text"):
                 text = " ".join([text, *part["text"]]).strip()[:MAX_TEXT_CHARS]
             attachments = list(part.get("files", [])) if part else []
-            time_key, time_value = _pick(row, TIME_ALIASES)
-            iso, encoding = decode_phone_time(time_value)
+            time_key, time_value, iso, encoding = _pick_time(row, TIME_ALIASES)
             type_key, type_value = _pick(row, TYPE_ALIASES)
             code = _int(type_value)
             direction, direction_ko = SMS_TYPE_LABELS.get(code, ("unknown", "불명")) if code is not None else ("unknown", "불명")
@@ -488,8 +497,7 @@ class WindowsPhoneLinkProvider:
         for index, row in enumerate(rows):
             _nk, number = _pick(row, CALL_NUMBER_ALIASES)
             _dk, name = _pick(row, CALL_NAME_ALIASES)
-            time_key, time_value = _pick(row, CALL_TIME_ALIASES)
-            iso, encoding = decode_phone_time(time_value)
+            time_key, time_value, iso, encoding = _pick_time(row, CALL_TIME_ALIASES)
             type_key, type_value = _pick(row, CALL_TYPE_ALIASES)
             code = _int(type_value)
             _durk, duration = _pick(row, DURATION_ALIASES)
@@ -544,10 +552,8 @@ class WindowsPhoneLinkProvider:
     def _photos(self, run: _DeviceRun, path: Path, table: str, rows: list[dict[str, object]]) -> None:
         for index, row in enumerate(rows):
             _nk, name = _pick(row, PHOTO_NAME_ALIASES)
-            taken_key, taken = _pick(row, PHOTO_TAKEN_ALIASES)
-            updated_key, updated = _pick(row, PHOTO_UPDATED_ALIASES)
-            taken_iso, taken_encoding = decode_phone_time(taken)
-            updated_iso, updated_encoding = decode_phone_time(updated)
+            taken_key, taken, taken_iso, taken_encoding = _pick_time(row, PHOTO_TAKEN_ALIASES)
+            updated_key, updated, updated_iso, updated_encoding = _pick_time(row, PHOTO_UPDATED_ALIASES)
             _sk, size = _pick(row, PHOTO_SIZE_ALIASES)
             _uk, uri = _pick(row, PHOTO_URI_ALIASES)
             _mk, mime = _pick(row, PHOTO_MIME_ALIASES)
