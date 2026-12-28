@@ -190,7 +190,7 @@ def _artifact_events(
                 "source": "artifacts",
                 "event_type": event_type,
                 "path": artifact_path,
-                "summary": _short(build_artifact_summary(artifact_type, artifact_path, context), MAX_SUMMARY_LENGTH)
+                "summary": _short(build_artifact_summary(artifact_type, artifact_path, context, timestamp_kind=detail_event["timestamp_kind"]), MAX_SUMMARY_LENGTH)
                 + (DATE_ONLY_NOTE if date_only else ""),
                 "details": event_details,
                 "record_key": listed[0] if listed else f"{artifact_path}|{identity}|{element_identity}",
@@ -276,7 +276,7 @@ def field_label(name: str, value: object) -> str:
     return f"{name}={value}" if value not in (None, "") else ""
 
 
-def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapping[str, object]) -> str:
+def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapping[str, object], *, timestamp_kind: object = "sent") -> str:
     if artifact_type == "macos-knowledgec-event":
         return " ".join(str(item) for item in ("KnowledgeC", context.get("stream"), context.get("bundle_id")) if item)
     if artifact_type == "macos-unified-log-event":
@@ -286,7 +286,8 @@ def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapp
     if artifact_type in {"email-message", "cloud-mail"}:
         people = " → ".join(str(item) for item in (context.get("from"), context.get("to")) if item)
         copy = " (Windows 검색 색인 사본)" if context.get("recovery_method") == "search-index" else ""
-        return f"메일 발송: {' · '.join(item for item in (str(context.get('subject') or '(제목 없음)'), people) if item)}{copy}"
+        action = {"sent": "메일 발송", "received": "메일 수신", "mailbox-item-created": "사서함 항목 생성"}.get(str(timestamp_kind), "메일")
+        return f"{action}: {' · '.join(item for item in (str(context.get('subject') or '(제목 없음)'), people) if item)}{copy}"
     if artifact_type == "cloud-sync-event" and context.get("operation_label"):
         what = context.get("item_path") or context.get("account") or ""
         return f"{context.get('client_label') or '클라우드 동기화'} {context['operation_label']}: {what}".rstrip(": ")
