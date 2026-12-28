@@ -136,7 +136,7 @@ The sample JSON uses a few placeholders so the examples stay stable across machi
   - `results`
 - Each result includes `comparison_id`, `status`, `timestamp`, `path`, `left_path`, `right_path`, `summary`, per-field differences, input descriptors, and a bounded unified text diff when both files are safe UTF-8 text under the configured byte cap.
 - With three or more input files, `options.mode` is `multi`, `inputs.baseline` is the first file, `inputs.items` lists every file, and `results[]` contains one pairwise comparison from the baseline to each remaining file.
-- `case` can bookmark `/results/<index>` rows from compare JSON, and `case-report` lists those reviewed rows in the processing record (`검토한 지표와 파일 비교`).
+- `case` can bookmark `/results/<index>` rows from compare JSON, and `case-report` lists only the submitted comparisons and indicators in the processing record (`검토한 지표와 파일 비교`).
 
 ### `docs`
 
