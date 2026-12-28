@@ -26,6 +26,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from .artifact_store import ArtifactIdAllocator, stable_artifact_id
 from .collector_errors import parser_error_reason_summary
 from .docs import write_result
 from .eventlog_channels import CHANNEL_COUNTS_KEY, EVENTLOG_KIND, ChannelCounter
@@ -36,6 +37,7 @@ from .files import (
 )
 from .hash_cache import invalidate_hash_cache_paths
 from .mediascan_engine import image_row_id
+from .zip_members import ARCHIVED_SOURCE_SEPARATOR
 
 __all__ = [
     "EVIDENCE_DELTA_MANIFEST_NAME",
@@ -43,6 +45,7 @@ __all__ = [
     "EVIDENCE_DELTA_SCOPE_DIR_NAME",
     "EVIDENCE_DELTA_SCOPE_MANIFEST_NAME",
     "EvidenceDeltaContext",
+    "NeedsSourceTree",
     "artifact_record_relative_path",
     "build_evidence_delta",
     "build_evidence_delta_manifest",
@@ -404,6 +407,13 @@ def artifact_record_relative_path(row: object, source_root: Path) -> str | None:
         details_source,
         record_source.get("source_path") if isinstance(record_source, Mapping) else None,
     ):
+        # Do not resolve member names (including "..") against the host filesystem.
+        if value and ARCHIVED_SOURCE_SEPARATOR in str(value):
+            path = Path(str(value))
+            if not path.is_absolute():
+                return path.as_posix()
+            if path.is_relative_to(source_root):
+                return path.relative_to(source_root).as_posix()
         relative = _relative_to_root(value, source_root)
         if relative:
             return relative
@@ -443,6 +453,33 @@ def rewrite_scoped_paths(
     return value
 
 
+class NeedsSourceTree(Exception):
+    """A row depends on more than one file or has no unique file in the fingerprint."""
+
+
+def _artifact_owner(row: Mapping[str, object], delta: EvidenceDeltaContext, *, previous: bool) -> str | None:
+    relative = artifact_record_relative_path(row, delta.source_root)
+    if relative is None:
+        return None
+    # A literal "::" can also occur in a file name. Only a unique match in
+    # the corresponding snapshot proves which file owns a nested item.
+    exclusive = delta.removed if previous else delta.added
+    owner = None
+    candidate = relative
+    while candidate:
+        if candidate in delta.unchanged or candidate in delta.changed or candidate in exclusive:
+            if owner is not None:
+                raise NeedsSourceTree("안쪽 경로와 일치하는 원본 파일이 여러 개여서 전체 경로에서 다시 수집했습니다.")
+            owner = candidate
+        candidate = candidate.rpartition(ARCHIVED_SOURCE_SEPARATOR)[0]
+    # Sessions, summaries and directory inventories cannot be reconstructed
+    # by concatenating rows from two partial trees. A backup manifest also
+    # describes its siblings, including files absent from the changed scope.
+    if owner is None or row.get("artifact_type") == "ios-backup-source":
+        raise NeedsSourceTree("한 파일에 귀속할 수 없는 행이 있어 원본 폴더에서 다시 수집했습니다.")
+    return owner
+
+
 def _reuse_decision(relative: str | None, delta: EvidenceDeltaContext) -> str:
     if relative is None:
         return "recollected-in-delta-scope"
@@ -468,7 +505,7 @@ def merge_delta_artifact_payload(
     unbound_previous: list[Mapping[str, object]] = []
     previous_rows = previous.get("artifacts") if isinstance(previous.get("artifacts"), list) else []
     for row in previous_rows:
-        relative = artifact_record_relative_path(row, source_root)
+        relative = _artifact_owner(row, delta, previous=True)
         if relative is None:
             if isinstance(row, Mapping):
                 unbound_previous.append(row)
@@ -488,6 +525,8 @@ def merge_delta_artifact_payload(
         if isinstance(delta_payload, Mapping) and isinstance(delta_payload.get("artifacts"), list)
         else []
     )
+    allocator = ArtifactIdAllocator()
+    media_ids: dict[str, str] = {}
     for row in delta_rows:
         if not isinstance(row, Mapping):
             kept.append(row)
@@ -495,7 +534,15 @@ def merge_delta_artifact_payload(
         merged_row = dict(
             rewrite_scoped_paths(dict(row), scope_root=scope_root, source_root=source_root)
         )
-        relative = artifact_record_relative_path(merged_row, source_root)
+        relative = _artifact_owner(merged_row, delta, previous=False)
+        # The source path is part of the content ID. A scope path must not
+        # survive even as a digest (and image receipts are keyed by that ID).
+        record = merged_row.get("artifact_record")
+        if isinstance(record, dict):
+            original = image_row_id(merged_row)
+            record["artifact_id"] = stable_artifact_id(record, details=merged_row.get("details"), allocator=allocator)
+            if original:
+                media_ids[record["artifact_id"]] = original
         if relative is None:
             delta_unbound_types.add(str(merged_row.get("artifact_type") or ""))
         merged_row["incremental_reuse"] = {"decision": _reuse_decision(relative, delta)}
@@ -516,11 +563,11 @@ def merge_delta_artifact_payload(
 
     merged = dict(delta_payload) if isinstance(delta_payload, Mapping) else dict(previous)
     if merged.get("kind") == "media-image":
-        # WHY: Artifact IDs survive delta-scope path translation; retain only producers of emitted rows.
+        # Retain only producers of emitted rows, under the final IDs.
         references = {**previous.get("media_scan_builds", {}), **(delta_payload or {}).get("media_scan_builds", {})}
         merged["media_scan_builds"] = {
-            row_id: references[row_id] for row in kept
-            if isinstance(row, Mapping) and (row_id := image_row_id(row)) in references
+            row_id: references[media_ids.get(row_id, row_id)] for row in kept
+            if isinstance(row, Mapping) and (row_id := image_row_id(row)) and media_ids.get(row_id, row_id) in references
         }
     merged["artifacts"] = kept
     merged["root"] = str(source_root)

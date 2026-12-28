@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import json
 import os
+import plistlib
+import sqlite3
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -16,6 +19,7 @@ from rapidtriage.core.incremental import (
     build_evidence_delta,
 )
 from rapidtriage.core.run.parser_versions import parser_versions
+from tests.pst_builder import PstBuilder, mail
 from tests.test_d14_artefacts import build_wal_only_history
 from tests.windows_artifact_fixtures import build_windows_artifact_fixture
 
@@ -124,6 +128,73 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
         self.assertTrue(delta["usable"])
         self.assertEqual(delta["changed"], ["big.bin"])
         self.assertEqual(delta["unchanged_paths"], [])
+
+    def test_resume_and_fresh_rows_match_by_kind_including_members_and_aggregates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            root, out = base / "source", base / "output"
+            root.mkdir()
+            build_windows_artifact_fixture(root)
+            app = root / "Users/alice/AppData/Roaming/Slack"
+            app.mkdir(parents=True)
+            (app / "sample.txt").write_text("fixture", encoding="utf-8")
+            backup = root / "backup"
+            backup.mkdir()
+            with sqlite3.connect(backup / "Manifest.db") as db:
+                db.execute("CREATE TABLE Files(fileID TEXT, domain TEXT, relativePath TEXT, flags INTEGER)")
+                db.execute("INSERT INTO Files VALUES ('abc', 'HomeDomain', 'Documents/note.txt', 1)")
+            info = backup / "Info.plist"
+            info.write_bytes(plistlib.dumps({"Device Name": "Fixture"}))
+            builder = PstBuilder()
+            inbox = builder.folder("Inbox")
+            for i in range(15):
+                builder.message(inbox, mail(f"Fixture {i}"))
+            pst = root / "o.pst"
+            pst.write_bytes(builder.build())
+            archive = root / "mail.zip"
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr("inner/a.eml", b"Subject: Sample\r\nFrom: a@example.test\r\n\r\nBody")
+                z.writestr("inbox.pst", pst.read_bytes())
+
+            def collect(output, resume=False):
+                run_module.run_triage_mode(root, mode="fraud", output_dir=output, case_db=False, resume=resume)
+                kinds = {}
+                for path in (output / "artifacts").glob("rapidtriage-artifacts-*.json"):
+                    payload = json.loads(path.read_bytes())
+                    rows = list(iter_payload_records(payload, payload_path=path, expand=True))
+                    for row in rows:
+                        row.pop("incremental_reuse", None)
+                    kinds[payload["kind"]] = rows
+                return kinds
+
+            note = root / "a.txt"
+            note.write_bytes(b"initial")
+            initial = collect(out)
+            types = {r["artifact_type"] for rows in initial.values() for r in rows}
+            self.assertTrue({"eventlog-logon-session", "eventlog-summary", "registry-summary", "windows-user-profile",
+                             "chat-app-inventory", "ios-backup-source", "ios-backup-file"} <= types)
+            messages = [r["path"] for r in initial["email"] if r["artifact_type"] == "email-message"]
+            self.assertEqual(sum(p.startswith(f"{pst}::") for p in messages), 15)
+            self.assertEqual(sum(p.startswith(f"{archive}::inbox.pst::") for p in messages), 15)
+            self.assertIn(f"{archive}::inner/a.eml", messages)
+            note.write_bytes(b"changed")
+            for step in ("unrelated", "changed", "removed"):
+                if step == "changed":
+                    builder.message(inbox, mail("New"))
+                    pst.write_bytes(builder.build())
+                    info.write_bytes(plistlib.dumps({"Device Name": "Updated"}))
+                if step == "removed":
+                    archive.unlink()
+                resumed = collect(out, resume=True)
+                fresh = collect(base / step)
+                self.assertEqual(set(resumed), set(fresh))
+                for kind in fresh:
+                    with self.subTest(step=step, kind=kind):
+                        self.assertEqual(resumed[kind], fresh[kind])
+                if step == "unrelated":
+                    email = json.loads((out / "artifacts/rapidtriage-artifacts-email.json").read_bytes())
+                    self.assertEqual(email["incremental_delta"]["reused_record_count"], len(initial["email"]))
+                    self.assertEqual(email["incremental_delta"]["dropped_record_count"], 0)
 
     def test_resume_refreshes_visits_when_only_the_history_wal_changes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -402,13 +473,15 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             )
             changed_file.write_text("invoice evidence v2 changed", encoding="utf-8")
 
-            collected_roots: list[str] = []
+            collected_roots: dict[str, set[str]] = {}
             scope_files: set[str] = set()
             evidence_links: set[int] = set()
             original = run_module.artifact_collection.timed_artifact_collection
 
             def spy(input_root, *, kind, rule_set, **kwargs):
-                collected_roots.append(str(input_root.root_path))
+                collected_roots.setdefault(str(input_root.root_path), set()).add(kind)
+                if input_root.root_path == root.resolve():
+                    return original(input_root, kind=kind, rule_set=rule_set, **kwargs)
                 scope = Path(input_root.root_path)
                 scope_files.update(str(path.relative_to(scope)) for path in scope.rglob("*") if path.is_file())
                 evidence_links.add(changed_file.stat().st_nlink)
@@ -452,10 +525,11 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             self.assertFalse(scope_root.exists())
             self.assertEqual(evidence_links, {1}, "the evidence file is copied into the scope, never hard-linked")
 
-            # Every artifact collection ran against the one-file delta scope,
-            # so only the changed file was reprocessed.
-            self.assertTrue(collected_roots)
-            self.assertEqual(set(collected_roots), {str(scope_root)})
+            # Only providers with directory-wide rows need the whole tree.
+            full = {"browser", "eventlog", "windows-registry", "windows-os-account", "windows-execution",
+                    "windows-search-index", "synthetic-media"}
+            self.assertEqual(set(collected_roots), {str(scope_root), str(root.resolve())})
+            self.assertEqual(collected_roots[str(root.resolve())], full)
 
             checkpoints = json.loads(
                 (output_dir / "rapidtriage-run-checkpoints.json").read_text(encoding="utf-8")
@@ -466,11 +540,10 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
                 if item["stage"].startswith("artifacts-")
             }
             self.assertTrue(artifact_rows)
-            self.assertTrue(all(item["delta_merged"] for item in artifact_rows.values()))
-            self.assertEqual(
-                {item["status"] for item in artifact_rows.values()},
-                {"delta-merged"},
-            )
+            for stage, item in artifact_rows.items():
+                merged = stage.removeprefix("artifacts-") not in full
+                self.assertEqual(item["delta_merged"], merged, stage)
+                self.assertEqual(item["status"], "delta-merged" if merged else "completed", stage)
             files_checkpoint = next(
                 item for item in checkpoints["checkpoints"] if item["stage"] == "files"
             )
