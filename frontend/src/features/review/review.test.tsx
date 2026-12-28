@@ -402,6 +402,22 @@ describe("같은 해시 행에 태그 전파", () => {
     expect(propagateReason("r1", [])).toBe(NO_PROPAGATE_ROW);
   });
 
+  it("propagates each tag from the rows carrying that tag only", async () => {
+    const { calls } = mockFetch(
+      caseRoutes([...SYSTEM, tag({ id: 40, name: "사진" }), tag({ id: 41, name: "문서" })], {
+        "POST /api/case-db/review-batch": PROPAGATED,
+      }),
+    );
+    const rows = ["사진", "문서"].map((name, i) =>
+      makeRow(makeRef("files", `/candidates/${i}`), { title: name, tags: [name] }),
+    );
+    await propagateTagsByHash("r1", rows);
+    expect(batches(calls)).toMatchObject([
+      { tag_ids: [40], targets: [{ locator: "/candidates/0" }] },
+      { tag_ids: [41], targets: [{ locator: "/candidates/1" }] },
+    ]);
+  });
+
   it("surfaces the server's Korean refusal above the cap", async () => {
     mockFetch(
       caseRoutes([...SYSTEM, tag({ id: 40, name: "같은 사진" })], {

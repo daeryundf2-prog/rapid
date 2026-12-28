@@ -113,19 +113,36 @@ export async function propagateTagsByHash(
   const chosen = names.map((name) => byName.get(name.toLocaleLowerCase())).filter((tag) => tag !== undefined);
   if (chosen.length === 0) throw new Error(NO_TAGS_TO_PROPAGATE);
   const handle = await tagHandle(runId);
-  const targets = rows.map(reviewTargetOf).filter((target) => target !== null);
-  const result = await postTagBatch(handle, runId, targets, {
-    tag_ids: chosen.map((tag) => tag.id),
-    propagate_by_hash: true,
-    reviewer: currentReviewer(),
-  });
-  rememberWrite(runId, { marks: result.marks });
-  notifyReviewApplied(runId);
-  currentRowSource()?.refetch?.();
-  const label = chosen.map((tag) => `'${tag.name}'`).join(", ");
-  const hashless = result.propagation?.hashless_targets ?? 0;
-  const tail = hashless ? ` (해시가 없는 행 ${hashless.toLocaleString("ko-KR")}건은 그 행에만 적용)` : "";
-  return `같은 해시 행 ${result.applied_count.toLocaleString("ko-KR")}건에 태그 ${label}을(를) 전파했습니다${tail}`;
+  const notices: string[] = [];
+  try {
+    for (const tag of chosen) {
+      const sources = rows.filter((row) =>
+        row.tags.some((name) => name.toLocaleLowerCase() === tag.name.toLocaleLowerCase()),
+      );
+      if (!sources.length) throw new Error(NO_TAGS_TO_PROPAGATE);
+      const targets = sources.map(reviewTargetOf).filter((target) => target !== null);
+      const result = await postTagBatch(handle, runId, targets, {
+        tag_ids: [tag.id],
+        propagate_by_hash: true,
+        reviewer: currentReviewer(),
+      });
+      rememberWrite(runId, { marks: result.marks });
+      const hashless = result.propagation?.hashless_targets ?? 0;
+      const tail = hashless ? ` (해시가 없는 행 ${hashless.toLocaleString("ko-KR")}건은 그 행에만 적용)` : "";
+      notices.push(
+        `같은 해시 행 ${result.applied_count.toLocaleString("ko-KR")}건에 태그 '${tag.name}'을(를) 전파했습니다${tail}`,
+      );
+    }
+  } catch (error) {
+    if (notices.length) throw new Error(`${notices.join(" ")} 나머지 전파 실패 ${String(error)}`);
+    throw error;
+  } finally {
+    if (notices.length) {
+      notifyReviewApplied(runId);
+      currentRowSource()?.refetch?.();
+    }
+  }
+  return notices.join(" ");
 }
 
 /** Run, then say the result once (polite region) and show it in the status notice. */
