@@ -236,7 +236,9 @@ class _ArtifactStage:
             if self.delta.scope_file_count:
                 queue.append(item)
             else:
-                # Removal-only delta: no scope files to recollect.
+                # Removal-only merges bypass the worker queue and need its plan check too.
+                if self.progress is not None and not self.progress.task_should_run(item.kind):
+                    continue
                 self._merge_delta(item, None, started_at=None, completed_at=None, duration_ms=0)
         if self.progress is not None:
             queue.sort(key=lambda item: self.progress.task_order(item.kind))
