@@ -23,7 +23,7 @@ from .extraction import (
     collect_indicators_from_text,
 )
 from .field_policy import INDICATOR_SCANNED_OUTPUTS
-from .row_walk import iter_scalar_contexts
+from .row_walk import MAX_SCALAR_LENGTH, iter_scalar_contexts
 from .scanner_hits import (
     build_ioc_scanner_manifest,
     collect_ioc_scanner_hits_from_payload,
@@ -176,7 +176,8 @@ def build_indicator_summary(
             "severity_counts": dict(Counter(str(item.get("severity") or "") for item in indicators)),
             "rejected_token_counts": dict(sorted(rejections.items())),
             "scanned_outputs": sorted(source_counts),
-            "complete": not errors,
+            "complete": not errors and not rejections["field:too-long"],
+            "max_scalar_length": MAX_SCALAR_LENGTH,
             "output_errors": errors,
             "field_policy": INDICATOR_FIELD_POLICY_NOTE,
             "rule_count": rule_set.rule_count if rule_set else 0,
@@ -271,7 +272,7 @@ def _scan_output(
         source=source,
         max_sources_per_hit=max_sources_per_indicator,
     )
-    for pointer, value, context in iter_scalar_contexts(payload, wanted=may_hold_indicator if batch is None else None):
+    for pointer, value, context in iter_scalar_contexts(payload, wanted=may_hold_indicator if batch is None else None, rejections=rejections):
         collect_indicators_from_text(
             value,
             accumulator,

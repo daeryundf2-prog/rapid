@@ -182,3 +182,23 @@ class OutputTests(unittest.TestCase):
         summary = self.indicators()["summary"]
         self.assertFalse(summary["complete"])
         self.assertEqual({e["output"] for e in summary["output_errors"]}, set(self.outputs))
+
+    def test_url_chain_and_exclusions_across_readers(self):
+        import json
+
+        chain = ["https://start.test/", "https://end.test/file"]
+        rows = [
+            dict(artifact_type="browser-download", details=dict(url_chain=chain, source_url=chain[0])),
+            dict(artifact_type="registry-key-tree-node", details=dict(name="https://skip.test/")),
+            dict(artifact_type="chat-message", details=dict(message_text="x" * 4100)),
+        ]
+        self.save("artifacts_test", artifacts=rows)
+        records = self.run / "rows.jsonl"
+        records.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        results = [self.indicators(), self.indicators(streamed_outputs=["artifacts_test"])]
+        self.save("artifacts_test", records_path=str(records), record_count=len(rows))
+        for result in [*results, self.indicators()]:
+            urls = {i["value"]: i["count"] for i in result["indicators"] if i["type"] == "url"}
+            self.assertEqual(urls, dict.fromkeys(chain, 1))
+            self.assertFalse(result["summary"]["complete"])
+            self.assertEqual(result["summary"]["rejected_token_counts"]["field:too-long"], 1)

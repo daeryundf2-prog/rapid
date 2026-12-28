@@ -83,7 +83,7 @@ def collect_indicators_from_artifact_records(
     head = {key: value for key, value in payload.items() if key != "artifacts"}
     wanted = may_hold_indicator if batch is None else None
     nested_hits = list(iter_ioc_hit_contexts(head, pointer="", include_root=False))
-    for pointer, value, context in iter_scalar_contexts(head, wanted=wanted):
+    for pointer, value, context in iter_scalar_contexts(head, wanted=wanted, rejections=rejections):
         collect_indicators_from_text(
             value,
             accumulator,
@@ -103,7 +103,7 @@ def collect_indicators_from_artifact_records(
         if rows_hold_hits:
             nested_hits.extend(iter_ioc_hit_contexts(row, pointer=row_pointer, include_root=False))
         scalars = 0
-        for pointer, value, context in iter_scalar_contexts(row, row_pointer, wanted=wanted):
+        for pointer, value, context in iter_scalar_contexts(row, row_pointer, wanted=wanted, rejections=rejections):
             scalars += 1
             collect_indicators_from_text(
                 value,
@@ -292,7 +292,7 @@ def collect_indicators_from_stream(
 
     Performs a single ``json_stream`` walk so each array item or object
     member is materialized one at a time. Scalar coverage matches
-    ``iter_scalar_contexts`` — only mapping members are yielded — but the
+    ``iter_scalar_contexts`` — one evidence row at a time — but the
     per-object emit order differs (siblings are buffered so their context
     is complete), which can change which capped sources are recorded. The
     nested-before-root ``ioc_hits`` fallback matches
@@ -301,7 +301,7 @@ def collect_indicators_from_stream(
     pending_root_hits: list[tuple[str, Mapping[str, object], dict[str, str]]] = []
     nested_hit_seen = False
     with open_json(path) as root:
-        for event in _iter_stream_events(root, pointer=""):
+        for event in _iter_stream_events(root, pointer="", rejections=rejections):
             kind = event[0]
             if kind == "scalar":
                 _, pointer, text, context = event
@@ -342,6 +342,7 @@ def collect_indicators_from_stream(
 def _iter_stream_events(
     node: object,
     pointer: str,
+    rejections: Counter[str] | None,
 ) -> Iterable[tuple]:
     """Yield ``("scalar"|"ioc"|"ioc_root", pointer, payload, context)``.
 
@@ -353,7 +354,19 @@ def _iter_stream_events(
         return
     if isinstance(node, LazyArray):
         for index, item in enumerate(node.items(lazy=True)):
-            yield from _iter_stream_events(item, f"{pointer}/{index}")
+            row_pointer = f"{pointer}/{index}"
+            if pointer == "/providers":
+                yield from _iter_stream_events(item, row_pointer, rejections)
+                continue
+            # Materialize one row, never the whole array. Fields can precede
+            # artifact_type or source_url, so a decision needs the entire row.
+            row = item.materialize()
+            if isinstance(row, Mapping) and str(row.get("artifact_type") or "") in INDICATOR_EXCLUDED_ARTIFACT_TYPES:
+                continue
+            for entry in iter_scalar_contexts(row, row_pointer, rejections=rejections):
+                yield "scalar", *entry
+            for hit in iter_ioc_hit_contexts(row, pointer=row_pointer, include_root=False):
+                yield "ioc", *hit
         return
     if not isinstance(node, LazyObject):
         return
@@ -379,13 +392,15 @@ def _iter_stream_events(
             # Lazy containers must be consumed while the parent members()
             # cursor is positioned on them — deferring past the loop leaves
             # the reader beyond the child's bytes.
-            yield from _iter_stream_events(child, f"{pointer}/{escape_pointer(str(key))}")
+            yield from _iter_stream_events(child, f"{pointer}/{escape_pointer(str(key))}", rejections)
     context = context_from_mapping(scalars)
     for key in scalar_order:
         item = scalars[key]
         if item is None:
             continue
         text = str(item)
+        if len(text) > MAX_SCALAR_LENGTH and rejections is not None:
+            rejections["field:too-long"] += 1
         if text and len(text) <= MAX_SCALAR_LENGTH:
             yield "scalar", f"{pointer}/{escape_pointer(str(key))}", text, context
     tag = "ioc_root" if not pointer else "ioc"

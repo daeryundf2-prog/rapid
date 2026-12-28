@@ -183,6 +183,16 @@
         "rejected_token_counts": {
           "type": "object"
         },
+        "complete": {"type": "boolean"},
+        "max_scalar_length": {"type": "integer"},
+        "output_errors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["output", "path", "reason"],
+            "additionalProperties": {"type": "string"}
+          }
+        },
         "scanned_outputs": {
           "type": "array"
         },

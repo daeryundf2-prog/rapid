@@ -126,7 +126,8 @@ impl Walker<'_> {
                         .extend_from_slice(format!("/{index}").as_bytes());
                     self.array(nested)?;
                 }
-                // `iter_scalar_contexts` ignores list scalars.
+                // Python handles evidence strings, their array pointers and copied URL aliases.
+                Value::Str(_) => return Err(()),
                 _ => {}
             }
             self.pointer.truncate(depth);
@@ -142,7 +143,7 @@ impl Walker<'_> {
     ) -> Result<(), ()> {
         let tag = if text.is_ascii() {
             if text.len() > self.policy.max_scalar {
-                return Ok(());
+                return Err(());
             }
             self.scalars += 1;
             self.spans.clear();
@@ -153,7 +154,7 @@ impl Walker<'_> {
             HIT
         } else {
             if characters(text) > self.policy.max_scalar {
-                return Ok(());
+                return Err(());
             }
             // Unicode classes and offsets stay with Python's regexes,
             // unless no candidate of any family can occur.
