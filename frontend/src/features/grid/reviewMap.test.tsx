@@ -11,7 +11,7 @@ import {
 } from "../review/markVersions";
 import { COLLECTIONS } from "./columns";
 import { DataGrid } from "./DataGrid";
-import { reviewLocatorTarget, reviewTargetOf } from "./reviewActions";
+import { applyNote, reviewLocatorTarget, reviewTargetOf } from "./reviewActions";
 import {
   buildReviewMap,
   invalidateReviewQueries,
@@ -304,4 +304,22 @@ it("links a document result to both visible and hidden candidate versions", () =
   expect(overlayReview(result, buildReviewMap([], true, [m])).fields.markVersion).toBe(3);
   rememberReviewMarks("aliases", [m], false);
   expect(currentVersion("aliases", { locator: "docs||/results/0" })).toBe(3);
+});
+
+it("does not infer absence or allow an unchecked note beyond the mark limit", async () => {
+  const calls = installFetch({
+    "/review-map": () => jsonResponse({ marks: [], truncated: true }),
+    "/case-db/ensure": () => jsonResponse({ database: "test", case_id: "test" }),
+    "/review-batch": () => jsonResponse({}),
+  });
+  const { wrapper } = queryWrapper();
+  const { result } = renderHook(() => useReviewMap("cut"), { wrapper });
+  await waitFor(() => expect(result.current.error?.message).toContain("한도"));
+  const row = overlayReview(
+    COLLECTIONS.files.mapRow({ path: "x" }, 0, { ref: { id: "files" } }),
+    result.current.map,
+  );
+  expect(row.fields.reviewUnknown).toBe(true);
+  await applyNote("cut", [row], "first");
+  expect(calls.at(-1)?.body).toMatchObject({ targets: [{ expected_version: 0 }] });
 });

@@ -201,3 +201,37 @@ describe("conflict prompt (P3-4)", () => {
     expect(dialog.textContent).toContain("내 메모는 입력 창에 그대로 남습니다");
   });
 });
+
+it("loads an omitted note and pins the same history version when editing", async () => {
+  cleanup();
+  const unseen = makeRow(makeRef("docs", "/results/3"), { title: "hidden.txt" }, { reviewUnknown: true });
+  const entries = [
+    {
+      version: 9,
+      changed_at: "2026-01-01T00:00:00Z",
+      author: "test",
+      changed_fields: ["status"],
+      note_after: "latest",
+      tags_before: [],
+      tags_after: [],
+      status_before: "",
+      status_after: "relevant",
+    },
+  ];
+  const calls = installFetch({
+    "/review-history": () => jsonResponse({ entries }),
+    "/case-db/ensure": () => jsonResponse({ database: "fake", case_id: "synthetic" }),
+    "/review-batch": () => jsonResponse({}),
+  });
+  const view = renderWithClient(<NotePanel target={{ runId: "omitted", row: unseen }} onClose={() => {}} />);
+  const edit = await view.findByDisplayValue("latest");
+  fireEvent.change(edit, { target: { value: "latest + review" } });
+  fireEvent.click(view.getByTestId("note-save"));
+  await waitFor(() =>
+    expect(calls.find((c) => c.url.includes("review-batch"))?.body).toMatchObject({
+      note: "latest + review",
+      targets: [{ collection: "docs", locator: "/results/3", expected_version: 9 }],
+    }),
+  );
+  view.unmount();
+});

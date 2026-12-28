@@ -85,6 +85,7 @@ export class ReviewConflictError extends Error {
  */
 export function pinExpected(runId: string, rows: readonly GridRow[]): ExpectedVersions {
   return rows.map((row) => {
+    if (row.fields.reviewUnknown) return undefined;
     if (typeof row.fields.markVersion === "number") return row.fields.markVersion;
     const target = reviewTargetOf(row);
     return target ? currentVersion(runId, markAddress(target)) : undefined;
@@ -291,7 +292,10 @@ async function writeBody(
      */
     const authored: ReviewMarkBody = { ...mark, reviewer: currentReviewer() };
     const checked = (targets as ReviewBatchTarget[]).map((target, index) => {
-      const version = resolvePin(runId, markAddress(target), pins[index]);
+      // An unseen note must conflict with any existing version, even in a batch.
+      const pin = pins[index];
+      const version =
+        mark.note !== undefined && pin === undefined ? 0 : resolvePin(runId, markAddress(target), pin);
       const undone = undoOf?.[index];
       const sent = version === undefined ? target : { ...target, expected_version: version };
       return undone === undefined ? sent : { ...sent, undo_of_version: undone };

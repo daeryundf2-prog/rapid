@@ -17,6 +17,7 @@ import {
   partitionFilters,
   TEXT_SERVER_COLLECTIONS,
 } from "../filters/filterModel";
+import { needsReview } from "../filters/filterModel/rowMatch";
 import { useFilterStore } from "../filters/filterStore";
 import { useSearchTotal } from "../search/counts";
 import { categoryLabel } from "../tree/categories";
@@ -465,7 +466,11 @@ export function useCollectionQuery(
     (firstData?.backend === "index" ? firstData.total : null) ??
     confirmed ??
     (currentPages.some((page) => page?.truncated) ? null : serverTotal);
-  const reviewLimited = currentPages.some((page) => page?.reviewMarksTruncated);
+  const reviewLimited =
+    currentPages.some((page) => page?.reviewMarksTruncated) ||
+    (REVIEW_OVERLAY_COLLECTIONS.has(def.id) &&
+      needsReview(clientFilters) &&
+      (!reviewMap || !!reviewMapError));
   const serverCount = resolveGridCount(pageTotal, serverTotal, searchCount, reviewLimited);
   const result = clientFiltering
     ? filteredCount(serverCount, unfilteredRows.length, loadedRows.length)

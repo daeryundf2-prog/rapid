@@ -59,6 +59,15 @@ export function rowMatchesFilters(row: GridRow, filters: FilterState, tz = "utc"
   return rowMatchesConditions(row, filters, tz);
 }
 
+export function needsReview(filters: FilterState): boolean {
+  return (
+    filters.notes ||
+    filters.tags.length > 0 ||
+    filters.statuses.length > 0 ||
+    filters.columns.some(({ col }) => ["review", "note", "tags", "report"].includes(col))
+  );
+}
+
 export function applyClientFilters(rows: GridRow[], filters: FilterState, tz = "utc"): GridRow[] {
   return hasActiveFilters(filters) ? rows.filter((row) => rowMatchesFilters(row, filters, tz)) : rows;
 }

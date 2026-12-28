@@ -124,12 +124,19 @@ export function NotePanel({ target, onClose }: { target: NotePanelTarget; onClos
   const lastNote = entries.find(
     (entry) => entry.changed_fields.includes("note") && (entry.note_before || entry.note_after),
   );
-  const current = typeof row.fields.note === "string" ? row.fields.note : (lastNote?.note_after ?? "");
+  const unknown = row.fields.reviewUnknown === true;
+  const latest = entries[0];
+  const pending = unknown && (!history.data || history.isFetching || !!history.error);
+  const current = unknown
+    ? (latest?.note_after ?? "")
+    : typeof row.fields.note === "string"
+      ? row.fields.note
+      : (lastNote?.note_after ?? "");
   const [draft, setDraft] = useState<string | null>(null);
   const text = draft ?? current;
   // The mark version this panel shows, pinned when it opened (P1-1): a background review-map reload
   // must not make another examiner's newer note the one this save expects.
-  const [pin] = useState(() => pinExpected(runId, [row]));
+  const [pin, setPin] = useState(() => pinExpected(runId, [row]));
   const [author, setAuthor] = useState(() =>
     currentReviewer() === DEFAULT_REVIEWER ? "" : currentReviewer(),
   );
@@ -164,15 +171,17 @@ export function NotePanel({ target, onClose }: { target: NotePanelTarget; onClos
     }
   };
 
-  const reason = !locator
-    ? "출처 위치를 알 수 없는 행에는 메모를 남길 수 없습니다"
-    : !text.trim()
-      ? "메모 내용을 입력하세요"
-      : text.trim() === current.trim()
-        ? "바뀐 내용이 없습니다"
-        : busy
-          ? "저장하는 중입니다"
-          : undefined;
+  const reason = pending
+    ? "기존 메모와 버전을 확인한 뒤 편집할 수 있습니다"
+    : !locator
+      ? "출처 위치를 알 수 없는 행에는 메모를 남길 수 없습니다"
+      : !text.trim()
+        ? "메모 내용을 입력하세요"
+        : text.trim() === current.trim()
+          ? "바뀐 내용이 없습니다"
+          : busy
+            ? "저장하는 중입니다"
+            : undefined;
 
   return (
     <Modal
@@ -213,7 +222,16 @@ export function NotePanel({ target, onClose }: { target: NotePanelTarget; onClos
           </div>
           <div className="case-field">
             <label htmlFor={noteId}>메모</label>
-            <textarea id={noteId} rows={3} value={text} onChange={(event) => setDraft(event.target.value)} />
+            <textarea
+              id={noteId}
+              rows={3}
+              value={text}
+              disabled={pending}
+              onChange={(event) => {
+                if (unknown && draft === null) setPin([latest?.version ?? 0]);
+                setDraft(event.target.value);
+              }}
+            />
           </div>
           {error ? <ErrorText key={error}>메모 저장 실패: {error}</ErrorText> : null}
           <div className="case-actions">

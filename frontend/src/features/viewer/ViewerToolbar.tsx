@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { announce, DisabledReason } from "../../a11y";
+import { getReviewHistory } from "../../api/reviewTools";
 import { KeyCap } from "../../commands/CommandButton";
 import { getCommand, runCommand } from "../../commands/registry";
 import { CLEAR_VERDICT_COMMAND } from "../../commands/review";
@@ -18,12 +19,13 @@ import {
   type ExpectedVersions,
   pinExpected,
   ReviewConflictError,
+  reviewTargetOf,
   storeNotice,
   unmarkActionOf,
 } from "../grid/reviewActions";
 import { getSessionNote, noteKey, setSessionNote } from "../grid/sessionNotes";
 import { useJudgeCursor } from "../review/judgeCursor";
-import { useViewerRowContext, useViewerTarget } from "./adapter";
+import { getViewerTarget, useViewerRowContext, useViewerTarget } from "./adapter";
 import { VIEWER_COMMAND_IDS } from "./commands";
 import { pivotItems, propagationItems, reviewToolItems } from "./menuItems";
 import { NoteForm } from "./NoteForm";
@@ -121,9 +123,21 @@ export function ViewerToolbar({
 
   const noteRow = (): GridRow | null => (target ? (row ?? targetAsGridRow(target)) : null);
 
-  const openNote = () => {
+  const openNote = async () => {
     const current = noteRow();
     if (!target || !current) return;
+    if (current.fields.reviewUnknown) {
+      const address = reviewTargetOf(current);
+      if (!address) return;
+      try {
+        const latest = (await getReviewHistory(target.runId, address)).entries[0];
+        if (getViewerTarget() === target)
+          setNoteForm({ pin: [latest?.version ?? 0], initial: latest?.note_after ?? "" });
+      } catch {
+        announce("기존 메모와 버전을 확인하지 못해 편집을 열 수 없습니다.", { politeness: "assertive" });
+      }
+      return;
+    }
     const note = getSessionNote(key) ?? (typeof current.fields.note === "string" ? current.fields.note : "");
     setNoteForm({ pin: pinExpected(target.runId, [current]), initial: note });
   };

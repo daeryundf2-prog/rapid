@@ -31,6 +31,8 @@ export const OUTPUTS_CHANGED_NOTICE =
 export const reviewMapKey = (runId: string | null) => ["review-map", runId] as const;
 
 /** Maps that list every mark of the run (not truncated): a row without one there has no mark. */
+const limitWarning = new Error("검토 목록의 조회 한도를 넘어 일부 표시와 메모만 확인했습니다.");
+const limitedMaps = new WeakSet<ReviewMap>();
 const completeMaps = new WeakSet<ReviewMap>();
 /** Per map: version tokens of the marks the board leaves out (cleared / assignment-only), by key. */
 const hiddenVersions = new WeakMap<ReviewMap, ReadonlyMap<string, number>>();
@@ -82,6 +84,8 @@ export function overlayReview(row: GridRow, map: ReviewMap | undefined): GridRow
   if (!mark) {
     const hidden = key ? hiddenVersions.get(map)?.get(key) : undefined;
     const version = hidden ?? (key && completeMaps.has(map) ? 0 : undefined);
+    if (key && version === undefined && limitedMaps.has(map))
+      return { ...row, fields: { ...row.fields, reviewUnknown: true } };
     return version !== undefined && row.fields.markVersion !== version
       ? { ...row, fields: { ...row.fields, markVersion: version } }
       : row;
@@ -140,6 +144,7 @@ export function useReviewMap(runId: string | null, enabled = true): ReviewMapSta
       const complete = payload.truncated !== true && payload.hidden_truncated !== true;
       rememberReviewMarks(runId as string, [...marks, ...hidden], !complete, since);
       const map = buildReviewMap(marks, complete, hidden);
+      if (!complete) limitedMaps.add(map);
       if (overtaken) {
         overtakenMaps.add(map);
         unreadVerdicts.add(map);
@@ -162,7 +167,7 @@ export function useReviewMap(runId: string | null, enabled = true): ReviewMapSta
     query.error instanceof Error ? query.error : query.error ? new Error(String(query.error)) : null;
   return {
     map,
-    error,
+    error: error ?? (map && limitedMaps.has(map) ? limitWarning : null),
     refetch: () => {
       void query.refetch();
     },
