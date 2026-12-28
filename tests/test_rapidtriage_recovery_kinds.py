@@ -582,6 +582,28 @@ class FilesystemRecoveryTests(unittest.TestCase):
 
         self.assertEqual(self.emptied({}, sleuth_kit, prepare=with_a_live_file)["$IAAAAAA"]["recycle_body_status"], "present")
 
+    def test_recovered_member_is_not_also_an_unrelated_body(self) -> None:
+        files = {"10-$IFOLDER": index_file(r"C:\folder", 0), "11-$IAAAAAA.txt": index_file(r"C:\a.txt", 4), "12-$RAAAAAA.txt": b"data"}
+        for state, parent in (("complete", f"$Recycle.Bin/{USER}"), ("parent-gone", "(missing)")):
+            with self.subTest(state=state):
+                rows = [logged("10-$IFOLDER"), logged("11-$IAAAAAA.txt"), logged("12-$RAAAAAA.txt", folder=f"{parent}/$RFOLDER", path_state=state)]
+                entries = self.emptied(files, rows)
+                self.assertEqual(entries["10-$IFOLDER"]["recovered_folder_file_count"], 1)
+                self.assertEqual(entries["11-$IAAAAAA.txt"]["recycle_body_status"], "missing")
+                self.assertFalse(entries["11-$IAAAAAA.txt"]["paired_payload_hashes"])
+
+    def test_same_suffix_on_ten_independent_deletions(self) -> None:
+        files, rows = {}, []
+        for n in range(10):
+            sid = f"$Recycle.Bin/S-1-5-21-1-2-3-{1000 + n}"
+            index, body = f"{100+n}-$IAAAAAA.txt", f"{200+n}-$RAAAAAA.txt"
+            files[index] = index_file(fr"C:\{n}.txt", 1)
+            files[body] = bytes([n])
+            rows.extend(logged(name, folder=sid, path_state="complete") for name in (index, body))
+        entries = self.emptied(files, rows)
+        for n in range(10):
+            self.assertEqual(Path(entries[f"{100+n}-$IAAAAAA.txt"]["paired_payload_path"]).name, f"{200+n}-$RAAAAAA.txt")
+
     def test_swept_body_needs_a_compatible_original_location(self) -> None:
         body = "12-$RAAAAAA.txt"
         for folder, state, expected in (
