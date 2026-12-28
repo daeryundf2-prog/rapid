@@ -3128,7 +3128,7 @@ class ReviewMarkTargetValidationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.database = open_case_database(Path(self.temp.name) / "case.db")
-        self.database.create_case(case_id="CASE-A")
+        self.database.create_case(case_id="CASE A")
         self.database.create_case(case_id="CASE-B")
         with self.database.connect() as connection:
             self.own_id = self._artifact(connection, "CASE-A", "CASE-A-ART-000001")
@@ -3192,6 +3192,14 @@ class ReviewMarkTargetValidationTests(unittest.TestCase):
         self.assertEqual(self._mark_count(), 0)
         mark = self.database.mark_review(case_id="CASE-B", target_type="artifact", target_id=self.other_id, status="relevant")
         self.assertEqual(mark["case_id"], "CASE-B")
+
+    def test_unregistered_case_spelling_cannot_read_or_change_review(self) -> None:
+        with self.assertRaises(CaseDatabaseError):
+            self.database.mark_review(case_id="CASE#A", target_type="artifact", target_id=self.own_id, status="relevant")
+        self.assertEqual(self._mark_count(), 0)
+        self.database.mark_review(case_id="CASE-A", target_type="artifact", target_id=self.own_id, status="relevant")
+        with self.assertRaises(CaseDatabaseError):
+            self.database.get_review_mark("CASE#A", target_type="artifact", target_id=self.own_id)
 
     def test_get_review_mark_normalizes_case_id_like_the_writer(self) -> None:
         self.database.mark_review(case_id="CASE A", target_type="artifact", target_id=self.own_id, status="relevant")
