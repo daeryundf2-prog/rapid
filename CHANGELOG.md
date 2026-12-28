@@ -30,6 +30,8 @@
 - `--resume` keeps the results of an E01 or raw image with more than 5,000 files, and a case DB left by a
   power failure is repaired instead of blocking every later run in that folder. Large disks start fewer
   collector processes.
+- `e01-hash` says whether the hash stored in an E01 is that of its content, and why when it could not compare.
+  A part of another image among the segments shows there.
 - An E01 whose disk could not be hashed at intake is reported as not hashed. A damaged start of an
   exported event log is told, and documents of the user come before installed ones in the first look.
 - `scripts/public-image-eval.py` compares a Rapid run of a public disk image with Sleuth Kit

@@ -51,6 +51,16 @@ class MediaHashTests(SegmentSetCase):
                 for path in (self.root / "out").iterdir():
                     path.unlink()
 
+    def test_a_part_of_another_image_makes_the_hashes_differ(self) -> None:
+        other = random.Random(2).randbytes(len(MEDIA))
+        parts, foreign = (ewf_segments(media, chunks_per_segment=3) for media in (MEDIA, other))
+        for mixed, status in (([*parts[:1], foreign[1], *parts[2:]], "mismatched"), (parts, "matched")):
+            with self.subTest(status), tempfile.TemporaryDirectory(dir=self.root) as out:
+                self.payload = e01_hash.run_e01_streaming_hash(source_path=self.write(mixed), output_dir=Path(out))
+                check = self.payload["media"]["stored_hash_check"]
+                self.assertEqual((check["status"], check["algorithms"]), (status, {"md5": status, "sha1": status}))
+                self.assertIn(f"`{status}`", (Path(out) / "e01-streaming-hash.md").read_text(encoding="utf-8"))
+
     def test_a_run_records_the_stored_acquisition_hash(self) -> None:
         source = self.write(ewf_segments(MEDIA, chunks_per_segment=3))
         self.assertEqual(

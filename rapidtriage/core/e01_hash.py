@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from functools import partial
 from pathlib import Path
+from typing import cast
 
 from .docs import write_result
 from .e01 import (
@@ -19,6 +20,7 @@ from .e01_native.media import EwfMediaHandle
 from .evidence_text import PLAIN_ERRORS
 from .ewf_chunks import acquisition_error_rows, damaged_chunk_rows
 from .image_parts import ewf_image_parts
+from .report_evidence import hash_damage_note
 
 try:
     import pyewf  # type: ignore[import-not-found]
@@ -42,6 +44,28 @@ def _media_hash_unavailable(reason: str) -> dict[str, object]:
         "media_size_bytes": 0,
         "bytes_hashed": 0,
     }
+
+
+def compare_stored_hashes(media: Mapping[str, object]) -> dict[str, object]:
+    """Whether the hashes that the acquisition tool stored in the image are those of its content, by algorithm and in one Korean sentence.
+
+    ``status`` is ``matched``, ``mismatched`` or, when nothing could be compared, ``not-compared``."""
+    stored, computed = (cast(Mapping[str, str], media[key]) for key in ("embedded_hashes", "digests"))
+    results = {name: "matched" if computed[name] == value else "mismatched" for name, value in stored.items() if name in computed}
+    different = [name for name, result in results.items() if result == "mismatched"]
+    names = ", ".join(name.upper() for name in different or results)
+    if different:
+        status = "mismatched"
+        said = (
+            f"이미지에 저장된 해시와 이미지의 내용으로 계산한 해시가 다릅니다({names}). 이미지를 만든 뒤 내용이 바뀌었거나, 조각이 손상되었거나, "
+            f"다른 이미지의 조각이 섞였을 수 있습니다{hash_damage_note(media)}. 보고에 쓰기 전에 취득 기록의 해시와 원본 이미지 파일을 확인하세요."
+        )
+    elif results:
+        status, said = "matched", f"이미지에 저장된 해시와 이미지의 내용으로 계산한 해시가 같습니다({names})."
+    else:
+        status = "not-compared"
+        said = f"이미지에 저장된 해시와 비교하지 못했습니다. {media['reason'] or '이미지에 비교할 수 있는 해시가 저장되어 있지 않습니다.'}"
+    return {"status": status, "algorithms": results, "message_ko": said}
 
 
 def compute_ewf_media_hash(
@@ -222,6 +246,8 @@ def run_e01_streaming_hash(
     media = compute_ewf_media_hash(
         segment_paths, on_progress=(lambda part: on_progress((1 + part) / passes)) if on_progress else None
     ) if is_e01 else _media_hash_unavailable("not an EWF image")
+    if is_e01:
+        media["stored_hash_check"] = compare_stored_hashes(media)
     changed = [path.name for path, state in states.items() if _file_state(path) != state]
     if changed or bytes_hashed != segment_set_size:
         # WHY: a digest of bytes read before and after a change belongs to no state of the evidence file.
@@ -358,11 +384,13 @@ def render_e01_streaming_hash_markdown(payload: dict[str, object]) -> str:
     lines.extend(f"- {name}: `{value}`" for name, value in digests.items())
     lines.append("")
     media = payload.get("media") if isinstance(payload.get("media"), dict) else {}
+    if check := media.get("stored_hash_check"):
+        lines.extend(["## EWF Media", "", f"- Stored hash: `{check['status']}`. {check['message_ko']}", ""])
     if media.get("available"):
         lines.extend(
             [
-                "## EWF Media",
-                "",
+                *(f"- {name} of the content: `{value}`" for name, value in media["digests"].items()),
+                *(f"- {name} stored in the image: `{value}`" for name, value in media["embedded_hashes"].items()),
                 f"- Sectors in damaged chunks (read as zeros): `{media['damaged_sector_count']}`",
                 *(f"  - {row['start_sector']} + {row['sector_count']}" for row in media["damaged_sector_ranges"]),
                 f"- Sectors the acquisition could not read (zeros): `{media['acquisition_error_sector_count']}`",
