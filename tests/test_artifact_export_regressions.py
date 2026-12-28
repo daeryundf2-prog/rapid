@@ -596,3 +596,15 @@ class ExportRegressionTests(unittest.TestCase):
             ].artifact_type,
             "mobile-screen-time",
         )
+
+    def test_typed_contacts(self):
+        records = self.mobile(
+            "calls.csv", "Date,Phone,Type,Name\n2025-06-10,5550001,Incoming,Kim"
+        )
+        self.assertEqual(records[0].artifact_type, "mobile-call")
+        self.assertEqual(
+            self.mobile(
+                "accounts.csv", "AccountID,Email,Service\n7,a@example.org,Mail"
+            )[0].artifact_type,
+            "mobile-account",
+        )
