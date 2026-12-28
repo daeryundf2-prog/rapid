@@ -47,8 +47,9 @@ jobs:
         run: |
           # WHY: pip-audit gates this job; the runner's bundled setuptools (79.x on Python 3.11) carries known advisories.
           python -m pip install -U pip build setuptools
-          # The tests of E01 damage and stored hashes are skipped without pyewf.
           python -m pip install -e ".[web,test,native-e01]"
+          # The tests of E01 damage and stored hashes are skipped without pyewf, so it has to load.
+          python -c "import pyewf; pyewf.handle()"
 
       - name: Build the Rust engines (Windows, Python 3.12)
         # The suite below then runs on the default engines a Windows install gets (auto -> Rust),

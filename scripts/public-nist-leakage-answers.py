@@ -507,7 +507,7 @@ DISPUTED: dict[tuple[str, str], Dispute] = {
         "Google Inc.", "SOFTWARE, Uninstall key: Publisher 'Google, Inc.'", "the comma is left out", {"publisher": "Google, Inc."}),
     ("Installed programs", "Microsoft .NET Framework 4"): Dispute(
         r"path ...\v4.0.30319", r"SOFTWARE, Uninstall key: InstallLocation ...\v4.0.30319\SetupCache\Client",
-        "the answer gives the parent folder of the registered one",
+        "the answer gives a folder two levels above the registered one",
         {"install_location": r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\SetupCache\Client"}),
     ("Execution, ShimCache", r"23T15:56:33 C:\Users\informant\Downloads\icloudsetup.exe"): Dispute(
         "15:56:33", "SYSTEM, AppCompatCache: 15:56:53", "typing error, 33 for 53", {"timestamp": at("23T15:56:53")}),
@@ -518,7 +518,7 @@ DISPUTED: dict[tuple[str, str], Dispute] = {
         "4637", "Security.evtx: event 4634 at that time", "typing error; the answer itself names 4634 as logoff", {"event_id": 4634}),
     ("Browser pages", "22T11:09:01 IE8 http://windows.microsoft.com/en-us/internet-explorer/ie-8-welcome"): Dispute(
         "11:09:01", "WebCacheV01.dat: 11:09:21; answer 44 has 11:09:22",
-        "11:09:01 is the time of the redirect to the page", {"timestamp": at("22T11:09:21")}),
+        "11:09:01 is the time of another link, which led to msn.com; this page came 20 seconds later", {"timestamp": at("22T11:09:21")}),
     ("Browser pages", "22T11:09:47 IE8 https://www.google.com/"): Dispute(
         "https://www.google.com/", "WebCacheV01.dat: https://www.google.com/search at that time", "the address is cut short",
         {"url": "https://www.google.com/search"}),
@@ -539,7 +539,7 @@ DISPUTED: dict[tuple[str, str], Dispute] = {
         {"subject": "RE: Good job, buddy."}),
     ("Files opened (LNK, jump lists, Office)", rf"Office-LNK 23T16:26:53 {PRICING}\(secret_project)_pricing_decision.xlsx"): Dispute(
         "16:26:53", "$MFT: the LNK file was made at 16:26:53 and changed at 16:26:56",
-        "the other seven LNK times of the answers are the change time", {"timestamp": at("23T16:26:56")}),
+        "the other nine LNK times of the answers are the change time", {"timestamp": at("23T16:26:56")}),
     ("Cloud service traces", CLOUD_PATHS[1][0]): Dispute(
         r"\User\informant\AppData\Google", r"file list: \Users\informant\AppData\Local\Google", "'Local' and an 's' are left out",
         {"path": HOME + r"AppData\Local\Google\Drive\user_default"}),
@@ -589,7 +589,8 @@ NOT_COMPARED = (
     (45, len(MAILS), "sender address: the index holds the display name, which is compared"),
     (48, 12, "times, size and format of three files in the shadow copy: the run does not read its content"),
     (49, 22, "two deleted SQLite records in the shadow copy: the run does not read its content"),
-    (52, 18, "ten searches, downloads and program starts, seven deleted mails and one file listed twice: scored for answers 11, 15, 21, 45"),
+    (52, 30, "ten searches, downloads and program starts, seven deleted mails and one file listed twice: scored for answers 11, 15, 21, 45; "
+             "folders of twelve wiped or deleted files: the row holds the name"),
     (53, 51, "path, format and size of 17 files on medium 2: not part of this run"),
     (54, 1, "action on medium 2: not part of this run"),
     (55, 52, "17 files copied to medium 2 and one path of it: not part of this run"),

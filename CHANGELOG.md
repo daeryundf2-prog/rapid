@@ -36,7 +36,7 @@
   and independent parsers in one command, and `scripts/public-nist-leakage-answers.py` checks
   a run of the NIST Data Leakage image against NIST's published answers, with times, senders,
   recipients and paths: 441 of 504 items found, 36 missing, 27 wrong. In 26 of the 63 the published
-  text has a slip or differs from the evidence. 367 published values are not compared. An earlier
+  text has a slip or differs from the evidence. 379 published values are not compared. An earlier
   count, 274 of 274, left most times and names out. `docs/public-image-validation.md` lists all of it.
 - Outlook PST and OST files are read without any external tool: ANSI and Unicode PST, and the OST
   of Outlook 2013 and later. Messages, attachments, embedded mails, calendar items (with changed

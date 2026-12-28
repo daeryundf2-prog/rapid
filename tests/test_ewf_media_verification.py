@@ -7,12 +7,14 @@ import random
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from rapidtriage.core import e01_hash
 from rapidtriage.core.e01 import (
     build_e01_segment_set_profile,
     describe_source_integrity,
 )
+from rapidtriage.core.e01 import segments as e01_segments
 from tests.ewf_writer import CHUNK, ewf_segments
 
 MEDIA = random.Random(1).randbytes(CHUNK * 9 + 512 * 7)
@@ -55,6 +57,8 @@ class MediaHashTests(SegmentSetCase):
             describe_source_integrity(source)["stored_acquisition_hashes"],
             {name: hashlib.new(name, MEDIA).hexdigest() for name in ("md5", "sha1")},
         )
+        with mock.patch.object(e01_segments, "pyewf", None):
+            self.assertNotIn("stored_acquisition_hashes", describe_source_integrity(source))
         (self.root / "disk.E04").unlink()
         self.assertNotIn("stored_acquisition_hashes", describe_source_integrity(source))
 

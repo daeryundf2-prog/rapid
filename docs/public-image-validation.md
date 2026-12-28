@@ -487,7 +487,7 @@ A second event log comparison checked the payload fields of the Security and Sys
 
 ### Windows 7 published answers
 
-`scripts/public-nist-leakage-answers.py` compares a run of the PC image with the values printed in the answers. For each item it compares every published value that a row of the run can hold: times, paths, counts, versions, sender, recipient, subject, folder and attachment. An item is found when one row holds all of them. It is wrong when there are rows for the same object, but none holds all values, or when a second row contradicts an answer about a single object, such as an account or a Prefetch file. It is missing when there is no row.
+`scripts/public-nist-leakage-answers.py` compares a run of the PC image with the values printed in the answers. For each item it compares every published value that a row of the run can hold: times, paths, counts, versions, sender, recipient, subject, folder and attachment. An item is found when one row holds all of them. It is wrong when there are rows for the same object, but none holds all values, or when a second row contradicts an answer about a single object, such as an account or a Prefetch file. It is missing when there is no row. Times may differ by up to two seconds; four of the found ones differ by more than one. A program is found when its name begins with the published one. A second recipient of a mail, or text after the published one, is not noticed.
 
 The table is the score of a full run of 25 December 2026. The files of that run do not name its commit.
 
@@ -532,7 +532,7 @@ The table is the score of a full run of 25 December 2026. The files of that run 
 | Cloud service traces | 29 | 9 | 3 | 2 | 4 | 4 |
 | Google Drive log | 30, 31, 52 | 8 | 4 | 2 | 2 | 2 |
 | **Total** | | 504 | 441 | 36 | 27 | 26 |
-| not compared: 367 published values (questions 1, 6, 9, 11, 13, 15, 16, 18, 21, 23, 32, 33, 34, 37, 39, 43, 45, 48, 49, 52, 53, 54, 55, 56, 57, 58) | | | | | | |
+| not compared: 379 published values (questions 1, 6, 9, 11, 13, 15, 16, 18, 21, 23, 32, 33, 34, 37, 39, 43, 45, 48, 49, 52, 53, 54, 55, 56, 57, 58) | | | | | | |
 
 - **Disputed:** the published text has a slip or differs from the evidence. The published value stays the expected one and the item fails. The script prints the evidence and the reason for each. Examples are event ID 113 for CD burning where the log holds 133, event 4637 for 4634, and the swapped modified times of the two Google Drive files.
 - **Missing:** most of it is the change journal. The default run delivers the renames of user files and the first 5,000 other records, so it has no row for the 17 files staged for the CD, the temporary files of the four burns, and four wiped or deleted files. Also missing are the `$FILE_NAME` times of one document, the mail `It's me` in the free space of the OST, and the deletion of two Google Drive databases.
