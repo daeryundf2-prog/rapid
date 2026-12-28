@@ -63,8 +63,8 @@ def mark_stage_cancelled(payload: dict[str, object], reason: str, *, kept_rows: 
 
 
 def cancelled_stage_names(payloads: Mapping[str, Mapping[str, object]]) -> list[str]:
-    """Names of the stages whose payload a cancel left empty or incomplete."""
-    return [name for name, payload in payloads.items() if payload.get("plan_status") in {"partial", "cancelled"}]
+    """Names of the stages whose inputs were omitted or incomplete."""
+    return [name for name, payload in payloads.items() if payload.get("plan_status") not in (None, "", "completed")]
 
 
 def planned_out_artifact_payload(input_root: InputRoot, kind: str, records_path: Path) -> dict[str, object]:

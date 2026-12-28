@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from ...hash_cache import HASH_ALGORITHMS
@@ -38,6 +38,7 @@ def load_or_build_json(
     *,
     resume: bool,
     producer,
+    valid: Callable[[Mapping[str, object]], bool] | None = None,
     expected_command: str | None = None,
     required_keys: Sequence[str] = (),
     max_load_bytes: int | None = None,
@@ -61,7 +62,7 @@ def load_or_build_json(
             reuse_binding=reuse_binding,
             same_producer=same_producer,
         )
-        if payload is not None:
+        if payload is not None and (valid is None or valid(payload)):
             return payload, True
     payload = producer()
     if reuse_binding is not None:

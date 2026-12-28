@@ -336,7 +336,7 @@ def _run_manifest_stage(
     progress.begin_stage("manifest")
     payload, reused = load_or_build_json(
         paths.manifest,
-        resume=reuse.resume,
+        resume=reuse.resume and not partial_provider_kinds(progress.plan_snapshot()),
         required_keys=("providers",),
         reuse_binding=reuse.bindings["manifest"],
         producer=lambda: build_manifest(
@@ -650,12 +650,15 @@ def _run_extract_stage(
                 **selection,
             )
 
+        complete = not cancelled_stage_names({source_command: payload})
+        count = len(payload["candidates" if source_command == "files" else "results"])
         extracted, reused = load_or_build_json(
             manifest,
-            resume=reuse.resume,
+            resume=reuse.resume and complete,
+            valid=lambda cached: as_mapping(cached.get("summary")).get("input_count") == count,
             expected_command="extract",
             required_keys=("summary", "entries", "skipped"),
-            reuse_binding=reuse.bindings[stage],
+            reuse_binding=reuse.bindings[stage] if complete else None,
             # WHY: a second copy over existing files is skipped, which would lose the recorded digests of the evidence
             # copies; the run summary names the build that selected them.
             same_producer=False,
@@ -759,7 +762,7 @@ def _run_timeline_stage(
         else:
             payload, reused = load_or_build_json(
                 paths.timeline,
-                resume=reuse.resume,
+                resume=reuse.resume and not partial_kinds,
                 expected_command="timeline",
                 required_keys=("summary", "events"),
                 reuse_binding=reuse.bindings["timeline"],
@@ -819,7 +822,7 @@ def _run_indicators_stage(
         with state.reporting("indicators"):
             payload, reused = load_or_build_json(
                 paths.indicators,
-                resume=reuse.resume,
+                resume=reuse.resume and not partial_kinds,
                 expected_command="indicators",
                 required_keys=("summary", "indicators"),
                 reuse_binding=reuse.bindings["indicators"],
