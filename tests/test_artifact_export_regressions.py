@@ -654,3 +654,6 @@ class ExportRegressionTests(unittest.TestCase):
 
     def test_zoom_plain_text(self):
         self.assertEqual(self.zoom()[0]["message_text"], "<b>hi</b> &copy;")
+
+    def test_zoom_offsets(self):
+        self.assertEqual([r["source_offset"] for r in self.zoom()], [3, 51])

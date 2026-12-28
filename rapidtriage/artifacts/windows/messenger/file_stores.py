@@ -178,5 +178,5 @@ def read_zoom_chat_logs(run: AppRun, directory: Path) -> None:
                     "deleted_state": "live",
                 },
             )
-            run.emit(candidate, path, "text", recovery_method="text-log", offset=message["offset"], extra={"source_line": message["line"]})
+            run.emit(candidate, path, "text", recovery_method="text-log", offset=message["offset"] + (3 if data.startswith(b"\xef\xbb\xbf") else 0), extra={"source_line": message["line"]})
         run.stores.append({"path": str(path), "kind": "zoom-chat-log", "status": "read"})
