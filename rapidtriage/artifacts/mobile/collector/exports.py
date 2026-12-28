@@ -32,12 +32,12 @@ from .snapshot import _ExportSnapshot
 def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: str = "") -> Iterable[ArtifactRecord]:
     hint_path = hint if hint is not None else Path(path.name)
     try:
-        snapshot = _ExportSnapshot(path)
+        snapshot = _ExportSnapshot(path, hint_path)
     except collection_index.ChangedDuringCollectionError:
         if collection_index.index_for(path) is not None:
             raise
         # WHY: No published row cites the old digest yet, so the replacement can supply the whole export.
-        snapshot = _ExportSnapshot(path)
+        snapshot = _ExportSnapshot(path, hint_path)
     source_hashes = snapshot.hashes
     source_tool = source_tool or detect_source_tool(hint_path)
     rows = snapshot.rows

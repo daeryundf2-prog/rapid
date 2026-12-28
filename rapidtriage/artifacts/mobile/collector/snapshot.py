@@ -68,7 +68,7 @@ def _open_export(path: Path, target: Path) -> Iterator[tuple[BinaryIO, tuple[int
 
 
 class _ExportSnapshot:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, hint: Path | None = None) -> None:
         self.path = path
         # WHY: A run-scoped evidence path can cache its resolved target even after the link changes.
         self.target = Path(path).resolve()
@@ -78,7 +78,7 @@ class _ExportSnapshot:
             stream.seek(0)
             reader = _HashingReader(stream)
             with export_text(io.BufferedReader(reader), path, self.encoding, damage, self.read_errors) as text:
-                self.rows = load_rows(path, stream=text, errors=self.read_errors)
+                self.rows = load_rows(path, hint=hint, stream=text, errors=self.read_errors)
                 # WHY: rows of an export that breaks half-way must still cite the digest of the whole evidence file.
                 for _chunk in iter(lambda: text.buffer.read(1024 * 1024), b""):
                     pass

@@ -114,3 +114,22 @@ class ExportRegressionTests(unittest.TestCase):
 
         self.assertEqual(self.diff("12,7,Bo,dinner\n")["status"], "no-match")
         self.assertEqual(self.diff("7,19,Bo,lunch\n")["status"], "matched")
+
+    def mobile(self, name, data):
+        from rapidtriage.artifacts.mobile.collector.exports import collect_mobile_export
+
+        p = self.root / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(data, encoding="utf-8")
+        return [
+            r
+            for r in collect_mobile_export(p, hint=Path(name))
+            if "summary" not in r.artifact_type
+            and r.artifact_type != "mobile-export-source"
+        ]
+
+    def test_standalone_sms(self):
+        records = self.mobile(
+            "messages.json", '{"text":"hello","date":"2025-06-10","address":"5550001"}'
+        )
+        self.assertEqual(records[0].details["message_text"], "hello")
