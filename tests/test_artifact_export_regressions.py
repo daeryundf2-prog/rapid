@@ -648,3 +648,6 @@ class ExportRegressionTests(unittest.TestCase):
             "files.csv", "FilePath,FileName\nC:\\DCIM\\pic.jpg,pic.jpg"
         )
         self.assertEqual(records[0].details["file_name"], "pic.jpg")
+
+    def test_caption_and_file(self):
+        self.assertEqual(self.skype()[2]["attachment_count"], 1)

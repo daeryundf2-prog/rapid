@@ -288,6 +288,10 @@ def classify_object(record: Mapping[object, object], *, max_text_chars: int, own
             if item.artifact_type == "chat-attachment":
                 files.append(item.fields)
     message_like = text_value is not None and (bool(text_value.strip()) or deleted) and bool(known_message or iso or local_time or sender or conversation)
+    if not message_like or _first(lower, ("filename", "file_name", "original_name", "fullname_file", *FILE_PATH_KEYS))[0]:
+        own_file = _file_fields(lower)
+        if own_file and own_file not in files:
+            files.append(own_file)
     if message_like and text_value is not None:
         text, text_format, truncated = clean_message_text(text_value, max_text_chars)
         direction = _direction(lower, owner)
@@ -322,10 +326,6 @@ def classify_object(record: Mapping[object, object], *, max_text_chars: int, own
             "text_field": text_key,
         }
         candidates.append(Candidate("chat-message", fields))
-    if not message_like:
-        own_file = _file_fields(lower)
-        if own_file:
-            files.append(own_file)
     for item in files:
         candidates.append(
             Candidate(
