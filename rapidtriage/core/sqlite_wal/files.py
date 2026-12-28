@@ -37,7 +37,7 @@ def missing_safe_copy(database_path: Path) -> dict[str, object]:
         "copied_count": 0,
         "source_stable": None,
         "database_copied": False,
-        "wal_copied": database_path.with_name(database_path.name + "-wal").is_file(),
+        "wal_copied": False,
         "sidecars": [],
         "purpose": "No output directory was supplied, so no working copy was created.",
     }

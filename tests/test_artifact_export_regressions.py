@@ -707,3 +707,12 @@ class ExportRegressionTests(unittest.TestCase):
         result = self.diff("9,1,Yu,coffee\n" * 10000 + "7,19,Bo,lunch\n")
         self.assertEqual(result["status"], "partial-comparison")
         self.assertTrue(result["anomalies"])
+
+    def test_wal_presence_is_not_a_copy(self):
+
+        p = self.root / "memo.db"
+        db = self.database(p)
+        db.executescript("pragma journal_mode=wal;create table test(n);")
+        r = self.preview(p)
+        self.assertTrue(r["recovery_scope"]["wal_detected"])
+        self.assertFalse(r["safe_copy"]["wal_copied"])
