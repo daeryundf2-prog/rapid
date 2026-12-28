@@ -170,3 +170,15 @@ class OutputTests(unittest.TestCase):
     def test_inventory_pointer(self):
         self.save("files", candidates=[], inventory=[{"name": "Security.evtx", "path": "logs/Security.evtx"}])
         self.assertEqual(self.search("files", "Security.evtx")["matches"][0]["pointer"], "/inventory/0")
+
+    def indicators(self, **options):
+        from rapidtriage.core.indicators import build_indicator_summary
+
+        return build_indicator_summary(self.summary, **options)
+
+    def test_missing_and_broken_indicator_sources_are_named(self):
+        self.outputs["artifacts_one"] = str(self.run / "missing.json")
+        self.save("artifacts_two").write_text("{")
+        summary = self.indicators()["summary"]
+        self.assertFalse(summary["complete"])
+        self.assertEqual({e["output"] for e in summary["output_errors"]}, set(self.outputs))

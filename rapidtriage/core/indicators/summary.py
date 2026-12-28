@@ -99,19 +99,31 @@ def build_indicator_summary(
         )
 
     batch = IndicatorBatch(apply_row) if os.environ.get(WORKER_ENV) == "1" else None
+    errors = []
     for output_name, output_path in iter_run_json_outputs(outputs):
-        if _scan_output(
-            output_name,
-            output_path,
-            accumulator,
-            scanner_accumulator,
-            streamed=output_name in streamed,
-            payload=(output_payloads or {}).get(output_name),
-            max_sources_per_indicator=max_sources_per_indicator,
-            rejections=rejections,
-            batch=batch,
-        ):
-            source_counts[output_name] += 1
+        try:
+            if _scan_output(
+                output_name,
+                output_path,
+                accumulator,
+                scanner_accumulator,
+                streamed=output_name in streamed,
+                payload=(output_payloads or {}).get(output_name),
+                max_sources_per_indicator=max_sources_per_indicator,
+                rejections=rejections,
+                batch=batch,
+            ):
+                source_counts[output_name] += 1
+                continue
+            reason = "invalid-json" if output_path.is_file() else "missing"
+        except ValueError as exc:
+            # Keep malformed JSONL records visible to callers that handle decode failures.
+            if output_name not in streamed:
+                raise
+            reason = type(exc).__name__
+        except OSError as exc:
+            reason = type(exc).__name__
+        errors.append({"output": output_name, "path": str(output_path), "reason": reason})
     if batch is not None:
         batch.flush()
 
@@ -164,6 +176,8 @@ def build_indicator_summary(
             "severity_counts": dict(Counter(str(item.get("severity") or "") for item in indicators)),
             "rejected_token_counts": dict(sorted(rejections.items())),
             "scanned_outputs": sorted(source_counts),
+            "complete": not errors,
+            "output_errors": errors,
             "field_policy": INDICATOR_FIELD_POLICY_NOTE,
             "rule_count": rule_set.rule_count if rule_set else 0,
             "rules_loaded": bool(rule_set and rule_set.rule_count),
@@ -237,7 +251,7 @@ def _scan_output(
         return True
     if payload is None:
         payload = read_json_path(output_path)
-    if not payload:
+    if payload is None:
         return False
     if output_name.startswith("artifacts_") and (payload.get("records_path") or payload.get("records_file")):
         collect_indicators_from_artifact_records(
@@ -324,14 +338,13 @@ def iter_run_json_outputs(outputs: Mapping[str, object]) -> Iterable[tuple[str, 
         if not output_name.startswith("artifacts_") and output_name not in INDICATOR_SCANNED_OUTPUTS:
             continue
         path = Path(str(raw_path)).expanduser().resolve()
-        if path.is_file():
-            yield output_name, path
+        yield output_name, path
 
 
 def read_json_path(path: Path) -> Mapping[str, object] | None:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, OSError, json.JSONDecodeError):
+    except (OSError, UnicodeError, json.JSONDecodeError):
         return None
     return payload if isinstance(payload, Mapping) else None
 
