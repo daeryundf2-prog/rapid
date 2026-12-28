@@ -232,3 +232,9 @@ class OutputTests(unittest.TestCase):
 
         self.assertEqual(clean_ip("2001:db8::1:1234"), "2001:db8::1:1234")
         self.assertEqual(clean_ip("[2001:db8::1]:1234"), "2001:db8::1")
+
+    def test_expired_large_upload_cannot_inflate_a_later_version(self):
+        rows = [dict(artifact_type="cloud-sync-event", details=dict(
+            operation="upload", client="sync", account="a", file_path=key, size=size, timestamp=f"2025-01-01T{at}:00Z"))
+            for at, key, size in (("09:00", "a", 600000000), ("09:55", "a", 100), ("10:05", "b", 100))]
+        self.assertNotIn("cloud.bulk_upload", self.flags("cloud-sync", rows)["by_rule"])
