@@ -215,7 +215,7 @@ def lookup_ti_enrichment(
     if indicator_type == "url":
         host = urlparse(value).hostname
         if host:
-            keys.append(("domain", host.lower(), "url-host-domain"))
+            keys.append(("domain", normalize_feed_value("domain", host), "url-host-domain"))
     if indicator_type == "ip" and classify_indicator("ip", value) == "global":
         # WHY: like rules, a range never matches a private, reserved or other non-global address of the evidence.
         keys.extend(("cidr", network, "cidr-range") for network in enclosing_networks(value))

@@ -379,3 +379,9 @@ class OutputTests(unittest.TestCase):
         })])
         ips = {item["value"]: item["count"] for item in self.indicators()["indicators"] if item["type"] == "ip"}
         self.assertEqual(ips, {"2001:db8::7": 1, "2001:db8::8": 1, "8.8.8.8": 1})
+
+    def test_absolute_dns_name_matches_feed_twice(self):
+        self.save("artifacts_test", artifacts=[dict(artifact_type="browser-history", details={"url": "https://portal.test./"})])
+        feed = self.run / "feed.json"
+        feed.write_text('["portal.test"]')
+        self.assertEqual(self.indicators(ti_feeds=[feed])["summary"]["enriched_indicator_count"], 2)
