@@ -689,8 +689,8 @@ class _CandidateWalk:
 
     def _deleted_files_of_folder(self, on_disk_keys: set[str]) -> Iterator[_ListedFile]:
         """The deleted files that were in the listed folder; their copies are in a folder beside it."""
-        for rows in (self.records.deleted.rows, self.records.fat_rows):
-            for key, line in rows.items():
+        for rows in (self.records.deleted.rows.entries(), self.records.fat_rows.items()):
+            for key, line in rows:
                 if not key.startswith(f"{DELETED_SWEEP_DIR}/") or key in on_disk_keys:
                     continue
                 row = json.loads(line)
@@ -759,7 +759,7 @@ class _CandidateWalk:
         """Add the deleted files the log names that are not in the tree."""
         if self.on_disk_keys is None:
             return
-        for key, line in self.records.deleted.rows.items():
+        for key, line in self.records.deleted.rows.entries():
             if key in self.on_disk_keys:
                 continue
             if stage_tick("파일 목록 만드는 중 · 파일", self.scanned_files):
