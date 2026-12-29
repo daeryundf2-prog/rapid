@@ -115,11 +115,22 @@ def raw_image_parts(found: Sequence[Path]) -> ImageParts:
     # WHY: acquisition tools number the first part 0 or 1; behind any other number the start of the evidence is missing.
     first = min(numbers[0], 1)
     absent, count = _missing(numbers, first)
-    if not count:
+    repeated = {number for number, times in Counter(numbers).items() if times > 1}
+    before: list[Path] = []
+    for expected, path in enumerate(found, first):
+        if expected in repeated or _number(path) != expected:
+            break
+        before.append(path)
+    if len(before) == len(found):
         return ImageParts(found, found, **_note_on_whole_numbers(found)) if len(found) > 1 else ImageParts(found, found)
     width = len(found[0].suffix) - 1
-    fault = f"이미지 조각이 없습니다: {_listed((f'{found[0].stem}.{number:0{width}d}' for number in absent), count)}."
-    before = [path for index, path in enumerate(found) if numbers[index] == first + index]
+    fault = ""
+    if count > 0:
+        fault = f"이미지 조각이 없습니다: {_listed((f'{found[0].stem}.{number:0{width}d}' for number in absent), count)}. "
+    if repeated:
+        fault += "같은 번호의 조각이 여러 개입니다. "
+    omitted = found[len(before):]
+    fault += f"Parts left out: {_listed((path.name for path in omitted), len(omitted))}."
     if len({path.stat().st_size for path in before}) > 1:
         fault += " 그 앞 조각들의 크기도 서로 달라, 잘린 조각이 있다면 그 뒤에 있던 파일은 내용이 틀릴 수 있습니다."
     return ImageParts(found, tuple(before), fault)

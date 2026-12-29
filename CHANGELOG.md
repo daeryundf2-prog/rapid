@@ -3603,6 +3603,7 @@
 - Office carving reads the XML encoding of content types and reports unreadable declarations.
 - ISO listings retain original identifiers and remove only numeric file versions from displayed names.
 - Deleted NTFS copies keep their source record and times across duplicate names and output renames.
+- Explicit RAW part lists stop before ambiguous offsets and name the omitted parts.
 
 ### Added
 
