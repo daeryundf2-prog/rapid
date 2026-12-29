@@ -386,6 +386,9 @@ def _same_record(old: _Record, new: _Record, *, only_rows: bool, none_gone: bool
     Rows that share none are the same when the new one holds every value of the old one, and both record a time or the
     file has as many rows of the type as before (``none_gone``), or when each is the one row of its type for the file and
     both record the same evidence fields with the same values."""
+    # WHY: earlier imports omit the shared timestamp. A newly stated file time needs the listing as evidence.
+    if "source_file_mtime" in new.values and "source_file_mtime" not in old.values:
+        return False
     times = [{str(value) for _field, value in _named(record, "time")} for record in (old, new)]
     if all(times) and times[0].isdisjoint(times[1]):
         return False

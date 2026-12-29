@@ -88,7 +88,7 @@ def test_a_list_shows_and_sorts_by_the_time_of_the_evidence_and_marks_the_rest(t
         assert shown[name]["source_file_copy_mtime"].startswith("2023-11-14")
     assert shown["c.zip"]["source_file_mtime_timezone"] == "local-unknown"
     assert "source_file_mtime_timezone" not in shown["a.zip"]
-    assert "source_file_mtime_origin" not in shown["d.zip"]
+    assert shown["d.zip"]["source_file_mtime_origin"] == "acquisition-copy"
     assert names(rows(sort=KEY, order="asc")) == ["c.zip", "a.zip", "b.zip", "d.zip"]
     assert names(rows(sort=KEY, order="desc")) == ["d.zip", "b.zip", "a.zip", "c.zip"]
 
@@ -172,7 +172,7 @@ def test_a_run_that_did_not_record_where_its_times_come_from_keeps_the_mark_of_t
         assert connection.execute("SELECT COUNT(*) FROM file_record WHERE modified_at = ?", (copied,)).fetchone()[0] >= 2
     for details in _shown(output).values():
         assert details["source_file_mtime"] == copied
-        assert "source_file_mtime_origin" not in details
+        assert details["source_file_mtime_origin"] == "acquisition-copy"
 
 
 def test_a_run_without_a_case_database_shows_the_times_of_its_own_listing(tmp_path: Path) -> None:
@@ -181,7 +181,7 @@ def test_a_run_without_a_case_database_shows_the_times_of_its_own_listing(tmp_pa
     _rewrite(output / "rapidtriage-files.json", _list_the_evidence_time)
     shown = _shown(output)
     assert (shown["listed.zip"]["source_file_mtime"], shown["listed.zip"]["source_file_mtime_origin"]) == (RECORDED, "evidence")
-    assert "source_file_mtime_origin" not in shown["bare.zip"]
+    assert shown["bare.zip"]["source_file_mtime_origin"] == "acquisition-copy"
 
 
 def test_the_rows_of_an_earlier_import_of_the_folder_are_not_shown_as_times_of_the_evidence(tmp_path: Path) -> None:
@@ -195,7 +195,7 @@ def test_the_rows_of_an_earlier_import_of_the_folder_are_not_shown_as_times_of_t
     CaseDatabase(database).import_run_output(summary, case_id=case_id, hash_files=False)
     shown = _shown(output)
     assert shown["listed.zip"]["source_file_mtime"] == RECORDED
-    assert "source_file_mtime_origin" not in shown["bare.zip"]
+    assert shown["bare.zip"]["source_file_mtime_origin"] == "acquisition-copy"
 
 
 def test_the_workbook_holds_the_file_times_of_the_list_and_says_where_they_come_from(tmp_path: Path) -> None:
@@ -208,10 +208,10 @@ def test_the_workbook_holds_the_file_times_of_the_list_and_says_where_they_come_
     for sheet in book:
         _title, *table = sheet.iter_rows(values_only=True)
         header, rows = (table[0], table[1:]) if table else ((), [])
-        if "source_file_mtime" in header:
+        if "파일 수정 출처" in header:
             for row in rows:
                 values = dict(zip(header, row, strict=False))
-                found[Path(str(values["이 PC의 위치"])).name] = (values["source_file_mtime"], values["source_file_mtime_origin"])
+                found[Path(str(values["이 PC의 위치"])).name] = (values["파일 수정(일부는 사본 기준)"], values["파일 수정 출처"])
     assert found["listed.zip"] == (RECORDED, EVIDENCE_TIME_TEXT)
     assert found["bare.zip"][1] == COPY_TIME_TEXT
 
@@ -360,7 +360,7 @@ def test_the_time_of_a_history_file_is_shown_filtered_and_sorted_as_the_evidence
     assert (history["timestamp"], history["timestamp_origin"]) == (RECORDED, "evidence")
     assert history["source_file_copy_mtime"].startswith("2023-11-14")
     if len(asked["kind"]) > 1:
-        assert rows["hosts-file"]["timestamp"].startswith("2023-11-14") and "timestamp_origin" not in rows["hosts-file"]
+        assert rows["hosts-file"]["timestamp"].startswith("2023-11-14") and rows["hosts-file"]["timestamp_origin"] == "acquisition-copy"
 
     def names(**filters: object) -> set[str]:
         return {row["artifact_type"] for row in _found(client, run_id, **types, **asked, **filters)}

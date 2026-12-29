@@ -190,6 +190,8 @@ def _write_workbook(
                 details = row.get("details")
                 if isinstance(details, Mapping):
                     detail_rows.update(details.keys())
+                    if details.get("source_file_mtime_origin") == EVIDENCE_TIME_TEXT:
+                        detail_rows["source_file_mtime_origin"] -= 1
                     row = {key: None for key in row if key != "details"}
                 fields.update(row)
                 if progress is not None and row_count % 5000 == 0:

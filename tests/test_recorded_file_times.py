@@ -251,7 +251,15 @@ class ReaderTests(unittest.TestCase):
     """What the rules and the later run of the same evidence make of a time without a zone or of a copy."""
 
     def flagged(self, rule: str, rows: list[dict], **params: object) -> list[int]:
-        return sorted(index for _kind, index in run_case({"rows": rows, "flagged": [], "params": params}, rule)[0])
+        listing = []
+        for entry in rows:
+            row = entry["row"]
+            details = row.get("details", {})
+            if modified := details.get("source_file_mtime"):
+                listing.append({"files": "candidates", "row": {
+                    "path": row["path"], "fs_modified_at": modified, "fs_timezone": details.get("source_file_mtime_timezone", "UTC"),
+                }})
+        return sorted(index for _kind, index in run_case({"rows": [*rows, *listing], "flagged": [], "params": params}, rule)[0])
 
     def test_a_card_time_is_compared_on_the_clock_of_the_camera(self) -> None:
         zone = {"source_file_mtime_timezone": "local-unknown"}
@@ -323,7 +331,8 @@ class TimelineTimeTests(EvidenceTimeCase):
         kinds: dict[str, set[str]] = {}
         for event in payload["events"]:
             if event["source"] == "files":
-                kinds.setdefault(event["timestamp_kind"], set()).add(event["timestamp"])
+                for label in event.get("labels") or [event["timestamp_kind"]]:
+                    kinds.setdefault(label, set()).add(event["timestamp"])
         return kinds, payload["summary"]
 
     def test_files_copied_onto_a_stick_keep_the_day_they_were_copied(self) -> None:
