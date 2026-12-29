@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Reports keep the time of an event even when the copy was modified at the same instant.
+
 ## 0.2.2
 
 Resume an existing run once: the changed readers read again, decisions follow their rows, and the few that cannot are

@@ -15,6 +15,7 @@ from .case import TIMESTAMP_KEYS, source_row_time, source_row_zone
 from .evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay, EvidencePath
 from .evidence_zone import field_time_zone
 from .files.recorded_times import is_copy_time
+from .file_times import timestamp_is_of_file
 from .image_thumbnail import report_picture
 from .indicators.ti_text import feed_notes, match_text
 from .report_codes import REASON_TEXT, comparison_text, comparison_warning
@@ -421,10 +422,12 @@ def _is_file_stat(fields: Mapping[str, object], name: str, value: object, eviden
     """Whether ``value`` of the field ``name`` is the modification time of the file the record was read from."""
     if name in _FILE_STAT_FIELDS:
         return True
-    if name not in ("modified_at", "timestamp") or "source_file_mtime" in fields:
+    if name == "timestamp":
+        return timestamp_is_of_file(fields)
+    if name != "modified_at" or fields.get(name) != value or "source_file_mtime" in fields:
         return False
     if fields.get("source_format") == "recycle-bin-i-file":
-        return value == fields.get("modified_at")
+        return True
     moment = instant(value, None)
     return moment is not None and moment == instant(evidence.get("modified_at"), None)
 

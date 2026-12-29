@@ -43,6 +43,12 @@ RECORDS = {
 }
 
 
+def test_snapshot_alone_does_not_establish_a_file_time(tmp_path: Path) -> None:
+    facts = _facts(_report(tmp_path, {"artifact_type": "browser-visit", "path": "/e/a", "details": {}}))
+    assert facts["기록 시각"].startswith("2026-12-28 04:20:13")
+    assert "분석한 사본의 수정 시각" not in facts
+
+
 @pytest.mark.parametrize("row", RECORDS.values(), ids=RECORDS)
 def test_the_time_of_the_copy_is_never_the_time_of_the_evidence(row: dict, tmp_path: Path) -> None:
     report = _report(tmp_path, row, modified_at_subject="acquisition-copy")
@@ -147,3 +153,14 @@ def test_a_damaged_picture_shortcut_or_pdf_cited_as_a_file_says_so(tmp_path: Pat
     assert "가리키는 대상을 읽지 못했습니다" in notes["a.lnk"]
     assert "글자를 찾지 못했습니다" in notes["a.pdf"]
     assert notes["b.jpg"] == ""
+
+
+@pytest.mark.parametrize(("kind", "details", "label"), [
+    ("browser-visit", {"timestamp_kind": "visited", "url": "https://example.test"}, "방문 시각"),
+    ("mobile-message", {"message_text": "회의"}, "시각"),
+])
+def test_record_time_can_coincide_with_copy_time(tmp_path: Path, kind: str, details: dict, label: str) -> None:
+    row = {"artifact_type": kind, "path": "/e/a", "details": {**details, "timestamp": COPIED}}
+    facts = _facts(_report(tmp_path, row, modified_at_subject="acquisition-copy"))
+    assert any(label in key and value.startswith("2026-12-28 04:20:13") for key, value in facts.items())
+    assert "분석한 사본의 수정 시각" not in facts
