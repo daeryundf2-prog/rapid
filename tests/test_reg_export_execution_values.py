@@ -123,9 +123,12 @@ class ExecutionExportTests(unittest.TestCase):
             self.assertEqual([r["artifact_type"] for r in rows], ["userassist-entry", "userassist-schema-entry"])
             self.assertEqual(rows[1]["timestamp"], "2024-01-01T00:00:00+00:00")
             self.assertEqual(rows[1]["source_key"], key)
-        self.assertFalse(self.collect(key, ("name", binary(bytes(24)))))
+        [entry, _value] = self.collect(key, (r"P:\\n.rkr", binary(bytes(24))))
+        self.assertEqual(entry["executable_path"], r"C:\a.exe")
         self.assertFalse(self.collect(key.replace("Explorer", "Other"), ("name", binary(bytes(72)))))
-        self.assertFalse(self.collect(key, ("name", f'"{bytes(72).hex()}"')))
+        short = "HKEY_LOCAL_MACHINE\\OFFLINE" + key[key.index("\\Explorer") :]
+        self.assertTrue(self.collect(short, (r"P:\\n.rkr", binary(bytes(72)))))
+        self.assertFalse(self.collect(short, ("name", binary(bytes(24)))))
 
     def test_damaged_userassist_value_keeps_its_row(self) -> None:
         rows = self.collect(COUNT_KEY, ("P:\\\\n.rkr", "hex:00,1ff"), ("P:\\\\o.rkr", binary(bytes(16))))

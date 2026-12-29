@@ -18,6 +18,7 @@
 - A repeated typed URL with the same time keeps it.
 - Scheduled tasks also flag programs on a desktop in OneDrive or on another drive.
 - The review mark of a web log stays when a resumed run finds more logs beside it.
+- UserAssist exports of a mounted hive keep their row when no value can be decoded.
 
 ## 0.2.2
 

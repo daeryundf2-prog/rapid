@@ -193,7 +193,8 @@ def execution_key_type(key: str) -> tuple[str, str]:
         return "amcache-entry", "program-presence-or-execution"
     if names("shimcache"):
         return "shimcache-entry", "program-presence-not-proof-of-execution"
-    if f"\\{USERASSIST_PATH}\\" in f"\\{lowered_key}\\":
+    # WHY: The export format puts the mount name in place of "Software" when only that part of a user hive was mounted.
+    if USERASSIST_PATH.removeprefix("software") + "\\" in f"\\{lowered_key}\\":
         return USERASSIST_TYPE
     # WHY: The export format uses the mount name of an offline SYSTEM hive, such as HKLM\OFFLINE_SYSTEM.
     if re.search(r"(?:^|\\)(?:currentcontrolset|controlset\d+)\\services\\(?:bam|dam)\\(?:state\\)?usersettings\\s-1(?:-\d+)+$", lowered_key):
