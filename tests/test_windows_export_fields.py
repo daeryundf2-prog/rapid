@@ -9,6 +9,13 @@ from rapidtriage.artifacts.windows.execution.registry_export import (
 from rapidtriage.artifacts.windows.execution.srum_export import collect_srum_imports
 from rapidtriage.artifacts.windows.registry.reg_export import collect_reg_export
 from rapidtriage.artifacts.windows.system.tasks import collect_task_scheduler
+from tests.test_amcache_row_fields import (
+    REG_SZ,
+    HiveWriter,
+    Key,
+    build_native_amcache_records,
+    sz,
+)
 
 CV = r"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion"
 IE = r"HKEY_CURRENT_USER\Software\Microsoft\Internet Explorer"
@@ -130,6 +137,25 @@ class ExportFieldsTests(unittest.TestCase):
             True,
         )
         self.assertIn("31,457,280", row.details.get("sha1_note", ""))
+
+    def test_optional_flags(self):
+        root = Key("ROOT")
+        for section, field in [
+            ("InventoryDriverBinary", "DriverName"),
+            ("InventoryDriverPackage", "Inf"),
+            ("InventoryDeviceContainer", "ModelName"),
+        ]:
+            root.path(f"Root\\{section}\\key").value(field, REG_SZ, sz("sample"))
+        path = self.root / "Amcache.hve"
+        path.write_bytes(HiveWriter().build(root))
+        fields = {
+            k: v
+            for row in (r.details for r in build_native_amcache_records(path))
+            for k, v in row.items()
+            if k
+            in {"is_connected", "is_active", "driver_in_box", "driver_is_kernel_mode"}
+        }
+        self.assertEqual(list(fields.values()), [None] * 4)
 
     def srum(self, **values):
         (self.root / "srum.json").write_text(

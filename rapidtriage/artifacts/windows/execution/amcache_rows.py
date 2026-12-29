@@ -124,7 +124,11 @@ def amcache_inventory_fields(section: str, key_name: str, values: Mapping[str, s
     """Section-specific named fields plus labelled secondary timestamps for an extended inventory row."""
 
     def get(name: str) -> str:
-        return str(values.get(name) or "")
+        value = values.get(name)
+        return "" if value is None else str(value)
+
+    def flag(name: str) -> bool | None:
+        return {"0": False, "1": True}.get(get(name))
 
     if section == "InventoryDriverBinary":
         link_seconds = decimal_number(get("DriverTimeStamp")) or 0
@@ -140,9 +144,9 @@ def amcache_inventory_fields(section: str, key_name: str, values: Mapping[str, s
             "product_version": get("ProductVersion"),
             "service": get("Service"),
             "inf": get("Inf"),
-            "driver_signed": {"0": False, "1": True}.get(get("DriverSigned")),
-            "driver_in_box": get("DriverInBox") == "1",
-            "driver_is_kernel_mode": get("DriverIsKernelMode") == "1",
+            "driver_signed": flag("DriverSigned"),
+            "driver_in_box": flag("DriverInBox"),
+            "driver_is_kernel_mode": flag("DriverIsKernelMode"),
             "sha1": amcache_file_id_sha1(get("DriverId")),
             "driver_last_write_time": amcache_us_datetime_iso(get("DriverLastWriteTime")),
             "driver_link_time": link_time,
@@ -156,7 +160,7 @@ def amcache_inventory_fields(section: str, key_name: str, values: Mapping[str, s
             "driver_date": get("Date"),
             "device_class": get("Class"),
             "hardware_ids": get("Hwids"),
-            "is_active": get("IsActive") == "1",
+            "is_active": flag("IsActive"),
         }
     if section == "InventoryDevicePnp":
         return {
@@ -184,7 +188,7 @@ def amcache_inventory_fields(section: str, key_name: str, values: Mapping[str, s
             "manufacturer": get("Manufacturer"),
             "primary_category": get("PrimaryCategory"),
             "categories": get("Categories"),
-            "is_connected": get("IsConnected") == "1",
+            "is_connected": flag("IsConnected"),
         }
     if section == "InventoryApplicationShortcut":
         return {
