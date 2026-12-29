@@ -49,6 +49,7 @@ from ..e01.gap_stage import (
 )
 from ..e01.native_extraction import native_start_sector
 from ..e01.partitions import selected_partition_bytes
+from ..e01.recovered_root import recovered_tree_matches
 from ..e01.segments import image_part_signature
 from ..e01.stage_folder import (
     claim_extraction_folder,
@@ -316,15 +317,7 @@ def raw_image_checkpoint_resume_ready(
     tool_inputs = checkpoint.get("tool_inputs")
     if not isinstance(tool_inputs, Mapping) or not tsk_recover_tool_inputs_match(tool_inputs):
         return False
-    expected_fingerprint = checkpoint.get("recovered_inventory_fingerprint")
-    if not isinstance(expected_fingerprint, Mapping):
-        return False
-    if not extract_dir.is_dir():
-        return False
-    if not any(extract_dir.iterdir()):
-        return False
-    current_fingerprint = recovered_inventory_fingerprint(build_recovered_root_manifest(extract_dir))
-    return current_fingerprint.get("fingerprint_sha256") == expected_fingerprint.get("fingerprint_sha256")
+    return recovered_tree_matches(checkpoint, extract_dir)
 
 
 def _command_failure_detail(result: subprocess.CompletedProcess[str]) -> str:

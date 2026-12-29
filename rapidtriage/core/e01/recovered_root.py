@@ -32,25 +32,67 @@ def recovered_inventory_fingerprint(manifest: Mapping[str, object]) -> dict[str,
                 "hash_status": str(entry.get("hash_status") or ""),
             }
         )
+    if (manifest.get("truncated") or manifest.get("skipped_large_file_count")) and manifest.get("root"):
+        root = Path(str(manifest["root"]))
+        known = {row["relative_path"]: row["sha256"] for row in rows if row["sha256"]}
+        digest = hashlib.sha256()
+        count = 0
+        failures: list[OSError] = []
+        for path in _files_in_fixed_order(root, failures):
+            relative = str(path.relative_to(root))
+            try:
+                value = known.get(relative) or compute_sha256(path)
+            except OSError as exc:
+                failures.append(exc)
+                continue
+            digest.update(json.dumps([relative, value]).encode())
+            count += 1
+        return {
+            "profile_version": "recovered-inventory-fingerprint-v2",
+            "file_count": count + len(failures),
+            "unhashed_file_count": len(failures),
+            "covers_all_file_bytes": bool(count) and not failures,
+            "fingerprint_sha256": digest.hexdigest(),
+        }
     canonical = json.dumps(sorted(rows, key=lambda row: row["relative_path"]), sort_keys=True)
     unhashed = sum(1 for row in rows if not row["sha256"])
     return {
         "profile_version": "recovered-inventory-fingerprint-v1",
         "file_count": len(rows),
         "unhashed_file_count": unhashed,
-        "covers_all_file_bytes": bool(rows) and unhashed == 0,
+        "covers_all_file_bytes": bool(rows) and unhashed == 0 and not manifest.get("truncated") and not manifest.get("error_count"),
         "fingerprint_sha256": hashlib.sha256(canonical.encode("utf-8", "backslashreplace")).hexdigest(),
     }
 
 
-def _files_in_fixed_order(root: Path) -> Iterator[Path]:
+def recovered_tree_matches(checkpoint: Mapping[str, object], root: Path) -> bool:
+    expected = checkpoint.get("recovered_inventory_fingerprint")
+    if not isinstance(expected, Mapping) or not expected.get("covers_all_file_bytes") or not root.is_dir():
+        return False
+    saved = checkpoint.get("recovered_root_manifest")
+    if expected.get("profile_version") == "recovered-inventory-fingerprint-v1" and isinstance(saved, Mapping):
+        if saved.get("truncated") or saved.get("skipped_large_file_count") or saved.get("error_count"):
+            return False
+    current = recovered_inventory_fingerprint(build_recovered_root_manifest(root, use_catalog=False))
+    return current["covers_all_file_bytes"] is True and current == expected
+
+
+def _files_in_fixed_order(root: Path, failures: list[OSError]) -> Iterator[Path]:
     """Files under ``root`` depth first with names sorted, not in the order the output file
     system lists them: where that is creation order (exFAT, tmpfs), the manifest's first
     ``max_files`` entries would otherwise depend on the extraction engine and its copy threads."""
-    for top, dirs, files in os.walk(root):
+    for top, dirs, files in os.walk(root, onerror=failures.append):
         dirs.sort()
+        for name in dirs:
+            directory = Path(top) / name
+            if directory.is_symlink():
+                failures.append(OSError(str(directory)))
         for name in sorted(files):
-            yield Path(top) / name
+            path = Path(top) / name
+            if path.is_symlink() or not path.is_file():
+                failures.append(OSError(str(path)))
+                continue
+            yield path
 
 
 def _catalog_digests(root: Path) -> dict[str, tuple[int, str]]:
@@ -74,10 +116,11 @@ def build_recovered_root_manifest(
     root: Path,
     *,
     max_files: int = 5000,
+    use_catalog: bool = True,
     max_hash_bytes: int = DIRECT_IMAGE_HASH_LIMIT_BYTES,
 ) -> dict[str, object]:
     entries: list[dict[str, object]] = []
-    cataloged = _catalog_digests(root) if lazy_requested() else {}
+    cataloged = _catalog_digests(root) if use_catalog and lazy_requested() else {}
     total_size = 0
     counts: Counter[str] = Counter()
 
@@ -101,7 +144,8 @@ def build_recovered_root_manifest(
         except OSError as exc:
             return {**row, "hash_status": "hash-error", "error": str(exc)}
 
-    files = (path for path in _files_in_fixed_order(root) if path.is_file())
+    failures: list[OSError] = []
+    files = _files_in_fixed_order(root, failures)
     for _path, row in read_ahead(islice(files, max_files), describe):
         counts[str(row["hash_status"])] += 1
         total_size += int(row.get("size") or 0)  # type: ignore[call-overload]
@@ -115,7 +159,7 @@ def build_recovered_root_manifest(
         "visited_file_count": len(entries),
         "hashed_file_count": counts["computed"],
         "skipped_large_file_count": counts["skipped-large-file"],
-        "error_count": counts["stat-error"] + counts["hash-error"],
+        "error_count": len(failures) + counts["stat-error"] + counts["hash-error"],
         "total_size_bytes": total_size,
         "truncated": truncated,
         "files": entries,

@@ -174,9 +174,9 @@ Direct extraction also writes a durable stage checkpoint at:
 <output-dir>/_e01/rapidtriage-e01-stage-status.json
 ```
 
-The checkpoint records dependency preflight, mount, partition enumeration, filesystem recovery, command history, source signature, selected partition, recovered-root hash manifest, and resume readiness. If filesystem recovery already completed and the source signature plus requested partition still match, a later run can reuse the recovered filesystem instead of running the external tools again.
+The checkpoint records dependency preflight, mount, partition enumeration, filesystem recovery, command history, source signature, selected partition, recovered-root hash manifest, and resume readiness. Reuse requires completed recovery, a matching source signature and partition, and verification of every recovered file against the checkpoint. Standalone recovery hashes every source part. A run can supply its evidence state instead.
 
-The recovered-root manifest is intentionally bounded for large cases. It records relative path, size, mtime, SHA-256 for files under the configured hash limit, skipped-large-file counters, truncation state, and per-file errors. Use it as triage provenance, then preserve full acquisition hashes and trusted-tool logs for report-grade evidence.
+The recovered-root manifest is intentionally bounded for large cases. It records relative path, size, mtime, SHA-256 for files under the configured hash limit, skipped-large-file counters, truncation state, and per-file errors. The checkpoint fingerprint also covers files beyond these reporting limits. A legacy checkpoint with incomplete coverage cannot confirm a match. Use the manifest as triage provenance, then preserve full acquisition hashes and trusted-tool logs for report-grade evidence.
 
 Both the extraction metadata (`rapidtriage-e01.json`) and direct E01 run summary now include `e01_ex01_workflow_manifest`.
 This is the stable #22 single-case contract that the GUI, API, and reports can read:

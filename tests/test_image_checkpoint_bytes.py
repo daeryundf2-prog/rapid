@@ -6,6 +6,11 @@ import unittest
 from pathlib import Path
 
 from rapidtriage.core.disk_image.extraction import raw_image_source_signature
+from rapidtriage.core.e01.recovered_root import (
+    build_recovered_root_manifest,
+    recovered_inventory_fingerprint,
+    recovered_tree_matches,
+)
 from rapidtriage.core.e01.segments import e01_source_signature
 
 
@@ -22,3 +27,33 @@ class CheckpointTests(unittest.TestCase):
             last.write_bytes(b"updated")
             os.utime(last, ns=(stamp, stamp))
             self.assertNotEqual(signature(parts), before)
+
+    def test_legacy_clipped_inventory_cannot_confirm_missing_tail(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "copy").write_bytes(b"file")
+        manifest = build_recovered_root_manifest(root)
+        checkpoint = {
+            "recovered_inventory_fingerprint": recovered_inventory_fingerprint(manifest),
+            "recovered_root_manifest": manifest,
+        }
+        self.assertTrue(recovered_tree_matches(checkpoint, root))
+        manifest["truncated"] = True
+        self.assertFalse(recovered_tree_matches(checkpoint, root))
+
+    def test_display_limits_do_not_limit_byte_verification(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name in ("a", "b"):
+            (root / name).write_bytes(b"before")
+
+        def fingerprint():
+            manifest = build_recovered_root_manifest(root, max_files=1, max_hash_bytes=4)
+            self.assertTrue(manifest["truncated"])
+            self.assertEqual(manifest["hashed_file_count"], 0)
+            return recovered_inventory_fingerprint(manifest)
+
+        for name in ("a", "b"):
+            before = fingerprint()
+            self.assertTrue(before["covers_all_file_bytes"])
+            self.assertEqual(before["file_count"], 2)
+            (root / name).write_bytes(b"edited")
+            self.assertNotEqual(before, fingerprint())
