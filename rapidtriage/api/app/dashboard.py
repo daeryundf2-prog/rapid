@@ -30,8 +30,6 @@ from ...core.case_report import case_report_export_paths
 from ...core.e01_native.partitions import READABLE_FILESYSTEMS, RECOGNIZED_KEY
 from ...core.jobs import RunJob, RunJobStore, read_output_json
 from ...core.run.profiles import RUN_PROFILES
-from ...core.triage_rules import load_catalog
-from ...core.triage_rules.catalog import Catalog
 from .helpers import (
     default_artifact_export_path,
     default_case_report_path,
@@ -400,44 +398,22 @@ def build_export_history(store: RunJobStore, run_id: str, job: RunJob) -> list[d
 BRIEFING_MAX_LINES = 20
 GRADE_SEVERITY = {"A": "경고", "B": "주의", "C": "정보"}
 SEVERITY_RANK = {"경고": 0, "주의": 1, "정보": 2, "정상": 3}
+BRIEFING_PLACES = {"artifacts": "(아티팩트)", "files": "(파일 목록)", "analysis": "(추가 분석 결과)"}
 NO_ISSUES_TEXT = "분석 완료: 오류 없음"
 NO_FLAG_SET_TEXT = "특이사항을 계산한 결과가 없음"
-
-
-def _family_kind(catalog: Catalog, family_id: str | None) -> str | None:
-    if not family_id:
-        return None
-    for family in catalog.families:
-        if family.get("id") != family_id:
-            continue
-        kinds = family.get("kinds")
-        if isinstance(kinds, (list, tuple)) and kinds:
-            return str(kinds[0])
-    return None
-
-
-def _rule_route(catalog: Catalog, rule_id: str) -> dict[str, Any]:
-    """Where a click on a briefing line should open: the rule's kind (artifacts) or, lacking
-    one, the files listing -- both already accept ``flags=`` (plan viewer-families §3.1)."""
-    spec = catalog.specs.get(rule_id)
-    kind = _family_kind(catalog, spec.family if spec else None)
-    if kind:
-        return {"collection": "artifacts", "kind": kind, "flags": [rule_id]}
-    return {"collection": "files", "flags": [rule_id]}
 
 
 def build_run_briefing(store: RunJobStore, run_id: str, job: RunJob) -> dict[str, Any]:
     """접수 화면 상단 브리핑: 이미 계산된 특이사항 집계·처리 문제를 한국어 한 줄로 센다(새 파싱 없음).
 
     Each line is ``{severity: 경고/주의/정보/정상, text, route}``; ``route`` (``None`` on the
-    "정상" line) opens the rows the line counts: ``{collection, kind?, flags: [rule id]}`` for a
-    특이사항 rule, ``{collection: "process"}`` for a run problem count.
+    "정상" line) opens the rows the line counts: ``{collection, flags: [rule id]}`` for the rows of a
+    특이사항 rule in the artifacts or the file list, ``{collection: "process"}`` for a run problem count.
     """
     if job.summary is None:
         return {"run_id": run_id, "completed": False, "lines": []}
     output_dir = job_output_dir(job)
     lines: list[dict[str, Any]] = []
-    catalog = load_catalog()
     section, _ = tree_flags_section(output_dir)
     if section is not None:
         for rule in section["by_rule"]:
@@ -446,13 +422,11 @@ def build_run_briefing(store: RunJobStore, run_id: str, job: RunJob) -> dict[str
             if count <= 0:
                 continue
             severity = GRADE_SEVERITY.get(str(rule.get("grade")), "정보")
-            lines.append(
-                {
-                    "severity": severity,
-                    "text": f"{rule['label']} {count}건",
-                    "route": _rule_route(catalog, str(rule["id"])),
-                }
-            )
+            rows = rule["rows"] or {"artifacts": count}
+            for collection, number in rows.items():
+                place = BRIEFING_PLACES[collection] if len(rows) > 1 or collection == "analysis" else ""
+                route = None if collection == "analysis" else {"collection": collection, "flags": [str(rule["id"])]}
+                lines.append({"severity": severity, "text": f"{rule['label']} {number}건{place}", "route": route})
     issues = build_run_issues(store, run_id)["issues"]
     # WHY: level distinguishes parser evidence errors (already counted rows) from step warnings.
     error_count = sum(1 for row in issues if row.get("level") == "error")

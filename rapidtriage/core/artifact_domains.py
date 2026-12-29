@@ -106,7 +106,7 @@ ARTIFACT_DOMAIN_TABLE: tuple[tuple[str, str, tuple[str, ...] | None], ...] = (
     ("messaging", "mobile-export", ("mobile-message", "mobile-chat-database")),
     ("location", "mobile-export", ("mobile-location",)),
     ("location", "cloud-export", ("cloud-location",)),
-    ("web", "macos-system", ("macos-browser-history-downloads",)),
+    ("web", "macos-system", ("macos-browser-history-downloads", "browser-history", "browser-visit", "browser-download", "browser-search")),
     # --- R5 L1: communication and media apps --------------------------------
     ("messaging", "email-clients", None),
     ("media", "media-player", None),

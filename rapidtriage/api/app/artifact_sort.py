@@ -55,6 +55,7 @@ from bisect import bisect_left
 from collections import OrderedDict
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 
 from ...core.artifact_profiles import payload_record_count
@@ -65,6 +66,7 @@ from ...core.filetime import (
     event_timestamp_utc_ticks,
     precise_time_value,
 )
+from ...core.triage_rules.catalog import load_catalog
 from .artifact_filter import filter_artifact_page, mark_unreadable_rows
 from .jsonl_records import (
     expand_row,
@@ -129,6 +131,7 @@ SORTED_FILTER_SCAN_CAP = 200_000
 DETAILS_PREFIX = "details."
 FAILED_PREFIX = "정렬 인덱스 생성에 실패했습니다"
 STALE_INDEX_MESSAGE = "정렬 인덱스가 오래되었습니다. 다시 시도하세요"
+NO_VALUE_REASON = "이 열에는 전체 정렬에 쓸 값이 없습니다"
 QUEUE_FULL_REASON = "대기 중인 정렬 요청이 많습니다. 잠시 후 다시 시도하세요"
 TEXT_BUDGET_REASON = "정렬 키 텍스트가 메모리 한도({limit})를 넘어 전체 정렬을 지원하지 않습니다"
 _DECIMAL_INT = re.compile(r"[+-]?\d+")
@@ -166,6 +169,34 @@ def _is_empty(value: object) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
 
+@cache
+def _columns() -> tuple[dict[str, tuple[str, ...]], frozenset[str]]:
+    """``(names, times)`` of the columns of the catalogue: the fields a column shows, in order, and the columns that hold a time.
+
+    WHY: timestamp: a list shows the first of these fields that a record has, so sorting by the column's key alone would
+    leave the records that keep their time under another name unsorted below the others."""
+    names: dict[str, dict[str, None]] = {}
+    formats: dict[str, set[object]] = {}
+    for family in load_catalog().families:
+        for column in [*(family.get("core_columns") or ()), *(family.get("aux_columns") or ())]:
+            key = str(column["key"])
+            names.setdefault(key, {key: None}).update(dict.fromkeys(str(alias) for alias in column.get("aliases") or ()))
+            formats.setdefault(key, set()).add(column.get("format"))
+    return {key: tuple(found) for key, found in names.items()}, frozenset(key for key, found in formats.items() if found == {"time"})
+
+
+def value_names(key: str) -> tuple[str, ...]:
+    """The fields of a record that can hold the value of ``key``, the first one with a value wins."""
+    if key == "timestamp":
+        return TIME_KEYS
+    name = key[len(DETAILS_PREFIX):]
+    return _columns()[0].get(name, (name,))
+
+
+def is_time_key(key: str) -> bool:
+    return key == "timestamp" or key[len(DETAILS_PREFIX):] in _columns()[1]
+
+
 def sort_value(row: Mapping[str, object], key: str) -> object:
     """Raw sort value of an (expanded) row; ``None`` when missing or empty.
 
@@ -174,14 +205,19 @@ def sort_value(row: Mapping[str, object], key: str) -> object:
     details = row.get("details")
     if not isinstance(details, Mapping):
         return None
-    if key == "timestamp":
-        for name in TIME_KEYS:
+    names = value_names(key)
+    if is_time_key(key):
+        for name in names:
             value = details.get(name)
             if not _is_empty(value) and not isinstance(value, (Mapping, list)):
                 return precise_time_value(details, name, value)
         return None
-    value = details.get(key[len(DETAILS_PREFIX):])
+    value = details.get(names[0])
     if _is_empty(value):
+        # WHY: format: a list under one of the other names is no value that this column could show.
+        others = (details.get(name) for name in names[1:])
+        value = next((other for other in others if not _is_empty(other) and not isinstance(other, (Mapping, list))), None)
+    if value is None:
         return None
     if isinstance(value, (Mapping, list)):
         raise SortUnsupported(f"정렬 키 값이 스칼라가 아닙니다: {key}")
@@ -384,7 +420,7 @@ class SortKeyCollector:
 
 
 def _first_mode(key: str) -> str:
-    return "chronological" if key == "timestamp" else "numeric"
+    return "chronological" if is_time_key(key) else "numeric"
 
 
 @dataclass
@@ -527,7 +563,7 @@ def build_sort_index(
 ) -> SortIndex:
     """Scan ``records_path`` and return the sorted index for ``key``.
 
-    Numeric keys that turn out to hold text are rescanned once in text mode
+    Numeric keys that turn out to hold text, and time keys without one readable time, are rescanned once in text mode
     (progress restarts from 0). The index records the ``fstat`` of the handle
     it read, so it is cached under the revision it actually describes.
     ``record_limit`` indexes only records ``0..record_limit-1``.
@@ -540,8 +576,13 @@ def build_sort_index(
     except _NeedsText:
         LOGGER.info("sort key %s of %s is not numeric; rescanning in text mode", key, records_path)
         collector, offsets, invalid, size, mtime_ns, engine = _scan(records_path, key, profiles, "text", progress, **bound)
+    if mode == "chronological" and key != "timestamp" and collector.unparsed and not collector.indices:
+        # WHY: format: EXIF writes a time as 2026:04:24 09:30:00, which sorts right as text.
+        collector, offsets, invalid, size, mtime_ns, engine = _scan(records_path, key, profiles, "text", progress, **bound)
     if invalid:
         LOGGER.warning("%d invalid JSONL records in %s sort as missing", len(invalid), records_path)
+    if record_limit is None and offsets and not invalid and not collector.indices and not collector.unparsed:
+        raise SortUnsupported(NO_VALUE_REASON)
     ascending, descending = collector.finish()
     return SortIndex(
         ascending=ascending,

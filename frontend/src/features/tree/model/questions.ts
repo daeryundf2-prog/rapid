@@ -21,7 +21,7 @@ export const TREE_QUESTIONS: ReadonlyArray<{
   {
     id: "exec",
     label: "실행",
-    caption: "프로그램을 실행한 기록",
+    caption: "프로그램을 실행한 기록(ShimCache·Amcache 제외)",
     icon: "play",
     source: "domain:execution:exec-all",
     members: ["domain:execution"],

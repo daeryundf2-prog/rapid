@@ -45,4 +45,7 @@ def field_time_zone(artifact_type: str, details: Mapping[str, object], key: str)
         zones = {field_timezone(field, details) for field in fields if details.get(field.path) == own}
     if len(zones) == 1:
         return zones.pop() or UNDECLARED_WALL_CLOCK_TIMEZONE
+    if key.endswith("_local_at"):
+        # WHY: format: the field name states the wall clock of the examined computer, whose zone the record does not give.
+        return UNDECLARED_WALL_CLOCK_TIMEZONE
     return label if label in LOCAL_TIMEZONE_LABELS else None

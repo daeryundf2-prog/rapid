@@ -180,6 +180,7 @@ class DamagedDatabaseTests(_Temp):
                 ("macos-browser-storage-inventory", "chrome", "Default", "sample"),
                 ("browser-parse-error", "chrome", "Default", "sample"),
                 ("macos-browser-history-downloads", "chrome", "Profile 1", "sample"),
+                ("browser-history", "chrome", "Profile 1", "sample"),
                 ("browser-parse-error", "firefox", "ab12.default", "sample"),
                 ("browser-parse-error", "safari", "Default", "sample"),
             ],

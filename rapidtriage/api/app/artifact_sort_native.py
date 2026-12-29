@@ -41,7 +41,7 @@ def _templates(node, slots):
 
 
 def _projection(profiles, key):
-    times = reference.TIME_KEYS if key == "timestamp" else ()
+    times = reference.value_names(key) if reference.is_time_key(key) else ()
     names = [*times, *(f"{name}_100ns" for name in times)] if times else [key[len(reference.DETAILS_PREFIX):]]
     slots = {name: index for index, name in enumerate(names)}
     projected = slots.copy()
@@ -121,4 +121,7 @@ def scan(native, records_path, key, profiles, mode, progress, record_limit):
             else:
                 collector.add(value, index)
         if done:
+            if collector.missing and not time_keys and len(reference.value_names(key)) > 1:
+                # WHY: format: records without the column's own field can hold its value under another name, which only Python looks for.
+                return None
             return collector, offsets, invalid, scanner.size, scanner.mtime_ns, "rust"

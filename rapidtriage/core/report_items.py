@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..artifacts.windows.filesystem.recycle_bin import parse_recycle_bin_i_file
 from .case import TIMESTAMP_KEYS, source_row_time, source_row_zone
 from .evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay, EvidencePath
 from .evidence_zone import field_time_zone
@@ -46,6 +48,8 @@ _TITLE_KEYS = (
     "subject", "title", "conversation_title", "friendly_name", "target_name", "host_file_name", "original_name",
     "executable_hint", "application_name", "value_name", "entry_name", "display_name", "name", "url",
 )
+_TARGET_KEYS = ("executable_path", "target_path")
+_NAMED_BY_TARGET = frozenset({"browser-download"})
 _EXCERPT_KEYS = ("body_preview", "body_excerpt", "preview", "message_text")
 _ALWAYS_SHOWN = frozenset({"attachment", "person", "person_sender", "person_recipient"})
 _BARE_TIME = "시각"
@@ -303,7 +307,7 @@ def _fill_file(item: ReportItem, row: Mapping[str, object], evidence: Mapping[st
         lost = evidence.get("unhashed_reason") == UNHASHED_NOT_RECOVERED
         found = "삭제된 파일이며 복구한 사본이 없습니다." if lost else "삭제된 파일이며 복구한 사본을 분석했습니다."
         item.state = markdown_text(f"{found} {limits}".strip())
-    elif row.get("is_deleted") is False:
+    elif not _mark_recycled(item, stored, str(evidence.get("item_path") or "")) and row.get("is_deleted") is False:
         item.state = "삭제되지 않은 파일"
     _fill_file_time(item, row, evidence)
     zone = row.get("fs_timezone") or evidence.get("original_modified_at_timezone")
@@ -311,6 +315,37 @@ def _fill_file(item: ReportItem, row: Mapping[str, object], evidence: Mapping[st
     if row.get("matched_keywords"):
         item.details.append(("일치한 검색어", markdown_text(", ".join(map(str, row["matched_keywords"])))))  # type: ignore[call-overload]
     item.excerpt = _excerpt(row)
+
+
+def _mark_recycled(item: ReportItem, stored: str, item_path: str = "") -> bool:
+    """Name a file of the Recycle Bin after its old place, as the ``$I`` file beside its ``$R`` file records it.
+
+    ``item_path`` names a document inside it, which keeps its own name."""
+    path = Path(stored)
+    held = next((part for part in (path, *path.parents) if part.name.upper().startswith("$R") and part.parent.parent.name.lower() == "$recycle.bin"), None)
+    if held is None:
+        return False
+    record: Mapping[str, object] = {}
+    with suppress(OSError):
+        if (index := held.with_name(f"$I{held.name[2:]}")).is_file():
+            record = parse_recycle_bin_i_file(index)
+    original = str(record.get("original_path") or "")
+    item.state = "삭제하여 휴지통에 있던 파일"
+    if not original:
+        item.state += "이며 원래 이름을 적은 기록($I)은 읽지 못함"
+        return True
+    inside = "".join(f"\\{part}" for part in path.relative_to(held).parts)
+    member = bool(item_path) and item_path != stored
+    if not member:
+        item.title = file_name(original + inside)
+    item.details.append(("담고 있는 파일의 원래 위치" if member else "원래 위치", markdown_code(original + inside)))
+    recorded = record.get("deleted_file_size")
+    with suppress(OSError):
+        if isinstance(recorded, int) and held.is_file() and held.stat().st_size != recorded:
+            item.state += f". 휴지통 기록의 크기({recorded:,}바이트)와 파일의 크기가 달라 내용이 원래와 다를 수 있음"
+    if record.get("deleted_at"):
+        item.details.append(("휴지통에 넣은 시각", time_cell(record["deleted_at"], None)))
+    return True
 
 
 def _fill_file_time(item: ReportItem, row: Mapping[str, object], evidence: Mapping[str, object]) -> None:
@@ -347,6 +382,9 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
     family = next((entry for entry in catalog.families if entry["id"] == family_id), None)
     item.kind = markdown_text(family["label"]) if family else ("타임라인 사건" if command == "timeline" else "수집한 기록")
     title = next((str(fields[key]) for key in _TITLE_KEYS if isinstance(fields.get(key), str) and fields[key].strip()), "")
+    target = next((str(fields[key]) for key in _TARGET_KEYS if isinstance(fields.get(key), str) and fields[key].strip()), "")
+    if fields.get("artifact_type") in _NAMED_BY_TARGET or not title:
+        title = file_name(target) or title
     if title:
         item.title = _shortened(title, 120)
     columns = _columns(family)

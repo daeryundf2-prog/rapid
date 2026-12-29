@@ -192,7 +192,7 @@ describe("질문 노드 (트리 첫 단계)", () => {
     expect(question("hidden")?.caption).toBe("삭제된 파일 (휴지통·숨은 스트림 등 4건은 별도)");
     expect(question("exec")).toMatchObject({
       remark: "손상된 프리패치 12개만 있음",
-      disabledReason: "프로그램을 실행한 기록 없음. 손상된 프리패치 12개만 있음",
+      disabledReason: "프로그램을 실행한 기록(ShimCache·Amcache 제외) 없음. 손상된 프리패치 12개만 있음",
     });
     expect(question("photo")).toMatchObject({ disabledReason: NO_DATA_REASON });
     expect(question("photo")?.marker).toBeUndefined();

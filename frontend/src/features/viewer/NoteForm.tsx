@@ -3,10 +3,14 @@ import { useEffect, useRef, useState } from "react";
 /** Inline 메모 form: textarea (the row's current note, which a save replaces) + 저장/취소, Esc cancels. */
 export function NoteForm({
   initial,
+  unsaved,
+  onChange,
   onSave,
   onCancel,
 }: {
   initial: string;
+  unsaved: boolean;
+  onChange: (text: string) => void;
   onSave: (text: string) => void;
   onCancel: () => void;
 }) {
@@ -28,7 +32,10 @@ export function NoteForm({
           ref={ref}
           value={text}
           placeholder="이 항목에 대한 메모"
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => {
+            setText(event.target.value);
+            onChange(event.target.value);
+          }}
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               event.preventDefault();
@@ -38,6 +45,7 @@ export function NoteForm({
           }}
         />
       </label>
+      {unsaved ? <p className="meta-hint">저장하지 않은 메모입니다. 저장하거나 취소하세요.</p> : null}
       <div className="note-form-actions">
         <button type="submit" className="button primary" disabled={!text.trim()}>
           저장

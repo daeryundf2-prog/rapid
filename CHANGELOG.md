@@ -15,6 +15,13 @@
   an export, and rows of an unknown kind are told.
 - 처리 문제 and 분석 못 한 데이터 name the message, call and contact databases of phones and Macs that are not read; a run with
   one of them is `일부 완료`. A report item of a call or contact carries the phone number and the mail address.
+- `실행` no longer counts ShimCache and Amcache rows, which show that a file was there; the report calls a ShimCache row a
+  trace of presence and its time the time the file was modified. The visits of a Mac's browsers are one row each and are
+  no longer counted as downloads. The clock time of the examined PC in 사용자 행위 is no longer converted as UTC.
+- Sorting a list by a column uses the value that the column shows, also when a row keeps it under another name, and says
+  when no row has one. The lines of the briefing open the rows they count.
+- A file of the Recycle Bin carries its old name, place and deletion time in the report. A note that was typed and not
+  saved waits on its row when another row is opened.
 - 증거 소스 has a button that processes another partition of the image as its own job.
 - `LICENSE` states that Rapid is not open source and that its copyright belongs to yohak2; the wheel and
   the Windows bundle carry it.
