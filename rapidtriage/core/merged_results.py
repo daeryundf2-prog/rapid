@@ -47,6 +47,12 @@ def is_merged_result(output_dir: Path, summary_time: object = None) -> bool:
     )
 
 
+def holds_input(source: Path, output_dir: Path) -> bool:
+    """Whether removing the previous merge's leftovers would remove the evidence itself."""
+    resolved = source.resolve()
+    return any(resolved.is_relative_to((output_dir / name).resolve()) for name in (*_MERGE_LEFTOVERS, _WORK_FOLDER))
+
+
 def start_reading_again(output_dir: Path) -> bool:
     """Prepare a folder for new outputs; whether it holds merged ones, which stay marked until a newer summary is written.
 

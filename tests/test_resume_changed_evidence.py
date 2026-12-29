@@ -30,6 +30,7 @@ from rapidtriage.core.report_disclosures import collect_disclosures
 from rapidtriage.core.report_sections import key_limits
 from rapidtriage.core.run import input_proof, run_triage_mode
 from rapidtriage.core.run import stages as run_stages
+from rapidtriage.core.run.profiles import OutputFolderRefused
 from rapidtriage.core.search_index.build import build_search_index
 from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
 from rapidtriage.core.search_index.staleness import index_meta, stale_reasons
@@ -241,6 +242,15 @@ class ResumeChangedEvidenceTests(unittest.TestCase):
         self.assertTrue(self.named(summary))
         self.assertFalse(self.named(self.run_mode(resume=True)))
         self.assert_as_full_run()
+
+    def test_legacy_work_folders_holding_the_evidence_are_never_removed(self) -> None:
+        for name in ("incremental-delta-scope", "rapidtriage-run-replaces-merged"):
+            with self.subTest(name=name):
+                folder = self.output / name / "case"
+                put(folder / "note.txt", "evidence")
+                with self.assertRaises(OutputFolderRefused):
+                    self.run_mode(folder, resume=True)
+                self.assertEqual((folder / "note.txt").read_bytes(), b"evidence")
 
     def test_what_a_merge_left_in_the_evidence_is_not_read_as_evidence(self) -> None:
         self.evidence.mkdir()

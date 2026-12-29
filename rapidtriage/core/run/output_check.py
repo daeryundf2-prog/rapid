@@ -18,6 +18,7 @@ from ..e01_native.limits import native_min_free_bytes
 from ..e01_native.media import NativeImageError, open_image_media
 from ..evidence import discover_raw_parts_for_guidance
 from ..local_paths import path_within
+from ..merged_results import holds_input
 from ..write_probe import probe_write
 from .output_claim import other_evidence_problem
 
@@ -147,6 +148,8 @@ def size_text(size: int) -> str:
 
 
 def _placement_problem(source: Path, output_dir: Path, *, allow_in_evidence: bool, read_only: bool) -> str | None:
+    if holds_input(source, output_dir):
+        return "증거가 이전 실행의 임시 작업 폴더 안에 있습니다. 다른 출력 폴더를 지정하세요."
     if not source.is_dir() or not path_within(str(output_dir), str(source)):
         return None
     if read_only:
