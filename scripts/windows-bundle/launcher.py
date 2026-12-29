@@ -41,8 +41,10 @@ def fail(cause: str, action: str) -> int:
 
 
 def damaged_files(root: Path) -> tuple[int, list[str]]:
-    """How many files SHA256SUMS lists, and those missing or altered."""
+    """How many files SHA256SUMS lists, and those missing or altered; ``ValueError`` when the list is damaged or empty."""
     entries = [line.split("  ", 1) for line in (root / SUMS_NAME).read_text(encoding="utf-8").splitlines() if line]
+    if not entries:
+        raise ValueError(SUMS_NAME)
     damaged = []
     for expected, name in entries:
         try:
@@ -197,6 +199,8 @@ def check(argv: list[str]) -> int:
         count, damaged = damaged_files(BUNDLE_ROOT)
     except OSError as exc:
         return fail(f"파일 목록 {SUMS_NAME}를 읽지 못했습니다({exc.strerror}).", EXTRACT_AGAIN)
+    except ValueError:
+        return fail(f"파일 목록 {SUMS_NAME}가 비었거나 손상되어 배포 파일을 확인할 수 없습니다.", EXTRACT_AGAIN)
     if damaged:
         print("\n".join(f"  - {line}" for line in damaged))
         return fail(f"배포 파일 {count}개 중 {len(damaged)}개가 없거나 손상되었습니다.", EXTRACT_AGAIN)
