@@ -1,8 +1,10 @@
 import json
+from unittest import mock
 
 import pytest
 
 from rapidtriage.core.case_db import CaseDatabase, CaseDatabaseError
+from rapidtriage.core.case_db.superseded import record_superseded_rows
 
 
 def test_casefold_and_literal_hits_survive_review_refresh(tmp_path):
@@ -129,3 +131,30 @@ def test_old_sort_instant_does_not_change_the_recorded_day(tmp_path, zone):
         assert "rapidtriage:startDate" not in node
         assert node["rapidtriage:timePrecision"] == "date"
         assert node["uco-action:startTime"]["@value"] == timestamp
+
+
+def test_a_recorded_day_stored_as_an_instant_is_the_same_event_after_a_resume(tmp_path):
+    outputs = {}
+    days = {"a.txt": "2024-03-01", "b.txt": "2024-03-02"}
+    files = {"candidates": [{"path": name, "time_origin": "listing", "fs_accessed_at": day} for name, day in days.items()]}
+    events = [
+        {
+            "timestamp": f"{day}T00:00:00+00:00", "event_type": "file-accessed", "path": name, "source": "files", "timestamp_kind": "accessed",
+            "timezone": "UTC", "summary": f"파일 accessed (날짜만 기록됨): {name}", "details": {"time_precision": "date"},
+        }
+        for name, day in days.items()
+    ]
+    for name, payload in (("files", files), ("timeline", {"events": events})):
+        output = tmp_path / f"{name}.json"
+        output.write_text(json.dumps({"command": name, **payload}), encoding="utf-8")
+        outputs[name] = str(output)
+    db = CaseDatabase(tmp_path / "case.db")
+    for _ in range(2):
+        db.import_run_output({"root": str(tmp_path), "outputs": outputs}, case_id="A")
+    with db.connect() as connection:
+        connection.execute("UPDATE event SET timestamp = '2024-02-29T15:00:00+00:00' WHERE id = 1")
+        connection.execute("UPDATE event SET timestamp = '2024-02-27T15:00:00+00:00', file_record_id = NULL WHERE id = 2")
+        with mock.patch("rapidtriage.core.case_db.superseded.why_not_same", return_value=""):
+            record_superseded_rows(connection, "A", 2)
+        # WHY: evidence: the second instant states another day than its file, so it stays beside the new row.
+        assert [row[0] for row in connection.execute("SELECT row_id FROM superseded_row WHERE target_type = 'event'")] == [1]

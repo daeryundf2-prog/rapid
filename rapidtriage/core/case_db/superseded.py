@@ -18,7 +18,11 @@ from typing import TypeVar
 
 from ..evidence_text import path_key
 from .earlier_decisions import import_evidence, why_not_same
-from .helpers import SHARED_DETAILS_KEY, stable_payload_sha256
+from .helpers import (
+    SHARED_DETAILS_KEY,
+    event_time_for_review,
+    stable_payload_sha256,
+)
 from .row_links import RowLinks
 from .run_attribution import replaced_stopped_imports
 from .schema import artifact_data_select_sql, artifact_row_data_json, list_tables
@@ -200,9 +204,13 @@ def _stated_rows(
     connection: sqlite3.Connection, table: str, source_id: int, row_ids: Collection[int]
 ) -> Iterator[tuple[int, str, dict[str, object]]]:
     """``(row id, group, {field: value})`` of the ``row_ids`` without empty values and :data:`_READER_FIELDS`."""
-    for row_id, row in _row_values(connection, table, source_id):
+    for stored, row in _row_values(connection, table, source_id):
+        row_id = int(stored["row_id"])
         if row_id not in row_ids:
             continue
+        if table == "event":
+            # WHY: timestamp: versions before date-only import stored a recorded day as an instant.
+            row["timestamp"] = event_time_for_review(stored)
         values: dict[str, object] = {}
         rules: list[object] = []
         _collect(row, "", values, rules)
@@ -232,10 +240,11 @@ def _collect(value: object, path: str, values: dict[str, object], rules: list[ob
 
 
 def _row_digests(connection: sqlite3.Connection, table: str, source_id: int) -> Iterator[tuple[int, str]]:
-    return ((row_id, stable_payload_sha256(values)) for row_id, values in _row_values(connection, table, source_id))
+    return ((int(row["row_id"]), stable_payload_sha256(values)) for row, values in _row_values(connection, table, source_id))
 
 
-def _row_values(connection: sqlite3.Connection, table: str, source_id: int) -> Iterator[tuple[int, dict[str, object]]]:
+def _row_values(connection: sqlite3.Connection, table: str, source_id: int) -> Iterator[tuple[sqlite3.Row, dict[str, object]]]:
+    """``(row, {column: value})`` of an import; an event row also has the times of its file, which are not among its values."""
     names = [str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})")]
     columns = [f"r.{name}" for name in names if name not in _IMPORT_COLUMNS and not (table == "artifact" and name == "created_at")]
     if "candidate_locator" in names:
@@ -244,13 +253,18 @@ def _row_values(connection: sqlite3.Connection, table: str, source_id: int) -> I
     if "file_record_id" in names:
         columns.append(_FILE_PATH)
         join = _FILE_JOIN
+    unread = {"row_id", "data_json", "data_blob", "data_codec"}
     if table == "artifact":
         columns.append(artifact_data_select_sql(connection, "r"))
+    elif table == "event":
+        times = ("created_at", "modified_at", "accessed_at", "changed_at")
+        columns.extend(f"f.{name}" for name in times)
+        unread.update(times)
     rows = connection.execute(
         f"SELECT r.id AS row_id, {', '.join(columns)} FROM {table} r {join} WHERE r.evidence_source_id = ? ORDER BY r.id", (source_id,)
     )
     for row in rows:
-        values = {name: row[name] for name in row.keys() if name not in {"row_id", "data_json", "data_blob", "data_codec"}}
+        values = {name: row[name] for name in row.keys() if name not in unread}
         if table == "artifact":
             values["data"] = _artifact_data(artifact_row_data_json(row))
             named = artifact_path(values["data"])
@@ -260,7 +274,7 @@ def _row_values(connection: sqlite3.Connection, table: str, source_id: int) -> I
         # when the row does not name its file itself, or names one whose text can stand for another (a lone surrogate).
         if named and "\\" not in values.get("linked_file", ""):
             values.pop("linked_file", None)
-        yield int(row["row_id"]), values
+        yield row, values
 
 
 def _artifact_data(text: str) -> object:
