@@ -3611,6 +3611,7 @@
 - Structured export fields retain short answers, dates and numeric turns regardless of storage noise heuristics.
 - Anonymous transcript groups use the source document and container pointer so separate conversations cannot pair.
 - Transcript replies follow explicit node parents before sequence and leave unresolved links unpaired.
+- Structured exports retain each message location even when text prefixes or entire turns repeat.
 
 ### Added
 

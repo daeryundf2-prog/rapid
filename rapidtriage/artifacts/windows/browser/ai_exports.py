@@ -18,7 +18,7 @@ from ..._json_prefix import TOO_DEEP
 from ..._shared import hashed_source_or_refusal, stable_json_sha256
 from ..._walk import sorted_evidence_files
 from .ai_export_rows import extract_ai_export_rows, parse_ai_export_payloads
-from .ai_storage import decode_storage_blob, deduplicate_conversation_rows
+from .ai_storage import decode_storage_blob
 from .ai_transcript import (
     ai_transcript_evidence,
     build_ai_transcript_schema_validation_manifest,
@@ -224,7 +224,7 @@ def ai_service_export_records(
         rows.extend(payload_rows)
         if len(rows) >= MAX_AI_CONVERSATION_ROWS:
             break
-    rows = deduplicate_conversation_rows(rows)[:MAX_AI_CONVERSATION_ROWS]
+    rows = rows[:MAX_AI_CONVERSATION_ROWS]
     name = archive_entry_name or path.name
     if problems and (rows or TOO_DEEP in problems[0] or _may_hold_conversations(name, text)):
         title = "AI 대화 내보내기" if rows or "conversation" in name.lower() else "AI 대화일 수 있는 파일"

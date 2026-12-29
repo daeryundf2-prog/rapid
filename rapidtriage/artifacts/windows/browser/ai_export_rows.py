@@ -174,6 +174,8 @@ def ai_export_children(value: Mapping[str, object], json_pointer: str) -> Iterat
         for token, item in members:
             yield join_json_pointer(join_json_pointer(json_pointer, key), str(token)), item
     for key, child in value.items():
+        if key == "message" and isinstance(child, Mapping) and normalize_ai_export_role(child):
+            continue
         if key not in CONVERSATION_CHILD_KEYS and isinstance(child, (Mapping, list)):
             yield join_json_pointer(json_pointer, key), child
 
@@ -321,6 +323,7 @@ def build_ai_export_row(
         "source_sha256": source_sha256,
         "source_json_pointer": source_json_pointer,
         "source_offset": offset,
+        **({"document_index": context["document_index"]} if context.get("document_index") else {}),
         "text_sha256": text_sha256,
         "conversation_id": conversation_id,
     }

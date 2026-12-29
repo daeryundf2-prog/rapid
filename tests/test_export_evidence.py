@@ -33,3 +33,8 @@ class EvidenceTests(unittest.TestCase):
         rows = self.read({"mapping": mapping})
         self.assertEqual([(p["question"], p["answer"]) for p in rows["transcript_pairs"]], [("qa", "aa"), ("qb", "ab")])
         self.assertEqual(rows["orphan_answer_count"], 1)
+
+    def test_same_prefix_preserves_each_turn(self):
+        questions = ["가" * 240 + end for end in ("요청", "취소", "요청")]
+        rows = self.read({"messages": [{"role": "user", "content": text} for text in questions]})
+        self.assertEqual([r["text"] for r in rows["conversation_candidates"]], questions)
