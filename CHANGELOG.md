@@ -3617,6 +3617,7 @@
 - Compare equivalent date and timestamp columns before accepting a less precise mobile time.
 - Read chat rows by an unshadowed SQLite row number or order by primary key when unavailable.
 - Preserve zero as chat text and include it in the body digest.
+- Report the full attachment count and omissions in chat previews.
 
 ### Added
 

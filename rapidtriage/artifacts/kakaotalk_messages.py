@@ -568,7 +568,7 @@ def message_attachments(raw: object, message_type: int) -> list[dict[str, object
                     "basenames": kakao_attachment_basenames(item)[:10],
                 }
             )
-    return out[:50]
+    return out
 
 
 def deleted_state(message: Mapping[str, object], message_type: int | None) -> str:
@@ -744,7 +744,8 @@ def message_details(
     inferred = not chat_id and chat_match is not None
     if not chat_id and chat_match:
         chat_id = chat_match.group("chat_id")
-    attachments = message_attachments(message.get("attachment"), message_type or 0)
+    items = message_attachments(message.get("attachment"), message_type or 0)
+    attachments = items[:50]
     message_id = message.get("id") if message.get("id") is not None else message.get("rowid")
     direction = ""
     if user_hash and author:
@@ -765,6 +766,8 @@ def message_details(
         "message_text_sha256": sha256_text(text) if text else "",
         "attachment_name": ", ".join(str(item.get("name") or "") for item in attachments if item.get("name"))[:500],
         "attachments": attachments,
+        "attachment_total": len(items),
+        "attachments_truncated": len(attachments) < len(items),
         "deleted_state": deleted_state(message, message_type),
         "source_table": str(message.get("table") or ""),
         "source_rowid": message.get("rowid"),

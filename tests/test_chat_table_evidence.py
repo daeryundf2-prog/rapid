@@ -3,7 +3,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rapidtriage.artifacts.kakaotalk_messages import DatabaseResult, message_details, read_chat_messages
+from rapidtriage.artifacts.kakaotalk_messages import (
+    DatabaseResult,
+    message_details,
+    read_chat_messages,
+)
 
 
 class ChatTableTests(unittest.TestCase):
@@ -40,3 +44,9 @@ class ChatTableTests(unittest.TestCase):
         rows = self.read("CREATE TABLE chat_logs(message,send_at);INSERT INTO chat_logs VALUES(0,1),('0',2),(1,3);")
         self.assertEqual([r["message_text"] for r in rows], ["0", "0", "1"])
         self.assertEqual(rows[0]["message_text_sha256"], rows[1]["message_text_sha256"])
+
+    def test_attachments(self):
+        files = ",".join(f'{{"name":"f{i}.jpg","size":100}}' for i in range(51))
+        row = self.read(f"""CREATE TABLE chat_logs(message,send_at,attachment);INSERT INTO chat_logs VALUES('a',1,'[{files}]');""")[0]
+        self.assertEqual(row["attachment_total"], 51)
+        self.assertTrue(row["attachments_truncated"])
