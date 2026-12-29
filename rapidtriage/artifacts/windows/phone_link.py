@@ -458,12 +458,14 @@ class WindowsPhoneLinkProvider:
             bucket = parts.setdefault(index, {"text": [], "files": []})
             content_type = _text(row.get("content_type") or row.get("ct"))
             _tk, text = _pick(row, ("text", "body", "content"))
-            if text is not None and (not content_type or content_type.lower().startswith("text/")):
+            _nk, file_name = _pick(row, ("name", "file_name", "filename", "cl", "fn"))
+            mime = content_type.partition(";")[0].strip().lower()
+            if mime == "application/smil":
+                continue
+            if _text(file_name) or mime not in {"", "text/plain", "text/html"}:
+                bucket["files"].append(_text(file_name) or content_type)
+            elif text is not None:
                 bucket["text"].append(_text(text, None))
-            elif not content_type.lower().startswith("application/smil"):
-                _nk, file_name = _pick(row, ("name", "file_name", "filename", "cl", "fn"))
-                if _text(file_name) or (content_type and not content_type.lower().startswith("text/")):
-                    bucket["files"].append(_text(file_name) or content_type)
         return parts
 
     @staticmethod

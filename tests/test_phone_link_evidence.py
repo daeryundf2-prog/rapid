@@ -66,3 +66,9 @@ class PhoneEvidenceTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(self.run_data.databases[0]["table_count"], 201)
         self.assertTrue(self.run_data.capped)
+
+    def test_files(self):
+        row = self.read("CREATE TABLE mms(_id,msg_box);INSERT INTO mms VALUES(1,1);CREATE TABLE part(mid,text,ct,name);"
+                        "INSERT INTO part VALUES(1,'hi','text/plain',NULL),(1,'report','text/plain','report.txt'),"
+                        "(1,'BEGIN:VCARD','text/x-vcard','contact.vcf');")[0]
+        self.assertEqual((row["message_text"], row["attachments"]), ("hi", ["report.txt", "contact.vcf"]))
