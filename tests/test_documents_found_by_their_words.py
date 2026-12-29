@@ -140,7 +140,7 @@ class SearchTests(_Folder):
         output = self.root.parent / "out"
         if not output.exists():
             run_triage_mode(self.root, mode="fraud", output_dir=output)
-            build_search_index(output, json.loads((output / "rapidtriage-run-summary.json").read_text("utf-8")))
+            build_search_index(output, json.loads((output / "rapidtriage-run-summary.json").read_text(encoding="utf-8")))
         database = output / INDEX_FILE_NAME
         pages = [run_query(database, index_meta(database), QueryRequest(query), budget=Budget(15)) for query in queries]
         return [len({row["path"] for row in page["rows"]}) for page in pages]
