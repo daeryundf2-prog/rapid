@@ -29,3 +29,10 @@ class WalEvidenceTests(unittest.TestCase):
                 page = self.preview(limit)["frames"][0]["page_profile"]
                 self.assertNotIn("table_name", page.get("schema_mapping", {}))
                 self.assertNotIn("schema_mapping", page["cell_profile"]["cells"][0])
+
+    def test_desc(self):
+        self.create("id INTEGER PRIMARY KEY DESC")
+        self.db.executescript("INSERT INTO sms VALUES(NULL,'a','hello');")
+        self.assertIsNone(self.db.execute("SELECT id FROM sms").fetchone()[0])
+        cell = self.preview()["frames"][0]["page_profile"]["cell_profile"]["cells"][0]
+        self.assertNotIn("rowid_alias_value", cell["schema_mapping"]["columns"][0])

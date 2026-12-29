@@ -3599,6 +3599,7 @@
 - Read partitioned chat logs and exclude auxiliary tables without message identity.
 - Separate incoming senders from recipients and conversation titles.
 - Withhold historical WAL mappings before a checkpointed schema can be verified.
+- Keep null primary keys when SQLite stores the key in a separate index.
 
 ### Added
 
