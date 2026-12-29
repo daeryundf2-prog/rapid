@@ -23,7 +23,6 @@ from .constants import (
     MEDIA_KEYS,
     MEDIA_REFERENCE_KEYS,
     MESSAGE_KEYS,
-    MESSAGE_TEXT_KEYS,
     MOBILE_REPORT_GRADE_BLOCKERS,
     SCREEN_TIME_KEYS,
     VENDOR_HINTS,
@@ -170,27 +169,25 @@ def _chat_alias_patterns() -> list[tuple[str, re.Pattern[str]]]:
 
 
 _CHAT_ALIAS_PATTERNS = _chat_alias_patterns()
-# WHY: a text message about WhatsApp, or a login code whose sender is "Telegram", is no evidence of that app: what people
-# wrote and the names of people and conversations never name the service a record belongs to.
-_NOT_SERVICE_KEYS = frozenset({
-    *MESSAGE_TEXT_KEYS, "textentities", "subject", "caption", "title", "description", "note", "notes", "summary",
-    "chatname", "chattitle", "conversationname", "conversationtitle", "groupname", "roomname", "threadname",
-    "sender", "sendername", "from", "fromname", "fromphone", "author", "recipient", "recipientname", "to", "toname", "tophone",
-    "destination", "participants", "members", "contacts", "users", "contact", "contactname", "displayname", "fullname", "name",
-    "username",
-})  # fmt: skip
+_SERVICE_FIELDS = ("service", "platform", "app", "appname", "application", "package", "packagename", "bundleid", "bundleidentifier")
+_SOURCE_FIELDS = ("source", "sourcefile", "database", "exportpath", "cachepath", "path")
 
 
 def detect_chat_service(row: Mapping[str, object], path: Path) -> str:
-    haystack_parts = [str(path).lower()]
-    for key, value in row.items():
-        if value in (None, "") or (key in _NOT_SERVICE_KEYS and not is_whatsapp_jid(optional_text(value))):
+    sources = (
+        " ".join(optional_text(row.get(key)) for key in _SERVICE_FIELDS),
+        str(path),
+        " ".join(optional_text(row.get(key)) for key in _SOURCE_FIELDS),
+        " ".join(value for key in ("from", "sender", "to", "recipient", "jid", "remotejid", "chatid", "address")
+                 if is_whatsapp_jid(value := optional_text(row.get(key)))),
+    )
+    for source in sources:
+        if not source.strip():
             continue
-        haystack_parts.append(optional_text(value).lower())
-    haystack = " ".join(haystack_parts)
-    for service, pattern in _CHAT_ALIAS_PATTERNS:
-        if pattern.search(haystack):
-            return service
+        lowered = source.lower()
+        for service, pattern in _CHAT_ALIAS_PATTERNS:
+            if pattern.search(lowered):
+                return service
     return ""
 
 

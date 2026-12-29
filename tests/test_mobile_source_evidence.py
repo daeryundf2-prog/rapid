@@ -66,6 +66,13 @@ class MobileSourceTests(unittest.TestCase):
         for key in ("duration", "call_type", "missed"):
             self.assertEqual(mobile("contacts.json", {"name": "a", "phone": "555", key: None})[0].artifact_type, "mobile-contact")
 
+    def test_service(self):
+        for service, fields in [("WhatsApp", {"attachment": "KakaoTalk_2023.jpg"}), ("Telegram", {"file": "files/whatsapp.pdf"}),
+                                ("Telegram", {"forwarded_from": "KakaoTalk"})]:
+            with self.subTest(fields=fields):
+                row = mobile(service + "/messages.json", {"id": 1, "sender": "a", "text": "hi", **fields})[0]
+                self.assertEqual(row.details["service"], service)
+
     def test_entities(self):
         message = {"id": 1, "type": "message", "from": "a", "from_id": "user", "date_unixtime": "1700000000",
                    "text": ["Call ", {"type": "bold", "text": "now"}]}
