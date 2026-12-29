@@ -3601,6 +3601,7 @@
 - Saved date ranges cover the whole UTC end date and a start inside the last minute or second stays in place.
 - Matched documents retain extraction status and unindexed attachment warnings without changing result citations or previews.
 - Extension filters match canonically equivalent Unicode names while leaving original file paths untouched.
+- Case intake rejects duplicate folders and never reuses another draft’s evidence citation on conflict.
 
 ### Added
 

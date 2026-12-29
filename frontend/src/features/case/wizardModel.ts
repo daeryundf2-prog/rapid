@@ -124,7 +124,7 @@ export function validateEvidenceDraft(draft: EvidenceDraft, all: EvidenceDraft[]
       errors.path = "E01 증거는 .E01/.Ex01 파일이어야 합니다.";
     } else if (draft.sourceType === "raw" && !RAW_IMAGE_PATH.test(path)) {
       errors.path = "RAW 증거는 .dd/.img/.raw/.001 등 RAW 디스크 이미지 파일이어야 합니다.";
-    } else if (all.some((other) => other.key !== draft.key && other.path.trim() === path)) {
+    } else if (all.some((other) => other.key !== draft.key && samePathText(other.path, path))) {
       errors.path = "같은 경로의 증거가 이미 있습니다.";
     }
   }
@@ -209,8 +209,12 @@ export function outputDirReason(outputDir: string, runCount: number): string | u
   return `출력 폴더를 지정하면 처리 작업 1개만 시작할 수 있습니다 (지금 ${runCount}개). 비우면 증거마다 따로 만듭니다.`;
 }
 
-/** Windows-style path identity for matching a saved evidence row (case and separator insensitive). */
+/** WHY: Evidence paths on case-sensitive volumes can differ only by case. */
 export function samePathText(a: string, b: string): boolean {
-  const norm = (value: string) => value.trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
-  return norm(a) !== "" && norm(a) === norm(b);
+  const norm = (value: string) => {
+    const path = value.trim();
+    if (path.startsWith("/")) return path.replace(/\/+$/, "") || "/";
+    return path.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+  };
+  return Boolean(a.trim()) && norm(a) === norm(b);
 }
