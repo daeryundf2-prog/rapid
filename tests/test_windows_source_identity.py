@@ -295,3 +295,18 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertFalse(row["target_path"])
         self.assertTrue(row["lnk_incomplete"])
         self.assertIn("640000d863007800", str(row["link_info"]))
+
+    def test_jump_folder(self):
+        folder = self.recent / "AutomaticDestinations"
+        folder.mkdir(parents=True)
+        link = bytearray(shortcut("Reports"))
+        struct.pack_into("<I", link, 0x18, 0x10)
+        (folder / "abcdef0123456789.automaticDestinations-ms").write_bytes(
+            automatic(bytes(link), r"C:\Docs\Reports")
+        )
+        (row,) = self.recent_rows("jumplist-entry")
+        self.assertTrue(row.get("target_is_directory"))
+        self.assertEqual(
+            classify_row("jumplist-entry", "recent-files", {"details": row}).action,
+            "folder-open",
+        )

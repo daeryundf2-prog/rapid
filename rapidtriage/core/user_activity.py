@@ -398,9 +398,12 @@ def classify_row(
         # WHY: evidence semantics: browser history also keeps local files that were opened, which are no web visits.
         category = DOCUMENT_OPEN
     other = next(((name, label) for name, label in rule.other_times if details.get(name)), ("", ""))
-    if artifact_type == "jumplist-entry" and details.get("destlist_path_conflict"):
-        target = str(details["destlist_path"])
-        other = ("", "")
+    if artifact_type == "jumplist-entry":
+        if details.get("destlist_path_conflict"):
+            target = str(details["destlist_path"])
+            other = ("", "")
+        elif details.get("target_is_directory") is True:
+            category = FOLDER_OPEN
     time_field = next((name for name in rule.time_fields if details.get(name) not in (None, "")), "")
     app = rule.app_literal or _first_present(details, rule.app_fields)
     return ActivityRow(

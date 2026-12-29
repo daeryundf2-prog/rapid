@@ -267,6 +267,7 @@ JUMPLIST_ENTRY_DESTLIST_FIELDS = (
 )
 JUMPLIST_ENTRY_LNK_FIELDS = (
     ("target_path", "target_path"),
+    ("target_is_directory", "target_is_directory"),
     ("target_created_at", "target_created_at"),
     ("target_accessed_at", "target_accessed_at"),
     ("target_modified_at", "target_modified_at"),
@@ -407,6 +408,7 @@ def append_lnk_destinations(
             "lnk_offset": offset,
             "lnk_size": length,
             "target_path": target_path,
+            "target_is_directory": metadata.get("target_is_directory"),
             "embedded_paths": embedded_paths,
             **({"lnk_incomplete": True, "link_info": metadata["link_info"]} if metadata.get("lnk_incomplete") else {}),
             "target_created_at": metadata.get("target_created_at", ""),
