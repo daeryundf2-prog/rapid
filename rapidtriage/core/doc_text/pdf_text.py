@@ -135,8 +135,8 @@ def _pdf_content_tokens(contents: Iterable[bytes | None]) -> Iterator[bytes]:
 # WHY: PDF content syntax: every text operator but the quotes holds a T, Do draws a form, and strings, dictionaries,
 # comments and inline images (BI) can hold bytes that look like operators.
 _PDF_TEXT_OR_STRING_MARKS = (b"T", b"(", b"<", b"%", b"'", b'"', b"Do", b"BI")
-_PDF_DRAWING_STATE_RE = re.compile(rb"[qQ](?<![^\s\]\d.].)(?![^\s\[/])", re.DOTALL)
-_PDF_DRAWING_OPERATOR_RE = re.compile(rb"(?<![^\s\]\d.])[A-Za-z][A-Za-z0-9*]*")
+_PDF_DRAWING_STATE_RE = re.compile(rb"[qQ](?<![^\s\]].)(?![^\s\[/])", re.DOTALL)
+_PDF_DRAWING_OPERATOR_RE = re.compile(rb"(?<![^\s\]])[A-Za-z][A-Za-z0-9*]*")
 
 
 def _after_last_operator(content: bytes) -> int:
