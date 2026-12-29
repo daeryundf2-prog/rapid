@@ -54,6 +54,8 @@ MAX_ROWS_PER_TABLE = 50_000
 MAX_ROWS_PER_DEVICE = 200_000
 MAX_TEXT_CHARS = 8_000
 MAX_INVENTORY_FILES = 20_000
+MAX_UNLINKED_ROWS = 500
+"""Rows of a device summary that name no parent row, or several; ``…_count`` counts all."""
 
 FILETIME_EPOCH_OFFSET = 11_644_473_600
 SECONDS_2000 = 946_684_800
@@ -82,6 +84,12 @@ CALL_NAME_ALIASES = ("display_name", "name", "contact_name", "cached_name")
 CALL_TIME_ALIASES = ("start_time", "timestamp", "date", "call_time", "time")
 CALL_TYPE_ALIASES = ("call_type", "type")
 DURATION_ALIASES = ("duration", "duration_seconds", "call_duration")
+CALL_EVENT_COLUMNS = (*CALL_TIME_ALIASES, *CALL_TYPE_ALIASES, *TIME_ALIASES, "direction")
+NUMBER_LIST_TABLE = re.compile(r"(?:block|black|white|allow|deny|reject|spam)[a-z]*_?(?:list|number|contact)")
+"""A list of numbers to block or allow can have a type and the date of its entry, but its rows are no calls."""
+# WHY: format: Android MMS programs name the text of a slide in the part ("text_0.txt", "text000001.txt"); it is what the sender typed.
+SLIDE_TEXT_NAME = re.compile(r"(?:smil|text|part)?[-_.]?\d*(?:\.(?:txt|html?))?|text/(?:plain|html)", re.IGNORECASE)
+SMIL_TEXT = re.compile(r"""<text\b[^>]*?\bsrc\s*=\s*["']?(?:cid:)?([^"'\s>]+)""", re.IGNORECASE)
 CONTACT_ID_ALIASES = ("contact_id", "id", "_id")
 CONTACT_NAME_ALIASES = ("display_name", "name", "full_name", "nickname")
 PHONE_VALUE_ALIASES = ("display_phone_number", "phone_number", "number", "normalized_number")
@@ -174,7 +182,7 @@ def _int(value: object) -> int | None:
         return None
 
 
-def _raw_sample(row: Mapping[str, object], limit: int = 24) -> dict[str, object]:
+def _raw_sample(row: Mapping[str, object], limit: int = 24, text_limit: int = 200) -> dict[str, object]:
     sample: dict[str, object] = {}
     for key, value in row.items():
         if len(sample) >= limit:
@@ -184,7 +192,7 @@ def _raw_sample(row: Mapping[str, object], limit: int = 24) -> dict[str, object]
         if isinstance(value, (bytes, bytearray)):
             sample[key] = f"<{len(value)} bytes>"
         elif isinstance(value, str):
-            sample[key] = value[:200]
+            sample[key] = value[:text_limit]
         elif isinstance(value, (int, float)) or value is None:
             sample[key] = value
     return sample
@@ -350,36 +358,46 @@ class WindowsPhoneLinkProvider:
                     table_rows[lowered] = self._select(run, connection, tables[lowered])
                 return table_rows[lowered]
 
-            def linked_rows(parent, children, references, unlinked):
-                indexes: dict[str, dict[str, int | None]] = {}
+            unlinked: dict[str, dict[tuple[str, int], dict[str, object] | None]] = {}
+
+            def linked_rows(parent, children, references, label):
+                """``(parent row index, child row)`` for every parent row that a child row names; no pair when its keys disagree."""
+                indexes: dict[str, dict[str, set[int]]] = {}
                 primary = [str(col[1]).lower() for col in connection.execute(f'PRAGMA table_info("{parent}")') if col[5]]
+
+                def index_of(alias):
+                    if alias not in indexes:
+                        lookup = indexes[alias] = {}
+                        for index, record in enumerate(rows_of(parent)):
+                            if record.get(alias) not in (None, ""):
+                                lookup.setdefault(str(record[alias]), set()).add(index)
+                    return indexes[alias]
+
+                pending = unlinked.setdefault(label, {})
                 for child in tables:
                     if child not in children:
                         continue
-                    targets = {}
+                    targets, elsewhere = {}, set()
                     for fk in connection.execute(f'PRAGMA foreign_key_list("{child}")'):
                         if fk[2].lower() == parent:
                             targets[fk[3].lower()] = (fk[4].lower(),) if fk[4] else tuple(primary[fk[1]:fk[1] + 1])
-                    for row in rows_of(child):
-                        matches = set()
-                        for key, aliases in (targets or references).items():
-                            if row.get(key) in (None, ""):
-                                continue
-                            for alias in aliases:
-                                if alias not in indexes:
-                                    lookup = indexes[alias] = {}
-                                    for index, record in enumerate(rows_of(parent)):
-                                        value = record.get(alias)
-                                        if value not in (None, ""):
-                                            token = str(value)
-                                            lookup[token] = None if token in lookup else index
-                                token = str(row[key])
-                                if targets or token in indexes[alias]:
-                                    matches.add(indexes[alias].get(token))
-                        if len(matches) == 1 and None not in matches:
-                            yield matches.pop(), row
+                        elif fk[2].lower() in tables:
+                            elsewhere.add(fk[3].lower())
+                    # WHY: schema: a column of the same name in both tables is the shared key; other id columns only guess at it.
+                    named = targets or {
+                        key: (key,) if index_of(key) else aliases for key, aliases in references.items() if key not in elsewhere
+                    }
+                    for position, row in enumerate(rows_of(child)):
+                        groups = []
+                        for key, aliases in named.items():
+                            if row.get(key) not in (None, ""):
+                                groups += [found for alias in aliases if (found := index_of(alias).get(str(row[key])))]
+                        if groups and all(group == groups[0] for group in groups):
+                            pending[child, position] = None
+                            for index in sorted(groups[0]):
+                                yield index, row
                         else:
-                            entry.setdefault(unlinked, []).append({"table": child, "fields": _raw_sample(row)})
+                            pending.setdefault((child, position), row)
 
             threads = self._thread_names(rows_of, tables)
             read_tables: list[str] = []
@@ -393,7 +411,8 @@ class WindowsPhoneLinkProvider:
                     self._messages(run, path, original, rows_of(lowered), threads, parts, mms=True)
                 elif "call" in lowered and columns.intersection(CALL_NUMBER_ALIASES) and (
                     lowered in {"calls", "call_log", "calllog", "call_history", "callhistory"}
-                    or columns.intersection(CALL_TIME_ALIASES + CALL_TYPE_ALIASES + DURATION_ALIASES)
+                    or columns.intersection(DURATION_ALIASES)
+                    or (not NUMBER_LIST_TABLE.search(lowered) and columns.intersection(CALL_EVENT_COLUMNS))
                 ):
                     self._calls(run, path, original, rows_of(lowered))
                 elif lowered in CONTACT_TABLES and columns & set(CONTACT_NAME_ALIASES):
@@ -411,6 +430,15 @@ class WindowsPhoneLinkProvider:
                 else:
                     continue
                 read_tables.append(original)
+            for label, pending in unlinked.items():
+                loose = [(child, row) for (child, _position), row in pending.items() if row is not None]
+                if loose:
+                    entry[label] = [
+                        {"table": child, "fields": _raw_sample(row, text_limit=MAX_TEXT_CHARS)} for child, row in loose[:MAX_UNLINKED_ROWS]
+                    ]
+                    entry[f"{label}_count"] = len(loose)
+                    if len(loose) > MAX_UNLINKED_ROWS:
+                        run.cap(f"{label.replace('_', '-')}-cap")
             entry.update(
                 {
                     "status": "read",
@@ -441,31 +469,56 @@ class WindowsPhoneLinkProvider:
             for row in rows_of(lowered):
                 _tk, thread = _pick(row, THREAD_ALIASES + ("id", "_id"))
                 _rk, recipients = _pick(row, TO_ALIASES)
-                _, title = _pick(row, ("display_name", "name"))
+                _nk, title = _pick(row, ("display_name", "name"))
                 if thread is not None:
-                    threads[str(thread)] = _text(recipients), _text(title)
+                    people, name = threads.get(str(thread), ("", ""))
+                    threads[str(thread)] = _text(recipients) or people, _text(title) or name
         return threads
 
     @staticmethod
-    def _mms_parts(rows) -> dict[int, dict[str, list[str]]]:
-        parts: dict[int, dict[str, list[str]]] = {}
+    def _mms_parts(rows) -> dict[int, dict[str, list]]:
+        """MMS row index → what its slides say, its attached file names and the text that those files hold."""
+        messages: dict[int, list[Mapping[str, object]]] = {}
 
         def sequence(item):
             value = _int(item[1].get("seq"))
             return (0, value) if value is not None and value >= 0 else (1, 0)
 
         for index, row in sorted(rows, key=sequence):
-            bucket = parts.setdefault(index, {"text": [], "files": []})
-            content_type = _text(row.get("content_type") or row.get("ct"))
-            _tk, text = _pick(row, ("text", "body", "content"))
-            _nk, file_name = _pick(row, ("name", "file_name", "filename", "cl", "fn"))
-            mime = content_type.partition(";")[0].strip().lower()
-            if mime == "application/smil":
-                continue
-            if _text(file_name) or mime not in {"", "text/plain", "text/html"}:
-                bucket["files"].append(_text(file_name) or content_type)
-            elif text is not None:
-                bucket["text"].append(_text(text, None))
+            messages.setdefault(index, []).append(row)
+        name_columns = ("name", "file_name", "filename", "cl", "fn")
+        parts: dict[int, dict[str, list]] = {}
+        for index, own in messages.items():
+            slides: set[str] = set()
+            read = []
+            for row in own:
+                content_type = _text(row.get("content_type") or row.get("ct"))
+                mime = content_type.partition(";")[0].strip().lower()
+                text = _text(_pick(row, ("text", "body", "content"))[1], None)
+                if mime == "application/smil":
+                    slides.update(SMIL_TEXT.findall(text))
+                    continue
+                names = [name for key in name_columns if (name := _text(row.get(key)))]
+                read.append((mime in {"", "text/plain", "text/html"}, names, content_type, text, _text(row.get("cid")).strip("<>"), _text(row.get("cd"))))
+
+            def typed(part, slides=slides) -> bool:
+                plain, names, _type, _said, content_id, disposition = part
+                return plain and not disposition.lower().startswith("attachment") and (
+                    not names or not slides.isdisjoint((*names, content_id)) or all(SLIDE_TEXT_NAME.fullmatch(name) for name in names)
+                )
+
+            # WHY: format: as in an EML, a named text is an attached file unless the message has no other text.
+            only_named = not any(typed(part) and part[3] for part in read)
+            bucket = parts[index] = {"text": [], "files": [], "file_texts": []}
+            for part in read:
+                plain, names, content_type, text, _content_id, disposition = part
+                if typed(part) or (only_named and plain and text and not disposition.lower().startswith("attachment")):
+                    bucket["text"].append(text)
+                elif names or content_type:
+                    bucket["files"].append(names[0] if names else content_type)
+                    if text:
+                        bucket["file_texts"].append({"name": names[0] if names else content_type, "text": text[:MAX_TEXT_CHARS],
+                                                     **({"truncated": True} if len(text) > MAX_TEXT_CHARS else {})})
         return parts
 
     @staticmethod
@@ -494,6 +547,7 @@ class WindowsPhoneLinkProvider:
             if truncated:
                 run.cap("message-text-cap")
             attachments = list(part.get("files", [])) if part else []
+            attachment_texts = list(part.get("file_texts", [])) if part else []
             time_key, time_value, iso, encoding = _pick_time(row, TIME_ALIASES)
             type_key, type_value = _pick(row, TYPE_ALIASES)
             code = _int(type_value)
@@ -504,7 +558,8 @@ class WindowsPhoneLinkProvider:
             _ak, address = _pick(row, ("address",))
             participants, title = threads.get(str(thread), ("", "")) if thread is not None else ("", "")
             author = _text(sender)
-            counterpart = _text(recipients) or _text(address) or participants or author
+            # WHY: schema: a message to a group has one address in its own row; the conversation lists every recipient.
+            counterpart = _text(recipients) or participants or _text(address) or author
             if direction == "outgoing":
                 author = ""
             elif direction == "incoming":
@@ -532,6 +587,7 @@ class WindowsPhoneLinkProvider:
                 "message_text_preview": text[:500],
                 "body_column": body_key,
                 "attachments": attachments,
+                **({"attachment_texts": attachment_texts} if attachment_texts else {}),
                 "attachment_count": len(attachments),
                 "status": _text(status, 60),
                 "read_state": {"1": "읽음", "true": "읽음", "0": "읽지 않음", "false": "읽지 않음"}.get(_text(read).casefold(), ""),

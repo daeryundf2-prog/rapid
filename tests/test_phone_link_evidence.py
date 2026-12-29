@@ -50,6 +50,34 @@ class PhoneEvidenceTests(unittest.TestCase):
     def test_calls(self):
         self.assertFalse(self.read("CREATE TABLE call_blocklist(number);INSERT INTO call_blocklist VALUES('555');"))
 
+    def test_shared_column_and_repeated_parent(self):
+        rows = self.read("CREATE TABLE mms(id INTEGER PRIMARY KEY,message_id,msg_box);INSERT INTO mms VALUES(1,2,1),(2,1,1);"
+                         "CREATE TABLE mms_part(message_id,text);INSERT INTO mms_part VALUES(2,'left'),(1,'right');"
+                         "CREATE TABLE contact(id INTEGER PRIMARY KEY,contact_id,display_name);INSERT INTO contact VALUES(1,2,'a'),(2,2,'b'),(3,1,'c');"
+                         "CREATE TABLE phonenumber(contact_id,number);INSERT INTO phonenumber VALUES(2,'555'),(1,'666');")
+        self.assertEqual([r["message_text"] for r in rows if "message_text" in r], ["left", "right"])
+        self.assertEqual([r["phones"] for r in rows if "phones" in r], [["555"], ["555"], ["666"]])
+        self.assertNotIn("unlinked_contact_values", self.run_data.databases[0])
+
+    def test_slide_text(self):
+        for name in ("text_0.txt", "text000001.txt", "memo.txt"):
+            with self.subTest(name=name):
+                row = self.read("CREATE TABLE mms(_id,msg_box);INSERT INTO mms VALUES(1,1);CREATE TABLE part(mid,ct,text,name);"
+                                "INSERT INTO part VALUES(1,'application/smil','<text src=\"memo.txt\"/>','smil.xml'),"
+                                f"(1,'text/plain','typed','{name}'),(1,'text/plain','more',NULL),(1,'text/plain','inside','log.txt');")[0]
+                self.assertEqual((row["message_text"], row["attachments"]), ("typed more", ["log.txt"]))
+                self.assertEqual(row["attachment_texts"], [{"name": "log.txt", "text": "inside"}])
+
+    def test_group_recipients(self):
+        row = self.read("CREATE TABLE conversation(_id,recipients);INSERT INTO conversation VALUES(1,'555;666');"
+                        "CREATE TABLE sms(_id,thread_id,type,body,address);INSERT INTO sms VALUES(1,1,2,'b','555');")[0]
+        self.assertEqual(row["recipient"], "555;666")
+
+    def test_call_tables(self):
+        rows = self.read("CREATE TABLE phone_calls(number,direction,received_time);INSERT INTO phone_calls VALUES('5',1,1700000000000);"
+                         "CREATE TABLE call_blocklist(number,type,date);INSERT INTO call_blocklist VALUES('6',1,1700000000000);")
+        self.assertEqual([r["phone_number"] for r in rows], ["5"])
+
     def test_order(self):
         row = self.read("CREATE TABLE mms(id,msg_box);INSERT INTO mms VALUES(1,1);CREATE TABLE part(mid,seq,text,ct);"
                         "INSERT INTO part VALUES(1,2,'second','text/plain'),(1,1,'first','text/plain');")[0]
