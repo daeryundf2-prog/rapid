@@ -15,6 +15,14 @@
 - Named inline text and HTML alternatives remain in the mail body and link preview while attached files and enclosed messages stay separate.
 - Mobile report entries retain names, phone numbers, content, transaction details and the meaning of each recorded time.
 - Reviews follow unchanged mobile source cells and individual mail files when parser corrections change their displayed records.
+- Phone export rows without their text, subject or length keep their kind, and an empty column of another kind (event ID, web
+  address, call length) no longer hides a row.
+- A yes/no flag under `Sent` or `Received` is no time, and an exact time beside a local send time is kept.
+- A spreadsheet day stored as midnight takes the clock from the column beside it.
+- HTML exports with missing row tags, tables inside layout tables, headers of two rows and scripts in cells are read in place.
+- Bank rows show the other party, its account and the note; calendar rows the people; calls the other number of `From` and `To`
+  and the recording; media rows who sent them.
+- Bookmark lists of a chat database that number their own entries add no second message.
 - Mobile classification keeps English call clocks and service-qualified contacts while preserving header probes for known export schemas.
 
 ## 0.2.2
