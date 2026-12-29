@@ -29,3 +29,22 @@ class MailSourceTests(unittest.TestCase):
             rows = self.messages()
             self.assertEqual(sorted(r["subject"] for r in rows), ["one", "one", "two", "two"])
             self.assertEqual(sum(line.decode() in r["body_preview"] for r in rows), 2)
+
+    def pst(self, props):
+        builder = PstBuilder(crypt=PLAIN)
+        fields = {(0x0C1A, STRING): "agent", (0x0C1F, STRING): "a@example.test"}
+        fields.update(props)
+        builder.message(builder.folder("Inbox"), mail("item", props=fields))
+        path = self.root / "mail.pst"
+        path.write_bytes(builder.build())
+        return next(r.details for r in collect_outlook_container(path, environ={}) if r.artifact_type == "email-message")
+
+    def test_author(self):
+        row = self.pst({(0x0042, STRING): "writer", (0x0C1F, STRING): "", (0x5D01, STRING): "a@example.test"})
+        self.assertEqual((row["from"], row["sender_smtp_address"]), ("writer", ""))
+        self.assertIn("a@example.test", row["sent_by"])
+
+    def test_exchange(self):
+        row = self.pst({(0x0C1F, STRING): "/O=EX/CN=A", (0x0C1E, STRING): "EX", (0x5D01, STRING): "a@example.test",
+                        (0x007D, STRING): "From: writer <b@example.test>\r\nSender: agent <a@example.test>\r\n"})
+        self.assertEqual((row["sender_smtp_address"], row["sender_x500_address"], row["address_type"]), ("b@example.test", "", "SMTP"))

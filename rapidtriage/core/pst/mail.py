@@ -71,12 +71,9 @@ def mail_headers(item: StoredItem) -> MailHeaders:
     address_type, smtp = text(props.PR_REPRESENTING_TYPE), text(props.PR_REPRESENTING_SMTP)
     if not address and not smtp and author_name in ("", sender_name):
         author_name, address, address_type = sender_name, sender_address, text(props.PR_SENDER_TYPE)
-    if not smtp and address == sender_address:
         smtp = sender_smtp
-    address_type = address_type.upper()
-    x500 = address if address.upper().startswith("/O=") else ""
-    if not address_type:
-        address_type = "EX" if x500 else "SMTP" if "@" in address else ""
+    elif not smtp and address and address.casefold() == sender_address.casefold():
+        smtp = sender_smtp
     author = _address(author_name, smtp if "@" in smtp else address)
     handed_in = _address(sender_name, sender_smtp if "@" in sender_smtp else sender_address)
     from_header = header_text(parsed, "From")
@@ -85,6 +82,11 @@ def mail_headers(item: StoredItem) -> MailHeaders:
     if written and smtp.casefold() not in {found.casefold() for found in written}:
         # WHY: A stored sender can differ from the author. Multiple authors leave the evidence ambiguous.
         smtp, address = written[0] if len(written) == 1 else "", ""
+        address_type = "SMTP" if smtp else ""
+    address_type = address_type.upper()
+    x500 = address if address.upper().startswith("/O=") else ""
+    if not address_type:
+        address_type = "EX" if x500 else "SMTP" if "@" in address else ""
     if written and transport_sender and [found.casefold() for _name, found in getaddresses([transport_sender])] == [found.casefold() for found in written]:
         transport_sender = handed_in = ""
     people: dict[str, list[str]] = {"to": [], "cc": [], "bcc": []}
