@@ -115,7 +115,8 @@ def usn_bounded_mft_path_correlation(
     # A historical path through the parent is only valid when the parent slot
     # still holds the same generation; otherwise the current path is a later
     # directory's path and is kept only as ``current_mft_path`` observation.
-    if problem := _parent_problem(parent):
+    # The record number of the folder taken by a file later says nothing against the folder: that is the sequence mismatch.
+    if not parent_sequence_mismatch and (problem := _parent_problem(parent)):
         unresolved_reasons.append(problem)
         status = f"unresolved-{problem}"
     elif (
@@ -203,7 +204,7 @@ def usn_parent_name_path_candidate(
     status = (
         "unresolved-parent-sequence-mismatch" if parent_sequence_mismatch else "no-parent-frn-path-cache-match"
     )
-    if problem := _parent_problem(parent):
+    if not parent_sequence_mismatch and (problem := _parent_problem(parent)):
         status = f"unresolved-{problem}"
     elif parent_path and file_name:
         path_candidate = f"{parent_path.rstrip(chr(92))}\\{file_name}"

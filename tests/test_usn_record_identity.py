@@ -26,6 +26,11 @@ class RenameTests(unittest.TestCase):
     def test_cumulative_close_is_not_a_rename(self):
         self.assertEqual(self.pairs(("a", 4096, 42), ("b", 8192, 42), ("b", 0x80003000, 42)), [("a", "b")])
 
+    def test_a_second_rename_before_the_close_is_a_pair_of_its_own(self):
+        changes = [("a", 4096, 42), ("b", 8192, 42), ("b", 0x3000, 42), ("c", 8192, 42), ("c", 0x80002000, 42)]
+        self.assertEqual(self.pairs(*changes), [("a", "b"), ("b", "c")])
+        self.assertEqual(self.pairs(("a", 4096, 42), ("b", 0x3000, 42)), [("a", "b")])
+
 
 class JournalTests(unittest.TestCase):
     def test_empty_or_cut_journal_is_not_a_negative_finding(self):
@@ -50,6 +55,12 @@ class JournalTests(unittest.TestCase):
             usn_bounded_mft_path_correlation,
             usn_parent_name_path_candidate,
         )
+
+        # The folder is gone and a file has its record: what is wrong is the generation, not the folder.
+        reused = {32: {"path": r"\new.txt", "status": "", "chain": [{"sequence_number": 9, "in_use": True, "directory": False}]}}
+        row = {"file_name": "gone.txt", "parent_file_reference_number": (3 << 48) | 32}
+        self.assertEqual(usn_bounded_mft_path_correlation(row, reused)["status"], "unresolved-mft-parent-sequence-mismatch")
+        self.assertEqual(usn_parent_name_path_candidate(row, reused)["status"], "unresolved-parent-sequence-mismatch")
 
         for directory, parent in ((False, 5), (True, 32), (True, 5)):
             nodes = {
