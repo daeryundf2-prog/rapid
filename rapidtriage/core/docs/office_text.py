@@ -5,7 +5,7 @@ from __future__ import annotations
 import posixpath
 import re
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import NamedTuple
 from xml.etree import ElementTree as ET
@@ -25,7 +25,7 @@ from .redaction import redact_document_text
 
 def _check_zip_member_limits(
     archive: zipfile.ZipFile,
-    names: list[str],
+    names: Sequence[str | zipfile.ZipInfo],
     *,
     max_member_bytes: int,
     max_total_bytes: int,
@@ -35,9 +35,9 @@ def _check_zip_member_limits(
         raise TextExtractionTooLarge("archive contains too many text extraction members")
     total = 0
     for name in names:
-        info = archive.getinfo(name)
+        info = archive.getinfo(name) if isinstance(name, str) else name
         if max_member_bytes > 0 and info.file_size > max_member_bytes:
-            raise TextExtractionTooLarge(f"archive member exceeds text extraction size limit: {name}")
+            raise TextExtractionTooLarge(f"archive member exceeds text extraction size limit: {info.filename}")
         total += info.file_size
         if max_total_bytes > 0 and total > max_total_bytes:
             raise TextExtractionTooLarge("archive expands beyond text extraction size limit")
@@ -47,13 +47,6 @@ OFFICE_SECRET_NOTICE = "비밀값이 있어 추적 삭제·셀 위치를 구분�
 OFFICE_UNMASKED_SECRET_NOTICE = (
     "비밀값으로 보이는 값이 있어 추적 삭제·셀 위치를 구분해 표시하지 않습니다(삭제된 텍스트 포함). 그 값이 가려지지 않았을 수 있습니다"
 )
-# WHY: carved or partly recovered Office evidence often holds a ZIP member that only the labelled layout reads (the
-# XLSX workbook index, a worksheet part without the ``sheet`` prefix) and that cannot be read in some way: malformed
-# or DTD XML, an unknown encoding, a bad CRC or compressed stream, an unsupported compression method, an encryption
-# flag, or a damaged central directory that overstates its size or adds members past the count limit. Main's flat
-# extraction never reads such a member, so the document keeps main's flat text. The extraction still fails on what
-# the parts main reads cause by themselves (their size limits, the preview's expansion guard) and on a file changing
-# during collection.
 OFFICE_FLAT_TEXT_PARTS = {
     "docx": ("word/document.xml",),
     "pptx": ("ppt/slides/slide",),
@@ -69,6 +62,32 @@ class _OfficeText(NamedTuple):
     readings: list[str]
 
 
+class _WorkbookParts:
+    """Track unavailable parts across the flat reading and the worksheet layout."""
+
+    def __init__(self, archive: zipfile.ZipFile) -> None:
+        self.archive = archive
+        self.duplicates = {
+            info.filename for info in archive.infolist()
+            if archive.getinfo(info.filename) is not info and info.filename.startswith("xl/")
+        }
+        self.unreadable: set[str] = set()
+        self.warnings = [f"중복 부품, 원본 미확정: {name}" for name in sorted(self.duplicates)[:10]]
+
+    def read(self, part: str | zipfile.ZipInfo) -> ET.Element | None:
+        name = part if isinstance(part, str) else part.filename
+        if isinstance(part, str) and (name in self.duplicates or name in self.unreadable):
+            return None
+        try:
+            return safe_xml_fromstring(self.archive.read(part))
+        except (collection_index.ChangedDuringCollectionError, TextExtractionTooLarge):
+            raise
+        except Exception:
+            self.unreadable.add(name)
+            self.warnings.append(f"부품 미판독: {name}")
+            return None
+
+
 def _extract_office_open_xml_text(
     path: Path,
     kind: str,
@@ -77,6 +96,7 @@ def _extract_office_open_xml_text(
     max_total_bytes: int = MAX_ZIP_TEXT_TOTAL_BYTES,
     max_member_count: int = MAX_ZIP_TEXT_MEMBER_COUNT,
     include_layout: bool = False,
+    warnings: list[str] | None = None,
 ) -> tuple[str, bool]:
     """``(text, masked)``: the preview with part, cell and revision labels (``include_layout``) or the search text.
 
@@ -86,9 +106,10 @@ def _extract_office_open_xml_text(
     """
     limits = {"max_member_bytes": max_member_bytes, "max_total_bytes": max_total_bytes, "max_member_count": max_member_count}
     with collection_index.open_content(path) as stream, zipfile.ZipFile(stream) as archive:
-        flat = _office_flat_text(archive, kind, **limits)
+        book = _WorkbookParts(archive) if kind == "xlsx" else None
+        flat = _office_flat_text(archive, kind, book, **limits)
         try:
-            office: _OfficeText | None = _office_layout(archive, kind, include_layout=include_layout, **limits)
+            office: _OfficeText | None = _office_layout(archive, kind, book, include_layout=include_layout, **limits)
         except collection_index.ChangedDuringCollectionError:
             raise
         except Exception:
@@ -96,8 +117,14 @@ def _extract_office_open_xml_text(
         if office is None:
             # WHY: rerunning the layout over the ZIP parts main reads raises only what those parts cause by themselves;
             # it runs after the handler so the failed layout's parsed parts are freed first.
-            _office_layout(archive, kind, include_layout=include_layout, main_parts_only=True, **limits)
+            _office_layout(archive, kind, book, include_layout=include_layout, main_parts_only=True, **limits)
             office = _OfficeText(flat, flat, [])
+        if book and book.warnings:
+            issues = [redact_document_text(path, item[:500]) for item in book.warnings[:10]]
+            if warnings is not None:
+                warnings.extend(issues)
+            if include_layout and office.readings:
+                office = office._replace(preview="\n".join([office.preview, *issues]))
     readings = (flat, *office.readings)
     if not is_secret_store_path(path) and any(_reveals_secret(path, text) for text in readings):
         # WHY: run boundaries split or glue secret evidence differently in each reading order, so a document
@@ -116,29 +143,37 @@ def _reveals_secret(path: Path, text: str) -> bool:
     return any(candidate and redact_document_text(path, candidate) != candidate for candidate in (text, " ".join(text.split())))
 
 
-def _office_flat_text(archive: zipfile.ZipFile, kind: str, *, max_member_bytes: int, max_total_bytes: int, max_member_count: int) -> str:
+def _office_flat_text(archive: zipfile.ZipFile, kind: str, book: _WorkbookParts | None, *, max_member_bytes: int, max_total_bytes: int, max_member_count: int) -> str:
     """Every non-blank XML text node of the document parts, stripped and space-joined in archive order."""
-    names = [name for name in archive.namelist() if name.endswith(".xml") and name.startswith(OFFICE_FLAT_TEXT_PARTS[kind])]
+    names = [part for part in archive.infolist() if part.filename.endswith(".xml") and part.filename.startswith(OFFICE_FLAT_TEXT_PARTS[kind])]
     _check_zip_member_limits(
         archive, names, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
     )
-    return " ".join(text for name in names for text in _extract_xml_text(archive.read(name)))
+    if book:
+        return " ".join(
+            value.strip() for part in names if (root := book.read(part)) is not None
+            for value in root.itertext() if value.strip()
+        )
+    return " ".join(text for part in names for text in _extract_xml_text(archive.read(part.filename)))
 
 
 def _office_layout(
     archive: zipfile.ZipFile,
     kind: str,
+    book: _WorkbookParts | None,
     *,
     include_layout: bool,
     max_member_bytes: int,
     max_total_bytes: int,
     max_member_count: int,
     main_parts_only: bool = False,
-) -> _OfficeText:
+) -> _OfficeText | None:
     """The labelled preview and search text. ``main_parts_only`` reads, once each and labelled by part name, only
     the worksheets both main's flat extraction and the layout read, without the workbook index, so it charges the
     preview's expansion guard no more than the intact layout does."""
     members = set(archive.namelist())
+    if book:
+        members.difference_update(book.duplicates)
     if kind == "xlsx" and main_parts_only:
         sheets = [(name, name) for name in sorted(members, key=_part_order) if re.fullmatch(r"xl/worksheets/sheet[^/]*\.xml", name)]
     elif kind == "xlsx":
@@ -160,8 +195,7 @@ def _office_layout(
         return _docx_text(safe_xml_fromstring(archive.read(sheets[0][1]))) if sheets else _OfficeText("", "", [])
     shared: list[tuple[str, ...]] = []
     phonetics: list[str] = []
-    if has_shared:
-        strings = safe_xml_fromstring(archive.read(XLSX_SHARED_STRINGS))
+    if has_shared and book and (strings := book.read(XLSX_SHARED_STRINGS)) is not None:
         shared = [_xlsx_nodes(item) for item in strings.findall("{*}si")]
         phonetics.extend(_xlsx_phonetics(strings))
     used_shared: set[int] = set()
@@ -171,8 +205,12 @@ def _office_layout(
     alone: list[str] = []
     nodes: list[str] = []
     remaining = display_budget = max_total_bytes or MAX_EXTRACT_TEXT_BYTES
+    has_layout_evidence = False
     for label, name in sheets:
-        root = safe_xml_fromstring(archive.read(name))
+        root = book.read(name) if book else safe_xml_fromstring(archive.read(name))
+        if root is None:
+            continue
+        has_layout_evidence |= label != name or not name.startswith("xl/worksheets/sheet")
         if kind == "pptx":
             paragraphs = [[run.text for run in _office_runs(paragraph)] for paragraph in root.iterfind(".//{*}p")]
             body = "\n".join(text for runs in paragraphs if (text := "".join(runs)).strip())
@@ -206,6 +244,11 @@ def _office_layout(
             display = [*display, " ".join(cell.value.strip() for cell in cells)] if display_budget >= 0 else None
         alone.extend(cell.value.strip() for cell in cells if not cell.repeated)
         nodes.extend(node for cell in cells if not cell.repeated for node in cell.nodes)
+    # WHY: evidence from an unlisted sheet alone retains its flat reading when the workbook layout was lost.
+    if book and not main_parts_only and not has_layout_evidence and any(
+        not name.startswith(OFFICE_FLAT_TEXT_PARTS["xlsx"]) for name in book.unreadable
+    ):
+        return None
     # WHY: Unreferenced shared strings can retain evidence of earlier edits or text
     # from unreadable sheets, so keep them searchable after the sheet contents.
     unused = [(text, runs) for index, runs in enumerate(shared) if index not in used_shared and (text := "".join(runs).strip())]

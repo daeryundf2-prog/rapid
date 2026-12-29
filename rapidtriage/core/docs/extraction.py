@@ -188,8 +188,15 @@ def _extract_document_text(path: Path, kind: str, *, max_input_bytes: int, depth
         if not head.startswith(b"PK"):
             return DocumentText("", status="error" if is_blank(head) else "unsupported", method="ooxml", reason="ZIP/OLE 헤더 없음")
         effective = HANCOM_OOXML_KINDS.get(kind, kind)
-        text = extract_text(path, effective, max_input_bytes=max_input_bytes)
-        return finalize_document_text(text, method=f"{effective}-xml")
+        warnings: list[str] = []
+        if effective == "xlsx":
+            text, _ = _extract_office_open_xml_text(path, effective, warnings=warnings)
+        else:
+            text = extract_text(path, effective, max_input_bytes=max_input_bytes)
+        result = finalize_document_text(text, method=f"{effective}-xml", warnings=warnings)
+        if warnings:
+            result.reason = "일부 미판독: " + "; ".join(warnings)
+        return result
     text = extract_text(path, kind, max_input_bytes=max_input_bytes)
     return finalize_document_text(text, method=f"{kind}-text")
 

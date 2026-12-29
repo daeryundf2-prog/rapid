@@ -3600,6 +3600,7 @@
 - Contact exports retain unnamed rows with a phone number or email address.
 - Mobile exports preserve duplicate column values and flag conflicting nonblank values in source coverage.
 - ZIP source previews and searches read CP949 and Unicode text and report incomplete decoding.
+- Workbook search keeps readable sheets when other parts fail and identifies duplicate parts as unresolved.
 
 ### Added
 
