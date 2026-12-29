@@ -3609,6 +3609,7 @@
 - Scheduled tasks read registration and execution fields only from their schema locations.
 - Chromium profile activity uses the timestamp range for Unix seconds and WebKit microseconds.
 - Firefox downloads keep the page title separate from a missing filename.
+- Firefox downloads with an unset end time retain their observed start.
 
 ### Added
 

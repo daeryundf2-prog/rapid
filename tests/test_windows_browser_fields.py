@@ -112,3 +112,9 @@ class BrowserFieldsTests(unittest.TestCase):
                 if r.artifact_type == "browser-download"
             )
             self.assertEqual((row["file_name"], row["page_title"]), ("", "Portal"))
+
+    def test_unfinished(self):
+        row = next(r.details for r in places() if r.artifact_type == "browser-download")
+        self.assertEqual(
+            (row["started_at"], row["ended_at"]), ("2023-11-14T22:13:21+00:00", None)
+        )

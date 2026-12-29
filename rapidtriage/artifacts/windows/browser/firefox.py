@@ -401,7 +401,8 @@ def extract_firefox_downloads(
         annotated_at = unix_micros_to_iso(anchor["dateAdded"])
         # WHY: the TRANSITION_DOWNLOAD visit carries the download start timestamp (the annotation date is the fallback);
         # a place's last_visit_date also moves with every later ordinary visit.
-        end_ms = browser_int(payload.get("endTime"))
+        ended_at = unix_millis_to_iso(payload.get("endTime"))
+        end_ms = browser_int(payload.get("endTime")) if ended_at else None
         candidates = [date for date in started.get(place_id, []) if end_ms is None or date // 1000 <= end_ms]
         # WHY: Firefox replaces download annotations for each URL. The last preceding start owns the timestamp.
         started_at = unix_micros_to_iso(max(candidates)) if candidates else None
@@ -420,7 +421,7 @@ def extract_firefox_downloads(
                     "received_bytes": file_size,
                     "state": state,
                     "state_name": FIREFOX_DOWNLOAD_STATES.get(state, "") if payload.get("state") is not None else "",
-                    "ended_at": unix_millis_to_iso(payload.get("endTime")),
+                    "ended_at": ended_at,
                     "url_chain": [url] if url else [],
                     "file_name": target_path.replace("/", "\\").rsplit("\\", 1)[-1],
                     "page_title": title,
