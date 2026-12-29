@@ -12,6 +12,7 @@
 - Logons and logoffs with mixed time bases follow log record order. Durations use only comparable clocks.
 - Event and SRUM exports join valid date and clock columns and keep clocks without a recorded zone local on the timeline.
 - Search rows borrowing the last visit time share the unique matching visit on the timeline and retain their row references.
+- Web logs include httpd directories, access_log, error_log, numeric rotations and gzip files. Partial reads are reported with the original file hash.
 
 ## 0.2.2
 

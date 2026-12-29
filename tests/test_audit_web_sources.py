@@ -7,6 +7,8 @@ of the test machine would block it.
 from __future__ import annotations
 
 import errno
+import gzip
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -147,6 +149,38 @@ class ServerLogTests(WebSourceTestCase):
     """W3C Extended Log File Format as IIS writes it (Microsoft Learn, "W3C Logging")."""
 
     LOG = "inetpub/logs/LogFiles/W3SVC1/u_ex260501.log"
+
+    def test_rotated_server_logs_keep_the_original_file_identity(self) -> None:
+        line = b'192.0.2.1 - - [01/Jan/2024:12:00:00 +0000] "GET /index.html HTTP/1.1" 200 10\n'
+        files = {}
+        for name in ("access_log", "error_log", "access.log.1", "error.log", "access_log.12"):
+            for suffix in ("", ".gz"):
+                path = "var/log/httpd/" + name + suffix
+                files[path] = gzip.compress(line) if suffix else line
+                self.put(path, files[path])
+        self.put("var/log/httpd/access.log.old.gz", b"unrelated")
+        self.put("LogFiles/Firewall/access.log.1.gz", b"unrelated")
+        rows = self.rows()
+        self.assertEqual(set(rows), set(files))
+        for path, raw in files.items():
+            self.assertEqual(rows[path]["parsed_row_count"], 1)
+            self.assertEqual(rows[path]["source_size"], len(raw))
+            self.assertEqual(rows[path]["source_hashes"]["sha256"], hashlib.sha256(raw).hexdigest())
+            self.assertEqual((self.root / path).read_bytes(), raw)
+
+    def test_incomplete_gzip_discloses_the_gap_and_retains_complete_lines(self) -> None:
+        line = "2024-01-01 12:00:00 192.0.2.1 GET /index.html - 200 Agent\n"
+        data = (W3C_FIELDS + line).encode()
+        self.put("nginx/access.log.1.gz", gzip.compress(data + line.encode()))
+        self.put("apache/error_log.gz", gzip.compress(data)[:-5])
+        self.put("apache/access_log", data)
+        with mock.patch("rapidtriage.artifacts.windows.system.web_logs.WEB_SOURCE_READ_LIMIT", len(data) + 8):
+            records = list(collect_webshell_and_server_log_artifacts(self.root))
+        gaps = {r.details["reason"] for r in records if r.artifact_type == "collection-error"}
+        self.assertEqual(gaps, {"damaged-compression", "unpacked-size-limit"})
+        logs = [r.details for r in records if r.artifact_type == "web-server-log"]
+        self.assertEqual([row["parsed_row_count"] for row in logs], [1, 1, 1])
+        self.assertEqual(sum(bool(row.get("scan_truncated")) for row in logs), 2)
 
     def test_every_request_of_a_long_log_is_counted_and_correlated(self) -> None:
         self.put("inetpub/wwwroot/up.aspx", "<html/>")
