@@ -3597,6 +3597,7 @@
   instead of cutting the JSON, which lost every field of the hit (kind, original path, attachments).
 - Selection CSV stops if the active run or its evidence paths change during export.
 - Local verdicts and tags keep the reviewer shown when the write started, including after changes in another window.
+- File CSV exports keep fractional seconds on file system, NTFS and acquisition copy times.
 
 ### Added
 
