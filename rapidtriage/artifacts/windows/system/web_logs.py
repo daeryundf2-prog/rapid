@@ -7,7 +7,9 @@ import gzip
 import hashlib
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from io import BytesIO
 from pathlib import Path
+from typing import BinaryIO
 from urllib.parse import unquote_plus
 
 from ....core.audit import compute_sha256
@@ -20,6 +22,8 @@ from .values import decode_text_auto, source_details
 
 WEB_SOURCE_READ_LIMIT = 16 * 1024 * 1024
 WEB_SOURCE_SUFFIXES = {".asp", ".aspx", ".ashx", ".asmx", ".php", ".jsp", ".jspx", ".cshtml"}
+_GZIP_MAGIC = b"\x1f\x8b"
+_MAX_REPACKED = 2
 
 
 WEB_LOG_FORMATS = ("iis-w3c", "apache-nginx-combined", "json-lines", "key-value")
@@ -75,29 +79,47 @@ class _LogTally:
 
 
 def iter_web_log_lines(path: Path, coverage: dict[str, object] | None = None) -> Iterator[str]:
-    """Non-empty lines, retaining complete lines before a damaged or oversized gzip tail."""
-    if path.suffix.lower() == ".gz":
-        with gzip.open(path, "rb") as stream:
-            data, error = unpacked_prefix(stream, WEB_SOURCE_READ_LIMIT + 1)
-        limited = len(data) > WEB_SOURCE_READ_LIMIT
-        text = decode_text_auto(data[:WEB_SOURCE_READ_LIMIT])
-        if limited or error:
-            if coverage is not None:
-                coverage.update(scan_truncated=True, unpacked_byte_limit=WEB_SOURCE_READ_LIMIT)
-                if error:
-                    coverage["compression_error"] = error
-            text = text[: max(text.rfind("\n"), text.rfind("\r")) + 1]
-        yield from (line for line in text.splitlines() if line.strip())
-        return
+    """Non-empty lines, retaining complete lines before a damaged or oversized gzip tail.
+
+    The content tells whether the file is packed: a browser stores an unpacked ``.gz`` under its old name, and a log
+    packed a second time by a backup is unpacked twice."""
     with path.open("rb") as handle:
         head = handle.read(4096)
-        if head.startswith((b"\xff\xfe", b"\xfe\xff")) or head.count(b"\x00") * 3 >= len(head) > 0:
-            yield from (line for line in decode_text_auto(head + handle.read()).splitlines() if line.strip())
+        handle.seek(0)
+        if not head.startswith(_GZIP_MAGIC) and not (path.suffix.lower() == ".gz" and b"\x00" in head):
+            yield from _text_lines(handle)
             return
-        handle.seek(3 if head.startswith(b"\xef\xbb\xbf") else 0)
-        for raw in handle:
-            if raw.strip():
-                yield raw.decode("utf-8", errors="replace").rstrip("\r\n")
+        data, error = unpacked_prefix(gzip.GzipFile(fileobj=handle), WEB_SOURCE_READ_LIMIT + 1)
+    limited = len(data) > WEB_SOURCE_READ_LIMIT
+    for _layer in range(_MAX_REPACKED):
+        if not data.startswith(_GZIP_MAGIC):
+            break
+        cut = limited or bool(error)
+        data, inner_error = unpacked_prefix(gzip.GzipFile(fileobj=BytesIO(data[:WEB_SOURCE_READ_LIMIT])), WEB_SOURCE_READ_LIMIT + 1)
+        limited = limited or len(data) > WEB_SOURCE_READ_LIMIT
+        error = error if cut else inner_error
+    if data.startswith(_GZIP_MAGIC):
+        data, error = b"", f"gzip packed more than {_MAX_REPACKED + 1} times"
+    data = data[:WEB_SOURCE_READ_LIMIT]
+    if limited or error:
+        if coverage is not None:
+            coverage.update(scan_truncated=True, unpacked_byte_limit=WEB_SOURCE_READ_LIMIT)
+            if error:
+                coverage["compression_error"] = error
+        end = data.rfind(b"\n") + 1
+        data = data[: end + (data[end : end + 1] == b"\x00")]
+    yield from _text_lines(BytesIO(data))
+
+
+def _text_lines(handle: BinaryIO) -> Iterator[str]:
+    head = handle.read(4096)
+    if head.startswith((b"\xff\xfe", b"\xfe\xff")) or head.count(b"\x00") * 3 >= len(head) > 0:
+        yield from (line for line in decode_text_auto(head + handle.read()).splitlines() if line.strip())
+        return
+    handle.seek(3 if head.startswith(b"\xef\xbb\xbf") else 0)
+    for raw in handle:
+        if raw.strip():
+            yield raw.decode("utf-8", errors="replace").rstrip("\r\n")
 
 
 def parse_web_server_log_lines(
@@ -510,16 +532,15 @@ def web_request_basename_sources(uri_samples: Sequence[object]) -> dict[str, dic
 
 
 WEB_LOG_FOLDERS = ("inetpub", "logfiles", "apache", "nginx", "/httpd/")
+# WHY: artifact names: logrotate appends ".1" or, as Red Hat sets it, "-20240107", and may pack the result.
+_LOG_ROTATION = re.compile(r"(?:[.-]\d+)*(?:\.gz)*$")
 
 
 def is_web_server_log(place: str) -> bool:
     """Whether a path as :func:`place_in_evidence` gives it is that of a web server log."""
     place = place.lower().replace("\\", "/")
-    name = place.rsplit("/", 1)[-1].removesuffix(".gz")
-    stem, _, rotation = name.rpartition(".")
-    if rotation.isascii() and rotation.isdigit():
-        name = stem
-    if not (name.endswith((".log", ".txt")) or name in {"access_log", "error_log"}):
+    name = _LOG_ROTATION.sub("", place.rsplit("/", 1)[-1])
+    if not name.endswith((".log", ".txt", "access_log", "error_log", "request_log")):
         return False
     # WHY: evidence: pfirewall.log below LogFiles\Firewall has W3C fields too, but no web request, and edb*.log below the
     # DBStore\LogFiles of old Edge are transaction logs of a database.

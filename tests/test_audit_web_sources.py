@@ -145,6 +145,13 @@ class IisSiteTests(WebSourceTestCase):
 W3C_FIELDS = "#Fields: date time c-ip cs-method cs-uri-stem cs-uri-query sc-status cs(User-Agent)\r\n"
 
 
+def line_packed(times: int) -> bytes:
+    data = b"a line\n"
+    for _ in range(times):
+        data = gzip.compress(data)
+    return data
+
+
 class ServerLogTests(WebSourceTestCase):
     """W3C Extended Log File Format as IIS writes it (Microsoft Learn, "W3C Logging")."""
 
@@ -167,6 +174,29 @@ class ServerLogTests(WebSourceTestCase):
             self.assertEqual(rows[path]["source_size"], len(raw))
             self.assertEqual(rows[path]["source_hashes"]["sha256"], hashlib.sha256(raw).hexdigest())
             self.assertEqual((self.root / path).read_bytes(), raw)
+
+    def test_names_and_packing_of_rotated_logs(self) -> None:
+        line = '192.0.2.1 - - [01/Jan/2024:12:00:00 +0000] "GET / HTTP/1.1" 200 10 "-" "a\u2028b"\n'.encode()
+        files = {
+            "access_log-20240107": line,
+            "access.log-20240107.gz": gzip.compress(line),
+            "ssl_access_log.1": line,
+            "access.log.2.gz.gz": gzip.compress(gzip.compress(line)),
+            "unpacked.log.gz": line,
+        }
+        for name, raw in files.items():
+            self.put("var/log/httpd/" + name, raw)
+        self.put("var/log/httpd/access_log_notes", line)
+        rows = self.rows()
+        self.assertEqual({path.rsplit("/", 1)[-1]: row["line_count_sampled"] for path, row in rows.items()}, dict.fromkeys(files, 1))
+        self.assertEqual({row["parsed_row_count"] for row in rows.values()}, {1})
+
+    def test_file_that_is_no_gzip_is_reported(self) -> None:
+        for name, raw in (("noise", bytes(range(256))), ("deep", line_packed(4))):
+            self.put(f"nginx/{name}.log.gz", raw)
+        records = list(collect_webshell_and_server_log_artifacts(self.root))
+        gaps = [r.details["reason"] for r in records if r.artifact_type == "collection-error"]
+        self.assertEqual(gaps, ["damaged-compression"] * 2)
 
     def test_incomplete_gzip_discloses_the_gap_and_retains_complete_lines(self) -> None:
         line = "2024-01-01 12:00:00 192.0.2.1 GET /index.html - 200 Agent\n"
