@@ -109,6 +109,7 @@ export async function propagateTagsByHash(
   if (!runId) throw new Error(NO_CASE);
   const reason = propagateReason(runId, rows, names);
   if (reason) throw new Error(reason);
+  const reviewer = currentReviewer();
   const tags = await loadCaseTags(runId, { force: true });
   const byName = new Map(tags.map((tag) => [tag.name.toLocaleLowerCase(), tag]));
   const chosen = names.map((name) => byName.get(name.toLocaleLowerCase())).filter((tag) => tag !== undefined);
@@ -125,7 +126,7 @@ export async function propagateTagsByHash(
       const result = await postTagBatch(handle, runId, targets, {
         tag_ids: [tag.id],
         propagate_by_hash: true,
-        reviewer: currentReviewer(),
+        reviewer,
       });
       rememberWrite(runId, { marks: result.marks });
       const hashless = result.propagation?.hashless_targets ?? 0;

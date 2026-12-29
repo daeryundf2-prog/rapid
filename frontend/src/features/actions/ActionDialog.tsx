@@ -87,10 +87,10 @@ export function ActionDialog({ target, onClose }: { target: ActionDialogTarget; 
     setBusy(true);
     setError(null);
     try {
-      await nameReviewerOnce();
+      const reviewer = await nameReviewerOnce();
       const result = await markRows(target.runId, {
         ...request,
-        actor: { kind: "human", name: currentReviewer() },
+        actor: { kind: "human", name: reviewer },
       });
       notifyReviewApplied(target.runId);
       const message = `${(result.updated_count ?? count).toLocaleString("ko-KR")}건을 '${statusLabel}'(으)로 표시했습니다`;

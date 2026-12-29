@@ -283,6 +283,7 @@ async function writeBody(
    */
   undoOf?: ExpectedVersions,
 ): Promise<ApplyResult> {
+  const displayed = currentReviewer();
   const targets = rows.map(reviewTargetOf);
   const unresolved = targets.filter((t) => t === null).length;
   if (unresolved > 0) throw new Error(`출처 위치를 알 수 없는 행이 ${unresolved}건 있습니다.`);
@@ -297,13 +298,13 @@ async function writeBody(
      * edits this console observed.
      */
     const pins = expected ?? pinExpected(runId, rows);
-    await nameReviewerOnce();
+    const reviewer = await nameReviewerOnce(displayed);
     refuseReplacedRun(runId, seen);
     /*
      * WHY: Each verdict needs reviewer attribution (E3), including the web-ui default when no author was
      * configured.
      */
-    const authored: ReviewMarkBody = { ...mark, reviewer: currentReviewer() };
+    const authored: ReviewMarkBody = { ...mark, reviewer };
     const checked = (targets as ReviewBatchTarget[]).map((target, index) => {
       // WHY: A batch verdict must detect a concurrent note even when the reviewer never saw it.
       const pin = pins[index];
