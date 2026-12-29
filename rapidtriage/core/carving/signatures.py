@@ -198,8 +198,8 @@ SIGNATURES: tuple[CarvingSignature, ...] = (
     CarvingSignature("rar", ".rar", b"Rar!\x1a\x07", None, validator=_validate_rar),
     # R3: audio/video, Office/HWP, e-mail, executables, event logs (validators: carving_formats).
     CarvingSignature(
-        "wav", ".wav", b"RIFF", None, validator=formats.validate_wav, walker=formats.walk_wav,
-        probe_bytes=1024, max_bytes=4 * GIB + 8,
+        "wav", ".wav", b"RIFF", None, validator=formats.wav_header, walker=formats.walk_wav,
+        probe_bytes=12, max_bytes=4 * GIB + 8,
     ),
     CarvingSignature(
         "mp3", ".mp3", b"ID3", None, validator=formats.validate_mp3_id3, walker=formats.walk_mp3_id3,

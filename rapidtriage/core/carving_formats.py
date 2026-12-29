@@ -187,11 +187,17 @@ def walk_pdf(window: bytes) -> Boundary:
 WAV_FORMATS = frozenset({0x0001, 0x0002, 0x0003, 0x0006, 0x0007, 0x0011, 0x0031, 0x0050, 0x0055, 0x0092, 0x0161, 0xFFFE})
 
 
-def validate_wav(probe: bytes) -> str | None:
+def wav_header(probe: bytes) -> str | None:
     if len(probe) < 12:
         return "truncated-riff-header"
     if probe[8:12] != b"WAVE":
         return "other-subtype:riff"
+    return None
+
+
+def validate_wav(probe: bytes) -> str | None:
+    if reason := wav_header(probe):
+        return reason
     position = 12
     while position + 8 <= len(probe):
         chunk_id = probe[position : position + 4]
@@ -208,24 +214,19 @@ def validate_wav(probe: bytes) -> str | None:
                 return "wav-implausible-fmt"
             if audio_format == 1 and (block_align != channels * ((bits + 7) // 8) or byte_rate != sample_rate * block_align):
                 return "wav-inconsistent-pcm-fmt"
+            if 8 + int.from_bytes(probe[4:8], "little") < position + 8 + chunk_size:
+                return "wav-riff-size-before-fmt-end"
             return None
-        if not chunk_id.isascii() or chunk_size > 64 * MIB:
-            break
+        if not all(32 <= byte <= 126 for byte in chunk_id):
+            return "wav-invalid-chunk-id"
         position += 8 + chunk_size + (chunk_size & 1)
-    return "wav-missing-fmt-chunk"
+    return "wav-fmt-beyond-window"
 
 
 def walk_wav(window: bytes) -> Boundary | str:
-    declared = 8 + int.from_bytes(window[4:8], "little")
-    position = 12
-    while position + 8 <= min(len(window), 64 * KIB):
-        chunk_size = int.from_bytes(window[position + 4 : position + 8], "little")
-        if window[position : position + 4] == b"fmt ":
-            if declared < position + 8 + chunk_size:
-                return "wav-riff-size-before-fmt-end"  # the RIFF size must cover the fmt chunk
-            break
-        position += 8 + chunk_size + (chunk_size & 1)
-    return _length_boundary(declared, window, "riff-size")
+    if reason := validate_wav(window):
+        return reason
+    return _length_boundary(8 + int.from_bytes(window[4:8], "little"), window, "riff-size")
 
 
 # --- mp3 ------------------------------------------------------------------------------
