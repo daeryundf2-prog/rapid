@@ -3604,6 +3604,7 @@
 - ZIP downloads use the listed filename for CP949 members.
 - A listed ZIP member containing a double colon opens by its full name.
 - Blank file, media, URL and coordinate columns no longer change a contact into another record type.
+- Whitespace-only contact fields give way to other name, phone and mail fields.
 
 ### Added
 

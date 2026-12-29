@@ -49,3 +49,14 @@ def test_empty_auxiliary_fields_do_not_decide_the_contact_kind(tmp_path: Path, e
     contact, _, _ = collect_mobile_export(path)
     assert contact.artifact_type == "mobile-contact"
     assert contact.details["phone_number"] == "123456"
+
+
+def test_contact_fallbacks_trim_candidates_without_changing_raw(tmp_path: Path) -> None:
+    path = tmp_path / "contacts.csv"
+    path.write_text("Display Name,First Name,Last Name,Phone,Mobile,Email,Mail\n , 가 , 나 , , 123456 , , x@example.invalid \n", encoding="utf-8")
+    contact, _, _ = collect_mobile_export(path)
+    assert contact.details["contact_name"] == "나가"
+    assert contact.details["phone_number"] == "123456"
+    assert contact.details["email"] == "x@example.invalid"
+    assert contact.details["raw"]["firstname"] == " 가 "
+    assert contact.details["raw"]["phone"] == " "
