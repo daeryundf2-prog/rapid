@@ -12,6 +12,7 @@
 - Track NTFS output renames independently of the capped collision report.
 - Resume carving with equivalent legacy signature selections.
 - Validate uncited legacy appendix sizes by unique file path and SHA-256.
+- Preserve encapsulated message bodies when carving consecutive mail.
 
 ## 0.2.2
 

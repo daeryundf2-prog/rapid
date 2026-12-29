@@ -424,6 +424,14 @@ class R3CarvingReviewTests(unittest.TestCase):
         hits = accepted(carve(overflow, ("docx",)))
         self.assertEqual([(hit["status"], hit["size"]) for hit in hits], [("footer-validated", len(document))])
 
+    def test_encapsulated_mail_and_the_next_independent_message(self) -> None:
+        header = b"Return-Path: <x@example.test>\r\nFrom: x@example.test\r\nSubject: enclosed\r\nMessage-ID: <x@y.test>\r\n"
+        wrapper = header + b"Content-Type: message/rfc822\r\n\r\n"
+        inner = header.lower() + b"\r\nBody\r\n"
+        for forwarded in (wrapper + inner, wrapper * 2 + inner):
+            hits = accepted(carve(forwarded + inner + b"\0", ("eml",)))
+            self.assertEqual([(hit["offset"], hit["size"]) for hit in hits], [(0, len(forwarded)), (len(forwarded), len(inner))])
+
     def test_mail_starts_at_the_first_byte_after_an_empty_body(self):
         header = b"return-path:<x@example.test>\r\nFrom: x@example.test\r\nSubject: first\r\nMessage-ID: <x@y.test>\r\n\r\n"
         for marker in (b"Return-path: ", b"DELIVERED-to:\t", b"received:from "):
