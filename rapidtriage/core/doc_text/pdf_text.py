@@ -23,6 +23,7 @@ from .pdf_syntax import (
     _PDF_REF_RE,
     _pdf_dict_value,
     _pdf_literal_end,
+    _pdf_name,
     _pdf_number,
     _pdf_ref,
     _pdf_string_bytes,
@@ -144,7 +145,7 @@ def _pdf_content_text(contents: Iterable[bytes | None], fonts: Mapping[bytes, _P
         if operator == b"BT":
             layout.begin_text()
         elif operator == b"Do" and draw and operands:
-            form = draw(operands[-1].lstrip(b"/"))
+            form = draw(_pdf_name(operands[-1].lstrip(b"/")))
             if form:
                 layout.newline()
                 layout.out.append(form)
@@ -152,7 +153,7 @@ def _pdf_content_text(contents: Iterable[bytes | None], fonts: Mapping[bytes, _P
         elif operator == b"Tf" and len(operands) >= 2:
             # A resource-less page (minimal writers) uses a simple font; an
             # unknown name among known fonts is undecodable (likely CID).
-            font = fonts.get(operands[-2].lstrip(b"/")) or (_UNKNOWN_FONT if fonts else default_font)
+            font = fonts.get(_pdf_name(operands[-2].lstrip(b"/"))) or (_UNKNOWN_FONT if fonts else default_font)
             layout.font_size = numbers[-1] or 1.0
         elif operator in (b"Td", b"TD") and len(numbers) >= 2 and None not in numbers[-2:]:
             layout.move(float(numbers[-2]), float(numbers[-1]))  # type: ignore[arg-type]
@@ -205,7 +206,7 @@ def _draw_content(
     default_font: _PdfFont, unread: set[int], active: tuple[int, ...] = (),
 ) -> str:
     xobjects = doc.resolve_dict(_pdf_dict_value(resources, b"XObject"))
-    refs = dict(_PDF_NAMED_REF_RE.findall(xobjects))
+    refs = {_pdf_name(key): ref for key, ref in _PDF_NAMED_REF_RE.findall(xobjects)}
     drawn: set[int] = set()
 
     def draw(name: bytes) -> str:

@@ -18,6 +18,11 @@ _PDF_STREAM_SPLIT_RE = re.compile(rb"\bstream\r?\n", re.DOTALL)
 _PDF_ENDSTREAM_RE = re.compile(rb"\r?\n?endstream\s*$", re.DOTALL)
 
 
+def _pdf_name(name: bytes) -> bytes:
+    """PDF name bytes after a single pass over hexadecimal escapes (ISO 32000-1, 7.3.5)."""
+    return re.sub(rb"#([0-9A-Fa-f]{2})", lambda match: bytes([int(match[1], 16)]), name) if b"#" in name else name
+
+
 def pdf_objects(data: bytes) -> Iterator[tuple[int, int, bytes, int]]:
     """``(number, generation, body, offset)`` of every ``n g obj … endobj``, each object up to the next ``endobj``."""
     position = 0

@@ -3604,6 +3604,7 @@
 - Spreadsheet search preserves repeated cell values in order and separates omissions when expansion exceeds the budget.
 - Word search separates moved source runs from current text and labels them in previews.
 - Presentation search resolves internal slide relationships in declared order and flags unlisted parts.
+- PDF resource names and references resolve hexadecimal escapes once for forms and fonts.
 
 ### Added
 
