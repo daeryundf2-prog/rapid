@@ -25,6 +25,7 @@ from .row_records import (
 )
 from .urls import extract_query_hint, normalize_host, safe_parse_url
 from .values import (
+    browser_flag,
     browser_int,
     chromium_time_to_iso,
     chromium_transition_profile,
@@ -280,7 +281,7 @@ def extract_chromium_downloads(connection: sqlite3.Connection, errors: list[Exce
                 "url_chain_indices": [index for index, url in chain if url],
                 "mime_type": str(row["mime_type"] or ""),
                 "original_mime_type": str(row["original_mime_type"] or ""),
-                "opened": {0: False, 1: True}.get(browser_int(row["opened"])),
+                "opened": browser_flag(row["opened"]),
                 "last_accessed_at": isoformat_from_webkit_micros(row["last_access_time"]),
                 "guid": str(row["guid"] or ""),
                 "by_extension_id": str(row["by_ext_id"] or ""),
@@ -366,7 +367,7 @@ def chromium_url_rows(
                     "title": title,
                     "domain": domain,
                     **numbers,
-                    "hidden": bool(row["hidden"]),
+                    "hidden": browser_flag(row["hidden"]),
                     "last_visit_time_raw": browser_int(row["last_visit_time"]),
                     **unread,
                 },

@@ -130,3 +130,29 @@ class BrowserFieldsTests(unittest.TestCase):
         rows = history("idx")
         self.assertEqual(sum(r.artifact_type == "browser-download" for r in rows), 2)
         self.assertTrue(any(r.artifact_type == "browser-parse-error" for r in rows))
+
+    def test_boolean(self):
+        for value, flag, session in [
+            ("'0'", False, True),
+            ("NULL", None, None),
+            ("2", None, None),
+            ("'1'", True, False),
+        ]:
+            row = cookies(value)
+            self.assertEqual(
+                [
+                    row[field]
+                    for field in [
+                        "is_secure",
+                        "is_httponly",
+                        "is_persistent",
+                        "session_cookie",
+                    ]
+                ],
+                [flag, flag, flag, session],
+            )
+            for rows in (history(hidden=value), places(hidden=value)):
+                self.assertIs(
+                    next(r.details["hidden"] for r in rows if "hidden" in r.details),
+                    flag,
+                )

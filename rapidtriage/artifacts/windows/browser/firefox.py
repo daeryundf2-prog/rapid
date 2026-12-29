@@ -25,6 +25,7 @@ from .row_records import (
 )
 from .urls import extract_query_hint, normalize_host, safe_parse_url, search_term
 from .values import (
+    browser_flag,
     browser_int,
     row_number,
     select_columns,
@@ -202,8 +203,8 @@ def firefox_places_reader(context: BrowserRowContext):
                         **numbers,
                         # WHY: Places schema: ``typed`` is 1 once the address was typed, however often.
                         "typed_count": None,
-                        "url_typed": None if typed is None else bool(typed),
-                        "hidden": bool(row["hidden"]),
+                        "url_typed": browser_flag(typed),
+                        "hidden": browser_flag(row["hidden"]),
                         **unread,
                     },
                 )
@@ -427,7 +428,7 @@ def extract_firefox_downloads(
                     "file_name": target_path.replace("/", "\\").rsplit("\\", 1)[-1],
                     "page_title": title,
                     "destination_file_uri": str(destination["content"] or "") if destination is not None else "",
-                    "deleted": bool(payload.get("deleted")) if "deleted" in payload else None,
+                    "deleted": browser_flag(payload.get("deleted")),
                     "place_id": place_id,
                     "url_resolved": place_id in places,
                     "metadata_present": meta_row is not None,
