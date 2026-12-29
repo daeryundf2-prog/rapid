@@ -14,6 +14,7 @@
 - Valid local deletion timestamps restore the deleted-message warning without assigning a time zone.
 - Named inline text and HTML alternatives remain in the mail body and link preview while attached files and enclosed messages stay separate.
 - Mobile report entries retain names, phone numbers, content, transaction details and the meaning of each recorded time.
+- Reviews follow unchanged mobile source cells and individual mail files when parser corrections change their displayed records.
 
 ## 0.2.2
 

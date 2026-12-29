@@ -91,7 +91,18 @@ def _artifact_keys(row: sqlite3.Row) -> list[object]:
     named = [(locator or {}).get("output_name"), row["artifact_type"], data.get("path"), row["title"]]
     whole_row = data.get("indexed_row_sha256") or stable_payload_sha256(data)
     # WHY: imports of older versions stored only the varying evidence values of a row, not those its type shares.
-    return [[*named, whole_row], [*named, _without_engine_provenance({"details": details})], [*named, data.get("details")]]
+    keys = [[*named, whole_row], [*named, _without_engine_provenance({"details": details})], [*named, data.get("details")]]
+    hashes = details.get("source_hashes")
+    digest = hashes.get("sha256") if isinstance(hashes, Mapping) else None
+    if data.get("path") and isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest):
+        source = [named[0], data["path"], digest]
+        raw = details.get("raw")
+        if row["parser_name"] == "mobile-export" and isinstance(raw, Mapping) and raw:
+            # WHY: evidence: the same source cells can yield a corrected actor, clock or record type after a parser change.
+            keys.append([*source, "mobile-export", stable_payload_sha256(raw)])
+        elif row["artifact_type"] == "email-message" and str(data["path"]).lower().endswith((".eml", ".emlx")):
+            keys.append([*source, "email-message", details.get("message_id")])
+    return keys
 
 
 def _file_keys(row: sqlite3.Row) -> list[object]:
@@ -209,6 +220,12 @@ def follow_rows(
     if table == "artifact":
         types = "SELECT DISTINCT artifact_type FROM artifact WHERE id IN (SELECT value FROM json_each(?))"
         artifact_types = {str(row[0]) for row in connection.execute(types, (json.dumps(list(targets)),))}
+
+        if any(kind.startswith("mobile-") for kind in artifact_types):
+            artifact_types.update(row[0] for row in connection.execute(
+                "SELECT DISTINCT artifact_type FROM artifact WHERE evidence_source_id IN (?, ?) AND parser_name = 'mobile-export'",
+                (previous, current),
+            ))
 
     folders = {source: _folder_texts(connection, source) for source in (previous, current)}
     moved = folders[previous] != folders[current]

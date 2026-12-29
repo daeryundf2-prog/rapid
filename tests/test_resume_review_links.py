@@ -221,6 +221,29 @@ class ResumeReviewLinkTests(unittest.TestCase):
         self.assertEqual(self.persist()["review_marks"], {"linked": 1, "not_linked": []})
         self.assertEqual(self.row_of(target), self.visits[1])
 
+    def test_mobile_marks_follow_the_same_source_cells_across_type_corrections(self) -> None:
+        cells = [
+            {number: "555", media: "clip.aac", "Type": "incoming"}
+            for number in ("Phone", "Phone Number", "Number", "Mobile Phone", "전화번호", "상대 번호")
+            for media in ("MediaPath", "Media Filename", "Media Path", "미디어 경로", "メディアパス")
+        ]
+        source = {"parser": "mobile-export", "source_hashes": {"sha256": "a" * 64}}
+        self.visits = [
+            {"artifact_type": "mobile-media", "path": "C:/calls.csv", "details": {**source, "source_format": "csv", "raw": raw}}
+            for raw in [*cells, {"Phone": "777"}]
+        ]
+        self.persist()
+        targets = [self.mark("artifacts", f"/artifacts/{i}", "browser") for i in range(len(self.visits))]
+        self.visits = [
+            {"artifact_type": "mobile-call", "path": "C:/calls.csv", "details": {**source, "phone_number": "555", "raw": raw}}
+            for raw in reversed(cells)
+        ]
+        marks = self.persist()["review_marks"]
+        self.assertEqual(marks["linked"], len(cells))
+        self.assertEqual(len(marks["not_linked"]), 1)
+        for target, expected in zip(targets[:-1], reversed(self.visits), strict=True):
+            self.assertEqual(self.row_of(target), expected)
+
     def prefetch_rows(self, *names: str) -> list[dict[str, object]]:
         with tempfile.TemporaryDirectory() as folder:
             directory = Path(folder, "Windows/Prefetch")
