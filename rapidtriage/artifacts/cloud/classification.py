@@ -101,30 +101,21 @@ def detect_export_type(source_hint: str | Path, payload: object, *, family: str 
 
     hint = str(source_hint).lower()
     words = cloud_hint_words(hint)
-    if in_provider_content_folder(hint):
-        rows = extract_list_or_single_rows(payload)
-        return detect_row_export_type(hint, rows[0], family=family) if rows else ""
-    if isinstance(payload, Mapping):
-        locations = payload.get("locations")
-        if family == "google" and isinstance(locations, list):
-            sample = [item for item in locations[:5] if isinstance(item, Mapping)]
-            if any({normalize_key(key) for key in item} & {"latitudee7", "timestampms", "timestamp"} for item in sample):
-                return "google-location"
-        rows = extract_list_or_single_rows(payload)
-        if rows:
-            row_type = detect_row_export_type(hint, rows[0], family=family)
-            if row_type:
-                return row_type
-            if family == "google" and is_takeout_activity_rows(rows, words):
-                return "google-activity"
-        if family and is_cloud_account_payload(payload):
-            return "cloud-account"
-    if isinstance(payload, list) and payload and all(isinstance(item, Mapping) for item in payload[:5]):
-        row_type = detect_row_export_type(hint, payload[0], family=family)
-        if row_type:
-            return row_type
-        if family == "google" and is_takeout_activity_rows(payload, words):
+    content = in_provider_content_folder(hint)
+    if not content and family == "google" and isinstance(payload, Mapping):
+        locations = extract_google_location_rows(payload)
+        if any({normalize_key(key) for key in item} & {"latitudee7", "timestampms", "timestamp"}
+               for item in locations[:5] if isinstance(item, Mapping)):
+            return "google-location"
+    rows = extract_list_or_single_rows(payload)
+    for row in rows:
+        if isinstance(row, Mapping) and (kind := detect_row_export_type(hint, row, family=family)):
+            return kind
+    if not content:
+        if family == "google" and is_takeout_activity_rows(rows, words):
             return "google-activity"
+        if family and isinstance(payload, Mapping) and is_cloud_account_payload(payload):
+            return "cloud-account"
     return ""
 
 
@@ -189,9 +180,9 @@ def detect_row_export_type(source_hint: str, row: Mapping[str, object], *, famil
     return ""
 
 
-def extract_google_location_rows(payload: object) -> list[Mapping[str, object]]:
+def extract_google_location_rows(payload: object) -> list[object]:
     if isinstance(payload, Mapping) and isinstance(payload.get("locations"), list):
-        return [item for item in payload["locations"] if isinstance(item, Mapping)]
+        return payload["locations"]
     return []
 
 
@@ -206,14 +197,14 @@ def whole_cloud_records(payload: object) -> object | None:
     return {key: records for key, records in lists.items() if records} or None
 
 
-def extract_list_or_single_rows(payload: object) -> list[Mapping[str, object]]:
+def extract_list_or_single_rows(payload: object) -> list[object]:
     if isinstance(payload, list):
-        return [item for item in payload if isinstance(item, Mapping)]
+        return payload
     if isinstance(payload, Mapping):
         for key in CLOUD_RECORD_LIST_KEYS:
             value = payload.get(key)
             if isinstance(value, list):
-                return [item for item in value if isinstance(item, Mapping)]
+                return value
         return [payload]
     return []
 

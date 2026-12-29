@@ -110,3 +110,63 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(rows[1]["csv_row_index"], 1)
         self.assertEqual(rows[1]["raw"]["UserId"], "192.0.2.2")
         self.assertEqual(rows[1]["failed_row_count"], 1)
+
+    def test_long_audit_head(self):
+        first = dict(self.aws, requestParameters={"note": "a" * 66000})
+        self.put(
+            "a.json",
+            json.dumps({"Records": [first, dict(self.aws, eventName="ListBuckets")]}),
+        )
+        self.assertEqual(
+            [r["operation"] for r in self.collect()], ["GetObject", "ListBuckets"]
+        )
+
+    def test_mixed_audits(self):
+        for payload in (
+            [self.audit, self.aws],
+            [self.aws, self.audit],
+            {"Records": [{}, self.aws]},
+        ):
+            with self.subTest(first=type(payload)):
+                self.put("a.json", json.dumps(payload))
+                rows = self.collect()
+                events = {r["operation"]: r for r in rows if r.get("operation")}
+                self.assertEqual(events["GetObject"]["actor"], "arn:test:user/u")
+                if isinstance(payload, list):
+                    self.assertEqual(
+                        events["FileAccessed"]["timestamp"], "2025-01-02T01:00:00+00:00"
+                    )
+                    self.assertEqual(events["FileAccessed"]["actor"], "u@example.test")
+                else:
+                    self.assertEqual(rows[-1]["failed_row_indexes"], [0])
+                self.assertTrue(
+                    all(
+                        r["timestamp"] and r["ip_address"] == self.ip
+                        for r in events.values()
+                    )
+                )
+
+    def test_audit_array_position(self):
+        self.put(
+            "a.json",
+            json.dumps(
+                {"Records": [self.aws, None, dict(self.aws, eventName="ListBuckets")]}
+            ),
+        )
+        rows = self.collect()
+        self.assertEqual(rows[1]["source_index"], 2)
+        self.assertEqual(rows[-1]["failed_row_indexes"], [1])
+
+    def test_audit_head_limit(self):
+        from unittest.mock import patch
+
+        self.put(
+            "a.json",
+            json.dumps(
+                {"Records": [dict(self.aws, requestParameters={"note": "a" * 71000})]}
+            ),
+        )
+        with patch("rapidtriage.artifacts.cloud.collection.AUDIT_HEAD_LIMIT", 70000):
+            (report,) = self.collect()
+        self.assertIn("a.json", report["reason_ko"])
+        self.assertEqual(report["bytes_read"], 70000)

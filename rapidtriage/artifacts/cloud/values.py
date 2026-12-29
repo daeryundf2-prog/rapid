@@ -116,14 +116,14 @@ def csv_header(path: Path) -> Mapping[str, object] | None:
         return None
 
 
-def json_export_head(path: Path) -> object | None:
-    """The whole records in the first 64 KiB of a JSON file, to tell whether it is a known export at all.
+def json_export_head(path: Path, limit: int = JSON_HEAD_BYTES) -> object | None:
+    """The records in the bounded prefix of a JSON file, to tell whether it is a known export at all.
 
     Objects the cut left open carry ``CUT_MARK`` (see :func:`whole_cloud_records`)."""
     try:
         encoding = detect_text_encoding(lambda: path.open("rb"), head_bytes=JSON_HEAD_BYTES)
         with path.open("rb") as handle:
-            head = handle.read(JSON_HEAD_BYTES)
+            head = handle.read(limit)
     except OSError:
         return None
     codec, _errors = codec_and_errors(encoding)
