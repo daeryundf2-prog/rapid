@@ -37,7 +37,7 @@ from .linux_packages import apt_transactions, rpm_events
 from .linux_units import Unit, home_units, in_root, system_units, timer_details
 from .windows.system_extras.ssh import KEY_LINE_FIELD, b64_blob, parse_public_key_line
 
-PARSER_VERSION = "linux-system-v6"
+PARSER_VERSION = "linux-system-v7"
 SKIP_USERS = {"daemon", "nobody", "sync", "shutdown", "halt", "mail", "news", "uucp", "operator", "games"}
 MAX_TEXT_BYTES = 16 * 1024 * 1024
 MAX_LOG_LINES = 100_000
@@ -302,6 +302,9 @@ def collect_linux_homes(root: Path, collect_home: Callable[[Path, str], Iterable
     home_root = root / "home"
     provider = LinuxSystemArtifactsProvider.name
     # WHY: evidence identity: a home that is an absolute link names a folder of the evidence, not of this machine.
+    accounts: dict[Path, dict[str, bool]] = {}
+    for user, home, login in passwd_homes(root):
+        accounts.setdefault(home, {})[user] = login
     names: dict[Path, str] = {}
 
     def listed(entries: Iterable[Path]) -> list[Path]:
@@ -312,39 +315,47 @@ def collect_linux_homes(root: Path, collect_home: Callable[[Path, str], Iterable
                 homes.append(home)
         return homes
 
+    def collect(home: Path) -> Iterable[ArtifactRecord]:
+        known = accounts.get(home, {names[home]: True})
+        # WHY: evidence identity: Red Hat gives the home /root to root and to operator, whose shell is nologin; an account
+        # that cannot log in leaves no doubt about whose home it is.
+        users = sorted(user for user, login in known.items() if login) or sorted(known)
+        if len(users) == 1:
+            yield from collect_home(home, users[0])
+            return
+        for record in collect_home(home, ""):
+            record.details["user_candidates"] = users
+            yield record
+
     yield from collect_homes(
         provider,
         home_root,
         lambda: listed(sorted(home_root.iterdir(), key=lambda item: item.name.lower()) if home_root.is_dir() else ()),
-        lambda home: collect_home(home, names[home]),
+        collect,
     )
-    yield from collect_homes(provider, root, lambda: listed((root / "root",)), lambda home: collect_home(home, names[home]))
-    # WHY: evidence completeness: a service account (www-data in /var/www, postgres in /var/lib/postgresql) keeps its
-    # shell history, SSH keys and user units in the home passwd(5) names.
-    for user, home in passwd_homes(root):
-        if home not in names:
-            names[home] = user
-            yield from collect_homes(provider, root, lambda home=home: (home,), lambda found, user=user: collect_home(found, user))
+    yield from collect_homes(provider, root, lambda: listed((root / "root", *accounts)), collect)
 
 
 def passwd_entries(root: Path) -> list[list[str]]:
     """The fields of every ``/etc/passwd`` line; an unreadable passwd gives none here, the account inventory reports it."""
     passwd = in_root(root, root / "etc" / "passwd")
     try:
-        text = passwd.read_bytes()[:MAX_TEXT_BYTES].decode("utf-8", errors="replace") if passwd is not None else ""
+        text = passwd.read_bytes()[:MAX_TEXT_BYTES].decode("utf-8-sig", errors="replace") if passwd is not None else ""
     except OSError:
         return []
     return [parts for line in text.splitlines() if len(parts := line.split(":")) >= 7 and not line.startswith("#")]
 
 
-def passwd_homes(root: Path) -> list[tuple[str, Path]]:
-    """``(user, home)`` of every ``/etc/passwd`` line whose home is a folder of the evidence, links followed inside it."""
+def passwd_homes(root: Path) -> list[tuple[str, Path, bool]]:
+    """``(user, home, whether the account can log in)`` of every ``/etc/passwd`` line whose home is a folder of the evidence.
+
+    Links are followed inside the evidence."""
     homes = []
     for parts in passwd_entries(root):
         if parts[5].startswith("/"):
             home = in_root(root, root.joinpath(*Path(parts[5]).parts[1:]))
             if home is not None and home.is_dir():
-                homes.append((parts[0], home))
+                homes.append((parts[0], home, is_login_shell(parts[6]) if parts[6] else True))
     return homes
 
 
@@ -413,13 +424,16 @@ def history_commands(lines: list[str], *, joined: bool) -> Iterable[tuple[int, s
         if match := HISTORY_TIME_LINE.match(line):
             stamp, stamp_index = isoformat_from_unix(match[1]), first
             continue
-        command, timestamp = parse_shell_history_line(line)
+        # WHY: format: a zsh told to write into another file (HISTFILE) leaves its whole ": <epoch>:<seconds>;" there.
+        extended = joined or ZSH_EXTENDED_LINE.match(line)
+        command, timestamp = parse_shell_history_line(line) if extended else (line.strip(), "")
         if command:
             yield first, command, timestamp or stamp, stamp_index
         stamp = ""
 
 
 HISTORY_TIME_LINE = re.compile(r"^#(\d{9,11})$")
+ZSH_EXTENDED_LINE = re.compile(r": [0-9]{9,11}:[0-9]+;")
 
 
 def parse_shell_history_line(line: str) -> tuple[str, str]:
@@ -997,10 +1011,7 @@ def collect_cron(root: Path) -> Iterable[ArtifactRecord]:
 
 def collect_cron_file(path: Path, *, owner: str, has_user_field: bool) -> Iterable[ArtifactRecord]:
     source_hashes, lines = yield from hashed_text_lines(path)
-    for index, line in enumerate(lines):
-        parsed = parse_cron_line(line, has_user_field=has_user_field)
-        if not parsed:
-            continue
+    for index, parsed in cron_entries(lines, has_user_field=has_user_field):
         command = str(parsed.get("command") or "")
         flags = ["scheduled-command", *command_risk_flags(command)]
         yield source_record(
@@ -1078,6 +1089,20 @@ def collect_at_job(path: Path, users: Mapping[str, str]) -> Iterable[ArtifactRec
             },
             artifact_type="linux-cron-entry",
         )
+
+
+def cron_entries(lines: Iterable[str], *, has_user_field: bool) -> Iterable[tuple[int, dict[str, object]]]:
+    zone = None
+    for index, line in enumerate(lines):
+        if declaration := re.fullmatch(r"\s*([\"']?)CRON_TZ\1\s*=\s*(.*?)\s*", line):
+            zone = declaration[2]
+            if len(zone) >= 2 and zone[0] in ("'", '"') and zone[-1] == zone[0]:
+                zone = zone[1:-1]
+            continue
+        if job := parse_cron_line(line, has_user_field=has_user_field):
+            if zone is not None:
+                job["cron_tz"] = zone
+            yield index, job
 
 
 def parse_cron_line(line: str, *, has_user_field: bool) -> dict[str, object]:

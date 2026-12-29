@@ -263,7 +263,7 @@ class EvidenceStateTests(unittest.TestCase):
             file.write_bytes(b"two")
             changed = states.comparable_state(states.evidence_state(file), file, earlier).of_part("file", str(file), None)
             self.assertEqual(why_not_same(before, changed), EVIDENCE_CHANGED)
-            # A run of this version is compared by the change times, so a rewrite with the same bytes counts.
+            # WHY: evidence of a run of this version is compared by the change times, so a rewrite with the same bytes counts.
             again = {"evidence_state": {**now.record(), "files": now.digest}}
             self.assertEqual(states.comparable_state(states.evidence_state(file), file, again).hashed, "")
 

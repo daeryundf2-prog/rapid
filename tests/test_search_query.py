@@ -496,7 +496,7 @@ class QueryEngineTests(unittest.TestCase):
         with self.assertRaises(QueryError):
             self.run_q("x", options=SearchOptions(tz="Mars/Olympus"))
         for day in ("2025-05-28", "2025-05-29"):
-            # A date is the day of the zone the caller shows, by name or by offset, not a UTC day.
+            # WHY: evidence times: a date is the day of the zone the caller shows, by name or by offset, not a UTC day.
             named, offset, utc = (self.total(f"time:{day}", options=SearchOptions(tz=tz)) for tz in ("Asia/Seoul", "+09:00", "UTC"))
             self.assertEqual(named, offset)
             bounds = f"time:[{dt.date.fromisoformat(day) - dt.timedelta(days=1)}T15:00Z .. {day}T14:59Z]"

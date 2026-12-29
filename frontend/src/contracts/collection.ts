@@ -189,7 +189,7 @@ export interface CollectionQuery {
     keywordPacks?: string[];
     hideKnownGood?: boolean;
     hideHashLists?: string[];
-    /** The zone a date in a `time:` condition is read in (the display zone). */
+    /** WHY: evidence times are stored in UTC. The zone a date in a `time:` condition is read in (the display zone). */
     tz?: string;
   };
 }

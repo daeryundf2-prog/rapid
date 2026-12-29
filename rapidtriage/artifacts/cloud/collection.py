@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import io
+import ipaddress
+import re
 import zipfile
 from collections import Counter
-from collections.abc import Callable, Generator, Iterable, Mapping
+from collections.abc import Generator, Iterable, Mapping
 from dataclasses import dataclass, field
-from functools import partial
 from itertools import chain
 from pathlib import Path
 from typing import Any
@@ -23,14 +24,17 @@ from .._coverage import (
     unreadable_path_record,
 )
 from .._export_tables import TABLE_SUFFIXES
+from .._json_prefix import CUT_MARK
 from .._mbox import MESSAGE_PARSE_ERRORS, MboxReader
 from .._shared import (
+    CSV_EXTRA_FIELDS_KEY,
     SNAPSHOT_HASH_ALGORITHMS,
     SNAPSHOT_MEMORY_LIMIT,
     hashed_source_or_refusal,
+    normalize_key,
 )
 from .._text_encoding import REPLACED_UTF8
-from .._written_time import DayMonthOrder
+from .._written_time import UNPARSED, DayMonthOrder, read_time
 from ..email.message_parts import INCOMPLETE_MESSAGE
 from .activity import (
     normalize_account,
@@ -41,10 +45,14 @@ from .activity import (
 )
 from .archive import cloud_archive_row_context, normalize_cloud_archive
 from .classification import (
+    CLOUD_AUDIT_ACTOR_KEYS,
+    CLOUD_AUDIT_TIME_KEYS,
     detect_export_type,
     detect_row_export_type,
     extract_google_location_rows,
     extract_list_or_single_rows,
+    has_audit_field,
+    has_audit_name,
     in_provider_content_folder,
     whole_cloud_records,
 )
@@ -72,8 +80,16 @@ from .scope import (
     self_describing_cloud_scope,
     with_cloud_scope,
 )
-from .values import CsvExportRows, first_csv_row, json_export_head, parse_json_export
+from .values import (
+    JSON_HEAD_BYTES,
+    CsvExportRows,
+    csv_header,
+    json_export_head,
+    parse_json_export,
+)
 
+AUDIT_HEAD_LIMIT = 8 * 1024 * 1024
+AUDIT_TYPES = {"cloud-audit", "cloud-iaas-audit"}
 ZIP_ENCRYPTED_FLAG = 0x1
 ZIP_STREAM_BUFFER_BYTES = 64 * 1024
 
@@ -572,6 +588,53 @@ class RowFailures:
             )
 
 
+CSV_TIME_COLUMNS = CLOUD_AUDIT_TIME_KEYS | {"eventtime", "eventtimestamp", "date"}
+CSV_ADDRESS_COLUMNS = {"ipaddress", "clientip", "clientipaddress", "sourceipaddress", "calleripaddress"}
+CSV_IDENTITY_COLUMNS = (CLOUD_AUDIT_ACTOR_KEYS | {"username", "caller", "principal"}) - CSV_ADDRESS_COLUMNS
+
+
+def short_row_aligned(row: Mapping[str, object], *, audit: bool) -> bool:
+    """Whether only the end of a short CSV row is missing, as spreadsheet programs leave out empty cells there.
+
+    A cell lost before the end moves the later ones, so a time, address or account must hold what its column says, and
+    the accounts of an audit row must stand before an address or ``AuditData`` that does."""
+    anchor, last_identity = -1, -1
+    for index, (column, value) in enumerate(row.items()):
+        if not isinstance(value, str) or not value.strip():
+            continue
+        key, text = normalize_key(column), value.strip()
+        address = is_address(text)
+        if key in CSV_ADDRESS_COLUMNS or key == "auditdata":
+            if not (address if key != "auditdata" else text.startswith("{")):
+                return False
+            anchor = index
+        elif key in CSV_TIME_COLUMNS:
+            if not read_time(text)[0] and read_time(text)[1] == UNPARSED:
+                return False
+        elif key in CSV_IDENTITY_COLUMNS:
+            if address:
+                return False
+            last_identity = index
+    if all(value is None for column, value in row.items() if column != CSV_EXTRA_FIELDS_KEY):
+        return False
+    return not audit or anchor > last_identity
+
+
+def is_address(text: str) -> bool:
+    """An IPv4 or IPv6 address, with or without the port that Microsoft 365 writes behind it, or the AWS service that
+    CloudTrail names in its place."""
+    if text == "AWS Internal" or text.endswith(".amazonaws.com"):
+        return True
+    host = re.sub(r"^\[([^\]]+)\](?::\d+)?$", r"\1", text)
+    if host.count(":") == 1:
+        host = host.partition(":")[0]
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
 def collect_cloud_tabular_rows(
     path: Path,
     rows: CsvExportRows,
@@ -591,15 +654,28 @@ def collect_cloud_tabular_rows(
     if detected not in ROW_NORMALIZERS and rows.suffix == ".csv":
         return False
     failures = RowFailures()
-    order = DayMonthOrder(rows.reread)
+    order = DayMonthOrder(lambda: (row for row in rows.reread() if None not in row.values()))
     for index, row in enumerate(chain((first,), remaining)):
+        missing: list[str] = []
         if rows.suffix in TABLE_SUFFIXES:
             detected = detect_row_export_type(source_path.lower(), row, family=scope.family if scope else "")
             if detected not in ROW_NORMALIZERS:
                 continue
+        else:
+            missing = [key for key, value in row.items() if value is None]
+        if missing and not short_row_aligned(row, audit=detected in AUDIT_TYPES):
+            yield failed_source_record(
+                PROVIDER_NAME, path,
+                f"{source_path} CSV의 {index + 1:,}번째 데이터 행은 열이 부족하거나 따옴표가 어긋나 값의 위치를 확정할 수 없습니다.",
+                source_index=source_index_base + index, source_hashes=dict(source_hashes), source_encoding=rows.encoding,
+                failed_row_count=1, raw=dict(row), **with_cloud_row_context({}, row_context=row_context, row_index=index),
+            )
+            continue
         try:
             details = normalize_scoped_row(detected, row, source_path=source_path, scope=scope, order=order)
             details = with_cloud_row_context(details, row_context=row_context, row_index=index)
+            if missing:
+                details["csv_missing_columns"] = missing
             record = build_record(
                 path,
                 artifact_type=detected,
@@ -628,40 +704,43 @@ def collect_cloud_json_payload(
     scope: CloudExportScope | None = None,
 ) -> Generator[ArtifactRecord, None, int | None]:
     """Records of a known export document; returns their number, or None when the format is not known."""
-    detected = detect_export_type(source_path, payload, family=scope.family if scope else "")
-    row_limit = CLOUD_ROW_LIMIT if archive_context else None
-    rows: list[Mapping[str, object]] = []
-    order = DayMonthOrder(lambda: rows)
-    normalize: Callable[[Mapping[str, object]], dict[str, object]]
-    if detected == "google-location":
-        artifact_type = "cloud-location"
-        rows = extract_google_location_rows(payload)
-        normalize = partial(normalize_google_location, order=order)
-    elif detected == "google-activity":
-        artifact_type = "cloud-activity"
-        rows = extract_list_or_single_rows(payload)
-        normalize = partial(normalize_activity, order=order)
-    elif detected == "cloud-account":
-        artifact_type = "cloud-account"
-        rows = [payload if isinstance(payload, Mapping) else {}]
-
-        def normalize(row: Mapping[str, object]) -> dict[str, object]:
-            account = normalize_account(row, source_path=source_path)
-            return {**account, "service": scoped_cloud_service(str(account.get("service") or ""), scope)}
-    elif detected in ROW_NORMALIZERS:
-        artifact_type = detected
-        rows = extract_list_or_single_rows(payload)
-
-        def normalize(row: Mapping[str, object]) -> dict[str, object]:
-            return normalize_scoped_row(detected, row, source_path=source_path, scope=scope, order=order)
-
-    else:
+    family = scope.family if scope and not scope.standalone_audit else ""
+    detected = detect_export_type(source_path, payload, family=family)
+    if not detected:
         return None
+    if detected == "google-location":
+        rows = extract_google_location_rows(payload)
+    elif detected == "cloud-account":
+        rows = [payload]
+    else:
+        rows = extract_list_or_single_rows(payload)
+    order = DayMonthOrder(lambda: (row for row in rows if isinstance(row, Mapping)))
+    row_limit = CLOUD_ROW_LIMIT if archive_context else None
     count = 0
     failures = RowFailures()
     for index, row in enumerate(rows[:row_limit]):
         try:
-            details = normalize(row)
+            if not isinstance(row, Mapping):
+                raise ValueError("JSON 배열 원소가 객체가 아닙니다")
+            if detected == "google-location":
+                artifact_type = "cloud-location"
+                details = normalize_google_location(row, order=order)
+            elif detected == "google-activity":
+                artifact_type = "cloud-activity"
+                details = normalize_activity(row, order=order)
+            elif detected == "cloud-account":
+                artifact_type = detected
+                details = normalize_account(row, source_path=source_path)
+                details["service"] = scoped_cloud_service(str(details.get("service") or ""), scope)
+            else:
+                artifact_type = detected
+                if detected in AUDIT_TYPES:
+                    artifact_type = detect_row_export_type(source_path, row, family=family)
+                    if artifact_type not in AUDIT_TYPES:
+                        if not has_audit_field(row):
+                            raise ValueError("감사 형식을 확인할 수 없습니다")
+                        artifact_type = detected
+                details = normalize_scoped_row(artifact_type, row, source_path=source_path, scope=scope, order=order)
             if archive_context:
                 details = with_cloud_archive_context(details, archive_context=archive_context, row_index=index)
             record = build_record(
@@ -702,12 +781,29 @@ def collect_cloud_json(
     if scope is None:
         # WHY: outside an export root only self-describing audit-log schemas count, told from the head.
         hint = _relative_hint(path, walk_root)
-        payload = whole_cloud_records(json_export_head(path))
-        detected = detect_export_type(hint, payload, family="")
-        rows = extract_list_or_single_rows(payload)
-        if not detected or not rows:
+        for limit in (JSON_HEAD_BYTES, AUDIT_HEAD_LIMIT):
+            head = json_export_head(path, limit)
+            for row in extract_list_or_single_rows(head):
+                if not isinstance(row, Mapping):
+                    continue
+                # WHY: format: a long member may stand before the ones that complete the schema of a cut row.
+                if (detected := detect_row_export_type(hint, row)) or (CUT_MARK in row and has_audit_name(row)):
+                    break
+            else:
+                return
+            if CUT_MARK not in row or path.stat().st_size <= limit:
+                break
+        else:
+            if not detected:
+                return
+            yield truncated_source_record(
+                PROVIDER_NAME, path, f"{hint}의 감사 행이 {limit:,}바이트 안에 끝나지 않아 형식 판별을 중단했습니다.",
+                bytes_read=limit, rows_read=0,
+            )
             return
-        scope = self_describing_cloud_scope(path, detected, rows[0], hint)
+        if not detected:
+            return
+        scope = self_describing_cloud_scope(path, detected, row, hint)
         source_path = hint
     else:
         source_path = scope.hint_for(path)
@@ -746,7 +842,7 @@ def collect_cloud_csv(
     if scope is None:
         if suffix in TABLE_SUFFIXES:
             return
-        first = first_csv_row(path)
+        first = csv_header(path)
         if not first:
             return
         hint = _relative_hint(path, walk_root)

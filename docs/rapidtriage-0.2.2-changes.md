@@ -963,3 +963,42 @@ output files or compare results of 0.2.1 with those of 0.2.2.
 - Excel cell previews restore carriage returns and literal escape sequences from exported workbooks.
 - HTML documents and mail keep words split by inline tags or comments containing greater-than signs.
 - HTML, DOCX and PDF reports preserve literal underscores in notes and excerpts while keeping form rows blank.
+
+- Linux home records use the unique passwd account and list candidates for shared homes.
+- Only zsh histories consume extended command timestamps.
+- Read standalone FSEvents and distinguish system volumes from extracted homes.
+- Check W3C column counts and recognize format changes in access logs.
+- Include both cloud audit types on the timeline with their recorded time zones.
+- Match request paths after one percent decode and preserve literal plus signs.
+- Report unfinished CSV quotes and retain short export rows without attributing shifted fields.
+- Probe long audit JSON records up to 8 MiB and retain each row’s schema and array position.
+- Keep directory audit actions, activity times and initiator addresses.
+- Carry the declared CRON_TZ through each crontab until it changes.
+- Read dependency actions and numeric RPM names and preserve unversioned removal names.
+- Preserve empty launchd arguments in their original positions.
+- Cite the selected Safari visit or item and read SQLite columns regardless of ASCII case.
+- Read Safari quarantine downloads independently and keep file and origin URLs distinct.
+- Fill missing unified audit fields from AuditData while retaining outer values.
+- Retain cloud audit principal names, subject identifiers and sign-in addresses.
+- Count invalid request timestamps beyond the timeline sample limit.
+- Preserve submicrosecond ISO fractions in cloud export timestamps.
+- Apply unified log string precision in bytes and disclose incomplete UTF-8.
+- Parse HTTP request lines and require request evidence in JSON and key-value logs.
+- Read numbered access log rotations in server log folders.
+- Keep the active firewall time format with each sampled entry.
+- Exclude unknown address markers from request source counts.
+- Respect integer zero and precision rules in unified log messages.
+- The commands of `/root` keep the user root when a service account without a login shell, such as operator, has the same home.
+- Commands that zsh wrote into another history file keep their time, and a package that YUM names without a version keeps its name.
+- A quoted `CRON_TZ` name counts as the declaration of the time zone.
+- Safari history, downloads and shell history of a macOS copy without `Users` stay when system folders lie beside them, and a partial copy of the system Library names the system as owner.
+- A volume with only its Spotlight folder is listed too, and an FSEvents log without one readable event is reported.
+- A stray quote in one CSV row no longer ends the reading of the file; rows that it joined are reported. A row that lacks only its last cells is read when an address or `AuditData` confirms its columns, and names the missing ones.
+- CSV exports with carriage returns as line ends are found again.
+- An audit row that lacks part of its schema is kept, and one later row cannot turn a Takeout activity file into mail.
+- An audit file whose first row names its schema only after a long value is found, and sign-in rows are known by their category too.
+- Web log lines with quoted or blank-holding browser names and a cut last line are read when their columns can still be told. Malformed requests keep their text.
+- IIS writes a blank in a path as `+`; such a request is linked to its file again. A VPN login method is no web request, and dated and per-site access logs are read.
+- Time checks of long web logs are as fast as before.
+- A firewall log section without `#Time Format` no longer takes the one of the section before it.
+- A negative precision in a unified log message no longer empties the text.

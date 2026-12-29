@@ -690,7 +690,7 @@ export function nextDayStartMs(at: number, tz: TimezoneChoice): number {
   return next > at ? next : startOfDayMs(at + 48 * 3_600_000, tz);
 }
 
-/** The first and the last minute of a date in the display zone as filter bounds; null when `value` is no date alone. */
+/** WHY: the examiner compares a date with the evidence times on the screen, so its first and last minute are those of the display zone. */
 export function dayBounds(
   value: string | undefined,
   tz: TimezoneChoice,

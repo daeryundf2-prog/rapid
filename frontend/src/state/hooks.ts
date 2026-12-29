@@ -79,7 +79,7 @@ export function runEvidenceTimezone(run: unknown): string | null {
   return typeof zone === "string" && zone && isValidTimezone(zone) ? zone : null;
 }
 
-/** The display timezone outside React; null while the run that names the evidence zone is not loaded. */
+/** WHY: null while the run that names the evidence zone is not loaded: a date read in another zone would select other rows. */
 export function displayTimezone(state: AppState): string | null {
   const run = currentRun(state);
   return state.route.tz ?? state.timezone ?? runEvidenceTimezone(run) ?? (run ? "local" : null);

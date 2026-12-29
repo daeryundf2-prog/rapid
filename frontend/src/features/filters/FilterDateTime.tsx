@@ -22,7 +22,7 @@ interface FilterDateTimeProps {
   timezone: string;
   onChange: (bound: string | undefined) => void;
   onValidityChange?: (valid: boolean) => void;
-  /** The end of a range: a date typed alone means its last minute, not its first. */
+  /** WHY: at the end of a range a date typed alone means its last minute, or the evidence of that day would be left out. */
   end?: boolean;
   min?: string;
   max?: string;
@@ -57,7 +57,7 @@ export function FilterDateTime(props: FilterDateTimeProps) {
     if (valid) onChange(bound);
   }
 
-  /** WHY: a date is also the first half of a date and time, so it counts once the examiner leaves the field; its zone stands above. */
+  /** WHY: a date is also the first half of a date and time, so it selects evidence only once the examiner leaves the field; its zone stands above. */
   function finish() {
     const day = invalidDraft ? dayBounds(invalidDraft.text.trim(), timezone) : null;
     if (day) {

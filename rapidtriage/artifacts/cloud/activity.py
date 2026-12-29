@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from .._shared import mapping_field, normalize_key, optional_text
+from ...core.evidence_json import evidence_json
+from .._shared import JSON_READ_ERRORS, mapping_field, normalize_key, optional_text
 from .._written_time import DayMonthOrder
 from .classification import (
     infer_iaas_provider,
@@ -103,12 +104,23 @@ def normalize_account(payload: Mapping[str, object], *, source_path: str) -> dic
 
 
 def normalize_cloud_audit(row: Mapping[str, object], *, source_path: str, order: DayMonthOrder | None = None) -> dict[str, object]:
-    operation = scalar_text(row, ("operation", "activity", "eventName", "action", "Operation", "operations"))
     service = service_from_path(
         source_path,
         default="microsoft-365-audit" if "microsoft" in source_path.lower() or "m365" in source_path.lower() else "cloud-audit",
     )
     unified_audit = is_m365_unified_audit_row({normalize_key(key) for key in row})
+    data = first_value(row, ("auditData",)) if unified_audit else None
+    if isinstance(data, str):
+        try:
+            data = evidence_json(data)
+        except JSON_READ_ERRORS:
+            data = None
+    nested = data if isinstance(data, Mapping) else {}
+
+    def field(*keys: str) -> str:
+        return scalar_text(row, keys) or scalar_text(nested, keys)
+
+    operation = field("operation", "activity", "eventName", "action", "Operation", "operations", "activityDisplayName")
     if unified_audit and not service.startswith("microsoft"):
         service = "microsoft-365-audit"
     # WHY: format: CreationTime and CreationDate are UTC by the audit schema; an export may leave out its other columns.
@@ -119,17 +131,21 @@ def normalize_cloud_audit(row: Mapping[str, object], *, source_path: str, order:
         "event_type": "audit",
         # WHY: the unified audit schema documents CreationTime as UTC and writes the timestamp without an offset.
         **cloud_time_fields(
-            first_value(row, ("creationTime", "createdDateTime", "time", "timestamp", "date", "creationDate")),
+            first_value(row, ("creationTime", "createdDateTime", "time", "timestamp", "date", "creationDate", "activityDateTime"))
+            or first_value(nested, ("creationTime", "creationDate")),
             order,
             utc_by_format=unified_audit or bool(named_audit and audit_time and not first_value(row, ("createdDateTime", "time", "timestamp", "date"))),
         ),
         "operation": operation,
         # WHY: format: the unified audit schema also has an "Actor" list of coded identities beside UserId.
         "actor": scalar_text(row, ("actor", "userId", "user", "userPrincipalName", "Actor", "userIds"))
-        or normalize_cloud_actor(first_value(row, ("actor", "user", "initiatedBy"))),
-        "ip_address": scalar_text(row, ("ipAddress", "clientIP", "clientIp", "ClientIP")),
-        "user_agent": scalar_text(row, ("userAgent", "UserAgent")),
-        "object_id": scalar_text(row, ("objectId", "itemName", "target", "resource")),
+        or normalize_cloud_actor(first_value(row, ("actor", "user", "initiatedBy")))
+        or normalize_cloud_actor(first_value(nested, ("userId", "actor", "user"))),
+        "ip_address": scalar_text(row, ("ipAddress", "clientIP", "clientIp", "ClientIP"))
+        or optional_text(nested_value(row, ("initiatedBy", "user", "ipAddress")))
+        or scalar_text(nested, ("ipAddress", "clientIP")),
+        "user_agent": field("userAgent", "UserAgent"),
+        "object_id": field("objectId", "itemName", "target", "resource"),
         "risk_flags": cloud_audit_risk_flags(operation, row),
         "validation_checks": cloud_validation_checks(
             row,
@@ -163,7 +179,9 @@ def normalize_cloud_iaas_audit(row: Mapping[str, object], *, source_path: str, o
     principal = optional_text(
         nested_value(row, ("userIdentity", "arn"))
         or nested_value(row, ("userIdentity", "principalId"))
+        or (provider == "aws-cloudtrail" and (nested_value(row, ("userIdentity", "userName")) or scalar_text(row, ("userName",))))
         or nested_value(row, ("protoPayload", "authenticationInfo", "principalEmail"))
+        or nested_value(row, ("protoPayload", "authenticationInfo", "principalSubject"))
         or scalar_text(row, ("caller",))
         or azure_account(row)
         or scalar_text(row, ("principal", "user", "actor"))
@@ -174,6 +192,10 @@ def normalize_cloud_iaas_audit(row: Mapping[str, object], *, source_path: str, o
         or nested_value(row, ("protoPayload", "requestMetadata", "callerIp"))
         or nested_value(row, ("httpRequest", "clientIpAddress"))
     )
+    if not ip_address and provider == "azure-activity-log" and (
+        operation.casefold() == "sign-in activity" or scalar_text(row, ("category",)).casefold().endswith("signinlogs")
+    ):
+        ip_address = optional_text(nested_value(row, ("properties", "ipAddress")))
     resource_id = optional_text(
         scalar_text(row, ("resourceId", "resourceName", "resource", "objectId"))
         or nested_value(row, ("protoPayload", "resourceName"))

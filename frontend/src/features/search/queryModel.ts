@@ -187,7 +187,6 @@ function usesGrammar(query: string): boolean {
 
 const CLOCK_FIELD = /(?:^|[\s(,+-])(?:time|around|afterhours):/i;
 
-/** Whether the answer depends on the zone in which dates and hours are read. */
 export function readsClock(query: string): boolean {
   return CLOCK_FIELD.test(query.replace(/"[^"]*"/g, '""'));
 }

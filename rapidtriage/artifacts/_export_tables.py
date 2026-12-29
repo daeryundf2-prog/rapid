@@ -20,12 +20,12 @@ _MAX_EXPANDED = 128 * 1024 * 1024
 _TITLE_ROWS = 10
 
 
-def _table(rows: Iterator[list[str]]) -> tuple[list[str], Iterator[list[str]]]:
+def _table(rows: Iterator[list[str | None]]) -> tuple[list[str], Iterator[list[str | None]]]:
     """The header, which can stand below a title, the name of the tool or the period, and the rows under it."""
     above: list[list[str]] = []
     widest = 0
     for cells in rows:
-        filled = [cell for cell in cells if cell.strip()]
+        filled = [cell for cell in cells if cell and cell.strip()]
         if not filled:
             continue
         # WHY: evidence: a row of an ordinary table is as wide as its header, so only a wider row of known column names is the header.
@@ -41,13 +41,17 @@ def _table(rows: Iterator[list[str]]) -> tuple[list[str], Iterator[list[str]]]:
     return (above[0], chain(above[1:], rows)) if above else ([], rows)
 
 
-def csv_table(lines: Iterable[str], errors: list[str] | None = None) -> tuple[list[str], Iterator[Mapping[str, object]]]:
-    """The header and the rows under it. With ``errors``, a quote that never closes costs only its own record and is named there."""
-    header, rows = _table(csv.reader(lines) if errors is None else _csv_records(iter(lines), errors))
+def csv_table(
+    lines: Iterable[str], errors: list[str] | None = None, *, keep_joined: bool = True
+) -> tuple[list[str], Iterator[Mapping[str, object]]]:
+    """The header and the rows under it. With ``errors``, a quote that never closes costs only its own record and is named there.
+
+    Without ``keep_joined``, lines that a stray quote may have joined give a row without values and with their text beyond the header."""
+    header, rows = _table(csv.reader(lines) if errors is None else _csv_records(iter(lines), errors, keep_joined))
     return header, _records(header, rows)
 
 
-def _csv_records(handle: Iterator[str], errors: list[str]) -> Iterator[list[str]]:
+def _csv_records(handle: Iterator[str], errors: list[str], keep_joined: bool) -> Iterator[list[str | None]]:
     """The records of a CSV file. A cell whose quote never closes ends before the next line that is a record of its own.
 
     WHY: a lenient CSV reader puts every message after an unclosed quote into the cell of the sender before it, and a
@@ -59,9 +63,16 @@ def _csv_records(handle: Iterator[str], errors: list[str]) -> Iterator[list[str]
     number = 1
     widths: Counter[int] = Counter()
 
+    unreadable = False
+
     def lines() -> Iterator[str]:
+        nonlocal unreadable
         while True:
-            line = pending.popleft() if pending else next(handle, None)
+            try:
+                line = pending.popleft() if pending else next(handle, None)
+            except csv.Error:
+                unreadable = True
+                raise
             if line is None:
                 return
             taken.append(line)
@@ -72,6 +83,8 @@ def _csv_records(handle: Iterator[str], errors: list[str]) -> Iterator[list[str]
         try:
             cells = next(reader, None)
         except csv.Error as exc:
+            if unreadable:
+                raise
             unclosed = str(exc) == "unexpected end of data"
             pending.extendleft(reversed(taken))
             taken.clear()
@@ -92,6 +105,9 @@ def _csv_records(handle: Iterator[str], errors: list[str]) -> Iterator[list[str]
                 raise csv.Error(f"line {number}: {failure}") from failure
             elif unclosed:
                 errors.append(f"csv: line {number}: a quoted cell does not close before the end of the file")
+            if not keep_joined and len(taken) > 1:
+                # WHY: cells of two records under the names of one would attribute the evidence of one account to another.
+                cells = [None] * width + ["".join(taken)]
             reader = csv.reader(lines(), strict=True)
         if cells is None:
             return

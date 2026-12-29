@@ -155,8 +155,8 @@ class MediaHashPolicyTests(unittest.TestCase):
         # WHY: Fix the resolved path and mtime so the golden SHA-256 digests cover every serialized
         # field, including derived manifests, without depending on the host.
         fixtures = (
-            ("sample.jpg", b"synthetic invalid image", "3b0d05e908f8c6685c9323c906a04412be84d6b40b5ac7a9ab71ece87d1d4e34"),
-            ("sample.mp4", b"synthetic invalid video", "b6af2cf2b7f4e6d3acee707a0c2f08f790d1ed58067e6939d4906fb8d203fe4b"),
+            ("sample.jpg", b"synthetic invalid image", "899f02758c69835256d00b7a4b0bee3300c2ca72a5e8123fe3d745ab4f593952"),
+            ("sample.mp4", b"synthetic invalid video", "e0dded6cad6e8fd5ed19b0c3640ee7ad8fded528cdb224356e7e1b705ad6efbb"),
         )
         with tempfile.TemporaryDirectory() as tmp:
             original = Path.cwd()

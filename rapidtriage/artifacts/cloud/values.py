@@ -7,6 +7,7 @@ import csv
 import io
 import itertools
 import json
+import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from functools import lru_cache
@@ -121,7 +122,10 @@ class CsvExportRows:
 def _csv_rows(handle: BinaryIO, encoding: str) -> Iterator[Mapping[str, object]]:
     codec, errors = codec_and_errors(encoding)
     text = io.TextIOWrapper(handle, encoding=codec, errors=errors, newline="")
-    yield from csv_table(_csv_lines(text))[1]
+    found: list[str] = []
+    yield from csv_table(_csv_lines(text), found, keep_joined=False)[1]
+    if found:
+        raise csv.Error("; ".join([*found[:10], *([f"{len(found) - 10:,} more"] if len(found) > 10 else [])]))
 
 
 def _csv_lines(text: io.TextIOWrapper) -> Iterator[str]:
@@ -132,26 +136,26 @@ def _csv_lines(text: io.TextIOWrapper) -> Iterator[str]:
         yield line
 
 
-def first_csv_row(path: Path) -> Mapping[str, object] | None:
-    """The first record of a CSV file, from its first 64 KiB, to tell whether it is a known export at all."""
+def csv_header(path: Path) -> Mapping[str, object] | None:
+    """The header of a CSV file, from its first 64 KiB, to tell whether it is a known export at all."""
     try:
         encoding = detect_text_encoding(lambda: path.open("rb"), head_bytes=CSV_HEAD_BYTES)
         with path.open("rb") as handle:
             head = handle.read(CSV_HEAD_BYTES)
         codec, _errors = codec_and_errors(encoding)
-        return next(_csv_rows(io.BytesIO(head.decode(codec, "ignore").encode("utf-8")), "utf-8-sig"), None)
+        return dict.fromkeys(csv_table(io.StringIO(head.decode(codec, "ignore"), newline=""))[0])
     except (OSError, UnicodeError, csv.Error):
         return None
 
 
-def json_export_head(path: Path) -> object | None:
-    """The whole records in the first 64 KiB of a JSON file, to tell whether it is a known export at all.
+def json_export_head(path: Path, limit: int = JSON_HEAD_BYTES) -> object | None:
+    """The records in the bounded prefix of a JSON file, to tell whether it is a known export at all.
 
     Objects the cut left open carry ``CUT_MARK`` (see :func:`whole_cloud_records`)."""
     try:
         encoding = detect_text_encoding(lambda: path.open("rb"), head_bytes=JSON_HEAD_BYTES)
         with path.open("rb") as handle:
-            head = handle.read(JSON_HEAD_BYTES)
+            head = handle.read(limit)
     except OSError:
         return None
     codec, _errors = codec_and_errors(encoding)
@@ -264,6 +268,9 @@ def cloud_time_fields(value: object, order: DayMonthOrder | None = None, *, utc_
     text, status = order.read(raw) if order else read_time(raw)
     if not text:
         return {"timestamp": raw, "timestamp_status": status}
+    # WHY: evidence time: ISO validation through datetime keeps only microseconds. The source may distinguish events within one.
+    if fraction := re.search(r"[Tt ]\d\d:?\d\d:?\d\d[.,](\d{7,})(?:Z| ?[+-]\d\d(?::?\d\d)?)?$", raw):
+        text = re.sub(r"(?<=T\d\d:\d\d:\d\d)(?:\.\d+)?", "." + fraction[1], text, count=1)
     if not status:
         return {"timestamp": text}
     if utc_by_format and status == ZONE_UNRECORDED:

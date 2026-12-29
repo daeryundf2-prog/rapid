@@ -11,6 +11,7 @@ from ...core.doc_text.inflate import ZIP_MEMBER_ERRORS
 from ...core.models import ArtifactRecord
 from .._shared import normalize_key
 from .classification import (
+    detect_row_export_type,
     infer_iaas_provider,
     is_iaas_audit_row,
     is_m365_unified_audit_row,
@@ -34,6 +35,10 @@ class CloudExportScope:
     family: str
     service: str
     signature: str
+
+    @property
+    def standalone_audit(self) -> bool:
+        return self.signature.endswith(":record-schema")
 
     def hint_for(self, candidate: Path | str) -> str:
         """Root-relative hint prefixed by the export service (never absolute)."""
@@ -241,6 +246,9 @@ def scoped_cloud_service(
 
 
 def with_cloud_scope(record: ArtifactRecord, scope: CloudExportScope, walk_root: Path | None) -> ArtifactRecord:
+    raw = record.details.get("raw")
+    if scope.standalone_audit and isinstance(raw, Mapping) and detect_row_export_type("", raw) == record.artifact_type:
+        scope = self_describing_cloud_scope(scope.path, record.artifact_type, raw, _relative_hint(scope.path, walk_root))
     record.details.update(scope.to_details(walk_root))
     return record
 

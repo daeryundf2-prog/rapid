@@ -148,7 +148,8 @@ class EventExportStreamTests(unittest.TestCase):
             if rng.random() < 0.3:
                 data[:0] = b"\xef\xbb\xbf"
             if not decodes(data, "utf-8") and decodes(data, "cp949"):
-                continue  # Korean evidence in its own encoding, not an undecodable file.
+                # WHY: the damaged byte makes this evidence a whole file in the Korean encoding, which is read as such.
+                continue
             self.assert_same("events.jsonl", bytes(data))
             self.assert_same("events.json", bytes(data))
 

@@ -38,6 +38,15 @@ the first resume of a 0.2.1 run hashes the evidence once more to prove that it i
   far as they go. An unknown flag is unknown, not "no".
 - USN renames are paired by the full file number, and USN times keep 100 ns.
 
+### macOS, Linux, servers and cloud
+
+- Home folders that several Linux accounts share list the candidates instead of one wrong user. Commands of zsh keep
+  their time, and crontabs their time zone.
+- Safari, quarantine and shell records of a partial macOS copy stay with their owner. A system volume makes no extra users.
+- Web logs with rotated names, quoted browser names or cut lines are read, and requests are linked to files with spaces.
+- Cloud audits are on the timeline with sign-in addresses. A row whose columns cannot be told apart is reported with its
+  original text, and rows after a broken quote stay.
+
 ### Phone, messenger and mail
 
 - Senders, recipients, counterparts and conversation titles are no longer mixed up. A message with several recipients

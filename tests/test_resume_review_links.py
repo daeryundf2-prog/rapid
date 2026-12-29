@@ -184,7 +184,7 @@ class ResumeReviewLinkTests(unittest.TestCase):
         self.files = [{**row, "size": 6} for row in self.files[1:]]
         self.events = [
             {"timestamp": "2023-01-01T00:00:00Z", "event_type": "login", "path": "C:/x", "summary": "new", "details": {}},
-            # A newer reader states the 100 ns digit that the earlier one dropped.
+            # WHY: evidence: a newer reader states the 100 ns digit that the earlier one dropped.
             *({**row, "timestamp": str(row["timestamp"]).replace("Z", ".0000004Z"), "summary": f"로그온 {row['summary']}"} for row in self.events),
         ]
         with mock.patch("rapidtriage.core.review_carryover.resume_bookmarks.load_source_payload", lambda path: json.loads(path.read_text(encoding="utf-8"))):
