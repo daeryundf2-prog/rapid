@@ -68,7 +68,9 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     keys = set(row)
     # WHY: format: a JSON log names every field of its schema on every line; a null party, conversation or URL is no evidence
     # of a message or page. In a CSV row None is a cell that a short line lacks.
-    filled = keys if path.suffix.lower() == ".csv" else {key for key, value in row.items() if value is not None}
+    present = keys if path.suffix.lower() == ".csv" else {key for key, value in row.items() if value is not None}
+    filled = {key for key, value in row.items() if value is not None and (not isinstance(value, str) or value.strip())}
+    party_fields = present if filled.intersection(MESSAGE_KEYS) else filled
     chat_context = filled.intersection(CHAT_KEYS) or _hint_has(words, ("sms", "message", "chat", "conversation", "imessage", "whatsapp"))
     if chat_context and (
         (row.get("type") == "service" and row.get("action") and row.get("id") not in (None, ""))
@@ -76,7 +78,7 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     ):
         return "mobile-message"
     if keys.intersection(MESSAGE_KEYS) and (
-        filled.intersection({"sender", "from", "fromphone", "recipient", "to", "tophone", "direction"})
+        party_fields.intersection({"sender", "from", "fromphone", "recipient", "to", "tophone", "direction"})
         or chat_context
         or detect_chat_service(row, path)
     ):
@@ -107,7 +109,7 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
         return "mobile-health"
     if filled.intersection({"mediapath", "mediafilename"}) and not filled.intersection({"calltype", "answered", "missed"}):
         return "mobile-media"
-    if keys.intersection(CALL_KEYS):
+    if filled.intersection(CALL_KEYS):
         return "mobile-call"
     # WHY: A contact export can be nested inside the account or call evidence.
     listed_contacts = _hint_has(words, ("contact",))
