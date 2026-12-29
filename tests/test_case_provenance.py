@@ -220,6 +220,17 @@ def test_comparison_rechecked(tmp_path):
     )
 
 
+def test_comparison_with_an_absent_file(tmp_path):
+    left, right = tmp_path / "A.txt", tmp_path / "B.txt"
+    left.write_text("only here")
+    case = selected(tmp_path, compare_paths(left, right), "/results/0")
+    (item,) = included_items(build_submission_manifest(case, allowed_roots=[tmp_path]), {})
+    assert not item.file_warning
+    right.write_text("now here")
+    (item,) = included_items(build_submission_manifest(case, allowed_roots=[tmp_path]), {})
+    assert "오른쪽 파일 변경 감지" in item.file_warning
+
+
 @pytest.mark.parametrize("limit", [1, 2])
 def test_multiple_sources(tmp_path, limit):
     rows = []

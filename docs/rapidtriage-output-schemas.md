@@ -393,7 +393,7 @@ Both `case-db-report` and `case-export-uco` reject output or receipt paths that 
 ### `submission-manifest`
 
 - When an indicator has several source files, or its citation list was cut, `reference.indicator_sources` gives `listed_file_count` and `truncated`. The manifest hashes one available file and the report says that it is one of them.
-- For comparisons, `reference.comparison_verification.left` and `.right` compare the recorded sizes and digests with current files inside the allowed roots. A changed or unverified side limits the finding to the comparison date.
+- For comparisons, `reference.comparison_verification.left` and `.right` compare the recorded sizes and digests with current files inside the allowed roots. A side that did not exist then carries `recorded_exists: false` and matches while it is still absent. A changed or unverified side limits the finding to the comparison date.
 - For archive members the file check and hash describe the container. Both the selected-evidence list and court exhibit index carry `item_path` alongside the container `path`.
 - A direct file or document carries `reference.file_verification`. Its `status` is `matched`, `changed` or `unknown`. A different modification time alone does not establish different content. The report retains the verdict and shows the earlier and current digests when available. Case import separately omits conflicting live hashes and text when they disagree with the scan.
 - Schema: `rapidtriage/schemas/submission-manifest.schema.json`

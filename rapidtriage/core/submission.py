@@ -171,7 +171,10 @@ def build_submission_manifest(
                     checks[side] = {"status": "unknown"}
                     continue
                 current = _comparison_facts(locate(str(prior.get("path") or "")), allowed, source_path, facts)
-                checks[side] = _check_file(prior, current)
+                if prior.get("exists") is False and "exists" in current:
+                    checks[side] = {"recorded_exists": False, "status": "changed" if current["exists"] else "matched"}
+                else:
+                    checks[side] = _check_file(prior, current)
             reference_payload["comparison_verification"] = checks
 
         items.append(
@@ -344,17 +347,19 @@ def _file_verification(
 def _comparison_facts(
     path: str, allowed: Sequence[Path], submitted: Path, facts: Mapping[str, object]
 ) -> Mapping[str, object]:
-    """Read a comparison input only within the same evidence roots as the submitted file."""
+    """Read a comparison input only within the same evidence roots as the submitted file; ``exists`` tells whether one is there."""
     if not path or (names_remote_or_device(path) and not any(lexically_within(path, str(root)) for root in allowed)):
         return {}
     try:
         source = Path(path).expanduser().resolve()
         if source == submitted:
-            return facts
-        if not any(source.is_relative_to(root) for root in allowed) or not source.is_file():
+            return {**facts, "exists": True}
+        if not any(source.is_relative_to(root) for root in allowed):
             return {}
+        if not source.is_file():
+            return {"exists": source.exists()}
         current = _file_facts(source, {}, {})
-        return current if isinstance(current, Mapping) else {}
+        return {**(current if isinstance(current, Mapping) else {}), "exists": True}
     except (OSError, RuntimeError, ValueError):
         return {}
 
