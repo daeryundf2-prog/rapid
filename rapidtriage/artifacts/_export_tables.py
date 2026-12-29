@@ -84,7 +84,9 @@ def _csv_records(handle: Iterator[str], errors: list[str], keep_joined: bool) ->
             cells = next(reader, None)
         except csv.Error as exc:
             if unreadable:
-                raise
+                # WHY: evidence completeness: header discovery may still hold complete rows when the next line fails.
+                errors.append(f"csv: {exc}")
+                return
             unclosed = str(exc) == "unexpected end of data"
             pending.extendleft(reversed(taken))
             taken.clear()
@@ -102,7 +104,8 @@ def _csv_records(handle: Iterator[str], errors: list[str], keep_joined: bool) ->
                 cells = next(csv.reader([*taken[:-1], taken[-1].rstrip("\r\n")]))
                 errors.append(f"csv: line {number}: a quoted cell never closes, line {number + end} is read as the next record")
             elif failure:
-                raise csv.Error(f"line {number}: {failure}") from failure
+                errors.append(f"csv: line {number}: {failure}")
+                return
             elif unclosed:
                 errors.append(f"csv: line {number}: a quoted cell does not close before the end of the file")
             if not keep_joined and len(taken) > 1:

@@ -143,7 +143,7 @@ def csv_header(path: Path) -> Mapping[str, object] | None:
         with path.open("rb") as handle:
             head = handle.read(CSV_HEAD_BYTES)
         codec, _errors = codec_and_errors(encoding)
-        return dict.fromkeys(csv_table(io.StringIO(head.decode(codec, "ignore"), newline=""))[0])
+        return dict.fromkeys(csv_table(io.StringIO(head.decode(codec, "ignore"), newline=""), [], keep_joined=False)[0])
     except (OSError, UnicodeError, csv.Error):
         return None
 

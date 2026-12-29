@@ -16,6 +16,7 @@
 - Abbreviated WebDAV requests retain their method, target and time without a protocol or status field.
 - Audit rows with missing trailing cells retain accounts when the object URL confirms the column positions.
 - Short rows with verified column positions help resolve ambiguous dates without using shifted account values.
+- CSV header detection keeps complete rows read before an oversized cell or line and reports the limit.
 
 ## 0.2.2
 
