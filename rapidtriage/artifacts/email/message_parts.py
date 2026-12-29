@@ -57,8 +57,10 @@ def message_body_parts(message: EmailMessage) -> Iterable[EmailMessage]:
         if part.get_content_disposition() == "attachment" or (part is not message and part.get_content_maintype() == "message"):
             return
         if part.is_multipart():
-            for child in part.iter_parts():
-                visit(child, part.get_content_type() == "multipart/alternative")
+            kind = part.get_content_type()
+            for index, child in enumerate(part.iter_parts()):
+                # WHY: format: the first part of a multipart/related is the text itself (RFC 2387 3.2); the others are its pictures.
+                visit(child, kind == "multipart/alternative" or (kind == "multipart/related" and not index))
         elif part.get_content_type() in {"text/plain", "text/html"}:
             if part is message or alternative or not part.get_filename():
                 body.append(part)

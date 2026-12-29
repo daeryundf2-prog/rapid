@@ -130,6 +130,14 @@ class BodyTests(unittest.TestCase):
             self.assertEqual(message_body_summary(message)[0], expected)
             self.assertEqual(attachment_summaries(message, raw=raw)[0]["filename"], "body.html")
 
+    def test_named_text_of_a_related_part_is_body(self) -> None:
+        raw = (
+            b"MIME-Version: 1.0\nContent-Type: multipart/alternative; boundary=A\n\n--A\nContent-Type: text/plain\n\nplain\n"
+            b"--A\nContent-Type: multipart/related; boundary=B\n\n--B\nContent-Type: text/html; name=body.html\n\n<p>alternate</p>\n"
+            b"--B\nContent-Type: text/plain; name=log.txt\n\nattached\n--B--\n--A--\n"
+        )
+        self.assertEqual(message_body_summary(parse(raw))[0], "plain alternate")
+
     def test_body_of_nested_multiparts_and_their_attachments(self) -> None:
         """RFC 2046 5.1 nesting, preamble and epilogue; RFC 2231 3 / 4 filename continuation in UTF-8 (계약.txt)."""
         message = parse(NESTED)
