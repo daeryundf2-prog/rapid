@@ -424,6 +424,13 @@ class R3CarvingReviewTests(unittest.TestCase):
         hits = accepted(carve(overflow, ("docx",)))
         self.assertEqual([(hit["status"], hit["size"]) for hit in hits], [("footer-validated", len(document))])
 
+    def test_mail_starts_at_the_first_byte_after_an_empty_body(self):
+        header = b"return-path:<x@example.test>\r\nFrom: x@example.test\r\nSubject: first\r\nMessage-ID: <x@y.test>\r\n\r\n"
+        for marker in (b"Return-path: ", b"DELIVERED-to:\t", b"received:from "):
+            second = header.replace(b"return-path:", marker) + b"OK"
+            hits = accepted(carve(header + second, ("eml",)))
+            self.assertEqual([(e["offset"], e["size"]) for e in hits], [(0, len(header)), (len(header), len(second))])
+
     def test_eml_boundaries(self) -> None:
         """B9: blank-line separators, mbox From_ lines, adjacent messages, DSN bodies."""
         body_from = fx.EML + b"From the desk of Alice\r\nmore body\r\n"

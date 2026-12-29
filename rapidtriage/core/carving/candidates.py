@@ -49,6 +49,12 @@ def _buffer_matches(buffer: bytes, base: int, signatures: Sequence[CarvingSignat
     """
     matches: list[tuple[int, int, int]] = []
     for index, signature in enumerate(signatures):
+        if not isinstance(signature.start, bytes):
+            for match in signature.start.finditer(buffer):
+                offset = base + match.start() - signature.anchor
+                if offset >= 0:
+                    matches.append((offset, int(signature.fallback), index))
+            continue
         start_at = 0
         while True:
             pos = buffer.find(signature.start, start_at)
@@ -316,6 +322,7 @@ def carve_candidate(
     if signature.end is None:
         return data[offset:max_end], max_end, STATUS_BOUNDED_HEADER, "header-only-bounded"
 
+    assert isinstance(signature.start, bytes)
     end_at = data.find(signature.end, offset + len(signature.start), max_end)
     if end_at < 0:
         return data[offset:max_end], max_end, STATUS_BOUNDED_NO_FOOTER, "signature-footer"

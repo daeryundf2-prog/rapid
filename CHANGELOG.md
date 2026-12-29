@@ -3616,6 +3616,7 @@
 - ZIP carving consults the central directory for long member lists and streamed stored documents.
 - WAV carving follows padded chunks to the format record throughout the bounded window.
 - PNG carving skips embedded images inside chunks when locating the outer IEND.
+- Mail carving recognizes mixed-case headers with optional whitespace even immediately after an empty body.
 
 ### Added
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
@@ -150,7 +151,7 @@ def _validate_rar(probe: bytes) -> str | None:
 class CarvingSignature:
     kind: str
     extension: str
-    start: bytes
+    start: bytes | re.Pattern[bytes]
     end: bytes | None
     include_end: bool = True
     validator: Callable[[bytes], str | None] | None = None
@@ -232,12 +233,9 @@ SIGNATURES: tuple[CarvingSignature, ...] = (
         "hwp", ".hwp", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", None, validator=formats.validate_cfb,
         walker=formats.walk_hwp, max_bytes=2 * GIB,
     ),
-    *(
-        CarvingSignature(
-            "eml", ".eml", start, None, validator=formats.validate_eml, walker=formats.walk_eml,
-            probe_bytes=formats.EML_HEADER_MAX, max_bytes=64 * MIB, group="eml",
-        )
-        for start in (b"Return-Path: ", b"Received: from ", b"Delivered-To: ")
+    CarvingSignature(
+        "eml", ".eml", formats.EML_START, None, validator=formats.validate_eml, walker=formats.walk_eml,
+        probe_bytes=formats.EML_HEADER_MAX, max_bytes=64 * MIB, group="eml",
     ),
     CarvingSignature(
         "pe", ".exe", b"MZ", None, validator=formats.validate_pe, walker=formats.walk_pe,

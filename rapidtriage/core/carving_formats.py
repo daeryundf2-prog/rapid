@@ -936,11 +936,8 @@ def walk_hwp(window: bytes) -> Boundary | str:
 _HEADER_NAME = re.compile(rb"^[!-9;-~]{1,76}:")
 EML_HEADER_MAX = 64 * KIB
 EML_MIN_FIELDS = 4
-# Next-message separators (searched after the header block). A message's own body may contain
-# "Return-Path:"/"Received:" lines (forwarded headers, DSN reports): only a blank line followed
-# by such a header, or an mbox ``From_`` line ("From addr Day Mon dd hh:mm:ss yyyy"), ends it.
-_EML_NEXT_MESSAGE = (b"\n\nReturn-Path:", b"\n\nReceived: from", b"\n\nDelivered-To:", b"\n\r\nReturn-Path:", b"\n\r\nReceived: from", b"\n\r\nDelivered-To:")
-_EML_HEADER_START = re.compile(rb"\n(?:Return-Path: |Received: from |Delivered-To: )")
+EML_START = re.compile(rb"(?:Return-Path:|Delivered-To:|Received:[ \t]*from\b)", re.IGNORECASE)
+_EML_HEADER_START = re.compile(b"^" + EML_START.pattern, re.IGNORECASE | re.MULTILINE)
 _MBOX_FROM_LINE = re.compile(rb"\nFrom \S+ +(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) +\d{1,2} \d\d:\d\d:\d\d")
 _MIME_BOUNDARY = re.compile(rb"(?im)^content-type:[^\n]*multipart/[^\n]*(?:\n[ \t][^\n]*)*?boundary=\"?([^\"\r\n;]+)")
 
@@ -991,20 +988,16 @@ def walk_eml(window: bytes) -> Boundary | str:
         closing = window.find(b"--" + boundary.group(1).strip() + b"--", body_start)
         if closing >= 0:
             search_from = closing
-    for marker in _EML_NEXT_MESSAGE:
-        index = window.find(marker, search_from)
-        if index >= 0:
-            ends.append(index + 1 + (1 if marker.startswith(b"\n\r\n") else 0) + 1)
     mbox = _MBOX_FROM_LINE.search(window, search_from)
     if mbox is not None:
         ends.append(mbox.start() + 1)
     # Messages concatenated without a blank line: a header line right after a newline starts the
     # next message only when a whole valid header block follows (bounded number of checks).
     for checks, match in enumerate(_EML_HEADER_START.finditer(window, search_from)):
-        if checks >= 16 or match.start() + 1 >= min(ends, default=len(window)):
+        if checks >= 16 or match.start() >= min(ends, default=len(window)):
             break
-        if validate_eml(window[match.start() + 1 : match.start() + 1 + EML_HEADER_MAX]) is None:
-            ends.append(match.start() + 1)
+        if validate_eml(window[match.start() : match.start() + EML_HEADER_MAX]) is None:
+            ends.append(match.start())
             break
     if ends:
         return min(ends), STATUS_TEXT_BOUNDARY, "text-boundary"
