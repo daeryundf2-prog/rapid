@@ -210,6 +210,17 @@ def has_any(root: Path, places: Iterable[tuple[str, ...]]) -> bool:
     return any(root.joinpath(*parts).exists() for parts in places)
 
 
+def macos_history_files(root: Path) -> set[Path]:
+    """History sources shared with the Linux passwd walk, excluding macOS-only session files."""
+    try:
+        if not looks_like_macos_evidence(root):
+            return set()
+        homes = [*macos_home_candidates(root, extracted_home=False), *root_home(root)]
+        return {path.resolve() for home in homes for name in SHELL_HISTORY_NAMES if (path := home / name).is_file()}
+    except OSError:
+        return set()
+
+
 def owns_system_cron(root: Path) -> bool:
     return has_any(root, SYSTEM_FOLDERS) and looks_like_macos_evidence(root)
 

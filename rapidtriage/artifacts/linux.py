@@ -110,11 +110,20 @@ def suspicious_command_tokens(command: str) -> list[str]:
     return [token.strip() for token in SUSPICIOUS_COMMAND_TOKENS if re.search(rf"(?<![\w.-]){re.escape(token)}", lowered)]
 
 
+@dataclass(eq=False)
 class LinuxSystemArtifactsProvider:
+    macos_system: bool = True
     name = "linux-system-artifacts"
     collector_kind = "linux-system"
     description = "Linux user, shell history, SSH, auth log, cron, and systemd triage artifacts"
     target_platform = "linux"
+
+    def with_options(self, *, macos_system: bool = True) -> LinuxSystemArtifactsProvider:
+        return LinuxSystemArtifactsProvider(macos_system=macos_system)
+
+    @property
+    def options_key(self) -> str:
+        return "shared" if self.macos_system else "standalone"
 
     def supported(self) -> bool:
         return True
@@ -124,6 +133,8 @@ class LinuxSystemArtifactsProvider:
             yield from self.collect_volume(volume)
 
     def collect_volume(self, root: Path) -> Iterable[ArtifactRecord]:
+        from .macos import macos_history_files
+
         yield from collect_login_accounting(root)
         if not looks_like_linux_evidence(root):
             return
@@ -132,7 +143,8 @@ class LinuxSystemArtifactsProvider:
         )
         # WHY: format rule (systemd.unit(5), user unit search path): a home's timer can start a unit of /usr/lib/systemd/user.
         user_services = user_scope_services(root)
-        yield from collect_linux_homes(root, lambda home, user: collect_home_artifacts(root, home, user, user_services))
+        histories = macos_history_files(root) if self.macos_system else set()
+        yield from collect_linux_homes(root, lambda home, user: collect_home_artifacts(root, home, user, user_services, histories))
         for collector in (
             collect_auth_logs,
             collect_auditd_logs,
@@ -146,7 +158,7 @@ class LinuxSystemArtifactsProvider:
             yield from isolated_rows(
                 self.name,
                 root,
-                lambda collector=collector: collector(root),
+                lambda collector=collector: collector(root, macos_system=self.macos_system) if collector is collect_cron else collector(root),
                 subject_ko=f"Linux 항목({collector.__name__})을",
                 collector=collector.__name__,
             )
@@ -360,10 +372,10 @@ def passwd_homes(root: Path) -> list[tuple[str, Path, bool]]:
 
 
 def collect_home_artifacts(
-    root: Path, user_root: Path, user: str, user_services: Mapping[str, dict[str, object]]
+    root: Path, user_root: Path, user: str, user_services: Mapping[str, dict[str, object]], macos_files: set[Path]
 ) -> Iterable[ArtifactRecord]:
     provider = LinuxSystemArtifactsProvider.name
-    yield from isolated_rows(provider, user_root, lambda: collect_shell_history(user_root, user), subject_ko="셸 명령 기록을")
+    yield from isolated_rows(provider, user_root, lambda: collect_shell_history(user_root, user, macos_files), subject_ko="셸 명령 기록을")
     yield from isolated_rows(provider, user_root / ".ssh", lambda: collect_ssh_artifacts(user_root, user), subject_ko="SSH 파일을")
     yield from isolated_rows(
         provider,
@@ -373,10 +385,11 @@ def collect_home_artifacts(
     )
 
 
-def collect_shell_history(user_root: Path, user: str) -> Iterable[ArtifactRecord]:
+def collect_shell_history(user_root: Path, user: str, macos_files: set[Path]) -> Iterable[ArtifactRecord]:
     for name in SHELL_HISTORY_NAMES:
         path = user_root / name
-        if not path.is_file():
+        # WHY: evidence identity: both providers read every line through shell_history_rows, so one file has one reader.
+        if not path.is_file() or (macos_files and path.resolve() in macos_files):
             continue
         source_hashes, rows = yield from shell_history_rows(path, name, user)
         for row in rows:
@@ -989,7 +1002,7 @@ def auth_log_risk_score(flags: list[str]) -> int:
     return min(sum(weights.get(flag, 5) for flag in flags), 100)
 
 
-def collect_cron(root: Path) -> Iterable[ArtifactRecord]:
+def collect_cron(root: Path, *, macos_system: bool = True) -> Iterable[ArtifactRecord]:
     # WHY: format rule (at(1)): the at spools below /var/spool/cron hold job scripts and their output, not crontabs.
     at_spools = [root.joinpath(*parts) for parts in (*AT_SPOOLS, *AT_OUTPUT_SPOOLS)]
     # WHY: evidence identity: the /etc/crontab of a macOS volume is a macos-cron-entry of the macOS collector; read here
@@ -1002,7 +1015,7 @@ def collect_cron(root: Path) -> Iterable[ArtifactRecord]:
         for cron_file in files:
             if any(cron_file.is_relative_to(spool) for spool in at_spools):
                 continue
-            if relative_parts == ("etc", "crontab") and owns_system_cron(root):
+            if relative_parts == ("etc", "crontab") and macos_system and owns_system_cron(root):
                 continue
             # WHY: format rule (crontab(5)): only the system tables under /etc name the user to run as.
             yield from collect_cron_file(cron_file, owner=cron_file.name, has_user_field=relative_parts[0] == "etc")

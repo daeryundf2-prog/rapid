@@ -10,6 +10,7 @@
 - Login lists and background items survive mixed system and home copies even when the account is unknown.
 - Pending at jobs keep their actual file name, numeric UID and all candidate accounts when a UID is shared.
 - W3C logs keep requests that begin with a query or cookie containing an equals sign.
+- Shared macOS shell histories yield one command and warning per source line. Linux-only runs still read passwd homes.
 
 ## 0.2.2
 

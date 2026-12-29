@@ -1,5 +1,6 @@
 from rapidtriage.artifacts.linux import LinuxSystemArtifactsProvider
 from rapidtriage.artifacts.macos import MacOsSystemArtifactsProvider
+from rapidtriage.core.artifacts import run_artifact_collection
 from tests.test_export_row_readers import TemporaryRoot
 
 
@@ -17,6 +18,29 @@ class LinuxLogTests(TemporaryRoot):
         (row,) = self.rows("linux-shell-history")
         self.assertEqual(row["user"], "")
         self.assertEqual(row["user_candidates"], ["u", "v"])
+
+    def test_macos_history_has_one_reader_and_preserves_repeated_lines(self):
+        self.write("System/Library/.keep", "")
+        self.write("etc/passwd", "u:x:501:20::/Users/u:/bin/sh")
+        self.write("Users/u/.bash_history", "#1700000000\n/tmp/monthly\n/tmp/monthly")
+        rows = [*LinuxSystemArtifactsProvider().collect(self.root), *MacOsSystemArtifactsProvider().collect(self.root)]
+        self.assertEqual(
+            [(r.artifact_type, r.details["source_offset"]) for r in rows if r.artifact_type.endswith("-shell-history")],
+            [("macos-shell-history", 2), ("macos-shell-history", 3)],
+        )
+        standalone = run_artifact_collection(self.root, kind="linux-system", use_cache=False)
+        self.assertFalse(standalone["parser_errors"])
+        self.assertEqual(standalone["summary"]["artifact_type_counts"]["linux-shell-history"], 2)
+
+    def test_root_history_through_volume_links(self):
+        self.write("System/Library/.keep", "")
+        self.write("private/etc/passwd", "root:*:0:0::/var/root:/bin/sh")
+        self.write("private/var/root/.zsh_history", ": 1700000000:1;/tmp/monthly")
+        for name in ("etc", "var"):
+            (self.root / name).symlink_to("private/" + name, target_is_directory=True)
+        self.assertEqual(self.rows("linux-shell-history"), [])
+        (row,) = [r for r in MacOsSystemArtifactsProvider().collect(self.root) if r.artifact_type == "macos-shell-history"]
+        self.assertEqual(row.details["timestamp"], "2023-11-14T22:13:20+00:00")
 
     def test_history_format(self):
         self.write("home/old/.bash_history", "#1700000000\n: 60; echo ready")

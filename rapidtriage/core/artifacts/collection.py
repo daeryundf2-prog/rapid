@@ -45,6 +45,7 @@ SUPPORTED_ARTIFACT_KINDS = tuple(sorted(artifact_collectors()))
 # (``--eventlog-structure-rows``) and decoded events use the compact triage
 # projection; ``record_detail="full"`` restores every per-event block.
 DEFAULT_COLLECTOR_OPTIONS: dict[str, dict[str, object]] = {
+    "linux-system": {"macos_system": False},
     "eventlog": {"structure_rows": False, "record_detail": "triage"},
     # herdr pane scrollback (``session-history.json``) is exported as metadata and a hash unless the examiner
     # opts in; the payload's ``collector_options`` records the choice.
