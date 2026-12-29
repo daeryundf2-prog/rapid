@@ -27,6 +27,7 @@ COLUMNS = {
     "durationseconds": "Duration|Duration Seconds|Duration (s)|Duration (secs)|Call Duration (seconds)|통화 시간(초)|통화 시간(초 단위)|통화 시간(Seconds)|통화 시간(sec)|통화 시간(s)|통화 지속 시간(초)|지속 시간(초)|通話時間(秒)",
     "callduration": "Call Duration|통화 시간|통화 길이|통화 지속 시간|通話時間",
     "remotephone": "Remote Phone|상대방 번호|상대 번호|상대방 전화번호|相手の電話番号|相手番号",
+    "remotename": "Remote Name|상대방 이름|상대 이름|상대방명|상대방|상대명|相手の名前",
     "sender": "Sender|From|보낸 사람|보낸 이|보낸이 이름|보내는 사람|발신자|발신인|송신자|송신인|差出人|送信者|送信元|発信者",
     "recipient": "Recipient|To|받은 사람|받는 사람|받는 이|수신자|수신인|받은 이|宛先|受信者|送信先",
     "fromphone": "From Phone|Sender Phone|발신 번호|발신 전화번호|발신자 번호|보낸 번호",
@@ -68,11 +69,17 @@ COLUMNS = {
     "accountnumber": "Account Number|계좌 번호|계좌 No|口座番号",
     "bank": "Bank|은행|은행명|금융 기관|銀行名",
     "holder": "Account Holder|예금주|계좌주|口座名義",
-    "transactiontime": "Transaction Date|거래 일시|거래 일자|거래일|取引日時",
-    "deposit": "Deposit|입금액|입금 금액|입금 금액(원)|입금액(원)|入金額",
-    "withdrawal": "Withdrawal|출금액|출금 금액|출금 금액(원)|출금액(원)|出金額",
+    "transactiontime": "Transaction Date|Transaction Time|거래 일시|거래 일자|거래일|거래 시간|거래 시각|取引日時",
+    "deposit": "Deposit|Credit|입금|입금(원)|맡기신 금액|입금액|입금 금액|입금 금액(원)|입금액(원)|入金額",
+    "withdrawal": "Withdrawal|Debit|출금|출금(원)|찾으신 금액|출금액|출금 금액|출금 금액(원)|출금액(원)|出金額",
     "balance": "Balance|잔액|거래 후 잔액|잔액(원)|残高",
-    "amount": "Amount|거래 금액|거래 금액(원)|取引金額",
+    "amount": "Amount|금액|거래 금액|거래 금액(원)|取引金額",
+    "transactiontype": "Transaction Type|거래 구분|거래 유형|입출금 구분",
+    "counterparty": "Counterparty|보낸분/받는분|받는분/보낸분|의뢰인/수취인|거래 상대방|거래 상대",
+    "counterpartyaccount": "Counterparty Account|상대 계좌번호|상대방 계좌번호|상대 계좌",
+    "memo": "Memo|메모|적요|송금 메모|거래 내용|기재 내용|摘要",
+    "organizer": "Organizer|주최자",
+    "attendees": "Attendees|참석자",
     "eventid": "Event ID|이벤트 ID|이벤트 식별자|イベントID",
     "eventrecordid": "Event Record ID|이벤트 레코드 ID|레코드 ID|イベントレコードID",
     "provider": "Provider|원본|공급자|이벤트 원본|ソース|プロバイダー",
@@ -103,16 +110,16 @@ _LOOKUP = {_spelling(label): field for field, labels in COLUMNS.items() for labe
 _TIME = "timestamp date time created"
 _PARTIES = "sender recipient fromphone tophone senttime receivedtime messagetext messageid attachmentname"
 _FIELDS = {
-    "contact": "name displayname familyname phone mobilephone email organization",
-    "call": "mediapath name displayname phone mobilephone remotephone direction calltype calltime callduration durationseconds sender recipient fromphone tophone",
-    "message": f"{_PARTIES} subject direction chatname conversationid phone mobilephone remotephone service appname deleted",
-    "mail": f"{_PARTIES} subject cc bcc",
-    "calendar": "title subject startdate enddate starttime endtime location messagetext description",
+    "contact": "name displayname familyname phone mobilephone email organization accountname accountnumber",
+    "call": "mediapath name displayname phone mobilephone remotephone direction calltype calltime callduration durationseconds sender recipient fromphone tophone remotename",
+    "message": f"{_PARTIES} subject direction chatname conversationid phone mobilephone remotephone remotename service appname deleted",
+    "mail": f"{_PARTIES} subject cc bcc deleted",
+    "calendar": "title subject startdate enddate starttime endtime location messagetext description organizer attendees",
     "file": "filename filepath fileid filesize mimetype modified deleted recordnumber parentpath",
-    "media": "filename filepath filesize mimetype mediapath name phone mobilephone remotephone direction",
+    "media": "filename filepath filesize mimetype mediapath name phone mobilephone remotephone remotename direction sender recipient fromphone tophone senttime receivedtime",
     "browser": "url title subject lastvisited visitcount browser",
     "account": "accountid accountname service phone mobilephone email",
-    "bank": "accountnumber bank holder transactiontime deposit withdrawal balance amount",
+    "bank": "accountnumber bank holder transactiontime transactiontype deposit withdrawal balance amount counterparty counterpartyaccount memo messagetext description sender recipient remotename",
     "event": "eventid eventrecordid provider channel level computer taskcategory user timecreated messagetext description",
     "app": "appname packagename version installed",
     "location": "latitude longitude location",
@@ -129,7 +136,7 @@ _TARGET = {
     "account": {"mobilephone": "phone"},
     "browser": {"subject": "title"},
     "calendar": {"subject": "title", "messagetext": "description"},
-    "bank": {"transactiontime": "timestamp"},
+    "bank": {"transactiontime": "timestamp", "messagetext": "memo", "description": "memo", "remotename": "counterparty"},
     "event": {"messagetext": "message", "description": "message"},
     "srum": {"appname": "app"},
     "search": {"messagetext": "content", "subject": "title"},
@@ -145,6 +152,13 @@ def header_like(cells: list[str]) -> bool:
     return len({column(cell) for cell in cells if column(cell)}) >= 2
 
 
+# WHY: format: a column of days and one of clocks can have the same heading as a column of whole times.
+_HALVES = {
+    **{("call", field): ("date", "time") for field in ("calltime", "starttime")},
+    ("bank", "transactiontime"): ("date", "time"),
+    ("calendar", "starttime"): ("startdate", "starttime"),
+    ("calendar", "endtime"): ("enddate", "endtime"),
+}
 _SERIALS = {_spelling(label) for label in ("번호", "순번", "연번", "No", "No.", "#")}
 _KIND_COLUMNS = {_spelling(label) for label in ("구분", "유형", "종류")}
 _GOODS = re.compile("운송장|송장|주문|상품|배송|품목")
@@ -169,6 +183,8 @@ def _field(key: str, value: object) -> str:
     if field == "callduration" and not _written(value).isdigit() and read_time(optional_text(value).strip())[0]:
         # WHY: evidence: exports write either how long or when the call was under 통화 시간; a value with a date is no length.
         return "calltime"
+    if not field and _spelling(key) in _KIND_COLUMNS and _written(value) in {"입금", "출금", "이체"}:
+        return "transactiontype"
     if not field and _spelling(key) in _KIND_COLUMNS and (_written(value) in CALL_TYPES or _written(value) in DIRECTIONS):
         return "direction"
     return field
@@ -181,46 +197,76 @@ def _lists_people(row: Mapping[str, object], keys: set[str]) -> bool:
     )
 
 
-def _family(row: Mapping[str, object], keys: set[str], message_source: bool) -> str:
+_CALL = {"calltype", "calltime", "callduration", "durationseconds"}
+_NUMBERS = {"phone", "mobilephone", "remotephone"}
+_AMOUNTS = {"deposit", "withdrawal", "balance", "amount"}
+_CLOCKS = {"timestamp", "date", "time"}
+
+
+def _family(row: Mapping[str, object], keys: set[str], stated: set[str], source: str) -> str:
+    """``keys``: the fields the headings name; ``stated``: those that this row fills.
+
+    An empty cell of another kind of record (a call length, a file) decides nothing, but a row of a table that lacks its
+    text, subject or length stays a row of that table. ``source``: the kind that the name of the file states.
+    """
     parties = keys & {"sender", "recipient", "fromphone", "tophone"}
-    message = "messagetext" in keys and bool(parties or keys & {"direction", "conversationid", "chatname", "remotephone", "phone", "mobilephone"})
-    if keys & {"eventid", "eventrecordid"} and (not message or keys & {"provider", "channel", "timecreated"}):
+    talk = "messagetext" in keys and bool(parties or keys & {"direction", "conversationid", "chatname", *_NUMBERS})
+    person = bool(stated & {"name", "displayname", "familyname"} and stated & {"phone", "mobilephone", "email"})
+    if keys & {"eventid", "eventrecordid"} and (
+        stated & {"provider", "channel", "timecreated"} or (not talk and (stated & {"eventid", "eventrecordid"} or keys & {"provider", "channel"}))
+    ):
         return "event"
-    if "accountnumber" in keys or ("transactiontime" in keys and keys & {"deposit", "withdrawal", "balance", "amount"}):
+    if source == "mail" and parties and not stated & _CALL:
+        return "mail"
+    if source == "contact" and person and not talk and not stated & {*_CALL, *_AMOUNTS}:
+        return "contact"
+    if ("accountnumber" in keys and (keys & {*_AMOUNTS, "holder", "bank", "transactiontime"} or not person)) or (
+        "transactiontime" in keys and keys & _AMOUNTS
+    ):
         return "bank"
-    if keys & {"startdate", "starttime"} and keys & {"subject", "title", "location", "enddate"}:
+    if keys & {"startdate", "starttime"} and keys & {"subject", "title", "location", "enddate"} and not stated & {
+        "calltype", "calltime", "callduration", "remotephone",
+    }:
         return "calendar"
-    if {"messageid", "attachmentname"} <= keys and any(column(key) in {"sender", "recipient", "messagetext"} for key in row):
+    if stated & {"startdate", "starttime"} and stated & {"subject", "title"} and stated <= _ALLOWED["calendar"]:
+        return "calendar"
+    if {"messageid", "attachmentname"} <= stated and keys & {"sender", "recipient", "messagetext"}:
         return "message"
-    if message and message_source:
+    if talk and source == "message":
         return "message"
-    if keys & {"calltype", "calltime", "callduration", "durationseconds"}:
+    said = talk and "messagetext" in stated and source != "call"
+    if stated & _CALL and not (said and not stated & {"calltype", "calltime"} and parties & stated):
         return "call"
-    if parties and "subject" in keys and not keys & {"conversationid", "chatname"}:
+    if parties and (stated & {"subject", "cc", "bcc"} or keys & {"cc", "bcc"}) and source != "call" and not keys & {"conversationid", "chatname"}:
+        return "mail"
+    if keys & _CALL and (source == "call" or (not talk and source != "contact" and stated & _NUMBERS and (stated & _CLOCKS or not person))):
+        return "call"
+    if parties and "subject" in keys and not keys & {"conversationid", "chatname", "deleted", "direction", "service", "remotephone"}:
         return "mail"
     if keys == {"date", "user", "messagetext"}:
         return "message"
     if "messagetext" in keys and any(_GOODS.search(key) for key in row):
         # WHY: evidence: 내용 of a parcel or an order is what it contains, not words that somebody sent.
         return ""
-    if message:
+    if talk:
         return "message"
-    if "mediapath" in keys:
-        return "media"
-    if keys & {"filename", "filepath"} or ({"name", "filesize"} <= keys and not keys & {"phone", "mobilephone", "email"}):
-        return "file"
-    if "url" in keys:
-        return "browser"
-    if "packagename" in keys:
-        return "app"
-    if {"latitude", "longitude"} <= keys:
-        return "location"
-    if keys & {"accountid", "accountname"}:
-        return "account"
-    if "direction" in keys and (parties or keys & {"phone", "mobilephone", "remotephone"}):
-        return "call"
-    if keys & {"phone", "mobilephone", "email"} and _lists_people(row, keys):
-        return "contact"
+    for have in (stated, keys):
+        if "mediapath" in have:
+            return "media"
+        if have & {"filename", "filepath"} or ({"name", "filesize"} <= have and not have & {"phone", "mobilephone", "email"}):
+            return "file"
+        if "url" in have:
+            return "browser"
+        if "packagename" in have:
+            return "app"
+        if {"latitude", "longitude"} <= have:
+            return "location"
+        if have & {"accountid", "accountname"}:
+            return "account"
+        if "direction" in have and have & {"sender", "recipient", "fromphone", "tophone", *_NUMBERS}:
+            return "call"
+        if have & {"phone", "mobilephone", "email"} and _lists_people(row, have):
+            return "contact"
     return ""
 
 
@@ -231,17 +277,18 @@ class ExportFields(dict[str, object]):
         self.family = family
 
 
-def export_fields(row: Mapping[str, object], family: str = "", *, english: bool = False, message_source: bool = False) -> dict[str, object]:
+def export_fields(row: Mapping[str, object], family: str = "", *, english: bool = False, source: str = "") -> dict[str, object]:
     fields = {normalize_key(key): value for key, value in row.items()}
     ascii_only = all(key.isascii() for key in row)
     call_aliases = {"durationsecs", "durations", "calldurationseconds", "callduration", "calldate", "calltime", "callstarttime"}
     has_call_alias = ascii_only and any(_written(fields.get(key)) for key in call_aliases if key in fields)
     if ascii_only and not english and (family or not has_call_alias):
         return fields
-    # WHY: schema probes pass empty cells for a known family. Only populated cells identify an unknown row.
+    headings = {field for key, value in row.items() if (field := _field(key, value))}
+    # WHY: schema probes pass empty cells for a known family.
     pairs = [(key, _field(key, value)) for key, value in row.items() if family or _written(value)]
     keys = {field for _, field in pairs if field}
-    family = family or _family(row, keys, message_source)
+    family = family or _family(row, headings, keys, source)
     if ascii_only and not (
         family in {"bank", "calendar", "mail"}
         or (family == "contact" and fields.keys() & {"phone1value", "email1value"})
@@ -263,12 +310,9 @@ def export_fields(row: Mapping[str, object], family: str = "", *, english: bool 
             field = "appname"
         if family == "call" and field == "starttime" and not keys & {"calltime", "timestamp", "date", "time"}:
             field = "calltime"
-        if family == "call" and field in {"calltime", "starttime"}:
+        if halves := _HALVES.get((family, field)):
             text = optional_text(row[key]).strip()
-            if is_day_only(text):
-                field = "date"
-            elif is_clock_only(text):
-                field = "time"
+            field = halves[0] if is_day_only(text) else halves[1] if is_clock_only(text) else field
         if exact_chat and field == "user":
             field = "sender"
         if field in allowed or field in {"firstname", "appname"}:
@@ -278,6 +322,8 @@ def export_fields(row: Mapping[str, object], family: str = "", *, english: bool 
             pending.setdefault(target, []).append(row[key])
     for target, values in pending.items():
         # WHY: two different source columns are not evidence for choosing either one over the other.
-        if not _written(fields.get(target)) and len(values) == 1:
+        if target == "memo":
+            values = [" / ".join(dict.fromkeys(optional_text(value).strip() for value in values))]
+        if not _written(fields.get(target)) and len(set(map(_written, values))) == 1:
             fields[target] = values[0]
     return ExportFields(row, family, fields)

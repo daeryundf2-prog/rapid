@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ...core.report_grade import as_list, as_mapping
-from .._export_columns import ExportFields, export_fields
+from .._export_columns import ExportFields, column, export_fields
 from .._shared import normalize_key, optional_text
 from .constants import (
     ACCOUNT_KEYS,
@@ -59,14 +60,35 @@ def _may_be_phone_number(value: object) -> bool:
     return not text or sum(char.isdigit() for char in text) >= 3
 
 
+_SOURCE_KINDS = (
+    ("message", ("sms", "mms", "imessage"), ("문자", "메시지", "메세지", "메신저", "대화", "채팅", "카톡", "카카오톡")),
+    ("call", ("call",), ("통화",)),
+    ("contact", ("contact", "addressbook"), ("연락처", "주소록", "전화번호부")),
+    ("mail", ("mail", "email"), ("메일", "편지함")),
+    ("calendar", ("calendar",), ("일정", "캘린더")),
+)
+
+
+def _source_kind(hint: Path) -> str:
+    """The one kind of record that the file name states, else the path; "" when they name none or several."""
+    for place in (Path(hint.name), hint):
+        words, text = _hint_words(place), unicodedata.normalize("NFC", str(place))
+        kinds = [kind for kind, tokens, spellings in _SOURCE_KINDS if _hint_has(words, tokens) or any(word in text for word in spellings)]
+        if kinds:
+            return kinds[0] if len(kinds) == 1 else ""
+    return ""
+
+
 def classify_export(row: Mapping[str, object], hint: Path) -> tuple[str, dict[str, object]]:
-    words = _hint_words(hint)
-    message_source = _hint_has(words, ("sms", "mms", "imessage")) or hint.stem.startswith(("문자", "메시지"))
-    fields = export_fields(row, english=_hint_has(words, ("mail", "email")), message_source=message_source)
+    source = _source_kind(hint)
+    headings = {column(key) for key in row}
+    dated = headings & {"startdate", "starttime"} and headings & {"subject", "title"}
+    booked = headings & {"transactiontime", "accountnumber"} and headings & {"deposit", "withdrawal", "balance", "amount"}
+    fields = export_fields(row, english=bool(dated or booked) or source in {"mail", "calendar"}, source=source)
     kind = detect_artifact_type(fields, hint)
     if not kind and not isinstance(fields, ExportFields):
         # WHY: an established English schema decides row identity before any additional export spellings.
-        fields = export_fields(row, english=True, message_source=message_source)
+        fields = export_fields(row, english=True, source=source)
         kind = detect_artifact_type(fields, hint)
     return kind, fields
 
@@ -138,7 +160,7 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
         if listed_contacts and named_contact:
             return "mobile-contact"
         call = stated.intersection({"calltype", "answered", "missed", "callduration", "calltime"})
-        if call or (number and (_hint_has(words, ("call",)) or message_direction(row) or row.get("type") in ("missed", "rejected"))):
+        if call or (number and (_source_kind(path) == "call" or _hint_has(words, ("call",)) or message_direction(row) or row.get("type") in ("missed", "rejected"))):
             return "mobile-call"
         return "mobile-media"
     if family == "call" or stated.intersection(CALL_KEYS):

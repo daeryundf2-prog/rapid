@@ -96,6 +96,51 @@ class TableRoles(unittest.TestCase):
         _, d = parse("sms.csv", From="A", Body="text", Date=sent, Created=received)
         self.assertEqual(d["timestamp"], "2025-04-17T09:30:00")
 
+    def test_empty_cells_of_the_own_kind(self):
+        """A record without its text, subject or length stays one of its table; an empty foreign column decides nothing."""
+        time = "2025-04-17 09:30:00"
+        for name, cells, expected in (
+            ("export.csv", {"보낸 사람": "A", "받는 사람": "B", "내용": "", "날짜": time}, "message"),
+            ("메일.csv", {"보낸 사람": "A", "받는 사람": "B", "제목": "", "본문": "text"}, "mail"),
+            ("mail.csv", {"From": "A", "To": "B", "Subject": "", "Body": "text"}, "mail"),
+            ("통화기록.csv", {"이름": "A", "전화번호": "555", "통화 시간(초)": "", "날짜": time}, "call"),
+            ("export.csv", {"이름": "A", "전화번호": "555", "이벤트 ID": ""}, "contact"),
+            ("export.csv", {"상대방 번호": "555", "통화 유형": "수신", "이벤트 ID": ""}, "call"),
+            ("통화녹음.csv", {"이름": "A", "전화번호": "555", "미디어 경로": "a.m4a", "통화 시간(초)": "61"}, "call"),
+            ("연락처.csv", {"이름": "A", "전화번호": "555", "파일명": "photo.jpg", "계정 이름": "a@example.org"}, "contact"),
+            ("calendar.csv", {"Subject": "topic", "Start Date": "2025-04-17", "End Time": "10:30", "URL": ""}, "calendar"),
+            ("bank.csv", {"Transaction Date": time, "Deposit": "5", "URL": "", "Duration": ""}, "bank"),
+        ):
+            with self.subTest(name=name, cells=cells):
+                self.assertEqual(parse(name, **cells)[0], f"mobile-{expected}")
+
+    def test_flags_and_exact_times_beside_a_send_time(self):
+        exact = "2025-04-17T00:30:00Z"
+        for cells, time, kind in (
+            ({"Timestamp": exact, "Sent": 1, "Received": 0}, "2025-04-17T00:30:00+00:00", "recorded-message-time"),
+            ({"Timestamp": exact, "Sent": "Yes"}, "2025-04-17T00:30:00+00:00", "recorded-message-time"),
+            ({"Timestamp": exact, "Sent Time": "2025-04-17 09:30:00"}, "2025-04-17T00:30:00+00:00", "sent"),
+            ({"Timestamp": exact, "Sent Time": "2025-04-17 09:29:00"}, "2025-04-17T09:29:00", "sent"),
+            ({"Timestamp": "2025-04-17 09:30:00", "Sent Time": "2025-04-17"}, "2025-04-17T09:30:00", "recorded-message-time"),
+        ):
+            with self.subTest(cells=cells):
+                _, d = parse("sms.csv", From="A", Body="text", **cells)
+                self.assertEqual((d["timestamp"], d["timestamp_kind"]), (time, kind))
+                self.assertNotIn("timestamp_unread_raw", d)
+        _, d = parse("문자.csv", 발신자="A", 내용="text", 날짜="2025-04-17 00:00:00", 시간="09:30")
+        self.assertEqual(d["timestamp"], "2025-04-17T09:30:00")
+
+    def test_other_side(self):
+        _, d = parse("calls.csv", From="555", To="666", Direction="Outgoing", Duration="6")
+        self.assertEqual(d["phone_number"], "666")
+        _, d = parse("calls.csv", From="555", To="666", Duration="6")
+        self.assertEqual(d["phone_number"], "")
+        _, d = parse("문자.csv", 내용="text", 방향="수신", **{"상대방 이름": "A", "상대 번호": "555"})
+        self.assertEqual((d["sender"], d["sender_phone"], d["recipient"]), ("A", "555", ""))
+        _, d = parse("문자.csv", 발신자="A", 전화번호="555", 내용="text")
+        self.assertEqual((d["sender"], d["listed_phone"]), ("A", "555"))
+        self.assertNotIn("sender_phone", d)
+
     def test_split_call_time(self):
         _, d = parse("calls.csv", **{"통화 날짜": "2025-04-17", "통화 시작 시각": "09:30:00", "통화 유형": "수신", "통화 시간(초)": "65"})
         self.assertEqual((d["timestamp"], d["duration_seconds"]), ("2025-04-17T09:30:00", "65"))
@@ -125,6 +170,11 @@ class TableRoles(unittest.TestCase):
             ("media.csv", {"Media Path": "dir/clip.jpg", "Timestamp": time}, "기록 시각", ["clip.jpg"]),
             ("mail.csv", {"보낸 사람": "src", "받는 사람": "dst", "제목": "topic", "본문": "body", "수신 일시": time},
              "받은 시각", ["src", "dst", "topic", "body"]),
+            ("통장.csv", {"거래일": "2025-04-17", "거래시간": "09:30", "출금(원)": "700", "보낸분/받는분": "other", "적요": "rent", "내용": "note", "상대 계좌번호": "002"},
+             "거래 시각", ["700", "other", "rent / note", "002"]),
+            ("media.csv", {"미디어 경로": "a.jpg", "보낸 사람": "src", "받은 시각": time}, "받은 시각", ["src", "a.jpg"]),
+            ("calls.csv", {"Name": "src", "Phone": "555", "Type": "incoming", "Duration": "6", "Media Path": "b.m4a"}, "", ["b.m4a"]),
+            ("일정.csv", {"제목": "topic", "시작일": "2025-04-17", "시작 시간": "09:30", "참석자": "guest"}, "시작 시각", ["topic", "guest"]),
             ("bank.csv", {"계좌번호": "001", "예금주": "holder", "입금액": "200", "출금액": "100", "거래금액": "0", "거래일시": time},
              "거래 시각", ["001", "holder", "입금액", "200", "출금액", "100", "거래 금액"]),
             ("calendar.csv", {"제목": "topic", "시작 일시": time, "장소": "place", "설명": "info"}, "시작 시각", ["topic", "place", "info"]),

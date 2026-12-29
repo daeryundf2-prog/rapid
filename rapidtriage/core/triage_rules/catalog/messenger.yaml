@@ -79,6 +79,8 @@ families:
   report_columns:
   - {key: received_at, label: 받은 시각, format: time}
   - {key: counterpart, label: 상대 번호}
+  - {key: counterpart_name, label: 상대 이름}
+  - {key: listed_phone, label: 표에 적힌 전화번호}
   aux_columns:
   - key: sender_phone
     label: 발신 번호

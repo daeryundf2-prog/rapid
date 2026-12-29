@@ -71,6 +71,11 @@ families:
   - {key: file_name, label: 파일 이름}
   - {key: mime_type, label: 미디어 형식}
   - {key: duration, label: 재생 시간}
+  - {key: contact_name, label: 상대}
+  - {key: phone_number, label: 전화번호}
+  - {key: sender, label: 보낸 사람}
+  - {key: recipient, label: 받는 사람}
+  - {key: received_at, label: 받은 시각, format: time}
   aux_columns:
   - key: perceptual_hash
     semantic: hash
