@@ -44,3 +44,28 @@ class TableRoles(unittest.TestCase):
         kind, d = parse("export.csv", Body="", Sender="", To="", MessageID="2", Attachment="photo.png")
         self.assertEqual((kind, d["message_id"], d["attachment_name"], d["media_reference"]),
                          ("mobile-message", "2", "photo.png", "photo.png"))
+
+    def test_names_and_numbers(self):
+        for phone in ("", "010-0000-0001"):
+            for key in ("Phone", "전화번호", "Phone Number"):
+                with self.subTest(key=key, phone=phone):
+                    owner = "010-0000-0002"
+                    _, call = parse("calls.csv", **{key: owner, "상대 번호": phone, "통화 유형": "수신"})
+                    self.assertEqual(call["phone_number"], phone or owner)
+                    self.assertEqual(call["raw"][key], owner)
+            _, d = parse("sms.csv", 발신자="A", 수신자="B", 내용="text", **{"발신 번호": phone, "수신 번호": phone})
+            self.assertEqual((d["sender"], d["recipient"]), ("A", "B"))
+            self.assertEqual((d.get("sender_phone", ""), d.get("recipient_phone", "")), (phone, phone))
+
+    def test_membership_does_not_establish_receipt(self):
+        from rapidtriage.core.derived.engine import DerivedCollector, collect_row, family_plans, load_catalog, load_url_classes
+
+        plan = family_plans(load_catalog())["messenger"]
+        for direction, role in (("수신", "person_sender"), ("발신", "person_recipient"), ("", "person")):
+            kind, details = parse("문자.csv", 전화번호="010-0000-0002", 내용="text", 방향=direction, **{"상대 번호": "010-0000-0001"})
+            collector = DerivedCollector(load_url_classes())
+            collect_row(collector, plan, details, kind="mobile-export", record_index=1, artifact_type=kind)
+            person, = collector.rows("people")
+            self.assertEqual(person["value"], "010-0000-0001")
+            self.assertEqual(person["semantics"], {role: 1})
+            self.assertEqual("person_recipient" in person["semantics"], direction == "발신")

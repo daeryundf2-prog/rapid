@@ -4,6 +4,7 @@ import re
 from collections.abc import Mapping
 from pathlib import Path, PureWindowsPath
 
+from ...core.triage_rules.mobile import outgoing_direction
 from .._export_columns import CALL_TYPES, DIRECTIONS, ExportFields
 from .._shared import normalize_key, optional_text
 from .constants import (
@@ -108,14 +109,25 @@ DISAPPEARING_TIMER_KEYS = ("expiresin", "expiretimer", "ephemeralduration", "dis
 KAKAOTALK_EXPORT_COLUMNS = {"date", "user", "message"}
 
 
+def _parties(row: Mapping[str, object]) -> dict[str, str]:
+    sender = optional_text(first_value(row, ("sender", "from", "author")))
+    recipient = optional_text(first_value(row, ("recipient", "to", "destination")))
+    source = optional_text(first_value(row, ("fromphone", "senderphone")))
+    target = optional_text(first_value(row, ("tophone", "recipientphone")))
+    return {
+        "sender": sender or source,
+        "recipient": recipient or target,
+        **({"sender_phone": source} if source and sender and sender != source else {}),
+        **({"recipient_phone": target} if target and recipient and recipient != target else {}),
+    }
+
+
 def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes | None = None) -> dict[str, object]:
     times = times or ExportTimes(path)
     text = optional_text(first_value(row, MESSAGE_TEXT_KEYS))
-    # Participant lists establish membership, not who sent or received this record.
-    sender = optional_text(first_value(row, ("sender", "from", "fromphone", "author")))
-    if not sender and set(row) == KAKAOTALK_EXPORT_COLUMNS:
-        sender = optional_text(row["user"])
-    recipient = optional_text(first_value(row, ("recipient", "to", "tophone", "destination")))
+    parties = _parties(row)
+    if set(row) == KAKAOTALK_EXPORT_COLUMNS:
+        parties["sender"] = optional_text(row["user"])
     direction = message_direction(row)
     if isinstance(row, ExportFields):
         direction = DIRECTIONS.get(direction.strip(), direction)
@@ -129,8 +141,14 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
     else:
         service = detect_chat_service(row, path) or optional_text(first_value(row, ("platform", "app", "appname", "application", "source")))
     sender_id = optional_text(row.get("fromid")) if service == "Telegram" else ""
-    address = optional_text(row.get("address")) if not (sender or sender_id or recipient) else ""
-    participants = unique_non_empty([sender or sender_id, recipient, address, *members])
+    address = optional_text(row.get("remotephone")).strip()
+    if not address and not (parties["sender"] or sender_id or parties["recipient"]):
+        address = optional_text(row.get("address"))
+    if address and (outgoing := outgoing_direction(direction)) is not None:
+        role = "recipient" if outgoing else "sender"
+        if not parties[role]:
+            parties[role] = address
+    participants = unique_non_empty([parties["sender"] or sender_id, parties["recipient"], address, *members])
     # WHY: Telegram Desktop export format (export_output_json.cpp, pushReplyToMsgId("message_id")): a service message
     # (pin_message, game_score, payment_sent, …) names the message it acts on in "message_id"; its own number is "id".
     service_message = row.get("type") == "service" and row.get("action") and row.get("id") not in (None, "")
@@ -172,9 +190,8 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
         "direction": direction,
         "message_role_basis": "explicit-export-fields",
         "timestamp_kind": "recorded-message-time",
-        "sender": sender,
+        **parties,
         **({"sender_id": sender_id} if sender_id else {}),
-        "recipient": recipient,
         # WHY: format of the Android SMS table: "address" is the other side, whichever way the source record went.
         **({"counterpart": address} if address else {}),
         "participants": participants,
@@ -241,7 +258,7 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
 
 
 def normalize_call(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
-    phone = optional_text(first_value(row, ("phone", "phonenumber", "number", "remote", "remotephone", "address")))
+    phone = optional_text(row.get("remotephone")).strip() or optional_text(first_value(row, ("remote", "phone", "phonenumber", "number", "address")))
     call_type = optional_text(first_value(row, ("calltype", "type", "direction", "status")))
     direction = message_direction(row).strip() if isinstance(row, ExportFields) and row.get("direction") else ""
     if isinstance(row, ExportFields):
@@ -253,7 +270,7 @@ def normalize_call(row: Mapping[str, object], times: ExportTimes) -> dict[str, o
         "phone_number": phone,
         "call_type": call_type,
         **({"direction": DIRECTIONS.get(direction, direction)} if direction else {}),
-        **{key: row[key] for key in ("sender", "recipient") if key in row and isinstance(row, ExportFields)},
+        **{key: value for key, value in _parties(row).items() if value},
         **duration_fields(row, ("durationseconds", "duration", "callduration")),
         "risk_flags": ["missed-call"] if "miss" in call_type.lower() else [],
         "validation_checks": row_validation_checks(row, required=("timestamp", "phone", "phonenumber", "number")),
@@ -504,8 +521,7 @@ def normalize_mail(row: Mapping[str, object], times: ExportTimes) -> dict[str, o
         "event_type": "mail",
         **times.row(row),
         "subject": optional_text(row.get("subject")),
-        "sender": optional_text(row.get("sender")),
-        "recipient": optional_text(row.get("recipient")),
+        **_parties(row),
         "body": optional_text(row.get("messagetext")),
         "message_id": optional_text(row.get("messageid")),
         "attachment_name": optional_text(row.get("attachmentname")),

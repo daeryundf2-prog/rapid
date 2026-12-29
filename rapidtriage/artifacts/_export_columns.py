@@ -27,8 +27,10 @@ COLUMNS = {
     "durationseconds": "Duration|Duration Seconds|Duration (s)|Duration (secs)|Call Duration (seconds)|통화 시간(초)|통화 시간(초 단위)|통화 시간(Seconds)|통화 시간(sec)|통화 시간(s)|통화 지속 시간(초)|지속 시간(초)|通話時間(秒)",
     "callduration": "Call Duration|통화 시간|통화 길이|통화 지속 시간|通話時間",
     "remotephone": "Remote Phone|상대방 번호|상대 번호|상대방 전화번호|相手の電話番号|相手番号",
-    "sender": "Sender|From|보낸 사람|보낸 이|보낸이 이름|보내는 사람|발신자|발신인|발신 번호|발신 전화번호|발신자 번호|송신자|송신인|보낸 번호|差出人|送信者|送信元|発信者",
-    "recipient": "Recipient|To|받은 사람|받는 사람|받는 이|수신자|수신인|받은 이|수신 번호|수신 전화번호|수신자 번호|착신 번호|착신 전화번호|받은 번호|宛先|受信者|送信先",
+    "sender": "Sender|From|보낸 사람|보낸 이|보낸이 이름|보내는 사람|발신자|발신인|송신자|송신인|差出人|送信者|送信元|発信者",
+    "recipient": "Recipient|To|받은 사람|받는 사람|받는 이|수신자|수신인|받은 이|宛先|受信者|送信先",
+    "fromphone": "From Phone|Sender Phone|발신 번호|발신 전화번호|발신자 번호|보낸 번호",
+    "tophone": "To Phone|Recipient Phone|수신 번호|수신 전화번호|수신자 번호|착신 번호|착신 전화번호|받은 번호",
     "senttime": "Sent Time|Sent Date Time|보낸 시각|보낸 날짜|보낸 일시|보낸 시간|발신 일시|발송 일시|전송 일시|전송 시각|送信日時|送信時刻",
     "receivedtime": "Received Time|Received Date Time|받은 시각|받은 일시|받은 시간|수신 시각|수신 일시|수신 시간|수신 날짜|受信日時|受信時刻",
     "messagetext": "Message Text|Message|Body|Content|Text|내용|메시지|메세지|문자 내용|메시지 내용|메세지 내용|대화 내용|본문|メッセージ|本文|内容",
@@ -99,10 +101,10 @@ def _spelling(text: str) -> str:
 
 _LOOKUP = {_spelling(label): field for field, labels in COLUMNS.items() for label in labels.split("|")}
 _TIME = "timestamp date time created"
-_PARTIES = "sender recipient senttime receivedtime messagetext messageid attachmentname"
+_PARTIES = "sender recipient fromphone tophone senttime receivedtime messagetext messageid attachmentname"
 _FIELDS = {
     "contact": "name displayname familyname phone mobilephone email organization",
-    "call": "mediapath name displayname phone mobilephone remotephone direction calltype calltime callduration durationseconds sender recipient",
+    "call": "mediapath name displayname phone mobilephone remotephone direction calltype calltime callduration durationseconds sender recipient fromphone tophone",
     "message": f"{_PARTIES} subject direction chatname conversationid phone mobilephone remotephone service appname deleted",
     "mail": f"{_PARTIES} subject cc bcc",
     "calendar": "title subject startdate enddate starttime endtime location messagetext description",
@@ -123,7 +125,7 @@ _ALLOWED[""] = set(_TIME.split())
 _TARGET = {
     "ntfs": {"filepath": "path"},
     "call": {"calltime": "timestamp", "mobilephone": "phone"},
-    "message": {"phone": "address", "mobilephone": "address", "remotephone": "address"},
+    "message": {"phone": "address", "mobilephone": "address"},
     "account": {"mobilephone": "phone"},
     "browser": {"subject": "title"},
     "calendar": {"subject": "title", "messagetext": "description"},
@@ -180,7 +182,7 @@ def _lists_people(row: Mapping[str, object], keys: set[str]) -> bool:
 
 
 def _family(row: Mapping[str, object], keys: set[str], message_source: bool) -> str:
-    parties = keys & {"sender", "recipient"}
+    parties = keys & {"sender", "recipient", "fromphone", "tophone"}
     message = "messagetext" in keys and bool(parties or keys & {"direction", "conversationid", "chatname", "remotephone", "phone", "mobilephone"})
     if keys & {"eventid", "eventrecordid"} and (not message or keys & {"provider", "channel", "timecreated"}):
         return "event"
@@ -215,7 +217,7 @@ def _family(row: Mapping[str, object], keys: set[str], message_source: bool) -> 
         return "location"
     if keys & {"accountid", "accountname"}:
         return "account"
-    if "direction" in keys and keys & {"phone", "mobilephone", "remotephone", "sender", "recipient"}:
+    if "direction" in keys and (parties or keys & {"phone", "mobilephone", "remotephone"}):
         return "call"
     if keys & {"phone", "mobilephone", "email"} and _lists_people(row, keys):
         return "contact"
@@ -258,8 +260,7 @@ def export_fields(row: Mapping[str, object], family: str = "", *, english: bool 
             field = "appname"
         if family == "call" and field == "starttime" and not keys & {"calltime", "timestamp", "date", "time"}:
             field = "calltime"
-        if field in {"phone", "mobilephone"} and "remotephone" in keys:
-            # WHY: evidence: beside the number of the other side, a plain phone number is that of the device's owner.
+        if not _written(row[key]):
             continue
         if exact_chat and field == "user":
             field = "sender"
@@ -270,6 +271,6 @@ def export_fields(row: Mapping[str, object], family: str = "", *, english: bool 
             pending.setdefault(target, []).append(row[key])
     for target, values in pending.items():
         # WHY: two different source columns are not evidence for choosing either one over the other.
-        if target not in fields and len(values) == 1:
+        if not _written(fields.get(target)) and len(values) == 1:
             fields[target] = values[0]
     return ExportFields(row, family, fields)
