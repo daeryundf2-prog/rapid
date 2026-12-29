@@ -3605,6 +3605,7 @@
 - Validate compressed mailbox lengths against envelope boundaries during the sequential digest pass.
 - Keep author and submitting agent addresses separate when reading stored mail.
 - Preserve impossible numeric mail zones as written and leave the wall clock unzoned.
+- Decode transferred message attachments for summaries while hashing the stored bytes.
 
 ### Added
 

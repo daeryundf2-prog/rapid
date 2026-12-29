@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 import email
 import hashlib
+import quopri
 import re
 from collections.abc import Iterable, Mapping
 from datetime import timezone
@@ -198,7 +200,16 @@ def _attachment_summaries(
             "export_warning": "Attachment export is bounded metadata/content evidence; validate against the original mailbox and trusted parser before report-grade use.",
         }
         if is_enclosed_message(part):
-            entry.update(enclosed_message_summary(part.get_payload(0), raw, raw_offset, stored, depth=depth))
+            encoding = str(part.get("Content-Transfer-Encoding") or "").strip().lower()
+            if encoding in {"base64", "quoted-printable"} and depth < MAX_ENCLOSURE_DEPTH:
+                try:
+                    decoded = base64.b64decode(b"".join(payload.split()), validate=True) if encoding == "base64" else quopri.decodestring(payload)
+                    enclosed = email.message_from_bytes(decoded, policy=MAIL_POLICY)
+                    entry.update(enclosed_message_summary(enclosed, None, 0, {}, depth=depth))
+                except (ValueError, LookupError, RecursionError, TypeError):
+                    entry["enclosed_message_decode_error"] = encoding
+            else:
+                entry.update(enclosed_message_summary(part.get_payload(0), raw, raw_offset, stored, depth=depth))
         elif PurePath(str(entry["filename"])).suffix.lower() in MSG_SUFFIXES and 0 < len(payload) <= MAX_ATTACHED_MSG_BYTES:
             entry.update(enclosed_msg(str(entry["filename"]), payload))
         attachments.append(entry)
