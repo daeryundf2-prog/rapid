@@ -3605,6 +3605,7 @@
 - Prefetch executable names retain spaces before path matching.
 - Shell Link paths retain spaces in Unicode and ANSI components.
 - Forwarded Security events retain their provider GUID for logon correlation.
+- Sessions with only privilege or reconnect events no longer imply a logoff.
 
 ### Added
 

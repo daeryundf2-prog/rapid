@@ -81,3 +81,9 @@ class SessionIdentityTests(unittest.TestCase):
 
     def test_forwarded_security(self):
         self.assertEqual(len(sessions(START, forwarded=True)), 1)
+
+    def test_privilege_only(self):
+        self.assertEqual(
+            sessions((4672, "B", B, "3"))[0]["session_status"],
+            "supplementary-events-only",
+        )

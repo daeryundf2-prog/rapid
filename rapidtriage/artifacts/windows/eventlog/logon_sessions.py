@@ -290,8 +290,12 @@ def build_logon_session_record(
         risk_flags.append(session_status)
     elif started and ended:
         session_status = "closed"
+    elif started:
+        session_status = "open-or-not-observed"
+    elif ended:
+        session_status = "logoff-without-observed-logon"
     else:
-        session_status = "open-or-not-observed" if started else "logoff-without-observed-logon"
+        session_status = "supplementary-events-only"
     candidate_states = Counter(str(item.get("evtx_record_state") or "") for item in candidates)
     validation_checks = {
         "has_logon_event": started,
