@@ -1,7 +1,10 @@
+import json
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+from rapidtriage.core.jobs.steps import now_iso
 from rapidtriage.core.jobs.store import RunJobStore, RunOutputDirBusy, RunRequest
 
 
@@ -25,8 +28,6 @@ def test_repeated_submission_retires_old_generation_even_after_reload(tmp_path):
 
 
 def test_reimport_uses_latest_plan_in_utc_even_when_outcome_repeats(tmp_path):
-    import json
-
     store = RunJobStore()
     initial = "2026-01-02T00:00:00Z"
     summary = dict(root=str(tmp_path), mode="fraud", output_dir=str(tmp_path), plan=dict(started_at=initial, outcome="complete"))
@@ -102,8 +103,6 @@ def test_failed_rerun_gives_the_folder_back_to_the_finished_run(tmp_path):
 
 @pytest.mark.parametrize("claimed", [False, True], ids=["written-before-claims", "claimed-by-the-failed-run"])
 def test_saved_list_with_a_failed_rerun_still_opens_the_finished_run(tmp_path, claimed):
-    import json
-
     state = tmp_path / "jobs.json"
     _, (finished, failed) = _finished_then_failed(tmp_path, state)
     saved = json.loads(state.read_text(encoding="utf-8"))
@@ -114,8 +113,6 @@ def test_saved_list_with_a_failed_rerun_still_opens_the_finished_run(tmp_path, c
 
 
 def test_failed_run_with_an_unresolvable_folder_does_not_stop_the_list_from_loading(tmp_path):
-    import json
-
     state = tmp_path / "jobs.json"
     _, (finished, failed) = _finished_then_failed(tmp_path, state)
     saved = json.loads(state.read_text(encoding="utf-8"))
@@ -141,19 +138,93 @@ def test_run_whose_successor_was_removed_says_to_import_the_folder_again(tmp_pat
         store.read_output(ids[0], "docs")
 
 
-def test_folder_is_not_imported_while_a_run_writes_into_it(tmp_path):
-    import json
+def _finished_run(folder, state):
+    """A finished run whose folder holds docs, files and a kind with a row file, in a saved list."""
+    outputs = {name: str(folder / f"{name}.json") for name in ("docs", "files", "artifacts_x")}
+    for path in outputs.values():
+        Path(path).write_text('{"of": "first"}', encoding="utf-8")
+    (folder / "artifacts_x.jsonl").write_text("{}\n", encoding="utf-8")
+    summary = {"output_dir": str(folder), "outputs": outputs, "generated_at": now_iso()}
+    store = RunJobStore(state_path=state)
+    with patch("rapidtriage.core.jobs.store.execute_run_request", return_value=summary):
+        job = store.submit(RunRequest(str(folder), "fraud", str(folder)))
+        store.completion_future(job.run_id).result(timeout=5)
+    return store, job.run_id
 
-    summary = {"output_dir": str(tmp_path), "outputs": {}}
-    (tmp_path / "rapidtriage-run-summary.json").write_text(json.dumps(summary), encoding="utf-8")
-    store = RunJobStore()
 
-    def running(*_args, **_kwargs):
+def _stopped_run(store, folder, *names, during=lambda: None):
+    def stop(*_args, **_kwargs):
+        for name in names:
+            (folder / name).write_text('{"of": "later"}', encoding="utf-8")
+        during()
+        raise OSError("disk full")
+
+    with patch("rapidtriage.core.jobs.store.execute_run_request", side_effect=stop):
+        job = store.submit(RunRequest(str(folder), "fraud", str(folder), overwrite=True))
+        store.completion_future(job.run_id).exception(timeout=5)
+    return job.run_id
+
+
+def _opened(store, run_id):
+    found = set()
+    for name in ("docs", "files", "artifacts_x"):
+        try:
+            assert store.read_output(run_id, name) == {"of": "first"}
+        except FileNotFoundError as exc:
+            assert "다시 시작한 처리가 이 결과 파일을 바꾸고" in str(exc)
+        else:
+            found.add(name)
+    return found
+
+
+def test_outputs_a_stopped_rerun_replaced_stay_closed_for_the_finished_run(tmp_path):
+    state = tmp_path / "state" / "runs.json"
+    store, finished = _finished_run(tmp_path, state)
+    _stopped_run(store, tmp_path, "docs.json")
+    assert _opened(store, finished) == {"files", "artifacts_x"}
+    # WHY: provenance: the files of the finished run count, not those the second stopped run found.
+    _stopped_run(store, tmp_path, "artifacts_x.jsonl")
+    for current in (store, RunJobStore(state_path=state)):
+        assert current.get(finished).superseded_by is None
+        assert _opened(current, finished) == {"files"}
+
+
+def test_run_list_of_an_earlier_version_closes_outputs_written_after_the_rerun_began(tmp_path):
+    state = tmp_path / "state" / "runs.json"
+    store, finished = _finished_run(tmp_path, state)
+    (tmp_path / "rapidtriage-run-summary.json").write_text(json.dumps(store.get(finished).summary), encoding="utf-8")
+    _stopped_run(store, tmp_path, "docs.json")
+    _stopped_run(store, tmp_path)
+    imported = store.import_completed_run(tmp_path).run_id
+    saved = json.loads(state.read_text(encoding="utf-8"))
+    for run in saved["runs"]:
+        run.pop("folder_claim", None)
+    state.write_text(json.dumps(saved), encoding="utf-8")
+    reopened = RunJobStore(state_path=state)
+    for run_id in (finished, imported):
+        assert _opened(reopened, run_id) == {"files", "artifacts_x"}
+
+
+def test_folder_in_use_is_not_imported_and_its_stopped_run_stays_told_apart(tmp_path):
+    store, finished = _finished_run(tmp_path, tmp_path / "state" / "runs.json")
+    (tmp_path / "rapidtriage-run-summary.json").write_text(json.dumps(store.get(finished).summary), encoding="utf-8")
+
+    def refused():
         with pytest.raises(RunOutputDirBusy):
             store.import_completed_run(tmp_path)
-        return summary
 
-    with patch("rapidtriage.core.jobs.store.execute_run_request", side_effect=running):
-        job = store.submit(RunRequest(str(tmp_path), "fraud", str(tmp_path)))
-        assert store.completion_future(job.run_id).result(timeout=5) == summary
-    assert store.import_completed_run(tmp_path).status == "completed"
+    _stopped_run(store, tmp_path, "docs.json", during=refused)
+    imported = store.import_completed_run(tmp_path).run_id
+    assert _opened(store, imported) == {"files", "artifacts_x"}
+    assert store.import_completed_run(tmp_path) is store.get(imported)
+
+
+def test_tree_of_the_finished_run_names_the_replaced_outputs(tmp_path):
+    from rapidtriage.api.app.tree import build_run_tree
+
+    store, finished = _finished_run(tmp_path, tmp_path / "state" / "runs.json")
+    _stopped_run(store, tmp_path, "files.json", "artifacts_x.json")
+    tree = build_run_tree(store, finished)
+    kinds = [kind for node in tree["nodes"] if node["id"] == "artifacts" for group in node["children"] for kind in group["children"]]
+    assert [(kind["kind"], kind["state"]) for kind in kinds] == [("x", "failed")]
+    assert "다시 시작했다가 멈춘 처리" in kinds[0]["reason"]

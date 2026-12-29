@@ -3613,6 +3613,8 @@
 - The quick filter of the document list finds a mail by its title and by the names of attachments that were not read.
 - A folder cannot be imported while a queued or running job writes into it (409). The import made the earlier run serve
   the rows of the unfinished one.
+- When a re-run stops after it replaced some results, the earlier run no longer opens those files, also after a restart:
+  a citation could show the row of another document. Results that were not replaced still open.
 
 ### Added
 
