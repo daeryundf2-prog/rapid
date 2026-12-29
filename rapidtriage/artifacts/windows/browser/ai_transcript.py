@@ -57,7 +57,8 @@ def _thread(row: Mapping[str, object]) -> tuple[object, ...]:
         return ("id", row["conversation_id"])
     if row.get("container_pointer") is not None:
         return ("container", row.get("source_path"), row.get("document_index"), row["container_pointer"])
-    return ("source", row.get("source_path"))
+    # WHY: a browser can store a question and its answer in different files; such a pair is rated lower, not dropped.
+    return ("storage",)
 
 
 def build_ai_transcript_summary(conversation_rows: Sequence[Mapping[str, object]]) -> dict[str, object]:

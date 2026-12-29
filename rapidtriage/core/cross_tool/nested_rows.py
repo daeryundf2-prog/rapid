@@ -151,6 +151,10 @@ def nested_ai_transcript_rows(
         ("transcript", "pairs"),
     )
     yield from child_rows(item, pair_paths, artifact_type="ai-transcript-pair", parent_values=parent_values)
+    details = item.get("details")
+    if isinstance(details, Mapping) and isinstance(details.get("transcript_pairs"), list):
+        # WHY: the record already pairs by reply parent and conversation; pairing its rows by order alone would join separate conversations.
+        return
 
     conversation_paths = (
         ("details", "conversation_rows"),

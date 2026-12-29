@@ -3635,6 +3635,7 @@
 - OCR metadata accepts JSON byte-order marks and isolates invalid metadata to its own candidate.
 - OCR queue and image review decode sidecars consistently, flag unreadable or empty text and try remaining candidates.
 - Translation language hints use the associated OCR and only an explicit English suffix sets the target.
+- Transcript replies pass tool and system turns to their question while wrapper times and titles stay with the message.
 
 ### Added
 

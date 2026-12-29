@@ -499,7 +499,7 @@ def artifact_nested_preview(details: Mapping[str, object]) -> str:
         for row in rows:
             if not isinstance(row, Mapping):
                 continue
-            for value_key in ("text", "ai_service", "query_hint", "prompt_hint", "source_url", "url", "target_path", "title", "domain"):
+            for value_key in ("text_preview", "text", "ai_service", "query_hint", "prompt_hint", "source_url", "url", "target_path", "title", "domain"):
                 value = row.get(value_key)
                 if value:
                     return str(value)

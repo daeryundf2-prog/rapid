@@ -66,9 +66,55 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(len({r["source_json_pointer"] for r in rows["conversation_candidates"]}), 2)
 
     def test_unreadable_turn_breaks_sequence(self):
-        rows = self.read({"messages": [{"role": "user", "content": "문의"}, {"role": "assistant", "content": ""},
-                                      {"role": "assistant", "content": "다른 답"}]})
-        self.assertEqual(rows["transcript_pairs"], [])
+        image = [{"type": "image_url", "image_url": {"url": "file-1"}}]
+        for turn in ({"role": "user", "content": ""}, {"role": "user", "content": image}, {"role": "assistant", "content": image}):
+            with self.subTest(turn=turn):
+                rows = self.read({"messages": [{"role": "user", "content": "문의"}, turn, {"role": "assistant", "content": "다른 답"}]})
+                self.assertEqual(rows["transcript_pairs"], [])
+
+    def test_tool_turns_stay_between_question_and_answer(self):
+        call = [{"type": "tool_use", "id": "t1", "name": "search", "input": {"q": "재고"}}]
+        for turn in ({"role": "assistant", "content": None}, {"role": "assistant", "content": ""}, {"role": "assistant", "content": call}):
+            with self.subTest(turn=turn):
+                rows = self.read({"messages": [{"role": "user", "content": "재고?"}, turn, {"role": "tool", "content": "12"},
+                                              {"role": "assistant", "content": "열두 개"}]})
+                self.assertEqual([(p["question"], p["answer"]) for p in rows["transcript_pairs"]], [("재고?", "열두 개")])
+
+    def test_reply_parent_passes_system_and_tool_nodes(self):
+        def node(parent, role, text):
+            return {"parent": parent, "message": {"author": {"role": role}, "content": {"content_type": "text", "parts": [text]}}}
+
+        rows = self.read({"mapping": {
+            "q": node("root", "user", "날씨?"), "call": node("q", "assistant", ""), "tool": node("call", "tool", "결과"),
+            "a": node("tool", "assistant", "비"), "image": node("a", "user", ""), "b": node("image", "assistant", "그림"),
+            "x": node("y", "system", ""), "y": node("x", "system", ""), "c": node("x", "assistant", "순환")}})
+        self.assertEqual([(p["question"], p["answer"]) for p in rows["transcript_pairs"]], [("날씨?", "비")])
+        self.assertEqual(rows["orphan_answer_count"], 2)
+
+    def test_wrapper_keeps_message_time_and_title(self):
+        stamp = "2025-02-01T01:02:03Z"
+        row = self.read([{"timestamp": stamp, "message": {"role": "user", "content": "문의"}}])["conversation_candidates"][0]
+        self.assertEqual(row["timestamp"], stamp)
+        row = self.read({"title": "회의", "conversation": {"messages": [{"role": "user", "content": "문의"}]}})["conversation_candidates"][0]
+        self.assertEqual(row["conversation_title"], "회의")
+
+    def test_nested_content_is_one_turn(self):
+        rows = self.read({"messages": [{"role": "user", "content": {"role": "user", "content": "문의"}}]})
+        self.assertEqual(rows["question_count"], 1)
+
+    def test_token_usage_is_not_a_conversation(self):
+        rows = self.read({"messages": [{"role": "assistant", "content": "답", "usage": {"input": 12, "output": 40, "prompt": 12, "completion": 40}}]})
+        self.assertEqual((rows["question_count"], rows["answer_count"]), (0, 1))
+
+    def test_browser_storage_files_pair_with_lower_confidence(self):
+        from rapidtriage.artifacts.windows.browser.ai_transcript import (
+            build_ai_transcript_summary,
+        )
+
+        rows = [{"direction": direction, "text": direction, "source_path": name, "source_sha256": name, "confidence": 0.82}
+                for direction, name in (("question", "000003.log"), ("answer", "000005.ldb"))]
+        pair, = build_ai_transcript_summary(rows)["pairs"]
+        self.assertEqual(pair["pairing_confidence"], "medium-candidate")
 
     def test_full_message_is_indexable(self):
         from pathlib import Path
@@ -81,3 +127,11 @@ class EvidenceTests(unittest.TestCase):
         ctx = BuildContext(Path(), [], lambda *_: "", {})
         doc, = flatten_artifact_row(ctx, "browser", 0, {"artifact_type": "ai-service-export-conversation", "details": details})
         self.assertIn(text, doc.body)
+
+    def test_comparison_and_preview_follow_the_record(self):
+        from rapidtriage.core.case_db.helpers import artifact_nested_preview
+        from rapidtriage.core.cross_tool.nested_rows import nested_ai_transcript_rows
+
+        details = self.read([{"messages": [{"role": role, "content": "확인합니다 " * 400}]} for role in ("user", "assistant")])
+        self.assertEqual(list(nested_ai_transcript_rows({"details": details}, {})), [])
+        self.assertEqual(len(artifact_nested_preview(details)), 1500)
