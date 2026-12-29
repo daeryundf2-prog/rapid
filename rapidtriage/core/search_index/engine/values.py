@@ -141,3 +141,11 @@ def resolve_time(text: str, position: int, *, end: bool, tz: Zone, ref_ms: int |
         return epoch_ms(moment + step) - 1
     except (ValueError, OverflowError):
         return TS_LAST_MS  # the end of year 9999: one step later is past datetime's range
+
+
+def splits_millisecond(bound: str | None, *, end: bool) -> bool:
+    """Whether ``bound`` lies inside a millisecond, so the index (whole milliseconds) cannot place a record beside it.
+
+    ``.1450000`` starts one and ``.9999999`` ends one: the end bound is inclusive to its precision."""
+    finer = re.search(r"\.\d{3}(\d+)", bound or "")
+    return finer is not None and bool(finer[1].strip("9" if end else "0"))

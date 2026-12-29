@@ -72,7 +72,10 @@ async function cursorPage(
       signal,
     );
     if (!skipped.nextCursor || skipped.rows.length === 0) {
-      const total = skipped.nextCursor || skipped.truncated ? null : position + skipped.rows.length;
+      const total =
+        skipped.nextCursor || skipped.truncated || skipped.timesUncertain
+          ? null
+          : position + skipped.rows.length;
       const { truncated, elapsedMs, warnings } = skipped;
       return {
         page: {
@@ -108,7 +111,7 @@ async function cursorPage(
     page: {
       rows: page.rows,
       // The last page fixes the total; before that it comes from the count request.
-      total: page.nextCursor || page.truncated ? null : end,
+      total: page.nextCursor || page.truncated || page.timesUncertain ? null : end,
       confirmedTotal: page.reviewMarksTruncated ? null : page.confirmedTotal,
       reviewMarksTruncated: page.reviewMarksTruncated,
       indexBuild: page.indexBuild,

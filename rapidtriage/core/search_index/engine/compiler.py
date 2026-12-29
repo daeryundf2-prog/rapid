@@ -31,6 +31,7 @@ from .values import (
     parse_duration,
     parse_size,
     resolve_time,
+    splits_millisecond,
 )
 from .wall_clocks import Window, any_of, inside_sql
 
@@ -364,8 +365,9 @@ class Compiler:
             high = resolve_time(value.text, value.pos, end=True, tz=self.ctx.tz, ref_ms=self.ctx.ref_ms)
         else:
             raise QueryError("time: 값은 [시작 .. 끝] 또는 날짜여야 합니다", value.pos or term.pos)
-        bounds = (value.low, value.high) if value.kind == "range" else (value.text,)
-        if any(re.search(r"\.\d{4}", bound or "") for bound in bounds):
+        low_text, high_text = (value.low, value.high) if value.kind == "range" else (value.text, value.text)
+        low_split, high_split = splits_millisecond(low_text, end=False), splits_millisecond(high_text, end=True)
+        if low_split or high_split:
             self.ctx.submillisecond = True
             self.ctx.warn("색인은 밀리초 단위입니다. 밀리초 미만 경계의 결과는 원본 시각으로 확인하세요.")
         if low is not None and high is not None:
@@ -377,12 +379,13 @@ class Compiler:
             self.ctx.time_range = (low, high)
         clauses = ["d.ts IS NOT NULL"]
         params: list[object] = []
+        # WHY: a record in a millisecond the bound splits can lie on either side: a search keeps it, and so does its exclusion.
         if low is not None:
             clauses.append("d.ts >= ?")
-            params.append(low)
+            params.append(low + (negated and low_split))
         if high is not None:
             clauses.append("d.ts <= ?")
-            params.append(high)
+            params.append(high - (negated and high_split))
         return self._with_wall_clocks(" AND ".join(clauses), params, [low, high], negated)
 
     def _with_wall_clocks(

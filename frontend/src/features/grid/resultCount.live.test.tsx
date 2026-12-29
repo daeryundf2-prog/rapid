@@ -796,6 +796,24 @@ it("does not announce zero when the final cursor belongs to an incomplete index"
   expect([aria(), spoken()]).toEqual(["-1", ""]);
 });
 
+it("does not claim an exact count while the index cannot settle the times of the listing", async () => {
+  route({ collection: { id: "search" }, search: { keywords: ["absent"], mode: "exact" } });
+  const index = { build_id: "times", stale: false };
+  installFetch({
+    "/search/index": () => jsonResponse({ status: "ready", doc_count: 30 }),
+    "/search/count": () => jsonResponse({ index, items: [{ count: null, count_exact: false }] }),
+    "/search/query": () =>
+      jsonResponse({
+        index,
+        rows: [],
+        page: { total: null, total_exact: false, times_uncertain: true, next_cursor: null },
+      }),
+  });
+  renderWithClient(view());
+  await settleAnnouncement();
+  expect([aria(), spoken()]).toEqual(["-1", ""]);
+});
+
 it("holds both visible and spoken zero while a note predicate waits for review data", async () => {
   const filters = useFilterStore.getState().filters;
   const { promise, resolve } = deferred();

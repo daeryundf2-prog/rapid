@@ -73,6 +73,7 @@ def _sql_error(exc: Exception) -> QueryError:
 
 
 def _partial_times(meta: Mapping[str, object], prepared: Prepared) -> bool:
+    """Whether the indexed times cannot settle a time condition: neither a total nor a listed last page is a count then."""
     ctx = prepared.ctx
     if not ctx.uses_time:
         return False
@@ -323,6 +324,7 @@ def _run_query(
             "limit": limit,
             "total": total,
             "total_exact": complete,
+            "times_uncertain": partial_times,
             "total_cap": TOTAL_CAP,
             "sort": effective,
             "collapse": request.collapse,
