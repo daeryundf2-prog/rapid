@@ -38,14 +38,11 @@ def _message_actors(message: Mapping[str, object]) -> list[str]:
 
 
 def _contact_identifiers(contact: Mapping[str, object]) -> list[str]:
-    raw = contact.get("raw")
-    # WHY: the Telegram Desktop export format writes 77 as "user_id" of a contact and "user77" as "from_id" of a message.
-    user_id = optional_text(raw.get("userid")).removeprefix("user") if isinstance(raw, Mapping) else ""
     return unique_non_empty([
         optional_text(contact.get("phone_number")),
         optional_text(contact.get("email")),
         optional_text(contact.get("contact_name")),
-        f"Telegram:user{user_id}" if user_id else "",
+        optional_text(contact.get("contact_account")),
     ])
 
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from .._export_tables import TABLE_SUFFIXES
 
-PARSER_VERSION = "mobile-export-v15"
+PARSER_VERSION = "mobile-export-v16"
 
 
 FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"

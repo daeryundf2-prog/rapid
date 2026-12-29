@@ -215,6 +215,13 @@ def _service_in(text: str) -> str:
     return next((service for service, pattern in _CHAT_ALIAS_PATTERNS if pattern.search(lowered)), "")
 
 
+def contact_service(row: Mapping[str, object], path: Path) -> str:
+    for key in _SERVICE_FIELDS:
+        if declared := optional_text(row.get(key)).strip():
+            return _service_in(declared) or declared
+    return _service_in(str(path))
+
+
 def detect_chat_service(row: Mapping[str, object], path: Path) -> str:
     """The chat app that the row's application fields name, else its path, else any field that is no text, name or file."""
     declared = " ".join(value for key in _SERVICE_FIELDS if (value := optional_text(row.get(key))))

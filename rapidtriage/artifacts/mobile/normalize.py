@@ -19,6 +19,7 @@ from .constants import (
     REACTION_KEYS,
 )
 from .detect import (
+    contact_service,
     detect_chat_service,
     message_risk_flags,
     mobile_decimal_location,
@@ -89,6 +90,9 @@ def normalize_mobile_row(
         details = normalize(row, times)
     else:
         details = {"event_type": "mobile-row", **times.row(row), "raw": dict(row)}
+    if artifact_type == "mobile-contact" and (user_id := optional_text(row.get("userid")).strip()):
+        if contact_service(row, path) == "Telegram":
+            details["contact_account"] = f"Telegram:user{user_id.removeprefix('user')}"
     if isinstance(row, ExportFields):
         details["raw"] = dict(row.source)
         if number := _mobile_number(optional_text(details.get("phone_number") or details.get("counterpart"))):

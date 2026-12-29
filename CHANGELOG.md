@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Mobile contact IDs are matched to message authors and cited only within the identified service.
+
 ## 0.2.2
 
 Resume an existing run once: the changed readers read again, decisions follow their rows, and the few that cannot are
