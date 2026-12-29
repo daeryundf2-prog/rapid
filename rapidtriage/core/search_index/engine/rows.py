@@ -11,7 +11,7 @@ from ...docs.mail_text import attachment_at, indexed_attachments
 from ...evidence_text import INVALID_UNICODE_FIELD, flagged
 from ...textnorm import FoldedText
 from ..regex_guard import GuardedRegex
-from ..row_values import ORIGINAL_PATH_FIELD
+from ..row_values import ORIGINAL_PATH_FIELD, indexed_day
 from ..textutil import fold, ms_to_iso, nfc
 from .sql_functions import literal_regex, near_positions
 
@@ -118,6 +118,8 @@ def _row_payload(
     path = str(fields.pop(ORIGINAL_PATH_FIELD, row["path"]))
     fields.pop(INVALID_UNICODE_FIELD, None)
     names = indexed_attachments(fields) if first is not None else []
+    wall = row["ts_wall"]
+    day = indexed_day(wall) if wall else None
     ts = row["ts"]
     labels = row["ts_labels"].split(",") if "ts_labels" in row.keys() else []
     payload: dict[str, object] = {
@@ -135,7 +137,8 @@ def _row_payload(
         "size": row["size"],
         "ts": ms_to_iso(ts, dt.timedelta(0)) if ts is not None else None,
         "ts_local": ms_to_iso(ts, tz) if ts is not None else None,
-        "ts_wall": row["ts_wall"] or None,
+        "ts_wall": day[0] if day else wall or None,
+        **({"time_precision": "date", "ts_timezone": day[1] or "local-unknown"} if day else {}),
         "ts_kind": row["ts_kind"] or None,
         "ts_kinds": ts_kinds if ts_kinds is not None else list(dict.fromkeys(filter(None, (row["ts_kind"], *labels)))),
         "actor": row["actor"],

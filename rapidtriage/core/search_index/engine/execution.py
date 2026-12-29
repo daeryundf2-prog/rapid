@@ -290,6 +290,8 @@ def _run_query(
     next_cursor, previous_cursor = _page_cursors(qhash, sort, effective, page_rows, more=more, direction=direction, resumed=after is not None)
     facets: dict[str, object] | None = None
     histogram: dict[str, object] | None = None
+    if index.warn_undecided_times(ctx):
+        partial_times, complete = True, False
     if materialized and request.aggregates:
         try:
             facets, histogram = build_aggregates(
@@ -310,7 +312,6 @@ def _run_query(
             truncated_reason = truncated_reason or index.budget.reason
     if request.aggregates and request.facets and facets is None:
         facets = {"exact": False, **EMPTY_FACETS}
-    index.warn_undecided_times(ctx)
     if capped:
         warnings.append(f"결과가 {TOTAL_CAP:,}건을 넘어 건수·집계는 처음 {TOTAL_CAP:,}건 기준입니다")
     if ctx.text_terms and total == 0:
@@ -538,7 +539,8 @@ def run_count(
                         prepared.ctx.warnings.append(_regex_timeout_warning(prepared))
                     if prepared.regex_long_rows:
                         prepared.ctx.warnings.append(long_row_warning(prepared))
-                    index.warn_undecided_times(prepared.ctx)
+                    if index.warn_undecided_times(prepared.ctx):
+                        item["count_exact"] = False
                     item["first_ts"] = ms_to_iso(first, tz) if first is not None else None
                     item["last_ts"] = ms_to_iso(last, tz) if last is not None else None
                     item["by_domain"] = {

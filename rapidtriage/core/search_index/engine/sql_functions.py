@@ -9,7 +9,8 @@ import re
 import sqlite3
 from collections.abc import Iterator
 
-from ...filetime import clock_in_window, is_date_only, parse_iso_utc
+from ...filetime import clock_in_window, parse_iso_utc
+from ..row_values import indexed_day
 from ..textutil import EPOCH, fold, nfc
 
 # ---------------------------------------------------------------------------
@@ -123,7 +124,7 @@ def sx_data(text: object, data_lines: object, name: object, value: object, prefi
 @functools.lru_cache(maxsize=512)
 def _wall_windows(windows: str) -> list[tuple[dt.datetime | None, dt.datetime | None]]:
     return [
-        tuple(None if ms is None else EPOCH + dt.timedelta(milliseconds=ms) for ms in window) for window in json.loads(windows)
+        tuple(None if ms is None else EPOCH + dt.timedelta(milliseconds=ms, microseconds=i * 999) for i, ms in enumerate(window)) for window in json.loads(windows)
     ]
 
 
@@ -132,17 +133,14 @@ def sx_wall(text: object, windows: str) -> int | None:
 
     ``None``: its zone decides (:func:`clock_in_window`). WHY: SQLite before 3.48 passes a function at most 127 values, and
     the times of one evidence reference can ask for more windows."""
-    if isinstance(text, str) and len(text) in (9, 11) and text.endswith("Z") and is_date_only(text[:-1]):
-        date = parse_iso_utc(text[:-1])
-        if date is None:
-            return None
-        return int(any((first is None or first <= date.replace(hour=23, minute=59, second=59, microsecond=999999))
-                       and (last is None or last >= date) for first, last in _wall_windows(windows)))
-    clock = parse_iso_utc(text)
+    day = indexed_day(text) if isinstance(text, str) else None
+    clock = parse_iso_utc(day[0] + "T00:00:00" + ("Z" if day[1] == "UTC" else day[1])) if day else parse_iso_utc(text)
     if clock is None:
         return None
-    day_only = is_date_only(text)
-    answers = {clock_in_window(clock, first, last, day_only=day_only) for first, last in _wall_windows(windows)}
+    answers = {
+        clock_in_window(clock, first, last, day_only=bool(day), known_zone=bool(day and day[1]))
+        for first, last in _wall_windows(windows)
+    }
     return 1 if True in answers else None if None in answers else 0
 
 

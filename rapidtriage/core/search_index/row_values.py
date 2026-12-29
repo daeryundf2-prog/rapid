@@ -120,14 +120,32 @@ class DocTime(NamedTuple):
     wall: str = ""
 
 
+def indexed_day(text: str) -> tuple[str, str] | None:
+    """Decode the index's date and optional offset, including the UTC marker on existing rows."""
+    if len(text) > 16:
+        return None
+    day = text[:10] if text[4:5] == "-" else text[:8]
+    if not is_date_only(day):
+        return None
+    suffix = text[len(day):]
+    if suffix and iso_offset_seconds(suffix) is None:
+        return None
+    return dt.date.fromisoformat(day).isoformat(), ("UTC" if suffix == "Z" else suffix)
+
+
 def doc_time(value: object, zone: str | None, label: str, labels: tuple[str, ...] = (), *, day_only: bool = False) -> DocTime | None:
     """The indexed time of ``value``; offset-free text in an undetermined ``zone`` and a day without a
     time of day stay as written: a time condition holds only where every zone puts them inside (``sx_wall``)."""
     if day_only or is_date_only(value):
-        day = str(value).strip()[:10]
-        if zone == "UTC" or str(value).endswith(("Z", "+00:00")):
+        text = str(value).strip()
+        day = text[:10]
+        if len(day) == 8 and is_date_only(day):
+            day = dt.date.fromisoformat(day).isoformat()
+        explicit = re.search(r"(Z|[+-]\d{2}:?\d{2})$", text[10:])
+        offset = explicit[1] if explicit else zone
+        if offset in ("UTC", "Z", "+00:00", "-00:00"):
             return DocTime(None, label, labels, day + "Z")
-        return DocTime(None, label, labels, day)
+        return DocTime(None, label, labels, day + (offset if offset and iso_offset_seconds(offset) is not None else ""))
     if zone and zone.startswith(("+", "-")) and is_undetermined_time(value, "local-unknown"):
         if iso_offset_seconds(zone) is None:
             return DocTime(None, label, labels, str(value).strip())

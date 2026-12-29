@@ -4,6 +4,7 @@
 
 ### Fixed
 - Artifact lists and workbooks keep the original row when a failed rerun replaced its file listing.
+- Recorded dates keep their original day and offset. Search, filters and timeline exports separate partial overlaps from confirmed matches.
 
 ## 0.2.2
 

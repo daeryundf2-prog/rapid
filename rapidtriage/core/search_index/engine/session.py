@@ -104,12 +104,12 @@ class SearchIndex:
     def __exit__(self, *_exc: object) -> None:
         self.close()
 
-    def warn_undecided_times(self, ctx: CompileContext) -> None:
+    def warn_undecided_times(self, ctx: CompileContext) -> bool:
         """Name the indexed times whose unknown zone decides about the asked range (whatever else is asked).
 
         Called with the result at hand: the count has its own short budget and takes nothing from the search."""
         if not ctx.undecided_windows or self.budget.cancelled:
-            return
+            return False
         search, self.budget = self.budget, Budget(UNDECIDED_COUNT_SECONDS, self.budget.cancel_event)
         try:
             sql, params = undecided_count_sql(ctx.undecided_windows, UNDECIDED_COUNT_MAX + 1)
@@ -118,7 +118,7 @@ class SearchIndex:
             if not self.budget.expired():
                 raise
             ctx.warn("시간대를 알 수 없는 현지 시각과 날짜만 있는 기록이 이 시간 범위 안인지 판정할 수 없어 결과에서 빠졌을 수 있습니다(많아서 세지 못함)")
-            return
+            return True
         finally:
             self.budget = search
         if count:
@@ -127,6 +127,7 @@ class SearchIndex:
                 f"시간대를 알 수 없는 현지 시각과 날짜만 있는 기록 {number} 이 시간 범위 안인지 판정할 수 없어 결과에서 빠집니다"
                 "(다른 검색 조건은 따지지 않은 수)"
             )
+        return bool(count)
 
     def grace(self) -> None:
         """After a budget cut: a short grace budget to page/aggregate what was found (not after a disconnect)."""

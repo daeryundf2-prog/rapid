@@ -199,7 +199,7 @@ def _artifact_events(
                 event_details["source_timezone"] = source_timezone
             if timezone in LOCAL_TIMEZONE_LABELS and not declared_timezone:
                 event_details["timezone_declared"] = False
-            elif timezone not in LOCAL_TIMEZONE_LABELS:
+            elif not date_only and timezone not in LOCAL_TIMEZONE_LABELS:
                 # Exact UTC instant as decimal 100 ns ticks (a string: JSON
                 # readers that use doubles would round an 18-digit integer).
                 ticks = event_timestamp_utc_ticks(timestamp)[0]
