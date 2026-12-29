@@ -92,6 +92,7 @@ PROVENANCE_SUBTREE_SUFFIXES: tuple[str, ...] = (
     "_locator",
     "_trusted_diffs",
     "_trusted_diff",
+    "_uplift_evidence",
 )
 PROVENANCE_LEAF_KEYS: frozenset[str] = frozenset(
     {

@@ -446,6 +446,7 @@ class IndicatorPayloadHeadTests(unittest.TestCase):
             ("domain", "evil.example"): ["/artifacts/0/details/message"],
         }
         for build in ("fedcba98" * 8, "76543210" * 8, message):
+            row["details"]["chat_app_commercial_uplift_evidence"] = {"source_refs": [build]}
             payload = {
                 "command": "artifacts",
                 "stage_reuse": {"options": build, "evidence_identity": build},
