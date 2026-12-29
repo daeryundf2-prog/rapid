@@ -224,6 +224,20 @@ class ServerFilterApiTests(unittest.TestCase):
                 with self.subTest(collection=collection, text=text):
                     self.assertEqual(row_matches_text(row, parse_text_query(text) or (), collection=collection), expected)
 
+    def test_quick_filter_finds_a_mail_by_its_title_and_by_an_attachment_that_was_not_read(self) -> None:
+        mail = {
+            "path": "C:/메일/보관.pst::item-0x134", "kind": "pst", "item_kind": "message", "title": "이사회안건", "preview": "본문 테스트",
+            "matched": True, "attachments_not_indexed": [{"name": "특별예산.pdf", "status": "unsupported"}],
+        }
+        hit = {key: value for key, value in mail.items() if key != "attachments_not_indexed"}
+        payload = {"candidates": [{"path": "C:/다른.pdf", "kind": "pdf", "matched": False}, mail], "results": [hit]}
+        (self.run_dir / "rapidtriage-docs.json").write_text(json.dumps(payload), encoding="utf-8")
+        for text, found in (("이사회안건", 1), ("이사회안건 본문", 1), ("특별예산", 1), ("unsupported", 0), ("없는말", 0)):
+            for view in ({"all": 1, "order": "documents-first"}, {}):
+                with self.subTest(text=text, view=view):
+                    page = self.client.get(f"{self.url}/docs", params={**view, "q": text}).json()
+                    self.assertEqual(page["matched"], found)
+
     def test_equivalent_extensions_keep_both_original_paths(self) -> None:
         import unicodedata
 

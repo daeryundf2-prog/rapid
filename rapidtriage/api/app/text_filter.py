@@ -178,8 +178,13 @@ def _row_haystack(row: Mapping[str, object], collection: str) -> str:
             for val in details.values():
                 _append_scalarish(parts, val)
     elif collection == "docs":
-        for key in ("path", "kind", "matched_keywords", "preview", "text_status", "text_reason"):
+        for key in ("path", "title", "kind", "matched_keywords", "preview", "text_status", "text_reason"):
             _append_scalarish(parts, row.get(key))
+        omitted = row.get("attachments_not_indexed")
+        if isinstance(omitted, list):
+            for attachment in omitted:
+                if isinstance(attachment, Mapping):
+                    _append_scalarish(parts, attachment.get("name"))
     elif collection == "indicators":
         for key in ("value", "type", "classification", "risk_flags"):
             _append_scalarish(parts, row.get(key))
