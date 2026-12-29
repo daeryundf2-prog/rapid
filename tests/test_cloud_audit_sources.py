@@ -186,3 +186,19 @@ class CollectionTests(unittest.TestCase):
             [("Update user", self.ip, "u@example.test")] * 2,
         )
         self.assertTrue(all(r["timestamp"] for r in rows))
+
+    def test_inner_audit_fields(self):
+        outer = dict(
+            CreationDate=self.audit["CreationTime"],
+            UserIds="u",
+            Operations="FileAccessed",
+            AuditData=json.dumps(self.audit),
+        )
+        self.export_csv(outer)
+        (row,) = self.collect()
+        self.assertEqual(
+            (row["ip_address"], row["object_id"], row["actor"]), (self.ip, "/demo", "u")
+        )
+        self.export_csv(dict(outer, ClientIP="192.0.2.1", ObjectId="/other"))
+        (row,) = self.collect()
+        self.assertEqual((row["ip_address"], row["object_id"]), ("192.0.2.1", "/other"))
