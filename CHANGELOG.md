@@ -3623,6 +3623,7 @@
 - Measure complete message text before applying the preview cap and report truncation.
 - Count all device tables and prioritize supported tables when the inspection cap is reached.
 - Keep named files and contact cards separate from the multimedia message body.
+- Map backup manifest columns by ASCII case-insensitive name.
 
 ### Added
 

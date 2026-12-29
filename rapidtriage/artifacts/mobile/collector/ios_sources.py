@@ -58,13 +58,14 @@ def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
         # Private working copy: evidence is never opened in place (no -wal/-shm).
         with open_sqlite_snapshot(path, provenance=snapshot_provenance, database_copy=database_copy) as connection:
             validation["opened_readonly"] = True
-            columns = sqlite_columns(connection, "Files")
+            columns = {name.lower() for name in sqlite_columns(connection, "Files") if name.isascii()}
             validation["files_table_present"] = bool(columns)
-            validation["file_mapping_columns_present"] = {"fileID", "domain", "relativePath"}.issubset(columns)
+            validation["file_mapping_columns_present"] = {"fileid", "domain", "relativepath"}.issubset(columns)
             if columns:
-                selected = [name for name in ("fileID", "domain", "relativePath", "flags") if name in columns]
+                selected = [name for name in ("fileID", "domain", "relativePath", "flags") if name.lower() in columns]
                 if selected:
-                    query = f"SELECT {', '.join(selected)} FROM Files LIMIT ?"
+                    fields = ", ".join(f"{name} AS {name}" for name in selected)
+                    query = f"SELECT {fields} FROM Files LIMIT ?"
                     for index, row in enumerate(connection.execute(query, (MAX_IOS_BACKUP_FILES,))):
                         row_dict = {key: row[key] for key in selected}
                         manifest_rows.append(row_dict)
