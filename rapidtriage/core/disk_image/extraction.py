@@ -49,6 +49,7 @@ from ..e01.gap_stage import (
 )
 from ..e01.native_extraction import native_start_sector
 from ..e01.partitions import selected_partition_bytes
+from ..e01.segments import image_part_signature
 from ..e01.stage_folder import (
     claim_extraction_folder,
     earlier_output,
@@ -241,14 +242,7 @@ class DiskImageExtractionResult:
 
 
 def raw_image_source_signature(image_paths: Sequence[Path], source_state: str = "") -> dict[str, object]:
-    """Path, size and time of the image files, and the state of the evidence (:mod:`..evidence_state`) when a run names it."""
-    parts: list[dict[str, object]] = [
-        {
-            "path": str(path), "size": path.stat().st_size, "mtime_ns": path.stat().st_mtime_ns,
-            **({"evidence_state": source_state} if source_state else {}),
-        }
-        for path in image_paths
-    ]
+    parts = [image_part_signature(path, source_state) for path in image_paths]
     checked = raw_image_parts(image_paths)
     if checked.problem or checked.doubt:
         # WHY: versions without this mark joined what was left of an incomplete set of evidence parts; their copies are not reused.
@@ -282,6 +276,7 @@ def claim_raw_extraction_folder(
     former_path: Path | None = None,
     image_paths: Sequence[Path] = (),
     source_state: str = "",
+    signature: Mapping[str, object] | None = None,
 ) -> list[str]:
     """:func:`claim_extraction_folder` for the image that ``signed_paths`` identify.
 
@@ -297,7 +292,7 @@ def claim_raw_extraction_folder(
             stage,
             stage / "filesystem",
             checkpoint,
-            raw_image_source_signature(signed_paths, source_state),
+            signature or raw_image_source_signature(signed_paths, source_state),
             other_partition=partition_start_sector is not None and partition_start_sector != (recorded or 0),
             former_path=former_path,
             stale_reason=stale_reason,
@@ -434,7 +429,10 @@ def extract_raw_image_to_directory(
     split_part_warnings = tuple(split_set_profile["warnings"])
     stage = stage_dir.expanduser().resolve()
     signed = tuple(signed_paths or image_paths)
-    set_aside = claim_raw_extraction_folder(stage, signed, partition_start_sector=partition_start_sector, source_state=source_state, image_paths=image_paths)
+    source_signature = raw_image_source_signature(signed, source_state)
+    set_aside = claim_raw_extraction_folder(
+        stage, signed, partition_start_sector=partition_start_sector, signature=source_signature, image_paths=image_paths
+    )
     if set_aside:
         result = extract_raw_image_to_directory(
             image_path, stage_dir, runner=runner, stream_runner=stream_runner, tool_resolver=tool_resolver,
@@ -447,7 +445,6 @@ def extract_raw_image_to_directory(
     extract_dir.mkdir(parents=True, exist_ok=True)
 
     checkpoint_path = stage / RAW_IMAGE_STAGE_STATUS_NAME
-    source_signature = raw_image_source_signature(signed, source_state)
     checkpoint = load_e01_stage_checkpoint(checkpoint_path)
     earlier_sector = int(str(checkpoint.get("partition_start_sector") or 0)) if holds_extracted_files(stage, extract_dir) else None
     resume_ready = raw_image_checkpoint_resume_ready(

@@ -194,6 +194,13 @@ def build_e01_intake_profile(
     return profile
 
 
+def image_part_signature(path: Path, source_state: str) -> dict[str, object]:
+    """Bind extraction to the run's evidence state or, outside a run, the part's actual bytes."""
+    stat = path.stat()
+    identity = {"evidence_state": source_state} if source_state else {"sha256": compute_sha256(path)}
+    return {"path": str(path), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns, **identity}
+
+
 def e01_source_signature(path: Path, source_state: str = "") -> dict[str, object]:
     """Bind a checkpoint to every discovered source segment, not just the selected file, and to the state of the evidence
     (:mod:`..evidence_state`) when a run names it."""
@@ -201,11 +208,9 @@ def e01_source_signature(path: Path, source_state: str = "") -> dict[str, object
     rows: list[dict[str, object]] = []
     for segment in segments:
         try:
-            stat = segment.stat()
-        except OSError:
+            rows.append(image_part_signature(segment, source_state))
+        except FileNotFoundError:
             rows.append({"path": str(segment), "missing": True})
-            continue
-        rows.append({"path": str(segment), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns, **({"evidence_state": source_state} if source_state else {})})
     if ewf_image_parts(segments, max_sections=QUICK_LOOK_SECTIONS).problem:
         # WHY: versions without this mark could put evidence bytes of an incomplete set in the wrong place; their copies are not reused.
         rows[0]["incomplete_set"] = True
