@@ -29,6 +29,7 @@ from ._shared import (
 )
 from ._walk import iter_evidence_paths, sorted_evidence_files
 from .fsevents import decode_fsevents
+from .linux import SHELL_HISTORY_NAMES
 from .macos_history import (
     collect_crontabs,
     collect_install_history,
@@ -67,6 +68,23 @@ QUARANTINE_DB = ("Library", "Preferences", "com.apple.LaunchServices.QuarantineE
 LAUNCH_AGENT_DIRS = (
     ("Library", "LaunchAgents"),
     ("Library", "LaunchDaemons"),
+)
+# WHY: evidence identity: these places exist only on a system volume, and the ones below only in the home of a user.
+SYSTEM_FOLDERS = (
+    ("System", "Library"),
+    ("private", "etc"),
+    ("private", "var"),
+    ("Library", "LaunchDaemons"),
+    ("Library", "Receipts", "InstallHistory.plist"),
+    ("Library", "Extensions"),
+    ("Library", "Preferences", "SystemConfiguration"),
+)
+HOME_FILES = (
+    SAFARI_HISTORY,
+    QUARANTINE_DB,
+    FIREFOX_PROFILE_ROOT,
+    *(parts for _browser, parts in CHROMIUM_BROWSER_ROOTS),
+    *((name,) for name in (*SHELL_HISTORY_NAMES, ".bash_sessions", ".zsh_sessions")),
 )
 LAUNCH_START_KEYS = (
     "RunAtLoad",
@@ -137,9 +155,10 @@ class MacOsSystemArtifactsProvider:
         volumes = [volume for volume in roots if looks_like_macos_evidence(volume)]
         for volume in volumes:
             # WHY: only the evidence root can be an extracted home; the folder name of a collection is no user.
-            extracted_home = volume == root and not (volume / "Users").is_dir() and not system_volume(volume)
-            yield from self.collect_volume(volume, extracted_home=extracted_home)
-        if volumes or any((volume / ".fseventsd").is_dir() for volume in roots):
+            alone = volume == root and not (volume / "Users").is_dir()
+            system = not alone or has_any(volume, SYSTEM_FOLDERS)
+            yield from self.collect_volume(volume, extracted_home=alone and (not system or has_any(volume, HOME_FILES)), system=system)
+        if volumes or any(has_any(volume, ((".fseventsd",), (".Spotlight-V100",))) for volume in roots):
             yield from isolated_system_rows(root, "native-inventory", lambda: collect_macos_native_inventory(root))
         if volumes:
             yield from isolated_system_rows(
@@ -147,14 +166,15 @@ class MacOsSystemArtifactsProvider:
                 lambda: collect_ai_service_export_artifacts(root, provider=self.name, parser_version=PARSER_VERSION),
             )
 
-    def collect_volume(self, volume: Path, *, extracted_home: bool) -> Iterable[ArtifactRecord]:
+    def collect_volume(self, volume: Path, *, extracted_home: bool, system: bool) -> Iterable[ArtifactRecord]:
+        shared = extracted_home and system
         yield from collect_homes(
             self.name,
             volume / "Users",
             lambda: macos_home_candidates(volume, extracted_home=extracted_home),
-            collect_macos_home,
+            lambda home: collect_macos_home(home, shared_library=shared),
         )
-        if not extracted_home:
+        if system:
             system_tcc = volume.joinpath(*SYSTEM_TCC_DB)
             yield from isolated_system_rows(volume, "tcc", lambda: collect_tcc_permissions(system_tcc, owner="system", scope="system"))
             yield from isolated_system_rows(volume, "launch-agents", lambda: collect_system_launch_agents(volume))
@@ -179,12 +199,12 @@ def isolated_system_rows(
     )
 
 
-def system_volume(root: Path) -> bool:
-    return any(root.joinpath(*parts).is_dir() for parts in (("System", "Library"), ("private", "var", "db"), ("Library", "LaunchDaemons")))
+def has_any(root: Path, places: Iterable[tuple[str, ...]]) -> bool:
+    return any(root.joinpath(*parts).exists() for parts in places)
 
 
 def looks_like_macos_evidence(root: Path) -> bool:
-    if system_volume(root):
+    if any(root.joinpath(*parts).is_dir() for parts in (("System", "Library"), ("private", "var", "db"), ("Library", "LaunchDaemons"))):
         return True
     return any(_has_library(candidate) for candidate in macos_home_candidates(root))
 
@@ -206,7 +226,8 @@ def macos_home_candidates(root: Path, *, extracted_home: bool = True) -> list[Pa
     return [root] if extracted_home and (root / "Library").is_dir() else []
 
 
-def collect_macos_home(user_root: Path) -> Iterable[ArtifactRecord]:
+def collect_macos_home(user_root: Path, *, shared_library: bool = False) -> Iterable[ArtifactRecord]:
+    """Rows of one home; ``shared_library`` when its ``Library`` is that of the system too, whose rows own TCC and launchd."""
     yield user_profile_record(user_root)
     user_tcc = user_root.joinpath(*USER_TCC_DB)
     for collector, collect in (
@@ -217,6 +238,8 @@ def collect_macos_home(user_root: Path) -> Iterable[ArtifactRecord]:
         ("shell-history", lambda: collect_shell_histories(user_root, MacOsSystemArtifactsProvider.name)),
         ("login-items", lambda: collect_user_login_items(user_root, MacOsSystemArtifactsProvider.name)),
     ):
+        if shared_library and collector in {"tcc", "launch-agents"}:
+            continue
         yield from isolated_rows(
             MacOsSystemArtifactsProvider.name,
             user_root,
@@ -762,7 +785,19 @@ def collect_macos_native_inventory(root: Path) -> Iterable[ArtifactRecord]:
         if target is None:
             continue
         artifact_type, parser_name = target
-        yield build_macos_native_record(root, path, artifact_type=artifact_type, parser_name=parser_name)
+        record = build_macos_native_record(root, path, artifact_type=artifact_type, parser_name=parser_name)
+        yield record
+        # WHY: evidence completeness: a volume may hold nothing but this folder, and a row without events does not say that
+        # its log could not be read. The logs are named by their last event in hexadecimal digits.
+        if record.artifact_type == "macos-fsevents-file" and re.fullmatch(r"[0-9a-fA-F]+", path.name):
+            if record.details.get("fsevents_status") != "parsed" and not record.details.get("fsevents_record_count"):
+                yield failed_source_record(
+                    MacOsSystemArtifactsProvider.name,
+                    path.resolve(),
+                    f"FSEvents 기록 {path.name}에서 변경 기록을 하나도 읽지 못했습니다. 파일이 손상됐는지 원본에서 확인하세요.",
+                    reason="fsevents-unreadable",
+                    source_hashes=record.details["source_hashes"],
+                )
     for snapshot_path in iter_apfs_snapshot_hints(root):
         yield build_apfs_snapshot_hint(root, snapshot_path)
 

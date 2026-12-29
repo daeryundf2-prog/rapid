@@ -100,3 +100,22 @@ class MacVolumeTests(TemporaryRoot):
                 self.quarantine(data, origin)
                 (download,) = self.summary()["downloads"]
                 self.assertEqual((download["source_url"], download["tab_url"]), (data or "", origin))
+
+    def test_home_files_beside_system_folders(self):
+        self.write("private/var/db/x", "")
+        self.write(".zsh_history", "id")
+        self.write("Library/LaunchAgents/a.plist", plistlib.dumps(dict(Label="demo", Program="/bin/date")))
+        rows = self.collect()
+        self.assertEqual([r["command"] for r in rows if "command" in r], ["id"])
+        self.assertEqual([r["owner"] for r in rows if "owner" in r], ["system"])
+
+    def test_system_library_without_system_folder(self):
+        self.write("Library/LaunchAgents/a.plist", plistlib.dumps(dict(Label="demo", Program="/bin/date")))
+        self.write("Library/Preferences/SystemConfiguration/preferences.plist", plistlib.dumps({}))
+        self.assertEqual([r["owner"] for r in self.collect() if "owner" in r], ["system"])
+
+    def test_unreadable_event_log_is_named(self):
+        self.write(".fseventsd/000000000000000c", "x" * 50)
+        self.write(".fseventsd/fseventsd-uuid", "6F0E3A5C-0000-4000-8000-000000000000")
+        reasons = [r["reason"] for r in self.collect() if "reason" in r]
+        self.assertEqual(reasons, ["fsevents-unreadable"])
