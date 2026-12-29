@@ -82,11 +82,14 @@ def _text(raw: bytes, joliet: bool) -> str:
     return raw.decode("ascii", errors="replace").rstrip(" \x00")
 
 
-def _name(identifier: str) -> str:
+def file_name(raw: bytes, joliet: bool) -> str:
+    """The name of a file without its version number; a ``;`` that no number follows belongs to the name."""
+    identifier = _text(raw, joliet)
     base, _, version = identifier.rpartition(";")
-    if base and version.isascii() and version.isdecimal() and 1 <= int(version) <= 32767:
+    if base and version.isascii() and version.isdecimal() and int(version) <= 32767:
         return base.removesuffix(".")
-    return identifier
+    # WHY: ISO 9660 7.5.1: a name of the primary tree has its "." even without an extension.
+    return identifier if joliet else identifier.removesuffix(".")
 
 
 def _records(data: bytes) -> tuple[list[tuple[int, int, int, str | None, bytes]], bool]:
@@ -212,7 +215,7 @@ def list_iso(path: Path, *, check_cancel: Callable[[], None] | None = None) -> d
                     continue
                 open_sections = None
                 identifier = _text(raw_name, is_joliet)
-                name = identifier if flags & 0x02 else _name(identifier)
+                name = identifier if flags & 0x02 else file_name(raw_name, is_joliet)
                 full = f"{parent}/{name}" if parent else name
                 is_dir = bool(flags & 0x02)
                 if len(entries) >= MAX_ENTRIES:

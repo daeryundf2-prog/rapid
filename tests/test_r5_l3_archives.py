@@ -302,6 +302,14 @@ class IsoTests(unittest.TestCase):
         self.assertEqual([e["identifier"] for e in entries], names)
         self.assertEqual([e["name"] for e in entries], [*names[:2], "목록;서식.pdf"])
 
+    def test_the_dot_of_a_primary_name_without_extension_is_dropped(self) -> None:
+        image = bytearray(iso_image(joliet=False))
+        records = b"".join(dir_record(name, 30, 5, directory=False) for name in (b"README.", b"NOTES.;1", b"A;B"))
+        image[20 * 2048 + 68 : 21 * 2048] = records.ljust(2048 - 68, bytes(1))
+        path = self.base / "dots.iso"
+        path.write_bytes(image)
+        self.assertEqual([e["name"] for e in list_iso(path)["entries"]], ["README", "NOTES", "A;B"])
+
     def test_primary_only_and_udf_only(self) -> None:
         path = self.base / "plain.iso"
         path.write_bytes(iso_image(joliet=False))
