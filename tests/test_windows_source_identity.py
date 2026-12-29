@@ -114,6 +114,19 @@ class SourceIdentityTests(unittest.TestCase):
             3,
         )
 
+    def test_jump_extensions(self):
+        link = shortcut("a.txt")
+        for folder, content in [
+            ("AutomaticDestinations", automatic(link, r"C:\Docs\a.txt")),
+            ("CustomDestinations", link),
+        ]:
+            directory = self.recent / folder
+            directory.mkdir(parents=True)
+            ext = folder[0].lower() + folder[1:] + "-ms"
+            for n, case in enumerate([ext, ext.lower(), ext.upper()]):
+                (directory / f"{n:016x}.{case}").write_bytes(content)
+        self.assertEqual(len(self.recent_rows("jumplist-entry")), 6)
+
     def recycle(
         self,
         raw,

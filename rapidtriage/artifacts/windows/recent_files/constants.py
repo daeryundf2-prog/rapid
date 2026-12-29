@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 RECENT_ROOT = ("AppData", "Roaming", "Microsoft", "Windows", "Recent")
-PARSER_VERSION = "windows-recent-files-v14"
+PARSER_VERSION = "windows-recent-files-v15"
 MAX_JUMPLIST_INLINE_DESTINATIONS = 256
 MAX_OLE_STREAMS = 128
 MAX_OLE_STREAM_BYTES = 8 * 1024 * 1024
@@ -70,9 +70,9 @@ JUMPLIST_CAPABILITIES = {
 # WHY: evidence from Office has names like "report.docx.LNK", and a glob tells upper from lower case on every system but Windows.
 SHORTCUT_PATTERN = "*.[lL][nN][kK]"
 RECENT_PATTERNS: tuple[tuple[str, str, Sequence[str]], ...] = (
-    ("recent-shortcut", SHORTCUT_PATTERN, ()),
-    ("jumplist-automatic", "*.automaticDestinations-ms", ("AutomaticDestinations",)),
-    ("jumplist-custom", "*.customDestinations-ms", ("CustomDestinations",)),
+    ("recent-shortcut", ".lnk", ()),
+    ("jumplist-automatic", ".automaticdestinations-ms", ("AutomaticDestinations",)),
+    ("jumplist-custom", ".customdestinations-ms", ("CustomDestinations",)),
 )
 LNK_HEADER_SIZE = 0x4C
 LNK_CLSID = bytes.fromhex("0114020000000000c000000000000046")

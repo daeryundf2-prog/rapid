@@ -3597,6 +3597,7 @@
   instead of cutting the JSON, which lost every field of the hit (kind, original path, attachments).
 - Logon sessions keep account domains, SIDs and logon IDs distinct and isolate recovered events.
 - Windows registry export readers discover every capitalization of .reg.
+- Recent folders recognize Jump List extensions regardless of case.
 
 ### Added
 

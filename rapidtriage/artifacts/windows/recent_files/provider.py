@@ -70,12 +70,12 @@ class WindowsRecentFilesProvider:
     def _collect_recent_folder(self, user_root: Path, recent_root: Path) -> Iterable[ArtifactRecord]:
         if not recent_root.is_dir():
             return
-        for artifact_type, pattern, extra_parts in RECENT_PATTERNS:
+        for artifact_type, suffix, extra_parts in RECENT_PATTERNS:
             scan_root = recent_root.joinpath(*extra_parts)
             if not scan_root.is_dir():
                 continue
-            for candidate in sorted(scan_root.glob(pattern), key=lambda item: item.name.lower()):
-                if candidate.is_file():
+            for candidate in sorted(scan_root.iterdir(), key=lambda item: item.name.lower()):
+                if candidate.name.lower().endswith(suffix) and candidate.is_file():
                     yield from self._records_for(candidate, artifact_type, user_root, "recent")
 
     def _collect_all_users_start_menu(self, start_menu: Path) -> Iterable[ArtifactRecord]:
