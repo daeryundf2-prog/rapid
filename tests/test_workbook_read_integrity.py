@@ -3,6 +3,10 @@ from zipfile import ZipFile
 
 import pytest
 
+from rapidtriage.core.artifact_export import (
+    ArtifactTypeSource,
+    build_artifact_export_workbook,
+)
 from rapidtriage.core.docs import extract_document_text, run_docs_search
 from rapidtriage.core.docs.extraction import extract_redacted_text
 
@@ -74,3 +78,19 @@ def test_missing_shared_values_report_cells_and_keep_formula(tmp_path: Path, tab
     assert all(text in result.text for text in ("TAIL", "SECOND", "=F()"))
     for value in (result.reason, extract_redacted_text(path, "xlsx", include_layout=True)[0]):
         assert all(text in value for text in ("Top", "2개", "A1", "'7'", "C1", "'-1'"))
+
+
+def test_exported_cell_literals_round_trip(tmp_path: Path) -> None:
+    path = tmp_path / "book.xlsx"
+    rows = [{"name": value} for value in ("A\rB", "_x0041_", "_x005F_")]
+    build_artifact_export_workbook(path, cover={}, type_sources=[ArtifactTypeSource("file", iter(rows), len(rows), [("name", "name")])])
+    preview = extract_redacted_text(path, "xlsx", include_layout=True)[0]
+    assert "A\rB" in preview and "_x0041_" in preview and "_x005F_" in preview
+
+
+def test_xstring_decoding_respects_run_boundaries(tmp_path: Path) -> None:
+    path = tmp_path / "book.xlsx"
+    workbook(path, '<c r="A1" t="s"><v>0</v></c>')
+    with ZipFile(path, "a") as archive:
+        archive.writestr("xl/sharedStrings.xml", "<sst><si><r><t>_x0041__x005F_x0042_</t></r><r><t>_x00</t></r><r><t>43_</t></r></si></sst>")
+    assert "A_x0042__x0043_" in extract_document_text(path, "xlsx").text

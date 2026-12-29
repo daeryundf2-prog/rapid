@@ -3607,6 +3607,7 @@
 - Whitespace-only contact fields give way to other name, phone and mail fields.
 - A date-only Timestamp yields to a more precise Date or Time for the same mobile event.
 - Workbook previews and search metadata identify missing sheet targets and count unresolved shared string cells.
+- Excel cell previews restore carriage returns and literal escape sequences from exported workbooks.
 
 ### Added
 

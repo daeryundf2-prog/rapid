@@ -372,6 +372,19 @@ def _docx_field_instructions(root: ET.Element) -> Iterator[str]:
         yield "".join(parts)
 
 
+_XSTRING = re.compile(r"_x([0-9A-Fa-f]{4})_")
+
+
+def _xlsx_string(text: str) -> str:
+    # WHY: ECMA-376 ST_Xstring escapes a literal underscore as _x005F_. The result is evidence, never another escape.
+    if "_x" not in text:
+        return text
+    decoded = _XSTRING.sub(lambda match: chr(int(match[1], 16)), text)
+    if re.search("[\\ud800-\\udfff]", decoded):
+        decoded = decoded.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "backslashreplace")
+    return decoded
+
+
 def _xlsx_nodes(node: ET.Element | None) -> tuple[str, ...]:
     """Base or formatted cell text, one string per text run; phonetic runs are annotations, not the value."""
     if node is None:
@@ -383,11 +396,11 @@ def _xlsx_nodes(node: ET.Element | None) -> tuple[str, ...]:
                 pieces.append(child.text or "")
             case "r":
                 pieces.append(child.findtext("{*}t") or "")
-    return tuple(pieces) or ("",)
+    return tuple(map(_xlsx_string, pieces)) or ("",)
 
 
 def _xlsx_phonetics(node: ET.Element) -> list[str]:
-    return [text for item in node.iterfind(".//{*}rPh/{*}t") if (text := (item.text or "").strip())]
+    return [text for item in node.iterfind(".//{*}rPh/{*}t") if (text := _xlsx_string(item.text or "").strip())]
 
 
 class _XlsxCell(NamedTuple):
@@ -427,6 +440,9 @@ def _xlsx_rows(
                             address = cell.get("r", "?")
                             book.warnings.append(f"{heading[:250]} {address[:40]}: 공유 문자열 참조 {value[:80]!r}")
                         value, nodes = "", ()
+                case "str":
+                    value = _xlsx_string(value)
+                    nodes = (value,)
                 case "inlineStr":
                     nodes = _xlsx_nodes(cell.find("{*}is"))
                     value = "".join(nodes)
