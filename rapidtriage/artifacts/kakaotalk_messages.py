@@ -67,7 +67,7 @@ from ..core.source_reader.sqlite_tables import sqlite_table_rowid_name
 from ..core.submission import compute_hashes
 from ._shared import JSON_READ_ERRORS, read_numbers
 from ._walk import iter_evidence_paths
-from ._written_time import ZONE_UNRECORDED, read_time
+from ._written_time import DATE_ONLY_STATUS, ZONE_UNRECORDED, read_time
 
 PARSER_VERSION = "kakaotalk-windows-messages-v6"
 PROVIDER_NAME = "kakaotalk-windows-correlation"
@@ -129,6 +129,7 @@ TABLE_HINTS = ("chatlogs", "chat_logs", "chatlog", "messages", "message")
 COPY_TABLE = re.compile(r"bak|backup|copy|pinned|starred|bookmark")
 SUMMARY_TABLE = re.compile(r"draft|search|fts|notice|rooms?$")
 MESSAGE_IDENTITY = ("chat", "id", "author", "time", "text")
+MESSAGE_CONTENT = ("chat", "author", "text")
 COLUMN_HINTS: dict[str, tuple[str, ...]] = {
     "id": ("logid", "log_id", "msgid", "msg_id", "id", "_id"),
     "chat": ("chatid", "chat_id", "roomid", "room_id"),
@@ -520,22 +521,27 @@ def epoch_to_iso(value: object) -> str:
         return ""
 
 
+def _identity(message: Mapping[str, object], keys: Sequence[str]) -> tuple[str, ...]:
+    values = tuple(str(message.get(key)) for key in keys)
+    return values if all(message.get(key) not in (None, "", b"") for key in keys) else ()
+
+
 def read_chat_messages(sqlite_path: Path, *, remaining_rows: int) -> tuple[list[dict[str, object]], bool]:
     connection = sqlite3.connect(f"{sqlite_path.resolve().as_uri()}?mode=ro&immutable=1", uri=True)
     try:
         messages: list[dict[str, object]] = []
         damage: sqlite3.DatabaseError | None = None
         unread = False
-        originals: dict[tuple[object, ...], dict[str, object]] = {}
+        originals: dict[tuple[str, ...], list[dict[str, object]]] = {}
         indexed = 0
         for table, columns, role in message_tables(connection):
             if messages and role == "fallback":
                 break
             if role == "copy":
                 for original in messages[indexed:]:
-                    identity = tuple(original.get(key) for key in MESSAGE_IDENTITY)
-                    if all(value not in (None, "", b"") for value in identity):
-                        originals.setdefault(identity, original)
+                    for keys in (MESSAGE_IDENTITY, MESSAGE_CONTENT):
+                        if identity := _identity(original, keys):
+                            originals.setdefault(identity, []).append(original)
                 indexed = len(messages)
             if not columns:
                 unread = True
@@ -561,12 +567,15 @@ def read_chat_messages(sqlite_path: Path, *, remaining_rows: int) -> tuple[list[
                     fields_by_role = {role: record.get(column) for role, column in mapping.items() if column}
                     if mapping["deleted"].lower() in {"deletedat", "deleted_at"}:
                         value = fields_by_role.get("deleted")
-                        if epoch_to_iso(value) or (isinstance(value, str) and read_time(value.strip())[1] == ZONE_UNRECORDED):
+                        if epoch_to_iso(value) or (isinstance(value, str) and read_time(value.strip())[1] in {ZONE_UNRECORDED, DATE_ONLY_STATUS}):
                             fields_by_role["deleted_at_raw"] = value
                             fields_by_role["deleted"] = True
                     if role == "copy":
-                        identity = tuple(fields_by_role.get(key) for key in MESSAGE_IDENTITY)
-                        original = originals.get(identity)
+                        found = originals.get(_identity(fields_by_role, MESSAGE_IDENTITY))
+                        if not found and mapping["id"].lower() in {"id", "_id"}:
+                            # WHY: schema: a list of bookmarks can number and date its own entries; what it repeats is then known by its content.
+                            found = originals.get(_identity(fields_by_role, MESSAGE_CONTENT))
+                        original = found[0] if found and len(found) == 1 else None
                         if original and all(fields_by_role.get(key) in (None, original.get(key)) for key in ("type", "deleted", "attachment")):
                             sources = original.setdefault("copy_sources", [])
                             if isinstance(sources, list):

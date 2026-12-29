@@ -77,12 +77,23 @@ class ChatTableTests(unittest.TestCase):
                          [("1", "body"), ("2", "body"), ("3", "different"), ("2", "edited")])
         self.assertEqual([s["source_table"] for s in rows[0]["copy_sources"]], list(tables))
 
+    def test_copies_with_other_types_or_their_own_numbers(self):
+        log = ("CREATE TABLE chatLogs(logId INTEGER PRIMARY KEY,chatId,authorId,sendAt,message);"
+               "INSERT INTO chatLogs VALUES(41,77,8,1700000000,'body'),(42,77,8,1700000001,'twice'),(43,77,8,1700000002,'twice');")
+        rows = self.read(log + "CREATE TABLE pinned_messages(log_id TEXT,chat_id TEXT,author_id TEXT,send_at TEXT,message);"
+                         "INSERT INTO pinned_messages VALUES('41','77','8','1700000000','body');")
+        self.assertEqual((len(rows), len(rows[0]["copy_sources"])), (3, 1))
+        rows = self.read(log + "CREATE TABLE bookmarks(id INTEGER PRIMARY KEY,chat_id,user_id,created_at,message);"
+                         "INSERT INTO bookmarks VALUES(1,77,8,1700500000,'body'),(2,77,8,1700500000,'twice'),(3,77,8,1700500000,'lost');")
+        self.assertEqual([r["message_text"] for r in rows], ["body", "twice", "twice", "twice", "lost"])
+        self.assertEqual(len(rows[0]["copy_sources"]), 1)
+
     def test_local_deletion_clock(self):
         from rapidtriage.core.triage_rules.base import FlagContext, RowView
         from rapidtriage.core.triage_rules.messenger import DeletedRecovered
 
         for column, value, deleted in (
-            ("deleted_at", "2025-04-17 09:30:00", True), ("deletedAt", "2025-04-17T09:30", True),
+            ("deleted_at", "2025-04-17 09:30:00", True), ("deletedAt", "2025-04-17T09:30", True), ("deleted_at", "2025-04-17", True),
             ("deleted_at", "2025-02-30 09:30:00", False), ("deleted", "2025-04-17 09:30:00", False),
         ):
             with self.subTest(column=column, value=value):
