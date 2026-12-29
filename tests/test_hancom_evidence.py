@@ -73,3 +73,11 @@ class EvidenceTests(unittest.TestCase):
             "Contents/section0.xml": SECTION % "<hp:p><hp:t>평문</hp:t></hp:p>",
             "META-INF/manifest.xml": '<manifest><file-entry full-path="BinData/a.jpg"><encryption-data/></file-entry></manifest>',
         }).text, "평문")
+
+    def test_encrypted_part_names_ignore_case_like_section_names(self):
+        from tests.test_office_binary_text_decoding import hwpx
+
+        self.assertTrue(hwpx({
+            "Contents/section0.xml": "\x01\x02",
+            "META-INF/manifest.xml": '<manifest><file-entry full-path="contents/Section0.xml"><encryption-data/></file-entry></manifest>',
+        }).encrypted)

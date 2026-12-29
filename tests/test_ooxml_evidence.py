@@ -32,11 +32,11 @@ class EvidenceTests(unittest.TestCase):
 
         from rapidtriage.core.docs import extract_document_text
 
-        for kind, source, tag, target in [
-            ("docx", "word/document.xml", "sectPr", "header.xml"),
-            ("pptx", "ppt/presentation.xml", "sldIdLst", "slides/intro.xml"),
+        for kind, source, tag, ref, target in [
+            ("docx", "word/document.xml", "sectPr", "headerReference", "header.xml"),
+            ("docx", "word/document.xml", "sectPr", "footerReference", "footer.xml"),
+            ("pptx", "ppt/presentation.xml", "sldIdLst", "sldId", "slides/intro.xml"),
         ]:
-            ref = "headerReference" if kind == "docx" else "sldId"
             with tempfile.TemporaryDirectory() as d:
                 path = Path(d) / ("sample." + kind)
                 folder, file = source.split("/")

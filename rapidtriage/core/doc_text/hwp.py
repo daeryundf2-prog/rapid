@@ -216,7 +216,7 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
                     for entry in entries.iterfind(".//{*}file-entry"):
                         if entry.find("{*}encryption-data") is not None:
                             path_value = next((v for k, v in entry.attrib.items() if k.rsplit("}", 1)[-1] == "full-path"), "")
-                            encrypted.add(posixpath.normpath(path_value).lstrip("/"))
+                            encrypted.add(posixpath.normpath(path_value).lstrip("/").lower())
                     if not encrypted and entries.find(".//{*}encryption-data") is not None:
                         encrypted.add("")
         numbered = [(int(match[1]), info) for info in archive.infolist()
@@ -250,7 +250,7 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
         texts: list[str] = []
         deletions: list[str] = []
         damaged: list[Exception] = []
-        locked = {info.filename for info in sections if info.filename in encrypted or encrypted.intersection({"", "."})}
+        locked = {info.filename for info in sections if info.filename.lower() in encrypted or encrypted.intersection({"", "."})}
         if locked and all(info.filename in locked for info in sections):
             return finalize("", method="hwpx-zip", encrypted=True, empty_reason="암호화된 HWPX(manifest encryption-data)")
         for info in sections:
@@ -285,7 +285,7 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
                 if line:
                     texts.append(line)
         method = "hwpx-section-xml"
-        if not texts and not deletions and (not sections or len(damaged) == len(sections)) and "Preview/PrvText.txt" in names and "Preview/PrvText.txt" not in encrypted:
+        if not texts and not deletions and (not sections or len(damaged) == len(sections)) and "Preview/PrvText.txt" in names and "preview/prvtext.txt" not in encrypted:
             try:
                 preview = read_zip_member(archive, "Preview/PrvText.txt", max_member_bytes)
             except collection_index.ChangedDuringCollectionError:

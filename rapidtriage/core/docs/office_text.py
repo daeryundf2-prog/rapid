@@ -179,26 +179,29 @@ def _office_layout(
         root = safe_xml_fromstring(archive.read(source))
         body = _docx_text(root)
         rels = "word/_rels/document.xml.rels"
-        if main_parts_only or rels not in members or root.find(".//{*}sectPr/{*}headerReference") is None:
+        margins = {"header": "머리글", "footer": "바닥글"}
+        margins = {margin: label for margin, label in margins.items() if root.find(f".//{{*}}sectPr/{{*}}{margin}Reference") is not None}
+        if main_parts_only or rels not in members or not margins:
             return body
         _check_zip_member_limits(archive, [rels], max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes,
                                  max_member_count=max_member_count)
-        headers = _linked_parts(archive, source, "header", root, members, warnings)
-        _check_zip_member_limits(archive, [source, *headers], max_member_bytes=max_member_bytes,
+        parts = {name: label for margin, label in margins.items() for name in _linked_parts(archive, source, margin, root, members, warnings)}
+        _check_zip_member_limits(archive, [source, *parts], max_member_bytes=max_member_bytes,
                                  max_total_bytes=max_total_bytes, max_member_count=max_member_count)
         previews, searches, readings = [body.preview], [body.search], list(body.readings)
-        for name in headers:
+        for name, label in parts.items():
             try:
-                header = _docx_text(safe_xml_fromstring(archive.read(name)))
+                margin_text = _docx_text(safe_xml_fromstring(archive.read(name)))
             except collection_index.ChangedDuringCollectionError:
                 raise
             except (*ZIP_MEMBER_ERRORS, ET.ParseError, LookupError) as exc:
                 if warnings is not None:
                     warnings.append(f"{name}: {type(exc).__name__}")
                 continue
-            previews.append(f"머리글 ({name})\n{header.preview}")
-            searches.append(header.search)
-            readings.extend(header.readings)
+            if margin_text.preview:
+                previews.append(f"{label} ({name})\n{margin_text.preview}")
+            searches.append(margin_text.search)
+            readings.extend(margin_text.readings)
         return _OfficeText("\n\n".join(filter(None, previews)), "\n\n".join(filter(None, searches)), readings)
     shared: list[tuple[str, ...]] = []
     phonetics: list[str] = []
@@ -523,7 +526,7 @@ def _linked_parts(archive: zipfile.ZipFile, source: str, kind: str, root: ET.Ele
                   warnings: list[str] | None) -> list[str]:
     targets = _office_targets(archive, source, kind)
     listed: dict[str, None] = {}
-    selector = "./{*}sldIdLst/{*}sldId" if kind == "slide" else ".//{*}sectPr/{*}headerReference"
+    selector = "./{*}sldIdLst/{*}sldId" if kind == "slide" else f".//{{*}}sectPr/{{*}}{kind}Reference"
     for link in root.iterfind(selector):
         key = next((v for k, v in link.attrib.items() if k.endswith("}id")), "")
         part = targets.get(key, "")
