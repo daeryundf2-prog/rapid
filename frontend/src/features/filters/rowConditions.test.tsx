@@ -184,6 +184,22 @@ describe("clock conditions", () => {
 });
 
 describe("partition and server params", () => {
+  it.each(["files", "artifacts"] as const)("keeps the last minute and second of saved %s ranges", (id) => {
+    const restored = (from: string, to: string) =>
+      applyFiltersToQuery(
+        { ref: { id }, offset: 0, limit: 20 },
+        filtersFromRoute(parseHash(`#/case/A/explore/${id}?from=${from}&to=${to}`)),
+      ).rowConditions;
+    const day = "2025-05-26";
+    expect(restored(day, day)?.to).toBe("2025-05-26T23:59Z");
+    expect(timeRangeText(day, day, "utc")).toBe("2025-05-26 00:00 ~ 23:59 UTC");
+    expect(restored(`${day}T00:00:05Z`, `${day}T00:00Z`)).toEqual({
+      from: `${day}T00:00:05.000Z`,
+      to: `${day}T00:00Z`,
+    });
+    expect(restored(`${day}T00:00:05.9Z`, `${day}T00:00:05Z`)?.to).toBe(`${day}T00:00:05Z`);
+    expect(restored(`${day}T00:01Z`, `${day}T00:00Z`)?.to).toBe(`${day}T00:01Z`);
+  });
   const conditions = f({
     from: "2025-05-26T00:00",
     weekdays: ["sat"],

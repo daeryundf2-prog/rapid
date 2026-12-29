@@ -317,13 +317,16 @@ export function orderedRange(
 } {
   const a = from ? Date.parse(from) : Number.NaN;
   const b = to ? Date.parse(to) : Number.NaN;
+  const unit = to ? boundUnitMs(to) : 0;
   if (
     from &&
     to &&
     !Number.isNaN(a) &&
     !Number.isNaN(b) &&
-    (a > b ||
-      (a === b && subMillisecondDigits(from).padEnd(7, "0") > subMillisecondDigits(to).padEnd(7, "0")))
+    (a >= b + unit ||
+      (a === b &&
+        unit === 1 &&
+        subMillisecondDigits(from).padEnd(7, "0") > subMillisecondDigits(to).padEnd(7, "0")))
   )
     return { from: to, to: from, reversed: true };
   return { ...(from ? { from } : {}), ...(to ? { to } : {}), reversed: false };
@@ -366,6 +369,10 @@ export function serverUpperBound(value: string | undefined): string | undefined 
   const iso = serverInstant(value);
   if (!iso || !value) return iso;
   const unit = boundUnitMs(value);
+  if (unit > 60_000) {
+    const last = new Date(Date.parse(iso) + unit - 1).toISOString();
+    return `${last.slice(0, 16)}Z`;
+  }
   if (unit === 60_000) return `${iso.slice(0, 16)}Z`;
   if (unit === 1_000) return `${iso.slice(0, 19)}Z`;
   return iso;
@@ -391,7 +398,7 @@ export function serverConditionParams(
     if (to && range.to) {
       params.to = to;
       if (options.timeline) {
-        const unit = boundUnitMs(range.to);
+        const unit = boundUnitMs(to);
         const end = Date.parse(to);
         // WHY: A whole-unit or millisecond `to` (bar end, cursor span) covers the 100 ns FILETIME timestamp digits of its last millisecond.
         if (unit > 1 || !subMillisecondDigits(range.to)) {

@@ -142,7 +142,7 @@ export function timeRangeText(
   const { until } = timeWindow(range.from, range.to);
   const seconds = (fromMs !== null && fromMs % 60_000 !== 0) || (until !== null && until % 60_000 !== 0);
   // WHY: The inclusive minute timestamp "14:16" includes seconds through 14:16:59.
-  return formatTimeRange(fromMs, seconds && until !== null ? until - 1 : toMs, tz, { seconds });
+  return formatTimeRange(fromMs, until === null ? null : until - 1, tz, { seconds });
 }
 
 function listText(names: string[], unit: string): string {
