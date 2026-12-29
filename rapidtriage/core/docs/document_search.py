@@ -99,6 +99,8 @@ def _scan_candidates(
             if on_progress is not None and seen % PROVIDER_SCAN_REPORT_EVERY == 0:
                 on_progress(0, f"문서 후보 찾는 중 · 파일 {seen:,}개 확인 · 후보 {len(candidates):,}개")
             path = Path(dirpath) / name
+            if not collection_index.is_regular_file(path):
+                continue
             suffix = path.suffix.lower()
             if suffix == ".001" and path.with_suffix("").suffix.lower() in CLOSED_ARCHIVE_SUFFIXES:
                 suffix = path.with_suffix("").suffix.lower()

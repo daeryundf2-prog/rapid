@@ -37,6 +37,8 @@ def content_kind(path: Path, kind: str) -> str:
     # WHY: format: Hancom Office keeps its own spreadsheets and slides in either container, and an Outlook template is a message.
     if known in HANCOM_OOXML_KINDS or known == "oft":
         return kind
+    if not collection_index.is_regular_file(path):
+        return kind
     try:
         head = collection_index.read_head(path, 512)
         found = _kind_of(path, head, known)

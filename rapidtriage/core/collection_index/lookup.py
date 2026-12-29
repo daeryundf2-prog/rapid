@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import os
@@ -360,6 +361,8 @@ def open_content(path: Path):
             yield stream
         return
     physical, expected = read_expectation(path)
+    if expected is None:
+        refuse_special_file(Path(physical))
     try:
         if expected is None:
             with Path(physical).open("rb") as stream:
@@ -411,6 +414,33 @@ def present(path: Path) -> bool:
     except OSError:
         pass  # Retain inaccessible entries and their original error semantics.
     return True
+
+
+def refuse_special_file(path: Path) -> None:
+    """Raise for a pipe, socket or device before it is opened.
+
+    WHY: evidence: a folder of a Linux or Mac system holds them; opening a pipe waits for a writer that never comes, and
+    reading a device can change it."""
+    if os.name == "nt":
+        return
+    try:
+        mode = os.stat(path).st_mode
+    except (OSError, ValueError):
+        return
+    if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+        raise OSError(errno.EINVAL, "not a regular file", os.fspath(path))
+
+
+def is_regular_file(path: Path) -> bool:
+    """Whether ``path``, or the target of its link, is a file with content of its own."""
+    index = index_for(path)
+    entry = index.entry_for(_absolute(path)) if index is not None else None
+    if entry is not None and entry.info is not None and not info_is_link(entry.info):
+        return stat.S_ISREG(entry.info.st_mode)
+    try:
+        return stat.S_ISREG(os.stat(path).st_mode)
+    except (OSError, ValueError):
+        return False
 
 
 def catalog_only_bytes(path: Path) -> bytes | None:
