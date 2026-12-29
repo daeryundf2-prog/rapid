@@ -1,4 +1,4 @@
-"""Rows, source profile and correlation summary of a vendor CSV/JSON export."""
+"""Rows, source profile and correlation summary of a vendor table or JSON export."""
 
 from __future__ import annotations
 

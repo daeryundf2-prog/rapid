@@ -6,6 +6,7 @@
 
 ### Added
 
+- Mobile imports read XLSX worksheets and HTML tables and skip title and blank lines before a table header.
 - Korean call durations, directions and outcomes are interpreted and domestic mobile numbers carry a separate international form.
 - Mobile exports recognize Korean and Japanese columns in context and keep the source row, including unknown headings.
 

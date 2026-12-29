@@ -469,8 +469,8 @@ def message_direction(row: Mapping[str, object]) -> str:
 
 def source_format_for(path: Path) -> str:
     suffix = path.suffix.lower()
-    if suffix == ".csv":
-        return "csv"
+    if suffix in {".csv", ".xlsx", ".html", ".htm"}:
+        return suffix[1:]
     if suffix in {".jsonl", ".ndjson"}:
         return "jsonl"
     return "json"
