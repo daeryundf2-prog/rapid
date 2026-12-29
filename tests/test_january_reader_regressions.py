@@ -341,9 +341,9 @@ class SystemTests(ReaderCase):
         self.assertIn("00002.SPL", self.spool("spool/PRINTERS"))
 
     def test_printers_folder_as_the_evidence_root_pair(self) -> None:
-        # WHY: A folder name outside the evidence says nothing about its files.
-        self.write("printer case/evidence/Documents/pattern.spl", "x")
-        self.assertEqual(self.spool("printer case/evidence"), [])
+        # WHY: A folder name outside the evidence says nothing about its files. "tmp" keeps the /var of a Mac temporary folder out of it.
+        self.write("tmp/printer case/evidence/Documents/pattern.spl", "x")
+        self.assertEqual(self.spool("tmp/printer case/evidence"), [])
 
     def wifi(self, ssid: str) -> dict[str, object]:
         from rapidtriage.artifacts.windows.system.network import parse_wifi_profile

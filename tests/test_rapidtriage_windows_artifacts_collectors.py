@@ -3100,12 +3100,13 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             recent_types = {artifact["artifact_type"] for artifact in recent_provider["artifacts"]}
             self.assertEqual(recent_types, {"recent-shortcut", "jumplist-automatic", "jumplist-custom", "collection-error"})
             damaged = [
-                item["details"]
+                item["path"]
                 for item in recent_provider["artifacts"]
                 if item["details"].get("jump_list_parse_status") == "damaged-header"
             ]
             self.assertEqual(len(damaged), 2)
-            self.assertTrue(all(row["error_type"] == "jumplist-not-read" and row["parser_error"] for row in damaged))
+            errors = [item["path"] for item in recent_provider["artifacts"] if item["artifact_type"] == "collection-error"]
+            self.assertTrue(all(errors.count(path) == 1 for path in damaged), errors)
             cut_rows = [item for item in recent_provider["artifacts"] if Path(item["path"]).name == cut_list.name]
             self.assertEqual({row["artifact_type"] for row in cut_rows}, {"jumplist-custom", "collection-error"})
             shortcut = next(artifact for artifact in recent_provider["artifacts"] if artifact["artifact_type"] == "recent-shortcut")

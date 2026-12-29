@@ -18,6 +18,7 @@ from rapidtriage.api.app import create_app
 from rapidtriage.api.app.email.messages import (
     read_email_messages_with_diagnostics,
 )
+from rapidtriage.artifacts import collect_rows
 from rapidtriage.artifacts._coverage import (
     failed_source_record,
     with_unread_files,
@@ -401,8 +402,8 @@ def test_an_empty_custom_jump_list_is_whole(tmp_path: Path) -> None:
     whole = struct.pack("<4I", 2, 1, 0, 0) + struct.pack("<2I", 2, 0) + b"\xab\xfb\xbf\xba"
     for content, damaged in ((whole, False), (b"garbage" * 9, True)):
         _put(tmp_path, f"{RECENT}/CustomDestinations/5d696d521de238c3.customDestinations-ms", content)
-        (row,) = [row for row in WindowsRecentFilesProvider().collect(tmp_path) if "customDestinations" in row.path]
-        assert row.details.get("parser_error", False) is damaged
+        rows = [row for row in collect_rows(WindowsRecentFilesProvider(), tmp_path) if "customDestinations" in row.path]
+        assert [row.artifact_type for row in rows] == ["jumplist-custom", *["collection-error"] * damaged]
 
 
 def test_a_pdf_that_only_carries_attachments_is_not_called_damaged(tmp_path: Path) -> None:
