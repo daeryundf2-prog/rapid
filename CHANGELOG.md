@@ -12,6 +12,7 @@
 - Mobile mail and messages keep separate send and receipt times and preserve unknown zones. Split call dates and clocks now combine.
 - Desktop chat logs retain room-specific messages and cite matching pinned, starred and backup copies on the original row.
 - Valid local deletion timestamps restore the deleted-message warning without assigning a time zone.
+- Named inline text and HTML alternatives remain in the mail body and link preview while attached files and enclosed messages stay separate.
 
 ## 0.2.2
 
