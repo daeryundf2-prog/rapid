@@ -170,6 +170,11 @@ class ExportFieldsTests(unittest.TestCase):
             self.assertEqual(len(items), count)
             self.assertEqual([item["timestamp"] for item in items if item.get("timestamp")], ["2024-01-01T00:00:00+00:00"])
 
+    def test_equal_repetition_keeps_the_time(self):
+        pair = f'[{IE}\\TypedURLs]\n"url1"="https://a.test"\n[{IE}\\TypedURLsTime]\n"url1"=hex:00,c0,89,76,45,3c,da,01\n'
+        items = [item for row in self.registry(pair * 2) for item in row.details.get("normalized_activity_rows", [])]
+        self.assertEqual([item.get("timestamp") for item in items], ["2024-01-01T00:00:00+00:00"] * 2)
+
     def test_unrelated_run(self):
         self.assertEqual(
             self.commands(

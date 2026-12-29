@@ -55,7 +55,7 @@ def collect_reg_export(
     ansi = next((line.strip() for line in lines if line.strip()), "") == "REGEDIT4"
     url_times: dict[str, dict[str, str | None]] = {}
     if any(line.strip().casefold().endswith("\\typedurlstime]") for line in lines):
-        seen: set[tuple[str, str]] = set()
+        seen: dict[tuple[str, str], str] = {}
         for key, data, _ in _export_sections(lines):
             key = key.casefold()
             if key.startswith("-") or not key.endswith(("\\typedurls", "\\typedurlstime")):
@@ -65,11 +65,10 @@ def collect_reg_export(
                 if literal.strip() == "-":
                     continue
                 name = name.casefold()
-                if (key, name) in seen:
+                if seen.setdefault((key, name), literal) != literal:
                     times[name] = None
                 elif key.endswith("time") and times.get(name, "") is not None:
                     times[name] = registry_filetime_from_bytes(decode_export_value(literal, ansi=ansi))
-                seen.add((key, name))
     for key, values, oversized in _export_sections(lines):
         yield from _export_key_records(path, key, values, source_hashes, oversized, url_times.get(key.casefold()), ansi=ansi)
 

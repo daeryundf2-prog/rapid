@@ -15,6 +15,7 @@
 - Web logs include httpd directories, access_log, error_log, numeric rotations and gzip files. Partial reads are reported with the original file hash.
 - Event exports that repeat a log without a time zone no longer double its sessions or lose their length, SIDs in `%{...}` or with a name behind them are read, and a time with a space before its offset is valid ISO text.
 - Web logs with a date in the rotated name, `ssl_access_log` and logs packed twice are read, a `.gz` that holds plain text is read as text, and one that holds neither is reported.
+- A repeated typed URL with the same time keeps it.
 
 ## 0.2.2
 
