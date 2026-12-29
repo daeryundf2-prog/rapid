@@ -25,3 +25,19 @@ class RenameTests(unittest.TestCase):
 
     def test_cumulative_close_is_not_a_rename(self):
         self.assertEqual(self.pairs(("a", 4096, 42), ("b", 8192, 42), ("b", 0x80003000, 42)), [("a", "b")])
+
+
+class JournalTests(unittest.TestCase):
+    def test_empty_or_cut_journal_is_not_a_negative_finding(self):
+        import tempfile
+        from pathlib import Path
+
+        from rapidtriage.artifacts.windows.filesystem import WindowsFilesystemProvider
+        from tests.ntfs_synthetic import rename_volume
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "$MFT").write_bytes(rename_volume()[0])
+        for data in (b"", bytes(4096), b"cut"):
+            (root / "$J").write_bytes(data)
+            records = WindowsFilesystemProvider().collect(root)
+            self.assertEqual([r.details["time_stomping_suspected"] for r in records if r.artifact_type == "mft-record"], [None] * 3)
