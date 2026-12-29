@@ -70,7 +70,9 @@ def iter_artifact_events(
     mft_records: ListedMftRecords | None = None,
 ) -> Iterator[dict[str, object]]:
     if payload.get("kind") == "browser" and (
-        not (types := _payload_artifact_types(payload)) or {"browser-history", "browser-visit"} <= types
+        not (types := _payload_artifact_types(payload)) or (
+            "browser-visit" in types and not types.isdisjoint({"browser-history", "browser-search"})
+        )
     ):
         # WHY: a history artifact may precede or follow its visits. Only the lookup keys are kept, on disk, not a second
         # in-memory copy of a potentially JSONL-backed browser history.
@@ -97,7 +99,7 @@ def iter_artifact_events(
         yield from _artifact_events(payload, input_path, stats, mft_records, None)
 
 
-_VISIT_TABLES = {"urls": "visits", "moz_places": "moz_historyvisits"}
+_VISIT_TABLES = {"urls": "visits", "moz_places": "moz_historyvisits", "keyword_search_terms": "visits"}
 
 
 def _visit_key(path: object, table: object, url_id: object, timestamp: object) -> bytes:
@@ -176,11 +178,15 @@ def _artifact_events(
                 identity = _content_identity(details, record_identity, row_index)
             elif artifact_type == "browser-visit" and row_id is not None and table in _VISIT_TABLES.values():
                 identity = f"visit={table}:{row_id}"
-            elif artifact_type == "browser-history" and visits is not None and isinstance(table, str) and table in _VISIT_TABLES and row_id is not None:
-                key = _visit_key(artifact_path, _VISIT_TABLES[table], row_id, timestamp)
-                match = visits.execute("SELECT source FROM visit WHERE k=?", (key,)).fetchone()
-                if match and match[0] is not None:
-                    identity = f"visit={match[0]}"
+            elif visits is not None and isinstance(table, str) and table in _VISIT_TABLES:
+                url_id = row_id if artifact_type == "browser-history" else None
+                if artifact_type == "browser-search" and details.get("timestamp_kind") == "search-url-last-visited":
+                    url_id = details.get("url_id")
+                if url_id is not None:
+                    key = _visit_key(artifact_path, _VISIT_TABLES[table], url_id, timestamp)
+                    match = visits.execute("SELECT source FROM visit WHERE k=?", (key,)).fetchone()
+                    if match and match[0] is not None:
+                        identity = f"visit={match[0]}"
             element_identity = str(detail_event.get("element_identity") or "")
             event_details: dict[str, object] = {
                 "kind": kind,

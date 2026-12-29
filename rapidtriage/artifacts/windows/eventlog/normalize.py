@@ -8,7 +8,8 @@ from pathlib import Path
 
 from ....core.filetime import event_timestamp_utc_ticks
 from ..._export_columns import ExportFields, export_fields
-from ..._written_time import read_time
+from ..._written_time import ZONE_UNRECORDED, read_time
+from ..row_values import split_export_time
 from .constants import EVTX_NATIVE_PARSER, PARSER_VERSION
 from .messages import render_event_message
 from .provider_identity import (
@@ -63,9 +64,19 @@ def details_from_mapping(
     lowered = export_fields(row, "event")
     event_id = first_value(lowered, "eventid", "event_id", "id", "eid")
     payload_fields = exported_payload_fields(lowered)
-    created = str(first_value(lowered, "timestamp", "timecreated", "eventcreatedat", "datetime", "date") or "")
+    created = str(first_value(lowered, "timestamp", "timecreated", "eventcreatedat", "datetime") or "")
+    joined = split_export_time(lowered) if not created else None
+    created = created or (joined[0] if joined else str(lowered.get("date") or ""))
     localized = isinstance(lowered, ExportFields) and bool(lowered.family)
-    stamp, status = read_time(created) if localized else ("", "")
+    stamp, status = "", ""
+    if localized or joined:
+        # WHY: ISO timestamps already carry all seven FILETIME digits. Calendar conversion loses the last one.
+        ticks, basis = event_timestamp_utc_ticks(created)
+        if ticks is None:
+            stamp, status = joined[1:] if joined else read_time(created)
+        else:
+            stamp = created.strip().replace(" ", "T", 1).replace(" ", "")
+            status = ZONE_UNRECORDED if basis == "iso-no-offset-assumed-utc" else ""
     message = str(lowered.get("message") or "") if localized else ""
     details = normalize_event_details(
         parser=parser,

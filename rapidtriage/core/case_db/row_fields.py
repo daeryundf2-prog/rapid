@@ -104,7 +104,7 @@ DERIVED_BLOCKS = frozenset({
 FILE_ROW_TYPES = frozenset({
     "eventlog-file", "eventlog-summary", "icon-cache-file", "jumplist-automatic", "jumplist-custom", "kakaotalk-macos-summary", "prefetch-file", "recent-shortcut",
     "registry-hive", "registry-summary", "shell-shortcut", "shellbag-hive-summary",
-    "thumbnail-cache-file",
+    "thumbnail-cache-file", "web-server-log",
 })
 """Artifact types with one row for the whole evidence file or folder of their ``path``."""
 DERIVED_LABELS = frozenset({

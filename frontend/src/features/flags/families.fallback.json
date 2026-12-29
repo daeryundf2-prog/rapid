@@ -1,5 +1,5 @@
 {
- "version": "5dbe70ce0760274c",
+ "version": "a08f39ceb447d23e",
  "families": [
   {
    "id": "sam-account",
@@ -18581,7 +18581,7 @@
     "https://www.cybertriage.com/blog/windows-registry-forensics-cheat-sheet-2026/",
     "https://www.sans.org/blog/digital-forensics-application-execution/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "max_repeat_minutes": 5

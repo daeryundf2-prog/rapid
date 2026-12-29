@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._shared import counter_items, mapping_field
+from ..._written_time import DATE_ONLY_STATUS, ZONE_UNRECORDED, ZONE_UNRESOLVED
 from .constants import (
     EVENTLOG_TRIAGE_PAYLOAD_MAX_CHARS,
     EVENTLOG_TRIAGE_TEXT_MAX_CHARS,
@@ -26,6 +27,9 @@ from .values import (
     int_text,
     is_active_event_record,
 )
+
+# WHY: export format: these say how much of the time the export wrote, not that the time is impossible.
+_WRITTEN_STATUSES = (ZONE_UNRECORDED, ZONE_UNRESOLVED, DATE_ONLY_STATUS)
 
 
 class EventlogSummaryAccumulator:
@@ -202,7 +206,8 @@ class EventlogSummaryAccumulator:
         if record_state:
             self._inc("native_record_state_counts", "event", record_state)
         if timestamp_status != "ok":
-            self.counts["timestamp_out_of_range"] += 1
+            if timestamp_status not in _WRITTEN_STATUSES:
+                self.counts["timestamp_out_of_range"] += 1
             self._inc("timestamp_status_counts", "event", timestamp_status)
         if not active:
             self._recovery_candidate(details, source_path, timestamp)
@@ -213,7 +218,7 @@ class EventlogSummaryAccumulator:
         # The classic EVT walk already checks consecutive DWORD numbers per
         # file, including rollover. Sorting these with EVTX IDs invents gaps.
         if (details.get("source_format") != "evt" and record_id is not None
-                and (not record_state or record_state in EVTX_SEQUENCED_RECORD_STATES) and timestamp_status == "ok"):
+                and (not record_state or record_state in EVTX_SEQUENCED_RECORD_STATES) and timestamp_status in ("ok", *_WRITTEN_STATUSES)):
             self.record_ids_by_log[channel, str(details.get("computer") or "")].add(record_id)
         if int(details.get("risk_score") or 0) >= 40 or details.get("risk_flags"):
             self._high_risk(
@@ -290,7 +295,7 @@ class EventlogSummaryAccumulator:
         timestamp_status = str(details.get("timestamp_status") or "ok")
         if timestamp and timestamp_status == "ok" and is_active_event_record(details):
             self._timestamp(details, timestamp)
-        if record_id is not None and (not record_state or record_state in EVTX_SEQUENCED_RECORD_STATES) and timestamp_status == "ok":
+        if record_id is not None and (not record_state or record_state in EVTX_SEQUENCED_RECORD_STATES) and timestamp_status in ("ok", *_WRITTEN_STATUSES):
             self.record_ids_by_log[channel, str(details.get("computer") or "")].add(record_id)
         if int(details.get("risk_score") or 0) >= 40 or details.get("risk_flags"):
             self._high_risk(

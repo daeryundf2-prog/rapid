@@ -109,6 +109,25 @@ class ListingKeyTests(unittest.TestCase):
 
 
 class AccountRuleTests(unittest.TestCase):
+    def test_task_actions_use_their_own_user_paths(self) -> None:
+        uri = r"\Microsoft\Windows\Demo"
+        script = {"command": r"C:\Windows\System32\wscript.exe", "arguments": "note.vbs"}
+        system = {**script, "working_directory": r"C:\Windows\System32"}
+        profile = {**script, "working_directory": r"C:\Users\sample\Documents"}
+        rows = [
+            task(r"\Demo", r"C:\Users\sample\Desktop\demo.exe", user_id="S-1-5-18"),
+            task(r"\Demo", r"%USERPROFILE%\Desktop\viewer.exe"),
+            task(r"\Demo", r"C:\ProgramData\Desktop\update.exe"),
+            task(uri, actions=[system, profile]),
+            task(uri, actions=[system]),
+            task(uri, **profile),
+            task(uri, **{**profile, "arguments": r"C:\Windows\System32\note.vbs"}),
+            task(r"\Demo", r"C:\Users\sample\OneDrive\Desktop\demo.exe"),
+            task(r"\Demo", r"%OneDrive%\Desktop\demo.exe"),
+            task(r"\Demo", r"D:\Desktop\demo.exe"),
+        ]
+        self.assertEqual(hits(rows, "accounts.task_suspicious"), {0, 1, 3, 5, 7, 8, 9})
+
     def test_stock_windows_tasks_are_not_flagged(self) -> None:
         rows = [
             task(

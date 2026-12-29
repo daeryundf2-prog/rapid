@@ -19,6 +19,7 @@ from ....core.files.candidates import TIME_ORIGIN_ACQUISITION_COPY
 from ....core.files.recorded_times import FileTime, file_modified, from_image
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
+from ..._coverage import failed_source_record, truncated_source_record
 from ..._places import EvidencePlaces
 from ..._shared import (
     JSON_READ_ERRORS,
@@ -33,6 +34,7 @@ from .constants import PARSER_VERSION, PROVIDER_NAME
 from .values import decode_text_auto, source_details
 from .web_logs import (
     WEB_LOG_FOLDERS,
+    WEB_SOURCE_READ_LIMIT,
     WEB_SOURCE_SUFFIXES,
     build_web_server_log_record,
     extract_query_keys,
@@ -45,7 +47,6 @@ from .web_logs import (
 
 LINE_RE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+")
 WEB_ROOT_FOLDERS = frozenset({"wwwroot", "htdocs", "public_html", "webapps"})
-WEB_SOURCE_READ_LIMIT = 16 * 1024 * 1024
 REQUEST_VALUE = r"\s*\(?\s*request\b"
 # WHY: a web page names ``System.Web`` or binds ``Eval("Title")`` without running anything, so the evidence
 # for an execution primitive is the call, not the word.
@@ -88,7 +89,20 @@ def collect_webshell_and_server_log_artifacts(root: Path, notes: list[str] | Non
     for path in logs:
         try:
             log_sha256 = compute_sha256(path)
-            yield build_web_server_log_record(path, log_sha256, files_by_name, partial(index.add, path, log_sha256))
+            log = build_web_server_log_record(path, log_sha256, files_by_name, partial(index.add, path, log_sha256))
+            yield log
+            if error := log.details.get("compression_error"):
+                yield failed_source_record(
+                    PROVIDER_NAME, path, f"{path.name}의 압축을 끝까지 풀지 못해 온전한 줄만 읽었습니다({error}).",
+                    reason="damaged-compression", source_hashes=log.details["source_hashes"],
+                )
+            elif log.details.get("scan_truncated"):
+                limit = log.details["unpacked_byte_limit"]
+                yield truncated_source_record(
+                    PROVIDER_NAME, path, f"{path.name}의 압축을 풀어 처음 {limit:,}바이트 안의 온전한 줄만 읽었습니다.",
+                    rows_read=log.details["line_count_sampled"], reason="unpacked-size-limit",
+                    unpacked_byte_limit=limit, source_hashes=log.details["source_hashes"],
+                )
         except OSError as exc:
             yield unreadable_source_record(PROVIDER_NAME, path, exc)
         else:

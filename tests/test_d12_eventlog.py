@@ -253,6 +253,51 @@ class TrustedToolRecordDiffIdentityTests(unittest.TestCase):
 
 
 class UtcInstantOrderingTests(unittest.TestCase):
+    def test_localized_export_keeps_submicrosecond_order(self) -> None:
+        head = "EventID,RecordID,Channel,TargetLogonId,TargetUserName,TimeCreated,수준\n"
+        for digit, end, seconds in ((9, "00:02:00.1234561", 59), (8, "00:01:00.1234569", 0)):
+            with tempfile.TemporaryDirectory() as tmp:
+                start = f"4624,2,Security,0x12,sample,2024-01-01T09:01:00.123456{digit}+09:00,정보\n"
+                stop = f"4634,1,Security,0x12,sample,2024-01-01T{end}Z,정보\n"
+                Path(tmp, "events.csv").write_text(head + stop + start, encoding="utf-8")
+                [session] = details_of(collect(Path(tmp)), "eventlog-logon-session")
+            self.assertEqual(session["duration_seconds"], seconds)
+            self.assertEqual(session["events"][0]["timestamp_100ns"], f"2024-01-01T00:01:00.123456{digit}Z")
+
+    def test_export_without_a_zone_beside_one_with_it(self) -> None:
+        """EvtxECmd writes UTC without a zone: its rows repeat those of another export, and its times stay comparable."""
+        head = "EventID,RecordID,Computer,Channel,TargetLogonId,TargetUserName,TimeCreated\n"
+
+        def rows(first: str, last: str) -> str:
+            return f"{head}4624,1,PC,Security,0x12,sample,{first}\n4634,2,PC,Security,0x12,sample,{last}\n"
+
+        utc = rows("2024-01-01T00:01:00Z", "2024-01-01T00:02:00Z")
+        plain = rows("2024-01-01 00:01:00", "2024-01-01 00:02:00")
+        half = rows("2024-01-01T00:01:00Z", "2024-01-01T00:02:00")
+        for files in ((utc, plain), (half,)):
+            with tempfile.TemporaryDirectory() as tmp:
+                for number, text in enumerate(files):
+                    Path(tmp, f"events-{number}.csv").write_text(text, encoding="utf-8")
+                [session] = details_of(collect(Path(tmp)), "eventlog-logon-session")
+            self.assertEqual((session["event_ids"], session["duration_seconds"]), (["4624", "4634"], 60))
+
+    def test_wall_clock_and_absolute_session_times(self) -> None:
+        head = "EventID,RecordID,Channel,TargetLogonId,TargetUserName,TimeCreated,수준\n"
+        for start, end, seconds in (
+            ("00:01:00", "00:02:00", 60),
+            ("00:01:00Z", "00:02:00", None),
+            ("09:01:00", "00:02:00Z", None),
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                first = f"4624,1,Security,0x12,sample,2024-01-01T{start},정보\n"
+                last = f"4634,2,Security,0x12,sample,2024-01-01T{end},정보\n"
+                Path(tmp, "events.csv").write_text(head + last + first, encoding="utf-8")
+                rows = collect(Path(tmp))
+            [session] = details_of(rows, "eventlog-logon-session")
+            self.assertEqual((session["session_status"], session["duration_seconds"]), ("closed", seconds))
+            [summary] = details_of(rows, "eventlog-summary")
+            self.assertEqual(summary["timestamp_out_of_range_count"], 0)
+
     def test_parser_keeps_100ns_and_applies_offsets(self) -> None:
         base = filetime(START)
         self.assertEqual(event_timestamp_utc_ticks("2024-01-01T09:00:00.0000007+09:00"), (base + 7, "iso-offset"))

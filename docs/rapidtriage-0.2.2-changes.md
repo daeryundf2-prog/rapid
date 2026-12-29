@@ -1002,3 +1002,19 @@ output files or compare results of 0.2.1 with those of 0.2.2.
 - Time checks of long web logs are as fast as before.
 - A firewall log section without `#Time Format` no longer takes the one of the section before it.
 - A negative precision in a unified log message no longer empties the text.
+
+- Registry exports keep repeated typed URLs and attach times only to unambiguous key and value pairs.
+- UserAssist reads partial user hives and recognisable binary Count records in exports of mounted hives.
+- Scheduled tasks flag programs on personal desktops and check each action’s working directory before exempting relative scripts.
+- Localized event log exports retain the seventh fractional digit of ISO times for ordering and session lengths.
+- Missing account SIDs in event headers or payloads no longer split a logon from its logoff.
+- Logons and logoffs with mixed time bases follow log record order. Durations use only comparable clocks.
+- Event and SRUM exports join valid date and clock columns and keep clocks without a recorded zone local on the timeline.
+- Search rows borrowing the last visit time share the unique matching visit on the timeline and retain their row references.
+- Web logs include httpd directories, access_log, error_log, numeric rotations and gzip files. Partial reads are reported with the original file hash.
+- Event exports that repeat a log without a time zone no longer double its sessions or lose their length, SIDs in `%{...}` or with a name behind them are read, and a time with a space before its offset is valid ISO text.
+- Web logs with a date in the rotated name, `ssl_access_log` and logs packed twice are read, a `.gz` that holds plain text is read as text, and one that holds neither is reported.
+- A repeated typed URL with the same time keeps it.
+- Scheduled tasks also flag programs on a desktop in OneDrive or on another drive.
+- The review mark of a web log stays when a resumed run finds more logs beside it.
+- UserAssist exports of a mounted hive keep their row when no value can be decoded.

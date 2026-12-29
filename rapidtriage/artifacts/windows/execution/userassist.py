@@ -27,6 +27,8 @@ from .validation import (
 )
 from .values import RegistryBinary, looks_like_executable_path, without_userassist_event
 
+USERASSIST_PATH = r"software\microsoft\windows\currentversion\explorer\userassist"
+
 
 def userassist_reg_export_rows(guid: str, values: Mapping[str, str]) -> list[dict[str, object]]:
     """Per-value UserAssist rows of one exported ``Count`` key (``hex:`` data already joined)."""
@@ -208,14 +210,15 @@ def resolve_userassist_known_folder(name: str) -> tuple[str, str]:
 def decode_userassist_schema_native(hive: object) -> tuple[list[dict[str, object]], dict[str, object]]:
     profile: dict[str, object] = {"decode_status": "no-key", "count_keys_seen": 0, "reader": "native-regf-tree-walk"}
     rows: list[dict[str, object]] = []
-    base = hive.open_key(r"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist")  # type: ignore[attr-defined]
+    base = hive.open_key(USERASSIST_PATH)
     if base is None:
-        # WHY: A partial hive can start at Explorer. Other applications use similar keys for unrelated artifacts.
-        base = hive.open_key(r"Explorer\UserAssist")
+        root = hive.open_key("")
+        parts = USERASSIST_PATH.split("\\")
+        name = root.name.casefold() if root else ""
+        if name in parts:
+            base = hive.open_key("\\".join(parts[parts.index(name) + 1 :]))
         if base is None:
-            root = hive.open_key("")
-            if root and root.name.casefold() == "userassist":
-                base = root
+            base = hive.open_key(r"Explorer\UserAssist")
         profile["key_location"] = "searched" if base is not None else "not-found"
     for guid_key in hive.subkeys(base) if base is not None else []:  # type: ignore[attr-defined]
         count_key = hive.subkey(guid_key, "Count")  # type: ignore[attr-defined]

@@ -155,6 +155,26 @@ class ExportFieldsTests(unittest.TestCase):
         self.assertEqual(len(urls), 1)
         self.assertEqual(urls[0]["timestamp"], "2024-01-01T00:00:00+00:00")
 
+    def test_only_unique_typed_url_pairs_have_times(self):
+        urls = f'[{IE}\\TypedURLs]\n"url1"="https://a.test"\n"url2"="https://unique.test"'
+        times = f'[{IE}\\TypedURLsTime]\n"url1"=hex:01,c0,89,76,45,3c,da,01\n"url2"=hex:00,c0,89,76,45,3c,da,01'
+        more = '"url1"="https://b.test"'
+        later = '"URL1"=hex:00,ed,ba,77,45,3c,da,01'
+        for text, count in (
+            (f"{urls}\n{more}\n{times}", 3),
+            (f"{times}\n{later}\n{urls}", 2),
+            (f"{urls}\n{times}\n[{IE}\\TypedURLs]\n{more}\n[{IE}\\TypedURLsTime]\n{later}", 3),
+        ):
+            rows = self.registry(text)
+            items = [item for row in rows for item in row.details.get("normalized_activity_rows", [])]
+            self.assertEqual(len(items), count)
+            self.assertEqual([item["timestamp"] for item in items if item.get("timestamp")], ["2024-01-01T00:00:00+00:00"])
+
+    def test_equal_repetition_keeps_the_time(self):
+        pair = f'[{IE}\\TypedURLs]\n"url1"="https://a.test"\n[{IE}\\TypedURLsTime]\n"url1"=hex:00,c0,89,76,45,3c,da,01\n'
+        items = [item for row in self.registry(pair * 2) for item in row.details.get("normalized_activity_rows", [])]
+        self.assertEqual([item.get("timestamp") for item in items], ["2024-01-01T00:00:00+00:00"] * 2)
+
     def test_unrelated_run(self):
         self.assertEqual(
             self.commands(
@@ -215,6 +235,15 @@ class ExportFieldsTests(unittest.TestCase):
             json.dumps([{"AppId": 7, "BytesSent": 0, **values}])
         )
         return next(collect_srum_imports(self.root))
+
+    def test_split_srum_clock(self):
+        for fields in ({"날짜": "2024-01-01", "시간": "오후 2:30"}, {"Date": "2024-01-01", "Time": "14:30:00"}):
+            row = self.srum(**fields).details
+            self.assertEqual(row["timestamp"], "2024-01-01T14:30:00")
+            self.assertEqual(row["timestamp_timezone"], "local-unknown")
+            self.assertEqual(row["timestamp_status"], "zone-unrecorded")
+        row = self.srum(Date="2024-01-01", Time="14:30:00", Timestamp="2024-01-02T09:00:00Z")
+        self.assertEqual(row.details["timestamp"], "2024-01-02T09:00:00+00:00")
 
     def test_user_sid(self):
         self.assertEqual(self.srum(UserSid="S-1-5-18").details["user"], "S-1-5-18")

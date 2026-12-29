@@ -46,6 +46,7 @@ from .shimcache_evidence import (
     shimcache_row_manifest,
 )
 from .userassist import (
+    USERASSIST_PATH,
     build_userassist_schema_entry_record,
     decode_userassist_name,
     userassist_reg_export_rows,
@@ -119,20 +120,29 @@ def build_execution_registry_key_records(
 ) -> Iterable[ArtifactRecord]:
     if key.startswith("-"):
         return
-    programs = [name for name in values if name.lower() not in BAM_METADATA_NAMES] if execution_key_type(key)[0] == "bam-entry" else []
+    kind = execution_key_type(key)
+    programs = [name for name in values if name.lower() not in BAM_METADATA_NAMES] if kind[0] == "bam-entry" else []
     if programs:
         metadata = {name: value for name, value in values.items() if name.lower() in BAM_METADATA_NAMES}
         for index, name in enumerate(programs):
             row_values = {name: values[name], **metadata}
-            yield build_execution_registry_record(path, source_hashes, key, row_values, program=name, index=index)
+            yield build_execution_registry_record(path, source_hashes, key, row_values, program=name, index=index, kind=kind)
         return
-    record = build_execution_registry_record(path, source_hashes, key, values)
-    if record is not None:
-        yield record
-    parts = key.split("\\")
-    if record is None or len(parts) < 3 or parts[-1].casefold() != "count" or parts[-3].casefold() != "userassist":
+    parts = key.rsplit("\\", 3)
+    rows = []
+    if len(parts) >= 3 and parts[-3].casefold() == "userassist" and parts[-1].casefold() == "count":
+        guid = parts[-2]
+        if not kind[0]:
+            parent = parts[0].rsplit("\\", 1)[-1].casefold()
+            if parent != "explorer" or not USERASSIST_GUID.fullmatch(guid):
+                return
+        rows = userassist_reg_export_rows(guid, values)
+        if not kind[0] and any(row["layout"] != "unrecognized" for row in rows):
+            kind = USERASSIST_TYPE
+    if not kind[0]:
         return
-    for index, row in enumerate(userassist_reg_export_rows(parts[-2], values)):
+    yield build_execution_registry_record(path, source_hashes, key, values, kind=kind)
+    for index, row in enumerate(rows):
         yield build_userassist_schema_entry_record(
             path,
             source_hashes,
@@ -168,6 +178,10 @@ REG_EXPORT_FAMILY_FIELDS = (
 )
 
 
+USERASSIST_GUID = re.compile(r"\{[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}", re.IGNORECASE)
+USERASSIST_TYPE = ("userassist-entry", "user-execution-indicator")
+
+
 def execution_key_type(key: str) -> tuple[str, str]:
     """``(artifact type, evidence strength)`` of an exported registry key, blank for other keys."""
     lowered_key = key.lower()
@@ -179,8 +193,9 @@ def execution_key_type(key: str) -> tuple[str, str]:
         return "amcache-entry", "program-presence-or-execution"
     if names("shimcache"):
         return "shimcache-entry", "program-presence-not-proof-of-execution"
-    if re.search(r"(?:^|\\)software\\microsoft\\windows\\currentversion\\explorer\\userassist(?:\\|$)", lowered_key):
-        return "userassist-entry", "user-execution-indicator"
+    # WHY: The export format puts the mount name in place of "Software" when only that part of a user hive was mounted.
+    if USERASSIST_PATH.removeprefix("software") + "\\" in f"\\{lowered_key}\\":
+        return USERASSIST_TYPE
     # WHY: The export format uses the mount name of an offline SYSTEM hive, such as HKLM\OFFLINE_SYSTEM.
     if re.search(r"(?:^|\\)(?:currentcontrolset|controlset\d+)\\services\\(?:bam|dam)\\(?:state\\)?usersettings\\s-1(?:-\d+)+$", lowered_key):
         return "bam-entry", "execution-indicator"
@@ -284,10 +299,11 @@ def bam_dam_reg_export_fields(
 
 
 def build_execution_registry_record(
-    path: Path, source_hashes: Mapping[str, str], key: str, values: Mapping[str, str], *, program: str = "", index: int = 0
+    path: Path, source_hashes: Mapping[str, str], key: str, values: Mapping[str, str], *,
+    program: str = "", index: int = 0, kind: tuple[str, str] | None = None,
 ) -> ArtifactRecord | None:
     """Row of an exported key, or of the BAM/DAM value named ``program`` in it."""
-    artifact_type, evidence_strength = execution_key_type(key)
+    artifact_type, evidence_strength = kind or execution_key_type(key)
     if key.startswith("-") or not artifact_type:
         return None
     decoded_values = (

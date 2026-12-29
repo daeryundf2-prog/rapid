@@ -195,6 +195,30 @@ class TimelineDedupeTests(unittest.TestCase):
                 joined = [e for e in events if {"visited", "last-visited"} <= set(e.get("labels", []))]
                 self.assertEqual([e["timestamp"] for e in joined], [late] if stamp == late else [])
 
+    def test_search_borrows_only_a_unique_url_visit(self) -> None:
+        from rapidtriage.core.timeline import TimelineBuilder
+
+        stamp = "2024-01-01T00:00:00+00:00"
+        for terms, visits in (("keyword_search_terms", "visits"), ("moz_places", "moz_historyvisits")):
+            search = {"artifact_type": "browser-search", "path": "db", "details": {
+                "source_table": terms, "source_row_id": 12, "url_id": 7,
+                "timestamp": stamp, "timestamp_kind": "search-url-last-visited",
+            }}
+            visit = {"artifact_type": "browser-visit", "path": "db", "details": {
+                "source_table": visits, "source_row_id": 1, "url_id": 7, "timestamp": stamp,
+            }}
+            other = {**visit, "details": {**visit["details"], "source_row_id": 2}}
+            independent = {**search, "details": {**search["details"], "timestamp_kind": "searched"}}
+            for rows, expected in (([visit, search], 1), ([visit, other, search], 3), ([visit, independent], 2)):
+                counts = dict(Counter(row["artifact_type"] for row in rows))
+                builder = TimelineBuilder(TimelineStats())
+                builder.extend(extract_artifact_events(artifacts_payload("browser", rows, type_counts=counts), Path("b.json")))
+                events = builder.events()
+                self.assertEqual(len(events), expected)
+                if expected == 1:
+                    self.assertEqual(set(events[0]["labels"]), {"visited", "url-last-visited"})
+                    self.assertEqual(events[0]["details"]["also_in"][0]["row_index"], 1)
+
     def test_a_browser_profile_without_own_rows_keeps_its_summary_times(self) -> None:
         """The summary of a profile comes before its rows; rows of another profile do not carry its visits."""
         visit = "2025-02-25T23:59:15+00:00"

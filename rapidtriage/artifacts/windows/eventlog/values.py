@@ -14,6 +14,7 @@ from ....core.filetime import event_timestamp_utc_ticks
 from ....core.models import ArtifactRecord
 from ....core.text_runs import ascii_runs
 from ..._shared import decode_utf16le_string
+from ..._written_time import ZONE_UNRECORDED
 from .constants import EVTX_RECORD_STATE_LIVE, MAX_NATIVE_EVTX_STRINGS, PROVIDER_NAME
 
 EVTX_FILETIME_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
@@ -126,11 +127,11 @@ def normalize_timestamp(value: object) -> str:
 
 
 def event_order_ticks(details: Mapping[str, object]) -> int | None:
-    """UTC FILETIME ticks used to order an event row (``timestamp_utc_ticks``, else its timestamp text).
+    """FILETIME ticks for ordering within one time basis (``timestamp_utc_ticks``, else its timestamp text).
 
     ``None`` when the time is unparseable or flagged out of range (``timestamp_status``).
     """
-    if str(details.get("timestamp_status") or "ok") != "ok":
+    if str(details.get("timestamp_status") or "ok") not in ("ok", ZONE_UNRECORDED):
         return None
     ticks = details.get("timestamp_utc_ticks")
     if isinstance(ticks, int) and not isinstance(ticks, bool) and ticks > 0:

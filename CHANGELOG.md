@@ -36,6 +36,8 @@ the first resume of a 0.2.1 run hashes the evidence once more to prove that it i
   keep names with odd characters or spaces. Two different target paths are both shown.
 - Browsers: both cookie databases, downloads with a broken address list, cut session files and missing flags are read as
   far as they go. An unknown flag is unknown, not "no".
+- Typed URLs get a time only where key and value pair up. Scheduled tasks flag programs on personal desktops, also in
+  OneDrive. Event exports that repeat a log no longer double its sessions.
 - USN renames are paired by the full file number, and USN times keep 100 ns.
 
 ### macOS, Linux, servers and cloud
@@ -43,7 +45,8 @@ the first resume of a 0.2.1 run hashes the evidence once more to prove that it i
 - Home folders that several Linux accounts share list the candidates instead of one wrong user. Commands of zsh keep
   their time, and crontabs their time zone.
 - Safari, quarantine and shell records of a partial macOS copy stay with their owner. A system volume makes no extra users.
-- Web logs with rotated names, quoted browser names or cut lines are read, and requests are linked to files with spaces.
+- Web logs with rotated names, packed with gzip (the first 16 MiB unpacked), with quoted browser names or with cut lines
+  are read, and requests are linked to files with spaces.
 - Cloud audits are on the timeline with sign-in addresses. A row whose columns cannot be told apart is reported with its
   original text, and rows after a broken quote stay.
 

@@ -3,23 +3,29 @@
 from __future__ import annotations
 
 import datetime as dt
+import gzip
 import hashlib
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from functools import lru_cache
+from io import BytesIO
 from itertools import zip_longest
 from pathlib import Path
+from typing import BinaryIO
 from urllib.parse import unquote, unquote_plus
 
 from ....core.audit import compute_sha256
 from ....core.evidence_json import evidence_json
 from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
-from ..._shared import JSON_READ_ERRORS
+from ..._shared import JSON_READ_ERRORS, unpacked_prefix
 from .constants import PROVIDER_NAME
 from .values import decode_text_auto, source_details
 
+WEB_SOURCE_READ_LIMIT = 16 * 1024 * 1024
 WEB_SOURCE_SUFFIXES = {".asp", ".aspx", ".ashx", ".asmx", ".php", ".jsp", ".jspx", ".cshtml"}
+_GZIP_MAGIC = b"\x1f\x8b"
+_MAX_REPACKED = 2
 
 
 WEB_LOG_FORMATS = ("iis-w3c", "apache-nginx-combined", "json-lines", "key-value")
@@ -88,17 +94,48 @@ class _LogTally:
                 )
 
 
-def iter_web_log_lines(path: Path) -> Iterator[str]:
-    """Non-empty lines of a whole log file."""
+def iter_web_log_lines(path: Path, coverage: dict[str, object] | None = None) -> Iterator[str]:
+    """Non-empty lines, retaining complete lines before a damaged or oversized gzip tail.
+
+    The content tells whether the file is packed: a browser stores an unpacked ``.gz`` under its old name, and a log
+    packed a second time by a backup is unpacked twice."""
     with path.open("rb") as handle:
         head = handle.read(4096)
-        if head.startswith((b"\xff\xfe", b"\xfe\xff")) or head.count(b"\x00") * 3 >= len(head) > 0:
-            yield from (line for line in decode_text_auto(head + handle.read()).splitlines() if line.strip())
+        handle.seek(0)
+        if not head.startswith(_GZIP_MAGIC) and not (path.suffix.lower() == ".gz" and b"\x00" in head):
+            yield from _text_lines(handle)
             return
-        handle.seek(3 if head.startswith(b"\xef\xbb\xbf") else 0)
-        for raw in handle:
-            if raw.strip():
-                yield raw.decode("utf-8", errors="replace").rstrip("\r\n")
+        data, error = unpacked_prefix(gzip.GzipFile(fileobj=handle), WEB_SOURCE_READ_LIMIT + 1)
+    limited = len(data) > WEB_SOURCE_READ_LIMIT
+    for _layer in range(_MAX_REPACKED):
+        if not data.startswith(_GZIP_MAGIC):
+            break
+        cut = limited or bool(error)
+        data, inner_error = unpacked_prefix(gzip.GzipFile(fileobj=BytesIO(data[:WEB_SOURCE_READ_LIMIT])), WEB_SOURCE_READ_LIMIT + 1)
+        limited = limited or len(data) > WEB_SOURCE_READ_LIMIT
+        error = error if cut else inner_error
+    if data.startswith(_GZIP_MAGIC):
+        data, error = b"", f"gzip packed more than {_MAX_REPACKED + 1} times"
+    data = data[:WEB_SOURCE_READ_LIMIT]
+    if limited or error:
+        if coverage is not None:
+            coverage.update(scan_truncated=True, unpacked_byte_limit=WEB_SOURCE_READ_LIMIT)
+            if error:
+                coverage["compression_error"] = error
+        end = data.rfind(b"\n") + 1
+        data = data[: end + (data[end : end + 1] == b"\x00")]
+    yield from _text_lines(BytesIO(data))
+
+
+def _text_lines(handle: BinaryIO) -> Iterator[str]:
+    head = handle.read(4096)
+    if head.startswith((b"\xff\xfe", b"\xfe\xff")) or head.count(b"\x00") * 3 >= len(head) > 0:
+        yield from (line for line in decode_text_auto(head + handle.read()).splitlines() if line.strip())
+        return
+    handle.seek(3 if head.startswith(b"\xef\xbb\xbf") else 0)
+    for raw in handle:
+        if raw.strip():
+            yield raw.decode("utf-8", errors="replace").rstrip("\r\n")
 
 
 def parse_web_server_log_lines(
@@ -544,12 +581,16 @@ def web_request_basename_sources(uri_samples: Sequence[object], *, iis_uris: Col
     return sources
 
 
-WEB_LOG_FOLDERS = ("inetpub", "logfiles", "apache", "nginx")
+WEB_LOG_FOLDERS = ("inetpub", "logfiles", "apache", "nginx", "/httpd/")
+# WHY: artifact names: logrotate appends ".1" or, as Red Hat sets it, "-20240107", and may pack the result.
+_LOG_ROTATION = re.compile(r"(?:[.-]\d+)*(?:\.gz)*$")
 
 
 def is_web_server_log(place: str) -> bool:
     """Whether a path as :func:`place_in_evidence` gives it is that of a web server log."""
-    if not place.endswith((".log", ".txt")) and not re.search(r"access[^/]*[.]log[.-][0-9]+$", place):
+    place = place.lower().replace("\\", "/")
+    name = _LOG_ROTATION.sub("", place.rsplit("/", 1)[-1])
+    if not name.endswith((".log", ".txt", "access_log", "error_log", "request_log")):
         return False
     # WHY: evidence: pfirewall.log below LogFiles\Firewall has W3C fields too, but no web request, and edb*.log below the
     # DBStore\LogFiles of old Edge are transaction logs of a database.
@@ -594,10 +635,11 @@ def build_web_server_log_record(
     suspicious_lines: list[str] = []
     script_uris: dict[str, str] = {}
     iis_uris: set[str] = set()
+    coverage: dict[str, object] = {}
 
     def counted_lines() -> Iterator[str]:
         nonlocal line_count, suspicious_line_count
-        for line in iter_web_log_lines(path):
+        for line in iter_web_log_lines(path, coverage):
             line_count += 1
             lowered = line.lower()
             if any(token in lowered for token in SUSPICIOUS_LINE_TOKENS):
@@ -626,6 +668,7 @@ def build_web_server_log_record(
         supported=True,
         details={
             **source_details(path, "web-server-log"),
+            **coverage,
             "source_hashes": {"sha256": source_hash},
             "line_count_sampled": line_count,
             "parsed_log": parsed_log,
@@ -635,12 +678,12 @@ def build_web_server_log_record(
             "suspicious_line_count": suspicious_line_count,
             "suspicious_line_samples": suspicious_lines,
             **file_modified(path, stat_result).fields("modified_at", "timestamp"),
-            "coverage_status": "server-log-triage",
+            "coverage_status": "server-log-partial" if coverage else "server-log-triage",
             "reportability": "triage",
             "parser_confidence": "medium",
             "validation_required": True,
             "validation_guidance": (
-                "All rows of the server log are counted; requests, lines and times are samples of the first ones. "
+                "Counts cover the lines read. Requests, lines and times are samples of the first ones. "
                 "Timezone handling and request-to-file correlation are required before report-grade conclusions."
             ),
             "commercial_grade_ready": False,

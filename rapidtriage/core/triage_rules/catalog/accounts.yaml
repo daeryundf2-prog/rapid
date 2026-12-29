@@ -338,7 +338,7 @@ rules:
   rationale_ko: '작업 동작이 사용자 쓰기 경로·PowerShell·LOLBin이거나, 숨김 작업이 분 단위 반복·SYSTEM으로 실행: 지속성.'
   false_positive_ko: 업데이터.
   sources: *id001
-  version: 2
+  version: 3
   status: verified
   params:
     max_repeat_minutes: 5

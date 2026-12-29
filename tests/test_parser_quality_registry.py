@@ -649,6 +649,18 @@ class ShellbagTests(unittest.TestCase):
 
 
 class ExecutionTypeTests(unittest.TestCase):
+    def test_userassist_hive_root_is_part_of_the_path(self) -> None:
+        parts = [r"Software", r"Microsoft", r"Windows", r"CurrentVersion", r"Explorer", r"UserAssist"]
+        for index, name in enumerate(parts):
+            with self.subTest(root=name), tempfile.TemporaryDirectory() as tmp:
+                root = Key(name.upper())
+                count = root.path("\\".join([*parts[index + 1 :], "{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}", "Count"]))
+                count.value(r"P:\Gbbyf\qrzb.rkr", REG_BINARY, bytes(4) + dword(3) + bytes(64))
+                write_hive(Path(tmp), "Users/sample/NTUSER.DAT", HiveWriter().build(root))
+                rows = WindowsExecutionProvider().collect(Path(tmp))
+                [entry] = [row.details for row in rows if row.artifact_type == "userassist-schema-entry"]
+                self.assertEqual((entry["decoded_name"], entry["run_counter"]), (r"C:\Tools\demo.exe", 3))
+
     def test_string_pivot_types_absent_and_decoded_rows_carry_timeline_fields(self) -> None:
         user = Key("ROOT")
         count = user.path("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\UserAssist\\{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}\\Count")
