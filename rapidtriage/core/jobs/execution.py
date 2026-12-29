@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..local_paths import one_spelling
 from ..rules import load_rule_set
 from ..run import run_triage_mode
 from ..run.plan import parse_utc
@@ -69,7 +70,7 @@ def execute_run_request(
 ) -> dict[str, object]:
     root = Path(request.approved_root) if request.approved_root else Path(request.root).expanduser().resolve()
     output_dir = (
-        Path(request.output_dir).expanduser().resolve()
+        one_spelling(Path(request.output_dir).expanduser())
         if request.output_dir
         else default_run_output_dir(root, request.mode, run_id=run_id)
     )

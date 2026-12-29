@@ -35,6 +35,9 @@
 ### Fixed
 
 - The status of the search index no longer says for a moment that an index which was just built again is outdated.
+- A case that is made and processed at once always records its result folder in the usual form, so that 처리 문제, the
+  verdicts and the search index can be read. A case of an earlier version with the other form opens; build its search
+  index again when the search asks for it. The search says how many documents were indexed without their text.
 - An image with a part that cannot be read gives the files of the rest, and the run ends as `일부 완료` with the number
   of places and files. It ends with the reason when nothing of the image can be read any more, or not the places that
   describe its disk and file system.

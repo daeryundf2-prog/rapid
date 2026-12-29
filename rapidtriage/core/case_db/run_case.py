@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..local_paths import one_spelling
 from ..run.persist import CASE_DB_FILE_NAME, legacy_run_case_ids, run_case_id
 from ..run_summary_file import recorded_output_dir
 from .output_contents import output_contents, same_contents
@@ -148,7 +149,7 @@ class _RunIdentity:
 
 def find_run_case(summary: Mapping[str, object], run_id: str) -> RunCase:
     """The run's case DB and the case in it that is the run's (``run-<run_id>`` when none is yet)."""
-    database = Path(str(summary.get("output_dir") or "")).expanduser().resolve() / CASE_DB_FILE_NAME
+    database = one_spelling(Path(str(summary.get("output_dir") or "")).expanduser()) / CASE_DB_FILE_NAME
     served = f"run-{run_id}"
     if not database.is_file():
         return RunCase(database, served)
@@ -169,7 +170,7 @@ def run_case_in(connection: sqlite3.Connection, summary: Mapping[str, object], r
 
     A case of the run without verdicts and notes gives way to another one with verdicts, or with notes when the
     folder was moved since: in the place it was made in, the first of ``here`` is the one the notes are written to."""
-    output_dir = Path(str(summary.get("output_dir") or "")).expanduser().resolve()
+    output_dir = one_spelling(Path(str(summary.get("output_dir") or "")).expanduser())
     database = output_dir / CASE_DB_FILE_NAME
     identity = _RunIdentity(summary)
     # WHY: in a folder that was not moved these ids are derived from the same place the case was made in,

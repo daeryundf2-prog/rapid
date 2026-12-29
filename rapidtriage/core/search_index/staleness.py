@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ..run_summary_file import recorded_outputs, recorded_path_here
 from .build_inputs import (
+    DOC_BODY_UNAVAILABLE_SKIP,
     LEGACY_OFFICE_BODY_SKIP,
     LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP,
     OUTSIDE_ROOTS_DOC_SKIP,
@@ -152,6 +153,12 @@ def stale_reasons(meta: Mapping[str, object], summary: Mapping[str, object], out
     if unextracted_bodies:
         reasons.append(
             f"원본에서 다시 추출하지 못한 Office 문서 {unextracted_bodies:,}개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다(원본이 손상되었거나 처리 작업 뒤에 바뀌었을 수 있음)"
+        )
+    unread_bodies = _skipped_count(meta, DOC_BODY_UNAVAILABLE_SKIP)
+    if unread_bodies:
+        # WHY: evidence: a search that finds nothing in these documents says nothing about their text.
+        reasons.append(
+            f"본문을 읽지 못해 이름과 정보만 색인한 문서가 {unread_bodies:,}개 있습니다. 그 본문에 검색어가 있는지 확인할 수 없습니다. 증거를 연결한 뒤 색인을 다시 만드세요"
         )
     outside_documents = _skipped_count(meta, OUTSIDE_ROOTS_DOC_SKIP)
     if outside_documents:

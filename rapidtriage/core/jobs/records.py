@@ -16,6 +16,7 @@ from ..failures import (
     partial_result_failure,
 )
 from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
+from ..local_paths import one_spelling
 from ..run.later_run import (
     STATE_UNKNOWN,
     later_run_failure,
@@ -285,7 +286,7 @@ class RunJob:
             except RuntimeError:
                 pass
         if self.request.output_dir:
-            return Path(self.request.output_dir).expanduser().resolve()
+            return one_spelling(Path(self.request.output_dir).expanduser())
         if not self.request.root:
             return None
         try:
@@ -337,6 +338,9 @@ class RunJob:
             superseded_by=str(payload["superseded_by"]) if payload.get("superseded_by") else None,
             owner=str(payload["owner"]) if payload.get("owner") else None,
         )
+        if job.summary is not None and str(job.summary.get("output_dir") or "").startswith("\\\\?\\"):
+            # WHY: evidence: runs up to 0.2.1 could record this spelling (one_spelling); no index of their documents can be made with it.
+            confine_imported_output_dir(job.summary, run_output_dir(job.summary))
         if origin == "imported" and job.summary is not None:
             # WHY: a catalog saved before imports were confined may still name the declared output_dir of a
             # crafted summary; the folder the summary file was read from is the only evidence-backed one.

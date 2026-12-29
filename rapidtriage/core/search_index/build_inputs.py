@@ -259,6 +259,7 @@ def _requires_office_text_rebuild(meta: Mapping[str, object], summary: Mapping[s
     return meta.get("office_text_revision") != OFFICE_SEARCH_TEXT_VERSION and "docs" in run_outputs(summary)
 
 
+DOC_BODY_UNAVAILABLE_SKIP = "doc-body-unavailable"
 OUTSIDE_ROOTS_DOC_SKIP = "doc-outside-allowed-roots"
 OUTSIDE_ROOTS_OUTPUT_SKIP = "output-outside-allowed-roots"
 LEGACY_OFFICE_BODY_SKIP = "doc-body-legacy-office-text"
