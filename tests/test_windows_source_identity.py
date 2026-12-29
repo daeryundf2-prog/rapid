@@ -232,3 +232,12 @@ class SourceIdentityTests(unittest.TestCase):
             for r in WindowsPrefetchProvider().collect(self.root)
             if r.artifact_type == "prefetch-file"
         )
+
+    def test_prefetch_spaces(self):
+        path = r"C:\Lab\ TOOL.EXE"
+        self.assertEqual(
+            self.prefetch(" TOOL.EXE", [path, r"D:\other\TOOL.EXE"])[
+                "executable_reference_path"
+            ],
+            path,
+        )

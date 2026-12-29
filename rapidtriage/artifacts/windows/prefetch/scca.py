@@ -287,7 +287,7 @@ def prefetch_partial_fields(blob: bytes, version: int) -> dict[str, object]:
 
 
 def _header_name(blob: bytes) -> str:
-    return blob[0x10:0x4C].decode("utf-16le", errors="replace").split("\x00", 1)[0].strip()
+    return blob[0x10:0x4C].decode("utf-16le", errors="replace").split("\x00", 1)[0]
 
 
 def decode_run_times(filetimes: Sequence[int]) -> tuple[list[str], list[str]]:
