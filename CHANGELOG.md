@@ -3602,6 +3602,7 @@
 - ZIP source previews and searches read CP949 and Unicode text and report incomplete decoding.
 - Workbook search keeps readable sheets when other parts fail and identifies duplicate parts as unresolved.
 - ZIP downloads use the listed filename for CP949 members.
+- A listed ZIP member containing a double colon opens by its full name.
 
 ### Added
 

@@ -67,3 +67,14 @@ def test_download_uses_listed_name_and_original_bytes(tmp_path: Path) -> None:
     assert unquote(response.headers["content-disposition"]).endswith("''정산.txt")
     with open_source(entry) as stream:
         assert stream.read() == b"MINT"
+
+
+def test_member_name_can_contain_the_locator_separator(tmp_path: Path) -> None:
+    path = tmp_path / "literal.zip"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("day/12::34.txt", "MINT")
+    [item] = list_archive_entries(path, offset=0, limit=1)["entries"]
+    assert item["openable"]
+    request = parse_archived_source_request(item["path"])
+    with open_source(resolve_archive_entry(path, request["entry_name"])) as stream:
+        assert stream.read() == b"MINT"
