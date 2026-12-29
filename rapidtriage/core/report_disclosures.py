@@ -626,7 +626,7 @@ def unopened_folder_lines(recorded: Mapping[str, object], display: EvidenceDispl
         more = f" 외 {count - _NAMED_FILES:,}개" if count > _NAMED_FILES else ""
         lines.append(
             f"폴더 {count:,}개를 열지 못했습니다: {named}{more}. 그 안의 파일은 파일 목록, 문서 검색, 흔적 수집 어디에도 없으므로 "
-            "기록이 없다고 판단하지 마세요. 관리자 권한으로 다시 처리하거나 디스크 이미지로 분석하면 볼 수 있습니다."
+            "기록이 없다고 판단하지 마세요. 접근 권한을 확인한 뒤 다시 처리하거나 디스크 이미지 분석을 검토하세요."
         )
     kept = unopened.get("system_only")
     if isinstance(kept, list) and kept:

@@ -15,6 +15,7 @@
 - Call reports show the phone number alongside the name and state the duration in seconds.
 - A message excerpt is omitted when the report already shows the same body.
 - The command line and reports distinguish cancelled text extraction from a read error.
+- Folder access guidance no longer promises that a retry will succeed.
 
 ## 0.2.2
 

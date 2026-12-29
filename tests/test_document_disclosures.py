@@ -70,3 +70,10 @@ def test_cancellation_is_not_an_extraction_error():
     run = summary(document)
     for text in (format_scan_scope_line(run), build_run_report(run), _unread_note({}, document, "")):
         assert "작업 취소로 본문 추출 안 함" in text
+
+
+def test_retry_is_not_a_guarantee():
+    folders = {"count": 1, "listed": [{"path": "폴더", "reason": "권한 없음"}]}
+    report = build_run_report(summary(files={"unopened_folders": folders}))
+    assert "접근 권한을 확인" in report
+    assert "분석하면 볼 수 있습니다" not in report
