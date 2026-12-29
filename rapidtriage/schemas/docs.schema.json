@@ -272,11 +272,15 @@
             "type": "string"
           },
           "size": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ],
+            "$comment": "null when a mailbox does not record the size of an item"
           },
           "modified_at": {
             "type": "string",
-            "format": "date-time"
+            "$comment": "ISO 8601; empty for a mailbox item without a recorded time"
           },
           "text_status": {
             "type": [
@@ -307,6 +311,13 @@
           },
           "matched_keywords": {
             "type": "array"
+          },
+          "text_warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "$comment": "Parts of the document that could not be read, or were read with replacement; absent in outputs of 0.2.1 and earlier"
           },
           "modified_at_origin": {
             "type": [
@@ -379,7 +390,11 @@
             "type": "string"
           },
           "size": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ],
+            "$comment": "null when a mailbox does not record the size of an item"
           },
           "matched_rules": {
             "type": "array",
