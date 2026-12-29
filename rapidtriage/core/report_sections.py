@@ -151,7 +151,9 @@ def _item_facts(item: ReportItem, detail: str) -> list[Fact]:
         facts.append(("크기", size_text(item.size) if not item.hash_note else ""))
     facts.append(item.incomplete)
     if detail != "brief":
-        facts += [*item.details, ("본문 일부", item.excerpt)]
+        facts.extend(item.details)
+        if item.excerpt and ("본문", item.excerpt) not in item.details:
+            facts.append(("본문 일부", item.excerpt))
     facts += [("판정", markdown_text(f"{item.status}{f' ({reviewed})' if reviewed else ''}")), ("분석관 메모", item.note)]
     if detail != "brief":
         facts += [(f"검색 인용 {index}" if len(item.quotes) > 1 else "검색 인용", quote) for index, quote in enumerate(item.quotes, start=1)]

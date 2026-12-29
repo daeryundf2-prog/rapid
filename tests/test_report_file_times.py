@@ -189,3 +189,13 @@ def test_call_number_and_length_keep_their_meaning(tmp_path: Path, seconds: obje
     assert facts["전화번호"] == details["phone_number"]
     assert facts["통화 길이(초)"] == str(seconds)
     assert facts["방향"] == "수신"
+
+
+def test_only_the_repeated_excerpt_is_omitted(tmp_path: Path) -> None:
+    details = {"message_text_preview": "회의", "message_text": "회의"}
+    row = {"artifact_type": "mobile-message", "details": details}
+    facts = _facts(_report(tmp_path, row))
+    assert facts["본문"] == "회의"
+    assert "본문 일부" not in facts
+    details["message_text"] = "회의 자료"
+    assert _facts(_report(tmp_path, row))["본문 일부"] == "회의 자료"
