@@ -76,3 +76,20 @@ class ChatTableTests(unittest.TestCase):
         self.assertEqual([(r["message_id"], r["message_text"]) for r in rows],
                          [("1", "body"), ("2", "body"), ("3", "different"), ("2", "edited")])
         self.assertEqual([s["source_table"] for s in rows[0]["copy_sources"]], list(tables))
+
+    def test_local_deletion_clock(self):
+        from rapidtriage.core.triage_rules.base import FlagContext, RowView
+        from rapidtriage.core.triage_rules.messenger import DeletedRecovered
+
+        for column, value, deleted in (
+            ("deleted_at", "2025-04-17 09:30:00", True), ("deletedAt", "2025-04-17T09:30", True),
+            ("deleted_at", "2025-02-30 09:30:00", False), ("deleted", "2025-04-17 09:30:00", False),
+        ):
+            with self.subTest(column=column, value=value):
+                d, = self.read(f"CREATE TABLE chatLogs(message,sendAt,type,{column});"
+                               f"INSERT INTO chatLogs VALUES('text',1700000000,1,'{value}');")
+                self.assertEqual(d["deleted_state"] == "deleted", deleted)
+                self.assertEqual(d.get("deleted_at_raw"), value if deleted else None)
+                view = RowView(kind="kakaotalk-windows", collection="artifacts", source_kind="artifacts", index=0,
+                               row={"artifact_type": "kakaotalk-message", "details": d})
+                self.assertEqual(DeletedRecovered().apply(view, FlagContext()) is not None, deleted)

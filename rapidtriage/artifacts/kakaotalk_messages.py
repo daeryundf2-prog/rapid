@@ -67,6 +67,7 @@ from ..core.source_reader.sqlite_tables import sqlite_table_rowid_name
 from ..core.submission import compute_hashes
 from ._shared import JSON_READ_ERRORS, read_numbers
 from ._walk import iter_evidence_paths
+from ._written_time import ZONE_UNRECORDED, read_time
 
 PARSER_VERSION = "kakaotalk-windows-messages-v6"
 PROVIDER_NAME = "kakaotalk-windows-correlation"
@@ -558,8 +559,11 @@ def read_chat_messages(sqlite_path: Path, *, remaining_rows: int) -> tuple[list[
                         return messages, True
                     record = dict(zip(selected, values[1:], strict=True))
                     fields_by_role = {role: record.get(column) for role, column in mapping.items() if column}
-                    if mapping["deleted"].lower() in {"deletedat", "deleted_at"} and epoch_to_iso(fields_by_role.get("deleted")):
-                        fields_by_role["deleted"] = True
+                    if mapping["deleted"].lower() in {"deletedat", "deleted_at"}:
+                        value = fields_by_role.get("deleted")
+                        if epoch_to_iso(value) or (isinstance(value, str) and read_time(value.strip())[1] == ZONE_UNRECORDED):
+                            fields_by_role["deleted_at_raw"] = value
+                            fields_by_role["deleted"] = True
                     if role == "copy":
                         identity = tuple(fields_by_role.get(key) for key in MESSAGE_IDENTITY)
                         original = originals.get(identity)
@@ -805,6 +809,7 @@ def message_details(
         "attachment_total": len(items),
         "attachments_truncated": len(attachments) < len(items),
         "deleted_state": deleted_state(message, message_type),
+        **({"deleted_at_raw": message["deleted_at_raw"]} if "deleted_at_raw" in message else {}),
         "source_table": str(message.get("table") or ""),
         "source_rowid": message.get("rowid"),
         **({"copy_sources": message["copy_sources"]} if message.get("copy_sources") else {}),
