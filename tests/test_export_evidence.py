@@ -48,3 +48,8 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(row["text"], text)
         self.assertTrue(row["preview_truncated"])
         self.assertEqual(len(row["text_preview"]), 1500)
+
+    def test_named_author_keeps_explicit_role(self):
+        row = self.read({"messages": [{"role": "user", "author": {"name": "작성자"}, "content": "문의"}]})
+        self.assertEqual(row["question_count"], 1)
+        self.assertEqual(row["conversation_candidates"][0]["author_name"], "작성자")

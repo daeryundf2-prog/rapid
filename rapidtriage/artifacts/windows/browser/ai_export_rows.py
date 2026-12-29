@@ -149,6 +149,10 @@ def ai_export_node_rows(
     for node, node_context, pointer in messages:
         row = ai_export_message_row(node, source_fields=source_fields, context=node_context, source_json_pointer=pointer)
         if row:
+            author = node.get("author")
+            name = author.get("name") if isinstance(author, Mapping) else author
+            if name or node.get("name"):
+                row["author_name"] = str(name or node.get("name"))
             node_id = value.get("id") or node.get("id")
             if "/mapping/" in json_pointer:
                 node_id = node_id or json_pointer.rsplit("/", 1)[-1].replace("~1", "/").replace("~0", "~")
@@ -366,8 +370,8 @@ def normalize_ai_export_role(value: Mapping[str, object]) -> str:
     role_value: object = value.get("role") or value.get("sender") or value.get("from") or value.get("actor")
     author = value.get("author")
     if isinstance(author, Mapping):
-        role_value = author.get("role") or author.get("name") or role_value
-    elif author:
+        role_value = value.get("role") or author.get("role") or role_value or author.get("name")
+    elif author and not role_value:
         role_value = author
     role = str(role_value or "").strip().lower()
     if role in {"user", "human", "requester", "customer"}:

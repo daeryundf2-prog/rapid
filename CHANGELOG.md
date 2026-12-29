@@ -3613,6 +3613,7 @@
 - Transcript replies follow explicit node parents before sequence and leave unresolved links unpaired.
 - Structured exports retain each message location even when text prefixes or entire turns repeat.
 - Export hashes and searchable text cover full messages while previews report truncation.
+- Explicit message roles take precedence over author display names, which are kept separately.
 
 ### Added
 
