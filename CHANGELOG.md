@@ -8,6 +8,7 @@
 - The grid, CSV, filters and timeline honor separately recorded UTC offsets. Excel includes the selected display time alongside the source fields.
 - File-derived timestamps retain the recorded file zone in history rows and exports.
 - Drive and folder searches recognize Windows namespace prefixes in existing indexes and keep the drive letter.
+- Ordinary searches include iOS backup folders without treating the manifest hash or stored file identifier as a content hash.
 
 ## 0.2.2
 

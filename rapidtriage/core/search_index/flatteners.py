@@ -15,6 +15,7 @@ from ..timeline.times import normalize_event_time
 from .row_values import (
     ACTOR_KEYS,
     CONTAINER_KINDS,
+    CONTAINER_PATH_TYPES,
     CONTAINER_TYPES,
     DOCUMENT_TEXT_MAX_CHARS,
     EMPTY_VALUES,
@@ -107,7 +108,7 @@ def _base_doc(ctx: BuildContext, kind: str, record_index: int, row: Mapping[str,
     )
     _collect_hashes(details, doc, include_source=include_source)
     doc.file_hashes = whole_file_hashes(kind, details, raw_path, include_source=include_source)
-    if not include_source and (kind in CONTAINER_KINDS or artifact_type in CONTAINER_TYPES):
+    if not include_source and (kind in CONTAINER_KINDS or artifact_type in CONTAINER_PATH_TYPES):
         doc.text_path = False
     doc.times = list(ctx.timeline.get((f"artifacts_{kind}", record_index), ()))
     for field in TIMELINE_FIELD_MAP.get(artifact_type, ()):

@@ -57,7 +57,7 @@ ISO_LIKE_RE = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}([.,]\d+)?)?\s
 LONG_HEX_RE = re.compile(r"^(0x)?[0-9a-fA-F]{24,}$")
 EMPTY_VALUES = frozenset({"", "-", "0", "none", "null", "n/a", "{00000000-0000-0000-0000-000000000000}"})
 
-HASH_DETAIL_KEYS = ("md5", "sha1", "sha256", "media_sha256", "file_sha1", "file_sha256", "file_md5", "file_id", "sha1_candidates")
+HASH_DETAIL_KEYS = ("md5", "sha1", "sha256", "media_sha256", "file_sha1", "file_sha256", "file_md5", "sha1_candidates")
 FILE_HASH_FIELD = "file_hash"
 # Kinds/types whose ``source_hashes`` describe the row's own subject file.
 FILE_SUBJECT_KINDS = frozenset({"media-image", "synthetic-media", "generic-documents", "windows-filesystem", "android-apk", "email"})
@@ -66,7 +66,8 @@ FILE_SUBJECT_TYPE_SUFFIXES = ("-file", "-hive", "-database")
 WHOLE_FILE_KINDS = frozenset({"android-apk", "generic-documents", "media-image", "synthetic-media"})
 CONTAINER_KINDS = frozenset({"eventlog", "windows-registry", "windows-shellbags"})
 # WHY: an iOS backup row is a file the Manifest.db lists; the digests of the row's source are those of the Manifest.db.
-CONTAINER_TYPES = frozenset({"prefetch-reference", "ios-backup-file"})
+CONTAINER_PATH_TYPES = frozenset({"prefetch-reference"})
+CONTAINER_TYPES = CONTAINER_PATH_TYPES | {"ios-backup-file"}
 
 ACTOR_KEYS = ("target_user_name", "user_name", "username", "user", "account_name", "subject_user_name", "owner")
 SID_KEYS = ("target_user_sid", "user_sid", "sid", "subject_user_sid")

@@ -144,6 +144,14 @@ class PartialValueTests(unittest.TestCase):
                 self.assertEqual(len(query(regex)), count)
         self.assertEqual([len(query(f"data.TargetUserName:{name}")) for name in ("kim", "ki*", "lee")], [1, 1, 0])
 
+    def test_ios_backup_path_is_searchable_with_the_member_name(self):
+        root = self.run_dir()
+        listed = {"artifact_type": "ios-backup-file", "path": "/ev/보관함/Manifest.db",
+                  "details": {"domain": "HomeDomain", "relative_path": "Library/발주서.xlsx", "file_id": "a1" * 20}}
+        query = self.query_rows(root, {"artifacts_mobile-export": write_kind(root, "mobile-export", [listed])})
+        for text in ("보관함", "path:보관함", "발주서", "보관함 AND 발주서"):
+            self.assertEqual([hit["path"] for hit in query(text)], [listed["path"]])
+
     def test_ios_file_id_is_an_identifier_and_no_hash(self):
         root = self.run_dir()
         file_id, amcache = "05f34e483519f39f73b5f287343efdef1c312850", "a94a8fe5ccb19ba61c4c0873d391e987982fbbd3"
