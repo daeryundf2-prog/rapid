@@ -501,9 +501,13 @@ class RapidTriageDocsTests(unittest.TestCase):
                     flat = redact_document_text(path, pre_layout_text(path, "xlsx"))
 
                     self.assertEqual(extract_redacted_text(path, "xlsx"), (flat, masked))
-                    preview = f"{SECRET_NOTICE}\n\n{flat}" if masked else flat
+                    # WHY: a part past the size limit is left out as before; an unreadable one is damaged evidence and is named.
+                    unread = "" if "overstating" in name else f"부품 미판독: xl/{target}"
+                    preview = f"{SECRET_NOTICE}\n\n{flat}" if masked else "\n".join(filter(None, (flat, unread)))
                     self.assertEqual(extract_redacted_text(path, "xlsx", include_layout=True), (preview, masked))
-                    self.assertEqual(extract_document_text(path, "xlsx").status, "ok")
+                    result = extract_document_text(path, "xlsx")
+                    self.assertEqual(result.status, "ok")
+                    self.assertIn(unread, " ".join(result.warnings))
                     if masked:
                         self.assertNotIn(RECOVERY_GROUPS[3], flat)
 
@@ -584,7 +588,8 @@ class RapidTriageDocsTests(unittest.TestCase):
                 damage_local_header(path, "xl/worksheets/data.xml")
 
                 self.assertEqual(
-                    extract_redacted_text(path, "xlsx", include_layout=True, max_archive_total_bytes=2000), (pre_layout_text(path, "xlsx"), False),
+                    extract_redacted_text(path, "xlsx", include_layout=True, max_archive_total_bytes=2000),
+                    (f"{pre_layout_text(path, 'xlsx')}\n부품 미판독: xl/worksheets/data.xml", False),
                 )
 
     def test_xlsx_search_guard_does_not_depend_on_worksheet_order(self) -> None:
