@@ -123,6 +123,8 @@ class _RtfReader:
                     self._group = _Group(self._group)
                 elif stack:
                     self._group = stack.pop()
+            elif skip and (hexadecimal or escaped in _ESCAPED or word in _SYMBOLS or word in _BREAKS):
+                skip -= 1
             elif word:
                 self._flush()
                 if word == b"u" and number:
@@ -132,9 +134,7 @@ class _RtfReader:
                     self._word(word, int(number) if number else None)
                     skip = 0
             elif hexadecimal:
-                if skip:
-                    skip -= 1
-                elif self._visible():
+                if self._visible():
                     self._pending.append(int(hexadecimal, 16))
             elif escaped:
                 self._flush()

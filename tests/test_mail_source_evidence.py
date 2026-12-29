@@ -95,3 +95,8 @@ class MailSourceTests(unittest.TestCase):
         from tests.pst_builder import BINARY
 
         self.assertEqual(self.pst({(0x1013, BINARY): b'<p>A<a title="5 > 1">B</a>C</p>'})["body_preview"], "ABC")
+
+    def test_rtf(self):
+        from tests.pst_builder import BINARY, compress_rtf
+
+        self.assertEqual(self.pst({(0x1009, BINARY): compress_rtf(rb'{\rtf1\ansi\uc1 A\u123\{BC}')})["body_preview"], "A{BC")

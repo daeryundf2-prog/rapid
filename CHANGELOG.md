@@ -3628,6 +3628,7 @@
 - Compare stored mailbox addresses before attributing a separate submitting agent.
 - Parse stored mailbox syntax before quoting display names.
 - Keep quoted angle brackets inside HTML attributes when extracting stored mail text.
+- Consume escaped RTF fallback characters without dropping subsequent text.
 
 ### Added
 
