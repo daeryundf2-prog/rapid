@@ -3613,6 +3613,7 @@
 - Prefer explicit call and contact filenames over conflicting parent folders.
 - Identify message services from declared application and source metadata before participant addresses.
 - Prefer the original photo path to its thumbnail in message exports.
+- Count a known SMS counterpart once without inferring a sender or recipient.
 
 ### Added
 

@@ -110,7 +110,8 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
     else:
         service = detect_chat_service(row, path) or optional_text(first_value(row, ("platform", "app", "appname", "application", "source")))
     sender_id = optional_text(row.get("fromid")) if service == "Telegram" else ""
-    participants = unique_non_empty([sender or sender_id, recipient, *members])
+    address = optional_text(row.get("address")) if not (sender or sender_id or recipient) else ""
+    participants = unique_non_empty([sender or sender_id, recipient, address, *members])
     # WHY: Telegram Desktop export format (export_output_json.cpp, pushReplyToMsgId("message_id")): a service message
     # (pin_message, game_score, payment_sent, …) names the message it acts on in "message_id"; its own number is "id".
     service_message = row.get("type") == "service" and row.get("action") and row.get("id") not in (None, "")
@@ -156,7 +157,7 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
         **({"sender_id": sender_id} if sender_id else {}),
         "recipient": recipient,
         # WHY: format of the Android SMS table: "address" is the other side, whichever way the source record went.
-        **({"counterpart": address} if (address := optional_text(row.get("address"))) and not (sender or recipient) else {}),
+        **({"counterpart": address} if address else {}),
         "participants": participants,
         "participant_count": len(participants),
         **({"participants_status": "comma-in-name-or-between-people"} if comma_open else {}),

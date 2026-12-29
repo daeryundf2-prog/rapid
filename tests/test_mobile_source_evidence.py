@@ -78,6 +78,14 @@ class MobileSourceTests(unittest.TestCase):
             {"type": "message", "from": "a", "text": "", "photo": "photos/a.jpg", "thumbnail": "thumb.jpg"}]})[0]
         self.assertEqual(row.details["media_reference"], "photos/a.jpg")
 
+    def test_peer(self):
+        rows = mobile("SMS.json", [{"address": "555", "body": "ok", "date": 1700000000000},
+                                   {"name": "a", "phone": "555"}, {"phone": "555", "calltype": "incoming", "duration": 45}])
+        view = next(r.details["unified_contact_call_sms_view"] for r in rows if "unified_contact_call_sms_view" in r.details)
+        actor = next(a for a in view if a["actor"] == "555")
+        self.assertEqual((actor["message_count"], actor["call_count"], actor["contact_record_count"]), (1, 1, 1))
+        self.assertFalse(rows[0].details["sender"])
+
     def test_entities(self):
         message = {"id": 1, "type": "message", "from": "a", "from_id": "user", "date_unixtime": "1700000000",
                    "text": ["Call ", {"type": "bold", "text": "now"}]}
