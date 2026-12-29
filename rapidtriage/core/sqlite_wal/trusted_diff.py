@@ -74,7 +74,7 @@ def sqlite_trusted_semantic_diff_profile(wal_info: dict[str, object], trusted_to
 
 def sqlite_read_trusted_csv_rows(path: Path, *, max_rows: int = 10_000) -> list[dict[str, str]]:
     rows = []
-    with path.open("r", encoding="utf-8", errors="replace", newline="") as handle:
+    with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as handle:
         reader = csv.DictReader(handle)
         for index, row in enumerate(reader):
             if index >= max_rows:

@@ -54,6 +54,10 @@ class WalEvidenceTests(unittest.TestCase):
         self.deleted()
         self.compare("table,id,sender,body\nsms,2,z,wrong")
 
+    def test_bom(self):
+        self.deleted()
+        self.compare("\ufefftable,id,sender,body\nnotes,2,b,world")
+
     def test_shadow(self):
         self.create("rowid TEXT")
         self.db.executescript("INSERT INTO sms VALUES(NULL,'a','hello'),(NULL,'b','world'),(NULL,'c','other'),('2','b','wrong');"
