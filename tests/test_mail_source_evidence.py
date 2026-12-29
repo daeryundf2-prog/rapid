@@ -90,3 +90,8 @@ class MailSourceTests(unittest.TestCase):
     def test_quoted(self):
         row = self.pst({(0x0C1A, STRING): "group, unit", (0x0C1F, STRING): '"unit a"@example.test'})
         self.assertEqual(row["from"], '"group, unit" <"unit a"@example.test>')
+
+    def test_html(self):
+        from tests.pst_builder import BINARY
+
+        self.assertEqual(self.pst({(0x1013, BINARY): b'<p>A<a title="5 > 1">B</a>C</p>'})["body_preview"], "ABC")

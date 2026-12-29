@@ -3627,6 +3627,7 @@
 - Require both tar end blocks and a complete compressed stream before marking a backup complete.
 - Compare stored mailbox addresses before attributing a separate submitting agent.
 - Parse stored mailbox syntax before quoting display names.
+- Keep quoted angle brackets inside HTML attributes when extracting stored mail text.
 
 ### Added
 
