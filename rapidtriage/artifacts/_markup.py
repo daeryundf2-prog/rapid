@@ -5,8 +5,10 @@ from __future__ import annotations
 import html
 import re
 
+from ..core.html_tags import TAG_REST
+
 # WHY: the HTML specification (13.2.5.6, tag open state) starts a tag only at a letter, "/", "!" or "?"; any other "<" is text.
-_HTML_TAG_RE = re.compile(r"<(?=[A-Za-z/!?])[^>]+>")
+_HTML_TAG_RE = re.compile(r"<(?=[A-Za-z/!?])" + TAG_REST)
 _TAG_RE = re.compile(
     r"<!--(?:(?!<!--).)*?-->|<!doctype\b[^<>]*>|<\?xml\b[^<>]*>"
     r"|<(?P<close>/?)(?P<name>[A-Za-z][\w:.-]*)"

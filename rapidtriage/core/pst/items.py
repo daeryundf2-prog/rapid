@@ -12,6 +12,7 @@ from email.headerregistry import Address
 from functools import cached_property
 from typing import Protocol
 
+from ..html_tags import TAG_REST
 from .errors import (
     ATTACHMENT_UNREADABLE,
     TABLE_UNREADABLE,
@@ -69,10 +70,14 @@ def display_address(name: str, address: str) -> str:
     local, separator, domain = address.rpartition("@")
     if separator and local and domain:
         try:
-            try:
-                return str(Address(display_name=name, addr_spec=address))
-            except (HeaderParseError, ValueError):
-                return str(Address(display_name=name, username=local, domain=domain))
+            stored = Address(addr_spec=address.strip())
+            if stored.addr_spec == address.strip():
+                return str(Address(display_name=name, username=stored.username, domain=stored.domain))
+        except (HeaderParseError, ValueError, AttributeError, IndexError):
+            # WHY: evidence: the standard library also fails with the last two on stored text that is no address.
+            pass
+        try:
+            return str(Address(display_name=name, username=local, domain=domain))
         except ValueError:
             pass
     return f"{name} <{address}>"
@@ -359,15 +364,14 @@ class PstItem(StoredItem):
 
 
 _INVISIBLE = re.compile(r"<(script|style|title)\b.*?</\1\s*>|<!--.*?-->", re.IGNORECASE | re.DOTALL)
-_TAG_END = r"""(?:[^"'<>]|"[^"]*"|'[^']*')*>"""
 _LINE_ENDS = re.compile(
     r"<(?:[bh]r|/?(?:p|div|tr|li|h[1-6]|section|blockquote|ul|ol|dl|dt|dd|table|caption|thead|tbody|tfoot|pre|address|article|aside|center"
-    r"|header|footer|main|nav|figure|figcaption|form|fieldset|legend|option|details|summary))\b" + _TAG_END,
+    r"|header|footer|main|nav|figure|figcaption|form|fieldset|legend|option|details|summary))\b" + TAG_REST,
     re.IGNORECASE,
 )
-_CELLS = re.compile(r"</?t[dh]\b" + _TAG_END, re.IGNORECASE)
+_CELLS = re.compile(r"</?t[dh]\b" + TAG_REST, re.IGNORECASE)
 # WHY: the HTML specification (13.2.5.6, tag open state) starts a tag only at a letter, "/", "!" or "?"; any other "<" is text.
-_TAGS = re.compile(r"<(?=[A-Za-z/!?])" + _TAG_END)
+_TAGS = re.compile(r"<(?=[A-Za-z/!?])" + TAG_REST)
 
 
 def html_text(content: str) -> str:
