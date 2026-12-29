@@ -3611,6 +3611,7 @@
 - Recognize IPv6 fields and validate bracketed addresses with optional ports.
 - Keep unidentified cloud accounts out of per-account aggregates and disclose skipped rows.
 - Identify cloud objects by case-sensitive source ID before file paths and scoped names.
+- Evaluate deletion flags independently of journal origin in message triage.
 
 ### Added
 

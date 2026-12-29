@@ -275,6 +275,7 @@ from rapidtriage.core.case_db.bulk_import import recorded_event_timestamp
 from rapidtriage.core.case_db.review import load_review_target_match
 from rapidtriage.core.rules import annotate_artifacts_payload, parse_rule_set
 from tests.test_case_document_identity import _documents
+from tests.triage_cases.messenger import sms
 
 
 def test_document_only_paths(tmp_path):
@@ -496,3 +497,10 @@ def test_distinct_delete_ids(key):
         ),
     ]
     assert not flags("cloud.delete_after_share", rows)
+
+
+def test_message_deletion():
+    assert flags(
+        "messenger.deleted_recovered",
+        [sms("2025-03-05T12:00:00Z", wal_origin=False, is_deleted=True)],
+    ) == {0}

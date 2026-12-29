@@ -82,6 +82,10 @@ class BackupUnencrypted(Rule):
         return RuleResult(evidence(backup=row.text("device_name", "source_path"), encrypted=False), note="비암호화 백업은 건강·키체인·Safari 일부를 담지 않음")
 
 
+def deletion_flag(row: RowView) -> bool:
+    return any(row.flag(key) is True for key in ("deleted", "is_deleted"))
+
+
 def state_says_deleted(state: str) -> bool:
     """A deletion state or flag of an export: ``deleted``, ``freelist`` …, or a yes flag (``Yes``, ``true``, ``1``) in
     the Deleted column; ``Not deleted``, ``Undeleted`` and ``Intact`` are not deleted."""
@@ -103,7 +107,7 @@ class DeletedCallsSms(Rule):
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         state = row.text("deleted_state", "recovery_source", "record_state", "deletion_state").lower()
-        if not (state_says_deleted(state) or as_bool(row.get("deleted", "is_deleted")) is True):
+        if not (state_says_deleted(state) or deletion_flag(row)):
             return None
         return RuleResult(evidence(state=state or "deleted", counterpart=counterpart(row), timestamp=row.text("timestamp")))
 
