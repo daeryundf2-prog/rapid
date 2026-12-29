@@ -1,10 +1,16 @@
 import json
 import zipfile
 
+import pytest
+
+from rapidtriage.core.case import upsert_bookmark
 from rapidtriage.core.case_db import CaseDatabase
 from rapidtriage.core.case_db.run_locator import RunLocatorIndex
 from rapidtriage.core.docs import run_docs_search
 from rapidtriage.core.files import run_files_scan
+from rapidtriage.core.report_items import included_items
+from rapidtriage.core.review_submission import review_mark_bookmarks, with_review_marks
+from rapidtriage.core.submission import build_submission_manifest
 
 
 def save(path, payload):
@@ -20,6 +26,23 @@ def imported(root, **payloads):
     db = CaseDatabase(root / "case.db")
     db.import_run_output({"root": str(root), "outputs": outputs}, case_id="A")
     return db, outputs
+
+
+def selected(root, payload, pointer, status="relevant"):
+    case = {}
+    upsert_bookmark(
+        case,
+        source_path=save(root / f"rapidtriage-{payload['command']}.json", payload),
+        source_payload=payload,
+        source_pointer=pointer,
+        bookmark_id=None,
+        tags=[],
+        remove_tags=[],
+        note=None,
+        review_status=status,
+        include_in_report=status == "relevant",
+    )
+    return case
 
 
 def test_inventory_paths_round_trip(tmp_path):
@@ -53,3 +76,36 @@ def test_archive_member_case(tmp_path):
         for key, path in rows:
             pointer = index.locate("file_record", str(key))["locator"]
             assert docs["candidates"][int(pointer.rsplit("/", 1)[1])]["path"] == path
+
+
+@pytest.mark.parametrize("exclude", [False, True])
+def test_edit_does_not_move_decision(tmp_path, monkeypatch, exclude):
+    from rapidtriage.core.case_db.database import review_marks
+
+    (tmp_path / "note.txt").write_text("test")
+    files = run_files_scan(tmp_path)
+    db, outputs = imported(tmp_path, files=files)
+    target = dict(case_id="A", target_type="file_record", target_id="1")
+    start = "2026-01-01T04:00:00+00:00"
+    monkeypatch.setattr(review_marks, "now_iso", lambda: start)
+    db.mark_review(
+        **target, status="relevant", include_in_report=True, reviewer="role-a"
+    )
+    monkeypatch.setattr(
+        "rapidtriage.core.case.now_iso", lambda: "2026-01-02T04:00:00+00:00"
+    )
+    case = selected(tmp_path, files, "/candidates/0", "excluded") if exclude else {}
+    monkeypatch.setattr(review_marks, "now_iso", lambda: "2026-01-03T04:00:00+00:00")
+    db.mark_review(**target, reviewer="role-b", add_tags=["tag"])
+    marks = review_mark_bookmarks(
+        tmp_path / "case.db", "A", outputs, output_dir=tmp_path
+    )
+    assert marks[0]["reference"]["case_db"]["reviewer"] == "role-b"
+    manifest = build_submission_manifest(
+        with_review_marks(case, marks), allowed_roots=[tmp_path]
+    )
+    if exclude:
+        assert manifest["items"] == []
+    else:
+        (item,) = included_items(manifest, {})
+        assert (item.reviewer, item.reviewed_at) == ("role-a", start)

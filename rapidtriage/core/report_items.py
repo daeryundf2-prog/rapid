@@ -151,6 +151,7 @@ def included_items(manifest: Mapping[str, object], run_summary: Mapping[str, obj
 def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str, object], *, unread: Mapping[str, object], pictures: bool, recorded_times: bool) -> ReportItem:
     evidence, snapshot = mapping(entry.get("evidence")), mapping(entry.get("snapshot"))
     review, reference = mapping(entry.get("review")), mapping(entry.get("reference"))
+    mark = mapping(reference.get("case_db"))
     row = mapping(cited_row(reference, cache)) if reference else {}
     command = str(reference.get("command") or "files")
     stored = str(evidence.get("path") or entry.get("path") or "")
@@ -164,8 +165,8 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
         place=_place(located, subject),
         size=evidence.get("size"),
         status=label(REVIEW_LABELS, review.get("status") or "unreviewed"),
-        reviewer=str(mapping(reference.get("case_db")).get("reviewer") or ""),
-        reviewed_at=str(review.get("reviewed_at") or ""),
+        reviewer=str(mark.get("status_by", mark.get("reviewer")) or ""),
+        reviewed_at=str(mark.get("status_at", review.get("reviewed_at")) or ""),
         note=markdown_lines(note),
         quotes=quotes,
         tags=tuple(str(tag) for tag in entry.get("tags") or () if tag),  # type: ignore[union-attr]

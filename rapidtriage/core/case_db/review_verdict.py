@@ -44,17 +44,21 @@ def verdict_changed(previous: Mapping[str, object], current_status: str) -> bool
     return previous.get("status") != current_status
 
 
-def _history_sql(column: str, mark: str) -> str:
-    """``column`` (``actor`` / ``changed_at``) of the newest history version that set the mark's verdict."""
+def _history_sql(column: str, mark: str, field: str = "status") -> str:
+    """Newest change of the verdict or report flag, excluding defaults on creation."""
+    default = "'unreviewed'" if field == "status" else "0"
     return (
         f"COALESCE((SELECT h.{column} FROM review_mark_history h "
         f"WHERE h.case_id = {mark}.case_id AND h.target_type = {mark}.target_type AND h.target_id = {mark}.target_id "
         "AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(h.changed_fields_json) "
-        "THEN h.changed_fields_json ELSE '[]' END) AS f WHERE f.value = 'status') "
-        "AND NOT ((CASE WHEN json_valid(h.previous_json) THEN json_extract(h.previous_json, '$.status') END) IS NULL "
-        "AND (CASE WHEN json_valid(h.current_json) THEN json_extract(h.current_json, '$.status') END) = 'unreviewed') "
+        f"THEN h.changed_fields_json ELSE '[]' END) AS f WHERE f.value = '{field}') "
+        f"AND NOT ((CASE WHEN json_valid(h.previous_json) THEN json_extract(h.previous_json, '$.{field}') END) IS NULL "
+        f"AND (CASE WHEN json_valid(h.current_json) THEN json_extract(h.current_json, '$.{field}') END) = {default}) "
         "ORDER BY h.version DESC LIMIT 1), '')"
     )
+
+
+REPORT_FLAG_AT_SQL = _history_sql("changed_at", "review_mark", "include_in_report")
 
 
 def _has_verdict_columns(connection: sqlite3.Connection) -> bool:

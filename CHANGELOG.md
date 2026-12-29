@@ -3596,6 +3596,7 @@
 - A search index row whose fields pass 16K characters (an mbox listing thousands of attachments) drops whole fields
   instead of cutting the JSON, which lost every field of the hit (kind, original path, attachments).
 - Resolve inventory and archive review citations by exact path before unique folded matches.
+- Use verdict provenance and decision history when merging review marks for submission.
 
 ### Added
 
