@@ -76,3 +76,37 @@ class CollectionTests(unittest.TestCase):
         manifest = self.put("manifest.json", json.dumps(data))
         timeline = run_timeline(root=self.root, artifacts_inputs=[manifest])
         self.assertEqual(len(timeline["events"]), 4)
+
+    header = "CreationTime,Operation,UserId,ClientIP,ObjectId\n"
+    good = "2025-01-01T01:00:00,FileAccessed,u,192.0.2.1,/a\n"
+
+    def test_unfinished_csv_quote(self):
+        self.put(
+            "a.csv",
+            self.header
+            + self.good
+            + '2025-01-02T01:00:00,FileAccessed,"x,192.0.2.1,/b\n'
+            + self.good,
+        )
+        rows = self.collect()
+        self.assertEqual([r["actor"] for r in rows if "actor" in r], ["u"])
+        self.assertEqual(len(rows), 2)
+        self.assertIn("unexpected end", str(rows[-1]))
+
+    def test_short_csv_row(self):
+        self.put(
+            "a.csv",
+            self.header
+            + self.good
+            + "2025-01-02T01:00:00,FileAccessed,192.0.2.2,/b\n"
+            + self.good.replace(",u,", ',"line\nbreak",')
+            + self.good.replace(",u,", ",,"),
+        )
+        rows = self.collect()
+        self.assertEqual(
+            [r.get("actor", "") for r in rows], ["u", "", "line\nbreak", ""]
+        )
+        self.assertFalse(rows[1].get("ip_address"))
+        self.assertEqual(rows[1]["csv_row_index"], 1)
+        self.assertEqual(rows[1]["raw"]["UserId"], "192.0.2.2")
+        self.assertEqual(rows[1]["failed_row_count"], 1)

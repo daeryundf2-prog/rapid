@@ -91,7 +91,7 @@ class CsvExportRows:
 def _csv_rows(handle: BinaryIO, encoding: str) -> Iterator[Mapping[str, object]]:
     codec, errors = codec_and_errors(encoding)
     text = io.TextIOWrapper(handle, encoding=codec, errors=errors, newline="")
-    for row in csv.DictReader(_csv_lines(text), restkey=CSV_EXTRA_FIELDS_KEY):
+    for row in csv.DictReader(_csv_lines(text), restkey=CSV_EXTRA_FIELDS_KEY, strict=True):
         yield {str(key): value for key, value in row.items()}
 
 
@@ -103,14 +103,15 @@ def _csv_lines(text: io.TextIOWrapper) -> Iterator[str]:
         yield line
 
 
-def first_csv_row(path: Path) -> Mapping[str, object] | None:
-    """The first record of a CSV file, from its first 64 KiB, to tell whether it is a known export at all."""
+def csv_header(path: Path) -> Mapping[str, object] | None:
+    """The header of a CSV file, from its first 64 KiB, to tell whether it is a known export at all."""
     try:
         encoding = detect_text_encoding(lambda: path.open("rb"), head_bytes=CSV_HEAD_BYTES)
         with path.open("rb") as handle:
             head = handle.read(CSV_HEAD_BYTES)
         codec, _errors = codec_and_errors(encoding)
-        return next(_csv_rows(io.BytesIO(head.decode(codec, "ignore").encode("utf-8")), "utf-8-sig"), None)
+        fields = next(csv.reader(io.StringIO(head.decode(codec, "ignore")), strict=True), ())
+        return dict.fromkeys(fields)
     except (OSError, UnicodeError, csv.Error):
         return None
 

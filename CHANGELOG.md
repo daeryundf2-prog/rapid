@@ -3601,6 +3601,7 @@
 - Check W3C column counts and recognize format changes in access logs.
 - Include both cloud audit types on the timeline with their recorded time zones.
 - Match request paths after one percent decode and preserve literal plus signs.
+- Report unfinished CSV quotes and retain short export rows without attributing shifted fields.
 
 ### Added
 

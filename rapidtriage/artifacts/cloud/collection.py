@@ -71,7 +71,7 @@ from .scope import (
     self_describing_cloud_scope,
     with_cloud_scope,
 )
-from .values import CsvExportRows, first_csv_row, json_export_head, parse_json_export
+from .values import CsvExportRows, csv_header, json_export_head, parse_json_export
 
 ZIP_ENCRYPTED_FLAG = 0x1
 ZIP_STREAM_BUFFER_BYTES = 64 * 1024
@@ -589,8 +589,16 @@ def collect_cloud_tabular_rows(
     if detected not in ROW_NORMALIZERS:
         return False
     failures = RowFailures()
-    order = DayMonthOrder(rows.reread)
+    order = DayMonthOrder(lambda: (row for row in rows.reread() if None not in row.values()))
     for index, row in enumerate(chain((first,), remaining)):
+        if None in row.values():
+            yield failed_source_record(
+                PROVIDER_NAME, path,
+                f"{source_path} CSV의 {index + 1:,}번째 데이터 행은 열이 부족해 값의 위치를 확정할 수 없습니다.",
+                source_index=source_index_base + index, source_hashes=dict(source_hashes), source_encoding=rows.encoding,
+                failed_row_count=1, raw=dict(row), **with_cloud_row_context({}, row_context=row_context, row_index=index),
+            )
+            continue
         try:
             details = normalize_scoped_row(detected, row, source_path=source_path, scope=scope, order=order)
             details = with_cloud_row_context(details, row_context=row_context, row_index=index)
@@ -737,7 +745,7 @@ def collect_cloud_csv(
     walk_root: Path | None = None,
 ) -> Iterable[ArtifactRecord]:
     if scope is None:
-        first = first_csv_row(path)
+        first = csv_header(path)
         if not first:
             return
         hint = _relative_hint(path, walk_root)
