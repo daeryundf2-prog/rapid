@@ -8,7 +8,12 @@ import sys
 import unicodedata
 from collections.abc import Mapping
 
-from ...textnorm import normalize_nfc, normalize_search_term, normalize_search_text
+from ...textnorm import (
+    locate_normalized,
+    normalize_nfc,
+    normalize_search_term,
+    normalize_search_text,
+)
 from ..helpers import build_fts_query, matched_keywords, parse_json_object
 from ..schema import DOCUMENT_TRIGRAM_TABLE, document_trigram_available
 from .row_filter import NO_ROW_FILTER, CaseRowFilter
@@ -136,7 +141,7 @@ def _document_substring_matches(
     ).fetchone()[0]
     capped = int(total or 0) > budget
     note = (
-        f"짧거나 표기가 많은 검색어는 문서 본문 부분 문자열 검사(최대 {budget}건)로 찾았습니다"
+        f"1~2글자 또는 표기가 많은 검색어는 문서 본문 부분 문자열 검사(최대 {budget}건)로 찾았습니다"
         + (f": 전체 {total}건 중 {budget}건만 검사해 일부 누락될 수 있습니다." if capped else ".")
     )
     matches: list[dict[str, object]] = []
@@ -144,6 +149,16 @@ def _document_substring_matches(
     # WHY: Existing SQLite FTS tables hold the original text. The fallback folds both operands after NFC normalization.
     connection.create_function("case_search_text", 1, normalize_search_text, deterministic=True)
     trigram = document_trigram_available(connection)
+
+    def excerpt(text: str, needle: str) -> str:
+        hit = locate_normalized(text, needle)
+        if not hit:
+            return ""
+        display, start, end = hit
+        left = max(0, start - 40)
+        return display[left:max(left + 120, end)]
+
+    connection.create_function("case_excerpt", 2, excerpt, deterministic=True)
     for term in terms:
         needle = normalize_search_term(term.strip())
         if not needle:
@@ -153,7 +168,7 @@ def _document_substring_matches(
         rows = connection.execute(
             f"""
             SELECT id, citation_id, field_name, title,
-                   substr(body, max(1, instr(case_search_text(body), ?) - 40), 120) AS snippet
+                   case_excerpt(body, ?) AS snippet
             FROM (
                 SELECT id, citation_id, field_name, title, body
                 FROM indexed_document

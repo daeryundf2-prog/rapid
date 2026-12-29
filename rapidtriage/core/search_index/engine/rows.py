@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import datetime as dt
-import functools
 import json
-import re
 import sqlite3
+from collections.abc import Sequence
 
 from ...docs.mail_text import attachment_at, indexed_attachments
 from ...evidence_text import INVALID_UNICODE_FIELD, flagged
+from ...textnorm import FoldedText
 from ..regex_guard import GuardedRegex
 from ..row_values import ORIGINAL_PATH_FIELD
-from ..textutil import ms_to_iso
+from ..textutil import fold, ms_to_iso, nfc
+from .sql_functions import literal_regex, near_positions
 
 SNIPPET_BEFORE = 80
 SNIPPET_AFTER = 200
@@ -26,20 +27,6 @@ _LINE_ENDS = str.maketrans("\n\x1e", "  ")
 # ---------------------------------------------------------------------------
 
 
-@functools.lru_cache(maxsize=256)
-def _snippet_regex(field_name: str, literal: str, cased: bool) -> re.Pattern[str]:
-    """Occurrences of ``literal`` the SQL predicate accepts: exact when ``cased``, else folding A-Z only.
-
-    WHY: SQL matches case-sensitive search with ``instr`` and otherwise folds only ASCII letters
-    (``LIKE``, ``lower``), so a Unicode ``IGNORECASE`` match can sit on text the row did not match on.
-    """
-    pieces = [f"[{char}{char.swapcase()}]" if not cased and char.isascii() and char.isalpha() else re.escape(char) for char in literal]
-    if field_name != "word":
-        return re.compile("".join(pieces))
-    # WHY: the sx_word SQLite function checks this boundary; ``sql_functions._word_regex`` seeks the first character, then looks behind it.
-    return re.compile("".join(pieces[:1]) + r"(?<!\w.)" + "".join(pieces[1:]) + r"(?!\w)", re.DOTALL)
-
-
 def build_snippet(
     text: str,
     terms: list[tuple[str, str]],
@@ -47,6 +34,7 @@ def build_snippet(
     *,
     highlight: bool,
     case_sensitive: bool,
+    near_terms: Sequence[tuple[str, str, int]] = (),
 ) -> tuple[dict[str, object], list[dict[str, str]], int | None]:
     """``{text, marks:[[start,end]…]}`` around the first match, the terms that matched and where the first match starts.
 
@@ -55,8 +43,22 @@ def build_snippet(
     """
     matched: list[dict[str, str]] = []
     spans: list[tuple[int, int]] = []
+    if near_terms:
+        form = nfc if case_sensitive else fold
+        compared = form(text)
+        offsets = FoldedText(text) if len(compared) != len(text) else None
+        for left, right, distance in near_terms:
+            positions = near_positions(compared, form(left), form(right), distance)
+            if positions is None:
+                continue
+            for at in positions:
+                span = (at, at + 1)
+                spans.append(offsets.span(*span) if offsets else span)
+            matched.extend({"term": literal, "field": "near"} for literal in (left, right))
     for field_name, literal in terms:
-        pattern = _snippet_regex(field_name, literal, case_sensitive)
+        if field_name == "near" and near_terms:
+            continue
+        pattern = literal_regex(field_name, literal, case_sensitive)
         found = pattern.search(text)
         if found is not None:
             matched.append({"term": literal, "field": field_name})
@@ -76,7 +78,7 @@ def build_snippet(
     marks: list[list[int]] = []
     if highlight:
         for field_name, literal in terms:
-            pattern = _snippet_regex(field_name, literal, case_sensitive)
+            pattern = literal_regex(field_name, literal, case_sensitive)
             for found in pattern.finditer(window):
                 if found.end() > found.start():
                     marks.append([found.start(), found.end()])
@@ -103,9 +105,10 @@ def _row_payload(
     highlight: bool,
     ts_kinds: list[str] | None,
     case_sensitive: bool,
+    near_terms: Sequence[tuple[str, str, int]] = (),
 ) -> dict[str, object]:
     text = str(row["ptext"] or "")
-    snippet, matched, first = build_snippet(text, terms, regexes, highlight=highlight, case_sensitive=case_sensitive)
+    snippet, matched, first = build_snippet(text, terms, regexes, highlight=highlight, case_sensitive=case_sensitive, near_terms=near_terms)
     try:
         fields = json.loads(row["pfields"] or "{}")
     except ValueError:

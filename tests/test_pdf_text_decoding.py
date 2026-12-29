@@ -231,7 +231,7 @@ class DocumentStructureTests(unittest.TestCase):
                 self.assertEqual(alone.status, "no-text")
                 self.assertIn("스트림 1개", alone.reason)
         cut = base64.a85encode(b"BT /F1 10 Tf 72 720 Td (kept) Tj ET BT (lost) Tj ET")
-        found = extract(pdf({3: page, 4: b"<< /Filter /A85 >>\nstream\n" + cut[:45] + b"\xff" + cut[46:] + b"~>\nendstream", 5: WIN_FONT}))
+        found = extract(pdf({3: page.replace(b" 6 0 R]", b"]"), 4: b"<< /Filter /A85 >>\nstream\n" + cut[:45] + b"\xff" + cut[46:] + b"~>\nendstream", 5: WIN_FONT}))
         self.assertEqual((found.text, found.warnings), ("kept", ["A85 손상"]))
 
     def test_resources_are_inherited_from_the_nearest_parent(self) -> None:
@@ -357,7 +357,9 @@ class IncrementalUpdateTests(unittest.TestCase):
         found = extract(self.file(first, {2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>"}))
         self.assertEqual(found.text, "first page\nsecond page")
         self.assertIn("페이지 1개의 텍스트", found.reason)
-        self.assertEqual(extract(self.file(first, {2: b"<< /Type /Pages /Kids [3 0 R 99 0 R] /Count 2 >>"})).reason, "")
+        lost = extract(self.file(first, {2: b"<< /Type /Pages /Kids [3 0 R 99 0 R] /Count 2 >>"})).reason
+        self.assertNotIn("현재 페이지 목록에 없는", lost)
+        self.assertIn("객체 99 유실", lost)
 
 
 PADDING = bytes.fromhex("28bf4e5e4e758a4164004e56fffa01082e2e00b6d0683e802f0ca9fe6453697a")

@@ -120,6 +120,7 @@ value_fold?: string
 count: number
 classification: string
 risk_flags: string[]
+sources_truncated?: boolean
 sources: {
 [k: string]: string | undefined
 }[]
@@ -164,6 +165,7 @@ value_fold?: string
 count: number
 classification: string
 risk_flags: string[]
+sources_truncated?: boolean
 sources: {
 [k: string]: string | undefined
 }[]

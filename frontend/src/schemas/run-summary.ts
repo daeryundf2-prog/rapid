@@ -51,6 +51,7 @@ reason: string
 files: string
 outputs_id: string
 content: string
+hashed?: string
 }
 /**
  * Persist step record for the run-local case DB search index.

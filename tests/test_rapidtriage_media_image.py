@@ -213,7 +213,7 @@ class RapidTriageMediaImageTests(unittest.TestCase):
             self.assertEqual(translation_plan["ready_slot_count"], 6)
             self.assertEqual(translation_plan["blocking_slot_count"], 6)
             self.assertIn("certified-translation-or-reviewer-signoff-required", translation_plan["blockers"])
-            self.assertEqual(details["translation_sidecar"]["target_language"], "en")
+            self.assertEqual(details["translation_sidecar"]["target_language"], "unknown")
             self.assertIn("text_sha256", details["translation_sidecar"])
             self.assertEqual(details["ocr_sidecar"]["language_hint"], "ko+en")
             self.assertIn("text_sha256", details["ocr_sidecar"])

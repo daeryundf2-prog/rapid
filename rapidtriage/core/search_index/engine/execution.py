@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..query import ParsedQuery, QueryError, parse_query
+from ..regex_guard import GuardedRegex, RowTimeout, RowTruncated
 from ..row_values import NO_MATCH_NOTE
 from ..schema import INDEX_VERSION
 from ..staleness import CUT_ROW_NAMES, coverage_warnings
@@ -29,6 +31,7 @@ from .rows import _row_payload, fetch_rows
 from .session import TOTAL_CAP, Prepared, SearchIndex, long_row_warning
 
 SORT_TS_CAP = 50_000
+CITE_SECONDS = 1.0
 PAGE_MAX = 1000
 
 
@@ -73,6 +76,7 @@ def _sql_error(exc: Exception) -> QueryError:
 
 
 def _partial_times(meta: Mapping[str, object], prepared: Prepared) -> bool:
+    """Whether the indexed times cannot settle a time condition: neither a total nor a listed last page is a count then."""
     ctx = prepared.ctx
     if not ctx.uses_time:
         return False
@@ -83,7 +87,7 @@ def _partial_times(meta: Mapping[str, object], prepared: Prepared) -> bool:
     elif skipped.get("times-capped"):
         ctx.warn("한 기록의 시각이 너무 많아 일부를 색인에 넣지 않았으므로 날짜 검색에서 일부 기록이 빠질 수 있습니다.")
     else:
-        return False
+        return ctx.submillisecond
     return True
 
 
@@ -323,6 +327,7 @@ def _run_query(
             "limit": limit,
             "total": total,
             "total_exact": complete,
+            "times_uncertain": partial_times,
             "total_cap": TOTAL_CAP,
             "sort": effective,
             "collapse": request.collapse,
@@ -417,6 +422,16 @@ def _fast_page(
         raise
 
 
+def _first_span(matcher: GuardedRegex, text: str, known: tuple[int, int] | None, deadline: float) -> tuple[int, int] | None:
+    """The first match of a listed row, which its snippet and attachment cite; ``known`` (a match of the pre-pass) past ``deadline``."""
+    if known is None or known[0] == 0 or time.monotonic() >= deadline:
+        return known
+    try:
+        return matcher.search(text) or known
+    except (RowTimeout, RowTruncated):
+        return known
+
+
 def _page_payload(
     index: SearchIndex,
     prepared: Prepared,
@@ -449,18 +464,23 @@ def _page_payload(
                 if label and label not in bucket:
                     bucket.append(label)
     positive = [job for job in ctx.regex_jobs if job.positive]
+    cite_by = min(index.budget.deadline, time.monotonic() + CITE_SECONDS)
     rows_payload: list[dict[str, object]] = []
     for rid, rep, _key in page_rows:
         row = details.get(rep)
         if row is None:
             continue
         group_id = int(row["group_id"])
-        regexes = [(job.matcher, prepared.regex_spans.get(job.table, {}).get(group_id)) for job in positive]
+        regexes = [
+            (job.matcher, _first_span(job.matcher, str(row["ptext"] or ""), prepared.regex_spans.get(job.table, {}).get(group_id), cite_by))
+            for job in positive
+        ]
         rows_payload.append(
             _row_payload(
                 row,
                 tz=ctx.tz,
                 terms=ctx.text_terms,
+                near_terms=ctx.near_terms,
                 regexes=regexes,
                 highlight=request.highlight,
                 ts_kinds=kinds.get(rid) if request.collapse else None,

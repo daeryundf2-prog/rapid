@@ -343,6 +343,14 @@ def flatten_artifact_row(
     """``text``: the detail values that feed ``search_doc.text`` (default: the row's details)."""
     if text is None:
         text = row.get("details") if isinstance(row.get("details"), Mapping) else {}
+    if row.get("artifact_type") == "ai-service-export-conversation" and isinstance(text.get("conversation_candidates"), list):
+        doc, _ = _base_doc(ctx, kind, record_index, row)
+        doc.text_cap = DOCUMENT_TEXT_MAX_CHARS
+        doc.body = [item["text"] for item in text["conversation_candidates"] if isinstance(item, Mapping) and isinstance(item.get("text"), str)]
+        remaining = max(0, doc.text_cap - sum(len(part) + 1 for part in doc.body))
+        walk_values(text, doc.body, set(doc.body), remaining, list_cap=doc.list_cap, cuts=doc.cuts)
+        doc.fields = _compact_fields(text)
+        return [doc]
     flattener = KIND_FLATTENERS.get(kind, flatten_generic)
     result = flattener(ctx, kind, record_index, row, text)
     return result if isinstance(result, list) else [result]
@@ -384,12 +392,27 @@ def flatten_file(ctx: BuildContext, scope: str, index: int, row: Mapping[str, ob
     return doc
 
 
-def flatten_doc(ctx: BuildContext, index: int, row: Mapping[str, object], body: str | None, *, body_cut: bool = False) -> Doc:
-    """Document candidate: title + whole body + metadata (author, last saved by, template, company)."""
+DOCUMENT_TIME_ORIGINS = frozenset({"filesystem", "listing", "zip-entry-local-time", "outlook-item-time"})
+"""``modified_at_origin`` of a time the evidence holds; the others name the examined copy."""
+
+
+def flatten_doc(
+    ctx: BuildContext, index: int, row: Mapping[str, object], body: str | None, *, body_cut: bool = False,
+    recorded: tuple[object, str] | None = None,
+) -> Doc:
+    """Document candidate: title + whole body + metadata (author, last saved by, template, company).
+
+    ``recorded``: the modification time and zone the file list has from the image, for a document that was copied out of it."""
     raw_path = str(row.get("path") or "")
     doc = Doc(collection="docs", locator=f"/candidates/{index}", domain="media", artifact_type=f"document-{row.get('kind') or 'file'}", path=raw_path)
     doc.in_archive = int(split_member_path(raw_path) is not None)
     doc.title = document_title(row)
+    if row.get("modified_at_origin") in DOCUMENT_TIME_ORIGINS:
+        recorded = (row.get("modified_at"), str(row.get("fs_timezone") or "local-unknown"))
+    if recorded is not None:
+        modified = doc_time(*recorded, "modified")
+        if modified is not None:
+            doc.times.append(modified)
     doc.size = _int_or_none(row.get("size"))
     doc.text_cap = DOCUMENT_TEXT_MAX_CHARS
     if body_cut:
@@ -400,7 +423,9 @@ def flatten_doc(ctx: BuildContext, index: int, row: Mapping[str, object], body: 
         doc.search_fields.append((name, fold(value), None))
     doc.fields = {key: row.get(key) for key in ("kind", "item_kind", "size", "text_status", "extraction_method", "text_length", "encrypted", "attachments_indexed") if row.get(key) not in (None, "")}
     doc.fields.update(meta)
-    if row.get("text_status") not in (None, "ok"):
+    if row.get("text_warnings"):
+        doc.fields["text_warnings"] = row["text_warnings"]
+    if row.get("text_reason") or row.get("text_status") not in (None, "ok"):
         doc.fields["text_reason"] = str(row.get("text_reason") or "")[:256]
     return doc
 

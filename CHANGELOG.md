@@ -3764,6 +3764,56 @@
 - EGG entry CRC success requires full block coverage and matching file and block lengths.
 - Deleted NTFS references and journal lookups follow the sequence wrap from 65535 to 1.
 - EGG listings preserve 100 ns modification times while keeping whole-second timestamps compact.
+- Run search indexes original document modification times and applies separate numeric offsets only to naive file times.
+- Proximity queries check the full indexed text even after a thousand occurrences.
+- Unreadable HWPX XML encodings stay local to the part and document warnings reach search results.
+- HWP extraction retains readable text and reports incomplete record headers and payloads.
+- Duplicate HWPX section numbers preserve each physical ZIP entry once and raise a warning.
+- Run indexes without a case database include collected HWP preview hits with their original encryption status.
+- Spreadsheet search preserves repeated cell values in order and separates omissions when expansion exceeds the budget.
+- Word search separates moved source runs from current text and labels them in previews.
+- Presentation search resolves internal slide relationships in declared order and flags unlisted parts.
+- PDF resource names and references resolve hexadecimal escapes once for forms and fonts.
+- PDF page streams carry pending operands across boundaries even without a text operator.
+- Nested PDF graphics state saves and restores the selected font and size.
+- OCR metadata follows the same image ownership checks as the sidecar text.
+- Structured export fields retain short answers, dates and numeric turns regardless of storage noise heuristics.
+- Anonymous transcript groups use the source document and container pointer so separate conversations cannot pair.
+- Transcript replies follow explicit node parents before sequence and leave unresolved links unpaired.
+- Structured exports retain each message location even when text prefixes or entire turns repeat.
+- Export hashes and searchable text cover full messages while previews report truncation.
+- Explicit message roles take precedence over author display names, which are kept separately.
+- Case search combines repeated case-fold expansions and scans normalized text when the spelling budget fills.
+- Case document lookup checks the trigram length of every spelling including ligatures.
+- Case substring previews use original text positions after length-changing Unicode folds.
+- Time filters finer than the millisecond index disclose boundary uncertainty and mark counts approximate.
+- Proximity snippets and attachment citations start at the pair that passed the distance check.
+- Mail attachment attribution compares normalized headings and returns the original file name.
+- Word filters and highlights share ASCII letter matching with Unicode word boundaries.
+- Guarded regular expressions widen uncertain windows before citing a later alternative as the first match.
+- Unreadable HWPX section XML counts toward partial coverage and a surviving preview is identified separately.
+- HWPX sections follow the package spine with numeric fallback for unlisted parts.
+- HWPX encryption markers apply to their named parts so plain sections remain searchable.
+- Word search and previews include each linked internal header once within document limits.
+- PDF glyph names use their WinAnsi Unicode equivalents independent of reassigned character codes.
+- PDF extraction identifies missing content stream references alongside unreadable streams.
+- PDF page trees retain surviving siblings in declared order and warn about missing children.
+- Text comparison recognizes BOM-less UTF-16 Korean with aligned whitespace after strict legacy decoders fail.
+- Conversation titles stay separate from author names and message times require a message timestamp.
+- Repeated export text uses distinct JSON pointers without assigning the first occurrence to every citation.
+- OCR metadata accepts JSON byte-order marks and isolates invalid metadata to its own candidate.
+- OCR queue and image review decode sidecars consistently, flag unreadable or empty text and try remaining candidates.
+- Translation language hints use the associated OCR and only an explicit English suffix sets the target.
+- Transcript replies pass tool and system turns to their question while wrapper times and titles stay with the message.
+- Long vector drawings in a PDF page are read as fast as before while their graphics state and operands reach the next stream.
+- Word footers are searched with the headers and encrypted HWPX part names compare without letter case.
+- Index builds re-read only documents an older extraction found empty and name Hancom and PDF documents in their notices.
+- Time bounds that split no millisecond stay exact, exclusions keep the rows of a split one and the result list shows no exact count for it.
+- Documents copied out of an image take the modification time of the file list in the search index.
+- Regular expression search keeps every row known to match and looks for the first match of the listed rows only.
+- Case document lookup of ligature spellings reads only the documents that hold such a letter.
+- An index of an older form says that document modification times can be missing.
+- A page missing from a PDF is named in the reason shown with the document.
 
 ### Added
 

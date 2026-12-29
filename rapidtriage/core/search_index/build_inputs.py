@@ -202,8 +202,7 @@ class DocumentBodies:
     An older import of a document without a file record (an item of an Outlook mailbox) is under its
     :func:`imported_document_key`, and only when the docs output still holds the rows that import read.
 
-    ``legacy`` marks an Office body stored without the current ``office_text_revision`` (flat text
-    without deleted-revision labels or unreferenced shared strings).
+    ``legacy`` marks an Office, Hancom or PDF body stored without the current ``office_text_revision``.
     """
 
     def __init__(self, case_db: Path | None, summary: Mapping[str, object]) -> None:
@@ -226,7 +225,7 @@ class DocumentBodies:
         same_rows = searchable_source_id(connection, summary) == source_id
         rows = connection.execute(
             f"SELECT d.id, f.path, f.normalized_path, {locator}, d.title, d.body IS NOT NULL AND d.body != '', "
-            "d.field_name IN (?, ?, ?) AND s.value IS NOT ? "
+            f"d.field_name IN ({', '.join('?' for _ in OFFICE_SEARCH_TEXT_KINDS)}) AND s.value IS NOT ? "
             "FROM indexed_document d LEFT JOIN file_record f ON f.id = d.file_record_id AND f.evidence_source_id = d.evidence_source_id "
             "LEFT JOIN schema_info s ON s.key = 'office_text_revision:' || d.evidence_source_id "
             "WHERE d.source_type = 'document' AND d.evidence_source_id = ? ORDER BY d.id",
@@ -259,6 +258,8 @@ class DocumentBodies:
 
 
 def _legacy_empty_office_source(path: str, kind: str, status: object, summary: Mapping[str, object]) -> bool:
+    """A document an older extraction found no text in. Rows of the current one hold ``text_warnings`` and are not asked:
+    reading every scanned PDF again would find nothing new."""
     if kind not in OFFICE_SEARCH_TEXT_KINDS or status != "no-text" or not path:
         return False
     source = summary.get("source")

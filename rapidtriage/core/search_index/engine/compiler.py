@@ -31,6 +31,7 @@ from .values import (
     parse_duration,
     parse_size,
     resolve_time,
+    splits_millisecond,
 )
 from .wall_clocks import Window, any_of, inside_sql
 
@@ -124,9 +125,11 @@ class CompileContext:
     hash_algorithms: set[str] = field(default_factory=set)
     gap_seconds: int | None = None
     time_range: tuple[int | None, int | None] | None = None
+    submillisecond: bool = False
     uses_time: bool = False
     """Any time condition, also inside NOT and OR, where there is no single ``time_range``."""
     text_terms: list[tuple[str, str]] = field(default_factory=list)  # (field, literal)
+    near_terms: list[tuple[str, str, int]] = field(default_factory=list)
     regex_jobs: list[RegexJob] = field(default_factory=list)
     drivers: list[Driver] = field(default_factory=list)
     attached: dict[str, str] = field(default_factory=dict)
@@ -271,6 +274,7 @@ class Compiler:
             self.warn_letter_case(left + right)
             if not negated and self.mode == "set":
                 self.ctx.text_terms.extend([("near", left), ("near", right)])
+                self.ctx.near_terms.append((left, right, distance))
             self.add_driver(left, negated, top)
             extra = "sx_near({text}, ?, ?, ?, ?)"
             params: list[object] = [left, right, distance, int(self.ctx.options.case_sensitive)]
@@ -361,6 +365,11 @@ class Compiler:
             high = resolve_time(value.text, value.pos, end=True, tz=self.ctx.tz, ref_ms=self.ctx.ref_ms)
         else:
             raise QueryError("time: 값은 [시작 .. 끝] 또는 날짜여야 합니다", value.pos or term.pos)
+        low_text, high_text = (value.low, value.high) if value.kind == "range" else (value.text, value.text)
+        low_split, high_split = splits_millisecond(low_text, end=False), splits_millisecond(high_text, end=True)
+        if low_split or high_split:
+            self.ctx.submillisecond = True
+            self.ctx.warn("색인은 밀리초 단위입니다. 밀리초 미만 경계의 결과는 원본 시각으로 확인하세요.")
         if low is not None and high is not None:
             if low > high:
                 raise QueryError("시간 범위의 시작이 끝보다 늦습니다", value.pos or term.pos)
@@ -370,12 +379,13 @@ class Compiler:
             self.ctx.time_range = (low, high)
         clauses = ["d.ts IS NOT NULL"]
         params: list[object] = []
+        # WHY: an evidence record in a millisecond the bound splits can lie on either side: a search keeps it, and so does its exclusion.
         if low is not None:
             clauses.append("d.ts >= ?")
-            params.append(low)
+            params.append(low + (negated and low_split))
         if high is not None:
             clauses.append("d.ts <= ?")
-            params.append(high)
+            params.append(high - (negated and high_split))
         return self._with_wall_clocks(" AND ".join(clauses), params, [low, high], negated)
 
     def _with_wall_clocks(

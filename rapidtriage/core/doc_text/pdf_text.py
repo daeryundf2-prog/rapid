@@ -23,6 +23,7 @@ from .pdf_syntax import (
     _PDF_REF_RE,
     _pdf_dict_value,
     _pdf_literal_end,
+    _pdf_name,
     _pdf_number,
     _pdf_ref,
     _pdf_string_bytes,
@@ -98,16 +99,20 @@ class _TextLayout:
 def _pdf_content_tokens(contents: Iterable[bytes | None]) -> Iterator[bytes]:
     """Tokens of the streams one page or form is divided into; None stands for a stream that cannot be read.
 
-    A stream without text operators (long vector drawings) is not tokenized unless a text object
-    or font of an earlier stream reaches into it."""
+    Operands may precede their operator in a different stream. Long vector drawings without text are not tokenized
+    whole: only their graphics state operators and the operands left at their end reach the next stream."""
     in_text = False
     for content in contents:
         if content is None:
             in_text = True
             continue
-        if not in_text and b"BT" not in content and b"Tf" not in content and b"Do" not in content:
-            continue
         position = unclosed = 0
+        if not in_text and not any(mark in content for mark in _PDF_TEXT_OR_STRING_MARKS):
+            for match in _PDF_DRAWING_STATE_RE.finditer(content):
+                yield match.group(0)
+            position = _after_last_operator(content)
+            if position:
+                yield b"n"  # WHY: PDF operators of the drawing consumed the operands before them.
         while match := _PDF_TOKEN_RE.search(content, position):
             token = match.group(0)
             position = match.end()
@@ -127,10 +132,34 @@ def _pdf_content_tokens(contents: Iterable[bytes | None]) -> Iterator[bytes]:
             yield token
 
 
+# WHY: PDF content syntax: every text operator but the quotes holds a T, Do draws a form, and strings, dictionaries,
+# comments and inline images (BI) can hold bytes that look like operators.
+_PDF_TEXT_OR_STRING_MARKS = (b"T", b"(", b"<", b"%", b"'", b'"', b"Do", b"BI")
+_PDF_DRAWING_STATE_RE = re.compile(rb"[qQ](?<![^\s\]].)(?![^\s\[/])", re.DOTALL)
+_PDF_DRAWING_OPERATOR_RE = re.compile(rb"(?<![^\s\]])[A-Za-z][A-Za-z0-9*]*")
+
+
+def _after_last_operator(content: bytes) -> int:
+    """Offset behind the last operator of a drawing without strings, 0 when it holds operands only."""
+    end = len(content)
+    while end > 0:
+        start = max(0, end - 4096)
+        while start and content[start - 1 : start] not in (b" ", b"\n", b"\r", b"\t"):
+            start -= 1
+        last = None
+        for last in _PDF_DRAWING_OPERATOR_RE.finditer(content, start, end):
+            pass
+        if last is not None:
+            return last.end()
+        end = start
+    return 0
+
+
 def _pdf_content_text(contents: Iterable[bytes | None], fonts: Mapping[bytes, _PdfFont], default_font: _PdfFont,
                       draw: Callable[[bytes], str] | None = None) -> str:
     layout = _TextLayout()
-    font: object = default_font
+    font = default_font
+    saved: list[tuple[_PdfFont, float]] = []
     operands: list[bytes] = []
     for token in _pdf_content_tokens(contents):
         first = token[:1]
@@ -141,10 +170,14 @@ def _pdf_content_text(contents: Iterable[bytes | None], fonts: Mapping[bytes, _P
             continue
         operator = token
         numbers = [_pdf_number(item) for item in operands]
-        if operator == b"BT":
+        if operator == b"q":
+            saved.append((font, layout.font_size))
+        elif operator == b"Q" and saved:
+            font, layout.font_size = saved.pop()
+        elif operator == b"BT":
             layout.begin_text()
         elif operator == b"Do" and draw and operands:
-            form = draw(operands[-1].lstrip(b"/"))
+            form = draw(_pdf_name(operands[-1].lstrip(b"/")))
             if form:
                 layout.newline()
                 layout.out.append(form)
@@ -152,7 +185,7 @@ def _pdf_content_text(contents: Iterable[bytes | None], fonts: Mapping[bytes, _P
         elif operator == b"Tf" and len(operands) >= 2:
             # A resource-less page (minimal writers) uses a simple font; an
             # unknown name among known fonts is undecodable (likely CID).
-            font = fonts.get(operands[-2].lstrip(b"/")) or (_UNKNOWN_FONT if fonts else default_font)
+            font = fonts.get(_pdf_name(operands[-2].lstrip(b"/"))) or (_UNKNOWN_FONT if fonts else default_font)
             layout.font_size = numbers[-1] or 1.0
         elif operator in (b"Td", b"TD") and len(numbers) >= 2 and None not in numbers[-2:]:
             layout.move(float(numbers[-2]), float(numbers[-1]))  # type: ignore[arg-type]
@@ -184,7 +217,7 @@ def _pdf_content_refs(doc: _PdfDocument, page: bytes) -> list[int]:
     """Object numbers of a page's content streams: one reference, an array, or a reference to an array."""
     contents = _pdf_dict_value(page, b"Contents") or b""
     array = doc.get(_pdf_ref(contents))
-    if array is not None and array.stream is None:
+    if array is not None and array.stream is None and array.dictionary.lstrip().startswith(b"["):
         contents = array.dictionary
     return [int(number) for number, _generation in _PDF_REF_RE.findall(contents)]
 
@@ -205,7 +238,7 @@ def _draw_content(
     default_font: _PdfFont, unread: set[int], active: tuple[int, ...] = (),
 ) -> str:
     xobjects = doc.resolve_dict(_pdf_dict_value(resources, b"XObject"))
-    refs = dict(_PDF_NAMED_REF_RE.findall(xobjects))
+    refs = {_pdf_name(key): ref for key, ref in _PDF_NAMED_REF_RE.findall(xobjects)}
     drawn: set[int] = set()
 
     def draw(name: bytes) -> str:
@@ -286,12 +319,20 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
     removed_with_text = 0
     image_only_pages = 0
     unread_streams: set[int] = set()
+    missing: set[int] = set()
     for page in pages:
         resources = doc.page_resources(page)
         fonts = {**global_fonts, **_pdf_font_map(doc, resources)}
-        streams = [obj for ref in _pdf_content_refs(doc, page.dictionary) if (obj := doc.get(ref)) is not None]
+        streams = []
+        refs = _pdf_content_refs(doc, page.dictionary)
+        for ref in refs:
+            obj = doc.get(ref)
+            if obj is None:
+                missing.add(ref)
+            else:
+                streams.append(obj)
         text = _draw_content(doc, streams, resources, fonts, default_font, unread_streams)
-        if not text.strip() and b"/XObject" in resources and unread_streams.isdisjoint(obj.number for obj in streams):
+        if not text.strip() and b"/XObject" in resources and unread_streams.isdisjoint(refs) and missing.isdisjoint(refs):
             image_only_pages += 1
         if text.strip() and id(page) in removed_pages:
             removed_with_text += 1
@@ -313,7 +354,8 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
         else ""
     )
     unread_note = (
-        f"페이지 내용 스트림 {len(unread_streams):,}개를 풀지 못함(손상 또는 미지원 필터): {UNREAD_PART_NOTE}"
+        f"페이지 내용 스트림 {len(unread_streams):,}개를 풀지 못함(유실·손상 또는 미지원 필터): {UNREAD_PART_NOTE} "
+        f"(객체 {', '.join(map(str, sorted(unread_streams)[:10]))})"
         if unread_streams
         else ""
     )
@@ -331,7 +373,15 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
     # WHY: format: a PDF and each later change to it end with the marker %%EOF; other bytes can follow the last one, but no object.
     end = data.rfind(b"%%EOF")
     cut_note = f"PDF의 끝 표시가 없음: {CUT_SHORT_NOTE}" if end < 0 or re.search(rb"\d+ \d+ obj\b", data[end:]) else ""
-    notes = [note for note in (cut_note, glyph_note, unread_note, older_note, removed_note) if note]
+    missing_note = (
+        f"페이지 내용 스트림 유실 (객체 {', '.join(map(str, sorted(missing)[:10]))}): {UNREAD_PART_NOTE}" if missing else ""
+    )
+    page_note = (
+        f"PDF 페이지 목록의 객체 {', '.join(map(str, sorted(doc.missing_pages)[:10]))} 유실: {UNREAD_PART_NOTE}"
+        if doc.missing_pages
+        else ""
+    )
+    notes = [note for note in (cut_note, glyph_note, unread_note, missing_note, page_note, older_note, removed_note) if note]
     reason = ""
     if not clean_extracted_text(body):
         if not pages:
@@ -340,7 +390,7 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
         if cut_note:
             return DocumentText("", status="error", method="pdf-native", reason="PDF가 손상되어 본문을 읽지 못함", warnings=warnings + notes)
         image_note = f"텍스트 레이어 없음(이미지 전용 페이지 {image_only_pages}/{len(pages)}): OCR 필요" if image_only_pages else ""
-        reason = " · ".join(item for item in (glyph_note or image_note, unread_note) if item)
+        reason = " · ".join(item for item in (glyph_note or image_note, unread_note, missing_note, page_note) if item)
         reason = reason or "텍스트 객체 없음 또는 ToUnicode 없는 CID 글꼴"
         reason = f"{reason} · {older_note}" if older_note else reason
     result = finalize(body, method="pdf-native", empty_reason=reason, warnings=warnings + notes)

@@ -124,6 +124,17 @@ def detect_and_decode_text(data: bytes, *, final: bool = True) -> tuple[str, str
             return codecs.getincrementaldecoder(codec)().decode(data, final), codec
         except UnicodeDecodeError:
             continue
+    if len(sample) >= 16:
+        for lane, codec in ((1, "utf-16-le"), (0, "utf-16-be")):
+            if not any(high == 0 and low in b" \r\n\t" for high, low in zip(sample[lane::2], sample[1-lane::2])):
+                continue
+            try:
+                text = codecs.getincrementaldecoder(codec)().decode(data, final)
+            except UnicodeDecodeError:
+                continue
+            head = text[:4096]
+            if printable_ratio(head) == 1 and sum("가" <= char <= "힣" for char in head) * 2 > len(head):
+                return text, codec
     return decode_text_with(data, "utf-8", final=final), "utf-8"
 
 

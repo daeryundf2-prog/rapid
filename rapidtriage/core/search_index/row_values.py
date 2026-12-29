@@ -12,7 +12,7 @@ from typing import NamedTuple
 
 from ..docs import MAX_EXTRACT_TEXT_BYTES
 from ..evidence_zone import field_time_zone
-from ..filetime import is_date_only, is_undetermined_time
+from ..filetime import is_date_only, is_undetermined_time, iso_offset_seconds
 from .textutil import normalize_hash, parse_ts_ms
 
 TEXT_MAX_CHARS = 64 * 1024
@@ -128,6 +128,10 @@ def doc_time(value: object, zone: str | None, label: str, labels: tuple[str, ...
         if zone == "UTC" or str(value).endswith(("Z", "+00:00")):
             return DocTime(None, label, labels, day + "Z")
         return DocTime(None, label, labels, day)
+    if zone and zone.startswith(("+", "-")) and is_undetermined_time(value, "local-unknown"):
+        if iso_offset_seconds(zone) is None:
+            return DocTime(None, label, labels, str(value).strip())
+        value = str(value).strip() + zone
     if is_undetermined_time(value, zone):
         return DocTime(None, label, labels, str(value).strip())
     millis = parse_ts_ms(value)

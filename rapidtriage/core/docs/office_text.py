@@ -12,6 +12,7 @@ from xml.etree import ElementTree as ET
 
 from ...artifacts.windows.system_extras import is_secret_store_path
 from .. import collection_index
+from ..doc_text.inflate import ZIP_MEMBER_ERRORS
 from ..safe_xml import safe_xml_fromstring
 from .formats import (
     MAX_EXTRACT_TEXT_BYTES,
@@ -77,6 +78,7 @@ def _extract_office_open_xml_text(
     max_total_bytes: int = MAX_ZIP_TEXT_TOTAL_BYTES,
     max_member_count: int = MAX_ZIP_TEXT_MEMBER_COUNT,
     include_layout: bool = False,
+    warnings: list[str] | None = None,
 ) -> tuple[str, bool]:
     """``(text, masked)``: the preview with part, cell and revision labels (``include_layout``) or the search text.
 
@@ -88,7 +90,7 @@ def _extract_office_open_xml_text(
     with collection_index.open_content(path) as stream, zipfile.ZipFile(stream) as archive:
         flat = _office_flat_text(archive, kind, **limits)
         try:
-            office: _OfficeText | None = _office_layout(archive, kind, include_layout=include_layout, **limits)
+            office: _OfficeText | None = _office_layout(archive, kind, include_layout=include_layout, warnings=warnings, **limits)
         except collection_index.ChangedDuringCollectionError:
             raise
         except Exception:
@@ -96,8 +98,10 @@ def _extract_office_open_xml_text(
         if office is None:
             # WHY: rerunning the layout over the ZIP parts main reads raises only what those parts cause by themselves;
             # it runs after the handler so the failed layout's parsed parts are freed first.
-            _office_layout(archive, kind, include_layout=include_layout, main_parts_only=True, **limits)
-            office = _OfficeText(flat, flat, [])
+            main = _office_layout(archive, kind, include_layout=include_layout, main_parts_only=True, **limits)
+            if warnings is not None:
+                warnings.append("일부 부품을 읽을 수 없어 기본 부품만 추출함")
+            office = _OfficeText(flat, flat, []) if kind == "xlsx" else main
     readings = (flat, *office.readings)
     if not is_secret_store_path(path) and any(_reveals_secret(path, text) for text in readings):
         # WHY: run boundaries split or glue secret evidence differently in each reading order, so a document
@@ -134,6 +138,7 @@ def _office_layout(
     max_total_bytes: int,
     max_member_count: int,
     main_parts_only: bool = False,
+    warnings: list[str] | None = None,
 ) -> _OfficeText:
     """The labelled preview and search text. ``main_parts_only`` reads, once each and labelled by part name, only
     the worksheets both main's flat extraction and the layout read, without the workbook index, so it charges the
@@ -148,6 +153,17 @@ def _office_layout(
     else:
         part_pattern = r"word/document\.xml" if kind == "docx" else r"ppt/slides/slide[^/]*\.xml"
         sheets = [(name, name) for name in sorted(members, key=_part_order) if re.fullmatch(part_pattern, name)]
+    presentation = "ppt/presentation.xml"
+    relationships = "ppt/_rels/presentation.xml.rels"
+    if kind == "pptx" and not main_parts_only and {presentation, relationships} <= members:
+        _check_zip_member_limits(archive, [presentation, relationships], max_member_bytes=max_member_bytes,
+                                 max_total_bytes=max_total_bytes, max_member_count=max_member_count)
+        listed = _linked_parts(archive, presentation, "slide", safe_xml_fromstring(archive.read(presentation)), members, warnings)
+        seen = set(listed)
+        extras = [name for _, name in sheets if name not in seen]
+        if extras and warnings is not None:
+            warnings.append(f"목록에서 순서를 확인하지 못한 슬라이드 {len(extras)}개를 뒤에 실음")
+        sheets = [(name, name) for name in listed + extras]
     # WHY: like main's extraction, the count and total limits cover the ZIP text parts; the workbook index is checked alone.
     names = [part for _, part in sheets]
     has_shared = kind == "xlsx" and XLSX_SHARED_STRINGS in members
@@ -157,7 +173,36 @@ def _office_layout(
         archive, names, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
     )
     if kind == "docx":
-        return _docx_text(safe_xml_fromstring(archive.read(sheets[0][1]))) if sheets else _OfficeText("", "", [])
+        if not sheets:
+            return _OfficeText("", "", [])
+        source = sheets[0][1]
+        root = safe_xml_fromstring(archive.read(source))
+        body = _docx_text(root)
+        rels = "word/_rels/document.xml.rels"
+        margins = {"header": "머리글", "footer": "바닥글"}
+        margins = {margin: label for margin, label in margins.items() if root.find(f".//{{*}}sectPr/{{*}}{margin}Reference") is not None}
+        if main_parts_only or rels not in members or not margins:
+            return body
+        _check_zip_member_limits(archive, [rels], max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes,
+                                 max_member_count=max_member_count)
+        parts = {name: label for margin, label in margins.items() for name in _linked_parts(archive, source, margin, root, members, warnings)}
+        _check_zip_member_limits(archive, [source, *parts], max_member_bytes=max_member_bytes,
+                                 max_total_bytes=max_total_bytes, max_member_count=max_member_count)
+        previews, searches, readings = [body.preview], [body.search], list(body.readings)
+        for name, label in parts.items():
+            try:
+                margin_text = _docx_text(safe_xml_fromstring(archive.read(name)))
+            except collection_index.ChangedDuringCollectionError:
+                raise
+            except (*ZIP_MEMBER_ERRORS, ET.ParseError, LookupError) as exc:
+                if warnings is not None:
+                    warnings.append(f"{name}: {type(exc).__name__}")
+                continue
+            if margin_text.preview:
+                previews.append(f"{label} ({name})\n{margin_text.preview}")
+            searches.append(margin_text.search)
+            readings.extend(margin_text.readings)
+        return _OfficeText("\n\n".join(filter(None, previews)), "\n\n".join(filter(None, searches)), readings)
     shared: list[tuple[str, ...]] = []
     phonetics: list[str] = []
     if has_shared:
@@ -166,6 +211,7 @@ def _office_layout(
         phonetics.extend(_xlsx_phonetics(strings))
     used_shared: set[int] = set()
     sections: list[str] = []
+    worksheets: list[list[_XlsxCell]] = []
     layouts: list[str] = []
     display: list[str] | None = []
     alone: list[str] = []
@@ -187,15 +233,9 @@ def _office_layout(
         rows, sheet_budget = _xlsx_rows(root, shared, used_shared, max_chars=remaining - charge, include_layout=include_layout)
         phonetics.extend(_xlsx_phonetics(root))
         cells = [cell for row in rows for cell in row]
-        values = [
-            value
-            for cell in cells
-            for value in ([cell.cached_formula] if cell.cached_formula else []) + ([] if cell.repeated else [cell.value.strip()])
-        ]
-        if cells if include_layout else values:
+        if cells:
+            worksheets.append(cells)
             remaining = sheet_budget
-        if values:
-            sections.append(" ".join(values))
         if cells and include_layout:
             lines = ("\t".join(f"{cell.address}: {cell.value}" if cell.address else cell.value for cell in row) for row in rows)
             layouts.append("\n".join([heading, *lines]))
@@ -219,6 +259,25 @@ def _office_layout(
         tails.append(" ".join(phonetics))
         layouts.append("\n".join(["발음 주석 (셀 값 아님)", *phonetics]))
         alone.extend(phonetics)
+    repeats = sum(len(cell.value) + 1 for cells in worksheets for cell in cells if cell.repeated)
+    compact = not include_layout and repeats > remaining
+    if compact and warnings is not None:
+        warnings.append("추출 한도 초과로 반복 참조 셀의 일부 본문이 생략됨")
+    for cells in worksheets:
+        values: list[str] = []
+        gap = False
+        for cell in cells:
+            if cell.cached_formula:
+                values.append(cell.cached_formula)
+            if compact and cell.repeated:
+                gap = True
+                continue
+            if gap and values:
+                values.append("…")
+            gap = False
+            values.append(cell.value.strip())
+        if values:
+            sections.append(" ".join(values))
     search = "\n\n".join([*sections, *tails])
     readings = [search, "\n\n".join(alone), "\n\n".join(nodes)]
     if display is not None:
@@ -228,8 +287,7 @@ def _office_layout(
 
 class _OfficeRun(NamedTuple):
     text: str
-    deleted: bool
-    """A ``w:delText`` run: labelled as a tracked deletion in the preview."""
+    revision: str
     group: int | None
     """Search-text deletion span within the paragraph (a ``w:del`` element or a stray ``w:delText``); ``None``: live text."""
 
@@ -237,17 +295,17 @@ class _OfficeRun(NamedTuple):
 def _office_runs(node: ET.Element) -> list[_OfficeRun]:
     """The paragraph's text runs in source order, without inventing spaces between formatting changes."""
     runs: list[_OfficeRun] = []
-    groups = 0
+    groups: list[str] = []
     stack: list[tuple[ET.Element, int | None]] = [(child, None) for child in reversed(node)]
     while stack:
         child, group = stack.pop()
         tag = child.tag.rsplit("}", 1)[-1]
         if tag == "p":
             continue  # WHY: A nested paragraph supplies its own evidence text, not its anchor's.
-        if group is None and tag in {"del", "delText"}:
+        if group is None and tag in {"del", "delText", "moveFrom"}:
             # WHY: Keep deleted evidence separate for search, without splitting its formatting runs.
-            group = groups
-            groups += 1
+            group = len(groups)
+            groups.append("이동 전" if tag == "moveFrom" else "추적 삭제")
         stack.extend((item, group) for item in reversed(child))
         match tag:
             case "t" | "delText":
@@ -261,7 +319,7 @@ def _office_runs(node: ET.Element) -> list[_OfficeRun]:
             case _:
                 continue
         if text:
-            runs.append(_OfficeRun(text, tag == "delText", group))
+            runs.append(_OfficeRun(text, groups[group] if group is not None else "", group))
     return runs
 
 
@@ -288,13 +346,16 @@ def _docx_text(root: ET.Element) -> _OfficeText:
     lines: list[str] = []
     for paragraph in paragraphs:
         pieces: list[str] = []
-        in_deletion = False
+        revision = ""
         for run in paragraph:
-            if run.deleted != in_deletion:
-                in_deletion = run.deleted
-                pieces.append("[추적 삭제: " if in_deletion else "]")
+            if run.revision != revision:
+                if revision:
+                    pieces.append("]")
+                revision = run.revision
+                if revision:
+                    pieces.append(f"[{revision}: ")
             pieces.append(run.text)
-        if in_deletion:
+        if revision:
             pieces.append("]")
         if (line := "".join(pieces)).strip():
             lines.append(line)
@@ -349,7 +410,7 @@ class _XlsxCell(NamedTuple):
     cached_formula: str
     """The formula of a cell that also has a cached value (search text only)."""
     repeated: bool
-    """A shared string an earlier cell already referenced (left out of the search text)."""
+    """A shared string an earlier cell already referenced."""
 
 
 def _xlsx_rows(
@@ -447,16 +508,38 @@ def _xlsx_sheet_parts(
     return [*sheets, *((name, name) for name in extra)]
 
 
+def _office_targets(archive: zipfile.ZipFile, source: str, kind: str) -> dict[str, str]:
+    folder, filename = posixpath.split(source)
+    relationships = f"{folder}/_rels/{filename}.rels"
+    targets: dict[str, str] = {}
+    for rel in safe_xml_fromstring(archive.read(relationships)).iterfind("{*}Relationship"):
+        target = rel.get("Target") or ""
+        if rel.get("TargetMode") == "External" or not target or (rel.get("Type") and not rel.get("Type", "").endswith("/" + kind)):
+            continue
+        part = posixpath.normpath(posixpath.join(folder, target)).lstrip("/")
+        if rel.get("Id") and not part.startswith("../"):
+            targets[rel.get("Id", "")] = part
+    return targets
+
+
+def _linked_parts(archive: zipfile.ZipFile, source: str, kind: str, root: ET.Element, members: set[str],
+                  warnings: list[str] | None) -> list[str]:
+    targets = _office_targets(archive, source, kind)
+    listed: dict[str, None] = {}
+    selector = "./{*}sldIdLst/{*}sldId" if kind == "slide" else f".//{{*}}sectPr/{{*}}{kind}Reference"
+    for link in root.iterfind(selector):
+        key = next((v for k, v in link.attrib.items() if k.endswith("}id")), "")
+        part = targets.get(key, "")
+        if part in members:
+            listed[part] = None
+        elif warnings is not None:
+            warnings.append(f"{source}: {kind} 참조 확인 불가 ({key})")
+    return list(listed)
+
+
 def _xlsx_listed_sheets(archive: zipfile.ZipFile, members: set[str]) -> list[tuple[str, str]]:
     """``(sheet name, part)`` for each workbook sheet whose relationship names a part in the archive."""
-    targets: dict[str, str] = {}
-    for rel in safe_xml_fromstring(archive.read(XLSX_WORKBOOK_RELS)).iterfind("{*}Relationship"):
-        target = rel.get("Target") or ""
-        if rel.get("TargetMode") == "External" or not (rel.get("Type") or "").endswith("/worksheet") or not target:
-            continue
-        # WHY: The workbook format resolves relative worksheet targets from xl/ and absolute ones from the ZIP root.
-        part = posixpath.normpath(target[1:] if target.startswith("/") else posixpath.join("xl", target))
-        targets[rel.get("Id") or ""] = part
+    targets = _office_targets(archive, XLSX_WORKBOOK, "worksheet")
     sheets: list[tuple[str, str]] = []
     listed: set[str] = set()
     for sheet in safe_xml_fromstring(archive.read(XLSX_WORKBOOK)).iterfind("./{*}sheets/{*}sheet"):

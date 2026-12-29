@@ -52,28 +52,41 @@ def ai_transcript_evidence(
     }
 
 
+def _thread(row: Mapping[str, object]) -> tuple[object, ...]:
+    if row.get("conversation_id"):
+        return ("id", row["conversation_id"])
+    if row.get("container_pointer") is not None:
+        return ("container", row.get("source_path"), row.get("document_index"), row["container_pointer"])
+    # WHY: browser evidence can hold a question and its answer in different files; such a pair is rated lower, not dropped.
+    return ("storage",)
+
+
 def build_ai_transcript_summary(conversation_rows: Sequence[Mapping[str, object]]) -> dict[str, object]:
     pairs: list[dict[str, object]] = []
-    pending: dict[str, Mapping[str, object]] = {}
-    orphan_questions = 0
-    orphan_answers = 0
+    pending: dict[tuple[object, ...], Mapping[str, object]] = {}
+    nodes: dict[tuple[tuple[object, ...], object], Mapping[str, object] | None] = {}
     for row in conversation_rows:
-        direction = str(row.get("direction") or "")
-        conversation_id = str(row.get("conversation_id") or "")
+        if row.get("node_id"):
+            key = (_thread(row), row["node_id"])
+            nodes[key] = None if key in nodes else row
+    linked = {(_thread(r), r["parent_id"]) for r in conversation_rows if r.get("direction") == "answer" and r.get("parent_id")}
+    used: set[int] = set()
+    for row in conversation_rows:
+        direction = row.get("direction")
+        thread = _thread(row)
         if direction == "question":
-            if conversation_id in pending:
-                orphan_questions += 1
-            pending[conversation_id] = row
-            continue
-        if direction == "answer":
-            pending_question = pending.pop(conversation_id, None)
-            if pending_question is None:
-                orphan_answers += 1
-                continue
-            pairs.append(build_ai_transcript_pair(pending_question, row, len(pairs)))
-    orphan_questions += len(pending)
+            pending.pop(thread, None)
+            if not row.get("gap_after") and (thread, row.get("node_id")) not in linked:
+                pending[thread] = row
+        elif direction == "answer":
+            question = nodes.get((thread, row["parent_id"])) if row.get("parent_id") else pending.pop(thread, None)
+            if question is not None and question.get("direction") == "question":
+                used.add(id(question))
+                pairs.append(build_ai_transcript_pair(question, row, len(pairs)))
     question_count = count_direction(conversation_rows, "question")
     answer_count = count_direction(conversation_rows, "answer")
+    orphan_questions = question_count - len(used)
+    orphan_answers = answer_count - len(pairs)
     complete_pair_count = len(pairs)
     denominator = max(question_count, answer_count, 1)
     completeness_score = round(min(1.0, complete_pair_count / denominator), 3)
@@ -144,14 +157,14 @@ def build_ai_transcript_pair(question: Mapping[str, object], answer: Mapping[str
             "question_source_json_pointer": str(question.get("source_json_pointer") or ""),
             "answer_source_json_pointer": str(answer.get("source_json_pointer") or ""),
             "same_source_hash": same_source,
-            "source_ordering": "question-before-answer",
+            "source_ordering": "explicit-parent" if answer.get("parent_id") else "question-before-answer",
             "storage_area": str(question.get("storage_area") or answer.get("storage_area") or ""),
             "validation_required": True,
         },
         "confidence": round(confidence, 3),
         "pairing_confidence": classify_pairing_confidence(confidence, same_source),
         "validation_status": "paired-candidate",
-        "evidence_note": "Question/answer pair inferred from recovered browser storage order; verify against raw source before reporting.",
+        "evidence_note": "Verify the reply parent or sequence against the original source before reporting.",
     }
 
 

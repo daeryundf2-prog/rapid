@@ -614,7 +614,7 @@ class SearchIndexMutationTests(unittest.TestCase):
         ), 1)
         self.assertNotIn("doc-body-unavailable", result["skipped"])
         self.assertEqual(result["skipped"].get("doc-body-legacy-office-text"), 1)
-        legacy_reason = "원본을 찾지 못한 Office 문서 1개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다. 원본을 다시 연결한 뒤 색인을 다시 만드세요"
+        legacy_reason = "원본을 찾지 못한 Office·한글·PDF 문서 1개는 이전 추출 방식의 본문으로 색인했습니다. 원본을 다시 연결한 뒤 색인을 다시 만드세요"
         self.assertEqual(stale_reasons(index_meta(self.index), self.summary, self.run_dir), [legacy_reason])
         write_analysis(self.run_dir, "20251014T000000-bbbbbbbb", "ntfs-meta", [
             {"artifact_type": "ntfs-meta-row", "path": "C:\\x\\gone.txt", "details": {"path": "\\x\\gone.txt", "in_use": False}},
@@ -638,7 +638,7 @@ class SearchIndexMutationTests(unittest.TestCase):
         self.assertEqual(result["skipped"].get("doc-body-legacy-office-text-unextracted"), 1)
         self.assertNotIn("doc-body-legacy-office-text", result["skipped"])
         self.assertEqual(stale_reasons(index_meta(self.index), self.summary, self.run_dir), [
-            "원본에서 다시 추출하지 못한 Office 문서 1개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다(원본이 손상되었거나 처리 작업 뒤에 바뀌었을 수 있음)",
+            "원본에서 다시 추출하지 못한 Office·한글·PDF 문서 1개는 이전 추출 방식의 본문으로 색인했습니다(원본이 손상되었거나 처리 작업 뒤에 바뀌었을 수 있음)",
         ])
 
     def test_cancel_removes_building_file_and_keeps_old_index(self) -> None:

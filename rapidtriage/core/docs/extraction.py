@@ -102,7 +102,7 @@ _OLE_DOCUMENT_STREAMS = (("WordDocument", "doc"), ("Workbook", "xls"), ("Book", 
 _PDF_READER_ANSWERS = frozenset({"ok", "encrypted", "no-text", "binary-rejected", "error"})
 """Statuses of the PDF reader that stand; on the others the string scan reads a file that has a PDF header."""
 DOCUMENT_READ_ERRORS = (
-    OSError, ValueError, ET.ParseError, struct.error, IndexError, KeyError,
+    OSError, ValueError, ET.ParseError, struct.error, LookupError,
     # WHY: an unreadable ZIP member can raise its codec's error directly. Unsupported
     # compression and encrypted members raise RuntimeError or a subclass instead.
     zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError, RuntimeError,
@@ -194,6 +194,11 @@ def _extract_document_text(path: Path, kind: str, *, max_input_bytes: int, depth
         if not head.startswith(b"PK"):
             return DocumentText("", status="error" if is_blank(head) else "unsupported", method="ooxml", reason="ZIP/OLE 헤더 없음")
         effective = HANCOM_OOXML_KINDS.get(kind, kind)
+        if effective in OFFICE_OPEN_XML_EXTS:
+            warnings: list[str] = []
+            text, _ = _extract_office_open_xml_text(path, effective, warnings=warnings)
+            result = finalize_document_text(text, method=f"{effective}-xml", warnings=warnings)
+            return replace(result, reason=" · ".join(warnings)) if warnings and result.text else result
         text = extract_text(path, effective, max_input_bytes=max_input_bytes)
         return finalize_document_text(text, method=f"{effective}-xml")
     text = extract_text(path, kind, max_input_bytes=max_input_bytes)

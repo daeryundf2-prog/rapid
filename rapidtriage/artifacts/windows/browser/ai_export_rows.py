@@ -19,6 +19,9 @@ from .ai_storage import role_to_direction, useful_conversation_text
 from .constants import MAX_AI_CONVERSATION_ROWS
 from .urls import detect_ai_service
 
+MESSAGE_TEXT_KEYS = ("content", "text", "message", "body", "parts")
+CONTAINER_KEYS = ("mapping", "messages", "chat_messages", "turns", "items")
+TOOL_BLOCK_TYPES = frozenset({"tool_use", "tool_call", "function_call", "server_tool_use"})
 CONVERSATION_CHILD_KEYS = ("mapping", "messages", "chat_messages", "turns", "items", "conversations", "conversation")
 
 
@@ -65,10 +68,12 @@ def extract_ai_export_rows(
     source_size: int,
     source_modified: FileTime,
     service_hint: str,
+    document_index: int = 0,
 ) -> list[dict[str, object]]:
     context = {
         "service_hint": service_hint or infer_ai_service_from_payload(payload) or "AI service",
         "conversation_id": "",
+        "document_index": document_index,
         "conversation_title": "",
         "timestamp": None,
         "export_schema_profile": infer_ai_export_schema_profile(payload, service_hint=service_hint),
@@ -107,9 +112,14 @@ def walk_ai_export_payload(
             (join_json_pointer(json_pointer, str(index)), item) for index, item in enumerate(value)
         )
     elif isinstance(value, Mapping):
-        context = ai_export_context_for(value, context)
+        context = ai_export_context_for(value, context, json_pointer)
         if CUT_MARK not in value:
             node_rows = ai_export_node_rows(value, source_fields=source_fields, context=context, json_pointer=json_pointer)
+            if not node_rows and _unread_turn(value):
+                for previous in reversed(rows):
+                    if previous.get("conversation_id") == context.get("conversation_id") and previous.get("container_pointer") == context.get("container_pointer"):
+                        previous["gap_after"] = True
+                        break
             rows.extend(node_rows[: MAX_AI_CONVERSATION_ROWS - len(rows)])
         children = ai_export_children(value, json_pointer)
     else:
@@ -127,6 +137,54 @@ def walk_ai_export_payload(
         )
 
 
+def _unread_turn(message: Mapping[str, object]) -> bool:
+    """Whether a turn has no text and still stands between a question and a later answer.
+
+    An assistant turn that only calls a tool or is empty does not: the answer follows it."""
+    present = [message[key] for key in MESSAGE_TEXT_KEYS if key in message]
+    role = normalize_ai_export_role(message)
+    return bool(present) and (role == "user" or (role == "assistant" and any(map(_holds_content, present))))
+
+
+def _holds_content(value: object) -> bool:
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, list):
+        return any(map(_holds_content, value))
+    if isinstance(value, Mapping):
+        return value.get("type") not in TOOL_BLOCK_TYPES and any(
+            _holds_content(item) for key, item in value.items() if key not in {"type", "content_type"}
+        )
+    return value is not None
+
+
+def _conversation_nodes(value: Mapping[str, object]) -> dict[str, Mapping[str, object]]:
+    """The messages of a conversation container by the id its replies name as ``parent``."""
+    nodes: dict[str, Mapping[str, object]] = {}
+    for key in CONTAINER_KEYS:
+        members = value.get(key)
+        if isinstance(members, Mapping):
+            nodes.update((str(name), item) for name, item in members.items() if isinstance(item, Mapping))
+        elif isinstance(members, list):
+            nodes.update((str(item["id"]), item) for item in members if isinstance(item, Mapping) and item.get("id"))
+    return nodes
+
+
+def _replied_node(nodes: Mapping[str, Mapping[str, object]], parent: str) -> str:
+    """The turn a reply answers: system, tool and empty assistant nodes stand between it and the question."""
+    node_id, seen = parent, set()
+    while node_id in nodes and node_id not in seen:
+        seen.add(node_id)
+        node = nodes[node_id]
+        message = node.get("message")
+        message = message if isinstance(message, Mapping) else node
+        role = normalize_ai_export_role(message)
+        if role == "user" or (role == "assistant" and (first_ai_export_text_with_key(message, MESSAGE_TEXT_KEYS)[0] or _unread_turn(message))):
+            return node_id
+        node_id = str(node.get("parent") or "")
+    return parent
+
+
 def ai_export_node_rows(
     value: Mapping[str, object],
     *,
@@ -141,10 +199,26 @@ def ai_export_node_rows(
     message = value.get("message")
     messages = [(value, context, json_pointer)]
     if isinstance(message, Mapping):
-        messages.insert(0, (message, ai_export_context_for(message, context), join_json_pointer(json_pointer, "message")))
+        message_context = ai_export_context_for(message, context)
+        if message_context["timestamp"] is None and not _is_container(value):
+            # WHY: line-based export formats record the timestamp of a message on the object that wraps it.
+            message_context["timestamp"] = context.get("timestamp")
+        messages.insert(0, (message, message_context, join_json_pointer(json_pointer, "message")))
     for node, node_context, pointer in messages:
         row = ai_export_message_row(node, source_fields=source_fields, context=node_context, source_json_pointer=pointer)
         if row:
+            author = node.get("author")
+            name = author.get("name") if isinstance(author, Mapping) else author
+            if name or node.get("name"):
+                row["author_name"] = str(name or node.get("name"))
+            node_id = value.get("id") or node.get("id")
+            if "/mapping/" in json_pointer:
+                node_id = node_id or json_pointer.rsplit("/", 1)[-1].replace("~1", "/").replace("~0", "~")
+            if node_id is not None:
+                row["node_id"] = str(node_id)
+            parent = value.get("parent", node.get("parent"))
+            if parent not in (None, ""):
+                row["parent_id"] = _replied_node(context.get("nodes") or {}, str(parent))
             rows.append(row)
     return rows
 
@@ -161,31 +235,43 @@ def ai_export_children(value: Mapping[str, object], json_pointer: str) -> Iterat
             continue
         for token, item in members:
             yield join_json_pointer(join_json_pointer(json_pointer, key), str(token)), item
+    has_role = bool(normalize_ai_export_role(value))
     for key, child in value.items():
+        if isinstance(child, Mapping) and (key == "message" or (has_role and key in MESSAGE_TEXT_KEYS)) and normalize_ai_export_role(child):
+            continue  # WHY: the evidence row of this object already holds the text of the nested message.
         if key not in CONVERSATION_CHILD_KEYS and isinstance(child, (Mapping, list)):
             yield join_json_pointer(json_pointer, key), child
 
 
-def ai_export_context_for(value: Mapping[str, object], context: Mapping[str, object]) -> dict[str, object]:
+def _is_container(value: Mapping[str, object]) -> bool:
+    return any(key in value for key in CONTAINER_KEYS)
+
+
+def ai_export_context_for(value: Mapping[str, object], context: Mapping[str, object], pointer: str = "") -> dict[str, object]:
     updated = dict(context)
     # WHY: export schemas reuse id/uuid for individual messages and mapping
     # nodes. Only a conversation container can supply a generic thread ID.
     keys = ("conversation_id", "conversationId", "thread_id", "threadId", "chat_id", "chatId")
-    if any(key in value for key in ("mapping", "messages", "chat_messages", "turns", "items")):
+    container = _is_container(value)
+    if container:
+        updated["container_pointer"] = pointer
+        updated["nodes"] = _conversation_nodes(value)
         keys += ("id", "uuid")
     for key in keys:
         if value.get(key) not in (None, ""):
             updated["conversation_id"] = str(value[key])
             break
-    for key in ("title", "name", "conversation_title", "conversationTitle", "thread_title", "threadTitle"):
+    titles = ("conversation_title", "conversationTitle", "thread_title", "threadTitle")
+    # WHY: export schemas name the author of a message in "name"; an object around the conversation can hold the title.
+    if container or ("message" not in value and not normalize_ai_export_role(value)):
+        titles = ("title", "name", *titles)
+    for key in titles:
         if value.get(key):
             text = normalize_ai_export_text(value[key])
             if text:
                 updated["conversation_title"] = text[:240]
                 break
-    timestamp = ai_export_timestamp(value)
-    if timestamp:
-        updated["timestamp"] = timestamp
+    updated["timestamp"] = ai_export_timestamp(value)
     service = infer_ai_service_from_payload(value)
     if service:
         updated["service_hint"] = service
@@ -233,6 +319,12 @@ def ai_export_prompt_answer_rows(
     context: Mapping[str, object],
     source_json_pointer: str,
 ) -> list[dict[str, object]]:
+    # WHY: export formats count tokens under the same names, and input/output/query name any program's fields.
+    value = {
+        key: item for key, item in value.items()
+        if not isinstance(item, (int, float))
+        and (key not in {"input", "output", "query"} or useful_conversation_text(normalize_ai_export_text(item)))
+    }
     question, question_key = first_ai_export_text_with_key(value, ("prompt", "question", "query", "user_prompt", "input"))
     answer, answer_key = first_ai_export_text_with_key(value, ("answer", "response", "completion", "assistant_response", "output"))
     rows: list[dict[str, object]] = []
@@ -240,7 +332,7 @@ def ai_export_prompt_answer_rows(
         ("user", "question", question, question_key),
         ("assistant", "answer", answer, answer_key),
     ):
-        if not useful_conversation_text(text):
+        if not text:
             continue
         rows.append(
             build_ai_export_row(
@@ -266,8 +358,8 @@ def ai_export_message_row(
     role = normalize_ai_export_role(value)
     if not role:
         return None
-    text, text_key = first_ai_export_text_with_key(value, ("content", "text", "message", "body", "parts"))
-    if not useful_conversation_text(text):
+    text, text_key = first_ai_export_text_with_key(value, MESSAGE_TEXT_KEYS)
+    if not text:
         return None
     return build_ai_export_row(
         **source_fields,
@@ -295,8 +387,8 @@ def build_ai_export_row(
     confidence: float,
     source_json_pointer: str,
 ) -> dict[str, object]:
-    found = source_text.find(text[:120]) if text else -1
-    offset = found if found >= 0 else None
+    found = source_text.find(text) if text else -1
+    offset = found if found >= 0 and source_text.find(text, found + 1) < 0 else None
     service = str(context.get("service_hint") or "AI service")
     conversation_id = str(context.get("conversation_id") or "")
     export_schema_profile = context.get("export_schema_profile")
@@ -309,6 +401,7 @@ def build_ai_export_row(
         "source_sha256": source_sha256,
         "source_json_pointer": source_json_pointer,
         "source_offset": offset,
+        **({"document_index": context["document_index"]} if context.get("document_index") else {}),
         "text_sha256": text_sha256,
         "conversation_id": conversation_id,
     }
@@ -316,7 +409,10 @@ def build_ai_export_row(
         "ai_service": service,
         "direction": direction,
         "role": role,
-        "text": text[:1500],
+        "text": text,
+        "text_length": len(text),
+        "text_preview": text[:1500],
+        "preview_truncated": len(text) > 1500,
         "text_sha256": text_sha256,
         "confidence": confidence,
         "storage_area": "service-export",
@@ -331,6 +427,8 @@ def build_ai_export_row(
         "source_path": source_path,
         "source_sha256": source_sha256,
         "conversation_id": conversation_id,
+        "container_pointer": context.get("container_pointer"),
+        "document_index": context.get("document_index", 0),
         "conversation_id_hash": hashlib.sha256(conversation_id.encode("utf-8", "surrogatepass")).hexdigest() if conversation_id else "",
         "conversation_title": str(context.get("conversation_title") or ""),
         "timestamp": context.get("timestamp"),
@@ -346,8 +444,8 @@ def normalize_ai_export_role(value: Mapping[str, object]) -> str:
     role_value: object = value.get("role") or value.get("sender") or value.get("from") or value.get("actor")
     author = value.get("author")
     if isinstance(author, Mapping):
-        role_value = author.get("role") or author.get("name") or role_value
-    elif author:
+        role_value = value.get("role") or author.get("role") or role_value or author.get("name")
+    elif author and not role_value:
         role_value = author
     role = str(role_value or "").strip().lower()
     if role in {"user", "human", "requester", "customer"}:
@@ -364,7 +462,7 @@ def first_ai_export_text_with_key(value: Mapping[str, object], keys: Sequence[st
         if key not in value:
             continue
         text = normalize_ai_export_text(value[key])
-        if useful_conversation_text(text):
+        if text:
             return text, key
     return "", ""
 
@@ -373,12 +471,12 @@ def normalize_ai_export_text(value: object) -> str:
     if value is None:
         return ""
     if isinstance(value, str):
-        return re.sub(r"\s+", " ", value).strip()[:1500]
+        return re.sub(r"\s+", " ", value).strip()
     if isinstance(value, (int, float, bool)):
         return str(value)
     if isinstance(value, list):
         parts = [normalize_ai_export_text(item) for item in value]
-        return re.sub(r"\s+", " ", " ".join(part for part in parts if part)).strip()[:1500]
+        return re.sub(r"\s+", " ", " ".join(part for part in parts if part)).strip()
     if isinstance(value, Mapping):
         if isinstance(value.get("parts"), list):
             return normalize_ai_export_text(value["parts"])

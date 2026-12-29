@@ -10476,6 +10476,17 @@
       "api": [],
       "context": "features/search/SearchWorkspace.tsx#SearchWorkspace"
     },
+    "search-zone": {
+      "label": "search-zone",
+      "kind": "panel",
+      "selector": {
+        "testId": "search-zone"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/search/SearchStatus.tsx#SearchStatus"
+    },
     "selection-bar.button.run": {
       "label": "run",
       "kind": "action",

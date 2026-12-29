@@ -10,6 +10,7 @@ from collections import Counter, OrderedDict
 from collections.abc import Iterator
 from pathlib import Path
 
+from ...core.doc_text.decoding import detect_and_decode_text
 from ...core.submission import compute_hashes
 from .constants import (
     AUDIO_EXTENSIONS,
@@ -98,7 +99,27 @@ def ocr_sidecar_candidates(path: Path) -> Iterator[Path]:
     yield path.with_suffix(".txt")
 
 
-def load_ocr_sidecar(path: Path) -> dict[str, object]:
+def read_sidecar(candidate: Path, limit: int, warnings: list[str] | None) -> tuple[str, int, bool] | None:
+    try:
+        data = candidate.read_bytes()
+    except OSError as exc:
+        if warnings is not None:
+            warnings.append(f"{candidate.name}: {type(exc).__name__}")
+        return None
+    raw, codec = detect_and_decode_text(data)
+    raw = raw.replace("\r\n", "\n").replace("\r", "\n")
+    if not raw.strip():
+        if warnings is not None:
+            warnings.append(f"{candidate.name}: 빈 텍스트")
+        return None
+    if "\ufffd" in raw and warnings is not None:
+        warnings.append(f"{candidate.name}: {codec} 판독 중 대체 문자 발견")
+    if not raw[:limit].strip():
+        raw = raw.lstrip()
+    return raw[:limit], len(data), len(raw) > limit
+
+
+def load_ocr_sidecar(path: Path, *, warnings: list[str] | None = None) -> dict[str, object]:
     """OCR text kept next to ``path``.
 
     ``<name>.ocr.txt`` names this file. A stem-only ``<stem>.ocr.txt`` or
@@ -113,16 +134,14 @@ def load_ocr_sidecar(path: Path) -> dict[str, object]:
     for candidate, match in candidates:
         if candidate == path or not candidate.is_file():
             continue
-        try:
-            raw = candidate.read_text(encoding="utf-8", errors="replace")
-            stat = candidate.stat()
-        except OSError:
+        read = read_sidecar(candidate, OCR_SIDECAR_MAX_CHARS, warnings)
+        if read is None:
             continue
-        text = raw[:OCR_SIDECAR_MAX_CHARS]
+        text, size, truncated = read
         return {
             "source_path": str(candidate.resolve()),
             "source_format": "text",
-            "source_size": stat.st_size,
+            "source_size": size,
             "source_sha256": compute_hashes(candidate).get("sha256", ""),
             "text": text,
             "text_sha256": hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest(),
@@ -130,7 +149,7 @@ def load_ocr_sidecar(path: Path) -> dict[str, object]:
             "contains_hangul": contains_hangul(text),
             "language_hint": language_hint_for_text(text),
             "quality_metrics": ocr_quality_metrics(text),
-            "truncated": len(raw) > OCR_SIDECAR_MAX_CHARS,
+            "truncated": truncated,
             "match": match,
         }
     return {}
@@ -144,7 +163,7 @@ def translation_sidecar_candidates(path: Path) -> Iterator[Path]:
     yield path.with_name(f"{path.stem}.en.txt")
 
 
-def load_translation_sidecar(path: Path) -> dict[str, object]:
+def load_translation_sidecar(path: Path, *, source_language: str = "unknown", warnings: list[str] | None = None) -> dict[str, object]:
     """Translation text kept next to ``path``; a stem-only sidecar only while no other image shares the stem."""
     candidates = [path.with_name(f"{path.name}.translation.txt"), path.with_name(f"{path.name}.en.txt")]
     stem_candidates = [path.with_name(f"{path.stem}.translation.txt"), path.with_name(f"{path.stem}.en.txt")]
@@ -154,24 +173,22 @@ def load_translation_sidecar(path: Path) -> dict[str, object]:
     for candidate in candidates:
         if not candidate.is_file():
             continue
-        try:
-            raw = candidate.read_text(encoding="utf-8", errors="replace")
-            stat = candidate.stat()
-        except OSError:
+        read = read_sidecar(candidate, TRANSLATION_SIDECAR_MAX_CHARS, warnings)
+        if read is None:
             continue
-        text = raw[:TRANSLATION_SIDECAR_MAX_CHARS]
+        text, size, truncated = read
         return {
             "source_path": str(candidate.resolve()),
             "source_format": "text",
-            "source_size": stat.st_size,
+            "source_size": size,
             "source_sha256": compute_hashes(candidate).get("sha256", ""),
             "text": text,
             "text_sha256": hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest(),
             "character_count": len(text),
-            "source_language": "ko" if contains_hangul(path.name) else "unknown",
-            "target_language": "en",
+            "source_language": source_language,
+            "target_language": "en" if candidate.name.endswith(".en.txt") else "unknown",
             "quality_metrics": ocr_quality_metrics(text),
-            "truncated": len(raw) > TRANSLATION_SIDECAR_MAX_CHARS,
+            "truncated": truncated,
         }
     return {}
 

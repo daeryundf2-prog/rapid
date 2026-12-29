@@ -350,6 +350,7 @@ def run_docs_search(
         candidate.text_length = len(text)
         candidate.encrypted = result.encrypted
         candidate.text_reason = result.reason
+        candidate.text_warnings = result.warnings
         candidate.attachments = result.attachments
         candidate.title, candidate.item_kind = result.title, result.item_kind
         if candidate.size is None:

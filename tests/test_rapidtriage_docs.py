@@ -676,7 +676,7 @@ class RapidTriageDocsTests(unittest.TestCase):
             indexed = extract_document_body(str(path), "xlsx")
             preview, _ = extract_redacted_text(path, "xlsx", include_layout=True)
 
-        self.assertEqual(indexed, (f"{repeated} TailNeedle", False))
+        self.assertEqual(indexed, ((repeated + " ") * 2000 + "TailNeedle", False))
         self.assertIn(f"A1: {repeated}\nA2: {repeated}\n", preview)
         self.assertIn("A2001: TailNeedle", preview)
 

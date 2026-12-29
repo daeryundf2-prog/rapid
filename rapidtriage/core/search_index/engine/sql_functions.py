@@ -18,42 +18,52 @@ from ..textutil import EPOCH, fold, nfc
 
 
 @functools.lru_cache(maxsize=256)
-def _word_regex(term: str, cased: bool = False) -> re.Pattern[str]:
-    # WHY: Seeking the first literal skips unrelated offsets. Check the boundary
-    # before the rest of the term, even when the first character is a newline.
-    left = r"(?<!\w.)" if term else r"(?<!\w)"
-    return re.compile(re.escape(term[:1]) + left + re.escape(term[1:]) + r"(?!\w)", re.DOTALL | (0 if cased else re.IGNORECASE))
+def literal_regex(field_name: str, literal: str, cased: bool) -> re.Pattern[str]:
+    """Occurrences of ``literal`` the SQL predicate accepts: exact when ``cased``, else folding A-Z only.
+
+    WHY: SQL matches case-sensitive search with ``instr`` and otherwise folds only ASCII letters
+    (``LIKE``, ``lower``), so a Unicode ``IGNORECASE`` match can sit on text the row did not match on.
+    """
+    pieces = [f"[{char}{char.swapcase()}]" if not cased and char.isascii() and char.isalpha() else re.escape(char) for char in literal]
+    if field_name != "word":
+        return re.compile("".join(pieces))
+    return re.compile("".join(pieces[:1]) + r"(?<!\w.)" + "".join(pieces[1:]) + r"(?!\w)", re.DOTALL)
 
 
 def sx_word(text: object, term: object, cased: object = 0) -> int:
     if not isinstance(text, str) or not isinstance(term, str):
         return 0
-    return 1 if _word_regex(nfc(term), bool(cased)).search(text) else 0
+    return 1 if literal_regex("word", nfc(term), bool(cased)).search(text) else 0
 
 
 _WORD_START_RE = re.compile(r"(?<!\w)\w")
 
 
-def sx_near(text: object, left: object, right: object, distance: object, cased: object = 0) -> int:
-    """Both phrases occur within ``distance`` words of each other (without case unless ``cased``)."""
+def sx_near(text: object, left: object, right: object, distance: object, cased: object = 0, *, max_hits: int | None = 1000) -> int:
+    """Direct callers can bound occurrences. Indexed queries scan the whole row."""
     if not isinstance(text, str) or not isinstance(left, str) or not isinstance(right, str):
         return 0
     form = nfc if cased else fold
-    folded = form(text)
-    a, b = form(left), form(right)
+    return int(near_positions(form(text), form(left), form(right), int(distance or 0), max_hits) is not None)
+
+
+def near_positions(folded: str, a: str, b: str, distance: int, max_hits: int | None = None) -> tuple[int, int] | None:
+    """Offsets of a qualifying pair in the same comparison text used by SQL."""
     first_a, first_b = folded.find(a), folded.find(b)
     if first_a < 0 or first_b < 0:
-        return 0
+        return None
 
     first_word = _WORD_START_RE.search(folded)
     if first_word is None:
-        return 0
+        return None
     limit = int(distance or 0)
     if limit < 0:
-        return 0
+        return None
 
     def remaining_hits(needle: str, index: int) -> Iterator[int]:
-        for _ in range(999):  # WHY: The initial offset counts toward the 1,000-hit cap.
+        count = 1
+        while max_hits is None or count < max_hits:
+            count += 1
             index = folded.find(needle, index + 1)
             if index < 0:
                 break
@@ -81,11 +91,11 @@ def sx_near(text: object, left: object, right: object, distance: object, cased: 
             remaining -= 1
             pos = start.end()
         else:
-            return 1
+            return lo, hi
         if following is None:
-            return 0
+            return None
         lo, hi, earlier, later = hi, following, later, earlier
-    return 1
+    return lo, hi
 
 
 def sx_data(text: object, data_lines: object, name: object, value: object, prefix: object) -> int:
@@ -138,6 +148,6 @@ def sx_wall(text: object, windows: str) -> int | None:
 
 def register_functions(connection: sqlite3.Connection) -> None:
     connection.create_function("sx_word", 3, sx_word, deterministic=True)
-    connection.create_function("sx_near", 5, sx_near, deterministic=True)
+    connection.create_function("sx_near", 5, functools.partial(sx_near, max_hits=None), deterministic=True)
     connection.create_function("sx_data", 5, sx_data, deterministic=True)
     connection.create_function("sx_wall", 2, sx_wall, deterministic=True)

@@ -113,6 +113,8 @@ export interface SearchIndexPage {
   readonly confirmedTotal: number | null;
   readonly elapsedMs: number;
   readonly truncated: boolean;
+  /** WHY: indexed timestamps cannot settle the time condition of every row; the end of the listing is no exact count. */
+  readonly timesUncertain: boolean;
   /** Server notes on the query and the index (short terms scan, a stale index, cut rows). */
   readonly warnings: readonly string[];
 }
@@ -159,6 +161,7 @@ export async function querySearchIndex(
     confirmedTotal: page.total_exact === true ? numberOf(page.total) : null,
     elapsedMs: numberOf(body.elapsed_ms) ?? 0,
     truncated: body.truncated === true || (page.total_exact === false && numberOf(page.total) !== null),
+    timesUncertain: page.times_uncertain === true,
     warnings: Array.isArray(parsed.warnings) ? parsed.warnings.map(String) : [],
   };
 }

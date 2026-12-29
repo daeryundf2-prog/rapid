@@ -101,7 +101,7 @@ def run_stage_reuse_bindings(
     docs = {**common, "max_file_count": max_file_count}
     if MEMORY_RESIDUE_TASK not in artifact_kinds:
         docs["memory_residue"] = False  # WHY: the document manifest includes memory-residue evidence counts.
-    files = {**docs, "known_good": dict(known_good), "fuzzy_comparison_version": 2, "unread_evidence": UNREAD_EVIDENCE_VERSION}
+    files = {**docs, "known_good": dict(known_good), "fuzzy_comparison_version": 3, "unread_evidence": UNREAD_EVIDENCE_VERSION}
     # WHY: only checkpoints that consume document search evidence depend on its text recipe.
     office_search_semantics = {"office_search_text_version": OFFICE_SEARCH_TEXT_VERSION}
     doc_search = {**docs, **office_search_semantics, "unread_evidence": UNREAD_EVIDENCE_VERSION}
