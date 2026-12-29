@@ -255,6 +255,23 @@ class CloudAuditTests(TemporaryRoot):
         self.assertEqual((row["actor"], row["ip_address"]), ("v", "[2001:db8::1]:443"))
         self.assertEqual(row["csv_missing_columns"], ["ObjectId"])
 
+    def test_short_row_uses_the_position_of_the_object_url(self):
+        self.write(
+            "audit.csv",
+            "CreationTime,Operation,ClientIP,UserId,ObjectId,Notes\n"
+            "2025-02-03T04:05:06Z,FileDownloaded,192.0.2.4,u@example.test,https://example.test/report.pdf\n"
+            "2025-02-03T04:07:06Z,FileDeleted,192.0.2.4,u@example.test,https://example.test/report.pdf\n"
+            "2025-02-03T04:08:06Z,FileDeleted,192.0.2.4,https://example.test/report.pdf,https://example.test/next\n"
+            "2025-02-03T04:09:06Z,FileDeleted,192.0.2.4,u@example.test,free text\n",
+        )
+        first, second, shifted, uncertain = self.collect()
+        for row in (first, second):
+            self.assertEqual((row["actor"], row["csv_missing_columns"]), ("u@example.test", ["Notes"]))
+        for row in (shifted, uncertain):
+            self.assertEqual(row["failed_row_count"], 1)
+            self.assertIn("UserId", row["raw"])
+            self.assertNotIn("actor", row)
+
     def test_stray_csv_quotes(self):
         stray = self.good.replace("FileAccessed", '"File"Accessed')
         joined = self.good.replace(",u,", ',"x,') + self.good.replace(",u,", ',"y",')

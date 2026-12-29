@@ -597,6 +597,7 @@ class RowFailures:
 
 CSV_TIME_COLUMNS = CLOUD_AUDIT_TIME_KEYS | {"eventtime", "eventtimestamp", "date"}
 CSV_ADDRESS_COLUMNS = {"ipaddress", "clientip", "clientipaddress", "sourceipaddress", "calleripaddress"}
+OBJECT_URL = re.compile(r"https?://[^\s/?#@]+(?:[/?#]\S*)?", re.IGNORECASE)
 CSV_IDENTITY_COLUMNS = (CLOUD_AUDIT_ACTOR_KEYS | {"username", "caller", "principal"}) - CSV_ADDRESS_COLUMNS
 
 
@@ -604,22 +605,23 @@ def short_row_aligned(row: Mapping[str, object], *, audit: bool) -> bool:
     """Whether only the end of a short CSV row is missing, as spreadsheet programs leave out empty cells there.
 
     A cell lost before the end moves the later ones, so a time, address or account must hold what its column says, and
-    the accounts of an audit row must stand before an address or ``AuditData`` that does."""
+    an audit account needs a later address, audit object or object URL to establish its position."""
     anchor, last_identity = -1, -1
     for index, (column, value) in enumerate(row.items()):
         if not isinstance(value, str) or not value.strip():
             continue
         key, text = normalize_key(column), value.strip()
-        address = is_address(text)
         if key in CSV_ADDRESS_COLUMNS or key == "auditdata":
-            if not (address if key != "auditdata" else text.startswith("{")):
+            if not (is_address(text) if key != "auditdata" else text.startswith("{")):
                 return False
             anchor = index
+        elif key == "objectid" and OBJECT_URL.fullmatch(text):
+            anchor = index
         elif key in CSV_TIME_COLUMNS:
-            if not read_time(text)[0] and read_time(text)[1] == UNPARSED:
+            if read_time(text)[1] == UNPARSED:
                 return False
         elif key in CSV_IDENTITY_COLUMNS:
-            if address:
+            if is_address(text) or OBJECT_URL.fullmatch(text):
                 return False
             last_identity = index
     if all(value is None for column, value in row.items() if column != CSV_EXTRA_FIELDS_KEY):
