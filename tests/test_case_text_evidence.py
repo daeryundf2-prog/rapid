@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 
 class EvidenceTests(unittest.TestCase):
@@ -31,5 +32,7 @@ class EvidenceTests(unittest.TestCase):
         for body in ("ßd", "ẞD", "Ssd", "없음"):
             connection.execute("INSERT INTO indexed_document (case_id, citation_id, field_name, title, body) VALUES ('A', '', 'txt', '', ?)", (body,))
         # WHY: the SQLite index finds a term of three letters as typed; the scan adds the letters that fold to several.
-        found = _document_substring_matches(connection, "A", ["ssd"], ["ssd"], 0)
-        self.assertEqual([row["preview"] for row in found], ["ßd", "ẞD"])
+        for trigram, expected in ((True, ["ßd", "ẞD"]), (False, ["ßd", "ẞD", "Ssd"])):
+            with mock.patch("rapidtriage.core.case_db.search.documents.document_trigram_available", return_value=trigram):
+                found = _document_substring_matches(connection, "A", ["ssd"], ["ssd"], 0)
+            self.assertEqual([row["preview"] for row in found], expected)
