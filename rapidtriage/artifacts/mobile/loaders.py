@@ -113,10 +113,13 @@ def load_rows(path: Path, *, hint: Path | None = None, stream: TextIO | None = N
 
 def extract_mapping_rows(value: object, hint: Path = Path()) -> Iterable[Mapping[str, object]]:
     if isinstance(value, Mapping):
-        if CUT_MARK not in value and looks_like_row(value, hint):
+        is_row = CUT_MARK not in value and looks_like_row(value, hint)
+        if is_row:
             yield flatten_mapping(value)
         one_chat = value.get("type") in TELEGRAM_CHAT_TYPES
         for key, child in value.items():
+            if is_row and key in {"text", "text_entities"}:
+                continue
             if key == ACCOUNT_SECTION and isinstance(child, Mapping):
                 # WHY: the Telegram Desktop "Export Telegram data" format (result.json) keeps the exporting account in
                 # "personal_information" beside its "contacts" list; the owner is the account, not a contact.
@@ -127,7 +130,7 @@ def extract_mapping_rows(value: object, hint: Path = Path()) -> Iterable[Mapping
             elif isinstance(child, (list, tuple)):
                 yield from _listed_rows(child)
             elif isinstance(child, Mapping):
-                yield from extract_mapping_rows(child)
+                yield from extract_mapping_rows(child, hint)
     elif isinstance(value, list):
         yield from _listed_rows(value)
 
@@ -151,10 +154,7 @@ def _message_rows(chat: Mapping[str, object]) -> Iterable[Mapping[str, object]]:
     origin = {f"chat.{key}": chat[key] for key in ("id", "name", "type") if isinstance(chat.get(key), (str, int))}
     for message in chat["messages"]:  # type: ignore[attr-defined]
         if isinstance(message, Mapping) and CUT_MARK not in message:
-            row = flatten_mapping(message)
-            if isinstance(message.get("text"), list):
-                row["text"] = _telegram_text(message["text"])
-            yield {**origin, **row}
+            yield {**origin, **flatten_mapping(message)}
 
 
 def _telegram_text(parts: list[object]) -> str:
@@ -178,6 +178,10 @@ def flatten_mapping(value: Mapping[str, object], *, prefix: str = "") -> dict[st
         joined = f"{prefix}.{key}" if prefix else str(key)
         if isinstance(item, Mapping):
             flattened.update(flatten_mapping(item, prefix=joined))
+        elif key == "text" and isinstance(item, list) and all(
+            isinstance(piece, str) or (isinstance(piece, Mapping) and isinstance(piece.get("text"), str)) for piece in item
+        ):
+            flattened[joined] = _telegram_text(item)
         elif isinstance(item, (list, tuple)):
             flattened[joined] = json.dumps(item, ensure_ascii=False, default=str)
         else:

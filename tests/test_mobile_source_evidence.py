@@ -33,6 +33,23 @@ class MobileSourceTests(unittest.TestCase):
         row = mobile("contacts.csv", "Name,Phone,Phone\na,555,666\n")[0].details
         self.assertTrue({"555", "666"} <= set(row["raw"].values()))
 
+    def test_wrapper(self):
+        for name, row, kind in (
+            ("SMS", dict(id=1, address="555", body="hi"), "message"),
+            ("WhatsApp/messages", dict(id=1, text="hi", author="a"), "message"),
+            ("contacts", dict(name="a", mobile="555"), "contact"),
+            ("calls", dict(number="555", type="incoming", date=1700000000), "call"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(mobile(name + ".json", {"record": row})[0].artifact_type, "mobile-" + kind)
+
     def test_call_null(self):
         for key in ("duration", "call_type", "missed"):
             self.assertEqual(mobile("contacts.json", {"name": "a", "phone": "555", key: None})[0].artifact_type, "mobile-contact")
+
+    def test_entities(self):
+        message = {"id": 1, "type": "message", "from": "a", "from_id": "user", "date_unixtime": "1700000000",
+                   "text": ["Call ", {"type": "bold", "text": "now"}]}
+        for data in (message, [message], {"record": message}):
+            rows = mobile("Telegram/result.json", data)
+            self.assertEqual([r.details["message_text"] for r in rows if r.artifact_type == "mobile-message"], ["Call now"])
