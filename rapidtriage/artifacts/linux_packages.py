@@ -13,7 +13,7 @@ APT_ACTIONS = ("Install", "Reinstall", "Upgrade", "Downgrade", "Remove", "Purge"
 APT_PACKAGE = re.compile(r"(?<![^\s,()])(?P<package>[^\s,()]+) \((?P<versions>[^()]*)\)")
 RPM_LINE = re.compile(
     r"(?:(?P<iso>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?P<offset>Z|[+-]\d\d:?\d\d) +\S+|(?P<bsd>[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d))"
-    r" +(?P<action>[A-Z][a-z]+): (?P<package>\S+)$"
+    r" +(?P<action>[A-Za-z-]+): (?P<package>\S+)$"
 )
 # WHY: log format: Upgraded, Downgraded, Reinstalled and Obsoleted name the old package that made way for the new one.
 RPM_ACTIONS = {
@@ -89,7 +89,7 @@ def rpm_events(lines: Sequence[str]) -> Iterator[tuple[int, dict[str, object]]]:
         action = RPM_ACTIONS.get(match["action"]) if match else None
         if match is None or action is None:
             continue
-        name, version, architecture = split_nevra(match["package"])
+        name, version, architecture = split_nevra(match["package"], removal=action == "remove")
         yield index, {
             "timestamp": _utc(match["iso"], match["offset"]) if match["iso"] else "",
             "timestamp_timezone": "UTC" if match["iso"] else "local-unknown",
@@ -110,13 +110,18 @@ def _utc(stamp: str, offset: str) -> str:
         return ""
 
 
-def split_nevra(text: str) -> tuple[str, str, str]:
+def split_nevra(text: str, *, removal: bool = False) -> tuple[str, str, str]:
     """``name-[epoch:]version-release.arch``; YUM writes the epoch first: ``epoch:name-version-release.arch``."""
     body, _, architecture = text.rpartition(".")
     if architecture not in RPM_ARCHITECTURES:
         body, architecture = text, ""
     epoch = ""
-    if match := re.match(r"(\d+):(?=\D)", body):
+    if match := re.match(r"(\d+):", body):
         epoch, body = match[0], body[match.end() :]
     parts = body.rsplit("-", 2)
-    return (parts[0], f"{epoch}{parts[1]}-{parts[2]}", architecture) if len(parts) == 3 else (body, "", architecture)
+    if len(parts) != 3:
+        return epoch + body, "", architecture
+    name, version, release = parts
+    if removal and not (architecture or epoch or ":" in version or (version[:1].isdigit() and release[:1].isdigit())):
+        return body, "", ""
+    return name, f"{epoch}{version}-{release}", architecture

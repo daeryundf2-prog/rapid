@@ -1,32 +1,14 @@
-import tempfile
-import unittest
-from pathlib import Path
-
 from rapidtriage.artifacts.linux import LinuxSystemArtifactsProvider
+from tests.test_export_row_readers import TemporaryRoot
 
 
-class CollectionTests(unittest.TestCase):
-    def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
-
-    def put(self, name, data):
-        path = self.root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data.encode() if isinstance(data, str) else data)
-        return path
-
+class LinuxLogTests(TemporaryRoot):
     def rows(self, kind):
-        return [
-            r.details
-            for r in LinuxSystemArtifactsProvider().collect(self.root)
-            if r.artifact_type == kind
-        ]
+        return [r.details for r in LinuxSystemArtifactsProvider().collect(self.root) if r.artifact_type == kind]
 
     def test_home_account(self):
-        self.put("home/old/.bash_history", "#1700000010\nid")
-        passwd = self.put("etc/passwd", "u:x:1001:1001::/home/old:/bin/bash\n")
+        self.write("home/old/.bash_history", "#1700000010\nid")
+        passwd = self.write("etc/passwd", "u:x:1001:1001::/home/old:/bin/bash\n")
         (row,) = self.rows("linux-shell-history")
         self.assertEqual(row["user"], "u")
         self.assertIn("/home/old/", row["source_path"])
@@ -36,21 +18,37 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(row["user_candidates"], ["u", "v"])
 
     def test_history_format(self):
-        self.put("home/old/.bash_history", "#1700000000\n: 60; echo ready")
-        self.put("home/old/.zsh_history", ": 1700000000:60;echo ready")
+        self.write("home/old/.bash_history", "#1700000000\n: 60; echo ready")
+        self.write("home/old/.zsh_history", ": 1700000000:60;echo ready")
         rows = self.rows("linux-shell-history")
-        self.assertCountEqual(
-            [r["command"] for r in rows], [": 60; echo ready", "echo ready"]
-        )
+        self.assertCountEqual([r["command"] for r in rows], [": 60; echo ready", "echo ready"])
         self.assertEqual({r["timestamp"] for r in rows}, {"2023-11-14T22:13:20+00:00"})
 
     def test_cron_zones(self):
-        self.put(
+        self.write(
             "etc/cron.d/archive",
             'CRON_TZ=Asia/Seoul\n0 8 * * * u /bin/date\nCRON_TZ = "UTC"\n@daily u id',
         )
-        self.put("etc/cron.d/other", "@weekly u id")
+        self.write("etc/cron.d/other", "@weekly u id")
         self.assertEqual(
             {r["schedule"]: r.get("cron_tz") for r in self.rows("linux-cron-entry")},
             {"0 8 * * *": "Asia/Seoul", "@daily": "UTC", "@weekly": None},
+        )
+
+    def test_rpm_events(self):
+        self.write(
+            "var/log/yum.log",
+            "Dec 31 23:59:00 Installed: 1:nmap-ncat-6.40-19.el7.x86_64\n"
+            "Dec 31 23:59:01 Dep-Installed: libfoo-1.0-1.el7.x86_64\n"
+            "Jan 01 00:01:00 Erased: python-requests-oauthlib\n"
+            "Jan 01 00:02:00 Installed: 1:389-ds-base-1.3-1.el7.x86_64",
+        )
+        self.assertEqual(
+            [(r["action"], r["package"], r["version"]) for r in self.rows("linux-package-event")],
+            [
+                ("install", "nmap-ncat", "1:6.40-19.el7"),
+                ("install", "libfoo", "1.0-1.el7"),
+                ("remove", "python-requests-oauthlib", ""),
+                ("install", "389-ds-base", "1:1.3-1.el7"),
+            ],
         )
