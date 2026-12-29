@@ -33,3 +33,15 @@ class SearchEvidenceTests(unittest.TestCase):
             text = "승인 " * repeats + "중간 단계 검토 승인 확정"
             self.assertEqual(db.execute("SELECT sx_near(?, '승인', '확정', 1, 0)", (text,)).fetchone(), (1,))
         db.close()
+
+    def test_submillisecond_boundary_is_not_exact(self):
+        from tests.test_search_redo import OutputTests
+
+        run = OutputTests()
+        run.setUp()
+        self.addCleanup(run.doCleanups)
+        run.save("files", candidates=[{"path": "sample", "fs_modified_at": "2025-05-28T00:00:00.0000001Z"}])
+        run.build()
+        result = run.query("time:[2025-05-28T00:00:00.0000005Z .. 2025-05-28T00:00:01Z]")
+        self.assertFalse(result["page"]["total_exact"])
+        self.assertIn("밀리초", " ".join(result["query"]["parsed"]["warnings"]))

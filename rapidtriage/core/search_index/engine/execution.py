@@ -83,7 +83,7 @@ def _partial_times(meta: Mapping[str, object], prepared: Prepared) -> bool:
     elif skipped.get("times-capped"):
         ctx.warn("한 기록의 시각이 너무 많아 일부를 색인에 넣지 않았으므로 날짜 검색에서 일부 기록이 빠질 수 있습니다.")
     else:
-        return False
+        return ctx.submillisecond
     return True
 
 

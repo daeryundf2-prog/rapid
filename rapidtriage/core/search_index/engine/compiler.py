@@ -124,6 +124,7 @@ class CompileContext:
     hash_algorithms: set[str] = field(default_factory=set)
     gap_seconds: int | None = None
     time_range: tuple[int | None, int | None] | None = None
+    submillisecond: bool = False
     uses_time: bool = False
     """Any time condition, also inside NOT and OR, where there is no single ``time_range``."""
     text_terms: list[tuple[str, str]] = field(default_factory=list)  # (field, literal)
@@ -361,6 +362,10 @@ class Compiler:
             high = resolve_time(value.text, value.pos, end=True, tz=self.ctx.tz, ref_ms=self.ctx.ref_ms)
         else:
             raise QueryError("time: 값은 [시작 .. 끝] 또는 날짜여야 합니다", value.pos or term.pos)
+        bounds = (value.low, value.high) if value.kind == "range" else (value.text,)
+        if any(re.search(r"\.\d{4}", bound or "") for bound in bounds):
+            self.ctx.submillisecond = True
+            self.ctx.warn("색인은 밀리초 단위입니다. 밀리초 미만 경계의 결과는 원본 시각으로 확인하세요.")
         if low is not None and high is not None:
             if low > high:
                 raise QueryError("시간 범위의 시작이 끝보다 늦습니다", value.pos or term.pos)
