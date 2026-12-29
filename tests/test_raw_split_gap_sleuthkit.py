@@ -66,7 +66,7 @@ class SleuthKitSplitGapTests(unittest.TestCase):
         for command in sleuth_kit:
             parts = [Path(argument).name for argument in command if Path(argument).suffix in (".001", ".002", ".004")]
             self.assertEqual(parts, ["disk.001", "disk.002"])
-        self.assertTrue(any("disk.004" in warning and "left out" in warning for warning in result.warnings))
+        self.assertTrue(any("읽지 않은 조각: disk.004" in warning for warning in result.warnings))
 
     def test_a_recovery_recorded_across_the_gap_is_set_aside_not_resumed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
