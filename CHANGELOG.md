@@ -4,6 +4,7 @@
 
 ### Fixed
 - Verify literal double-colon filenames against their own reviewed hashes.
+- Link repeated archive document hits to the reviewed candidate in both directions.
 
 ## 0.2.2
 

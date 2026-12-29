@@ -311,8 +311,9 @@ def run_docs_search(
     limited = limit > 0 and len(candidates) > limit
     if limited:
         del candidates[limit:]
-    matches: list[DocumentMatch] = []
-    text_by_path: dict[str, str] = {}
+    matches: list[dict[str, object]] = []
+    path_counts = Counter(candidate.path for candidate in candidates)
+    text_by_path: dict[str | int, str] = {}
     unread_count = 0
     extraction_errors: list[dict[str, object]] = []
     status_counts: Counter[str] = Counter()
@@ -373,8 +374,6 @@ def run_docs_search(
         candidate.matched_keywords = list(matched)
         if not matched:
             continue
-        if rule_set is not None:
-            text_by_path[candidate.path] = text
         matches.append(
             DocumentMatch(
                 path=candidate.path,
@@ -385,8 +384,12 @@ def run_docs_search(
                 noise_hint=keyword_noise_hint(haystack, matched),
                 title=candidate.title,
                 item_kind=candidate.item_kind,
-            )
+            ).to_dict()
         )
+        if path_counts[candidate.path] > 1:
+            matches[-1]["candidate_index"] = done
+        if rule_set is not None:
+            text_by_path[done if "candidate_index" in matches[-1] else candidate.path] = text
     archives.close()
     if on_progress is not None and not unread_count:
         on_progress(len(candidates), f"문서 텍스트 추출 중 · {len(candidates):,}/{len(candidates):,}개")
@@ -417,7 +420,7 @@ def run_docs_search(
             manifest if manifest is not None else build_manifest(input_root, normalized)
         ),
         "candidates": [item.to_dict() for item in candidates],
-        "results": [item.to_dict() for item in matches],
+        "results": matches,
     }
     if extraction_errors:
         payload["summary"]["extraction_error_count"] = len(extraction_errors)
