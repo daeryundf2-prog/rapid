@@ -75,3 +75,13 @@ class JournalTests(unittest.TestCase):
             row = build_native_usn_record(Path("$J"), parse_usn_record_at(raw, 0), i, source_hashes={"sha256": "a" * 64})
             events = list(iter_artifact_detail_events("usn-record", row.details))
             self.assertEqual(events[0]["timestamp"], f"2024-01-01T00:00:00.000000{i}Z")
+
+    def test_deleted_generation_wraps_past_zero(self):
+        from rapidtriage.artifacts.windows.filesystem.mft_paths import (
+            same_mft_generation,
+        )
+        from rapidtriage.artifacts.windows.filesystem.mft_timestamps import mft_file_key
+
+        self.assertTrue(same_mft_generation(65535, 1, False))
+        self.assertFalse(same_mft_generation(65535, 1, True))
+        self.assertEqual(mft_file_key({"record_number_candidate": 32, "sequence_number": 1, "in_use": False}), (32, 65535))

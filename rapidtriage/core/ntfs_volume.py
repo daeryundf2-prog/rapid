@@ -24,6 +24,11 @@ FIXUP_STRIDE = 512
 _LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 
 
+def previous_mft_sequence(sequence: int) -> int:
+    """NTFS skips zero when it advances the sequence of a freed record."""
+    return 0xFFFF if sequence == 1 else sequence - 1
+
+
 def ntfs_name(raw: bytes) -> str:
     """A UTF-16LE NTFS name with each unpaired surrogate as ``%ud800``.
 

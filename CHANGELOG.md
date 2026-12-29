@@ -3620,6 +3620,7 @@
 - Document collection reads duplicate ZIP member names by verified ordinal while name-only reads remain ambiguous.
 - Malformed EGG filename metadata leaves preceding entries and their hashes in a partial listing.
 - EGG entry CRC success requires full block coverage and matching file and block lengths.
+- Deleted NTFS references and journal lookups follow the sequence wrap from 65535 to 1.
 
 ### Added
 
