@@ -41,7 +41,7 @@ def populate_input(root: Path) -> None:
         "Windows/System32/winevt/Logs/Example.evtx": build_evtx_with_checked_chunk(
             42, stamp, ["Fixture", "System", "example.test", "sample"]
         ),
-        # WHY: unframed text after the last cell makes the walk partial and forces a fresh decode on resume.
+        # WHY: unframed bytes after the last cell make the walk partial and forces a fresh decode on resume.
         "Users/sample/NTUSER.DAT": build_minimal_registry_hive(stamp, "NTUSER.DAT", []),
         "$MFT": build_minimal_mft(),
     }
