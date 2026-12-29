@@ -65,7 +65,6 @@ class SessionIdentityTests(unittest.TestCase):
             rows = sessions((4624, left, A, "0x41"), (4672, right, A, "0x41"), (4634, right, A, "0x41"))
             self.assertEqual([r["duration_seconds"] for r in rows], [120])
         self.assertEqual(sessions((4624, "corp.acme.test", "", "3"), (4634, "ACME", "", "3"))[0]["duration_seconds"], 60)
-        # One account has no SID and two others do: the record without an account stays apart.
         rows = sessions((4624, "A", A, "3"), (4624, "B", B, "3"), (4634, "", "", "3"))
         self.assertEqual([r["duration_seconds"] for r in rows], [None] * 3)
 
