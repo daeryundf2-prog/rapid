@@ -491,7 +491,7 @@ def usn_rename_pair_preview(
             }
         )
 
-    # A record with both flags is one side of a rename or the other; it is not missing on the side it is not on.
+    # WHY: Record format: a record with both flags is one side of a rename or the other, and is not missing on the side it is not on.
     paired_new = {id(new_records[index]) for index in used_new_indexes}
     unpaired_old = {id(record) for record in unmatched_old}
     paired_old = {id(record) for record in old_records} - unpaired_old

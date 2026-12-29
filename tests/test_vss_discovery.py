@@ -225,7 +225,7 @@ class StoreInformationTests(unittest.TestCase):
             self.assertEqual(fields["store_information_status"], "truncated-store-information")
             if length <= 72:
                 self.assertFalse(fields["operating_machine"] or fields["service_machine"])
-        block[48:56] = fx.u64(0)  # no size stated: no limit but the block
+        block[48:56] = fx.u64(0)
         fields = parse_vss_store_information(bytes(block))
         self.assertEqual((fields["store_information_status"], fields["operating_machine"]), ("parsed", "DESKTOP-증거"))
 

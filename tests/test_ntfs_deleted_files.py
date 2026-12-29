@@ -145,7 +145,7 @@ class NativeDeletedFileTests(unittest.TestCase):
             self.assertIs(found[name]["is_deleted"], True)
         both = found["identical.txt"]["recovery"]["mft_ref_candidates"]
         self.assertEqual(len(both), 2)
-        # The copy in the folder is one of the two files recovered from the MFT, not a third deleted file.
+        # WHY: evidence: the copy in the folder is one of the two files recovered from the MFT, not a third deleted file.
         copies = [r for r in result["inventory"] + result["candidates"] if r["name"].endswith("identical.txt")]
         self.assertEqual({len(copies), len(deleted_positions({"rows": copies})["rows"])}, {3, 2})
 

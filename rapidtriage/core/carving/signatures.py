@@ -173,7 +173,7 @@ class CarvingSignature:
     group: str | None = None
     claims_range: bool = True
     fallback: bool = False
-    # The lower-case bytes one of which begins every match of a pattern ``start``: they are searched, the pattern only confirms.
+    # WHY: bytes in lower case, one of which begins every match of a pattern ``start``: they are searched, the pattern only confirms.
     literals: tuple[bytes, ...] = ()
 
 
@@ -249,7 +249,7 @@ SIGNATURES: tuple[CarvingSignature, ...] = (
     ),
 )
 
-# Several patterns may share a kind (mp3: ID3 + four frame syncs).
+# WHY: format: several patterns may share a kind (mp3: ID3 + four frame syncs).
 SIGNATURE_KINDS: tuple[str, ...] = tuple(dict.fromkeys(signature.kind for signature in SIGNATURES))
 
 # Where a carved candidate of each signature kind belongs in the evidence tree (plan

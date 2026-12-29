@@ -550,7 +550,8 @@ def _copies_match(cached: Mapping[str, object], directory: Path, count: int, man
                     return False
                 if path.is_dir():
                     pending.append(path)
-                elif path not in expected and path.name != ".DS_Store":  # Finder writes it when the folder is looked at
+                elif path not in expected and path.name != ".DS_Store":
+                    # WHY: Finder writes that file when the evidence copies are looked at.
                     return False
     except (OSError, RuntimeError, ValueError):
         return False

@@ -56,7 +56,7 @@ class JournalTests(unittest.TestCase):
             usn_parent_name_path_candidate,
         )
 
-        # The folder is gone and a file has its record: what is wrong is the generation, not the folder.
+        # WHY: Record format: the folder is gone and a file has its record, so the generation is wrong, not the folder.
         reused = {32: {"path": r"\new.txt", "status": "", "chain": [{"sequence_number": 9, "in_use": True, "directory": False}]}}
         row = {"file_name": "gone.txt", "parent_file_reference_number": (3 << 48) | 32}
         self.assertEqual(usn_bounded_mft_path_correlation(row, reused)["status"], "unresolved-mft-parent-sequence-mismatch")

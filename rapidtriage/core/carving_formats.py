@@ -952,7 +952,7 @@ EML_MIN_FIELDS = 4
 EML_START = re.compile(rb"(?:Return-Path:|Delivered-To:|Received:[ \t]*from\b)", re.IGNORECASE)
 EML_START_LITERALS = (b"return-path:", b"delivered-to:", b"received:")
 _EML_USUAL_START = (b"Return-Path: ", b"Received: from ", b"Delivered-To: ")
-# A message's own body may contain "Return-Path:"/"Received:" lines (forwarded headers, DSN reports): only a blank line followed
+# WHY: format: a message's own body may contain "Return-Path:"/"Received:" lines (forwarded headers, DSN reports): only a blank line followed
 # by such a header, or an mbox ``From_`` line ("From addr Day Mon dd hh:mm:ss yyyy"), ends it without a look at what follows.
 _EML_NEXT_MESSAGE = re.compile(rb"\n\r?\n(?=Return-Path:|Received: from|Delivered-To:)")
 _EML_HEADER_START = re.compile(b"^" + EML_START.pattern, re.IGNORECASE | re.MULTILINE)
