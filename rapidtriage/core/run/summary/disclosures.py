@@ -72,13 +72,18 @@ _CHAT_EXPORT_NAME = re.compile(r"KakaoTalk(?:_|Chats).*\.(?:txt|csv)", re.IGNORE
 UNREAD_SOURCE_LIMIT = 500
 
 
-def chat_export_count(docs_payload: Mapping[str, object]) -> int:
+def chat_export_count(docs_payload: Mapping[str, object], artifact_payloads: Mapping[str, Mapping[str, object]]) -> int:
     """Documents named as KakaoTalk names the chats its user exports."""
     candidates = docs_payload.get("candidates")
     if not isinstance(candidates, list):
         return 0
     paths = (str(item.get("path") or "") for item in candidates if isinstance(item, Mapping))
-    return sum(_CHAT_EXPORT_NAME.fullmatch(normalize_nfc(re.split(r"[\\/]|::", path)[-1])) is not None for path in paths)
+    exports = {normalize_nfc(path) for path in paths if _CHAT_EXPORT_NAME.fullmatch(normalize_nfc(re.split(r"[\\/]|::", path)[-1]))}
+    if exports:
+        for row in _rows(artifact_payloads.get("mobile-export", {}).get("artifacts")):
+            if row.get("artifact_type") == "mobile-message":
+                exports.discard(normalize_nfc(str(row.get("path") or "")))
+    return len(exports)
 
 
 def unread_sources(artifact_payloads: Mapping[str, Mapping[str, object]]) -> dict[str, str]:
@@ -273,7 +278,7 @@ def build_run_disclosures(
             # Why the documents without text were not indexed, by text_status (D26 #6).
             "not_indexed_status_counts": not_indexed_document_status_counts(docs_payload),
             # Text-extraction byte caps (core/docs.py build_docs_size_cap_disclosure).
-            "chat_export_count": chat_export_count(docs_payload),
+            "chat_export_count": chat_export_count(docs_payload, artifact_payloads),
             "attachments": dict(docs_summary.get("attachments") or {}),
             "archives": dict(docs_summary.get("archives") or {}),
             "mailboxes": dict(docs_summary.get("mailboxes") or {}),

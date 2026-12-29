@@ -555,7 +555,7 @@ def _add_documents(found: RunDisclosures, documents: Mapping[str, object]) -> No
     if isinstance(chats, int) and chats:
         found.absent = [kind for kind in found.absent if not kind.startswith("kakaotalk")]
         found.add(
-            f"카카오톡에서 내보낸 대화로 보이는 파일 {chats:,}개(이름이 KakaoTalk으로 시작)는 대화로 해석하지 않았습니다. 문서로만 넣었으니 문서에서 확인하세요.",
+            f"카카오톡에서 내보낸 대화로 보이는 파일 {chats:,}개를 문서 검색에서 찾았습니다.",
             "docs",
         )
     attachments = mapping(documents.get("attachments"))

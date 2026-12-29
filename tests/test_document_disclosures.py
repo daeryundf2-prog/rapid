@@ -49,3 +49,15 @@ def test_an_unnamed_file_is_not_promised_in_document_search():
     report = build_run_report(summary(files={"unread_files": refused}))
     assert "경로는 처음 20개만 기록했습니다" in report
     assert "전체 목록은 처리 결과 폴더의" not in report
+
+
+def test_files_already_read_as_messages_are_not_said_to_be_documents_only():
+    paths = ["KakaoTalk_가.csv", "KakaoTalk_나.csv"]
+    run = build_run_disclosures(
+        files_payload={}, docs_payload={"candidates": [{"path": path} for path in paths]},
+        timeline_payload={}, indicators_payload={}, steps=[],
+        artifact_payloads={"mobile-export": {"artifacts": [{"artifact_type": "mobile-message", "path": paths[0]}]}},
+    )
+    report = build_run_report({"disclosures": run})
+    assert "대화로 보이는 파일 1개" in report
+    assert "문서로만" not in report
