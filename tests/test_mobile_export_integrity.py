@@ -40,3 +40,12 @@ def test_duplicate_columns_preserve_each_value_and_report_conflict(tmp_path: Pat
     assert (source.details["coverage_status"] == "partial") == ("TAIL" in text)
     if "TAIL" in text:
         assert "conflicting columns" in source.details["source_read_errors"][0]
+
+
+@pytest.mark.parametrize("extra", ["Filename", "URL", "Latitude,Longitude", "Path", "URI", "Media Path"])
+def test_empty_auxiliary_fields_do_not_decide_the_contact_kind(tmp_path: Path, extra: str) -> None:
+    path = tmp_path / "contacts.csv"
+    path.write_text(f"Name,Mobile,{extra}\nA,123456, \n", encoding="utf-8")
+    contact, _, _ = collect_mobile_export(path)
+    assert contact.artifact_type == "mobile-contact"
+    assert contact.details["phone_number"] == "123456"

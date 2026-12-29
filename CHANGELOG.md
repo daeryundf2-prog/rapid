@@ -3603,6 +3603,7 @@
 - Workbook search keeps readable sheets when other parts fail and identifies duplicate parts as unresolved.
 - ZIP downloads use the listed filename for CP949 members.
 - A listed ZIP member containing a double colon opens by its full name.
+- Blank file, media, URL and coordinate columns no longer change a contact into another record type.
 
 ### Added
 
