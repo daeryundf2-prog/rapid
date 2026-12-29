@@ -53,3 +53,9 @@ class EvidenceTests(unittest.TestCase):
         row = self.read({"messages": [{"role": "user", "author": {"name": "작성자"}, "content": "문의"}]})
         self.assertEqual(row["question_count"], 1)
         self.assertEqual(row["conversation_candidates"][0]["author_name"], "작성자")
+
+    def test_title_and_time_stay_at_their_own_level(self):
+        row = self.read({"title": "회의", "create_time": 1735689600, "messages": [
+            {"role": "user", "name": "작성자", "content": "문의"}]})["conversation_candidates"][0]
+        self.assertEqual(row["conversation_title"], "회의")
+        self.assertIsNone(row["timestamp"])

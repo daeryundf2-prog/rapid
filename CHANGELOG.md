@@ -3630,6 +3630,7 @@
 - PDF extraction identifies missing content stream references alongside unreadable streams.
 - PDF page trees retain surviving siblings in declared order and warn about missing children.
 - Text comparison recognizes BOM-less UTF-16 Korean with aligned whitespace after strict legacy decoders fail.
+- Conversation titles stay separate from author names and message times require a message timestamp.
 
 ### Added
 

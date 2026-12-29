@@ -189,21 +189,21 @@ def ai_export_context_for(value: Mapping[str, object], context: Mapping[str, obj
     # WHY: export schemas reuse id/uuid for individual messages and mapping
     # nodes. Only a conversation container can supply a generic thread ID.
     keys = ("conversation_id", "conversationId", "thread_id", "threadId", "chat_id", "chatId")
-    if any(key in value for key in ("mapping", "messages", "chat_messages", "turns", "items")):
+    container = any(key in value for key in ("mapping", "messages", "chat_messages", "turns", "items"))
+    if container:
         keys += ("id", "uuid")
     for key in keys:
         if value.get(key) not in (None, ""):
             updated["conversation_id"] = str(value[key])
             break
-    for key in ("title", "name", "conversation_title", "conversationTitle", "thread_title", "threadTitle"):
+    titles = ("conversation_title", "conversationTitle", "thread_title", "threadTitle")
+    for key in (("title", "name", *titles) if container else titles):
         if value.get(key):
             text = normalize_ai_export_text(value[key])
             if text:
                 updated["conversation_title"] = text[:240]
                 break
-    timestamp = ai_export_timestamp(value)
-    if timestamp:
-        updated["timestamp"] = timestamp
+    updated["timestamp"] = ai_export_timestamp(value)
     service = infer_ai_service_from_payload(value)
     if service:
         updated["service_hint"] = service
