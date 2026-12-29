@@ -118,6 +118,7 @@ class _OutputNames:
         self._root_made = False
         self._paths: dict[str, _OutputEntry] = {}
         self._live: dict[tuple[int, int], _OutputEntry] = {}
+        self.indexed_deleted: dict[int, list[str]] = {}
         self.report: list[dict[str, object]] = []
         self.uninitialized: list[dict[str, object]] = []
         # The deleted-record sweep folder; its records have no source directory.

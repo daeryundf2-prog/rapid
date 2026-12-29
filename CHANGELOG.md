@@ -3602,6 +3602,7 @@
 - A single delivered file cannot satisfy two distinct paths in the same audit record.
 - Office carving reads the XML encoding of content types and reports unreadable declarations.
 - ISO listings retain original identifiers and remove only numeric file versions from displayed names.
+- Deleted NTFS copies keep their source record and times across duplicate names and output renames.
 
 ### Added
 

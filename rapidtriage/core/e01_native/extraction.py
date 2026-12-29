@@ -222,6 +222,7 @@ def _log_files(
     extract_dir: Path,
     system_artifacts: dict[str, str],
     collisions: list[dict[str, object]],
+    indexed_deleted: dict[int, list[str]] | None,
     guard: ExtractSpaceGuard,
     *,
     include_deleted: bool,
@@ -230,7 +231,7 @@ def _log_files(
     it keeps its extracted files."""
     try:
         existing, deleted, journal = write_ntfs_file_logs(
-            volume, mft_path, extract_dir, collisions, include_deleted=include_deleted
+            volume, mft_path, extract_dir, collisions, indexed_deleted=indexed_deleted, include_deleted=include_deleted
         )
     except (NativeImageError, OSError, ValueError) as exc:
         error: dict[str, object] = {"error": str(exc)}
@@ -369,6 +370,7 @@ def extract_e01_native(
             raise DamagedImageError(f"시작 섹터 {start_sector}의 NTFS 파티션에서 {exc}. 그 자리가 손상되었습니다.") from exc
         stats = _new_extract_stats(volume.mft_record_count, guard)
         extract_engine = e01_extract_engine_status()
+        indexed_deleted: dict[int, list[str]] | None = None
         collisions: list[dict[str, object]] = []
         uninitialized: list[dict[str, object]] = []
         # WHY: evidence bytes of an on-demand tree or a skipped extension are read back later through the
@@ -414,6 +416,7 @@ def extract_e01_native(
             names = _extract_with_python_walk(
                 NTFS(reader), extract_dir, stats, include_deleted=include_deleted, on_progress=on_progress, guard=guard
             )
+            indexed_deleted = names.indexed_deleted
             collisions, uninitialized = names.report, names.uninitialized
         system_artifacts: dict[str, str] = {}
         file_logs: dict[str, dict[str, object]] = {"deleted_files": {}}
@@ -425,7 +428,7 @@ def extract_e01_native(
             if _dump_mft(volume, mft_path, stats, already_written=materialization.get("mft_bytes") is not None):
                 system_artifacts["mft"] = str(mft_path)
                 file_logs = _log_files(
-                    volume, mft_path, extract_dir, system_artifacts, collisions, guard, include_deleted=include_deleted
+                    volume, mft_path, extract_dir, system_artifacts, collisions, indexed_deleted, guard, include_deleted=include_deleted
                 )
         if system_dir is not None:
             write_vss_volume_copy(extract_dir, lambda: contextlib.nullcontext(reader))

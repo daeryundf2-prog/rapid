@@ -49,6 +49,7 @@ class DeletedListing:
 
     source: str = ""
     rows: Mapping[str, str] = field(default_factory=dict)
+    ambiguous: frozenset[str] = frozenset()
 
     @property
     def covers_volume(self) -> bool:
@@ -96,8 +97,16 @@ def load_deleted_listing(root: Path) -> DeletedListing:
         if header.get("log") != DELETED_FILE_LOG_VERSION:
             return DeletedListing()
         # WHY: a parsed row takes about three times the memory of its JSONL line, and a volume can hold a million.
-        rows = {normalize_relative_key(json.loads(line)["output_path"]): line for line in lines}
-    return DeletedListing(str(header["source"]), rows)
+        rows = {}
+        ambiguous = set()
+        for line in lines:
+            row = json.loads(line)
+            key = normalize_relative_key(row["output_path"])
+            if row.get("ambiguous_index"):
+                ambiguous.add(key)
+            else:
+                rows[key] = line
+    return DeletedListing(str(header["source"]), rows, frozenset(ambiguous))
 
 
 def scan_deleted_folder(root: Path) -> Iterator[tuple[int, str]]:

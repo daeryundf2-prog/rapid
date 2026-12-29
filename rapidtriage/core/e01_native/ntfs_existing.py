@@ -87,7 +87,7 @@ class _ExistingFiles:
     ) -> None:
         self.files: DeletedFiles
         self._write = write
-        self._renamed = {
+        self.renamed = {
             (row["mft_segment"], row["source_path"]): str(row["output_path"]) for row in collisions if row["status"] == "renamed"
         }
         # WHY: both engines keep only the first OUTPUT_NAME_COLLISION_REPORT_LIMIT collisions (names.rs REPORT_LIMIT
@@ -170,7 +170,7 @@ class _ExistingFiles:
             source, output = name, _safe_component(name)
         else:
             source, output = f"{place.source}/{name}", f"{place.output}/{_safe_component(name)}"
-        renamed = self._renamed.get((number, source)) if self._renamed else None
+        renamed = self.renamed.get((number, source)) if self.renamed else None
         if renamed is None and self._probe_root is not None:
             renamed = _tagged_on_disk(self._probe_root, place, number, _safe_component(name))
         return _Place(source, renamed or output)
@@ -197,6 +197,7 @@ def write_ntfs_file_logs(
     collisions: Sequence[Mapping[str, object]],
     *,
     include_deleted: bool,
+    indexed_deleted: dict[int, list[str]] | None = None,
 ) -> tuple[dict[str, object], dict[str, object], int | None]:
     """Log what exists and what is deleted on the volume next to ``extract_dir``.
 
@@ -207,7 +208,7 @@ def write_ntfs_file_logs(
         existing = _ExistingFiles(write, collisions, extract_dir)
         existing.files = files = DeletedFiles(volume, mft, extract_dir, existing.add)
         if include_deleted:
-            write_deleted_log(stage, SOURCE_MFT, files.rows())
+            write_deleted_log(stage, SOURCE_MFT, files.rows(indexed_deleted, existing.renamed))
         else:
             deque(files.rows(), maxlen=0)
     deleted: dict[str, object] = {"profile_version": "ntfs-deleted-files-v1", "counts": dict(files.counts)}

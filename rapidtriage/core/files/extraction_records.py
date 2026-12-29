@@ -81,7 +81,7 @@ class ExtractionRecords:
             mark_unlisted_deleted_file(candidate)
         elif (existing := self.existing.find(relative)) is not None:
             apply_existing_file(candidate, existing)
-        elif self.deleted.covers_volume:
+        elif self.deleted.covers_volume and key not in self.deleted.ambiguous:
             candidate.is_deleted = False
             sync_deletion_state(candidate)
 

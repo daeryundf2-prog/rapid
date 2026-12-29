@@ -143,6 +143,9 @@ def _dump_ntfs_record(rec: Any, entry: _OutputEntry, stats: dict[str, int], guar
         names.discard(entry)
         return
     assert entry.path is not None
+    if entry.source_path is not None and entry.segment is not None and not int(getattr(getattr(rec, "header", None), "Flags", 1)) & 1:
+        assert names.root.path is not None
+        names.indexed_deleted.setdefault(entry.segment, []).append(entry.path.relative_to(names.root.path).as_posix())
     _restore_record_times(rec, entry.path, stats)
     stats["files"] += 1
     stats["bytes"] += size - max(remaining, 0)
