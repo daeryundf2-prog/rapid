@@ -8,9 +8,10 @@ downstream CASE-aware consumer can map it onto real ontology classes.
 from __future__ import annotations
 
 import datetime as dt
+import itertools
 import platform
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path, PureWindowsPath
 
 from .. import __version__
@@ -24,6 +25,7 @@ from .case_db.helpers import (
     parse_json_object,
 )
 from .case_db.schema import artifact_row_data_json, get_schema_version
+from .case_db.superseded import left_out_rows
 from .docs import write_result
 from .evidence_text import flagged, stored_path
 from .filetime import LOCAL_TIMEZONE_LABELS, is_date_only
@@ -365,14 +367,10 @@ def _select_rows(
     case_id: str,
     order_by: str,
     max_rows: int,
+    left_out: Collection[int] = (),
 ) -> list[dict[str, object]]:
-    return [
-        dict(row)
-        for row in connection.execute(
-            f"SELECT * FROM {table} WHERE case_id = ? ORDER BY {order_by} LIMIT ?",
-            (case_id, max_rows),
-        ).fetchall()
-    ]
+    rows = connection.execute(f"SELECT * FROM {table} WHERE case_id = ? ORDER BY {order_by}", (case_id,))
+    return [dict(row) for row in itertools.islice((row for row in rows if row["id"] not in left_out), max_rows)]
 
 
 def _provenance_nodes(
@@ -508,21 +506,28 @@ def build_case_uco_document(
     if case_row is None:
         raise CaseExportError(f"case not found: {normalized_case_id}")
 
+    # WHY: provenance: a run resumed with a newer version holds the same evidence rows twice in the database.
+    left_out = left_out_rows(connection, normalized_case_id)
+    left_out["hash_record"] = {
+        int(row[0])
+        for row in connection.execute("SELECT id, target_type, target_id FROM hash_record WHERE case_id = ?", (normalized_case_id,))
+        if str(row[2]).isdigit() and int(row[2]) in left_out.get(str(row[1]), ())
+    }
     rows: dict[str, list[dict[str, object]]] = {
         "evidence_source": _select_rows(
             connection, "evidence_source", normalized_case_id, "id ASC", limit
         ),
         "file_record": [
             flagged({**row, "path": path}, path)
-            for row in _select_rows(connection, "file_record", normalized_case_id, "id ASC", limit)
+            for row in _select_rows(connection, "file_record", normalized_case_id, "id ASC", limit, left_out.get("file_record", ()))
             for path in (stored_path(str(row["path"] or ""), str(row["normalized_path"])),)
         ],
         "artifact": _select_rows(
-            connection, "artifact", normalized_case_id, "id ASC", limit
+            connection, "artifact", normalized_case_id, "id ASC", limit, left_out.get("artifact", ())
         ),
-        "event": _select_rows(connection, "event", normalized_case_id, "id ASC", limit),
+        "event": _select_rows(connection, "event", normalized_case_id, "id ASC", limit, left_out.get("event", ())),
         "hash_record": _select_rows(
-            connection, "hash_record", normalized_case_id, "id ASC", limit
+            connection, "hash_record", normalized_case_id, "id ASC", limit, left_out["hash_record"]
         ),
         "acquisition_metadata": _select_rows(
             connection, "acquisition_metadata", normalized_case_id, "id ASC", limit
@@ -533,7 +538,7 @@ def build_case_uco_document(
         for table in _EXPORT_TABLES
     }
     truncated_tables = [
-        table for table in _EXPORT_TABLES if row_counts[table] > len(rows[table])
+        table for table in _EXPORT_TABLES if row_counts[table] - len(left_out.get(table, ())) > len(rows[table])
     ]
 
     file_nodes = [_file_record_node(row) for row in rows["file_record"]]
@@ -563,6 +568,7 @@ def build_case_uco_document(
         "rapidtriage:exportSummary": {
             "case_id": normalized_case_id,
             "row_counts": row_counts,
+            "same_rows_of_earlier_imports": {table: len(left_out[table]) for table in _EXPORT_TABLES if left_out.get(table)},
             "node_counts": {
                 "provenance": len(provenance_nodes),
                 "file": len(rows["file_record"]),

@@ -19,7 +19,12 @@ from ..helpers import metadata_matches, parse_metadata_filters
 from ..review import normalize_review_status, normalize_verification_status
 from ..row_links import RowLinks
 from ..run_attribution import replaced_stopped_imports
-from ..superseded import SUPERSEDED_TABLE, has_superseded_rows, superseded_row_count
+from ..superseded import (
+    SUPERSEDED_TABLE,
+    has_superseded_rows,
+    marked_rows,
+    superseded_row_count,
+)
 
 _UNMARKED = {"status": "unreviewed", "verification_status": "unverified"}
 
@@ -112,7 +117,7 @@ def build_case_row_filter(
 ) -> CaseRowFilter:
     replaced, _unfinished = replaced_stopped_imports(connection, case_id)
     links = RowLinks(connection)
-    kept = _marked_rows(connection, case_id, links) if has_superseded_rows(connection) else {}
+    kept = marked_rows(connection, case_id, links) if has_superseded_rows(connection) else {}
     row_filter = CaseRowFilter(
         metadata=metadata_filter,
         replaced_sources=json.dumps(replaced) if replaced else "",
@@ -145,17 +150,6 @@ def build_case_row_filter(
     else:
         row_filter.only_ids = _id_lists(matching)
     return row_filter
-
-
-def _marked_rows(connection: sqlite3.Connection, case_id: str, links: RowLinks) -> dict[str, set[int]]:
-    """``{table: row ids}`` that the verdicts of the case name now."""
-    marks = connection.execute("SELECT target_type, target_id FROM review_mark WHERE case_id = ?", (case_id,))
-    kept: dict[str, set[int]] = {}
-    for table, target_id in ((str(row[0]), str(row[1])) for row in marks):
-        current = links.current(table, target_id)
-        if current.isdigit():
-            kept.setdefault(table, set()).add(int(current))
-    return kept
 
 
 def _id_lists(ids: Mapping[str, Iterable[int]]) -> dict[str, str]:
