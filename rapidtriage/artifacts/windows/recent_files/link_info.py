@@ -53,8 +53,6 @@ def parse_lnk_link_info(data: bytes, link_flags: int) -> dict[str, object]:
             result["common_path_suffix"] = result["common_path_suffix_unicode"]
     if has_network and network_link_offset:
         result.update(parse_lnk_network_link(block, network_link_offset))
-    if result["parse_status"] == "invalid-path-utf16":
-        return result
     # MS-SHLLINK: the target's full path is LocalBasePath + CommonPathSuffix,
     # or NetName (\\server\share) + "\" + CommonPathSuffix for network links.
     # Writers that already embed the complete path are handled by the component check.

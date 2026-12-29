@@ -86,7 +86,8 @@ def resolve_lnk_target_path(
     # WHY: format: an ID list that starts at a drive is the absolute path; RELATIVE_PATH only means something from the link's
     # own folder and stays in ``relative_path``. The suffix of a LinkInfo whose base path is lost is only a part of the path.
     candidates = [(link_info_path, link_info_source), (id_list_path, "link-target-id-list"), (relative_path, "string-data:relative-path")]
-    if link_info.get("full_path_source") == "common-path-suffix-only":
+    # WHY: evidence: undecodable units of a path show as U+FFFD, so a complete path of another structure names the target first.
+    if link_info.get("full_path_source") == "common-path-suffix-only" or link_info.get("parse_status") == "invalid-path-utf16":
         candidates[:2] = reversed(candidates[:2])
     target_path, source = next(((path, source) for path, source in candidates if path), ("", ""))
     # WHY: The MS-SHLLINK specification (§§2.1.1, 2.5.4) identifies the stored target.

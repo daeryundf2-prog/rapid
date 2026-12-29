@@ -3,6 +3,7 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from rapidtriage.artifacts.windows.browser.provider import (
     WindowsBrowserArtifactsProvider,
@@ -146,6 +147,44 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertTrue(entry["destlist_path_conflict"])
         self.assertEqual(entry["target_path"], r"C:\Docs\a.txt")
         self.assertTrue(action.time)
+
+    def test_spellings_of_one_jump_path(self):
+        folder = self.recent / "AutomaticDestinations"
+        folder.mkdir(parents=True)
+        share = r"\\server\share"
+        for base, suffix, recorded, conflict in [
+            (share, r"dir\a.txt", r"Z:\dir\a.txt", False),
+            (share, r"dir\a.txt", r"Z:\a.txt", False),
+            (share, r"dir\a.txt", r"Z:\b.txt", True),
+            (share, "a.txt", r"\\?\UNC\server\share\a.txt", False),
+            (share, "a.txt", r"\\server\other\a.txt", True),
+            ("C:\\Docs\\", "a.txt", r"\\?\C:\Docs\a.txt", False),
+            ("C:\\Users\\OPERAT~1\\", "a.txt", r"C:\Users\operator one\a.txt", False),
+            ("C:\\Users\\OPERAT~1\\", "a.txt", r"C:\Users\guest\a.txt", True),
+            ("C:\\Docs\\", "a.txt", r"D:\Docs\a.txt", True),
+        ]:
+            with self.subTest(recorded=recorded, base=base):
+                (folder / "abcdef0123456789.automaticDestinations-ms").write_bytes(
+                    automatic(shortcut(suffix, base), recorded)
+                )
+                (entry,) = self.recent_rows("jumplist-entry")
+                self.assertEqual(bool(entry.get("destlist_path_conflict")), conflict)
+
+    def test_unlisted_jump_folder(self):
+        for name in ("AutomaticDestinations", "CustomDestinations"):
+            (self.recent / name).mkdir(parents=True)
+        (self.recent / "CustomDestinations/0123456789abcdef.customDestinations-ms").write_bytes(shortcut("a.txt"))
+        listing = Path.iterdir
+
+        def refused(path):
+            if path.name == "AutomaticDestinations":
+                raise PermissionError(13, "denied", str(path))
+            return listing(path)
+
+        with mock.patch.object(Path, "iterdir", refused):
+            kinds = [r.artifact_type for r in WindowsRecentFilesProvider().collect(self.root)]
+        self.assertIn("collection-error", kinds)
+        self.assertIn("jumplist-entry", kinds)
 
     def test_cookie_stores(self):
         (self.profile / "Network").mkdir(parents=True)
@@ -297,7 +336,7 @@ class SourceIdentityTests(unittest.TestCase):
         data = shortcut("d_cx").replace(b"d\0_\0c\0x\0", b"d\0\0\xd8c\0x\0")
         (self.recent / "a.lnk").write_bytes(data)
         (row,) = self.recent_rows("recent-shortcut")
-        self.assertFalse(row["target_path"])
+        self.assertEqual(row["target_path"], "C:\\Docs\\d\ufffdcx")
         self.assertTrue(row["lnk_incomplete"])
         self.assertIn("640000d863007800", str(row["link_info"]))
 

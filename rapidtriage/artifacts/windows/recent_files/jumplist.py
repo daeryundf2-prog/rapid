@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PureWindowsPath
@@ -294,6 +295,37 @@ JUMPLIST_ENTRY_LNK_FIELDS = (
 )
 
 
+def _names_another_file(recorded: str, linked: str) -> bool:
+    """Whether two absolute paths cannot be spellings of one file.
+
+    WHY: evidence: one file is written ``Z:\\a.txt`` through a mapped drive and ``\\\\server\\share\\a.txt`` in the link, with a
+    ``\\\\?\\`` prefix, or with an 8.3 name; none of these sets the shortcut and the DestList entry apart.
+    """
+    first, second = (
+        PureWindowsPath(re.sub(r"\A\\\\\?\\(UNC\\)?", lambda match: "\\\\" if match[1] else "", text, flags=re.IGNORECASE))
+        for text in (recorded, linked)
+    )
+    if not (first.is_absolute() and second.is_absolute()):
+        return False
+    left, right = first.parts[1:], second.parts[1:]
+    if first.drive.startswith("\\\\") == second.drive.startswith("\\\\"):
+        if first.drive.lower() != second.drive.lower() or len(left) != len(right):
+            return True
+    else:
+        mapped, shared = (right, left) if first.drive.startswith("\\\\") else (left, right)
+        if len(mapped) > len(shared):
+            return True
+        left, right = mapped, shared[len(shared) - len(mapped) :]
+    return any(
+        one != other and not _short_name_of(one, other) and not _short_name_of(other, one)
+        for one, other in zip((part.lower() for part in left), (part.lower() for part in right))
+    )
+
+
+def _short_name_of(short: str, name: str) -> bool:
+    return bool(re.fullmatch(r"[^~.]{1,6}~\d+(?:\.[^.]{0,3})?", short)) and name.startswith(short[0])
+
+
 def jumplist_entry_payloads(
     artifact_type: str,
     destlist_entries: Sequence[Mapping[str, object]],
@@ -318,9 +350,7 @@ def jumplist_entry_payloads(
             joined.add(index)
             destination = destinations[index]
             payload.update({target: destination.get(source) for source, target in JUMPLIST_ENTRY_LNK_FIELDS})
-            recorded = PureWindowsPath(str(payload.get("destlist_path") or ""))
-            linked = PureWindowsPath(str(payload.get("target_path") or ""))
-            if recorded.is_absolute() and linked.is_absolute() and recorded != linked:
+            if _names_another_file(str(payload.get("destlist_path") or ""), str(payload.get("target_path") or "")):
                 payload["destlist_path_conflict"] = True
         payload["timestamp"] = str(entry.get("last_modified_at") or "")
         # The DestList FILETIME to the tick (row time sort, timeline order).

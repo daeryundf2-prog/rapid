@@ -116,7 +116,6 @@ def read_c_string(data: bytes, offset: int, encoding: str, *, damaged: dict[str,
     except UnicodeDecodeError:
         if damaged is not None:
             damaged.update(parse_status="invalid-path-utf16", path_raw_hex=raw.hex(), path_offset=offset)
-            return ""
         return raw.decode(encoding, errors="replace")
 
 

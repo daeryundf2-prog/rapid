@@ -3632,6 +3632,7 @@
 - Recycle Bin indexes outside SID folders no longer use the bin name as an account hint.
 - A logon and its logoff of one SID stay one session when the records write the domain differently, and Event Viewer exports with the provider's display name keep their sessions.
 - A `.reg` export of a loaded hive or of the 32-bit view keeps its autorun commands, `REGEDIT4` strings decode in the ANSI code page, a history key without values keeps its row, and deletion lines name no account.
+- Jump List entries written through a mapped drive, a `\\?\` prefix or an 8.3 name are not marked as conflicting, one unreadable Jump List folder leaves the other one read, and a shortcut path with a damaged letter shows it as U+FFFD instead of losing the path.
 
 ### Added
 
