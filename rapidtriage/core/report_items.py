@@ -177,8 +177,10 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
     if command in ("files", "docs"):
         if item_path:
             item.hash_note = _holder_note(item_path, stored, display)
-            if not located:
-                item.title = file_name(item_path.partition(ARCHIVED_SOURCE_SEPARATOR)[2] or item_path)
+            if member := item_path.partition(ARCHIVED_SOURCE_SEPARATOR)[2]:
+                item.title = member
+            elif not located:
+                item.title = file_name(item_path)
         _fill_file(item, row, evidence, stored)
         check = mapping(reference.get("file_verification"))
         item.file_warning = _file_warning(check, item)

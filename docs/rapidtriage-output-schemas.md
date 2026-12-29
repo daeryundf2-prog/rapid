@@ -394,6 +394,7 @@ Both `case-db-report` and `case-export-uco` reject output or receipt paths that 
 
 - Indicator submission requires a unique source file. Omitted citations or multiple files produce `multiple-indicator-sources`. Older pointer-based records with only one remaining file disclose the unavailable sources in `reference.unavailable_indicator_sources`.
 - For comparisons, `reference.comparison_verification.left` and `.right` compare the recorded sizes and digests with current files inside the allowed roots. A changed or unverified side limits the finding to the comparison date.
+- For archive members the file check and hash describe the container. Both the selected-evidence list and court exhibit index carry `item_path` alongside the container `path`.
 - A direct file or document carries `reference.file_verification`. Its `status` is `matched`, `changed` or `unknown`. A different modification time alone does not establish different content. The report retains the verdict and shows the earlier and current digests when available. Case import separately omits conflicting live hashes and text when they disagree with the scan.
 - Schema: `rapidtriage/schemas/submission-manifest.schema.json`
 - Top-level keys:

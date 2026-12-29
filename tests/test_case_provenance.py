@@ -5,6 +5,8 @@ import pytest
 
 from rapidtriage.core.case import upsert_bookmark
 from rapidtriage.core.case_db import CaseDatabase
+from rapidtriage.core.case_db.bulk_import import recorded_event_timestamp
+from rapidtriage.core.case_db.review import load_review_target_match
 from rapidtriage.core.case_db.run_locator import RunLocatorIndex
 from rapidtriage.core.case_db.time_analysis import (
     build_clock_skew_analysis,
@@ -16,11 +18,15 @@ from rapidtriage.core.files import run_files_scan
 from rapidtriage.core.indicators import build_indicator_summary
 from rapidtriage.core.report_items import included_items
 from rapidtriage.core.review_submission import review_mark_bookmarks, with_review_marks
+from rapidtriage.core.rules import annotate_artifacts_payload, parse_rule_set
 from rapidtriage.core.submission import build_submission_manifest
 from rapidtriage.core.timeline import run_timeline
 from rapidtriage.core.triage_rules.stage import limit_messages
+from tests.test_case_document_identity import _documents
 from tests.triage_cases import run_case
 from tests.triage_cases.cloud import audit
+from tests.triage_cases.messenger import sms
+from tests.triage_cases.mobile import contact, record
 
 
 def save(path, payload):
@@ -271,14 +277,6 @@ def test_distinct_downloads(tmp_path):
     assert len(run_timeline(root=tmp_path, artifacts_inputs=[path])["events"]) == 2
 
 
-from rapidtriage.core.case_db.bulk_import import recorded_event_timestamp
-from rapidtriage.core.case_db.review import load_review_target_match
-from rapidtriage.core.rules import annotate_artifacts_payload, parse_rule_set
-from tests.test_case_document_identity import _documents
-from tests.triage_cases.messenger import sms
-from tests.triage_cases.mobile import contact, record
-
-
 def test_document_only_paths(tmp_path):
     rows = []
     for folder in ("a", "b"):
@@ -522,3 +520,34 @@ def test_contact_country_code():
         record("mobile-message", sender="+44 20 2555 0101") for _ in range(5)
     ]
     assert flags("mobile.call_to_unsaved_number", rows) == set(range(1, 6))
+
+
+def test_bundle_member_paths(tmp_path):
+    from rapidtriage.core.bundle import build_submission_bundle
+
+    path = tmp_path / "box.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        for folder in "AB":
+            archive.writestr(f"{folder}/note.txt", "invoice first")
+    docs = run_docs_search(tmp_path, ["invoice"])
+    save(tmp_path / "rapidtriage-files.json", run_files_scan(tmp_path))
+    case = selected(tmp_path, docs, "/results/0")
+    case["bookmarks"] += selected(tmp_path, docs, "/results/1")["bookmarks"]
+    folder = tmp_path / "bundle"
+    build_submission_bundle(
+        case_json=save(tmp_path / "case.json", case),
+        case_payload=case,
+        output_dir=folder,
+        allowed_roots=[tmp_path],
+    )
+    html = (folder / "rapidtriage-reviewer.html").read_text()
+    assert all(f"{label}/note.txt" in html for label in "AB")
+    for name, key in [
+        ("selected-evidence", "items"),
+        ("court-exhibit-index", "exhibits"),
+    ]:
+        rows = json.loads((folder / f"rapidtriage-{name}.json").read_text())[key]
+        assert {row["path"] for row in rows} == {str(path)}
+        assert {row["item_path"] for row in rows} == {
+            f"{path}::{label}/note.txt" for label in "AB"
+        }

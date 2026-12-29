@@ -3614,6 +3614,7 @@
 - Evaluate deletion flags independently of journal origin in message triage.
 - Compare strictly increasing message IDs and disclose conflicting copy timestamps.
 - Compare full normalized phone numbers within each mobile export.
+- Show archive member paths in reviewer summaries and retain them in both exhibit lists.
 
 ### Added
 

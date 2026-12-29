@@ -365,6 +365,7 @@ def build_selected_evidence_list(manifest: Mapping[str, object]) -> dict[str, ob
                 "bookmark_id": item.get("bookmark_id", ""),
                 "summary": item.get("summary", ""),
                 "path": evidence.get("path", ""),
+                **({"item_path": evidence["item_path"]} if evidence.get("item_path") else {}),
                 "size": evidence.get("size", 0),
                 "hashes": evidence.get("hashes", {}),
                 "review": review,
