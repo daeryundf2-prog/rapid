@@ -117,6 +117,20 @@ class ExportColumnTests(unittest.TestCase):
         _, details = parse({"이름": "A", "이메일": "x@test.invalid", "번호": "1"})
         self.assertEqual(details["phone_number"], "")
 
+    def test_values(self):
+        for written, result in (("발신", "outgoing"), ("수신", "incoming"), ("부재중", "missed"), ("거절", "rejected")):
+            row = {"전화번호": "010-0000-0000", "수/발신": written, "통화 시간": "3분 20초"}
+            kind, details = parse(row)
+            self.assertEqual((kind, details["call_type"], details["duration_seconds"]), ("mobile-call", result, "200"))
+            self.assertEqual("missed-call" in details["risk_flags"], written == "부재중")
+            self.assertEqual(details["raw"], row)
+        for phone in ("+82 10-0000-0000", "821000000000", "01000000000", "+82 (0)10 0000 0000"):
+            _, details = parse({"전화번호": phone, "수/발신": "수신", "내용": "T"})
+            self.assertEqual((details["phone_number_e164"], details["direction"]), ("+821000000000", "incoming"))
+            self.assertEqual(details["counterpart"], phone)
+        self.assertNotIn("phone_number_e164", parse({"전화번호": "8210"})[1])
+        self.assertEqual(parse({"통화 시간": "3분 추정"})[1]["duration_seconds"], "")
+
     def test_japanese_and_mixed(self):
         for row, field, expected in (
             ({"名前": "A", "電話番号": "01000000000"}, "contact_name", "A"),

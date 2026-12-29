@@ -439,6 +439,10 @@ def duration_fields(row: Mapping[str, object], keys: Iterable[str], unitless_key
         text = optional_text(first_value(row, (key,))).strip()
         if not text:
             continue
+        korean = re.fullmatch(r"(?:(\d{1,6})\s*시간\s*)?(?:(\d{1,6})\s*분\s*)?(?:(\d{1,9})\s*초)?", text)
+        if korean:
+            seconds = int(korean[1] or 0) * 3600 + int(korean[2] or 0) * 60 + int(korean[3] or 0)
+            return {"duration_seconds": str(seconds), "duration_raw": text}
         clock = re.fullmatch(r"(\d{1,4}):([0-5]\d):([0-5]\d)(\.\d{1,9})?", text)
         if clock:
             seconds = int(clock[1]) * 3600 + int(clock[2]) * 60 + int(clock[3])

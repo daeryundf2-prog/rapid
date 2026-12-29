@@ -6,6 +6,7 @@
 
 ### Added
 
+- Korean call durations, directions and outcomes are interpreted and domestic mobile numbers carry a separate international form.
 - Mobile exports recognize Korean and Japanese columns in context and keep the source row, including unknown headings.
 
 - `LICENSE` states that Rapid is not open source and that its copyright belongs to yohak2; the wheel and
