@@ -34,3 +34,12 @@ class CollectionTests(unittest.TestCase):
         (row,) = self.rows("linux-shell-history")
         self.assertEqual(row["user"], "")
         self.assertEqual(row["user_candidates"], ["u", "v"])
+
+    def test_history_format(self):
+        self.put("home/old/.bash_history", "#1700000000\n: 60; echo ready")
+        self.put("home/old/.zsh_history", ": 1700000000:60;echo ready")
+        rows = self.rows("linux-shell-history")
+        self.assertCountEqual(
+            [r["command"] for r in rows], [": 60; echo ready", "echo ready"]
+        )
+        self.assertEqual({r["timestamp"] for r in rows}, {"2023-11-14T22:13:20+00:00"})

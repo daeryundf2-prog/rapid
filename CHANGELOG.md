@@ -3596,6 +3596,7 @@
 - A search index row whose fields pass 16K characters (an mbox listing thousands of attachments) drops whole fields
   instead of cutting the JSON, which lost every field of the hit (kind, original path, attachments).
 - Linux home records use the unique passwd account and list candidates for shared homes.
+- Only zsh histories consume extended command timestamps.
 
 ### Added
 

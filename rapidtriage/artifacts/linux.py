@@ -419,7 +419,7 @@ def history_commands(lines: list[str], *, joined: bool) -> Iterable[tuple[int, s
         if match := HISTORY_TIME_LINE.match(line):
             stamp, stamp_index = isoformat_from_unix(match[1]), first
             continue
-        command, timestamp = parse_shell_history_line(line)
+        command, timestamp = parse_shell_history_line(line) if joined else (line.strip(), "")
         if command:
             yield first, command, timestamp or stamp, stamp_index
         stamp = ""
