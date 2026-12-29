@@ -477,7 +477,7 @@ WEB_LOG_FOLDERS = ("inetpub", "logfiles", "apache", "nginx")
 
 def is_web_server_log(place: str) -> bool:
     """Whether a path as :func:`place_in_evidence` gives it is that of a web server log."""
-    if not place.endswith((".log", ".txt")):
+    if not place.endswith((".log", ".txt")) and not re.search(r"(?:^|/)access[.]log[.][0-9]+$", place):
         return False
     # WHY: evidence: pfirewall.log below LogFiles\Firewall has W3C fields too, but no web request, and edb*.log below the
     # DBStore\LogFiles of old Edge are transaction logs of a database.

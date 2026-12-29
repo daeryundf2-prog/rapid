@@ -99,3 +99,11 @@ class CollectionTests(unittest.TestCase):
             '{"time":"2025-01-01T10:00:00Z","level":"info","msg":"server started"}',
         ]
         self.assertEqual(parse_web_server_log_lines(lines)["parsed_row_count"], 0)
+
+    def test_rotated_access(self):
+        hit = self.matches(
+            self.apache.replace("/b", "/a.php"),
+            ["a.php"],
+            "var/log/apache2/access.log.1",
+        )["a.php"]
+        self.assertEqual(hit["source_ips"], ["192.0.2.2"])

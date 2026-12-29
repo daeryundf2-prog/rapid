@@ -3615,6 +3615,7 @@
 - Preserve submicrosecond ISO fractions in cloud export timestamps.
 - Apply unified log string precision in bytes and disclose incomplete UTF-8.
 - Parse HTTP request lines and require request evidence in JSON and key-value logs.
+- Read numbered access log rotations in server log folders.
 
 ### Added
 
