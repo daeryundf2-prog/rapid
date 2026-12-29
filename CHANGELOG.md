@@ -3602,6 +3602,7 @@
 - Duplicate HWPX section numbers preserve each physical ZIP entry once and raise a warning.
 - Run indexes without a case database include collected HWP preview hits with their original encryption status.
 - Spreadsheet search preserves repeated cell values in order and separates omissions when expansion exceeds the budget.
+- Word search separates moved source runs from current text and labels them in previews.
 
 ### Added
 
