@@ -3644,6 +3644,7 @@
 - Regular expression search keeps every row known to match and looks for the first match of the listed rows only.
 - Case document lookup of ligature spellings reads only the documents that hold such a letter.
 - An index of an older form says that document modification times can be missing.
+- A page missing from a PDF is named in the reason shown with the document.
 
 ### Added
 

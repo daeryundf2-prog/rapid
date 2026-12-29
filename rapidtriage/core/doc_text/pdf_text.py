@@ -373,7 +373,15 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
     # WHY: format: a PDF and each later change to it end with the marker %%EOF; other bytes can follow the last one, but no object.
     end = data.rfind(b"%%EOF")
     cut_note = f"PDF의 끝 표시가 없음: {CUT_SHORT_NOTE}" if end < 0 or re.search(rb"\d+ \d+ obj\b", data[end:]) else ""
-    notes = [note for note in (cut_note, glyph_note, unread_note, older_note, removed_note) if note]
+    missing_note = (
+        f"페이지 내용 스트림 유실 (객체 {', '.join(map(str, sorted(missing)[:10]))}): {UNREAD_PART_NOTE}" if missing else ""
+    )
+    page_note = (
+        f"PDF 페이지 목록의 객체 {', '.join(map(str, sorted(doc.missing_pages)[:10]))} 유실: {UNREAD_PART_NOTE}"
+        if doc.missing_pages
+        else ""
+    )
+    notes = [note for note in (cut_note, glyph_note, unread_note, missing_note, page_note, older_note, removed_note) if note]
     reason = ""
     if not clean_extracted_text(body):
         if not pages:
@@ -382,15 +390,10 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
         if cut_note:
             return DocumentText("", status="error", method="pdf-native", reason="PDF가 손상되어 본문을 읽지 못함", warnings=warnings + notes)
         image_note = f"텍스트 레이어 없음(이미지 전용 페이지 {image_only_pages}/{len(pages)}): OCR 필요" if image_only_pages else ""
-        reason = " · ".join(item for item in (glyph_note or image_note, unread_note) if item)
+        reason = " · ".join(item for item in (glyph_note or image_note, unread_note, missing_note, page_note) if item)
         reason = reason or "텍스트 객체 없음 또는 ToUnicode 없는 CID 글꼴"
         reason = f"{reason} · {older_note}" if older_note else reason
     result = finalize(body, method="pdf-native", empty_reason=reason, warnings=warnings + notes)
-    if missing:
-        missing_note = f"페이지 내용 스트림 유실 (객체 {', '.join(map(str, sorted(missing)[:10]))}): {UNREAD_PART_NOTE}"
-        notes.append(missing_note)
-        if not result.text:
-            result = replace(result, reason=f"{result.reason} · {missing_note}")
     if notes and result.status == "ok":
         # WHY: what the PDF text leaves out travels with the document row (docs collection, search
         # index) so a search miss is not read as the text's absence.

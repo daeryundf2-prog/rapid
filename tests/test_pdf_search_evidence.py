@@ -51,7 +51,7 @@ class EvidenceTests(unittest.TestCase):
             5: stream(b"BT (END) Tj ET"), 6: stream(b"BT (START) Tj ET"),
         }))
         self.assertEqual(result.text.splitlines(), ["START", "END"])
-        self.assertIn("참조 9", " ".join(result.warnings))
+        self.assertIn("객체 9 유실", result.reason)
 
     def test_long_drawing_keeps_state_and_operands_without_full_tokenizing(self):
         from unittest.mock import patch
