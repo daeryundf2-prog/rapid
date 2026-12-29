@@ -231,6 +231,21 @@ def test_written_documents_and_mail_come_before_text_and_log_files() -> None:
     assert [row["path"] for row in unordered["candidates"]] == ["a", "b", "c", "d", "e"]
 
 
+def test_documents_of_one_kind_are_ordered_by_the_instant_the_evidence_records() -> None:
+    times = [
+        ("2025-01-02T08:00:00+09:00", "listing"),
+        ("2025-01-02T01:00:00Z", "listing"),
+        ("2026-12-01T00:00:00Z", "acquisition-copy"),
+        ("2025-01-02T01:00:00.9000001Z", "listing"),
+        (None, ""),
+        ("2025-01-02T01:00:00.9000002Z", "zip-entry-local-time"),
+        ("2026-12-02T00:00:00Z", "acquisition-copy"),
+    ]
+    rows = [{"path": str(at), "kind": "pdf", "modified_at": when, "modified_at_origin": origin} for at, (when, origin) in enumerate(times)]
+    page = docs_page({"candidates": rows, "results": []}, all_candidates=True, documents_first=True, offset=0, limit=10)
+    assert [row["record_index"] for row in page["candidates"]] == [5, 3, 1, 0, 6, 2, 4]
+
+
 @pytest.mark.skipif(ntfs_engine_choice()[0] is None, reason="the free-space reserve is kept by the built-in NTFS reader")
 def test_an_image_that_could_not_be_copied_whole_is_never_reported_as_complete(tmp_path: Path) -> None:
     image = tmp_path / "kim.dd"

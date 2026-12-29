@@ -3608,6 +3608,8 @@
 - Document exports and report drafts list the count, names and reasons for unindexed attachments.
 - `check-rapidtriage.bat` and `build-release.py --verify` fail when the list of file hashes is empty; the former also
   names a cut-off list.
+- Documents of one kind are listed by the instant the evidence records: offsets and fractions of a second count, and a
+  document that has only the time of the acquisition copy comes after those with a time of the evidence.
 
 ### Added
 
