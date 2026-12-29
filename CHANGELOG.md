@@ -3602,6 +3602,7 @@
 - Keep null primary keys when SQLite stores the key in a separate index.
 - Distinguish declared columns from hidden row numbers and require independent content in WAL comparisons.
 - Read the first trusted CSV field consistently with or without a UTF-8 BOM.
+- Validate compressed mailbox lengths against envelope boundaries during the sequential digest pass.
 
 ### Added
 

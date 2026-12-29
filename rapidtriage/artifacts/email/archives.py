@@ -23,6 +23,7 @@ from ...core.pst.msg import MSG_SUFFIXES
 from ...core.zip_members import ARCHIVED_SOURCE_SEPARATOR
 from ...core.zip_names import zip_entry_name
 from .._coverage import empty_source_record, failed_source_record
+from .._mbox import mbox_body_ends
 from ..email_pst import collect_outlook_container, msg_records
 from .constants import PROVIDER_NAME
 from .sources import emlx_message_rows, file_message_rows, mbox_rows
@@ -129,11 +130,10 @@ def _member_rows(
         if reason is None and suffix == ".mbox":
             digest = hashlib.sha256()
             with archive.open(info) as handle:
-                while chunk := handle.read(_READ_CHUNK):
-                    digest.update(chunk)
+                ends = mbox_body_ends(handle, digest.update)
             with archive.open(info) as handle:
                 yield from mbox_rows(
-                    MemoryFile.holding(location, b""), {"sha256": digest.hexdigest()}, handle, extra_details=member
+                    MemoryFile.holding(location, b""), {"sha256": digest.hexdigest()}, handle, extra_details=member, ends=ends
                 )
             return
         if reason is None:
