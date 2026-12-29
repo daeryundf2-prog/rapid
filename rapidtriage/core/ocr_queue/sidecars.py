@@ -131,8 +131,8 @@ def load_ocr_metadata(path: Path, sidecar: Path) -> dict[str, object]:
         if not candidate.is_file():
             continue
         try:
-            payload = json.loads(candidate.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            payload = json.loads(candidate.read_bytes())
+        except (OSError, ValueError, RecursionError):
             continue
         if isinstance(payload, dict):
             return {

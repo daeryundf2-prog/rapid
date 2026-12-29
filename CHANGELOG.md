@@ -3632,6 +3632,7 @@
 - Text comparison recognizes BOM-less UTF-16 Korean with aligned whitespace after strict legacy decoders fail.
 - Conversation titles stay separate from author names and message times require a message timestamp.
 - Repeated export text uses distinct JSON pointers without assigning the first occurrence to every citation.
+- OCR metadata accepts JSON byte-order marks and isolates invalid metadata to its own candidate.
 
 ### Added
 
