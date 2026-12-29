@@ -238,7 +238,7 @@ def unread_document_count(documents: Mapping[str, object]) -> int:
     A run recorded before these were named has only the number of failed extractions."""
     unread = documents.get("unread_files") or documents.get("unread")
     if isinstance(unread, Mapping):
-        return int(unread.get("count") or 0)
+        return int(unread.get("failure_count", unread.get("count")) or 0)
     return int(_mapping(documents.get("text_status_counts")).get("error") or 0)  # type: ignore[call-overload]
 
 

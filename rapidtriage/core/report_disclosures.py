@@ -232,9 +232,13 @@ def unread_files(recorded: Mapping[str, object]) -> tuple[int, dict[str, str]]:
     documents = mapping(mapping(recorded.get("documents")).get("unread_files"))
     if not documents and "unread" in mapping(recorded.get("documents")):
         return _legacy_unread_files(recorded)
-    groups = (documents, mapping(recorded.get("unread_in_passing")), mapping(recorded.get("unopened_folders")))
-    named = {str(row["path"]): str(row.get("reason") or "") for group in groups for row in rows(group.get("listed")) if row.get("path")}
-    return sum(int(group.get("count") or 0) for group in groups), named
+    other = (mapping(recorded.get("unread_in_passing")), mapping(recorded.get("unopened_folders")))
+    named = {
+        str(row["path"]): str(row.get("reason") or "")
+        for group in (documents, *other) for row in rows(group.get("listed")) if row.get("path") and not row.get("issue")
+    }
+    count = unread_document_count(mapping(recorded.get("documents")))
+    return count + sum(int(group.get("count") or 0) for group in other), named
 
 
 def _holds_merged_results(run_summary: Mapping[str, object]) -> bool:
@@ -596,7 +600,11 @@ def _add_unread_files(found: RunDisclosures, unread: Mapping[str, object], displ
     named = ", ".join(f"{place} ({reason})" for place, reason in files[:_NAMED_FILES])
     more = f" 외 {count - _NAMED_FILES:,}개" if count > _NAMED_FILES else ""
     partly = any(note in reason for _place, reason in files for note in (CUT_SHORT_NOTE, UNREAD_PART_NOTE))
-    found.add(f"{'읽지 못했거나 일부만 읽은' if partly else '읽지 못한'} 파일 {count:,}개: {named}{more}.{listed_in}", step, missing=True)
+    if unread.get("possible_count") == unread.get("count"):
+        paths = ", ".join(place for place, _ in files[:_NAMED_FILES])
+        found.add(f"{paths}{more}에서 본문 일부가 빠졌을 수 있습니다.", step)
+    else:
+        found.add(f"{'읽지 못했거나 일부만 읽은' if partly else '읽지 못한'} 파일 {count:,}개: {named}{more}.{listed_in}", step, missing=True)
 
 
 def unopened_folder_lines(recorded: Mapping[str, object], display: EvidenceDisplay) -> list[str]:

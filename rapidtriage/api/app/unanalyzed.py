@@ -170,6 +170,18 @@ def build_unanalyzed_summary(
                 "detail_ko": unread_paths[:APP_DATA_DETAIL_LIMIT],
             }
         )
+    recorded = (run_summary or {}).get("disclosures") or {}
+    documents = recorded.get("documents") if isinstance(recorded, Mapping) else None
+    limits = documents.get("unread_files") if isinstance(documents, Mapping) else None
+    if isinstance(limits, Mapping) and limits.get("possible_count"):
+        display = EvidenceDisplay.for_run(run_summary or {})
+        items.append({
+            "reason_id": "document-possibly-partial",
+            "label_ko": "본문 일부가 빠졌을 수 있음",
+            "count": limits["possible_count"],
+            "missing_ko": "원문과 색인된 본문 대조",
+            "detail_ko": [display.show(row["path"]) for row in limits.get("listed") or [] if isinstance(row, Mapping) and row.get("issue") == "possible" and row.get("path")][:APP_DATA_DETAIL_LIMIT],
+        })
     partitions = recorded_unread_partitions(run_summary or {})
     if partitions:
         items.append(
