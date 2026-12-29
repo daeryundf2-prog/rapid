@@ -123,6 +123,9 @@ def _document_keys(row: sqlite3.Row) -> list[object]:
     return [[*named, row["body"]], named]
 
 
+_MESSAGE_CLOCK = re.compile(r"(artifact-(?:.+-)?(?:message|mail))-(?:recorded-message-time|recorded|event|sent|received|delivered)")
+
+
 def _event_keys(row: sqlite3.Row) -> list[object]:
     recorded = event_time_for_review(row)
     named = [row["event_type"], recorded, row["timestamp_kind"], row["timezone"], row["source"]]
@@ -130,7 +133,11 @@ def _event_keys(row: sqlite3.Row) -> list[object]:
     # WHY: timestamp: a newer reader can add the 100 ns digit that an older one dropped; the event is the same to the microsecond.
     ticks = None if is_date_only(recorded) else event_timestamp_utc_ticks(recorded)[0]
     to_the_microsecond = [*named[:1], recorded if ticks is None else ticks // 10, *named[2:]]
-    return [[*named, row["description"]], named, [*to_the_microsecond, row["description"]], to_the_microsecond]
+    keys = [[*named, row["description"]], named, [*to_the_microsecond, row["description"]], to_the_microsecond]
+    if message := _MESSAGE_CLOCK.fullmatch(str(row["event_type"])):
+        # WHY: evidence: a newer reader can say that the recorded time of a message is that of sending; message and time are the same.
+        keys.append([message[1], to_the_microsecond[1], *named[3:], row["description"]])
+    return keys
 
 
 _KEYS: dict[str, Callable[[sqlite3.Row], list[object]]] = {

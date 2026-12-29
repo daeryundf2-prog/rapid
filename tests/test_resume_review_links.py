@@ -285,6 +285,21 @@ class ResumeReviewLinkTests(unittest.TestCase):
         self.assertEqual(self.persist()["review_marks"], {"linked": 2, "not_linked": []})
         self.assertEqual([self.row_of(target) for target in targets], self.visits[::-1])
 
+    def test_a_mark_follows_a_message_whose_time_is_now_known_as_that_of_sending(self) -> None:
+        def event(kind: str, time: str) -> dict[str, object]:
+            return {
+                "timestamp": time, "event_type": f"artifact-mobile-message-{kind}", "timestamp_kind": kind, "source": "artifacts",
+                "path": "C:/sms.csv", "summary": "Artifact event: mobile-message sms.csv", "details": {},
+            }
+
+        self.events = [event("recorded-message-time", "2024-05-01T00:00:00Z"), event("recorded-message-time", "2024-05-02T00:00:00Z")]
+        self.persist()
+        targets = [self.mark("timeline", f"/events/{n}") for n in (0, 1)]
+        self.events = [event("sent", "2024-05-03T00:00:00Z"), event("sent", "2024-05-02T00:00:00Z")]
+        marks = self.persist()["review_marks"]
+        self.assertEqual((marks["linked"], len(marks["not_linked"])), (1, 1))
+        self.assertEqual(self.row_of(targets[1]), self.events[1])
+
     def test_mobile_marks_follow_rows_moved_by_messages_found_before_them(self) -> None:
         def message(index: int, text: str) -> dict[str, object]:
             return {"artifact_type": "mobile-message", "path": "sms.csv", "details": {
