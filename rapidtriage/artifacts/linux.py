@@ -1030,7 +1030,10 @@ def collect_cron_file(path: Path, *, owner: str, has_user_field: bool) -> Iterab
 
 def collect_at_jobs(root: Path) -> Iterable[ArtifactRecord]:
     """Pending at(1) jobs: one ``linux-cron-entry`` row per command of the job, with its run time and user."""
-    users = {fields[2]: fields[0] for fields in passwd_entries(root)}
+    users: dict[str, set[str]] = {}
+    for fields in passwd_entries(root):
+        if fields[0] and fields[2].isdecimal():
+            users.setdefault(fields[2].lstrip("0") or "0", set()).add(fields[0])
     for parts in AT_SPOOLS:
         spool = root.joinpath(*parts)
         if not spool.is_dir():
@@ -1042,10 +1045,11 @@ def collect_at_jobs(root: Path) -> Iterable[ArtifactRecord]:
             yield from collect_at_job(path, users)
 
 
-def collect_at_job(path: Path, users: Mapping[str, str]) -> Iterable[ArtifactRecord]:
+def collect_at_job(path: Path, users: Mapping[str, set[str]]) -> Iterable[ArtifactRecord]:
     source_hashes, lines = yield from hashed_text_lines(path)
     owner = next((match for line in lines[:8] if (match := AT_OWNER.fullmatch(line.strip()))), None)
     uid, gid = (owner["uid"], owner["gid"]) if owner else ("", "")
+    candidates = sorted(users.get(uid.lstrip("0") or "0", ())) if owner else []
     name = AT_JOB_NAME.fullmatch(path.name)
     run_at = isoformat_from_unix(str(int(name["minutes"], 16) * 60)) if name else ""
     # WHY: format of the script atd writes: a preamble (umask, exported environment) ends with
@@ -1074,8 +1078,9 @@ def collect_at_job(path: Path, users: Mapping[str, str]) -> Iterable[ArtifactRec
             {
                 **line_locator(index),
                 "scheduler": "at",
-                "owner": users.get(uid, ""),
-                "user": users.get(uid, ""),
+                "owner": path.name,
+                "user": candidates[0] if len(candidates) == 1 else "",
+                **({"user_candidates": candidates} if len(candidates) > 1 else {}),
                 "uid": uid,
                 "gid": gid,
                 "at_queue": name["queue"] if name else "",

@@ -8,6 +8,7 @@
 - Stored ZIP files retain audit records identified by their own schemas without treating ordinary files as export metadata.
 - A Library folder alone no longer moves Linux system jobs and their writable-path warnings to macOS.
 - Login lists and background items survive mixed system and home copies even when the account is unknown.
+- Pending at jobs keep their actual file name, numeric UID and all candidate accounts when a UID is shared.
 
 ## 0.2.2
 

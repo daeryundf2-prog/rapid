@@ -44,6 +44,21 @@ class LinuxLogTests(TemporaryRoot):
             {"0 8 * * *": "Asia/Seoul", "@daily": "UTC", "@weekly": None},
         )
 
+    def test_at_job_records_only_a_unique_uid_owner(self):
+        job = "a0000101c3b2a1"
+        self.write("var/spool/cron/atjobs/" + job, "# atrun uid=0 gid=0\n# mail root 0\n/tmp/report")
+        root = "root:x:0:0::/root:/bin/sh\n"
+        other = "ops:x:0:0::/home/ops:/bin/sh\n"
+        for entries in (root + other, other + root):
+            self.write("etc/passwd", entries)
+            (row,) = self.rows("linux-cron-entry")
+            self.assertEqual((row["uid"], row["gid"], row["owner"], row["user"]), ("0", "0", job, ""))
+            self.assertEqual(row["user_candidates"], ["ops", "root"])
+            self.assertIn("user-writable-exec-path", row["risk_flags"])
+        self.write("etc/passwd", root + root)
+        (row,) = self.rows("linux-cron-entry")
+        self.assertEqual((row["owner"], row["user"]), (job, "root"))
+
     def test_rpm_events(self):
         self.write(
             "var/log/yum.log",
