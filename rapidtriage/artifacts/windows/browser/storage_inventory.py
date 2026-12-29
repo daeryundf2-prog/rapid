@@ -35,7 +35,7 @@ from .constants import (
 from .values import SQLITE_HEADER, count_field, file_hashes, relative_profile_path
 
 # WHY: Directory aliases change the inventory of browser artifacts independently of visit parsing.
-STORAGE_INVENTORY_VERSION = 2
+STORAGE_INVENTORY_VERSION = 3
 
 
 def source_context_profiles(storage_inventory: Sequence[Mapping[str, object]]) -> list[Mapping[str, object]]:
