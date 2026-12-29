@@ -178,6 +178,9 @@ class RunDeliverableTests(DeliverableCase):
         client.post(f"{url}/bookmarks", json={**mark, "pointer": "/candidates/1"})
         self.assertEqual(client.get(f"{url}/submission-manifest").status_code, 200)
         self.assertNotEqual(manifest.read_bytes(), expected)
+        history = self.output / "rapidtriage-case-report-history"
+        history.mkdir(exist_ok=True)
+        (history / "zz-note.txt").write_text("a loose file", encoding="utf-8")
         previous = Path(client.post(f"{url}/case-report", json={}).json()["previous_version"])
         self.assertEqual((previous / manifest.name).read_bytes(), expected)
         self.assertEqual((previous / audit_path_for(manifest).name).read_bytes(), receipt)

@@ -193,7 +193,7 @@ def _keep_report(report: Path, manifest: Path, *, manifest_only: bool = False) -
         elif manifest_only:
             return None
         elif history.is_dir():
-            previous = max(history.iterdir(), default=None)
+            previous = max((folder for folder in history.iterdir() if folder.is_dir()), default=None)
             if previous and (previous / receipt.name).read_bytes() == audit and hashlib.sha256(
                 (previous / manifest.name).read_bytes()
             ).hexdigest() == digest:
