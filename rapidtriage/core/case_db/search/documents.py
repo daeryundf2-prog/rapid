@@ -28,12 +28,13 @@ def search_indexed_documents(
     trigram = document_trigram_available(connection)
     table = DOCUMENT_TRIGRAM_TABLE if trigram else "indexed_document_fts"
     # WHY: SQLite trigram indexes cannot match terms shorter than three characters.
-    indexed_terms = [keyword for keyword in keywords if not trigram or len(normalize_nfc(keyword.strip())) >= 3]
-    scan_terms = [keyword for keyword in keywords if keyword not in indexed_terms] if trigram else []
+    spellings = {term: index_spellings(term) for term in keywords}
+    indexed_terms = [form for forms in spellings.values() for form in forms if not trigram or len(normalize_nfc(form.strip())) >= 3]
+    scan_terms = [term for term, forms in spellings.items() if trigram and _needs_scan(forms)]
     results: list[dict[str, object]] = []
     seen: set[str] = set()
     if indexed_terms:
-        for row in _document_rows(connection, case_id, table, build_fts_query([form for term in indexed_terms for form in index_spellings(term)]), limit, row_filter):
+        for row in _document_rows(connection, case_id, table, build_fts_query(indexed_terms), limit, row_filter):
             if row["target_id"] not in seen:
                 seen.add(str(row["target_id"]))
                 results.append(_document_match(connection, row, keywords))
@@ -69,21 +70,30 @@ def index_spellings(term: str) -> list[str]:
     at a time, so "strasse" does not find "Straße" by itself."""
     folded = normalize_search_term(term.strip())
     expansions = [(fold, letters) for fold, letters in _expanding_letters().items() if fold in folded]
-    forms = [folded] if expansions or len(folded) != len(normalize_nfc(term.strip())) else []
-    for fold, letters in expansions:
-        for form in list(forms):
-            parts = form.split(fold)
-            for letter in letters:
-                forms += [letter.join(parts)] if len(parts) == 2 else [
-                    fold.join([*parts[:cut - 1], letter.join(parts[cut - 1:cut + 1]), *parts[cut + 1:]]) for cut in range(1, len(parts))
-                ]
-        forms = forms[:MAX_INDEX_SPELLINGS]
+    forms = [folded]
+    seen = {folded}
+    for form in forms:
+        for fold, letters in expansions:
+            offset = form.find(fold)
+            while offset >= 0:
+                for letter in letters:
+                    variant = form[:offset] + letter + form[offset + len(fold):]
+                    if variant not in seen:
+                        seen.add(variant)
+                        forms.append(variant)
+                        if len(forms) == MAX_INDEX_SPELLINGS:
+                            return list(dict.fromkeys([term, *forms]))
+                offset = form.find(fold, offset + 1)
     return list(dict.fromkeys([term, *forms]))
+
+
+def _needs_scan(forms: list[str]) -> bool:
+    return len(forms) >= MAX_INDEX_SPELLINGS or len(normalize_nfc(forms[0].strip())) < 3
 
 
 def document_substring_scan_capped(connection: sqlite3.Connection, case_id: str, keywords: list[str]) -> bool:
     """Whether a 1-2 character keyword is looked up in fewer documents than the case holds."""
-    if not document_trigram_available(connection) or all(len(normalize_nfc(keyword.strip())) >= 3 for keyword in keywords):
+    if not document_trigram_available(connection) or not any(_needs_scan(index_spellings(term)) for term in keywords):
         return False
     row = connection.execute(
         "SELECT 1 FROM indexed_document WHERE case_id = ? LIMIT 1 OFFSET ?", (case_id, DOCUMENT_SUBSTRING_SCAN_BUDGET)
@@ -107,7 +117,7 @@ def _document_substring_matches(
     ).fetchone()[0]
     capped = int(total or 0) > budget
     note = (
-        f"1~2글자 검색어는 문서 본문 부분 문자열 검사(최대 {budget}건)로 찾았습니다"
+        f"1~2글자 또는 표기가 많은 검색어는 문서 본문 부분 문자열 검사(최대 {budget}건)로 찾았습니다"
         + (f": 전체 {total}건 중 {budget}건만 검사해 일부 누락될 수 있습니다." if capped else ".")
     )
     matches: list[dict[str, object]] = []
