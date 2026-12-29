@@ -176,12 +176,18 @@ class Compiler:
     """``mode="set"`` for the whole index, ``mode="row"`` for checking known candidates.
 
     ``mode="reach"`` takes every text condition as undecided: the rows it keeps are those a text search could still
-    return if the part of their text that was cut at a cap held what is asked."""
+    return if the part of their text that was cut at a cap held what is asked.
 
-    def __init__(self, ctx: CompileContext, *, mode: str = "set") -> None:
+    ``undecided``: rows only the unknown zone or hour of their time decides about are let through as well.
+    ``regex_tables``: those another compiler of the same query filled, the only way to check a regex in row mode."""
+
+    def __init__(
+        self, ctx: CompileContext, *, mode: str = "set", undecided: bool = False, regex_tables: dict[int, str] | None = None
+    ) -> None:
         self.ctx = ctx
         self.mode = mode
-        self._regex_tables: dict[int, str] = {}
+        self.undecided = undecided
+        self.regex_tables: dict[int, str] = {} if regex_tables is None else regex_tables
 
     def compile(self, node: Node, *, negated: bool = False, top: bool = True) -> tuple[str, list[object]]:
         if isinstance(node, Term):
@@ -239,13 +245,13 @@ class Compiler:
 
     def regex_term(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
         key = id(term)
-        table = self._regex_tables.get(key)
+        table = self.regex_tables.get(key)
         if table is None:
             flags = value.flags if value.kind == "regex" else ""
             info = validate_regex(value.text, value.pos or term.pos, flags)
             self.ctx.temp_tables += 1
             table = f"rx_{self.ctx.temp_tables}"
-            self._regex_tables[key] = table
+            self.regex_tables[key] = table
             literal = info.literal if len(info.literal) >= 3 else ""
             if not literal:
                 self.ctx.warn("정규식에 3자 이상 고정 문자열이 없어 전체 본문을 훑습니다(느릴 수 있음)")
@@ -263,7 +269,7 @@ class Compiler:
         if self.ctx.options.whole_word and name == "kw":
             name = "word"
         if name == "re" or value.kind == "regex":
-            if self.mode == "row":
+            if self.mode == "row" and id(term) not in self.regex_tables:
                 raise QueryError("정규식은 행 검사 모드에서 쓸 수 없습니다")  # callers never compile regexes in row mode
             return self.regex_term(term, value, negated)
         if name == "near":
@@ -409,7 +415,7 @@ class Compiler:
         if self.mode == "set":
             self.ctx.undecided_windows.extend(window for window in asked if window not in self.ctx.undecided_windows)
         # WHY: NOT turns the clause around, and an undecided timestamp belongs to neither side.
-        walls, wall_params = inside_sql("d.ts_wall", asked, undecided=negated)
+        walls, wall_params = inside_sql("d.ts_wall", asked, undecided=negated != self.undecided)
         return f"(({instants}) OR {walls})", [*params, *wall_params]
 
     def field_around(self, term: Term, value: Value, negated: bool, top: bool) -> tuple[str, list[object]]:

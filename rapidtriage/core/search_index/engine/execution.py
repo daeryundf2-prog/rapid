@@ -290,7 +290,7 @@ def _run_query(
     next_cursor, previous_cursor = _page_cursors(qhash, sort, effective, page_rows, more=more, direction=direction, resumed=after is not None)
     facets: dict[str, object] | None = None
     histogram: dict[str, object] | None = None
-    if index.warn_undecided_times(ctx):
+    if index.warn_undecided_times(prepared, collapse=request.collapse):
         partial_times, complete = True, False
     if materialized and request.aggregates:
         try:
@@ -539,7 +539,7 @@ def run_count(
                         prepared.ctx.warnings.append(_regex_timeout_warning(prepared))
                     if prepared.regex_long_rows:
                         prepared.ctx.warnings.append(long_row_warning(prepared))
-                    if index.warn_undecided_times(prepared.ctx):
+                    if index.warn_undecided_times(prepared, collapse=True):
                         item["count_exact"] = False
                     item["first_ts"] = ms_to_iso(first, tz) if first is not None else None
                     item["last_ts"] = ms_to_iso(last, tz) if last is not None else None

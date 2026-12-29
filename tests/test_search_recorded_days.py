@@ -60,3 +60,28 @@ def test_recorded_day_has_no_minute(tmp_path: Path, zone: str, start: str, after
     export = build_unified_timeline_export(tmp_path, start=start, end=start)
     assert not export["events"] and len(export["zone_undetermined_events"]) == 1
     assert not build_unified_timeline_export(tmp_path, start=after)["zone_undetermined_events"]
+
+
+def test_an_undecided_day_opens_only_the_counts_it_could_change(tmp_path: Path) -> None:
+    rows = [
+        dict(path="/ev/회의록.txt", name="회의록.txt", fs_modified_at="2025-01-02T00:30:00Z"),
+        dict(path="/ev/일지.txt", name="일지.txt", fs_accessed_at="2025-01-02", fs_timezone="UTC"),
+        dict(path="/ev/견적.txt", name="견적.txt", fs_accessed_at="2025-01-02", fs_modified_at="2025-01-02T00:30:00Z", fs_timezone="UTC"),
+    ]
+    files = tmp_path / "files.json"
+    files.write_text(json.dumps({"candidates": rows}))
+    summary = dict(root="/ev", output_dir=str(tmp_path), outputs=dict(files=str(files)))
+    build_search_index(tmp_path, summary)
+    db = tmp_path / INDEX_FILE_NAME
+    meta = index_meta(db)
+    options = SearchOptions(tz="+09:00")
+    for query, total, exact in (
+        ("회의록 time:2025-01-02", 1, True), ("일지 time:2025-01-02", 0, False), ("time:2025-01-02", 2, False),
+        ("견적 time:2025-01-02", 1, True), ("회의록 NOT time:2025-01-03", 1, True), ("일지 NOT time:2025-01-03", 0, False),
+        ("re:/회의./ time:2025-01-02", 1, True), ("re:/일./ time:2025-01-02", 0, False), ("일지 (time:2025-01-02 OR 회의록)", 0, False),
+    ):
+        page = run_query(db, meta, QueryRequest(q=query, options=options), budget=Budget(15))["page"]
+        listed = run_query(db, meta, QueryRequest(q=query, options=options, aggregates=False), budget=Budget(15))["page"]
+        count = run_count(db, meta, [{"q": query}], options, offset=0, budget=Budget(15))["items"][0]
+        assert (page["total"], page["total_exact"], listed["times_uncertain"]) == (total, exact, not exact), query
+        assert (count["count"], count["count_exact"]) == (total, exact), query

@@ -15,6 +15,7 @@
 - Indexed timeline references keep their own time labels and recorded date precision after merging.
 - Fall back to source scanning for plain searches on incompatible indexes and keep index-only queries explicit.
 - Avoid building the Unicode case expansion table on the first search for uncased document text.
+- Keep counts of a dated search exact unless a record without a certain time could change them.
 
 ## 0.2.2
 
