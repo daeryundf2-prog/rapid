@@ -405,7 +405,9 @@ def flatten_doc(ctx: BuildContext, index: int, row: Mapping[str, object], body: 
         doc.search_fields.append((name, fold(value), None))
     doc.fields = {key: row.get(key) for key in ("kind", "item_kind", "size", "text_status", "extraction_method", "text_length", "encrypted", "attachments_indexed") if row.get(key) not in (None, "")}
     doc.fields.update(meta)
-    if row.get("text_status") not in (None, "ok"):
+    if row.get("text_warnings"):
+        doc.fields["text_warnings"] = row["text_warnings"]
+    if row.get("text_reason") or row.get("text_status") not in (None, "ok"):
         doc.fields["text_reason"] = str(row.get("text_reason") or "")[:256]
     return doc
 

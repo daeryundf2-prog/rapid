@@ -3597,6 +3597,7 @@
   instead of cutting the JSON, which lost every field of the hit (kind, original path, attachments).
 - Run search indexes original document modification times and applies separate numeric offsets only to naive file times.
 - Proximity queries check the full indexed text even after a thousand occurrences.
+- Unreadable HWPX XML encodings stay local to the part and document warnings reach search results.
 
 ### Added
 

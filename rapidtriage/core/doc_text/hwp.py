@@ -202,7 +202,7 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
             if manifest:
                 try:
                     entries = safe_xml_fromstring(manifest)
-                except (ET.ParseError, ValueError) as exc:
+                except (ET.ParseError, ValueError, LookupError) as exc:
                     warnings.append(f"META-INF/manifest.xml: {type(exc).__name__}")
                 else:
                     if any(node.tag.split("}")[-1] == "encryption-data" for node in entries.iter()):
@@ -229,7 +229,7 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
                 continue
             try:
                 root = safe_xml_fromstring(xml_data)
-            except (ET.ParseError, ValueError) as exc:
+            except (ET.ParseError, ValueError, LookupError) as exc:
                 warnings.append(f"{name}: {type(exc).__name__}")
                 continue
             deleted_paragraphs: set[ET.Element] = set()

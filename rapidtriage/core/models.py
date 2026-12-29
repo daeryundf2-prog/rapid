@@ -67,6 +67,7 @@ class DocumentCandidate:
     title: str = ""
     item_kind: str = ""
     """Mail and Outlook items only, as in ``DocumentText``."""
+    text_warnings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, object]:
         attachments = {
@@ -86,6 +87,7 @@ class DocumentCandidate:
             "text_length": self.text_length,
             "encrypted": self.encrypted,
             "text_reason": self.text_reason,
+            **({"text_warnings": self.text_warnings.copy()} if self.text_warnings else {}),
             "matched": self.matched,
             "matched_keywords": self.matched_keywords.copy(),
             "modified_at_origin": self.modified_at_origin,

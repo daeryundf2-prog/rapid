@@ -96,7 +96,7 @@ _OLE_DOCUMENT_STREAMS = (("WordDocument", "doc"), ("Workbook", "xls"), ("Book", 
 _PDF_READER_ANSWERS = frozenset({"ok", "encrypted", "no-text", "binary-rejected", "error"})
 """Statuses of the PDF reader that stand; on the others the string scan reads a file that has a PDF header."""
 DOCUMENT_READ_ERRORS = (
-    OSError, ValueError, ET.ParseError, struct.error, IndexError, KeyError,
+    OSError, ValueError, ET.ParseError, struct.error, LookupError,
     # WHY: an unreadable ZIP member can raise its codec's error directly. Unsupported
     # compression and encrypted members raise RuntimeError or a subclass instead.
     zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError, RuntimeError,
