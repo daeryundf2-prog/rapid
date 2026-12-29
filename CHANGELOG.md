@@ -3625,6 +3625,7 @@
 - Unreadable HWPX section XML counts toward partial coverage and a surviving preview is identified separately.
 - HWPX sections follow the package spine with numeric fallback for unlisted parts.
 - HWPX encryption markers apply to their named parts so plain sections remain searchable.
+- Word search and previews include each linked internal header once within document limits.
 
 ### Added
 

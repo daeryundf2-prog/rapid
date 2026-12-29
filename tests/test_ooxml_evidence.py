@@ -24,3 +24,24 @@ class EvidenceTests(unittest.TestCase):
         text = _docx_text(fromstring("<d><p><t>전</t><moveFrom><t>옛</t></moveFrom><t>후</t></p></d>"))
         self.assertEqual(text.search.split(), ["전후", "옛"])
         self.assertIn("[이동 전: 옛]", text.preview)
+
+    def test_linked_headers_and_slides(self):
+        import tempfile
+        import zipfile
+        from pathlib import Path
+
+        from rapidtriage.core.docs import extract_document_text
+
+        for kind, source, tag, target in [
+            ("docx", "word/document.xml", "sectPr", "header.xml"),
+            ("pptx", "ppt/presentation.xml", "sldIdLst", "slides/intro.xml"),
+        ]:
+            ref = "headerReference" if kind == "docx" else "sldId"
+            with tempfile.TemporaryDirectory() as d:
+                path = Path(d) / ("sample." + kind)
+                folder, file = source.split("/")
+                with zipfile.ZipFile(path, "w") as archive:
+                    archive.writestr(source, f'<d xmlns:r="urn:r"><{tag}><{ref} r:id="a"/><{ref} r:id="a"/></{tag}></d>')
+                    archive.writestr(f"{folder}/_rels/{file}.rels", f'<Relationships><Relationship Id="a" Target="{target}"/></Relationships>')
+                    archive.writestr(f"{folder}/{target}", "<d><p><t>접수번호</t></p></d>")
+                self.assertEqual(extract_document_text(path, kind).text, "접수번호")

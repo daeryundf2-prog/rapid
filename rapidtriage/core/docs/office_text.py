@@ -12,6 +12,7 @@ from xml.etree import ElementTree as ET
 
 from ...artifacts.windows.system_extras import is_secret_store_path
 from .. import collection_index
+from ..doc_text.inflate import ZIP_MEMBER_ERRORS
 from ..safe_xml import safe_xml_fromstring
 from .formats import (
     MAX_EXTRACT_TEXT_BYTES,
@@ -172,7 +173,33 @@ def _office_layout(
         archive, names, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
     )
     if kind == "docx":
-        return _docx_text(safe_xml_fromstring(archive.read(sheets[0][1]))) if sheets else _OfficeText("", "", [])
+        if not sheets:
+            return _OfficeText("", "", [])
+        source = sheets[0][1]
+        root = safe_xml_fromstring(archive.read(source))
+        body = _docx_text(root)
+        rels = "word/_rels/document.xml.rels"
+        if main_parts_only or rels not in members or root.find(".//{*}sectPr/{*}headerReference") is None:
+            return body
+        _check_zip_member_limits(archive, [rels], max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes,
+                                 max_member_count=max_member_count)
+        headers = _linked_parts(archive, source, "header", root, members, warnings)
+        _check_zip_member_limits(archive, [source, *headers], max_member_bytes=max_member_bytes,
+                                 max_total_bytes=max_total_bytes, max_member_count=max_member_count)
+        previews, searches, readings = [body.preview], [body.search], list(body.readings)
+        for name in headers:
+            try:
+                header = _docx_text(safe_xml_fromstring(archive.read(name)))
+            except collection_index.ChangedDuringCollectionError:
+                raise
+            except (*ZIP_MEMBER_ERRORS, ET.ParseError, LookupError) as exc:
+                if warnings is not None:
+                    warnings.append(f"{name}: {type(exc).__name__}")
+                continue
+            previews.append(f"머리글 ({name})\n{header.preview}")
+            searches.append(header.search)
+            readings.extend(header.readings)
+        return _OfficeText("\n\n".join(filter(None, previews)), "\n\n".join(filter(None, searches)), readings)
     shared: list[tuple[str, ...]] = []
     phonetics: list[str] = []
     if has_shared:
