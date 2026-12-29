@@ -506,6 +506,9 @@ def default_native_partition(partitions: Sequence[Mapping[str, Any]]) -> int | N
     if not supported:
         return None
 
+    # WHY: evidence: an encrypted partition is chosen only to say so, never in place of one whose files can be read.
+    supported = [row for row in supported if row.get("filesystem_guess") not in ENCRYPTED_GUESSES] or supported
+
     def size(row: Mapping[str, Any]) -> int:
         return int(row.get("sector_count") or 0)
 

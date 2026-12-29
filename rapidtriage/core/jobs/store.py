@@ -156,6 +156,8 @@ class RunJobStore:
         # name -> hook(store, job) called after a run is written ``completed`` (best effort).
         self._completion_hooks: dict[str, Callable[[RunJobStore, RunJob], None]] = {}
         self._state_notices: list[str] = []
+        self.case_intake: Callable[[], object] | None = None
+        """Opens the case list of the server that holds this store; ``None`` for a store without one."""
         self._state_read_only = False
         self._load_state()
 

@@ -397,9 +397,14 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
     item.excerpt = _excerpt(fields)
 
 
+_DOWNLOAD_KINDS = {"started": "download-start", "start": "download-start", "ended": "download-end", "end": "download-end"}
+
+
 def _event_time_label(row: Mapping[str, object]) -> str:
     """What the time of a timeline event is of, by the kinds the event records."""
     kinds = row.get("labels") or [row.get("timestamp_kind")]
+    if "download" in str(row.get("event_type") or ""):
+        kinds = [_DOWNLOAD_KINDS.get(str(kind), kind) for kind in kinds]  # type: ignore[union-attr]
     named = list(dict.fromkeys(filter(None, (time_kind_label(str(kind or "")) for kind in kinds))))  # type: ignore[union-attr]
     shown = ", ".join(named)
     return shown if not shown or _BARE_TIME in shown else f"{shown} {_BARE_TIME}"

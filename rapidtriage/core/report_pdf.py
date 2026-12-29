@@ -10,6 +10,7 @@ area, and wrapping never drops a character: the wrapped lines join back to the t
 from __future__ import annotations
 
 import re
+import unicodedata
 import zlib
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
@@ -423,8 +424,13 @@ def _wrap_cell(cell: str, width: float, *, bold: bool = False) -> list[str]:
     return wrap_pdf_text(plain_text(cell), size=TABLE_SIZE, width=width - 2 * CELL_PADDING_X, bold=bold)
 
 
+_LETTERS_OF_HANGUL = re.compile(r"[\u1100-\u11ff]+")
+
+
 def _with_named_characters(text: str) -> str:
     """``text`` with ``[U+1F4F7]`` for each character that the fonts of the PDF cannot show."""
+    # WHY: format: macOS writes Korean file names in single letters, which the fonts lack; put together they are the same name.
+    text = _LETTERS_OF_HANGUL.sub(lambda match: unicodedata.normalize("NFC", match[0]), text)
     # WHY: evidence: a file name with a blank where its emoji was reads as another name.
     return re.sub(r"[^\n\x20-\x7e\uac00-\ud7a3]", lambda match: match[0] if _drawable(match[0]) else f"[U+{ord(match[0]):04X}]", text)
 

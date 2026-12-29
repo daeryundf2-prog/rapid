@@ -1,0 +1,1 @@
+import{Du as e}from"./index-B4quZ7jO.js";async function t(){let t=await e(`/api/question-packs`);return{packs:Array.isArray(t.packs)?t.packs:[],categories:Array.isArray(t.categories)?t.categories:[],limits:Array.isArray(t.limits)?t.limits:[]}}export{t as listQuestionPacks};

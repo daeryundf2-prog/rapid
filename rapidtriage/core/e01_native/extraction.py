@@ -47,6 +47,7 @@ from .media import (
     open_ewf_segments,
     reference_engine_problem,
     require_ntfs_engine,
+    require_whole_read,
 )
 from .ntfs_existing import extract_usn_journal, write_ntfs_file_logs
 from .ntfs_named_streams import recover_named_streams
@@ -353,6 +354,7 @@ def extract_e01_native(
                 system_dir=system_dir,
                 damaged=damaged,
             )
+            require_whole_read(handle)
             return {
                 **image_facts,
                 **_damage_fields(handle, None, byte_offset, partition_size, damaged),
@@ -434,6 +436,7 @@ def extract_e01_native(
             write_vss_volume_copy(extract_dir, lambda: contextlib.nullcontext(reader))
         named_streams = recover_named_streams(volume, extract_dir.parent)
         damage_fields = _damage_fields(handle, volume, byte_offset, partition_size)
+        require_whole_read(handle)
         if lazy:
             # WHY: the on-demand tree lists and reads the evidence with the Rust engine, whatever was requested.
             extract_engine = {**extract_engine, "active": "rust"}

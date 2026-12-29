@@ -136,6 +136,11 @@ def build_case_report_markdown(
     return report.markdown()
 
 
+_REPORT_NUMBER = "R-000000000000"
+_REPORT_DAY = "D-000000000000"
+"""They stand for the number and the day of a report until its text is written."""
+
+
 class _CaseReport:
     def __init__(
         self,
@@ -171,10 +176,16 @@ class _CaseReport:
         self.pictures: list[bytes] = []
 
     def markdown(self) -> str:
+        text = self._written()
+        # WHY: provenance: the files of a report in several formats share one number, and any other content has another; the day it is written is no content.
+        number = f"R-{hashlib.sha256(text.encode('utf-8')).hexdigest()[:12].upper()}"
+        return text.replace(_REPORT_NUMBER, number).replace(_REPORT_DAY, korean_date(self.manifest.get("generated_at")))
+
+    def _written(self) -> str:
         chapters, appendices = self._chapters(), self._appendices()
         title = self._given("title") or (_own_name(self.case.get("title"))) or DEFAULT_TITLE
         case_number = self._case_number()
-        lines = [meta_line(title="감정서" if self.template == EXPERT_TEMPLATE else title, case_number=case_number, report_id=self._report_id()), ""]
+        lines = [meta_line(title="감정서" if self.template == EXPERT_TEMPLATE else title, case_number=case_number, report_id=_REPORT_NUMBER), ""]
         lines += [f"# {'감 정 서' if self.template == EXPERT_TEMPLATE else markdown_line(title)}", ""]
         lines += fact_table(self._cover(title, case_number), blanks=True)
         if self.template == EXPERT_TEMPLATE:
@@ -197,12 +208,6 @@ class _CaseReport:
         reviewers = dict.fromkeys(_own_name(item.reviewer) for item in self.items if item.reviewer)
         return _own_name(self._given("investigator")) or ", ".join(name for name in reviewers if name)
 
-    def _report_id(self) -> str:
-        """One number for one content: the files of a report in several formats carry the same, a changed verdict or note another."""
-        identity = [self.template, self._case_number(), json.dumps(self.metadata, ensure_ascii=False, sort_keys=True, default=str)]
-        identity += [f"{item.citation}:{item.hashes.get('sha256')}:{item.status}:{item.reviewer}:{item.note}:{','.join(item.tags)}" for item in self.items]
-        return f"R-{hashlib.sha256('|'.join(identity).encode('utf-8')).hexdigest()[:12].upper()}"
-
     def _cover(self, title: str, case_number: str) -> list[Fact]:
         expert = self.template == EXPERT_TEMPLATE
         scope = self._given("scope")
@@ -213,8 +218,8 @@ class _CaseReport:
             ("감정인" if expert else "분석관", markdown_text(self._examiner())),
             ("감정 기관" if expert else "소속 기관", markdown_text(self._given("organization"))),
             ("의뢰인", markdown_text(self._given("requester"))),
-            ("작성일", korean_date(self.manifest.get("generated_at"))),
-            ("보고서 번호", self._report_id()),
+            ("작성일", _REPORT_DAY),
+            ("보고서 번호", _REPORT_NUMBER),
             *([("의뢰 내용", markdown_lines(scope))] if scope and not expert else []),
         ]
 

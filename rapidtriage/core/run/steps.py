@@ -459,7 +459,9 @@ def collect_cap_disclosures(payload: Mapping[str, object]) -> list[str]:
                 continue
             dotted = f"{path}.{name}" if path else name
             if (name == "truncated" or name.endswith("_truncated") or name == "limit_reached") and item is True:
-                found.append(dotted)
+                # WHY: evidence: a file that could not be opened is told as unread, not as a limit that was reached.
+                if name != "truncated" or value.get("truncation_reasons") != ["read_error"]:
+                    found.append(dotted)
             elif name == "collection_status" and item == "partial":
                 found.append(f"{dotted}=partial")
             elif isinstance(item, Mapping):

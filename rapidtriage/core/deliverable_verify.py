@@ -229,7 +229,7 @@ def verify_deliverable(target: Path) -> dict[str, object]:
         elif target.is_file():
             with target.open("rb") as handle:
                 starts = handle.read(2)
-                if target.suffix.lower() in _WITHOUT_RECORDS:
+                if target.suffix.lower() in _WITHOUT_RECORDS and not _AUDIT_NAME.search(target.name):
                     kind, check = _file_without_records(target, handle)
                 elif starts == b"PK":
                     kind = "bundle-zip"

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import tempfile
+import unicodedata
 import unittest
 from pathlib import Path
 
 from rapidtriage.api.app.runops.submission import recorded_case
+from rapidtriage.core.audit import write_audit_record
 from rapidtriage.core.deliverable_verify import verify_deliverable
 from rapidtriage.core.report_pdf import render_report_pdf
 from rapidtriage.core.report_times import short_time, time_cell
@@ -15,7 +17,7 @@ from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.submission import case_identity
 from rapidtriage.core.timeline.time_kinds import time_kind_label
 from tests.report_pdf_reader import ReadPdf
-from tests.test_case_report_content import body, facts, item, report
+from tests.test_case_report_content import SUMMARY, body, facts, item, report
 
 
 class _Folder(unittest.TestCase):
@@ -47,6 +49,15 @@ class TimeNameTests(_Folder):
         self.assertEqual(short_time("Sun, 01 Mar 2026 23:30:00 -0500"), "2026-03-02 13:30:00")
         self.assertIn("2026-03-02 04:30:00 (UTC)", time_cell("Sun, 01 Mar 2026 23:30:00 -0500"))
         self.assertEqual(short_time("Sun, 01 Mar 2026 23:30:00 -0000"), "Sun, 01 Mar 2026 23:30:00 -0000")
+
+    def test_a_date_at_the_end_of_the_calendar_stays_as_it_was_written(self) -> None:
+        written = "Fri, 31 Dec 9999 23:59:59 -0900"
+        self.assertEqual(short_time(written), written)
+
+    def test_a_download_says_when_it_ended(self) -> None:
+        shown = report(self.event(event_type="artifact-browser-download-ended", timestamp_kind="ended"))
+        self.assertIn("다운로드 완료 시각", shown)
+        self.assertIn("마지막 실행, 키 마지막 기록 시각", report(self.event(timestamp_kind="last-execution", labels=["last-execution", "last-written"])))
 
     def test_korean_time_is_claimed_only_for_times_that_have_a_zone(self) -> None:
         wall = {"original_modified_at": "2020-11-16T11:33:50", "original_modified_at_timezone": "local-unknown"}
@@ -84,6 +95,14 @@ class ClaimTests(_Folder):
         self.assertEqual(facts(report(first))["보고서 번호"], facts(report(first))["보고서 번호"])
         self.assertNotEqual(facts(report(first))["보고서 번호"], facts(report(again))["보고서 번호"])
 
+    def test_other_evidence_has_another_number(self) -> None:
+        numbers = {facts(report(summary={**SUMMARY, "root": root, "source": {"path": root}}))["보고서 번호"] for root in ("D:\\a", "D:\\b")}
+        self.assertEqual(len(numbers), 2)
+        self.assertNotIn("000000000000", report())
+
+    def test_the_pdf_shows_a_name_that_macos_wrote_in_single_letters(self) -> None:
+        self.assertIn("한글.txt", ReadPdf(render_report_pdf(f"- {unicodedata.normalize('NFD', '한글')}.txt\n")).text)
+
     def test_the_pdf_names_a_character_that_it_cannot_show(self) -> None:
         self.assertIn("사진[U+1F4F7].txt", ReadPdf(render_report_pdf("- 사진📷.txt\n")).text)
         self.assertNotIn("[U+", ReadPdf(render_report_pdf("- 메모 ★ 漢字 é.txt\n")).text)
@@ -107,6 +126,16 @@ class HandOverTests(_Folder):
             target.write_bytes(content)
             found = verify_deliverable(target)
             self.assertEqual((found["verdict"], found["counts"]["unverified"]), ("incomplete", 1), name)
+
+
+    def test_the_hash_record_of_a_report_is_checked(self) -> None:
+        written = self.root / "보고서.pdf"
+        written.write_bytes(b"%PDF-1.7 a")
+        record = self.root / "보고서.audit.pdf"
+        write_audit_record(record, command="case-report", output_files=[("pdf", written)])
+        self.assertEqual(verify_deliverable(record)["verdict"], "passed")
+        written.write_bytes(b"%PDF-1.7 b")
+        self.assertEqual(verify_deliverable(record)["verdict"], "failed")
 
 
 class WholeEvidenceTests(_Folder):

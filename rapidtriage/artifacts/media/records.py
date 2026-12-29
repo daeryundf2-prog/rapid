@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
@@ -282,7 +283,7 @@ def _stored_tiff_size(structure: Mapping[str, object], details: Mapping[str, obj
 def _is_markup(path: Path) -> bool:
     """WHY: format: a web server answers for a missing picture with a page, and the browser saves that under the picture's name."""
     with path.open("rb") as handle:
-        return handle.read(256).lstrip(b"\xef\xbb\xbf \t\r\n")[:1] == b"<"
+        return re.match(rb"<[A-Za-z!?]", handle.read(256).lstrip(b"\xef\xbb\xbf \t\r\n")) is not None
 
 
 def _damaged_picture_fields(path: Path, details: Mapping[str, object]) -> dict[str, object]:

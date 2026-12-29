@@ -8,6 +8,7 @@ name the same things. Errors are the parser errors of the artifact outputs and t
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -36,6 +37,7 @@ from ...core.report_disclosures import (
     grouped_lines,
 )
 from ...core.report_evidence import evidence_timezone
+from ...core.report_run_record import mapping
 from ...core.report_text import (
     PROFILE_LABELS,
     detail_text,
@@ -290,7 +292,8 @@ def _parser_error_items(
             message = error if isinstance(error, str) else without_exception(parser_error_text(shown)) or json.dumps(error, ensure_ascii=False)
             reason_id = PARSER_ERROR_REASON_IDS.get(str(error.get("reason")), "parser-error") if named else "parser-error"
             omitted = error.get("truncated_row_errors") if named else None
-            yield _item(reason_id, "error", display.show_in(message_text(message, step=step)), step=step, source="parser_error", count=1 + int(omitted or 0))
+            item = _item(reason_id, "error", display.show_in(message_text(message, step=step)), step=step, source="parser_error", count=1 + int(omitted or 0))
+            yield {**item, "path": str(error.get("path") or "")} if named else item
 
 
 def collect_problem_items(store: RunJobStore, run_id: str, job: RunJob) -> list[dict[str, Any]]:
@@ -362,6 +365,13 @@ def group_problems(items: list[dict[str, Any]], *, limit: int) -> list[dict[str,
     )
 
 
+def _not_told_as_unread(items: list[dict[str, Any]], summary: Mapping[str, object]) -> list[dict[str, Any]]:
+    """WHY: evidence: a document that could not be opened is one loss, counted among the unread files and not again as an error of a parser."""
+    documents = mapping(mapping(mapping(summary.get("disclosures")).get("documents")).get("unread_files"))
+    told = {os.path.normcase(str(row.get("path"))) for row in _rows(documents.get("listed"))}
+    return [item for item in items if not item.get("path") or os.path.normcase(str(item["path"])) not in told]
+
+
 def build_run_problems(store: RunJobStore, run_id: str, *, reason_id: str | None = None,
                        limit: int = PROBLEM_PREVIEW_LIMIT) -> dict[str, Any]:
     job = get_job(store, run_id)
@@ -382,7 +392,8 @@ def build_run_problems(store: RunJobStore, run_id: str, *, reason_id: str | None
         "limit": limit,
         "groups": groups,
         "unanalyzed": build_unanalyzed_summary(
-            group_problems([*every, *partial_items(job.summary or {})], limit=0), run_summary=_readable_summary(job)
+            group_problems([*_not_told_as_unread(every, job.summary or {}), *partial_items(job.summary or {})], limit=0),
+            run_summary=_readable_summary(job),
         ),
     }
 

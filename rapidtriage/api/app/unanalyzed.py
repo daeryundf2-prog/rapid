@@ -174,7 +174,7 @@ def build_unanalyzed_summary(
                 "reason_id": "partition-not-processed",
                 "label_ko": "처리하지 않은 파티션",
                 "count": len(partitions),
-                "missing_ko": "증거 소스의 [이 파티션 처리]",
+                "missing_ko": "증거 소스의 [이 파티션 처리], 버튼이 없으면 다른 도구로 내보낸 폴더",
                 "detail_ko": [partition_label(row) for row in partitions],
             }
         )

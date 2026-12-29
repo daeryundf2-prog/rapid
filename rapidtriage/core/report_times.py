@@ -24,9 +24,10 @@ _MAIL_DATE = re.compile(r"(?:[A-Z][a-z]{2}, *)?\d{1,2} [A-Z][a-z]{2} \d{4} \d{2}
 def _mail_instant(text: str) -> dt.datetime | None:
     try:
         moment = parsedate_to_datetime(text)
-    except ValueError:
+        return moment.astimezone(dt.timezone.utc) if moment.tzinfo else None
+    except (ValueError, OverflowError):
+        # WHY: evidence: the sender writes this date, and one at the end of the calendar has no time in another zone.
         return None
-    return moment.astimezone(dt.timezone.utc) if moment.tzinfo else None
 
 
 def instant(value: object, zone: object = None) -> dt.datetime | None:

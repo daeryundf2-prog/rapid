@@ -19,7 +19,7 @@ from ....core.report_run_record import (
 )
 from ....core.submission import case_identity
 from ..finished_runs import get_finished_job
-from .submission import recorded_case
+from .submission import case_of_run
 
 
 def _integrity_state(summary: Mapping[str, object], audit: Mapping[str, object] | None) -> str:
@@ -132,7 +132,7 @@ def build_run_artifact_export(
         total_rows += row_count
 
     generated_at = dt.datetime.now(dt.timezone.utc).isoformat()
-    recorded = recorded_case(output_dir)
+    recorded = case_of_run(store, run_id, job)
     case = case_identity(recorded.details, recorded.evidence)
     cover = build_cover_fields(
         run_id=run_id,

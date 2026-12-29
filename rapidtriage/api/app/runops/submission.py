@@ -17,7 +17,7 @@ from ....core.case_db.intake import CaseIntake
 from ....core.case_db.reading import CaseDatabaseUnreadableError
 from ....core.case_db.run_locator import RunLocatorIndex, canonical_run_case
 from ....core.case_report import build_case_report_markdown, case_report_export_paths
-from ....core.jobs import RunJobStore
+from ....core.jobs import RunJob, RunJobStore
 from ....core.moved_run import evidence_locator
 from ....core.report_run_record import load_run_audit
 from ....core.review_carryover import not_carried_by_replay
@@ -146,6 +146,14 @@ def recorded_case(output_dir: Path) -> LinkedCase:
     if not isinstance(case, Mapping) or not isinstance(evidence, Mapping):
         return LinkedCase()
     return LinkedCase(_case_details(case), evidence)
+
+
+def case_of_run(store: RunJobStore, run_id: str, job: RunJob) -> LinkedCase:
+    """The case a run belongs to now, as the report and the manifest name it; without the case list, as the result recorded it."""
+    folder = served_run_output_dir(job)
+    if store.case_intake is None:
+        return recorded_case(folder)
+    return linked_case(store.case_intake(), run_id, job.summary or {}, folder)
 
 
 def _case_details(case: Mapping[str, object]) -> dict[str, object]:

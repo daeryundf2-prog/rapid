@@ -25,7 +25,7 @@ from .report_run_record import mapping, rows
 
 LOGGER = logging.getLogger(__name__)
 _UNKNOWN = "unknown"
-_READABLE = frozenset({_UNKNOWN, "ntfs", "exfat", "fat12", "fat16", "fat32", "udf", "iso9660"})
+_READABLE = frozenset({"ntfs", "exfat", "fat12", "fat16", "fat32", "udf", "iso9660"})
 _ENCRYPTED = frozenset({"bitlocker", "luks"})
 
 
@@ -114,7 +114,7 @@ def unread_partitions_sentence(found: Sequence[Mapping[str, object]]) -> str:
     if any(row.get("filesystem") in _ENCRYPTED for row in found):
         advice.append("암호화된 파티션은 잠금을 풀어 다른 도구로 내보낸 폴더를 처리하세요.")
     if any(row.get("filesystem") not in _READABLE | _ENCRYPTED for row in found):
-        advice.append("이 프로그램이 읽지 못하는 형식은 다른 도구로 내보낸 폴더를 처리하세요.")
+        advice.append("이 프로그램이 읽지 못하거나 확인하지 못한 형식은 다른 도구로 내보낸 폴더를 처리하세요.")
     return (
         f"처리하지 않은 파티션 {len(found):,}개의 파일과 기록은 이 결과에 없습니다: {', '.join(map(partition_label, found))}. "
         f"{' '.join(advice)}"

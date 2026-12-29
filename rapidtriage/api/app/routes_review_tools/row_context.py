@@ -15,8 +15,8 @@ from ....core.jobs import RunJobStore
 from ....core.submission import case_identity
 from ..evidence_response import EvidencePath
 from ..finished_runs import get_finished_job
-from ..helpers import get_output_path, run_output_dir_or_none, served_run_output_dir
-from ..runops.submission import recorded_case
+from ..helpers import get_output_path, run_output_dir_or_none
+from ..runops.submission import case_of_run
 from ..tree import read_output_key
 
 RELATED_MEDIA_PATH_LIMIT = 20
@@ -77,7 +77,7 @@ def read_export_context(store: RunJobStore, run_id: str) -> dict[str, object]:
     job = get_finished_job(store, run_id)
     database_path, case_id = canonical_run_case(job.summary, run_id)
     # WHY: provenance: the result's own database numbers its evidence itself; the examiner's numbers are in the record of the case.
-    linked = recorded_case(served_run_output_dir(job))
+    linked = case_of_run(store, run_id, job)
     registered = case_identity(linked.details, linked.evidence)
     payload: dict[str, object] = {
         "command": "run.export-context",

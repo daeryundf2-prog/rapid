@@ -256,6 +256,8 @@ class RawMediaHandle:
         self._files: list[BinaryIO] = []
         self._ends: list[int] = []
         self._position = 0
+        self.read_error: OSError | None = None
+        """The first read that failed; what was read after it may lack more."""
         try:
             for part in parts:
                 self._files.append(Path(part).open("rb"))
@@ -284,8 +286,12 @@ class RawMediaHandle:
         while left > 0:
             index = bisect.bisect_right(self._ends, self._position)
             file, start = self._files[index], self._ends[index - 1] if index else 0
-            file.seek(self._position - start)
-            piece = file.read(min(left, self._ends[index] - self._position))
+            try:
+                file.seek(self._position - start)
+                piece = file.read(min(left, self._ends[index] - self._position))
+            except OSError as exc:
+                self.read_error = self.read_error or exc
+                raise
             if not piece:
                 break
             pieces.append(piece)
@@ -313,10 +319,24 @@ GPT_SIGNATURE = b"EFI PART"
 
 def is_ewf_file(path: Path) -> bool:
     try:
-        with Path(path).open("rb") as handle:
-            return handle.read(8) in (EWF_SIGNATURE, EWF2_SIGNATURE)
+        return starts_as_ewf(path)
     except OSError:
         return False
+
+
+def starts_as_ewf(path: Path) -> bool:
+    """:func:`is_ewf_file`, but a file that cannot be read raises instead of being called something else."""
+    with Path(path).open("rb") as handle:
+        return handle.read(8) in (EWF_SIGNATURE, EWF2_SIGNATURE)
+
+
+def require_whole_read(handle: object) -> None:
+    """Raise when a read of a raw image failed since it was opened.
+
+    WHY: evidence: the readers pass over a file they cannot read, so a drive that went away would leave a small result that looks whole."""
+    failed = getattr(handle, "read_error", None)
+    if failed is not None:
+        raise NativeImageError(f"이미지를 읽는 중에 오류가 나서 처리를 멈췄습니다({failed}). 이미지가 있는 드라이브의 연결을 확인하고 다시 처리하세요.") from failed
 
 
 def with_parts_problem(exc: Exception, problem: str) -> str:

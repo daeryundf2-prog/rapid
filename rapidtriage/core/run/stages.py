@@ -135,6 +135,7 @@ def _run_triage_stages(
         files_payload = _run_files_stage(scan_input_root, options, state, reuse, inventory_spool)
         _require_evidence(input_root)
         carve_payload, carve_step = _run_carve_stage(scan_input_root, options, state) if options.carve else (None, None)
+        _require_evidence(input_root)
 
         write_result(docs_payload, paths.docs)
         write_result(files_payload, paths.files)
@@ -144,6 +145,7 @@ def _run_triage_stages(
                 files_payload[member] = StoredArray(paths.files, member, len(files_payload[member]))
 
     docs_extract_payload, files_extract_payload = _run_extract_stage(options, state, docs_payload, files_payload, reuse)
+    _require_evidence(input_root)
     timeline_payload, partial_kinds = _run_timeline_stage(
         input_root, options, state, artifacts, docs_payload, files_payload, reuse,
         run_started_at=run_started_at,
@@ -532,6 +534,7 @@ def _run_carve_stage(
         # WHY: provenance: a resumed run reads changed evidence from the start, so its carving starts over too and says so.
         payload = run_bounded_carving(scan_input_root, paths.carve.parent, resume=options.resume, restart_changed=True)
     except CarvingError as exc:
+        _require_evidence(scan_input_root)
         raise RunModeError(f"carve stage failed: {exc}") from exc
     partial = payload["status"] == "partial"
     reason = "카빙 중 입출력 오류" if partial else None

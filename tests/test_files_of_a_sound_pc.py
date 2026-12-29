@@ -35,6 +35,7 @@ class SoundPcTests(unittest.TestCase):
     def test_a_page_saved_under_the_name_of_a_picture_is_no_damaged_picture(self) -> None:
         self.assertEqual(self.errors("media-image", {"Users/kim/a.gif": b"<html><body>moved</body></html>" * 9}), [])
         self.assertEqual(self.errors("media-image", {"Users/kim/a.gif": b"\x01\x02moved" * 400}), ["a.gif"])
+        self.assertEqual(self.errors("media-image", {"Users/kim/a.gif": b"<\x02moved" * 400}), ["a.gif"])
 
 
 if __name__ == "__main__":

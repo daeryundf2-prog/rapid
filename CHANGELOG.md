@@ -1091,6 +1091,8 @@
 
 ### Fixed
 
+- A raw image that stops being readable while its files are copied ends the run with the reason, as an E01 does.
+- The readable partition of an image is processed when another one is encrypted, whichever is larger.
 - `전체 처리` lists the files and documents of the whole evidence, not only those below `Users`. A case processed before needs a new run.
 - A run whose evidence disappears while it is read (a drive that was pulled) fails with that reason. A run with documents that could not
   be opened, or with evidence that holds no file, is `일부 완료`. 분석 못 한 데이터 counts unread files, unopened folders and damaged parts.
