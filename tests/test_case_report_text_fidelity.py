@@ -112,3 +112,22 @@ def test_hash_beside_a_name_with_a_direction_control_keeps_its_order(tmp_path: P
         assert "\u202e" not in written
     assert read_report(markdown).case_number == "C:/invoice[U+202E]fdp.exe"
     assert item["path"] == name
+
+
+def test_evidence_rule_is_distinct_from_a_form_blank(tmp_path: Path) -> None:
+    value = "_" * 24
+    markdown, _ = _report(note=value)
+    html = render_report_html(markdown)
+    assert f'>{value}</td>' in html
+    assert '<td class="blank"></td>' in html
+    write_report_docx(markdown, tmp_path / "report.docx")
+    with zipfile.ZipFile(tmp_path / "report.docx") as archive:
+        assert value in archive.read("word/document.xml").decode()
+
+
+def test_standalone_excerpt_table_keeps_underscores() -> None:
+    from rapidtriage.core.report_sections import fact_table
+
+    value = "_" * 24
+    lines = fact_table([("본문 일부", markdown_text(value)), ("분석관 메모", markdown_text(value))])
+    assert render_report_html("\n".join(lines)).count(value) == 2

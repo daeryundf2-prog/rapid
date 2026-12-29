@@ -20,7 +20,7 @@ from .report_markdown import MarkdownTable, inline_segments, markdown_blocks
 FACT_HEADER = ("항목", "내용")
 # WHY: an empty form field is written as a rule to fill in by hand; the PDF and DOCX formats draw the line.
 BLANK = "\\_" * 24
-BLANK_TEXT = "_" * 24
+_FORM = re.compile(r"<!-- rapid-blank-rows ([0-9,]+) -->")
 DEFAULT_TITLE = "디지털 증거 분석 보고서"
 
 _META = re.compile(r"<!-- rapid-report (\{.*\}) -->")
@@ -113,21 +113,37 @@ def read_report(markdown: str) -> ReportDocument:
         data = _IMAGE_DATA.fullmatch(line.strip())
         if data:
             pictures[data["name"]] = _decode(data["data"])
-    blocks = _blocks(lines, pictures)
+    blocks = _blocks(lines, pictures, standalone=not meta)
     title = str(meta.get("title") or "") or next(
         (plain_text(block.text) for block in blocks if isinstance(block, Heading) and block.level == 1), DEFAULT_TITLE
     )
     return ReportDocument(title, str(meta.get("case_number") or ""), str(meta.get("report_id") or ""), tuple(blocks))
 
 
-def _blocks(lines: list[str | MarkdownTable], pictures: Mapping[str, bytes]) -> list[Block]:
+def _blocks(lines: list[str | MarkdownTable], pictures: Mapping[str, bytes], *, standalone: bool) -> list[Block]:
     blocks: list[Block] = []
     fenced = False
+    blank_rows: set[str] = set()
     for line in lines:
         if isinstance(line, MarkdownTable):
-            blocks.append(Table(line.header, line.rows))
+            rows = line.rows
+            if line.header == FACT_HEADER:
+                # WHY: older standalone form templates in the report format use the Markdown rule itself for an empty field.
+                legacy = standalone and not blocks and not blank_rows and all(
+                    label in {"사건번호", "사건명", "감정인", "분석관", "감정 기관", "소속 기관", "의뢰인", "작성일", "보고서 번호", "감정일", "감정인 서명"}
+                    for label, _ in rows
+                )
+                rows = tuple(
+                    (label, "" if value == BLANK and (str(i) in blank_rows or legacy) else value)
+                    for i, (label, value) in enumerate(rows)
+                )
+            blocks.append(Table(line.header, rows))
+            blank_rows.clear()
             continue
         text = line.strip()
+        if not fenced and (form := _FORM.fullmatch(text)):
+            blank_rows = set(form[1].split(","))
+            continue
         if text.startswith("```"):
             fenced = not fenced
             continue

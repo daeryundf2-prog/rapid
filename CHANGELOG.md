@@ -3609,6 +3609,7 @@
 - Workbook previews and search metadata identify missing sheet targets and count unresolved shared string cells.
 - Excel cell previews restore carriage returns and literal escape sequences from exported workbooks.
 - HTML documents and mail keep words split by inline tags or comments containing greater-than signs.
+- HTML, DOCX and PDF reports preserve literal underscores in notes and excerpts while keeping form rows blank.
 
 ### Added
 
