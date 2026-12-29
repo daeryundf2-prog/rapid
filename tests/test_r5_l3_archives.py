@@ -174,6 +174,16 @@ class EggTests(unittest.TestCase):
         path.write_bytes(data)
         return path
 
+    def test_short_filename_metadata_keeps_verified_preceding_entries(self):
+        first = egg_file("first.txt", b"paid")
+        second = egg_file("next.txt", b"next", file_id=2)
+        for flags in (0x10, 0x20, 0x30):
+            broken = second.replace(extra(EGG_FILENAME, b"next.txt"), extra(EGG_FILENAME, b"x", flags))
+            listing = list_egg(self.write("short.egg", egg_archive(first, broken)))
+            self.assertEqual(listing["analysis_status"], "egg-partial")
+            self.assertEqual(len(listing["entries"]), 1)
+            self.assertTrue(listing["entries"][0]["sha256"])
+
     def test_methods_extract_and_list(self) -> None:
         body = "고객 명단 synthetic ".encode() * 50
         path = self.write(

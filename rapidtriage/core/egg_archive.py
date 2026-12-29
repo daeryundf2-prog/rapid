@@ -60,7 +60,7 @@ MAX_HASH_MEMBERS = 200
 MAX_RATIO = 1000
 MAX_NAME_BYTES = 4096
 FILETIME_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
-PARSER_VERSION = "egg-alz-listing-v1"
+PARSER_VERSION = "egg-alz-listing-v2"
 
 
 class ArchiveFormatError(ValueError):
@@ -259,6 +259,9 @@ def _egg_file(reader: _Reader, archive: dict[str, object], *, extract: bool, has
         flag, data = _extra(reader)
         if signature == EGG_FILENAME:
             name_encrypted = bool(flag & 0x08)
+            required = (2 if flag & 0x10 else 0) + (4 if flag & 0x20 else 0)
+            if len(data) < required:
+                raise ArchiveFormatError("EGG 파일 이름에 필요한 언어 또는 상위 경로 정보가 잘렸습니다")
             position = 0
             locale = None
             if flag & 0x10:
