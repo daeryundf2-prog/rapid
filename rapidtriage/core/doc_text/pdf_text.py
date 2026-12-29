@@ -99,14 +99,9 @@ class _TextLayout:
 def _pdf_content_tokens(contents: Iterable[bytes | None]) -> Iterator[bytes]:
     """Tokens of the streams one page or form is divided into; None stands for a stream that cannot be read.
 
-    A stream without text operators (long vector drawings) is not tokenized unless a text object
-    or font of an earlier stream reaches into it."""
-    in_text = False
+    Operands may precede their operator in a different stream."""
     for content in contents:
         if content is None:
-            in_text = True
-            continue
-        if not in_text and b"BT" not in content and b"Tf" not in content and b"Do" not in content:
             continue
         position = unclosed = 0
         while match := _PDF_TOKEN_RE.search(content, position):
@@ -121,10 +116,6 @@ def _pdf_content_tokens(contents: Iterable[bytes | None]) -> Iterator[bytes]:
                     continue
                 token = content[start:end]
                 position = end
-            if token == b"BT":
-                in_text = True
-            elif token == b"ET":
-                in_text = False
             yield token
 
 
