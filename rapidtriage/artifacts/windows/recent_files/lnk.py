@@ -165,6 +165,7 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
     )
     return {
         "lnk_parse_status": "parsed",
+        **({"lnk_incomplete": True} if "path_raw_hex" in link_info or any("path_raw_hex" in block for block in extra_data_blocks) else {}),
         "lnk_header_size": read_u32(data, 0),
         "link_flags": link_flags,
         "link_flag_names": link_flag_names,
@@ -385,9 +386,10 @@ def parse_lnk_extra_data(data: bytes, offset: int) -> tuple[list[dict[str, objec
             block_summary["special_folder_idlist_offset"] = read_u32(block_data, 12)
         elif signature in (0xA0000001, 0xA0000007, 0xA0000006) and block_size >= 0x314:
             ansi_value = read_c_string(block_data, 8, "lnk-ansi")
-            unicode_value = read_c_string(block_data, 268, "utf-16le")
+            unicode_value = read_c_string(block_data, 268, "utf-16le", damaged=block_summary)
             key = {0xA0000001: "environment_target", 0xA0000007: "icon_environment_target", 0xA0000006: "darwin_data"}[signature]
-            block_summary[key] = unicode_value or ansi_value
+            if "path_raw_hex" not in block_summary:
+                block_summary[key] = unicode_value or ansi_value
         blocks.append(block_summary)
         offset += block_size
     return blocks, tracker_data

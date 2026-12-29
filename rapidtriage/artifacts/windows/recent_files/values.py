@@ -98,7 +98,7 @@ def extract_windows_paths(data: bytes) -> list[str]:
     return sorted(item for item in paths if item)
 
 
-def read_c_string(data: bytes, offset: int, encoding: str) -> str:
+def read_c_string(data: bytes, offset: int, encoding: str, *, damaged: dict[str, object] | None = None) -> str:
     if offset <= 0 or offset >= len(data):
         return ""
     step = 2 if encoding == "utf-16le" else 1
@@ -110,7 +110,14 @@ def read_c_string(data: bytes, offset: int, encoding: str) -> str:
         end += step
     if encoding == "lnk-ansi":
         return decode_lnk_ansi_exact(data[offset:end])
-    return data[offset:end].decode(encoding, errors="replace")
+    raw = data[offset:end]
+    try:
+        return raw.decode(encoding)
+    except UnicodeDecodeError:
+        if damaged is not None:
+            damaged.update(parse_status="invalid-path-utf16", path_raw_hex=raw.hex(), path_offset=offset)
+            return ""
+        return raw.decode(encoding, errors="replace")
 
 
 def decode_lnk_ansi(data: bytes) -> str:
@@ -128,14 +135,14 @@ def decode_lnk_ansi_exact(raw: bytes) -> str:
             return raw.decode(encoding)
         except (UnicodeDecodeError, LookupError):
             continue
-    return raw.decode("cp1252", errors="ignore")
+    return raw.decode("cp1252", errors="replace")
 
 
 LNK_ANSI_CODEPAGES = ("cp949",)
 
 
 def decode_text(data: bytes, encoding: str) -> str:
-    return data.decode(encoding, errors="ignore").strip("\x00\r\n\t ")
+    return data.decode(encoding, errors="replace").strip("\x00")
 
 
 def first_non_empty(*values: object) -> str:

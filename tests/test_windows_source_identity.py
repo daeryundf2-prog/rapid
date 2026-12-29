@@ -286,3 +286,12 @@ class SourceIdentityTests(unittest.TestCase):
         (self.recent / "a.lnk").write_bytes(shortcut("Docs"))
         (row,) = self.recent_rows("recent-shortcut")
         self.assertEqual(row["target_path"], r"C:\Docs\Docs")
+
+    def test_invalid_unicode(self):
+        self.recent.mkdir(parents=True)
+        data = shortcut("d_cx").replace(b"d\0_\0c\0x\0", b"d\0\0\xd8c\0x\0")
+        (self.recent / "a.lnk").write_bytes(data)
+        (row,) = self.recent_rows("recent-shortcut")
+        self.assertFalse(row["target_path"])
+        self.assertTrue(row["lnk_incomplete"])
+        self.assertIn("640000d863007800", str(row["link_info"]))

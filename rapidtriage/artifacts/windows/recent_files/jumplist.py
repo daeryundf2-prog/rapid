@@ -408,6 +408,7 @@ def append_lnk_destinations(
             "lnk_size": length,
             "target_path": target_path,
             "embedded_paths": embedded_paths,
+            **({"lnk_incomplete": True, "link_info": metadata["link_info"]} if metadata.get("lnk_incomplete") else {}),
             "target_created_at": metadata.get("target_created_at", ""),
             "target_accessed_at": metadata.get("target_accessed_at", ""),
             "target_modified_at": metadata.get("target_modified_at", ""),

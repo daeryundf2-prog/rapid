@@ -45,14 +45,16 @@ def parse_lnk_link_info(data: bytes, link_flags: int) -> dict[str, object]:
         unicode_suffix_offset = read_u32(block, 32)
         result["local_base_path_unicode_offset"] = unicode_base_offset
         result["common_path_suffix_unicode_offset"] = unicode_suffix_offset
-        result["local_base_path_unicode"] = read_c_string(block, unicode_base_offset, "utf-16le") if has_volume else ""
-        result["common_path_suffix_unicode"] = read_c_string(block, unicode_suffix_offset, "utf-16le")
+        result["local_base_path_unicode"] = read_c_string(block, unicode_base_offset, "utf-16le", damaged=result) if has_volume else ""
+        result["common_path_suffix_unicode"] = read_c_string(block, unicode_suffix_offset, "utf-16le", damaged=result)
         if result["local_base_path_unicode"]:
             result["local_base_path"] = result["local_base_path_unicode"]
         if result["common_path_suffix_unicode"]:
             result["common_path_suffix"] = result["common_path_suffix_unicode"]
     if has_network and network_link_offset:
         result.update(parse_lnk_network_link(block, network_link_offset))
+    if result["parse_status"] == "invalid-path-utf16":
+        return result
     # MS-SHLLINK: the target's full path is LocalBasePath + CommonPathSuffix,
     # or NetName (\\server\share) + "\" + CommonPathSuffix for network links.
     # Writers that already embed the complete path are handled by the component check.
@@ -103,14 +105,16 @@ def parse_lnk_network_link(block: bytes, offset: int) -> dict[str, object]:
     net_name_offset = read_u32(link, 8)
     device_name_offset = read_u32(link, 12)
     provider_type = read_u32(link, 16)
+    damaged: dict[str, object] = {}
     net_name = read_c_string(link, net_name_offset, "lnk-ansi")
     device_name = read_c_string(link, device_name_offset, "lnk-ansi") if flags & 0x1 else ""
     if net_name_offset > 0x14 and size >= 0x1C:
-        net_name = read_c_string(link, read_u32(link, 20), "utf-16le") or net_name
+        net_name = read_c_string(link, read_u32(link, 20), "utf-16le", damaged=damaged) or net_name
         if flags & 0x1:
             device_name = read_c_string(link, read_u32(link, 24), "utf-16le") or device_name
     return {
-        "network_link_parse_status": "parsed",
+        **damaged,
+        "network_link_parse_status": damaged.get("parse_status", "parsed"),
         "network_link_flags": flags,
         "net_name": net_name,
         "device_name": device_name,

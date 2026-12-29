@@ -3625,6 +3625,7 @@
 - Prefetch header and reference comparisons count UTF-16 units, including supplementary characters.
 - Prefetch reports damaged filename metrics by index and keeps independently readable references.
 - Shell Links append a same-named child when the base ends in a separator.
+- Shell Links disclose invalid UTF-16 path bytes and withhold damaged target candidates.
 
 ### Added
 
