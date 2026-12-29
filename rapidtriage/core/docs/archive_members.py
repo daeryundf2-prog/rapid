@@ -90,9 +90,7 @@ class ContainerDocuments:
             return Path(path) if isinstance(path, str) else path
         archive = self.archive(member[0])
         try:
-            index, info = find_zip_entry(archive, member[1], exact_only=True)
-            if zip_index is not None and index != zip_index:
-                raise SourceReadError("ZIP 항목 순번이 수집 당시와 다릅니다")
+            _, info = find_zip_entry(archive, member[1], exact_only=True, zip_index=zip_index)
         except KeyError as exc:
             raise ArchiveEntryError(MISSING_ENTRY_MESSAGE, status=404) from exc
         except SourceReadError as exc:

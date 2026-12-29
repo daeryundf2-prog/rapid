@@ -3617,6 +3617,7 @@
 - WAV carving follows padded chunks to the format record throughout the bounded window.
 - PNG carving skips embedded images inside chunks when locating the outer IEND.
 - Mail carving recognizes mixed-case headers with optional whitespace even immediately after an empty body.
+- Document collection reads duplicate ZIP member names by verified ordinal while name-only reads remain ambiguous.
 
 ### Added
 
