@@ -9,6 +9,7 @@
 - A Library folder alone no longer moves Linux system jobs and their writable-path warnings to macOS.
 - Login lists and background items survive mixed system and home copies even when the account is unknown.
 - Pending at jobs keep their actual file name, numeric UID and all candidate accounts when a UID is shared.
+- W3C logs keep requests that begin with a query or cookie containing an equals sign.
 
 ## 0.2.2
 

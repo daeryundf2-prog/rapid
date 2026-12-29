@@ -32,6 +32,20 @@ class ServerLogTests(TemporaryRoot):
             ("192.0.2.2", "/b", "2025-01-02T01:00:01+00:00"),
         )
 
+    def test_w3c_first_column_with_equals(self):
+        for field, value, uri in (("cs-uri-query", "page=1", "/a?page=1"), ("cs(Cookie)", "lang=ko", "/a")):
+            header = self.header.replace("date", field + " date")
+            profile = parse_web_server_log_lines([header, value + " " + self.iis])
+            self.assertEqual(profile["format"], "iis-w3c")
+            (sample,) = profile["timeline_samples"]
+            self.assertEqual((sample["uri"], sample["source_ip"]), (uri, "192.0.2.1"))
+            self.assertEqual(sample["normalized_time"], "2025-01-02T01:00:00.123000+00:00")
+
+    def test_key_value_after_w3c_header(self):
+        line = "timestamp=2025-01-02T03:04:05Z src=192.0.2.4 method=GET path=/x status=200 ua=demo"
+        profile = parse_web_server_log_lines([self.header, self.iis, line])
+        self.assertEqual((profile["format"], profile["uri_samples"]), ("mixed", ["/a", "/x"]))
+
     def test_brackets_in_w3c_values(self):
         line = self.iis.replace("192.0.2.1", "[2001:db8::1]")
         self.assertEqual(parse_web_server_log_lines([self.header, line])["parsed_row_count"], 1)

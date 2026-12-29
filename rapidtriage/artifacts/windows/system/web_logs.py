@@ -186,13 +186,20 @@ def parse_web_log_line(line: str, fields: Sequence[str]) -> tuple[dict[str, str]
         return parse_json_web_log_line(line), "json-lines"
     if " [" in line and (row := parse_apache_combined_line(line)):
         return row, "apache-nginx-combined"
-    if not fields or re.match(r"\s*[\w@.-]+=", line):
+    if not fields:
         return parse_key_value_web_log_line(line), "key-value"
     values = line.split()
     if len(values) != len(fields):
         row = uneven_w3c_row(line, values, fields)
-        return row, "iis-w3c" if row else ""
-    return dict(zip(fields, values, strict=True)), "iis-w3c"
+    elif "=" in values[0] and not _w3c_values_fit(fields, values):
+        row = None
+    else:
+        row = dict(zip(fields, values, strict=True))
+    if row:
+        return row, "iis-w3c"
+    if re.match(r"\s*[\w@.-]+=", line):
+        return parse_key_value_web_log_line(line), "key-value"
+    return None, ""
 
 
 _W3C_VALUE_RES = {
