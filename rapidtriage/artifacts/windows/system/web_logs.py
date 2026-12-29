@@ -320,7 +320,13 @@ def parse_json_web_log_line(line: str) -> dict[str, str] | None:
     return structured_request(payload, json_log="true")
 
 
-HTTP_METHODS = {"GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH", "PROPFIND"}
+HTTP_METHODS = {
+    "GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH",
+    "PROPFIND", "PROPPATCH", "MKCOL", "COPY", "MOVE", "LOCK", "UNLOCK", "REPORT", "MKCALENDAR",
+    "ACL", "VERSION-CONTROL", "CHECKOUT", "CHECKIN", "UNCHECKOUT", "UPDATE", "LABEL", "MERGE",
+    "MKWORKSPACE", "MKACTIVITY", "BASELINE-CONTROL", "ORDERPATCH", "BIND", "UNBIND", "REBIND",
+    "MKREDIRECTREF", "UPDATEREDIRECTREF", "SEARCH",
+}
 REQUEST_LINE_RE = re.compile(r"(\S+)\s+(\S.*?)(\s+HTTP/[0-9]+(?:\.[0-9]+)?)?", re.DOTALL)
 REQUEST_START_RE = re.compile(r"/|https?://|\*$", re.IGNORECASE)
 
@@ -331,7 +337,7 @@ def structured_request(payload: Mapping[str, object], **metadata: str) -> dict[s
     status = first_log_value(payload, "status", "status_code", "response_status", "sc_status")
     request = first_log_value(payload, "request")
     # WHY: format: the server logs a request as it came, also one with blanks in its target or without a protocol.
-    if (match := REQUEST_LINE_RE.fullmatch(request)) and (match[3] or match[1] in HTTP_METHODS):
+    if (match := REQUEST_LINE_RE.fullmatch(request)) and (match[3] or match[1].upper() in HTTP_METHODS):
         method = method or match[1]
         uri = uri or match[2]
     if not (uri or method.upper() in HTTP_METHODS or re.fullmatch(r"[1-5][0-9]{2}", status) or REQUEST_START_RE.match(request)):

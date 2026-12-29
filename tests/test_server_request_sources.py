@@ -98,6 +98,17 @@ class ServerLogTests(TemporaryRoot):
         self.assertEqual(profile["uri_samples"], ["/a.php"] * 2)
         self.assertEqual(self.matches(line, ["a.php"])["a.php"]["matched_request_count"], 1)
 
+    def test_webdav_without_protocol_or_status(self):
+        result = parse_web_server_log_lines([
+            '{"timestamp":"2025-01-02T03:04:05Z","request":"REPORT /cal"}',
+            '{"timestamp":"2025-01-02T03:04:05Z","method":"MKCOL"}',
+            '{"timestamp":"2025-01-02T03:04:05Z","method":"PROPPATCH"}',
+            'timestamp=2025-01-02T03:04:05Z method=LOCK',
+        ])
+        self.assertEqual(result["method_counts"], {"REPORT": 1, "MKCOL": 1, "PROPPATCH": 1, "LOCK": 1})
+        self.assertEqual(result["uri_samples"], ["/cal"])
+        self.assertEqual(result["timeline_sample_count"], 4)
+
     def test_non_http(self):
         lines = [
             "time=2025-01-02T07:00:00Z user=u remote=192.0.2.8 status=connected",
