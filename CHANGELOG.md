@@ -3619,6 +3619,7 @@
 - Mail carving recognizes mixed-case headers with optional whitespace even immediately after an empty body.
 - Document collection reads duplicate ZIP member names by verified ordinal while name-only reads remain ambiguous.
 - Malformed EGG filename metadata leaves preceding entries and their hashes in a partial listing.
+- EGG entry CRC success requires full block coverage and matching file and block lengths.
 
 ### Added
 

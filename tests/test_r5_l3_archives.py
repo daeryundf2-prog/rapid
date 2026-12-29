@@ -184,6 +184,17 @@ class EggTests(unittest.TestCase):
             self.assertEqual(len(listing["entries"]), 1)
             self.assertTrue(listing["entries"][0]["sha256"])
 
+    def test_entry_crc_requires_every_block_and_the_declared_length(self):
+        first = egg_file("a", b"paid", "store")
+        extra_block = egg_file("b", b"two", "azo")
+        extra_block = extra_block[extra_block.index(struct.pack("<I", EGG_BLOCK)):]
+        for size, tail, reason in ((18, b"", "size-mismatch"), (7, extra_block, "list-only-method:azo")):
+            item = first[:8] + struct.pack("<Q", size) + first[16:] + tail
+            entry = list_egg(self.write("blocks.egg", egg_archive(item)))["entries"][0]
+            self.assertIsNone(entry["crc_ok"])
+            self.assertIsNone(entry["sha256"])
+            self.assertEqual(entry["extract_note"], reason)
+
     def test_methods_extract_and_list(self) -> None:
         body = "고객 명단 synthetic ".encode() * 50
         path = self.write(
