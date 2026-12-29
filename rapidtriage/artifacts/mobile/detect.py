@@ -14,10 +14,12 @@ from .constants import (
     CALL_KEYS,
     CHAT_APP_PROFILES,
     CHAT_KEYS,
+    CONTACT_EMAILS,
     CONTACT_FIELDS,
     CONTACT_IDENTIFIERS,
     CONTACT_MOBILE_KEYS,
     CONTACT_NAME_KEYS,
+    CONTACT_PHONES,
     FILE_KEYS,
     HEALTH_KEYS,
     LOCATION_KEYS,
@@ -111,8 +113,9 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
         or {"app", "usage"} <= words
     ):
         return "mobile-screen-time"
-    if keys.intersection(APP_KEYS) and (
-        keys.intersection({"package", "packagename", "bundleid", "bundleidentifier"})
+    named_contact = stated.intersection(CONTACT_NAME_KEYS) and stated.intersection(CONTACT_PHONES + CONTACT_EMAILS)
+    if stated.intersection(APP_KEYS) and not (named_contact and "userid" in stated) and (
+        stated.intersection({"package", "packagename", "bundleid", "bundleidentifier"})
         or _hint_has(words, ("app", "application", "installed"))
     ):
         return "mobile-app"
@@ -132,7 +135,7 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     listed_contacts = _hint_has(filename if _hint_has(filename, ("contact", "call")) else words, ("contact", "addressbook"))
     if stated.intersection({"mediapath", "mediafilename"}):
         number = stated.intersection({"number", "phone", "phonenumber", "mobilephone", "remotephone"})
-        if listed_contacts and number and stated.intersection(CONTACT_NAME_KEYS):
+        if listed_contacts and named_contact:
             return "mobile-contact"
         call = stated.intersection({"calltype", "answered", "missed", "callduration", "calltime"})
         if call or (number and (_hint_has(words, ("call",)) or message_direction(row) or row.get("type") in ("missed", "rejected"))):

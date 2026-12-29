@@ -15,6 +15,7 @@
 - Named inline text and HTML alternatives remain in the mail body and link preview while attached files and enclosed messages stay separate.
 - Mobile report entries retain names, phone numbers, content, transaction details and the meaning of each recorded time.
 - Reviews follow unchanged mobile source cells and individual mail files when parser corrections change their displayed records.
+- Mobile classification keeps English call clocks and service-qualified contacts while preserving header probes for known export schemas.
 
 ## 0.2.2
 

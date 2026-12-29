@@ -234,15 +234,18 @@ class ExportFields(dict[str, object]):
 def export_fields(row: Mapping[str, object], family: str = "", *, english: bool = False, message_source: bool = False) -> dict[str, object]:
     fields = {normalize_key(key): value for key, value in row.items()}
     ascii_only = all(key.isascii() for key in row)
-    if ascii_only and not english:
+    call_aliases = {"durationsecs", "durations", "calldurationseconds", "callduration", "calldate", "calltime", "callstarttime"}
+    has_call_alias = ascii_only and any(_written(fields.get(key)) for key in call_aliases if key in fields)
+    if ascii_only and not english and (family or not has_call_alias):
         return fields
-    pairs = [(key, _field(key, value)) for key, value in row.items()]
-    keys = {field for key, field in pairs if field and _written(row[key])}
+    # WHY: schema probes pass empty cells for a known family. Only populated cells identify an unknown row.
+    pairs = [(key, _field(key, value)) for key, value in row.items() if family or _written(value)]
+    keys = {field for _, field in pairs if field}
     family = family or _family(row, keys, message_source)
     if ascii_only and not (
         family in {"bank", "calendar", "mail"}
         or (family == "contact" and fields.keys() & {"phone1value", "email1value"})
-        or (family == "call" and fields.keys() & {"durationsecs", "durations", "calldurationseconds", "callduration", "calldate", "callstarttime"})
+        or (family == "call" and has_call_alias)
     ):
         return fields
     allowed = _ALLOWED.get(family, set())
@@ -266,8 +269,6 @@ def export_fields(row: Mapping[str, object], family: str = "", *, english: bool 
                 field = "date"
             elif is_clock_only(text):
                 field = "time"
-        if not _written(row[key]):
-            continue
         if exact_chat and field == "user":
             field = "sender"
         if field in allowed or field in {"firstname", "appname"}:

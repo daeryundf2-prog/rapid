@@ -10,8 +10,8 @@ from rapidtriage.core.triage_rules.messenger import DeletedRecovered
 from rapidtriage.core.triage_rules.mobile import DeletedCallsSms
 
 
-def parse(name, **row):
-    path = Path(name)
+def parse(filename, **row):
+    path = Path(filename)
     kind, fields = classify_export(row, path)
     return kind, normalize_mobile_row(kind, fields, path)
 
@@ -99,6 +99,14 @@ class TableRoles(unittest.TestCase):
     def test_split_call_time(self):
         _, d = parse("calls.csv", **{"통화 날짜": "2025-04-17", "통화 시작 시각": "09:30:00", "통화 유형": "수신", "통화 시간(초)": "65"})
         self.assertEqual((d["timestamp"], d["duration_seconds"]), ("2025-04-17T09:30:00", "65"))
+
+        _, d = parse("calls.csv", Phone="555", Duration="65", **{"Call Date": "2025-04-17", "Call Start Time": "09:30:00"})
+        self.assertEqual((d["timestamp"], d["duration_seconds"]), ("2025-04-17T09:30:00", "65"))
+
+    def test_contact_service_is_not_an_app_installation(self):
+        kind, d = parse("export.json", name="A", phone="555", package="Telegram", user_id="4")
+        self.assertEqual((kind, d["contact_account"]), ("mobile-contact", "Telegram:user4"))
+        self.assertEqual(parse("apps.json", name="A", package="app.test", version="1")[0], "mobile-app")
 
     def test_report_fields_by_type(self):
         from rapidtriage.core.report_items import (
