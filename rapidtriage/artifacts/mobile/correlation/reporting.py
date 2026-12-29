@@ -7,7 +7,6 @@ from collections.abc import Mapping
 from ...review import build_forensic_review
 from ..constants import (
     MAX_CHAT_DB_SAMPLE_ROWS,
-    MAX_ROWS_PER_SOURCE,
     MOBILE_CORRELATION_TRUSTED_DIFF_BLOCKERS,
     MOBILE_CORRELATION_TRUSTED_TOOLS,
 )
@@ -158,7 +157,6 @@ def mobile_correlation_commercial_uplift_evidence(
         },
         "commercial_blockers": list(report_grade["blockers"]),
         "large_data_controls": {
-            "max_rows_per_source": MAX_ROWS_PER_SOURCE,
             "max_chat_db_sample_rows": MAX_CHAT_DB_SAMPLE_ROWS,
             "message_count": message_count,
             "media_count": media_count,

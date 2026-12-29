@@ -1,5 +1,5 @@
 {
- "version": "d4065dcfc6f8b375",
+ "version": "7abe5aba5c87ac63",
  "families": [
   {
    "id": "sam-account",
@@ -9675,7 +9675,11 @@
       "in": "수신",
       "수신": "수신",
       "unknown": "불명",
-      "불명": "불명"
+      "불명": "불명",
+      "draft": "임시 보관",
+      "outbox": "발신 대기",
+      "queued": "발신 대기",
+      "failed": "발신 실패"
      }
     },
     {
@@ -10079,7 +10083,11 @@
       "in": "수신",
       "수신": "수신",
       "unknown": "불명",
-      "불명": "불명"
+      "불명": "불명",
+      "draft": "임시 보관",
+      "outbox": "발신 대기",
+      "queued": "발신 대기",
+      "failed": "발신 실패"
      }
     },
     {
@@ -10580,9 +10588,16 @@
      "semantic": "person",
      "label": "상대",
      "aliases": [
-      "phone_number",
       "counterpart"
      ]
+    },
+    {
+     "key": "phone_number",
+     "label": "전화번호"
+    },
+    {
+     "key": "email",
+     "label": "메일 주소"
     },
     {
      "key": "call_type",
@@ -10595,7 +10610,8 @@
      "key": "duration_seconds",
      "label": "통화 시간·본문",
      "aliases": [
-      "message_text_preview"
+      "message_text_preview",
+      "duration_raw"
      ]
     },
     {
@@ -10623,10 +10639,26 @@
     },
     {
      "key": "deleted_state",
-     "label": "삭제 여부"
+     "label": "삭제 여부",
+     "value_labels": {
+      "deleted": "삭제됨",
+      "live": "정상"
+     }
     }
    ],
    "aux_columns": [
+    {
+     "key": "caller",
+     "label": "발신번호"
+    },
+    {
+     "key": "callee",
+     "label": "수신번호"
+    },
+    {
+     "key": "participants",
+     "label": "통화한 사람"
+    },
     {
      "key": "installed_at",
      "label": "설치",

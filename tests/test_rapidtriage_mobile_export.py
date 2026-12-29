@@ -290,7 +290,6 @@ class RapidTriageMobileExportTests(unittest.TestCase):
             self.assertEqual(message_uplift["item_numbers"], [26])
             self.assertIn("source-hash-present", message_uplift["passed_validation_matrix_ids"])
             self.assertIn("vendor-settings-verified", message_uplift["failed_validation_matrix_ids"])
-            self.assertEqual(message_uplift["large_data_controls"]["max_rows_per_source"], 50000)
             vendor_profile = message_uplift["functional_priority_profiles"][0]
             self.assertEqual(vendor_profile["item_number"], 52)
             self.assertEqual(vendor_profile["batch_id"], "commercial-uplift-051-055")
@@ -329,7 +328,6 @@ class RapidTriageMobileExportTests(unittest.TestCase):
             self.assertEqual(source_profile["input_row_count"], source_record["details"]["input_row_count"])
             self.assertEqual(source_profile["emitted_row_count"], source_record["details"]["row_count"])
             self.assertIn("mobile-message", source_profile["detected_artifact_types"])
-            self.assertFalse(source_profile["truncated_by_row_cap"])
             self.assertTrue(source_profile["vendor_export_manifest_present"])
             self.assertEqual(source_profile["vendor_tool_version"], "7.66")
             self.assertTrue(source_profile["source_hash_matches_manifest"])

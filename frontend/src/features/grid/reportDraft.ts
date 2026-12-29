@@ -24,7 +24,7 @@ const message = {
 const call = {
   name: "통화",
   time: "timestamp",
-  who: "contact_name phone_number",
+  who: "contact_name phone_number email",
   what: "call_type duration_seconds deleted_state",
 };
 const browser = {
@@ -138,6 +138,12 @@ const profiles: Record<string, Profile> = {
     who: "exif_make exif_model",
     what: "exif_status gps_latitude gps_longitude gps_timestamp width height",
   },
+  "mobile-contact": {
+    name: "연락처",
+    time: "timestamp",
+    who: "contact_name",
+    what: "phone_number email organization deleted_state",
+  },
   "mobile-app": {
     name: "앱 정보",
     time: "installed_at",
@@ -250,7 +256,15 @@ function reportValue(d: Fields, family: CatalogFamily | undefined, key: string, 
     ["recovery", "recovered", "recovery_method", "deleted", "deleted_state", "is_deleted"].some((field) => {
       if (Array.isArray(omitted) && omitted.includes(field)) return true;
       const v = d[field];
-      return v != null && v !== false && v !== 0 && v !== "" && v !== "active" && v !== "not-deleted";
+      return (
+        v != null &&
+        v !== false &&
+        v !== 0 &&
+        v !== "" &&
+        v !== "active" &&
+        v !== "live" &&
+        v !== "not-deleted"
+      );
     })
   )
     return null;

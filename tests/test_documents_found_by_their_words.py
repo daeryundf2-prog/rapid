@@ -142,14 +142,14 @@ class TextTests(_Folder):
         self.assertIn("260310", extract_document_text(docx(self.root / "d.docx", numbers), "docx").text)
 
     def test_installer_archives_are_counted_apart(self) -> None:
-        for name in ("Windows/SoftwareDistribution/a.cab", "Program Files (x86)/Google/chrome.7z", "ProgramData/Package/b.cab", "MSOCache/All Users/{9}-C/WordLR.cab", "Users/kim/AppData/Local/Temp/logs.CAB",
+        for name in ("Windows/SoftwareDistribution/a.cab", "Program Files (x86)/Google/Chrome/Application/65.0.3325.181/Installer/chrome.7z", "Windows/System32/g.rar", "Program Files/Tool/h.7z", "Program Files/Google/Chrome/Application/65.0.3325.181/Installer/고객.7z", "ProgramData/Package/b.cab", "MSOCache/All Users/{9}-C/WordLR.cab", "Users/kim/AppData/Local/Temp/logs.CAB",
                      "Users/kim/Documents/자료.7z", "Users/kim/Program Files/c.rar", "Windows/Temp/d.rar", "ProgramData/e.rar", "업무/f.cab"):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"x")
         archives = run_docs_search(self.root, [])["summary"]["archives"]
-        self.assertEqual((archives["closed_count"], archives["closed_software_count"]), (5, 5))
-        self.assertEqual({Path(name).name for name in archives["closed"]}, {"자료.7z", "c.rar", "d.rar", "e.rar", "f.cab"})
+        self.assertEqual((archives["closed_count"], archives["closed_software_count"]), (8, 5))
+        self.assertEqual({Path(name).name for name in archives["closed"]}, {"자료.7z", "c.rar", "d.rar", "e.rar", "f.cab", "g.rar", "h.7z", "고객.7z"})
 
     def test_a_document_under_the_name_of_another_format_is_read(self) -> None:
         for name in ("a.xlsx", "a.pptx", "a.hwpx", "a.doc", "a.zip"):

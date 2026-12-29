@@ -175,7 +175,7 @@ class SharedContactTests(unittest.TestCase):
                 "evidence": "Phone",
                 "citation_id": "CASE-1-ART-5",
                 "artifact_type": "mobile-message",
-                "field": "counterpart",
+                "field": "phone_number",
                 "stored_value": "01012345678",
             },
         )

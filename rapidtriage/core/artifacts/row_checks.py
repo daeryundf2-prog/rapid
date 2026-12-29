@@ -139,13 +139,14 @@ def collector_disclosure(collector: object, coverage: CoverageNotes) -> dict[str
 
     ``collection_notes`` (Korean reasons, e.g. why a provider found nothing),
     ``export_roots`` / ``acquisition_roots`` (recognized export signatures),
+    ``not_read`` (Korean sentences, each a source of evidence whose content no reader opens),
     ``opened_in_passing`` (files another collector needs that could not be read),
     ``registry_context`` (what the report states of the registry)
     and a row-level ``skipped`` status (missing dependency) surface in the
     kind summary so a 0-row provider explains itself.
     """
     disclosure: dict[str, object] = {}
-    for key in ("collection_notes", "export_roots", "acquisition_roots"):
+    for key in ("collection_notes", "export_roots", "acquisition_roots", "not_read"):
         value = getattr(collector, key, None)
         if isinstance(value, (list, tuple)) and value:
             disclosure[key] = [str(item) for item in value]

@@ -190,7 +190,10 @@ def _artifact_step(kind: str, payload: Mapping[str, object], *, output: Path) ->
         row["collection_notes"] = notes
     if skip_reasons:
         row["skip_reasons"] = dict(skip_reasons)
-    return annotate_step(row, warning_level=level, warning_messages=messages)
+    row = annotate_step(row, warning_level=level, warning_messages=messages)
+    for text in kind_summary.get("not_read") or []:
+        _add_step_warning(row, f"{kind}: {text}", cap=f"not-read:{kind}")
+    return row
 
 
 # --- row-level truncation (parser-quality r2) --------------------------------

@@ -40,20 +40,31 @@ _PROGRAM_FOLDERS = frozenset({
 })  # fmt: skip
 
 
+_BROWSER_INSTALLER = re.compile(
+    r"(?:.*/)?(?:program files(?: \(x86\))?|users/[^/]+/appdata/local)/(?:[^/]+/){1,3}application/[\d.]+/installer/(?:chrome|msedge|brave|whale|vivaldi|opera|[a-z]+\.packed)\.7z"
+)
+
+
 def came_with_software(path: Path, root: Path) -> bool:
     """Whether Windows or a program put the archive ``path`` of the evidence ``root`` where it is.
 
-    WHY: evidence: every PC holds hundreds of installer cabinets, which would hide the few archives of a person. What lies
-    in ``Windows\\Temp`` or loose in ``ProgramData`` is told all the same: that is where stolen files are packed."""
+    WHY: evidence: every PC holds hundreds of installer cabinets, which would hide the few archives of a person, and Chromium
+    browsers keep their own installer as ``Application/<version>/Installer/chrome.7z``. Any other archive is told, also in
+    ``System32``, and so is a cabinet in ``Windows/Temp`` or loose in ``ProgramData``: stolen files are packed there."""
     try:
-        folders = [part.casefold() for part in path.relative_to(root).parts[:-1]]
+        parts = [part.casefold() for part in path.relative_to(root).parts]
     except ValueError:
         return False
+    if _BROWSER_INSTALLER.fullmatch("/".join(parts)):
+        return True
+    if path.suffix.lower() != ".cab":
+        return False
+    folders = parts[:-1]
     for place, folder in enumerate(folders[:4]):
+        inside = folders[place + 1 :]
         if folder == "users":
-            return path.suffix.lower() == ".cab" and "appdata" in folders[place + 1 :]
+            return "appdata" in inside
         if folder in _PROGRAM_FOLDERS:
-            inside = folders[place + 1 :]
             return bool(inside) if folder == "programdata" else folder != "windows" or inside[:1] != ["temp"]
     return False
 

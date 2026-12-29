@@ -81,13 +81,12 @@ class CallToUnsavedNumber(Rule):
         self.calls: dict[tuple[str, str], list[RowRef]] = defaultdict(list)
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        key = phone_key(counterpart(row))
-        if not key:
-            return None
-        if row.type == "mobile-contact":
-            self.contacts[export_of(row)].add(key)
-        else:
-            self.calls[export_of(row), key].append(row.ref)
+        # WHY: format: a contact with several numbers, or a call of several people, holds them all in one cell.
+        for key in filter(None, map(phone_key, counterpart(row).split(";"))):
+            if row.type == "mobile-contact":
+                self.contacts[export_of(row)].add(key)
+            else:
+                self.calls[export_of(row), key].append(row.ref)
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:

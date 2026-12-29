@@ -106,7 +106,7 @@ class MobileExportTimeTests(unittest.TestCase):
     def test_the_other_side_of_an_android_text_message_is_kept(self) -> None:
         """Android Telephony.TextBasedSmsColumns: ``address`` is "the address of the other party"."""
         (row,) = self.rows("sms.csv", [["address", "body", "date", "type"], ["+8210", "hi", "1705282200123", "2"]], "mobile-message")
-        self.assertEqual((row["counterpart"], row["sender"], row["recipient"]), ("+8210", "", ""))
+        self.assertEqual((row["counterpart"], row["sender"], row["recipient"]), ("+8210", "", "+8210"))
 
     def test_the_order_of_dates_is_read_once_per_file(self) -> None:
         class Rows(list):  # type: ignore[type-arg]

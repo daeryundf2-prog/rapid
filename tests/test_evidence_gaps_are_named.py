@@ -114,7 +114,7 @@ class ClosedListTests(unittest.TestCase):
 
     def test_every_warning_that_says_a_source_was_read_in_part(self) -> None:
         read_in_part = {name for name, _label, _pattern in run_problems.WARNING_REASONS}
-        self.assertEqual(read_in_part - unanalyzed.PARTIAL_PARSER_REASON_IDS, set())
+        self.assertEqual(read_in_part - unanalyzed.PARTIAL_PARSER_REASON_IDS - set(unanalyzed.MISSING_KO), set())
 
     def test_the_console_and_the_server_filter_the_same_flags(self) -> None:
         written = (REPOSITORY / "frontend/src/features/filters/rowConditions.ts").read_text(encoding="utf-8")

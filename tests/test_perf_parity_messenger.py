@@ -30,7 +30,6 @@ from rapidtriage.artifacts.mobile.collector.records import build_record
 from rapidtriage.artifacts.mobile.collector.snapshot import _SourcePath
 from rapidtriage.artifacts.mobile.constants import (
     CHAT_APP_PROFILES,
-    MAX_ROWS_PER_SOURCE,
     VENDOR_SCHEMA_REGISTRY,
 )
 from rapidtriage.artifacts.mobile.correlation import build_mobile_correlation_summary
@@ -71,7 +70,7 @@ from rapidtriage.core.submission import compute_hashes
 # WHY: The renamed pre-cache functions preserve the reference rows and schema matrix for parity tests.
 
 
-def old_collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: str = "") -> Iterable[ArtifactRecord]:
+def old_collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: str = "", on_unknown_rows: object = None) -> Iterable[ArtifactRecord]:
     hint_path = hint if hint is not None else Path(path.name)
     source_hashes = compute_hashes(path)
     source_tool = source_tool or detect_source_tool(hint_path)
@@ -88,8 +87,6 @@ def old_collect_mobile_export(path: Path, *, hint: Path | None = None, source_to
     detected_type_counts: dict[str, int] = {}
     normalized_details: list[Mapping[str, object]] = []
     for index, row in enumerate(rows):
-        if emitted >= MAX_ROWS_PER_SOURCE:
-            break
         normalized = normalize_keys(row)
         artifact_type = detect_artifact_type(normalized, hint_path)
         if not artifact_type:

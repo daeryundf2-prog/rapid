@@ -9,6 +9,12 @@
   usual way of writing it. A document is read by its content when its extension says something else.
 - 처리 문제 and the report name the 7z, RAR, EGG, ALZ, CAB and ZIPX files whose documents were not read.
 - Words with spaces between them must all be in a result; words with commas between them are alternatives.
+- Phone exports: a message says which way it went and who the other side is, from Android's own `type`, the folder or the
+  direction column, and unknown when none says so or two of them disagree. CSV files with Korean headings or in CP949, the `Parties` and `Entries`
+  columns of vendor reports, and tables named like `통화기록.csv` or `SMS.csv` without the file of a tool are read. No row is left out for the length of
+  an export, and rows of an unknown kind are told.
+- 처리 문제 and 분석 못 한 데이터 name the message, call and contact databases of phones and Macs that are not read; a run with
+  one of them is `일부 완료`. A report item of a call or contact carries the phone number and the mail address.
 - 증거 소스 has a button that processes another partition of the image as its own job.
 - `LICENSE` states that Rapid is not open source and that its copyright belongs to yohak2; the wheel and
   the Windows bundle carry it.
