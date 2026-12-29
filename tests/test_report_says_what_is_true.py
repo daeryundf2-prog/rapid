@@ -145,7 +145,7 @@ class WholeEvidenceTests(_Folder):
             path.parent.mkdir(parents=True)
             path.write_text("비자금", encoding="utf-8")
         summary = run_triage_mode(self.root / "ev", mode="seizure", output_dir=self.root / "out")
-        docs = json.loads(Path(summary["outputs"]["docs"]).read_text("utf-8"))
+        docs = json.loads(Path(summary["outputs"]["docs"]).read_text(encoding="utf-8"))
         self.assertEqual({Path(row["path"]).name for row in docs["candidates"]}, {"일기.txt", "비자금 계좌.txt"})
 
 

@@ -13,7 +13,7 @@ _NUMBERED = re.compile(r"(.+)-(\d+)")
 
 @lru_cache(maxsize=1)
 def _labels() -> Mapping[str, str]:
-    return json.loads(Path(__file__).with_name("time_kinds.json").read_text("utf-8"))
+    return json.loads(Path(__file__).with_name("time_kinds.json").read_text(encoding="utf-8"))
 
 
 def time_kind_label(kind: str) -> str:

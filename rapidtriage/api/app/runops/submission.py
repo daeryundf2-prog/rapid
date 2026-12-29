@@ -139,7 +139,7 @@ class LinkedCase:
 def recorded_case(output_dir: Path) -> LinkedCase:
     """The case as the result folder records it: the only record of it on another computer."""
     try:
-        snapshot = json.loads((output_dir / SNAPSHOT_FILE_NAME).read_text("utf-8"))
+        snapshot = json.loads((output_dir / SNAPSHOT_FILE_NAME).read_text(encoding="utf-8"))
         case, evidence = snapshot["case"], snapshot["evidence"]
     except (OSError, ValueError, KeyError, TypeError):
         return LinkedCase()

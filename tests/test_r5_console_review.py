@@ -124,7 +124,7 @@ class TimelineTests(unittest.TestCase):
         self.assertIn("location-url-candidate", TIMELINE_EXCLUDED_TYPES)
 
     def test_every_r5_time_kind_has_a_korean_label(self) -> None:
-        labels = json.loads((ROOT / "rapidtriage/core/timeline/time_kinds.json").read_text("utf-8"))
+        labels = json.loads((ROOT / "rapidtriage/core/timeline/time_kinds.json").read_text(encoding="utf-8"))
         raw: set[str] = set()
         for module in R5_MODULES:
             text = (ROOT / module).read_text(encoding="utf-8")
