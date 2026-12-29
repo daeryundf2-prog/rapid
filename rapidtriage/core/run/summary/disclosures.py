@@ -72,18 +72,13 @@ _CHAT_EXPORT_NAME = re.compile(r"KakaoTalk(?:_|Chats).*\.(?:txt|csv)", re.IGNORE
 UNREAD_SOURCE_LIMIT = 500
 
 
-def chat_export_count(docs_payload: Mapping[str, object], artifact_payloads: Mapping[str, Mapping[str, object]]) -> int:
-    """Documents named as KakaoTalk names the chats its user exports."""
-    candidates = docs_payload.get("candidates")
-    if not isinstance(candidates, list):
-        return 0
-    paths = (str(item.get("path") or "") for item in candidates if isinstance(item, Mapping))
-    exports = {normalize_nfc(path) for path in paths if _CHAT_EXPORT_NAME.fullmatch(normalize_nfc(re.split(r"[\\/]|::", path)[-1]))}
-    if exports:
-        for row in _rows(artifact_payloads.get("mobile-export", {}).get("artifacts")):
-            if row.get("artifact_type") == "mobile-message":
-                exports.discard(normalize_nfc(str(row.get("path") or "")))
-    return len(exports)
+def chat_exports(docs_payload: Mapping[str, object], artifact_payloads: Mapping[str, Mapping[str, object]]) -> dict[str, int]:
+    """How many documents are named as KakaoTalk names the chats its user exports, and of how many the messages were read."""
+    paths = (normalize_nfc(str(item.get("path") or "")) for item in _rows(docs_payload.get("candidates")))
+    exports = {path for path in paths if _CHAT_EXPORT_NAME.fullmatch(re.split(r"[\\/]|::", path)[-1])}
+    collected = artifact_payloads.get("mobile-export", {}).get("artifacts") if exports else None
+    read = {normalize_nfc(str(row.get("path") or "")) for row in _rows(collected) if row.get("artifact_type") == "mobile-message"}
+    return {"chat_export_count": len(exports), "chat_export_read_count": len(exports & read)}
 
 
 def unread_sources(artifact_payloads: Mapping[str, Mapping[str, object]]) -> dict[str, str]:
@@ -278,7 +273,7 @@ def build_run_disclosures(
             # Why the documents without text were not indexed, by text_status (D26 #6).
             "not_indexed_status_counts": not_indexed_document_status_counts(docs_payload),
             # Text-extraction byte caps (core/docs.py build_docs_size_cap_disclosure).
-            "chat_export_count": chat_export_count(docs_payload, artifact_payloads),
+            **chat_exports(docs_payload, artifact_payloads),
             "attachments": dict(docs_summary.get("attachments") or {}),
             "archives": dict(docs_summary.get("archives") or {}),
             "mailboxes": dict(docs_summary.get("mailboxes") or {}),

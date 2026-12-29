@@ -554,10 +554,11 @@ def _add_documents(found: RunDisclosures, documents: Mapping[str, object]) -> No
     chats = documents.get("chat_export_count")
     if isinstance(chats, int) and chats:
         found.absent = [kind for kind in found.absent if not kind.startswith("kakaotalk")]
-        found.add(
-            f"카카오톡에서 내보낸 대화로 보이는 파일 {chats:,}개를 문서 검색에서 찾았습니다.",
-            "docs",
-        )
+        if unread_chats := chats - int(documents.get("chat_export_read_count") or 0):
+            found.add(
+                f"카카오톡에서 내보낸 대화로 보이는 파일 {unread_chats:,}개는 메시지 목록에 넣지 못했습니다. 문서에서 확인하세요.",
+                "docs",
+            )
     attachments = mapping(documents.get("attachments"))
     unread, unknown = reasons_text(mapping(attachments.get("not_indexed_status_counts")))
     found.add_codes(unknown, "docs")

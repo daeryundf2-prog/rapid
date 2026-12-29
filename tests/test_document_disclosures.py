@@ -53,14 +53,20 @@ def test_an_unnamed_file_is_not_promised_in_document_search():
 
 def test_files_already_read_as_messages_are_not_said_to_be_documents_only():
     paths = ["KakaoTalk_가.csv", "KakaoTalk_나.csv"]
-    run = build_run_disclosures(
-        files_payload={}, docs_payload={"candidates": [{"path": path} for path in paths]},
-        timeline_payload={}, indicators_payload={}, steps=[],
-        artifact_payloads={"mobile-export": {"artifacts": [{"artifact_type": "mobile-message", "path": paths[0]}]}},
-    )
-    report = build_run_report({"disclosures": run})
-    assert "대화로 보이는 파일 1개" in report
-    assert "문서로만" not in report
+    idle = {"name": "artifacts-kakaotalk-windows", "status": "completed", "record_count": 0}
+
+    def report(read: list[str]) -> str:
+        run = build_run_disclosures(
+            files_payload={}, docs_payload={"candidates": [{"path": path} for path in paths]},
+            timeline_payload={}, indicators_payload={}, steps=[],
+            artifact_payloads={"mobile-export": {"artifacts": [{"artifact_type": "mobile-message", "path": path} for path in read]}},
+        )
+        return build_run_report({"disclosures": run, "steps": [idle]})
+
+    assert "대화로 보이는 파일 1개" in report(paths[:1])
+    whole = report(paths)
+    assert "대화로 보이는 파일" not in whole
+    assert "해당 기록을 찾지 못했습니다" not in whole
 
 
 def test_cancellation_is_not_an_extraction_error():
