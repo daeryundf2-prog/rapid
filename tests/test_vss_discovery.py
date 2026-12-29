@@ -217,6 +217,15 @@ class CatalogParsingTests(unittest.TestCase):
 
 
 class StoreInformationTests(unittest.TestCase):
+    def test_store_names_cannot_extend_past_information_size(self):
+        block = bytearray(fx.store_file(copy_identifier=fx.STORE_A, copy_set_identifier=fx.STORE_B))
+        for length in (64, 72, 999999):
+            block[48:56] = fx.u64(length)
+            fields = parse_vss_store_information(bytes(block))
+            self.assertEqual(fields["store_information_status"], "truncated-store-information")
+            if length <= 72:
+                self.assertFalse(fields["operating_machine"] or fields["service_machine"])
+
     def test_machine_names_and_flags_of_a_store_header(self) -> None:
         block = fx.store_file(
             copy_identifier=fx.STORE_A,

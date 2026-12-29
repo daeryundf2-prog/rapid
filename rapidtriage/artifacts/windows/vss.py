@@ -251,6 +251,8 @@ def _rows_for_directory(
     for index, entry in enumerate(result.shadow_copies, start=1):
         store_content = volume_copy.store_paths.get(entry.store_identifier) if volume_copy else None
         copy_row = _shadow_copy_row(group, provider, entry, index, len(result.shadow_copies), content_path, store_content)
+        if copy_row.details["store_information_status"] == "truncated-store-information":
+            notes.append(f"볼륨 쉐도 복사본(VSS) 스토어 {entry.store_identifier}: 선언된 정보 길이와 블록 범위에서 모든 필드를 읽지 못했습니다.")
         if copy_row.details["store_information_status"] == CONTENT_ZERO_STATUS:
             notes.append(f"볼륨 쉐도 복사본(VSS) 스토어 {entry.store_identifier}: {CONTENT_ZERO_NOTE}")
         yield replace(copy_row, details={**copy_row.details, **content})

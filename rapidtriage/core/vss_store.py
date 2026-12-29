@@ -423,7 +423,7 @@ def parse_vss_store_information(block: bytes) -> dict[str, object]:
     if _u32(block, 20) != RECORD_TYPE_STORE_HEADER:
         return {"store_information_status": "not-a-store-header"}
     information_size = _u64(block, 48)
-    body = block[RECORD_BYTES:]
+    body = block[RECORD_BYTES:min(BLOCK_BYTES, RECORD_BYTES + information_size)]
     if len(body) < 64:
         return {"store_information_status": "truncated-store-information"}
     context = _u32(body, 48)
@@ -440,7 +440,9 @@ def parse_vss_store_information(block: bytes) -> dict[str, object]:
     }
     name, offset = _utf16_sized_string(body, 64)
     fields["operating_machine"] = name
-    service, _ = _utf16_sized_string(body, offset)
+    service, end = _utf16_sized_string(body, offset)
+    if not end or information_size > len(body):
+        fields["store_information_status"] = "truncated-store-information"
     fields["service_machine"] = service
     return fields
 
@@ -456,7 +458,7 @@ def _utf16_sized_string(data: bytes, offset: int) -> tuple[str, int]:
         return "", 0
     size = _u16(data, offset)
     start = offset + 2
-    if size > MAX_MACHINE_NAME_BYTES or start + size > len(data):
+    if size % 2 or size > MAX_MACHINE_NAME_BYTES or start + size > len(data):
         return "", 0
     text = data[start : start + size].decode("utf-16-le", errors="replace").rstrip("\x00")
     return text, start + size
