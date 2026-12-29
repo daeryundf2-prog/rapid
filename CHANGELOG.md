@@ -7,6 +7,7 @@
 - Mail lists, reports and timelines distinguish sending, delivery and mailbox item creation.
 - Reports keep copied and blind-copied recipients separate and show the count when attachment names are missing.
 - Encrypted documents and possible text omissions no longer count as file access failures.
+- Reports identify which unread paths were recorded before the list was cut off.
 
 ## 0.2.2
 

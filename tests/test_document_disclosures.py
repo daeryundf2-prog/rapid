@@ -33,3 +33,19 @@ def test_encryption_and_possible_loss_are_not_open_failures():
     assert groups["doc-encrypted"]["count"] == 2
     assert groups["path-unreadable"]["detail_ko"] == ["손상.pdf"]
     assert read_in_part(run)
+
+
+def test_possible_loss_is_not_listed_as_a_failed_file():
+    from rapidtriage.core.case_report import build_case_report_markdown
+
+    run = summary({"path": "회의.pdf", "text_status": "ok", "text_length": 10, "text_reason": CUT_SHORT_NOTE}, indexed_with_text_count=1)
+    report = build_case_report_markdown(run_summary=run, case_payload={}, submission_manifest={})
+    assert "### 원문 확인이 필요한 파일" in report
+    assert "### 읽지 못한 파일" not in report
+
+
+def test_an_unnamed_file_is_not_promised_in_document_search():
+    refused = {"count": 21, "listed": [{"path": f"{i}.jpg", "reason": "거부"} for i in range(20)]}
+    report = build_run_report(summary(files={"unread_files": refused}))
+    assert "경로는 처음 20개만 기록했습니다" in report
+    assert "전체 목록은 처리 결과 폴더의" not in report

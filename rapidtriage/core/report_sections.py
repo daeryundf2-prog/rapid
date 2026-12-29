@@ -330,11 +330,10 @@ def side_notes(disclosures: RunDisclosures, run_audit: Mapping[str, object] | No
         reading.append(f"분석한 컴퓨터에 없던 보조 프로그램: {idle}. 이번 증거의 결과에는 영향이 없습니다.")
     if reading:
         lines += ["### 결과를 읽을 때 알아 둘 점", "", *bullets(reading)]
-    if disclosures.unread_files:
-        rest = disclosures.unread_file_count - len(disclosures.unread_files)
-        lines += ["### 읽지 못한 파일", "", *(f"- {markdown_code(place)}: {markdown_line(reason)}" for place, reason in disclosures.unread_files), ""]
-        if rest > 0:
-            lines += [f"그 밖에 {rest:,}개가 더 있습니다. 전체 목록은 처리 결과 폴더의 `rapidtriage-docs.json`에 있습니다.", ""]
+    if disclosures.unread_files or disclosures.unread_remainders:
+        lines += [f"### {disclosures.unread_heading}", "", *(f"- {markdown_code(place)}: {markdown_line(reason)}" for place, reason in disclosures.unread_files), ""]
+        for note in disclosures.unread_remainders:
+            lines += [note, ""]
     if disclosures.skipped_paths:
         lines += ["### 카빙에서 건너뛴 파일", "", *(f"- {markdown_code(path)}" for path in disclosures.skipped_paths), ""]
     if disclosures.partly_searched:

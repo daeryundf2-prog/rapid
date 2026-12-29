@@ -114,7 +114,8 @@ class RunDisclosures:
     idle_tools: list[str] = field(default_factory=list)
     codes: list[Finding] = field(default_factory=list)
     checks_to_review: list[str] = field(default_factory=list)
-    unread_file_count: int = 0
+    unread_heading: str = "읽지 못한 파일"
+    unread_remainders: list[str] = field(default_factory=list)
     skipped_paths: list[str] = field(default_factory=list)
     unread_files: list[tuple[str, str]] = field(default_factory=list)
     """``(path, why)`` of the folders and files that did not open or are damaged; ``why`` is empty when only that is known."""
@@ -190,7 +191,6 @@ def collect_disclosures(run_summary: Mapping[str, object], *, for_report: bool =
         if place not in named_places:
             found.unread_files.append((place, "해당 단계의 읽기 오류 참조" if place in explained else str(reason)))
             named_places.add(place)
-            found.unread_file_count += 1
     for text in unopened_folder_lines(recorded, display):
         found.add(text, "files", missing=True)
     _add_timeline(found, mapping(recorded.get("timeline_excluded")))
@@ -586,11 +586,20 @@ def _add_documents(found: RunDisclosures, documents: Mapping[str, object]) -> No
 
 def _add_unread_files(found: RunDisclosures, unread: Mapping[str, object], display: EvidenceDisplay, *, step: str = "", listed_in: str = "") -> None:
     listed, count = rows(unread.get("listed")), unread.get("count")
-    if not listed or not isinstance(count, int):
+    if not isinstance(count, int) or not count:
         return
+    if unread.get("possible_count"):
+        found.unread_heading = "원문 확인이 필요한 파일"
+    if count > len(listed):
+        if listed_in:
+            note = f"그 밖에 {count - len(listed):,}개가 더 있습니다. 문서 검색 결과는 `rapidtriage-docs.json`에서 확인하세요."
+        elif listed:
+            note = f"파일 목록에서 읽지 못한 {count:,}개 중 경로는 처음 {len(listed):,}개만 기록했습니다."
+        else:
+            note = f"읽지 못한 파일 {count:,}개의 경로는 기록되지 않았습니다."
+        found.unread_remainders.append(note)
     files = [(display.show(str(row.get("path") or "")), read_failure_text(str(row.get("reason") or ""))) for row in listed]
     found.unread_files += files
-    found.unread_file_count += count
     # WHY: provenance: the collector of the mail in a ZIP or mailbox names the same file with the same loss.
     told = {finding.place for finding in found.affecting}
     count -= sum(place in told for place, _reason in files)
