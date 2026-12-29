@@ -487,7 +487,8 @@ def is_web_server_log(place: str) -> bool:
 
 
 def web_log_source_ip(row: Mapping[str, str]) -> str:
-    return row.get("c-ip") or row.get("remote") or row.get("remote_addr") or row.get("client_ip") or row.get("source_ip") or ""
+    address = row.get("c-ip") or row.get("remote") or row.get("remote_addr") or row.get("client_ip") or row.get("source_ip") or ""
+    return "" if address == "-" else address
 
 
 def request_target(uri: str) -> tuple[str, str]:

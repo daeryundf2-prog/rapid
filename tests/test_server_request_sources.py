@@ -1,33 +1,21 @@
-import tempfile
-import unittest
 from pathlib import Path
 
 from rapidtriage.artifacts.windows.system.web_logs import parse_web_server_log_lines
 from rapidtriage.artifacts.windows.system.webshell import (
     collect_webshell_and_server_log_artifacts,
 )
+from tests.test_export_row_readers import TemporaryRoot
 
 
-class CollectionTests(unittest.TestCase):
-    def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
-
-    def put(self, name, data):
-        path = self.root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data.encode() if isinstance(data, str) else data)
-        return path
-
+class ServerLogTests(TemporaryRoot):
     header = "#Fields: date time c-ip cs-method cs-uri-stem sc-status"
     iis = "2025-01-02 01:00:00.123 192.0.2.1 GET /a 200"
     apache = '192.0.2.2 - u [02/Jan/2025:10:00:01 +0900] "POST /b HTTP/1.1" 201 10'
 
     def matches(self, log, names, path="nginx/access.log"):
-        self.put(path, log)
+        self.write(path, log)
         for name in names:
-            self.put("wwwroot/" + name, "<html/>")
+            self.write("wwwroot/" + name, "<html/>")
         return {
             Path(r.path).name: r.details["webshell_log_correlation"]
             for r in collect_webshell_and_server_log_artifacts(self.root)
@@ -35,9 +23,7 @@ class CollectionTests(unittest.TestCase):
         }
 
     def test_switch_format(self):
-        profile = parse_web_server_log_lines(
-            [self.header, self.iis, self.apache, self.iis]
-        )
+        profile = parse_web_server_log_lines([self.header, self.iis, self.apache, self.iis])
         self.assertEqual(profile["format"], "mixed")
         self.assertEqual(profile["method_counts"], {"POST": 1, "GET": 2})
         row = profile["timeline_samples"][1]
@@ -46,23 +32,19 @@ class CollectionTests(unittest.TestCase):
             ("192.0.2.2", "/b", "2025-01-02T01:00:01+00:00"),
         )
 
+    def test_brackets_in_w3c_values(self):
+        line = self.iis.replace("192.0.2.1", "[2001:db8::1]")
+        self.assertEqual(parse_web_server_log_lines([self.header, line])["parsed_row_count"], 1)
+
     def test_missing_column(self):
-        profile = parse_web_server_log_lines(
-            [self.header, self.iis.replace("192.0.2.1 ", "")]
-        )
-        self.assertEqual(
-            (profile["parsed_row_count"], profile["unparsed_line_count"]), (0, 1)
-        )
+        profile = parse_web_server_log_lines([self.header, self.iis.replace("192.0.2.1 ", "")])
+        self.assertEqual((profile["parsed_row_count"], profile["unparsed_line_count"]), (0, 1))
 
     def test_path_decoding(self):
         names = ["a+b.php", "a b.php", "a%20b.php", "a?b.php"]
         log = "\n".join(
-            self.apache.replace("/b", "/" + target + "?q=x+y").replace(
-                "192.0.2.2", f"192.0.2.{i}"
-            )
-            for i, target in enumerate(
-                ("a+b.php", "a%20b.php", "a%2520b.php", "a%3Fb.php"), 2
-            )
+            self.apache.replace("/b", "/" + target + "?q=x+y").replace("192.0.2.2", f"192.0.2.{i}")
+            for i, target in enumerate(("a+b.php", "a%20b.php", "a%2520b.php", "a%3Fb.php"), 2)
         )
         hits = self.matches(log, names)
         for i, name in enumerate(names, 2):
@@ -84,14 +66,10 @@ class CollectionTests(unittest.TestCase):
 
     def test_request_line(self):
         line = '{"time":"2025-01-02T01:00:00Z","request":"GET /a.php HTTP/1.1","status":200,"remote_addr":"192.0.2.1","remote_user":"u"}'
-        profile = parse_web_server_log_lines(
-            [line, 'request="GET /a.php HTTP/1.1" status=200']
-        )
+        profile = parse_web_server_log_lines([line, 'request="GET /a.php HTTP/1.1" status=200'])
         self.assertEqual(profile["method_counts"], {"GET": 2})
         self.assertEqual(profile["uri_samples"], ["/a.php"] * 2)
-        self.assertEqual(
-            self.matches(line, ["a.php"])["a.php"]["matched_request_count"], 1
-        )
+        self.assertEqual(self.matches(line, ["a.php"])["a.php"]["matched_request_count"], 1)
 
     def test_non_http(self):
         lines = [
@@ -115,15 +93,21 @@ class CollectionTests(unittest.TestCase):
             "#Version: 1.5\n#Time Format: Local\n#Fields: date time action protocol src-ip dst-ip\n"
             "2025-01-02 01:00:00 DROP TCP 192.0.2.1 192.0.2.2\n"
         )
-        self.put(
+        self.write(
             "Windows/System32/LogFiles/Firewall/pfirewall.log",
             block + block.replace("Local", "UTC"),
         )
         (record,) = collect_firewall_logs(self.root)
         self.assertEqual(
-            [
-                (r["line_number"], r["time_format"])
-                for r in record.details["sample_entries"]
-            ],
+            [(r["line_number"], r["time_format"]) for r in record.details["sample_entries"]],
             [("4", "Local"), ("8", "UTC")],
         )
+
+    def test_unknown_ip(self):
+        row = self.iis.replace("192.0.2.1", "-").replace("/a", "/a.php")
+        self.assertEqual(
+            parse_web_server_log_lines([self.header, row])["row_samples"][0]["c-ip"],
+            "-",
+        )
+        hit = self.matches(self.header + "\n" + row, ["a.php"])["a.php"]
+        self.assertEqual((hit["matched_request_count"], hit["source_ips"]), (1, []))

@@ -3617,6 +3617,7 @@
 - Parse HTTP request lines and require request evidence in JSON and key-value logs.
 - Read numbered access log rotations in server log folders.
 - Keep the active firewall time format with each sampled entry.
+- Exclude unknown address markers from request source counts.
 
 ### Added
 
