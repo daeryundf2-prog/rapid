@@ -27,7 +27,7 @@ from .linux import (
 )
 from .linux_units import in_root
 
-PARSER_VERSION = "macos-history-v6"
+PARSER_VERSION = "macos-history-v5"
 SESSION_FOLDERS = ((".bash_sessions", False), (".zsh_sessions", True))
 INSTALL_HISTORY = ("Library", "Receipts", "InstallHistory.plist")
 ROOT_HOMES = (("private", "var", "root"), ("var", "root"))

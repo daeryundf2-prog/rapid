@@ -19,7 +19,7 @@ from ._shared import hashed_source_or_refusal
 from .nskeyedarchiver import ArchiveError, cocoa_time, decode_archive
 
 ARTIFACT_TYPE = "macos-login-item"
-PARSER_VERSION = "macos-login-items-v2"
+PARSER_VERSION = "macos-login-items-v1"
 SYSTEM_STORE = ("private", "var", "db", "com.apple.backgroundtaskmanagement")
 USER_AGENT_STORE = ("Library", "Application Support", "com.apple.backgroundtaskmanagementagent", "backgrounditems.btm")
 USER_LOGIN_ITEMS = ("Library", "Preferences", "com.apple.loginitems.plist")

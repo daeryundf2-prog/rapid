@@ -37,7 +37,7 @@ from .linux_packages import apt_transactions, rpm_events
 from .linux_units import Unit, home_units, in_root, system_units, timer_details
 from .windows.system_extras.ssh import KEY_LINE_FIELD, b64_blob, parse_public_key_line
 
-PARSER_VERSION = "linux-system-v8"
+PARSER_VERSION = "linux-system-v7"
 SKIP_USERS = {"daemon", "nobody", "sync", "shutdown", "halt", "mail", "news", "uucp", "operator", "games"}
 MAX_TEXT_BYTES = 16 * 1024 * 1024
 MAX_LOG_LINES = 100_000
@@ -115,6 +115,7 @@ class LinuxSystemArtifactsProvider:
     macos_system: bool = True
     name = "linux-system-artifacts"
     collector_kind = "linux-system"
+    collection_version = "linux-system-v8"
     description = "Linux user, shell history, SSH, auth log, cron, and systemd triage artifacts"
     target_platform = "linux"
 

@@ -57,7 +57,7 @@ from .windows.browser.row_records import (
 )
 from .windows.common import open_sqlite_snapshot
 
-PARSER_VERSION = "macos-system-v8"
+PARSER_VERSION = "macos-system-v7"
 NATIVE_SCAN_LIMIT = 8 * 1024 * 1024
 MACOS_EPOCH = dt.datetime(2001, 1, 1, tzinfo=dt.timezone.utc)
 # WHY: evidence completeness: only the Shared folder is no home; a kept Guest home shows what the guest account did.
@@ -148,6 +148,7 @@ HIGH_VALUE_TCC_SERVICES = {
 class MacOsSystemArtifactsProvider:
     name = "macos-system-artifacts"
     collector_kind = "macos-system"
+    collection_version = "macos-system-v8"
     description = "macOS user, browser, quarantine, TCC privacy permission, and LaunchAgent triage artifacts"
     target_platform = "macos"
 

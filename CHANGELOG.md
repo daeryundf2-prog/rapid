@@ -17,6 +17,7 @@
 - Audit rows with missing trailing cells retain accounts when the object URL confirms the column positions.
 - Short rows with verified column positions help resolve ambiguous dates without using shifted account values.
 - CSV header detection keeps complete rows read before an oversized cell or line and reports the limit.
+- Resuming a case keeps the cached output of readers that only import shared helpers from the updated collectors.
 
 ## 0.2.2
 
