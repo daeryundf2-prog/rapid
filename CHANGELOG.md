@@ -3615,6 +3615,7 @@
 - Prefer the original photo path to its thumbnail in message exports.
 - Count a known SMS counterpart once without inferring a sender or recipient.
 - Compare equivalent date and timestamp columns before accepting a less precise mobile time.
+- Read chat rows by an unshadowed SQLite row number or order by primary key when unavailable.
 
 ### Added
 

@@ -24,3 +24,14 @@ class ChatTableTests(unittest.TestCase):
                 f"INSERT INTO {table} VALUES(NULL,'group','a','{table}',1700000000,1);"
                 for table in (first, "chat_logs_2024")))
             self.assertEqual([r["message_text"] for r in rows], [first, "chat_logs_2024"])
+
+    def test_without_rowid(self):
+        rows = self.read("CREATE TABLE chat_logs(message,timestamp);INSERT INTO chat_logs VALUES('one',1);"
+                         "CREATE TABLE messages(id INT PRIMARY KEY,text,timestamp) WITHOUT ROWID;INSERT INTO messages VALUES(1,'two',2);")
+        self.assertEqual([r["message_text"] for r in rows], ["one", "two"])
+        self.assertIsNone(rows[1]["source_rowid"])
+        self.assertEqual(rows[1]["message_id"], "1")
+
+    def test_shadow(self):
+        rows = self.read("CREATE TABLE chat_logs(rowid TEXT,message,send_at);INSERT INTO chat_logs VALUES('same','a',1),('same','b',2);")
+        self.assertEqual([r["source_rowid"] for r in rows], [1, 2])
