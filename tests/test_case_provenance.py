@@ -270,6 +270,7 @@ def test_distinct_downloads(tmp_path):
     assert len(run_timeline(root=tmp_path, artifacts_inputs=[path])["events"]) == 2
 
 
+from rapidtriage.core.case_db.bulk_import import recorded_event_timestamp
 from rapidtriage.core.case_db.review import load_review_target_match
 from tests.test_case_document_identity import _documents
 
@@ -299,6 +300,27 @@ def test_folded_substrings(tmp_path, word, term):
     assert db.search_case(case_id="A", sources=["documents"], keywords=[term])[
         "matches"
     ]
+
+
+@pytest.mark.parametrize("zone", ["UTC", "+09:00"])
+def test_file_day_precision(tmp_path, zone):
+    files = save(
+        tmp_path / "files",
+        {
+            "command": "files",
+            "candidates": [
+                {"path": "X", "fs_modified_at": "2025-03-05", "fs_timezone": zone}
+            ],
+        },
+    )
+    docs = save(
+        tmp_path / "docs",
+        {"command": "docs", "results": [{"path": "X", "matched_keywords": ["abc"]}]},
+    )
+    events = run_timeline(root=tmp_path, files_inputs=[files], docs_inputs=[docs])[
+        "events"
+    ]
+    assert [recorded_event_timestamp(event) for event in events] == ["2025-03-05"] * 2
 
 
 def indicators(root, rows, **options):

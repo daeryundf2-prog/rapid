@@ -131,7 +131,7 @@ def iter_file_events(
             # WHY: FAT stores the day of the last access only; midnight here is not a recorded time.
             date_only = is_date_only(raw)
             if file_times is not None and field in {"fs_modified_at", "modified_at"}:
-                file_times[path] = timestamp
+                file_times[path] = timestamp[:10] if date_only else timestamp
             listed.append(timestamp)
             yield {
                 "timestamp": timestamp,
@@ -174,9 +174,11 @@ def _document_deletion(path: str, deleted_files: Mapping[str, str] | None) -> di
     return {} if original is None else {"is_deleted": True, **({"original_path": original} if original else {})}
 
 
-def _zone_label(timestamp: str) -> str:
-    """Zone of a time ``iter_file_events`` put in ``file_times``: only a wall clock has no offset there."""
-    return "UTC" if _has_explicit_offset(timestamp) else UNDECLARED_WALL_CLOCK_TIMEZONE
+def _document_time(value: str) -> tuple[str, str, dict[str, str]]:
+    """Carry a recorded day through the timeline's midnight sort key."""
+    if is_date_only(value):
+        return f"{value}T00:00:00+00:00", "UTC", {"time_precision": "date"}
+    return value, "UTC" if _has_explicit_offset(value) else UNDECLARED_WALL_CLOCK_TIMEZONE, {}
 
 
 def extract_document_candidate_events(
@@ -195,17 +197,19 @@ def extract_document_candidate_events(
         if not path or not timestamp:
             continue
         deleted = _document_deletion(path, deleted_files)
+        timestamp, zone, precision = _document_time(timestamp)
         events.append(
             {
                 "timestamp": timestamp,
                 "timestamp_kind": "modified",
-                "timezone": _zone_label(timestamp),
+                "timezone": zone,
                 "source": "docs",
                 "event_type": "document-modified",
                 "path": path,
                 "input_file": str(input_path),
-                "summary": f"{'삭제된 ' if deleted else ''}문서 수정: {Path(path).name}",
+                "summary": f"{'삭제된 ' if deleted else ''}문서 수정{DATE_ONLY_NOTE if precision else ''}: {Path(path).name}",
                 "details": {
+                    **precision,
                     "kind": str(getattr(candidate, "kind", "")),
                     "size": getattr(candidate, "size", None),
                     **deleted,
@@ -240,17 +244,19 @@ def extract_docs_events(
         candidate = candidates_by_path.get(path, {})
         matched_keywords = [str(keyword) for keyword in result.get("matched_keywords", [])]
         kind = str(result.get("kind", candidate.get("kind", "")))
+        timestamp, zone, precision = _document_time(timestamp)
         events.append(
             {
                 "timestamp": timestamp,
                 "timestamp_kind": "modified",
-                "timezone": _zone_label(timestamp),
+                "timezone": zone,
                 "source": "docs",
                 "event_type": "document-keyword-hit",
                 "path": path,
                 "input_file": str(input_path),
-                "summary": build_document_summary(path, matched_keywords),
+                "summary": build_document_summary(path, matched_keywords) + (DATE_ONLY_NOTE if precision else ""),
                 "details": {
+                    **precision,
                     "kind": kind,
                     "matched_keywords": matched_keywords,
                     "preview": result.get("preview"),
