@@ -3600,6 +3600,7 @@
 - File CSV exports keep fractional seconds on file system, NTFS and acquisition copy times.
 - Saved date ranges cover the whole UTC end date and a start inside the last minute or second stays in place.
 - Matched documents retain extraction status and unindexed attachment warnings without changing result citations or previews.
+- Extension filters match canonically equivalent Unicode names while leaving original file paths untouched.
 
 ### Added
 
