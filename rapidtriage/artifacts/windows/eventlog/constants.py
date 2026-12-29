@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import re
 
+from ..._export_tables import TABLE_SUFFIXES
+
 EVENT_LOG_ROOT = ("Windows", "System32", "winevt", "Logs")
 PARSER_VERSION = "eventlog-normalized-v30"
 PROVIDER_NAME = "windows-eventlog"
-EVENT_EXPORT_SUFFIXES = {".xml", ".json", ".jsonl", ".ndjson", ".csv"}
+EVENT_EXPORT_SUFFIXES = {".xml", ".json", ".jsonl", ".ndjson", ".csv"} | TABLE_SUFFIXES
 ETL_SUFFIXES = {".etl"}
 EVENTLOG_SUFFIXES = EVENT_EXPORT_SUFFIXES | ETL_SUFFIXES | {".evtx", ".evt"}
 # WHY: MPLog-*.log is evidence of Defender scan/detection/exclusion activity, UTF-16LE on a real host.
@@ -42,7 +44,7 @@ ETL_IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 # walk hit ``CalendarEventColorPickerDropdownView.xml`` and friends), so an
 # ``.xml`` match on it alone is not enough to read the file as a log.
 EVENT_EXPORT_STRONG_HINTS = ("evtx", "hayabusa", "chainsaw", "winevt", "winlog")
-EVENT_EXPORT_HINTS = ("event", *EVENT_EXPORT_STRONG_HINTS)
+EVENT_EXPORT_HINTS = ("event", "이벤트", "イベント", *EVENT_EXPORT_STRONG_HINTS)
 #: 이벤트 내보내기인지 확인하려고 앞에서 읽어 보는 줄 수. 신원이 하나도 없으면 파일을 버린다.
 EVENT_EXPORT_IDENTITY_PROBE_ROWS = 20
 #: 이벤트 한 건이라면 적어도 하나는 있어야 하는 키(소문자·구분자 제거 기준).

@@ -102,14 +102,14 @@ class _Window:
         self.take(":")
 
 
-def find_event_list(path: Path) -> int:
+def find_event_list(path: Path, encoding: str = "utf-8-sig") -> int:
     """Check the whole document; the ordinal of the member holding its events (:data:`ROOT_ARRAY` for a root array).
 
     The member is chosen as ``payload.get("events") or payload.get("Events") or ...``
     does on the parsed document: the last value of a repeated name counts and an
     empty list is passed over. Raises :class:`NotStreamable` otherwise.
     """
-    with path.open("r", encoding="utf-8-sig") as handle:
+    with path.open("r", encoding=encoding) as handle:
         window = _Window(handle)
         if window.peek() == "[":
             for _ in window.items():
@@ -133,9 +133,9 @@ def find_event_list(path: Path) -> int:
         return found
 
 
-def iter_event_list(path: Path, position: int) -> Iterator[object]:
+def iter_event_list(path: Path, position: int, encoding: str = "utf-8-sig") -> Iterator[object]:
     """The elements of the list :func:`find_event_list` located, decoded one at a time."""
-    with path.open("r", encoding="utf-8-sig") as handle:
+    with path.open("r", encoding=encoding) as handle:
         window = _Window(handle)
         if position == ROOT_ARRAY:
             yield from window.items()
