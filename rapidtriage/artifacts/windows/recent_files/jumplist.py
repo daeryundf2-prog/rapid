@@ -171,7 +171,7 @@ def jump_list_metadata(
         # application_name_status 가 그 사실을 적는다 — 이름을 지어내지 않는다.
         **appid_resolution_fields(application_id_hash, appid_index),
         "ole_parse_status": "parsed" if ole_streams else "not-ole" if not is_ole else "no-streams",
-        **_unread_jumplist_fields(artifact_type, data, bool(ole_streams or destinations)),
+        **_unread_jumplist_fields(artifact_type, data, bool(ole_streams or destinations or (known_start and not incomplete))),
         "ole_stream_count": len(ole_streams),
         "ole_streams": stream_summaries,
         "ole_streams_truncated": stream_summaries_truncated,

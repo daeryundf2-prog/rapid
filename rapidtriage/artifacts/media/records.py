@@ -245,8 +245,6 @@ def _undecoded_image_fields(
     # WHY: evidence of another kind under a picture's name was read and is a signature mismatch, not a damaged picture.
     if decode_status == EMPTY_FILE_STATUS:
         fields["coverage_status"] = EMPTY_FILE_STATUS
-    elif not metadata_only and decode_status != "content-not-image":
-        fields.update(parser_error=True, error_type="media-image-unreadable", error=decode_reason, reason=REASON_CORRUPT)
     return "media-image" if metadata_only else "media-image-unreadable", fields
 
 
@@ -290,11 +288,11 @@ def _stored_tiff_size(structure: Mapping[str, object], details: Mapping[str, obj
     return {"width": width, "height": height, "dimension_source": "tiff-tags"}
 
 
-def _damaged_picture_fields(path: Path, details: Mapping[str, object]) -> dict[str, object]:
+def _damaged_picture_fields(path: Path, details: Mapping[str, object], *, broken_header: bool) -> dict[str, object]:
     """What names a picture that cannot be shown in the notes of the step; nothing for the copy of a deleted one.
 
     WHY: format: a placeholder of a few bytes and the ``._`` file that macOS writes beside a file (AppleDouble) are no pictures."""
-    if int(str(details["source_size"])) < _SMALLEST_PICTURE_BYTES or path.name.startswith("._") or is_deleted_copy(path):
+    if (int(str(details["source_size"])) < _SMALLEST_PICTURE_BYTES and not broken_header) or path.name.startswith("._") or is_deleted_copy(path):
         return {}
     text = (
         "사진 이름의 파일인데 내용이 사진이 아닙니다. 앞부분이 손상되었거나 다른 종류의 파일일 수 있습니다."
@@ -378,7 +376,8 @@ def build_image_record(
         )
         details.update(undecoded)
         if artifact_type == "media-image-unreadable":
-            details.update(_damaged_picture_fields(path, details))
+            broken = content_format in DECODABLE_IMAGE_FORMATS and not header_size and not header.get("width") and bool(decode_error)
+            details.update(_damaged_picture_fields(path, details, broken_header=broken))
     else:
         details.update(_decoded_image_fields(image, decoder))
         details.update(_stored_tiff_size(structure, details))
