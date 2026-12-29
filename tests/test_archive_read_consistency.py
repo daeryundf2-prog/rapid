@@ -1,10 +1,21 @@
 from pathlib import Path
+from urllib.parse import unquote
 from zipfile import ZipFile
 
 import pytest
 
-from rapidtriage.core.archive_entry import list_archive_entries
-from rapidtriage.core.source_reader import SourceReadError, parse_archived_source_request, run_source_read, run_source_search
+from rapidtriage.api.app.archive_entries import archive_entry_response
+from rapidtriage.core.archive_entry import (
+    list_archive_entries,
+    open_source,
+    resolve_archive_entry,
+)
+from rapidtriage.core.source_reader import (
+    SourceReadError,
+    parse_archived_source_request,
+    run_source_read,
+    run_source_search,
+)
 
 
 def test_listed_member_keeps_its_own_separator_and_index(tmp_path: Path) -> None:
@@ -42,3 +53,17 @@ def test_damaged_member_reports_incomplete_search(tmp_path: Path) -> None:
     result = run_source_search({"source": {"analysis_root": str(tmp_path)}}, "enc.zip::broken.txt", ["MINT"])
     assert result["summary"]["match_count"] == 1
     assert result["truncated"] and result["summary"]["warning"]
+
+
+def test_download_uses_listed_name_and_original_bytes(tmp_path: Path) -> None:
+    path = tmp_path / "legacy.zip"
+    stored = "보고서/정산.txt".encode("cp949")
+    with ZipFile(path, "w") as archive:
+        archive.writestr("Q" * len(stored), b"MINT")
+    path.write_bytes(path.read_bytes().replace(b"Q" * len(stored), stored))
+    [item] = list_archive_entries(path, offset=0, limit=1)["entries"]
+    entry = resolve_archive_entry(path, item["name"])
+    response = archive_entry_response(entry, None)
+    assert unquote(response.headers["content-disposition"]).endswith("''정산.txt")
+    with open_source(entry) as stream:
+        assert stream.read() == b"MINT"

@@ -3601,6 +3601,7 @@
 - Mobile exports preserve duplicate column values and flag conflicting nonblank values in source coverage.
 - ZIP source previews and searches read CP949 and Unicode text and report incomplete decoding.
 - Workbook search keeps readable sheets when other parts fail and identifies duplicate parts as unresolved.
+- ZIP downloads use the listed filename for CP949 members.
 
 ### Added
 

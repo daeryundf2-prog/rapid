@@ -91,6 +91,7 @@ class ArchiveEntry:
     compressed_size: int
     modified_at: str
     member_index: int | None = None
+    display_name: str = ""
 
     @property
     def entry_path(self) -> Path:
@@ -98,7 +99,7 @@ class ArchiveEntry:
 
     @property
     def name(self) -> str:
-        return PurePosixPath(self.entry_name).name
+        return PurePosixPath(self.display_name or self.entry_name).name
 
     @property
     def suffix(self) -> str:
@@ -208,6 +209,7 @@ def resolve_archive_entry(archive_path: Path, entry_name: str) -> ArchiveEntry:
         compressed_size=info.compress_size,
         modified_at=zip_datetime_iso(info),
         member_index=index,
+        display_name=zip_entry_name(info)[0],
     )
 
 
