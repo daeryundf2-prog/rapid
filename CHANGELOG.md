@@ -3636,6 +3636,7 @@
 - OCR queue and image review decode sidecars consistently, flag unreadable or empty text and try remaining candidates.
 - Translation language hints use the associated OCR and only an explicit English suffix sets the target.
 - Transcript replies pass tool and system turns to their question while wrapper times and titles stay with the message.
+- Long vector drawings in a PDF page are read as fast as before while their graphics state and operands reach the next stream.
 
 ### Added
 

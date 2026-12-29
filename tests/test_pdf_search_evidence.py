@@ -52,3 +52,26 @@ class EvidenceTests(unittest.TestCase):
         }))
         self.assertEqual(result.text.splitlines(), ["START", "END"])
         self.assertIn("참조 9", " ".join(result.warnings))
+
+    def test_long_drawing_keeps_state_and_operands_without_full_tokenizing(self):
+        from unittest.mock import patch
+
+        from rapidtriage.core.doc_text import pdf_text
+
+        class Font:
+            def __init__(self, name):
+                self.name = name
+
+            def decode(self, data):
+                return self.name + data.decode()
+
+        fonts = {b"F1": Font("1"), b"F2": Font("2")}
+        drawing = b"q\n" + b"10 20 m 30 40 l S\n" * 5000 + b"/Seal "
+        contents = [b"BT /F1 12 Tf (A) Tj ET ", drawing, b"Do BT /F2 9 Tf (B) Tj ET Q BT (C) Tj ET"]
+        seen = list(pdf_text._pdf_content_tokens([drawing]))
+        self.assertEqual(seen, [b"q", b"n", b"/Seal"])
+        text = pdf_text._pdf_content_text(contents, fonts, fonts[b"F1"], lambda name: name.decode())
+        with patch.object(pdf_text, "_PDF_TEXT_OR_STRING_MARKS", (b"",)):
+            whole = pdf_text._pdf_content_text(contents, fonts, fonts[b"F1"], lambda name: name.decode())
+        self.assertEqual(text, whole)
+        self.assertEqual("".join(text.split()), "1ASeal2B1C")

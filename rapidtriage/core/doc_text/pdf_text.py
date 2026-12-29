@@ -99,11 +99,20 @@ class _TextLayout:
 def _pdf_content_tokens(contents: Iterable[bytes | None]) -> Iterator[bytes]:
     """Tokens of the streams one page or form is divided into; None stands for a stream that cannot be read.
 
-    Operands may precede their operator in a different stream."""
+    Operands may precede their operator in a different stream. Long vector drawings without text are not tokenized
+    whole: only their graphics state operators and the operands left at their end reach the next stream."""
+    in_text = False
     for content in contents:
         if content is None:
+            in_text = True
             continue
         position = unclosed = 0
+        if not in_text and not any(mark in content for mark in _PDF_TEXT_OR_STRING_MARKS):
+            for match in _PDF_DRAWING_STATE_RE.finditer(content):
+                yield match.group(0)
+            position = _after_last_operator(content)
+            if position:
+                yield b"n"  # the drawing's own operators consumed the operands before them
         while match := _PDF_TOKEN_RE.search(content, position):
             token = match.group(0)
             position = match.end()
@@ -116,7 +125,34 @@ def _pdf_content_tokens(contents: Iterable[bytes | None]) -> Iterator[bytes]:
                     continue
                 token = content[start:end]
                 position = end
+            if token == b"BT":
+                in_text = True
+            elif token == b"ET":
+                in_text = False
             yield token
+
+
+# WHY: PDF content syntax: every text operator but the quotes holds a T, Do draws a form, and strings, dictionaries,
+# comments and inline images (BI) can hold bytes that look like operators.
+_PDF_TEXT_OR_STRING_MARKS = (b"T", b"(", b"<", b"%", b"'", b'"', b"Do", b"BI")
+_PDF_DRAWING_STATE_RE = re.compile(rb"[qQ](?<![^\s\]\d.].)(?![^\s\[/])", re.DOTALL)
+_PDF_DRAWING_OPERATOR_RE = re.compile(rb"(?<![^\s\]\d.])[A-Za-z][A-Za-z0-9*]*")
+
+
+def _after_last_operator(content: bytes) -> int:
+    """Offset behind the last operator of a drawing without strings, 0 when it holds operands only."""
+    end = len(content)
+    while end > 0:
+        start = max(0, end - 4096)
+        while start and content[start - 1 : start] not in (b" ", b"\n", b"\r", b"\t"):
+            start -= 1
+        last = None
+        for last in _PDF_DRAWING_OPERATOR_RE.finditer(content, start, end):
+            pass
+        if last is not None:
+            return last.end()
+        end = start
+    return 0
 
 
 def _pdf_content_text(contents: Iterable[bytes | None], fonts: Mapping[bytes, _PdfFont], default_font: _PdfFont,
