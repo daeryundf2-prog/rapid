@@ -81,3 +81,21 @@ class CollectionTests(unittest.TestCase):
             (profile["timeline_sample_count"], profile["time_parse_error_count"]),
             (50, 2),
         )
+
+    def test_request_line(self):
+        line = '{"time":"2025-01-02T01:00:00Z","request":"GET /a.php HTTP/1.1","status":200,"remote_addr":"192.0.2.1","remote_user":"u"}'
+        profile = parse_web_server_log_lines(
+            [line, 'request="GET /a.php HTTP/1.1" status=200']
+        )
+        self.assertEqual(profile["method_counts"], {"GET": 2})
+        self.assertEqual(profile["uri_samples"], ["/a.php"] * 2)
+        self.assertEqual(
+            self.matches(line, ["a.php"])["a.php"]["matched_request_count"], 1
+        )
+
+    def test_non_http(self):
+        lines = [
+            "time=2025-01-02T07:00:00Z user=u remote=192.0.2.8 status=connected",
+            '{"time":"2025-01-01T10:00:00Z","level":"info","msg":"server started"}',
+        ]
+        self.assertEqual(parse_web_server_log_lines(lines)["parsed_row_count"], 0)

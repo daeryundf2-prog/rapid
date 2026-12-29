@@ -205,24 +205,30 @@ def parse_json_web_log_line(line: str) -> dict[str, str] | None:
         return None
     if not isinstance(payload, dict):
         return None
-    uri = first_log_value(payload, "uri", "request_uri", "path", "url", "request")
-    method = first_log_value(payload, "method", "request_method", "http_method")
-    status = first_log_value(payload, "status", "status_code", "response_status")
-    timestamp = first_log_value(payload, "time", "timestamp", "@timestamp", "time_iso8601", "datetime")
-    remote = first_log_value(payload, "remote", "remote_addr", "client_ip", "source_ip", "ip")
-    user_agent = first_log_value(payload, "user_agent", "http_user_agent", "agent")
-    referer = first_log_value(payload, "referer", "http_referer", "referrer")
-    if not any((uri, method, status, timestamp, remote)):
+    return structured_request(payload, json_log="true")
+
+
+def structured_request(payload: Mapping[str, object], **metadata: str) -> dict[str, str] | None:
+    uri = first_log_value(payload, "uri", "request_uri", "path", "url", "cs_uri_stem")
+    method = first_log_value(payload, "method", "request_method", "http_method", "cs_method")
+    status = first_log_value(payload, "status", "status_code", "response_status", "sc_status")
+    request = first_log_value(payload, "request")
+    if match := re.fullmatch(r"(\S+)\s+(\S+)\s+HTTP/[0-9]+(?:\.[0-9]+)?", request):
+        method = method or match[1]
+        uri = uri or match[2]
+    elif request.startswith(("/", "http://", "https://", "*")):
+        uri = uri or request
+    if not (uri or method or re.fullmatch(r"[1-5][0-9]{2}", status)):
         return None
     return {
         "uri": uri,
         "method": method,
         "status": status,
-        "time": timestamp,
-        "remote": remote,
-        "user_agent": user_agent,
-        "referer": referer,
-        "json_log": "true",
+        "time": first_log_value(payload, "time", "ts", "timestamp", "@timestamp", "time_iso8601", "datetime"),
+        "remote": first_log_value(payload, "remote", "remote_addr", "client_ip", "source_ip", "src", "ip", "c_ip"),
+        "user_agent": first_log_value(payload, "user_agent", "http_user_agent", "ua", "agent"),
+        "referer": first_log_value(payload, "referer", "http_referer", "referrer"),
+        **metadata,
     }
 
 
@@ -252,28 +258,10 @@ def parse_key_value_web_log_line(line: str) -> dict[str, str] | None:
             pairs[key] = value
     if len(pairs) < 2:
         return None
-    uri = first_log_value(pairs, "uri", "request_uri", "path", "url", "request", "cs_uri_stem")
-    method = first_log_value(pairs, "method", "request_method", "http_method", "cs_method")
-    status = first_log_value(pairs, "status", "status_code", "response_status", "sc_status")
-    timestamp = first_log_value(pairs, "time", "ts", "timestamp", "datetime", "time_iso8601", "@timestamp")
-    remote = first_log_value(pairs, "remote", "remote_addr", "client_ip", "source_ip", "src", "ip", "c_ip")
-    user_agent = first_log_value(pairs, "user_agent", "ua", "agent", "http_user_agent")
-    referer = first_log_value(pairs, "referer", "referrer", "http_referer")
-    query = first_log_value(pairs, "query", "cs_uri_query")
-    if not any((uri, method, status, timestamp, remote)):
-        return None
-    return {
-        "uri": uri,
-        "method": method,
-        "status": status,
-        "time": timestamp,
-        "remote": remote,
-        "user_agent": user_agent,
-        "referer": referer,
-        "cs-uri-query": query,
-        "key_value_log": "true",
-        "raw_key_count": str(len(pairs)),
-    }
+    return structured_request(
+        pairs, key_value_log="true", raw_key_count=str(len(pairs)),
+        **{"cs-uri-query": first_log_value(pairs, "query", "cs_uri_query")},
+    )
 
 
 WEB_REQUEST_SUSPICIOUS_TOKENS = (
