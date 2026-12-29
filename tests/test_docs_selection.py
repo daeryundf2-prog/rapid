@@ -37,3 +37,20 @@ def test_limit_disclosed_only_when_listing_cut(tmp_path):
     summary = run_docs_search(tmp_path, [], limit=1, manifest={})["summary"]
     assert summary["candidate_listing_complete"] is False
     assert summary["candidate_listing_reason"] == "limit" and summary["candidate_limit"] == 1
+
+
+def test_html_documents_and_mail_join_inline_text_across_attributes_and_comments(tmp_path):
+    from rapidtriage.artifacts._markup import strip_html_tags
+    from rapidtriage.core.docs import extract_document_text
+
+    for fragment in ('MI<span title="A > B">NT</span>', "MI<a title='a > b'>NT</a>", "MI<!-- a > b -->NT"):
+        body = f"<p>{fragment}</p><p>TAIL &amp; more</p>"
+        assert " ".join(strip_html_tags(body).split()) == "MINT TAIL & more"
+        path = tmp_path / "doc.html"
+        path.write_text(body, encoding="utf-8")
+        assert extract_document_text(path, "html").text == "MINT TAIL & more"
+        mail = EmailMessage()
+        mail.set_content(body, subtype="html")
+        path = tmp_path / "doc.eml"
+        path.write_bytes(mail.as_bytes())
+        assert "MINT TAIL & more" in extract_document_text(path, "eml").text

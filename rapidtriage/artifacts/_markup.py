@@ -5,8 +5,6 @@ from __future__ import annotations
 import html
 import re
 
-# WHY: the HTML specification (13.2.5.6, tag open state) starts a tag only at a letter, "/", "!" or "?"; any other "<" is text.
-_HTML_TAG_RE = re.compile(r"<(?=[A-Za-z/!?])[^>]+>")
 _TAG_RE = re.compile(
     r"<!--(?:(?!<!--).)*?-->|<!doctype\b[^<>]*>|<\?xml\b[^<>]*>"
     r"|<(?P<close>/?)(?P<name>[A-Za-z][\w:.-]*)"
@@ -23,37 +21,32 @@ _LONE_TAGS = frozenset(
 _FLAG_ATTRIBUTES = frozenset({"allowfullscreen", "autoplay", "checked", "controls", "disabled", "hidden", "itemscope", "loop", "muted"})
 
 
-# WHY: format rule: a comment, a script and a style sheet are no text of the page (HTML specification, 13.1.6 and 4.2.6).
-_UNSHOWN_START = re.compile(r"<(?:(!--)|(script|style)\b)", re.IGNORECASE)
-_UNSHOWN_END = {
-    "!--": re.compile(r"-->"),
-    "script": re.compile(r"</script\b[^<>]*>", re.IGNORECASE),
-    "style": re.compile(r"</style\b[^<>]*>", re.IGNORECASE),
-}
-
-
-def _without_unshown(text: str) -> str:
-    """``text`` with a space for each comment, script and style element; one that never ends stays."""
-    kept: list[str] = []
-    position = search = 0
-    endless: set[str] = set()
-    while start := _UNSHOWN_START.search(text, search):
-        kind = (start[1] or start[2]).lower()
-        end = None if kind in endless else _UNSHOWN_END[kind].search(text, start.end())
-        if end is None:
-            endless.add(kind)
-            search = start.end()
-            continue
-        kept += (text[position : start.start()], " ")
-        position = search = end.end()
-    return "".join((*kept, text[position:]))
+_INLINE_TAGS = frozenset(
+    ["a", "abbr", "b", "bdi", "bdo", "big", "cite", "code", "del", "em", "font", "i", "ins", "kbd", "mark", "s", "small", "span", "strike", "strong", "sub", "sup", "u", "var", "wbr"]
+)
+_RAW_END = {name: re.compile(rf"</{name}\b[^<>]*>", re.IGNORECASE) for name in ("script", "style")}
 
 
 def strip_html_tags(text: str) -> str:
-    """The text a page of HTML shows: a space for each tag, and character references (``&#50504;``, ``&nbsp;``) read."""
-    text = _without_unshown(text)
-    last = text.rfind(">") + 1
-    return html.unescape(_HTML_TAG_RE.sub(" ", text[:last]) + text[last:])
+    """Visible HTML text. Comments and inline boundaries do not break a word."""
+    kept: list[str] = []
+    position = 0
+    endless: set[str] = set()
+    while tag := _TAG_RE.search(text, position):
+        kept.append(text[position:tag.start()])
+        position = tag.end()
+        name = (tag["name"] or "").lower()
+        if name in _INLINE_TAGS or tag[0].startswith("<!--"):
+            continue
+        if name in _RAW_END and not tag["close"] and not tag["empty"] and name not in endless:
+            end = _RAW_END[name].search(text, position)
+            if end is None:
+                endless.add(name)
+            else:
+                position = end.end()
+        kept.append(" ")
+    kept.append(text[position:])
+    return html.unescape("".join(kept))
 
 
 def strip_certain_tags(text: str) -> tuple[str, bool]:

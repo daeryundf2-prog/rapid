@@ -9,6 +9,7 @@ from collections.abc import Collection, Iterator, Mapping, Sequence
 from email.message import EmailMessage
 from pathlib import Path
 
+from ...artifacts._markup import strip_html_tags
 from ...artifacts._mbox import MboxReader
 from .. import collection_index
 from ..doc_text import decode_text_bytes, read_document_bytes
@@ -172,19 +173,12 @@ def _without_elements(text: str, opening: re.Pattern[str], closing: re.Pattern[s
     return "".join((*kept, text[position:]))
 
 
-_INLINE_TAG = re.compile(
-    r"</?(?:a|abbr|b|bdi|bdo|big|cite|code|del|em|font|i|ins|kbd|mark|s|small|span|strike|strong|sub|sup|u|var|wbr)(?=[\s/>])",
-    re.IGNORECASE,
-)
-
-
 def _strip_markup(text: str, *, html_inline: bool = False) -> str:
+    if html_inline:
+        return " ".join(strip_html_tags(text).split())
     text = _without_elements(text, *_SCRIPT)
     text = _without_elements(text, *_STYLE)
     # WHY: the HTML specification (13.2.5.6, tag open state) starts a tag only at a letter, "/", "!" or "?"; any other "<" is text.
     last = text.rfind(">") + 1
-    def separator(tag: re.Match[str]) -> str:
-        return "" if html_inline and _INLINE_TAG.match(tag.group()) else " "
-
-    text = re.sub(r"<(?=[A-Za-z/!?])[^>]+>", separator, text[:last]) + text[last:]
+    text = re.sub(r"<(?=[A-Za-z/!?])[^>]+>", " ", text[:last]) + text[last:]
     return re.sub(r"\s+", " ", html.unescape(text)).strip()
