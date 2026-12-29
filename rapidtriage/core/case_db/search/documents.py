@@ -88,7 +88,7 @@ def index_spellings(term: str) -> list[str]:
 
 
 def _needs_scan(forms: list[str]) -> bool:
-    return len(forms) >= MAX_INDEX_SPELLINGS or len(normalize_nfc(forms[0].strip())) < 3
+    return len(forms) >= MAX_INDEX_SPELLINGS or any(len(normalize_nfc(form.strip())) < 3 for form in forms)
 
 
 def document_substring_scan_capped(connection: sqlite3.Connection, case_id: str, keywords: list[str]) -> bool:
