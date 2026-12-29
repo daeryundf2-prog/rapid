@@ -120,8 +120,8 @@ class FieldZoneTests(unittest.TestCase):
             for field in fields
             if (field.timezone in LOCAL_TIMEZONE_LABELS or not field.timezone) and re.fullmatch(r"\w+", field.path)
         }
-        # WHY: ``timestamp`` and ``sent_at`` take the row's own label, because other types keep UTC timestamps under these keys.
-        self.assertLessEqual(declared - {"timestamp", "sent_at"}, listed)
+        # WHY: these take the row's own label (``received_at_timezone``), because other types keep UTC timestamps under the same keys.
+        self.assertLessEqual(declared - {"timestamp", "sent_at", "received_at", "end_time"}, listed)
 
 
 class SearchIndexZoneTests(unittest.TestCase):

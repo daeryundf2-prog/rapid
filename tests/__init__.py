@@ -6,6 +6,9 @@ import sys
 
 # WHY: E01 extraction tests compare copied evidence files; on-demand trees are opted into by the tests that cover them.
 os.environ.setdefault("RAPIDTRIAGE_E01_MATERIALIZE", "full")
+# WHY: extraction leaves 20 GB of the drive free and takes no evidence out of an image below that; the synthetic images need
+# a few MB, and the tests of the reserve set it themselves.
+os.environ.setdefault("RAPIDTRIAGE_NATIVE_MIN_FREE_GB", "0")
 
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 

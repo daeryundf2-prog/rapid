@@ -57,6 +57,12 @@ def export_of(row: RowView) -> str:
     return f"{row.kind}|{row.text('mobile_acquisition_root', 'cloud_export_root')}"
 
 
+def outgoing_direction(direction: str) -> bool | None:
+    words = set(_DIRECTION_WORD.findall(direction.lower()))
+    outgoing, incoming = bool(words & OUTGOING_WORDS), bool(words & INCOMING_WORDS)
+    return outgoing if outgoing != incoming else None
+
+
 def counterpart(row: RowView) -> str:
     """The other side of a call or message: the sender of an incoming one, the recipient of an outgoing one.
 
@@ -69,11 +75,7 @@ def counterpart(row: RowView) -> str:
         return stated or sender or recipient
     outgoing = as_bool(row.get("from_me", "is_from_me", "key_from_me"))
     if outgoing is None:
-        words = set(_DIRECTION_WORD.findall(row.text("direction").lower()))
-        if words & OUTGOING_WORDS and not words & INCOMING_WORDS:
-            outgoing = True
-        elif words & INCOMING_WORDS and not words & OUTGOING_WORDS:
-            outgoing = False
+        outgoing = outgoing_direction(row.text("direction"))
     if outgoing is None:
         return ""
     return recipient if outgoing else sender

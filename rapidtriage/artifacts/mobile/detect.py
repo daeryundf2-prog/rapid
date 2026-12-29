@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
+from functools import lru_cache
 from pathlib import Path
 
 from ...core.report_grade import as_list, as_mapping
-from .._export_columns import ExportFields, export_fields
+from .._export_columns import ExportFields, column
 from .._shared import normalize_key, optional_text
 from .constants import (
     ACCOUNT_KEYS,
@@ -35,6 +37,7 @@ from .helpers import (
     is_email_address,
     is_phone_number,
     is_whatsapp_jid,
+    message_direction,
     mobile_artifact_goal,
     normalize_keys,
 )
@@ -64,12 +67,36 @@ def _may_be_phone_number(value: object) -> bool:
     return not text or sum(char.isdigit() for char in text) >= 3
 
 
+_SOURCE_KINDS = (
+    ("message", ("sms", "mms", "imessage"), ("문자", "메시지", "메세지", "메신저", "대화", "채팅", "카톡", "카카오톡")),
+    ("call", ("call",), ("통화",)),
+    ("contact", ("contact", "addressbook"), ("연락처", "주소록", "전화번호부")),
+    ("mail", ("mail", "email"), ("메일", "편지함")),
+    ("calendar", ("calendar",), ("일정", "캘린더")),
+)
+
+
+@lru_cache(maxsize=256)
+def _source_kind(hint: Path) -> str:
+    """The one kind of record that the file name states, else the path; "" when they name none or several."""
+    for place in (Path(hint.name), hint):
+        words, text = _hint_words(place), unicodedata.normalize("NFC", str(place))
+        kinds = [kind for kind, tokens, spellings in _SOURCE_KINDS if _hint_has(words, tokens) or any(word in text for word in spellings)]
+        if kinds:
+            return kinds[0] if len(kinds) == 1 else ""
+    return ""
+
+
 def classify_export(row: Mapping[str, object], hint: Path) -> tuple[str, dict[str, object]]:
-    fields = normalize_keys(row)
+    source = _source_kind(hint)
+    headings = {column(key) for key in row}
+    dated = headings & {"startdate", "starttime"} and headings & {"subject", "title"}
+    booked = headings & {"transactiontime", "accountnumber"} and headings & {"deposit", "withdrawal", "balance", "amount"}
+    fields = normalize_keys(row, english=bool(dated or booked) or source in {"mail", "calendar"}, source=source)
     kind = detect_artifact_type(fields, hint)
     if not kind and not isinstance(fields, ExportFields):
         # WHY: an established English schema decides row identity before any additional export spellings.
-        fields = export_fields(row, english=True)
+        fields = normalize_keys(row, english=True, source=source)
         kind = detect_artifact_type(fields, hint)
     return kind, fields
 
@@ -83,8 +110,9 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
 
     if row.get(normalize_key(EXPORT_SECTION_KEY)) == ACCOUNT_SECTION:
         return "mobile-account"
-    if isinstance(row, ExportFields) and row.family:
-        return "" if row.family == "event" else f"mobile-{row.family}"
+    family = row.family if isinstance(row, ExportFields) else ""
+    if family and family not in {"media", "call"}:
+        return "" if family == "event" else f"mobile-{family}"
     words = _hint_words(path)
     keys = set(row)
     # WHY: format: a JSON log names every field of its schema on every line; a null party, conversation or URL is no evidence
@@ -92,7 +120,8 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     filled = keys if path.suffix.lower() == ".csv" else {key for key, value in row.items() if value is not None}
     # WHY: format: a table export writes an empty cell for what a record does not have, so an empty URL is no visit.
     stated = {key for key, value in row.items() if value is not None and (not isinstance(value, str) or value.strip())}
-    parties = filled if stated.intersection(MESSAGE_KEYS) else stated
+    has_content = stated.intersection(MESSAGE_KEYS) or ("messageid" in stated and stated.intersection(MEDIA_REFERENCE_KEYS))
+    parties = filled if has_content else stated
     chat_context = parties.intersection(CHAT_KEYS) or _hint_has(words, ("sms", "message", "chat", "conversation", "imessage", "whatsapp"))
     if chat_context and (
         (row.get("type") == "service" and row.get("action") and row.get("id") not in (None, ""))
@@ -114,8 +143,9 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
         or {"app", "usage"} <= words
     ):
         return "mobile-screen-time"
-    if keys.intersection(APP_KEYS) and (
-        keys.intersection({"package", "packagename", "bundleid", "bundleidentifier"})
+    named_contact = stated.intersection(CONTACT_NAME_KEYS) and stated.intersection(CONTACT_PHONES + CONTACT_EMAILS)
+    if stated.intersection(APP_KEYS) and not (named_contact and "userid" in stated) and (
+        stated.intersection({"package", "packagename", "bundleid", "bundleidentifier"})
         or _hint_has(words, ("app", "application", "installed"))
     ):
         return "mobile-app"
@@ -145,13 +175,18 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
         return "mobile-location"
     if keys.intersection(HEALTH_KEYS) and _hint_has(words, ("health", "fitness", "steps", "workout", "activity", "sleep")):
         return "mobile-health"
-    if named.intersection({"mediapath", "mediafilename"}) and not filled.intersection({"calltype", "answered", "missed"}):
-        return "mobile-media"
-    if stated.intersection(CALL_KEYS):
-        return "mobile-call"
-    # WHY: A contact export can be nested inside the account or call evidence.
     filename = _hint_words(Path(path.name))
-    listed_contacts = _hint_has(filename if _hint_has(filename, ("contact", "call")) else words, ("contact",))
+    listed_contacts = _hint_has(filename if _hint_has(filename, ("contact", "call")) else words, ("contact", "addressbook"))
+    if stated.intersection({"mediapath", "mediafilename"}):
+        number = stated.intersection({"number", "phone", "phonenumber", "mobilephone", "remotephone"})
+        if listed_contacts and named_contact:
+            return "mobile-contact"
+        call = stated.intersection({"calltype", "answered", "missed", "callduration", "calltime"})
+        if call or (number and (_source_kind(path) == "call" or _hint_has(words, ("call",)) or message_direction(row) or row.get("type") in ("missed", "rejected"))):
+            return "mobile-call"
+        return "mobile-media"
+    if family == "call" or stated.intersection(CALL_KEYS):
+        return "mobile-call"
     # WHY: format: a call log leaves the duration of a call without an answer empty; only a contact list has empty call columns.
     if keys.intersection(CALL_KEYS) and not listed_contacts and (
         _hint_has(words, ("call",)) or stated.intersection(TIMESTAMP_KEYS) or not stated.intersection(CONTACT_NAME_KEYS)
@@ -162,12 +197,13 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     if not listed_contacts and _hint_has(words, ("account", "profile", "owner", "identity")) and filled.intersection({"accountid", "userid", "profileid"}):
         return "mobile-account"
     if keys.intersection(CONTACT_IDENTIFIERS):
-        return "mobile-contact"
+        # WHY: evidence: beside a media column, an address without a name is the account of a record whose file is gone.
+        return "mobile-media" if named.intersection({"mediapath", "mediafilename"}) and not person else "mobile-contact"
     if _hint_has(words, ("call",)) and any(key in keys for key in ("phone", "phonenumber", "number", "date", "timestamp")):
         return "mobile-call"
     if keys.intersection(ACCOUNT_KEYS) and _hint_has(words, ("account", "profile", "user", "owner", "identity")):
         return "mobile-account"
-    if keys.intersection(MEDIA_KEYS) and (
+    if stated.intersection(MEDIA_KEYS) and (
         listed.intersection({"mediapath", "mediafilename", "attachment", "mime", "mimetype"})
         or _hint_has(words, ("media", "photo", "image", "video", "camera", "dcim"))
     ):
@@ -223,6 +259,13 @@ _FOREIGN_KEY_STARTS = ("attachment", "forward", "media", "thumbnail")
 def _service_in(text: str) -> str:
     lowered = text.lower()
     return next((service for service, pattern in _CHAT_ALIAS_PATTERNS if pattern.search(lowered)), "")
+
+
+def contact_service(row: Mapping[str, object], path: Path) -> str:
+    for key in _SERVICE_FIELDS:
+        if declared := optional_text(row.get(key)).strip():
+            return _service_in(declared) or declared
+    return _service_in(str(path))
 
 
 def detect_chat_service(row: Mapping[str, object], path: Path) -> str:

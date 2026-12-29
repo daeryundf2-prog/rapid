@@ -159,3 +159,20 @@ class MobileSourceTests(unittest.TestCase):
         ):
             with self.subTest(fields=fields):
                 self.assertEqual(mobile("messages.json", [{"sender": "a", "body": "hi", **fields}])[0].details["timestamp"], expected)
+
+    def test_contact_account_requires_service_provenance(self):
+        for path, service, count in (
+            ("export.json", "KakaoTalk", 0), ("export.json", "Signal", 0), ("export.json", "", 0),
+            ("Telegram/result.json", "other", 0), ("export.json", "Telegram", 1), ("Telegram/result.json", "", 1),
+        ):
+            with self.subTest(path=path, service=service):
+                rows = mobile(path, [
+                    dict(name="A", phone="555-0100", user_id=7, service=service),
+                    {"from": "B", "from_id": "user7", "text": "body", "service": "Telegram"},
+                ])
+                summary = rows[-1].details
+                view = summary["unified_contact_call_sms_view"]
+                index = next(i for i, actor in enumerate(view) if actor["actor"] == "Telegram:user7")
+                self.assertEqual(view[index]["contact_record_count"], count)
+                self.assertEqual(view[index]["phones"], ["555-0100"] if count else [])
+                self.assertEqual(summary["mobile_actor_citation_manifest"]["actor_entries"][index]["linked_contact_count"], count)

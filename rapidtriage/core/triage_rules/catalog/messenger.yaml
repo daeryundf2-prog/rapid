@@ -31,10 +31,7 @@ families:
     label: 발화자
   - key: recipient
     semantic: person_recipient
-    label: 상대
-    aliases:
-    - participants
-    - counterpart
+    label: 받는 사람
   - key: direction
     label: 방향
     width: 70
@@ -79,7 +76,23 @@ families:
     aliases:
     - status
     width: 90
+  report_columns:
+  - {key: received_at, label: 받은 시각, format: time}
+  - {key: counterpart, label: 상대 번호}
+  - {key: counterpart_name, label: 상대 이름}
+  - {key: listed_phone, label: 표에 적힌 전화번호}
   aux_columns:
+  - key: sender_phone
+    label: 발신 번호
+    semantic: person_sender
+  - key: recipient_phone
+    label: 수신 번호
+    semantic: person_recipient
+  - key: participants
+    label: 참여자
+    aliases:
+    - counterpart
+    semantic: person
   - key: message_id
     label: 메시지 ID
     format: mono

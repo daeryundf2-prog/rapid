@@ -1,5 +1,5 @@
 {
- "version": "a08f39ceb447d23e",
+ "version": "369190f4c2eaf9d8",
  "families": [
   {
    "id": "sam-account",
@@ -9130,6 +9130,51 @@
      ]
     }
    ],
+   "report_columns": [
+    {
+     "key": "timestamp",
+     "label": "기록 시각",
+     "format": "time"
+    },
+    {
+     "key": "media_path",
+     "label": "미디어 경로",
+     "format": "path"
+    },
+    {
+     "key": "file_name",
+     "label": "파일 이름"
+    },
+    {
+     "key": "mime_type",
+     "label": "미디어 형식"
+    },
+    {
+     "key": "duration",
+     "label": "재생 시간"
+    },
+    {
+     "key": "contact_name",
+     "label": "상대"
+    },
+    {
+     "key": "phone_number",
+     "label": "전화번호"
+    },
+    {
+     "key": "sender",
+     "label": "보낸 사람"
+    },
+    {
+     "key": "recipient",
+     "label": "받는 사람"
+    },
+    {
+     "key": "received_at",
+     "label": "받은 시각",
+     "format": "time"
+    }
+   ],
    "aux_columns": [
     {
      "key": "perceptual_hash",
@@ -9749,11 +9794,7 @@
     {
      "key": "recipient",
      "semantic": "person_recipient",
-     "label": "상대",
-     "aliases": [
-      "participants",
-      "counterpart"
-     ]
+     "label": "받는 사람"
     },
     {
      "key": "direction",
@@ -9815,7 +9856,44 @@
      "width": 90
     }
    ],
+   "report_columns": [
+    {
+     "key": "received_at",
+     "label": "받은 시각",
+     "format": "time"
+    },
+    {
+     "key": "counterpart",
+     "label": "상대 번호"
+    },
+    {
+     "key": "counterpart_name",
+     "label": "상대 이름"
+    },
+    {
+     "key": "listed_phone",
+     "label": "표에 적힌 전화번호"
+    }
+   ],
    "aux_columns": [
+    {
+     "key": "sender_phone",
+     "label": "발신 번호",
+     "semantic": "person_sender"
+    },
+    {
+     "key": "recipient_phone",
+     "label": "수신 번호",
+     "semantic": "person_recipient"
+    },
+    {
+     "key": "participants",
+     "label": "참여자",
+     "aliases": [
+      "counterpart"
+     ],
+     "semantic": "person"
+    },
     {
      "key": "message_id",
      "label": "메시지 ID",
@@ -10773,6 +10851,169 @@
     {
      "key": "deleted_state",
      "label": "삭제 여부"
+    }
+   ],
+   "report_columns": [
+    {
+     "key": "phone_number",
+     "label": "전화번호"
+    },
+    {
+     "key": "email",
+     "label": "이메일"
+    },
+    {
+     "key": "organization",
+     "label": "소속"
+    },
+    {
+     "key": "sender",
+     "label": "보낸 사람"
+    },
+    {
+     "key": "sender_phone",
+     "label": "발신 번호"
+    },
+    {
+     "key": "recipient",
+     "label": "받는 사람"
+    },
+    {
+     "key": "recipient_phone",
+     "label": "수신 번호"
+    },
+    {
+     "key": "cc",
+     "label": "참조"
+    },
+    {
+     "key": "bcc",
+     "label": "숨은 참조"
+    },
+    {
+     "key": "body",
+     "label": "본문"
+    },
+    {
+     "key": "attachment_name",
+     "label": "첨부"
+    },
+    {
+     "key": "received_at",
+     "label": "받은 시각",
+     "format": "time"
+    },
+    {
+     "key": "bank",
+     "label": "은행"
+    },
+    {
+     "key": "holder",
+     "label": "예금주"
+    },
+    {
+     "key": "account_number",
+     "label": "계좌번호"
+    },
+    {
+     "key": "deposit",
+     "label": "입금액"
+    },
+    {
+     "key": "withdrawal",
+     "label": "출금액"
+    },
+    {
+     "key": "amount",
+     "label": "거래 금액"
+    },
+    {
+     "key": "transaction_type",
+     "label": "거래 구분"
+    },
+    {
+     "key": "counterparty",
+     "label": "거래 상대"
+    },
+    {
+     "key": "counterparty_account",
+     "label": "상대 계좌번호"
+    },
+    {
+     "key": "memo",
+     "label": "적요·메모"
+    },
+    {
+     "key": "balance",
+     "label": "잔액"
+    },
+    {
+     "key": "end_time",
+     "label": "종료 시각",
+     "format": "time"
+    },
+    {
+     "key": "location",
+     "label": "장소"
+    },
+    {
+     "key": "organizer",
+     "label": "주최자"
+    },
+    {
+     "key": "attendees",
+     "label": "참석자"
+    },
+    {
+     "key": "description",
+     "label": "설명"
+    },
+    {
+     "key": "location_label",
+     "label": "위치"
+    },
+    {
+     "key": "account_name",
+     "label": "계정 이름"
+    },
+    {
+     "key": "account_identifier",
+     "label": "계정 식별자"
+    },
+    {
+     "key": "file_name",
+     "label": "파일 이름"
+    },
+    {
+     "key": "file_path",
+     "label": "파일 경로",
+     "format": "path"
+    },
+    {
+     "key": "metric_type",
+     "label": "측정 항목"
+    },
+    {
+     "key": "metric_value",
+     "label": "측정값"
+    },
+    {
+     "key": "unit",
+     "label": "단위"
+    },
+    {
+     "key": "screen_event",
+     "label": "사용 기록"
+    },
+    {
+     "key": "installed_at",
+     "label": "설치 시각",
+     "format": "time"
+    },
+    {
+     "key": "media_path",
+     "label": "녹음·미디어 파일",
+     "format": "path"
     }
    ],
    "aux_columns": [

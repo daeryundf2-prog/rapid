@@ -67,8 +67,9 @@ from ..core.source_reader.sqlite_tables import sqlite_table_rowid_name
 from ..core.submission import compute_hashes
 from ._shared import JSON_READ_ERRORS, read_numbers
 from ._walk import iter_evidence_paths
+from ._written_time import DATE_ONLY_STATUS, ZONE_UNRECORDED, read_time
 
-PARSER_VERSION = "kakaotalk-windows-messages-v5"
+PARSER_VERSION = "kakaotalk-windows-messages-v6"
 PROVIDER_NAME = "kakaotalk-windows-correlation"
 SQLITE_HEADER = b"SQLite format 3\x00"
 PAGE_SIZE = 4096
@@ -125,7 +126,10 @@ REASON_TEXTS = {
     "row-budget": "메시지 행 상한 도달",
 }
 TABLE_HINTS = ("chatlogs", "chat_logs", "chatlog", "messages", "message")
-REPEATING_TABLE = re.compile(r"bak|backup|copy|draft|search|fts|room|notice")
+COPY_TABLE = re.compile(r"bak|backup|copy|pinned|starred|bookmark")
+SUMMARY_TABLE = re.compile(r"draft|search|fts|notice|rooms?$")
+MESSAGE_IDENTITY = ("chat", "id", "author", "time", "text")
+MESSAGE_CONTENT = ("chat", "author", "text")
 COLUMN_HINTS: dict[str, tuple[str, ...]] = {
     "id": ("logid", "log_id", "msgid", "msg_id", "id", "_id"),
     "chat": ("chatid", "chat_id", "roomid", "room_id"),
@@ -458,32 +462,32 @@ def pick_column(columns: Sequence[str], role: str) -> str:
 
 
 def message_tables(connection: sqlite3.Connection):
-    """``(table, columns, certain)`` of each table that can hold chat text, the chat logs first; no columns when they are unreadable.
-
-    ``certain`` is false for a table that neither has the name of a chat log or of one of its parts nor names message,
-    chat and author, and for a copy, draft, room or notice table: it repeats text of the chat log when there is one.
-    """
+    """Read logs and shards first, then identified copies, then a fallback only when no messages were found."""
     tables = [str(row[0]) for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
     ranked = sorted(
         tables,
         key=lambda name: next((index for index, hint in enumerate(TABLE_HINTS) if hint == name.lower()), len(TABLE_HINTS)),
     )
+    copies = []
     others = []
     for table in ranked:
         try:
             columns = [str(row[1]) for row in connection.execute(f"PRAGMA table_info({quote(table)})")]
         except sqlite3.DatabaseError:
-            yield table, [], True
+            yield table, [], "log"
             continue
         if not pick_column(columns, "text") or not (pick_column(columns, "time") or pick_column(columns, "author")):
             continue
         name = table.lower()
         known = any(re.fullmatch(rf"{hint}(?:[_-]?\d+)*", name) for hint in TABLE_HINTS)
         identified = all(pick_column(columns, role) for role in ("id", "chat", "author", "time"))
-        if known or (identified and not REPEATING_TABLE.search(name)):
-            yield table, columns, True
+        if identified and COPY_TABLE.search(name):
+            copies.append((table, columns, "copy"))
+        elif known or (identified and (not SUMMARY_TABLE.search(name) or pick_column(columns, "id").lower() not in {"id", "_id"})):
+            yield table, columns, "log"
         else:
-            others.append((table, columns, False))
+            others.append((table, columns, "fallback"))
+    yield from copies
     yield from others
 
 
@@ -517,15 +521,28 @@ def epoch_to_iso(value: object) -> str:
         return ""
 
 
+def _identity(message: Mapping[str, object], keys: Sequence[str]) -> tuple[str, ...]:
+    values = tuple(str(message.get(key)) for key in keys)
+    return values if all(message.get(key) not in (None, "", b"") for key in keys) else ()
+
+
 def read_chat_messages(sqlite_path: Path, *, remaining_rows: int) -> tuple[list[dict[str, object]], bool]:
     connection = sqlite3.connect(f"{sqlite_path.resolve().as_uri()}?mode=ro&immutable=1", uri=True)
     try:
         messages: list[dict[str, object]] = []
         damage: sqlite3.DatabaseError | None = None
         unread = False
-        for table, columns, certain in message_tables(connection):
-            if messages and not certain:
+        originals: dict[tuple[str, ...], list[dict[str, object]]] = {}
+        indexed = 0
+        for table, columns, role in message_tables(connection):
+            if messages and role == "fallback":
                 break
+            if role == "copy":
+                for original in messages[indexed:]:
+                    for keys in (MESSAGE_IDENTITY, MESSAGE_CONTENT):
+                        if identity := _identity(original, keys):
+                            originals.setdefault(identity, []).append(original)
+                indexed = len(messages)
             if not columns:
                 unread = True
                 continue
@@ -542,13 +559,30 @@ def read_chat_messages(sqlite_path: Path, *, remaining_rows: int) -> tuple[list[
                 fields = ", ".join(quote(c) for c in selected)
                 ordering = " ORDER BY " + ", ".join(quote(c) for c in order) if order else ""
                 sql = f"SELECT {rowid or 'NULL'}, {fields} FROM {quote(table)}{ordering} LIMIT ?"
-                for values in connection.execute(sql, (max(remaining_rows - len(messages), 0) + 1,)):
-                    if len(messages) >= remaining_rows:
+                limit = remaining_rows if role == "copy" else remaining_rows - len(messages)
+                for index, values in enumerate(connection.execute(sql, (max(limit, 0) + 1,))):
+                    if index >= limit:
                         return messages, True
                     record = dict(zip(selected, values[1:], strict=True))
                     fields_by_role = {role: record.get(column) for role, column in mapping.items() if column}
-                    if mapping["deleted"].lower() in {"deletedat", "deleted_at"} and epoch_to_iso(fields_by_role.get("deleted")):
-                        fields_by_role["deleted"] = True
+                    if mapping["deleted"].lower() in {"deletedat", "deleted_at"}:
+                        value = fields_by_role.get("deleted")
+                        if epoch_to_iso(value) or (isinstance(value, str) and read_time(value.strip())[1] in {ZONE_UNRECORDED, DATE_ONLY_STATUS}):
+                            fields_by_role["deleted_at_raw"] = value
+                            fields_by_role["deleted"] = True
+                    if role == "copy":
+                        found = originals.get(_identity(fields_by_role, MESSAGE_IDENTITY))
+                        if not found and mapping["id"].lower() in {"id", "_id"}:
+                            # WHY: schema: a list of bookmarks can number and date its own entries; what it repeats is then known by its content.
+                            found = originals.get(_identity(fields_by_role, MESSAGE_CONTENT))
+                        original = found[0] if found and len(found) == 1 else None
+                        if original and all(fields_by_role.get(key) in (None, original.get(key)) for key in ("type", "deleted", "attachment")):
+                            sources = original.setdefault("copy_sources", [])
+                            if isinstance(sources, list):
+                                sources.append({"source_table": table, "source_rowid": values[0]})
+                            continue
+                    if len(messages) >= remaining_rows:
+                        return messages, True
                     messages.append({"table": table, **fields_by_role, "rowid": values[0]})
             except sqlite3.DatabaseError as exc:
                 damage = exc
@@ -784,8 +818,10 @@ def message_details(
         "attachment_total": len(items),
         "attachments_truncated": len(attachments) < len(items),
         "deleted_state": deleted_state(message, message_type),
+        **({"deleted_at_raw": message["deleted_at_raw"]} if "deleted_at_raw" in message else {}),
         "source_table": str(message.get("table") or ""),
         "source_rowid": message.get("rowid"),
+        **({"copy_sources": message["copy_sources"]} if message.get("copy_sources") else {}),
         "source_path": str(result.path.resolve()),
         "source_sha256": source_sha256,
         "source_offset": None,

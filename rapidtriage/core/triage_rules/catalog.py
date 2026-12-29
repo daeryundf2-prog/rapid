@@ -254,6 +254,7 @@ def parse_catalog(files: list[tuple[str, bytes]]) -> Catalog:
                 raise _fail(name, f"계열 {family_id}에 label이 없습니다")
             _check_columns(name, family_id, family.get("core_columns"), "core_columns")
             _check_columns(name, family_id, family.get("aux_columns") or [], "aux_columns")
+            _check_columns(name, family_id, family.get("report_columns") or [], "report_columns")
             family_ids.add(family_id)
             families.append(dict(family))
         for rule in document.get("rules") or []:

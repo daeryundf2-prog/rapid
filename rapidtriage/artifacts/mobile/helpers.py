@@ -94,11 +94,11 @@ def _mobile_matrix_status(observed: bool) -> str:
     return "supported-not-observed"
 
 
-def normalize_keys(row: Mapping[str, object]) -> dict[str, object]:
+def normalize_keys(row: Mapping[str, object], *, english: bool = False, source: str = "") -> dict[str, object]:
     # WHY: evidence: a record can hold two columns that read as one (``Time Stamp`` and ``timestamp``); both values stay.
     if len({normalize_key(key) for key in row}) < len(row):
         row = distinct_columns(row)
-    return export_fields(row)
+    return export_fields(row, english=english, source=source)
 
 
 def classify_kakaotalk_export_attachment(media_reference: str, attachment_name: str, message_type: str) -> str:

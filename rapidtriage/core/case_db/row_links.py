@@ -92,13 +92,18 @@ def _artifact_keys(row: sqlite3.Row) -> list[object]:
     whole_row = data.get("indexed_row_sha256") or stable_payload_sha256(data)
     # WHY: imports of older versions stored only the varying evidence values of a row, not those its type shares.
     keys = [[*named, whole_row], [*named, _without_engine_provenance({"details": details})], [*named, data.get("details")]]
-    if row["parser_name"] == "mobile-export":
-        hashes, index, raw = details.get("source_hashes"), details.get("source_index"), details.get("raw")
-        if isinstance(hashes, Mapping) and hashes.get("sha256") and isinstance(index, int) and isinstance(raw, Mapping) and raw:
-            # WHY: source record identity survives corrections to the interpreted timestamp or category of the same export row.
-            keys.append([named[0], "mobile-export", data.get("path"), hashes["sha256"], index, raw])
+    hashes = details.get("source_hashes")
+    digest = hashes.get("sha256") if isinstance(hashes, Mapping) else None
+    if data.get("path") and isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest):
+        source = [named[0], data["path"], digest]
+        raw = details.get("raw")
+        if row["parser_name"] == "mobile-export" and isinstance(raw, Mapping) and raw:
+            # WHY: evidence: the same source cells can yield a corrected actor, clock or record type after a parser change.
+            cells = [*source, "mobile-export", stable_payload_sha256(raw)]
             # WHY: a reader that finds more evidence rows in the same file moves the numbers of those after them.
-            keys.append([named[0], "mobile-export", data.get("path"), hashes["sha256"], raw])
+            keys += [[*cells, details.get("source_index")], cells]
+        elif row["artifact_type"] == "email-message" and str(data["path"]).lower().endswith((".eml", ".emlx")):
+            keys.append([*source, "email-message", details.get("message_id")])
     return keys
 
 
@@ -218,9 +223,11 @@ def follow_rows(
         types = "SELECT DISTINCT artifact_type FROM artifact WHERE id IN (SELECT value FROM json_each(?))"
         artifact_types = {str(row[0]) for row in connection.execute(types, (json.dumps(list(targets)),))}
 
-        contact_types = {"mobile-contact", "mobile-file", "mobile-media", "mobile-location", "mobile-browser"}
-        if artifact_types & contact_types:
-            artifact_types.update(contact_types)
+        if any(kind.startswith("mobile-") for kind in artifact_types):
+            artifact_types.update(row[0] for row in connection.execute(
+                "SELECT DISTINCT artifact_type FROM artifact WHERE evidence_source_id IN (?, ?) AND parser_name = 'mobile-export'",
+                (previous, current),
+            ))
 
     folders = {source: _folder_texts(connection, source) for source in (previous, current)}
     moved = folders[previous] != folders[current]

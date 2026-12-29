@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from .._export_tables import TABLE_SUFFIXES
 
-PARSER_VERSION = "mobile-export-v15"
+PARSER_VERSION = "mobile-export-v16"
 
 
 FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
@@ -786,20 +786,10 @@ QC_PREP_CHAT_APP_CONTRACTS = {
 }
 
 
-TIMESTAMP_KEYS = (
-    "timestamp",
-    "time",
-    "date",
-    "datetime",
-    "created",
-    "createdtime",
-    "createddate",
-    "sent",
-    "senttime",
-    "received",
-    "receivedtime",
-    "starttime",
-)
+SENT_KEYS = ("sent", "senttime", "sentdatetime", "sentat")
+RECEIVED_KEYS = ("received", "receivedtime", "receiveddatetime", "receivedat")
+CREATED_KEYS = ("created", "createdtime", "createddate")
+TIMESTAMP_KEYS = ("timestamp", "time", "date", "datetime", *CREATED_KEYS, *SENT_KEYS, *RECEIVED_KEYS, "starttime")
 
 
 EXTENDED_MESSENGER_REVIEW_SERVICES = {"WeChat", "LINE", "Discord", "Instagram"}

@@ -49,17 +49,26 @@ def own_message_parts(message: EmailMessage, *, _root: bool = True) -> Iterable[
 
 
 def message_body_parts(message: EmailMessage) -> Iterable[EmailMessage]:
-    """text/plain and text/html parts forming ``message``'s own body: no attachment part and nothing inside
-    an enclosed message (that text belongs to the enclosure's attachment entry). A text part with a file name is
-    an attached file, unless the message has no other text: some programs name the body itself."""
-    parts = [
-        part
-        for part in own_message_parts(message)
-        if part.get_content_disposition() != "attachment"
-        and (part is message or part.get_content_maintype() != "message")
-        and part.get_content_type() in {"text/plain", "text/html"}
-    ]
-    return [part for part in parts if part is message or not part.get_filename()] or parts
+    """RFC 2046 alternatives are body renditions even when a client supplies a filename."""
+    body: list[EmailMessage] = []
+    named: list[EmailMessage] = []
+
+    def visit(part: EmailMessage, alternative: bool = False) -> None:
+        if part.get_content_disposition() == "attachment" or (part is not message and part.get_content_maintype() == "message"):
+            return
+        if part.is_multipart():
+            kind = part.get_content_type()
+            for index, child in enumerate(part.iter_parts()):
+                # WHY: format: the first part of a multipart/related is the text itself (RFC 2387 3.2); the others are its pictures.
+                visit(child, kind == "multipart/alternative" or (kind == "multipart/related" and not index))
+        elif part.get_content_type() in {"text/plain", "text/html"}:
+            if part is message or alternative or not part.get_filename():
+                body.append(part)
+            else:
+                named.append(part)
+
+    visit(message)
+    return body or named
 
 
 def message_body_summary(message: EmailMessage) -> tuple[str, str, bool]:

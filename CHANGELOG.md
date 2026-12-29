@@ -57,6 +57,10 @@ the first resume of a 0.2.1 run hashes the evidence once more to prove that it i
 - KakaoTalk PC databases with split or renamed message tables are read, without a second copy of a message.
 - A quote that never closes in a phone export no longer swallows the messages after it. Empty columns no longer turn a
   contact into a file, picture or web page, and contacts without a name stay.
+- Mails and messages keep the time of sending and of receipt apart. A day in one column and its clock in another are one
+  time. Reports show the other party, the account and the note of a payment, and the people of an appointment.
+- HTML tables with merged cells, missing end tags or two header rows are read in place.
+- Pinned, starred and backup copies of a chat message are cited on the message instead of counting again.
 - Android and iOS backups that end early are partial, not complete.
 - Mail keeps the author apart from the agent that sent it. Impossible time zones stay as written. Mails attached in
   Base64 are searchable. HTML markup no longer hides or adds text.

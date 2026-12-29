@@ -520,6 +520,8 @@ def collect_row(
         if not timed:
             moment, timed = _row_time(details, plan, artifact_type), True
         for item in iter_items(hit[0], column.semantic):
+            if hit[1] == "participants" and item in (details.get("sender"), details.get("recipient")):
+                continue
             if collector.add(
                 column.table,
                 column.semantic,

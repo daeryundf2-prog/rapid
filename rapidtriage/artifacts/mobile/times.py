@@ -7,13 +7,14 @@ A time with a written offset is an instant. A time without one stays the wall cl
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ...core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from .._shared import optional_text
 from .._written_time import DayMonthOrder, is_clock_only, is_day_only
-from .constants import TIMESTAMP_KEYS
+from .constants import CREATED_KEYS, RECEIVED_KEYS, SENT_KEYS
 from .helpers import csv_message_timestamp, first_value
 
 # WHY: export format: a Telegram file has the exact UTC timestamp beside the local one; a report may split date and clock.
@@ -40,6 +41,19 @@ def _has_clock(fields: Mapping[str, str]) -> bool:
 
 def _day(fields: Mapping[str, str]) -> dt.date:
     return dt.date.fromisoformat(fields["timestamp"][:10])
+
+
+def _may_be_time(value: object) -> bool:
+    """Whether a cell under Sent or Received can be a time: exports also write a flag (``1``, ``Yes``) there."""
+    text = optional_text(value).strip()
+    return len(text) > 5 and any(char.isdigit() for char in text)
+
+
+def _same_moment(wall_clock: Mapping[str, str], instant: Mapping[str, str]) -> bool:
+    """Whether a time without a zone is ``instant`` as clocks of some whole-hour zone show it."""
+    moment = dt.datetime.fromisoformat(instant["timestamp"]).astimezone(dt.timezone.utc).replace(tzinfo=None)
+    apart = dt.datetime.fromisoformat(wall_clock["timestamp"]) - moment
+    return -12 <= apart / dt.timedelta(hours=1) <= 14 and not apart % dt.timedelta(hours=1)
 
 
 def _filled(row: Mapping[str, object], keys: Iterable[str]) -> list[object]:
@@ -73,6 +87,8 @@ class ExportTimes:
         unread = None
         for date_key, clock_key in SPLIT_KEYS:
             date, clock = (optional_text(row.get(key)).strip() for key in (date_key, clock_key))
+            # WHY: format: spreadsheets store a day as its midnight; the clock beside it is then the time of the row.
+            date = re.sub(r"[ T]00:00(?::00(?:\.0+)?)?$", "", date)
             if is_clock_only(clock) and is_day_only(date):
                 fields = self.cell(f"{date} {clock}")
                 if fields["timestamp"]:
@@ -119,9 +135,12 @@ class ExportTimes:
             return self._clock_of_day(row, exact)
         if joined:
             unread.insert(0, joined)
-        cells = _filled(row, (*TIMESTAMP_KEYS, "timestamptime", "timestampdate", *extra_keys))
-        # WHY: format: a clock alone is half of a timestamp; the date column beside it may hold the whole one.
-        return self._first_read([value for value in cells if not is_clock_only(optional_text(value).strip())] or cells[:1], unread)
+        for keys in (extra_keys, ("time", "date", "timestamptime", "timestampdate"), CREATED_KEYS, SENT_KEYS, RECEIVED_KEYS, ("starttime",)):
+            cells = _filled(row, keys)
+            found = self._first_read([value for value in cells if not is_clock_only(optional_text(value).strip())] or cells[:1], unread)
+            if found["timestamp"]:
+                return found
+        return {"timestamp": ""}
 
     def _clock_of_day(self, row: Mapping[str, object], day: dict[str, str]) -> dict[str, str]:
         """``day`` with the clock another column of the row gives the same event, else ``day``."""
@@ -146,12 +165,44 @@ class ExportTimes:
         repeat an exact ``Timestamp`` in local time. A cell that is no time (a zero for "not set") gives way to the next one
         and stays in ``timestamp_unread_raw``."""
         unread: list[dict[str, str]] = []
-        found = self._row_time(row, extra_keys, unread)
+        return self._with_unread(self._row_time(row, extra_keys, unread), unread)
+
+    @staticmethod
+    def _with_unread(found: dict[str, str], unread: list[dict[str, str]]) -> dict[str, str]:
         if not found["timestamp"]:
             return unread[0] if unread else found
         if unread:
             found["timestamp_unread_raw"] = "; ".join(f"{cell['timestamp_raw']} ({cell['timestamp_status']})" for cell in unread)
         return found
+
+    def communication(self, row: Mapping[str, object], *, mail: bool) -> dict[str, str]:
+        """A delivery never supplies a missing send time. Preserve both clocks with their respective zones."""
+        unread: list[dict[str, str]] = []
+        sent = self._first_read([cell for cell in _filled(row, SENT_KEYS) if _may_be_time(cell)], unread)
+        received = self._first_read([cell for cell in _filled(row, RECEIVED_KEYS) if _may_be_time(cell)], unread)
+        other = {key: value for key, value in row.items() if key not in SENT_KEYS + RECEIVED_KEYS}
+        if _is_instant(sent):
+            primary, kind = sent, "sent"
+        else:
+            other_unread: list[dict[str, str]] = []
+            primary = self._row_time(other, (), other_unread)
+            kind = "event" if mail else "recorded-message-time"
+            if _has_clock(sent) and _is_instant(primary) and _same_moment(sent, primary):
+                kind = "sent"
+            elif sent["timestamp"] and (_has_clock(sent) or not _has_clock(primary)):
+                primary, kind = sent, "sent"
+            else:
+                unread += other_unread
+            if not mail and not primary["timestamp"] and received["timestamp"]:
+                primary, kind = received, "received"
+        result = self._with_unread(primary, unread)
+        if result["timestamp"]:
+            result["timestamp_kind"] = kind
+        if received["timestamp"] and primary is not received:
+            result.update({key.replace("timestamp", "received_at", 1): value for key, value in received.items()})
+        elif mail:
+            result["received_at"] = ""
+        return result
 
     def named(self, name: str, value: object) -> dict[str, str]:
         """:meth:`cell` for another column: ``name``, and ``name_raw`` / ``name_timezone`` for what is open."""
