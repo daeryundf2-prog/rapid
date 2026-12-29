@@ -663,7 +663,11 @@ def collect_cloud_tabular_rows(
     if detected not in ROW_NORMALIZERS and rows.suffix == ".csv":
         return False
     failures = RowFailures()
-    order = DayMonthOrder(lambda: (row for row in rows.reread() if None not in row.values()))
+    audit = detected in AUDIT_TYPES
+    order = DayMonthOrder(lambda: (
+        row for row in rows.reread()
+        if None not in row.values() or (rows.suffix == ".csv" and short_row_aligned(row, audit=audit))
+    ))
     for index, row in enumerate(chain((first,), remaining)):
         missing: list[str] = []
         if rows.suffix in TABLE_SUFFIXES:
@@ -672,7 +676,7 @@ def collect_cloud_tabular_rows(
                 continue
         else:
             missing = [key for key, value in row.items() if value is None]
-        if missing and not short_row_aligned(row, audit=detected in AUDIT_TYPES):
+        if missing and not short_row_aligned(row, audit=audit):
             yield failed_source_record(
                 PROVIDER_NAME, path,
                 f"{source_path} CSV의 {index + 1:,}번째 데이터 행은 열이 부족하거나 따옴표가 어긋나 값의 위치를 확정할 수 없습니다.",

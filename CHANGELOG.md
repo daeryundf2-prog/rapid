@@ -15,6 +15,7 @@
 - Structured requests retain a readable timestamp when an earlier field or numeric ts cannot be interpreted.
 - Abbreviated WebDAV requests retain their method, target and time without a protocol or status field.
 - Audit rows with missing trailing cells retain accounts when the object URL confirms the column positions.
+- Short rows with verified column positions help resolve ambiguous dates without using shifted account values.
 
 ## 0.2.2
 

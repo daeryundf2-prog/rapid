@@ -272,6 +272,21 @@ class CloudAuditTests(TemporaryRoot):
             self.assertIn("UserId", row["raw"])
             self.assertNotIn("actor", row)
 
+    def test_only_aligned_short_rows_resolve_date_order(self):
+        from rapidtriage.core.timeline import extract_artifact_events
+
+        first = "03/04/2025 04:05:06,FileDownloaded,u@example.test,192.0.2.4,https://example.test/a\n"
+        shifted = "04/23/2025 04:06:06,FileDeleted,192.0.2.4,https://example.test/a\n"
+        last = "23/04/2025 04:07:06,FileDeleted,u@example.test,192.0.2.4\n"
+        self.write("audit.csv", self.header + first + shifted)
+        self.assertEqual(self.collect()[0]["timestamp_status"], "day-month-order-unrecorded")
+        self.write("audit.csv", self.header + first + shifted + last)
+        rows = [row.to_dict() for row in CloudExportProvider().collect(self.root)]
+        self.assertEqual(rows[1]["details"]["failed_row_count"], 1)
+        self.assertEqual(rows[2]["details"]["csv_missing_columns"], ["ObjectId"])
+        events = extract_artifact_events({"kind": "cloud-export", "artifacts": rows}, self.root / "rows.json")
+        self.assertEqual([e["timestamp"][:10] for e in events], ["2025-04-03", "2025-04-23"])
+
     def test_stray_csv_quotes(self):
         stray = self.good.replace("FileAccessed", '"File"Accessed')
         joined = self.good.replace(",u,", ',"x,') + self.good.replace(",u,", ',"y",')
