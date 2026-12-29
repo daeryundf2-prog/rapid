@@ -264,6 +264,18 @@ class IsoTests(unittest.TestCase):
         self.assertEqual(listing["volume"]["volume_id"], "SYNTH_VOLUME")
         self.assertIn("directory-loop-skipped", listing["notes"])
 
+    def test_joliet_semicolon_only_separates_a_version(self) -> None:
+        image = bytearray(iso_image())
+        names = ["예산;초안.xlsx", "예산;확정.xlsx", "목록;서식.pdf;1"]
+        records = b"".join(dir_record(name.encode("utf-16-be"), i, 5, directory=False) for i, name in enumerate(names, 30))
+        image[22 * 2048 + 68 : 23 * 2048] = records.ljust(2048 - 68, bytes(1))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "test.iso"
+            path.write_bytes(image)
+            entries = list_iso(path)["entries"]
+        self.assertEqual([e["identifier"] for e in entries], names)
+        self.assertEqual([e["name"] for e in entries], [*names[:2], "목록;서식.pdf"])
+
     def test_primary_only_and_udf_only(self) -> None:
         path = self.base / "plain.iso"
         path.write_bytes(iso_image(joliet=False))

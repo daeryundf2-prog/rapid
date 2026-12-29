@@ -34,7 +34,7 @@ MAX_DIRECTORY_BYTES = 8 * 1024 * 1024
 MAX_TOTAL_DIRECTORY_BYTES = 64 * 1024 * 1024
 JOLIET_ESCAPES = (b"%/@", b"%/C", b"%/E")
 UDF_IDENTIFIERS = (b"BEA01", b"NSR02", b"NSR03", b"TEA01")
-PARSER_VERSION = "iso9660-listing-v1"
+PARSER_VERSION = "iso9660-listing-v2"
 
 
 class IsoFormatError(ValueError):
@@ -82,11 +82,11 @@ def _text(raw: bytes, joliet: bool) -> str:
     return raw.decode("ascii", errors="replace").rstrip(" \x00")
 
 
-def _name(raw: bytes, joliet: bool) -> str:
-    name = _text(raw, joliet)
-    if ";" in name:
-        name = name.rsplit(";", 1)[0]
-    return name.rstrip(".") if "." in name and name.endswith(".") else name
+def _name(identifier: str) -> str:
+    base, _, version = identifier.rpartition(";")
+    if base and version.isascii() and version.isdecimal() and 1 <= int(version) <= 32767:
+        return base.removesuffix(".")
+    return identifier
 
 
 def _records(data: bytes) -> tuple[list[tuple[int, int, int, str | None, bytes]], bool]:
@@ -211,7 +211,8 @@ def list_iso(path: Path, *, check_cancel: Callable[[], None] | None = None) -> d
                         open_sections = None
                     continue
                 open_sections = None
-                name = _name(raw_name, is_joliet)
+                identifier = _text(raw_name, is_joliet)
+                name = identifier if flags & 0x02 else _name(identifier)
                 full = f"{parent}/{name}" if parent else name
                 is_dir = bool(flags & 0x02)
                 if len(entries) >= MAX_ENTRIES:
@@ -221,6 +222,7 @@ def list_iso(path: Path, *, check_cancel: Callable[[], None] | None = None) -> d
                 entries.append(
                     {
                         "name": full[:500],
+                        "identifier": identifier,
                         "name_encoding": "utf-16-be(joliet)" if is_joliet else "ascii(iso9660)",
                         "is_dir": is_dir,
                         "compressed_size": 0 if is_dir else child_size,
