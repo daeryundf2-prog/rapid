@@ -526,21 +526,32 @@ def _run_carve_stage(
     return payload, None
 
 
-def _copies_match(cached: Mapping[str, object], directory: Path, count: int) -> bool:
+def _copies_match(cached: Mapping[str, object], directory: Path, count: int, manifest: Path | None = None) -> bool:
     summary = as_mapping(cached.get("summary"))
     entries = cached.get("entries")
     if summary.get("input_count") != count or not isinstance(entries, list) or len(entries) != summary.get("extracted_count"):
         return False
     try:
         root = directory.resolve()
+        expected = {manifest.resolve()} if manifest and manifest.is_file() else set()
         for entry in entries:
             if not isinstance(entry, Mapping) or not isinstance(entry.get("extracted_path"), str):
                 return False
             path = Path(entry["extracted_path"]).resolve()
             if not path.is_relative_to(root) or not path.is_file() or path.stat().st_size != entry.get("size"):
                 return False
-            if compute_sha256(path) != entry.get("sha256"):
+            if path in expected or compute_sha256(path) != entry.get("sha256"):
                 return False
+            expected.add(path)
+        pending = [root]
+        while pending:
+            for path in pending.pop().iterdir():
+                if path.is_symlink():
+                    return False
+                if path.is_dir():
+                    pending.append(path)
+                elif path not in expected:
+                    return False
     except (OSError, RuntimeError, ValueError):
         return False
     return True
@@ -608,7 +619,7 @@ def _run_extract_stage(
         extracted, reused = load_or_build_json(
             manifest,
             resume=reuse.resume and complete,
-            valid=lambda cached: _copies_match(cached, directory, count),
+            valid=lambda cached: _copies_match(cached, directory, count, manifest),
             expected_command="extract",
             required_keys=("summary", "entries", "skipped"),
             reuse_binding=reuse.bindings[stage] if complete else None,
