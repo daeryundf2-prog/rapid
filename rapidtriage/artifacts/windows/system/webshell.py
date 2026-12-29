@@ -14,7 +14,9 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.evidence_json import evidence_json
 from ....core.evidence_volumes import EvidenceVolume, containing_volume, windows_volumes
-from ....core.files.recorded_times import file_modified, from_image
+from ....core.extraction_failures import has_unrestored_times
+from ....core.files.candidates import TIME_ORIGIN_ACQUISITION_COPY
+from ....core.files.recorded_times import FileTime, file_modified, from_image
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
 from ..._places import EvidencePlaces
@@ -127,13 +129,17 @@ def build_webshell_candidate(
         index, path, expected_uri_paths(path, iis_site_correlation["matches"])
     )
     stat_result = path.stat()
-    timeline_correlation = webshell_timeline_correlation(path, stat_result, web_log_correlation)
+    modified = file_modified(path, stat_result)
+    # WHY: Sleuth Kit leaves the extraction timestamp on the copy. Only a listed original can order the page and log.
+    copy_only = modified.origin == TIME_ORIGIN_ACQUISITION_COPY and has_unrestored_times(path)
+    page_time = FileTime("") if copy_only else modified
+    timeline_correlation = webshell_timeline_correlation(path, stat_result, web_log_correlation, page_time, copy_only=copy_only)
     risk_score = webshell_risk_score(suspicious_terms, semantic_profile, rule_sidecars=rule_sidecars)
     citation_package = webshell_report_citation_package(
         path=path,
         source_hash=source_hash,
         size=stat_result.st_size,
-        modified_at=file_modified(path, stat_result).text,
+        modified_at=page_time.text,
         semantic_profile=semantic_profile,
         evidence_spans=evidence_spans,
         rule_sidecars=rule_sidecars,
@@ -166,7 +172,8 @@ def build_webshell_candidate(
             "risk_score": risk_score,
             "preview": text[:1000],
             "scan_truncated": stat_result.st_size > WEB_SOURCE_READ_LIMIT,
-            **file_modified(path, stat_result).fields("modified_at", "timestamp"),
+            **page_time.fields("modified_at", "timestamp"),
+            **(modified.fields("source_file_mtime") if copy_only else {}),
             "coverage_status": "source-rule-triage",
             "reportability": "triage",
             "parser_confidence": "medium" if suspicious_terms else "low",
@@ -596,16 +603,17 @@ def correlate_webshell_to_web_logs(
 
 
 def webshell_timeline_correlation(
-    path: Path, stat_result: os.stat_result, web_log_correlation: Mapping[str, object]
+    path: Path, stat_result: os.stat_result, web_log_correlation: Mapping[str, object], modified: FileTime, *, copy_only: bool
 ) -> dict[str, object]:
     """Times of the page against its log hits; a page out of an image keeps only its modification time."""
     copied = from_image(path)
-    modified = file_modified(path, stat_result)
     first_seen = web_log_correlation.get("first_seen")
     last_seen = web_log_correlation.get("last_seen")
     delta_seconds: float | None = None
     relation = "log-correlation-not-available"
-    if isinstance(first_seen, str) and first_seen and (modified.timezone or not modified.text):
+    if first_seen and copy_only:
+        relation = "not-compared-modification-time-of-the-copy"
+    elif isinstance(first_seen, str) and first_seen and (modified.timezone or not modified.text):
         # WHY: evidence: without the zone of the file time its distance to a log timestamp is not known.
         relation = "file-time-zone-undetermined" if modified.timezone else "file-time-unknown"
     elif isinstance(first_seen, str) and first_seen:
@@ -625,7 +633,7 @@ def webshell_timeline_correlation(
             relation = "first-log-time-unparseable"
     return {
         "profile_version": "webshell-filesystem-log-timeline-v1",
-        **modified.fields("source_modified_at"),
+        **({"source_modified_at": ""} if copy_only else modified.fields("source_modified_at")),
         # WHY: a file extracted from an image got its access and creation time from this program, not from the evidence.
         "source_accessed_at": "" if copied else isoformat_from_timestamp(stat_result.st_atime),
         "source_metadata_changed_at": "" if copied else isoformat_from_timestamp(stat_result.st_ctime),
