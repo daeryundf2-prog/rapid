@@ -28,7 +28,7 @@ from ....core.extraction_failures import (
     normalize_relative_key,
 )
 from ....core.files.recorded_times import file_modified
-from ....core.filetime import filetime_to_iso_7
+from ....core.filetime import filetime_to_iso, filetime_to_iso_7
 from ....core.models import ArtifactRecord
 from ....core.recovery import CANDIDATE_KIND_DELETED_ENTRY, build_recovery_record
 from ..._coverage import (
@@ -40,7 +40,6 @@ from ..._walk import iter_evidence_paths
 from ..evidence_presence import EvidenceTree, Presence
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .source_files import file_hashes, read_prefix
-from .values import filetime_to_iso
 
 # WHY: evidence: Windows names the bin of a removable or second volume "$RECYCLE.BIN", and a glob tells upper from lower case
 # on every system but Windows.
@@ -297,6 +296,7 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
                 **({} if presence is None else {"original_path_in_evidence": presence.state, "presence_note_ko": presence.note_ko}),
                 **({"original_path_kind": "folder" if presence.is_folder else "file"} if presence is not None and presence.state else {}),
                 "original_path": parsed["original_path"],
+                **({"original_path_raw_hex": parsed["original_path_raw_hex"]} if "original_path_raw_hex" in parsed else {}),
                 "deleted_at": parsed["deleted_at"],
                 # ``deleted_at`` stops at microseconds; the 7-digit text
                 # and the raw ticks keep 100 ns for timelines and sorting.
@@ -564,7 +564,7 @@ def parse_recycle_bin_i_file(path: Path) -> dict[str, object]:
     header: dict[str, object] = {
         "format_version": version,
         "deleted_file_size": int.from_bytes(blob[8:16], "little", signed=False),
-        "deleted_at": filetime_to_iso(deleted_filetime),
+        "deleted_at": filetime_to_iso(deleted_filetime) or "",
         "deleted_at_100ns": filetime_to_iso_7(deleted_filetime) or "",
         "deleted_at_filetime": deleted_filetime,
         "original_path": "",
@@ -583,7 +583,14 @@ def parse_recycle_bin_i_file(path: Path) -> dict[str, object]:
         if len(blob) < 28 + name_len * 2:
             return {**header, "metadata_issue": f"v2-path-truncated-{len(blob) - 28}-of-{name_len * 2}-bytes"}
         raw = blob[28 : 28 + name_len * 2]
-    original_path = raw.decode("utf-16le", errors="replace").split("\x00", 1)[0]
+    try:
+        original_path, _, tail = raw.decode("utf-16le").partition("\x00")
+    except UnicodeDecodeError:
+        return {**header, "metadata_issue": "invalid-path-utf16", "original_path_raw_hex": raw.hex()}
+    if version == 2 and tail.strip("\x00"):
+        return {**header, "metadata_issue": "embedded-path-nul", "original_path_raw_hex": raw.hex()}
     if not original_path.strip():
         return {**header, "metadata_issue": "original-path-empty"}
+    if deleted_filetime and not header["deleted_at"]:
+        return {**header, "original_path": original_path, "metadata_issue": "invalid-deletion-filetime"}
     return {**header, "original_path": original_path, "metadata_status": "parsed", "metadata_issue": ""}

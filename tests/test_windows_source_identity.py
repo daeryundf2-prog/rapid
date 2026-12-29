@@ -250,3 +250,19 @@ class SourceIdentityTests(unittest.TestCase):
             {r["target_path"] for r in self.recent_rows("recent-shortcut")},
             {r"C:\Docs\ file.docx", r"\\srv\share\ file.docx"},
         )
+
+    def test_broken_recycle_path(self):
+        for raw in ["C:\\a\0b.txt\0", "C:\\a\ud800b.txt\0"]:
+            data = raw.encode("utf-16le", "surrogatepass")
+            row = self.recycle(data)
+            self.assertEqual(row["metadata_status"], "partial")
+            self.assertEqual(row["original_path_raw_hex"], data.hex())
+            self.assertFalse(row["original_path"])
+
+    def test_broken_deletion_time(self):
+        row = self.recycle("C:\\a.txt\0".encode("utf-16le"), 2**64 - 1)
+        self.assertEqual(row["metadata_status"], "partial")
+        self.assertTrue(row["metadata_issue"])
+        self.assertFalse(row["deleted_at"])
+        self.assertEqual(row["deleted_at_filetime"], 2**64 - 1)
+        self.assertEqual(row["original_path"], r"C:\a.txt")

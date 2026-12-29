@@ -3621,6 +3621,7 @@
 - Missing Amcache driver and device flags remain unknown.
 - SRUM exports preserve user SIDs alongside names and skip blank application aliases.
 - SRUM rows with empty counters use the available column family and disclose ambiguous schemas.
+- Recycle Bin metadata reports invalid paths and deletion times as partial and preserves raw values.
 
 ### Added
 
