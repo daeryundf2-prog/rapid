@@ -30,6 +30,9 @@ class MacVolumeTests(TemporaryRoot):
         )
         profile, item = self.collect()
         self.assertEqual((profile["user_name"], item["user"], item["item_name"]), ("", "", "Calendar"))
+        self.write(".zsh_history", "ls")
+        rows = self.collect()
+        self.assertEqual({row.get("user") or row.get("user_name") for row in rows}, {self.root.name})
 
     def test_mixed_background_store_is_examined(self):
         self.write("Library/Extensions/.keep", "")

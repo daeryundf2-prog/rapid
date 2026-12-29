@@ -84,9 +84,8 @@ SYSTEM_FOLDERS = (
     ("Library", "Extensions"),
     ("Library", "Preferences", "SystemConfiguration"),
 )
+LOGIN_STORES = (USER_AGENT_STORE, USER_LOGIN_ITEMS)
 HOME_FILES = (
-    USER_AGENT_STORE,
-    USER_LOGIN_ITEMS,
     SAFARI_HISTORY,
     QUARANTINE_DB,
     FIREFOX_PROFILE_ROOT,
@@ -165,7 +164,7 @@ class MacOsSystemArtifactsProvider:
             # WHY: only the evidence root can be an extracted home; the folder name of a collection is no user.
             alone = volume == root and not (volume / "Users").is_dir()
             system = not alone or has_any(volume, SYSTEM_FOLDERS)
-            yield from self.collect_volume(volume, extracted_home=alone and (not system or has_any(volume, HOME_FILES)), system=system)
+            yield from self.collect_volume(volume, extracted_home=alone and (not system or has_any(volume, (*HOME_FILES, *LOGIN_STORES))), system=system)
         if volumes or any(has_any(volume, ((".fseventsd",), (".Spotlight-V100",))) for volume in roots):
             yield from isolated_system_rows(root, "native-inventory", lambda: collect_macos_native_inventory(root))
         if volumes:
@@ -251,7 +250,8 @@ def macos_home_candidates(root: Path, *, extracted_home: bool = True) -> list[Pa
 
 def collect_macos_home(user_root: Path, *, shared_library: bool = False) -> Iterable[ArtifactRecord]:
     """Rows of one home; ``shared_library`` when its ``Library`` is that of the system too, whose rows own TCC and launchd."""
-    user = "" if shared_library else user_root.name
+    # WHY: evidence identity: login stores alone, beside files of the system, do not show that the folder is named after a user.
+    user = user_root.name if not shared_library or has_any(user_root, HOME_FILES) else ""
     yield user_profile_record(user_root, user)
     user_tcc = user_root.joinpath(*USER_TCC_DB)
     for collector, collect in (
