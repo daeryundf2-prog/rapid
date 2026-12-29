@@ -35,7 +35,7 @@ COLUMNS = {
     "messageid": "Message ID|메시지 ID|문자 ID|メッセージID",
     "conversationid": "Conversation ID|Chat ID|대화 ID|채팅 ID|대화방 ID|채팅방 ID|チャットID",
     "chatname": "Chat Name|대화방 이름|채팅방 이름|대화방명|채팅방명|チャット名",
-    "attachmentname": "Attachment Name|첨부 파일명|첨부 파일 이름|添付ファイル名",
+    "attachmentname": "Attachment|Attachment Name|첨부 파일명|첨부 파일 이름|添付ファイル名",
     "service": "Service|서비스|서비스명|サービス",
     "subject": "Subject|제목|메일 제목|件名",
     "cc": "Cc|참조|カーボンコピー",
@@ -102,12 +102,12 @@ _TIME = "timestamp date time created"
 _PARTIES = "sender recipient senttime receivedtime messagetext messageid attachmentname"
 _FIELDS = {
     "contact": "name displayname familyname phone mobilephone email organization",
-    "call": "name displayname phone mobilephone remotephone direction calltype calltime callduration durationseconds sender recipient",
-    "message": f"{_PARTIES} direction chatname conversationid phone mobilephone remotephone service appname deleted",
+    "call": "mediapath name displayname phone mobilephone remotephone direction calltype calltime callduration durationseconds sender recipient",
+    "message": f"{_PARTIES} subject direction chatname conversationid phone mobilephone remotephone service appname deleted",
     "mail": f"{_PARTIES} subject cc bcc",
     "calendar": "title subject startdate enddate starttime endtime location messagetext description",
     "file": "filename filepath fileid filesize mimetype modified deleted recordnumber parentpath",
-    "media": "filename filepath filesize mimetype mediapath",
+    "media": "filename filepath filesize mimetype mediapath name phone mobilephone remotephone direction",
     "browser": "url title subject lastvisited visitcount browser",
     "account": "accountid accountname service phone mobilephone email",
     "bank": "accountnumber bank holder transactiontime deposit withdrawal balance amount",
@@ -179,23 +179,29 @@ def _lists_people(row: Mapping[str, object], keys: set[str]) -> bool:
     )
 
 
-def _family(row: Mapping[str, object], keys: set[str]) -> str:
-    if keys & {"eventid", "eventrecordid"}:
+def _family(row: Mapping[str, object], keys: set[str], message_source: bool) -> str:
+    parties = keys & {"sender", "recipient"}
+    message = "messagetext" in keys and bool(parties or keys & {"direction", "conversationid", "chatname", "remotephone", "phone", "mobilephone"})
+    if keys & {"eventid", "eventrecordid"} and (not message or keys & {"provider", "channel", "timecreated"}):
         return "event"
     if "accountnumber" in keys or ("transactiontime" in keys and keys & {"deposit", "withdrawal", "balance", "amount"}):
         return "bank"
     if keys & {"startdate", "starttime"} and keys & {"subject", "title", "location", "enddate"}:
         return "calendar"
+    if {"messageid", "attachmentname"} <= keys and any(column(key) in {"sender", "recipient", "messagetext"} for key in row):
+        return "message"
+    if message and message_source:
+        return "message"
     if keys & {"calltype", "calltime", "callduration", "durationseconds"}:
         return "call"
-    if keys & {"sender", "recipient"} and "subject" in keys and not keys & {"conversationid", "chatname"}:
+    if parties and "subject" in keys and not keys & {"conversationid", "chatname"}:
         return "mail"
     if keys == {"date", "user", "messagetext"}:
         return "message"
     if "messagetext" in keys and any(_GOODS.search(key) for key in row):
         # WHY: evidence: 내용 of a parcel or an order is what it contains, not words that somebody sent.
         return ""
-    if "messagetext" in keys and keys & {"sender", "recipient", "direction", "conversationid", "chatname", "remotephone", "phone", "mobilephone"}:
+    if message:
         return "message"
     if "mediapath" in keys:
         return "media"
@@ -223,14 +229,14 @@ class ExportFields(dict[str, object]):
         self.family = family
 
 
-def export_fields(row: Mapping[str, object], family: str = "", *, english: bool = False) -> dict[str, object]:
+def export_fields(row: Mapping[str, object], family: str = "", *, english: bool = False, message_source: bool = False) -> dict[str, object]:
     fields = {normalize_key(key): value for key, value in row.items()}
     ascii_only = all(key.isascii() for key in row)
     if ascii_only and not english:
         return fields
     pairs = [(key, _field(key, value)) for key, value in row.items()]
-    keys = {field for _, field in pairs if field}
-    family = family or _family(row, keys)
+    keys = {field for key, field in pairs if field and _written(row[key])}
+    family = family or _family(row, keys, message_source)
     if ascii_only and not (
         family in {"bank", "calendar", "mail"}
         or (family == "contact" and fields.keys() & {"phone1value", "email1value"})

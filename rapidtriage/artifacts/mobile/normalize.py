@@ -180,6 +180,7 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
         "participants": participants,
         "participant_count": len(participants),
         **({"participants_status": "comma-in-name-or-between-people"} if comma_open else {}),
+        **({"subject": row["subject"]} if row.get("subject") else {}),
         "message_text": text,
         "message_text_preview": text[:240],
         "message_text_sha256": sha256_text(text) if text else "",
