@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ...core.models import ArtifactRecord
 from .._coverage import isolated_rows, unreadable_path_record
+from .._export_tables import TABLE_SUFFIXES
 from .._walk import iter_evidence_paths
 from ..windows.browser import collect_ai_service_export_artifacts
 from .collection import (
@@ -45,12 +46,12 @@ class CloudExportProvider:
         suffix = path.suffix.lower()
         if suffix in CLOUD_JSON_SUFFIXES:
             return collect_cloud_json
-        if suffix in CLOUD_CSV_SUFFIXES:
+        if suffix in CLOUD_CSV_SUFFIXES | TABLE_SUFFIXES:
             return collect_cloud_csv
         return collect_cloud_archive if suffix in CLOUD_ARCHIVE_SUFFIXES else None
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        wanted_suffixes = CLOUD_JSON_SUFFIXES | CLOUD_CSV_SUFFIXES | CLOUD_ARCHIVE_SUFFIXES
+        wanted_suffixes = CLOUD_JSON_SUFFIXES | CLOUD_CSV_SUFFIXES | CLOUD_ARCHIVE_SUFFIXES | TABLE_SUFFIXES
         files: list[Path] = []
         for path in iter_evidence_paths(root, "*"):
             if path.suffix.lower() not in wanted_suffixes and path.name.lower() not in CLOUD_DIRECTORY_SIGNATURE_NAMES:

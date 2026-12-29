@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import normalize_key
+from ..._export_columns import export_fields
 from ..row_values import first_value
 from .citation import windows_edb_report_citation_manifest
 from .constants import PARSER_VERSION, PROVIDER_NAME, WINDOWS_SEARCH_CAPABILITIES
@@ -29,7 +29,7 @@ def build_search_index_entry(
 ) -> ArtifactRecord:
     source_path = str(path.resolve())
     source_format = path.suffix.lower().lstrip(".")
-    lowered = {normalize_key(key): value for key, value in row.items()}
+    lowered = export_fields(row, "search")
     item_path = str(
         first_value(
             lowered,

@@ -1,5 +1,5 @@
 {
- "version": "4209df44b917493a",
+ "version": "5dbe70ce0760274c",
  "families": [
   {
    "id": "sam-account",
@@ -10693,6 +10693,9 @@
     "mobile-account",
     "mobile-health",
     "mobile-screen-time",
+    "mobile-mail",
+    "mobile-calendar",
+    "mobile-bank",
     "mobile-chat-database",
     "mobile-export",
     "mobile-export-source",

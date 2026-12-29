@@ -11,6 +11,9 @@ families:
   - mobile-account
   - mobile-health
   - mobile-screen-time
+  - mobile-mail
+  - mobile-calendar
+  - mobile-bank
   - mobile-chat-database
   - mobile-export
   - mobile-export-source

@@ -20,6 +20,7 @@ from ..._coverage import (
     cut_source_rows,
     unreadable_path_record,
 )
+from ..._export_tables import TABLE_SUFFIXES
 from ..._shared import open_refusal, read_prefix
 from ..._walk import iter_evidence_paths, sorted_evidence_files
 from ..evtx_engine import (
@@ -234,7 +235,7 @@ class WindowsEventLogProvider:
                         # parser error either. It is dropped without a row.
                         continue
                     if (
-                        export_stats.get("names_other_fields")
+                        (export_stats.get("names_other_fields") or suffix in TABLE_SUFFIXES)
                         and not export_stats.get("rows_emitted")
                         and not strong_eventlog_location(path, root)
                     ):

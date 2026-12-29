@@ -473,6 +473,9 @@ Mobile export collector rows:
   - `mobile-account`
   - `mobile-media`
   - `mobile-browser`
+  - `mobile-mail` (`sender`, `recipient`, `cc`, `bcc`, `subject`, `body`, `received_at`)
+  - `mobile-calendar` (`title`, `start_time`, `end_time`, `location`, `description`)
+  - `mobile-bank` (`account_number`, `bank`, `holder`, `deposit`, `withdrawal`, `balance`, `amount` as written)
   - `mobile-chat-database`
   - `mobile-correlation-summary`
   - `mobile-export-source`

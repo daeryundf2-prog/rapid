@@ -7,6 +7,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ....core.filetime import event_timestamp_utc_ticks
+from ..._export_columns import ExportFields, export_fields
+from ..._written_time import read_time
 from .constants import EVTX_NATIVE_PARSER, PARSER_VERSION
 from .messages import render_event_message
 from .provider_identity import (
@@ -58,9 +60,13 @@ def details_from_mapping(
     source_hashes: Mapping[str, str],
     message_catalog: Mapping[str, Mapping[str, Mapping[str, object]]] | None = None,
 ) -> dict[str, object]:
-    lowered = {normalize_key(key): value for key, value in row.items()}
+    lowered = export_fields(row, "event")
     event_id = first_value(lowered, "eventid", "event_id", "id", "eid")
     payload_fields = exported_payload_fields(lowered)
+    created = str(first_value(lowered, "timestamp", "timecreated", "eventcreatedat", "datetime", "date") or "")
+    localized = isinstance(lowered, ExportFields) and bool(lowered.family)
+    stamp, status = read_time(created) if localized else ("", "")
+    message = str(lowered.get("message") or "") if localized else ""
     details = normalize_event_details(
         parser=parser,
         source_format=source_format,
@@ -74,7 +80,8 @@ def details_from_mapping(
         channel=str(first_value(lowered, "channel", "logname", "evtxchannel") or ""),
         level=str(first_value(lowered, "level", "severity") or ""),
         computer=str(first_value(lowered, "computer", "computername", "hostname") or ""),
-        event_created_at=str(first_value(lowered, "timestamp", "timecreated", "eventcreatedat", "datetime", "date") or ""),
+        event_created_at=stamp or created,
+        rendered_message=message,
         data=dict(row),
         # WHY: evidence: a flat row mixes record header columns with EventData; only a decoded payload tells them apart.
         event_data=payload_fields or None,
@@ -93,6 +100,10 @@ def details_from_mapping(
         mitre_tags=split_tags(first_value(lowered, "mitretags", "mitre_tags", "mitre", "tags")),
         message_catalog=message_catalog,
     )
+    if stamp:
+        details["timestamp_original"] = created
+        if status:
+            details["timestamp_status"] = status
     return details
 
 

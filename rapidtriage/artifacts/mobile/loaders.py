@@ -10,16 +10,15 @@ from typing import BinaryIO, TextIO
 
 from ...core.evidence_json import evidence_json
 from .._export_rows import DAMAGED_TEXT_ERRORS, export_text_reading
+from .._export_tables import csv_table, html_rows, worksheet_rows
 from .._json_prefix import CUT_MARK, json_until_break
-from .._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS, normalize_key
+from .._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS
 from .constants import CHAT_KEYS, MESSAGE_ID_KEYS
 from .detect import (
     ACCOUNT_SECTION,
     EXPORT_SECTION_KEY,
+    classify_export,
     detect_artifact_type,
-)
-from .helpers import (
-    normalize_keys,
 )
 
 # WHY: the export format of Telegram Desktop (export_output_json.cpp, TypeString) gives a single exported chat one of these types.
@@ -53,6 +52,9 @@ def load_rows(path: Path, *, hint: Path | None = None, stream: TextIO | None = N
     suffix = path.suffix.lower()
     rows: list[Mapping[str, object]] = []
     try:
+        if suffix == ".xlsx":
+            with path.open("rb") as workbook:
+                return list(worksheet_rows(workbook, errors))
         if stream is not None:
             source = nullcontext(stream)
         else:
@@ -61,13 +63,9 @@ def load_rows(path: Path, *, hint: Path | None = None, stream: TextIO | None = N
             binary.seek(0)
             source = export_text(binary, path, encoding, damage, errors)
         with source as handle:
-            if suffix == ".csv":
-                reader = csv.DictReader(handle, restkey=CSV_EXTRA_FIELDS_KEY)
-                reader.fieldnames, repeated = _distinct_headers(list(reader.fieldnames or []))
-                for row in reader:
-                    for name, columns in repeated:
-                        # WHY: evidence: the last filled cell stands for the name; every cell also stays under its column number.
-                        row[name] = next((cell for column in reversed(columns) if (cell := row.get(column)) and cell.strip()), "")
+            if suffix in {".csv", ".html", ".htm"}:
+                records = csv_table(handle)[1] if suffix == ".csv" else html_rows(handle)
+                for row in records:
                     extra = row.get(CSV_EXTRA_FIELDS_KEY)
                     cells = [*row.values(), *extra] if isinstance(extra, list) else row.values()
                     if any(cell.strip() for cell in cells if isinstance(cell, str)):
@@ -100,29 +98,6 @@ def load_rows(path: Path, *, hint: Path | None = None, stream: TextIO | None = N
     except RecursionError:
         errors.append("json: nested too deeply")
         return []
-
-
-def _distinct_headers(headers: list[str]) -> tuple[list[str], list[tuple[str, list[str]]]]:
-    """``headers`` with ``<name> column <number>`` for each header of a repeated name, and ``(name, its columns)``.
-
-    Names repeat when the collector reads them as one: ``Phone,Phone``, ``E-mail,Email``.
-    """
-    places: dict[str, list[int]] = {}
-    for index, name in enumerate(headers):
-        places.setdefault(normalize_key(name), []).append(index)
-    distinct, repeated = list(headers), []
-    for key, indexes in places.items():
-        own = [f"{headers[index]} column {index + 1}".strip() for index in indexes]
-        if len(indexes) > 1:
-            if key:
-                repeated.append((headers[indexes[0]], own))
-        elif headers[indexes[0]] != CSV_EXTRA_FIELDS_KEY:
-            continue
-        for index, name in zip(indexes, own, strict=True):
-            while normalize_key(name) in places:
-                name += " again"
-            own[indexes.index(index)] = distinct[index] = name
-    return distinct, repeated
 
 
 def extract_mapping_rows(value: object, hint: Path = Path()) -> Iterable[Mapping[str, object]]:
@@ -231,8 +206,7 @@ MESSAGE_IDENTITY_KEYS = (
 
 
 def looks_like_row(value: Mapping[str, object], hint: Path = Path()) -> bool:
-    normalized = normalize_keys(value)
-    artifact_type = detect_artifact_type(normalized, hint)
+    artifact_type, normalized = classify_export(value, hint)
     # WHY: Settings and chat artifacts can both have text and dates. Only messages identify a party or conversation.
     if artifact_type == "mobile-message" and not detect_artifact_type(normalized, Path()):
         return any(normalized.get(key) not in (None, "") for key in MESSAGE_IDENTITY_KEYS)

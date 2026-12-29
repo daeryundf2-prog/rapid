@@ -6,6 +6,14 @@
 
 ### Added
 
+- New English aliases are considered after existing mobile row rules, and unknown units stay unassigned.
+- Cloud export roots recognize localized mail, message, file and account columns while keeping the original row.
+- File lists, search index exports and usage counters share localized table parsing and retain the recorded column names.
+- Event log tables recognize localized identities, times and provider fields in CSV, JSON, HTML and XLSX.
+- Mobile imports read XLSX worksheets and HTML tables and skip title and blank lines before a table header.
+- Korean call durations, directions and outcomes are interpreted and domestic mobile numbers carry a separate international form.
+- Mobile exports recognize Korean and Japanese columns in context and keep the source row, including unknown headings.
+
 - `LICENSE` states that Rapid is not open source and that its copyright belongs to yohak2; the wheel and
   the Windows bundle carry it.
 - The third-party notice also lists the Rust crates and C++ libraries compiled into Python packages, the PDF character maps

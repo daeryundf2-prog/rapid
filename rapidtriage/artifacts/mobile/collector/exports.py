@@ -1,4 +1,4 @@
-"""Rows, source profile and correlation summary of a vendor CSV/JSON export."""
+"""Rows, source profile and correlation summary of a vendor table or JSON export."""
 
 from __future__ import annotations
 
@@ -9,11 +9,10 @@ from ....core import collection_index
 from ....core.models import ArtifactRecord
 from ..constants import MAX_ROWS_PER_SOURCE
 from ..correlation import build_mobile_correlation_summary
-from ..detect import detect_artifact_type, detect_source_tool
+from ..detect import classify_export, detect_source_tool
 from ..gates import build_mobile_export_source_profile
 from ..helpers import (
     mobile_export_blockers,
-    normalize_keys,
     source_format_for,
     source_record_id,
     source_validation_checks,
@@ -59,8 +58,7 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
         if emitted >= MAX_ROWS_PER_SOURCE:
             rows_after_cap = len(rows) - index
             break
-        normalized = normalize_keys(row)
-        artifact_type = detect_artifact_type(normalized, hint_path)
+        artifact_type, normalized = classify_export(row, hint_path)
         if not artifact_type:
             continue
         detected_types.add(artifact_type)

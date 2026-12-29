@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-PARSER_VERSION = "mobile-export-v14"
+from .._export_tables import TABLE_SUFFIXES
+
+PARSER_VERSION = "mobile-export-v15"
 
 
 FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
@@ -9,7 +11,7 @@ FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
 FUNCTIONAL_EXPANSION_BATCH_ID = "commercial-uplift-051-055"
 
 
-MOBILE_EXPORT_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}
+MOBILE_EXPORT_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"} | TABLE_SUFFIXES
 
 
 MAX_ROWS_PER_SOURCE = 50_000

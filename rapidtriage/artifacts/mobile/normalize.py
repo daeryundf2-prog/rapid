@@ -4,6 +4,7 @@ import re
 from collections.abc import Mapping
 from pathlib import Path, PureWindowsPath
 
+from .._export_columns import CALL_TYPES, DIRECTIONS, ExportFields
 from .._shared import normalize_key, optional_text
 from .constants import (
     CONTACT_EMAILS,
@@ -71,17 +72,28 @@ from .times import (
 )
 
 
+def _mobile_number(value: str) -> str:
+    compact = re.sub(r"[\s.-]", "", value)
+    match = re.fullmatch(r"(?:0|(?:\+?82|0082)(?:0|\(0\))?)(10[0-9]{8})", compact)
+    return f"+82{match[1]}" if match else ""
+
+
 def normalize_mobile_row(
     artifact_type: str, row: Mapping[str, object], path: Path | None = None, times: ExportTimes | None = None
 ) -> dict[str, object]:
     path = path or Path("")
     times = times or ExportTimes(path)
     if artifact_type == "mobile-message":
-        return normalize_message(row, path, times)
-    normalize = _ROW_NORMALIZERS.get(artifact_type)
-    if normalize is None:
-        return {"event_type": "mobile-row", **times.row(row), "raw": dict(row)}
-    return normalize(row, times)
+        details = normalize_message(row, path, times)
+    elif normalize := _ROW_NORMALIZERS.get(artifact_type):
+        details = normalize(row, times)
+    else:
+        details = {"event_type": "mobile-row", **times.row(row), "raw": dict(row)}
+    if isinstance(row, ExportFields):
+        details["raw"] = dict(row.source)
+        if number := _mobile_number(optional_text(details.get("phone_number") or details.get("counterpart"))):
+            details["phone_number_e164"] = number
+    return details
 
 
 DISAPPEARING_TIMER_KEYS = ("expiresin", "expiretimer", "ephemeralduration", "disappearing", "disappearingtimer", "ttl")
@@ -100,6 +112,9 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
     if not sender and set(row) == KAKAOTALK_EXPORT_COLUMNS:
         sender = optional_text(row["user"])
     recipient = optional_text(first_value(row, ("recipient", "to", "tophone", "destination")))
+    direction = message_direction(row)
+    if isinstance(row, ExportFields):
+        direction = DIRECTIONS.get(direction.strip(), direction)
     members, comma_open = split_participants(first_value(row, ("participants", "members", "contacts", "users")))
     server_time = times.named("server_timestamp", first_value(row, SERVER_TIMESTAMP_KEYS))
     disappearing_timer = optional_text(first_value(row, DISAPPEARING_TIMER_KEYS))
@@ -150,7 +165,7 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
         "message_id": message_id,
         **({"service_action": row["action"], "actor": optional_text(row.get("actor"))} if service_message else {}),
         "message_id_sha256": sha256_text(message_id) if message_id else "",
-        "direction": message_direction(row),
+        "direction": direction,
         "message_role_basis": "explicit-export-fields",
         "timestamp_kind": "recorded-message-time",
         "sender": sender,
@@ -223,12 +238,17 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
 def normalize_call(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
     phone = optional_text(first_value(row, ("phone", "phonenumber", "number", "remote", "remotephone", "address")))
     call_type = optional_text(first_value(row, ("calltype", "type", "direction", "status")))
+    direction = message_direction(row).strip() if isinstance(row, ExportFields) and row.get("direction") else ""
+    if isinstance(row, ExportFields):
+        call_type = CALL_TYPES.get("".join(call_type.split()), call_type)
     return {
         "event_type": "call",
         **times.row(row),
         "contact_name": optional_text(first_value(row, ("name", "contact", "contactname", "displayname"))),
         "phone_number": phone,
         "call_type": call_type,
+        **({"direction": DIRECTIONS.get(direction, direction)} if direction else {}),
+        **{key: row[key] for key in ("sender", "recipient") if key in row and isinstance(row, ExportFields)},
         **duration_fields(row, ("durationseconds", "duration", "callduration")),
         "risk_flags": ["missed-call"] if "miss" in call_type.lower() else [],
         "validation_checks": row_validation_checks(row, required=("timestamp", "phone", "phonenumber", "number")),
@@ -474,7 +494,46 @@ def normalize_ios_backup_file(row: Mapping[str, object], validation: Mapping[str
     }
 
 
+def normalize_mail(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
+    return {
+        "event_type": "mail",
+        **times.row(row),
+        "subject": optional_text(row.get("subject")),
+        "sender": optional_text(row.get("sender")),
+        "recipient": optional_text(row.get("recipient")),
+        "body": optional_text(row.get("messagetext")),
+        "message_id": optional_text(row.get("messageid")),
+        "attachment_name": optional_text(row.get("attachmentname")),
+        **{key: row[key] for key in ("cc", "bcc") if key in row},
+        **times.named("received_at", row.get("receivedtime")),
+    }
+
+
+def normalize_calendar(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
+    start = times.row({key: row[key] for key in ("startdate", "starttime") if key in row}, ("startdate",))
+    end = times.row({"date": row.get("enddate"), "time": row.get("endtime")})
+    return {
+        "event_type": "calendar",
+        **start,
+        "start_time": start["timestamp"],
+        "end_time": end["timestamp"],
+        **{key: optional_text(row.get(key)) for key in ("title", "location", "description")},
+    }
+
+
+def normalize_bank(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
+    return {
+        "event_type": "bank",
+        **times.row(row),
+        "account_number": optional_text(row.get("accountnumber")),
+        **{key: row[key] for key in ("bank", "holder", "deposit", "withdrawal", "balance", "amount") if key in row},
+    }
+
+
 _ROW_NORMALIZERS = {
+    "mobile-mail": normalize_mail,
+    "mobile-calendar": normalize_calendar,
+    "mobile-bank": normalize_bank,
     "mobile-call": normalize_call,
     "mobile-app": normalize_app,
     "mobile-contact": normalize_contact,

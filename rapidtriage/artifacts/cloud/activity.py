@@ -18,6 +18,7 @@ from .row_checks import (
     cloud_validation_checks,
 )
 from .values import (
+    cloud_columns,
     cloud_time_fields,
     e7_to_decimal,
     first_value,
@@ -81,6 +82,8 @@ def normalize_activity(row: Mapping[str, object], order: DayMonthOrder | None = 
 
 
 def normalize_account(payload: Mapping[str, object], *, source_path: str) -> dict[str, object]:
+    source = payload
+    payload = cloud_columns(payload, "account")
     email = optional_text(payload.get("email") or payload.get("Email") or payload.get("account"))
     name = optional_text(payload.get("name") or payload.get("full_name") or payload.get("Full Name"))
     service = "apple-export" if "apple" in source_path.lower() else "cloud-export"
@@ -90,12 +93,12 @@ def normalize_account(payload: Mapping[str, object], *, source_path: str) -> dic
         **cloud_time_fields(payload.get("created") or payload.get("creation_time") or payload.get("Created")),
         "account_email": email,
         "account_name": name,
-        "field_count": len(payload),
+        "field_count": len(source),
         "risk_flags": ["account-profile"] if email or name else [],
         "validation_checks": cloud_validation_checks(payload, required=("email", "account", "name")),
         "commercial_grade_blockers": cloud_blockers(service),
         "legal_warning": "Cloud account exports may contain personal or privileged data. Verify authorization, export scope, and provider timestamp semantics.",
-        "raw": dict(payload),
+        "raw": dict(source),
     }
 
 

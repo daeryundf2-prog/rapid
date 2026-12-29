@@ -12,7 +12,9 @@ from typing import BinaryIO
 
 from ..core.evidence_json import evidence_json
 from ..core.models import ArtifactRecord
-from ._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS
+from ._export_tables import csv_table, html_rows, worksheet_rows
+from ._shared import JSON_READ_ERRORS
+from ._text_encoding import unmarked_utf16
 
 EXPORT_JSON_LINES_SUFFIXES = frozenset({".jsonl", ".ndjson"})
 _READ_SIZE = 1 << 20
@@ -82,11 +84,13 @@ def export_text_reading(stream: BinaryIO) -> tuple[str, str]:
     whole UTF-16 unit left out), and ``damage`` says so. ``encoding`` ``""``: none fits.
     """
     stream.seek(0)
-    head = stream.read(4)
+    head = stream.read(4096)
     marked = next((encoding for mark, encoding in _BYTE_ORDER_MARKS if head.startswith(mark)), "")
     # WHY: format detection: UTF-16 text without a mark is valid UTF-8 with NUL characters; exports start with ASCII.
     if not marked and len(head) >= 2 and 0 in head[:2]:
         marked = "utf-16-le" if head[1] == 0 else "utf-16-be"
+    if not marked:
+        marked = unmarked_utf16(head)
     if marked:
         if _decodes(stream, marked):
             return marked, ""
@@ -116,7 +120,7 @@ class ExportRows:
     def __init__(self, stream: BinaryIO, suffix: str) -> None:
         self._stream = stream
         self._suffix = suffix.lower()
-        self.encoding, damage = export_text_reading(stream)
+        self.encoding, damage = ("xlsx", "") if self._suffix == ".xlsx" else export_text_reading(stream)
         self._errors = DAMAGED_TEXT_ERRORS if damage else "strict"
         self.error = damage if self.encoding else "text encoding is neither UTF-8, UTF-16 nor cp949"
         self.unreadable_row_count = 0
@@ -126,13 +130,20 @@ class ExportRows:
         if not self.encoding:
             return
         self._stream.seek(0)
+        if self._suffix == ".xlsx":
+            errors: list[str] = []
+            yield from worksheet_rows(self._stream, errors)
+            self.error = "; ".join(errors)
+            return
         # WHY: file format: csv needs line breaks untouched; in JSON Lines only "\n" ends a line (jsonlines.org).
         text = io.TextIOWrapper(
             self._stream, encoding=self.encoding, errors=self._errors, newline="" if self._suffix == ".csv" else "\n"
         )
         try:
             if self._suffix == ".csv":
-                yield from csv.DictReader(text, restkey=CSV_EXTRA_FIELDS_KEY)
+                yield from csv_table(text)[1]
+            elif self._suffix in {".html", ".htm"}:
+                yield from html_rows(text)
             elif self._suffix in EXPORT_JSON_LINES_SUFFIXES:
                 yield from self._json_lines(text)
             else:

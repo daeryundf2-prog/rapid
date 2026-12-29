@@ -5,6 +5,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ...core.report_grade import as_list, as_mapping
+from .._export_columns import ExportFields, export_fields
 from .._shared import normalize_key, optional_text
 from .constants import (
     ACCOUNT_KEYS,
@@ -29,7 +30,7 @@ from .constants import (
     TIMESTAMP_KEYS,
     VENDOR_HINTS,
 )
-from .helpers import is_whatsapp_jid, mobile_artifact_goal
+from .helpers import is_whatsapp_jid, mobile_artifact_goal, normalize_keys
 
 _HINT_WORD_RE = re.compile(r"[^0-9a-z]+")
 # WHY: the section of a structured export is part of a row's provenance when it says what the row is (see loaders).
@@ -56,6 +57,16 @@ def _may_be_phone_number(value: object) -> bool:
     return not text or sum(char.isdigit() for char in text) >= 3
 
 
+def classify_export(row: Mapping[str, object], hint: Path) -> tuple[str, dict[str, object]]:
+    fields = normalize_keys(row)
+    kind = detect_artifact_type(fields, hint)
+    if not kind and not isinstance(fields, ExportFields):
+        # WHY: an established English schema decides row identity before any additional export spellings.
+        fields = export_fields(row, english=True)
+        kind = detect_artifact_type(fields, hint)
+    return kind, fields
+
+
 def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     """Classify a normalized row.
 
@@ -65,6 +76,8 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
 
     if row.get(normalize_key(EXPORT_SECTION_KEY)) == ACCOUNT_SECTION:
         return "mobile-account"
+    if isinstance(row, ExportFields) and row.family:
+        return "" if row.family == "event" else f"mobile-{row.family}"
     words = _hint_words(path)
     keys = set(row)
     # WHY: format: a JSON log names every field of its schema on every line; a null party, conversation or URL is no evidence
@@ -210,7 +223,7 @@ def detect_chat_service(row: Mapping[str, object], path: Path) -> str:
         return service
     return _service_in(" ".join(
         value for key, item in row.items()
-        if (value := optional_text(item)) and (
+        if key.isascii() and (value := optional_text(item)) and (
             is_whatsapp_jid(value)
             or not (key in _NOT_SERVICE_KEYS or key in MEDIA_REFERENCE_KEYS or key.startswith(_FOREIGN_KEY_STARTS))
         )

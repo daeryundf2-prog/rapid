@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .._json_prefix import CUT_MARK
 from .._shared import normalize_key, optional_text
-from .values import nested_value
+from .values import cloud_columns, nested_value
 
 CLOUD_RECORD_LIST_KEYS = ("messages", "mail", "files", "items", "events", "auditRecords", "records", "Records", "value")
 CLOUD_HINT_WORD_RE = re.compile(r"[^0-9a-z]+")
@@ -143,6 +143,7 @@ def is_takeout_activity_rows(rows: Sequence[object], words: set[str]) -> bool:
 
 
 def is_cloud_account_payload(payload: Mapping[str, object]) -> bool:
+    payload = cloud_columns(payload, "account")
     keys = {normalize_key(key) for key in payload}
     identity = keys & CLOUD_ACCOUNT_IDENTITY_KEYS
     if not identity or not keys & CLOUD_ACCOUNT_PROFILE_KEYS:
@@ -160,6 +161,7 @@ def detect_row_export_type(source_hint: str, row: Mapping[str, object], *, famil
         return "cloud-audit"
     if not family:
         return ""
+    keys.update(normalize_key(key) for key in cloud_columns(row))
     name_keys = keys & CLOUD_FILE_NAME_KEYS
     if in_provider_content_folder(source_hint):
         return "cloud-file" if name_keys and keys & CLOUD_FILE_ID_KEYS else ""

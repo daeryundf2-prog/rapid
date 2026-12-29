@@ -14,9 +14,11 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ...core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
+from .._export_columns import ExportFields, export_fields
+from .._export_rows import ExportRows
+from .._export_tables import csv_table
 from .._json_prefix import json_until_break
 from .._shared import (
-    CSV_EXTRA_FIELDS_KEY,
     mapping_field,
     normalize_key,
     optional_text,
@@ -34,6 +36,24 @@ CSV_LINE_MAX_CHARS = 8 * 1024 * 1024
 # app dump must not be read whole into memory just to learn that.
 JSON_HEAD_BYTES = 64 * 1024
 _normalized_key = lru_cache(maxsize=4096)(normalize_key)
+
+
+def cloud_columns(row: Mapping[str, object], kind: str = "") -> Mapping[str, object]:
+    if all(key.isascii() for key in row):
+        return row
+    fields = export_fields(row, kind)
+    if not isinstance(fields, ExportFields) or not fields.family:
+        return row
+    aliases = {
+        "mail": {"recipient": "to", "messagetext": "body", "senttime": "sentdatetime", "receivedtime": "receiveddatetime"},
+        "message": {"senttime": "createddatetime"},
+        "file": {"filesize": "size", "modified": "modifiedtime", "created": "createdtime"},
+        "account": {"accountname": "name"},
+    }
+    for source, target in aliases.get(fields.family, {}).items():
+        if source in fields:
+            fields.setdefault(target, fields[source])
+    return fields
 
 
 def parse_json_export(data: bytes) -> tuple[object | None, str, str]:
@@ -63,18 +83,28 @@ class CsvExportRows:
     ``total`` are the two counts and ``error`` says why the reading stopped early, if it did.
     """
 
-    def __init__(self, open_stream: Callable[[], AbstractContextManager[BinaryIO]], *, limit: int) -> None:
+    def __init__(self, open_stream: Callable[[], AbstractContextManager[BinaryIO]], *, limit: int, suffix: str = ".csv") -> None:
         self._open_stream = open_stream
         self._limit = limit
-        self.encoding = detect_text_encoding(open_stream)
+        self.suffix = suffix
+        self.encoding = detect_text_encoding(open_stream) if suffix == ".csv" else ""
         self.read = 0
         self.total = 0
         self.error = ""
 
+    def _rows(self, handle: BinaryIO) -> Iterator[Mapping[str, object]]:
+        if self.suffix == ".csv":
+            yield from _csv_rows(handle, self.encoding)
+            return
+        table = ExportRows(handle, self.suffix)
+        self.encoding = table.encoding
+        yield from table
+        self.error = table.error
+
     def __iter__(self) -> Iterator[Mapping[str, object]]:
         with self._open_stream() as handle:
             try:
-                for row in _csv_rows(handle, self.encoding):
+                for row in self._rows(handle):
                     self.total += 1
                     if self.read < self._limit:
                         self.read += 1
@@ -85,14 +115,13 @@ class CsvExportRows:
     def reread(self) -> Iterator[Mapping[str, object]]:
         """The rows handed out, once more and without touching the counts."""
         with self._open_stream() as handle, contextlib.suppress(csv.Error, UnicodeError):
-            yield from itertools.islice(_csv_rows(handle, self.encoding), self._limit)
+            yield from itertools.islice(self._rows(handle), self._limit)
 
 
 def _csv_rows(handle: BinaryIO, encoding: str) -> Iterator[Mapping[str, object]]:
     codec, errors = codec_and_errors(encoding)
     text = io.TextIOWrapper(handle, encoding=codec, errors=errors, newline="")
-    for row in csv.DictReader(_csv_lines(text), restkey=CSV_EXTRA_FIELDS_KEY):
-        yield {str(key): value for key, value in row.items()}
+    yield from csv_table(_csv_lines(text))[1]
 
 
 def _csv_lines(text: io.TextIOWrapper) -> Iterator[str]:

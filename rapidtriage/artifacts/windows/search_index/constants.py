@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-PARSER_VERSION = "windows-search-index-import-v10"
+from ..._export_tables import TABLE_SUFFIXES
+
+PARSER_VERSION = "windows-search-index-import-v11"
 PROVIDER_NAME = "windows-search-index"
 SEARCH_EDB_PATH = ("ProgramData", "Microsoft", "Search", "Data", "Applications", "Windows", "Windows.edb")
 SEARCH_DB_PATH = ("ProgramData", "Microsoft", "Search", "Data", "Applications", "Windows", "Windows.db")
-SUPPORTED_EXPORT_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}
+SUPPORTED_EXPORT_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"} | TABLE_SUFFIXES
 EXPORT_HINTS = ("windows.edb", "windows-search", "searchindex", "search-index", "edbexport", "winsearch")
 WINDOWS_SEARCH_EDB_BLOCKERS = [
     "native-ese-catalog-decoding-required",

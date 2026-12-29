@@ -7,6 +7,8 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._export_columns import column as export_column
+from ..._export_columns import export_fields
 from ..._export_rows import ExportRows
 from ..._places import EvidencePlaces
 from ..._shared import (
@@ -72,7 +74,7 @@ SRUM_COUNTER_COLUMNS = (
 def srum_export_row_has_required_columns(row: Mapping[str, object]) -> bool:
     """A path containing 'srum' is only a hint: the row itself must carry an
     application column and at least one SRUM usage counter column."""
-    columns = {normalize_key(key) for key in row}
+    columns = set(export_fields(row, "srum"))
     return bool(columns.intersection(SRUM_APP_COLUMNS)) and bool(columns.intersection(SRUM_COUNTER_COLUMNS))
 
 
@@ -126,6 +128,9 @@ def srum_export_counters(
     # Which source column fed each counter, so a cited value traces back to the
     # export's own column name (BytesRecvd vs BytesReceived).
     original_columns = {normalize_key(key): str(key) for key in row}
+    for key in row:
+        if not key.isascii() and export_column(key) in SRUM_COUNTER_COLUMNS:
+            original_columns.setdefault(export_column(key), key)
     counter_aliases = {
         "bytes_sent": SRUM_BYTES_SENT_COLUMNS,
         "bytes_received": SRUM_BYTES_RECEIVED_COLUMNS,
@@ -159,7 +164,7 @@ def build_srum_record(
 ) -> ArtifactRecord:
     source_path = str(path.resolve())
     source_format = path.suffix.lower().lstrip(".")
-    lowered = {normalize_key(key): value for key, value in row.items()}
+    lowered = export_fields(row, "srum")
     app_id = srum_app_identity(lowered)
     executable_path = app_id if looks_like_executable_path(app_id) else ""
     user_sid = str(first_value(lowered, "usersid", "sid") or "")
