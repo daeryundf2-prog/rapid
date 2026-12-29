@@ -441,10 +441,14 @@ def collect_firewall_logs(root: Path) -> Iterable[ArtifactRecord]:
 
 def parse_firewall_log(path: Path) -> Iterable[dict[str, str]]:
     """Every entry of a W3C firewall log, one at a time (the log can hold hundreds of thousands)."""
+    time_format = ""
     fields: list[str] = []
     with path.open("rb") as stream:
         for number, raw in enumerate(stream, 1):
             line = raw.decode("utf-8-sig", errors="replace").strip()
+            if line.lower().startswith("#time format:"):
+                time_format = line.partition(":")[2].strip()
+                continue
             if line.lower().startswith("#fields:"):
                 fields = line.partition(":")[2].lower().split()
                 continue
@@ -455,4 +459,7 @@ def parse_firewall_log(path: Path) -> Iterable[dict[str, str]]:
             if not 0 < len(fields) <= len(values) or len(set(fields)) != len(fields) or "action" not in fields:
                 yield {"parse_error": "missing or inconsistent #Fields", "line_number": str(number)}
                 continue
-            yield {**dict(zip(fields, values, strict=False)), "line_number": str(number)}
+            entry = {**dict(zip(fields, values, strict=False)), "line_number": str(number)}
+            if time_format:
+                entry["time_format"] = time_format
+            yield entry

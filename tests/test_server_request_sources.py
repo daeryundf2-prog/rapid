@@ -107,3 +107,23 @@ class CollectionTests(unittest.TestCase):
             "var/log/apache2/access.log.1",
         )["a.php"]
         self.assertEqual(hit["source_ips"], ["192.0.2.2"])
+
+    def test_firewall_time_format(self):
+        from rapidtriage.artifacts.windows.system.network import collect_firewall_logs
+
+        block = (
+            "#Version: 1.5\n#Time Format: Local\n#Fields: date time action protocol src-ip dst-ip\n"
+            "2025-01-02 01:00:00 DROP TCP 192.0.2.1 192.0.2.2\n"
+        )
+        self.put(
+            "Windows/System32/LogFiles/Firewall/pfirewall.log",
+            block + block.replace("Local", "UTC"),
+        )
+        (record,) = collect_firewall_logs(self.root)
+        self.assertEqual(
+            [
+                (r["line_number"], r["time_format"])
+                for r in record.details["sample_entries"]
+            ],
+            [("4", "Local"), ("8", "UTC")],
+        )
