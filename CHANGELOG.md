@@ -3603,6 +3603,7 @@
 - Extension filters match canonically equivalent Unicode names while leaving original file paths untouched.
 - Case intake rejects duplicate folders and never reuses another draft’s evidence citation on conflict.
 - Column filters include both occurrences of a repeated local minute and exclude intervening clock readings.
+- Time ranges label both ends across a change in UTC offset.
 
 ### Added
 

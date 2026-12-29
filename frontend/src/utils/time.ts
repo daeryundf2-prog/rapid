@@ -621,7 +621,17 @@ export function formatTimeRange(
   const from = fromMs === null ? "…" : formatTimestamp(new Date(fromMs), tz, { precision });
   let to = toMs === null ? "…" : formatTimestamp(new Date(toMs), tz, { precision });
   if (fromMs !== null && toMs !== null && from.slice(0, 10) === to.slice(0, 10)) to = to.slice(11);
-  return `${from} ~ ${to} ${zoneShort(tz, zoneAt)}`;
+  const endZone = zoneShort(tz, zoneAt);
+  if (fromMs !== null && toMs !== null) {
+    const start = new Date(fromMs);
+    if (tzOffsetMinutes(tz, start) !== tzOffsetMinutes(tz, zoneAt)) {
+      const startZone = zoneShort(tz, start);
+      return startZone === endZone
+        ? `${from} ${tzOffsetLabel(tz, start)} ~ ${to} ${tzOffsetLabel(tz, zoneAt)}`
+        : `${from} ${startZone} ~ ${to} ${endZone}`;
+    }
+  }
+  return `${from} ~ ${to} ${endZone}`;
 }
 
 /**
