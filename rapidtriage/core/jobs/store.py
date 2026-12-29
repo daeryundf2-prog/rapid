@@ -49,10 +49,12 @@ from .execution import (
     poke_run_control,
     progress_belongs_to_job,
 )
+from .folder_claim import folder_claim, replaced_output
 from .jsonl_log import append_jsonl, read_jsonl
 from .output_cache import (
     _invalidate_summary_outputs,
     invalidate_output_json_cache,
+    open_file_revision,
     read_output_json,
 )
 from .output_dirs import (
@@ -69,6 +71,7 @@ from .output_dirs import (
 from .records import RunJob, RunRequest, int_or_default, string_tuple
 from .statuses import (
     ACTIVE_JOB_STATUSES,
+    IMPORT_CHANGED_MESSAGE,
     INTERRUPTED_MESSAGE,
     LIVE_UNAVAILABLE_MESSAGE,
     NOT_RUNNING_MESSAGE,
@@ -76,6 +79,7 @@ from .statuses import (
     PLAN_NOT_WRITTEN_MESSAGE,
     QUEUED_CONTROL_MESSAGE,
     REMOVE_ACTIVE_MESSAGE,
+    REPLACED_OUTPUT_MESSAGE,
     RETRY_NOT_ALLOWED_MESSAGE,
     RETRYABLE_RUN_STATUSES,
     SHUTDOWN_INTERRUPTED_MESSAGE,
@@ -146,6 +150,11 @@ def _folder_or_none(job: RunJob) -> Path | None:
         return job.output_dir()
     except (OSError, RuntimeError, ValueError):
         return None
+
+
+def _written_at(job: RunJob) -> dt.datetime | None:
+    """When the results of a finished job were written."""
+    return parse_utc((job.summary or {}).get("generated_at")) or parse_utc(job.completed_at)
 
 
 class RunJobStore:
@@ -365,6 +374,8 @@ class RunJobStore:
             raise PermissionError(f"run output is outside output_dir: {output_path}")
         if not output_path.is_file():
             raise FileNotFoundError(str(output_path))
+        if replaced_output(job.folder_claim, outputs, output_name):
+            raise FileNotFoundError(REPLACED_OUTPUT_MESSAGE)
         return output_path
 
     def output_files(self, run_id: str) -> builtins.list[dict[str, object]]:
@@ -405,8 +416,10 @@ class RunJobStore:
         appends a ``job-reimported`` transition naming the importer, the new digest
         and the digest it replaced, and keeps the replaced summary in
         :meth:`import_revisions` before the new one is registered.
+        Raises :class:`RunOutputDirBusy` (409) while a queued/running run writes into the folder.
         """
         summary_path = resolve_run_summary_path(Path(output_dir_or_summary).expanduser())
+        read_from = open_file_revision(summary_path)
         data = read_run_summary_bytes(summary_path)
         summary = json.loads(data.decode("utf-8"))
         if not isinstance(summary, dict):
@@ -447,6 +460,13 @@ class RunJobStore:
         if output_dir_replaced:
             details["declared_output_dir"] = declared_output_dir
         with self._lock:
+            busy = self._busy_output_dir_job_locked(summary_path.parent)
+            if busy:
+                raise RunOutputDirBusy(busy)
+            # WHY: provenance: a run that started and ended since the summary was read left other results in the folder.
+            if open_file_revision(summary_path) != read_from:
+                raise ValueError(IMPORT_CHANGED_MESSAGE)
+            job.folder_claim = self._known_claim_locked(job)
             existing = self._jobs.get(run_id)
             if existing is None:
                 append_job_transition(
@@ -820,10 +840,14 @@ class RunJobStore:
             replaced = []
             if target is not None and not job.cancellation_requested:
                 for earlier in self._jobs.values():
-                    if earlier is job or earlier.superseded_by:
+                    if earlier is job or earlier.superseded_by not in (None, run_id):
                         continue
                     directory = earlier.output_dir()
-                    if directory is not None and _same_dir(directory, target):
+                    if directory is None or not _same_dir(directory, target):
+                        continue
+                    if earlier.summary is not None and earlier.folder_claim is None:
+                        earlier.folder_claim = folder_claim(earlier.summary.get("outputs"), now_iso())
+                    if earlier.superseded_by is None:
                         earlier.superseded_by = run_id
                         replaced.append(earlier)
             job.status = "running"
@@ -890,7 +914,8 @@ class RunJobStore:
     def _give_back_folder_locked(self, failed: RunJob) -> None:
         """Serve the finished run of the folder again when ``failed`` left no summary of its own.
 
-        Its plan then says that a later run stopped in the folder, as a re-import does."""
+        Its plan then says that a later run stopped in the folder, as a re-import does. Row outputs
+        that ``failed`` replaced stay refused (:meth:`output_path`)."""
         target = _folder_or_none(failed)
         if target is None:
             return
@@ -903,6 +928,27 @@ class RunJobStore:
             return
         job = max(finished, key=lambda item: item.completed_at or "")
         job.superseded_by = None
+        for earlier in finished:
+            if earlier.folder_claim is None:
+                earlier.folder_claim = self._known_claim_locked(earlier)
+
+    def _known_claim_locked(self, job: RunJob) -> dict[str, object] | None:
+        """The claim on ``job``'s results that the list tells of: noted for the same summary, or a later run without one."""
+        directory = _folder_or_none(job)
+        written = _written_at(job)
+        if directory is None or written is None:
+            return None
+        stopped: dict[dt.datetime, str] = {}
+        for other in self._jobs.values():
+            folder = _folder_or_none(other)
+            if other is job or folder is None or not _same_dir(folder, directory):
+                continue
+            if other.folder_claim is not None and _written_at(other) == written:
+                return other.folder_claim
+            started = parse_utc(other.started_at)
+            if other.summary is None and started is not None and started > written:
+                stopped[started] = str(other.started_at)
+        return {"started_at": stopped[min(stopped)], "outputs": {}} if stopped else None
 
     def _fail_locked(self, job: RunJob, exc: Exception, *, step: str) -> None:
         """End ``job`` as failed because of ``exc``, also when the run list cannot be saved."""

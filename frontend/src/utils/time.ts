@@ -363,6 +363,12 @@ export function wallClockOf(value: unknown, sourceZone: string | null | undefine
   return `${match[1]} ${match[2]}${match[3] ? `.${match[3]}` : ""}`;
 }
 
+function sourceFraction(value: string | number | Date | null | undefined): string {
+  return typeof value === "string"
+    ? (/\d{2}:\d{2}:\d{2}[.,](\d+)/.exec(value)?.[1] ?? "")
+    : fractionDigits(value);
+}
+
 /** The lossless reading of an evidence time, or null when it does not parse. */
 export function exactEvidenceTime(
   value: string | number | Date | null | undefined,
@@ -394,9 +400,7 @@ export function exactEvidenceTime(
   const reading = evidenceTime(value, tz);
   const date = parseInstant(value);
   if (!reading || !date) return null;
-  const sourceFraction =
-    typeof value === "string" ? (/\d{2}:\d{2}:\d{2}[.,](\d+)/.exec(value)?.[1] ?? "") : "";
-  const fraction = sourceFraction ? sourceFraction.slice(0, 7) : fractionDigits(value);
+  const fraction = sourceFraction(value).slice(0, 7);
   const exactUtc = `${date.toISOString().slice(0, 19)}${fraction ? `.${fraction}` : ""}Z`;
   const source = exactSourceFiletime(options.rawFiletime);
   const derived = filetimeOf(value);
@@ -550,14 +554,16 @@ export function formatGridTime(
   value: string | number | Date | null | undefined,
   tz: TimezoneChoice,
   sourceZone?: string | null,
+  precision: "second" | "source" = "second",
 ): string {
   const wallClock = wallClockOf(value, sourceZone);
-  if (wallClock) return `${wallClock.slice(0, 19)} 현지(미확정)`;
+  if (wallClock) return `${precision === "source" ? wallClock : wallClock.slice(0, 19)} 현지(미확정)`;
   const day = dateOnlyOf(value);
   if (day) return `${day} (날짜만 기록됨)`;
   const date = parseInstant(value);
   if (!date) return value === null || value === undefined || value === "" ? "" : String(value);
-  return `${formatTimestamp(date, tz)} ${zoneShort(tz, date)}`;
+  const digits = precision === "source" ? sourceFraction(value) : "";
+  return `${formatTimestamp(date, tz)}${digits ? `.${digits}` : ""} ${zoneShort(tz, date)}`;
 }
 
 const headerZonePatterns = new Map<string, RegExp>();
@@ -615,7 +621,17 @@ export function formatTimeRange(
   const from = fromMs === null ? "…" : formatTimestamp(new Date(fromMs), tz, { precision });
   let to = toMs === null ? "…" : formatTimestamp(new Date(toMs), tz, { precision });
   if (fromMs !== null && toMs !== null && from.slice(0, 10) === to.slice(0, 10)) to = to.slice(11);
-  return `${from} ~ ${to} ${zoneShort(tz, zoneAt)}`;
+  const endZone = zoneShort(tz, zoneAt);
+  if (fromMs !== null && toMs !== null) {
+    const start = new Date(fromMs);
+    if (tzOffsetMinutes(tz, start) !== tzOffsetMinutes(tz, zoneAt)) {
+      const startZone = zoneShort(tz, start);
+      return startZone === endZone
+        ? `${from} ${tzOffsetLabel(tz, start)} ~ ${to} ${tzOffsetLabel(tz, zoneAt)}`
+        : `${from} ${startZone} ~ ${to} ${endZone}`;
+    }
+  }
+  return `${from} ~ ${to} ${endZone}`;
 }
 
 /**

@@ -87,12 +87,13 @@ export async function toggleCaseTagOnContextRow(
   inflight.add(flightKey);
   try {
     const has = row.tags.some((name) => name.toLocaleLowerCase() === tag.name.toLocaleLowerCase());
+    const reviewer = currentReviewer();
     const handle = await tagHandle(runId);
     const result = await trackReviewWrite(
       runId,
       postTagBatch(handle, runId, [reviewTarget], {
         ...(has ? { remove_tag_ids: [tag.id] } : { tag_ids: [tag.id] }),
-        reviewer: currentReviewer(),
+        reviewer,
       }),
     );
     // The version this write stored: a decision right after it (before the review map reloads)

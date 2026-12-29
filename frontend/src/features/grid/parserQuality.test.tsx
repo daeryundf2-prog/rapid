@@ -6,12 +6,14 @@ import { timestampKindLabel } from "../../utils/timeKinds";
 import { rowContentTypes } from "../filters/contentTypes";
 import { applyClientFilters, EMPTY_FILTERS } from "../filters/filterModel";
 import { rowIsPartial, rowWallClock } from "../filters/rowConditions";
+import { buildSelectionCsv } from "../review/csv";
 import { useGridLocalStore } from "./adapter";
 import { docsCollection, textStatusLabel } from "./columns/docs";
 import { filesCollection, modifiedTimeOf } from "./columns/files";
 import { COPY_TIME_TITLE } from "./columns/fileTimes";
 import { timelineCollection } from "./columns/timeline";
 import { DataGrid } from "./DataGrid";
+import { draftRow } from "./reportDraft";
 import { bookmarkTarget } from "./reviewActions";
 import { installFetch, jsonResponse, mockLayout, renderWithClient, resetGridStore } from "./testSupport";
 import type { ColumnSpec } from "./types";
@@ -332,6 +334,17 @@ it("distinguishes unread evidence and missing attachments from a searched empty 
   ).toEqual([false, false, true, true, true]);
   const mail = doc({ text_status: "ok", attachments_not_indexed: [{ name: "a.pdf", status: "encrypted" }] });
   expect(rowIsPartial(mail)).toBe(true);
+  for (const matched of [false, true]) {
+    const row = doc({
+      text_status: "ok",
+      attachments_not_indexed: [{ name: "a.pdf", status: "encrypted", reason: "locked" }],
+      matched,
+    });
+    const warning = "미색인 첨부 1개 · a.pdf · 암호화 · locked";
+    expect(buildSelectionCsv([row], docsCollection.columns, null)).toContain(warning);
+    expect(draftRow(row, "run").summary).toContain(warning);
+    expect(column(docsCollection.columns, "matched").tooltip?.(row)).toContain(warning);
+  }
   expect(column(docsCollection.columns, "matched").tooltip?.(mail)).toMatch(
     /읽은 범위.*미색인 첨부 1개.*a.pdf.*암호화/,
   );

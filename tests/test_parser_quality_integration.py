@@ -311,6 +311,16 @@ class DocsPageContractTests(unittest.TestCase):
         self.assertEqual((whole["candidate_count"], whole["matched_count"]), (3, 1))
         self.assertNotIn("candidate_count", DOCS_PAYLOAD)  # the cached payload is not mutated
 
+    def test_keyword_hits_retain_attachment_coverage_and_the_result_locator(self) -> None:
+        omitted = [{"name": "부록.xyz", "status": "unsupported", "reason": "unknown format"}]
+        hit = {"path": "자료.eml", "preview": "keyword"}
+        candidate = {"path": hit["path"], "text_status": "ok", "matched": True, "attachments_not_indexed": omitted}
+        data = {"results": [hit], "candidates": [{"matched": False}, candidate]}
+        page = docs_page(data, offset=0, limit=1)
+        self.assertEqual(page["pagination"]["collection"], "results")
+        self.assertEqual(page["results"], [{**hit, "text_status": "ok", "attachments_not_indexed": omitted}])
+        self.assertNotIn("attachments_not_indexed", hit)
+
     def test_matched_zero_requires_all(self) -> None:
         with self.assertRaisesRegex(ValueError, "all=1이 필요합니다"):
             docs_page(DOCS_PAYLOAD, matched=False, offset=0, limit=10)

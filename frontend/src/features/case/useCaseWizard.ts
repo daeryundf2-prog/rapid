@@ -168,12 +168,14 @@ export function useCaseWizard({
           const adopted = adoptableEvidence(await listEvidence(caseId), draft);
           if (!adopted) throw failure;
           saved = adopted;
-          if (adopted.evidence_number !== draft.evidenceNumber.trim()) {
-            // The server keeps one row per path; citations use that row's number.
-            setDrafts((list) =>
-              list.map((d) => (d.key === draft.key ? { ...d, evidenceNumber: adopted.evidence_number } : d)),
-            );
-          }
+        }
+        if (Object.values(state.evidence).includes(saved.citation_id))
+          throw new Error("같은 경로의 증거가 이미 있습니다. 증거 경로를 확인하세요.");
+        if (saved.evidence_number && saved.evidence_number !== draft.evidenceNumber.trim()) {
+          // WHY: Evidence citations use the number of the saved row.
+          setDrafts((list) =>
+            list.map((d) => (d.key === draft.key ? { ...d, evidenceNumber: saved.evidence_number } : d)),
+          );
         }
         state.evidence[draft.key] = saved.citation_id;
         setProgress({ ...state, evidence: { ...state.evidence } });

@@ -14,7 +14,7 @@ import { EvidenceHashButton } from "./IntegritySeal";
 import { summarizeRunRequest } from "./runSummary";
 import { caseEvidence, mockFetch, type RecordedCall, renderWithQuery } from "./testUtils";
 import { adoptableEvidence } from "./useCaseWizard";
-import { newEvidenceDraft, outputDirReason, samePathText } from "./wizardModel";
+import { evidenceListReason, newEvidenceDraft, outputDirReason, samePathText } from "./wizardModel";
 
 configure({ asyncUtilTimeout: 5000 });
 
@@ -289,6 +289,48 @@ describe("review 9: edit sends only changed fields", () => {
 });
 
 describe("review 10: retry adopts evidence that already exists", () => {
+  it("recognizes duplicate folder paths without collapsing case-sensitive paths", () => {
+    const first = { ...newEvidenceDraft([]), sourceType: "folder" as const, path: "C:/자료" };
+    const second = { ...newEvidenceDraft([first]), sourceType: "folder" as const, path: "c:\\자료\\" };
+    expect(evidenceListReason([first, second])).toContain("같은 경로");
+    expect(
+      evidenceListReason([
+        { ...first, path: "/a" },
+        { ...second, path: "/A" },
+      ]),
+    ).toBeUndefined();
+  });
+
+  it("rejects a 409 adoption that belongs to another draft", async () => {
+    const saved = evidenceRow({ path: "D:/alias", citation_id: "ref" });
+    let first = true;
+    const { calls } = mockFetch({
+      "POST /api/cases/evidence-check": RUNNABLE,
+      "POST /api/cases": { case: { case_id: "case-9", case_number: "9", evidence: [] } },
+      "POST /api/cases/case-9/evidence": () => {
+        if (!first) return new Response(JSON.stringify({ detail: "같은 경로의 증거" }), { status: 409 });
+        first = false;
+        return { evidence: saved };
+      },
+      "GET /api/cases/case-9/evidence": { evidence: [saved] },
+      "POST /api/cases/case-9/runs": { run: { run_id: "run-9" }, snapshot: {} },
+    });
+    const close = vi.fn();
+    renderWithQuery(<CaseWizard onClose={close} />);
+    await fillWizard(
+      [
+        ["folder", "D:/original"],
+        ["folder", "D:/alias"],
+      ],
+      "9",
+    );
+    await screen.findByTestId("wizard-step-options");
+    fireEvent.click(screen.getByTestId("wizard-submit"));
+    await screen.findByText(/추가 실패.*같은 경로/);
+    expect(calls.some((call) => call.url.endsWith("/runs") && call.method === "POST")).toBe(false);
+    expect(close).not.toHaveBeenCalled();
+  });
+
   it("adopts the saved row on 409 instead of failing forever", async () => {
     let attempts = 0;
     const { calls } = mockFetch({

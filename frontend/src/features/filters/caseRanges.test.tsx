@@ -151,6 +151,16 @@ describe("caseRanges", () => {
     expect(timeWindow(range.from, range.to).until).toBe(Date.parse("2026-01-01T10:05:00.124Z"));
   });
 
+  it("names both zones across clock changes", () => {
+    const tz = "America/New_York";
+    expect(timeRangeText("2025-11-02T05:45Z", "2025-11-02T06:15Z", tz)).toBe(
+      "2025-11-02 01:45 EDT ~ 01:15 EST",
+    );
+    expect(timeRangeText("2025-03-09T06:45Z", "2025-03-09T07:15Z", tz)).toBe(
+      "2025-03-09 01:45 EST ~ 03:15 EDT",
+    );
+  });
+
   it("the 시간 chip shows seconds for a range off whole minutes, each end as far as it reaches", () => {
     const tz = "Asia/Seoul";
     expect(timeRangeText("2026-10-22T05:05:27.000Z", "2026-10-22T05:15:27.000Z", tz)).toBe(

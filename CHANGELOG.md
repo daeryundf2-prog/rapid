@@ -3709,6 +3709,26 @@
 - Compare strictly increasing message IDs and disclose conflicting copy timestamps.
 - Tell apart saved phone numbers whose stated country codes differ.
 - Show archive member paths in reviewer summaries and retain them in both exhibit lists.
+- Selection CSV stops if the active run or its evidence paths change during export.
+- Local verdicts and tags keep the reviewer shown when the write started, including after changes in another window.
+- File CSV exports keep fractional seconds on file system, NTFS and acquisition copy times.
+- Saved date ranges cover the whole UTC end date and a start inside the last minute or second stays in place.
+- Matched documents retain extraction status and unindexed attachment warnings without changing result citations or previews.
+- Extension filters match canonically equivalent Unicode names while leaving original file paths untouched.
+- Case intake rejects duplicate folders and never reuses another draft’s evidence citation on conflict.
+- Column filters include both occurrences of a repeated local minute and exclude intervening clock readings.
+- Time ranges label both ends across a change in UTC offset.
+- Saved conditions keep distinct long paths, column scopes and list values that contain commas.
+- Document exports and report drafts list the count, names and reasons for unindexed attachments.
+- `check-rapidtriage.bat` and `build-release.py --verify` fail when the list of file hashes is empty; the former also
+  names a cut-off list.
+- Documents of one kind are listed by the instant the evidence records: offsets and fractions of a second count, and a
+  document that has only the time of the acquisition copy comes after those with a time of the evidence.
+- The quick filter of the document list finds a mail by its title and by the names of attachments that were not read.
+- A folder cannot be imported while a queued or running job writes into it (409). The import made the earlier run serve
+  the rows of the unfinished one.
+- When a re-run stops after it replaced some results, the earlier run no longer opens those files, also after a restart:
+  a citation could show the row of another document. Results that were not replaced still open.
 
 ### Added
 

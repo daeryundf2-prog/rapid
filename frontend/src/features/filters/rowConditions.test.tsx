@@ -184,6 +184,22 @@ describe("clock conditions", () => {
 });
 
 describe("partition and server params", () => {
+  it.each(["files", "artifacts"] as const)("keeps the last minute and second of saved %s ranges", (id) => {
+    const restored = (from: string, to: string) =>
+      applyFiltersToQuery(
+        { ref: { id }, offset: 0, limit: 20 },
+        filtersFromRoute(parseHash(`#/case/A/explore/${id}?from=${from}&to=${to}`)),
+      ).rowConditions;
+    const day = "2025-05-26";
+    expect(restored(day, day)?.to).toBe("2025-05-26T23:59Z");
+    expect(timeRangeText(day, day, "utc")).toBe("2025-05-26 00:00 ~ 23:59 UTC");
+    expect(restored(`${day}T00:00:05Z`, `${day}T00:00Z`)).toEqual({
+      from: `${day}T00:00:05.000Z`,
+      to: `${day}T00:00Z`,
+    });
+    expect(restored(`${day}T00:00:05.9Z`, `${day}T00:00:05Z`)?.to).toBe(`${day}T00:00:05Z`);
+    expect(restored(`${day}T00:01Z`, `${day}T00:00Z`)?.to).toBe(`${day}T00:01Z`);
+  });
   const conditions = f({
     from: "2025-05-26T00:00",
     weekdays: ["sat"],
@@ -473,6 +489,32 @@ it("keeps exact record filters when saving and reading a condition set", () => {
   expect(normalizeFilters({ fields: { browser: [false, "Edge"], unknown: ["x"] } }).fields).toEqual({
     browser: ["Edge"],
   });
+});
+
+it("retains distinct legacy paths and scopes when their short labels collide", () => {
+  const prefix = `C:/${"긴 폴더/".repeat(20)}`;
+  const legacy = (suffix: string, columnScope = "files") => ({
+    name: "",
+    columnScope,
+    filters: { columns: [{ col: "path", op: ":", value: prefix + suffix }] },
+  });
+  localStorage.setItem(
+    "rapidtriage.v2.conditions.saved",
+    JSON.stringify([legacy("수신"), legacy("발신"), legacy("수신"), legacy("수신", "docs")]),
+  );
+  const saved = savedConditions();
+  expect(new Set(saved.map((s) => s.name)).size).toBe(3);
+  saveCondition("추가", f({ path: "/other" }));
+  expect(savedConditions().slice(1)).toEqual(saved);
+});
+
+it("keeps literal commas distinct from list boundaries in saved filters", () => {
+  saveCondition("one", f({ tags: ["서울,부산"] }));
+  saveCondition("two", f({ tags: ["서울", "부산"] }));
+  expect(savedConditions().map((s) => s.filters.tags)).toEqual([["서울", "부산"], ["서울,부산"]]);
+  expect(filtersEqual(f({ fields: { service: ["a,b"] } }), f({ fields: { service: ["a", "b"] } }))).toBe(
+    false,
+  );
 });
 
 it("recovers column-only sets written with an empty legacy name", () => {

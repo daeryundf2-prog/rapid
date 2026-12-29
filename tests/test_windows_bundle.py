@@ -230,6 +230,17 @@ class BundleLauncherTests(TemporaryFolderTestCase):
         self.assertEqual(count, 3)
         self.assertEqual(damaged, ["altered.txt (내용이 다름)", "missing.txt (없음)"])
 
+    def test_an_empty_or_cut_off_file_list_does_not_pass_the_check(self) -> None:
+        (self.root / "안내.txt").write_bytes(b"v1")
+        line = f"{hashlib.sha256(b'v1').hexdigest()}  안내.txt\n"
+        with patch.object(launcher, "BUNDLE_ROOT", self.root):
+            for text, expected in ((line, 0), ("", 1), ("\n", 1), (line + line[:30], 1)):
+                with self.subTest(text=text):
+                    (self.root / "SHA256SUMS").write_text(text, encoding="utf-8")
+                    code, errors = self.run_launcher("check")
+                    self.assertEqual(code, expected)
+                    self.assertEqual("SHA256SUMS가 비었거나 손상" in errors, bool(expected))
+
     def run_launcher(self, *args: str, app: Callable[[list[str]], int] = lambda argv: 0) -> tuple[int, str]:
         """The exit code and error output of the launcher, with ``app`` in place of the program."""
         errors, output = (io.TextIOWrapper(io.BytesIO(), encoding="utf-8") for _ in range(2))

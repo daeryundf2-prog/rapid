@@ -713,7 +713,7 @@ def build_run_tree(store: RunJobStore, run_id: str) -> dict[str, Any]:
         "questions": question_answers(
             {kind: _type_counts(kind_summary) for kind, kind_summary in kind_summaries.items()},
             browser=int(kind_summaries.get("browser", {}).get("artifact_count") or 0),
-            deleted=deleted_file_count(store, run_id, files_summary) if "files" in outputs else 0,
+            deleted=deleted_file_count(store, run_id, files_summary) if "files" in outputs and "files" not in unread else 0,
             documents=int(counts.get("document_candidates") or 0),
             events=int(counts.get("timeline_events") or 0),
             unread=unread,

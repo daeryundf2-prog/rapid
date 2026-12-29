@@ -7,6 +7,7 @@ import { type CatalogColumn, type CatalogFamily, type FamilyCatalog, familyForTy
 import { flagCitation, isProvisional, rowFlags } from "../flags/flags";
 import { CSV_BOM, CSV_MAX_ROWS, csvCell, itemIdOf, parserVersionOf } from "../review/csv";
 import { isRecord, REVIEW_LABELS, rowSourceTicks, rowTimeZone, sha256Of } from "./columns/common";
+import { omittedAttachments } from "./columns/docs";
 import { cellTsKind, readColumn, tsKindLabel } from "./columns/families";
 import { fileTimeKey, isCopyTime, isCopyTimeField } from "./columns/fileTimes";
 import type { ColumnSpec } from "./types";
@@ -401,7 +402,7 @@ export function draftRow(row: GridRow, runId: string, context?: ExportContext, c
   } else if (collection === "docs") {
     name = "문서";
     who = row.title;
-    what = join(pair("본문 상태", f.textStatus), pair("미리보기", f.preview));
+    what = join(pair("본문 상태", f.textStatus), omittedAttachments(row), pair("미리보기", f.preview));
   } else if (collection === "files") {
     name = "파일";
     who = row.title;

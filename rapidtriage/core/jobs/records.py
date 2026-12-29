@@ -186,6 +186,8 @@ class RunJob:
     # is not this run's).
     retried_by: str | None = None
     superseded_by: str | None = None
+    # WHY: provenance: what the row outputs were when a later run started in the folder (:mod:`.folder_claim`).
+    folder_claim: dict[str, object] | None = None
     state_file_persisted: bool = False
     # Who created the run, as the server names them (per-user token or RAPIDTRIAGE_REVIEWER);
     # ``None`` when the server named nobody (single shared token).
@@ -275,7 +277,8 @@ class RunJob:
 
     def to_record(self) -> dict[str, object]:
         # WHY: the saved record schema holds only a recorded failure; one derived from the status follows the run's later states.
-        return {**self.to_dict(include_summary=True), "failure": self.failure}
+        record = {**self.to_dict(include_summary=True), "failure": self.failure}
+        return {**record, "folder_claim": self.folder_claim} if self.folder_claim else record
 
     def output_dir(self) -> Path | None:
         """Output directory the job writes to, also while it is still running."""
@@ -336,6 +339,7 @@ class RunJob:
             retried_by=str(payload["retried_by"]) if payload.get("retried_by") else None,
             state_file_persisted=True,
             superseded_by=str(payload["superseded_by"]) if payload.get("superseded_by") else None,
+            folder_claim=dict(payload["folder_claim"]) if isinstance(payload.get("folder_claim"), Mapping) else None,
             owner=str(payload["owner"]) if payload.get("owner") else None,
         )
         if origin == "imported" and job.summary is not None:
