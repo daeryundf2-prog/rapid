@@ -9,7 +9,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import struct
+import subprocess
 import sys
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import suppress
@@ -32,7 +34,7 @@ FILES_MAX = 200_000
 HASHED_BYTES_MAX = 32 << 30
 """Read once more when a volume keeps no change time: about five minutes from a USB disk."""
 # WHY: timestamp: these file systems set the change time of a file at every write, and no program sets it back by the usual means.
-_CHANGE_TIME_SYSTEMS = frozenset({"NTFS", "REFS", "EXT2", "EXT3", "EXT4", "XFS", "BTRFS", "ZFS", "F2FS", "TMPFS", "OVERLAY"})
+_CHANGE_TIME_SYSTEMS = frozenset({"NTFS", "REFS", "EXT2", "EXT3", "EXT4", "XFS", "BTRFS", "ZFS", "F2FS", "TMPFS", "OVERLAY", "APFS"})
 LIVE = "켜져 있는 시스템은 처리하는 동안에도 바뀝니다"
 OUTPUT_INSIDE = "출력 폴더가 증거 폴더 안에 있어 증거가 처리할 때마다 달라집니다"
 CHANGED_DURING_RUN = "처리하는 동안 증거 파일이 바뀌어 결과에 바뀌기 전과 뒤의 내용이 섞였을 수 있습니다"
@@ -214,9 +216,24 @@ if sys.platform == "win32":
         return name.value.upper() if found else ""
 
 
+def _mac_file_system(device: int) -> str:
+    # WHY: a byte-for-byte rewrite can restore mtime. Use the change timestamp only for a verified APFS device.
+    with suppress(OSError, subprocess.SubprocessError):
+        mounts = subprocess.check_output(["/sbin/mount", "-t", "apfs"], timeout=2, stderr=subprocess.DEVNULL)
+        for line in mounts.splitlines():
+            disk, sep, _ = line.partition(b" on ")
+            if sep and re.fullmatch(rb"/dev/disk[0-9]+(?:s[0-9]+)*", disk):
+                with suppress(OSError):
+                    if os.stat(disk).st_rdev == device:
+                        return "APFS"
+    return ""
+
+
 @lru_cache(maxsize=64)
 def _posix_file_system(device: int) -> str:
-    """The type of the mounted file system with this device number; empty where the system does not say (macOS)."""
+    """The type of the mounted file system with this device number; empty if unknown."""
+    if sys.platform == "darwin":
+        return _mac_file_system(device)
     with suppress(OSError), open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as handle:
         wanted = f"{os.major(device)}:{os.minor(device)}"  # type: ignore[attr-defined]
         for line in handle:

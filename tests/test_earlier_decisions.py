@@ -237,6 +237,16 @@ class EvidenceStateTests(unittest.TestCase):
     def setUp(self) -> None:
         self.base = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
+    def test_apfs_change_times_require_a_matching_mounted_device(self) -> None:
+        mounts = b"/dev/disk3s1 on /Volumes/With spaces (apfs, local)\n"
+        with mock.patch.object(states.subprocess, "check_output", return_value=mounts) as listing, mock.patch.object(
+            states.os, "stat", return_value=mock.Mock(st_rdev=23)
+        ):
+            self.assertEqual(states._mac_file_system(23), "APFS")
+            self.assertEqual(states._mac_file_system(24), "")
+            listing.side_effect = OSError()
+            self.assertEqual(states._mac_file_system(23), "")
+
     def test_every_write_changes_the_state_even_with_the_old_file_time(self) -> None:
         for hashed in (False, True):
             with self.subTest(hashed=hashed), mock.patch.object(states, "_CHANGE_TIME_SYSTEMS", frozenset() if hashed else states._CHANGE_TIME_SYSTEMS):
