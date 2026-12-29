@@ -228,15 +228,11 @@ export function groupConversations(rows: readonly GridRow[]): Conversation[] {
     conversation.messages.push(message);
   });
   const conversations = [...map.values()];
-  const repeatedLabels = () => {
-    const counts = new Map<string, number>();
-    for (const { label } of conversations) counts.set(label, (counts.get(label) ?? 0) + 1);
-    return (label: string) => (counts.get(label) ?? 0) > 1;
-  };
-  const sharedTitle = repeatedLabels();
+  const labelCounts = new Map<string, number>();
+  for (const { label } of conversations) labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
   for (const conversation of conversations) {
     const first = conversation.messages[0];
-    if (first?.store && sharedTitle(conversation.label)) {
+    if (first?.store && (labelCounts.get(conversation.label) ?? 0) > 1) {
       conversation.label = `${conversation.label}: ${accountOf(first)}`;
     }
     const indexed = conversation.messages.map((m, i) => ({ m, i, t: timeValue(m.timestamp) }));
@@ -255,12 +251,16 @@ export function groupConversations(rows: readonly GridRow[]): Conversation[] {
     const timed = indexed.filter((x) => x.t !== null);
     conversation.lastTimestamp = timed.length ? (timed[timed.length - 1]?.m.timestamp ?? null) : null;
   }
-  const sharedAccount = repeatedLabels();
-  for (const conversation of conversations) {
-    if (!sharedAccount(conversation.label)) continue;
+  const usersOf = new Map<string, Set<string>>();
+  const named = conversations.map((conversation) => {
     const details = conversation.messages[0]?.row.fields.details;
     const user = isRec(details) ? text(details.user) : "";
-    if (user) conversation.label += ` · ${user}`;
+    const users = usersOf.get(conversation.label) ?? new Set();
+    usersOf.set(conversation.label, users.add(user));
+    return { conversation, user, users };
+  });
+  for (const { conversation, user, users } of named) {
+    if (user && users.size > 1) conversation.label += ` · ${user}`;
   }
   return conversations.sort((a, b) => {
     const ta = timeValue(a.lastTimestamp) ?? -1n;

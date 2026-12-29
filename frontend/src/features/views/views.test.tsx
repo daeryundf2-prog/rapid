@@ -938,6 +938,23 @@ describe("chat model", () => {
     ]);
   });
 
+  it("adds no profile that both rooms share", () => {
+    const rows = ["1", "2"].map((name) =>
+      row({
+        rowKey: name,
+        artifactType: "kakaotalk-message",
+        fields: {
+          details: {
+            conversation_title: "주간",
+            user: "가",
+            source_path: `C:/Users/가/AppData/Local/Kakao/${name}.edb`,
+          },
+        },
+      }),
+    );
+    expect(groupConversations(rows).map((c) => c.label)).toEqual(["주간: 가", "주간: 가"]);
+  });
+
   it("groups message rows into time-ordered conversations, newest conversation first", () => {
     const rows = CHAT_ROWS.map((raw, i) =>
       row({
