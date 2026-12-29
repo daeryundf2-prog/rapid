@@ -743,8 +743,8 @@ export function DataGrid(props: DataGridProps = {}) {
   });
 
   const resultCount = exactResultCount ?? (compactMode ? displayCount : (cq.result.count ?? displayCount));
-  // WHY: past the server's scan cap this is the number of evidence rows loaded; "250건" would read as the whole result.
-  const countIsLoadedRows = !compactMode && cq.result.count === null && cq.truncated;
+  // WHY: until the last page is read this is the number of evidence rows loaded; "250건" would read as the whole result.
+  const countIsLoadedRows = !compactMode && cq.result.count === null && (cq.truncated || cq.canLoadMore);
 
   // 유형(정확히) suggestions: the run's artifact types (`/tree` artifact_type_counts) + loaded rows.
   const typeSuggestions = useMemo(() => {

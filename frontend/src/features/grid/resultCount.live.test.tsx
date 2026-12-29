@@ -296,7 +296,7 @@ it("shows the first index page immediately and announces the confirmed total onc
     const count = screen.getByTestId("filter-result-count");
     await advance(10);
     await advance(ANNOUNCE_DEBOUNCE_MS.polite);
-    expect(count.textContent).toBe("250건");
+    expect(count.textContent).toBe("250건 이상");
     await act(async () => release());
     await advance(10);
     await advance(ANNOUNCE_DEBOUNCE_MS.polite);

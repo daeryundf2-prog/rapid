@@ -35,7 +35,7 @@ if sys.platform == "win32":
     shutil.which = _which
 
 __all__ = ["cli"]
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 
 # WHY: OpenCV reads this ceiling once, when cv2 loads (default about 1G pixels); every cv2 import in
 # rapidtriage runs after this package init, so no evidence image header can make it allocate more

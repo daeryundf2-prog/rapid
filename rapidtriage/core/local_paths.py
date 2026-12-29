@@ -99,7 +99,10 @@ def _without_extended_prefix(path: str) -> str:
 
 
 def one_spelling(path: Path) -> Path:
-    """``path`` as the file system names it: links, 8.3 short names, relative parts, letter case and a ``\\\\?\\`` prefix resolved."""
+    """``path`` as the file system names it: links, 8.3 short names, relative parts, letter case and a ``\\\\?\\`` prefix resolved.
+
+    WHY: evidence: ``Path.resolve()`` keeps that prefix when a parent folder is made while it looks, and the run then records a
+    folder no SQLite address can name: its case DB is not read and the search index lacks the text of mailbox items."""
     return Path(_without_extended_prefix(os.path.realpath(path)))
 
 

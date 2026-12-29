@@ -54,6 +54,7 @@ from ..moved_run import evidence_locator
 from .build_inputs import (
     ANALYSIS_ID_RE,
     CANCEL_EVERY_ROWS,
+    DOC_BODY_UNAVAILABLE_SKIP,
     LEGACY_OFFICE_BODY_SKIP,
     LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP,
     OUTSIDE_ROOTS_DOC_SKIP,
@@ -178,7 +179,7 @@ def _index_documents(
                     loaded = stored[:2]
                     ctx.skipped[LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP if not admitted or _source_present(locate(path)) else LEGACY_OFFICE_BODY_SKIP] += 1
                 elif loaded is None and admitted:
-                    ctx.skipped["doc-body-unavailable"] += 1
+                    ctx.skipped[DOC_BODY_UNAVAILABLE_SKIP] += 1
             body, body_cut = loaded if loaded is not None else (None, False)
             writer.add(flatten_doc(ctx, index, row, body, body_cut=body_cut))
 

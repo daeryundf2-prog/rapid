@@ -28,7 +28,7 @@ def fresh_retry_output_dir(previous: RunJob) -> str | None:
     """Output directory of a fresh retry: ``None`` (the new run's default folder) or a sibling of an explicit one."""
     if not previous.request.output_dir:
         return None
-    base = Path(previous.request.output_dir).expanduser().resolve()
+    base = one_spelling(Path(previous.request.output_dir).expanduser())
     name = base.name
     marker = name.rfind("-retry-")
     if marker > 0:
@@ -89,7 +89,7 @@ def earlier_results_dir(root: Path, mode: str) -> Path | None:
 
 
 def resolve_run_summary_path(output_dir_or_summary: Path) -> Path:
-    candidate = output_dir_or_summary.expanduser().resolve()
+    candidate = one_spelling(output_dir_or_summary.expanduser())
     if candidate.is_dir():
         candidate = candidate / RUN_SUMMARY_NAME
     if not candidate.is_file():
@@ -139,7 +139,7 @@ def run_output_dir(summary: Mapping[str, object]) -> Path:
     output_dir = summary.get("output_dir")
     if not isinstance(output_dir, str) or not output_dir:
         raise RuntimeError("run summary does not include output_dir")
-    return Path(output_dir).expanduser().resolve()
+    return one_spelling(Path(output_dir).expanduser())
 
 
 def is_unconfined_import(job: RunJob) -> bool:

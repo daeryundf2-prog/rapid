@@ -83,7 +83,7 @@ class RunBriefingTests(unittest.TestCase):
                     "flagged_rows": len(lines),
                     "rows_by_best_grade": by_grade,
                     "by_rule": by_rule,
-                    **({"by_rule_collection": self.rule_rows} if self.rule_rows else {}),
+                    **({"by_rule_list": self.rule_rows} if self.rule_rows else {}),
                     "by_kind": {},
                     "by_kind_type": {},
                     "policy_sources": [],
@@ -132,10 +132,10 @@ class RunBriefingTests(unittest.TestCase):
 
     def test_a_line_opens_the_list_that_holds_its_rows(self) -> None:
         run_id = self.write_run_summary()
-        self.rule_rows = {CLEARED: {"files": 1}, SERVICE: {"artifacts": 2, "analysis": 3}}
+        self.rule_rows = {CLEARED: {"files:inventory": 1}, SERVICE: {"artifacts": 2, "analysis": 3}}
         self.write_flag_set([{"kind": "files:inventory", "record_index": 0, "flags": [_flag(CLEARED, "A")]}, {"kind": "eventlog", "record_index": 1, "flags": [_flag(SERVICE, "B")]}])
         lines = self.client.get(f"/api/runs/{run_id}/briefing").json()["lines"]
-        self.assertEqual([line["route"] for line in lines], [{"collection": "files", "flags": [CLEARED]}, {"collection": "artifacts", "flags": [SERVICE]}, None])
+        self.assertEqual([line["route"] for line in lines], [{"collection": "files", "category": "inventory", "flags": [CLEARED]}, {"collection": "artifacts", "flags": [SERVICE]}, None])
         for line, ending in zip(lines, (" 1건", " 2건(아티팩트)", " 3건(추가 분석 결과)"), strict=True):
             self.assertTrue(line["text"].endswith(ending), line["text"])
 

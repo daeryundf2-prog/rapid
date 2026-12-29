@@ -1,3 +1,4 @@
+import { FILES_INVENTORY } from "../../../api/collections";
 import type { RunTree } from "../../../api/runs";
 import { GRADES, type Grade, ruleById } from "../../flags/catalog";
 import { targetKey } from "../domains";
@@ -17,6 +18,8 @@ export interface FlagRuleCount {
   grade?: Grade;
   label?: string;
   status?: string;
+  /** WHY: evidence: flagged rows per list that shows them (`artifacts`, a file list, `analysis`); no list holds all. */
+  rows: Record<string, number>;
 }
 
 /** `/tree` 특이사항 summary, normalised from either contract shape (see `treeFlagsSection`). */
@@ -25,6 +28,7 @@ export interface FlagsSummary {
   total: number;
   /** Rows per *best* grade (not cumulative). */
   byGrade: Record<Grade, number>;
+  fileGrades: Array<{ list: FileFlagList; byGrade: Record<Grade, number> }>;
   rules: FlagRuleCount[];
   policy: Array<{ id: string; label?: string; count: number; note?: string }>;
   /** WHY: rules without evidence input; undefined when the flag set does not record them. */
@@ -56,11 +60,12 @@ export function treeFlagsSection(tree: RunTree | undefined): FlagsSummary | unde
   const gradesRaw = (
     isObject(raw.by_grade) ? raw.by_grade : isObject(raw.grades) ? raw.grades : {}
   ) as Record<string, unknown>;
-  const byGrade: Record<Grade, number> = { A: 0, B: 0, C: 0 };
-  for (const grade of GRADES) {
-    const value = gradesRaw[grade];
-    if (typeof value === "number" && value > 0) byGrade[grade] = value;
-  }
+  const lists = isObject(raw.by_grade_list) ? raw.by_grade_list : undefined;
+  const byGrade = gradeCounts(lists ? lists.artifacts : gradesRaw);
+  const fileGrades = FILE_FLAG_LISTS.filter((list) => isObject(lists?.[list])).map((list) => ({
+    list,
+    byGrade: gradeCounts(lists?.[list]),
+  }));
   const rules: FlagRuleCount[] = [];
   const list = Array.isArray(raw.rules) ? raw.rules : Array.isArray(raw.by_rule) ? raw.by_rule : null;
   if (list) {
@@ -70,6 +75,7 @@ export function treeFlagsSection(tree: RunTree | undefined): FlagsSummary | unde
       rules.push({
         id: entry.id,
         count: entry.count,
+        rows: isObject(entry.rows) ? (entry.rows as Record<string, number>) : { artifacts: entry.count },
         ...(grade ? { grade } : {}),
         ...(typeof entry.label === "string" && entry.label ? { label: entry.label } : {}),
         ...(typeof entry.status === "string" ? { status: entry.status } : {}),
@@ -77,7 +83,7 @@ export function treeFlagsSection(tree: RunTree | undefined): FlagsSummary | unde
     }
   } else if (isObject(raw.by_rule)) {
     for (const [id, count] of Object.entries(raw.by_rule)) {
-      if (typeof count === "number") rules.push({ id, count });
+      if (typeof count === "number") rules.push({ id, count, rows: { artifacts: count } });
     }
   }
   const policy = (Array.isArray(raw.policy) ? raw.policy : []).filter(
@@ -103,6 +109,7 @@ export function treeFlagsSection(tree: RunTree | undefined): FlagsSummary | unde
   return {
     total: totalRaw,
     byGrade,
+    fileGrades,
     rules,
     policy,
     ...(notEvaluated ? { notEvaluated } : {}),
@@ -111,6 +118,15 @@ export function treeFlagsSection(tree: RunTree | undefined): FlagsSummary | unde
       : {}),
     ...(source ? { source } : {}),
   };
+}
+
+function gradeCounts(value: unknown): Record<Grade, number> {
+  const counts: Record<Grade, number> = { A: 0, B: 0, C: 0 };
+  for (const grade of GRADES) {
+    const number = isObject(value) ? value[grade] : undefined;
+    if (typeof number === "number" && number > 0) counts[grade] = number;
+  }
+  return counts;
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -174,9 +190,31 @@ export function flagsUnavailableReason(tree: RunTree | undefined): string | unde
 }
 const GRADE_NODE_LABEL: Record<Grade, string> = { A: "A 등급", B: "B 등급 이상", C: "C 등급 이상" };
 
-/** Selection key of a 특이사항 node (the same `targetKey` the routed filters give). */
-export function flagSelectKey(target: Pick<DomainRoute, "flags" | "flagGrade">): string {
-  return targetKey({ collection: "artifacts", flags: target.flags, flagGrade: target.flagGrade });
+export const FILE_FLAG_LISTS = ["files:candidates", "files:inventory"] as const;
+export type FileFlagList = (typeof FILE_FLAG_LISTS)[number];
+export const FILE_LIST_LABEL: Record<FileFlagList, string> = {
+  "files:candidates": "분석 후보 파일",
+  "files:inventory": "후보 외 파일",
+};
+
+/** WHY: evidence: the list that holds the counted rows; the artifact list never shows a flagged file. */
+export function flagTarget(
+  list: "artifacts" | FileFlagList,
+  filter: Pick<DomainRoute, "flags" | "flagGrade">,
+) {
+  const target: DomainRoute =
+    list === "artifacts"
+      ? { collection: "artifacts", ...filter }
+      : {
+          collection: "files",
+          ...(list === "files:inventory" ? { category: FILES_INVENTORY } : {}),
+          ...filter,
+        };
+  return {
+    route: { collection: target.collection, ...(target.category ? { category: target.category } : {}) },
+    target,
+    selectKey: targetKey(target),
+  };
 }
 
 /**
@@ -211,33 +249,36 @@ export function flagsSectionNode(tree: RunTree | undefined): TreeModelNode {
       .map((entry) => ({ ...entry, grade: entry.grade ?? ruleById(entry.id)?.grade }))
       .filter((entry) => entry.grade === grade)
       .sort((a, b) => b.count - a.count || a.id.localeCompare(b.id))
-      .map<TreeModelNode>((entry) => {
-        const target: DomainRoute = { collection: "artifacts", flags: [entry.id] };
+      .flatMap<TreeModelNode>((entry) => {
         const provisional = (entry.status ?? ruleById(entry.id)?.status) === "provisional";
-        return {
-          id: `flags:rule:${entry.id}`,
-          label: entry.label ?? ruleById(entry.id)?.label_ko ?? entry.id,
-          count: entry.count,
-          route: { collection: "artifacts" },
-          target,
-          selectKey: flagSelectKey(target),
+        const held = (["artifacts", ...FILE_FLAG_LISTS] as const).filter((list) => entry.rows[list]);
+        return (held.length ? held : (["artifacts"] as const)).map((list) => ({
+          id: `flags:rule:${entry.id}${list === "artifacts" ? "" : `:${list}`}`,
+          label: `${entry.label ?? ruleById(entry.id)?.label_ko ?? entry.id}${list === "artifacts" ? "" : ` (${FILE_LIST_LABEL[list]})`}`,
+          count: entry.rows[list] ?? 0,
+          ...flagTarget(list, { flags: [entry.id] }),
           ...(provisional ? { note: "검증 필요 지표: 실제 이미지로 아직 검증되지 않았습니다" } : {}),
-          ...(entry.count === 0 ? { checkedEmpty: true } : {}),
-        };
+          ...(entry.rows[list] ? {} : { checkedEmpty: true }),
+        }));
       });
-    const target: DomainRoute = { collection: "artifacts", flagGrade: grade };
     const count = cumulative;
     return {
       id: `flags:grade:${grade}`,
       label: GRADE_NODE_LABEL[grade],
       count,
-      route: { collection: "artifacts" },
-      target,
-      selectKey: flagSelectKey(target),
+      ...flagTarget("artifacts", { flagGrade: grade }),
       ...(ruleNodes.length ? { children: ruleNodes } : {}),
-      ...(count === 0 ? { checkedEmpty: true } : {}),
+      ...(count === 0 && !ruleNodes.some((node) => Number(node.count) > 0) ? { checkedEmpty: true } : {}),
     };
   });
+  for (const { list, byGrade } of section.fileGrades) {
+    children.push({
+      id: `flags:grade:C:${list}`,
+      label: `${GRADE_NODE_LABEL.C} (${FILE_LIST_LABEL[list]})`,
+      count: byGrade.A + byGrade.B + byGrade.C,
+      ...flagTarget(list, { flagGrade: "C" }),
+    });
+  }
   if (section.notEvaluated?.length) children.push(notEvaluatedNode(section.notEvaluated));
   return {
     ...root,

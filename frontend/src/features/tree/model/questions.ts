@@ -4,6 +4,7 @@ import { targetKey } from "../domains";
 import { NON_EVIDENCE_NOTE } from "../domains/targets";
 import { UNKNOWN_COUNT } from "./analysisCounts";
 import { NO_DATA_REASON, PARTIAL_ZERO_REASON } from "./domainCounts";
+import { FILE_FLAG_LISTS } from "./flags";
 import type { DomainRoute, TreeModelNode } from "./types";
 
 /**
@@ -191,10 +192,16 @@ function cloneShown(node: TreeModelNode, prefix: string): TreeModelNode | undefi
 }
 
 function memberNodes(pool: readonly TreeModelNode[], id: string): TreeModelNode[] {
+  if (id.startsWith("flags:rule:"))
+    return [id, ...FILE_FLAG_LISTS.map((list) => `${id}:${list}`)].flatMap(
+      (each) => findTreeNode(pool, each) ?? [],
+    );
   const node = findTreeNode(pool, id);
   if (!node) return [];
   return node.toggleOnly ? (node.children ?? []) : [node];
 }
+
+const NOT_COUNTED_YET = "이 질문에 해당하는 기록을 아직 세는 중입니다. 숫자가 나온 뒤에 누르세요";
 
 // WHY: Examiners ask the same questions of every evidence set; a top-level node per question opens its list in one click, while the source domains stay complete one level down.
 export function questionNodes(
@@ -221,15 +228,18 @@ export function questionNodes(
     const count = waiting ? undefined : unread ? UNKNOWN_COUNT : (answer?.count ?? undefined);
     const empty = count === 0;
     const gap = empty && !waiting ? questionGap(question.id, tasks) : undefined;
-    const reason = waiting
-      ? source?.disabledReason
-      : gap === "partial"
-        ? [PARTIAL_ZERO_REASON, remark].filter(Boolean).join(". ")
-        : empty
-          ? remark
-            ? `${caption} 없음. ${remark}`
-            : (source?.disabledReason ?? NO_DATA_REASON)
-          : undefined;
+    // WHY: evidence: until the server names the rows of a question, its list is that of every record, which are no answer.
+    const reason = !tree
+      ? NOT_COUNTED_YET
+      : waiting
+        ? source?.disabledReason
+        : gap === "partial"
+          ? [PARTIAL_ZERO_REASON, remark].filter(Boolean).join(". ")
+          : empty
+            ? remark
+              ? `${caption} 없음. ${remark}`
+              : (source?.disabledReason ?? NO_DATA_REASON)
+            : undefined;
     const marker = waiting ? source?.marker : unread ? "확인 못 함" : gap && GAP_LABEL[gap];
     return {
       id: `question:${question.id}`,

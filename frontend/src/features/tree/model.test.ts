@@ -188,6 +188,18 @@ describe("질문 노드 (트리 첫 단계)", () => {
     }
   });
 
+  it("opens nothing until the server has named the rows of the question", () => {
+    const early = buildTreeModel({ summary: summary({ timeline_events: 40 }), tree: undefined });
+    for (const { id } of TREE_QUESTIONS) {
+      const node = early.find((item) => item.id === `question:${id}`);
+      expect(node?.count, id).toBeUndefined();
+      expect(node?.disabledReason, id).toContain("아직 세는 중");
+    }
+    const counted = answers.filter((answer) => answer.count);
+    expect(counted.length).toBeGreaterThan(0);
+    for (const { id } of counted) expect(question(id)?.disabledReason, id).toBeUndefined();
+  });
+
   it("says in plain words what the list holds, what it leaves out and what is damaged", () => {
     expect(question("hidden")?.caption).toBe("삭제된 파일 (휴지통·숨은 스트림 등 4건은 별도)");
     expect(question("exec")).toMatchObject({

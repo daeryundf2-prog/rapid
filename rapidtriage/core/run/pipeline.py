@@ -26,6 +26,7 @@ from ..files import (
     unregister_tool_output_dir,
 )
 from ..input_root import InputRoot
+from ..local_paths import one_spelling
 from ..merged_results import start_reading_again
 from ..native_engines import collection_index_enabled
 from ..provider_progress import stage_control
@@ -183,7 +184,7 @@ def run_triage_mode(
         profile = replace(
             profile, artifacts_kinds=tuple(kind for kind in profile.artifacts_kinds if kind != MEMORY_RESIDUE_TASK)
         )
-    output_dir = output_dir.expanduser().resolve()
+    output_dir = one_spelling(output_dir.expanduser())
     source_path = Path(root.source_path if isinstance(root, InputRoot) else root).expanduser().resolve()
     warn_wsl_drive_paths(source_path, output_dir, mode=normalized_mode, read_only=read_only, dry_run=dry_run)
     if not carve:

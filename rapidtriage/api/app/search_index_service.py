@@ -125,8 +125,10 @@ def index_status(job: RunJob, *, include_reasons: bool = True) -> dict[str, Any]
     if output_dir is None:
         return payload
     path = output_dir / INDEX_FILE_NAME
-    meta, unreadable = read_index_meta(path)
+    # WHY: evidence: a build that ends between the two reads must be seen as running. Read the other way round, its new index
+    # is judged by the entries of the old one and called outdated.
     latest = latest_build(output_dir)
+    meta, unreadable = read_index_meta(path)
     if latest is not None:
         payload["last_build"] = public_state(latest)
         if latest.get("status") in ACTIVE_STATUSES:

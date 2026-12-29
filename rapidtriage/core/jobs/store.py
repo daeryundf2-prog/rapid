@@ -22,6 +22,7 @@ from .. import app_log
 from ..audit import write_text_atomic
 from ..failures import explain_failure
 from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
+from ..local_paths import one_spelling
 from ..private_files import restrict_to_owner
 from ..run.plan import (
     MESSAGE_REPORT_STARTED,
@@ -246,7 +247,7 @@ class RunJobStore:
         if output_dir is None:
             return None
         with self._lock:
-            return self._busy_output_dir_job_locked(Path(output_dir).expanduser().resolve())
+            return self._busy_output_dir_job_locked(one_spelling(Path(output_dir).expanduser()))
 
     def _busy_output_dir_job_locked(self, target: Path, *, exclude: str | None = None) -> str | None:
         for other in self._jobs.values():

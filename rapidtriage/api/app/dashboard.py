@@ -398,7 +398,12 @@ def build_export_history(store: RunJobStore, run_id: str, job: RunJob) -> list[d
 BRIEFING_MAX_LINES = 20
 GRADE_SEVERITY = {"A": "경고", "B": "주의", "C": "정보"}
 SEVERITY_RANK = {"경고": 0, "주의": 1, "정보": 2, "정상": 3}
-BRIEFING_PLACES = {"artifacts": "(아티팩트)", "files": "(파일 목록)", "analysis": "(추가 분석 결과)"}
+BRIEFING_PLACES = {
+    "artifacts": ("(아티팩트)", {"collection": "artifacts"}),
+    "files:candidates": ("(분석 후보 파일)", {"collection": "files"}),
+    "files:inventory": ("(후보 외 파일)", {"collection": "files", "category": "inventory"}),
+    "analysis": ("(추가 분석 결과)", None),
+}
 NO_ISSUES_TEXT = "분석 완료: 오류 없음"
 NO_FLAG_SET_TEXT = "특이사항을 계산한 결과가 없음"
 
@@ -407,7 +412,7 @@ def build_run_briefing(store: RunJobStore, run_id: str, job: RunJob) -> dict[str
     """접수 화면 상단 브리핑: 이미 계산된 특이사항 집계·처리 문제를 한국어 한 줄로 센다(새 파싱 없음).
 
     Each line is ``{severity: 경고/주의/정보/정상, text, route}``; ``route`` (``None`` on the
-    "정상" line) opens the rows the line counts: ``{collection, flags: [rule id]}`` for the rows of a
+    "정상" line) opens the rows the line counts: ``{collection, category?, flags: [rule id]}`` for the rows of a
     특이사항 rule in the artifacts or the file list, ``{collection: "process"}`` for a run problem count.
     """
     if job.summary is None:
@@ -422,11 +427,11 @@ def build_run_briefing(store: RunJobStore, run_id: str, job: RunJob) -> dict[str
             if count <= 0:
                 continue
             severity = GRADE_SEVERITY.get(str(rule.get("grade")), "정보")
-            rows = rule["rows"] or {"artifacts": count}
-            for collection, number in rows.items():
-                place = BRIEFING_PLACES[collection] if len(rows) > 1 or collection == "analysis" else ""
-                route = None if collection == "analysis" else {"collection": collection, "flags": [str(rule["id"])]}
-                lines.append({"severity": severity, "text": f"{rule['label']} {number}건{place}", "route": route})
+            rows = rule["rows"]
+            for name, number in rows.items():
+                place, target = BRIEFING_PLACES[name]
+                route = {**target, "flags": [str(rule["id"])]} if target else None
+                lines.append({"severity": severity, "text": f"{rule['label']} {number}건{place if len(rows) > 1 or not target else ''}", "route": route})
     issues = build_run_issues(store, run_id)["issues"]
     # WHY: level distinguishes parser evidence errors (already counted rows) from step warnings.
     error_count = sum(1 for row in issues if row.get("level") == "error")
