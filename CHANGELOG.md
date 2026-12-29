@@ -3616,6 +3616,7 @@
 - Registry exports distinguish deletion directives from quoted hyphens and retain deletion metadata.
 - Registry exports use native Run locations and exclude RunOnceEx section metadata from commands.
 - Exported registry strings and expandable strings decode for activity and persistence while retaining their literals.
+- Typed URL timestamps join the matching exported user key and value name without creating extra addresses.
 
 ### Added
 

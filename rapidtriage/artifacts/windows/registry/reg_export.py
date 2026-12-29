@@ -11,6 +11,7 @@ from ..._shared import file_hashes
 from ..registry_depth import (
     SECRET_PLACEHOLDER,
     is_secret_value,
+    iter_export_keys,
     iter_logical_lines,
     read_export_snapshot,
     unescape_reg_string,
@@ -31,7 +32,7 @@ from .user_activity import (
     registry_user_activity_profile,
     user_activity_risk_flags,
 )
-from .values import clean_reg_value
+from .values import clean_reg_value, registry_filetime_from_bytes
 
 REGISTRY_EXPORT_PATTERN = re.compile(r"^\[(?P<key>.+)]$")
 REGISTRY_VALUE_PATTERN = re.compile(r'^(?P<name>@|"(?:[^"\\]|\\.)+")=(?P<value>.*)$')
@@ -51,6 +52,13 @@ def collect_reg_export(
     if not lines:
         return
 
+    url_times: dict[str, dict[str, str]] = {}
+    if any(line.strip().casefold().endswith("\\typedurlstime]") for line in lines):
+        for key, data, _ in iter_export_keys(lines):
+            if key.casefold().endswith("\\typedurlstime"):
+                times = url_times.setdefault(key[:-4].casefold(), {})
+                for name, value in data.items():
+                    times[name.casefold()] = registry_filetime_from_bytes(value)
     current_key = ""
     values: dict[str, str] = {}
     oversized = 0
@@ -61,7 +69,7 @@ def collect_reg_export(
         key_match = REGISTRY_EXPORT_PATTERN.match(stripped)
         if key_match:
             if current_key:
-                yield from _export_key_records(path, current_key, values, source_hashes, oversized)
+                yield from _export_key_records(path, current_key, values, source_hashes, oversized, url_times.get(current_key.casefold()))
             current_key = key_match.group("key")
             values, oversized = {}, 0
             continue
@@ -71,11 +79,11 @@ def collect_reg_export(
             name = "(default)" if raw_name == "@" else unescape_reg_string(raw_name[1:-1])
             values[name] = value_match.group("value")
     if current_key:
-        yield from _export_key_records(path, current_key, values, source_hashes, oversized)
+        yield from _export_key_records(path, current_key, values, source_hashes, oversized, url_times.get(current_key.casefold()))
 
 
 def _export_key_records(
-    path: Path, key: str, values: dict[str, str], source_hashes: Mapping[str, str], oversized: int
+    path: Path, key: str, values: dict[str, str], source_hashes: Mapping[str, str], oversized: int, times: Mapping[str, str] | None
 ) -> Iterable[ArtifactRecord]:
     """The key row and, for a user activity key, its activity row; dropped oversized values are counted."""
     record = build_registry_record(path, key, values, source_hashes)
@@ -84,7 +92,7 @@ def _export_key_records(
         active = {item["value_name"]: active[item["value_name"]] for item in record.details["persistence_values"]}
     records = [record]
     if active and not record.details.get("run_metadata_only"):
-        records.append(build_registry_user_activity_from_reg(path, key, active, source_hashes))
+        records.append(build_registry_user_activity_from_reg(path, key, active, source_hashes, times=times))
     for record in records:
         if record is not None:
             if oversized:
@@ -168,11 +176,17 @@ def build_registry_user_activity_from_reg(
     key: str,
     values: Mapping[str, str],
     source_hashes: Mapping[str, str],
+    *,
+    times: Mapping[str, str] | None = None,
 ) -> ArtifactRecord | None:
     classification = classify_user_activity_key(key)
     if classification is None:
         return None
     decoded_values = decode_user_activity_values(key, values)
+    if times:
+        for name, item in decoded_values.items():
+            if isinstance(item, dict) and (timestamp := times.get(name.casefold())):
+                item["timestamp"] = timestamp
     normalized_rows = build_normalized_user_activity_rows(
         key=key,
         classification=classification,

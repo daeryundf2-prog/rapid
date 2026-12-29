@@ -58,6 +58,8 @@ def classify_user_activity_key(value: str) -> dict[str, str] | None:
     lowered = value.lower()
     normalized = lowered.replace("/", "\\")
     for pattern, category, label in USER_ACTIVITY_KEY_PATTERNS:
+        if pattern in {"typedurls", "typedpaths"} and normalized.rstrip("\\").rpartition("\\")[2] != pattern:
+            continue
         if category == "persistence" and not _names_run_key(normalized.rstrip("\\"), pattern):
             continue
         if pattern in normalized and (category != "network-share" or USER_NETWORK_KEY.match(normalized)):
@@ -176,6 +178,7 @@ def build_normalized_user_activity_rows(
                 "key": key,
                 "value_name": str(value_name),
                 "display_value": display_value,
+                **({"timestamp": item["timestamp"], "timestamp_label": "typed_url_time"} if item.get("timestamp") else {}),
                 "source_format": source_format,
                 "mru_position": item.get("mru_position"),
                 "binary_payload_sha256": str(payload.get("sha256") or ""),

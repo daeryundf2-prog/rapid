@@ -95,6 +95,14 @@ class ExportFieldsTests(unittest.TestCase):
             self.commands(f'[{CV}\\Run]\n"Lab"=hex(2):{raw}'), ([command], [command])
         )
 
+    def test_url_time(self):
+        rows = self.registry(
+            f'[{IE}\\TypedURLs]\n"url1"="https://a.test"\n[{IE}\\TypedURLsTime]\n"URL1"=hex:00,c0,89,76,45,3c,da,01'
+        )
+        urls = [v for r in rows for v in r.details.get("normalized_activity_rows", [])]
+        self.assertEqual(len(urls), 1)
+        self.assertEqual(urls[0]["timestamp"], "2024-01-01T00:00:00+00:00")
+
     def test_unrelated_run(self):
         self.assertEqual(
             self.commands(
