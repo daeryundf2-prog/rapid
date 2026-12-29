@@ -57,6 +57,11 @@ class ImageParts:
     fault: str = ""
     short: str = ""
     doubt: str = ""
+    trailing: int = 0
+
+    @property
+    def acquisition(self) -> tuple[Path, ...]:
+        return self.found[:len(self.found) - self.trailing]
 
     @property
     def problem(self) -> str:
@@ -330,13 +335,19 @@ def ewf_image_parts(found: Sequence[Path], *, max_sections: int | None = None) -
             warnings.append(f"{text} 모든 조각을 이어 읽었습니다. 그 조각부터 뒤에 있던 파일은 결과에 없거나 내용이 틀릴 수 있습니다. {_COMPARE}")
     elif total and counted and not whole and last is not None and not count:
         notes.append(f"이미지 조각의 표에 적힌 자료의 수가 이미지에 적힌 수와 다릅니다. {_CUT_COULD_BE}")
-    if last is not None and last < len(found) - 1 and not count:
+    trailing = 0
+    if last is not None and last < len(found) - 1:
         behind = [path.name for path in found[last + 1 :]]
         text = f"{found[last].name}에 이미지의 마지막 조각이라고 적혀 있는데 조각이 더 있습니다: {_listed(iter(behind), len(behind))}."
-        warnings.append(f"{text} {_OTHER_IMAGE}")
+        trailing = len(behind)
+        if stated == list(range(1, len(found) + 1)):
+            in_place = last + 1
+            reasons.append(text)
+        else:
+            warnings.append(f"{text} {_OTHER_IMAGE}")
     elif segments and not count and segments[-1].end == "next":
         reasons.append(f"이미지 조각이 없습니다: {_ewf_name(found[-1], numbers[-1] + 1)}부터.")
-    return ImageParts(found, found[:in_place], " ".join(reasons), " ".join(warnings), " ".join(notes))
+    return ImageParts(found, found[:in_place], " ".join(reasons), " ".join(warnings), " ".join(notes), trailing)
 
 
 def _ewf_name(sibling: Path, number: int) -> str:

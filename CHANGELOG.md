@@ -3604,6 +3604,7 @@
 - ISO listings retain original identifiers and remove only numeric file versions from displayed names.
 - Deleted NTFS copies keep their source record and times across duplicate names and output renames.
 - Explicit RAW part lists stop before ambiguous offsets and name the omitted parts.
+- EWF acquisition errors and container hashes stop at the terminal segment and flag trailing files.
 
 ### Added
 

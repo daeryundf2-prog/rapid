@@ -47,12 +47,12 @@ def discover_e01_segments(source_path: Path) -> list[Path]:
     return sorted(candidates or [source_path], key=lambda path: candidates.get(path, 0))
 
 
-def build_e01_segment_set_profile(source_path: Path) -> dict[str, object]:
+def build_e01_segment_set_profile(source_path: Path, *, max_sections: int | None = QUICK_LOOK_SECTIONS) -> dict[str, object]:
     segments = discover_e01_segments(source_path)
     numbers = [number for path in segments if (number := ewf_segment_number(path)) is not None]
-    checked = ewf_image_parts(segments, max_sections=QUICK_LOOK_SECTIONS)
+    checked = ewf_image_parts(segments, max_sections=max_sections)
     warnings = [note for note in (checked.problem, checked.doubt) if note]
-    acquisition_errors = acquisition_error_facts(segments, max_sections=QUICK_LOOK_SECTIONS)
+    acquisition_errors = acquisition_error_facts(checked.acquisition, max_sections=max_sections)
     if source_path.resolve() != segments[0].resolve():
         warnings.append(f"Selected segment is not the first discovered EWF segment: first={segments[0].name}")
     return {
@@ -61,6 +61,7 @@ def build_e01_segment_set_profile(source_path: Path) -> dict[str, object]:
         "segment_count": len(segments),
         "segment_numbers": numbers,
         "contiguous": not checked.problem,
+        "trailing_segment_count": checked.trailing,
         "readable_segment_count": len(checked.readable),
         "selected_is_first_segment": source_path.resolve() == segments[0].resolve(),
         "total_size_bytes": sum(path.stat().st_size for path in segments if path.is_file()),
@@ -228,7 +229,7 @@ def stored_acquisition_hashes(source_path: Path) -> dict[str, str] | None:
     They cover the decoded media, never the bytes of the segment files."""
     if pyewf is None or not is_e01_path(source_path):
         return None
-    segments = discover_e01_segments(source_path)
+    segments = ewf_image_parts(discover_e01_segments(source_path)).acquisition
     handle = pyewf.handle()
     try:
         if ewf_segment_end(segments[-1], max_sections=QUICK_LOOK_SECTIONS) == "next":

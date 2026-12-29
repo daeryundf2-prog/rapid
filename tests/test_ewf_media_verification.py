@@ -84,6 +84,16 @@ class MediaHashTests(SegmentSetCase):
 
 
 class SegmentSetProfileTests(SegmentSetCase):
+    def test_done_separates_the_error_map_and_digest_from_a_stale_tail(self) -> None:
+        first = ewf_segments(b"N" * 32768, read_errors=[(5, 2)])[0]
+        stale = ewf_segments(b"O" * 65536, chunks_per_segment=1, read_errors=[(90, 3)])[1]
+        source = self.write([first, stale])
+        profile = build_e01_segment_set_profile(source)
+        self.assertEqual(profile["acquisition_error_ranges"], [{"start_sector": 5, "sector_count": 2}])
+        self.assertTrue(profile["warnings"])
+        result = e01_hash.run_e01_streaming_hash(source_path=source, output_dir=self.root / "out")
+        self.assertEqual(result["digests"]["sha256"], hashlib.sha256(first).hexdigest())
+
     def test_absent_last_segment_is_noticed(self) -> None:
         """A segment that is not the last ends with a "next" section, the last one with "done"."""
         segments = ewf_segments(MEDIA, chunks_per_segment=3)
