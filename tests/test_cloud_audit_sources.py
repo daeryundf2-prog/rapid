@@ -108,6 +108,21 @@ class CloudAuditTests(TemporaryRoot):
         )
         self.assertEqual([r["operation"] for r in self.collect()], ["GetObject", "ListBuckets"])
 
+    def test_cut_before_first_audit_field(self):
+        from unittest.mock import patch
+
+        for event in (self.aws, self.gcp):
+            first = {"metadata": {"text": "x" * 71000}, **event}
+            for payload in ({"Records": [first, event]}, [first, event]):
+                self.write("a.json", json.dumps(payload))
+                rows = self.collect()
+                self.assertEqual([row["source_index"] for row in rows], [0, 1])
+                self.assertEqual(rows[0]["actor"], rows[1]["actor"])
+                with patch("rapidtriage.artifacts.cloud.collection.AUDIT_HEAD_LIMIT", 70000):
+                    (notice,) = self.collect()
+                self.assertEqual(notice["bytes_read"], 70000)
+                self.assertIn("a.json", notice["reason_ko"])
+
     def test_mixed_audits(self):
         for payload in (
             [self.audit, self.aws],

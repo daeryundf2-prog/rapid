@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Audit logs with a large field before the first identifying keys are checked up to 8 MiB and disclose an unresolved cut.
+
 ## 0.2.2
 
 Resume an existing run once: the changed readers read again, decisions follow their rows, and the few that cannot are

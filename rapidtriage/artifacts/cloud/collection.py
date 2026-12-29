@@ -783,19 +783,17 @@ def collect_cloud_json(
         hint = _relative_hint(path, walk_root)
         for limit in (JSON_HEAD_BYTES, AUDIT_HEAD_LIMIT):
             head = json_export_head(path, limit)
-            for row in extract_list_or_single_rows(head):
+            for index, row in enumerate(extract_list_or_single_rows(head)):
                 if not isinstance(row, Mapping):
                     continue
                 # WHY: format: a long member may stand before the ones that complete the schema of a cut row.
-                if (detected := detect_row_export_type(hint, row)) or (CUT_MARK in row and has_audit_name(row)):
+                if (detected := detect_row_export_type(hint, row)) or (CUT_MARK in row and (index == 0 or has_audit_name(row))):
                     break
             else:
                 return
             if CUT_MARK not in row or path.stat().st_size <= limit:
                 break
         else:
-            if not detected:
-                return
             yield truncated_source_record(
                 PROVIDER_NAME, path, f"{hint}의 감사 행이 {limit:,}바이트 안에 끝나지 않아 형식 판별을 중단했습니다.",
                 bytes_read=limit, rows_read=0,
