@@ -270,6 +270,25 @@ def test_distinct_downloads(tmp_path):
     assert len(run_timeline(root=tmp_path, artifacts_inputs=[path])["events"]) == 2
 
 
+from rapidtriage.core.case_db.review import load_review_target_match
+
+
+def test_document_only_paths(tmp_path):
+    rows = []
+    for folder in ("a", "b"):
+        path = tmp_path / folder / "invoice.txt"
+        path.parent.mkdir()
+        path.write_text(folder + " invoice")
+        rows.append({"path": str(path), "kind": "txt"})
+    db, _ = imported(tmp_path, docs={"command": "docs", "candidates": rows})
+    with db.connect() as conn:
+        for i, row in enumerate(rows, 1):
+            match = load_review_target_match(
+                conn, "A", target_type="indexed_document", target_id=str(i)
+            )
+            assert match["path"] == match["metadata"]["source_path"] == row["path"]
+
+
 def indicators(root, rows, **options):
     path = save(root / "out.json", {"command": "artifacts", "artifacts": rows})
     return build_indicator_summary(

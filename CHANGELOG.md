@@ -3603,6 +3603,7 @@
 - Distinguish messages and downloads by source row or input position in timelines.
 - Recheck both comparison inputs and label historical findings when evidence changes or cannot be verified.
 - Preserve indicator source paths and withhold ambiguous or truncated citations.
+- Cite individual document paths from stored candidate locators in document-only cases.
 
 ### Added
 
