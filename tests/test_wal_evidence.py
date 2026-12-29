@@ -4,7 +4,9 @@ import unittest
 from pathlib import Path
 
 from rapidtriage.core.sqlite_wal.preview import build_sqlite_wal_preview
-from rapidtriage.core.sqlite_wal.trusted_diff import sqlite_trusted_semantic_diff_profile
+from rapidtriage.core.sqlite_wal.trusted_diff import (
+    sqlite_trusted_semantic_diff_profile,
+)
 
 
 class WalEvidenceTests(unittest.TestCase):
@@ -36,3 +38,24 @@ class WalEvidenceTests(unittest.TestCase):
         self.assertIsNone(self.db.execute("SELECT id FROM sms").fetchone()[0])
         cell = self.preview()["frames"][0]["page_profile"]["cell_profile"]["cells"][0]
         self.assertNotIn("rowid_alias_value", cell["schema_mapping"]["columns"][0])
+
+    def compare(self, csv):
+        path = self.path.with_suffix(".csv")
+        path.write_text(csv, encoding="utf-8")
+        result = sqlite_trusted_semantic_diff_profile(self.preview(), {"status": "complete", "exports": [{"path": str(path)}]})
+        self.assertEqual(result["status"], "no-match")
+
+    def deleted(self):
+        self.create()
+        self.db.executescript("INSERT INTO sms VALUES(1,'a','hello'),(2,'b','world'),(3,'c','other'),(4,'d','still');"
+                              "PRAGMA wal_checkpoint(TRUNCATE);BEGIN;DELETE FROM sms WHERE id=3;DELETE FROM sms WHERE id=2;COMMIT;")
+
+    def test_identity(self):
+        self.deleted()
+        self.compare("table,id,sender,body\nsms,2,z,wrong")
+
+    def test_shadow(self):
+        self.create("rowid TEXT")
+        self.db.executescript("INSERT INTO sms VALUES(NULL,'a','hello'),(NULL,'b','world'),(NULL,'c','other'),('2','b','wrong');"
+                              "PRAGMA wal_checkpoint(TRUNCATE);BEGIN;DELETE FROM sms WHERE _rowid_=3;DELETE FROM sms WHERE _rowid_=2;COMMIT;")
+        self.compare("table,rowid,_rowid_,sender,body\nsms,2,4,b,wrong")
