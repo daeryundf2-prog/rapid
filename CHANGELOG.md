@@ -3596,6 +3596,7 @@
 - A search index row whose fields pass 16K characters (an mbox listing thousands of attachments) drops whole fields
   instead of cutting the JSON, which lost every field of the hit (kind, original path, attachments).
 - Phone messages and contacts follow declared keys and retain ambiguous references separately.
+- Read partitioned chat logs and exclude auxiliary tables without message identity.
 
 ### Added
 

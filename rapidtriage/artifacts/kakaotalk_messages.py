@@ -67,7 +67,7 @@ from ..core.submission import compute_hashes
 from ._shared import JSON_READ_ERRORS, read_numbers
 from ._walk import iter_evidence_paths
 
-PARSER_VERSION = "kakaotalk-windows-messages-v4"
+PARSER_VERSION = "kakaotalk-windows-messages-v5"
 PROVIDER_NAME = "kakaotalk-windows-correlation"
 SQLITE_HEADER = b"SQLite format 3\x00"
 PAGE_SIZE = 4096
@@ -463,6 +463,11 @@ def message_tables(connection: sqlite3.Connection):
     )
     for table in ranked:
         columns = [str(row[1]) for row in connection.execute(f"PRAGMA table_info({quote(table)})")]
+        name = table.lower()
+        known = any(re.fullmatch(rf"{hint}(?:[_-]?\d+)?", name) for hint in TABLE_HINTS)
+        identified = all(pick_column(columns, role) for role in ("id", "chat", "author"))
+        if not known and (not identified or set(re.split(r"[^a-z]+", name)) & {"bak", "backup", "draft", "drafts", "search", "copy"}):
+            continue
         if pick_column(columns, "text") and (pick_column(columns, "time") or pick_column(columns, "author")):
             yield table, columns
 
@@ -502,8 +507,6 @@ def read_chat_messages(sqlite_path: Path, *, remaining_rows: int) -> tuple[list[
     try:
         messages: list[dict[str, object]] = []
         for table, columns in message_tables(connection):
-            if messages and table.lower() not in TABLE_HINTS:
-                break  # WHY: Other tables repeat chat text and timestamps for notices, drafts and search.
             mapping = {role: pick_column(columns, role) for role in COLUMN_HINTS}
             selected = ["rowid", *dict.fromkeys(column for column in mapping.values() if column)]
             order = mapping["time"] or "rowid"
