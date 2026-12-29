@@ -62,11 +62,21 @@ def load_rows(path: Path, *, hint: Path | None = None, stream: TextIO | None = N
             source = export_text(binary, path, encoding, damage, errors)
         with source as handle:
             if suffix == ".csv":
-                for row in csv.DictReader(handle, restkey=CSV_EXTRA_FIELDS_KEY):
-                    extra = row.get(CSV_EXTRA_FIELDS_KEY)
-                    cells = [*row.values(), *extra] if isinstance(extra, list) else row.values()
-                    if any(cell.strip() for cell in cells if isinstance(cell, str)):
-                        rows.append(row)
+                reader = csv.reader(handle, strict=True)
+                start = 1
+                headers = next(reader, [])
+                while True:
+                    start = reader.line_num + 1
+                    cells = next(reader, None)
+                    if cells is None:
+                        break
+                    if not any(cell.strip() for cell in cells):
+                        continue
+                    row: dict[str, object] = dict(zip(headers, cells, strict=False))
+                    row.update(dict.fromkeys(headers[len(cells):]))
+                    if len(cells) > len(headers):
+                        row[CSV_EXTRA_FIELDS_KEY] = cells[len(headers):]
+                    rows.append(row)
                 return rows
             if suffix not in {".jsonl", ".ndjson"}:
                 return list(extract_mapping_rows(json_until_break(handle.read(), errors), hint or Path(path.name)))
@@ -90,7 +100,7 @@ def load_rows(path: Path, *, hint: Path | None = None, stream: TextIO | None = N
             raise
         return []
     except csv.Error as exc:
-        errors.append(f"csv: {exc}")
+        errors.append(f"csv: line {start}: {exc}")
         return rows
     except RecursionError:
         errors.append("json: nested too deeply")

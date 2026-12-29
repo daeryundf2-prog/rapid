@@ -3596,6 +3596,7 @@
 - A search index row whose fields pass 16K characters (an mbox listing thousands of attachments) drops whole fields
   instead of cutting the JSON, which lost every field of the hit (kind, original path, attachments).
 - ZIP previews and searches select the listed member even when slash and backslash names coexist.
+- Mobile CSV imports keep complete records and report the starting line of an unterminated record.
 
 ### Added
 
