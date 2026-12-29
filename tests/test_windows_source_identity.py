@@ -205,6 +205,10 @@ class SourceIdentityTests(unittest.TestCase):
             if "original_path" in r.details
         )
 
+    def test_recycle_suffix(self):
+        row = self.recycle("C:\\test.ß\0".encode("utf-16le"), ext="ß", body="ss")
+        self.assertFalse(row["paired_payload_path"])
+
     def prefetch(self, name, paths, first_length=None):
         folder = self.root / "Windows/Prefetch"
         folder.mkdir(parents=True)

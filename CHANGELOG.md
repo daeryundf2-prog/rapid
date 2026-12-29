@@ -3601,6 +3601,7 @@
 - Conflicting shortcut and DestList paths stay visible and timed activity follows the DestList path.
 - Chromium profiles read both cookie databases independently.
 - SRUM usage retains counters and conflicting live identities without assigning a single owner.
+- Recycle Bin payload matching avoids expanded letters and reports ambiguous names.
 
 ### Added
 
