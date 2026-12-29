@@ -44,7 +44,7 @@ from .._coverage import isolated_rows
 from .common import collect_user_homes, open_sqlite_snapshot
 
 PARSER = "windows-phone-link"
-PARSER_VERSION = "windows-phone-link-v4"
+PARSER_VERSION = "windows-phone-link-v5"
 SQLITE_HEADER = b"SQLite format 3\x00"
 PACKAGE_DIRS = ("Microsoft.YourPhone_8wekyb3d8bbwe",)
 MAX_DB_BYTES = 512 * 1024 * 1024
@@ -344,20 +344,53 @@ class WindowsPhoneLinkProvider:
                     table_rows[lowered] = self._select(run, connection, tables[lowered])
                 return table_rows[lowered]
 
+            def linked_rows(parent, children, references, unlinked):
+                indexes: dict[str, dict[str, int | None]] = {}
+                primary = [str(col[1]).lower() for col in connection.execute(f'PRAGMA table_info("{parent}")') if col[5]]
+                for child in tables:
+                    if child not in children:
+                        continue
+                    targets = {}
+                    for fk in connection.execute(f'PRAGMA foreign_key_list("{child}")'):
+                        if fk[2].lower() == parent:
+                            targets[fk[3].lower()] = (fk[4].lower(),) if fk[4] else tuple(primary[fk[1]:fk[1] + 1])
+                    for row in rows_of(child):
+                        matches = set()
+                        for key, aliases in (targets or references).items():
+                            if row.get(key) in (None, ""):
+                                continue
+                            for alias in aliases:
+                                if alias not in indexes:
+                                    lookup = indexes[alias] = {}
+                                    for index, record in enumerate(rows_of(parent)):
+                                        value = record.get(alias)
+                                        if value not in (None, ""):
+                                            token = str(value)
+                                            lookup[token] = None if token in lookup else index
+                                token = str(row[key])
+                                if targets or token in indexes[alias]:
+                                    matches.add(indexes[alias].get(token))
+                        if len(matches) == 1 and None not in matches:
+                            yield matches.pop(), row
+                        else:
+                            entry.setdefault(unlinked, []).append({"table": child, "fields": _raw_sample(row)})
+
             threads = self._thread_names(rows_of, tables)
-            parts = self._mms_parts(rows_of, tables)
             read_tables: list[str] = []
             for lowered, original in tables.items():
                 columns = {str(item[1]).lower() for item in connection.execute(f'PRAGMA table_info("{original}")').fetchall()}
                 if lowered in MESSAGE_TABLES and columns & set(BODY_ALIASES):
                     self._messages(run, path, original, rows_of(lowered), threads, {}, mms=False)
                 elif lowered in MMS_TABLES:
+                    references = dict.fromkeys(("message_id", "mms_id", "msg_id", "mid"), ID_ALIASES)
+                    parts = self._mms_parts(linked_rows(lowered, MMS_PART_TABLES, references, "unlinked_parts"))
                     self._messages(run, path, original, rows_of(lowered), threads, parts, mms=True)
                 elif "call" in lowered and columns & set(CALL_NUMBER_ALIASES):
                     self._calls(run, path, original, rows_of(lowered))
                 elif lowered in CONTACT_TABLES and columns & set(CONTACT_NAME_ALIASES):
-                    phones = self._contact_values(rows_of, tables, PHONE_TABLES, PHONE_VALUE_ALIASES)
-                    emails = self._contact_values(rows_of, tables, EMAIL_TABLES, EMAIL_VALUE_ALIASES)
+                    references = {"contact_id": CONTACT_ID_ALIASES, "raw_contact_id": ("raw_contact_id",)}
+                    phones = self._contact_values(linked_rows(lowered, PHONE_TABLES, references, "unlinked_contact_values"), PHONE_VALUE_ALIASES)
+                    emails = self._contact_values(linked_rows(lowered, EMAIL_TABLES, references, "unlinked_contact_values"), EMAIL_VALUE_ALIASES)
                     self._contacts(run, path, original, rows_of(lowered), phones, emails)
                 elif lowered in PHOTO_TABLES and columns & set(PHOTO_NAME_ALIASES + PHOTO_URI_ALIASES):
                     self._photos(run, path, original, rows_of(lowered))
@@ -404,50 +437,39 @@ class WindowsPhoneLinkProvider:
         return threads
 
     @staticmethod
-    def _mms_parts(rows_of, tables: Mapping[str, str]) -> dict[str, dict[str, list[str]]]:
-        """MMS message id → its text parts and attached file names."""
-        parts: dict[str, dict[str, list[str]]] = {}
-        for lowered in tables:
-            if lowered not in MMS_PART_TABLES:
-                continue
-            for row in rows_of(lowered):
-                _ik, message_id = _pick(row, ("message_id", "mms_id", "msg_id", "mid"))
-                if message_id is None:
-                    continue
-                bucket = parts.setdefault(str(message_id), {"text": [], "files": []})
-                content_type = _text(row.get("content_type") or row.get("ct"))
-                _tk, text = _pick(row, ("text", "body", "content"))
-                if text is not None and (not content_type or content_type.lower().startswith("text/")):
-                    bucket["text"].append(_text(text, MAX_TEXT_CHARS))
-                elif not content_type.lower().startswith("application/smil"):
-                    _nk, file_name = _pick(row, ("name", "file_name", "filename", "cl", "fn"))
-                    if _text(file_name) or (content_type and not content_type.lower().startswith("text/")):
-                        bucket["files"].append(_text(file_name) or content_type)
+    def _mms_parts(rows) -> dict[int, dict[str, list[str]]]:
+        parts: dict[int, dict[str, list[str]]] = {}
+        for index, row in rows:
+            bucket = parts.setdefault(index, {"text": [], "files": []})
+            content_type = _text(row.get("content_type") or row.get("ct"))
+            _tk, text = _pick(row, ("text", "body", "content"))
+            if text is not None and (not content_type or content_type.lower().startswith("text/")):
+                bucket["text"].append(_text(text, MAX_TEXT_CHARS))
+            elif not content_type.lower().startswith("application/smil"):
+                _nk, file_name = _pick(row, ("name", "file_name", "filename", "cl", "fn"))
+                if _text(file_name) or (content_type and not content_type.lower().startswith("text/")):
+                    bucket["files"].append(_text(file_name) or content_type)
         return parts
 
     @staticmethod
-    def _contact_values(rows_of, tables: Mapping[str, str], names: frozenset[str], aliases: Sequence[str]) -> dict[str, list[str]]:
-        values: dict[str, list[str]] = {}
-        for lowered in tables:
-            if lowered not in names:
-                continue
-            for row in rows_of(lowered):
-                _ck, contact = _pick(row, ("contact_id", "raw_contact_id"))
-                _vk, value = _pick(row, aliases)
-                if contact is not None and value is not None:
-                    bucket = values.setdefault(str(contact), [])
-                    if _text(value) not in bucket and len(bucket) < 20:
-                        bucket.append(_text(value))
+    def _contact_values(rows, aliases: Sequence[str]) -> dict[int, list[str]]:
+        values: dict[int, list[str]] = {}
+        for index, row in rows:
+            _vk, value = _pick(row, aliases)
+            if value is not None:
+                bucket = values.setdefault(index, [])
+                if _text(value) not in bucket and len(bucket) < 20:
+                    bucket.append(_text(value))
         return values
 
     # -- row mappers -------------------------------------------------------------------------
 
     def _messages(self, run: _DeviceRun, path: Path, table: str, rows: list[dict[str, object]], threads: Mapping[str, str],
-                  parts: Mapping[str, Mapping[str, list[str]]], *, mms: bool) -> None:
+                  parts: Mapping[int, Mapping[str, list[str]]], *, mms: bool) -> None:
         for index, row in enumerate(rows):
             _id_key, message_id = _pick(row, ID_ALIASES)
             body_key, body = _pick(row, BODY_ALIASES)
-            part = parts.get(str(message_id)) if message_id is not None else None
+            part = parts.get(index)
             text = _text(body, MAX_TEXT_CHARS)
             if part and part.get("text"):
                 text = " ".join([text, *part["text"]]).strip()[:MAX_TEXT_CHARS]
@@ -531,12 +553,12 @@ class WindowsPhoneLinkProvider:
                 return
 
     def _contacts(self, run: _DeviceRun, path: Path, table: str, rows: list[dict[str, object]],
-                  phones: Mapping[str, list[str]], emails: Mapping[str, list[str]]) -> None:
+                  phones: Mapping[int, list[str]], emails: Mapping[int, list[str]]) -> None:
         for index, row in enumerate(rows):
             _ik, contact_id = _pick(row, CONTACT_ID_ALIASES)
             _nk, name = _pick(row, CONTACT_NAME_ALIASES)
-            numbers = list(phones.get(str(contact_id), [])) if contact_id is not None else []
-            mails = list(emails.get(str(contact_id), [])) if contact_id is not None else []
+            numbers = list(phones.get(index, []))
+            mails = list(emails.get(index, []))
             for key in ("phone_number", "number"):
                 if not numbers and _text(row.get(key)):
                     numbers.append(_text(row.get(key)))

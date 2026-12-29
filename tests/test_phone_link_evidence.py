@@ -1,0 +1,42 @@
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from rapidtriage.artifacts.windows.phone_link import (
+    WindowsPhoneLinkProvider,
+    _DeviceRun,
+)
+
+
+class PhoneEvidenceTests(unittest.TestCase):
+    def read(self, sql):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "phone.db"
+            conn = sqlite3.connect(path)
+            conn.executescript(sql)
+            conn.close()
+            self.run_data = _DeviceRun("", path.parent)
+            WindowsPhoneLinkProvider()._database(self.run_data, path)
+            return [r.details for r in self.run_data.rows]
+
+    def test_part_key(self):
+        for key, expected in [(" REFERENCES mms(_id)", ["left", "right"]),
+                              (" REFERENCES mms(message_id)", ["right", "left"]), ("", ["", ""])]:
+            with self.subTest(key=key):
+                rows = self.read("CREATE TABLE mms(_id INTEGER PRIMARY KEY,message_id UNIQUE,msg_box,address);"
+                                 "INSERT INTO mms VALUES(1,2,1,'a'),(2,1,1,'b');"
+                                 f"CREATE TABLE part(mid{key},text,ct);"
+                                 "INSERT INTO part VALUES(1,'left','text/plain'),(2,'right','text/plain');")
+                self.assertEqual([r["message_text"] for r in rows], expected)
+                self.assertEqual([r["message_id"] for r in rows], ["2", "1"])
+                if not key:
+                    self.assertTrue(self.run_data.databases[0]["unlinked_parts"])
+
+    def test_contact_keys(self):
+        rows = self.read("CREATE TABLE contact(id,display_name,raw_contact_id);"
+                         "INSERT INTO contact VALUES(1,'a',2),(2,'b',5);"
+                         "CREATE TABLE phonenumber(raw_contact_id,number);"
+                         "INSERT INTO phonenumber VALUES(2,'555'),(5,'666'),(3,'777');")
+        self.assertEqual([r["phones"] for r in rows], [["555"], ["666"]])
+        self.assertIn("777", str(self.run_data.databases[0]["unlinked_contact_values"]))
