@@ -3604,6 +3604,7 @@
 - Recycle Bin payload matching avoids expanded letters and reports ambiguous names.
 - Prefetch executable names retain spaces before path matching.
 - Shell Link paths retain spaces in Unicode and ANSI components.
+- Forwarded Security events retain their provider GUID for logon correlation.
 
 ### Added
 

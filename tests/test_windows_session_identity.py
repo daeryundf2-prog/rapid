@@ -78,3 +78,6 @@ class SessionIdentityTests(unittest.TestCase):
 
     def test_id_and_type_are_separate(self):
         self.assertEqual(len(sessions((4624, "A", A, "3"), (4634, "A", A, ""))), 2)
+
+    def test_forwarded_security(self):
+        self.assertEqual(len(sessions(START, forwarded=True)), 1)

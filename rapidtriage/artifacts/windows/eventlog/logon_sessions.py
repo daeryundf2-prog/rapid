@@ -15,7 +15,11 @@ from .constants import (
     PARSER_VERSION,
     PROVIDER_NAME,
 )
-from .provider_identity import PROVIDER_SECURITY_AUDITING
+from .provider_identity import (
+    PROVIDER_SECURITY_AUDITING,
+    recorded_provider_identity,
+    resolved_event_provider,
+)
 from .values import (
     event_order_ticks,
     first_data_text,
@@ -28,6 +32,7 @@ from .values import (
 _LOGON_SESSION_INPUT_KEYS = (
     "event_id",
     "provider_name",
+    "provider_guid",
     "logon_id",
     "user_name_source",
     "user_sid",
@@ -76,9 +81,10 @@ def is_logon_session_event(details: Mapping[str, object]) -> bool:
     """Security-Auditing logon/logoff/privilege/reconnect events (provider-keyed)."""
     if details.get("source_format") == "evt" or str(details.get("event_id") or "") not in LOGON_SESSION_EVENT_IDS:
         return False
-    provider = normalize_key(details.get("provider_name") or "")
-    if provider:
-        return provider == normalize_key(PROVIDER_SECURITY_AUDITING)
+    guid = str(details.get("provider_guid") or "")
+    provider = resolved_event_provider(str(details.get("provider_name") or ""), guid)
+    if provider or recorded_provider_identity(guid):
+        return provider == PROVIDER_SECURITY_AUDITING.casefold()
     return normalize_key(details.get("channel") or "") == "security"
 
 
