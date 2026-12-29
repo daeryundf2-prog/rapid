@@ -159,7 +159,7 @@ def build_submission_manifest(
             if isinstance(facts, str):
                 skipped.append(build_skip(bookmark, path=source_path, reason=facts))
                 continue
-        if not folder and lost_row is None and not item_path and reference_payload.get("command") in ("files", "docs"):
+        if not folder and lost_row is None and (not item_path or ARCHIVED_SOURCE_SEPARATOR in item_path) and reference_payload.get("command") in ("files", "docs"):
             reference_payload["file_verification"] = _file_verification(reference_payload, snapshot_payload, facts, source_cache)
 
         items.append(
@@ -305,11 +305,14 @@ def _file_verification(
     path = row.get("path")
     if not path or path not in (snapshot.get("path"), reference.get("recorded_path")):
         row = {}
+    member = ARCHIVED_SOURCE_SEPARATOR in str(path)
+    if member:
+        row = _file_row_beside(reference, str(path).partition(ARCHIVED_SOURCE_SEPARATOR)[0], cache) or {}
     original = row
-    if row and reference.get("command") == "docs":
+    if row and not member and reference.get("command") == "docs":
         original = _file_row_beside(reference, str(path), cache) or row
     recorded = recorded_candidate_hashes(original)
-    saved = str(snapshot.get("hash") or "").strip().lower()
+    saved = "" if member else str(snapshot.get("hash") or "").strip().lower()
     fresh = facts.get("hashes") if isinstance(facts.get("hashes"), Mapping) else {}
     size = row.get("size", original.get("size"))
     resized = isinstance(size, int) and isinstance(facts.get("size"), int) and size != facts["size"]

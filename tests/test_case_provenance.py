@@ -109,3 +109,19 @@ def test_edit_does_not_move_decision(tmp_path, monkeypatch, exclude):
     else:
         (item,) = included_items(manifest, {})
         assert (item.reviewer, item.reviewed_at) == ("role-a", start)
+
+
+def test_archive_replacement(tmp_path):
+    path = tmp_path / "box.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        for folder in "AB":
+            archive.writestr(f"{folder}/note.txt", "invoice first")
+    docs = run_docs_search(tmp_path, ["invoice"])
+    save(tmp_path / "rapidtriage-files.json", run_files_scan(tmp_path))
+    case = selected(tmp_path, docs, "/results/0")
+    case["bookmarks"] += selected(tmp_path, docs, "/results/1")["bookmarks"]
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("different.txt", "new")
+    manifest = build_submission_manifest(case, allowed_roots=[tmp_path])
+    assert len(manifest["items"]) == 2
+    assert all(item.file_warning for item in included_items(manifest, {}))
