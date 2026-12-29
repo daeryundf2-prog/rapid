@@ -35,11 +35,21 @@ _NEGATIONS = frozenset({"not", "non", "no", "never"})
 _WORD = re.compile(r"[a-z]+")
 
 
-def phone_key(value: str) -> str:
+def phone_key(value: str) -> tuple[str, str]:
+    """``(last 10 digits, the whole number when it is written with "+<country>")``; empty for less than 7 digits.
+
+    WHY: format: a contact list and a call log of one phone write a number with or without its country code, so only two
+    numbers that both state one are known to differ by it."""
     from ..shared_contacts import phone_value
 
-    key = phone_value(value, as_written=True) or re.sub(r"\D", "", value)
-    return key if len(key.lstrip("+")) >= 7 else ""
+    written = value.replace("(0)", "")
+    digits = re.sub(r"\D", "", written)
+    if digits.startswith("82") and len(digits) > 9:
+        digits = "0" + digits[2:]
+    if len(digits) < 7:
+        return "", ""
+    stated = re.match(r"\s*(?:(?:tel|sms|smsto):)?\s*\+", written, re.IGNORECASE)
+    return digits[-10:], (phone_value(written, as_written=True) or "") if stated else ""
 
 
 def export_of(row: RowView) -> str:
@@ -120,27 +130,35 @@ class CallToUnsavedNumber(Rule):
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.contacts: dict[str, set[str]] = defaultdict(set)
-        self.calls: dict[tuple[str, str], list[RowRef]] = defaultdict(list)
+        self.contacts: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+        self.calls: dict[tuple[str, str], dict[str, list[RowRef]]] = defaultdict(lambda: defaultdict(list))
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        key = phone_key(counterpart(row))
-        if not key:
+        number, stated = phone_key(counterpart(row))
+        if not number:
             return None
         if row.type == "mobile-contact":
-            self.contacts[export_of(row)].add(key)
+            self.contacts[export_of(row)][number].add(stated)
         else:
-            self.calls[export_of(row), key].append(row.ref)
+            self.calls[export_of(row), number][stated].append(row.ref)
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         minimum = int(self.param("min_calls", 5))
-        for (export, number), refs in self.calls.items():
+        for (export, number), calls in self.calls.items():
             contacts = self.contacts.get(export)
             # WHY: evidence without a contact list cannot tell a saved number from an unsaved one.
-            if contacts and number not in contacts and len(refs) >= minimum:
-                for ref in refs:
-                    yield ref, RuleResult(evidence(number_suffix=number[-4:], occurrences=len(refs)))
+            if not contacts:
+                continue
+            saved = contacts.get(number, set())
+            countries = {stated for stated in calls if stated}
+            groups = [[ref for refs in calls.values() for ref in refs]] if not saved and len(countries) < 2 else [
+                refs for stated, refs in calls.items() if not saved or stated and "" not in saved and stated not in saved
+            ]
+            for refs in groups:
+                if len(refs) >= minimum:
+                    for ref in refs:
+                        yield ref, RuleResult(evidence(number_suffix=number[-4:], occurrences=len(refs)))
 
 
 @register("mobile.call_burst_event")

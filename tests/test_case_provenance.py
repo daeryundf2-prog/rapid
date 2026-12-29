@@ -619,6 +619,15 @@ def test_copies_that_all_precede_the_earlier_message():
     assert flags("messenger.time_regression", rows) == {1, 2}
 
 
+@pytest.mark.parametrize(
+    ("saved", "called"),
+    [("(202) 555-0101", "+1 202 555 0101"), ("+44 (0)20 7946 0123", "02079460123"), ("010-1234-5678", "+82 10 1234 5678")],
+)
+def test_contact_without_country_code(saved, called):
+    rows = [contact(saved)] + [record("mobile-message", sender=called) for _ in range(5)]
+    assert not flags("mobile.call_to_unsaved_number", rows)
+
+
 def test_contact_country_code():
     rows = [contact("+1 202 555 0101")] + [
         record("mobile-message", sender="+44 20 2555 0101") for _ in range(5)
