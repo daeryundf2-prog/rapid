@@ -19,3 +19,17 @@ class SearchEvidenceTests(unittest.TestCase):
         self.assertEqual(doc_time(value, "+09:00", "modified"), expected)
         self.assertEqual(doc_time(value + "+09:00", "-07:00", "modified"), expected)
         self.assertEqual(doc_time(value, "+09:60", "modified").wall, value)
+
+    def test_sql_near_searches_to_end_of_indexed_text(self):
+        import sqlite3
+
+        from rapidtriage.core.search_index.engine.sql_functions import (
+            register_functions,
+        )
+
+        db = sqlite3.connect(":memory:")
+        register_functions(db)
+        for repeats in (999, 1000, 5000):
+            text = "승인 " * repeats + "중간 단계 검토 승인 확정"
+            self.assertEqual(db.execute("SELECT sx_near(?, '승인', '확정', 1, 0)", (text,)).fetchone(), (1,))
+        db.close()

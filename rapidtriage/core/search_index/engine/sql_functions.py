@@ -34,7 +34,7 @@ def sx_word(text: object, term: object, cased: object = 0) -> int:
 _WORD_START_RE = re.compile(r"(?<!\w)\w")
 
 
-def sx_near(text: object, left: object, right: object, distance: object, cased: object = 0) -> int:
+def sx_near(text: object, left: object, right: object, distance: object, cased: object = 0, *, max_hits: int | None = 1000) -> int:
     """Both phrases occur within ``distance`` words of each other (without case unless ``cased``)."""
     if not isinstance(text, str) or not isinstance(left, str) or not isinstance(right, str):
         return 0
@@ -53,7 +53,9 @@ def sx_near(text: object, left: object, right: object, distance: object, cased: 
         return 0
 
     def remaining_hits(needle: str, index: int) -> Iterator[int]:
-        for _ in range(999):  # WHY: The initial offset counts toward the 1,000-hit cap.
+        count = 1
+        while max_hits is None or count < max_hits:
+            count += 1
             index = folded.find(needle, index + 1)
             if index < 0:
                 break
@@ -138,6 +140,6 @@ def sx_wall(text: object, windows: str) -> int | None:
 
 def register_functions(connection: sqlite3.Connection) -> None:
     connection.create_function("sx_word", 3, sx_word, deterministic=True)
-    connection.create_function("sx_near", 5, sx_near, deterministic=True)
+    connection.create_function("sx_near", 5, functools.partial(sx_near, max_hits=None), deterministic=True)
     connection.create_function("sx_data", 5, sx_data, deterministic=True)
     connection.create_function("sx_wall", 2, sx_wall, deterministic=True)
