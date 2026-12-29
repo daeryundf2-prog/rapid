@@ -149,6 +149,19 @@ class R3FalsePositiveTests(unittest.TestCase):
         self.assertIn(hits[0]["status"], ("length-field-truncated", "bounded-no-footer"))
         self.assertNotEqual(hits[0]["confidence"], "high")
 
+    def test_wav_header_check_can_look_beyond_the_extract_limit(self) -> None:
+        plain = fx.wav(1600)
+        for name, size in ((b"bext", 602), (b"JUNK", 800)):
+            chunk = name + size.to_bytes(4, "little") + bytes(size)
+            body = plain[8:12] + chunk + plain[12:]
+            data = b"RIFF" + len(body).to_bytes(4, "little") + body
+            entries, _ = scan_entries(data, ("wav",), max_carve_bytes=512, count_rejected=True)
+            (hit,) = entries
+            self.assertEqual((hit["size"], hit["end_offset"]), (512, 512))
+            self.assertEqual((hit["status"], hit["confidence"]), ("length-field-truncated", "medium"))
+            (complete,) = carve(data, ("wav",))
+            self.assertEqual((complete["size"], complete["confidence"]), (len(data), "high"))
+
     def test_wav(self) -> None:
         good = fx.wav()
         self.assert_truncated(good[: len(good) // 2], "wav")

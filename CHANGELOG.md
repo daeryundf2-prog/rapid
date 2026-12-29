@@ -16,6 +16,7 @@
 - Keep complete final Zone.Identifier lines at the read limit.
 - Keep evidence and acquisition-copy times distinct in filtered workbooks and collection caches.
 - Merge report selection, verdict attribution, notes and tags by their own edit histories.
+- Validate WAV headers beyond small extraction limits while keeping truncated copies bounded.
 
 ## 0.2.2
 
