@@ -5,6 +5,7 @@
 ### Fixed
 
 - Audit logs with a large field before the first identifying keys are checked up to 8 MiB and disclose an unresolved cut.
+- Stored ZIP files retain audit records identified by their own schemas without treating ordinary files as export metadata.
 
 ## 0.2.2
 

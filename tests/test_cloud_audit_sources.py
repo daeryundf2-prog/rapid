@@ -1,5 +1,6 @@
 import csv
 import json
+import zipfile
 from typing import ClassVar
 
 from rapidtriage.artifacts.cloud.provider import CloudExportProvider
@@ -161,6 +162,18 @@ class CloudAuditTests(TemporaryRoot):
             (report,) = self.collect()
         self.assertIn("a.json", report["reason_ko"])
         self.assertEqual(report["bytes_read"], 70000)
+
+    def test_stored_archive_requires_its_own_audit_schema(self):
+        self.write("Takeout/archive_browser.html", "<html/>")
+        path = self.write("Takeout/Drive/store.zip", b"")
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("products.csv", "id,name,size\n1,Widget,9")
+            archive.writestr("audit.csv", self.header + self.good)
+            archive.writestr("events.json", json.dumps({"Records": [self.aws]}))
+        rows = list(CloudExportProvider().collect(self.root))
+        self.assertEqual([r.artifact_type for r in rows], ["cloud-export-archive", "cloud-audit", "cloud-iaas-audit"])
+        self.assertEqual([r.details["cloud_export_provider_family"] for r in rows[1:]], ["microsoft-365", "iaas-cloud"])
+        self.assertEqual([r.details["archive_entry_name"] for r in rows[1:]], ["audit.csv", "events.json"])
 
     def test_directory_audit(self):
         self.write("Export Summary 1.csv", "a,b\n1,2\n")

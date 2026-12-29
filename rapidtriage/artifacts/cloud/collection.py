@@ -132,12 +132,7 @@ def collect_cloud_archive(
     scope: CloudExportScope | None = None,
     walk_root: Path | None = None,
 ) -> Iterable[ArtifactRecord]:
-    """Inventory a ZIP only when it carries a provider export signature.
-
-    Unknown-provider ZIPs (payslips, scanned documents, certificate bundles)
-    produce no row at all.
-    """
-
+    """Inventory a provider archive or a stored ZIP whose own audit records identify it."""
     archive_scope: CloudExportScope | None = None
     try:
         with zipfile.ZipFile(path) as archive:
@@ -146,12 +141,25 @@ def collect_cloud_archive(
     except ZIP_MEMBER_ERRORS as exc:
         if scope is None and TAKEOUT_SPLIT_ARCHIVE_RE.match(path.name):
             yield _unreadable_archive_record(path, exc)
-    # WHY: a user's own ZIP stored under Takeout/Drive/ is content, not a provider export; only its own signature makes it evidence of one.
-    if archive_scope is None and scope is not None and not in_provider_content_folder(scope.hint_for(path)):
-        archive_scope = CloudExportScope(path, scope.family, scope.service, f"inherited:{scope.signature}")
     if archive_scope is None:
-        return
+        if scope is None:
+            return
+        if in_provider_content_folder(scope.hint_for(path)):
+            # WHY: evidence identity: a stored ZIP has no provider of its own until an audit member proves one.
+            archive_scope = CloudExportScope(path, "", "audit", "audit:record-schema")
+        else:
+            archive_scope = CloudExportScope(path, scope.family, scope.service, f"inherited:{scope.signature}")
     source_hashes = compute_hashes(path)
+    rows = collect_cloud_archive_embedded_rows(path, source_hashes=source_hashes, scope=archive_scope, skips=skips)
+    if archive_scope.standalone_audit:
+        for record in rows:
+            if record.artifact_type in AUDIT_TYPES:
+                rows = chain((record,), rows)
+                break
+            record.details.setdefault("source_hashes", dict(source_hashes))
+            yield record
+        else:
+            return
     yield with_cloud_scope(
         build_record(
             path,
@@ -163,9 +171,7 @@ def collect_cloud_archive(
         archive_scope,
         walk_root,
     )
-    for record in collect_cloud_archive_embedded_rows(
-        path, source_hashes=source_hashes, scope=archive_scope, skips=skips
-    ):
+    for record in rows:
         record.details.setdefault("source_hashes", dict(source_hashes))
         yield with_cloud_scope(record, archive_scope, walk_root)
 
@@ -197,8 +203,9 @@ def collect_cloud_archive_embedded_rows(
             entries = [info for info in sorted(archive.infolist(), key=lambda item: item.filename.lower()) if not info.is_dir()]
             for archive_index, info in enumerate(entries):
                 suffix = Path(info.filename).suffix.lower()
-                if suffix in CLOUD_ARCHIVE_UNPARSED_MAIL_SUFFIXES:
+                if suffix in CLOUD_ARCHIVE_UNPARSED_MAIL_SUFFIXES or (scope.standalone_audit and suffix == ".mbox"):
                     skips.unparsed_mail[suffix] += 1
+                    continue
                 if suffix not in CLOUD_ARCHIVE_PARSED_SUFFIXES:
                     continue
                 candidates += 1
