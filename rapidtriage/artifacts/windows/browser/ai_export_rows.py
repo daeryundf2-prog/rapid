@@ -19,6 +19,7 @@ from .ai_storage import role_to_direction
 from .constants import MAX_AI_CONVERSATION_ROWS
 from .urls import detect_ai_service
 
+MESSAGE_TEXT_KEYS = ("content", "text", "message", "body", "parts")
 CONVERSATION_CHILD_KEYS = ("mapping", "messages", "chat_messages", "turns", "items", "conversations", "conversation")
 
 
@@ -109,11 +110,14 @@ def walk_ai_export_payload(
             (join_json_pointer(json_pointer, str(index)), item) for index, item in enumerate(value)
         )
     elif isinstance(value, Mapping):
-        context = ai_export_context_for(value, context)
-        if any(key in value for key in ("mapping", "messages", "chat_messages", "turns", "items")):
-            context["container_pointer"] = json_pointer
+        context = ai_export_context_for(value, context, json_pointer)
         if CUT_MARK not in value:
             node_rows = ai_export_node_rows(value, source_fields=source_fields, context=context, json_pointer=json_pointer)
+            if not node_rows and any(key in value for key in MESSAGE_TEXT_KEYS) and normalize_ai_export_role(value) in {"user", "assistant"}:
+                for previous in reversed(rows):
+                    if previous.get("conversation_id") == context.get("conversation_id") and previous.get("container_pointer") == context.get("container_pointer"):
+                        previous["gap_after"] = True
+                        break
             rows.extend(node_rows[: MAX_AI_CONVERSATION_ROWS - len(rows)])
         children = ai_export_children(value, json_pointer)
     else:
@@ -184,13 +188,14 @@ def ai_export_children(value: Mapping[str, object], json_pointer: str) -> Iterat
             yield join_json_pointer(json_pointer, key), child
 
 
-def ai_export_context_for(value: Mapping[str, object], context: Mapping[str, object]) -> dict[str, object]:
+def ai_export_context_for(value: Mapping[str, object], context: Mapping[str, object], pointer: str = "") -> dict[str, object]:
     updated = dict(context)
     # WHY: export schemas reuse id/uuid for individual messages and mapping
     # nodes. Only a conversation container can supply a generic thread ID.
     keys = ("conversation_id", "conversationId", "thread_id", "threadId", "chat_id", "chatId")
     container = any(key in value for key in ("mapping", "messages", "chat_messages", "turns", "items"))
     if container:
+        updated["container_pointer"] = pointer
         keys += ("id", "uuid")
     for key in keys:
         if value.get(key) not in (None, ""):
@@ -284,7 +289,7 @@ def ai_export_message_row(
     role = normalize_ai_export_role(value)
     if not role:
         return None
-    text, text_key = first_ai_export_text_with_key(value, ("content", "text", "message", "body", "parts"))
+    text, text_key = first_ai_export_text_with_key(value, MESSAGE_TEXT_KEYS)
     if not text:
         return None
     return build_ai_export_row(
@@ -313,8 +318,8 @@ def build_ai_export_row(
     confidence: float,
     source_json_pointer: str,
 ) -> dict[str, object]:
-    found = source_text.find(text[:120]) if text else -1
-    offset = found if found >= 0 else None
+    found = source_text.find(text) if text else -1
+    offset = found if found >= 0 and source_text.find(text, found + 1) < 0 else None
     service = str(context.get("service_hint") or "AI service")
     conversation_id = str(context.get("conversation_id") or "")
     export_schema_profile = context.get("export_schema_profile")

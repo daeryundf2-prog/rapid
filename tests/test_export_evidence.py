@@ -59,3 +59,25 @@ class EvidenceTests(unittest.TestCase):
             {"role": "user", "name": "작성자", "content": "문의"}]})["conversation_candidates"][0]
         self.assertEqual(row["conversation_title"], "회의")
         self.assertIsNone(row["timestamp"])
+
+    def test_repeated_text_has_no_ambiguous_offset(self):
+        rows = self.read({"messages": [{"role": role, "content": "회신해 주세요"} for role in ("user", "assistant")]})
+        self.assertEqual([r["source_offset"] for r in rows["conversation_candidates"]], [None, None])
+        self.assertEqual(len({r["source_json_pointer"] for r in rows["conversation_candidates"]}), 2)
+
+    def test_unreadable_turn_breaks_sequence(self):
+        rows = self.read({"messages": [{"role": "user", "content": "문의"}, {"role": "assistant", "content": ""},
+                                      {"role": "assistant", "content": "다른 답"}]})
+        self.assertEqual(rows["transcript_pairs"], [])
+
+    def test_full_message_is_indexable(self):
+        from pathlib import Path
+
+        from rapidtriage.core.search_index.flatteners import flatten_artifact_row
+        from rapidtriage.core.search_index.row_values import BuildContext
+
+        text = "기록 " * 600 + "결론 보류"
+        details = self.read({"messages": [{"role": "assistant", "content": text}]})
+        ctx = BuildContext(Path(), [], lambda *_: "", {})
+        doc, = flatten_artifact_row(ctx, "browser", 0, {"artifact_type": "ai-service-export-conversation", "details": details})
+        self.assertIn(text, doc.body)

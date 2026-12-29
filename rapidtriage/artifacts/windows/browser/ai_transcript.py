@@ -75,7 +75,7 @@ def build_ai_transcript_summary(conversation_rows: Sequence[Mapping[str, object]
         thread = _thread(row)
         if direction == "question":
             pending.pop(thread, None)
-            if (thread, row.get("node_id")) not in linked:
+            if not row.get("gap_after") and (thread, row.get("node_id")) not in linked:
                 pending[thread] = row
         elif direction == "answer":
             question = nodes.get((thread, row["parent_id"])) if row.get("parent_id") else pending.pop(thread, None)
