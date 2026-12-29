@@ -8,6 +8,7 @@
 - UserAssist reads partial user hives and recognisable binary Count records in exports of mounted hives.
 - Scheduled tasks flag programs on personal desktops and check each action’s working directory before exempting relative scripts.
 - Localized event log exports retain the seventh fractional digit of ISO times for ordering and session lengths.
+- Missing account SIDs in event headers or payloads no longer split a logon from its logoff.
 
 ## 0.2.2
 
