@@ -20,7 +20,7 @@ from ..mail_decoding import (
 )
 from ..pst.mailbox import MAIL_KINDS
 from ..text_runs import ascii_runs, utf16le_runs
-from ..textnorm import locate_normalized
+from ..textnorm import locate_normalized, normalize_nfc
 from .redaction import redact_document_text
 
 BOUNDED_MAIL_CONTAINER_SCAN_LIMIT = 2 * 1024 * 1024
@@ -43,7 +43,7 @@ def attachment_at(text: str, position: int, names: Sequence[str]) -> str:
         start = -1
         while headings and start < 0:
             heading, at = headings.pop()
-            start = at if heading == name else -1
+            start = at if normalize_nfc(heading) == normalize_nfc(name) else -1
         if 0 <= start <= position:
             return name
     return ""

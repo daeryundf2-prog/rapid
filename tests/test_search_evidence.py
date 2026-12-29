@@ -53,3 +53,11 @@ class SearchEvidenceTests(unittest.TestCase):
         _, _, first = build_snippet(text, [("near", "담당"), ("near", "확정")], [], highlight=True,
                                     case_sensitive=False, near_terms=[("담당", "확정", 1)])
         self.assertEqual(first, text.rindex("담당"))
+
+    def test_attachment_name_retains_original_spelling(self):
+        import unicodedata
+
+        from rapidtriage.core.docs.mail_text import attachment_at
+
+        name = unicodedata.normalize("NFD", "보고.txt")
+        self.assertEqual(attachment_at("[첨부: 보고.txt]\n본문", 15, [name]), name)

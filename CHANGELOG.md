@@ -3619,6 +3619,7 @@
 - Case substring previews use original text positions after length-changing Unicode folds.
 - Time filters finer than the millisecond index disclose boundary uncertainty and mark counts approximate.
 - Proximity snippets and attachment citations start at the pair that passed the distance check.
+- Mail attachment attribution compares normalized headings and returns the original file name.
 
 ### Added
 
