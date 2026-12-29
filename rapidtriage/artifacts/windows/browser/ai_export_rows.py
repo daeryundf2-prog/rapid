@@ -331,7 +331,10 @@ def build_ai_export_row(
         "ai_service": service,
         "direction": direction,
         "role": role,
-        "text": text[:1500],
+        "text": text,
+        "text_length": len(text),
+        "text_preview": text[:1500],
+        "preview_truncated": len(text) > 1500,
         "text_sha256": text_sha256,
         "confidence": confidence,
         "storage_area": "service-export",
@@ -390,12 +393,12 @@ def normalize_ai_export_text(value: object) -> str:
     if value is None:
         return ""
     if isinstance(value, str):
-        return re.sub(r"\s+", " ", value).strip()[:1500]
+        return re.sub(r"\s+", " ", value).strip()
     if isinstance(value, (int, float, bool)):
         return str(value)
     if isinstance(value, list):
         parts = [normalize_ai_export_text(item) for item in value]
-        return re.sub(r"\s+", " ", " ".join(part for part in parts if part)).strip()[:1500]
+        return re.sub(r"\s+", " ", " ".join(part for part in parts if part)).strip()
     if isinstance(value, Mapping):
         if isinstance(value.get("parts"), list):
             return normalize_ai_export_text(value["parts"])

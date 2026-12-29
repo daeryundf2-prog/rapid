@@ -38,3 +38,13 @@ class EvidenceTests(unittest.TestCase):
         questions = ["가" * 240 + end for end in ("요청", "취소", "요청")]
         rows = self.read({"messages": [{"role": "user", "content": text} for text in questions]})
         self.assertEqual([r["text"] for r in rows["conversation_candidates"]], questions)
+
+    def test_hash_uses_full_message(self):
+        import hashlib
+
+        text = "확인 " * 600 + "보류"
+        row = self.read({"messages": [{"role": "assistant", "content": text}]})["conversation_candidates"][0]
+        self.assertEqual(row["text_sha256"], hashlib.sha256(text.encode()).hexdigest())
+        self.assertEqual(row["text"], text)
+        self.assertTrue(row["preview_truncated"])
+        self.assertEqual(len(row["text_preview"]), 1500)
