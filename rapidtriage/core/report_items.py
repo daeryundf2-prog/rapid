@@ -397,7 +397,7 @@ def _fill_indicator(item: ReportItem, row: Mapping[str, object], entry: Mapping[
 def record_heading(row: Mapping[str, object], kind: str) -> tuple[str, str]:
     """``(title, time of the event)`` of an artifact row as the report prints them; empty when the row has none."""
     item = ReportItem(citation="", title="", place="", step=f"artifacts-{kind}")
-    _fill_record(item, row, "", EvidenceDisplay("", ()), "", {})
+    _fill_record(item, row, "", EvidenceDisplay("", ()), "")
     own_time = isinstance(item.time, str) and not item.copy_time
     return item.title, str(item.time) if own_time else ""
 
