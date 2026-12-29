@@ -3598,6 +3598,7 @@
 - Run search indexes original document modification times and applies separate numeric offsets only to naive file times.
 - Proximity queries check the full indexed text even after a thousand occurrences.
 - Unreadable HWPX XML encodings stay local to the part and document warnings reach search results.
+- HWP extraction retains readable text and reports incomplete record headers and payloads.
 
 ### Added
 
