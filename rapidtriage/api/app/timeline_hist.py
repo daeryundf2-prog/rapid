@@ -17,6 +17,7 @@ from .row_conditions import (
     parse_moment,
     records_day_only,
     row_is_partial,
+    row_reading,
 )
 
 HISTOGRAM_VERSION = "timeline-histogram-v1"
@@ -43,7 +44,7 @@ def _boundary_iso(second: int) -> str:
 
 def parse_event_timestamp(value: object) -> dt.datetime | None:
     """Parse a timeline event timestamp into an aware UTC datetime."""
-    parsed = parse_moment(value)
+    parsed = row_reading(value, "timeline")[0] if isinstance(value, Mapping) else parse_moment(value)
     if parsed is None:
         return None
     try:
@@ -116,7 +117,7 @@ def histogram_page_rows(events: list[object], conditions: RowConditions | None) 
         if not isinstance(event, Mapping):
             facts.append({"time": "unparsed", "partial": False})
             continue
-        timestamp = parse_event_timestamp(event.get("timestamp"))
+        timestamp = parse_event_timestamp(event)
         exclusion = _time_exclusion(event, timestamp, start, end)
         time = (timestamp - EPOCH) // SECOND if timestamp is not None and exclusion is None else exclusion
         facts.append({"time": time, "partial": row_is_partial(event)})
@@ -227,7 +228,7 @@ def build_timeline_histogram(
             continue
         if (conditions is not None and conditions.partial) or row_is_partial(event):
             partial += 1
-        timestamp = parse_event_timestamp(event.get("timestamp"))
+        timestamp = parse_event_timestamp(event)
         exclusion = _time_exclusion(event, timestamp, plot_start, plot_end, exclude_unconfirmed=exclude_unconfirmed)
         if timestamp is None:
             unparsed += 1

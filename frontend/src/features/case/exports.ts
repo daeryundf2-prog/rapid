@@ -3,6 +3,8 @@ import { KEY_MAP } from "../../contracts/command";
 import { REPORT_MAX_ITEMS } from "../../contracts/report";
 import { keyLabel } from "../../shortcuts";
 import { emit, type OutputFormat, type OutputSource, outputDownloaded } from "../../telemetry/telemetry";
+import { zoneName } from "../../utils/time";
+import { currentTimezone } from "../grid/columns/common";
 import { formatCount } from "../grid/gridUtils";
 import { reviewWritesStored } from "../review/markVersions";
 
@@ -218,7 +220,7 @@ async function runExport(kind: ExportKind, runId: string, options: ExportOptions
       await getValidationPackage(runId);
       return downloadFile(validationPackageFile(runId), "validation-package.json");
     case "artifact-export":
-      await createArtifactExport(runId);
+      await createArtifactExport(runId, zoneName(currentTimezone()));
       await waitForArtifactExport(runId, getArtifactExportStatus);
       return downloadFile(artifactExportFile(runId), "artifact-export.xlsx");
   }

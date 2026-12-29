@@ -56,6 +56,7 @@ __all__ = [
     "unix_ns_to_iso",
     "unix_to_datetime",
     "unix_to_iso",
+    "with_labelled_offset",
 ]
 
 UNIX_EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
@@ -299,6 +300,14 @@ def is_date_only(value: object) -> bool:
     except ValueError:
         return False
     return (text[:4] + text[5:7] + text[8:]).isdigit()
+
+
+def with_labelled_offset(timestamp: str, timezone: str) -> str:
+    """Apply a numeric zone only to a clock without its own offset."""
+    if timezone.startswith(("+", "-")) and iso_offset_seconds(timezone) is not None:
+        if event_timestamp_utc_ticks(timestamp)[1] == "iso-no-offset-assumed-utc":
+            return timestamp.strip() + timezone
+    return timestamp
 
 
 def event_is_date(event: Mapping[str, object]) -> bool:

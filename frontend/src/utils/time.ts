@@ -363,6 +363,15 @@ export function wallClockOf(value: unknown, sourceZone: string | null | undefine
   return `${match[1]} ${match[2]}${match[3] ? `.${match[3]}` : ""}`;
 }
 
+export function withSourceOffset<T>(value: T, zone?: string | null): T | string {
+  if (typeof value !== "string" || !zone || !/^[+-]\d{2}:?\d{2}$/.test(zone)) return value;
+  const text = value.trim();
+  const match = ISO_INPUT.exec(text);
+  if (!match?.[4] || match[7]) return value;
+  const labelled = text.replace(" ", "T").replace(",", ".") + zone;
+  return validIsoInput(labelled) ? labelled : value;
+}
+
 function sourceFraction(value: string | number | Date | null | undefined): string {
   return typeof value === "string"
     ? (/\d{2}:\d{2}:\d{2}[.,](\d+)/.exec(value)?.[1] ?? "")
@@ -397,13 +406,14 @@ export function exactEvidenceTime(
       filetimeBasis: null,
     };
   }
-  const reading = evidenceTime(value, tz);
-  const date = parseInstant(value);
+  const labelled = withSourceOffset(value, options.sourceZone);
+  const reading = evidenceTime(labelled, tz);
+  const date = parseInstant(labelled);
   if (!reading || !date) return null;
   const fraction = sourceFraction(value).slice(0, 7);
   const exactUtc = `${date.toISOString().slice(0, 19)}${fraction ? `.${fraction}` : ""}Z`;
   const source = exactSourceFiletime(options.rawFiletime);
-  const derived = filetimeOf(value);
+  const derived = filetimeOf(labelled);
   return {
     display: reading.text,
     exactUtc,
@@ -493,7 +503,7 @@ export function evidenceSortKey(
 ): EvidenceSortKey {
   const text = value ?? "";
   const day = dateOnlyOf(text);
-  const reading = utcTicksOf(day ? `${day}T00:00:00` : text);
+  const reading = utcTicksOf(withSourceOffset(day ? `${day}T00:00:00` : text, sourceZone));
   if (sourceZone && Object.hasOwn(WALL_CLOCK_ZONES, sourceZone) && reading && !reading.offset) {
     return { group: 1, ticks: reading.ticks, text };
   }
@@ -560,7 +570,7 @@ export function formatGridTime(
   if (wallClock) return `${precision === "source" ? wallClock : wallClock.slice(0, 19)} 현지(미확정)`;
   const day = dateOnlyOf(value);
   if (day) return `${day} (날짜만 기록됨)`;
-  const date = parseInstant(value);
+  const date = parseInstant(withSourceOffset(value, sourceZone));
   if (!date) return value === null || value === undefined || value === "" ? "" : String(value);
   const digits = precision === "source" ? sourceFraction(value) : "";
   return `${formatTimestamp(date, tz)}${digits ? `.${digits}` : ""} ${zoneShort(tz, date)}`;

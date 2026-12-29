@@ -18,6 +18,7 @@ from ..filetime import (
     is_date_only,
     iso_offset_seconds,
     parse_iso_utc,
+    with_labelled_offset,
 )
 from .stats import TimelineStats
 
@@ -207,7 +208,13 @@ def event_utc_ticks(event: Mapping[str, object]) -> int | None:
     stored = details.get("timestamp_utc_ticks") if isinstance(details, Mapping) else None
     if isinstance(stored, (str, int)) and not isinstance(stored, bool) and str(stored).isdigit():
         return int(stored)
-    return _text_ticks(event.get("timestamp"))
+    value = event.get("timestamp")
+    if isinstance(value, str):
+        zone = str(event.get("timezone") or "")
+        if is_date_only(value) and zone.startswith(("+", "-")):
+            value = dt.date.fromisoformat(value.strip()).isoformat() + "T00:00:00"
+        value = with_labelled_offset(value, zone)
+    return _text_ticks(value)
 
 
 def event_sort_key(event: Mapping[str, object]) -> tuple[int, int, str, str, str]:

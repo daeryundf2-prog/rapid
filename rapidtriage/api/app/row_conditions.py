@@ -358,6 +358,25 @@ def records_day_only(row: Mapping[str, object], collection: str) -> bool:
     return is_date_only(next((details[key] for key in TIME_KEYS if parse_moment(details.get(key)) is not None), None))
 
 
+def artifact_display_time(row: Mapping[str, object], tz: dt.tzinfo) -> str | None:
+    """The filtered time in the selected display zone, beside the original workbook fields."""
+    raw, moment, wall = _row_time(row, "artifacts", None)
+    if moment is None:
+        details = _details(row)
+        raw = details.get("source_file_mtime")
+        moment, wall = _zoned_reading(raw, details.get("source_file_mtime_timezone"))
+    if moment is None:
+        return None
+    if is_date_only(raw):
+        return f"{raw} (날짜만 기록됨)"
+    if wall:
+        return f"{raw} (현지 시각·시간대 미확정)"
+    try:
+        return _iso_100ns(moment.astimezone(tz), _tenth_microsecond(raw))
+    except (OverflowError, ValueError):
+        return str(raw)
+
+
 def artifact_sort_time(row: Mapping[str, object]) -> str | None:
     """The listing instant with the original seventh fractional digit."""
     raw, moment, _wall = _row_time(row, "artifacts", None)
@@ -397,11 +416,11 @@ def _row_time(
                 value = ntfs_time(row) if ntfs_time is not None else None
             return value, (parse_moment(value) if _scalar(value) else None), False
         value = row.get("modified_at")
-        return value, (parse_moment(value) if _scalar(value) else None), False
+        return value, *_zoned_reading(value, row.get("fs_timezone"))
     value = row.get("timestamp")
     if not _scalar(value):
         return None, None, False
-    return value, parse_moment(value), _wall_clock(value, row.get("timezone") or _details(row).get("timestamp_timezone"))
+    return value, *_zoned_reading(value, row.get("timezone") or _details(row).get("timestamp_timezone"))
 
 
 def _partial_status(value: object) -> bool:

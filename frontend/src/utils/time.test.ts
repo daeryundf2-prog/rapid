@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  exactEvidenceTime,
   formatGridTime,
   formatMinute,
   formatTimeRange,
@@ -239,4 +240,15 @@ describe("wall-clock formatter reuse", () => {
       else process.env.TZ = previous;
     }
   });
+});
+
+it("applies the recorded offset exactly once in the cell and export", () => {
+  for (const value of ["2025-05-26T09:00:00", "2025-05-26 09:00:00+0900", "2025-05-26T00:00:00Z"]) {
+    expect(formatGridTime(value, "Asia/Seoul", "+09:00")).toBe("2025-05-26 09:00:00 KST");
+    expect(exactEvidenceTime(value, "utc", { sourceZone: "+09:00" })?.exactUtc).toBe("2025-05-26T00:00:00Z");
+  }
+  expect(exactEvidenceTime("2025-05-26T09:00:00.1234567", "utc", { sourceZone: "+0900" })?.exactUtc).toBe(
+    "2025-05-26T00:00:00.1234567Z",
+  );
+  expect(exactEvidenceTime("2025-05-26", "utc", { sourceZone: "+09:00" })?.exactUtc).toBeNull();
 });

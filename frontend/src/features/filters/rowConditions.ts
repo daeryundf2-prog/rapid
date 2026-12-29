@@ -13,6 +13,7 @@ import {
   parseInstant,
   WALL_CLOCK_ZONES,
   wallClockOf,
+  withSourceOffset,
   zoneName,
 } from "../../utils/time";
 import { rowCoordinates } from "../views/geo";
@@ -237,7 +238,7 @@ export function rowWallClock(row: GridRow): string | null {
 
 /* WHY: the timestamp zone label rule of grid/columns/common rowTimeZone (timeline tsZone, else the artifact's
    timestamp_timezone); kept here because importing that module pulls the store and React into this pure filter module. */
-function rowZoneLabel(row: GridRow): string | null {
+export function rowZoneLabel(row: GridRow): string | null {
   const zone = row.fields.tsZone;
   if (typeof zone === "string" && zone.trim()) return zone.trim();
   const details = isRecord(row.fields.details) ? row.fields.details : {};
@@ -261,7 +262,7 @@ export function documentTimeUnknown(row: GridRow): boolean {
 /** Client check of the clock / 부분 결과 / 콘텐츠 유형 / 위치 conditions (the time range is checked by the caller). */
 export function rowMatchesConditions(row: GridRow, filters: RowConditionFilters, tz: string): boolean {
   if (hasClock(filters) && !documentTimeUnknown(row)) {
-    const at = parseInstant(row.timestamp);
+    const at = parseInstant(withSourceOffset(row.timestamp, rowZoneLabel(row)));
     // WHY: parseInstant reads offset-free text as UTC, so the UTC clock of a wall clock is its written timestamp.
     if (!at) return false;
     if (dateOnlyOf(row.timestamp)) {
@@ -356,9 +357,13 @@ export function wallClockInWindow(
   clockMs: number,
   dayOnly: boolean,
   { from, until }: { from: number | null; until: number | null },
+  unknownZone = true,
 ): boolean {
-  const latest = clockMs + 12 * HOUR_MS + (dayOnly ? 24 * HOUR_MS - 1 : 0);
-  return (from === null || clockMs - 14 * HOUR_MS >= from) && (until === null || latest < until);
+  const latest = clockMs + (unknownZone ? 12 * HOUR_MS : 0) + (dayOnly ? 24 * HOUR_MS - 1 : 0);
+  return (
+    (from === null || clockMs - (unknownZone ? 14 * HOUR_MS : 0) >= from) &&
+    (until === null || latest < until)
+  );
 }
 
 /**

@@ -33,7 +33,7 @@ function cursorOf(row: GridRow | null, tz: string): { ms: number | null; reason:
       ms: null,
       reason: "커서 행의 시각은 시간대가 정해지지 않은 현지 시각이라 범위를 만들 수 없습니다",
     };
-  const ms = parseInstant(row.timestamp)?.getTime() ?? null;
+  const ms = parseInstant(reading?.exactUtc)?.getTime() ?? null;
   return ms === null ? { ms, reason: "커서 행에 시각이 없습니다" } : { ms, reason: "" };
 }
 
