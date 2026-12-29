@@ -82,6 +82,10 @@ def build_e01_segment_set_profile(source_path: Path, *, max_sections: int | None
     }
 
 
+def single_complete_segment(profile: Mapping[str, object]) -> bool:
+    return int(profile.get("segment_count") or 0) <= 1 and profile.get("contiguous") is not False
+
+
 def build_e01_intake_profile(
     source_path: Path,
     *,
@@ -124,6 +128,8 @@ def build_e01_intake_profile(
             }
         )
     )
+    if integrity.get("hash_status") == "computed" and not single_complete_segment(segment_profile):
+        integrity["hash_status"] = "computed-selected-segment-only"
     source_size = int(stat_payload.get("size_bytes") or integrity.get("size") or 0)
     profile: dict[str, object] = {
         "profile_version": "e01-intake-profile-v1",
@@ -155,7 +161,7 @@ def build_e01_intake_profile(
             # WHY: describe_source_integrity hashes the selected segment file only, so a split EWF set's full
             # evidence hash cannot come from preflight however small that one file is.
             "full_hash_feasible_in_preflight": bool(
-                exists and source_size <= max_hash_bytes and int(segment_profile.get("segment_count") or 0) <= 1
+                exists and source_size <= max_hash_bytes and single_complete_segment(segment_profile)
             ),
             "full_image_hash_required_before_report": True,
             "acquisition_hash_warning": (
@@ -260,13 +266,13 @@ def describe_source_integrity(path: Path, *, max_hash_bytes: int = DIRECT_IMAGE_
         payload["stored_acquisition_hashes"] = stored
     if stat_result.st_size <= max_hash_bytes:
         payload["sha256"] = compute_sha256(resolved)
-        segment_count = len(discover_e01_segments(resolved)) if is_e01_path(resolved) else 1
+        segment_profile = build_e01_segment_set_profile(resolved) if is_e01_path(resolved) else {}
         # WHY: this digest covers the bytes of one file; "computed" reads downstream (intake profile, validation
         # plan) as the full source hash, which a split EWF set only has once every segment file is hashed.
-        if segment_count > 1:
+        if not single_complete_segment(segment_profile):
             payload["hash_status"] = "computed-selected-segment-only"
             payload["hash_note"] = (
-                f"Only the selected EWF segment file was hashed; the set has {segment_count} segment files. "
+                "Only the selected EWF segment file was hashed; the image is split or incomplete. "
                 "Hash the full set (e01-hash) or attach the acquisition hash before report-grade use."
             )
         else:

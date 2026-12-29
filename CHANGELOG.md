@@ -3605,6 +3605,7 @@
 - Deleted NTFS copies keep their source record and times across duplicate names and output renames.
 - Explicit RAW part lists stop before ambiguous offsets and name the omitted parts.
 - EWF acquisition errors and container hashes stop at the terminal segment and flag trailing files.
+- A lone EWF part that expects a continuation no longer counts as a full preflight hash.
 
 ### Added
 

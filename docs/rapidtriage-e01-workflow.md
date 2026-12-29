@@ -23,7 +23,8 @@ For split EWF sets, the output records `segment_set_profile`: selected segment, 
 segment numbers, contiguous/missing-segment warnings, selected-is-first status, total segment bytes, and a
 note describing the filename and sequence checks. When an EWF terminal section precedes extra
 segments, the warning identifies the conflict. Acquisition errors and the streaming container hash
-cover the acquisition through its terminal segment.
+cover the acquisition through its terminal segment. Preflight reports a selected-segment hash
+when a lone segment declares that another segment follows.
 
 If any required tool is missing, direct E01 processing is blocked and the UI/API tells you to mount or export first.
 
