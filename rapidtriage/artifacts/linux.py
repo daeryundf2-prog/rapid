@@ -37,7 +37,7 @@ from .linux_packages import apt_transactions, rpm_events
 from .linux_units import Unit, home_units, in_root, system_units, timer_details
 from .windows.system_extras.ssh import KEY_LINE_FIELD, b64_blob, parse_public_key_line
 
-PARSER_VERSION = "linux-system-v7"
+PARSER_VERSION = "linux-system-v8"
 SKIP_USERS = {"daemon", "nobody", "sync", "shutdown", "halt", "mail", "news", "uucp", "operator", "games"}
 MAX_TEXT_BYTES = 16 * 1024 * 1024
 MAX_LOG_LINES = 100_000
@@ -994,16 +994,15 @@ def collect_cron(root: Path) -> Iterable[ArtifactRecord]:
     at_spools = [root.joinpath(*parts) for parts in (*AT_SPOOLS, *AT_OUTPUT_SPOOLS)]
     # WHY: evidence identity: the /etc/crontab of a macOS volume is a macos-cron-entry of the macOS collector; read here
     # too, each job of it was two rows and met the autorun rule twice. Imported late: macos imports this module.
-    from .macos import looks_like_macos_evidence
+    from .macos import owns_system_cron
 
-    macos_volume = looks_like_macos_evidence(root)
     for relative_parts in CRON_PATHS:
         path = root.joinpath(*relative_parts)
         files = [path] if path.is_file() else sorted_evidence_files(path) if path.is_dir() else []
         for cron_file in files:
             if any(cron_file.is_relative_to(spool) for spool in at_spools):
                 continue
-            if relative_parts == ("etc", "crontab") and macos_volume:
+            if relative_parts == ("etc", "crontab") and owns_system_cron(root):
                 continue
             # WHY: format rule (crontab(5)): only the system tables under /etc name the user to run as.
             yield from collect_cron_file(cron_file, owner=cron_file.name, has_user_field=relative_parts[0] == "etc")

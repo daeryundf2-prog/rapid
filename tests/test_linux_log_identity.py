@@ -1,4 +1,5 @@
 from rapidtriage.artifacts.linux import LinuxSystemArtifactsProvider
+from rapidtriage.artifacts.macos import MacOsSystemArtifactsProvider
 from tests.test_export_row_readers import TemporaryRoot
 
 
@@ -23,6 +24,14 @@ class LinuxLogTests(TemporaryRoot):
         rows = self.rows("linux-shell-history")
         self.assertCountEqual([r["command"] for r in rows], [": 60; echo ready", "echo ready"])
         self.assertEqual({r["timestamp"] for r in rows}, {"2023-11-14T22:13:20+00:00"})
+
+    def test_library_alone_does_not_claim_system_cron(self):
+        self.write("Library/notes.txt", "memo")
+        self.write("etc/passwd", "u:x:501:20::/home/u:/bin/sh")
+        self.write("etc/crontab", "@daily u /home/u/report")
+        (row,) = self.rows("linux-cron-entry")
+        self.assertEqual((row["user"], row["risk_score"]), ("u", 35))
+        self.assertFalse(any(r.artifact_type == "macos-cron-entry" for r in MacOsSystemArtifactsProvider().collect(self.root)))
 
     def test_cron_zones(self):
         self.write(

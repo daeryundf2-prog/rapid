@@ -181,7 +181,7 @@ class MacOsSystemArtifactsProvider:
         for collector, collect in (
             ("shell-history", lambda: (row for home in root_home(volume) for row in collect_shell_histories(home, self.name))),
             ("install-history", lambda: collect_install_history(volume, self.name)),
-            ("cron", lambda: collect_crontabs(volume, self.name)),
+            ("cron", lambda: collect_crontabs(volume, self.name, system=owns_system_cron(volume))),
             ("login-items", lambda: collect_background_items(volume, self.name)),
         ):
             yield from isolated_system_rows(volume, collector, collect)
@@ -201,6 +201,10 @@ def isolated_system_rows(
 
 def has_any(root: Path, places: Iterable[tuple[str, ...]]) -> bool:
     return any(root.joinpath(*parts).exists() for parts in places)
+
+
+def owns_system_cron(root: Path) -> bool:
+    return has_any(root, SYSTEM_FOLDERS) and looks_like_macos_evidence(root)
 
 
 def looks_like_macos_evidence(root: Path) -> bool:
