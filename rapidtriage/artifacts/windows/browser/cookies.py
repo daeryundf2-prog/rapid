@@ -55,6 +55,10 @@ def chromium_cookie_reader(context: BrowserRowContext):
         for row in connection.execute(f"SELECT rowid AS source_rowid, {select}, {', '.join(presence)} FROM cookies ORDER BY creation_utc, rowid"):
             created_at = webkit_micros_to_iso(row["creation_utc"])
             samesite = browser_int(row["samesite"])
+            has_expires, expires = browser_int(row["has_expires"]), browser_int(row["expires_utc"])
+            if has_expires is None and expires is not None:
+                # WHY: schema: cookie databases without has_expires state a session cookie by the expiry 0.
+                has_expires = int(expires != 0)
             records.append(
                 browser_row_record(
                     context,
@@ -73,7 +77,7 @@ def chromium_cookie_reader(context: BrowserRowContext):
                         "last_accessed_at": webkit_micros_to_iso(row["last_access_utc"]),
                         "last_updated_at": webkit_micros_to_iso(row["last_update_utc"]),
                         "expires_at": webkit_micros_to_iso(row["expires_utc"]),
-                        "session_cookie": {0: True, 1: False}.get(browser_int(row["has_expires"])),
+                        "session_cookie": {0: True, 1: False}.get(has_expires),
                         "is_secure": browser_flag(row["is_secure"]),
                         "is_httponly": browser_flag(row["is_httponly"]),
                         "is_persistent": browser_flag(row["is_persistent"]),

@@ -129,6 +129,20 @@ class BrowserFieldsTests(unittest.TestCase):
         self.assertEqual(b["url_chain"], ["https://b.test"])
         self.assertEqual(b["url_chain_indices"], [1])
 
+    def test_repeated_origin(self):
+        rows = history(chain="(1,0,'https://a.test'),(1,0,'https://a.test'),(2,0,'https://b.test'),(2,0,'https://c.test')")
+        self.assertEqual(
+            [r.details["source_url"] for r in rows if r.artifact_type == "browser-download"], ["https://a.test", ""]
+        )
+
+    def test_expiry_without_its_flag(self):
+        for expires, session in [("0", True), ("'0'", True), ("13344473600000000", False), ("NULL", None)]:
+            row = read(
+                chromium_cookie_reader,
+                f"CREATE TABLE cookies(name,host_key,expires_utc); INSERT INTO cookies VALUES('a','a.test',{expires});",
+            )[0].details
+            self.assertIs(row["session_cookie"], session)
+
     def test_chain_schema(self):
         rows = history("idx")
         self.assertEqual(sum(r.artifact_type == "browser-download" for r in rows), 2)

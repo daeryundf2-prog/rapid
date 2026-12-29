@@ -3634,6 +3634,8 @@
 - A `.reg` export of a loaded hive or of the 32-bit view keeps its autorun commands, `REGEDIT4` strings decode in the ANSI code page, a history key without values keeps its row, and deletion lines name no account.
 - Jump List entries written through a mapped drive, a `\\?\` prefix or an 8.3 name are not marked as conflicting, one unreadable Jump List folder leaves the other one read, and a shortcut path with a damaged letter shows it as U+FFFD instead of losing the path.
 - A deleted file or a loaded file with a lone surrogate in its name keeps its path, with U+FFFD for the unit, and a Prefetch header that ends inside a surrogate pair still finds its program.
+- SRUM rows without a value keep their row type, a repeated SRUM identity in another letter case is no conflict, and a blank user name gives way to the SID.
+- A cookie database without `has_expires` tells session cookies by their expiry, a repeated first download address stays the origin, and KakaoTalk key lookup reads `.REG` exports too.
 
 ### Added
 

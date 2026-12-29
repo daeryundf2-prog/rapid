@@ -203,7 +203,7 @@ def firefox_places_reader(context: BrowserRowContext):
                         **numbers,
                         # WHY: Places schema: ``typed`` is 1 once the address was typed, however often.
                         "typed_count": None,
-                        "url_typed": browser_flag(typed),
+                        "url_typed": None if (count := browser_int(typed)) is None else count > 0,
                         "hidden": browser_flag(row["hidden"]),
                         **unread,
                     },

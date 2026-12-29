@@ -252,8 +252,8 @@ def extract_chromium_downloads(connection: sqlite3.Connection, errors: list[Exce
         numbers, unread = read_numbers(total_bytes=row["total_bytes"], state=row["state"], received_bytes=row["received_bytes"])
         target_path = row["target_path"] or row["current_path"] or row["full_path"] or ""
         chain = url_chains.get(download_id, []) if download_id is not None else []
-        origins = [url for index, url in chain if index == 0]
-        origin = origins[0] if len(origins) == 1 else ""
+        origins = {url for index, url in chain if index == 0}
+        origin = next(iter(origins)) if len(origins) == 1 else ""
         danger_type = browser_int(row["danger_type"])
         rows.append(
             {
