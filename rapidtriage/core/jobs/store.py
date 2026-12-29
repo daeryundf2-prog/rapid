@@ -53,6 +53,7 @@ from .jsonl_log import append_jsonl, read_jsonl
 from .output_cache import (
     _invalidate_summary_outputs,
     invalidate_output_json_cache,
+    open_file_revision,
     read_output_json,
 )
 from .output_dirs import (
@@ -69,6 +70,7 @@ from .output_dirs import (
 from .records import RunJob, RunRequest, int_or_default, string_tuple
 from .statuses import (
     ACTIVE_JOB_STATUSES,
+    IMPORT_CHANGED_MESSAGE,
     INTERRUPTED_MESSAGE,
     LIVE_UNAVAILABLE_MESSAGE,
     NOT_RUNNING_MESSAGE,
@@ -405,8 +407,10 @@ class RunJobStore:
         appends a ``job-reimported`` transition naming the importer, the new digest
         and the digest it replaced, and keeps the replaced summary in
         :meth:`import_revisions` before the new one is registered.
+        Raises :class:`RunOutputDirBusy` (409) while a queued/running run writes into the folder.
         """
         summary_path = resolve_run_summary_path(Path(output_dir_or_summary).expanduser())
+        read_from = open_file_revision(summary_path)
         data = read_run_summary_bytes(summary_path)
         summary = json.loads(data.decode("utf-8"))
         if not isinstance(summary, dict):
@@ -447,6 +451,12 @@ class RunJobStore:
         if output_dir_replaced:
             details["declared_output_dir"] = declared_output_dir
         with self._lock:
+            busy = self._busy_output_dir_job_locked(summary_path.parent)
+            if busy:
+                raise RunOutputDirBusy(busy)
+            # WHY: provenance: a run that started and ended since the summary was read left other results in the folder.
+            if open_file_revision(summary_path) != read_from:
+                raise ValueError(IMPORT_CHANGED_MESSAGE)
             existing = self._jobs.get(run_id)
             if existing is None:
                 append_job_transition(

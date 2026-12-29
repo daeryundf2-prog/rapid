@@ -3611,6 +3611,8 @@
 - Documents of one kind are listed by the instant the evidence records: offsets and fractions of a second count, and a
   document that has only the time of the acquisition copy comes after those with a time of the evidence.
 - The quick filter of the document list finds a mail by its title and by the names of attachments that were not read.
+- A folder cannot be imported while a queued or running job writes into it (409). The import made the earlier run serve
+  the rows of the unfinished one.
 
 ### Added
 

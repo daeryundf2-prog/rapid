@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 import pytest
 
-from rapidtriage.core.jobs.store import RunJobStore, RunRequest
+from rapidtriage.core.jobs.store import RunJobStore, RunOutputDirBusy, RunRequest
 
 
 def test_repeated_submission_retires_old_generation_even_after_reload(tmp_path):
@@ -139,3 +139,21 @@ def test_run_whose_successor_was_removed_says_to_import_the_folder_again(tmp_pat
     store.remove(ids[1])
     with pytest.raises(PermissionError, match="다시 가져오세요"):
         store.read_output(ids[0], "docs")
+
+
+def test_folder_is_not_imported_while_a_run_writes_into_it(tmp_path):
+    import json
+
+    summary = {"output_dir": str(tmp_path), "outputs": {}}
+    (tmp_path / "rapidtriage-run-summary.json").write_text(json.dumps(summary), encoding="utf-8")
+    store = RunJobStore()
+
+    def running(*_args, **_kwargs):
+        with pytest.raises(RunOutputDirBusy):
+            store.import_completed_run(tmp_path)
+        return summary
+
+    with patch("rapidtriage.core.jobs.store.execute_run_request", side_effect=running):
+        job = store.submit(RunRequest(str(tmp_path), "fraud", str(tmp_path)))
+        assert store.completion_future(job.run_id).result(timeout=5) == summary
+    assert store.import_completed_run(tmp_path).status == "completed"
