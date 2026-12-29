@@ -61,3 +61,12 @@ def test_files_already_read_as_messages_are_not_said_to_be_documents_only():
     report = build_run_report({"disclosures": run})
     assert "대화로 보이는 파일 1개" in report
     assert "문서로만" not in report
+
+
+def test_cancellation_is_not_an_extraction_error():
+    from rapidtriage.core.report_items import _unread_note
+
+    document = {"path": "회의.pdf", "text_status": "cancelled", "text_length": 0}
+    run = summary(document)
+    for text in (format_scan_scope_line(run), build_run_report(run), _unread_note({}, document, "")):
+        assert "작업 취소로 본문 추출 안 함" in text

@@ -252,6 +252,8 @@ def _unread_note(row: Mapping[str, object], document: Mapping[str, object] | Non
         text = "바로 가기의 머리글이 깨졌거나 바로 가기가 아니어서 가리키는 대상을 읽지 못했습니다."
     elif status == "no-text" and mapping(document).get("kind") == "pdf":
         text = "본문에서 글자를 찾지 못했습니다. 스캔한 문서이거나 손상된 파일일 수 있습니다."
+    elif status == "cancelled":
+        text = REASON_TEXT[status]
     elif status not in ("ok", "no-text"):
         text = f"본문을 읽지 못했습니다(사유: {REASON_TEXT.get(status, status)})."
     else:
