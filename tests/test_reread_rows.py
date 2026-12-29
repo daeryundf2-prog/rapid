@@ -120,7 +120,6 @@ class RereadRowTests(unittest.TestCase):
         old = [table(family, "v1") for family in ("network-usage", "energy-usage", "push")]
         new = [table(family, "v2") for family in ("push", "network-usage", "energy-usage")]
         self.assertEqual(follow(old, new), {0: 1, 1: 2, 2: 0})
-        self.assertEqual(follow(old, new, same_evidence=False), {})
         # WHY: another byte offset in the file or a copy more is no equal record; a field more leaves every old value in place.
         self.assertEqual(follow(old[:2], [table("network-usage", "v2", source_offsets=[64]), table("energy-usage", "v2", rows=3)]), {1: 1})
         self.assertEqual(follow(old[:2], [new[1], new[1], new[2]]), {1: 2})

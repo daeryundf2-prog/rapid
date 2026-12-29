@@ -318,6 +318,21 @@ class ResumeReviewLinkTests(unittest.TestCase):
         self.assertEqual({(item["target_type"], item["target_id"]) for item in record["review_marks"]["not_linked"]}, {gone, copied})
         self.assertEqual([self.row_of(gone), self.row_of(copied)], [None, None])
 
+    def test_new_parser_does_not_carry_an_equal_table_to_different_evidence(self) -> None:
+        def tables(version: str) -> list[dict[str, object]]:
+            return [{"artifact_type": "srum-table", "path": "C:/SRUDB.dat",
+                     "details": {"table_family": family, "source_offsets": [64, 128], "parser_version": version}}
+                    for family in ("network-usage", "energy-usage", "push")]
+
+        self.visits = tables("v1")
+        self.persist()
+        targets = [self.mark("artifacts", f"/artifacts/{index}", "browser") for index in range(3)]
+        self.visits = tables("v2")[::-1]
+        marks = self.persist(evidence=EvidenceState("other"))["review_marks"]
+        self.assertEqual(marks["linked"], 0)
+        self.assertEqual([row["reason"] for row in marks["not_linked"]], [EVIDENCE_CHANGED] * 3)
+        self.assertEqual([self.row_of(target) for target in targets], [None] * 3)
+
     def test_no_verdict_or_bookmark_goes_along_without_proof_of_the_same_evidence(self) -> None:
         same = EvidenceState("unchanged")
         cases = (
