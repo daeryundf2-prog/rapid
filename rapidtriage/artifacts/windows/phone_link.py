@@ -385,7 +385,10 @@ class WindowsPhoneLinkProvider:
                     references = dict.fromkeys(("message_id", "mms_id", "msg_id", "mid"), ID_ALIASES)
                     parts = self._mms_parts(linked_rows(lowered, MMS_PART_TABLES, references, "unlinked_parts"))
                     self._messages(run, path, original, rows_of(lowered), threads, parts, mms=True)
-                elif "call" in lowered and columns & set(CALL_NUMBER_ALIASES):
+                elif "call" in lowered and columns.intersection(CALL_NUMBER_ALIASES) and (
+                    lowered in {"calls", "call_log", "calllog", "call_history", "callhistory"}
+                    or columns.intersection(CALL_TIME_ALIASES + CALL_TYPE_ALIASES + DURATION_ALIASES)
+                ):
                     self._calls(run, path, original, rows_of(lowered))
                 elif lowered in CONTACT_TABLES and columns & set(CONTACT_NAME_ALIASES):
                     references = {"contact_id": CONTACT_ID_ALIASES, "raw_contact_id": ("raw_contact_id",)}

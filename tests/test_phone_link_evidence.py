@@ -46,3 +46,6 @@ class PhoneEvidenceTests(unittest.TestCase):
                          "CREATE TABLE sms(id,type,body,to_address,address,thread_id);"
                          "INSERT INTO sms VALUES(1,1,'a','self',NULL,NULL),(2,1,'b','self','peer',NULL),(3,1,'c',NULL,NULL,1);")
         self.assertEqual([(r["sender"], r["counterpart"]) for r in rows], [("", ""), ("peer", "peer"), ("", "")])
+
+    def test_calls(self):
+        self.assertFalse(self.read("CREATE TABLE call_blocklist(number);INSERT INTO call_blocklist VALUES('555');"))

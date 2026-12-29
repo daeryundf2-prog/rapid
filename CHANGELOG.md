@@ -3618,6 +3618,7 @@
 - Read chat rows by an unshadowed SQLite row number or order by primary key when unavailable.
 - Preserve zero as chat text and include it in the body digest.
 - Report the full attachment count and omissions in chat previews.
+- Require call event columns outside known history tables.
 
 ### Added
 
