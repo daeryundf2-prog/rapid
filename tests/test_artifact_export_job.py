@@ -408,3 +408,30 @@ class ArtifactExportJobTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_legacy_workbook_labels_actual_file_times_and_keeps_the_display_zone(tmp_path: Path) -> None:
+    listing = tmp_path / "files.json"
+    listing.write_text(json.dumps({"candidates": [{"path": "item.zip", "fs_modified_at": "2022-01-01T01:02:03Z"}]}))
+    details = {"source_file_mtime": "2026-01-01T00:00:00Z"}
+    row = {"path": "item.zip", "artifact_type": "archive-file-inventory", "details": details}
+    output = tmp_path / "documents.json"
+    output.write_text(json.dumps({"artifacts": [row]}))
+    summary = {
+        "output_dir": str(tmp_path),
+        "outputs": {"files": str(listing), "artifacts_generic-documents": str(output)},
+        "disclosures": {"time_origin": "acquisition-copy"},
+    }
+    (tmp_path / "rapidtriage-run-summary.json").write_text(json.dumps(summary))
+    store = RunJobStore()
+    job = store.import_completed_run(tmp_path)
+    result = build_run_artifact_export(store, job.run_id, generated_by=None, tz="Asia/Seoul")
+    book = load_workbook(result["output"], read_only=True)
+    try:
+        _, header, values = book.worksheets[1].values
+        cells = dict(zip(header, values, strict=True))
+        assert cells["파일 수정"] == "2022-01-01T01:02:03Z"
+        assert cells["source_file_copy_mtime"] == details["source_file_mtime"]
+        assert cells["표시 시각 (Asia/Seoul)"] == "2022-01-01T10:02:03+09:00"
+    finally:
+        book.close()

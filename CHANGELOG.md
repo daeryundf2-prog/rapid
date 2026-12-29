@@ -10,6 +10,7 @@
 - Drive and folder searches recognize Windows namespace prefixes in existing indexes and keep the drive letter.
 - Ordinary searches include iOS backup folders without treating the manifest hash or stored file identifier as a content hash.
 - Source searches count equivalent case and Unicode spellings once, including across page boundaries.
+- Workbook headers describe the actual source of file times, including older and mixed runs.
 
 ## 0.2.2
 

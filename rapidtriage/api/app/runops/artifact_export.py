@@ -176,6 +176,8 @@ def _write_workbook(
         head: Mapping[str, object] = {}
         row_count = invalid = first_invalid = 0
 
+        recorded_times = job.file_times_recorded
+
         def note_invalid(line: int) -> None:
             nonlocal invalid, first_invalid
             invalid += 1
@@ -194,6 +196,7 @@ def _write_workbook(
                 if isinstance(details, Mapping):
                     detail_rows.update(details.keys())
                     if details.get("source_file_mtime_origin") == EVIDENCE_TIME_TEXT:
+                        recorded_times = True
                         detail_rows["source_file_mtime_origin"] -= 1
                     row = {key: None for key in row if key != "details"}
                 fields.update(row)
@@ -209,7 +212,7 @@ def _write_workbook(
         if not row_count:
             continue
         type_id = str(head.get("kind") or kind)
-        header_pairs = with_evidence_paths(infer_header_pairs(dict.fromkeys(fields), detail_rows, recorded_times=job.file_times_recorded), extracted=bool(display.stage))
+        header_pairs = with_evidence_paths(infer_header_pairs(dict.fromkeys(fields), detail_rows, recorded_times=recorded_times), extracted=bool(display.stage))
         shown_rows = _with_file_times(_export_rows(path, head, records), change)
         if display_zone is not None:
             header_pairs.insert(0, ("_display_time", f"표시 시각 ({tz})"))
