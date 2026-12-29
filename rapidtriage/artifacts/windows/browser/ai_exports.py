@@ -204,12 +204,13 @@ def ai_service_export_records(
     service_hint = service_hint or infer_ai_service_from_path(path) or detect_ai_service(text[:16000], "")
     rows: list[dict[str, object]] = []
     source_hash = hashlib.sha256(data).hexdigest()
-    for payload in payloads:
+    for document_index, payload in enumerate(payloads):
         payload_rows = extract_ai_export_rows(
             payload,
             source=path,
             root=root,
             source_text=text,
+            document_index=document_index,
             source_sha256=source_hash,
             source_size=source_size,
             source_modified=modified,

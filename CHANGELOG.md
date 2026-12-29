@@ -3609,6 +3609,7 @@
 - Nested PDF graphics state saves and restores the selected font and size.
 - OCR metadata follows the same image ownership checks as the sidecar text.
 - Structured export fields retain short answers, dates and numeric turns regardless of storage noise heuristics.
+- Anonymous transcript groups use the source document and container pointer so separate conversations cannot pair.
 
 ### Added
 

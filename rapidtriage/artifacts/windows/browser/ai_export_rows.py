@@ -65,10 +65,12 @@ def extract_ai_export_rows(
     source_size: int,
     source_modified: FileTime,
     service_hint: str,
+    document_index: int = 0,
 ) -> list[dict[str, object]]:
     context = {
         "service_hint": service_hint or infer_ai_service_from_payload(payload) or "AI service",
         "conversation_id": "",
+        "document_index": document_index,
         "conversation_title": "",
         "timestamp": None,
         "export_schema_profile": infer_ai_export_schema_profile(payload, service_hint=service_hint),
@@ -108,6 +110,8 @@ def walk_ai_export_payload(
         )
     elif isinstance(value, Mapping):
         context = ai_export_context_for(value, context)
+        if any(key in value for key in ("mapping", "messages", "chat_messages", "turns", "items")):
+            context["container_pointer"] = json_pointer
         if CUT_MARK not in value:
             node_rows = ai_export_node_rows(value, source_fields=source_fields, context=context, json_pointer=json_pointer)
             rows.extend(node_rows[: MAX_AI_CONVERSATION_ROWS - len(rows)])
@@ -331,6 +335,8 @@ def build_ai_export_row(
         "source_path": source_path,
         "source_sha256": source_sha256,
         "conversation_id": conversation_id,
+        "container_pointer": context.get("container_pointer"),
+        "document_index": context.get("document_index", 0),
         "conversation_id_hash": hashlib.sha256(conversation_id.encode("utf-8", "surrogatepass")).hexdigest() if conversation_id else "",
         "conversation_title": str(context.get("conversation_title") or ""),
         "timestamp": context.get("timestamp"),

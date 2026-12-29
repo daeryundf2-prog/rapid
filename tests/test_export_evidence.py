@@ -21,3 +21,8 @@ class EvidenceTests(unittest.TestCase):
         rows = self.read({"messages": [{"role": role, "content": content} for role, content in
                                       zip(["user", "assistant"] * 2, ["승인?", "보류", "언제?", "2025-01-01"])]})
         self.assertEqual([p["answer"] for p in rows["transcript_pairs"]], ["보류", "2025-01-01"])
+
+    def test_idless_containers_remain_separate(self):
+        rows = self.read([{"messages": [{"role": role, "content": "확인합니다"}]} for role in ("user", "assistant")])
+        self.assertEqual(rows["transcript_pairs"], [])
+        self.assertEqual((rows["orphan_question_count"], rows["orphan_answer_count"]), (1, 1))
