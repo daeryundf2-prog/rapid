@@ -3607,6 +3607,7 @@
 - Search combined Unicode folds and disclose bounded scans for short or capped variants.
 - Preserve calendar dates and day precision across file and document events.
 - Match rules using known time zones, whole recorded days and exact 100 ns bounds.
+- Keep URL paths, queries and fragments case-sensitive in deduplication and exact feed matches.
 
 ### Added
 

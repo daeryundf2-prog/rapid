@@ -352,6 +352,31 @@ def test_nested_indicator_source(tmp_path, field):
     )
 
 
+@pytest.mark.parametrize("stream", [False, True])
+def test_feed_url_case(tmp_path, stream):
+    feed = save(
+        tmp_path / "feed.json",
+        [{"type": "url", "value": "https://demo.example/case?id=a"}],
+    )
+    values = [
+        "https://demo.example/Case?Id=A",
+        "https://demo.example/case?id=A",
+        "https://DEMO.example/case?id=a",
+    ]
+    rows = [{"details": {"body": v}} for v in values]
+    data = indicators(
+        tmp_path,
+        rows,
+        ti_feeds=[feed],
+        streamed_outputs=["artifacts_mobile"] if stream else [],
+    )
+    assert {
+        row["value"]: row.get("ti_enrichment", {}).get("matched_on")
+        for row in data["indicators"]
+        if row["type"] == "url"
+    } == dict(zip(values, [None, None, "exact"], strict=True))
+
+
 @pytest.mark.parametrize(
     ("details", "condition", "match"),
     [

@@ -173,13 +173,16 @@ class IndicatorTests(unittest.TestCase):
         rows = [
             {"artifact_type": "eventlog-event", "path": "C:/e/A.evtx", "details": {"event_message": (
                 "GET https://Example.COM/Download/Setup.EXE?Token=AbC then https://example.com/download/setup.exe?token=abc "
+                "https://example.com/Download/Setup.EXE?Token=AbC "
                 "group http://127.0.0.1:4567:127.0.0.1/webcube/ and http://localhost:8080/x and http://[::1]/y")}},
         ]
         payload = self.run_rows(rows)
         urls = [item for item in payload["indicators"] if item["type"] == "url"]
-        self.assertEqual(len(urls), 1)
+        self.assertEqual(len(urls), 2)
         self.assertEqual(urls[0]["value"], "https://Example.COM/Download/Setup.EXE?Token=AbC")
-        self.assertEqual(urls[0]["value_fold"], "https://example.com/download/setup.exe?token=abc")
+        self.assertEqual(urls[0]["value_fold"], "https://example.com/Download/Setup.EXE?Token=AbC")
+        self.assertEqual(urls[1]["value_fold"], "https://example.com/download/setup.exe?token=abc")
+        self.assertEqual(urls[1]["count"], 1)
         self.assertEqual(urls[0]["count"], 2)
         rejected = payload["summary"]["rejected_token_counts"]
         self.assertEqual(rejected["url:malformed-netloc"], 1)

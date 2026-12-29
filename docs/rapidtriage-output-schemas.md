@@ -818,7 +818,7 @@ Current Linux parser rows include user inventory, shell history commands, SSH au
   - A conditional rule requires one source row satisfying its conditions, even when the display limit omits that citation.
   - Evidence string arrays retain element pointers. A redirect copied into `source_url` counts once. Fields longer than `summary.max_scalar_length` are not scanned; one that holds a URL, IP address or hash increments `summary.rejected_token_counts["field:too-long"]` and sets `summary.complete` to false.
   - Missing and unreadable JSON outputs appear in `summary.output_errors` with the output name, path and reason. They set `summary.complete` to false. Successfully scanned outputs remain in `summary.scanned_outputs`.
-  - URL indicators keep the original case in `value` and add `value_fold` (lower-case). Dedupe, TI lookup and rule URL matching use the folded form.
+  - URL indicators keep the original spelling in `value`. Deduplication and exact feed lookup use `value_fold`, which lowercases only the scheme and host. Rule URL substring matching remains case insensitive.
   - `url_indicator_status` adds `malformed-netloc` (unparseable port, e.g. HTTP.sys `http://127.0.0.1:4567:127.0.0.1/...`) and `loopback-host` (`localhost`, `127.0.0.0/8`, `::1`). Both are counted in `rejected_token_counts`.
   - Rule `hash` values may be MD5, SHA-1 or SHA-256 and match indicators of the same type. File-content matching still compares SHA-256 only.
 - **run summary counts.** `summary.counts.validation_issues` counts only `warning`/`failed` processing items plus parser errors. `validation_notices` and `validation_issue_breakdown.step_notices` count notices.

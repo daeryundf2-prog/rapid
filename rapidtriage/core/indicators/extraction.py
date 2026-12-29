@@ -281,8 +281,6 @@ def add_indicator(
     *,
     max_sources_per_indicator: int,
 ) -> None:
-    # URLs keep their original case in ``value``; the dedupe/compare key is
-    # the case-folded form (``value_fold``). Other types are already folded.
     key = (indicator_type, indicator_compare_key(indicator_type, value))
     if key not in accumulator:
         accumulator[key] = {"type": indicator_type, "value": value, "count": 0, "sources": []}
