@@ -3610,6 +3610,7 @@
 - Chromium profile activity uses the timestamp range for Unix seconds and WebKit microseconds.
 - Firefox downloads keep the page title separate from a missing filename.
 - Firefox downloads with an unset end time retain their observed start.
+- Chromium downloads survive unreadable URL chains and identify origins by a unique index zero.
 
 ### Added
 

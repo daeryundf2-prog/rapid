@@ -309,6 +309,7 @@ def firefox_download(
         "tab_referrer_url": "",
         "site_url": "",
         "url_chain": [],
+        "url_chain_indices": [],
         "mime_type": "",
         "original_mime_type": "",
         "opened": None,

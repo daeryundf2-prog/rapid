@@ -118,3 +118,15 @@ class BrowserFieldsTests(unittest.TestCase):
         self.assertEqual(
             (row["started_at"], row["ended_at"]), ("2023-11-14T22:13:21+00:00", None)
         )
+
+    def test_chain_origin(self):
+        a, b = [r.details for r in history() if r.artifact_type == "browser-download"]
+        self.assertEqual(a["source_url"], "https://a.test")
+        self.assertEqual(b["source_url"], "")
+        self.assertEqual(b["url_chain"], ["https://b.test"])
+        self.assertEqual(b["url_chain_indices"], [1])
+
+    def test_chain_schema(self):
+        rows = history("idx")
+        self.assertEqual(sum(r.artifact_type == "browser-download" for r in rows), 2)
+        self.assertTrue(any(r.artifact_type == "browser-parse-error" for r in rows))

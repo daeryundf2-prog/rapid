@@ -17,6 +17,7 @@ from ..common import (
 )
 from .row_records import (
     BrowserRowContext,
+    DownloadChainError,
     browser_parse_error_record,
     browser_row_record,
     readable_downloads,
@@ -197,7 +198,7 @@ def extract_chromium_history_and_downloads(
                 })
 
             unreadable: list[Exception] = []
-            download_rows = readable_downloads(lambda: extract_chromium_downloads(connection), unreadable)
+            download_rows = readable_downloads(lambda: extract_chromium_downloads(connection, unreadable), unreadable)
             if errors is not None:
                 errors.extend(unreadable)
             for row in [*history_rows, *download_rows]:
@@ -209,7 +210,7 @@ def extract_chromium_history_and_downloads(
         return [], []
 
 
-def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str, object]]:
+def extract_chromium_downloads(connection: sqlite3.Connection, errors: list[Exception] | None = None) -> list[dict[str, object]]:
     columns = sqlite_table_columns(connection, "downloads")
     if "id" not in columns:
         return []
@@ -218,13 +219,17 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
     # download_database.cc) in start_time and, from Chrome 16, end_time.
     legacy = "full_path" in columns
     download_iso = isoformat_from_timestamp if legacy else isoformat_from_webkit_micros
-    url_chains: dict[int, list[str]] = {}
-    if sqlite_table_exists(connection, "downloads_url_chains"):
-        for row in connection.execute(
-            "SELECT id, url FROM downloads_url_chains WHERE url IS NOT NULL AND url != '' ORDER BY id ASC, chain_index ASC"
-        ):
-            if (chain_id := row_number(row["id"])) is not None:
-                url_chains.setdefault(chain_id, []).append(str(row["url"]))
+    url_chains: dict[int, list[tuple[int | None, str]]] = {}
+    try:
+        if sqlite_table_exists(connection, "downloads_url_chains"):
+            if not {"id", "chain_index", "url"} <= sqlite_table_columns(connection, "downloads_url_chains"):
+                raise DownloadChainError("missing id, chain_index or url")
+            for row in connection.execute("SELECT id, chain_index, url FROM downloads_url_chains ORDER BY id, chain_index"):
+                if (chain_id := row_number(row["id"])) is not None:
+                    url_chains.setdefault(chain_id, []).append((row_number(row["chain_index"]), str(row["url"] or "")))
+    except sqlite3.DatabaseError as exc:
+        if errors is not None:
+            errors.append(DownloadChainError(str(exc)))
     selected = [
         "id",
         *(
@@ -245,13 +250,15 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
         download_id = row_number(row["id"])
         numbers, unread = read_numbers(total_bytes=row["total_bytes"], state=row["state"], received_bytes=row["received_bytes"])
         target_path = row["target_path"] or row["current_path"] or row["full_path"] or ""
-        url_chain = url_chains.get(download_id, []) if download_id is not None else []
+        chain = url_chains.get(download_id, []) if download_id is not None else []
+        origins = [url for index, url in chain if index == 0]
+        origin = origins[0] if len(origins) == 1 else ""
         danger_type = browser_int(row["danger_type"])
         rows.append(
             {
                 "source_table": "downloads",
                 "source_row_id": download_id,
-                "source_url": url_chain[0] if url_chain else row["url"] or "",
+                "source_url": origin or row["url"] or "",
                 "target_path": str(target_path),
                 "tab_url": row["tab_url"] or "",
                 "total_bytes": numbers["total_bytes"],
@@ -269,7 +276,8 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
                 "referrer": str(row["referrer"] or ""),
                 "tab_referrer_url": str(row["tab_referrer_url"] or ""),
                 "site_url": str(row["site_url"] or ""),
-                "url_chain": url_chain,
+                "url_chain": [url for _, url in chain if url],
+                "url_chain_indices": [index for index, url in chain if url],
                 "mime_type": str(row["mime_type"] or ""),
                 "original_mime_type": str(row["original_mime_type"] or ""),
                 "opened": {0: False, 1: True}.get(browser_int(row["opened"])),
@@ -309,7 +317,7 @@ def chromium_history_row_reader(context: BrowserRowContext):
             records.extend(chromium_search_rows(context, connection, source, urls))
         except sqlite3.DatabaseError as exc:
             unreadable.append(exc)
-        for download in readable_downloads(lambda: extract_chromium_downloads(connection), unreadable):
+        for download in readable_downloads(lambda: extract_chromium_downloads(connection, unreadable), unreadable):
             records.append(
                 browser_row_record(
                     context,
