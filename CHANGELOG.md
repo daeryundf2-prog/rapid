@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Verify literal double-colon filenames against their own reviewed hashes.
+
 ## 0.2.2
 
 Resume an existing run once: the changed readers read again, decisions follow their rows, and the few that cannot are
