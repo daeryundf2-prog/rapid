@@ -9,6 +9,7 @@
 
 import type { GridRow } from "../../contracts/collection";
 import { shownPath } from "../../state/evidenceView";
+import { utcTicksOf } from "../../utils/time";
 
 export interface ChatMessage {
   row: GridRow;
@@ -179,10 +180,12 @@ export function chatMessageFromRow(row: GridRow): ChatMessage {
   };
 }
 
-function timeValue(value: string | null): number | null {
+function timeValue(value: string | null): bigint | null {
   if (!value) return null;
+  const precise = utcTicksOf(value);
+  if (precise?.offset) return precise.ticks;
   const ms = Date.parse(value);
-  return Number.isNaN(ms) ? null : ms;
+  return Number.isNaN(ms) ? null : (BigInt(ms) + 11_644_473_600_000n) * 10_000n;
 }
 
 function accountOf({ store, account, service }: ChatMessage): string {
@@ -239,7 +242,7 @@ export function groupConversations(rows: readonly GridRow[]): Conversation[] {
     const indexed = conversation.messages.map((m, i) => ({ m, i, t: timeValue(m.timestamp) }));
     indexed.sort((a, b) => {
       if ((a.t === null) !== (b.t === null)) return a.t === null ? 1 : -1;
-      if (a.t !== null && b.t !== null && a.t !== b.t) return a.t - b.t;
+      if (a.t !== null && b.t !== null && a.t !== b.t) return a.t < b.t ? -1 : 1;
       return a.i - b.i;
     });
     conversation.messages = indexed.map((x) => x.m);
@@ -260,9 +263,9 @@ export function groupConversations(rows: readonly GridRow[]): Conversation[] {
     if (user) conversation.label += ` · ${user}`;
   }
   return conversations.sort((a, b) => {
-    const ta = timeValue(a.lastTimestamp) ?? -1;
-    const tb = timeValue(b.lastTimestamp) ?? -1;
-    return tb - ta || a.label.localeCompare(b.label);
+    const ta = timeValue(a.lastTimestamp) ?? -1n;
+    const tb = timeValue(b.lastTimestamp) ?? -1n;
+    return ta === tb ? a.label.localeCompare(b.label) : ta < tb ? 1 : -1;
   });
 }
 

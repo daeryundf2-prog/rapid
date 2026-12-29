@@ -904,6 +904,24 @@ const CHAT_ROWS = [
 ];
 
 describe("chat model", () => {
+  it("keeps submillisecond order and breaks ties by input order", () => {
+    const times = [
+      "2024-05-01T01:02:03.000002Z",
+      "2024-05-01T10:02:03.000001+09:00",
+      "2024-05-01T01:02:03.000001Z",
+    ];
+    const rows = times.map((timestamp) =>
+      row({
+        rowKey: timestamp,
+        artifactType: "chat-message",
+        fields: { details: { conversation_title: "주간", timestamp } },
+      }),
+    );
+    const [room] = groupConversations(rows);
+    expect(room?.messages.map((m) => m.timestamp)).toEqual([times[1], times[2], times[0]]);
+    expect(room?.lastTimestamp).toBe(times[0]);
+  });
+
   it("names the profile when the room and account labels coincide", () => {
     const rows = ["가", "나"].map((user) =>
       row({
