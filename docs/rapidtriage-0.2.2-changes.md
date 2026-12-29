@@ -372,8 +372,9 @@ output files or compare results of 0.2.1 with those of 0.2.2.
 - A verdict stays with its row when only the version of a parser changed. It was lost for rows without a name of their own,
   such as SRUM and Windows Search candidates, and for nearly every row of cloud exports.
 - The number check of a report (`report-numbers`) no longer passes what it did not compare. It reads the
-  sizes of the hash list, the number of folder items and values with a space before the unit; a size
-  without its citation, or of an item without a recorded size, is `incomplete`. Large whole numbers are
+  sizes of the hash list, the number of folder items and values with a space before the unit. A missing
+  recorded size or unresolved citation gives `incomplete`. A legacy hash row without a citation can be
+  checked when its displayed path and SHA-256 identify one manifest item. Large whole numbers are
   compared exactly, and the size of a document in a ZIP is not compared with that of the ZIP. Rows of the
   hash list name their citation.
 - A report says how many bookmarks it was made from instead of calling all of them reviewed, and calls the

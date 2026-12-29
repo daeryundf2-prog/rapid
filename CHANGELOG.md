@@ -11,6 +11,7 @@
 - Keep earlier ISO and UDF extraction trees separate when output names change.
 - Track NTFS output renames independently of the capped collision report.
 - Resume carving with equivalent legacy signature selections.
+- Validate uncited legacy appendix sizes by unique file path and SHA-256.
 
 ## 0.2.2
 
