@@ -89,10 +89,8 @@ def matches_timestamp(timestamp: str | None, rule: Rule) -> bool:
         before = parse_timestamp(rule.date_before)
         if before is None:
             return False
-        upper = _time_ticks(rule.date_before, before)
-        if is_date_only(rule.date_before):
-            upper += _DAY_LAST_TICK
-        if end > upper:
+        # WHY: record format: a day is not after a bound that names the same day; a clock time of that day is after its midnight.
+        if (start if is_date_only(rule.date_before) else end) > _time_ticks(rule.date_before, before):
             return False
     if rule.date_on:
         on_value = parse_timestamp(rule.date_on)
@@ -249,11 +247,9 @@ def _zoned_instant(details: Mapping[str, object], key: str, field: TimelineField
     normalized = normalize_event_time(value, stats=None, event_type="", field_path=key, timezone=timezone)
     # WHY: a mail Date without a zone (sent_at_timezone local-unknown) is any instant within -12:00..+14:00 of its
     # digits; read as UTC, a dated rule would match or miss it by up to 14 hours and report that as certain.
-    if normalized is not None and is_date_only(value):
-        return normalized[0][:10]
     if normalized is None or normalized[1] != "UTC":
         return None
-    return normalized[0]
+    return normalized[0][:10] if is_date_only(value) else normalized[0]
 
 
 def extract_urls(text_values: Sequence[str]) -> list[str]:

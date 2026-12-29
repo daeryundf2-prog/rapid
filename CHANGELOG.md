@@ -3606,7 +3606,7 @@
 - Cite individual document paths from stored candidate locators in document-only cases.
 - Search combined Unicode folds and disclose bounded scans for short or capped variants.
 - Preserve calendar dates and day precision across file and document events.
-- Match rules using known time zones, whole recorded days and exact 100 ns bounds.
+- Match timeline rules by known time zones and exact 100 ns bounds. A recorded day matches only when all of it is within the bounds.
 - Keep URL paths, queries and fragments case-sensitive in deduplication and exact feed matches. A feed entry that differs only in letter case is reported as such a match.
 - Recognize IPv6 fields and validate bracketed addresses with optional ports.
 - Keep unidentified cloud accounts out of per-account aggregates and disclose skipped rows.

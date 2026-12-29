@@ -457,6 +457,8 @@ def test_address_field(tmp_path, key, address):
             {"date_before": "2025-03-05T00:01:00Z"},
             False,
         ),
+        ({"password_last_changed_on": "2025-03-05"}, {"date_before": "2025-03-05"}, True),
+        ({"sent_at": "2025-03-05T09:00:00Z"}, {"date_before": "2025-03-05"}, False),
         *[
             (
                 {"sent_at": f"2025-03-05T00:00:00.000000{digit}Z"},
