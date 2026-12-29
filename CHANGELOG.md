@@ -12,6 +12,7 @@
 - Source searches count equivalent case and Unicode spellings once, including across page boundaries.
 - Workbook headers describe the actual source of file times, including older and mixed runs.
 - Mail previews retain size, digest and export availability for attachments completed before a later body was cut.
+- Indexed timeline references keep their own time labels and recorded date precision after merging.
 
 ## 0.2.2
 

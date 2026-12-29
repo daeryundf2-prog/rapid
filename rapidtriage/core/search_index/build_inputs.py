@@ -31,6 +31,7 @@ from ..docs import (
     OFFICE_SEARCH_TEXT_VERSION,
 )
 from ..evidence_text import stored_path
+from ..filetime import event_is_date
 from ..json_stream import iter_array_items
 from ..textnorm import normalize_nfc
 from .row_values import DOCUMENT_TEXT_MAX_CHARS, MAX_TIMES_PER_ROW, DocTime, doc_time
@@ -131,7 +132,7 @@ def iter_kind_output(path: Path) -> Iterator[tuple[int, dict[str, object] | None
         yield index, row, row.get("details") if isinstance(row.get("details"), Mapping) else {}
 
 
-def _timeline_sources(details: Mapping[str, object]) -> Iterator[tuple[str, int]]:
+def _timeline_sources(details: Mapping[str, object]) -> Iterator[tuple[tuple[str, int], str]]:
     """A merged event can cite the same row both directly and in a key's value list."""
     for name in ("source_record", "also_in", "key_rows", "detections"):
         records = details.get(name)
@@ -143,7 +144,7 @@ def _timeline_sources(details: Mapping[str, object]) -> Iterator[tuple[str, int]
             if name == "detections" and isinstance(record, dict):
                 record = record.get("source_record")
             if isinstance(record, dict) and type(record.get("row_index")) is int and record["row_index"] >= 0 and record.get("output"):
-                yield str(record.get("output") or ""), record["row_index"]
+                yield (str(record["output"]), record["row_index"]), str(record.get("label") or "")
 
 
 def load_timeline_times(
@@ -175,16 +176,17 @@ def load_timeline_times(
             str(event.get("timezone") or ""),
             str(event.get("timestamp_kind") or "event"),
             tuple(str(item) for item in labels) if isinstance(labels, list) else (),
-            day_only=details.get("time_precision") == "date",
+            day_only=event_is_date(event),
         )
         if time is None:
             continue
-        for source in _timeline_sources(details):
+        for source, label in _timeline_sources(details):
+            recorded = time._replace(label=label, labels=()) if label else time
             bucket = times.setdefault(source, [])
-            if time in bucket:
+            if recorded in bucket:
                 continue
             if len(bucket) < MAX_TIMES_PER_ROW:
-                bucket.append(time)
+                bucket.append(recorded)
             elif skipped is not None:
                 skipped["times-capped"] += 1
     return times
