@@ -57,6 +57,7 @@ export function timeBounds(value: string): TimeBounds {
   return { from, to, valid, localFrom: NAIVE.test(start), localTo: NAIVE.test(end) };
 }
 
+const DAY_MS = 86_400_000;
 const boundsOf = new WeakMap<ColumnFilter, TimeBounds>();
 
 export function isValidBound(kind: ColumnFilterKind, op: ColumnFilter["op"], value: string): boolean {
@@ -101,12 +102,13 @@ export function matchesColumnFilter(
     if (written && ((from !== null && !localFrom) || (to !== null && !localTo))) return false;
     const date = parseInstant(typeof raw === "number" || typeof raw === "string" ? raw : null);
     if (!date) return false;
-    const at = date.getTime();
-    const clock =
-      written || tz === "utc" || !(localFrom || localTo) ? at : at + tzOffsetMinutes(tz, date) * 60_000;
-    return (
-      (from === null || (localFrom ? clock : at) >= from) && (to === null || (localTo ? clock : at) <= to)
-    );
+    const past = (bound: number, local: boolean): number => {
+      const gap = date.getTime() - bound;
+      // WHY: no UTC offset reaches a day, so only timestamps near the bound need the slow zone lookup.
+      if (written || !local || tz === "utc" || Math.abs(gap) > DAY_MS) return gap;
+      return gap + tzOffsetMinutes(tz, date) * 60_000;
+    };
+    return (from === null || past(from, localFrom) >= 0) && (to === null || past(to, localTo) <= 0);
   }
   const needle = filter.value.toLowerCase();
   if (!needle) return true;
