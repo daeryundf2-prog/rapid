@@ -407,7 +407,7 @@ def upsert_bookmark(
                 tags=merged_tags,
                 note=note or "",
                 review_status=normalize_review_status(review_status),
-                include_in_report=include_in_report if include_in_report is not None else False,
+                include_in_report=include_in_report,
                 actor=actor,
             )
         )
@@ -471,7 +471,7 @@ def _new_bookmark(
     tags: list[str],
     note: str,
     review_status: str,
-    include_in_report: bool,
+    include_in_report: bool | None,
     actor: str | None,
 ) -> dict[str, object]:
     return {
@@ -484,7 +484,7 @@ def _new_bookmark(
         "note": note,
         "review": build_review_state(
             status=review_status,
-            include_in_report=include_in_report,
+            include_in_report=bool(include_in_report),
             reviewed_at=now if review_status != "unreviewed" else None,
         ),
         "review_history": [
@@ -492,10 +492,10 @@ def _new_bookmark(
                 action="created",
                 at=now,
                 status=review_status,
-                include_in_report=include_in_report,
+                include_in_report=bool(include_in_report),
                 tags=tags,
                 note=note,
-                changed_fields=["bookmark", "review", "tags", "note"],
+                changed_fields=["bookmark", "review", "tags", "note"] + (["review.include_in_report"] if include_in_report is False else []),
                 actor=actor,
             )
         ],

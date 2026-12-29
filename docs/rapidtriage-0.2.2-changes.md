@@ -539,8 +539,8 @@ output files or compare results of 0.2.1 with those of 0.2.2.
   `review.reviewed_at` and review history time, not the report's generation time; a repeated
   `GET /api/runs/{id}/submission-manifest` now reuses the first manifest and its audit record.
 - A row decided both in `rapidtriage-case.json` (the fallback while the case DB was unavailable) and on the review board
-  is one item that follows the later decision: excluding it on the board takes it out of the report, and marking it
-  again no longer cites it twice.
+  appears once. The verdict and its author follow the last verdict change. Report inclusion, notes and tags
+  each follow their own last edit. Changing inclusion alone preserves the verdict and its reasons.
 - Run validation package: the review section counts the case-DB marks of the review board with the case-JSON bookmarks
   (a board-only run read 0 items and "case review file has not been created"), and `bookmark_ids` lists the bookmark
   ids instead of empty strings.

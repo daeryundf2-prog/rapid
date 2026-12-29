@@ -15,6 +15,7 @@
 - Preserve encapsulated message bodies when carving consecutive mail.
 - Keep complete final Zone.Identifier lines at the read limit.
 - Keep evidence and acquisition-copy times distinct in filtered workbooks and collection caches.
+- Merge report selection, verdict attribution, notes and tags by their own edit histories.
 
 ## 0.2.2
 

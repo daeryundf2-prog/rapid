@@ -166,6 +166,45 @@ def test_one_message_in_two_inputs(tmp_path):
     assert len(events({"subject": "a"}, {"subject": "b"})) == 2
 
 
+@pytest.mark.parametrize("db_decides", [True, False])
+def test_report_flag_keeps_the_other_stores_verdict_and_reasons(tmp_path, db_decides):
+    (tmp_path / "note.txt").write_text("text")
+    files = run_files_scan(tmp_path)
+    db, outputs = imported(tmp_path, files=files)
+    case = {}
+    target = dict(case_id="A", target_type="file_record", target_id="1")
+    verdict = dict(status="relevant", tags=["keep"], note="reason")
+    if db_decides:
+        db.mark_review(**target, **verdict, reviewer="board")
+    source = dict(source_path=tmp_path / "rapidtriage-files.json", source_payload=files, source_pointer="/candidates/0", bookmark_id=None)
+    upsert_bookmark(
+        case, **source, actor="file", review_status=None if db_decides else "relevant",
+        tags=[] if db_decides else ["keep"], remove_tags=[], note=None if db_decides else "reason", include_in_report=True,
+    )
+    if not db_decides:
+        db.mark_review(**target, include_in_report=True, reviewer="board")
+
+    def submitted():
+        marks = review_mark_bookmarks(tmp_path / "case.db", "A", outputs, output_dir=tmp_path)
+        manifest = build_submission_manifest(with_review_marks(case, marks), allowed_roots=[tmp_path])
+        (row,) = manifest["items"]
+        assert row["review"]["status"] == "relevant"
+        (item,) = included_items(manifest, {})
+        assert item.reviewer == ("board" if db_decides else "file")
+        return item
+
+    first = submitted()
+    assert first.note == "reason" and first.tags == ("keep",)
+    upsert_bookmark(case, **source, actor="editor", review_status=None, tags=["edited"], remove_tags=["keep"],
+                    note="edited", include_in_report=None)
+    edited = submitted()
+    assert edited.note == "edited" and edited.tags == ("edited",)
+    upsert_bookmark(case, **source, actor="editor", review_status=None, tags=[], remove_tags=["edited"],
+                    note="", include_in_report=None)
+    cleared = submitted()
+    assert not cleared.note and not cleared.tags
+
+
 def test_mark_without_verdict_history(tmp_path):
     (tmp_path / "note.txt").write_text("test")
     db, outputs = imported(tmp_path, files=run_files_scan(tmp_path))

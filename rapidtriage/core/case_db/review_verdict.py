@@ -46,14 +46,15 @@ def verdict_changed(previous: Mapping[str, object], current_status: str) -> bool
 
 def _history_sql(column: str, mark: str, field: str = "status") -> str:
     """Newest change of the verdict or report flag, excluding defaults on creation."""
-    default = "'unreviewed'" if field == "status" else "0"
+    default = {"status": "'unreviewed'", "include_in_report": "0", "note": "''", "tags": "'[]'"}[field]
+    explicit = "AND COALESCE(json_extract(CASE WHEN json_valid(h.current_json) THEN h.current_json END, '$.report_flag_set'), 0) = 0" if field == "include_in_report" else ""
     return (
         f"COALESCE((SELECT h.{column} FROM review_mark_history h "
         f"WHERE h.case_id = {mark}.case_id AND h.target_type = {mark}.target_type AND h.target_id = {mark}.target_id "
         "AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(h.changed_fields_json) "
         f"THEN h.changed_fields_json ELSE '[]' END) AS f WHERE f.value = '{field}') "
         f"AND NOT ((CASE WHEN json_valid(h.previous_json) THEN json_extract(h.previous_json, '$.{field}') END) IS NULL "
-        f"AND (CASE WHEN json_valid(h.current_json) THEN json_extract(h.current_json, '$.{field}') END) = {default}) "
+        f"AND (CASE WHEN json_valid(h.current_json) THEN json_extract(h.current_json, '$.{field}') END) = {default} {explicit}) "
         "ORDER BY h.version DESC LIMIT 1), '')"
     )
 
@@ -62,9 +63,11 @@ def _has_history(connection: sqlite3.Connection) -> bool:
     return connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'review_mark_history'").fetchone() is not None
 
 
-def report_flag_at_sql(connection: sqlite3.Connection) -> str:
-    """When the report flag last changed; ``""`` when no history tells."""
-    return _history_sql("changed_at", "review_mark", "include_in_report") if _has_history(connection) else "''"
+def review_field_times_sql(connection: sqlite3.Connection) -> str:
+    """Last explicit changes to the report flag, note and tags."""
+    if not _has_history(connection):
+        return "'', '', ''"
+    return ", ".join(_history_sql("changed_at", "review_mark", field) for field in ("include_in_report", "note", "tags"))
 
 
 def _has_verdict_columns(connection: sqlite3.Connection) -> bool:
