@@ -213,20 +213,22 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
                 else:
                     if any(node.tag.split("}")[-1] == "encryption-data" for node in entries.iter()):
                         return finalize("", method="hwpx-zip", encrypted=True, empty_reason="암호화된 HWPX(manifest encryption-data)")
-        sections = sorted(
-            (name for name in names if re.match(r"(?i)^contents/section\d+\.xml$", name)),
-            key=lambda name: int(re.sub(r"\D", "", name) or 0),
-        )
+        numbered = [(int(match[1]), info) for info in archive.infolist()
+                    if (match := re.fullmatch(r"contents/section([0-9]+)\.xml", info.filename, re.I))]
+        numbered.sort(key=lambda item: item[0])
+        sections = [info for _, info in numbered]
+        if len({number for number, _ in numbered}) < len(sections):
+            warnings.append("중복 구역 번호: ZIP 항목별로 한 번씩 읽음")
         texts: list[str] = []
         deletions: list[str] = []
         damaged: list[Exception] = []
-        for name in sections:
-            info = archive.getinfo(name)
+        for info in sections:
+            name = info.filename
             if info.file_size > max_member_bytes:
                 warnings.append(f"{name}: too large")
                 continue
             try:
-                xml_data = archive.read(name)
+                xml_data = archive.read(info)
             except collection_index.ChangedDuringCollectionError:
                 raise
             except ZIP_MEMBER_ERRORS as exc:

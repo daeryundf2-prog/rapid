@@ -29,3 +29,19 @@ class EvidenceTests(unittest.TestCase):
             warnings = []
             self.assertTrue(_hwp_section_text(record + tail, False, warnings).startswith("검토 완료"))
             self.assertIn("잘림", warnings[0])
+
+    def test_duplicate_parts_keep_both_texts(self):
+        import tempfile
+        import zipfile
+        from pathlib import Path
+
+        from rapidtriage.core.doc_text.hwp import extract_hwpx_text
+
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "test.hwpx"
+            with self.assertWarns(UserWarning), zipfile.ZipFile(path, "w") as archive:
+                for text in ("첫째", "둘째"):
+                    archive.writestr("Contents/section0.xml", f'<s xmlns:h="urn:h"><h:p><h:t>{text}</h:t></h:p></s>')
+            result = extract_hwpx_text(path)
+            self.assertEqual(result.text.splitlines(), ["첫째", "둘째"])
+            self.assertIn("중복", result.warnings[0])

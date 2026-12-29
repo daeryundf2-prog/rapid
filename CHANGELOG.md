@@ -3599,6 +3599,7 @@
 - Proximity queries check the full indexed text even after a thousand occurrences.
 - Unreadable HWPX XML encodings stay local to the part and document warnings reach search results.
 - HWP extraction retains readable text and reports incomplete record headers and payloads.
+- Duplicate HWPX section numbers preserve each physical ZIP entry once and raise a warning.
 
 ### Added
 
