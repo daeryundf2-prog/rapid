@@ -3615,6 +3615,7 @@
 - Incomplete SNSS files retain decoded tabs and report the unread offset and reason.
 - Registry exports distinguish deletion directives from quoted hyphens and retain deletion metadata.
 - Registry exports use native Run locations and exclude RunOnceEx section metadata from commands.
+- Exported registry strings and expandable strings decode for activity and persistence while retaining their literals.
 
 ### Added
 

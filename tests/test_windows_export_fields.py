@@ -88,6 +88,13 @@ class ExportFieldsTests(unittest.TestCase):
             (["Setup.exe"], ["Setup.exe"]),
         )
 
+    def test_expand(self):
+        command = r"%TEMP%\Report.exe"
+        raw = (command + "\0").encode("utf-16le").hex(",")
+        self.assertEqual(
+            self.commands(f'[{CV}\\Run]\n"Lab"=hex(2):{raw}'), ([command], [command])
+        )
+
     def test_unrelated_run(self):
         self.assertEqual(
             self.commands(
