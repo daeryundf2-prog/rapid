@@ -736,7 +736,7 @@ def message_details(
     numbers, unread = read_numbers(message_type=message.get("type"))
     message_type = numbers["message_type"]
     text_raw = message.get("text")
-    text = text_raw.decode("utf-8", errors="replace") if isinstance(text_raw, bytes) else str(text_raw or "")
+    text = text_raw.decode("utf-8", errors="replace") if isinstance(text_raw, bytes) else str(text_raw if text_raw is not None else "")
     author = str(message.get("author") if message.get("author") is not None else "")
     chat_match = CHATLOG_PATTERN.match(result.path.name)
     stored_id = message.get("chat")

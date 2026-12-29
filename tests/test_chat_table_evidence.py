@@ -35,3 +35,8 @@ class ChatTableTests(unittest.TestCase):
     def test_shadow(self):
         rows = self.read("CREATE TABLE chat_logs(rowid TEXT,message,send_at);INSERT INTO chat_logs VALUES('same','a',1),('same','b',2);")
         self.assertEqual([r["source_rowid"] for r in rows], [1, 2])
+
+    def test_zero(self):
+        rows = self.read("CREATE TABLE chat_logs(message,send_at);INSERT INTO chat_logs VALUES(0,1),('0',2),(1,3);")
+        self.assertEqual([r["message_text"] for r in rows], ["0", "0", "1"])
+        self.assertEqual(rows[0]["message_text_sha256"], rows[1]["message_text_sha256"])

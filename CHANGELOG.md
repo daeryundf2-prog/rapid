@@ -3616,6 +3616,7 @@
 - Count a known SMS counterpart once without inferring a sender or recipient.
 - Compare equivalent date and timestamp columns before accepting a less precise mobile time.
 - Read chat rows by an unshadowed SQLite row number or order by primary key when unavailable.
+- Preserve zero as chat text and include it in the body digest.
 
 ### Added
 
