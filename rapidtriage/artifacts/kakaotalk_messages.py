@@ -125,6 +125,7 @@ REASON_TEXTS = {
     "row-budget": "메시지 행 상한 도달",
 }
 TABLE_HINTS = ("chatlogs", "chat_logs", "chatlog", "messages", "message")
+REPEATING_TABLE = re.compile(r"bak|backup|copy|draft|search|fts|room|notice")
 COLUMN_HINTS: dict[str, tuple[str, ...]] = {
     "id": ("logid", "log_id", "msgid", "msg_id", "id", "_id"),
     "chat": ("chatid", "chat_id", "roomid", "room_id"),
@@ -457,24 +458,33 @@ def pick_column(columns: Sequence[str], role: str) -> str:
 
 
 def message_tables(connection: sqlite3.Connection):
+    """``(table, columns, certain)`` of each table that can hold chat text, the chat logs first; no columns when they are unreadable.
+
+    ``certain`` is false for a table that neither has the name of a chat log or of one of its parts nor names message,
+    chat and author, and for a copy, draft, room or notice table: it repeats text of the chat log when there is one.
+    """
     tables = [str(row[0]) for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
     ranked = sorted(
         tables,
         key=lambda name: next((index for index, hint in enumerate(TABLE_HINTS) if hint == name.lower()), len(TABLE_HINTS)),
     )
+    others = []
     for table in ranked:
         try:
             columns = [str(row[1]) for row in connection.execute(f"PRAGMA table_info({quote(table)})")]
         except sqlite3.DatabaseError:
-            yield table, []
+            yield table, [], True
+            continue
+        if not pick_column(columns, "text") or not (pick_column(columns, "time") or pick_column(columns, "author")):
             continue
         name = table.lower()
-        known = any(re.fullmatch(rf"{hint}(?:[_-]?\d+)?", name) for hint in TABLE_HINTS)
-        identified = all(pick_column(columns, role) for role in ("id", "chat", "author"))
-        if not known and (not identified or set(re.split(r"[^a-z]+", name)) & {"bak", "backup", "draft", "drafts", "search", "copy"}):
-            continue
-        if pick_column(columns, "text") and (pick_column(columns, "time") or pick_column(columns, "author")):
-            yield table, columns
+        known = any(re.fullmatch(rf"{hint}(?:[_-]?\d+)*", name) for hint in TABLE_HINTS)
+        identified = all(pick_column(columns, role) for role in ("id", "chat", "author", "time"))
+        if known or (identified and not REPEATING_TABLE.search(name)):
+            yield table, columns, True
+        else:
+            others.append((table, columns, False))
+    yield from others
 
 
 def quote(identifier: str) -> str:
@@ -511,10 +521,13 @@ def read_chat_messages(sqlite_path: Path, *, remaining_rows: int) -> tuple[list[
     connection = sqlite3.connect(f"{sqlite_path.resolve().as_uri()}?mode=ro&immutable=1", uri=True)
     try:
         messages: list[dict[str, object]] = []
-        incomplete = False
-        for table, columns in message_tables(connection):
+        damage: sqlite3.DatabaseError | None = None
+        unread = False
+        for table, columns, certain in message_tables(connection):
+            if messages and not certain:
+                break
             if not columns:
-                incomplete = True
+                unread = True
                 continue
             try:
                 mapping = {role: pick_column(columns, role) for role in COLUMN_HINTS}
@@ -537,9 +550,11 @@ def read_chat_messages(sqlite_path: Path, *, remaining_rows: int) -> tuple[list[
                     if mapping["deleted"].lower() in {"deletedat", "deleted_at"} and epoch_to_iso(fields_by_role.get("deleted")):
                         fields_by_role["deleted"] = True
                     messages.append({"table": table, **fields_by_role, "rowid": values[0]})
-            except sqlite3.DatabaseError:
-                incomplete = True
-        return messages, incomplete
+            except sqlite3.DatabaseError as exc:
+                damage = exc
+        if damage is not None and not messages:
+            raise damage
+        return messages, unread or damage is not None
     finally:
         connection.close()
 

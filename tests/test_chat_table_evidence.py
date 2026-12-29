@@ -29,6 +29,19 @@ class ChatTableTests(unittest.TestCase):
                 for table in (first, "chat_logs_2024")))
             self.assertEqual([r["message_text"] for r in rows], [first, "chat_logs_2024"])
 
+    def test_only_other_tables(self):
+        for name, columns in (("talk", "message,send_at"), ("chat_logs_backup", "id,chat_id,author_id,message,send_at")):
+            with self.subTest(name=name):
+                empty = "CREATE TABLE chat_logs(message,send_at);"
+                values = "'last',1" if name == "talk" else "1,2,3,'last',1"
+                rows = self.read(f"{empty}CREATE TABLE {name}({columns});INSERT INTO {name} VALUES({values});")
+                self.assertEqual([r["message_text"] for r in rows], ["last"])
+
+    def test_room_list(self):
+        rows = self.read("CREATE TABLE chat_logs(message,send_at);INSERT INTO chat_logs VALUES('hi',1);"
+                         "CREATE TABLE chat_rooms(id,chat_id,user_id,message,created_at);INSERT INTO chat_rooms VALUES(1,2,3,'hi',1);")
+        self.assertEqual(len(rows), 1)
+
     def test_without_rowid(self):
         rows = self.read("CREATE TABLE chat_logs(message,timestamp);INSERT INTO chat_logs VALUES('one',1);"
                          "CREATE TABLE messages(id INT PRIMARY KEY,text,timestamp) WITHOUT ROWID;INSERT INTO messages VALUES(1,'two',2);")
