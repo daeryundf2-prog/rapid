@@ -24,27 +24,52 @@ _FLAG_ATTRIBUTES = frozenset({"allowfullscreen", "autoplay", "checked", "control
 _INLINE_TAGS = frozenset(
     ["a", "abbr", "b", "bdi", "bdo", "big", "cite", "code", "del", "em", "font", "i", "ins", "kbd", "mark", "s", "small", "span", "strike", "strong", "sub", "sup", "u", "var", "wbr"]
 )
+# WHY: the HTML specification (13.2.5.6, tag open state) starts a tag only at a letter, "/", "!" or "?"; any other "<" is
+# text of the evidence, and so is an address in angle brackets, whose "@" no tag name holds.
+_TAG_START = re.compile(r"<(?:(?P<close>/?)(?P<name>[A-Za-z][\w:.-]*)(?=[\s/>\"'])|[/!?])")
+# WHY: the HTML specification (13.2.5.36, attribute value state) ends no tag inside a quoted value. A quote that does not end
+# before a space, "/" or ">" is a slip of the writer, and reading on to the next one would lose the text of the evidence between.
+_TAG_END = re.compile(r">|=\s*(?:\"[^\"]*\"|'[^']*')(?=[\s/>])")
+_COMMENT_END = re.compile(r"--!?>")
 _RAW_END = {name: re.compile(rf"</{name}\b[^<>]*>", re.IGNORECASE) for name in ("script", "style")}
 
 
+def _tag_end(text: str, position: int) -> int:
+    """The end of the tag whose name ends at ``position``; the caller knows that a ``>`` follows."""
+    search = position
+    while found := _TAG_END.search(text, search):
+        search = found.end()
+        if found[0] == ">":
+            return search
+    return text.index(">", position) + 1
+
+
 def strip_html_tags(text: str) -> str:
-    """Visible HTML text. Comments and inline boundaries do not break a word."""
+    """The text a page of HTML shows, character references (``&#50504;``, ``&nbsp;``) read: a space for each tag, script
+    and style sheet, and nothing for a comment or an inline tag, which do not break a word."""
     kept: list[str] = []
     position = 0
+    last = text.rfind(">")
     endless: set[str] = set()
-    while tag := _TAG_RE.search(text, position):
-        kept.append(text[position:tag.start()])
-        position = tag.end()
+    while (tag := _TAG_START.search(text, position)) and tag.start() < last:
         name = (tag["name"] or "").lower()
-        if name in _INLINE_TAGS or tag[0].startswith("<!--"):
-            continue
-        if name in _RAW_END and not tag["close"] and not tag["empty"] and name not in endless:
-            end = _RAW_END[name].search(text, position)
-            if end is None:
-                endless.add(name)
+        comment = text.startswith("<!--", tag.start()) and "!--" not in endless
+        if comment and (end := _COMMENT_END.search(text, tag.start() + 2)):
+            after = end.end()
+        else:
+            if comment:
+                endless.add("!--")
+            after = _tag_end(text, tag.end())
+            comment = False
+        if name in _RAW_END and not tag["close"] and text[after - 2] != "/" and name not in endless:
+            if end := _RAW_END[name].search(text, after):
+                after = end.end()
             else:
-                position = end.end()
-        kept.append(" ")
+                endless.add(name)
+        kept.append(text[position : tag.start()])
+        if not comment and name not in _INLINE_TAGS:
+            kept.append(" ")
+        position = after
     kept.append(text[position:])
     return html.unescape("".join(kept))
 

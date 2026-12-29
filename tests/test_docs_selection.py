@@ -1,5 +1,7 @@
 from email.message import EmailMessage
 
+import pytest
+
 from rapidtriage.core.docs import run_docs_search
 
 
@@ -54,3 +56,22 @@ def test_html_documents_and_mail_join_inline_text_across_attributes_and_comments
         path = tmp_path / "doc.eml"
         path.write_bytes(mail.as_bytes())
         assert "MINT TAIL & more" in extract_document_text(path, "eml").text
+
+
+@pytest.mark.parametrize("markup,shown", [
+    ("<a href=http://x.invalid/?a=b>MINT</a> TAIL", "MINT TAIL"),
+    ('<p class="x"style="y">MINT</p>', "MINT"),
+    ('<td width="10%"">MINT</td>', "MINT"),
+    ("<![if !vml]>MINT<![endif]>", "MINT"),
+    ("<?php echo 1 ?>MINT", "MINT"),
+    ("<div " + " ".join(f'a{n}="{n}"' for n in range(80)) + ">MINT</div>", "MINT"),
+    ('<a title="open>MINT</a> and <a title="x">TAIL</a>', "MINT and TAIL"),
+    ("<!-- a <!-- b -->MINT", "MINT"),
+    ("a < 5 and b > 3", "a < 5 and b > 3"),
+    ("Kim <kim@example.invalid> wrote", "Kim <kim@example.invalid> wrote"),
+    ("MINT <b", "MINT <b"),
+])
+def test_loosely_written_html_shows_its_text_and_no_markup(markup, shown):
+    from rapidtriage.artifacts._markup import strip_html_tags
+
+    assert " ".join(strip_html_tags(markup).split()) == shown
