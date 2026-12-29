@@ -109,6 +109,14 @@ class ServerLogTests(TemporaryRoot):
         self.assertEqual(result["uri_samples"], ["/cal"])
         self.assertEqual(result["timeline_sample_count"], 4)
 
+    def test_words_that_are_method_names_are_no_requests(self):
+        result = parse_web_server_log_lines([
+            '{"timestamp":"2025-01-02T03:04:05Z","request":"update finished"}',
+            '{"timestamp":"2025-01-02T03:04:05Z","request":"SEARCH done"}',
+            '{"timestamp":"2025-01-02T03:04:05Z","method":"merge"}',
+        ])
+        self.assertEqual(result["parsed_row_count"], 0)
+
     def test_non_http(self):
         lines = [
             "time=2025-01-02T07:00:00Z user=u remote=192.0.2.8 status=connected",

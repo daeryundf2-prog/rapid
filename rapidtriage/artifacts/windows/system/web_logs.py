@@ -322,7 +322,11 @@ def parse_json_web_log_line(line: str) -> dict[str, str] | None:
 
 HTTP_METHODS = {
     "GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH",
-    "PROPFIND", "PROPPATCH", "MKCOL", "COPY", "MOVE", "LOCK", "UNLOCK", "REPORT", "MKCALENDAR",
+    "PROPFIND",
+}
+# WHY: format (RFC 3253, 3648, 3744, 4437, 4791, 4918, 5323, 5842): these names are also words of a log message, so they count only as servers write them.
+WEBDAV_METHODS = {
+    "PROPPATCH", "MKCOL", "COPY", "MOVE", "LOCK", "UNLOCK", "REPORT", "MKCALENDAR",
     "ACL", "VERSION-CONTROL", "CHECKOUT", "CHECKIN", "UNCHECKOUT", "UPDATE", "LABEL", "MERGE",
     "MKWORKSPACE", "MKACTIVITY", "BASELINE-CONTROL", "ORDERPATCH", "BIND", "UNBIND", "REBIND",
     "MKREDIRECTREF", "UPDATEREDIRECTREF", "SEARCH",
@@ -337,10 +341,12 @@ def structured_request(payload: Mapping[str, object], **metadata: str) -> dict[s
     status = first_log_value(payload, "status", "status_code", "response_status", "sc_status")
     request = first_log_value(payload, "request")
     # WHY: format: the server logs a request as it came, also one with blanks in its target or without a protocol.
-    if (match := REQUEST_LINE_RE.fullmatch(request)) and (match[3] or match[1].upper() in HTTP_METHODS):
+    if (match := REQUEST_LINE_RE.fullmatch(request)) and (
+        match[3] or match[1] in HTTP_METHODS or (match[1] in WEBDAV_METHODS and REQUEST_START_RE.match(match[2]))
+    ):
         method = method or match[1]
         uri = uri or match[2]
-    if not (uri or method.upper() in HTTP_METHODS or re.fullmatch(r"[1-5][0-9]{2}", status) or REQUEST_START_RE.match(request)):
+    if not (uri or method.upper() in HTTP_METHODS or method in WEBDAV_METHODS or re.fullmatch(r"[1-5][0-9]{2}", status) or REQUEST_START_RE.match(request)):
         return None
     return {
         "uri": uri or request,
