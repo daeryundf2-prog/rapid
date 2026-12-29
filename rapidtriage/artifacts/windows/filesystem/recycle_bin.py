@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import stat
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
@@ -184,7 +185,9 @@ def _index_files(root: Path) -> Iterator[_Index]:
             record = None if bin_only else deleted_record_of(path)
             if record is not None:
                 also_in_the_bin.add((folder.parent, record))
-            yield _Index(path, path.name, path.parent.name, folder.parent, record)
+            owner = path.parent.name if path.parent != folder else ""
+            sid = owner if re.fullmatch(r"S-1-[0-9]+-[0-9]+(?:-[a-zA-Z0-9]+)*", owner, re.IGNORECASE) else ""
+            yield _Index(path, path.name, sid, folder.parent, record)
     if bin_only:
         return
     for folder in sorted(path for path in iter_evidence_paths(root, DELETED_SWEEP_DIR) if path.is_dir()):
@@ -290,6 +293,7 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
                 **file_modified(metadata_path, stat_result).fields("modified_at"),
                 "recycle_id": index.name[2:],
                 "sid_hint": index.sid,
+                **({"sid_hint_status": "non-numeric-suffix"} if index.sid and not index.sid[2:].replace("-", "").isdigit() else {}),
                 "index_file_state": "deleted" if index.deleted else "unknown" if bin_only else "live",
                 **({"index_mft_record": index.record, "observed_index_copy": observed_copy} if observed_copy is not None else {}),
                 **({"conflicting_index_path": index.conflicting_path} if index.conflicting_path else {}),

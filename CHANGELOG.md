@@ -3629,6 +3629,7 @@
 - Jump List activity recognizes the folder attribute of matching Shell Links.
 - Scheduled task namespace checks match the complete Windows directory name.
 - Registry activity reserves MRU order values only in keys that use those lists.
+- Recycle Bin indexes outside SID folders no longer use the bin name as an account hint.
 
 ### Added
 

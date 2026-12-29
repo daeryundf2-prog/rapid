@@ -267,6 +267,11 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertEqual(row["deleted_at_filetime"], 2**64 - 1)
         self.assertEqual(row["original_path"], r"C:\a.txt")
 
+    def test_recycle_owner(self):
+        self.assertEqual(
+            self.recycle("C:\\a.txt\0".encode("utf-16le"), subdir="")["sid_hint"], ""
+        )
+
     def test_prefetch_utf16_units(self):
         name = "A" * 27 + "💻.EXE"
         path = "C:\\Lab\\" + name
