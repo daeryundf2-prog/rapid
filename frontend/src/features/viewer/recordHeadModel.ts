@@ -13,6 +13,7 @@ import { type EvidenceNumber, isEvidenceNumber } from "../../utils/exactNumber";
 import { timestampKindLabel } from "../../utils/timeKinds";
 import { caseCitationParts } from "../case/caseLink";
 import { artifactTypeLabel } from "../filters/typeLabels";
+import { sqliteRowId } from "../grid/columns/artifactSummary/recordHighlight";
 import { isRecord } from "../grid/columns/common";
 import { eventTypeLabel } from "../grid/columns/timeline";
 import { recordCitationParts, recordTime } from "./citation";
@@ -115,7 +116,7 @@ export function recordHeadModel(
   const source = sourceRecordRef(row, target.runId);
   if (source) locator.push(`원본 레코드=${source.output} #${source.index}`);
   const table = typeof fields.source_table === "string" && fields.source_table ? fields.source_table : null;
-  const rowid = isEvidenceNumber(fields.source_row_id) ? fields.source_row_id : undefined;
+  const rowid = sqliteRowId(fields.source_row_id);
   if (table) locator.push(`SQLite ${table} 테이블${rowid !== undefined ? ` 행 id ${rowid}` : ""}`);
   const range = recordByteRange(record) ?? (target.highlight?.offset !== undefined ? target.highlight : null);
   if (range?.offset !== undefined) {

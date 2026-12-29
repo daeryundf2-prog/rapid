@@ -10,15 +10,18 @@ from __future__ import annotations
 
 import os
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 
 from ..core.collection_index import ChangedDuringCollectionError
 from ..core.collector_errors import (
+    REASON_CORRUPT,
     REASON_CUT,
     REASON_LABELS_KO,
     REASON_LOCKED,
     REASON_PERMISSION,
+    REASON_UNSUPPORTED,
     UNREAD_REASONS,
     classify_row_parser_error,
     has_only_a_log,
@@ -27,6 +30,12 @@ from ..core.deleted_storage import deleted_record_of
 from ..core.extraction_failures.stage_files import DELETED_SWEEP_DIR
 from ..core.link_safe_walk import info_is_link
 from ..core.models import ArtifactRecord
+from ..core.no_content import (
+    EMPTY_FILE_STATUS,
+    is_companion_file,
+    is_companion_name,
+    is_empty_file,
+)
 from ..core.provider_progress import StageCancelled
 from ._shared import (
     SnapshotScratchError,
@@ -91,6 +100,9 @@ def _topmost_denied_folder(path: Path) -> Path:
     return denied
 
 
+# WHY: a source with damaged bytes was read as far as it can be, and reading it again gives the same.
+DAMAGED = "damaged"
+UNSUPPORTED_COMPRESSION = "compressed-unsupported"
 def says_error(row: object) -> bool:
     details = getattr(row, "details", None)
     return isinstance(details, Mapping) and details.get("parser_error") is True
@@ -120,6 +132,11 @@ def failed_source_record(provider: str, path: Path, reason_ko: str, **details: o
     return _coverage_record(
         provider, path, reason_ko, {"parser_error": True, "collection_status": "unreadable-partial", **details}
     )
+
+
+def absent_source_record(provider: str, path: Path, reason_ko: str, **details: object) -> ArtifactRecord:
+    """A file that the evidence names but does not hold; nothing was refused or damaged."""
+    return _coverage_record(provider, path, reason_ko, details)
 
 
 def is_deleted_copy(path: Path) -> bool:
@@ -225,6 +242,126 @@ def _coverage_record(provider: str, path: Path, reason_ko: str, details: dict[st
         supported=True,
         details={"source_path": source_path, "reason_ko": reason_ko, "error": reason_ko, **details},
     )
+
+
+def empty_source_record(provider: str, path: Path) -> ArtifactRecord:
+    """A file of 0 bytes: it is listed as empty, and nothing of it was left unread."""
+    return _coverage_record(provider, path, _empty_file_text(path), {"coverage_status": EMPTY_FILE_STATUS})
+
+
+def _empty_file_text(path: Path) -> str:
+    return f"{path.name}: 빈 파일(0바이트)이라 읽을 내용이 없습니다. 손상으로 세지 않았습니다."
+
+
+def without_empty_sources(records: Iterable[ArtifactRecord]) -> Iterator[ArtifactRecord]:
+    """``records`` without those of macOS companion files; an error row of a 0-byte file says that the file is empty."""
+    companions: dict[str, bool] = {}
+    for record in records:
+        path = str(getattr(record, "path", ""))
+        if is_companion_name(path):
+            if path not in companions:
+                companions[path] = is_companion_file(Path(path))
+            if companions[path]:
+                continue
+        details = getattr(record, "details", None)
+        # WHY: evidence that was refused, or cut while it was read, had content; only bytes that did not parse can be missing ones.
+        if (
+            isinstance(details, dict)
+            and details.get("parser_error") is True
+            and classify_row_parser_error(details) == REASON_CORRUPT
+            and is_empty_file(Path(path))
+        ):
+            for key in ("parser_error", "error_type", "collection_status", "reason"):
+                details.pop(key, None)
+            text = _empty_file_text(Path(path))
+            details.update(error=text, reason_ko=text, coverage_status=EMPTY_FILE_STATUS)
+        yield record
+
+
+def with_unread_files(
+    provider: str,
+    records: Iterable[ArtifactRecord],
+    *,
+    subject_ko: str,
+    is_loss: Callable[[ArtifactRecord], bool],
+    lost_values: Callable[[ArtifactRecord], Iterable[Mapping[str, object]]] = lambda _record: (),
+) -> Iterator[ArtifactRecord]:
+    """``records``, then one row per file that their diagnostic rows (``supported`` false) say was not read to its end.
+
+    A diagnostic names one place of a file by its ``reason``; the run counts files. ``is_loss`` leaves out diagnostics that
+    cost no record. One with an ``errno`` is a refused read, a reason ending in ``-limit`` a limit of this program,
+    ``compressed-unsupported`` a compression this program cannot unpack here, any other damage. ``lost_values`` gives the
+    same kind of notes for the values that are missing from a record that was read."""
+    refused: dict[str, OSError] = {}
+    damaged: dict[str, Counter[str]] = {}
+    limited: dict[str, Counter[str]] = {}
+    packed: dict[str, Counter[str]] = {}
+    read: Counter[str] = Counter()
+    noted: set[tuple[str, object]] = set()
+    named: set[str] = set()
+    for record in records:
+        if says_error(record) and says_incomplete(record):
+            named.add(record.path)
+        yield record
+        reason = str(record.details.get("reason") or "")
+        if record.supported:
+            read[record.path] += 1
+            for note in lost_values(record):
+                # WHY: the entries of a journal artifact share one stored value, which is one place of the file.
+                place = (record.path, note.get("source_offset"))
+                if place in noted:
+                    continue
+                noted.add(place)
+                missing = str(note.get("reason") or "")
+                if missing == UNSUPPORTED_COMPRESSION:
+                    packed.setdefault(record.path, Counter())[str(note.get("codec") or "")] += 1
+                else:
+                    (limited if missing.endswith("-limit") else damaged).setdefault(record.path, Counter())[missing] += 1
+        elif not is_loss(record):
+            continue
+        elif isinstance(number := record.details.get("errno"), int):
+            refused.setdefault(record.path, OSError(number, os.strerror(number), record.path))
+        else:
+            (limited if reason.endswith("-limit") else damaged).setdefault(record.path, Counter())[reason] += 1
+    for path, exc in refused.items():
+        yield unreadable_path_record(provider, Path(path), exc, subject_ko=subject_ko)
+    for path, codecs in packed.items():
+        if path in refused:
+            continue
+        name = " · ".join(sorted(codecs))
+        yield failed_source_record(
+            provider,
+            Path(path),
+            f"{Path(path).name}: {subject_ko} 읽었지만 값 {codecs.total():,}개는 {name}로 압축돼 있고 이 컴퓨터의 Rapid에 {name} 지원이 없어 "
+            "풀지 못했습니다. 파일이 손상된 것은 아닙니다. 해당 항목에는 메시지 같은 내용이 빠져 있으니 journalctl --file로 원본에서 확인하세요.",
+            collection_status=UNSUPPORTED_COMPRESSION,
+            reason=REASON_UNSUPPORTED,
+            unread_reasons={f"{UNSUPPORTED_COMPRESSION}:{codec}": count for codec, count in codecs.items()},
+            rows_read=read[path],
+        )
+    for path, reasons in damaged.items():
+        if path in refused or path in named:
+            continue
+        name = Path(path).name
+        yield failed_source_record(
+            provider,
+            Path(path),
+            f"{name}: {subject_ko} 끝까지 읽지 못했습니다. 잘렸거나 손상된 곳이 {reasons.total():,}군데 있고 기록 {read[path]:,}건을 "
+            "읽었습니다. 빠진 기록이 있을 수 있으니 원본에서 확인하세요.",
+            collection_status=DAMAGED,
+            unread_reasons=dict(reasons),
+            rows_read=read[path],
+        )
+    for path, reasons in limited.items():
+        if path in refused or path in damaged or path in packed:
+            continue
+        yield truncated_source_record(
+            provider,
+            Path(path),
+            f"{Path(path).name}: {subject_ko} 읽기 상한까지만 읽었습니다(기록 {read[path]:,}건). 나머지는 원본에서 직접 확인하세요.",
+            rows_read=read[path],
+            unread_reasons=dict(reasons),
+        )
 
 
 def isolated_rows(

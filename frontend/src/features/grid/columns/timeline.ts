@@ -112,6 +112,7 @@ export const EVENTLOG_CATEGORY_LABELS: Readonly<Record<string, string>> = {
   "workstation-locked": "워크스테이션 잠금",
   "workstation-unlocked": "워크스테이션 잠금 해제",
   "recovery-candidate": "복구 후보",
+  "activity-unknown": "활성 여부 미상",
 };
 
 const EVENTLOG_PREFIX = "eventlog-";

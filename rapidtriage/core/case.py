@@ -279,6 +279,23 @@ def schema_failure_message(command: str, path: Path, detail: str) -> str:
     )
 
 
+def indicator_source_path(source: Mapping[str, object]) -> str | None:
+    return find_first_string(source, ("path", "source_path"))
+
+
+def incomplete_indicator_sources(row: Mapping[str, object], payload: Mapping[str, object]) -> bool:
+    if "sources_truncated" in row:
+        return bool(row["sources_truncated"])
+    summary = payload.get("summary")
+    sources = row.get("sources")
+    count = row.get("count")
+    return bool(
+        isinstance(summary, Mapping) and summary.get("sources_truncated_indicator_count")
+        and isinstance(sources, list) and isinstance(count, int) and count > len(sources)
+        and len(sources) == summary.get("max_sources_per_indicator")
+    )
+
+
 def upsert_bookmark(
     payload: dict[str, object],
     *,
@@ -312,6 +329,10 @@ def upsert_bookmark(
     source_command = str(source_payload.get("command") or "unknown")
     now = now_iso()
     extracted_path = find_first_string(item, PATH_KEYS)
+    if source_command == "indicators" and isinstance(item.get("sources"), list):
+        paths = {indicator_source_path(source) for source in item["sources"] if isinstance(source, Mapping)}
+        if len(paths) == 1 and not incomplete_indicator_sources(item, source_payload):
+            extracted_path = paths.pop()
     source_hash = find_first_string(item, HASH_KEYS)
     source_timestamp = find_first_string(item, TIMESTAMP_KEYS)
     artifact_key = find_artifact_key(item)
@@ -386,7 +407,7 @@ def upsert_bookmark(
                 tags=merged_tags,
                 note=note or "",
                 review_status=normalize_review_status(review_status),
-                include_in_report=include_in_report if include_in_report is not None else False,
+                include_in_report=include_in_report,
                 actor=actor,
             )
         )
@@ -450,7 +471,7 @@ def _new_bookmark(
     tags: list[str],
     note: str,
     review_status: str,
-    include_in_report: bool,
+    include_in_report: bool | None,
     actor: str | None,
 ) -> dict[str, object]:
     return {
@@ -463,7 +484,7 @@ def _new_bookmark(
         "note": note,
         "review": build_review_state(
             status=review_status,
-            include_in_report=include_in_report,
+            include_in_report=bool(include_in_report),
             reviewed_at=now if review_status != "unreviewed" else None,
         ),
         "review_history": [
@@ -471,10 +492,10 @@ def _new_bookmark(
                 action="created",
                 at=now,
                 status=review_status,
-                include_in_report=include_in_report,
+                include_in_report=bool(include_in_report),
                 tags=tags,
                 note=note,
-                changed_fields=["bookmark", "review", "tags", "note"],
+                changed_fields=["bookmark", "review", "tags", "note"] + (["review.include_in_report"] if include_in_report is False else []),
                 actor=actor,
             )
         ],
@@ -545,6 +566,8 @@ def _update_bookmark(
                 actor=actor,
             )
         )
+        if removed:
+            review_history[-1]["removed_tags"] = sorted(removed)
     existing.clear()
     existing["bookmark_id"] = bookmark_id
     existing["created_at"] = created_at

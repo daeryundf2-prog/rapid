@@ -12,7 +12,6 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from .report_document import (
-    BLANK_TEXT,
     Block,
     Bullet,
     Heading,
@@ -156,7 +155,7 @@ def _row(cells: Sequence[str], widths: Sequence[int], properties: str, *, keep: 
         f'<w:tr>{f"<w:trPr>{properties}</w:trPr>" if properties else ""}'
         + "".join(
             f'<w:tc><w:tcPr><w:tcW w:w="{width}" w:type="dxa"/></w:tcPr>'
-            f'{_paragraph("" if plain_text(cell) == BLANK_TEXT else cell, "TableText", _KEEP if keep else "")}</w:tc>'
+            f'{_paragraph(cell, "TableText", _KEEP if keep else "")}</w:tc>'
             for cell, width in zip(cells, widths, strict=True)
         )
         + "</w:tr>"

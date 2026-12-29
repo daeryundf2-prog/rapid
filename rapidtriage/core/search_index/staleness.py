@@ -57,6 +57,9 @@ def drop_skipped_fields(total: Mapping[str, Mapping[str, int]], replaced: Mappin
     return skipped_fields_payload({reason: counter for reason, counter in remaining.items() if counter})
 
 
+CUT_ROW_NAMES = 5
+
+
 def truncated_by_domain(connection: sqlite3.Connection) -> dict[str, int]:
     """Primary rows cut at a cap, per domain (the query warns when matched domains have some)."""
     return {
@@ -136,22 +139,32 @@ def _decode_meta(raw: Mapping[str, str]) -> dict[str, object]:
     return meta
 
 
+def coverage_warnings(meta: Mapping[str, object], *, include_bodies: bool = True) -> list[str]:
+    reasons: list[str] = []
+    if unread := rows_not_read(meta):
+        named = ", ".join(f"{name} {count:,}행 이상" for name, count in sorted(unread.items()))
+        reasons.append(f"색인할 때 읽지 못한 결과 행이 있어 그 안에 검색어가 있는지 확인할 수 없습니다({named}). 결과 파일을 되돌린 뒤 색인을 다시 만드세요")
+    if include_bodies and (missing := _skipped_count(meta, "doc-body-unavailable")):
+        reasons.append(f"문서 {missing:,}개의 본문을 읽지 못했습니다. 원본을 다시 연결한 뒤 색인을 다시 만드세요")
+    return reasons
+
+
 def stale_reasons(meta: Mapping[str, object], summary: Mapping[str, object], output_dir: Path, load_state: Callable[[Path, str], Mapping[str, object] | None] | None = None) -> list[str]:
     """Korean reasons the index no longer matches the run outputs (empty: fresh)."""
     reasons: list[str] = []
     if meta.get("index_version") != INDEX_VERSION or meta.get("flatten_version") != FLATTEN_VERSION:
-        reasons.append("색인 형식이 바뀌었습니다. 다시 만드세요")
+        reasons.append("예전 형식의 색인이라 문서의 수정 시각이나 긴 문서의 뒷부분 같은 일부 내용이 검색되지 않습니다. 색인을 다시 만드세요")
     if _requires_office_text_rebuild(meta, summary):
-        reasons.append("Office 문서 검색 텍스트 형식이 바뀌었습니다. 색인을 다시 만드세요")
+        reasons.append("문서·메일 검색 텍스트 형식이 바뀌었습니다. 색인을 다시 만드세요")
     missing_bodies = _skipped_count(meta, LEGACY_OFFICE_BODY_SKIP)
     if missing_bodies:
         reasons.append(
-            f"원본을 찾지 못한 Office 문서 {missing_bodies:,}개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다. 원본을 다시 연결한 뒤 색인을 다시 만드세요"
+            f"원본을 찾지 못한 Office·한글·PDF 문서 {missing_bodies:,}개는 이전 추출 방식의 본문으로 색인했습니다. 원본을 다시 연결한 뒤 색인을 다시 만드세요"
         )
     unextracted_bodies = _skipped_count(meta, LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP)
     if unextracted_bodies:
         reasons.append(
-            f"원본에서 다시 추출하지 못한 Office 문서 {unextracted_bodies:,}개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다(원본이 손상되었거나 처리 작업 뒤에 바뀌었을 수 있음)"
+            f"원본에서 다시 추출하지 못한 Office·한글·PDF 문서 {unextracted_bodies:,}개는 이전 추출 방식의 본문으로 색인했습니다(원본이 손상되었거나 처리 작업 뒤에 바뀌었을 수 있음)"
         )
     outside_documents = _skipped_count(meta, OUTSIDE_ROOTS_DOC_SKIP)
     if outside_documents:
@@ -163,9 +176,7 @@ def stale_reasons(meta: Mapping[str, object], summary: Mapping[str, object], out
         reasons.append(
             f"허용된 출력 루트 밖에 있는 처리 작업 출력 {outside_outputs:,}개는 색인하지 않았습니다. 서버의 RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS 설정을 확인한 뒤 색인을 다시 만드세요"
         )
-    if unread := rows_not_read(meta):
-        named = ", ".join(f"{name} {count:,}행 이상" for name, count in sorted(unread.items()))
-        reasons.append(f"색인할 때 읽지 못한 결과 행이 있어 그 안에 검색어가 있는지 확인할 수 없습니다({named}). 결과 파일을 되돌린 뒤 색인을 다시 만드세요")
+    reasons.extend(coverage_warnings(meta))
     if meta.get("source_summary_sha256") not in (summary_sha256(summary), summary_sha256({"outputs": recorded_outputs(summary)})):
         reasons.append("처리 작업 출력 목록이 바뀌었습니다")
     sources = meta.get("sources") if isinstance(meta.get("sources"), Mapping) else {}

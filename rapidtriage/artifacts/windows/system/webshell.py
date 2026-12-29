@@ -14,9 +14,12 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.evidence_json import evidence_json
 from ....core.evidence_volumes import EvidenceVolume, containing_volume, windows_volumes
-from ....core.files.recorded_times import file_modified, from_image
+from ....core.extraction_failures import has_unrestored_times
+from ....core.files.candidates import TIME_ORIGIN_ACQUISITION_COPY
+from ....core.files.recorded_times import FileTime, file_modified, from_image
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
+from ..._coverage import failed_source_record, truncated_source_record
 from ..._places import EvidencePlaces
 from ..._shared import (
     JSON_READ_ERRORS,
@@ -31,20 +34,19 @@ from .constants import PARSER_VERSION, PROVIDER_NAME
 from .values import decode_text_auto, source_details
 from .web_logs import (
     WEB_LOG_FOLDERS,
+    WEB_SOURCE_READ_LIMIT,
     WEB_SOURCE_SUFFIXES,
     build_web_server_log_record,
-    decode_url_for_triage,
     extract_query_keys,
     is_web_server_log,
     normalize_web_log_time,
-    script_uri_name,
+    request_targets,
     web_log_source_ip,
     web_request_risk_flags,
 )
 
 LINE_RE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+")
 WEB_ROOT_FOLDERS = frozenset({"wwwroot", "htdocs", "public_html", "webapps"})
-WEB_SOURCE_READ_LIMIT = 16 * 1024 * 1024
 REQUEST_VALUE = r"\s*\(?\s*request\b"
 # WHY: a web page names ``System.Web`` or binds ``Eval("Title")`` without running anything, so the evidence
 # for an execution primitive is the call, not the word.
@@ -87,7 +89,20 @@ def collect_webshell_and_server_log_artifacts(root: Path, notes: list[str] | Non
     for path in logs:
         try:
             log_sha256 = compute_sha256(path)
-            yield build_web_server_log_record(path, log_sha256, files_by_name, partial(index.add, path, log_sha256))
+            log = build_web_server_log_record(path, log_sha256, files_by_name, partial(index.add, path, log_sha256))
+            yield log
+            if error := log.details.get("compression_error"):
+                yield failed_source_record(
+                    PROVIDER_NAME, path, f"{path.name}의 압축을 끝까지 풀지 못해 온전한 줄만 읽었습니다({error}).",
+                    reason="damaged-compression", source_hashes=log.details["source_hashes"],
+                )
+            elif log.details.get("scan_truncated"):
+                limit = log.details["unpacked_byte_limit"]
+                yield truncated_source_record(
+                    PROVIDER_NAME, path, f"{path.name}의 압축을 풀어 처음 {limit:,}바이트 안의 온전한 줄만 읽었습니다.",
+                    rows_read=log.details["line_count_sampled"], reason="unpacked-size-limit",
+                    unpacked_byte_limit=limit, source_hashes=log.details["source_hashes"],
+                )
         except OSError as exc:
             yield unreadable_source_record(PROVIDER_NAME, path, exc)
         else:
@@ -127,12 +142,17 @@ def build_webshell_candidate(
         index, path, expected_uri_paths(path, iis_site_correlation["matches"])
     )
     stat_result = path.stat()
-    timeline_correlation = webshell_timeline_correlation(path, stat_result, web_log_correlation)
+    modified = file_modified(path, stat_result)
+    # WHY: Sleuth Kit leaves the extraction timestamp on the copy. Only a listed original can order the page and log.
+    copy_only = modified.origin == TIME_ORIGIN_ACQUISITION_COPY and has_unrestored_times(path)
+    page_time = FileTime("") if copy_only else modified
+    timeline_correlation = webshell_timeline_correlation(path, stat_result, web_log_correlation, page_time, copy_only=copy_only)
     risk_score = webshell_risk_score(suspicious_terms, semantic_profile, rule_sidecars=rule_sidecars)
     citation_package = webshell_report_citation_package(
         path=path,
         source_hash=source_hash,
-        stat_result=stat_result,
+        size=stat_result.st_size,
+        modified_at=page_time.text,
         semantic_profile=semantic_profile,
         evidence_spans=evidence_spans,
         rule_sidecars=rule_sidecars,
@@ -165,7 +185,8 @@ def build_webshell_candidate(
             "risk_score": risk_score,
             "preview": text[:1000],
             "scan_truncated": stat_result.st_size > WEB_SOURCE_READ_LIMIT,
-            **file_modified(path, stat_result).fields("modified_at", "timestamp"),
+            **page_time.fields("modified_at", "timestamp"),
+            **(modified.fields("source_file_mtime") if copy_only else {}),
             "coverage_status": "source-rule-triage",
             "reportability": "triage",
             "parser_confidence": "medium" if suspicious_terms else "low",
@@ -187,7 +208,8 @@ def webshell_report_citation_package(
     *,
     path: Path,
     source_hash: str,
-    stat_result,
+    size: int,
+    modified_at: str,
     semantic_profile: Mapping[str, object],
     evidence_spans: Sequence[Mapping[str, object]],
     rule_sidecars: Sequence[Mapping[str, object]],
@@ -209,8 +231,8 @@ def webshell_report_citation_package(
             "path": str(path.resolve()),
             "name": path.name,
             "sha256": source_hash,
-            "size": stat_result.st_size,
-            **file_modified(path, stat_result).fields("modified_at"),
+            "size": size,
+            "modified_at": modified_at,
         },
         "primary_findings": {
             "language_family": semantic_profile.get("language_family", "unknown"),
@@ -341,7 +363,7 @@ def webshell_correlation_refs(
                 },
             }
         )
-    if timeline_correlation.get("relation") and timeline_correlation.get("relation") != "log-correlation-not-available":
+    if timeline_correlation.get("seconds_from_modified_to_first_log") is not None:
         refs.append(
             {
                 "kind": "filesystem-log-timeline",
@@ -511,11 +533,13 @@ class WebRequestIndex:
         self.groups: dict[str, dict[str, _RequestGroup]] = {}
 
     def add(self, log_path: Path, log_sha256: str, row: Mapping[str, str], uri: str, log_format: str) -> None:
-        name = script_uri_name(uri)
-        if name not in self.script_names:
+        for path, decoded_uri in request_targets(uri, iis=log_format == "iis-w3c"):
+            uri_path = path.lower()
+            name = uri_path.rsplit("/", 1)[-1]
+            if name in self.script_names:
+                break
+        else:
             return
-        decoded_uri = decode_url_for_triage(uri)
-        uri_path = decoded_uri.split("?", 1)[0].lower()
         group = self.groups.setdefault(name, {}).setdefault(uri_path, _RequestGroup())
         time_profile = normalize_web_log_time(row)
         normalized_time = time_profile["iso8601"]
@@ -594,16 +618,17 @@ def correlate_webshell_to_web_logs(
 
 
 def webshell_timeline_correlation(
-    path: Path, stat_result: os.stat_result, web_log_correlation: Mapping[str, object]
+    path: Path, stat_result: os.stat_result, web_log_correlation: Mapping[str, object], modified: FileTime, *, copy_only: bool
 ) -> dict[str, object]:
     """Times of the page against its log hits; a page out of an image keeps only its modification time."""
     copied = from_image(path)
-    modified = file_modified(path, stat_result)
     first_seen = web_log_correlation.get("first_seen")
     last_seen = web_log_correlation.get("last_seen")
     delta_seconds: float | None = None
     relation = "log-correlation-not-available"
-    if isinstance(first_seen, str) and first_seen and (modified.timezone or not modified.text):
+    if first_seen and copy_only:
+        relation = "not-compared-modification-time-of-the-copy"
+    elif isinstance(first_seen, str) and first_seen and (modified.timezone or not modified.text):
         # WHY: evidence: without the zone of the file time its distance to a log timestamp is not known.
         relation = "file-time-zone-undetermined" if modified.timezone else "file-time-unknown"
     elif isinstance(first_seen, str) and first_seen:
@@ -623,7 +648,7 @@ def webshell_timeline_correlation(
             relation = "first-log-time-unparseable"
     return {
         "profile_version": "webshell-filesystem-log-timeline-v1",
-        **modified.fields("source_modified_at"),
+        **({"source_modified_at": ""} if copy_only else modified.fields("source_modified_at")),
         # WHY: a file extracted from an image got its access and creation time from this program, not from the evidence.
         "source_accessed_at": "" if copied else isoformat_from_timestamp(stat_result.st_atime),
         "source_metadata_changed_at": "" if copied else isoformat_from_timestamp(stat_result.st_ctime),

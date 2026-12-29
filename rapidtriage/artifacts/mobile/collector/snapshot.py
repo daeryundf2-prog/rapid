@@ -11,7 +11,9 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ....core import collection_index
-from ..loaders import load_rows
+from ..._export_rows import export_text_reading
+from ..._export_tables import worksheet_rows
+from ..loaders import export_text, load_rows
 
 
 class _SourcePath(type(Path())):  # type: ignore[misc]
@@ -67,19 +69,29 @@ def _open_export(path: Path, target: Path) -> Iterator[tuple[BinaryIO, tuple[int
 
 
 class _ExportSnapshot:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, hint: Path | None = None) -> None:
         self.path = path
         # WHY: A run-scoped evidence path can cache its resolved target even after the link changes.
         self.target = Path(path).resolve()
         with _open_export(path, self.target) as (stream, self.version):
-            reader = _HashingReader(stream)
-            newline = "" if path.suffix.lower() == ".csv" else None
-            with io.TextIOWrapper(io.BufferedReader(reader), encoding="utf-8-sig", errors="replace", newline=newline) as text:
-                self.read_errors: list[str] = []
-                self.rows = load_rows(path, stream=text, errors=self.read_errors)
-                # WHY: rows of an export that breaks half-way must still cite the digest of the whole evidence file.
-                for _chunk in iter(lambda: text.buffer.read(1024 * 1024), b""):
-                    pass
+            self.read_errors: list[str] = []
+            if path.suffix.lower() == ".xlsx":
+                self.encoding = "xlsx"
+                reader = _HashingReader(stream)
+                with io.BufferedReader(reader) as binary:
+                    for _chunk in iter(lambda: binary.read(1024 * 1024), b""):
+                        pass
+                stream.seek(0)
+                self.rows = list(worksheet_rows(stream, self.read_errors))
+            else:
+                self.encoding, damage = export_text_reading(stream)
+                stream.seek(0)
+                reader = _HashingReader(stream)
+                with export_text(io.BufferedReader(reader), path, self.encoding, damage, self.read_errors) as text:
+                    self.rows = load_rows(path, hint=hint, stream=text, errors=self.read_errors)
+                    # WHY: rows of an export that breaks half-way must still cite the digest of the whole evidence file.
+                    for _chunk in iter(lambda: text.buffer.read(1024 * 1024), b""):
+                        pass
             self.hashes = {hasher.name: hasher.hexdigest() for hasher in reader.hashers}
         self.checked_version = self.version
         self.matches = True

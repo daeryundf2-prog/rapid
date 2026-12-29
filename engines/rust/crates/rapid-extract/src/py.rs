@@ -168,6 +168,7 @@ fn extract_tree(
             Outcome {
                 stats,
                 collisions,
+                additional_renames,
                 uninitialized,
                 walk_seconds,
                 copy_seconds,
@@ -179,6 +180,7 @@ fn extract_tree(
             let dict = PyDict::new_bound(py);
             dict.set_item("stats", stats_dict(py, &stats)?)?;
             dict.set_item("output_name_collisions", collisions_list(py, &collisions)?)?;
+            dict.set_item("additional_renames", additional_renames)?;
             dict.set_item("uninitialized_tails", tails_list(py, &uninitialized)?)?;
             dict.set_item("walk_seconds", walk_seconds)?;
             dict.set_item("copy_seconds", copy_seconds)?;

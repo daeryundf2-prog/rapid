@@ -185,6 +185,12 @@ def expand_known_good_hash_feed_paths(paths: Sequence[str | Path]) -> list[Path]
     return expanded
 
 
+def is_nsrl_rds_feed(summary: Mapping[str, object]) -> bool:
+    """An NSRL RDS feed: a plain RDS CSV, or a ZIP whose parsed member had the RDS header."""
+    feed_format = summary.get("format")
+    return feed_format == "nsrl-rds-csv" or (feed_format == "zip" and bool(summary.get("nsrl_rds_header_detected")))
+
+
 def build_known_good_index_payload(paths: Sequence[str | Path]) -> dict[str, object]:
     known_good_index = load_known_good_hash_feeds(paths)
     records: list[dict[str, object]] = []
@@ -216,14 +222,12 @@ def build_known_good_index_payload(paths: Sequence[str | Path]) -> dict[str, obj
         "nsrl_rds_feed_count": sum(
             1
             for item in known_good_index.get("feed_summaries", [])
-            if isinstance(item, Mapping)
-            and (item.get("format") == "nsrl-rds-csv" or (item.get("format") == "zip" and item.get("nsrl_rds_header_detected")))
+            if isinstance(item, Mapping) and is_nsrl_rds_feed(item)
         ),
         "nsrl_rds_row_count": sum(
             int(item.get("row_count") or 0)
             for item in known_good_index.get("feed_summaries", [])
-            if isinstance(item, Mapping)
-            and (item.get("format") == "nsrl-rds-csv" or (item.get("format") == "zip" and item.get("nsrl_rds_header_detected")))
+            if isinstance(item, Mapping) and is_nsrl_rds_feed(item)
         ),
         "zip_feed_count": sum(
             1 for item in known_good_index.get("feed_summaries", []) if isinstance(item, Mapping) and item.get("format") == "zip"
@@ -465,7 +469,7 @@ def parse_known_good_csv_text(path: Path, text: str, *, archive_member: str | No
     records = []
     reader = csv.DictReader(io.StringIO(text, newline=""))
     header_fields = [str(field or "") for field in (reader.fieldnames or [])]
-    hash_column_fields: list[str] = []
+    hash_column_fields = [field for field in header_fields if known_good_csv_hash_algorithm(field) is not None]
     row_count = 0
     feed_format = "nsrl-rds-csv" if is_nsrl_rds_csv_headers(header_fields) else "csv"
     for row_number, row in enumerate(reader, start=2):
@@ -475,8 +479,6 @@ def parse_known_good_csv_text(path: Path, text: str, *, archive_member: str | No
             if algorithm_hint is None:
                 continue
             field_name = str(key or "")
-            if field_name and field_name not in hash_column_fields:
-                hash_column_fields.append(field_name)
             for token in HASH_TOKEN_RE.findall(value or ""):
                 records.append(
                     {
@@ -491,7 +493,7 @@ def parse_known_good_csv_text(path: Path, text: str, *, archive_member: str | No
                         ),
                     }
                 )
-    if not records:
+    if not hash_column_fields:
         for token in HASH_TOKEN_RE.findall(text):
             records.append(
                 {
@@ -649,6 +651,8 @@ def apply_known_good_hash_profile(
                     candidate_payload["known_good_error"] = exc.__class__.__name__
                 else:
                     hashed_candidate_count += 1
+                    candidate_payload["hashes"] = dict(hashes)
+                    candidate_payload["hash_scope"] = "file-content"
                     known_good_match = first_known_good_hash_match(
                         hashes,
                         known_good_hashes,
@@ -698,7 +702,7 @@ def apply_known_good_hash_profile(
             continue
         feed_format = str(summary.get("format") or "unknown")
         feed_format_counts[feed_format] = feed_format_counts.get(feed_format, 0) + 1
-        if feed_format == "nsrl-rds-csv":
+        if is_nsrl_rds_feed(summary):
             nsrl_rds_feed_count += 1
             nsrl_rds_row_count += int(summary.get("row_count") or 0)
     profile_core = {

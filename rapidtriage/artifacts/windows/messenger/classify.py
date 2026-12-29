@@ -58,6 +58,8 @@ def parse_chat_time(value: object) -> tuple[str, str]:
     raw = str(value).strip()
     number: float | None = None
     if isinstance(value, (int, float)):
+        if not SECONDS_2000 <= value <= SECONDS_2100 * 1_000_000:
+            return "", raw
         number = float(value)
     elif re.fullmatch(r"\d{9,17}(?:\.\d+)?", raw):
         number = float(raw)
@@ -241,7 +243,19 @@ def _direction(lower: Mapping[str, object], owner: str = "") -> str:
     return "unknown"
 
 
-def classify_object(record: Mapping[object, object], *, max_text_chars: int, owner: str = "", _depth: int = 0) -> list[Candidate]:
+def sent_text_key(record: Mapping[object, object]) -> str:
+    """The key of ``record`` that holds what its sender wrote; empty when it is not a sent message.
+
+    A storage envelope whose ``content`` is JSON names no sender, or no conversation and time."""
+    lower = _lower_map(record)
+    key, value = _first(lower, TEXT_KEYS)
+    if not isinstance(value, str) or not _scalar_text(_first(lower, SENDER_KEYS)[1]):
+        return ""
+    _time_key, iso, _raw, local_time = _first_time(lower)
+    return key if iso or local_time or _scalar_text(_first(lower, CONVERSATION_KEYS)[1]) else ""
+
+
+def classify_object(record: Mapping[object, object], *, max_text_chars: int, owner: str = "", known_message: bool = False, _depth: int = 0) -> list[Candidate]:
     """Message / attachment / contact candidates of one object (JSON dict, V8 run group or SQLite row).
 
     Nested ``properties`` objects are followed ``MAX_CLASSIFY_DEPTH`` levels deep at most.
@@ -273,7 +287,11 @@ def classify_object(record: Mapping[object, object], *, max_text_chars: int, own
         for item in classify_object(properties, max_text_chars=max_text_chars, owner=owner, _depth=_depth + 1):
             if item.artifact_type == "chat-attachment":
                 files.append(item.fields)
-    message_like = text_value is not None and (bool(text_value.strip()) or deleted) and bool(iso or local_time or sender or conversation)
+    message_like = text_value is not None and (bool(text_value.strip()) or deleted) and bool(known_message or iso or local_time or sender or conversation)
+    if not message_like or _first(lower, ("filename", "file_name", "original_name", "fullname_file", *FILE_PATH_KEYS))[0]:
+        own_file = _file_fields(lower)
+        if own_file and own_file not in files:
+            files.append(own_file)
     if message_like and text_value is not None:
         text, text_format, truncated = clean_message_text(text_value, max_text_chars)
         direction = _direction(lower, owner)
@@ -308,10 +326,6 @@ def classify_object(record: Mapping[object, object], *, max_text_chars: int, own
             "text_field": text_key,
         }
         candidates.append(Candidate("chat-message", fields))
-    if not message_like:
-        own_file = _file_fields(lower)
-        if own_file:
-            files.append(own_file)
     for item in files:
         candidates.append(
             Candidate(

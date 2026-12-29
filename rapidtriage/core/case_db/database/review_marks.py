@@ -31,7 +31,11 @@ from ..review_conflict import (
     mark_version,
     review_conflicts,
 )
-from ..review_schema import sync_review_mark_tag_ids, tag_names_for_ids
+from ..review_schema import (
+    normalize_tag_name,
+    sync_review_mark_tag_ids,
+    tag_names_for_ids,
+)
 from ..review_undo import UNDO_OF_VERSION_KEY, check_undo_versions, undo_detail
 from ..review_verdict import CarriedReviewOrigin, verdict_changed
 from .review_history import insert_review_history
@@ -83,6 +87,11 @@ def write_review_marks(
         verification_status = normalize_verification_status(verification_status)
     add_tags = normalize_tags(add_tags or [])
     tags = normalize_tags(tags) if tags is not None else None
+    # WHY: resolve_tag_names skips a bad name, which suits only marks carried from an older case-DB schema;
+    # a requested tag that create_case_tag would refuse must be refused, not silently left off the mark.
+    if carry_origin is None:
+        for name in [*(tags or []), *add_tags]:
+            normalize_tag_name(name)
     conflicts = review_conflicts(connection, normalized_case_id, targets)
     if conflicts:
         raise ReviewConflictError(conflicts)
@@ -200,6 +209,8 @@ def _write_review_mark(
         "source_citation_package_hash": package_hash,
         "updated_at": timestamp,
     }
+    if not previous_review and requested.get("include_in_report") is False:
+        current_review["report_flag_set"] = True
     if carry_origin:
         current_review["carried_from"] = asdict(carry_origin)
     insert_review_history(

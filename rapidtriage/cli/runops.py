@@ -31,7 +31,6 @@ from ..core.failures import (
     UNKNOWN,
     explain_failure,
     failure_text,
-    partial_result_failure,
 )
 from ..core.files import MOBILE_INNER_DIR_NAME, path_is_within
 from ..core.input_root import resolve_input_root
@@ -60,9 +59,10 @@ from ..core.run.plan import (
     append_control_request,
     build_run_plan,
     evaluate_control,
+    incomplete_run_failure,
     plan_counts_brief,
     recorded_plan_outcome,
-    unfinished_tasks,
+    summary_outcome,
 )
 from ..core.run.progress import active_run_progress, load_run_progress_view
 from ..core.run_report import PLAN_OUTCOME_TEXT, document_index_counts, run_outcome
@@ -109,6 +109,8 @@ def format_scan_scope_line(payload: Mapping[str, object]) -> str:
     )
     not_indexed = counts["not_indexed_status_counts"]
     reasons = counts_text(not_indexed, TEXT_STATUS_LABELS) if not_indexed else ""
+    unread = documents.get("unread_files")
+    possible = unread.get("possible_count") if isinstance(unread, Mapping) else 0
     return (
         f"스캔 파일: {summary.get('scanned_file_count', 0)}  "
         f"문서 후보: {counts['candidate_count']}  "
@@ -116,17 +118,19 @@ def format_scan_scope_line(payload: Mapping[str, object]) -> str:
         f"미색인: {counts['not_indexed_count']}{f' ({reasons})' if reasons else ''}  "
         f"키워드 일치: {summary.get('document_match_count', 0)}  "
         f"파일 후보: {summary.get('file_candidate_count', 0)}"
+        + (f"  본문 일부가 빠졌을 수 있음: {possible:,}건" if possible else "")
     )
 
 
-def format_plan_table(plan: Mapping[str, object]) -> str:
-    """Plain-text run plan: one line per group, indented task lines."""
+def format_plan_table(plan: Mapping[str, object], outcome: str | None = None) -> str:
+    """Plain-text run plan: one line per group, indented task lines. ``outcome`` is how its run ended (:func:`summary_outcome`)."""
+    outcome = outcome or recorded_plan_outcome(plan)
     brief = plan_counts_brief(plan) or {}
     lines = [
         f"그룹 {brief.get('groups', 0)} / 태스크 {brief.get('tasks', 0)}"
         f" · 완료 {brief.get('completed', 0)} · 부분 {brief.get('partial', 0)} · 건너뜀 {brief.get('skipped', 0)}"
         f" · 취소 {brief.get('cancelled', 0)} · 실패 {brief.get('failed', 0)}"
-        + (f" · 결과 {PLAN_OUTCOME_TEXT.get(outcome, outcome)}" if (outcome := recorded_plan_outcome(plan)) else "")
+        + (f" · 결과 {PLAN_OUTCOME_TEXT.get(outcome, outcome)}" if outcome else "")
     ]
     for group in plan.get("groups") or []:
         if not isinstance(group, Mapping):
@@ -160,13 +164,28 @@ def format_plan_table(plan: Mapping[str, object]) -> str:
     return "\n".join(lines)
 
 
-def _install_cancel_handlers(output_dir: Path) -> list[tuple[int, object]]:
+class _CancelHandlers:
     """Ctrl+C (and Ctrl+Break on Windows) = "모두 취소"; a second press stops at once."""
-    presses = {"count": 0}
 
-    def on_signal(signum, frame) -> None:
-        presses["count"] += 1
-        if presses["count"] > 1:
+    def __init__(self, output_dir: Path) -> None:
+        self.output_dir = output_dir
+        self._presses = 0
+        self._pending = False
+        self.previous: list[tuple[int, object]] = []
+        if threading.current_thread() is not threading.main_thread():
+            return
+        for name in ("SIGINT", "SIGBREAK"):
+            signum = getattr(signal, name, None)
+            if signum is None:
+                continue
+            try:
+                self.previous.append((signum, signal.signal(signum, self._on_signal)))
+            except (OSError, ValueError):
+                continue
+
+    def _on_signal(self, signum, frame) -> None:
+        self._presses += 1
+        if self._presses > 1:
             raise KeyboardInterrupt
         print(
             "모두 취소 요청: 실행 중 처리는 지금까지의 행을 남기고 멈추고, 요약·보고서·감사를 기록합니다."
@@ -174,31 +193,26 @@ def _install_cancel_handlers(output_dir: Path) -> list[tuple[int, object]]:
             file=sys.stderr,
             flush=True,
         )
-        progress = active_run_progress(output_dir)
-        if progress is not None:
-            # Off the signal frame: the main thread may hold the progress lock.
-            threading.Thread(target=progress.request_cancel_all, kwargs={"actor": "cli"}, daemon=True).start()
+        # WHY: during the output folder check (output_claim.py, up to 20 s on a slow evidence drive) the run has no progress yet, so the
+        # request waits for apply_pending; the signal frame itself never takes the progress lock.
+        self._pending = True
 
-    previous: list[tuple[int, object]] = []
-    if threading.current_thread() is not threading.main_thread():
-        return previous
-    for name in ("SIGINT", "SIGBREAK"):
-        signum = getattr(signal, name, None)
-        if signum is None:
-            continue
-        try:
-            previous.append((signum, signal.signal(signum, on_signal)))
-        except (OSError, ValueError):
-            continue
-    return previous
+    def apply_pending(self) -> None:
+        """Hand a pressed cancel to the run once its progress and plan exist (called off the signal frame)."""
+        if not self._pending:
+            return
+        progress = active_run_progress(self.output_dir)
+        if progress is None or progress.plan_snapshot() is None:
+            return
+        self._pending = False
+        progress.request_cancel_all(actor="cli")
 
-
-def _restore_handlers(previous: list[tuple[int, object]]) -> None:
-    for signum, handler in previous:
-        try:
-            signal.signal(signum, handler)
-        except (OSError, ValueError, TypeError):
-            continue
+    def restore(self) -> None:
+        for signum, handler in self.previous:
+            try:
+                signal.signal(signum, handler)
+            except (OSError, ValueError, TypeError):
+                continue
 
 
 class _ProgressLine:
@@ -249,16 +263,17 @@ def clip_columns(text: str, columns: int) -> str:
     return text
 
 
-def _run_interruptibly(progress_line: _ProgressLine | None, function, *args, **kwargs):
+def _run_interruptibly(cancel: _CancelHandlers | None, function, *args, **kwargs):
     """Run ``function`` in a worker thread while the main thread waits in short joins.
 
     On Windows a main thread blocked on a lock (thread pools) never runs a
     Python signal handler; waking every 0.2 s lets Ctrl+C request "모두 취소"
     at any point of the run. Without installed handlers
-    (no ``progress_line``) the call is direct.
+    (no ``cancel``) the call is direct.
     """
-    if progress_line is None:
+    if cancel is None:
         return function(*args, **kwargs)
+    progress_line = _ProgressLine(cancel.output_dir)
     outcome: dict[str, object] = {}
 
     def target() -> None:
@@ -271,6 +286,7 @@ def _run_interruptibly(progress_line: _ProgressLine | None, function, *args, **k
     worker.start()
     while worker.is_alive():
         worker.join(0.2)
+        cancel.apply_pending()
         progress_line.show()
     progress_line.clear()
     if "error" in outcome:
@@ -336,8 +352,10 @@ def _restore_collector_options(args: argparse.Namespace, parser: argparse.Argume
                 f"--replay-audit: media-image media_hash_profile {media_options['media_hash_profile']} "
                 f"differs from the recorded media_hash_profile {args.media_hash_profile}"
             )
+    # WHY: provenance: the run sets this option from the plan, and the replay makes the same plan again.
+    from_plan = {"linux-system"} if (collector_options.get("linux-system") or {}).keys() == {"macos_system"} else set()
     unsupported = sorted(
-        kind for kind, value in collector_options.items() if value and kind not in ("eventlog", "media-image")
+        kind for kind, value in collector_options.items() if value and kind not in {"eventlog", "media-image", *from_plan}
     )
     if unsupported:
         parser.error(f"--replay-audit: cannot restore collector options for {', '.join(unsupported)}")
@@ -667,11 +685,11 @@ def _report_run_result(payload: Mapping[str, object], replay_of: Mapping[str, ob
                 print(f"  {reason}")
         message, memory_complete = carry_replay_review_decisions(replay_of, output_dir, payload)
         print(message)
-    outcome = recorded_plan_outcome(plan) or "complete"
+    outcome = summary_outcome(payload) or "complete"
     if outcome != "complete":
         print(f"처리 결과: {PLAN_OUTCOME_TEXT.get(outcome, outcome)} (처리 계획: {payload['outputs'].get('plan')})")
     if outcome not in {"complete", "cancelled"}:
-        print(failure_text(partial_result_failure(unfinished_tasks(plan))))
+        print(failure_text(incomplete_run_failure(payload)))
     if outcome == "complete" and (disclosures := collect_disclosures(payload)).lack_evidence:
         print(f"처리 결과: {run_outcome(payload, disclosures)}")
     for line in unopened_folder_lines(payload.get("disclosures") or {}, EvidenceDisplay.for_run(payload)):
@@ -750,10 +768,10 @@ def _run_from_arguments(args: argparse.Namespace, parser: argparse.ArgumentParse
         else:
             eventlog_options = eventlog_collector_options(args)
             collector_options = {"eventlog": eventlog_options} if eventlog_options else None
-        previous_handlers = _install_cancel_handlers(output_dir)
+        cancel = _CancelHandlers(output_dir)
         try:
             payload = _run_interruptibly(
-                _ProgressLine(output_dir) if previous_handlers else None,
+                cancel if cancel.previous else None,
                 run_triage_mode,
                 root,
                 mode=args.mode,
@@ -787,7 +805,7 @@ def _run_from_arguments(args: argparse.Namespace, parser: argparse.ArgumentParse
                 replay_of=replay_of,
             )
         finally:
-            _restore_handlers(previous_handlers)
+            cancel.restore()
         return _report_run_result(payload, replay_of, output_dir)
 
 
@@ -801,15 +819,25 @@ def handle_run_plan(args: argparse.Namespace, parser: argparse.ArgumentParser, r
                 plan = json.loads(plan_file.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 parser.error(f"run plan not found in {output_dir}")
-        if args.json:
-            print_json({**plan, "run_status": (progress or {}).get("status")})
-            return 0
         status = (progress or {}).get("status")
+        outcome = _finished_run_outcome(output_dir, plan) if status != "running" else None
+        if args.json:
+            print_json({**plan, **({"outcome": outcome} if outcome else {}), "run_status": status})
+            return 0
         print(f"처리 작업 상태: {RUN_STATUS_LABELS.get(str(status), status)}" + (" · 응답 없음(심장박동 90초 넘게 없음)" if (progress or {}).get("stale") else ""))
         if (progress or {}).get("heartbeat_at"):
             print(f"마지막 신호: {progress['heartbeat_at']}")
-        print(format_plan_table(plan))
+        print(format_plan_table(plan, outcome))
         return 0
+
+
+def _finished_run_outcome(output_dir: Path, plan: Mapping[str, object]) -> str | None:
+    """How the finished run in ``output_dir`` ended by its summary, which also says what it could not read; ``None`` without one."""
+    try:
+        summary = json.loads(read_run_summary_bytes(output_dir / RUN_SUMMARY_NAME))
+    except (OSError, ValueError):
+        return None
+    return summary_outcome({**summary, "plan": plan}) if isinstance(summary, dict) else None
 
 
 def parse_control_targets(raw_targets: list[str]) -> list[dict[str, str]]:

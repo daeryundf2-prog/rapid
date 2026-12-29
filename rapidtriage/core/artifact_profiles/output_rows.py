@@ -18,6 +18,17 @@ from ..json_stream import (
 from .expansion import _merge_profile_level, expand_profile
 from .hoist_rules import PROFILE_REF_KEY, PROFILES_PAYLOAD_KEY
 
+# WHY: A JSONL stream can lose complete records. The original ordinal identifies records beyond the preview.
+STREAM_INDEX = "_rapid_jsonl_index"
+
+
+def numbered_record(row: object, index: int) -> object:
+    if not isinstance(row, dict):
+        return row
+    if STREAM_INDEX in row:
+        raise ValueError(f"reserved artifact field {STREAM_INDEX}")
+    return {**row, STREAM_INDEX: index}
+
 
 class MissingRecordsError(JsonStreamError):
     """A record stream that ends before the rows its output recorded; the rows before its end were given."""
@@ -107,9 +118,11 @@ def iter_payload_records(
         inline = inline if isinstance(inline, list) else []
         end = None if limit is None else offset + max(0, limit)
         rows = inline[offset:end]
-    for row in rows:
+    for position, row in enumerate(rows, start=offset):
         if not isinstance(row, dict):
             continue
+        if records_path is not None and not matches_saved_record(payload, position, row):
+            raise JsonStreamError(f"{records_path} record {position} differs from its saved citation")
         if profiles and row.get(PROFILE_REF_KEY):
             yield expand_profile(row, profiles, copy_templates=False, native=native)
         else:
@@ -141,12 +154,42 @@ def read_payload_record(
                 row = json.loads(next(islice(records, index, None), b"null")) if index >= 0 else None
             except ValueError:
                 return None
-    if not isinstance(row, dict):
+    if not isinstance(row, dict) or not matches_saved_record(payload, index, row):
         return None
     profiles = payload.get(PROFILES_PAYLOAD_KEY) if expand else None
     if isinstance(profiles, Mapping) and profiles and row.get(PROFILE_REF_KEY):
         return expand_profile(row, profiles, copy_templates=False, native=payload_row_kernels(payload))
     return row
+
+
+def matches_saved_record(payload: Mapping[str, object], index: int, row: object) -> bool:
+    """Check a freshly parsed row and remove the on-disk ordinal before profile expansion."""
+    if isinstance(row, dict) and (payload.get("records_file") or payload.get("records_path")):
+        if row.pop(STREAM_INDEX, index) != index:
+            return False
+    saved = payload.get("artifacts")
+    if not isinstance(saved, list) or not 0 <= index < len(saved):
+        return True
+    expected = saved[index]
+    # WHY: Some legacy summaries hold aggregate examples. An artifact type alone cannot identify a row.
+    if not isinstance(expected, dict) or not expected.keys() - {"artifact_type"} or expected == row:
+        return True
+    if not isinstance(row, dict):
+        return False
+    # WHY: A refreshed display field need not change row identity. The envelope preserves the source ordinal.
+    envelope = expected.get("artifact_record")
+    if isinstance(envelope, dict) and envelope.get("artifact_id"):
+        actual = row.get("artifact_record")
+        return isinstance(actual, dict) and actual.get("artifact_id") == envelope["artifact_id"]
+    details = expected.get("details")
+    actual = row.get("details")
+    return (
+        isinstance(details, dict) and isinstance(actual, dict)
+        and details.get("source_index") is not None
+        and details["source_index"] == actual.get("source_index")
+        and expected.get("artifact_type") == row.get("artifact_type")
+        and details.get("source_path") == actual.get("source_path")
+    )
 
 
 def payload_record_count(payload: Mapping[str, object]) -> int:

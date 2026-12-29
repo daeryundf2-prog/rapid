@@ -63,6 +63,20 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("fetchSearchPage on an index of an earlier version", () => {
+  it("uses the bounded scan only for a plain query with a version mismatch code", async () => {
+    const response = { detail: "색인을 다시 만드세요", code: "INDEX_VERSION_MISMATCH" };
+    const calls = installFetch({
+      "/search/query": () => jsonResponse(response, 409),
+      "/search": scanOf(2),
+    });
+    const page = await fetchSearchPage("r1", { search: SPEC, offset: 0, limit: PAGE });
+    expect(page.rows).toHaveLength(2);
+    expect(useSearchActivity.getState().indexFailure).toBe("stale");
+    const search = { ...SPEC, keywords: ["review:relevant"], queries: ["review:relevant"] };
+    await expect(fetchSearchPage("r1", { search, offset: 0, limit: PAGE })).rejects.toThrow(response.detail);
+    expect(calls).toHaveLength(3);
+  });
+
   it.each(["review:relevant", "near:(급여, 대장, 5)", "급여 AND 대장", "급여대장"])(
     "%s shows the server's reason and never becomes a scan",
     async (query) => {

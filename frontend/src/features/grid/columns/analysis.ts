@@ -8,7 +8,7 @@
 import { fetchAnalysisRowsPage, locateAnalysisRow } from "../../../api/analyses";
 import type { ColumnFilter } from "../../../contracts/collection";
 import { isEvidenceNumber } from "../../../utils/exactNumber";
-import { INDICATOR_KIND_LABELS } from "../../filters/filterModel";
+import { CARVED_FROM_LABELS, INDICATOR_KIND_LABELS } from "../../filters/filterModel";
 import { artifactTypeLabel } from "../../filters/typeLabels";
 import { type CatalogFamily, familyById, familyForTypes } from "../../flags/catalog";
 import { parseFlags } from "../../flags/flags";
@@ -52,6 +52,7 @@ export const ANALYSIS_COLUMNS: Record<string, KindColumnDef[]> = {
     // R3 §3.3: the family a carved file belongs to and how it was recovered.
     { header: "계열", keys: ["family_label"], width: 90 },
     { header: "복구 방법", keys: ["recovery_method"], width: 90, display: label(RECOVERY_METHOD) },
+    { header: "찾은 곳", keys: ["deletion_state"], width: 130, display: label(CARVED_FROM_LABELS) },
     { header: "추출 경로", keys: ["extracted_path"], width: 260 },
     { header: "비고", keys: ["notes"], width: 200 },
   ],

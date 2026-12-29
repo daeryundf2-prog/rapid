@@ -128,6 +128,29 @@ class NtfsJoinContractTests(unittest.TestCase):
         self.assertEqual(legacy["fn_created_at"], "2021-01-01T00:00:00+00:00")
         self.assertIsNone(legacy["attributes"])
 
+    def test_bad_mft_number_does_not_hide_neighbors_or_promote_a_namesake(self) -> None:
+        evidence = self.base / "evidence"
+        analysis = "test-ntfs"
+        state = {"analysis_id": analysis, "summary": {"mft_record_count": 5}}
+        scope = SimpleNamespace(run_id="r", output_dir=self.base, source={"type": "folder"},
+                                summary={"scan_scope_root": str(evidence)})
+        candidates = [{"path": str(evidence / "Users" / name)} for name in ("a", "bad", "b")]
+        for invalid in ("?", "1_2", "9" * 5000, None, 2**63, False, -1, 1.5):
+            for numbers in ((71, invalid), (invalid, 71)):
+                with self.subTest(numbers=numbers):
+                    files_ntfs.clear_ntfs_index_cache()
+                    rows = [mft_row("\\Users", 5), mft_row("\\Users\\a", 0)]
+                    rows.extend(mft_row("\\Users\\bad", n, in_use=True) for n in numbers)
+                    rows.append(mft_row("\\Users\\b", 72))
+                    self.write_rows(rows, self.base / "analyses" / analysis / "rows.jsonl")
+                    with mock.patch.object(files_ntfs, "latest_parsed_ntfs_analysis", return_value=state):
+                        page = files_ntfs.join_files_page(scope, {"candidates": candidates}, candidates)
+                    a, bad, b = page["candidates"]
+                    self.assertEqual((a["ntfs"]["entry_number"], b["ntfs"]["entry_number"]), (0, 72))
+                    self.assertIsNone(bad["ntfs"])
+                    self.assertEqual(page["ntfs_join"]["invalid_entry_numbers"], 1)
+                    self.assertEqual(page["ntfs_join"]["first_invalid_entry_line"], 3 + (numbers[0] == 71))
+
     def test_join_page_fills_unknown_is_deleted_and_keeps_time_origin(self) -> None:
         evidence = self.base / "evidence"
         (evidence / "Users").mkdir(parents=True)
@@ -287,6 +310,16 @@ class DocsPageContractTests(unittest.TestCase):
         self.assertEqual(whole["results"], DOCS_PAYLOAD["results"])
         self.assertEqual((whole["candidate_count"], whole["matched_count"]), (3, 1))
         self.assertNotIn("candidate_count", DOCS_PAYLOAD)  # the cached payload is not mutated
+
+    def test_keyword_hits_retain_attachment_coverage_and_the_result_locator(self) -> None:
+        omitted = [{"name": "부록.xyz", "status": "unsupported", "reason": "unknown format"}]
+        hit = {"path": "자료.eml", "preview": "keyword"}
+        candidate = {"path": hit["path"], "text_status": "ok", "matched": True, "attachments_not_indexed": omitted}
+        data = {"results": [hit], "candidates": [{"matched": False}, candidate]}
+        page = docs_page(data, offset=0, limit=1)
+        self.assertEqual(page["pagination"]["collection"], "results")
+        self.assertEqual(page["results"], [{**hit, "text_status": "ok", "attachments_not_indexed": omitted}])
+        self.assertNotIn("attachments_not_indexed", hit)
 
     def test_matched_zero_requires_all(self) -> None:
         with self.assertRaisesRegex(ValueError, "all=1이 필요합니다"):

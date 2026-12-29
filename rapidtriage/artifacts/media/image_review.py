@@ -16,11 +16,13 @@ from .text_sidecars import contains_hangul, load_ocr_sidecar, load_translation_s
 
 
 def build_ocr_and_classifier_validation(path: Path) -> dict[str, object]:
-    sidecar = load_ocr_sidecar(path)
-    translation_sidecar = load_translation_sidecar(path)
+    warnings: list[str] = []
+    sidecar = load_ocr_sidecar(path, warnings=warnings)
+    source_language = str(sidecar.get("language_hint") or "unknown")
+    translation_sidecar = load_translation_sidecar(path, source_language=source_language, warnings=warnings)
     filename_has_hangul = contains_hangul(path.name)
     language_hints = ["kor", "eng"] if filename_has_hangul or sidecar.get("contains_hangul") else ["eng"]
-    translation_required = bool(filename_has_hangul or sidecar.get("contains_hangul"))
+    translation_required = bool(sidecar.get("contains_hangul") if sidecar else filename_has_hangul)
     ocr_plan = {
         "engine": "tesseract",
         "status": "sidecar-imported" if sidecar else "queued-not-run",
@@ -31,7 +33,7 @@ def build_ocr_and_classifier_validation(path: Path) -> dict[str, object]:
     }
     translation_plan = {
         "status": "sidecar-imported" if translation_sidecar else ("required-not-run" if translation_required else "not-required"),
-        "source_language_hint": "ko" if translation_required else "unknown",
+        "source_language_hint": source_language,
         "target_language_hint": str(translation_sidecar.get("target_language") or "en"),
         "validation_status": "review-translation-sidecar" if translation_sidecar else "translation-not-run",
         "commercial_gap_ids": ["#59"],
@@ -53,6 +55,8 @@ def build_ocr_and_classifier_validation(path: Path) -> dict[str, object]:
             translation_sidecar=translation_sidecar,
         ),
     }
+    if warnings:
+        payload["sidecar_warnings"] = warnings
     if sidecar:
         payload["ocr_sidecar"] = sidecar
     if translation_sidecar:

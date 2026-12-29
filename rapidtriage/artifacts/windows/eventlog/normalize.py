@@ -7,6 +7,9 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ....core.filetime import event_timestamp_utc_ticks
+from ..._export_columns import ExportFields, export_fields
+from ..._written_time import ZONE_UNRECORDED, read_time
+from ..row_values import split_export_time
 from .constants import EVTX_NATIVE_PARSER, PARSER_VERSION
 from .messages import render_event_message
 from .provider_identity import (
@@ -58,9 +61,23 @@ def details_from_mapping(
     source_hashes: Mapping[str, str],
     message_catalog: Mapping[str, Mapping[str, Mapping[str, object]]] | None = None,
 ) -> dict[str, object]:
-    lowered = {normalize_key(key): value for key, value in row.items()}
+    lowered = export_fields(row, "event")
     event_id = first_value(lowered, "eventid", "event_id", "id", "eid")
     payload_fields = exported_payload_fields(lowered)
+    created = str(first_value(lowered, "timestamp", "timecreated", "eventcreatedat", "datetime") or "")
+    joined = split_export_time(lowered) if not created else None
+    created = created or (joined[0] if joined else str(lowered.get("date") or ""))
+    localized = isinstance(lowered, ExportFields) and bool(lowered.family)
+    stamp, status = "", ""
+    if localized or joined:
+        # WHY: ISO timestamps already carry all seven FILETIME digits. Calendar conversion loses the last one.
+        ticks, basis = event_timestamp_utc_ticks(created)
+        if ticks is None:
+            stamp, status = joined[1:] if joined else read_time(created)
+        else:
+            stamp = created.strip().replace(" ", "T", 1).replace(" ", "")
+            status = ZONE_UNRECORDED if basis == "iso-no-offset-assumed-utc" else ""
+    message = str(lowered.get("message") or "") if localized else ""
     details = normalize_event_details(
         parser=parser,
         source_format=source_format,
@@ -74,7 +91,8 @@ def details_from_mapping(
         channel=str(first_value(lowered, "channel", "logname", "evtxchannel") or ""),
         level=str(first_value(lowered, "level", "severity") or ""),
         computer=str(first_value(lowered, "computer", "computername", "hostname") or ""),
-        event_created_at=str(first_value(lowered, "timestamp", "timecreated", "eventcreatedat", "datetime", "date") or ""),
+        event_created_at=stamp or created,
+        rendered_message=message,
         data=dict(row),
         # WHY: evidence: a flat row mixes record header columns with EventData; only a decoded payload tells them apart.
         event_data=payload_fields or None,
@@ -93,6 +111,10 @@ def details_from_mapping(
         mitre_tags=split_tags(first_value(lowered, "mitretags", "mitre_tags", "mitre", "tags")),
         message_catalog=message_catalog,
     )
+    if stamp:
+        details["timestamp_original"] = created
+        if status:
+            details["timestamp_status"] = status
     return details
 
 
@@ -296,6 +318,7 @@ def _event_pivot_fields(
         "subject_user_name": identity["subject_user_name"],
         "target_user_name": identity["target_user_name"],
         "target_domain_name": pick("TargetDomainName", "AccountDomain"),
+        **({"subject_domain_name": pick("SubjectDomainName")} if account_source == "SubjectUserName" else {}),
         "logon_type": pick("LogonType"),
         "logon_id": identity["logon_id"],
         "source_ip": identity["source_ip"] or pick("IpAddress", "SourceAddress", "SourceIp", "SourceNetworkAddress"),
@@ -310,7 +333,8 @@ def _event_pivot_fields(
         "thread_id": thread_id,
         "process_name": process_name or new_process_name,
         "new_process_name": new_process_name,
-        "parent_process_name": pick("ParentProcessName", "CreatorProcessName"),
+        # WHY: the Sysmon event 1 schema names the parent in ParentImage (Security 4688: ParentProcessName).
+        "parent_process_name": pick("ParentProcessName", "CreatorProcessName", "ParentImage"),
         "parent_command_line": pick("ParentCommandLine", "ParentProcessCommandLine"),
         "command_line": command_line or pick("CommandLine", "ProcessCommandLine") or script_block_text,
         "script_block_text": script_block_text,
@@ -334,7 +358,8 @@ def _event_pivot_fields(
         "job_id": pick("JobId", "JobID", "TransferId", "TransferID", "DisplayName", *(("Param1",) if print_job else ())),
         "url": pick("URL", "Url", "RemoteName", "OwnerUrl"),
         "remote_name": pick("RemoteName", "RemoteFileName", "RemoteUrl", "URL", "Url"),
-        "local_file": pick("LocalFile", "LocalName", "FileName", "Path"),
+        # WHY: the Sysmon event 11/23 schema names the created or deleted file in TargetFilename.
+        "local_file": pick("LocalFile", "LocalName", "FileName", "Path", "TargetFilename"),
     }
 
 

@@ -25,7 +25,9 @@ from .validation import (
     execution_risk_flags,
     execution_validation_matrix,
 )
-from .values import looks_like_executable_path, without_userassist_event
+from .values import RegistryBinary, looks_like_executable_path, without_userassist_event
+
+USERASSIST_PATH = r"software\microsoft\windows\currentversion\explorer\userassist"
 
 
 def userassist_reg_export_rows(guid: str, values: Mapping[str, str]) -> list[dict[str, object]]:
@@ -37,9 +39,15 @@ def userassist_reg_export_rows(guid: str, values: Mapping[str, str]) -> list[dic
             continue
         try:
             # WHY: A literal left as "hex:..." has damaged octets; its program is still evidence, without counters.
-            data = b"" if value.lower().startswith("hex:") else bytes.fromhex(value)
+            data = bytes.fromhex(value) if isinstance(value, RegistryBinary) else b""
         except ValueError:
             continue
+        size = len(data)
+        if value.lower().startswith("hex:") and value.endswith("\\"):
+            for octet in value[4:-1].split(","):
+                if len(octet.strip()) != 2 or not all(c in "0123456789abcdefABCDEF" for c in octet.strip()):
+                    break
+                size += 1
         display_name, folder_guid = resolve_userassist_known_folder(decoded_name)
         entry: dict[str, object] = {
             "guid": guid,
@@ -48,7 +56,7 @@ def userassist_reg_export_rows(guid: str, values: Mapping[str, str]) -> list[dic
             "display_path": display_name,
             "known_folder_guid": folder_guid,
             "known_folder_resolved": bool(folder_guid),
-            "value_data_size": len(data),
+            "value_data_size": size,
             **userassist_value_layout(data),
         }
         rows.append(entry)
@@ -80,6 +88,7 @@ def build_userassist_schema_entry_record(
     *,
     source_format: str = "ntuser-native-userassist-decode",
     source_key: str = "",
+    user_sid: str = "",
 ) -> ArtifactRecord:
     display_path = str(row.get("display_path") or "")
     executable_path = without_userassist_event(display_path) if looks_like_executable_path(display_path) else ""
@@ -119,6 +128,7 @@ def build_userassist_schema_entry_record(
             "source_format": source_format,
             "source_hashes": dict(source_hashes),
             "source_key": count_key,
+            "user_sid": user_sid,
             # Per-value identity for timeline dedupe when no hive cell offset exists (.reg exports):
             # an offset of 0 would make every value of the export one record. Not ``key_path``: that
             # names a registry key (registry-tree links, cross-tool keys), and this is a value.
@@ -192,7 +202,7 @@ def resolve_userassist_known_folder(name: str) -> tuple[str, str]:
     lowered = name.lower()
     for guid, mapped in USERASSIST_GUID_PATH_MAPPINGS.items():
         position = lowered.find(guid.lower())
-        if position >= 0:
+        if position == 0 or (position > 0 and lowered[:position].startswith("ueme_") and lowered[position - 1] == ":"):
             return name[:position] + mapped + name[position + len(guid) :], guid
     return name, ""
 
@@ -200,13 +210,15 @@ def resolve_userassist_known_folder(name: str) -> tuple[str, str]:
 def decode_userassist_schema_native(hive: object) -> tuple[list[dict[str, object]], dict[str, object]]:
     profile: dict[str, object] = {"decode_status": "no-key", "count_keys_seen": 0, "reader": "native-regf-tree-walk"}
     rows: list[dict[str, object]] = []
-    base = hive.open_key(r"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist")  # type: ignore[attr-defined]
+    base = hive.open_key(USERASSIST_PATH)
     if base is None:
-        # Re-rooted or partial hives: locate any live key named UserAssist.
-        base = next(
-            (key for _parts, key in hive.iter_keys() if str(key.name).casefold() == "userassist"),  # type: ignore[attr-defined]
-            None,
-        )
+        root = hive.open_key("")
+        parts = USERASSIST_PATH.split("\\")
+        name = root.name.casefold() if root else ""
+        if name in parts:
+            base = hive.open_key("\\".join(parts[parts.index(name) + 1 :]))
+        if base is None:
+            base = hive.open_key(r"Explorer\UserAssist")
         profile["key_location"] = "searched" if base is not None else "not-found"
     for guid_key in hive.subkeys(base) if base is not None else []:  # type: ignore[attr-defined]
         count_key = hive.subkey(guid_key, "Count")  # type: ignore[attr-defined]
@@ -231,7 +243,8 @@ def decode_userassist_schema_native(hive: object) -> tuple[list[dict[str, object
                 "known_folder_resolved": bool(folder_guid),
                 "key_last_written_at": count_key.last_written_at,
                 "value_data_size": int(value.data_size or 0),
-                **userassist_value_layout(data),
+                **userassist_value_layout(data if value.value_type == 3 else b""),
+                "registry_value_type": value.value_type,
             }
             rows.append(entry)
     profile["decode_status"] = "decoded" if rows else "no-decodable-rows"
@@ -266,6 +279,6 @@ def userassist_value_layout(data: bytes) -> dict[str, object]:
             "timestamp": filetime_to_iso_ticks(int.from_bytes(data[8:16], "little")),
         }
     else:
-        fields = {"layout": "unrecognized"}
+        fields = {"layout": "unrecognized", "run_counter": None}
     fields["layout_label"] = USERASSIST_LAYOUT_LABELS.get(str(fields["layout"]), "")
     return fields

@@ -17,6 +17,7 @@ import {
   EMPTY_FILTERS,
   type FilterState,
   partitionFilters,
+  rowExtension,
 } from "./filterModel";
 
 const f = (columns: ColumnFilter[], over: Partial<FilterState> = {}): FilterState => ({
@@ -50,6 +51,15 @@ const rows = [
 ];
 
 describe("column filter predicates (plan analysis-workbench-p1 U-P1-4)", () => {
+  it("folds equivalent extension spellings without changing the source path", () => {
+    const path = `C:/자료.${"한글".normalize("NFD")}`;
+    const item = row(0, 1, "", path);
+    expect(rowExtension(item)).toBe("한글");
+    item.fields.extension = ".한글".normalize("NFD");
+    expect(rowExtension(item)).toBe("한글");
+    expect(item.sourcePath).toBe(path);
+  });
+
   it("infers the input kind: timestamp → time, right-aligned → number, else text", () => {
     expect(filterKindOf(col.timestamp())).toBe("time");
     expect(filterKindOf(sizeCol)).toBe("number");
@@ -101,6 +111,18 @@ describe("column filter predicates (plan analysis-workbench-p1 U-P1-4)", () => {
         "America/New_York",
       ),
     ).toHaveLength(1);
+  });
+
+  it.each([
+    ["America/New_York", "2025-11-02", "01:59", ["05:59", "06:15", "06:59"]],
+    ["Europe/Berlin", "2025-10-26", "02:30", ["00:30", "01:15", "01:30"]],
+  ] as const)("matches just the repeated minute in %s", (zone, day, minute, times) => {
+    const rows = times.map((at, i) => row(i, 1, `${day}T${at}:10Z`, "/file"));
+    const bound = `${day} ${minute}`;
+    const filter = { col: "timestamp", op: ":" as const, value: `${bound}..${bound}` };
+    expect(applyColumnFilters(rows, [filter], resolve, zone)).toEqual([rows[0], rows[2]]);
+    const mixed = { ...filter, value: `${day}T${times[1]}Z..${bound}` };
+    expect(applyColumnFilters(rows, [mixed], resolve, zone)).toEqual([rows[1], rows[2]]);
   });
 
   it("a malformed bound never hides rows (the input marks it invalid instead)", () => {
@@ -178,6 +200,19 @@ describe("column filters: server vs client partition (plan §4)", () => {
     );
     expect(plan.server.path).toBe("a");
     expect(plan.clientColumns).toEqual([{ col: "path", op: ":", value: "b" }]);
+  });
+
+  it("a 확장자 column filter narrows the filter-bar extensions (AND), never adds to them", () => {
+    const column = [{ col: "extension", op: ":" as const, value: "docx" }];
+    for (const id of ["files", "search"] as const) {
+      const disjoint = partitionFilters({ id }, f(column, { ext: ["pdf"] }));
+      expect(disjoint.server.extension).toEqual(["pdf"]);
+      expect(disjoint.clientColumns).toEqual(column);
+      expect(clientOnlyFilters(f(column, { ext: ["pdf"] }), disjoint).columns).toEqual(column);
+      const overlap = partitionFilters({ id }, f(column, { ext: ["pdf", "docx"] }));
+      expect(overlap.server.extension).toEqual(["docx"]);
+      expect(overlap.clientColumns).toEqual([]);
+    }
   });
 });
 

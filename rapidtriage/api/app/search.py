@@ -42,7 +42,11 @@ def source_search_citation(source_path: Path, match: dict[str, object], locator:
             f"{source_path.name} byte offset {locator.get('offset_hex')} "
             f"length {locator.get('byte_length')} keyword {locator.get('keyword')}"
         )
-    return f"{source_path.name} line {locator.get('line')} offset {locator.get('offset')} keyword {locator.get('keyword')}"
+    label = source_path.name
+    viewer = locator.get("source_viewer_locator")
+    if isinstance(viewer, Mapping) and viewer.get("locator_type") == "zip-entry-text-preview":
+        label += f"::{viewer.get('archive_entry_name')} [entry {viewer.get('archive_entry_index')}]"
+    return f"{label} line {locator.get('line')} offset {locator.get('offset')} keyword {locator.get('keyword')}"
 
 
 def source_search_source_digest(source_path: Path) -> str:

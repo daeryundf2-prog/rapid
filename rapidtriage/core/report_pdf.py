@@ -18,7 +18,6 @@ from functools import lru_cache
 from typing import NamedTuple
 
 from .report_document import (
-    BLANK_TEXT,
     Block,
     Bullet,
     Heading,
@@ -411,9 +410,9 @@ def _cell_width(cell: str, *, bold: bool) -> float:
 def _wrapped_rows(table: Table, widths: Sequence[float]) -> list[_Row]:
     rows = []
     for row in table.rows:
-        blank = any(plain_text(cell) == BLANK_TEXT for cell in row)
+        blank = table.is_facts and not row[1]
         cells = [
-            [""] if plain_text(cell) == BLANK_TEXT else _wrap_cell(cell, width, bold=table.is_facts and not column)
+            _wrap_cell(cell, width, bold=table.is_facts and not column)
             for column, (cell, width) in enumerate(zip(row, widths, strict=True))
         ]
         rows.append(_Row(cells, blank))

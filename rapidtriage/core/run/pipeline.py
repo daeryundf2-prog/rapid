@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -12,7 +13,13 @@ from ...artifacts import clear_collect_cache
 from ...artifacts.media import MEDIA_HASH_PROFILES
 from .. import collection_index, telemetry
 from ..approved_inputs import FileIdentity
-from ..evidence_state import LIVE, OUTPUT_INSIDE, EvidenceState, evidence_state
+from ..evidence_state import (
+    LIVE,
+    OUTPUT_INSIDE,
+    EvidenceState,
+    comparable_state,
+    evidence_state,
+)
 from ..files import (
     DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
     MOBILE_INNER_DIR_NAME,
@@ -31,6 +38,7 @@ from ..native_engines import collection_index_enabled
 from ..provider_progress import stage_control
 from ..rules import RuleSet
 from ..run_resources import collect_run_resources
+from ..run_summary_file import RUN_SUMMARY_NAME, read_run_summary_bytes
 from ..unread_partitions import unread_partitions
 from ..wsl import warn_wsl_drive_paths
 from .constants import IMPLEMENTED_RUN_MODES, SUPPORTED_RUN_MODES
@@ -177,6 +185,11 @@ def run_triage_mode(
         memory_residue=memory_residue,
         actor=actor,
     )
+    if "linux-system" in profile.artifacts_kinds:
+        macos_task = find_task(plan, "macos-system")
+        linux_options = dict(collector_options.get("linux-system", {}))
+        linux_options["macos_system"] = bool(macos_task and macos_task.get("status") != "skipped")
+        collector_options = {**collector_options, "linux-system": linux_options}
     if (find_task(plan, MEMORY_RESIDUE_TASK) or {}).get("status") == "skipped":
         # WHY: both checkpoint keys and the manifest fallback must honor the planned evidence providers.
         # The disabled memory provider cannot be entered through the catch-all registry pass.
@@ -263,6 +276,7 @@ def run_triage_mode(
                 )
             )
 
+        stage_state = StageState(progress, record_memory_cap, RunPaths(output_dir))
         try:
             mark_earlier_report(RunPaths(output_dir).report)
             record_memory_cap("prepare")
@@ -276,7 +290,7 @@ def run_triage_mode(
             if source_path.is_dir():
                 # WHY: evidence: earlier versions left hard links to evidence files in the folder; removing one moves the change time.
                 start_reading_again(output_dir)
-            evidence_before = _evidence_before(source_path, output_dir, progress, live=live_fingerprint_listing)
+            evidence_before = _evidence_before(source_path, output_dir, progress, live=live_fingerprint_listing, resume=resume)
             if not evidence_before.digest and not (resume and RunPaths(output_dir).fingerprint.is_file()):
                 set_unproven_copy_aside(output_dir)
             try:
@@ -339,7 +353,7 @@ def run_triage_mode(
                         image_partition=getattr(image_result, "partition_start_sector", None),
                         unread_partitions=left_partitions,
                     ),
-                    state=StageState(progress, record_memory_cap, RunPaths(output_dir)),
+                    state=stage_state,
                     memory_cap_stage_checks=memory_cap_stage_checks,
                     stage_reuse_blocked=stage_reuse_blocked,
                     live_output=live_output,
@@ -355,13 +369,22 @@ def run_triage_mode(
         return summary_payload
 
 
-def _evidence_before(source: Path, output_dir: Path, progress: RunProgress, *, live: bool) -> EvidenceState:
+def _evidence_before(source: Path, output_dir: Path, progress: RunProgress, *, live: bool, resume: bool) -> EvidenceState:
     if live:
         return EvidenceState("", LIVE)
     if source.is_dir() and path_is_within(output_dir, source) and not inner_dir_pruned_below(source, output_dir):
         return EvidenceState("", OUTPUT_INSIDE)
     with stage_control(progress.cancel_checker("fingerprint"), progress.message_reporter("fingerprint")):
-        return evidence_state(source)
+        state = evidence_state(source)
+        return comparable_state(state, source, _earlier_summary(output_dir)) if resume else state
+
+
+def _earlier_summary(output_dir: Path) -> Mapping[str, object]:
+    try:
+        summary = json.loads(read_run_summary_bytes(output_dir / RUN_SUMMARY_NAME))
+    except (OSError, ValueError):
+        return {}
+    return summary if isinstance(summary, Mapping) else {}
 
 
 @contextmanager

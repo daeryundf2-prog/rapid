@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -15,9 +16,10 @@ from ..artifact_filter import (
     files_page_base,
     filter_files_by_category,
 )
+from ..constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from ..deleted_files import DELETED_SCOPE, deleted_file_rows
 from ..evidence_response import EvidencePath
-from ..files_ntfs import join_files_page, ntfs_si_modified_resolver
+from ..files_ntfs import join_files_page, ntfs_si_modified_resolver, prefix_rows
 from ..fs_tree import (
     FS_INDEX_CACHE,
     build_fs_index,
@@ -40,12 +42,7 @@ from ..json_rows import (
     large_output_index,
 )
 from ..list_view import parse_view, project_page
-from ..pagination import (
-    DEFAULT_PAGE_LIMIT,
-    MAX_PAGE_LIMIT,
-    paginate_payload,
-    with_record_index,
-)
+from ..pagination import page_offset, paginate_payload, with_record_index
 from ..query_filters import strict_query_filters
 from ..row_conditions import RowConditions, needs_ntfs_time
 from ..text_filter import (
@@ -133,8 +130,7 @@ def _files_page_tail(
         run = run_scope(store, run_id, require_ready=False)
     except HTTPException:
         run = None  # no usable output dir: serve the rows without the NTFS join
-    # Volume-prefix detection samples the scope's own full list.
-    joined = join_files_page(run, page, (inventory or []) if collection == "inventory" else candidates, collection=collection)
+    joined = join_files_page(run, page, partial(prefix_rows, candidates, inventory), collection=collection)
     if isinstance(joined.get(collection), list):
         joined[collection] = join.attach(joined[collection], f"files:{collection}")
     joined["flags_join"] = dict(join.info)
@@ -350,7 +346,8 @@ def _files_row_filter(
                 time_scope = run_scope(store, run_id, require_ready=False)
             except HTTPException:
                 time_scope = None
-            ntfs_time = ntfs_si_modified_resolver(time_scope, rows) if time_scope is not None else None
+            sample = partial(prefix_rows, *(_list_rows(payload, name) for name in FILES_COLLECTIONS))
+            ntfs_time = ntfs_si_modified_resolver(time_scope, sample) if time_scope is not None else None
         condition_filter = conditions.predicate("files", ntfs_time)
     return combine_predicates(
         condition_filter,
@@ -456,8 +453,9 @@ def register_file_routes(router: APIRouter, store: RunJobStore) -> None:
 
         특이사항: rows carry ``flags`` (kind ``files:<scope>``) and the page
         reports ``flags_join`` like ``GET /artifacts``; ``flag``/``flag_grade``
-        filter and ``sort=flags`` (the only sort here; others are a 422)
-        orders A, B, C, unflagged (``limit > 0``; composes with ``category``).
+        filter and ``sort=flags`` orders A, B, C, unflagged.
+        Legacy ``sort=name`` retains record order and reports this in
+        ``pagination.sort_warning``. Other unsupported sorts return 422.
 
         ``scope`` picks the files-output list: ``candidates`` (default; files
         of the selected categories) or ``inventory`` (every other scanned file,
@@ -490,12 +488,14 @@ def register_file_routes(router: APIRouter, store: RunJobStore) -> None:
         An undeclared query parameter is a Korean 422 listing the supported
         ones; every page echoes the filters it applied as ``applied_filters``.
         """
+        offset = page_offset(offset, cursor)
         list_view = parse_view(view)
         categories = frozenset(item.strip() for item in category if item.strip())
         sort_flags = is_flags_sort(sort)
-        if sort and sort.strip() and not sort_flags:
-            # Only sort=flags exists here; other values are ignored (as before this parameter existed).
-            LOGGER.info("GET /files ignores unsupported sort=%r", sort[:64])
+        # WHY: Older clients request the original evidence order with "name".
+        legacy_order = (sort or "").strip() == "name"
+        if sort and sort.strip() and not (sort_flags or legacy_order):
+            raise HTTPException(status_code=422, detail="파일 목록 정렬은 sort=flags만 지원합니다")
         flag_query = parse_flag_query(flag, flag_grade, sort_flags=sort_flags)
         reject_geo(geo)
         conditions = row_conditions_or_422(
@@ -523,5 +523,7 @@ def register_file_routes(router: APIRouter, store: RunJobStore) -> None:
             cursor=cursor,
         )
         page = _deleted_page(store, run_id, query) if scope == DELETED_SCOPE else files_page(store, run_id, query)
+        if legacy_order:
+            page["pagination"]["sort_warning"] = "이름순 정렬을 지원하지 않아 파일 목록의 원래 순서로 표시합니다"
         page["applied_filters"] = applied_filters
         return project_page(page, scope) if list_view else page

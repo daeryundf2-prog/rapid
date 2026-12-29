@@ -6,7 +6,7 @@ import ipaddress
 import re
 
 PROVIDER_NAME = "memory-volatility-artifacts"
-PARSER_VERSION = "memory-volatility-v4"
+PARSER_VERSION = "memory-volatility-v8"
 MEMORY_OUTPUT_SUFFIXES = {".json", ".jsonl", ".ndjson"}
 MEMORY_DUMP_SUFFIXES = {".dmp", ".hpak", ".mem", ".raw", ".vmem", ".vmsn", ".vmss"}
 MEMORY_DUMP_GENERIC_SUFFIXES = {".bin"}
@@ -21,6 +21,9 @@ MEMORY_DUMP_CHUNK_SIZE = 1024 * 1024
 # 180-character preview, or the 300 characters before an environment value) takes 1,050 bytes in UTF-16 evidence.
 MEMORY_DUMP_OVERLAP = 2048
 MEMORY_DUMP_PIVOT_LIMIT = 80
+# WHY: evidence priority: a BitLocker recovery key deep in a dump outranks the process-name strings that fill the pivot
+# limit in the first megabytes, so keys keep this many slots past the limit and are searched for to the end.
+MEMORY_DUMP_KEY_PIVOT_RESERVE = 8
 MEMORY_DUMP_PROCESS_CANDIDATE_LIMIT = 40
 MEMORY_URL_CONTEXT_CHARS = 180
 PLUGIN_HINTS = (
@@ -29,10 +32,13 @@ PLUGIN_HINTS = (
     "psscan",
     "cmdline",
     "netscan",
+    "netstat",
     "malfind",
     "dlllist",
     "handles",
 )
+# WHY: format: Volatility 3 windows.netstat (walks the TCP/IP lists) writes the columns of windows.netscan (pool scan).
+NETWORK_PLUGINS = frozenset({"netscan", "netstat"})
 SUSPICIOUS_PROCESS_NAMES = {
     "cmd.exe",
     "powershell.exe",
@@ -77,20 +83,16 @@ PRIVATE_BROWSING_TERMS = (
     "off the record",
     "guest profile",
 )
+# WHY: these are prompt fields in the URL of an AI service; search engines are read by browser.urls.search_query, as in browser artifacts.
 SEARCH_QUERY_PARAM_NAMES = {"q", "query", "search", "search_query", "text", "prompt", "p"}
-SEARCH_ENGINE_DOMAINS = (
-    "google.",
-    "bing.com",
-    "duckduckgo.com",
-    "naver.com",
-    "daum.net",
-    "yahoo.com",
-    "baidu.com",
-)
 BITLOCKER_RECOVERY_KEY_RE = re.compile(rb"\b(?:\d{6}-){7}\d{6}\b")
 BITLOCKER_RECOVERY_KEY_TEXT_RE = re.compile(r"\b(?:\d{6}-){7}\d{6}\b")
 URL_RE = re.compile(rb"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{4,240}")
 URL_TEXT_RE = re.compile(r"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{4,240}")
+# WHY: URL_RE cuts a URL of the evidence at its bound; up to this many more characters are read to measure it.
+URL_TAIL_LIMIT = 65536
+URL_TEXT_TAIL_RE = re.compile(rf"[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{{0,{URL_TAIL_LIMIT}}}")
+URL_TAIL_RE = re.compile(URL_TEXT_TAIL_RE.pattern.encode("ascii"))
 # WHY: an address in pagefile/hiberfil/swapfile residue is evidence of mail client or webmail activity.
 EMAIL_RE = re.compile(rb"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,24}")
 EMAIL_TEXT_RE = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,24}")
@@ -125,5 +127,6 @@ ENVIRONMENT_ANSI_RE = re.compile(rb"(?<![A-Za-z_])(" + b"|".join(name.encode("as
 ENVIRONMENT_TEXT_RE = re.compile(r"(?<![A-Za-z_])(" + "|".join(ENVIRONMENT_VARIABLE_NAMES) + r")=([^\x00\r\n]{1,96})\x00")
 LOCAL_NETWORKS = tuple(
     ipaddress.ip_network(value)
-    for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "::1/128")
+    # WHY: fc00::/7 is IPv6 unique-local space (RFC 4193), the private ranges of IPv6.
+    for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "::1/128", "fc00::/7")
 )

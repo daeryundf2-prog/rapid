@@ -311,6 +311,34 @@ class SearchIndexMutationTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_unfiled_bodies_keep_candidate_positions_across_a_null_row(self) -> None:
+        docs = Path(self.summary["outputs"]["docs"])
+        paths = [self.fixture["evidence"] / folder / "note.txt" for folder in ("a", "b")]
+        candidates = [None, *[{"path": str(p), "kind": "txt", "text_status": "ok"} for p in paths]]
+        docs.write_text(json.dumps({"command": "docs", "candidates": candidates}), encoding="utf-8")
+        texts = ["ALPHAONLY text", "BRAVOONLY text"]
+        for p, text in zip(paths, texts):
+            p.parent.mkdir()
+            p.write_text(text, encoding="utf-8")
+        CaseDatabase(self.run_dir / "rapidtriage-case.db").import_run_output(self.summary, case_id="notes", hash_files=False)
+        for p in paths:
+            p.unlink()  # WHY: with the evidence file gone, only a correctly bound stored body can answer.
+        build_search_index(self.run_dir, self.summary)
+        with closing(sqlite3.connect(self.index)) as db:
+            for pos, text in enumerate(texts, 1):
+                self.assertEqual(db.execute("SELECT locator FROM search_doc WHERE text LIKE ?", (f"%{text}%",)).fetchall(),
+                                 [(f"/candidates/{pos}",)])
+        # WHY: an older case DB has no candidate locator: the place among the imported evidence rows binds the body while the docs output
+        # is the one read.
+        with closing(sqlite3.connect(self.run_dir / "rapidtriage-case.db")) as db:
+            db.execute("UPDATE indexed_document SET candidate_locator = NULL")
+            db.commit()
+        for rows, expected in ((candidates, [("/candidates/1",)]), ([candidates[2], candidates[1]], [])):
+            docs.write_text(json.dumps({"command": "docs", "candidates": rows}), encoding="utf-8")
+            build_search_index(self.run_dir, self.summary)
+            with closing(sqlite3.connect(self.index)) as db:
+                self.assertEqual(db.execute("SELECT locator FROM search_doc WHERE text LIKE '%ALPHAONLY text%'").fetchall(), expected)
+
     def test_incremental_adds_and_replaces_analysis_rows(self) -> None:
         build_search_index(self.run_dir, self.summary)
         build_id = index_meta(self.index)["build_id"]
@@ -586,7 +614,7 @@ class SearchIndexMutationTests(unittest.TestCase):
         ), 1)
         self.assertNotIn("doc-body-unavailable", result["skipped"])
         self.assertEqual(result["skipped"].get("doc-body-legacy-office-text"), 1)
-        legacy_reason = "원본을 찾지 못한 Office 문서 1개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다. 원본을 다시 연결한 뒤 색인을 다시 만드세요"
+        legacy_reason = "원본을 찾지 못한 Office·한글·PDF 문서 1개는 이전 추출 방식의 본문으로 색인했습니다. 원본을 다시 연결한 뒤 색인을 다시 만드세요"
         self.assertEqual(stale_reasons(index_meta(self.index), self.summary, self.run_dir), [legacy_reason])
         write_analysis(self.run_dir, "20251014T000000-bbbbbbbb", "ntfs-meta", [
             {"artifact_type": "ntfs-meta-row", "path": "C:\\x\\gone.txt", "details": {"path": "\\x\\gone.txt", "in_use": False}},
@@ -610,7 +638,7 @@ class SearchIndexMutationTests(unittest.TestCase):
         self.assertEqual(result["skipped"].get("doc-body-legacy-office-text-unextracted"), 1)
         self.assertNotIn("doc-body-legacy-office-text", result["skipped"])
         self.assertEqual(stale_reasons(index_meta(self.index), self.summary, self.run_dir), [
-            "원본에서 다시 추출하지 못한 Office 문서 1개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다(원본이 손상되었거나 처리 작업 뒤에 바뀌었을 수 있음)",
+            "원본에서 다시 추출하지 못한 Office·한글·PDF 문서 1개는 이전 추출 방식의 본문으로 색인했습니다(원본이 손상되었거나 처리 작업 뒤에 바뀌었을 수 있음)",
         ])
 
     def test_cancel_removes_building_file_and_keeps_old_index(self) -> None:

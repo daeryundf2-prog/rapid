@@ -10,6 +10,7 @@ import { collapseViewerPane } from "../../commands/builtin";
 import { runCommand as runShellCommand } from "../../commands/registry";
 import type { Command } from "../../contracts/command";
 import { Icon } from "../../icons";
+import { eventToShortcut, textFieldOwnsKey } from "../../shortcuts";
 import { shownPath, useEvidenceView } from "../../state/evidenceView";
 import { useAppStore } from "../../state/store";
 import { FlagBanner } from "../flags/FlagCell";
@@ -70,7 +71,8 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const path = target?.sourcePath ?? null;
   useEvidenceView(target?.runId);
   // Directory rows have no content to preview: request nothing (older servers 404 on them).
-  const fileKey = target && path && !target.isDirectory ? `${runId}|${path}` : null;
+  const fileKey =
+    target && path && !target.isDirectory ? `${target.sourceKind ?? ""}|${runId}|${path}` : null;
   const key = target ? targetKey(target) : null;
   const [reloadSeq, setReloadSeq] = useState(0);
   const fetchKey = fileKey ? `${fileKey}|${reloadSeq}` : null;
@@ -87,7 +89,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const { metadata, hashBusy, hashError, ensureSha256 } = useSourceHash({
     runId,
     path,
-    fileKey,
+    fileKey: fetchKey,
     preview,
     loaded: loadedMeta,
   });
@@ -122,7 +124,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   useEffect(() => {
     if (!metaShown) return;
     if (metaSize !== null && metaSize <= AUTO_HASH_MAX_BYTES) ensureSha256().catch(() => undefined);
-  }, [fileKey, metaSize, metaShown]);
+  }, [fetchKey, metaSize, metaShown]);
   const history = useViewerHistory(target, row);
 
   const commands = useViewerCommands({
@@ -175,6 +177,9 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (!event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+    /* WHY: macOS Option+arrow in the note, find or hex/archive fields moves the caret by word; the
+       viewer took it as history back, so an examiner editing a note about the evidence lost the caret. */
+    if (textFieldOwnsKey(eventToShortcut(event.nativeEvent) ?? "", event.target)) return;
     event.preventDefault();
     event.stopPropagation();
     runCommand(byId(event.key === "ArrowLeft" ? VIEWER_COMMAND_IDS.back : VIEWER_COMMAND_IDS.forward));
@@ -191,6 +196,9 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
           locator: openedPathLocator(nextPath),
         },
         sourcePath: nextPath,
+        ...(nextPath.includes("::")
+          ? ({ sourceKind: activeMode === "archive" ? "member" : "file" } as const)
+          : {}),
         preferredMode: "image",
       },
       null,

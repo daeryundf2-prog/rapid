@@ -12,6 +12,14 @@ from ..._shared import parse_hex_bytes
 from ..registry.values import filetime_to_iso_ticks
 
 
+class RegistryBinary(str):
+    """Hexadecimal rendering from a REG_BINARY literal, never inferred from text."""
+
+
+class RegistryQword(str):
+    """Decimal rendering from exactly eight little-endian QWORD bytes."""
+
+
 def execution_file_name(path: str) -> str:
     if not path:
         return ""

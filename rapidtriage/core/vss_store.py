@@ -423,7 +423,8 @@ def parse_vss_store_information(block: bytes) -> dict[str, object]:
     if _u32(block, 20) != RECORD_TYPE_STORE_HEADER:
         return {"store_information_status": "not-a-store-header"}
     information_size = _u64(block, 48)
-    body = block[RECORD_BYTES:]
+    # WHY: libvshadow format documentation, "Store block header": the size is 0 in a header that states none, which is no limit.
+    body = block[RECORD_BYTES:min(BLOCK_BYTES, RECORD_BYTES + information_size) if information_size else BLOCK_BYTES]
     if len(body) < 64:
         return {"store_information_status": "truncated-store-information"}
     context = _u32(body, 48)
@@ -440,7 +441,9 @@ def parse_vss_store_information(block: bytes) -> dict[str, object]:
     }
     name, offset = _utf16_sized_string(body, 64)
     fields["operating_machine"] = name
-    service, _ = _utf16_sized_string(body, offset)
+    service, end = _utf16_sized_string(body, offset)
+    if not end or information_size > len(body):
+        fields["store_information_status"] = "truncated-store-information"
     fields["service_machine"] = service
     return fields
 
@@ -456,7 +459,7 @@ def _utf16_sized_string(data: bytes, offset: int) -> tuple[str, int]:
         return "", 0
     size = _u16(data, offset)
     start = offset + 2
-    if size > MAX_MACHINE_NAME_BYTES or start + size > len(data):
+    if size % 2 or size > MAX_MACHINE_NAME_BYTES or start + size > len(data):
         return "", 0
     text = data[start : start + size].decode("utf-16-le", errors="replace").rstrip("\x00")
     return text, start + size
@@ -614,6 +617,33 @@ def load_vss_volume_copy(root: Path) -> VssVolumeCopy | None:
         index = json.loads((folder / VSS_COPY_INDEX_NAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    if not isinstance(index, dict):
+        return None
+    if "extract_root" in index:
+        if index["extract_root"] != root.name:
+            return None
+    else:
+        from .extraction_failures.stage_files import (
+            E01_EXTRACT_DIR_NAME,
+            E01_LEGACY_EXTRACT_DIR_NAMES,
+            E01_STAGE_STATUS_NAME,
+            RAW_IMAGE_STAGE_STATUS_NAME,
+            _load_json,
+        )
+        from .source_paths import recorded_path
+
+        names = (E01_EXTRACT_DIR_NAME, *E01_LEGACY_EXTRACT_DIR_NAMES)
+        owners = set()
+        for status in (E01_STAGE_STATUS_NAME, RAW_IMAGE_STAGE_STATUS_NAME):
+            checkpoint = _load_json(root.parent / status) or {}
+            manifest = checkpoint.get("recovered_root_manifest")
+            recorded = checkpoint.get("extract_dir") or (manifest.get("root") if isinstance(manifest, dict) else "")
+            if recorded:
+                owners.add(recorded_path(str(recorded)).name)
+        if not owners:
+            owners = {name for name in names if (root.parent / name).is_dir()}
+        if owners != {root.name}:
+            return None
     return VssVolumeCopy(
         catalog_path=folder / CATALOG_COPY_NAME if index["catalog_read"] else None,
         catalog_volume_offset=index["catalog_volume_offset"],

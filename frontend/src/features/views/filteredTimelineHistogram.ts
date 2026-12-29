@@ -2,6 +2,7 @@ import { getReviewMap } from "../../api/caseDb";
 import { fetchTimelinePage } from "../../api/collections";
 import { applyColumnFilters } from "../filters/columnFilters";
 import { applyClientFilters, type FilterState } from "../filters/filterModel";
+import { needsReview } from "../filters/filterModel/rowMatch";
 import type { ServerConditionParams } from "../filters/rowConditions";
 import { timelineCollection } from "../grid/columns/timeline";
 import { matchesFilter } from "../grid/gridUtils";
@@ -24,8 +25,11 @@ export async function filteredTimelineHistogram(
   { filters, text, timezone }: TimelineClientFilters,
   signal: AbortSignal,
 ): Promise<TimelineHistogramPayload> {
-  const marks = await getReviewMap(runId, signal);
-  const review = buildReviewMap(marks.marks ?? []);
+  const marks = needsReview(filters) ? await getReviewMap(runId, signal) : undefined;
+  if (marks?.truncated)
+    throw new Error("검토 목록이 조회 한도를 넘어 이 조건의 이벤트 수를 확인할 수 없습니다.");
+  const review = marks && buildReviewMap(marks.marks ?? []);
+  const local = { ...filters, types: [] };
   const ref = { id: "timeline" } as const;
   const resolveColumn = columnResolver(timelineCollection, ref);
   const buckets = layout.buckets.map(({ index, start, end }) => ({ index, start, end, count: 0 }));
@@ -38,7 +42,21 @@ export async function filteredTimelineHistogram(
   const excluded = { out_of_range: 0, unconfirmed: 0, unparsed: 0 };
   let offset = 0;
   for (;;) {
-    const page = await fetchTimelinePage(runId, offset, 1000, signal, conditions, undefined, true);
+    const page = await fetchTimelinePage(
+      runId,
+      offset,
+      1000,
+      signal,
+      conditions,
+      undefined,
+      true,
+      text,
+      filters.types,
+    );
+    // WHY: Older response formats do not confirm which predicates the server applied.
+    const legacy = !page.meta?.filtersApplied;
+    if (page.truncated && !page.hasMore)
+      throw new Error("일부 이벤트만 읽어 전체 건수를 확인할 수 없습니다.");
     if (!page.histogramRows || page.histogramRows.length !== page.rows.length)
       throw new Error("타임라인 행과 히스토그램 집계 정보가 일치하지 않습니다.");
     const rows = page.rows.map((raw, i) =>
@@ -46,7 +64,7 @@ export async function filteredTimelineHistogram(
     );
     const accepted = new Set(
       applyColumnFilters(
-        applyClientFilters(rows, filters, timezone),
+        applyClientFilters(rows, legacy ? filters : local, timezone),
         filters.columns,
         resolveColumn,
         timezone,
@@ -55,7 +73,7 @@ export async function filteredTimelineHistogram(
     undecided = page.timeUndecidedRows;
     page.histogramRows.forEach((fact, i) => {
       const row = rows[i];
-      if (!row || !accepted.has(row) || !matchesFilter(row, text)) return;
+      if (!row || !accepted.has(row) || (legacy && !matchesFilter(row, text))) return;
       matched++;
       if (fact.partial) partial++;
       if (typeof fact.time === "number") {

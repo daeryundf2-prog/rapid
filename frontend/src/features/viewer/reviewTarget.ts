@@ -52,10 +52,14 @@ export function caseDbTargetType(target: ViewerTarget): string | null {
   }
 }
 
-export function markDisabledReason(target: ViewerTarget | null, action: MarkAction): string | undefined {
+export function markDisabledReason(
+  target: ViewerTarget | null,
+  action: MarkAction,
+  row?: GridRow | null,
+): string | undefined {
   if (!target) return "뷰어에 표시된 행이 없습니다.";
   // Same routing as the write path: a case-db id or a run-output locator the case DB resolves.
-  if (reviewTargetOf(targetAsGridRow(target))) return undefined;
+  if (reviewTargetOf(row ?? targetAsGridRow(target))) return undefined;
   return action === "bookmark"
     ? "이 행은 북마크할 수 있는 위치 정보(locator)가 없습니다."
     : "이 행은 리뷰 표시를 저장할 위치 정보(locator)가 없습니다.";

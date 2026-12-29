@@ -43,7 +43,7 @@ from ..case_db.run_search_rows import (
     run_rows_digest,
     upgrade_run_import,
 )
-from ..case_db.superseded import record_superseded_rows
+from ..case_db.superseded import DOCUMENT_PATH_SQL, record_superseded_rows
 from ..docs import extract_document_text
 from ..docs.archive_members import ContainerDocuments
 from ..evidence_state import NO_STATE, EvidenceState
@@ -151,7 +151,7 @@ def _resume_document_texts(
             yield source, previous["body"], previous["error"]
             continue
         try:
-            result = extract_document_text(Path(source), kind, archives=archives)
+            result = extract_document_text(source, kind, archives=archives, zip_index=row.get("zip_index"))
         except Exception as exc:
             yield source, "", f"{type(exc).__name__}: {exc}"
         else:
@@ -203,6 +203,9 @@ def _same_indexed_rows(connection: sqlite3.Connection, previous: int, current: i
         for column in connection.execute(f"PRAGMA table_info({table})"):
             name = column["name"]
             if name in generated or (table == "artifact" and name == "created_at"):
+                continue
+            if name == "candidate_locator":
+                fields.append(DOCUMENT_PATH_SQL)
                 continue
             relative_to = table if name == "id" else foreign_tables.get(name)
             quoted = '"' + name.replace('"', '""') + '"'

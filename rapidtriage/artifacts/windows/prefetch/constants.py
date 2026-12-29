@@ -4,7 +4,7 @@ from __future__ import annotations
 
 PREFETCH_ROOT = ("Windows", "Prefetch")
 PROVIDER_NAME = "windows-prefetch"
-PARSER_VERSION = "prefetch-inventory-v13"
+PARSER_VERSION = "prefetch-inventory-v16"
 QC_PREP_PREFETCH_ITEM = 31
 QC_PREP_PREFETCH_GOAL = (
     "Deepen Prefetch version 17/23/26/30/31 support, compressed PF handling, "

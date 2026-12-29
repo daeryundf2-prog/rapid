@@ -6,6 +6,7 @@ import os
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from ..docs.archive_members import split_member_path
 from ..docs.mail_text import UNTITLED_MAIL, document_title
 from ..filetime import is_date_only
 from ..timeline.detail_events import iter_artifact_detail_events
@@ -14,7 +15,9 @@ from ..timeline.times import normalize_event_time
 from .row_values import (
     ACTOR_KEYS,
     CONTAINER_KINDS,
+    CONTAINER_PATH_TYPES,
     CONTAINER_TYPES,
+    DOCUMENT_TEXT_MAX_CHARS,
     EMPTY_VALUES,
     EVENTLOG_TEXT_MAX_CHARS,
     FILE_SUBJECT_KINDS,
@@ -24,6 +27,7 @@ from .row_values import (
     TEXT_MAX_CHARS,
     TITLE_KEYS,
     BuildContext,
+    DataPair,
     Doc,
     _collect_hashes,
     _compact_fields,
@@ -39,6 +43,7 @@ from .row_values import (
 )
 from .textutil import fold, normalize_hash
 
+EMPTY_EVENT_DATA = EMPTY_VALUES - {"0"}
 MESSAGE_TYPES = frozenset({"email-message", "cloud-mail"})
 
 ANALYSIS_DOMAINS = {
@@ -98,10 +103,12 @@ def _base_doc(ctx: BuildContext, kind: str, record_index: int, row: Mapping[str,
         doc.deleted = 1
     if "signature-mismatch" in lowered:
         doc.sig_mismatch = 1
-    include_source = kind in FILE_SUBJECT_KINDS or lowered.endswith(FILE_SUBJECT_TYPE_SUFFIXES)
+    include_source = kind in FILE_SUBJECT_KINDS or (
+        lowered.endswith(FILE_SUBJECT_TYPE_SUFFIXES) and artifact_type not in CONTAINER_TYPES
+    )
     _collect_hashes(details, doc, include_source=include_source)
     doc.file_hashes = whole_file_hashes(kind, details, raw_path, include_source=include_source)
-    if not include_source and (kind in CONTAINER_KINDS or artifact_type in CONTAINER_TYPES):
+    if not include_source and (kind in CONTAINER_KINDS or artifact_type in CONTAINER_PATH_TYPES):
         doc.text_path = False
     doc.times = list(ctx.timeline.get((f"artifacts_{kind}", record_index), ()))
     for field in TIMELINE_FIELD_MAP.get(artifact_type, ()):
@@ -141,13 +148,18 @@ def flatten_eventlog(ctx: BuildContext, kind: str, record_index: int, row: Mappi
     for name, value in event_data.items():
         if isinstance(value, (str, int)) and not isinstance(value, bool):
             shown = str(value).strip()
-            if not shown or shown.lower() in EMPTY_VALUES or shown.startswith("%%") or f"{name}={shown}" in seen:
+            if shown.lower() in EMPTY_EVENT_DATA or shown.startswith("%%"):
                 continue
-            seen.add(f"{name}={shown}")
+            pair = f"{name}={shown}"
+            if pair in seen and pair in parts:
+                # WHY: The rendered EVTX text can exactly repeat a field and its value.
+                parts[parts.index(pair)] = DataPair(pair)
+                continue
+            seen.add(pair)
             seen.add(shown)  # the same value under details (script_block_text, command_line) is not repeated
             kept = capped_value(shown, str(name), budget - len(str(name)) - 2, doc.cuts)
             if kept:
-                parts.append(f"{name}={kept}")
+                parts.append(DataPair(f"{name}={kept}"))
                 budget -= len(name) + len(kept) + 2
     walk_values(text, parts, seen, budget, skip=frozenset({"event_data", "event_message", "provider_name", "channel"}), list_cap=doc.list_cap, cuts=doc.cuts)
     doc.body = parts
@@ -278,7 +290,9 @@ def flatten_messenger(ctx: BuildContext, kind: str, record_index: int, row: Mapp
     doc, details = _base_doc(ctx, kind, record_index, row)
     body = _first_text(details, ("message", "message_text", "body", "text", "content", "candidate_value", "subject"))
     partner = _first_text(details, ("sender", "from", "to", "partner", "chat_name", "room_name"))
-    parts = [part for part in (body, partner) if part]
+    # WHY: the name of the stored evidence file in an iOS backup folder is found as an identifier, not as a hash of its content.
+    stored = _first_text(details, ("file_id",)) if doc.artifact_type == "ios-backup-file" else ""
+    parts = [part for part in (body, partner, stored) if part]
     walk_values(text, parts, set(parts), doc.text_cap, list_cap=doc.list_cap, cuts=doc.cuts)
     doc.body = parts
     doc.fields = _compact_fields(text, preferred=("sender", "from", "to", "subject", "filename", "message_subject", "chat_name"))
@@ -330,6 +344,14 @@ def flatten_artifact_row(
     """``text``: the detail values that feed ``search_doc.text`` (default: the row's details)."""
     if text is None:
         text = row.get("details") if isinstance(row.get("details"), Mapping) else {}
+    if row.get("artifact_type") == "ai-service-export-conversation" and isinstance(text.get("conversation_candidates"), list):
+        doc, _ = _base_doc(ctx, kind, record_index, row)
+        doc.text_cap = DOCUMENT_TEXT_MAX_CHARS
+        doc.body = [item["text"] for item in text["conversation_candidates"] if isinstance(item, Mapping) and isinstance(item.get("text"), str)]
+        remaining = max(0, doc.text_cap - sum(len(part) + 1 for part in doc.body))
+        walk_values(text, doc.body, set(doc.body), remaining, list_cap=doc.list_cap, cuts=doc.cuts)
+        doc.fields = _compact_fields(text)
+        return [doc]
     flattener = KIND_FLATTENERS.get(kind, flatten_generic)
     result = flattener(ctx, kind, record_index, row, text)
     return result if isinstance(result, list) else [result]
@@ -371,13 +393,29 @@ def flatten_file(ctx: BuildContext, scope: str, index: int, row: Mapping[str, ob
     return doc
 
 
-def flatten_doc(ctx: BuildContext, index: int, row: Mapping[str, object], body: str | None, *, body_cut: bool = False) -> Doc:
-    """Document candidate: title + body (<= 64 KB) + metadata (author, last saved by, template, company)."""
+DOCUMENT_TIME_ORIGINS = frozenset({"filesystem", "listing", "zip-entry-local-time", "outlook-item-time"})
+"""``modified_at_origin`` of a time the evidence holds; the others name the examined copy."""
+
+
+def flatten_doc(
+    ctx: BuildContext, index: int, row: Mapping[str, object], body: str | None, *, body_cut: bool = False,
+    recorded: tuple[object, str] | None = None,
+) -> Doc:
+    """Document candidate: title + whole body + metadata (author, last saved by, template, company).
+
+    ``recorded``: the modification time and zone the file list has from the image, for a document that was copied out of it."""
     raw_path = str(row.get("path") or "")
     doc = Doc(collection="docs", locator=f"/candidates/{index}", domain="media", artifact_type=f"document-{row.get('kind') or 'file'}", path=raw_path)
+    doc.in_archive = int(split_member_path(raw_path) is not None)
     doc.title = document_title(row)
+    if row.get("modified_at_origin") in DOCUMENT_TIME_ORIGINS:
+        recorded = (row.get("modified_at"), str(row.get("fs_timezone") or "local-unknown"))
+    if recorded is not None:
+        modified = doc_time(*recorded, "modified")
+        if modified is not None:
+            doc.times.append(modified)
     doc.size = _int_or_none(row.get("size"))
-    doc.text_cap = TEXT_MAX_CHARS
+    doc.text_cap = DOCUMENT_TEXT_MAX_CHARS
     if body_cut:
         doc.cuts["text-truncated:body"] += 1
     meta = ctx.doc_meta.get(os.path.normcase(raw_path), {})
@@ -386,7 +424,9 @@ def flatten_doc(ctx: BuildContext, index: int, row: Mapping[str, object], body: 
         doc.search_fields.append((name, fold(value), None))
     doc.fields = {key: row.get(key) for key in ("kind", "item_kind", "size", "text_status", "extraction_method", "text_length", "encrypted", "attachments_indexed") if row.get(key) not in (None, "")}
     doc.fields.update(meta)
-    if row.get("text_status") not in (None, "ok"):
+    if row.get("text_warnings"):
+        doc.fields["text_warnings"] = row["text_warnings"]
+    if row.get("text_reason") or row.get("text_status") not in (None, "ok"):
         doc.fields["text_reason"] = str(row.get("text_reason") or "")[:256]
     return doc
 
@@ -417,6 +457,8 @@ def flatten_analysis_row(ctx: BuildContext, analysis_id: str, analysis_kind: str
         artifact_type=str(row.get("artifact_type") or f"{analysis_kind}-row"),
         path=raw_path,
     )
+    if analysis_kind == "ocr-batch":
+        doc.text_cap = TEXT_MAX_CHARS
     doc.title = _first_text(details, ("path", "name", "file_name", "signature_kind", "indicator")) or Path(raw_path.replace("\\", "/")).name or doc.artifact_type
     doc.size = _int_or_none(details.get("size") if details.get("size") is not None else details.get("length"))
     if details.get("in_use") is False or details.get("status") == "deleted" or details.get("deleted") is True:

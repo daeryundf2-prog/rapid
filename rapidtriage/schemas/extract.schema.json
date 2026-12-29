@@ -77,7 +77,12 @@
         "properties": {
           "evidence_path": { "type": "string" },
           "original_path": { "type": "string" },
-          "reason": { "type": "string" }
+          "reason": { "type": "string" },
+          "error": { "type": "string", "$comment": "the system's message for source-unreadable and destination-path-too-long" },
+          "destination_path_length": {
+            "type": "integer",
+            "$comment": "destination-path-too-long: characters of the copy's path in the output folder"
+          }
         }
       }
     },

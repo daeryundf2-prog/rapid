@@ -19,6 +19,8 @@ and its message, so the 분석관 could not tell them apart:
     closed pipe).
 ``corrupt``
     The bytes are not what the parser expects; a retry yields the same error.
+``unsupported-compression``
+    The bytes are fine, but this installation has no decoder for them.
 ``source-cut``
     The file ends early or a part of it is damaged: what was in that part is in
     no result. A retry yields the same.
@@ -58,11 +60,12 @@ REASON_BUSY = "busy"
 REASON_IO = "io"
 REASON_CORRUPT = "corrupt"
 REASON_PARTLY_READ = "sqlite-read-in-part"
+REASON_UNSUPPORTED = "unsupported-compression"
 REASON_CUT = "source-cut"
 REASON_UNKNOWN = "unknown"
 
 #: Every reason code, in triage order (what the analyst can act on first).
-PARSER_ERROR_REASONS = (REASON_LOCKED, REASON_PERMISSION, REASON_BUSY, REASON_IO, REASON_CORRUPT, REASON_CUT, REASON_PARTLY_READ, REASON_UNKNOWN)
+PARSER_ERROR_REASONS = (REASON_LOCKED, REASON_PERMISSION, REASON_BUSY, REASON_IO, REASON_CORRUPT, REASON_CUT, REASON_PARTLY_READ, REASON_UNSUPPORTED, REASON_UNKNOWN)
 
 UNREAD_REASONS = frozenset({REASON_LOCKED, REASON_PERMISSION, REASON_IO})
 """The file itself could not be read, whatever its content is."""
@@ -75,6 +78,7 @@ REASON_LABELS_KO = {
     REASON_CORRUPT: "파일 손상·형식 불일치",
     REASON_CUT: "잘렸거나 일부가 손상되어 기록이 빠진 파일",
     REASON_PARTLY_READ: "기록은 읽었지만 손상되었거나 저장이 끝나지 않은 흔적이 있는 DB",
+    REASON_UNSUPPORTED: "이 설치에서 풀지 못하는 압축 방식",
     REASON_UNKNOWN: "원인 미상",
 }
 

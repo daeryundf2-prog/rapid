@@ -39,6 +39,7 @@ from .row_values import (
     ORIGINAL_PATH_FIELD,
     VALUE_MAX_CHARS,
     BuildContext,
+    DataPair,
     Doc,
     DocTime,
     _usable_text,
@@ -49,6 +50,7 @@ from .textutil import fold, format_offset, nfc, parse_offset, path_key, target_p
 from .zone import daylight_zone_name
 
 BATCH_ROWS = 4000
+BATCH_TEXT_BYTES = 64 * 1024 * 1024
 # Small artifact types (aggregates such as browser-history-downloads, jumplist
 # automatic destinations) keep up to the plan's 64 KB / 1,000 list items.
 SMALL_TYPE_TEXT_MAX_CHARS = 64 * 1024
@@ -61,10 +63,27 @@ SMALL_TYPE_LIST_MAX_ITEMS = 1000
 
 DOC_COLUMNS = (
     "doc_id, group_id, collection, kind, locator, analysis_id, domain, artifact_type, title, path, path_fold, path2, path2_fold, "
-    "ext, size, ts, ts_wall, ts_kind, ts_family, ts_labels, actor, actor_sid, computer, md5, sha1, sha256, text, fields_json, deleted, "
+    "ext, size, ts, ts_wall, ts_kind, ts_family, ts_labels, actor, actor_sid, computer, md5, sha1, sha256, text, data_lines, fields_json, deleted, "
     "sig_mismatch, in_archive, pii_count, truncated"
 )
 DOC_INSERT = f"INSERT INTO search_doc ({DOC_COLUMNS}) VALUES ({', '.join('?' for _ in DOC_COLUMNS.split(','))})"
+
+
+def capped_fields_json(fields: Mapping[str, object]) -> str:
+    """``fields`` as JSON of at most ``FIELDS_MAX_CHARS`` characters; an entry that does not fit is left out whole."""
+    text = json_text(fields, default=str)
+    if len(text) <= FIELDS_MAX_CHARS:
+        return text
+    # WHY: JSON cut at a character offset does not parse, and the reader (engine/rows.py) then drops every field of the row.
+    kept: dict[str, object] = {}
+    size = 2
+    for key, value in fields.items():
+        # WHY: json.dumps formats each entry as in ``{key: value}`` without the braces and joins entries with ``, ``.
+        entry = len(json_text({key: value}, default=str)) - 2 + (2 if kept else 0)
+        if size + entry <= FIELDS_MAX_CHARS:
+            kept[key] = value
+            size += entry
+    return json_text(kept, default=str)
 
 
 class IndexWriter:
@@ -83,19 +102,40 @@ class IndexWriter:
         self.doc_count = 0
         self.row_count = 0
         self.text_bytes = 0
+        self.pending_bytes = 0
         self.by_domain: Counter[str] = Counter()
+
+    def _indexed_integer(self, name: str, value: int | None) -> int | None:
+        # WHY: the evidence can hold unsigned 64-bit values. Their original representation stays in the row, but they are
+        # never bound as rounded numbers.
+        if value is None or -(2**63) <= value < 2**63:
+            return value
+        reason = "integer-out-of-range"
+        self.ctx.skipped[reason] += 1
+        self.ctx.skipped_fields.setdefault(reason, Counter())[name] += 1
+        return None
 
     def add(self, doc: Doc) -> None:
         display_path = self.ctx.evidence_path(doc.path)
-        body = "\n".join(part for part in doc.body if part)
+        parts = [part for part in doc.body if part]
+        body = "\n".join(parts)
         if len(body) > doc.text_cap:
             body = body[: doc.text_cap]
             doc.cuts["text-truncated:body"] += 1
         # WHY: SQLite text functions, LIKE and the trigram tokenizer end at U+0000; record values can hold one.
-        text = nfc("\n".join(part for part in (doc.title, display_path if doc.text_path else "", body) if part)).replace("\0", " ")
+        head = "\n".join(part for part in (doc.title, display_path if doc.text_path else "") if part)
+        text = nfc("\n".join(part for part in (head, body) if part)).replace("\0", " ")
         if len(text) > doc.text_cap + 1024:
             text = text[: doc.text_cap + 1024]
             doc.cuts["text-truncated:title"] += 1
+        # WHY: the lines are named beside the evidence text; a mark inside it hid the pairs from a regex over line starts and ends.
+        line = head.count("\n") + 1 if head else 0
+        data_lines = []
+        for part in parts:
+            if isinstance(part, DataPair):
+                # WHY: One EVTX EventData value can span several lines.
+                data_lines.append(f"{line}:{part.count(chr(10)) + 1}" if "\n" in part else str(line))
+            line += part.count("\n") + 1
         truncated = 1 if doc.cuts else 0
         for key, count in doc.cuts.items():
             reason, _sep, name = key.partition(":")
@@ -110,10 +150,13 @@ class IndexWriter:
         # WHY: a time that names no UTC instant sorts after the instants, by the digits the evidence holds.
         times = sorted(set(doc.times), key=lambda item: (item.millis is None, item.millis or 0, item.wall, item.label)) or [DocTime(None, "")]
         primary = self.next_id
+        size = self._indexed_integer("size", doc.size)
         fields = doc.fields
+        if size is None and doc.size is not None:
+            fields = {**fields, "size_raw": str(doc.size), "size_status": "outside-integer-range"}
         if is_invalid_unicode(display_path):
             fields = {INVALID_UNICODE_FIELD: True, ORIGINAL_PATH_FIELD: display_path, **fields}
-        fields_json = json_text(fields, default=str)[:FIELDS_MAX_CHARS] if fields else "{}"
+        fields_json = capped_fields_json(fields) if fields else "{}"
         for position, (millis, label, labels, wall) in enumerate(times):
             doc_id = self.next_id
             self.next_id += 1
@@ -134,7 +177,7 @@ class IndexWriter:
                     path2[:2048],
                     path2_fold[:2048],
                     ext[:16],
-                    doc.size,
+                    size,
                     millis,
                     wall[:64],
                     label,
@@ -147,6 +190,7 @@ class IndexWriter:
                     hashes.get("sha1", ""),
                     hashes.get("sha256", ""),
                     text if position == 0 else None,
+                    ",".join(data_lines) if position == 0 else "",
                     fields_json if position == 0 else "{}",
                     doc.deleted,
                     doc.sig_mismatch,
@@ -158,7 +202,7 @@ class IndexWriter:
             self.row_count += 1
         if self.fts_inline:
             self.fts.append((primary, text))
-        self.fields.extend((primary, name, value, value_int) for name, value, value_int in doc.search_fields)
+        self.fields.extend((primary, name, value, self._indexed_integer(name, value_int)) for name, value, value_int in doc.search_fields)
         self.hashes.extend((alg, value, primary) for alg, value in doc.hashes)
         if doc.file_hashes:
             # WHY: provenance: every mail of a mailbox names the hash of that one file, and its rows follow each other.
@@ -168,12 +212,15 @@ class IndexWriter:
             self._hashed_file[1].update(new)
             self.fields.extend((primary, FILE_HASH_FIELD, f"{display_path}\n{value}", None) for value in new)
         self.doc_count += 1
-        self.text_bytes += len(text.encode("utf-8", "surrogatepass"))
+        size_bytes = len(text.encode("utf-8", "surrogatepass"))
+        self.text_bytes += size_bytes
+        self.pending_bytes += size_bytes
         self.by_domain[doc.domain] += 1
-        if len(self.docs) >= BATCH_ROWS:
+        if len(self.docs) >= BATCH_ROWS or self.pending_bytes >= BATCH_TEXT_BYTES:
             self.flush()
 
     def flush(self) -> None:
+        self.pending_bytes = 0
         if self.docs:
             self.connection.executemany(DOC_INSERT, self.docs)
             self.docs.clear()

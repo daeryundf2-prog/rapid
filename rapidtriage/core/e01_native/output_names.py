@@ -85,11 +85,14 @@ class _OutputEntry:
         self.identity: tuple[int, int] | None = None
         self.children: dict[object, _OutputEntry] = {}
 
-    def child(self, base: str, rec: Any, source_name: str) -> _OutputEntry:
+    def child(self, base: str, rec: Any, source_name: str, *, version: str | None = None) -> _OutputEntry:
         """The entry of ``rec`` below this directory: one per MFT record, whatever name reached it
-        (a record without a segment number, which dissect always sets, by its output name)."""
+        (a record without a segment number, which dissect always sets, by its output name).
+        A UDF directory entry can have several versions distinguished by file entry and VAT blocks."""
         segment = getattr(rec, "segment", None)
         key: object = segment if segment is not None else ("name", base)
+        if version is not None:
+            key = (key, version)
         found = self.children.get(key)
         if found is None:
             source_path = None if self.source_path is None else "/".join(filter(None, (self.source_path, source_name)))
@@ -115,6 +118,8 @@ class _OutputNames:
         self._root_made = False
         self._paths: dict[str, _OutputEntry] = {}
         self._live: dict[tuple[int, int], _OutputEntry] = {}
+        self.indexed_deleted: dict[int, list[str]] = {}
+        self.renamed: dict[tuple[int, str], str] = {}
         self.report: list[dict[str, object]] = []
         self.uninitialized: list[dict[str, object]] = []
         # The deleted-record sweep folder; its records have no source directory.
@@ -139,6 +144,8 @@ class _OutputNames:
         entry.path, entry.identity = path, identity
         if attempt:
             self.stats["name_collision_renames"] = self.stats.get("name_collision_renames", 0) + 1
+            if self.tag == "mft" and entry.segment is not None and entry.source_path is not None:
+                self.renamed[entry.segment, entry.source_path] = path.relative_to(self.root.path).as_posix()
             self._record(entry, kind, "renamed", path)
         return True
 

@@ -182,10 +182,11 @@ _PRIVACY = frozenset({'public', 'private', 'sensitive'})
 
 
 def _render(template, args):
-    """The message, and the value annotations (``errno``, ``signpost...``) that are shown as the plain value."""
+    """The message, unapplied annotations and whether a text argument lost bytes."""
     output = StringIO()
     cursor, arg = 0, 0
     plain = []
+    cut = False
 
     def append(text):
         if output.tell() + len(text) > MAX_TEXT:
@@ -210,12 +211,14 @@ def _render(template, args):
             width = str(int.from_bytes(args[arg][1], 'little', signed=True))
             arg += 1
         if arg < len(args) and args[arg][0] == 'count':
-            precision = f'.{max(args[arg][1], 0)}' if precision else ''
+            # WHY: format rule: C printf takes a negative precision as if none were given.
+            precision = f'.{args[arg][1]}' if precision and args[arg][1] >= 0 else ''
             arg += 1
         elif precision == '.*':
             if arg >= len(args) or args[arg][0] != 'int':
                 raise NotImplementedError('format-conversion')
-            precision = f".{max(int.from_bytes(args[arg][1], 'little', signed=True), 0)}"
+            number = int.from_bytes(args[arg][1], 'little', signed=True)
+            precision = f'.{number}' if number >= 0 else ''
             arg += 1
         if any(len(part or '') > 5 for part in (width, precision)):
             raise NotImplementedError('message-length')
@@ -236,17 +239,27 @@ def _render(template, args):
             continue
         if any(word.startswith('mask') for word in words):
             raise NotImplementedError('format-annotation')
+        if precision and conv in 'diuoxX':
+            flags = flags.replace('0', '')
         text, known = _argument(kind, bytes(value) if kind != 'count' else b'', conv, modifier or '', types,
                                 f"%{flags}{width or ''}{precision or ''}")
+        if isinstance(text, bytes):
+            try:
+                text = text.decode('utf-8')
+            except UnicodeDecodeError:
+                text = text.decode('utf-8', 'replace')
+                cut = True
         append(text)
         plain.extend(types if not known else ())
     append(template[cursor:])
-    return output.getvalue(), plain
+    return output.getvalue(), plain, cut
 
 
 def _argument(kind, value, conv, modifier, types, layout):
     """One public argument as text, and whether its annotation is applied."""
-    if kind == 'text' and conv in 's@':
+    if kind == 'text' and conv == 's':
+        return (layout + 's').encode('ascii') % value.partition(b'\0')[0], not types
+    if kind == 'text' and conv == '@':
         text = value.partition(b'\0')[0].decode('utf-8', 'replace')
         return (layout + 's') % text, not types
     if kind == 'data' and conv == 'P':
@@ -271,6 +284,13 @@ def _argument(kind, value, conv, modifier, types, layout):
         return hex(number), not types
     if conv == 'o' and '#' in layout:
         raise NotImplementedError('format-conversion')
+    if number == 0:
+        if conv in 'xX':
+            layout = layout.replace('#', '')
+        prefix, dot, digits = layout.partition('.')
+        if dot and not int(digits or 0):
+            sign = ('+' if '+' in prefix else ' ' if ' ' in prefix else '') if conv in 'di' else ''
+            return (prefix + 's') % sign, not types
     return (layout + conv) % number, not types
 
 
@@ -336,10 +356,10 @@ def _message(row, proc, kind, level, flags, address, body, resolve):
     if len(template) > MAX_TEXT:
         raise NotImplementedError('message-length')
     values, cut = _items(body[reader.pos:], kind == 3)
-    row['message'], plain = _render(template, values)
+    row['message'], plain, partial_text = _render(template, values)
     if plain:
         row['uninterpreted_annotations'] = list(dict.fromkeys(plain))
-    row['message_status'] = 'rendered-truncated' if cut else 'rendered'
+    row['message_status'] = 'rendered-truncated' if cut or partial_text else 'rendered'
 
 
 def _firehose(data, offset, processes, boot, resolve, wall_time):

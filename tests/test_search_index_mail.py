@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import sqlite3
+import struct
 import tempfile
 import unittest
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 from rapidtriage.artifacts.windows.search_index import WindowsSearchIndexProvider
+from rapidtriage.artifacts.windows.search_index.mail_items import mail_index_rows
 from rapidtriage.artifacts.windows.search_index.property_store import (
+    IndexItem,
+    IndexReadStatus,
     PackedTextError,
     decode_packed_text,
 )
@@ -17,6 +23,7 @@ from rapidtriage.core.filetime import datetime_to_filetime
 from tests.test_ese_default_and_record_containment import (
     ODD_MULTI_VALUE,
     PAGE_ROOT_LEAF_NEW_RECORD,
+    TAGFLD_MULTI_VALUES,
     catalog_with_tagged,
     image,
     page,
@@ -121,6 +128,127 @@ class PackedTextTests(unittest.TestCase):
 
 
 class SearchIndexMailTests(unittest.TestCase):
+    def test_missing_slots_in_author_and_delegate_lists_never_join_other_people(self) -> None:
+        for role in ("From", "Sender"):
+            for names, addresses in (
+                (["가", None, "다"], [None, "b@example.invalid", "c@example.invalid"]),
+                ("가\0\0다", "\0b@example.invalid\0c@example.invalid"),
+                ("가\0\0다".encode("utf-16-le"), "\0b@example.invalid\0c@example.invalid".encode("utf-16-le")),
+            ):
+                with self.subTest(role=role, names=names):
+                    props = {f"System_Message_{role}Name": names, f"System_Message_{role}Address": addresses}
+                    item = IndexItem(1, props, IndexReadStatus(), False, {"table": "mail"})
+                    rows, _ = mail_index_rows([item], {"source_path": "Windows.db"})
+                    self.assertEqual(rows[0].details[role.lower()], "가, b@example.invalid, 다 <c@example.invalid>")
+
+    def test_outlook_items_keep_their_own_source_even_when_the_url_repeats(self) -> None:
+        kinds = ["contact", "task", "note", "calendar", "Contact"] * 2
+        items = [
+            IndexItem(i, {"System_ItemUrl": f"{STORE}/A", "System_ItemName": f"entry {i}", "System_Kind": kind},
+                      IndexReadStatus(), False, {"table": "outlook", "work_id": i})
+            for i, kind in enumerate(kinds)
+        ]
+        rows, counts = mail_index_rows(items, {"source_path": "Windows.db"})
+        self.assertEqual(counts, {"mail_rows": 0, "attachment_rows": 0, "other_outlook_items": 10})
+        self.assertEqual([r.artifact_type for r in rows], ["windows-search-index-entry"] * 10)
+        for i, row in enumerate(rows):
+            self.assertEqual(row.details["title"], f"entry {i}")
+            self.assertEqual(row.details["source_locator"], {"table": "outlook", "work_id": i})
+
+    def test_indexed_attachment_keeps_its_own_fields_even_with_a_known_parent(self) -> None:
+        for n in range(10):
+            filename = f"계획 {n}.txt"
+            author = f"author{n}@example.invalid"
+            delegate = f"agent{n}@example.invalid"
+            values = mail(str(n), "Inbox", System_Message_FromAddress=author, System_Message_SenderAddress=delegate,
+                          System_Subject="parent", System_Message_AttachmentNames=f"{filename}\0{filename}\0")
+            part = mail(f"{n}/at=1:{filename}", "Inbox", System_Subject="part", System_Message_CcName="참조")
+            items = [IndexItem(i, props, IndexReadStatus(), False, {"table": "mail"}) for i, props in enumerate([values, part])]
+            with self.subTest(filename=filename):
+                rows, counts = mail_index_rows(items, {"source_path": "Windows.db"})
+                self.assertEqual(counts["attachment_rows"], 2)
+                message, stored, named = (r.details for r in rows)
+                self.assertEqual((message["from"], message["sender"]), (author, delegate))
+                self.assertEqual((stored["filename"], named["filename"]), (filename, filename))
+                self.assertEqual((stored["message_subject"], stored["attachment_subject"]), ("parent", "part"))
+                self.assertEqual(stored["attachment_cc"], "참조")
+                self.assertNotIn("attachment_subject", named)
+
+    def test_attachment_names_cancel_independent_rows_one_for_one(self) -> None:
+        for names, stored in [(0, 0), (1, 0), (0, 1), (1, 1), (2, 0), (2, 1), (1, 2)]:
+            with self.subTest(names=names, stored=stored):
+                url = f"{STORE}/Inbox/A"
+                props = {"System_ItemUrl": url, "System_Message_AttachmentNames": "\0".join(["t.txt"] * names).encode("utf-16-le")}
+                items = [IndexItem(1, props, IndexReadStatus(), False, {"table": "PropertyStore"})] + [
+                    IndexItem(i + 2, {"System_ItemUrl": f"{url}/at={i}:t.txt", "System_FileName": "t.txt", "System_Size": 41}, IndexReadStatus(), False, {"table": "PropertyStore"})
+                    for i in range(stored)
+                ]
+                records, counts = mail_index_rows(items, {"source_path": "Windows.db"})
+                self.assertEqual(counts["attachment_rows"], max(names, stored))
+                self.assertEqual([r.details["size"] for r in records[1:]], [41] * stored + [None] * max(0, names - stored))
+
+    def test_kind_identifies_a_contact_without_a_mapi_class(self) -> None:
+        cases = [("email", ""), ("communication", ""), ("", ""), ("email", "IPM.Note"), ("calendar", "IPM.Schedule.Meeting.Request"), ("contact", "")]
+        items = [IndexItem(n, {"System_ItemUrl": f"{STORE}/{n}", "System_Subject": str(n),
+                              "System_Kind": kind, "System_Message_MessageClass": cls}, IndexReadStatus(), False, {"table": "PropertyStore"})
+                 for n, (kind, cls) in enumerate(cases)]
+        rows, counts = mail_index_rows(items, {"source_path": "Windows.db"})
+        self.assertEqual([r.details["subject"] for r in rows if r.artifact_type == "email-message"], [str(n) for n in range(5)])
+        self.assertEqual(counts["other_outlook_items"], 1)
+
+    def test_only_a_matched_parent_supplies_attachment_message_fields(self) -> None:
+        items = [mail(str(n), "Inbox", System_Subject=str(n), System_Message_DateSent=SENT) for n in range(5)]
+        items.extend(mail(f"{n}/at=1:{n}.txt", "Inbox", System_Subject="own subject", System_Message_DateReceived=RECEIVED) for n in range(6))
+        rows, _, _ = collect("Windows.edb", index_image("SystemIndex_0A", "", "big", items))
+        attached = [r.details for r in rows if r.artifact_type == "email-attachment"]
+        self.assertEqual([(a["message_subject"], a["message_date"]) for a in attached[:5]], [(str(n), SENT.isoformat()) for n in range(5)])
+        self.assertEqual([a["attachment_subject"] for a in attached], ["own subject"] * 6)
+        orphan = attached[5]
+        self.assertEqual((orphan["message_subject"], orphan["message_date"]), ("", ""))
+        self.assertEqual((orphan["attachment_subject"], orphan["attachment_delivery_time"]), ("own subject", RECEIVED.isoformat()))
+
+    def test_received_only_index_time_is_not_a_send_event(self) -> None:
+        from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
+
+        items = [mail(str(n), "Inbox", System_Message_DateSent=SENT) for n in range(5)]
+        items.append(mail("received", "Inbox", System_Message_DateReceived=RECEIVED))
+        rows, _, _ = collect("Windows.edb", index_image("SystemIndex_0A", "", "big", items))
+        for row, kind in zip(rows, ["sent"] * 5 + ["received"], strict=True):
+            events = list(iter_artifact_detail_events("email-message", row.details))
+            self.assertEqual([(e["timestamp_kind"], e["timestamp"]) for e in events], [(kind, row.details["date"])])
+            if kind == "received":
+                self.assertFalse(row.details["sent_at"])
+
+    def test_address_slots_survive_missing_and_nul_terminated_ese_values(self) -> None:
+        values = {}
+        for role in ("From", "Sender", "To", "Cc", "Bcc"):
+            values[f"System_Message_{role}Name"] = ["Kim\0".encode("utf-16-le"), None, "Lee"]
+            values[f"System_Message_{role}Address"] = [None, "b@example.invalid", "l@example.invalid"]
+        item = IndexItem(1, values, IndexReadStatus(), False, {"table": "PropertyStore"})
+        records, _ = mail_index_rows([item], {"source_path": "Windows.edb"})
+        details = records[0].details
+        for key in ("from", "sender", "to", "cc", "bcc"):
+            with self.subTest(role=key):
+                self.assertEqual(details[key], "Kim, b@example.invalid, Lee <l@example.invalid>")
+        self.assertEqual(details["sender_smtp_address"], "b@example.invalid")
+        self.assertEqual(details["missing_property_positions"]["System_Message_ToName"], [2])
+
+    def test_from_and_sending_delegate_keep_their_own_addresses(self) -> None:
+        for props, expected in (
+            ({"FromName": "A"}, "A"),
+            ({"FromAddress": "a@example.invalid"}, "a@example.invalid"),
+            ({"FromName": "A", "FromAddress": "a@example.invalid"}, "A <a@example.invalid>"),
+            ({"SenderName": "B"}, "B"),
+            ({"SenderAddress": "b@example.invalid"}, "b@example.invalid"),
+            ({"FromName": "A", "SenderName": "B", "SenderAddress": "b@example.invalid"}, "A"),
+        ):
+            with self.subTest(props=props):
+                item = IndexItem(1, {f"System_Message_{k}": v for k, v in props.items()}, IndexReadStatus(), False, {"table": "PropertyStore"})
+                records, _ = mail_index_rows([item], {"source_path": "Windows.db"})
+                self.assertEqual(records[0].details["from"], expected)
+                if "FromName" in props and "SenderName" in props:
+                    self.assertEqual(records[0].details["sender"], "B <b@example.invalid>")
+
     def test_windows_7_index_gives_mails_attachments_and_says_what_it_left_out(self) -> None:
         inbox = mail(
             "A1", "받은 편지함", System_Subject="견적서 송부", System_Message_FromName="이영희",
@@ -195,6 +323,8 @@ class SearchIndexMailTests(unittest.TestCase):
             "System.Message.FromAddress": "park@example.net".encode("utf-16-le"),
             "System.Message.ToName": "김철수\0이영희".encode("utf-16-le"),
             "System.Message.ToAddress": "kim@example.com\0lee@example.com".encode("utf-16-le"),
+            "System.Message.CcName": "가\0\0다".encode("utf-16-le"),
+            "System.Message.CcAddress": "\0b@example.invalid\0c@example.invalid".encode("utf-16-le"),
             "System.Message.DateSent": datetime_to_filetime(SENT).to_bytes(8, "little"),
             "System.Message.DateReceived": datetime_to_filetime(RECEIVED),
             "System.Search.AutoSummary": "첨부를 확인해 주세요",
@@ -225,9 +355,69 @@ class SearchIndexMailTests(unittest.TestCase):
         details = rows[0].details
         self.assertEqual((details["subject"], details["from"]), ("회의 자료", "박민수 <park@example.net>"))
         self.assertEqual(details["to"], "김철수 <kim@example.com>, 이영희 <lee@example.com>")
+        self.assertEqual(details["cc"], "가, b@example.invalid, 다 <c@example.invalid>")
         self.assertEqual((details["submit_time"], details["delivery_time"]), ("2024-05-02T01:30:05.250000+00:00", "2024-05-02T01:30:09+00:00"))
         self.assertEqual((details["body_excerpt"], details["index_item_id"]), ("첨부를 확인해 주세요", 7))
         self.assertEqual((summary["status"], summary["indexed_items"]), ("read", 2))
+
+    def test_attachment_parent_must_be_unique_in_its_own_table(self) -> None:
+        url = f"{STORE}/Inbox/A"
+        def item(table, number, address, deleted=False, **fields):
+            return IndexItem(number, {"System_ItemUrl": address, **fields}, IndexReadStatus(), False,
+                             {"table": table, "work_id": number}, record_deleted=deleted)
+
+        old = item("one", 1, url, System_Subject="old")
+        new = item("two", 1, url, System_Subject="new")
+        attachment = item("two", 2, url + "/at=1:plan.txt", System_Size=37)
+        def attached(items):
+            rows, _ = mail_index_rows(items, {"source_path": "Windows.db"})
+            return next(row.details for row in rows if row.artifact_type == "email-attachment")
+
+        linked = attached([old, new, attachment])
+        self.assertEqual((linked["message_subject"], linked["size"]), ("new", 37))
+        updated = attached([item("two", 1, url, deleted=True, System_Subject="before the update"), new, attachment])
+        self.assertEqual(updated["message_subject"], "new")
+        unresolved = attached([old, new, attachment, item("two", 3, url, System_Subject="other")])
+        self.assertEqual((unresolved["message_subject"], unresolved["source_locator"]), ("", attachment.locator))
+        self.assertEqual(unresolved["parent_candidates"], [new.locator, {"table": "two", "work_id": 3}])
+
+    def test_missing_multivalue_instance_keeps_readable_attachment_names(self) -> None:
+        name = "System_Message_AttachmentNames"
+        make_record = record
+        for n in range(1, 7):
+            filename = f"plan{n}.txt"
+            text = filename.encode("utf-16-le")
+            raw = struct.pack("<HH", 4, (4 + len(text)) | 0x8000) + text + struct.pack("<I", 77)
+
+            def tagged_record(last, fixed, var, tagged, raw=raw):
+                return make_record(last, fixed, var, [(c, TAGFLD_MULTI_VALUES, raw) if c == TAGGED[name][0] else (c, f, v) for c, f, v in tagged])
+
+            with self.subTest(n=n), mock.patch(__name__ + ".record", tagged_record) if n == 6 else nullcontext():
+                data = index_image("SystemIndex_0A", "", "big", [mail("A", "Inbox", System_Message_AttachmentNames=filename)])
+                rows, summary, _ = collect("Windows.edb", data)
+                self.assertEqual([r.details["filename"] for r in rows if r.artifact_type == "email-attachment"], [filename])
+                if n == 6:
+                    self.assertEqual(rows[0].details["missing_property_positions"][name], [2])
+                    self.assertEqual(summary["unreadable_values"][name], 1)
+
+    def test_invalid_property_name_keeps_other_indexed_messages(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, sqlite3.connect(Path(tmp) / "Windows.db") as db:
+            db.executescript("""
+                CREATE TABLE SystemIndex_1_PropertyStore_Metadata(Id INTEGER, Name TEXT);
+                CREATE TABLE SystemIndex_1_PropertyStore(WorkId INTEGER, ColumnId INTEGER, Value TEXT);
+                INSERT INTO SystemIndex_1_PropertyStore_Metadata VALUES(1,'System.Kind'),(2,'System.Subject');
+            """)
+            names = [f"message {n}" for n in range(5)]
+            for i, subject in enumerate(names):
+                db.executemany("INSERT INTO SystemIndex_1_PropertyStore VALUES(?,?,?)", [(i, 1, "email"), (i, 2, subject)])
+            for damaged in (False, True):
+                if damaged:
+                    db.execute("INSERT INTO SystemIndex_1_PropertyStore_Metadata VALUES(3,NULL)")
+                db.commit()
+                rows, summary, _ = collect("Windows.db", (Path(tmp) / "Windows.db").read_bytes())
+                self.assertEqual([r.details["subject"] for r in rows], names)
+                if damaged:
+                    self.assertIn("3", str(summary["unreadable_values"]))
 
     def test_the_inventory_claims_decoded_rows_only_when_the_items_were_read(self) -> None:
         item = mail("A1", "받은 편지함", System_Subject="견적서", System_Message_DateSent=SENT)

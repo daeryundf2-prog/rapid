@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections.abc import Mapping, Sequence
 
 from ....core.evidence_json import decimal_number
@@ -41,7 +42,9 @@ AMCACHE_PARTIAL_SHA1_NOTE = "파일 앞 31,457,280바이트의 SHA-1입니다. �
 
 def amcache_file_id_sha1(file_id: str) -> str:
     """SHA-1 of a ``FileId`` (``0000`` + 40 hexadecimal digits, or the bare digits)."""
-    if len(file_id) == 44 and file_id.startswith("0000"):
+    if not re.fullmatch(r"(?:0000)?[0-9A-Fa-f]{40}", file_id):
+        return ""
+    if len(file_id) == 44:
         return file_id[4:].lower()
     return file_id.lower() if len(file_id) == 40 else ""
 
@@ -82,6 +85,7 @@ def amcache_legacy_file_times(row: Mapping[str, object]) -> dict[str, str]:
     if row.get("section") != "File":
         return {}
     values = row.get("values") if isinstance(row.get("values"), Mapping) else {}
+    values = {key: value for key, value in values.items() if key not in row.get("invalid_qwords", [])}
     return {
         "file_modified_at": filetime_to_iso_ticks(values.get("11")),  # type: ignore[union-attr]
         "file_created_at": filetime_to_iso_ticks(values.get("12")),  # type: ignore[union-attr]
@@ -120,7 +124,11 @@ def amcache_inventory_fields(section: str, key_name: str, values: Mapping[str, s
     """Section-specific named fields plus labelled secondary timestamps for an extended inventory row."""
 
     def get(name: str) -> str:
-        return str(values.get(name) or "")
+        value = values.get(name)
+        return "" if value is None else str(value)
+
+    def flag(name: str) -> bool | None:
+        return {"0": False, "1": True}.get(get(name))
 
     if section == "InventoryDriverBinary":
         link_seconds = decimal_number(get("DriverTimeStamp")) or 0
@@ -136,10 +144,10 @@ def amcache_inventory_fields(section: str, key_name: str, values: Mapping[str, s
             "product_version": get("ProductVersion"),
             "service": get("Service"),
             "inf": get("Inf"),
-            "driver_signed": get("DriverSigned") == "1",
-            "driver_in_box": get("DriverInBox") == "1",
-            "driver_is_kernel_mode": get("DriverIsKernelMode") == "1",
-            "sha1": get("DriverId")[4:].lower() if len(get("DriverId")) == 44 else "",
+            "driver_signed": flag("DriverSigned"),
+            "driver_in_box": flag("DriverInBox"),
+            "driver_is_kernel_mode": flag("DriverIsKernelMode"),
+            "sha1": amcache_file_id_sha1(get("DriverId")),
             "driver_last_write_time": amcache_us_datetime_iso(get("DriverLastWriteTime")),
             "driver_link_time": link_time,
         }
@@ -152,7 +160,7 @@ def amcache_inventory_fields(section: str, key_name: str, values: Mapping[str, s
             "driver_date": get("Date"),
             "device_class": get("Class"),
             "hardware_ids": get("Hwids"),
-            "is_active": get("IsActive") == "1",
+            "is_active": flag("IsActive"),
         }
     if section == "InventoryDevicePnp":
         return {
@@ -180,7 +188,7 @@ def amcache_inventory_fields(section: str, key_name: str, values: Mapping[str, s
             "manufacturer": get("Manufacturer"),
             "primary_category": get("PrimaryCategory"),
             "categories": get("Categories"),
-            "is_connected": get("IsConnected") == "1",
+            "is_connected": flag("IsConnected"),
         }
     if section == "InventoryApplicationShortcut":
         return {
@@ -266,6 +274,7 @@ def decode_amcache_schema_rows_native(hive: object) -> tuple[list[dict[str, obje
         allocation = amcache_entry_cell_allocation(hive, ancestors, entry, native_values)
         return {
             "section": section,
+            "invalid_qwords": [str(v.name) for v in native_values if v.value_type == 11 and v.data_size != 8],
             "key_name": key_name,
             "cell_offset": 4096 + int(entry.offset or 0),  # type: ignore[attr-defined]
             "last_written_at": entry.last_written_at,  # type: ignore[attr-defined]

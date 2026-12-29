@@ -15,6 +15,7 @@ from dataclasses import field as dataclass_field
 from pathlib import Path
 
 from ...core.artifact_profiles import payload_record_count
+from ...core.artifact_profiles.output_rows import matches_saved_record
 from ...core.eventlog_channels import GROUP_LABELS, ChannelFilter
 from .json_rows import Revision, file_revision, open_file_revision
 from .jsonl_records import (
@@ -306,7 +307,7 @@ class KindMatches:
             for position in window:
                 handle.seek(self.offsets[position])
                 row = parse_record_line(handle.readline().strip(), path=records_path, line_number=0)
-                if row is None:
+                if row is None or not matches_saved_record({"records_path": records_path}, self.records[position], row):
                     return None
                 rows.append(expand_row(row, self.profiles))
         return rows
@@ -353,7 +354,7 @@ def _open_native_filter_scan(
     for name, profile in (profiles or {}).items():
         if not isinstance(name, str) or not isinstance(profile, Mapping):
             continue
-        # A wrong index on *any* coded column raises in expand_row, even for path misses.
+        # WHY: a code outside the scanner's list stays as the artifact's own number: ``expand_profile`` keeps it.
         codes = profile.get("codes")
         lengths = {k: len(v) for k, v in codes.items() if isinstance(v, list)} if isinstance(codes, Mapping) else {}
         specs[name] = (lengths, False)
@@ -560,18 +561,18 @@ def annotate_page_counts(page: dict[str, object], payload: Mapping[str, object],
 def parse_cross_kind_after(token: str | None) -> tuple[str, int, int] | None:
     """``<kind>:<record_index>:<matched>`` continuation token -> parts (``None`` when absent).
 
-    Behind it, ``+<rows>`` counts the rows earlier pages could not read and ``~<rows>`` those they left
-    undecided (:func:`_carried_count`)."""
+    Behind it, ``+<rows>`` counts the rows earlier pages could not read, ``~<rows>`` those they left
+    undecided and ``!<rows>`` the matches of the first ``offset`` still to skip (:func:`_carried_count`)."""
     if not token:
         return None
-    parts = re.split(r"[+~]", token, maxsplit=1)[0].rsplit(":", 2)
+    parts = re.split(r"[+~!]", token, maxsplit=1)[0].rsplit(":", 2)
     if len(parts) != 3 or not parts[0] or not parts[1].isdigit() or not parts[2].isdigit():
         raise ValueError("after 값은 <kind>:<record_index>:<matched> 형식(숫자는 0 이상 정수)이어야 합니다")
     return parts[0], int(parts[1]), int(parts[2])
 
 
 def _carried_count(token: str | None, mark: str) -> int:
-    found = re.search(rf"{re.escape(mark)}([0-9]+)(?=[+~]|$)", token or "")
+    found = re.search(rf"{re.escape(mark)}([0-9]+)(?=[+~!]|$)", token or "")
     return int(found.group(1)) if found else 0
 
 
@@ -626,7 +627,9 @@ def filter_across_kinds(
         if resume[0] not in kinds:
             raise ValueError(f"after 값이 이 요청에 없는 종류를 가리킵니다: {resume[0]}")
         start_pos, start_index, matched = kinds.index(resume[0]), resume[1] + 1, resume[2]
-        skip_until = matched
+        # WHY: a page that stopped at the scan cap inside the offset has matches left to skip; the token says how many, as the
+        # offset sent with it counts rows shown so far and would drop rows after a short page.
+        skip_until = matched + _carried_count(after, "!")
     base = skip_until
     rows_by_kind: dict[str, list[object]] = {kind: [] for kind in kinds}
     order: list[list[object]] = []
@@ -676,11 +679,13 @@ def filter_across_kinds(
             break
         unread_kinds[kind] = max(0, recorded_from(first) - (scanned - scanned_before))
     unreadable = unread_before + sum(unread_kinds.values())
-    # WHY: the next page goes on behind the last evidence row; it counts the rest of that kind itself.
-    passed = unreadable - unread_kinds.get(last[0] if last is not None else "", 0) + skipped
+    # WHY: the next page goes on behind the last evidence row; it counts the rest of that kind and the kinds behind it itself.
+    behind = kinds[: kinds.index(last[0])] if last is not None else kinds
+    passed = unread_before + sum(unread_kinds.get(kind, 0) for kind in behind) + skipped
     next_after = None
     if not exhausted and last is not None:
-        next_after = f"{last[0]}:{last[1]}:{matched}{f'+{passed}' if passed else ''}{f'~{undecided}' if undecided else ''}"
+        marks = (("+", passed), ("~", undecided), ("!", max(0, skip_until - matched)))
+        next_after = f"{last[0]}:{last[1]}:{matched}" + "".join(f"{mark}{rows}" for mark, rows in marks if rows)
     if not exhausted and last is None and resume is not None:
         next_after = after
     record_count = sum(payload_record_count(payload) for _kind, payload, _path in sources)

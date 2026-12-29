@@ -2,9 +2,19 @@
 
 from __future__ import annotations
 
+import tempfile
 from pathlib import Path
 
 from ..artifact_store import sha256_file as file_sha256
+
+
+def fresh_directory(path: Path) -> Path:
+    """Keep the original first-run layout, never reuse or clear an existing directory."""
+    try:
+        path.mkdir(parents=True)
+    except FileExistsError:
+        return Path(tempfile.mkdtemp(prefix=path.name + "-", dir=path.parent))
+    return path
 
 
 def path_is_relative_to(path: Path, base: Path) -> bool:
@@ -27,7 +37,7 @@ def missing_safe_copy(database_path: Path) -> dict[str, object]:
         "copied_count": 0,
         "source_stable": None,
         "database_copied": False,
-        "wal_copied": database_path.with_name(database_path.name + "-wal").is_file(),
+        "wal_copied": False,
         "sidecars": [],
         "purpose": "No output directory was supplied, so no working copy was created.",
     }

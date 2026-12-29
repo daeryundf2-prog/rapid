@@ -42,8 +42,9 @@ def looks_like_android_package(value: str) -> bool:
     return "." in value and all(part and part.replace("_", "").isalnum() for part in value.split("."))
 
 
-def build_android_app_data_profile(path: Path, package: str, category: str) -> dict[str, object]:
-    lowered = str(path).lower()
+def build_android_app_data_profile(path: Path, package: str, category: str, *, relative: Path | None = None) -> dict[str, object]:
+    relative = relative or path
+    lowered = str(relative).lower()
     candidate_family = "other"
     if any(
         token in lowered for token in ("sms", "message", "chat", "conversation", "whatsapp", "kakao", "telegram")
@@ -63,17 +64,17 @@ def build_android_app_data_profile(path: Path, package: str, category: str) -> d
         "values_redacted": True,
         "read_policy": "schema-and-counts-only",
     }
-    artifact_family_matrix = build_android_artifact_family_matrix(path, sqlite_inventory)
+    artifact_family_matrix = build_android_artifact_family_matrix(relative, sqlite_inventory)
     return {
         "profile_version": "android-app-data-profile-v1",
         "package": package,
-        "relative_path_hint": "/".join(path.parts[-6:]),
+        "relative_path_hint": "/".join(relative.parts[-6:]),
         "data_category": category,
         "candidate_store_family": candidate_family,
         "sqlite_header_present": sqlite_header,
         "sqlite_schema_inventory": sqlite_inventory,
         "artifact_family_matrix": artifact_family_matrix,
-        "source_layout_profile": build_android_source_layout_profile(path, package),
+        "source_layout_profile": build_android_source_layout_profile(relative, package),
         "payload_decode_status": "not-decoded",
         "secret_extraction_status": "not-performed",
         "deleted_record_recovery_status": "not-validated",
@@ -227,7 +228,7 @@ def android_app_data_category(path: Path) -> str:
         return "database"
     if any(token in lowered for token in ("shared_prefs", ".xml", ".json", ".plist")):
         return "configuration"
-    if any(token in lowered for token in ("cache", "tmp")):
+    if any(part.casefold() in {"tmp", "caches"} or part.casefold().endswith("cache") for part in path.parts[:-1]):
         return "cache"
     if any(token in lowered for token in ("media", "image", "video", "audio", ".jpg", ".png", ".mp4", ".m4a")):
         return "media"

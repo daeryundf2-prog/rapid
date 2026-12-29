@@ -27,6 +27,11 @@ def archive(name: str, *, mtime: str = "2024-05-01T09:00:00+00:00", fmt: str = "
     return {"kind": "generic-documents", "row": {"artifact_type": "archive-file-inventory", "path": path, "details": details}}
 
 
+def listed(name: str, fs_modified_at: str) -> dict[str, object]:
+    """The archive in the file listing: the only place the evidence's own time of the file is in."""
+    return {"files": "inventory", "row": {"path": rf"{DESKTOP}\{name}", "name": name, "fs_modified_at": fs_modified_at}}
+
+
 def mismatch(path: str, extension: str, kind: str, *, basis: str = "magic", entropy: float = 7.2, size: int = 65536) -> dict[str, object]:
     details = {
         "parser": "windows-file-signature-mismatch",
@@ -73,8 +78,9 @@ CASES = {
                 archive("q2-data.zip", encrypted=3),
                 shortcut(r"E:\q2-data.zip", "removable"),
                 # Encrypted 7z written two hours before a USB stick arrived.
-                archive("handover.7z", fmt="7z", encrypted=1, mtime="2024-05-01T09:00:00+00:00"),
+                archive("handover.7z", fmt="7z", encrypted=1, mtime="2026-01-01T00:00:00+00:00"),
                 usb_device("2024-05-01T11:00:00+00:00"),
+                listed("handover.7z", "2024-05-01T09:00:00+00:00"),
             ],
             "flagged": [0, 2],
         },
@@ -86,6 +92,9 @@ CASES = {
                 archive("brochure.zip"),
                 shortcut(r"E:\brochure.zip", "removable"),
                 usb_device("2024-05-04T09:00:00+00:00"),
+                listed("payroll.zip", "2024-05-01T09:00:00+00:00"),
+                # WHY: only the copy was written just before the stick arrived; no timestamp of the evidence says when.
+                archive("copied.zip", encrypted=2, mtime="2024-05-04T08:00:00+00:00"),
             ],
             "flagged": [],
         },
@@ -162,12 +171,13 @@ CASES = {
             "rows": [
                 archive(
                     "evidence.zip",
-                    mtime="2023-03-10T12:00:00+00:00",
+                    mtime="2026-01-01T00:00:00+00:00",
                     sample_entries=[
                         {"name": "a.txt", "last_modified": "2023-03-09T18:00:00", "timezone": "local-unknown"},
                         {"name": "b.xlsx", "last_modified": "2024-06-01T09:00:00", "timezone": "local-unknown"},
                     ],
-                )
+                ),
+                listed("evidence.zip", "2023-03-10T12:00:00+00:00"),
             ],
             "flagged": [0],
         },
@@ -178,7 +188,9 @@ CASES = {
                     "evidence.zip",
                     mtime="2023-03-10T03:00:00+00:00",
                     sample_entries=[{"name": "a.txt", "last_modified": "2023-03-10T12:00:00", "timezone": "local-unknown"}],
-                )
+                ),
+                listed("evidence.zip", "2023-03-10T03:00:00+00:00"),
+                archive("copy.zip", mtime="2020-01-01T00:00:00+00:00", sample_entries=[{"name": "a.txt", "last_modified": "2023-03-10T12:00:00"}]),
             ],
             "flagged": [],
         },

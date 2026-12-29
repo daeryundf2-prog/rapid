@@ -19,6 +19,7 @@ except ModuleNotFoundError:  # pragma: no cover - optional dependency
 
 from rapidtriage.artifacts.windows.registry import NativeRegistryHive
 from rapidtriage.core.jobs import RunJobStore
+from tests.registry_hive_gen import GenKey, GenValue, RegfBuilder, utf16z
 from tests.test_parser_quality_registry import (
     REG_DWORD,
     REG_MULTI_SZ,
@@ -62,7 +63,7 @@ def key_tree_rows(hive_bytes: bytes, hive_path: str, mount: str) -> list[dict[st
                     "subkey_count": key.subkey_count,
                     "value_count": key.value_count,
                     "value_names": [str(value.name) for value in hive.values(key)],
-                    "cell_offset": key.offset,
+                    "cell_offset": 0x1000 + key.offset,
                 },
             }
         )
@@ -76,6 +77,29 @@ def file_row(root: Path, relative: str, size: int, **extra: object) -> dict[str,
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for explorer API tests")
 class ExplorersApiTests(unittest.TestCase):
+    def test_value_lookup_uses_the_selected_cell_not_one_bin_later(self) -> None:
+        def leaf(name: str, text: str, pad: int = 0) -> GenKey:
+            values = [GenValue("Marker", 1, utf16z(text))]
+            if pad:
+                values.append(GenValue("Pad", 3, b"p" * pad))
+            return GenKey(name, values=values)
+
+        root = leaf("ROOT", "ROOT", 3789)
+        root.children.append(leaf("Child", "CHILD"))
+        nested = GenKey("ROOT", children=[GenKey("A", children=[leaf("Parameters", "A", 3728)]),
+                                          GenKey("B" * 25, children=[leaf("Parameters", "B")])])
+        for tree, relative, expected in ((root, "", "ROOT"), (nested, r"\A\Parameters", "A")):
+            blob = RegfBuilder().build(tree)
+            self.hive_path.write_bytes(blob)
+            mount = r"HKLM\SYSTEM"
+            rows = key_tree_rows(blob, str(self.hive_path), mount)
+            index = registry_tree.build_registry_index(("r",), [(registry_tree.REGISTRY_KIND, {"artifacts": rows}, Path("test.json"))])
+            info, = index.hives.values()
+            node = registry_tree.require_key(index, info, mount + relative)
+            values, _, problem = registry_tree.read_key_values(index, info, node, self.hive_path, limit=10)
+            self.assertIsNone(problem)
+            self.assertEqual([v["decoded"] for v in values if v["name"] == "Marker"], [expected])
+
     def setUp(self) -> None:
         fs_tree.clear_fs_index_cache()
         registry_tree.clear_registry_index_cache()
@@ -348,6 +372,73 @@ class ExplorersApiTests(unittest.TestCase):
         self.assertEqual(decoded["(기본값)"], "mnmsrvc")
         multi = self.get("/registry-values", hive=hive["id"], key=r"HKLM\SYSTEM\ControlSet001\Services\Tcpip")
         self.assertEqual((multi["values"][0]["decoded_kind"], multi["values"][0]["decoded"]), ("list", ["a", "b"]))
+
+    def test_registry_siblings_with_trailing_space_keep_their_own_values(self) -> None:
+        root = Key("ROOT")
+        for n, label in enumerate(("Lab", "Lab ")):
+            root.path(label).value("Marker", REG_DWORD, n.to_bytes(4, "little"))
+        data = HiveWriter().build(root)
+        self.hive_path.write_bytes(data)
+        rows = key_tree_rows(data, str(self.hive_path), r"HKLM\SYSTEM")
+        (self.run_dir / "registry.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        hive_id = self.hive()["id"]
+        for n, label in enumerate(("Lab", "Lab ")):
+            path = "HKLM\\SYSTEM\\" + label
+            result = self.get("/registry-values", hive=hive_id, key=path)
+            self.assertEqual((result["key"]["key_path"], result["values"][0]["decoded"]), (path, n))
+
+    def test_registry_value_distinguishes_empty_missing_and_partial_bytes(self) -> None:
+        hive = NativeRegistryHive.from_bytes(self.hive_bytes)
+        current = hive.value(hive.open_key("Select"), "Current")
+        vk = 4096 + 4 + current.offset
+        hive_id = self.hive()["id"]
+        for size_word, expected, raw in ((0, "empty", ""), (8, "unavailable", ""), (0x80000008, "partial", "01 00 00 00")):
+            data = bytearray(self.hive_bytes)
+            data[vk + 4:vk + 8] = size_word.to_bytes(4, "little")
+            self.hive_path.write_bytes(data)
+            result = self.get("/registry-values", hive=hive_id, key=r"HKLM\SYSTEM\Select")
+            v, good = result["values"]
+            self.assertEqual((v["decoded_kind"], v["decoded"], v["data_hex"]), (expected, None, raw))
+            self.assertEqual(v["data_truncated"], expected != "empty")
+            self.assertEqual((good["name"], good["decoded"]), ("LastKnownGood", 2))
+
+    def test_unreadable_value_list_is_not_an_empty_key(self) -> None:
+        hive_id = self.hive()["id"]
+        key_path = r"HKLM\SYSTEM\Select"
+        hive = NativeRegistryHive.from_bytes(self.hive_bytes)
+        key = hive.open_key("Select")
+        for missing in (1, 2):
+            data = bytearray(self.hive_bytes)
+            for index in range(missing):
+                offset = 4096 + key.value_list_offset + 4 + index * 4
+                data[offset:offset + 4] = b"\xff" * 4
+            self.hive_path.write_bytes(data)
+            result = self.get("/registry-values", hive=hive_id, key=key_path)
+            self.assertEqual((result["values_status"], result["value_total"]), ("partial", 2))
+            self.assertEqual([(v["name"], v["decoded"]) for v in result["values"] if v["decoded"] is not None],
+                             [("LastKnownGood", 2)] if missing == 1 else [])
+            self.assertIn(f"{2 - missing}개", result["reason"])
+
+    def test_damaged_key_counts_keep_the_tree_and_readable_values(self) -> None:
+        key = NativeRegistryHive.from_bytes(self.hive_bytes).open_key("Select")
+        data = bytearray(self.hive_bytes)
+        nk = 4096 + 4 + key.offset
+        data[nk + 0x24:nk + 0x28] = b"\xff" * 4
+        self.hive_path.write_bytes(data)
+        rows = key_tree_rows(bytes(data), str(self.hive_path), r"HKLM\SYSTEM")
+        (self.run_dir / "registry.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        result = self.get("/registry-values", hive=self.hive()["id"], key=r"HKLM\SYSTEM\Select")
+        self.assertEqual((result["values_status"], result["value_total"]), ("partial", 0xFFFFFFFF))
+        self.assertEqual([(v["name"], v["decoded"]) for v in result["values"]], [("Current", 1), ("LastKnownGood", 2)])
+
+    def test_missing_hive_preserves_the_declared_count_even_without_names(self) -> None:
+        rows = key_tree_rows(self.hive_bytes, str(self.hive_path), r"HKLM\SYSTEM")
+        for row in rows:
+            row["details"]["value_names"] = []
+        (self.run_dir / "registry.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        self.hive_path.unlink()
+        result = self.get("/registry-values", hive=self.hive()["id"], key=r"HKLM\SYSTEM\Select")
+        self.assertEqual((result["values_status"], result["value_total"], result["values"]), ("names-only", 2, []))
 
     def test_registry_values_fall_back_to_names_without_the_hive_file(self) -> None:
         hive = self.hive()

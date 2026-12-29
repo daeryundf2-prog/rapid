@@ -51,6 +51,16 @@ review: {
 [k: string]: unknown | undefined
 }
 reference: {
+file_verification?: {
+status: ("matched" | "changed" | "unknown")
+recorded_size?: (number | null)
+modified_differs?: boolean
+algorithm?: ("sha256" | "sha1" | "md5")
+recorded_by?: ("run" | "review")
+reviewed?: string
+current?: (string | null)
+[k: string]: unknown | undefined
+}
 [k: string]: unknown | undefined
 }
 snapshot?: {
@@ -75,6 +85,10 @@ original_modified_at_timezone?: string
 deleted_file?: {
 original_path: (string | null)
 limits: string[]
+}
+incomplete_copy?: {
+original_size: (number | null)
+reason: string
 }
 hash_source: string
 /**

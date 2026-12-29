@@ -10,6 +10,8 @@ generated_at: string
 summary: {
 plan_status?: ("skipped" | "cancelled" | "partial")
 unread_document_count?: number
+candidate_limit?: number
+candidate_listing_reason?: ("limit" | "cancelled")
 candidate_listing_complete?: false
 plan_reason?: string
 candidate_count: number
@@ -85,10 +87,11 @@ details: {
 }[]
 }
 candidates: {
+zip_index?: number
 name_invalid_unicode?: true
 path: string
 kind: string
-size: number
+size: (number | null)
 modified_at: string
 text_status?: (string | null)
 extraction_method?: (string | null)
@@ -97,6 +100,7 @@ encrypted?: boolean
 text_reason?: (string | null)
 matched?: boolean
 matched_keywords?: unknown[]
+text_warnings?: string[]
 modified_at_origin?: (string | null)
 title?: string
 item_kind?: string
@@ -106,6 +110,7 @@ attachments_indexed?: string[]
 }[]
 results: {
 name_invalid_unicode?: true
+candidate_index?: number
 noise_hint?: string
 title?: string
 item_kind?: string
@@ -113,7 +118,7 @@ path: string
 kind: string
 matched_keywords: string[]
 preview: string
-size: number
+size: (number | null)
 matched_rules?: string[]
 ioc_hits?: {
 rule_id: string

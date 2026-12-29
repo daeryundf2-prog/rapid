@@ -76,6 +76,7 @@ class PlatformActivityIntegrationTests(unittest.TestCase):
 
             schema = Draft202012Validator(load_schema("artifacts.schema.json"))
             paths = []
+            # WHY: the diagnostic itself names the cut evidence file. A second row would count the same loss twice.
             for kind, count in (("macos-knowledgec", 1), ("linux-journald", 2)):
                 inline = output / f"{kind}.json"
                 self.assertEqual(main(["artifacts", str(evidence), "--kind", kind, "--output", str(inline)]), 0)
@@ -83,6 +84,15 @@ class PlatformActivityIntegrationTests(unittest.TestCase):
                 schema.validate(payload)
                 self.assertEqual(payload["summary"]["artifact_count"], count)
                 self.assertEqual(payload["summary"]["artifact_record_contract_valid_count"], count)
+                if kind == "linux-journald":
+                    diagnostic, = [row for row in payload["artifacts"] if row["artifact_type"] == "linux-journald-diagnostic"]
+                    self.assertEqual(Path(diagnostic["path"]).name, "system.journal~")
+                    details = diagnostic["details"]
+                    self.assertEqual(details["reason"], "truncated-read")
+                    self.assertEqual(details["reason_code"], "source-cut")
+                    self.assertEqual(details["collection_status"], "unreadable-partial")
+                    self.assertTrue(details["parser_error"])
+                    self.assertIn("system.journal~", details["reason_ko"])
                 streamed = run_artifact_collection(evidence, kind=kind, records_path=output / f"{kind}.jsonl")
                 schema.validate(streamed)
                 path = output / f"run-{kind}.json"

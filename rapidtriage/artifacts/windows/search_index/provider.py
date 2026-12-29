@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ....core.unread_evidence import note_damaged_start
 from ..._coverage import unread_page_rows
+from ..._export_columns import export_fields
 from ..._export_rows import ExportRows
+from ..._export_tables import TABLE_SUFFIXES
 from ..._shared import SNAPSHOT_MEMORY_LIMIT, hashed_source_or_refusal, mapping_field
 from ..._walk import iter_evidence_paths
 from ..system import build_activity_style_row_records
@@ -39,15 +41,19 @@ class WindowsSearchIndexProvider:
     description = "Windows Search index: files, mail copies, EDB inventory and CSV/JSON export imports"
     target_platform = "windows"
 
-    def __init__(self) -> None:
+    def __init__(self, *, verified_volumes: Mapping[Path, str] | None = None) -> None:
+        """Only the caller can attest to a complete volume copy and its original drive letter."""
+        self._verified_volumes = dict(verified_volumes or {})
         self.collection_notes: list[str] = []
 
     def supported(self) -> bool:
         return True
 
-    def _index_rows(self, path: Path, inventory: ArtifactRecord) -> list[ArtifactRecord]:
+    def _index_rows(self, path: Path, inventory: ArtifactRecord, root: Path) -> list[ArtifactRecord]:
         """Rows of one index: its decoded items, or string candidates when its table cannot be decoded."""
-        records, summary = search_index_rows(path, mapping_field(inventory.details, "source_hashes"))
+        records, summary = search_index_rows(
+            path, mapping_field(inventory.details, "source_hashes"), root, verified_volumes=self._verified_volumes
+        )
         inventory.details["index_read"] = summary
         from_edb = inventory.artifact_type != "windows-search-db"
         self.collection_notes.extend(search_index_notes(path, summary))
@@ -72,14 +78,14 @@ class WindowsSearchIndexProvider:
         if edb_path.is_file():
             inventory = build_edb_inventory_record(edb_path)
             records.append(inventory)
-            records.extend(self._index_rows(edb_path, inventory))
+            records.extend(self._index_rows(edb_path, inventory, root))
             seen.add(edb_path.resolve())
 
         db_path = root.joinpath(*SEARCH_DB_PATH)
         if db_path.is_file():
             inventory = build_windows_db_inventory_record(db_path, root=root)
             records.append(inventory)
-            records.extend(self._index_rows(db_path, inventory))
+            records.extend(self._index_rows(db_path, inventory, root))
             seen.add(db_path.resolve())
 
         for path in sorted(iter_search_index_candidates(root), key=lambda item: str(item).lower()):
@@ -92,13 +98,13 @@ class WindowsSearchIndexProvider:
             if path.name.lower() == "windows.edb":
                 inventory = build_edb_inventory_record(path)
                 records.append(inventory)
-                records.extend(self._index_rows(path, inventory))
+                records.extend(self._index_rows(path, inventory, root))
                 seen.add(resolved)
                 continue
             if path.name.lower() == "windows.db":
                 inventory = build_windows_db_inventory_record(path, root=root)
                 records.append(inventory)
-                records.extend(self._index_rows(path, inventory))
+                records.extend(self._index_rows(path, inventory, root))
                 seen.add(resolved)
                 continue
             if path.suffix.lower() not in SUPPORTED_EXPORT_SUFFIXES or not any(hint in lowered for hint in EXPORT_HINTS):
@@ -112,6 +118,8 @@ class WindowsSearchIndexProvider:
             with snapshot:
                 rows = ExportRows(snapshot.open(), path.suffix)
                 for index, row in enumerate(rows):
+                    if path.suffix.lower() in TABLE_SUFFIXES and not export_fields(row, "search").keys() & {"filepath", "filename", "path", "url", "itempath", "systemitempathdisplay"}:
+                        continue
                     records.append(build_search_index_entry(path, row, index, snapshot.hashes, rows.encoding))
                 error = rows.error_record(self.name, path)
                 if error is not None:

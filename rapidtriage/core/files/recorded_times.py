@@ -39,7 +39,7 @@ from .candidates import (
 )
 from .extraction_records import ExtractionRecords
 
-FILE_TIME_PARSER_VERSION = "recorded-file-times-v1"
+FILE_TIME_PARSER_VERSION = "recorded-file-times-v2"
 """Named by every reader of this module, so ``--resume`` does not keep rows with the time of the extracted copy."""
 NOT_IN_IMAGE_KO = "이미지에서 확인하지 못함"
 _MICROSECOND = dt.timedelta(microseconds=1)

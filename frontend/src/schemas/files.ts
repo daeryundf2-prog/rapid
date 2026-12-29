@@ -57,6 +57,7 @@ source_file_mtime_range?: {
 [k: string]: unknown | undefined
 }
 excluded_file_count?: number
+unread_paths?: string[]
 exclusion_reason_counts?: {
 [k: string]: unknown | undefined
 }
@@ -107,6 +108,9 @@ inventory_note?: (string | null)
 }
 candidates: {
 name_invalid_unicode?: true
+incremental_reuse?: {
+[k: string]: unknown | undefined
+}
 path: string
 name: string
 extension: string
@@ -270,6 +274,9 @@ file_exclusions?: {
 [k: string]: unknown | undefined
 }
 inventory?: (unknown[] | null)
+incremental_delta?: {
+[k: string]: unknown | undefined
+}
 /**
  * Run stage reuse binding a --resume run must match: evidence identity digest, input fingerprint, stage options digest
  */

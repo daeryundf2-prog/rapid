@@ -125,6 +125,8 @@ class TruncatedPrefetchTests(unittest.TestCase):
                 "available_bytes": 8,
                 "required_structure": "file-header+v23-file-information-156-bytes",
                 "space": "file",
+                "observed_fields": [],
+                "missing_fields": ["header_executable_name", "header_prefetch_hash", "run_count", "run_time_1"],
             },
         )
         for absent in ("evidence_strength", "executable_hint", "executable_hint_source", "prefetch_decode_coverage", "run_count"):
@@ -181,7 +183,17 @@ class TruncatedPrefetchTests(unittest.TestCase):
         root, _ = self.collect_dir({"SAMPLE.EXE-1A2B3C4D.pf": full[: 0xF0 - 1]})
         rows = list(WindowsPrefetchProvider().collect(root))
         self.assertEqual([row.artifact_type for row in rows], ["prefetch-invalid-content"])
-        self.assertEqual(rows[0].details["prefetch_incomplete_input"]["available_bytes"], 0xEF)
+        incomplete = rows[0].details["prefetch_incomplete_input"]
+        self.assertEqual(incomplete["available_bytes"], 0xEF)
+        # WHY: the values that are there are shown with their offsets, not called missing.
+        self.assertEqual(
+            [(field["field"], field["offset"], field["value"]) for field in incomplete["observed_fields"]],
+            [("header_executable_name", 0x10, "SAMPLE.EXE"), ("header_prefetch_hash", 0x4C, "1A2B3C4D"),
+             ("run_count", 0x98, 1), ("run_time_1", 0x80, MOMENT.isoformat())],
+        )
+        self.assertEqual(incomplete["missing_fields"], [])
+        self.assertIn("실행 횟수 1(0x98)", rows[0].details["note"])
+        self.assertNotIn("바이트가 없는 값", rows[0].details["note"])
         for version, end in ((30, 0x130), (31, 0x128)):
             blob = build_pf(version=version, executable="SAMPLE.EXE", paths=[TARGET], run_times=[MOMENT], run_count=1, volumes=[])
             with self.subTest(version=version):
@@ -311,6 +323,41 @@ class RecentSiblingFolderTests(unittest.TestCase):
         self.assertEqual((by_name["sample.lnk"].artifact_type, by_name["sample.lnk"].details["location"]), ("recent-shortcut", "recent"))
         self.assertEqual((by_name["copy.lnk"].artifact_type, by_name["copy.lnk"].details["location"]), ("shell-shortcut", "other-profile"))
         self.assertEqual(by_name["copy.lnk"].details["source_hashes"]["sha256"], sha256(blob))
+
+    def test_copied_office_recent_is_an_ordinary_shortcut(self) -> None:
+        cases = {
+            "AppData/Roaming/Microsoft/Office/Recent": "recent-shortcut",
+            "AppData/Roaming/Microsoft/Windows/Recent": "recent-shortcut",
+            "Documents": "shell-shortcut",
+            "Downloads": "shell-shortcut",
+            "Desktop": "shell-shortcut",
+            "Documents/backup/Microsoft/Office/Recent": "shell-shortcut",
+            "Application Data/Microsoft/Office/Recent": "recent-shortcut",
+            "AppData/Local/Microsoft/Office/Recent": "shell-shortcut",
+            "AppData/Roaming/Microsoft/Office/Recent/saved": "shell-shortcut",
+            "Favorites": "shell-shortcut",
+            "Links": "shell-shortcut",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve() / "Users" / "sample"
+            for folder in cases:
+                (home / folder).mkdir(parents=True, exist_ok=True)
+                (home / folder / "a.LNK").write_bytes(network_lnk("data"))
+            rows = list(WindowsRecentFilesProvider().collect(Path(tmp)))
+            self.assertEqual({Path(r.path).parent.relative_to(home).as_posix(): r.artifact_type for r in rows}, cases)
+
+    def test_archived_links_under_recent_are_shell_links(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            recent = root.joinpath("Users", "sample", *RECENT_ROOT)
+            for name in ("direct.lnk", "saved/nested.LNK", "saved/Microsoft/Office/Recent/copy.lnk"):
+                path = recent / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(network_lnk("data"))
+            rows = list(WindowsRecentFilesProvider().collect(root))
+        self.assertCountEqual([(Path(r.path).name, r.artifact_type, r.details["location"]) for r in rows],
+                              [("direct.lnk", "recent-shortcut", "recent"), ("nested.LNK", "shell-shortcut", "other-profile"),
+                               ("copy.lnk", "shell-shortcut", "other-profile")])
 
     def test_documents_opened_in_office_are_recent_items(self) -> None:
         """Office keeps ``AppData\\Roaming\\Microsoft\\Office\\Recent`` and writes the extension in capitals."""

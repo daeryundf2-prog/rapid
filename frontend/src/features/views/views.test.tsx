@@ -904,6 +904,57 @@ const CHAT_ROWS = [
 ];
 
 describe("chat model", () => {
+  it("keeps submillisecond order and breaks ties by input order", () => {
+    const times = [
+      "2024-05-01T01:02:03.000002Z",
+      "2024-05-01T10:02:03.000001+09:00",
+      "2024-05-01T01:02:03.000001Z",
+    ];
+    const rows = times.map((timestamp) =>
+      row({
+        rowKey: timestamp,
+        artifactType: "chat-message",
+        fields: { details: { conversation_title: "주간", timestamp } },
+      }),
+    );
+    const [room] = groupConversations(rows);
+    expect(room?.messages.map((m) => m.timestamp)).toEqual([times[1], times[2], times[0]]);
+    expect(room?.lastTimestamp).toBe(times[0]);
+  });
+
+  it("names the profile when the room and account labels coincide", () => {
+    const rows = ["가", "나"].map((user) =>
+      row({
+        rowKey: user,
+        artifactType: "chat-message",
+        fields: {
+          details: { conversation_title: "주간", app_id: "app", service: "업무", account_owner: "주", user },
+        },
+      }),
+    );
+    expect(groupConversations(rows).map((c) => c.label)).toEqual([
+      "주간: 업무 · 주 · 가",
+      "주간: 업무 · 주 · 나",
+    ]);
+  });
+
+  it("adds no profile that both rooms share", () => {
+    const rows = ["1", "2"].map((name) =>
+      row({
+        rowKey: name,
+        artifactType: "kakaotalk-message",
+        fields: {
+          details: {
+            conversation_title: "주간",
+            user: "가",
+            source_path: `C:/Users/가/AppData/Local/Kakao/${name}.edb`,
+          },
+        },
+      }),
+    );
+    expect(groupConversations(rows).map((c) => c.label)).toEqual(["주간: 가", "주간: 가"]);
+  });
+
   it("groups message rows into time-ordered conversations, newest conversation first", () => {
     const rows = CHAT_ROWS.map((raw, i) =>
       row({
@@ -919,6 +970,17 @@ describe("chat model", () => {
     expect(conversations[1]?.messages.map((m) => m.text)).toEqual(["안녕하세요", "내일 회의 10시"]);
     expect(conversations[0]?.messages[1]?.attachments).toEqual(["회의록.pdf"]);
     expect(conversations[0]?.participants).toEqual(["최", "박"]);
+  });
+
+  it("an untimed message between timed ones never breaks the time order", () => {
+    const rows = [
+      messageRow(0, { conversation_id: "room", timestamp: "2026-10-01T10:05:00Z", message_text: "late" }),
+      messageRow(1, { conversation_id: "room", message_text: "untimed" }),
+      messageRow(2, { conversation_id: "room", timestamp: "2026-10-01T10:01:00Z", message_text: "early" }),
+    ].map((raw, i) =>
+      row({ rowKey: `u${i}`, artifactType: raw.artifact_type, fields: { details: raw.details } }),
+    );
+    expect(groupConversations(rows)[0]?.messages.map((m) => m.text)).toEqual(["early", "late", "untimed"]);
   });
 
   it("keeps the same KakaoTalk room of two accounts apart", () => {
@@ -952,6 +1014,54 @@ describe("chat model", () => {
       ],
       ["42: bob", [["m1", false]]],
     ]);
+  });
+
+  it("keeps the same conversation number of two messenger accounts or services apart", () => {
+    const message = (id: number, details: Record<string, unknown>) =>
+      row({
+        rowKey: `d${id}`,
+        artifactType: "chat-message",
+        fields: {
+          details: {
+            user: "Lab",
+            app_id: "skype",
+            service: "Skype",
+            source_format: "sqlite",
+            store_path: "C:/Users/Lab/AppData/Roaming/Skype/a/main.db",
+            conversation_id: "5",
+            message_text: `m${id}`,
+            timestamp: `2024-01-15T01:0${id}:00Z`,
+            ...details,
+          },
+        },
+      });
+    const shown = (...rows: ReturnType<typeof message>[]) =>
+      groupConversations(rows).map((c) => [c.label, c.messages.map((m) => m.text)]);
+    expect(
+      shown(
+        message(1, { account_owner: "lab.a", conversation_title: "업무" }),
+        message(2, { account_owner: "lab.b", conversation_title: "가족" }),
+        message(3, { account_owner: "lab.a", conversation_title: "업무", store_path: "C:/copy/main.db" }),
+      ),
+    ).toEqual([
+      ["업무", ["m1", "m3"]],
+      ["가족", ["m2"]],
+    ]);
+    // WHY: no account recorded: the evidence database tells them apart, and a repeated label says which one.
+    expect(shown(message(1, {}), message(2, { store_path: "C:/b/main.db" })).map(([label]) => label)).toEqual(
+      ["5: Skype · C:/b/main.db", "5: Skype · C:/Users/Lab/AppData/Roaming/Skype/a/main.db"],
+    );
+    expect(
+      shown(message(1, { account_owner: "x" }), message(2, { account_owner: "x", app_id: "viber" })),
+    ).toHaveLength(2);
+    // WHY: ids of the service itself: its LevelDB and cache artifacts hold one conversation.
+    const slack = { app_id: "slack", service: "Slack", conversation_id: "C1" };
+    expect(
+      shown(
+        message(1, { ...slack, source_format: "leveldb-log", store_path: "C:/slack/leveldb" }),
+        message(2, { ...slack, source_format: "chromium-cache", store_path: "C:/slack/cache" }),
+      ),
+    ).toEqual([["C1", ["m1", "m2"]]]);
   });
 
   it("highlights every query term case-insensitively", () => {

@@ -1,4 +1,4 @@
-"""Rows, source profile and correlation summary of a vendor CSV/JSON export."""
+"""Rows, source profile and correlation summary of a vendor table or JSON export."""
 
 from __future__ import annotations
 
@@ -9,11 +9,10 @@ from ....core import collection_index
 from ....core.models import ArtifactRecord
 from ..constants import MAX_ROWS_PER_SOURCE
 from ..correlation import build_mobile_correlation_summary
-from ..detect import detect_artifact_type, detect_source_tool
+from ..detect import classify_export, detect_source_tool
 from ..gates import build_mobile_export_source_profile
 from ..helpers import (
     mobile_export_blockers,
-    normalize_keys,
     source_format_for,
     source_record_id,
     source_validation_checks,
@@ -32,12 +31,12 @@ from .snapshot import _ExportSnapshot
 def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: str = "") -> Iterable[ArtifactRecord]:
     hint_path = hint if hint is not None else Path(path.name)
     try:
-        snapshot = _ExportSnapshot(path)
+        snapshot = _ExportSnapshot(path, hint_path)
     except collection_index.ChangedDuringCollectionError:
         if collection_index.index_for(path) is not None:
             raise
         # WHY: No published row cites the old digest yet, so the replacement can supply the whole export.
-        snapshot = _ExportSnapshot(path)
+        snapshot = _ExportSnapshot(path, hint_path)
     source_hashes = snapshot.hashes
     source_tool = source_tool or detect_source_tool(hint_path)
     rows = snapshot.rows
@@ -54,11 +53,12 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
     normalized_details: list[Mapping[str, object]] = []
     schema_matrix_cache: dict[object, tuple[dict[str, object], tuple[object, bytes] | None]] = {}
     times = ExportTimes(hint_path, rows)
+    rows_after_cap = 0
     for index, row in enumerate(rows):
         if emitted >= MAX_ROWS_PER_SOURCE:
+            rows_after_cap = len(rows) - index
             break
-        normalized = normalize_keys(row)
-        artifact_type = detect_artifact_type(normalized, hint_path)
+        artifact_type, normalized = classify_export(row, hint_path)
         if not artifact_type:
             continue
         detected_types.add(artifact_type)
@@ -109,6 +109,7 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
             emitted=emitted,
             detected_types=detected_types,
             vendor_manifest_profile=vendor_manifest_profile,
+            rows_after_cap=rows_after_cap,
         )
         mapper_manifest = build_mobile_vendor_schema_mapper_manifest(
             path=path,
@@ -143,8 +144,10 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
                 "timestamp": "",
                 "row_count": emitted,
                 "input_row_count": len(rows),
+                "source_encoding": snapshot.encoding,
                 "artifact_types": sorted(detected_types),
-                "coverage_status": "partial" if snapshot.read_errors else "vendor-export-import",
+                # WHY: rows left after the per-source cap are evidence this artifact set does not cover.
+                "coverage_status": "partial" if snapshot.read_errors or rows_after_cap else "vendor-export-import",
                 **({"source_read_errors": snapshot.read_errors} if snapshot.read_errors else {}),
                 "commercial_grade_ready": False,
                 "mobile_export_source_profile": source_profile,

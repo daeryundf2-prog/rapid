@@ -145,6 +145,11 @@ export function FsExplorerPane() {
           collection: "analysis",
           kind: node.analysis.kind,
           analysisId: node.analysis.analysis_id,
+          cf: Object.entries(node.rows_query ?? {}).map(([key, value]) => ({
+            col: `f:${key}`,
+            op: ":",
+            value,
+          })),
         });
       } else {
         // The list (candidates / inventory) that holds the node's rows: rows only the inventory

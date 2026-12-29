@@ -93,6 +93,8 @@ CUT_FIELDS: Mapping[str, str] = {
     "message_truncated": "메시지 본문",
     "minidump_modules_truncated": "메모리 덤프의 모듈 목록",
     "mismatch_candidates_truncated": "확장자와 내용이 다른 파일 목록",
+    "native_records_truncated": "끝까지 읽지 못한 이벤트 로그가 있어 그 안의 기록 일부가 빠졌습니다.",
+    "native_srum_row_candidates_truncated": "SRUM 기록 후보 목록",
     "ole_streams_truncated": "문서 내부 스트림 목록",
     "origin_cap_reached": "웹 저장소를 쓴 사이트 목록",
     "output_truncated": "압축을 푼 내용",
@@ -113,6 +115,7 @@ CUT_FIELDS: Mapping[str, str] = {
     "scan_truncated": "파일 검사",
     "schema_entries_truncated": "내보내기 형식 목록",
     "source_value_hex_truncated": "웹 저장소 원문 값",
+    "sources_truncated": "지표가 나온 원본 목록",
     "storage_key_hex_truncated": "웹 저장소 키 원문",
     "storage_key_truncated": "웹 저장소 키",
     "stream0_truncated": "브라우저 캐시 머리글",
@@ -228,6 +231,9 @@ REASON_TEXT: Mapping[str, str] = {
     "audio": "음성",
     "binary-rejected": "글자가 아닌 내용",
     "database": "데이터베이스",
+    "directory-unreadable": "읽지 못한 폴더",
+    "file-unreadable": "열지 못한 파일",
+    "stat-error": "정보를 읽지 못한 파일",
     "document": "설정·로그·마크업 파일",
     "email": "메일 보관 파일",
     "empty": "빈 파일",
@@ -436,6 +442,19 @@ _COMPARISONS = (
         "{0}과(와) {1}은(는) 크기가 같습니다. 해시가 없어 내용은 비교하지 못했습니다.",
     ),
 )
+
+
+def comparison_warning(reference: Mapping[str, object]) -> str:
+    checks = reference.get("comparison_verification")
+    if reference.get("command") != "compare":
+        return ""
+    states = []
+    for side, label in (("left", "왼쪽"), ("right", "오른쪽")):
+        check = checks.get(side) if isinstance(checks, Mapping) else None
+        status = check.get("status") if isinstance(check, Mapping) else None
+        if status != "matched":
+            states.append(label + (" 파일 변경 감지" if status == "changed" else " 파일 재확인 불가"))
+    return "비교 당시의 결과입니다. " + ", ".join(states) + "." if states else ""
 
 
 def comparison_text(summary: object) -> str:

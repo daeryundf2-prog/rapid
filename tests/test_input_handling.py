@@ -373,7 +373,8 @@ class LimitTests(unittest.TestCase):
             nested = [nested, nested]
         document = {"Device Name": nested, "ProgramArguments": ["/bin/sh", nested], "RunAtLoad": nested, "Product Type": "iPhone15,2"}
         data = plistlib.dumps(document, fmt=plistlib.FMT_BINARY)
-        loaded = parse_launch_agent_plist(data)
+        loaded, error = parse_launch_agent_plist(data)
+        self.assertEqual(error, "")
         source = mock.Mock()
         with mock.patch.object(ai_agent_cataly, "listed", side_effect=lambda row, *_: row):
             list(ai_agent_cataly.service(source, loaded))

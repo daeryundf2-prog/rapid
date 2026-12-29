@@ -38,7 +38,8 @@ UNREPLAYED_LOG_KO = "색인이 정상 종료되지 않았고 트랜잭션 로그
 NO_PROPERTY_TABLE_KO = "속성 표 없음"
 DAMAGED_PAGE_KO = "체크섬이 맞지 않는 색인 페이지에서 읽은 값이 있습니다. 이 행의 값이 틀릴 수 있습니다."
 PROGRESS_EVERY = 20_000
-SELECTOR_PROPERTIES = frozenset({"System_ItemUrl", "System_Kind", "System_MIMEType"})
+# WHY: these properties decide whether an item gets a row, and whether the evidence holds it as a file or a folder.
+SELECTOR_PROPERTIES = frozenset({"System_FileAttributes", "System_ItemUrl", "System_Kind", "System_MIMEType"})
 _ESE_ID_COLUMNS = ("DocID", "WorkID")
 _COLUMN_NUMBER = re.compile(r"^\d+F?-")
 _ESE_STORE = re.compile(r"^SystemIndex_(?:0A|(?:\d+_)?PropertyStore)$", re.IGNORECASE)
@@ -124,25 +125,38 @@ class IndexItem:
     record_deleted: bool = False
     page_damaged: bool = False
 
-    def texts(self, name: str) -> list[str]:
+    def texts(self, name: str, *, keep_empty: bool = False) -> list[str]:
         value = self.values.get(name)
+        if value is None:
+            return []
         parts = value if isinstance(value, list) else [value]
         found: list[str] = []
         for part in parts:
             if isinstance(part, bytes):
-                found.extend(self._text_of_bytes(name, part))
-            elif part is not None:
-                found.append(str(part))
-        return [text for text in (part.strip("\x00") for part in found) if text.strip()]
+                text = self._text_of_bytes(name, part)
+            else:
+                text = "" if part is None else str(part)
+            if keep_empty:
+                # WHY: Each value occupies one slot in the ESE format even if unreadable. A final NUL adds no recipient.
+                slots = [text] if isinstance(value, list) else text.split("\x00")
+            else:
+                slots = text.split("\x00") if isinstance(part, bytes) and not self.packed else [text]
+            for slot in slots:
+                clean = slot.strip("\x00")
+                if clean.strip():
+                    found.append(clean)
+                elif keep_empty:
+                    found.append("")
+        return found
 
-    def _text_of_bytes(self, name: str, data: bytes) -> list[str]:
+    def _text_of_bytes(self, name: str, data: bytes) -> str:
         if not self.packed:
-            return data.decode("utf-16-le", errors="replace").split("\x00")
+            return data.decode("utf-16-le", errors="replace")
         try:
-            return [decode_packed_text(data)]
+            return decode_packed_text(data)
         except ValueError:
             self.status.unreadable_values[name] += 1
-            return []
+            return ""
 
     def text(self, name: str) -> str:
         return "; ".join(self.texts(name))
@@ -159,7 +173,12 @@ class IndexItem:
 
     def damage_fields(self) -> dict[str, object]:
         """What the row of an item says when a page of it was read with a wrong checksum."""
-        return {"page_checksum": PAGE_CHECKSUM_MISMATCH, "page_checksum_note_ko": DAMAGED_PAGE_KO} if self.page_damaged else {}
+        fields = {"page_checksum": PAGE_CHECKSUM_MISMATCH, "page_checksum_note_ko": DAMAGED_PAGE_KO} if self.page_damaged else {}
+        missing = {
+            key: [n for n, part in enumerate(value, 1) if part is None]
+            for key, value in self.values.items() if isinstance(value, list) and None in value
+        }
+        return {**fields, "missing_property_positions": missing} if missing else fields
 
 
 Selector = Callable[[IndexItem], bool]
@@ -254,7 +273,7 @@ def _detail_values(database: EseDatabase, table: EseTable, node: EseNode, status
             value, markers = record.value(column)
             if markers:
                 status.unreadable_values[property_name(column.name)] += 1
-            elif value is not None:
+            if value is not None and (not markers or isinstance(value, list) and None in value):
                 values[property_name(column.name)] = value
     except RECORD_DECODE_ERRORS:
         status.unreadable_items += 1
@@ -298,11 +317,13 @@ def _db_table_items(
     connection: sqlite3.Connection, table: str, properties: frozenset[str], select: Selector, status: IndexReadStatus
 ) -> Iterator[IndexItem]:
     status.table = table
-    names = {
-        column_id: property_name(name)
-        for column_id, name in connection.execute(f"SELECT Id, Name FROM {quote_sqlite_identifier(table + '_Metadata')}")
-        if property_name(name) in properties | SELECTOR_PROPERTIES
-    }
+    names = {}
+    wanted = properties | SELECTOR_PROPERTIES
+    for column_id, name in connection.execute(f"SELECT Id, Name FROM {quote_sqlite_identifier(table + '_Metadata')}"):
+        if not isinstance(name, str):
+            status.unreadable_values[f"{table}: column {column_id} name"] += 1
+        elif (key := property_name(name)) in wanted:
+            names[column_id] = key
     rows = connection.execute(
         f"SELECT WorkId, ColumnId, Value FROM {quote_sqlite_identifier(table)} "
         f"WHERE ColumnId IN ({', '.join('?' * len(names))}) ORDER BY WorkId",

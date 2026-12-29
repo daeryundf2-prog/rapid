@@ -21,30 +21,39 @@ from ...core.installed_programs import (
     build_installed_program_summary,
     filter_installed_program_rows,
 )
-from ...core.jobs import RunJobStore
+from ...core.jobs import RunJobStore, read_output_json
 from ...core.triage_rules.antiforensics import INSTALL_TYPES, TRACE_TYPES
 from .analyses import run_scope
 from .helpers import get_output_path
+from .jsonl_records import jsonl_records_path
+from .row_conditions import output_stamp
 from .unread_outputs import mark_unread_node, recorded_rows, unread_list
 
 REGISTRY_KIND = "windows-registry"
 EXECUTION_KIND = "windows-execution"
+_TRACE_INPUTS = {EXECUTION_KIND: TRACE_TYPES, "windows-prefetch": {"prefetch-file"}}
 
 # WHY: one scan of a large run's registry/execution evidence took tens of seconds, and /tree asks
 # on every load (same cache shape as routes_user_activity.py's _ACTIVITY_CACHE).
-_INSTALLED_PROGRAMS_CACHE: dict[str, tuple[tuple[tuple[str, int, int], ...], list[InstalledProgramRow]]] = {}
+_INSTALLED_PROGRAMS_CACHE: dict[str, tuple[tuple[object, ...], list[InstalledProgramRow]]] = {}
 _INSTALLED_PROGRAMS_CACHE_LOCK = threading.Lock()
 _INSTALLED_PROGRAMS_CACHE_MAX = 4
 
 
-def _output_signature(store: RunJobStore, run_id: str) -> tuple[tuple[str, int, int], ...]:
-    signature: list[tuple[str, int, int]] = []
-    for kind in (REGISTRY_KIND, EXECUTION_KIND):
+def _output_signature(store: RunJobStore, run_id: str) -> tuple[object, ...]:
+    signature: list[object] = []
+    for kind in (REGISTRY_KIND, *_TRACE_INPUTS):
         try:
-            stat = Path(get_output_path(store, run_id, f"artifacts_{kind}")).stat()
+            path = Path(get_output_path(store, run_id, f"artifacts_{kind}"))
         except (HTTPException, OSError, TypeError):
             continue
-        signature.append((kind, stat.st_mtime_ns, stat.st_size))
+        # WHY: A saved preview can outlive a changed JSONL stream.
+        try:
+            payload = read_output_json(path)
+            records = jsonl_records_path(payload, path) if isinstance(payload, dict) else None
+        except (OSError, ValueError, RecursionError):
+            records = None  # WHY: The scan reports unreadable evidence through recorded_rows.
+        signature.append((kind, output_stamp(path, records)))
     return tuple(signature)
 
 
@@ -59,7 +68,6 @@ def _installed_program_rows(store: RunJobStore, run_id: str) -> tuple[list[Insta
     unread: dict[str, str] = {}
     rows = _scan_installed_program_rows(store, run_id, unread)
     if unread:
-        # WHY: a rows file that comes back does not change the signature, so evidence read in part is never cached.
         return rows, unread
     with _INSTALLED_PROGRAMS_CACHE_LOCK:
         _INSTALLED_PROGRAMS_CACHE.pop(run_id, None)
@@ -77,11 +85,12 @@ def _scan_installed_program_rows(store: RunJobStore, run_id: str, unread: dict[s
             registry_rows.append(details)
 
     execution_rows: list[dict[str, object]] = []
-    for row in recorded_rows(store, run_id, EXECUTION_KIND, unread):
-        artifact_type = str(row.get("artifact_type") or "")
-        details = row.get("details")
-        if artifact_type in TRACE_TYPES and isinstance(details, dict):
-            execution_rows.append({**details, "artifact_type": artifact_type})
+    for kind, trace_types in _TRACE_INPUTS.items():
+        for row in recorded_rows(store, run_id, kind, unread):
+            artifact_type = str(row.get("artifact_type") or "")
+            details = row.get("details")
+            if artifact_type in trace_types and isinstance(details, dict):
+                execution_rows.append({**details, "artifact_type": artifact_type})
 
     return build_installed_program_rows(registry_rows, execution_rows)
 

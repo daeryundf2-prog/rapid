@@ -105,6 +105,8 @@ class CoverageNotes:
         if row.get("artifact_type") == "registry-summary":
             self.registry_context = registry_context_of(row)
         details = row.get("details")
+        if isinstance(details, dict) and details.get("coverage_status") == "empty-file":
+            return
         if row.get("artifact_type") != "collection-error" and not (
             isinstance(details, dict)
             and (details.get("collection_status") == UNREADABLE_PARTIAL_STATUS or details.get("parser_error") is True)

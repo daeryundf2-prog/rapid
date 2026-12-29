@@ -30,7 +30,7 @@ from __future__ import annotations
 import os
 import stat
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .collection_scope import current_scope
@@ -47,6 +47,8 @@ class WalkStats:
     skipped_links: int = 0
     pruned_dirs: int = 0
     unreadable_dirs: int = 0
+    # WHY: what lies below these evidence folders, counted in ``unreadable_dirs``, is not known.
+    unreadable_paths: list[Path] = field(default_factory=list)
 
 
 def _reparse_info(entry: os.DirEntry[str]) -> tuple[bool, int]:
@@ -244,6 +246,7 @@ def iter_files_no_links(
         except OSError as exc:
             note_unopened_folder(current, exc)
             stats.unreadable_dirs += 1
+            stats.unreadable_paths.append(current)
             continue
         for entry in entries:
             walked += 1

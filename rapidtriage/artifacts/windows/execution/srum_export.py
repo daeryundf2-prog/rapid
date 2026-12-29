@@ -7,6 +7,8 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._export_columns import column as export_column
+from ..._export_columns import export_fields
 from ..._export_rows import ExportRows
 from ..._places import EvidencePlaces
 from ..._shared import (
@@ -16,7 +18,7 @@ from ..._shared import (
 )
 from ..._walk import sorted_evidence_files
 from ..common import build_forensic_review
-from ..row_values import first_value
+from ..row_values import first_value, split_export_time
 from .constants import (
     EXECUTION_NATIVE_CAPABILITIES,
     PARSER_VERSION,
@@ -33,7 +35,9 @@ from .srum_evidence import (
 from .validation import execution_report_grade_assessment, execution_validation_matrix
 from .values import looks_like_executable_path, number_value, numeric_total
 
-SRUM_APP_COLUMNS = ("app", "appid", "application", "applicationname", "executable", "executablepath")
+# WHY: the SrumECmd export format puts the program path in ExeInfo and the SruDbIdMapTable index (e.g. 301) in AppId, so
+# ExeInfo comes first and a purely numeric AppId is used only when no column names the program.
+SRUM_APP_COLUMNS = ("exeinfo", "app", "appid", "application", "applicationname", "executable", "executablepath")
 SRUM_BYTES_SENT_COLUMNS = ("bytessent", "sendbytes", "sentbytes", "networkbytessent")
 # "BytesRecvd" is the column name in the SRUM Network Data Usage table itself.
 SRUM_BYTES_RECEIVED_COLUMNS = ("bytesreceived", "bytesrecvd", "receivebytes", "receivedbytes", "networkbytesreceived")
@@ -70,7 +74,7 @@ SRUM_COUNTER_COLUMNS = (
 def srum_export_row_has_required_columns(row: Mapping[str, object]) -> bool:
     """A path containing 'srum' is only a hint: the row itself must carry an
     application column and at least one SRUM usage counter column."""
-    columns = {normalize_key(key) for key in row}
+    columns = set(export_fields(row, "srum"))
     return bool(columns.intersection(SRUM_APP_COLUMNS)) and bool(columns.intersection(SRUM_COUNTER_COLUMNS))
 
 
@@ -124,6 +128,9 @@ def srum_export_counters(
     # Which source column fed each counter, so a cited value traces back to the
     # export's own column name (BytesRecvd vs BytesReceived).
     original_columns = {normalize_key(key): str(key) for key in row}
+    for key in row:
+        if not key.isascii() and export_column(key) in SRUM_COUNTER_COLUMNS:
+            original_columns.setdefault(export_column(key), key)
     counter_aliases = {
         "bytes_sent": SRUM_BYTES_SENT_COLUMNS,
         "bytes_received": SRUM_BYTES_RECEIVED_COLUMNS,
@@ -146,16 +153,27 @@ def srum_export_counters(
     return raw_counters, counter_source_columns, app_resource_counters
 
 
+def srum_app_identity(lowered: Mapping[str, object]) -> str:
+    """The first application column that names the program; a numeric SRUM id only when none does."""
+    values = [str(lowered[key]) for key in SRUM_APP_COLUMNS if lowered.get(key) is not None and str(lowered[key]).strip()]
+    return next((value for value in values if not value.strip().isdigit()), values[0] if values else "")
+
+
 def build_srum_record(
     path: Path, source_hashes: Mapping[str, str], row: Mapping[str, object], index: int, source_encoding: str
 ) -> ArtifactRecord:
     source_path = str(path.resolve())
     source_format = path.suffix.lower().lstrip(".")
-    lowered = {normalize_key(key): value for key, value in row.items()}
-    app_id = str(first_value(lowered, *SRUM_APP_COLUMNS) or "")
+    lowered = export_fields(row, "srum")
+    app_id = srum_app_identity(lowered)
     executable_path = app_id if looks_like_executable_path(app_id) else ""
-    user = str(first_value(lowered, "user", "username", "useraccount", "sid") or "")
-    timestamp = str(first_value(lowered, "timestamp", "eventtime", "starttime", "endtime", "time") or "").replace("Z", "+00:00")
+    user_sid = str(first_value(lowered, "usersid", "sid") or "")
+    user = next(
+        (name for key in ("user", "username", "useraccount") if (name := str(lowered.get(key) or "")).strip()), user_sid
+    )
+    timestamp = str(first_value(lowered, "timestamp", "eventtime", "starttime", "endtime") or "")
+    joined = split_export_time(lowered) if not timestamp else None
+    timestamp = (timestamp or (joined[1] if joined else str(lowered.get("time") or ""))).replace("Z", "+00:00")
     raw_counters, counter_source_columns, app_resource_counters = srum_export_counters(row, lowered)
     counter_presence = {name: counter_presence_state(value) for name, value in raw_counters.items()}
     bytes_sent = number_value(raw_counters["bytes_sent"])
@@ -164,13 +182,24 @@ def build_srum_record(
     cpu_time = number_value(raw_counters["cpu_time"])
     energy = number_value(raw_counters["energy_usage"])
     interface_luid = str(first_value(lowered, "interfaceluid", "interface", "networkinterface") or "")
-    network_profile = str(first_value(lowered, "networkprofile", "profile", "ssid") or "")
+    # WHY: the SrumECmd export format names the network profile (SSID) column ProfileName.
+    network_profile = str(first_value(lowered, "networkprofile", "profilename", "profile", "ssid") or "")
     has_network_counters = any(counter_presence[name] != "absent" for name in ("bytes_sent", "bytes_received"))
     has_resource_counters = bool(app_resource_counters) or any(
         counter_presence[name] != "absent" for name in ("cpu_time", "energy_usage")
     )
-    artifact_type = "srum-network-usage" if has_network_counters else "srum-app-resource-usage"
-    table_family = "network-usage" if has_network_counters else "app-resource"
+    network = has_network_counters
+    resource = has_resource_counters
+    if not network and not resource:
+        network = not lowered.keys().isdisjoint((*SRUM_BYTES_SENT_COLUMNS, *SRUM_BYTES_RECEIVED_COLUMNS))
+        resource = not lowered.keys().isdisjoint((*SRUM_CPU_COLUMNS, *SRUM_ENERGY_COLUMNS, *SRUM_APP_RESOURCE_COUNTERS))
+    if network and (not resource or has_network_counters):
+        artifact_type, table_family = "srum-network-usage", "network-usage"
+    elif resource and not network:
+        artifact_type, table_family = "srum-app-resource-usage", "app-resource"
+    else:
+        # WHY: evidence: without a value in either family the table stays unknown; the row type keeps it in the tree and the timeline.
+        artifact_type, table_family = "srum-app-resource-usage", "unknown"
     execution_caveat = srum_execution_caveat("source-tool-export")
     risk_flags = [f"suspicious-app:{term}" for term in SUSPICIOUS_COMMAND_TERMS if term.split()[0] in app_id.lower()]
     validation_checks = {
@@ -251,8 +280,11 @@ def build_srum_record(
         "app_id": app_id,
         "executable_path": executable_path,
         "user": user,
+        "user_sid": user_sid,
         "timestamp": timestamp,
         "timestamp_source": "srum_import_timestamp",
+        **({"timestamp_original": joined[0]} if joined else {}),
+        **({"timestamp_status": joined[2], "timestamp_timezone": "local-unknown"} if joined and joined[2] else {}),
         "bytes_sent": bytes_sent,
         "bytes_received": bytes_received,
         "bytes_total": bytes_total,
@@ -265,7 +297,7 @@ def build_srum_record(
         "srum_app_resource_counters": app_resource_counters,
         "srum_table_family": table_family,
         "srum_usage_evidence": srum_usage_evidence(
-            artifact_type=artifact_type,
+            table_family=table_family,
             app_id=app_id,
             user=user,
             timestamp=timestamp,

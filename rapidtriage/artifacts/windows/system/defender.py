@@ -76,8 +76,11 @@ def collect_defender_policy_artifacts(root: Path, notes: list[str] | None = None
             place.leave_out(path, lambda whole, path=path: _names_defender(whole) and defender_policy_profile(read_bounded_text(path, limit=DEFENDER_POLICY_SCAN_LIMIT))["policy_entries"])
             continue
         text = read_bounded_text(path, limit=DEFENDER_POLICY_SCAN_LIMIT)
+        truncated = path.stat().st_size > DEFENDER_POLICY_SCAN_LIMIT
+        if truncated and not text.endswith(("\n", "\r")):
+            text = text[:max(text.rfind("\n"), text.rfind("\r")) + 1]
         profile = defender_policy_profile(text)
-        if not profile["policy_entries"]:
+        if not profile["policy_entries"] and not (truncated and "mppreference" in path.name.lower()):
             continue
         stat_result = path.stat()
         source_hashes = {"sha256": compute_sha256(path)}
@@ -158,18 +161,20 @@ def collect_defender_policy_artifacts(root: Path, notes: list[str] | None = None
 def defender_policy_profile(text: str) -> dict[str, object]:
     entries: list[dict[str, object]] = []
     current_key = ""
-    for line in text.splitlines():
+    for number, line in enumerate(text.splitlines(), 1):
         stripped = line.strip()
         if not stripped:
             continue
         if stripped.startswith("[") and stripped.endswith("]"):
-            current_key = stripped.strip("[]")
+            # WHY: Scripts and preferences also contain bracketed lines. The registry export format requires the hive name.
+            if "\\" in stripped or stripped[1:].upper().startswith("HK"):
+                current_key = stripped.strip("[]")
             continue
         entry = defender_policy_entry_from_reg_line(stripped, current_key)
-        if entry is None:
+        if entry is None and not current_key:
             entry = defender_policy_entry_from_preference_line(stripped)
         if entry is not None:
-            entries.append(entry)
+            entries.append({**entry, "line_number": number})
     exclusions = [entry for entry in entries if entry["category"] == "exclusion"]
     disabled_controls = [entry for entry in entries if entry["category"] == "protection-disabled"]
     tamper_entries = [entry for entry in entries if entry["category"] == "tamper-protection"]
@@ -200,8 +205,8 @@ def defender_policy_entry_from_reg_line(line: str, current_key: str) -> dict[str
         return None
     key_lower = current_key.lower()
     name = unescape_reg_string(match.group("name").strip())
-    name_lower = name.lower()
-    if "windows defender" not in key_lower and name_lower not in DEFENDER_PROTECTION_DISABLE_NAMES:
+    # WHY: The export format gives an offline SOFTWARE hive its mount name.
+    if not re.search(r"^[^\\]+\\[^\\]+\\(?:policies\\)?microsoft\\windows defender(?:\\|$)", key_lower):
         return None
     value = parse_defender_policy_value(match.group("value").strip())
     category = defender_policy_category(name, current_key, value)
@@ -237,6 +242,8 @@ def defender_policy_entry_from_preference_line(line: str) -> dict[str, object] |
 def parse_defender_policy_value(raw_value: str) -> object:
     value = raw_value.strip().rstrip(",")
     lower = value.lower()
+    if re.fullmatch(r"hex\(4\):\s*(?:[0-9a-f]{2},\s*){3}[0-9a-f]{2}", lower):
+        return int.from_bytes(bytes.fromhex(lower.partition(":")[2].replace(",", " ")), "little")
     if lower.startswith("dword:"):
         try:
             return int(lower.split(":", 1)[1], 16)
@@ -251,6 +258,10 @@ def defender_policy_category(name: str, key_path: str, value: object) -> str:
     lower_name = name.lower()
     lower_key = key_path.lower()
     truthy = value in {1, "1", "True", "true", "Enabled", "enabled"}
+    if value == "-":
+        return "value-deletion"
+    if lower_name in DEFENDER_EXCLUSION_NAMES and str(value).strip() in {"{}", "[]", ""}:
+        return "empty-list"
     if lower_name in DEFENDER_EXCLUSION_NAMES or "exclusions" in lower_key:
         return "exclusion"
     if lower_name in DEFENDER_PROTECTION_DISABLE_NAMES and truthy:
@@ -286,11 +297,12 @@ def collect_defender_support(root: Path) -> Iterable[ArtifactRecord]:
         # Every line is counted: the summary counts cover the whole log. Only the
         # quoted excerpt list is bounded, and that bound is stated in the row.
         lines = read_lines(path, limit=None)
-        all_interesting = [
-            line
-            for line in lines
+        entries = [
+            (i, line)
+            for i, line in enumerate(lines, 1)
             if any(token in line.lower() for token in ("threat", "malware", "quarantine", "exclusion", "remediation"))
         ]
+        all_interesting = [line for _, line in entries]
         interesting = all_interesting[:DEFENDER_INTERESTING_EXCERPT_LIMIT]
         stat_result = path.stat()
         source_hashes = {"sha256": compute_sha256(path)}
@@ -315,6 +327,7 @@ def collect_defender_support(root: Path) -> Iterable[ArtifactRecord]:
                 "entry_count": len(lines),
                 "interesting_entry_count": len(all_interesting),
                 "interesting_entries": interesting,
+                "interesting_line_numbers": [i for i, _ in entries[:len(interesting)]],
                 "interesting_entries_limit": DEFENDER_INTERESTING_EXCERPT_LIMIT,
                 "interesting_entries_truncated": len(all_interesting) > len(interesting),
                 "coverage_status": "defender-mplog-triage",
@@ -331,8 +344,9 @@ def collect_defender_support(root: Path) -> Iterable[ArtifactRecord]:
                 ),
                 "commercial_grade_ready": False,
                 "commercial_grade_blockers": SYSTEM_REPORT_GRADE_BLOCKERS,
-                **file_modified(path, stat_result).fields("modified_at", "timestamp"),
-                "timestamp_source": "defender_support_log_modified_at",
+                **file_modified(path, stat_result).fields("modified_at"),
+                "timestamp": "",
+                "timestamp_source": "",
                 "source_hashes": source_hashes,
                 "raw_preview": "\n".join(lines[:5]),
             }),

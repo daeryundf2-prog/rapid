@@ -13,7 +13,10 @@ and yields one ``android-backup`` row (header, member / package counts, status) 
 members up to ``MAX_HASH_BYTES`` the SHA-256. A SQLite database member up to
 ``MAX_SQLITE_BYTES`` is copied to a private temporary file and given the same schema inventory
 the existing ``android-app-data`` rows use (``build_android_sqlite_schema_inventory``: tables,
-columns, row counts; no values); category / risk flags come from the same helpers.
+columns, row counts; no values); category / risk flags come from the same helpers. The tar holds a
+database before its ``-wal`` / ``-journal``, so the inventory of a database copied next to its
+companions (R6 S2 below) is made after the whole stream; one counted without a companion that is in
+the backup names it in ``companion_members_not_counted``.
 
 An encrypted backup gives the header row only, with the Korean reason: the backup password is
 needed and is never guessed (no brute force). A corrupt or truncated stream keeps the members
@@ -56,7 +59,7 @@ from ...core.models import ArtifactRecord
 
 ADB_MAGIC = b"ANDROID BACKUP\n"
 PARSER = "android-adb-backup"
-PARSER_VERSION = "android-adb-backup-v1"
+PARSER_VERSION = "android-adb-backup-v4"
 MAX_HEADER_BYTES = 4096
 MAX_MEMBERS = 50_000
 MAX_TOTAL_BYTES = 8 * 1024 * 1024 * 1024
@@ -447,8 +450,9 @@ def _read_member(
     relative: str,
     state: dict[str, int],
     extractor: _InnerExtractor | None,
-) -> tuple[str | None, dict[str, object] | None, dict[str, object]]:
-    """``(sha256, schema inventory, inner fields)`` of one regular member, streamed (never whole in memory)."""
+) -> tuple[str | None, dict[str, object] | None, dict[str, object], Path | None]:
+    """``(sha256, schema inventory, inner fields, inner copy to inventory later)`` of one regular member, streamed
+    (never whole in memory). The inventory of an inner copy waits for the companions that follow it in the tar."""
     from ..android import build_android_sqlite_schema_inventory
 
     extracted = archive.extractfile(member)
@@ -518,8 +522,10 @@ def _read_member(
                 inner_fields["inner_companion_of"] = _companion_split(relative)[0][:1000]
         if want_inventory and inventory_path is not None:
             state["sqlite_done"] += 1
+            if target is not None:
+                return digest, None, inner_fields, target
             inventory = build_android_sqlite_schema_inventory(inventory_path)
-    return digest, inventory, inner_fields
+    return digest, inventory, inner_fields, None
 
 
 def _member_record(
@@ -531,14 +537,17 @@ def _member_record(
     extractor: _InnerExtractor | None,
     android_app_data_category: Callable[[Path], str],
     android_app_data_risk_flags: Callable[[Path, str], list[str]],
+    deferred: list[tuple[ArtifactRecord, Path]],
 ) -> ArtifactRecord:
-    """``android-backup-member`` row of one tar member (links, devices and directories are never read)."""
+    """``android-backup-member`` row of one tar member (links, devices and directories are never read).
+
+    A database copied for the app parsers is put in ``deferred`` with its row, to be inventoried after the stream."""
     package, domain, relative = member_parts(member.name)
     if package:
         packages[package] = packages.get(package, 0) + 1
-    digest, inventory, inner_fields = None, None, {}
+    digest, inventory, inner_fields, inventory_later = None, None, {}, None
     if member.isreg():
-        digest, inventory, inner_fields = _read_member(archive, member, package, domain, relative, state, extractor)
+        digest, inventory, inner_fields, inventory_later = _read_member(archive, member, package, domain, relative, state, extractor)
     pseudo = Path("apps", package, domain, relative) if package else Path(member.name)
     category = android_app_data_category(pseudo)
     mtime = member_mtime(member.mtime)
@@ -559,7 +568,43 @@ def _member_record(
     }
     if inventory is not None:
         fields["sqlite_schema_inventory"] = inventory
-    return _base(path, "android-backup-member", fields, timestamp=mtime, kind="member-modified")
+    record = _base(path, "android-backup-member", fields, timestamp=mtime, kind="member-modified")
+    if inventory_later is not None:
+        deferred.append((record, inventory_later))
+    return record
+
+
+def _inventory_deferred(deferred: list[tuple[ArtifactRecord, Path]]) -> list[str]:
+    """Inventory the inner database copies, now with every companion of the stream next to them; the errors."""
+    from ..android import build_android_sqlite_schema_inventory
+
+    errors: list[str] = []
+    for record, inner_path in deferred:
+        try:
+            record.details["sqlite_schema_inventory"] = build_android_sqlite_schema_inventory(inner_path)
+        except Exception as exc:  # one broken inner database never drops the backup
+            errors.append(f"{record.details['member_name']}: {type(exc).__name__}: {exc}"[:300])
+    return errors
+
+
+def _note_uncounted_companions(members: list[ArtifactRecord]) -> None:
+    """Name the ``-wal`` / ``-journal`` members of the backup that the row counts of their database do not include."""
+    names = {str(record.details.get("member_name")) for record in members}
+    for record in members:
+        inventory = record.details.get("sqlite_schema_inventory")
+        if not isinstance(inventory, dict):
+            continue
+        provenance = inventory.get("sqlite_snapshot_provenance")
+        files = provenance.get("files") if isinstance(provenance, dict) else None
+        read = [str(item.get("path") or "") for item in files or [] if isinstance(item, dict) and item.get("exists")]
+        missing = [
+            f"{record.details['member_name']}{suffix}"
+            for suffix in ("-wal", "-journal")
+            if f"{record.details['member_name']}{suffix}" in names and not any(name.endswith(suffix) for name in read)
+        ]
+        if missing:
+            inventory["companion_members_not_counted"] = missing
+            inventory["count_scope_note"] = "같은 백업에 든 " + ", ".join(missing) + "를 반영하지 못하고 데이터베이스 파일만 셌습니다."
 
 
 def _handed_records(path: Path, extractor: _InnerExtractor, errors: list[str]) -> Iterator[ArtifactRecord]:
@@ -585,7 +630,7 @@ def _handed_records(path: Path, extractor: _InnerExtractor, errors: list[str]) -
                 category = android_app_data_category(hint)
                 record.details["data_category"] = category
                 record.details["risk_flags"] = android_app_data_risk_flags(hint, category)
-        except Exception as exc:  # one broken inner database never drops the backup
+        except Exception as exc:  # WHY: one broken inner database never drops the other evidence of the backup
             errors.append(f"{entry['member_name']}: {type(exc).__name__}"[:300])
             continue
         record.provider = "mobile-export-artifacts"
@@ -634,6 +679,7 @@ def collect_adb_backup(
     member_errors = 0
     last_member_error = ""
     extractor: _InnerExtractor | None = None
+    deferred: list[tuple[ArtifactRecord, Path]] = []
     try:
         with path.open("rb") as handle:
             header = read_header(handle)
@@ -659,6 +705,7 @@ def collect_adb_backup(
                                     extractor,
                                     android_app_data_category,
                                     android_app_data_risk_flags,
+                                    deferred,
                                 )
                             except (tarfile.TarError, zlib.error, EOFError, OSError, AdbBackupError):
                                 raise
@@ -672,10 +719,21 @@ def collect_adb_backup(
                             # WHY: AOSP PerformAdbBackupTask.finalizeBackup ends the tar with two 512-byte zero blocks.
                             if not isinstance(end, tarfile.EOFHeaderError):
                                 status, error = "partial", f"tar-end-marker-missing: {end}"[:300]
+                            elif archive.fileobj.read(tarfile.BLOCKSIZE) != bytes(tarfile.BLOCKSIZE):
+                                status, error = "partial", "tar-second-end-block-missing"
+                            elif stream.decoder is not None:
+                                while not stream.decoder.eof and stream.read(INFLATE_STEP):
+                                    pass
+                                if not stream.decoder.eof:
+                                    status, error = "partial", "compressed-stream-end-missing"
                 except (tarfile.TarError, zlib.error, EOFError, OSError, ValueError, OverflowError) as exc:
                     status, error = "partial", f"{type(exc).__name__}: {exc}"[:300]
     except (AdbBackupError, OSError) as exc:
         status, error = "unreadable", f"{type(exc).__name__}: {exc}"[:300]
+    for inventory_error in _inventory_deferred(deferred):
+        member_errors += 1
+        last_member_error = inventory_error
+    _note_uncounted_companions(members)
     handed: list[ArtifactRecord] = []
     handoff_errors: list[str] = []
     if extractor is not None:

@@ -276,10 +276,13 @@ def registry_key_values(
             values, value_total, reason = read_key_values(index, hive_info, node, hive_file, limit=page_limit)
         except OSError as exc:
             reason = f"하이브 파일을 읽지 못했습니다: {exc.__class__.__name__}"
-    if hive_file is None or reason is not None:
+    if reason is not None and value_total:
+        status = "partial"
+    elif hive_file is None or reason is not None:
         status = "names-only"
         names = collected_value_names(store, run_id, index, node)
-        value_total = len(names)
+        # WHY: The registry artifact can name more children than the collector could read.
+        value_total = max(len(names), index.value_counts[node])
         values = [
             {"name": name, "display_name": name or "(기본값)", "type": None, "type_code": None, "data_size": None,
              "data_hex": None, "data_truncated": False, "decoded": None, "decoded_kind": "unavailable"}
@@ -359,8 +362,8 @@ def _register_registry_routes(router: APIRouter, store: RunJobStore) -> None:
         limit: str | None = Query(default=None),
     ) -> dict[str, object]:
         """Values of one key: ``{hive, key, values: [{name, display_name, type, type_code, data_size,
-        data_hex, data_truncated, decoded, decoded_kind: text|number|list|binary|empty|too-large,
-        decoded_hex?}], value_total, values_status: parsed|names-only, reason?, citation,
+        data_hex, data_truncated, decoded, decoded_kind: text|number|list|binary|empty|too-large|partial|unavailable,
+        decoded_hex?}], value_total, values_status: parsed|partial|names-only, reason?, citation,
         artifact_rows: [{kind, record_index, artifact_type, label, locator}], artifact_row_total,
         artifact_types}``. Values are read from the hive file (inside the run's evidence roots only);
         when it cannot be read the collected value names are returned (``names-only``) with a Korean

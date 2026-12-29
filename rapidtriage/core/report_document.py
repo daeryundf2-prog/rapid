@@ -20,7 +20,7 @@ from .report_markdown import MarkdownTable, inline_segments, markdown_blocks
 FACT_HEADER = ("항목", "내용")
 # WHY: an empty form field is written as a rule to fill in by hand; the PDF and DOCX formats draw the line.
 BLANK = "\\_" * 24
-BLANK_TEXT = "_" * 24
+_FORM = re.compile(r"<!-- rapid-blank-rows ([0-9,]+) -->")
 DEFAULT_TITLE = "디지털 증거 분석 보고서"
 
 _META = re.compile(r"<!-- rapid-report (\{.*\}) -->")
@@ -79,9 +79,11 @@ class ReportDocument:
 
 
 def meta_line(*, title: str, case_number: str, report_id: str) -> str:
-    """The first line of a report file: header and footer data, invisible in rendered Markdown."""
+    """The first line of a report file: header and footer data, invisible in rendered Markdown.
+
+    ``blank_rows`` says that the report names its blank form rows; one written before that has them as rules only."""
     fields = {"title": title, "case_number": case_number, "report_id": report_id}
-    payload = json.dumps({name: visible_direction(value) for name, value in fields.items()}, ensure_ascii=False)
+    payload = json.dumps({**{name: visible_direction(value) for name, value in fields.items()}, "blank_rows": True}, ensure_ascii=False)
     # WHY: the HTML specification ends a comment at ``--``, which a title taken from the case may hold.
     return f"<!-- rapid-report {payload.replace('--', '-' + chr(92) + 'u002d')} -->"
 
@@ -113,21 +115,32 @@ def read_report(markdown: str) -> ReportDocument:
         data = _IMAGE_DATA.fullmatch(line.strip())
         if data:
             pictures[data["name"]] = _decode(data["data"])
-    blocks = _blocks(lines, pictures)
+    blocks = _blocks(lines, pictures, blanks_named=bool(meta.get("blank_rows")))
     title = str(meta.get("title") or "") or next(
         (plain_text(block.text) for block in blocks if isinstance(block, Heading) and block.level == 1), DEFAULT_TITLE
     )
     return ReportDocument(title, str(meta.get("case_number") or ""), str(meta.get("report_id") or ""), tuple(blocks))
 
 
-def _blocks(lines: list[str | MarkdownTable], pictures: Mapping[str, bytes]) -> list[Block]:
+def _blocks(lines: list[str | MarkdownTable], pictures: Mapping[str, bytes], *, blanks_named: bool) -> list[Block]:
     blocks: list[Block] = []
     fenced = False
+    blank_rows: set[str] = set()
     for line in lines:
         if isinstance(line, MarkdownTable):
-            blocks.append(Table(line.header, line.rows))
+            rows = line.rows
+            if line.header == FACT_HEADER:
+                rows = tuple(
+                    (label, "" if value == BLANK and (str(i) in blank_rows or not blanks_named) else value)
+                    for i, (label, value) in enumerate(rows)
+                )
+            blocks.append(Table(line.header, rows))
+            blank_rows.clear()
             continue
         text = line.strip()
+        if not fenced and (form := _FORM.fullmatch(text)):
+            blank_rows = set(form[1].split(","))
+            continue
         if text.startswith("```"):
             fenced = not fenced
             continue

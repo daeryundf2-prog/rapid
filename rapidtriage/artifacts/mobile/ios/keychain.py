@@ -447,4 +447,6 @@ def build_ios_keychain_report_grade_validation_plan(
 
 def is_ios_keychain_candidate(path: Path) -> bool:
     lowered = str(path).lower()
-    return path.suffix.lower() in {".db", ".sqlite", ".sqlite3"} and "keychain" in lowered and looks_like_ios_backup_path(path)
+    return path.name.lower() == "keychain-2.db" or (
+        path.suffix.lower() in {".db", ".sqlite", ".sqlite3"} and "keychain" in lowered and looks_like_ios_backup_path(path)
+    )

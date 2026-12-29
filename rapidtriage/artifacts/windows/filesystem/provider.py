@@ -142,15 +142,21 @@ def collect_native_ntfs_artifacts(root: Path, notes: list[str] | None = None) ->
             mft_source_hashes = file_hashes(path)
             inventory = build_mft_inventory_record(path, source_hashes=mft_source_hashes)
             inventory.details.update(engine.provenance("mft"))
+            if not mft_source_hashes:
+                inventory.details.update(parser_error=True, read_error="MFT content or hash unavailable",
+                                         collection_status="unreadable-partial")
+                if notes is not None:
+                    notes.append(f"{path.name} 원본을 모두 읽지 못해 레코드 수를 확인할 수 없습니다.")
             yield inventory
             mft_records = mft_records_by_path.get(resolved) or parse_mft_record_headers(read_prefix(path, NATIVE_SCAN_LIMIT))
             bounded_path_cache = mft_path_caches_by_volume.get(resolved.parent) or build_mft_bounded_path_cache(mft_records)
-            set_back = set_back_mft_records(mft_records, usn_records_by_volume.get(resolved.parent, ()))
+            journal = usn_records_by_volume.get(resolved.parent, ())
+            set_back = set_back_mft_records(mft_records, journal)
             for index, record in enumerate(mft_records):
                 yield build_native_mft_record(
                     path, record, index, bounded_path_cache,
                     source_hashes=mft_source_hashes, resolved_source_path=str(resolved),
-                    set_back=set_back.get(mft_file_key(record)), journal_read=resolved.parent in usn_records_by_volume,
+                    set_back=set_back.get(mft_file_key(record)), journal_read=bool(journal),
                 )
             seen.add(resolved)
         elif is_native_usn_path(path):

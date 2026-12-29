@@ -5,8 +5,8 @@ from __future__ import annotations
 import html
 import re
 
-# WHY: the HTML specification (13.2.5.6, tag open state) starts a tag only at a letter, "/", "!" or "?"; any other "<" is text.
-_HTML_TAG_RE = re.compile(r"<(?=[A-Za-z/!?])[^>]+>")
+from ..core.html_tags import TAG_REST
+
 _TAG_RE = re.compile(
     r"<!--(?:(?!<!--).)*?-->|<!doctype\b[^<>]*>|<\?xml\b[^<>]*>"
     r"|<(?P<close>/?)(?P<name>[A-Za-z][\w:.-]*)"
@@ -23,37 +23,45 @@ _LONE_TAGS = frozenset(
 _FLAG_ATTRIBUTES = frozenset({"allowfullscreen", "autoplay", "checked", "controls", "disabled", "hidden", "itemscope", "loop", "muted"})
 
 
+# WHY: the HTML specification (13.2.5.6, tag open state) starts a tag only at a letter, "/", "!" or "?"; any other "<" is
+# text of the evidence, and so is an address in angle brackets, whose "@" no tag name holds.
+_SHOWN_TAG = re.compile(
+    r"<(?:/?(?:(a|abbr|b|bdi|bdo|big|cite|code|del|em|font|i|ins|kbd|mark|s|small|span|strike|strong|sub|sup|u|var|wbr)|[a-z][\w:.-]*)"
+    r"(?=[\s/>\"'])|[/!?])" + TAG_REST,
+    re.IGNORECASE,
+)
 # WHY: format rule: a comment, a script and a style sheet are no text of the page (HTML specification, 13.1.6 and 4.2.6).
 _UNSHOWN_START = re.compile(r"<(?:(!--)|(script|style)\b)", re.IGNORECASE)
 _UNSHOWN_END = {
-    "!--": re.compile(r"-->"),
+    "!--": re.compile(r"--!?>"),
     "script": re.compile(r"</script\b[^<>]*>", re.IGNORECASE),
     "style": re.compile(r"</style\b[^<>]*>", re.IGNORECASE),
 }
 
 
-def _without_unshown(text: str) -> str:
-    """``text`` with a space for each comment, script and style element; one that never ends stays."""
-    kept: list[str] = []
+def _without_tags(text: str) -> str:
+    last = text.rfind(">") + 1
+    return _SHOWN_TAG.sub(lambda tag: "" if tag[1] else " ", text[:last]) + text[last:]
+
+
+def strip_html_tags(text: str) -> str:
+    """The text a page of HTML shows, character references (``&#50504;``, ``&nbsp;``) read: a space for each tag, script
+    and style sheet, and nothing for a comment or an inline tag, which do not break a word. An element that never ends stays."""
+    shown: list[str] = []
     position = search = 0
     endless: set[str] = set()
     while start := _UNSHOWN_START.search(text, search):
         kind = (start[1] or start[2]).lower()
-        end = None if kind in endless else _UNSHOWN_END[kind].search(text, start.end())
+        # WHY: the HTML specification (13.2.5.43, comment start state) ends "<!-->" and "<!--->" at once.
+        end = None if kind in endless else _UNSHOWN_END[kind].search(text, start.start() + 2 if start[1] else start.end())
         if end is None:
             endless.add(kind)
             search = start.end()
             continue
-        kept += (text[position : start.start()], " ")
+        # WHY: evidence: "<" before a comment and the word after it are no tag, so each stretch is read by itself.
+        shown += (_without_tags(text[position : start.start()]), "" if start[1] else " ")
         position = search = end.end()
-    return "".join((*kept, text[position:]))
-
-
-def strip_html_tags(text: str) -> str:
-    """The text a page of HTML shows: a space for each tag, and character references (``&#50504;``, ``&nbsp;``) read."""
-    text = _without_unshown(text)
-    last = text.rfind(">") + 1
-    return html.unescape(_HTML_TAG_RE.sub(" ", text[:last]) + text[last:])
+    return html.unescape("".join((*shown, _without_tags(text[position:]))))
 
 
 def strip_certain_tags(text: str) -> tuple[str, bool]:

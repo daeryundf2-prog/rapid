@@ -64,7 +64,7 @@ class ArtifactActionRule:
 
     ``time_fields`` hold the time of the action itself. A time of something else (the opened file's own
     modified time, a key's last write) goes to ``other_times`` with the label that says what it is.
-    ``when`` = (field, accepted values): other rows of the type are no such action.
+    ``when`` = (field, accepted values): other rows of the type are no such action; ``unless`` names the values that are none.
     ``needs_any``: a row with none of these fields filled records no action.
     """
 
@@ -76,9 +76,12 @@ class ArtifactActionRule:
     other_times: tuple[tuple[str, str], ...] = ()
     when: tuple[str, tuple[object, ...]] | None = None
     needs_any: tuple[str, ...] = ()
+    unless: tuple[str, tuple[object, ...]] | None = None
 
     def accepts(self, details: Mapping[str, object]) -> bool:
         if self.when is not None and details.get(self.when[0]) not in self.when[1]:
+            return False
+        if self.unless is not None and details.get(self.unless[0]) in self.unless[1]:
             return False
         return not self.needs_any or any(details.get(name) for name in self.needs_any)
 
@@ -91,6 +94,10 @@ ARTIFACT_ACTION_MAP: dict[str, dict[str, tuple[ArtifactActionRule, ...]]] = {
         # WHY: evidence semantics: the header times of a shortcut are the target file's own times; the
         # shortcut does not record when the document was opened, so that time stays empty.
         "recent-shortcut": (
+            ArtifactActionRule(
+                FOLDER_OPEN, (), ("target_path", "entry_hint"), app_literal="Windows Explorer",
+                other_times=(("target_modified_at", "대상 폴더 수정 시각"),), when=("target_is_directory", (True,)),
+            ),
             ArtifactActionRule(
                 DOCUMENT_OPEN, (), ("target_path", "entry_hint"), app_literal="Windows Explorer", other_times=_TARGET_MODIFIED
             ),
@@ -116,6 +123,8 @@ ARTIFACT_ACTION_MAP: dict[str, dict[str, tuple[ArtifactActionRule, ...]]] = {
                 app_literal="Windows Explorer",
                 other_times=(("key_last_written_at", "셸백 키 기록 시각"),),
                 needs_any=("shell_path",),
+                # WHY: evidence semantics: the item of a file (a ZIP opened as a folder has one too) does not say that a folder was opened.
+                unless=("item_kind", ("file",)),
             ),
         ),
     },
@@ -164,6 +173,9 @@ ARTIFACT_ACTION_MAP: dict[str, dict[str, tuple[ArtifactActionRule, ...]]] = {
                 PROGRAM_EXECUTION, ("timestamp",), ("executable_path", "display_path"), needs_any=("timestamp", "run_counter")
             ),
         ),
+        "bam-entry": (
+            ArtifactActionRule(PROGRAM_EXECUTION, ("timestamp",), ("executable_path",), needs_any=("timestamp", "executable_path")),
+        ),
         "bam-schema-entry": (
             ArtifactActionRule(PROGRAM_EXECUTION, ("timestamp",), ("executable_path",), needs_any=("timestamp",)),
         ),
@@ -189,7 +201,10 @@ ARTIFACT_ACTION_MAP: dict[str, dict[str, tuple[ArtifactActionRule, ...]]] = {
     },
     "windows-prefetch": {
         "prefetch-file": (
-            ArtifactActionRule(PROGRAM_EXECUTION, ("last_run_at",), ("executable_path", "executable_hint"), ("executable_hint",)),
+            ArtifactActionRule(PROGRAM_EXECUTION, ("last_run_at",), ("executable_path", "executable_hint"), ("executable_hint",),
+                # WHY: evidence semantics: the name of a file whose layout is not known does not show that the program ran.
+                needs_any=("last_run_at", "last_run_times", "run_count", "header_executable_name"),
+            ),
         ),
     },
     "browser": {
@@ -254,7 +269,7 @@ _DIRECT_USER_FIELDS: tuple[str, ...] = (
     "account_name",
 )
 _DIRECT_SID_FIELDS: tuple[str, ...] = ("user_sid", "sid", "owner_sid", "sid_hint")
-_SID_RE = re.compile(r"^S-1-5-21-\d+-\d+-\d+-\d+$|^S-1-5-\d+$", re.IGNORECASE)
+_SID_RE = re.compile(r"^S-1-12-1-\d+-\d+-\d+-\d+$|^S-1-5-21-\d+-\d+-\d+-\d+$|^S-1-5-\d+$", re.IGNORECASE)
 
 
 @functools.lru_cache(maxsize=4096)
@@ -301,6 +316,8 @@ def classify_user(details: Mapping[str, object], evidence_roots: tuple[str, ...]
         sid = str(details.get(name) or "")
         if _SID_RE.match(sid):
             return sid, True, name
+    if details.get("source_format") == "reg" or str(details.get("source_format", "")).startswith("reg-export"):
+        return "", False, ""
     source_path = _first_present(details, ("source_path", "path"))
     owner = profile_owner(source_path, evidence_roots) if source_path else ""
     if owner:
@@ -364,6 +381,13 @@ def classify_row(
     if not rules:
         return None
     details = row.get("details") if isinstance(row.get("details"), Mapping) else {}
+    if kind == "recent-files":
+        # WHY: Older Jump List artifacts contain the profile folder name without a template flag.
+        from ..artifacts.windows.recent_files.constants import TEMPLATE_PROFILE_NAMES
+
+        template = details.get("profile_template")
+        if template is True or (template is None and str(details.get("user", "")).lower() in TEMPLATE_PROFILE_NAMES):
+            return None
     rule = next((item for item in rules if item.accepts(details)), None)
     if rule is None:
         return None
@@ -374,6 +398,12 @@ def classify_row(
         # WHY: evidence semantics: browser history also keeps local files that were opened, which are no web visits.
         category = DOCUMENT_OPEN
     other = next(((name, label) for name, label in rule.other_times if details.get(name)), ("", ""))
+    if artifact_type == "jumplist-entry":
+        if details.get("destlist_path_conflict"):
+            target = str(details["destlist_path"])
+            other = ("", "")
+        elif details.get("target_is_directory") is True:
+            category = FOLDER_OPEN
     time_field = next((name for name in rule.time_fields if details.get(name) not in (None, "")), "")
     app = rule.app_literal or _first_present(details, rule.app_fields)
     return ActivityRow(

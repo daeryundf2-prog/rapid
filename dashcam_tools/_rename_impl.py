@@ -348,6 +348,15 @@ def best_guess_time(path: Path, profile: OCRSettings, use_metadata_first: bool =
             return mtime_dt, "mtime"
     return None, "none"
 
+
+def ocr_only_time(path: Path, profile: OCRSettings) -> Tuple[Optional[dt.datetime], str]:
+    """The start time burnt into the frames, ignoring metadata, the filename and file times."""
+    try:
+        found = detect_overlay_start_time(path, profile)
+    except Exception:
+        found = None
+    return (found, "ocr") if found else (None, "none")
+
 # ---------- Naming ----------
 
 def build_new_name(base_dt: dt.datetime, orig: Path, pattern: str = "{Y}{m}{d}_{H}{M}{S}") -> Path:
@@ -365,9 +374,16 @@ def build_new_name(base_dt: dt.datetime, orig: Path, pattern: str = "{Y}{m}{d}_{
     return orig.with_name(stem + orig.suffix.lower())
 
 
-def unique_path(p: Path) -> Path:
+def unique_path(p: Path, source: Optional[Path] = None) -> Path:
+    """``p``, or ``p`` with a ``-N`` suffix when another file than ``source`` already has that name."""
     if not p.exists():
         return p
+    try:
+        # WHY: build_new_name lowercases the suffix of the timestamp name, so a correctly named .MP4 on a case-insensitive disk "exists" as itself.
+        if source is not None and os.path.samefile(source, p):
+            return p
+    except OSError:
+        pass
     parent = p.parent
     stem = p.stem
     suffix = p.suffix
@@ -584,7 +600,7 @@ def rename_videos(
         if method in apply_methods:
             out_dt = out_dt + calibrate_offset + anchor_offset
         newp = build_new_name(out_dt, p, args.pattern)
-        newp = unique_path(newp)
+        newp = unique_path(newp, p)
         if args.dry_run:
             print(f"[plan:{method}] {p.name} -> {newp.name}")
             ok += 1
@@ -651,6 +667,9 @@ def main(argv: Sequence[str]) -> int:
     to_process = select_videos(all_videos, conn, args)
 
     def guess(path: Path, allow_ocr: bool) -> TimeGuess:
+        if allow_ocr and args.strict_ocr:
+            # WHY: best_guess_time returns a metadata or filename timestamp before OCR, and rename_videos drops every non-OCR time in strict mode.
+            return ocr_only_time(path, profile)
         return best_guess_time(path, profile, use_metadata_first=not args.no_meta, prefer_start_from_filetime=args.prefer_start, allow_ocr=allow_ocr)
 
     results, ocr_attempted = detect_times(to_process, guess, args)

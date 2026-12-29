@@ -36,7 +36,7 @@ from .records import build_record
 
 
 def collect_ios_backup_metadata(path: Path) -> Iterable[ArtifactRecord]:
-    if path.name == "Manifest.db":
+    if path.name.lower() == "manifest.db":
         yield from collect_ios_manifest_db(path)
         return
     yield collect_ios_plist_metadata(path)
@@ -50,6 +50,7 @@ def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
         "manifest_db_present": True,
         "opened_readonly": False,
         "files_table_present": False,
+        "file_mapping_columns_present": False,
         "row_limit": MAX_IOS_BACKUP_FILES,
     }
     snapshot_provenance: dict[str, object] = {}
@@ -57,12 +58,14 @@ def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
         # Private working copy: evidence is never opened in place (no -wal/-shm).
         with open_sqlite_snapshot(path, provenance=snapshot_provenance, database_copy=database_copy) as connection:
             validation["opened_readonly"] = True
-            columns = sqlite_columns(connection, "Files")
+            columns = {name.lower() for name in sqlite_columns(connection, "Files") if name.isascii()}
             validation["files_table_present"] = bool(columns)
+            validation["file_mapping_columns_present"] = {"fileid", "domain", "relativepath"}.issubset(columns)
             if columns:
-                selected = [name for name in ("fileID", "domain", "relativePath", "flags") if name in columns]
+                selected = [name for name in ("fileID", "domain", "relativePath", "flags") if name.lower() in columns]
                 if selected:
-                    query = f"SELECT {', '.join(selected)} FROM Files LIMIT ?"
+                    fields = ", ".join(f"{name} AS {name}" for name in selected)
+                    query = f"SELECT {fields} FROM Files LIMIT ?"
                     for index, row in enumerate(connection.execute(query, (MAX_IOS_BACKUP_FILES,))):
                         row_dict = {key: row[key] for key in selected}
                         manifest_rows.append(row_dict)
@@ -74,7 +77,7 @@ def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
                             source_hashes=database_copy.hashes,
                             source_format="ios-manifest-db",
                             source_tool="ios-backup",
-                            details=normalize_ios_backup_file(row_dict, validation),
+                            details={**normalize_ios_backup_file(row_dict, validation), **database_copy.citation()},
                         )
     except sqlite3.Error as error:
         validation["sqlite_error"] = str(error)[:240]

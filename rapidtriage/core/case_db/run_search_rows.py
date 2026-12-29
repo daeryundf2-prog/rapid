@@ -24,7 +24,7 @@ from ..docs.archive_members import split_member_path
 from ..evidence_text import json_text, plain_text
 from ..textnorm import json_search_text, normalize_nfc
 from .base import CaseDatabaseError
-from .bulk_import import iter_artifact_views
+from .bulk_import import iter_artifact_views, recorded_event_timestamp
 from .helpers import (
     SHARED_DETAILS_KEY,
     artifact_details,
@@ -82,6 +82,23 @@ def _changed(name: str) -> CaseDatabaseError:
     return CaseDatabaseError(f"{name} output no longer holds the rows that were imported; the search index was left as it was")
 
 
+class _ListedPaths:
+    """Which inventory rows an import left out because the path was listed before.
+
+    Imports keep names that differ only in letter case apart; earlier versions kept the first one only."""
+
+    def __init__(self) -> None:
+        self._paths: set[str] = set()
+        self._keys: set[str] = set()
+
+    def skipped(self, path: str, key: str, member: str, *, held: bool) -> bool:
+        if member == "inventory" and (path in self._paths or (key in self._keys and not held)):
+            return True
+        self._paths.add(path)
+        self._keys.add(key)
+        return False
+
+
 def index_run_rows(connection: sqlite3.Connection, evidence_source_id: int, outputs: Mapping[str, object]) -> None:
     """(Re)index the whole file and event rows of an import.
 
@@ -102,26 +119,29 @@ def index_run_rows(connection: sqlite3.Connection, evidence_source_id: int, outp
 
     def file_rows() -> Iterator[tuple[int, str]]:
         stored = connection.execute("SELECT id, path, normalized_path FROM file_record WHERE evidence_source_id = ? ORDER BY id", (evidence_source_id,))
-        seen: set[str] = set()
+        listed = _ListedPaths()
+        record = stored.fetchone()
         for member in ("candidates", "inventory"):
             for row in _output_rows(outputs, "files", member):
                 path = str(row.get("path") or "")
                 key = normalize_path_for_db(path)
-                if member == "inventory" and key in seen:
+                held = record is not None and (record[1], record[2]) == (plain_text(path), key)
+                if listed.skipped(path, key, member, held=held):
                     continue
-                seen.add(key)
-                record = stored.fetchone()
                 if record is None or (record[1], record[2]) != (plain_text(path), key):
                     raise _changed("files")
+                row_id, record = int(record[0]), stored.fetchone()
                 if member == "candidates":
-                    yield int(record[0]), text_of(row)
+                    yield row_id, text_of(row)
         # WHY: documents found inside a ZIP get their file records after the rows of the evidence file scan.
-        if any(split_member_path(record[1]) is None for record in stored):
-            raise _changed("files")
+        while record is not None:
+            if split_member_path(record[1]) is None:
+                raise _changed("files")
+            record = stored.fetchone()
 
     def event_rows() -> Iterator[tuple[int, str]]:
         stored = connection.execute(
-            "SELECT id, timestamp, event_type, target FROM event WHERE evidence_source_id = ? ORDER BY id", (evidence_source_id,)
+            "SELECT id, timestamp, event_type, target, file_record_id FROM event WHERE evidence_source_id = ? ORDER BY id", (evidence_source_id,)
         )
         chunk: list[tuple[int, Mapping[str, object]]] = []
 
@@ -136,8 +156,10 @@ def index_run_rows(connection: sqlite3.Connection, evidence_source_id: int, outp
             if not timestamp:
                 continue
             record = stored.fetchone()
-            imported = tuple(plain_text(value) for value in (timestamp, str(row.get("event_type") or ""), str(row.get("path") or "")))
-            if record is None or tuple(record)[1:] != imported:
+            imported = tuple(plain_text(value) for value in (str(row.get("event_type") or ""), str(row.get("path") or "")))
+            # WHY: Earlier imports sorted a recorded date by midnight without evidence of the time.
+            times = (plain_text(recorded_event_timestamp(row, connection, record[4] if record else None)), plain_text(timestamp))
+            if record is None or record[1] not in times or tuple(record)[2:4] != imported:
                 raise _changed("timeline")
             chunk.append((int(record[0]), row))
             if len(chunk) == EVENT_CHUNK_ROWS:
@@ -203,15 +225,16 @@ def _check_files(connection: sqlite3.Connection, evidence_source_id: int, output
         (evidence_source_id,),
     )
     names = [column[0] for column in stored.description]
-    seen: set[str] = set()
+    listed = _ListedPaths()
+    values = stored.fetchone()
     for member in ("candidates", "inventory"):
         for row in _output_rows(outputs, "files", member):
             shown = ShownFile.of(row)
-            if member == "inventory" and shown.path in seen:
+            held = values is not None and values[0] == shown.path
+            if listed.skipped(str(row.get("path") or ""), shown.path, member, held=held):
                 continue
-            seen.add(shown.path)
-            values = stored.fetchone()
             record = dict(zip(names, values)) if values is not None else None
+            values = stored.fetchone()
             if record is None or shown.differs_from(record):
                 raise _changed("files")
             written = None if shown.is_record(record) else _time(row.get("source_file_mtime"))

@@ -49,6 +49,16 @@ def _buffer_matches(buffer: bytes, base: int, signatures: Sequence[CarvingSignat
     """
     matches: list[tuple[int, int, int]] = []
     for index, signature in enumerate(signatures):
+        if not isinstance(signature.start, bytes):
+            # WHY: a search with a case-blind pattern takes 30 times as long, over every byte of the evidence.
+            lowered = buffer.lower()
+            for literal in signature.literals:
+                pos = lowered.find(literal)
+                while pos >= 0:
+                    if signature.start.match(buffer, pos) and base + pos >= signature.anchor:
+                        matches.append((base + pos - signature.anchor, int(signature.fallback), index))
+                    pos = lowered.find(literal, pos + 1)
+            continue
         start_at = 0
         while True:
             pos = buffer.find(signature.start, start_at)
@@ -160,8 +170,9 @@ def _build_candidate_entry(
         if isinstance(early, str) and not formats.prefix_dependent(early):
             return None if formats.is_silent(early) else _rejected_entry(path, offset, signature, early, deletion_state)
     handle.seek(offset)
-    window = handle.read(window_size)
-    if len(window) != window_size:
+    walk_size = min(max(window_size, signature.minimum_walk_bytes), file_size - offset)
+    window = handle.read(walk_size)
+    if len(window) != walk_size:
         raise OSError(f"short read in candidate window: {path}")
     boundary = _safe_call(signature.walker, window) if signature.walker is not None else None
     if isinstance(boundary, str):
@@ -169,10 +180,12 @@ def _build_candidate_entry(
     claim_end: int | None = None
     if boundary is not None:
         length, status, boundary_method = boundary[:3]
+        if length > window_size:
+            length, status = window_size, STATUS_LENGTH_FIELD_TRUNCATED
         carved, end_offset = window[: max(0, length)], max(0, length)
         if len(boundary) > 3:
             claim_end = offset + int(boundary[3])  # type: ignore[misc]
-        elif status == STATUS_LENGTH_FIELD_TRUNCATED and length >= len(window):
+        elif status == STATUS_LENGTH_FIELD_TRUNCATED and length >= window_size:
             claim_end = offset  # a declared length past the window verifies nothing: claim nothing
     else:
         carved, end_offset, status, boundary_method = carve_candidate(
@@ -316,6 +329,7 @@ def carve_candidate(
     if signature.end is None:
         return data[offset:max_end], max_end, STATUS_BOUNDED_HEADER, "header-only-bounded"
 
+    assert isinstance(signature.start, bytes)
     end_at = data.find(signature.end, offset + len(signature.start), max_end)
     if end_at < 0:
         return data[offset:max_end], max_end, STATUS_BOUNDED_NO_FOOTER, "signature-footer"

@@ -42,6 +42,7 @@ from ...artifacts.windows.registry import (
     filetime_to_iso_ticks,
     registry_value_type_name,
 )
+from ...artifacts.windows.registry.constants import HIVE_BIN_BASE_OFFSET
 from ...core.jobs import RunJobStore
 from .index_cache import SingleFlightIndexCache
 from .jsonl_records import iter_artifact_records, iter_records_at, jsonl_records_path
@@ -101,8 +102,9 @@ class RegistryIndex:
     names: list[str] = field(default_factory=list)
     parents: array = field(default_factory=lambda: array("i"))
     filetimes: array = field(default_factory=lambda: array("Q"))
-    value_counts: array = field(default_factory=lambda: array("i"))
-    subkey_counts: array = field(default_factory=lambda: array("i"))
+    # WHY: The registry format reserves all 32 bits for the count. Synthetic parents use -1.
+    value_counts: array = field(default_factory=lambda: array("q"))
+    subkey_counts: array = field(default_factory=lambda: array("q"))
     cell_offsets: array = field(default_factory=lambda: array("q"))
     record_indices: array = field(default_factory=lambda: array("q"))
     children: dict[int, list[int]] = field(default_factory=dict)
@@ -146,7 +148,7 @@ class RegistryIndex:
 
     def find(self, hive: HiveInfo, key: str) -> int | None:
         """Node of ``key`` (full key path, mount included; ``""`` = the hive root)."""
-        text = key.strip().strip("\\")
+        text = key.strip("\\")
         if not text:
             return hive.root
         mount = hive.mount.strip("\\")
@@ -446,7 +448,7 @@ def require_hive(index: RegistryIndex, value: str | None) -> HiveInfo:
 
 
 def require_key(index: RegistryIndex, hive: HiveInfo, value: str | None) -> int:
-    text = (value or "").strip()
+    text = value or ""
     if len(text) > KEY_PATH_MAX_CHARS:
         raise HTTPException(status_code=422, detail=f"key(키 경로)는 {KEY_PATH_MAX_CHARS:,}자 이하여야 합니다")
     if any(ord(char) < 0x20 for char in text):
@@ -540,7 +542,10 @@ def _value_entry(hive: NativeRegistryHive, value: object) -> dict[str, object]:
         return entry
     raw = hive.value_bytes(value)  # type: ignore[arg-type]
     entry["data_hex"] = raw[:VALUE_HEX_PREVIEW_BYTES].hex(" ")
-    entry["data_truncated"] = len(raw) > VALUE_HEX_PREVIEW_BYTES
+    entry["data_truncated"] = len(raw) > VALUE_HEX_PREVIEW_BYTES or len(raw) < size
+    if len(raw) < size:
+        entry.update(decoded=None, decoded_kind="partial" if raw else "unavailable", data_bytes_read=len(raw))
+        return entry
     if not raw:
         entry.update(decoded=None, decoded_kind="empty")
         return entry
@@ -566,19 +571,21 @@ def read_key_values(
     if hive is None:
         return [], 0, "하이브 파일을 regf 형식으로 열 수 없습니다"
     with hive:
-        key = None
+        key = hive.root if node == hive_info.root else None
         offset = int(index.cell_offsets[node])
         name = index.names[node]
-        if offset >= 0:
-            candidate = hive.key_at(offset)
-            if candidate is not None and (node == hive_info.root or _fold(str(candidate.name)) == _fold(name)):
+        if node != hive_info.root and offset >= HIVE_BIN_BASE_OFFSET:
+            candidate = hive.key_at(offset - HIVE_BIN_BASE_OFFSET)
+            if candidate is not None and _fold(str(candidate.name)) == _fold(name):
                 key = candidate
         if key is None:
             key = hive.open_key(index.relative_path(hive_info, node))
         if key is None:
             return [], 0, "하이브 파일에서 이 키를 다시 찾지 못했습니다(셀 오프셋·경로 불일치)"
         values = hive.values(key)
-        return [_value_entry(hive, value) for value in values[:limit]], len(values), None
+        declared = int(key.value_count or 0)
+        problem = f"선언된 값 {declared:,}개 중 {len(values):,}개의 값 레코드를 읽었습니다." if len(values) < declared else None
+        return [_value_entry(hive, value) for value in values[:limit]], declared, problem
 
 
 def collected_value_names(

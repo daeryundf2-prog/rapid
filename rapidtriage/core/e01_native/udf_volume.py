@@ -107,7 +107,7 @@ class UdfVolume(DiscVolume):
         self._metadata_files: dict[int, int] = {}
         self._metadata: dict[int, tuple[Extent, ...]] = {}
         self._vat: array[int] | None = None
-        self._vat_block = _UNUSED
+        self.vat_block = _UNUSED
         self._recorded_behind_vat = False
         self._file_set = b""
         try:
@@ -129,7 +129,7 @@ class UdfVolume(DiscVolume):
                 place = self._partitions[number][0] + self._metadata_files[reference]
                 self._metadata[reference] = self._node(self._block(place), place, self._real(number), "", 0).extents
         if any(kind == _VIRTUAL for _number, kind in self._maps):
-            self._vat_block, self._vat = self._newest_vat()
+            self.vat_block, self._vat = self._newest_vat()
 
     def _anchor(self) -> bytes:
         for block_size in _BLOCK_SIZES:
@@ -411,19 +411,19 @@ class UdfVolume(DiscVolume):
 
     def _earlier_states(self) -> Iterator[None]:
         """Each older VAT in force in turn, from the most recent one back."""
-        newest, number = self._vat, self._vat_block
+        newest_block, newest = self.vat_block, self._vat
         if newest is None:
             return
-        states = {number}
+        states = {newest_block}
         try:
             while len(states) < MAX_STATES:
-                state = self._vat_at(number)
+                state = self._vat_at(self.vat_block)
                 number = _UNUSED if state is None else state[1]
                 earlier = None if number in states or number == _UNUSED else self._vat_at(number)
                 if earlier is None:
                     return
                 states.add(number)
-                self._vat = earlier[0]
+                self.vat_block, self._vat = number, earlier[0]
                 yield
         finally:
-            self._vat = newest
+            self.vat_block, self._vat = newest_block, newest

@@ -363,6 +363,21 @@ export function wallClockOf(value: unknown, sourceZone: string | null | undefine
   return `${match[1]} ${match[2]}${match[3] ? `.${match[3]}` : ""}`;
 }
 
+export function withSourceOffset<T>(value: T, zone?: string | null): T | string {
+  if (typeof value !== "string" || !zone || !/^[+-]\d{2}:?\d{2}$/.test(zone)) return value;
+  const text = value.trim();
+  const match = ISO_INPUT.exec(text);
+  if (!match?.[4] || match[7]) return value;
+  const labelled = text.replace(" ", "T").replace(",", ".") + zone;
+  return validIsoInput(labelled) ? labelled : value;
+}
+
+function sourceFraction(value: string | number | Date | null | undefined): string {
+  return typeof value === "string"
+    ? (/\d{2}:\d{2}:\d{2}[.,](\d+)/.exec(value)?.[1] ?? "")
+    : fractionDigits(value);
+}
+
 /** The lossless reading of an evidence time, or null when it does not parse. */
 export function exactEvidenceTime(
   value: string | number | Date | null | undefined,
@@ -391,15 +406,14 @@ export function exactEvidenceTime(
       filetimeBasis: null,
     };
   }
-  const reading = evidenceTime(value, tz);
-  const date = parseInstant(value);
+  const labelled = withSourceOffset(value, options.sourceZone);
+  const reading = evidenceTime(labelled, tz);
+  const date = parseInstant(labelled);
   if (!reading || !date) return null;
-  const sourceFraction =
-    typeof value === "string" ? (/\d{2}:\d{2}:\d{2}[.,](\d+)/.exec(value)?.[1] ?? "") : "";
-  const fraction = sourceFraction ? sourceFraction.slice(0, 7) : fractionDigits(value);
+  const fraction = sourceFraction(value).slice(0, 7);
   const exactUtc = `${date.toISOString().slice(0, 19)}${fraction ? `.${fraction}` : ""}Z`;
   const source = exactSourceFiletime(options.rawFiletime);
-  const derived = filetimeOf(value);
+  const derived = filetimeOf(labelled);
   return {
     display: reading.text,
     exactUtc,
@@ -489,7 +503,7 @@ export function evidenceSortKey(
 ): EvidenceSortKey {
   const text = value ?? "";
   const day = dateOnlyOf(text);
-  const reading = utcTicksOf(day ? `${day}T00:00:00` : text);
+  const reading = utcTicksOf(withSourceOffset(day ? `${day}T00:00:00` : text, sourceZone));
   if (sourceZone && Object.hasOwn(WALL_CLOCK_ZONES, sourceZone) && reading && !reading.offset) {
     return { group: 1, ticks: reading.ticks, text };
   }
@@ -550,14 +564,16 @@ export function formatGridTime(
   value: string | number | Date | null | undefined,
   tz: TimezoneChoice,
   sourceZone?: string | null,
+  precision: "second" | "source" = "second",
 ): string {
   const wallClock = wallClockOf(value, sourceZone);
-  if (wallClock) return `${wallClock.slice(0, 19)} 현지(미확정)`;
+  if (wallClock) return `${precision === "source" ? wallClock : wallClock.slice(0, 19)} 현지(미확정)`;
   const day = dateOnlyOf(value);
   if (day) return `${day} (날짜만 기록됨)`;
-  const date = parseInstant(value);
+  const date = parseInstant(withSourceOffset(value, sourceZone));
   if (!date) return value === null || value === undefined || value === "" ? "" : String(value);
-  return `${formatTimestamp(date, tz)} ${zoneShort(tz, date)}`;
+  const digits = precision === "source" ? sourceFraction(value) : "";
+  return `${formatTimestamp(date, tz)}${digits ? `.${digits}` : ""} ${zoneShort(tz, date)}`;
 }
 
 const headerZonePatterns = new Map<string, RegExp>();
@@ -615,7 +631,17 @@ export function formatTimeRange(
   const from = fromMs === null ? "…" : formatTimestamp(new Date(fromMs), tz, { precision });
   let to = toMs === null ? "…" : formatTimestamp(new Date(toMs), tz, { precision });
   if (fromMs !== null && toMs !== null && from.slice(0, 10) === to.slice(0, 10)) to = to.slice(11);
-  return `${from} ~ ${to} ${zoneShort(tz, zoneAt)}`;
+  const endZone = zoneShort(tz, zoneAt);
+  if (fromMs !== null && toMs !== null) {
+    const start = new Date(fromMs);
+    if (tzOffsetMinutes(tz, start) !== tzOffsetMinutes(tz, zoneAt)) {
+      const startZone = zoneShort(tz, start);
+      return startZone === endZone
+        ? `${from} ${tzOffsetLabel(tz, start)} ~ ${to} ${tzOffsetLabel(tz, zoneAt)}`
+        : `${from} ${startZone} ~ ${to} ${endZone}`;
+    }
+  }
+  return `${from} ~ ${to} ${endZone}`;
 }
 
 /**
@@ -666,6 +692,26 @@ export function startOfDayMs(ms: number, tz: TimezoneChoice): number {
     else before = mid;
   }
   return inside;
+}
+
+/** Start of the next local date after a day boundary, accounting for the clock change. */
+export function nextDayStartMs(at: number, tz: TimezoneChoice): number {
+  const next = startOfDayMs(at + 26 * 3_600_000, tz);
+  return next > at ? next : startOfDayMs(at + 48 * 3_600_000, tz);
+}
+
+/** WHY: the examiner compares a date with the evidence times on the screen, so its first and last minute are those of the display zone. */
+export function dayBounds(
+  value: string | undefined,
+  tz: TimezoneChoice,
+): { from: string; to: string } | null {
+  const day = dateOnlyOf(value);
+  if (!day) return null;
+  const [y, mo, d] = day.split("-").map(Number) as [number, number, number];
+  const noon = wallClockToMs(tz, y, mo, d, 12);
+  if (noon === null) return null;
+  const start = startOfDayMs(noon, tz);
+  return { from: minuteBound(start), to: minuteBound(nextDayStartMs(start, tz) - 1) };
 }
 
 /** `YYYY-MM-DDTHH:mm` of a bound in the display zone (the value of `<input type="datetime-local">`). */

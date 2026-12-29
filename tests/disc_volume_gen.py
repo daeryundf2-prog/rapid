@@ -108,8 +108,25 @@ class UdfDisc:
             self.vat.append(self._file_set(1))
             self.vat.append(0)
             self.virtual[""] = 1
-        self.sessions += 1
         self._write("", files)
+        self._write_vat()
+
+    def rewrite_file(self, path: str, content: bytes, *, remap: bytes | None = None) -> None:
+        """Change the file entry without rewriting its directory, then optionally remap only its data."""
+        assert path in self.virtual
+        assert 0 < len(content) <= BLOCK
+        block = len(self.vat)
+        self.vat.append(self._put(content))
+        descriptor = struct.pack("<IIH6x", len(content), block, 1)
+        self._place(path, self._file_entry(5, len(content), descriptor, 1))
+        self._write_vat()
+        if remap is not None:
+            assert len(remap) == len(content)
+            self.vat[block] = self._put(remap)
+            self._write_vat()
+
+    def _write_vat(self) -> None:
+        self.sessions += 1
         table = struct.pack("<HH128sIIIHHHH", 152, 0, b"", self.previous, 0, 0, 0x201, 0x201, 0x201, 0)
         table += struct.pack(f"<{len(self.vat)}I", *self.vat)
         self.previous = self._put(self._file_entry(248, len(table), table, 3))

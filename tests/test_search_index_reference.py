@@ -80,6 +80,29 @@ class IndexedTextTests(IndexedRowsCase):
 
 
 class PathQueryTests(IndexedRowsCase):
+    def test_a_literal_drive_path_does_not_match_another_drive_or_folder(self) -> None:
+        self.build([
+            {"path": r"C:\logs\current.txt"},
+            {"path": "/ev/logs/current.txt"},
+            {"path": r"D:\logs\current.txt"},
+            {"path": "/ev/old/logs/current.txt"},
+        ])
+        for aggregates in (True, False):
+            with self.subTest(aggregates=aggregates):
+                self.assertEqual(self.found(r"path:C:\logs\current.txt", aggregates=aggregates), [0, 1])
+                self.assertEqual(self.found("path:logs/current.txt", aggregates=aggregates), [0, 1, 2, 3])
+
+    def test_a_bare_drive_path_keeps_every_file_on_the_volume(self) -> None:
+        self.build([
+            {"path": r"C:\Users\kim\a.txt"},
+            {"path": "/ev/Windows/b.txt"},
+            {"path": "/ev/old/Users/kim/a.txt"},
+        ])
+        for aggregates in (True, False):
+            with self.subTest(aggregates=aggregates):
+                self.assertEqual(self.found("path:C:", aggregates=aggregates), self.found("under:C:", aggregates=aggregates))
+                self.assertEqual(self.found("path:C:", aggregates=aggregates), [0, 1, 2])
+
     def test_a_path_typed_as_shown_matches_with_and_without_its_drive(self) -> None:
         self.build([
             {"path": "C:\\Users\\kim\\Desktop\\계약서.txt"},

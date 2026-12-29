@@ -21,13 +21,26 @@ from ..provider_progress import raise_if_stage_cancelled
 # timestamp for identity, and its stat-compatible seconds value for the summary.
 FileMetadata = tuple[Path, int, int, float]
 DirectoryReader = Callable[[Path], list[tuple[str, bool, bool, int, int]]]
+# WHY: ``unreadable_directories`` has the relative path ("" for the root) of every evidence folder the listing could not read.
+Listing = dict[str, object]
 
 
-def _walk_paths(root: Path) -> Iterator[Path]:
-    if root.is_dir():
-        yield from iter_evidence_files(root)
-    else:
-        yield root
+def _walk_paths(root: Path, stats: WalkStats, selection: Listing) -> Iterator[Path]:
+    try:
+        if root.is_dir():
+            yield from iter_evidence_files(root, stats)
+        else:
+            yield root
+    finally:
+        _record_unreadable(root, stats, selection)
+
+
+def _record_unreadable(root: Path, stats: WalkStats, selection: Listing) -> None:
+    # WHY: an evidence folder that could not be listed hides its files; a later --resume must not call them removed.
+    selection["unreadable_dirs"] = stats.unreadable_dirs
+    selection["unreadable_directories"] = sorted(
+        "" if (relative := path.relative_to(root).as_posix()) == "." else relative for path in stats.unreadable_paths
+    )
 
 
 def _directory_metadata(
@@ -49,6 +62,7 @@ def _directory_metadata(
             if directory == root:
                 raise
             stats.unreadable_dirs += 1
+            stats.unreadable_paths.append(directory)
             continue
         for name, is_dir, reparse, size, mtime_ns in sorted(entries):
             path = directory / name
@@ -75,7 +89,8 @@ def _buffered_then_lazy(
     buffered: list[Path | FileMetadata],
     rows: Iterator[Path | FileMetadata],
     stats: WalkStats,
-    selection: dict[str, str | int],
+    selection: Listing,
+    root: Path,
 ) -> Iterator[Path | FileMetadata]:
     # WHY: The fingerprint drops an in-root alias row whose target stat fails and then asks for
     # one more native row, so the truncation marker for evidence beyond the cap survives
@@ -91,19 +106,19 @@ def _buffered_then_lazy(
         selection["reason"] = f"directory enumeration failed ({exc})"
         raise
     finally:
-        selection["unreadable_dirs"] = stats.unreadable_dirs
+        _record_unreadable(root, stats, selection)
 
 
 def fingerprint_metadata(
     root: Path, live: bool, max_files: int
-) -> tuple[Iterable[Path | FileMetadata], dict[str, str | int]]:
+) -> tuple[Iterable[Path | FileMetadata], Listing]:
     """Restart a failed native enumeration from the root before publishing any rows.
 
     Rows past the first ``max_files + 1`` are listed only on demand; a native error there
     is recorded as the listing reason and reaches the caller, which records the scan as truncated.
     """
-    selection: dict[str, str | int] = {"backend": "walk", "reason": "default", "requested": "live" if live else "walk"}
-    walk = _walk_paths(root)
+    selection: Listing = {"backend": "walk", "reason": "default", "requested": "live" if live else "walk"}
+    walk = _walk_paths(root, WalkStats(), selection)
     if not live:
         return walk, selection
     if sys.platform != "win32":
@@ -124,14 +139,13 @@ def fingerprint_metadata(
         # truncated scan; buffering lets a failed native scan restart without mixing backends.
         if max_files > 0:
             result: Iterable[Path | FileMetadata] = _buffered_then_lazy(
-                list(islice(rows, max_files + 1)), rows, stats, selection
+                list(islice(rows, max_files + 1)), rows, stats, selection, root
             )
         else:
             result = list(rows)
     except OSError as exc:
         selection["reason"] = f"directory enumeration failed ({exc})"
         return walk, selection
-    selection.update(
-        backend="FindFirstFileExW", reason="requested metadata-only directory listing", unreadable_dirs=stats.unreadable_dirs
-    )
+    selection.update(backend="FindFirstFileExW", reason="requested metadata-only directory listing")
+    _record_unreadable(root, stats, selection)
     return result, selection

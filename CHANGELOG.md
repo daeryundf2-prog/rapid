@@ -1,10 +1,132 @@
 # Changelog
 
-## Unreleased
+## 0.2.2
+
+Resume an existing run once: the changed readers read again, decisions follow their rows, and the few that cannot are
+listed with the reason. Rebuild the search index of earlier runs. Case databases of 0.2.1 open as they are. On a Mac,
+the first resume of a 0.2.1 run hashes the evidence once more to prove that it is the same.
+[Every change in detail](docs/rapidtriage-0.2.2-changes.md).
+
+### Changed
+
+- A date without a time in a filter, a search or an address is the day of the time zone on the screen, and that zone is
+  written beside it. On a Korean screen it was 09:00 to 08:59 of the next day. Dates in conditions saved by an earlier
+  version keep their meaning.
+- A run that met evidence it could not open or found damaged, or evidence without any file, is `일부 완료`, not `완료`, and
+  the console, the report and 처리 문제 name the file and the reason. A run whose drive is pulled fails and says so.
+- `전체 처리` lists the files and documents of the whole evidence, not only those below `Users`.
+- Lists, rules and reports use the file times that the evidence keeps. Where only the time of the copy is known, it is
+  marked as such, sorted last and not compared with other times.
+- A resume reads changed evidence in full instead of merging parts of two states.
 
 ### Added
 
 - 증거 소스 has a button that processes another partition of the image as its own job.
+- The report page shows the processing state and the items without a verdict before the export. The console says when it
+  lost the connection to the program.
+- Phone, messenger, call, contact, mail, calendar, bank, file list and event log exports with Korean or Japanese
+  headings are read, from CSV, JSON, XLSX and HTML in UTF-8, UTF-16 and CP949, also below title rows. Korean times,
+  durations, 발신/수신/부재중 and phone numbers are understood. A heading with two meanings is not guessed; the original
+  row is always kept.
+- FSEvents of macOS 14, crontabs and at jobs, PowerShell-saved Volatility output and Windows XP browser profiles.
+- `GET /api/runs` names the time zone of the evidence, which the console uses unless you choose another.
+
+### Windows
+
+- Logon sessions keep domains, SIDs and logon IDs apart, and a privilege event alone is no logoff.
+- Registry exports: deletion lines are no values, hex strings are decoded, autoruns of loaded hives, RunOnceEx,
+  RunServices and the 32-bit view are found.
+- Shortcuts, Jump Lists, Recycle Bin, Prefetch, SRUM and Amcache say what is damaged instead of dropping the path, and
+  keep names with odd characters or spaces. Two different target paths are both shown.
+- Browsers: both cookie databases, downloads with a broken address list, cut session files and missing flags are read as
+  far as they go. An unknown flag is unknown, not "no".
+- Typed URLs get a time only where key and value pair up. Scheduled tasks flag programs on personal desktops, also in
+  OneDrive. Event exports that repeat a log no longer double its sessions.
+- USN renames are paired by the full file number, and USN times keep 100 ns.
+
+### macOS, Linux, servers and cloud
+
+- Home folders that several Linux accounts share list the candidates instead of one wrong user. Commands of zsh keep
+  their time, and crontabs their time zone.
+- Safari, quarantine and shell records of a partial macOS copy stay with their owner. A system volume makes no extra users.
+- Web logs with rotated names, packed with gzip (the first 16 MiB unpacked), with quoted browser names or with cut lines
+  are read, and requests are linked to files with spaces.
+- Cloud audits are on the timeline with sign-in addresses. A row whose columns cannot be told apart is reported with its
+  original text, and rows after a broken quote stay. Audit logs with a long first record are found (up to 8 MiB).
+- Pending `at` jobs name every account that shares the user number.
+
+### Phone, messenger and mail
+
+- Senders, recipients, counterparts and conversation titles are no longer mixed up. A message with several recipients
+  keeps all of them, and texts typed beside a picture stay in the message.
+- KakaoTalk PC databases with split or renamed message tables are read, without a second copy of a message.
+- A quote that never closes in a phone export no longer swallows the messages after it. Empty columns no longer turn a
+  contact into a file, picture or web page, and contacts without a name stay.
+- Mails and messages keep the time of sending and of receipt apart. A day in one column and its clock in another are one
+  time. Reports show the other party, the account and the note of a payment, and the people of an appointment.
+- HTML tables with merged cells, missing end tags or two header rows are read in place.
+- Pinned, starred and backup copies of a chat message are cited on the message instead of counting again.
+- Android and iOS backups that end early are partial, not complete.
+- Mail keeps the author apart from the agent that sent it. Impossible time zones stay as written. Mails attached in
+  Base64 are searchable. HTML markup no longer hides or adds text.
+
+### Images, recovery and archives
+
+- An image with a part that cannot be read gives the files of the rest and says how many places and files are missing.
+- A run that fails says whether the image is cut, encrypted (BitLocker, LUKS), of an unknown file system or no image at
+  all, also where Sleuth Kit is installed.
+- A run over many files needs less memory.
+- A set of image parts is read up to its first real gap, and parts of another acquisition are named and left out.
+- Discs with ISO 9660 or UDF, EGG, ZIP with repeated names, Office, WAV, PNG and mail carving are read more completely
+  and say what is missing.
+- Carving that an older version began can be resumed.
+- An interrupted extraction is reused only when its files prove complete.
+
+### Search, documents and AI transcripts
+
+- Word, Excel, PowerPoint, HWPX and PDF: order of parts, repeated cells, headers and footers, moved text. A lost page or
+  part is named with the document.
+- A workbook with damaged parts shows the sheets that can be read and names the others. Every copy of a part that is in
+  the file twice is searched.
+- A document is found by the time of the evidence. Near, regular expression and ß/ligature searches check the whole text.
+- A record that has only a date, or a clock without a zone, is not counted as a hit of a range that it may lie outside
+  of. Search, lists and the timeline export name such records instead.
+- Searches by drive or folder find Windows paths written with a prefix such as `\\?\`. An old index is no longer an
+  error for plain searches: the source is scanned.
+- Questions and answers are paired inside their own conversation, and short or repeated turns stay.
+- OCR and translation side files in CP949 and UTF-16 are read.
+
+### Report, review and rules
+
+- Marks carry the reviewer and the time of the verdict, not of the last edit.
+- A row marked in two places appears once in the report. Excluding it in either place takes it out, and tags of both stay.
+- After a run of an older version is resumed, a row appears once in the search and the CASE export. Rows whose values a
+  new reader corrected show both readings.
+- Files and comparisons are checked again before a report. A changed file is reported, not left out. An indicator found
+  in several files stays in the report.
+- Upload, download and login rules count per account, or per source folder when no account is recorded, and say so.
+- A feed address that differs only in letter case is a match of its own kind. Digests that the tool made itself are no
+  indicators.
+
+### Console
+
+- After a stopped re-run, an earlier run no longer opens rows of the new one. A folder that a job writes to cannot be
+  imported.
+- An item without a verdict is no longer called reviewed, a deleted file without content says so, and Korean time is
+  claimed only for times whose zone is known. A report with the same content keeps its number.
+- Manifests, lists and results opened on another computer carry the case and evidence numbers. `rapidtriage verify`
+  calls a report on its own unverifiable, not failed.
+- 이어서 실행 of a job that a later job replaced is refused.
+- Reports name each time for what it is: sent, delivered, created in the mailbox, or changed inside a ZIP. Calls show the
+  number beside the name and the length in seconds.
+- Encrypted documents and text that may be missing are no longer counted as files that did not open.
+- Exports stop when the run changes under them. File exports keep fractions of a second.
+- Duplicate evidence folders are refused in the intake. Saved conditions with long paths stay apart.
+
+## 0.2.1 and earlier
+
+### Added
+
 - `LICENSE` states that Rapid is not open source and that its copyright belongs to yohak2; the wheel and
   the Windows bundle carry it.
 - The third-party notice also lists the Rust crates and C++ libraries compiled into Python packages, the PDF character maps
@@ -588,7 +710,6 @@
 
 ### Changed
 
-- A run over many files needs less memory: with 100,000 files, one process and the native engines the peak was 0.76 GB instead of 1.07 GB.
 - The viewer opens every row on its content. 헥스 and 메타 are the last two tabs, a decoded record has its
   own 기록 tab, and the summary, the source path and the verdict's author moved below the content. A file
   with no view says what it is and why it is not shown instead of listing bytes. A PDF opens fitted to
@@ -1091,20 +1212,6 @@
 
 ### Fixed
 
-- An image with a part that cannot be read gives the files of the rest, and the run ends as `일부 완료` with the number
-  of places and files. It ends with the reason when nothing of the image can be read any more, or not the places that
-  describe its disk and file system.
-- `전체 처리` lists the files and documents of the whole evidence, not only those below `Users`. A case processed before needs a new run.
-- A run whose evidence disappears while it is read (a drive that was pulled) fails with that reason. A run with documents that could not
-  be opened, or with evidence that holds no file, is `일부 완료`. 분석 못 한 데이터 counts unread files, unopened folders and damaged parts.
-- 이어서 실행 of a job that went on as a later job is refused; it wrote over the later results and verdicts.
-- The case report names each time by the event it is of (다운로드 완료, 대상 접근, the n-th last run of Prefetch), says that a deleted file has
-  no content when none was recovered, and no longer calls an item without a verdict reviewed or prints how often an indicator is in the outputs.
-  It claims Korean time only for times whose zone is known, reads the date of a mail header, and has one number for one content.
-- A result opened on another computer, the submission manifest and the exported lists carry the case and evidence numbers.
-- `rapidtriage verify` calls a report or workbook on its own unverifiable instead of failed.
-- An empty file or another file named `.E01` is refused as no image. The console says when it lost the connection to the program.
-- The report page shows the processing state and the items without a verdict before the export.
 - The report screen shows a verdict that was still being saved when the screen was opened, and a report asked for at that moment waits
   for the verdict instead of leaving it out. A verdict that cannot be stored stops the export with a message.
 - A note of an indicator or file comparison that was left out of the report no longer appears in the report or the
@@ -1119,12 +1226,6 @@
   `--resume` and a new index.
 - A timeline event of Amcache cites the row that has its time. A run made before needs `--resume`.
 - `case-search`, `case-db-report`, `case-export-uco` and `cross-case-correlate` refuse the case database as their output.
-- A run that fails for a missing or cut part of an image, an encrypted partition (BitLocker, LUKS) or a file system that Rapid
-  does not read says which of them it is, in the console too. An image of a BitLocker volume is no longer called cut, and the
-  report no longer calls an encrypted partition NTFS.
-- The first page no longer calls the files of one partition those of the whole image.
-- The summary on the first page says 일부 완료 for a run that left steps undone. The 처리 문제 of an open page are read again when a
-  later run in the folder starts or stops. The separate viewer window keeps what it knows of its run when another one is imported.
 - A verdict goes only to the row that the list on screen highlights and the viewer shows. A screen without a list
   (통합 보기, 레지스트리 탐색기, 사용자 행위, 설치 프로그램, 히스토그램) judges nothing and says so; the map and the chat
   judge the photo or message opened there and mark it. After 뒤로, 앞으로 and Alt+← the list goes to the row that the

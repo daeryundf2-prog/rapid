@@ -120,7 +120,7 @@ def build_run_input_fingerprint(
     hash_counts: Counter[str] = Counter()
     listed_only = 0
     listing_complete = False
-    listing: dict[str, str | int] = {
+    listing: dict[str, object] = {
         "backend": "walk", "reason": "cancelled before the listing finished", "requested": "live" if live_listing else "walk",
     }
     try:

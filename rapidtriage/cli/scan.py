@@ -148,6 +148,7 @@ def handle_extract(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
             if args.manifest
             else output_dir / DEFAULT_EXTRACT_MANIFEST_NAME
         )
+        audit_output = audit_path_for(manifest_output)
         try:
             payload = run_extract(
                 input_json,
@@ -163,11 +164,11 @@ def handle_extract(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
                 max_extract_size_bytes=args.max_extract_size_bytes,
                 max_file_count=args.max_file_count,
                 overwrite=args.overwrite,
+                reserved_outputs=(manifest_output, audit_output),
             )
         except ExtractError as exc:
             parser.error(str(exc))
         write_result(payload, manifest_output)
-        audit_output = audit_path_for(manifest_output)
         write_audit_record(
             audit_output,
             command="extract",

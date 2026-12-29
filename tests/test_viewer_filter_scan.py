@@ -224,11 +224,14 @@ class NativeFilterParityTests(unittest.TestCase):
             self.assertIsNone(self.index("rust", needle="x", cap=1))
         self.assertEqual(projected, [2, 3, 5])
 
-    def test_unrelated_bad_code_is_expanded_before_path_miss(self):
-        self.path.write_bytes(b'{"profile_ref":"kind","details":{"code":9},"path":"never"}')
-        for engine in ("python", "rust"):
-            with self.subTest(engine=engine), self.assertRaisesRegex(IndexError, "list index out of range"):
-                self.index(engine, needle="absent", profiles={"kind": {"codes": {"code": ["one"]}}})
+    def test_a_row_with_an_unknown_code_stays_searchable(self):
+        """``expand_profile`` keeps such a code as ``{"raw_code": ...}``; the row neither stops the listing nor leaves it."""
+        self.path.write_bytes(b'{"profile_ref":"kind","details":{"code":9},"path":"never"}\n{"path":"other"}')
+        for needle, records in (("absent", []), ("never", [0])):
+            for engine in ("python", "rust"):
+                with self.subTest(engine=engine, needle=needle):
+                    index = self.index(engine, needle=needle, profiles={"kind": {"codes": {"code": ["one"]}}})
+                    self.assertEqual((list(index.records), index.engine), (records, engine))
 
     def test_unreadable_records_preserve_reference_io_error(self):
         self.path.mkdir()
@@ -285,6 +288,8 @@ class NativeFilterParityTests(unittest.TestCase):
         profiles = {"kind": {"codes": {"created_at": [stamp]}, "contexts": {"ctx": {"details": {"created_at": stamp}}}}}
         rows = [
             {"profile_ref": "kind", "path": "ctx", "context_ref": True, "details": {}},
+            {"profile_ref": "kind", "details": {"created_at": 0}},
+            # WHY: a code outside the list is not the last label: the row has no known timestamp.
             {"profile_ref": "kind", "details": {"created_at": -1}},
             {"details": {"created_at": "2024-03-14T00:00:00.0000009Z"}},
             {"details": {"timestamp": {"bad": True}, "created_at": stamp}},
@@ -292,7 +297,7 @@ class NativeFilterParityTests(unittest.TestCase):
         self.path.write_bytes(b"\n".join(json.dumps(row).encode() for row in rows))
         pred = parse_row_conditions(time_from="2024-03-14T00:00:00.000001Z").predicate("artifacts")
         self.assert_indices_equal("python", predicate=pred, profiles=profiles)
-        self.assertEqual(list(self.index("rust", predicate=pred, profiles=profiles).records), [0, 1, 3])
+        self.assertEqual(list(self.index("rust", predicate=pred, profiles=profiles).records), [0, 1, 4])
 
     def test_arbitrary_predicate_and_composite_conditions_use_python(self):
         self.path.write_bytes(b'{"path":"a","details":{}}\n')

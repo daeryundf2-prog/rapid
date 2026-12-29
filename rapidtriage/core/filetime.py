@@ -41,6 +41,7 @@ __all__ = [
     "bound_unit",
     "clock_in_window",
     "datetime_to_filetime",
+    "event_is_date",
     "event_timestamp_utc_ticks",
     "filetime_to_datetime",
     "filetime_to_iso",
@@ -51,9 +52,11 @@ __all__ = [
     "parse_iso_utc",
     "plausibility",
     "precise_time_value",
+    "span_in_window",
     "unix_ns_to_iso",
     "unix_to_datetime",
     "unix_to_iso",
+    "with_labelled_offset",
 ]
 
 UNIX_EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
@@ -85,13 +88,20 @@ def _shifted(moment: dt.datetime, span: dt.timedelta) -> dt.datetime:
 
 
 def clock_in_window(
-    clock: dt.datetime, first: dt.datetime | None, last: dt.datetime | None, *, day_only: bool = False
+    clock: dt.datetime, first: dt.datetime | None, last: dt.datetime | None, *, day_only: bool = False, known_zone: bool = False
 ) -> bool | None:
     """Whether a wall clock of unknown zone (read as UTC) lies in ``first``..``last`` (inclusive, ``None`` = open).
 
     ``None``: only some UTC offsets, or with ``day_only`` some hours of the recorded day, put it there."""
-    earliest = _shifted(clock, -WALL_CLOCK_MAX_EAST)
-    latest = _shifted(clock, WALL_CLOCK_MAX_WEST + (_LAST_OF_DAY if day_only else dt.timedelta(0)))
+    earliest = clock if known_zone else _shifted(clock, -WALL_CLOCK_MAX_EAST)
+    latest = clock if known_zone else _shifted(clock, WALL_CLOCK_MAX_WEST)
+    if day_only:
+        latest = _shifted(latest, _LAST_OF_DAY)
+    return span_in_window(earliest, latest, first, last)
+
+
+def span_in_window(earliest, latest, first, last) -> bool | None:
+    """An inclusive span of possible evidence times is wholly inside, outside, or only partly inside."""
     if (last is not None and earliest > last) or (first is not None and latest < first):
         return False
     return True if (first is None or earliest >= first) and (last is None or latest <= last) else None
@@ -193,9 +203,11 @@ def iso_utc(moment: dt.datetime) -> str:
 _ISO_ZONE_SUFFIX = re.compile(r"(?P<zone>[+-]\d{2}:?\d{2})$")
 
 
-def _iso_offset_seconds(zone: str) -> int | None:
+def iso_offset_seconds(zone: str) -> int | None:
     if not zone or zone.upper() == "Z":
         return 0
+    if not _ISO_ZONE_SUFFIX.fullmatch(zone):
+        return None
     digits = zone[1:].replace(":", "")
     hours, minutes = int(digits[:2]), int(digits[2:])
     if hours > 23 or minutes > 59:
@@ -211,7 +223,7 @@ def parse_iso_utc(value: object) -> dt.datetime | None:
     if not text:
         return None
     offset = _ISO_ZONE_SUFFIX.search(text)
-    if offset and _iso_offset_seconds(offset.group("zone")) is None:
+    if offset and iso_offset_seconds(offset.group("zone")) is None:
         return None
     if text.endswith(("Z", "z")):
         text = text[:-1] + "+00:00"
@@ -243,7 +255,7 @@ _FILETIME_EPOCH_NAIVE = dt.datetime(1601, 1, 1)
 
 def filetime_ticks_at_offset(base: dt.datetime, fraction: str, zone: str) -> int | None:
     """FILETIME ticks for a naive civil clock and an explicit or assumed UTC offset."""
-    offset_seconds = _iso_offset_seconds(zone)
+    offset_seconds = iso_offset_seconds(zone)
     if offset_seconds is None:
         return None
     delta = base - _FILETIME_EPOCH_NAIVE
@@ -288,6 +300,24 @@ def is_date_only(value: object) -> bool:
     except ValueError:
         return False
     return (text[:4] + text[5:7] + text[8:]).isdigit()
+
+
+def with_labelled_offset(timestamp: str, timezone: str) -> str:
+    """Apply a numeric zone only to a clock without its own offset."""
+    if timezone.startswith(("+", "-")) and iso_offset_seconds(timezone) is not None:
+        if event_timestamp_utc_ticks(timestamp)[1] == "iso-no-offset-assumed-utc":
+            return timestamp.strip() + timezone
+    return timestamp
+
+
+def event_is_date(event: Mapping[str, object]) -> bool:
+    """A day written as a date or carried by a midnight sorting value in a timeline."""
+    details = event.get("details")
+    return (
+        event.get("time_precision") == "date"
+        or (isinstance(details, Mapping) and details.get("time_precision") == "date")
+        or is_date_only(event.get("timestamp"))
+    )
 
 
 def is_undetermined_time(value: object, zone: str | None) -> bool:

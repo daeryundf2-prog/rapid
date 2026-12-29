@@ -11,6 +11,8 @@ from pathlib import Path
 
 from ...core.evidence_json import evidence_json
 from ...core.stream_digest import update_digests
+from .._export_columns import export_fields
+from .._export_tables import distinct_columns
 from .._shared import (
     JSON_READ_ERRORS,
     LINE_APP_NAME_RE,
@@ -21,6 +23,7 @@ from .._shared import (
 )
 from .constants import (
     CHAT_APP_GAP_IDS,
+    HEART_RATE_KEYS,
 )
 
 
@@ -91,12 +94,11 @@ def _mobile_matrix_status(observed: bool) -> str:
     return "supported-not-observed"
 
 
-def normalize_keys(row: Mapping[str, object]) -> dict[str, object]:
-    normalized: dict[str, object] = {}
-    for key, value in row.items():
-        canonical = normalize_key(key)
-        normalized[canonical] = value
-    return normalized
+def normalize_keys(row: Mapping[str, object], *, english: bool = False, source: str = "") -> dict[str, object]:
+    # WHY: evidence: a record can hold two columns that read as one (``Time Stamp`` and ``timestamp``); both values stay.
+    if len({normalize_key(key) for key in row}) < len(row):
+        row = distinct_columns(row)
+    return export_fields(row, english=english, source=source)
 
 
 def classify_kakaotalk_export_attachment(media_reference: str, attachment_name: str, message_type: str) -> str:
@@ -239,7 +241,7 @@ def mobile_location_risk_flags(latitude: float | None, longitude: float | None) 
 
 
 def first_present_health_metric(row: Mapping[str, object]) -> str:
-    for key in ("steps", "stepcount", "heartrate", "sleep", "sleepstart", "workout", "calories", "distance"):
+    for key in ("steps", "stepcount", *HEART_RATE_KEYS, "sleep", "sleepstart", "workout", "calories", "distance"):
         if optional_text(first_value(row, (key,))):
             return key
     return ""
@@ -441,6 +443,10 @@ def duration_fields(row: Mapping[str, object], keys: Iterable[str], unitless_key
         text = optional_text(first_value(row, (key,))).strip()
         if not text:
             continue
+        korean = re.fullmatch(r"(?:(\d{1,6})\s*시간\s*)?(?:(\d{1,6})\s*분\s*)?(?:(\d{1,9})\s*초)?", text)
+        if korean:
+            seconds = int(korean[1] or 0) * 3600 + int(korean[2] or 0) * 60 + int(korean[3] or 0)
+            return {"duration_seconds": str(seconds), "duration_raw": text}
         clock = re.fullmatch(r"(\d{1,4}):([0-5]\d):([0-5]\d)(\.\d{1,9})?", text)
         if clock:
             seconds = int(clock[1]) * 3600 + int(clock[2]) * 60 + int(clock[3])
@@ -467,8 +473,8 @@ def message_direction(row: Mapping[str, object]) -> str:
 
 def source_format_for(path: Path) -> str:
     suffix = path.suffix.lower()
-    if suffix == ".csv":
-        return "csv"
+    if suffix in {".csv", ".xlsx", ".html", ".htm"}:
+        return suffix[1:]
     if suffix in {".jsonl", ".ndjson"}:
         return "jsonl"
     return "json"

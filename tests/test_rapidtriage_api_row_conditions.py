@@ -105,6 +105,11 @@ def counts(rows: list[dict[str, object]]) -> dict[str, int]:
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for API tests")
 class RowConditionApiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.store = RunJobStore()
+        cls.app = create_app(cls.store, auth_token=TOKEN)
+
     def setUp(self) -> None:
         artifact_sort.SORT_INDEX_CACHE.clear()
         tree._FACET_CACHE.clear()
@@ -149,9 +154,9 @@ class RowConditionApiTests(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        self.store = RunJobStore()
         self.run_id = self.store.import_completed_run(run_dir).run_id
-        self.client = TestClient(create_app(self.store, auth_token=TOKEN), headers={"X-RapidTriage-Token": TOKEN})
+        self.addCleanup(self.store.remove, self.run_id)
+        self.client = TestClient(self.app, headers={"X-RapidTriage-Token": TOKEN})
 
     # --- helpers -------------------------------------------------------------------------
 

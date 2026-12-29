@@ -22,6 +22,7 @@ from ....core.docs import (
     redact_document_text,
 )
 from ....core.evidence_text import quote_path as quote
+from ....core.files.candidates import stat_birth_iso
 from ....core.files.recorded_times import file_modified
 from ....core.hash_cache import compute_hashes_fresh, hash_cache_assessment
 from ....core.pst.errors import PstError
@@ -271,6 +272,7 @@ def build_source_preview(run_id: str, source_path: Path, *, max_chars: int = 200
                 max_archive_member_bytes=DOCUMENT_PREVIEW_MAX_BYTES,
                 max_archive_total_bytes=DOCUMENT_PREVIEW_MAX_BYTES,
                 include_layout=True,
+                resolved=True,
             )
         except Exception as exc:
             payload["message"] = f"Text extraction failed: {exc}"
@@ -365,7 +367,7 @@ def build_directory_metadata(source_path: Path) -> dict[str, object]:
         "is_directory": True,
         "size": None,
         "modified_at": dt_from_epoch(stat.st_mtime),
-        "created_at": dt_from_epoch(getattr(stat, "st_birthtime", stat.st_ctime)),
+        "created_at": stat_birth_iso(stat),
         "mime_type": "inode/directory",
         "hashes": {},
         "hash_status": "not-applicable-directory",
@@ -409,7 +411,7 @@ def build_source_metadata(source_path: Path, *, include_hashes: bool) -> dict[st
         "is_directory": False,
         "size": stat.st_size,
         **file_modified(source_path, stat).fields("modified_at"),
-        "created_at": dt_from_epoch(getattr(stat, "st_birthtime", stat.st_ctime)),
+        "created_at": stat_birth_iso(stat),
         "mime_type": mime_type,
         "hashes": {},
         "hash_status": "not-requested",

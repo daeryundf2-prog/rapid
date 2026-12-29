@@ -344,6 +344,12 @@ def event_message_field_summary(data: Mapping[str, object]) -> dict[str, object]
     }
 
 
+# WHY: FormatMessage escape sequences of a message template (Win32 FormatMessage docs): %n line break, %r carriage
+# return, %t tab, %. and %! the literal character, %0 (end of text, no newline) adds nothing; "%1!s!" is insertion 1
+# with a printf format. "% " is left as text: the spaces are collapsed below and "50% done" keeps its percent sign.
+_FORMAT_MESSAGE_ESCAPES = {"n": "\n", "r": "\r", "t": "\t", ".": ".", "!": "!", "0": ""}
+
+
 def render_message_template(
     template: str,
     data: Mapping[str, object],
@@ -380,10 +386,12 @@ def render_message_template(
     def replace(match: re.Match[str]) -> str:
         if match.group(1):
             return replace_field(match.group(1))
-        return "%" if match.group() == "%%" else replace_position(match.group())
+        if match.group(2):
+            return replace_position(f"%{match.group(2)}")
+        return "%" if match.group() == "%%" else _FORMAT_MESSAGE_ESCAPES[match.group(3)]
 
     # WHY: evidence values are inserted literally: "%20" or "%%1833" inside one is not a template escape.
-    rendered = re.sub(r"\{([^{}]+)\}|%%|%[1-9]\d*", replace, template)
+    rendered = re.sub(r"\{([^{}]+)\}|%%|%([1-9]\d*)(?:![^!\s]{1,16}!)?|%([nrt0.!])", replace, template)
     return re.sub(r"\s+", " ", rendered).strip(), missing_fields, used_fields
 
 

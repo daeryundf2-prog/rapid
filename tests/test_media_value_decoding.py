@@ -32,6 +32,7 @@ from tests.test_parser_quality_apps_media import (
     bmff_box,
     build_tiff,
     camera_tiff,
+    jpeg_with_exif,
 )
 
 MP4_S = 3_782_844_800
@@ -111,6 +112,42 @@ class ExifMeaningTests(unittest.TestCase):
                 self.assertEqual(gps(date, time), "")
         self.assertEqual(exif_profile.gps_timestamp_to_text([(1, 1), (2, 1), (10, 1)]), "01:02:10")
 
+    def test_damaged_gps_time_is_unread_and_the_next_photos_stay(self) -> None:
+        """An hour of 4294967295/1 is no time of day; the photo keeps its row and so do the photos after it."""
+        damaged = [(4294967295, 1), (22, 1), (33, 1)]
+        self.assertEqual((exif_profile.gps_iso_timestamp("2024:01:15", damaged), exif_profile.gps_timestamp_to_text(damaged)), ("", ""))
+        gps = [(1, 2, "N"), (2, 5, [(37, 1), (30, 1), (0, 1)]), (3, 2, "E"), (4, 5, [(127, 1), (0, 1), (0, 1)]), (7, 5, damaged), (29, 2, "2024:01:15")]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for name, tiff_bytes in (("a.jpg", camera_tiff()), ("b_gps.jpg", build_tiff("<", [(0x010F, 2, "Cam")], None, gps)), ("c.jpg", camera_tiff())):
+                (root / name).write_bytes(jpeg_with_exif(tiff_bytes))
+            provider = media.MediaImageProvider()
+            rows = {Path(row.path).name: row.details for row in provider.collect(root)}
+        self.assertEqual(sorted(rows), ["a.jpg", "b_gps.jpg", "c.jpg"])
+        profile = rows["b_gps.jpg"]["exif_gps_profile"]
+        self.assertEqual((profile["latitude"], profile["gps_time_of_day"], profile["gps_timestamp"]), (37.5, "", ""))
+        self.assertIn("gps-timestamp-unreadable", profile["parse_notes"])
+        self.assertEqual(provider.collection_notes, [])
+
+    def test_a_file_the_readers_cannot_take_is_named_and_the_next_one_is_read(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for name in ("a.jpg", "b.jpg", "c.jpg"):
+                (root / name).write_bytes(jpeg_with_exif(camera_tiff()))
+            build = media.provider.build_image_record
+
+            def failing(path, **kwargs):
+                if path.name == "b.jpg":
+                    raise OverflowError("signed integer is greater than maximum")
+                return build(path, **kwargs)
+
+            provider = media.MediaImageProvider()
+            with patch.object(media.provider, "build_image_record", failing):
+                names = [Path(row.path).name for row in provider.collect(root)]
+        self.assertEqual(names, ["a.jpg", "c.jpg"])
+        self.assertEqual(len(provider.collection_notes), 1)
+        self.assertIn("b.jpg: OverflowError: signed integer is greater than maximum", provider.collection_notes[0])
+
     def test_coordinates(self) -> None:
         """Degrees, minutes, seconds as rationals; S and W are negative; 0/0 means unknown (Exif 4.6.6)."""
         convert = exif_profile.gps_coordinate_to_decimal
@@ -128,6 +165,25 @@ class ExifMeaningTests(unittest.TestCase):
         for ref, expected in ((b"\x00", 25.0), (b"\x01", -25.0), (b"\x02", 25.0), (b"\x03", -25.0), (3, -25.0), (b"", 25.0), (None, 25.0)):
             with self.subTest(ref=ref):
                 self.assertEqual(exif_profile.gps_altitude_to_meters(25.0, ref), expected)
+
+    def test_a_position_without_its_hemisphere_is_no_place(self) -> None:
+        """Exif 4.6.6: GPSLatitudeRef (N/S) and GPSLongitudeRef (E/W) give the sign; without them Sydney (33°52'S,
+        151°12'E) could be anywhere of four places, so there is no map marker, only the stored degrees."""
+        position = [(2, 5, [(33, 1), (52, 1), (0, 1)]), (4, 5, [(151, 1), (12, 1), (0, 1)])]
+        for refs, expected in (
+            ([(1, 2, "S"), (3, 2, "E")], ("parsed", True, -33.8666667, 151.2, "ready", None)),
+            ([], ("gps-hemisphere-unknown", False, None, None, "not-ready", {"latitude": 33.8666667, "longitude": 151.2})),
+            ([(1, 2, "X"), (3, 2, "E")], ("gps-hemisphere-unknown", False, None, 151.2, "not-ready", {"latitude": 33.8666667})),
+        ):
+            with self.subTest(refs=refs):
+                data = build_tiff("<", [], None, refs + position)
+                profile = exif_profile.build_native_exif_profile({"exif": tiff.parse_tiff_exif(data, 0, len(data))}, label="x")
+                self.assertEqual(
+                    (profile["status"], profile["has_gps"], profile["latitude"], profile["longitude"], profile["map_marker"]["status"],
+                     profile.get("coordinate_degrees_without_hemisphere")),
+                    expected,
+                )
+                self.assertEqual("gps_latitude" in exif_profile.image_exif_top_level_fields(profile), expected[1])
 
     def test_half_a_position_is_not_a_map_marker(self) -> None:
         data = build_tiff("<", [], None, [(1, 2, "N"), (2, 5, [(37, 1), (0, 1), (0, 1)])])
@@ -342,7 +398,7 @@ class ImageStructureTests(unittest.TestCase):
         self.assertEqual(self.scan(body[:50])["structure_status"], "size-field-mismatch")
 
     def test_empty_and_foreign_files(self) -> None:
-        self.assertEqual(self.scan(b"")["structure_status"], "empty-or-unreadable")
+        self.assertEqual(self.scan(b"")["structure_status"], "empty-file")
         self.assertEqual(self.scan(b"plain text, no image")["structure_status"], "content-not-image")
 
     def test_psd_resources(self) -> None:

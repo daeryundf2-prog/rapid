@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import email
+import quopri
 import re
 from collections.abc import Iterable, Iterator
 from email import errors, policy
@@ -44,6 +46,12 @@ class _DateParsing:
 
     @classmethod
     def parse(cls, value, kwds):  # type: ignore[no-untyped-def]
+        if isinstance(value, str) and _without_impossible_zone(value) != value:
+            kwds["datetime"] = parse_mail_date(value)
+            kwds["decoded"] = " ".join(value.split())
+            kwds["parse_tree"] = cls.value_parser(kwds["decoded"])
+            kwds["defects"].append(errors.InvalidDateDefect("Invalid numeric time zone"))
+            return
         try:
             super().parse(value, kwds)
         except OverflowError:
@@ -105,6 +113,30 @@ def _unlabelled_header_text(value: str) -> str:
 MAIL_POLICY = MailPolicy(header_factory=MAIL_HEADER_FACTORY)
 
 
+# WHY: file format: programs that save a mail put a UTF-8 mark, empty lines or a quoted mbox line (">From ") before its
+# first header; the parser takes any of them for the end of the headers and the whole mail for its body.
+_BEFORE_HEADERS = re.compile(rb"(?:\xef\xbb\xbf)?(?:[ \t]*\r?\n|>+From [^\n]*\n)*")
+# WHY: the bytes of a text file in any 8-bit encoding hold none of these; those of a damaged or binary file do.
+_BINARY_BYTES = re.compile(rb"[\x00-\x08\x0e-\x1a\x1c-\x1f]")
+_UTF16_MARKS = (b"\xff\xfe", b"\xfe\xff")
+
+
+def parse_mail(raw: bytes) -> tuple[EmailMessage, int]:
+    """The mail in ``raw`` and the offset it starts at: past a mark, empty lines or a ``>From `` line before its headers."""
+    message = email.message_from_bytes(raw, policy=MAIL_POLICY)
+    start = 0 if message.keys() else _BEFORE_HEADERS.match(raw).end()  # type: ignore[union-attr]
+    if start:
+        inner = email.message_from_bytes(raw[start:], policy=MAIL_POLICY)
+        if inner.keys():
+            return inner, start
+    return message, 0
+
+
+def is_text(raw: bytes) -> bool:
+    """Whether ``raw`` holds text: something other than spaces, and no byte that only binary data has."""
+    return raw.startswith(_UTF16_MARKS) or (bool(raw.strip()) and _BINARY_BYTES.search(raw) is None)
+
+
 def part_content(part: EmailMessage) -> object:
     """``part.get_content()``, with text under a Korean charset label decoded as CP949 and 8-bit text
     without a charset label decoded by its bytes (UTF-8, CP949)."""
@@ -144,6 +176,26 @@ def part_text(part: EmailMessage) -> object:
 def is_enclosed_message(part: EmailMessage) -> bool:
     """A message as one attachment (RFC 2046 5.2.1); "message/global" is its UTF-8 form (RFC 6532)."""
     return part.get_content_type() in {"message/rfc822", "message/global"} and part.is_multipart()
+
+
+_NO_QUOTED_PRINTABLE = re.compile(rb"=(?![0-9A-Fa-f]{2}|[ \t]*\r?\n|\Z)")
+
+
+def enclosed_mail_bytes(part: EmailMessage, stored: bytes) -> bytes:
+    """The mail in ``stored``, the bytes of the enclosed message ``part``, without the transfer encoding of the part.
+
+    Some programs name an encoding and store the mail as it is; it is returned unchanged. Base64 with other characters in it
+    raises ``ValueError``.
+    """
+    encoding = str(part.get("Content-Transfer-Encoding") or "").strip().lower()
+    if encoding == "base64" and not part.get_payload(0).keys():
+        text = b"".join(stored.split())
+        # WHY: encoding: a mail that was cut ends inside a group of four characters; two or three of them still hold bytes.
+        text = text[:-1] if len(text) % 4 == 1 else text
+        return base64.b64decode(text + b"=" * (-len(text) % 4), validate=True)
+    if encoding == "quoted-printable" and not _NO_QUOTED_PRINTABLE.search(stored):
+        return quopri.decodestring(stored)
+    return stored
 
 
 def iter_attachment_parts(message: EmailMessage, parts: Iterable[EmailMessage]) -> Iterator[EmailMessage]:
@@ -235,14 +287,28 @@ def _day_clock(match: re.Match[str]) -> str:
     return f"{hour:02}{match[2]} "
 
 
+# WHY: in the mail date format a numeric zone stands right after the clock: ``08:30:00 +0900``, before an optional comment or the end.
+_NUMERIC_ZONE = re.compile(r"(?<=\d:\d\d)\s*[+-](\d{2})(\d{2})(?=\s*(?:\(|$))")
+
+
+def _without_impossible_zone(text: str) -> str:
+    """``text`` without its numeric zone when that zone names no offset (minutes over 59, hours over 23)."""
+    # WHY: format: RFC 5322 3.3 zone is +hhmm with mm 00-59; parsedate reads +0960 as +10:00 and -0075 as -01:15, a
+    # definite offset that the mail never stated, so such a zone is unknown and the clock stays without one.
+    match = _NUMERIC_ZONE.search(text)
+    if match is None or (int(match[1]) <= 23 and int(match[2]) <= 59):
+        return text
+    return f"{text[: match.start()]}{text[match.end() :]}"
+
+
 def parse_mail_date(value: str) -> dt.datetime | None:
     """RFC 5322 date-time; ``None`` for text that is no date or a date ``datetime`` cannot hold.
 
-    ``-0000`` is Universal Time (RFC 5322 3.3); a date whose zone is missing or unknown stays naive.
-    A leap second (``10:00:60``) reads as second 59, as in a calendar file.
+    ``-0000`` is Universal Time (RFC 5322 3.3); a date whose zone is missing, unknown or no offset (``+0960``)
+    stays naive. A leap second (``10:00:60``) reads as second 59, as in a calendar file.
     """
     # WHY: format: exports and some mailers write ``1:30:00 PM +0900``; the parser takes PM for an unknown zone and stops there.
-    clock = _MERIDIEM_CLOCK.sub(_day_clock, value, count=1)
+    clock = _without_impossible_zone(_MERIDIEM_CLOCK.sub(_day_clock, value, count=1))
     try:
         moment = parsedate_to_datetime(re.sub(r"(\s\d{1,2}:\d{2}:)60(?!\d)", r"\g<1>59", clock, count=1))
     except (TypeError, ValueError, IndexError, OverflowError):

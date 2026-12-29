@@ -11,6 +11,9 @@ families:
   - mobile-account
   - mobile-health
   - mobile-screen-time
+  - mobile-mail
+  - mobile-calendar
+  - mobile-bank
   - mobile-chat-database
   - mobile-export
   - mobile-export-source
@@ -63,6 +66,46 @@ families:
     format: path
   - key: deleted_state
     label: 삭제 여부
+  report_columns:
+  - {key: phone_number, label: 전화번호}
+  - {key: email, label: 이메일}
+  - {key: organization, label: 소속}
+  - {key: sender, label: 보낸 사람}
+  - {key: sender_phone, label: 발신 번호}
+  - {key: recipient, label: 받는 사람}
+  - {key: recipient_phone, label: 수신 번호}
+  - {key: cc, label: 참조}
+  - {key: bcc, label: 숨은 참조}
+  - {key: body, label: 본문}
+  - {key: attachment_name, label: 첨부}
+  - {key: received_at, label: 받은 시각, format: time}
+  - {key: bank, label: 은행}
+  - {key: holder, label: 예금주}
+  - {key: account_number, label: 계좌번호}
+  - {key: deposit, label: 입금액}
+  - {key: withdrawal, label: 출금액}
+  - {key: amount, label: 거래 금액}
+  - {key: transaction_type, label: 거래 구분}
+  - {key: counterparty, label: 거래 상대}
+  - {key: counterparty_account, label: 상대 계좌번호}
+  - {key: memo, label: 적요·메모}
+  - {key: balance, label: 잔액}
+  - {key: end_time, label: 종료 시각, format: time}
+  - {key: location, label: 장소}
+  - {key: organizer, label: 주최자}
+  - {key: attendees, label: 참석자}
+  - {key: description, label: 설명}
+  - {key: location_label, label: 위치}
+  - {key: account_name, label: 계정 이름}
+  - {key: account_identifier, label: 계정 식별자}
+  - {key: file_name, label: 파일 이름}
+  - {key: file_path, label: 파일 경로, format: path}
+  - {key: metric_type, label: 측정 항목}
+  - {key: metric_value, label: 측정값}
+  - {key: unit, label: 단위}
+  - {key: screen_event, label: 사용 기록}
+  - {key: installed_at, label: 설치 시각, format: time}
+  - {key: media_path, label: 녹음·미디어 파일, format: path}
   aux_columns:
   - key: installed_at
     label: 설치
@@ -214,7 +257,7 @@ rules:
   rationale_ko: '활성 DB가 아닌 빈 페이지·저널에만 있거나 삭제 표식이 있는 통화·문자: 삭제 정황.'
   false_positive_ko: 자동 정리.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params: {}
 - id: mobile.call_to_unsaved_number
@@ -224,7 +267,7 @@ rules:
   rationale_ko: '같은 추출물의 연락처에 없는 번호와 통화·문자가 임계값 이상: 은닉 연락.'
   false_positive_ko: 일반 사업자 번호.
   sources: *id001
-  version: 2
+  version: 3
   status: verified
   params:
     min_calls: 5

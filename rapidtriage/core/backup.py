@@ -13,6 +13,7 @@ from pathlib import Path, PureWindowsPath
 
 from .case_db import SCHEMA_VERSION, CaseDatabase, CaseDatabaseError
 from .case_db.audit_trail import record_audit_heads
+from .case_db.schema import get_schema_version
 from .evidence_text import json_sha256
 from .forensic_accuracy import build_accuracy_gate
 from .hash_cache import compute_hashes_fresh
@@ -131,6 +132,7 @@ def build_case_backup(
     destination = destination_dir / source.name
     if _same_file(source, destination):
         raise BackupError(f"백업 폴더가 원본 DB가 있는 폴더입니다: {destination_dir}. 다른 폴더를 지정하세요.")
+    _refuse_other_database(source)
     audit_heads = _record_backup_audit_heads(source)
     destination_dir.mkdir(parents=True, exist_ok=True)
     probe_write(destination_dir)
@@ -204,6 +206,37 @@ def build_case_backup(
     )
     (destination_dir / BACKUP_MANIFEST_NAME).write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", errors="backslashreplace")
     return manifest
+
+
+def _refuse_other_database(source: Path) -> None:
+    """Refuse a file that is no case DB before anything opens it for writing.
+
+    WHY: an evidence database can be named here; a writable connection checkpoints its ``-wal`` into it when it closes.
+    A DB of a newer Rapid is still copied as it is (its audit heads are not written). One read-only connection
+    (:func:`open_read_only`): a WAL case DB without sidecars in a read-only folder cannot get its ``-shm`` and is read
+    as immutable, where a plain ``mode=ro`` connection failed and refused it as no case DB."""
+    shm = sidecar(source, "-shm")
+    shm_before = shm.exists()
+    try:
+        with contextlib.closing(open_read_only(source)) as connection:
+            version = get_schema_version(connection)
+    except (sqlite3.DatabaseError, CaseDatabaseError) as exc:
+        reason = str(exc)
+    else:
+        if version > 0:
+            return
+        reason = "unsupported case DB schema version: unversioned database"
+    # WHY: a read-only SQLite connection to a WAL database writes its index (-shm) beside it; the refusal names that file
+    # instead of claiming nothing in the folder changed. It is not deleted: another program may have opened it meanwhile.
+    unchanged = (
+        f"DB 파일과 -wal은 바꾸지 않았으나, 읽기 확인에서 SQLite가 WAL 색인 파일 {shm.name}을 새로 만들었습니다."
+        if not shm_before and shm.exists()
+        else "파일은 바꾸지 않았습니다."
+    )
+    raise BackupError(
+        f"케이스 DB가 아니라 백업하지 않았습니다: {source} (원인: {reason}). {unchanged} "
+        "Rapid가 만든 케이스 DB(rapidtriage-case.db 등)를 지정하세요."
+    )
 
 
 def _record_backup_audit_heads(source: Path) -> list[dict[str, object]]:

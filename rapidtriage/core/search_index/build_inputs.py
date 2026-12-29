@@ -21,15 +21,20 @@ from ..artifact_profiles import (
     read_artifact_output_head,
     resolve_records_path,
 )
+from ..case_db.run_attribution import (
+    attributed_evidence_source_id,
+    searchable_source_id,
+)
 from ..docs import (
     MAX_EXTRACT_TEXT_BYTES,
     OFFICE_SEARCH_TEXT_KINDS,
     OFFICE_SEARCH_TEXT_VERSION,
 )
 from ..evidence_text import stored_path
+from ..filetime import event_is_date
 from ..json_stream import iter_array_items
 from ..textnorm import normalize_nfc
-from .row_values import MAX_TIMES_PER_ROW, TEXT_MAX_CHARS, DocTime, doc_time
+from .row_values import DOCUMENT_TEXT_MAX_CHARS, MAX_TIMES_PER_ROW, DocTime, doc_time
 
 LOGGER = logging.getLogger("rapidtriage.core.search_index.build")
 
@@ -127,7 +132,7 @@ def iter_kind_output(path: Path) -> Iterator[tuple[int, dict[str, object] | None
         yield index, row, row.get("details") if isinstance(row.get("details"), Mapping) else {}
 
 
-def _timeline_sources(details: Mapping[str, object]) -> Iterator[tuple[str, int]]:
+def _timeline_sources(details: Mapping[str, object]) -> Iterator[tuple[tuple[str, int], str]]:
     """A merged event can cite the same row both directly and in a key's value list."""
     for name in ("source_record", "also_in", "key_rows", "detections"):
         records = details.get(name)
@@ -138,8 +143,8 @@ def _timeline_sources(details: Mapping[str, object]) -> Iterator[tuple[str, int]
         for record in records:
             if name == "detections" and isinstance(record, dict):
                 record = record.get("source_record")
-            if isinstance(record, dict) and isinstance(record.get("row_index"), int):
-                yield str(record.get("output") or ""), record["row_index"]
+            if isinstance(record, dict) and type(record.get("row_index")) is int and record["row_index"] >= 0 and record.get("output"):
+                yield (str(record["output"]), record["row_index"]), str(record.get("label") or "")
 
 
 def load_timeline_times(
@@ -152,6 +157,7 @@ def load_timeline_times(
     times: dict[tuple[str, int], list[DocTime]] = {}
     if timeline_path is None or not timeline_path.is_file():
         return times
+
     for position, event in enumerate(iter_array_items(timeline_path, "events")):
         if position % (CANCEL_EVERY_ROWS * 20) == 0:
             check_cancel()
@@ -170,64 +176,92 @@ def load_timeline_times(
             str(event.get("timezone") or ""),
             str(event.get("timestamp_kind") or "event"),
             tuple(str(item) for item in labels) if isinstance(labels, list) else (),
-            day_only=details.get("time_precision") == "date",
+            day_only=event_is_date(event),
         )
         if time is None:
             continue
-        for source in _timeline_sources(details):
+        for source, label in _timeline_sources(details):
+            recorded = time._replace(label=label, labels=()) if label else time
             bucket = times.setdefault(source, [])
-            if time in bucket:
+            if recorded in bucket:
                 continue
             if len(bucket) < MAX_TIMES_PER_ROW:
-                bucket.append(time)
+                bucket.append(recorded)
             elif skipped is not None:
                 skipped["times-capped"] += 1
     return times
 
 
-def unfiled_document_key(position: int, name: str) -> str:
-    """Key of a document by its position in the docs output, which the case DB rows keep, and its name."""
-    return f"{position}\0{normalize_nfc(name)}"
+def imported_document_key(ordinal: int, name: str) -> str:
+    """Key of a document by its place among the imported rows of the docs output, and its name."""
+    return f"row:{ordinal}\0{normalize_nfc(name)}"
 
 
-def load_document_bodies(case_db: Path | None) -> dict[str, tuple[str, bool, bool]]:
-    """``normcase(path) -> (body, cut, legacy)`` from the run case DB ``indexed_document`` (read-only).
+class DocumentBodies:
+    """Bodies by stored candidate locator; for older imports, by exact file record path. Each is read when it is asked for:
+    the bodies of a case together can be larger than memory.
 
-    A document without a file record (an item of an Outlook mailbox) is under its :func:`unfiled_document_key`.
+    An older import of a document without a file record (an item of an Outlook mailbox) is under its
+    :func:`imported_document_key`, and only when the docs output still holds the rows that import read.
 
-    ``legacy`` marks an Office body stored without the current ``office_text_revision`` (flat text
-    without deleted-revision labels or unreferenced shared strings).
+    ``legacy`` marks an Office, Hancom or PDF body stored without the current ``office_text_revision``.
     """
-    bodies: dict[str, tuple[str, bool, bool]] = {}
-    if case_db is None or not case_db.is_file():
-        return bodies
-    try:
-        connection = sqlite3.connect(f"{case_db.resolve().as_uri()}?mode=ro", uri=True)
-    except sqlite3.Error:
-        return bodies
-    try:
+
+    def __init__(self, case_db: Path | None, summary: Mapping[str, object]) -> None:
+        self.rows: dict[str, tuple[int, bool]] = {}
+        self.connection: sqlite3.Connection | None = None
+        if case_db is None or not case_db.is_file():
+            return
+        try:
+            self.connection = sqlite3.connect(f"{case_db.resolve().as_uri()}?mode=ro", uri=True)
+            self._find(self.connection, summary)
+        except sqlite3.Error as exc:
+            LOGGER.warning("search index: document bodies unavailable from %s: %s", case_db, exc)
+
+    def _find(self, connection: sqlite3.Connection, summary: Mapping[str, object]) -> None:
+        source_id = attributed_evidence_source_id(connection, summary)
+        if source_id is None:
+            return
+        columns = {col[1] for col in connection.execute("PRAGMA table_info(indexed_document)")}
+        locator = "d.candidate_locator" if "candidate_locator" in columns else "NULL"
+        same_rows = searchable_source_id(connection, summary) == source_id
         rows = connection.execute(
-            "SELECT f.path, f.normalized_path, d.title, d.id - (SELECT MIN(id) FROM indexed_document WHERE source_type = 'document'), substr(d.body, 1, ?), length(d.body) > ?, "
-            "d.field_name IN (?, ?, ?) AND s.value IS NOT ? "
-            "FROM indexed_document d LEFT JOIN file_record f ON f.id = d.file_record_id "
+            f"SELECT d.id, f.path, f.normalized_path, {locator}, d.title, d.body IS NOT NULL AND d.body != '', "
+            f"d.field_name IN ({', '.join('?' for _ in OFFICE_SEARCH_TEXT_KINDS)}) AND s.value IS NOT ? "
+            "FROM indexed_document d LEFT JOIN file_record f ON f.id = d.file_record_id AND f.evidence_source_id = d.evidence_source_id "
             "LEFT JOIN schema_info s ON s.key = 'office_text_revision:' || d.evidence_source_id "
-            "WHERE d.source_type = 'document'",
-            (TEXT_MAX_CHARS, TEXT_MAX_CHARS, *OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION),
+            "WHERE d.source_type = 'document' AND d.evidence_source_id = ? ORDER BY d.id",
+            (*OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION, source_id),
         )
-        for path, path_key, title, position, body, cut, legacy in rows:
-            if body:
-                key = os.path.normcase(stored_path(str(path), str(path_key))) if path else unfiled_document_key(position, title)
-                known = bodies.get(key)
-                if known is None or (known[2] and not legacy):
-                    bodies[key] = (str(body), bool(cut), bool(legacy))
-    except sqlite3.Error as exc:
-        LOGGER.warning("search index: document bodies unavailable from %s: %s", case_db, exc)
-    finally:
-        connection.close()
-    return bodies
+        for ordinal, (document_id, path, path_key, candidate, title, has_body, legacy) in enumerate(rows):
+            if has_body and (candidate or path or same_rows):
+                key = candidate or ("file:" + stored_path(str(path), str(path_key)) if path else imported_document_key(ordinal, str(title)))
+                known = self.rows.get(key)
+                if known is None or (known[1] and not legacy):
+                    self.rows[key] = (document_id, bool(legacy))
+
+    def get(self, *keys: str) -> tuple[str, bool, bool] | None:
+        """``(body, cut, legacy)`` of the first known key."""
+        row = next((self.rows[key] for key in keys if key in self.rows), None)
+        if row is None or self.connection is None:
+            return None
+        try:
+            found = self.connection.execute(
+                "SELECT substr(body, 1, ?), length(body) > ? FROM indexed_document WHERE id = ?", (DOCUMENT_TEXT_MAX_CHARS, DOCUMENT_TEXT_MAX_CHARS, row[0])
+            ).fetchone()
+        except sqlite3.Error as exc:
+            LOGGER.warning("search index: the body of document %d is unavailable: %s", row[0], exc)
+            return None
+        return (str(found[0]), bool(found[1]), row[1]) if found else None
+
+    def close(self) -> None:
+        if self.connection is not None:
+            self.connection.close()
 
 
 def _legacy_empty_office_source(path: str, kind: str, status: object, summary: Mapping[str, object]) -> bool:
+    """A document an older extraction found no text in. Rows of the current one hold ``text_warnings`` and are not asked:
+    reading every scanned PDF again would find nothing new."""
     if kind not in OFFICE_SEARCH_TEXT_KINDS or status != "no-text" or not path:
         return False
     source = summary.get("source")
@@ -270,13 +304,16 @@ def extract_document_body(path: str, kind: str) -> tuple[str, bool] | None:
     """Fallback without a case DB: re-extract the text (bounded); ``(body, cut)``."""
     try:
         source = Path(path)
-        from ..docs import extract_text
+        from ..docs import extract_document_text, extract_text
         from ..docs.archive_members import split_member_path
 
         if split_member_path(path) is None and (not source.is_file() or source.stat().st_size > DOC_BODY_MAX_FILE_BYTES):
             return None
-        text = extract_text(source, kind, max_input_bytes=DOC_BODY_MAX_FILE_BYTES)
-        return text[:TEXT_MAX_CHARS], len(text) > TEXT_MAX_CHARS
+        if split_member_path(path):
+            text = extract_document_text(path, kind, max_input_bytes=DOC_BODY_MAX_FILE_BYTES).text
+        else:
+            text = extract_text(source, kind, max_input_bytes=DOC_BODY_MAX_FILE_BYTES)
+        return text[:DOCUMENT_TEXT_MAX_CHARS], len(text) > DOCUMENT_TEXT_MAX_CHARS
     except Exception:  # extraction failures never stop the build
         return None
 

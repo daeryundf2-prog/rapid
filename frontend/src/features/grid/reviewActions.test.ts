@@ -4,6 +4,7 @@ import { NO_LOCATION_REASON, NO_ROW_REASON } from "../../commands/verdict";
 import type { GridRow } from "../../contracts/collection";
 import { useAppStore } from "../../state/store";
 import { commandContext } from "../case/testUtils";
+import { REVIEWER_STORAGE_KEY, setReviewer, useReviewerName } from "../review/author";
 import { registerRowSource } from "../review/rowSource";
 import { COLLECTIONS } from "./columns";
 import { makeRef, makeRow } from "./columns/common";
@@ -33,6 +34,26 @@ const ENSURE = () => jsonResponse({ database: "D:/out/rapidtriage-case.db", case
 const HANDLE = { database: "D:/out/rapidtriage-case.db", case_id: "run-out" };
 
 describe("applyReviewAction", () => {
+  it("synchronizes the displayed author and pins it while the case DB opens", async () => {
+    const calls = installFetch({ "/case-db/ensure": ENSURE, "/review-batch": () => jsonResponse({}) });
+    const change = (name: string) => {
+      localStorage.setItem(REVIEWER_STORAGE_KEY, name);
+      window.dispatchEvent(new StorageEvent("storage", { key: REVIEWER_STORAGE_KEY, newValue: name }));
+    };
+    try {
+      setReviewer("first");
+      change("second");
+      expect(useReviewerName.getState().name).toBe("second");
+      const write = applyReviewAction("r1", [fileRow(0)], "relevant");
+      change("third");
+      await write;
+      expect(calls[1]?.body).toMatchObject({ reviewer: "second" });
+      expect(useReviewerName.getState().name).toBe("third");
+    } finally {
+      setReviewer("");
+    }
+  });
+
   it("ensures the case DB once per run, then posts run locators to review-batch (canonical store)", async () => {
     const calls = installFetch({
       "/case-db/ensure": ENSURE,

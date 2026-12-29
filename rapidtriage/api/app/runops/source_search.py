@@ -10,13 +10,12 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from ....core.docs import SUPPORTED_DOC_EXTS, TEXT_EXTS, extract_text
+from ....core.docs import SUPPORTED_DOC_EXTS, TEXT_EXTS, extract_redacted_text
 from ....core.large_case_controls import build_source_search_full_cursor_contract
 from ....core.source_reader import SourceReadError
 from ....core.source_reader import (
     build_archived_source_preview as build_archived_source_read_preview,
 )
-from ....core.textnorm import normalize_nfc
 from ..constants import (
     HEX_PREVIEW_MAX_BYTES,
     MAX_SOURCE_SEARCH_ARCHIVE_TEXT_CHARS,
@@ -37,6 +36,7 @@ from .text_scan import (
     search_large_byte_window_file,
     search_plain_text_file,
     search_text_content,
+    source_terms,
     text_encoding_diagnostics,
 )
 
@@ -114,7 +114,7 @@ def build_source_search(
     sqlite_resume_token: str | None = None,
     file_resume_token: str | None = None,
 ) -> dict[str, object]:
-    normalized = [normalize_nfc(item.strip()).lower() for item in keywords if item.strip()]
+    normalized = source_terms(keywords)
     if not normalized:
         raise HTTPException(status_code=400, detail="at least one keyword is required")
 
@@ -160,9 +160,10 @@ def build_source_search(
                 )
                 message = "Large text file byte-window search completed."
             else:
-                text = extract_text(
+                text, _ = extract_redacted_text(
                     source_path,
                     kind,
+                    resolved=True,
                     max_input_bytes=max_plain_text_bytes,
                     max_archive_member_bytes=max_plain_text_bytes,
                     max_archive_total_bytes=max_plain_text_bytes,
@@ -178,6 +179,7 @@ def build_source_search(
             message = f"Text extraction failed: {exc}"
     elif stat.st_size <= max_plain_text_bytes and is_probably_binary(source_path):
         try:
+            normalized = source_terms(keywords, binary=True)
             matches, truncated = search_binary_file(source_path, normalized, limit=limit, context=context)
             message = "Binary/hex byte search completed."
         except OSError as exc:
@@ -248,7 +250,7 @@ def build_archived_source_search(
 ) -> dict[str, object]:
     if sqlite_resume_token or file_resume_token:
         raise HTTPException(status_code=400, detail="resume tokens are not supported for ZIP entry source-search")
-    normalized = [normalize_nfc(item.strip()).lower() for item in keywords if item.strip()]
+    normalized = source_terms(keywords)
     if not normalized:
         raise HTTPException(status_code=400, detail="at least one keyword is required")
     try:
@@ -257,6 +259,8 @@ def build_archived_source_search(
             entry_name=entry_name,
             max_chars=MAX_SOURCE_SEARCH_ARCHIVE_TEXT_CHARS,
             hex_bytes=HEX_PREVIEW_MAX_BYTES,
+            # WHY: test_source_text_redaction requires the ZIP member's source-preview masked; its search snippets match it.
+            masked=True,
         )
     except SourceReadError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -301,10 +305,6 @@ def build_archived_source_search(
         item["source_name"] = entry_path.name
         item["container_path"] = str(archive_path)
         item["archive_entry"] = archive_entry
-        item["citation"] = (
-            f"{archive_path.name}::{displayed_entry} line {item.get('line')} "
-            f"offset {item.get('offset')} keyword {item.get('keyword')}"
-        )
         if isinstance(item.get("citation_profile"), MutableMapping):
             item["citation_profile"]["source_path"] = display_path
             item["citation_profile"]["source_name"] = entry_path.name

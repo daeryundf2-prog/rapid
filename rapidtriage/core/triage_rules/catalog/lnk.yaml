@@ -290,7 +290,7 @@ rules:
   rationale_ko: 'LNK 대상 경로가 같은 폴더의 다른 파일은 있는데 파일 목록에 없음: 접근 후 삭제.'
   false_positive_ko: 이동식 매체 분리, 수집 범위 밖.
   sources: *id001
-  version: 2
+  version: 3
   status: verified
   params: {}
 - id: lnk.user_path_exec
@@ -300,7 +300,7 @@ rules:
   rationale_ko: 'LNK 대상이 Temp/Downloads/AppData/Public의 실행 파일·스크립트: 사용자 실행 흔적.'
   false_positive_ko: 정상 설치 파일 실행.
   sources: *id001
-  version: 2
+  version: 3
   status: verified
   params: {}
 - id: lnk.foreign_machine

@@ -18,7 +18,7 @@ Sort keys are ``timestamp`` or ``details.<name>`` (a scalar key directly
 under ``details``; ``name`` is taken literally and may not contain
 whitespace, ``,`` or ``:``). Unsupported keys and payloads report
 ``status: "unsupported"`` with a Korean ``reason`` shown to the examiner.
-``timestamp`` takes the first non-empty value among ``TIME_KEYS`` -- keep
+``timestamp`` takes the first parseable value among ``TIME_KEYS`` -- keep
 that tuple aligned with ``TIME_KEYS`` in
 ``frontend/src/features/grid/columns/artifacts.ts``.
 
@@ -26,7 +26,7 @@ Comparison:
 
 * ``timestamp`` compares chronologically as integer UTC 100 ns ticks
   (ISO-8601 with any UTC offset and up to seven fraction digits, naive
-  values as UTC; a ``<key>_100ns`` sibling of the same instant, e.g. EVTX
+  values use their field offset or UTC; a ``<key>_100ns`` sibling of the same instant, e.g. EVTX
   ``timestamp_100ns``, is read instead of the microsecond text);
   unparseable values follow every parsed one in both orders, in JSONL order.
 * Other keys compare numerically when every non-empty value is a number or a
@@ -54,10 +54,13 @@ from array import array
 from bisect import bisect_left
 from collections import OrderedDict
 from collections.abc import Collection, Iterator, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from ...core.artifact_profiles import payload_record_count
+from ...core.artifact_profiles.output_rows import matches_saved_record
 from ...core.eventlog_channels import ChannelFilter
 from ...core.filetime import (
     FILETIME_TICKS_PER_SECOND,
@@ -66,6 +69,7 @@ from ...core.filetime import (
     precise_time_value,
 )
 from .artifact_filter import filter_artifact_page, mark_unreadable_rows
+from .evidence_times import FILE_TIME_SORT_KEY, EvidenceFileTimes
 from .jsonl_records import (
     expand_row,
     iter_jsonl_records,
@@ -84,6 +88,7 @@ from .viewer_scan import native_scanner
 LOGGER = logging.getLogger(__name__)
 
 # Keep aligned with frontend/src/features/grid/columns/artifacts.ts TIME_KEYS.
+MAX_ROWS_SORTED_BY_SHOWN_TIME = 200_000
 TIME_KEYS: tuple[str, ...] = (
     "timestamp",
     # Coding-agent transcripts (agent-* rows) carry only this normalized time.
@@ -101,6 +106,7 @@ TIME_KEYS: tuple[str, ...] = (
     "created_at",
     "target_modified_at",
     "sent_at",
+    "received_at",
 )
 SORT_ORDERS = frozenset({"asc", "desc"})
 SORT_CACHE_MAX_ENTRIES = 8
@@ -162,8 +168,25 @@ def parse_sort_key(sort: str) -> str:
     raise SortUnsupported(f"지원하지 않는 정렬 키입니다: {key!r} (timestamp 또는 details.<필드명>만 가능)")
 
 
+def times_for_sort(
+    file_times: EvidenceFileTimes | None, key: str, payload: Mapping[str, object]
+) -> EvidenceFileTimes | None:
+    """``file_times`` when the order by ``key`` needs them."""
+    if key == FILE_TIME_SORT_KEY:
+        return file_times
+    # WHY: only some rows of a kind have a file's time as their timestamp, and looking for them costs an event log of
+    # millions of records its native order; there the stored time of the copy still places those rows.
+    small = payload_record_count(payload) <= MAX_ROWS_SORTED_BY_SHOWN_TIME
+    return file_times if small and key in ("timestamp", "details.timestamp", "details.modified_at") else None
+
+
 def _is_empty(value: object) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
+
+
+_OFFSET_TIME_RE = re.compile(
+    r"(?:19[89]|20)\d{1,2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|1\d|2[0-8])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,7})?(?:Z|[+-](?:0\d|1[0-3]):[0-5]\d)"
+)
 
 
 def sort_value(row: Mapping[str, object], key: str) -> object:
@@ -177,9 +200,15 @@ def sort_value(row: Mapping[str, object], key: str) -> object:
     if key == "timestamp":
         for name in TIME_KEYS:
             value = details.get(name)
-            if not _is_empty(value) and not isinstance(value, (Mapping, list)):
+            if _is_empty(value) or isinstance(value, (Mapping, list)):
+                continue
+            # WHY: almost every stored time names its own offset; only the others need the listing's zone rules.
+            if isinstance(value, str) and _OFFSET_TIME_RE.fullmatch(value):
                 return precise_time_value(details, name, value)
-        return None
+            break
+        from .row_conditions import artifact_sort_time
+
+        return artifact_sort_time(row)
     value = details.get(key[len(DETAILS_PREFIX):])
     if _is_empty(value):
         return None
@@ -461,13 +490,17 @@ def _scan(
     progress: _Build | None,
     *,
     record_limit: int | None = None,
+    file_times: EvidenceFileTimes | None = None,
 ) -> tuple[SortKeyCollector, array, array, int, int, str]:
     """One pass in ``mode``; numbers records like ``jsonl_records.iter_jsonl_records``.
 
     ``record_limit`` stops before record ``record_limit`` (rows past it, e.g.
     a running analysis' unflushed tail, are not indexed).
     """
-    native = native_scanner()
+    # WHY: the native scan sorts by the stored bytes of a row, but the file time a row shows comes from the case DB.
+    # The byte scanner cannot resolve a sibling offset or fall through
+    # unparseable timestamps. Use the same reading as the listing.
+    native = native_scanner() if file_times is None and key != "timestamp" else None
     if native is not None:
         from .artifact_sort_native import scan
 
@@ -488,7 +521,7 @@ def _scan(
     position = 0
     if progress is not None:
         progress.bytes_read = 0
-    with open(records_path, "rb") as handle:
+    with open(records_path, "rb") as handle, file_times.rows() if file_times else nullcontext(lambda row: row) as shown:
         stat = os.fstat(handle.fileno())
         for line_number, line in enumerate(handle, start=1):
             start = position
@@ -508,7 +541,7 @@ def _scan(
             if row is None:
                 invalid.append(index)
             else:
-                value = sort_value(expand_row(row, profiles), key)
+                value = sort_value(shown(expand_row(row, profiles)), key)
             if value is None:
                 collector.add_missing(index)
             else:
@@ -524,6 +557,7 @@ def build_sort_index(
     progress: _Build | None = None,
     *,
     record_limit: int | None = None,
+    file_times: EvidenceFileTimes | None = None,
 ) -> SortIndex:
     """Scan ``records_path`` and return the sorted index for ``key``.
 
@@ -534,7 +568,9 @@ def build_sort_index(
     """
     mode = _first_mode(key)
     # Passed only when set, so the unbounded call keeps its historical shape.
-    bound = {} if record_limit is None else {"record_limit": record_limit}
+    bound: dict[str, Any] = {} if record_limit is None else {"record_limit": record_limit}
+    if file_times is not None:
+        bound["file_times"] = file_times
     try:
         collector, offsets, invalid, size, mtime_ns, engine = _scan(records_path, key, profiles, mode, progress, **bound)
     except _NeedsText:
@@ -655,6 +691,7 @@ class SortIndexCache:
         records_path: Path,
         profiles: Mapping[str, Mapping[str, object]] | None,
         record_limit: int | None = None,
+        file_times: EvidenceFileTimes | None = None,
     ) -> SortState:
         """Return the cached index, or start / report its background build.
 
@@ -665,6 +702,8 @@ class SortIndexCache:
         stat = records_path.stat()
         if record_limit is not None:
             kind = f"{kind}#{record_limit}"
+        if file_times is not None:
+            run_id = f"{run_id}@{file_times.revision()}"
         cache_key: CacheKey = (run_id, kind, key, stat.st_size, stat.st_mtime_ns)
         with self._lock:
             state = self._cached_state(cache_key)
@@ -687,7 +726,7 @@ class SortIndexCache:
             self._builds[cache_key] = build
             thread = threading.Thread(
                 target=self._run_build,
-                args=(cache_key, build, records_path, key, profiles, record_limit),
+                args=(cache_key, build, records_path, key, profiles, record_limit, file_times),
                 name=f"rapidtriage-sort-{kind}",
                 daemon=True,
             )
@@ -706,6 +745,7 @@ class SortIndexCache:
         key: str,
         profiles: Mapping[str, Mapping[str, object]] | None,
         record_limit: int | None = None,
+        file_times: EvidenceFileTimes | None = None,
     ) -> None:
         index: SortIndex | None = None
         reason: str | None = None
@@ -713,7 +753,9 @@ class SortIndexCache:
         try:
             with self._slots:
                 build.running = True
-                bound = {} if record_limit is None else {"record_limit": record_limit}
+                bound: dict[str, Any] = {} if record_limit is None else {"record_limit": record_limit}
+                if file_times is not None:
+                    bound["file_times"] = file_times
                 index = build_sort_index(records_path, key, profiles, build, **bound)
         except SortUnsupported as exc:
             reason = str(exc)
@@ -762,6 +804,8 @@ def read_rows_at(
             except ValueError:
                 row = None
             if not isinstance(row, dict):
+                raise StaleSortIndex(STALE_INDEX_MESSAGE)
+            if not matches_saved_record({"records_path": records_path}, record_index, row):
                 raise StaleSortIndex(STALE_INDEX_MESSAGE)
             yield record_index, expand_row(row, profiles)
 
@@ -886,6 +930,7 @@ def paginate_sorted_artifact_output(
     record_limit: int | None = None,
     allowed_records: Collection[int] | None = None,
     channels: ChannelFilter | None = None,
+    file_times: EvidenceFileTimes | None = None,
 ) -> dict[str, object]:
     """One kind's artifacts page in whole-kind sorted order.
 
@@ -915,7 +960,8 @@ def paginate_sorted_artifact_output(
         if payload_record_count(payload) > max_records:
             raise too_many_records(payload_record_count(payload), max_records)
         state = cache.lookup(
-            run_id=run_id, kind=kind, key=key, records_path=records_path, profiles=profiles, record_limit=record_limit
+            run_id=run_id, kind=kind, key=key, records_path=records_path, profiles=profiles, record_limit=record_limit,
+            file_times=times_for_sort(file_times, key, payload),
         )
     except SortUnsupported as exc:
         state = SortState("unsupported", 0.0, reason=str(exc))
@@ -939,9 +985,16 @@ def paginate_sorted_artifact_output(
 
     index = state.index
 
+    mismatched = 0
+
     def guarded(rows: Iterator[tuple[int, dict[str, object]]]) -> Iterator[tuple[int, dict[str, object]]]:
+        nonlocal mismatched
         try:
-            yield from rows
+            for position, row in rows:
+                if profiles or matches_saved_record(payload, position, row):
+                    yield position, row
+                else:
+                    mismatched += 1
         except StaleSortIndex:
             if state.cache_key is not None:
                 cache.evict(state.cache_key)
@@ -981,6 +1034,6 @@ def paginate_sorted_artifact_output(
             page["pagination"]["filtered"] = True
             page["pagination"]["total"] = len(ordered)
     recorded = payload_record_count(payload) if record_limit is None else min(record_limit, payload_record_count(payload))
-    mark_unreadable_rows(page, recorded - (index.total - len(index.invalid)))
+    mark_unreadable_rows(page, mismatched + recorded - (index.total - len(index.invalid)))
     page["sort"] = sort_descriptor(key, order, state, locate, filtered=filtered)
     return page

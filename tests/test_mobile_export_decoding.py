@@ -283,10 +283,47 @@ class ExportLoadingTests(_Temp):
                 rows = [r.details for r in collect_mobile_export(self.write("result.json", json.dumps(chat))) if r.artifact_type == "mobile-message"]
                 self.assertEqual([(r["conversation_id"], r["conversation_title"], r["message_text"]) for r in rows], [(*expected, "hi")])
 
+    def test_telegram_pin_keeps_its_own_number(self) -> None:
+        """Telegram Desktop (export_output_json.cpp): a service message writes the message it acts on as ``message_id``
+        (pushReplyToMsgId); its own number is ``id``."""
+        chat = {"name": "Bob", "type": "personal_chat", "id": 1, "messages": [
+            {"id": 6, "type": "message", "date": "2024-01-01T10:01:00", "from": "Bob", "text": "the plan"},
+            {"id": 7, "type": "service", "date": "2024-01-01T10:02:00", "actor": "Bob", "action": "pin_message", "message_id": 6, "text": ""},
+            {"id": 8, "type": "service", "date": "2024-01-01T10:03:00", "actor": "Bob", "action": "create_group", "text": ""},
+        ]}
+        rows = [r.details for r in collect_mobile_export(self.write("result.json", json.dumps(chat))) if r.artifact_type == "mobile-message"]
+        self.assertEqual([(r["message_id"], r["reply_to_message_id"]) for r in rows], [("6", ""), ("7", "6"), ("8", "")])
+
     def test_csv_quoting_bom_and_blank_rows(self) -> None:
         """RFC 4180: quoted fields may hold commas, quotes and line breaks. Excel writes a UTF-8 BOM first."""
         path = self.write("sms.csv", "\ufeffsender,text\r\na,\"one, \"\"two\"\"\r\nthree\"\r\n ,\r\nb,last\r\n")
         self.assertEqual(loaders.load_rows(path), [{"sender": "a", "text": 'one, "two"\r\nthree'}, {"sender": "b", "text": "last"}])
+
+    def test_export_saved_in_cp949_or_utf16_keeps_its_text(self) -> None:
+        """Excel writes "CSV" in the ANSI code page (cp949 in Korea) and "Unicode text" in UTF-16 with a byte order mark;
+        undecodable bytes are U+FFFD only when the file does not decode in full, and the source row says so."""
+        head = "Timestamp,Sender,Recipient,Message\r\n"
+        line = "2024-01-01 10:00:00+09:00,+821011112222,+821033334444,{}\r\n"
+        body = head + line.format("세시에 보자")
+        latin = head + line.format("Café à demain") + line.format("Très bien")
+        damaged_cp949 = body.encode("cp949").replace("세".encode("cp949"), b"\xff")
+        for label, data, encoding, messages, read_errors in (
+            ("cp949", body.encode("cp949"), "cp949", ["세시에 보자"], 0),
+            ("utf-16", body.encode("utf-16"), "utf-16", ["세시에 보자"], 0),
+            ("damaged utf-8", body.encode().replace("세".encode(), b"\xff\xfe\x80"), "utf-8", ["\ufffd\ufffd\ufffd시에 보자"], 1),
+            # WHY: the UTF-8 bytes C3 A9 are a cp949 character too: one damaged byte must not turn every message into cp949.
+            ("damaged latin utf-8", latin.encode().replace("é".encode(), b"\xc3A", 1), "utf-8", ["Caf\ufffdA à demain", "Très bien"], 1),
+            ("none fits", damaged_cp949, "", [damaged_cp949.decode("utf-8", "replace").split(",")[-1].rstrip()], 1),
+            # WHY: a UTF-16 file one byte short is still UTF-16; read as UTF-8 it split each message into several rows.
+            ("utf-16 one byte short", latin.encode("utf-16")[:-1], "utf-16", ["Café à demain", "Très bien"], 1),
+        ):
+            with self.subTest(label):
+                path = self.write("sms/messages.csv", data)
+                rows = list(collect_mobile_export(path))
+                (source,) = (r.details for r in rows if r.artifact_type == "mobile-export-source")
+                self.assertEqual([r.details["message_text"] for r in rows if r.artifact_type == "mobile-message"], messages)
+                self.assertEqual((source["source_encoding"], len(source.get("source_read_errors", []))), (encoding, read_errors))
+                self.assertEqual(source["coverage_status"], "partial" if read_errors else "vendor-export-import")
 
     def test_cells_beyond_the_csv_header_are_kept(self) -> None:
         """Python ``csv.DictReader`` hands surplus cells over as a list; a row of blank cells before one raised
@@ -328,6 +365,20 @@ class ExportLoadingTests(_Temp):
         rows = [r.details for r in collect_mobile_export(self.write("result.json", json.dumps(payload))) if r.artifact_type == "mobile-message"]
         self.assertEqual([(r["conversation_id"], r["conversation_title"], r["message_id"], r["message_text"]) for r in rows],
                          [("7", "Chat 7", "1", "hi"), ("7", "Chat 7", "2", "yo"), ("8", "Chat 8", "1", "안녕"), ("9", "Chat 9", "1", "bye")])
+
+    def test_full_telegram_export_owner_is_the_account_and_contacts_have_names(self) -> None:
+        """Telegram Desktop "Export Telegram data": ``personal_information`` is the exporting account; ``contacts.list[]``
+        writes names as ``first_name`` / ``last_name``."""
+        payload = {
+            "personal_information": {"user_id": 1, "first_name": "Kim", "last_name": "", "phone_number": "+82 10 9999 0000"},
+            "contacts": {"list": [{"user_id": 2, "first_name": "Lee", "last_name": "Park", "phone_number": "+82 10 3333 4444", "date": "2023-05-01T09:00:00"}]},
+            "chats": {"list": []},
+        }
+        rows = list(collect_mobile_export(self.write("result.json", json.dumps(payload))))
+        self.assertEqual([(r.details["contact_name"], r.details["phone_number"]) for r in rows if r.artifact_type == "mobile-contact"],
+                         [("Lee Park", "+82 10 3333 4444")])
+        self.assertEqual([(r.details["account_identifier"], r.details["account_name"], r.details["phone_number"]) for r in rows if r.artifact_type == "mobile-account"],
+                         [("1", "Kim", "+82 10 9999 0000")])
 
     def test_call_rows_from_the_file_name(self) -> None:
         """A call log without a call column is recognised by its file name; the same row in any other file is not a call."""
@@ -433,13 +484,17 @@ class IosBackupTests(_Temp):
         }.items():
             with self.subTest(name):
                 path = self.write("Info.plist", data)
-                self.assertEqual(ios_backup.load_ios_plist_metadata(path), {})
+                metadata, problem = ios_backup._read_ios_plist(path)
+                self.assertEqual(metadata, {})
+                self.assertTrue(problem)
                 self.assertFalse(collect_ios_plist_metadata(path).details["validation_checks"]["plist_parseable"])
-                self.assertEqual(parse_launch_agent_plist(data), {})
+                details, error = parse_launch_agent_plist(data)
+                self.assertEqual(details, {})
+                self.assertTrue(error)
                 self.assertEqual(emlx_trailer_metadata(data)["trailer_format"], "unparsed")
         deep = whole.replace(b"<string>x</string>", b"<array>" * 5_000 + b"</array>" * 5_000)
         path = self.write("Info.plist", deep)
-        self.assertIsInstance(ios_backup.load_ios_plist_metadata(path), dict)
+        self.assertIsInstance(ios_backup._read_ios_plist(path)[0], dict)
         self.assertEqual(collect_ios_plist_metadata(path).artifact_type, "ios-backup-metadata")
         self.assertIn(emlx_trailer_metadata(deep)["trailer_format"], ("unparsed", "apple-property-list"))
 
@@ -448,13 +503,16 @@ class IosBackupTests(_Temp):
         inside its trailer (32 bytes at the end) has no usable object table."""
         info = {"Device Name": "시험 폰", "Product Version": "17.1", "Last Backup Date": dt.datetime(2023, 11, 14, 22, 13, 20), "Applications": {}}
         for fmt in (plistlib.FMT_BINARY, plistlib.FMT_XML):
-            metadata = ios_backup.load_ios_plist_metadata(self.write("Info.plist", plistlib.dumps(info, fmt=fmt)))
+            metadata, problem = ios_backup._read_ios_plist(self.write("Info.plist", plistlib.dumps(info, fmt=fmt)))
+            self.assertEqual(problem, "")
             self.assertEqual((metadata["device_name"], metadata["product_version"], metadata["last_backup_date"]), ("시험 폰", "17.1", "2023-11-14T22:13:20+00:00"))
             self.assertEqual(metadata["available_key_count"], 4)
         cut = self.write("Info.plist", plistlib.dumps(info, fmt=plistlib.FMT_BINARY)[:-20])
-        self.assertEqual(ios_backup.load_ios_plist_metadata(cut), {})
+        for path in (cut, self.root / "Status.plist"):
+            metadata, problem = ios_backup._read_ios_plist(path)
+            self.assertEqual(metadata, {})
+            self.assertTrue(problem)
         self.assertFalse(collect_ios_plist_metadata(cut).details["validation_checks"]["plist_parseable"])
-        self.assertEqual(ios_backup.load_ios_plist_metadata(self.root / "Status.plist"), {})
 
     def test_root_profile_names_what_is_missing(self) -> None:
         manifest = self.write("Manifest.db", b"x")
@@ -466,6 +524,21 @@ class IosBackupTests(_Temp):
         self.assertEqual(profile["top_domains"], [{"domain": "HomeDomain", "file_count": 2}, {"domain": "CameraRollDomain", "file_count": 1}])
         self.assertEqual(profile["category_counts"], {"media": 1, "message-or-chat-store": 1, "other": 1})
         self.assertEqual(ios_backup.build_ios_backup_scope_profile(rows, {})["top_domains"], profile["top_domains"])
+
+    def test_source_manifest_seals_the_scope_risk_counts(self) -> None:
+        rows = [{"domain": "HomeDomain", "relativePath": "Library/SMS/sms.db"}, {"domain": "CameraRollDomain", "relativePath": "Media/DCIM/a.JPG"}]
+        scope = ios_backup.build_ios_backup_scope_profile(rows, {})
+        manifest = ios_backup.build_ios_backup_parser_manifest(
+            artifact_type="ios-backup-source",
+            source_tool="itunes-backup",
+            source_format="manifest-db",
+            source_index=0,
+            source_hashes={"sha256": "0" * 64},
+            source_path=self.write("Manifest.db", b"x"),
+            details={"ios_backup_scope_profile": scope, "row_count": len(rows)},
+        )
+        self.assertEqual(scope["risk_counts"]["ios-backup-file"], 2)
+        self.assertEqual(manifest["backup_scope"]["risk_flag_counts"], scope["risk_counts"])
 
 
 class AdbBackupTests(_Temp):
@@ -517,7 +590,8 @@ class AdbBackupTests(_Temp):
         payload = tar_bytes([("apps/com.example.a/f/1", b"hello"), ("apps/com.example.b/f/2", b"hello")])
         for name, data, status, count in (
             ("whole", payload, "completed", 2),
-            ("one zero block", payload[: 2048 + 512], "completed", 2),
+            ("one zero block", payload[: 2048 + 512], "partial", 2),
+            ("one zero block before another member", payload[:1024] + bytes(512) + payload[1024:], "partial", 1),
             ("member border", payload[:1024], "partial", 1),
             ("inside a header", payload[: 1024 + 100], "partial", 1),
             ("damaged header", payload[:1024] + b"\xff" * 512 + payload[1536:], "partial", 1),
@@ -528,6 +602,8 @@ class AdbBackupTests(_Temp):
                     self.assertEqual((summary.details["status"], summary.details["coverage_status"], len(members)),
                                      (status, "parsed" if status == "completed" else status, count))
                     self.assertEqual(bool(summary.details["status_reason"]), status == "partial")
+                    if name.startswith("one zero block"):
+                        self.assertEqual(summary.details["status_reason"], "tar-second-end-block-missing")
 
 
 if __name__ == "__main__":

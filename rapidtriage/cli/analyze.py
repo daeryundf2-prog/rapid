@@ -12,6 +12,7 @@ from ..core.docs import write_result
 from ..core.evidence import identify_evidence
 from ..core.evidence_text import PLAIN_ERRORS
 from ..core.indicators import IndicatorSummaryError, build_indicator_summary
+from ..core.indicators.ti_text import conflict_notes, feed_notes
 from ..core.input_root import resolve_input_root
 from ..core.keyword_packs import (
     KeywordPackError,
@@ -250,11 +251,12 @@ def handle_source_read(args: argparse.Namespace, parser: argparse.ArgumentParser
             input_files=[("run-summary", _run_summary_file(run_output)), ("source-file", Path(str(payload["path"])))],
             output_files=[("source-read-json", output)],
         )
-        print(f"Saved source-read JSON: {output}")
-        print(f"Saved audit JSON: {audit_output}")
         if args.json:
+            # WHY: `--json | jq .` failed at line 1 on the "Saved …" lines; other --json commands print them only in text format.
             print_json(payload)
         else:
+            print(f"Saved source-read JSON: {output}")
+            print(f"Saved audit JSON: {audit_output}")
             print(render_source_read_text(payload))
         return 0
 
@@ -299,11 +301,11 @@ def handle_source_search(args: argparse.Namespace, parser: argparse.ArgumentPars
                 "source-search is bounded current-source hit context; verify matches in source-read/source viewer before reporting.",
             ],
         )
-        print(f"Saved source-search JSON: {output}")
-        print(f"Saved audit JSON: {audit_output}")
         if args.json:
             print_json(payload)
         else:
+            print(f"Saved source-search JSON: {output}")
+            print(f"Saved audit JSON: {audit_output}")
             summary = payload["summary"]
             print(
                 f"Matches: {summary['match_count']}  Searchable: {payload['searchable']}  "
@@ -387,6 +389,8 @@ def handle_indicators(args: argparse.Namespace, parser: argparse.ArgumentParser,
             print(f"Saved indicators JSON: {output}")
             print(f"Saved audit JSON: {audit_output}")
             print(f"Indicators: {payload['summary']['indicator_count']}")
+            for note in (*feed_notes(payload["ti_feed_sources"]), *conflict_notes(payload["indicators"])):
+                print(f"위협 정보 목록: {note}")
         return 0
 
 

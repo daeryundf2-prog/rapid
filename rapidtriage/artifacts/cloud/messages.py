@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Mapping
 
 from .._shared import normalize_key, optional_text, sha256_text
@@ -10,6 +11,7 @@ from ..email.values import strip_html
 from .classification import service_from_path
 from .row_checks import cloud_blockers, cloud_text_risk_flags, cloud_validation_checks
 from .values import (
+    cloud_columns,
     cloud_time_fields,
     first_value,
     flag_value,
@@ -25,7 +27,7 @@ def normalize_cloud_message_text(value: object) -> str:
         if content:
             text = optional_text(content)
             return " ".join(strip_html(text).split()) if optional_text(value.get("contentType")).lower() == "html" else text
-        return preview_json(value)
+        return "" if "content" in value else preview_json(value)
     return optional_text(value)
 
 
@@ -113,7 +115,14 @@ def teams_message_edited(row: Mapping[str, object], order: DayMonthOrder | None 
     if any(normalize_key(key) == "lastediteddatetime" for key in row):
         return False
     modified = cloud_time_fields(first_value(row, ("lastModifiedDateTime", "modifiedDateTime")), order)["timestamp"]
-    return bool(modified) and modified != cloud_time_fields(first_value(row, ("createdDateTime",)), order)["timestamp"]
+    created = cloud_time_fields(first_value(row, ("createdDateTime",)), order)["timestamp"]
+    if not modified or modified == created:
+        return False
+    try:
+        left, right = dt.datetime.fromisoformat(modified), dt.datetime.fromisoformat(created)
+    except ValueError:
+        return True
+    return left != right
 
 
 def teams_message_review_profile(row: Mapping[str, object], *, source_path: str, order: DayMonthOrder | None = None) -> dict[str, object]:
@@ -263,6 +272,8 @@ def collaboration_message_review_profile(
 
 
 def normalize_cloud_message(row: Mapping[str, object], *, source_path: str, order: DayMonthOrder | None = None) -> dict[str, object]:
+    source_row = row
+    row = cloud_columns(row, "message")
     text = normalize_cloud_message_text(first_value(row, ("messageText", "messagetext", "body", "bodyContent", "content", "text")))
     service = service_from_path(source_path, default="microsoft-teams" if "teams" in source_path.lower() else "cloud-message")
     is_microsoft_teams = service == "microsoft-teams"
@@ -355,5 +366,5 @@ def normalize_cloud_message(row: Mapping[str, object], *, source_path: str, orde
         "validation_checks": validation_checks,
         "commercial_grade_blockers": cloud_blockers("cloud-message"),
         **archive_fields,
-        "raw": dict(row),
+        "raw": dict(source_row),
     }

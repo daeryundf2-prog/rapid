@@ -12,6 +12,7 @@ from functools import cache
 from itertools import chain
 from pathlib import Path
 
+from ....core import collection_index
 from ....core.collector_errors import REASON_IO
 from ....core.content_signatures import WINDOWS_PE_KIND
 from ....core.extraction_failures import (
@@ -133,7 +134,7 @@ def _ads_stream_record(
     validation_guidance: str,
 ) -> ArtifactRecord:
     detected = detect_file_signature(blob)
-    zone_fields = parse_ads_zone_identifier_fields(blob) if stream_name.lower() == "zone.identifier" else {}
+    zone_fields = parse_ads_zone_identifier_fields(blob, truncated=source_size > len(blob)) if stream_name.lower() == "zone.identifier" else {}
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="ads-stream-candidate",
@@ -148,6 +149,7 @@ def _ads_stream_record(
             "source_format": source_format,
             "source_hashes": source_hashes,
             "source_size": source_size,
+            "scan_truncated": source_size > len(blob),
             **modified.fields("modified_at"),
             "host_file_name": host_path.name,
             "host_file_path_candidate": str(host_path.resolve()),
@@ -199,9 +201,9 @@ ZONE_IDENTIFIER_ZONE_NAMES = {
 }
 
 
-def parse_zone_identifier(blob: bytes) -> dict[str, object]:
+def parse_zone_identifier(blob: bytes, *, truncated: bool = False) -> dict[str, object]:
     """Parse a ``Zone.Identifier`` stream (``[ZoneTransfer]`` INI) into typed fields."""
-    fields = parse_ads_zone_identifier_fields(blob)
+    fields = parse_ads_zone_identifier_fields(blob, truncated=truncated)
     zone_id = fields.get("ZoneId", "").strip()
     return {
         "zone_id": zone_id,
@@ -225,10 +227,20 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     for row in iter_recovered_ads_rows(root):
         stream_name = str(row.get("stream_name") or "")
         content_path = Path(str(row.get("recovered_path")))
+        status = str(row.get("status") or "")
         try:
-            blob = decoded_part(read_prefix(content_path, ADS_PREFIX_SCAN_LIMIT), stream_name)
+            head = collection_index.read_current_head(content_path, ADS_PREFIX_SCAN_LIMIT)
+            size = int(row.get("size") or 0)
+            expected = str(row.get("sha256") or "").lower()
+            if len(head) != min(size, ADS_PREFIX_SCAN_LIMIT):
+                status, blob = "size-mismatch", b""
+            elif expected and size <= ADS_PREFIX_SCAN_LIMIT and hashlib.sha256(head).hexdigest() != expected:
+                # WHY: Older NTFS extractions could overwrite a stream with the same attribute number, leaving its URL unverified.
+                status, blob = "hash-mismatch", b""
+            else:
+                blob = decoded_part(head, stream_name)
         except OSError:
-            continue
+            status, blob = "read-failed", b""
         source_id = str(row.get("source_id") or ADS_SOURCE_ID)
         reader = "native" if source_id == NATIVE_ADS_SOURCE_ID else "icat"
         host_relative = str(row.get("host_relative_path") or "")
@@ -244,7 +256,9 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             "source_hashes": {"sha256": str(row.get("sha256") or "")},
             "source_size": int(row.get("size") or 0),
             "listing_size": row.get("listing_size"),
-            "content_status": str(row.get("status") or ""),
+            "content_status": status,
+            "scan_truncated": int(row.get("size") or 0) > len(blob),
+            "parser_error": status != "recovered",
             "mft_ref": row.get("inode"),
             "attribute_type": row.get("attr_type"),
             "attribute_id": row.get("attr_id"),
@@ -265,7 +279,7 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             "commercial_grade_ready": False,
         }
         if stream_name.lower() == "zone.identifier":
-            zone = parse_zone_identifier(blob)
+            zone = parse_zone_identifier(blob, truncated=bool(common["scan_truncated"]))
             details = {
                 **common,
                 "parser": "windows-zone-identifier",
@@ -437,6 +451,10 @@ def _live_stream_record(host_path: Path, stream_name: str, length: int) -> Artif
             "MFT/USN and extraction logs before reporting concealment or download provenance."
         ),
     )
+    if stream_name.casefold() == "zone.identifier":
+        record.artifact_type = "zone-identifier"
+        record.details.update(parser="windows-zone-identifier", target_name=host_path.name)
+    record.details["scan_truncated"] = length > len(content)
     record.details["host_is_directory"] = host_path.is_dir()
     return record
 
@@ -462,17 +480,13 @@ def parse_ads_export_name(name: str) -> dict[str, str] | None:
     return {"host_name": parts[0], "stream_name": stream_name, "stream_type": stream_type}
 
 
-def parse_ads_zone_identifier_fields(blob: bytes) -> dict[str, str]:
+def parse_ads_zone_identifier_fields(blob: bytes, *, truncated: bool = False) -> dict[str, str]:
+    from ..system.zone_identifier import zone_fields_from_text
+
     text = decode_ads_text(blob)
-    fields: dict[str, str] = {}
-    for line in text.splitlines():
-        if "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        cleaned_key = key.strip()
-        if cleaned_key:
-            fields[cleaned_key] = value.strip()
-    return fields
+    if truncated and not text.endswith(("\r", "\n")):
+        text = text[:max(text.rfind("\r"), text.rfind("\n")) + 1]
+    return zone_fields_from_text(text)
 
 
 def decode_ads_text(blob: bytes) -> str:

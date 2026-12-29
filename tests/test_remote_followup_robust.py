@@ -395,7 +395,7 @@ class WebServerLimitsTests(unittest.TestCase):
                 os.environ.pop("RAPIDTRIAGE_LIMIT_CONCURRENCY", None)
             with mock.patch.dict(sys.modules, {"uvicorn": fake_uvicorn}), mock.patch("rapidtriage.cli.web.resource", resource):
                 with redirect_stdout(out), redirect_stderr(io.StringIO()):
-                    self.assertEqual(run_web_server("127.0.0.1", 8899, auth_token="local-token"), 0)
+                    self.assertEqual(run_web_server("127.0.0.1", 0, auth_token="local-token"), 0)
         return captured, out.getvalue()
 
     def test_uvicorn_gets_connection_cap_and_timeouts(self) -> None:

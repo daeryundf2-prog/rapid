@@ -12,7 +12,7 @@ import struct
 from collections.abc import Generator, Iterator
 from typing import Any
 
-from ..iso9660 import FIRST_DESCRIPTOR_SECTOR, JOLIET_ESCAPES, SECTOR, _name, _text
+from ..iso9660 import FIRST_DESCRIPTOR_SECTOR, JOLIET_ESCAPES, SECTOR, _text, file_name
 from .disc_volume import MAX_STATES, OLDER_STATE_SHOWN, DiscNode, DiscVolume, Extent
 from .fat_volume import (
     ATTR_DIRECTORY,
@@ -182,7 +182,8 @@ class IsoVolume(DiscVolume):
                 parts = (*(parts if name == opened else ()), (extent + record[1], size))
                 opened = name
                 if not flags & _MORE_EXTENTS:
-                    yield self._node(record, _name(name, self._joliet), parts, folder.first_cluster * SECTOR + position)
+                    named = (_text if flags & _DIRECTORY else file_name)(name, self._joliet)
+                    yield self._node(record, named, parts, folder.first_cluster * SECTOR + position)
                     parts = ()
             position += length
 

@@ -14,6 +14,8 @@ Signal and QQ/NTQQ roots. Rows:
 * ``chat-app-inventory`` — one row per app root: presence, version, file
   count/bytes, store list, encryption state and (Korean) why the app is
   inventory-only when its stores are encrypted.
+* ``chat-unlinked-row`` — a Viber event or message row whose id names no single
+  row of the other table: its own values only, without a conversation.
 * ``chat-parse-error`` — a store that could not be read (``parser_error``);
   the provider continues with the next store.
 

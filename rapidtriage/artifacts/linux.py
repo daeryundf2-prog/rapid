@@ -8,30 +8,44 @@ import io
 import lzma
 import re
 import shlex
+import zlib
 from collections.abc import Callable, Generator, Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from ..core.evidence_json import evidence_json
 from ..core.evidence_volumes import unix_volume_roots
 from ..core.models import ArtifactRecord
 from ._coverage import (
+    absent_source_record,
     collect_homes,
     failed_source_record,
     isolated_rows,
     truncated_source_record,
 )
-from ._shared import JSON_READ_ERRORS, hashed_source_or_refusal, unpacked_prefix
+from ._shared import (
+    JSON_READ_ERRORS,
+    SNAPSHOT_MEMORY_LIMIT,
+    TailBuffer,
+    hashed_source_or_refusal,
+    unpacked_prefix,
+)
 from ._walk import sorted_evidence_files
 from .linux_accounts import shadow_accounts
 from .linux_login import collect_login_accounting
 from .linux_packages import apt_transactions, rpm_events
-from .linux_units import Unit, home_units, system_units, timer_details
-from .windows.system_extras.ssh import b64_blob, parse_public_key_line
+from .linux_units import Unit, home_units, in_root, system_units, timer_details
+from .windows.system_extras.ssh import KEY_LINE_FIELD, b64_blob, parse_public_key_line
 
-PARSER_VERSION = "linux-system-v2"
+PARSER_VERSION = "linux-system-v7"
 SKIP_USERS = {"daemon", "nobody", "sync", "shutdown", "halt", "mail", "news", "uucp", "operator", "games"}
 MAX_TEXT_BYTES = 16 * 1024 * 1024
 MAX_LOG_LINES = 100_000
+# WHY: a compressed rotated log is unpacked to its end to keep its newest lines; this bounds a damaged or hostile evidence file.
+MAX_UNPACKED_LOG_BYTES = 64 * MAX_TEXT_BYTES
+COMPRESSED_SUFFIXES = (".gz", ".bz2", ".xz", ".zst", ".lz4", ".Z")
+AUDIT_TIME = re.compile(r"audit\((\d{9,11})\.\d+:")
+ISO_LINE_TIME = re.compile(r"\d{4}-\d\d-\d\d[T ]+\d\d:\d\d:\d\d\S*")
 LOG_DIRECTORY = ("var", "log")
 AUTH_LOG_NAMES = ("auth.log", "secure")
 AUDIT_LOG_DIRECTORY = ("var", "log", "audit")
@@ -47,6 +61,16 @@ CRON_PATHS = (
     ("etc", "cron.d"),
     ("var", "spool", "cron"),
 )
+# WHY: format of at(1) spools: Debian keeps jobs in /var/spool/cron/atjobs and their output in atspool; Red Hat uses
+# /var/spool/at and /var/spool/at/spool. A job is a shell script, not a crontab.
+AT_SPOOLS = (("var", "spool", "cron", "atjobs"), ("var", "spool", "at"))
+AT_OUTPUT_SPOOLS = (("var", "spool", "cron", "atspool"), ("var", "spool", "at", "spool"))
+# WHY: format of at's job names (at.c ``writefile``): queue letter, job number (5 hex digits), run time in minutes since
+# 1970 (8 hex digits); atrun's header names the user.
+AT_JOB_NAME = re.compile(r"(?P<queue>[a-zA-Z=])(?P<number>[0-9a-f]{5})(?P<minutes>[0-9a-f]{8})")
+AT_OWNER = re.compile(r"# atrun uid=(?P<uid>\d+) gid=(?P<gid>\d+)")
+AT_PREAMBLE = re.compile(r"#.*|umask [0-7]+|[A-Za-z_]\w*=.*; export [A-Za-z_]\w*")
+AT_HEREDOC = re.compile(r"\$\{SHELL:-/bin/sh\} << '(?P<delimiter>[^']+)'")
 # WHY: format of a syslog line: BSD time (RFC 3164: no year, no zone) or RFC 3339 time, host, program, message.
 SYSLOG_LINE = re.compile(
     r"^(?P<stamp>[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\S*)"
@@ -59,6 +83,10 @@ MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", 
 SSHD_RESULT = re.compile(
     r"(?P<result>Accepted|Failed) \S+ for (?P<invalid>invalid user )?(?P<user>.*) from (?P<src_ip>\S+) port (?P<src_port>\d+)"
 )
+# WHY: format of sudo's log line (sudoers(5), "LOG FORMAT"; sudo logging.c new_logline): fields in this order. A refusal
+# reason is sudo's own text and never starts with a field, so " ; TTY=" in the command cannot become the reason.
+SUDO_HEAD = re.compile(r"(?:(?P<reason>(?![A-Z]+=).*?) ; )?TTY=(?P<tty>[^ ;]*) ; PWD=")
+SUDO_AFTER_PWD = re.compile(r"USER=(?P<user>[^ ;]*)(?: ; GROUP=[^ ;]*)?(?: ; TSID=[^ ;]*)?(?: ; ENV=.*)?")
 NEW_USER = re.compile(r"new user: name=(?P<user>[^,]+)")
 CRON_COMMAND = re.compile(r"\((?P<user>[^)]*)\) CMD \((?P<command>.*)\)\s*$")
 SUSPICIOUS_COMMAND_TOKENS = (
@@ -82,11 +110,21 @@ def suspicious_command_tokens(command: str) -> list[str]:
     return [token.strip() for token in SUSPICIOUS_COMMAND_TOKENS if re.search(rf"(?<![\w.-]){re.escape(token)}", lowered)]
 
 
+@dataclass(eq=False)
 class LinuxSystemArtifactsProvider:
+    macos_system: bool = True
     name = "linux-system-artifacts"
     collector_kind = "linux-system"
+    collection_version = "linux-system-v8"
     description = "Linux user, shell history, SSH, auth log, cron, and systemd triage artifacts"
     target_platform = "linux"
+
+    def with_options(self, *, macos_system: bool = True) -> LinuxSystemArtifactsProvider:
+        return LinuxSystemArtifactsProvider(macos_system=macos_system)
+
+    @property
+    def options_key(self) -> str:
+        return "shared" if self.macos_system else "standalone"
 
     def supported(self) -> bool:
         return True
@@ -96,13 +134,18 @@ class LinuxSystemArtifactsProvider:
             yield from self.collect_volume(volume)
 
     def collect_volume(self, root: Path) -> Iterable[ArtifactRecord]:
+        from .macos import macos_history_files
+
         yield from collect_login_accounting(root)
         if not looks_like_linux_evidence(root):
             return
         yield from isolated_rows(
             self.name, root / "etc" / "passwd", lambda: collect_linux_users(root), subject_ko="계정 목록(passwd)을"
         )
-        yield from collect_linux_homes(root, collect_home_artifacts)
+        # WHY: format rule (systemd.unit(5), user unit search path): a home's timer can start a unit of /usr/lib/systemd/user.
+        user_services = user_scope_services(root)
+        histories = macos_history_files(root) if self.macos_system else set()
+        yield from collect_linux_homes(root, lambda home, user: collect_home_artifacts(root, home, user, user_services, histories))
         for collector in (
             collect_auth_logs,
             collect_auditd_logs,
@@ -110,12 +153,13 @@ class LinuxSystemArtifactsProvider:
             collect_package_transactions,
             collect_container_artifacts,
             collect_cron,
+            collect_at_jobs,
             collect_systemd_units,
         ):
             yield from isolated_rows(
                 self.name,
                 root,
-                lambda collector=collector: collector(root),
+                lambda collector=collector: collector(root, macos_system=self.macos_system) if collector is collect_cron else collector(root),
                 subject_ko=f"Linux 항목({collector.__name__})을",
                 collector=collector.__name__,
             )
@@ -130,7 +174,7 @@ def looks_like_linux_evidence(root: Path) -> bool:
             root / "var" / "log",
             root / "home",
             root / "root",
-            *(root.joinpath(*parts) for parts in (*SYSTEMD_ROOTS, *CRON_PATHS, DPKG_STATUS, DOCKER_CONTAINER_ROOT)),
+            *(root.joinpath(*parts) for parts in (*SYSTEMD_ROOTS, *CRON_PATHS, *AT_SPOOLS, DPKG_STATUS, DOCKER_CONTAINER_ROOT)),
         )
     )
 
@@ -172,7 +216,7 @@ def collect_linux_users(root: Path) -> Iterable[ArtifactRecord]:
     passwd_path = root / "etc" / "passwd"
     if not passwd_path.is_file():
         yield from collect_linux_homes(
-            root, lambda home: [linux_user_record(home.name, str(home), "", "", source_path=home)]
+            root, lambda home, user: [linux_user_record(user, str(home), "", "", source_path=home)]
         )
         return
     source_hashes, lines = yield from hashed_text_lines(passwd_path)
@@ -188,8 +232,9 @@ def collect_linux_users(root: Path) -> Iterable[ArtifactRecord]:
         if len(parts) < 7:
             continue
         user, password, uid, gid, gecos, home, shell = parts[:7]
-        # WHY: a system account that can log on or holds uid 0 is evidence of tampering, not noise.
-        if user.lower() in SKIP_USERS and uid != "0" and not is_login_shell(shell):
+        # WHY: a system account that can log on or holds uid 0 is evidence of tampering, not noise. An empty shell field
+        # is /bin/sh (passwd(5)), a shell that logs on.
+        if user.lower() in SKIP_USERS and uid != "0" and not is_login_shell(shell or "/bin/sh"):
             continue
         yield linux_user_record(
             user,
@@ -235,6 +280,8 @@ def linux_user_record(
     }
     if details.get("password_status") == "empty":
         details["risk_flags"].append("login-without-password")
+    if details.get("shadow_duplicate_lines"):
+        details["risk_flags"].append("duplicate-shadow-entry")
     if source_hashes:
         details["source_hashes"] = source_hashes
     if source_index is not None:
@@ -262,37 +309,90 @@ def is_login_shell(shell: str) -> bool:
     return bool(shell) and shell.rsplit("/", 1)[-1] not in {"nologin", "false", "true", "sync", "shutdown", "halt"}
 
 
-def collect_linux_homes(root: Path, collect_home: Callable[[Path], Iterable[ArtifactRecord]]) -> Iterable[ArtifactRecord]:
-    """``collect_home`` rows of ``/home/*`` and ``/root``; an unreadable home gives one row and the next user follows."""
+def collect_linux_homes(root: Path, collect_home: Callable[[Path, str], Iterable[ArtifactRecord]]) -> Iterable[ArtifactRecord]:
+    """``collect_home(home, user)`` rows of ``/home/*``, ``/root`` and every other home that ``/etc/passwd`` names;
+    an unreadable home gives one row and the next user follows."""
     home_root = root / "home"
     provider = LinuxSystemArtifactsProvider.name
+    # WHY: evidence identity: a home that is an absolute link names a folder of the evidence, not of this machine.
+    accounts: dict[Path, dict[str, bool]] = {}
+    for user, home, login in passwd_homes(root):
+        accounts.setdefault(home, {})[user] = login
+    names: dict[Path, str] = {}
+
+    def listed(entries: Iterable[Path]) -> list[Path]:
+        homes = []
+        for entry in entries:
+            if (home := in_root(root, entry)) is not None and home not in names:
+                names[home] = entry.name
+                homes.append(home)
+        return homes
+
+    def collect(home: Path) -> Iterable[ArtifactRecord]:
+        known = accounts.get(home, {names[home]: True})
+        # WHY: evidence identity: Red Hat gives the home /root to root and to operator, whose shell is nologin; an account
+        # that cannot log in leaves no doubt about whose home it is.
+        users = sorted(user for user, login in known.items() if login) or sorted(known)
+        if len(users) == 1:
+            yield from collect_home(home, users[0])
+            return
+        for record in collect_home(home, ""):
+            record.details["user_candidates"] = users
+            yield record
+
     yield from collect_homes(
         provider,
         home_root,
-        lambda: sorted(home_root.iterdir(), key=lambda item: item.name.lower()) if home_root.is_dir() else (),
-        collect_home,
+        lambda: listed(sorted(home_root.iterdir(), key=lambda item: item.name.lower()) if home_root.is_dir() else ()),
+        collect,
     )
-    yield from collect_homes(provider, root, lambda: (root / "root",), collect_home)
+    yield from collect_homes(provider, root, lambda: listed((root / "root", *accounts)), collect)
 
 
-def collect_home_artifacts(user_root: Path) -> Iterable[ArtifactRecord]:
+def passwd_entries(root: Path) -> list[list[str]]:
+    """The fields of every ``/etc/passwd`` line; an unreadable passwd gives none here, the account inventory reports it."""
+    passwd = in_root(root, root / "etc" / "passwd")
+    try:
+        text = passwd.read_bytes()[:MAX_TEXT_BYTES].decode("utf-8-sig", errors="replace") if passwd is not None else ""
+    except OSError:
+        return []
+    return [parts for line in text.splitlines() if len(parts := line.split(":")) >= 7 and not line.startswith("#")]
+
+
+def passwd_homes(root: Path) -> list[tuple[str, Path, bool]]:
+    """``(user, home, whether the account can log in)`` of every ``/etc/passwd`` line whose home is a folder of the evidence.
+
+    Links are followed inside the evidence."""
+    homes = []
+    for parts in passwd_entries(root):
+        if parts[5].startswith("/"):
+            home = in_root(root, root.joinpath(*Path(parts[5]).parts[1:]))
+            if home is not None and home.is_dir():
+                homes.append((parts[0], home, is_login_shell(parts[6]) if parts[6] else True))
+    return homes
+
+
+def collect_home_artifacts(
+    root: Path, user_root: Path, user: str, user_services: Mapping[str, dict[str, object]], macos_files: set[Path]
+) -> Iterable[ArtifactRecord]:
     provider = LinuxSystemArtifactsProvider.name
-    yield from isolated_rows(provider, user_root, lambda: collect_shell_history(user_root), subject_ko="셸 명령 기록을")
-    yield from isolated_rows(provider, user_root / ".ssh", lambda: collect_ssh_artifacts(user_root), subject_ko="SSH 파일을")
+    yield from isolated_rows(provider, user_root, lambda: collect_shell_history(user_root, user, macos_files), subject_ko="셸 명령 기록을")
+    yield from isolated_rows(provider, user_root / ".ssh", lambda: collect_ssh_artifacts(user_root, user), subject_ko="SSH 파일을")
     yield from isolated_rows(
         provider,
         user_root,
-        lambda: unit_records("user", user_root.name, home_units(user_root)),
+        lambda: unit_records("user", user, home_units(root, user_root), user_services),
         subject_ko="사용자 systemd 설정을",
     )
 
 
-def collect_shell_history(user_root: Path) -> Iterable[ArtifactRecord]:
+def collect_shell_history(user_root: Path, user: str, macos_files: set[Path]) -> Iterable[ArtifactRecord]:
     for name in SHELL_HISTORY_NAMES:
         path = user_root / name
-        if not path.is_file():
+        # WHY: evidence identity: both providers read every line through shell_history_rows, so one file has one reader.
+        if not path.is_file() or (macos_files and path.resolve() in macos_files):
             continue
-        source_hashes, rows = yield from shell_history_rows(path, name, user_root.name)
+        source_hashes, rows = yield from shell_history_rows(path, name, user)
         for row in rows:
             yield source_record("linux-shell-history", path, source_hashes, row, artifact_type="linux-shell-history")
 
@@ -338,13 +438,16 @@ def history_commands(lines: list[str], *, joined: bool) -> Iterable[tuple[int, s
         if match := HISTORY_TIME_LINE.match(line):
             stamp, stamp_index = isoformat_from_unix(match[1]), first
             continue
-        command, timestamp = parse_shell_history_line(line)
+        # WHY: format: a zsh told to write into another file (HISTFILE) leaves its whole ": <epoch>:<seconds>;" there.
+        extended = joined or ZSH_EXTENDED_LINE.match(line)
+        command, timestamp = parse_shell_history_line(line) if extended else (line.strip(), "")
         if command:
             yield first, command, timestamp or stamp, stamp_index
         stamp = ""
 
 
 HISTORY_TIME_LINE = re.compile(r"^#(\d{9,11})$")
+ZSH_EXTENDED_LINE = re.compile(r": [0-9]{9,11}:[0-9]+;")
 
 
 def parse_shell_history_line(line: str) -> tuple[str, str]:
@@ -354,7 +457,7 @@ def parse_shell_history_line(line: str) -> tuple[str, str]:
     return line.strip(), ""
 
 
-def collect_ssh_artifacts(user_root: Path) -> Iterable[ArtifactRecord]:
+def collect_ssh_artifacts(user_root: Path, user: str) -> Iterable[ArtifactRecord]:
     ssh_dir = user_root / ".ssh"
     if not ssh_dir.is_dir():
         return
@@ -374,7 +477,7 @@ def collect_ssh_artifacts(user_root: Path) -> Iterable[ArtifactRecord]:
                 source_hashes,
                 {
                     **line_locator(index),
-                    "user": user_root.name,
+                    "user": user,
                     **parsed,
                     "risk_flags": ssh_key_risk_flags(parsed),
                 },
@@ -398,7 +501,7 @@ def collect_ssh_artifacts(user_root: Path) -> Iterable[ArtifactRecord]:
                 source_hashes,
                 {
                     **line_locator(index),
-                    "user": user_root.name,
+                    "user": user,
                     "host_pattern": parts[0] if parts else "",
                     "marker": marker,
                     "key_type": key["key_type"],
@@ -414,7 +517,9 @@ def parse_authorized_key(line: str) -> dict[str, object]:
     key_type, options, comment = (str(parsed[name]) for name in ("key_type", "options", "key_comment"))
     if not key_type:
         return {"key_type": "", "key_comment": "", "options": "", "key_sha256": "", "fingerprint_sha256": "", "raw_preview": line[:240]}
-    blob = b64_blob(line[line.index(key_type) + len(key_type) :].split()[0])
+    # WHY: the key type can also stand inside an option (command="…/ssh-ed25519-audit"); the key bytes are the field after the type.
+    parts = KEY_LINE_FIELD.findall(line)
+    blob = b64_blob(parts[parts.index(key_type) + 1])
     return {
         "key_type": key_type,
         "key_comment": comment,
@@ -437,21 +542,21 @@ def ssh_key_risk_flags(parsed: dict[str, object]) -> list[str]:
 
 def collect_auth_logs(root: Path) -> Iterable[ArtifactRecord]:
     for path in rotated_logs(root.joinpath(*LOG_DIRECTORY), AUTH_LOG_NAMES):
-        source_hashes, lines = yield from hashed_text_lines(path, max_lines=MAX_LOG_LINES)
-        years_left = years_before_last_line(lines)
-        for index, line in enumerate(lines):
+        log = yield from hashed_log_lines(path)
+        years_left = years_before_last_line(log.lines)
+        for index, line in enumerate(log.lines):
             parsed = parse_auth_log_line(line)
             if not parsed:
                 continue
             if not parsed["timestamp"]:
-                parsed["years_before_last_line"] = years_left[index]
+                parsed.update(years_before_last_line=years_left[index], relative_year_basis="estimated-from-log-order")
             flags = auth_log_risk_flags(parsed)
             yield source_record(
                 "linux-auth-log",
                 path,
-                source_hashes,
+                log.hashes,
                 {
-                    **line_locator(index),
+                    **line_locator(log.first_index + index),
                     **parsed,
                     "risk_flags": flags,
                     "risk_score": auth_log_risk_score(flags),
@@ -462,8 +567,8 @@ def collect_auth_logs(root: Path) -> Iterable[ArtifactRecord]:
 
 def collect_auditd_logs(root: Path) -> Iterable[ArtifactRecord]:
     for path in rotated_logs(root.joinpath(*AUDIT_LOG_DIRECTORY), ("audit.log",)):
-        source_hashes, lines = yield from hashed_text_lines(path, max_lines=MAX_LOG_LINES)
-        for index, line in enumerate(lines):
+        log = yield from hashed_log_lines(path)
+        for index, line in enumerate(log.lines):
             parsed = parse_auditd_line(line)
             if not parsed:
                 continue
@@ -471,9 +576,9 @@ def collect_auditd_logs(root: Path) -> Iterable[ArtifactRecord]:
             yield source_record(
                 "linux-auditd-log",
                 path,
-                source_hashes,
+                log.hashes,
                 {
-                    **line_locator(index),
+                    **line_locator(log.first_index + index),
                     **parsed,
                     "risk_flags": flags,
                     "risk_score": auditd_risk_score(flags),
@@ -579,14 +684,15 @@ def collect_package_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 artifact_type="linux-package",
             )
     for path in rotated_logs(root.joinpath(*LOG_DIRECTORY), ("dpkg.log",)):
-        source_hashes, lines = yield from hashed_text_lines(path, max_lines=MAX_LOG_LINES)
-        for row in parse_dpkg_log(lines):
+        log = yield from hashed_log_lines(path)
+        for row in parse_dpkg_log(log.lines):
             yield source_record(
                 "linux-dpkg-log",
                 path,
-                source_hashes,
+                log.hashes,
                 {
                     **row,
+                    **line_locator(log.first_index + int(row["source_index"])),
                 },
                 artifact_type="linux-package-event",
             )
@@ -598,12 +704,14 @@ def collect_package_transactions(root: Path) -> Iterable[ArtifactRecord]:
         (root.joinpath(*LOG_DIRECTORY), ("dnf.rpm.log", "yum.log"), "linux-rpm-log", rpm_events),
     ):
         for path in rotated_logs(directory, names):
-            source_hashes, lines = yield from hashed_text_lines(path)
-            years_left = years_before_last_line(lines)
-            for index, row in read(lines):
+            log = yield from hashed_log_lines(path)
+            years_left = years_before_last_line(log.lines)
+            for index, row in read(log.lines):
                 if not row["timestamp"]:
-                    row["years_before_last_line"] = years_left[index]
-                yield source_record(parser, path, source_hashes, {**line_locator(index), **row}, artifact_type="linux-package-event")
+                    row.update(years_before_last_line=years_left[index], relative_year_basis="estimated-from-log-order")
+                yield source_record(
+                    parser, path, log.hashes, {**line_locator(log.first_index + index), **row}, artifact_type="linux-package-event"
+                )
 
 
 def parse_dpkg_status(lines: list[str]) -> list[dict[str, object]]:
@@ -727,14 +835,22 @@ def container_risk_flags(details: dict[str, object]) -> list[str]:
 def years_before_last_line(lines: list[str]) -> list[int]:
     """For each line, how many year changes follow it in the file: a BSD syslog time has no year of its own."""
     left = [0] * len(lines)
-    years, later = 0, 0
+    years, later = 0, ""
     for index in range(len(lines) - 1, -1, -1):
         if lines[index][:3] in MONTHS:
-            month = MONTHS.index(lines[index][:3]) + 1
+            stamp = lines[index][:15]
+            if later.startswith("Dec 31 ") and stamp[:6] in {"Jan  1", "Jan 01"}:
+                # WHY: evidence order: a short delay across midnight or the same December stamp on both sides
+                # supports a late write. Sparse logs can otherwise span a full year between these dates.
+                repeated = index > 0 and lines[index - 1][:15] == later
+                near_midnight = "23:55:00" <= later[7:] <= "23:59:59" and "00:00:00" <= stamp[7:] < "00:05:00"
+                if repeated or near_midnight:
+                    left[index] = years - 1
+                    continue
             # WHY: evidence order: lines of neighbouring months can change places without a new year.
-            if later and month - later > 1:
+            if later and MONTHS.index(stamp[:3]) - MONTHS.index(later[:3]) > 1:
                 years += 1
-            later = month
+            later = stamp
         left[index] = years
     return left
 
@@ -780,31 +896,77 @@ def auth_event(program: str, message: str) -> dict[str, object]:
     return {}
 
 
+def _sudo_cwd(path: str) -> bool:
+    """A folder as getcwd(3) names it: absolute, no empty, "." or ".." part, no slash at the end; sudo logs that."""
+    if path in {"/", "unknown"}:
+        return True
+    return path.startswith("/") and not path.endswith("/") and not set(path[1:].split("/")) & {"", ".", ".."}
+
+
+def sudo_field_splits(rest: str) -> list[tuple[str, str, str]]:
+    """Every (PWD, USER, COMMAND) that the text after "PWD=" can be read as, in sudo's field order."""
+    users = [match.start() for match in re.finditer(" ; USER=", rest)]
+    commands = [match.start() for match in re.finditer(" ; COMMAND=", rest)]
+    splits = []
+    for at_user in users:
+        for at_command in commands:
+            if at_command > at_user and (after := SUDO_AFTER_PWD.fullmatch(rest, at_user + 3, at_command)):
+                splits.append((rest[:at_user], after["user"], rest[at_command + len(" ; COMMAND="):]))
+    # WHY: evidence attribution: a split whose PWD getcwd could not have given is no reading of the line; when none
+    # is such a folder (a hand-made line) all of them stay.
+    return [split for split in splits if _sudo_cwd(split[0])] or splits
+
+
 def sudo_event(message: str) -> dict[str, object]:
-    """sudoers(5), LOG FORMAT: ``user : [reason ;] TTY=… ; PWD=… ; USER=… ; COMMAND=…``; a reason means it was refused."""
+    """sudoers(5), LOG FORMAT: ``user : [reason ;] TTY=… ; PWD=… ; USER=… ; COMMAND=…``; a reason means it was refused.
+
+    The working folder and the command are named by the user and can hold " ; USER=" and " ; COMMAND=": the fields are
+    taken in the order sudo writes them, a user name (USER=) holds no space and the folder is one getcwd gives. When the
+    line can still be read in more than one way, a field the readings disagree on is left empty and its readings are
+    listed (``run_as_candidates``, ``cwd_candidates``); the command keeps the longest reading, which holds the others."""
     user, separator, entry = message.strip().partition(" : ")
-    match = re.search(r"(?:^| ; )COMMAND=(?P<command>.*)$", entry)
-    if not separator or match is None:
+    if not separator:
         return {}
-    fields = dict(part.split("=", 1) for part in entry[: match.start()].split(" ; ") if re.match(r"[A-Z]+=", part))
-    refused = "" if re.match(r"[A-Z]+=", entry) else entry.split(" ; ", 1)[0]
+    head = SUDO_HEAD.match(entry)
+    splits = sudo_field_splits(entry[head.end():]) if head else []
+    extra: dict[str, object] = {}
+    if splits:
+        tty, refused = head["tty"], head["reason"] or ""
+        cwds, run_as, commands = (list(dict.fromkeys(values)) for values in zip(*splits))
+        cwd = cwds[0] if len(cwds) == 1 else ""
+        command = max(commands, key=len)
+        if len(splits) > 1:
+            extra["sudo_fields_ambiguous"] = True
+            if len(run_as) > 1:
+                extra["run_as_candidates"] = run_as
+            if len(cwds) > 1:
+                extra["cwd_candidates"] = cwds
+        run_as_value = run_as[0] if len(run_as) == 1 else ""
+    else:
+        match = re.search(r"(?:^| ; )COMMAND=(?P<command>.*)$", entry)
+        if match is None:
+            return {}
+        fields = dict(part.split("=", 1) for part in entry[: match.start()].split(" ; ") if re.match(r"[A-Z]+=", part))
+        command, refused = match["command"], "" if re.match(r"[A-Z]+=", entry) else entry.split(" ; ", 1)[0]
+        tty, cwd, run_as_value = fields.get("TTY", ""), fields.get("PWD", ""), fields.get("USER", "")
     return {
         "event_type": "sudo-denied" if refused else "sudo-command",
         "user": user,
-        "run_as": fields.get("USER", ""),
-        "cwd": fields.get("PWD", ""),
-        "tty": fields.get("TTY", ""),
-        "command": match["command"],
+        "run_as": run_as_value,
+        "cwd": cwd,
+        "tty": tty,
+        "command": command,
         "denied_reason": refused,
+        **extra,
     }
 
 
 def utc_from_rfc3339(stamp: str) -> str:
     try:
         value = dt.datetime.fromisoformat(re.sub(r"[Zz]$", "+00:00", stamp))
-    except ValueError:
+        return value.astimezone(dt.timezone.utc).isoformat() if value.tzinfo else ""
+    except (ValueError, OverflowError):
         return ""
-    return value.astimezone(dt.timezone.utc).isoformat() if value.tzinfo else ""
 
 
 def auth_log_risk_flags(parsed: dict[str, object]) -> list[str]:
@@ -819,6 +981,8 @@ def auth_log_risk_flags(parsed: dict[str, object]) -> list[str]:
     if event_type == "sudo-command":
         flags.append("sudo-command")
         flags.extend(command_risk_flags(str(parsed.get("command") or "")))
+    if parsed.get("sudo_fields_ambiguous"):
+        flags.append("sudo-fields-ambiguous")
     if event_type == "user-added":
         flags.append("account-created")
     if event_type == "cron-command":
@@ -833,6 +997,7 @@ def auth_log_risk_score(flags: list[str]) -> int:
         "remote-login": 20,
         "sudo-command": 20,
         "sudo-denied": 20,
+        "sudo-fields-ambiguous": 10,
         "account-created": 25,
         "cron-execution": 10,
         "suspicious-command-token": 25,
@@ -840,21 +1005,28 @@ def auth_log_risk_score(flags: list[str]) -> int:
     return min(sum(weights.get(flag, 5) for flag in flags), 100)
 
 
-def collect_cron(root: Path) -> Iterable[ArtifactRecord]:
+def collect_cron(root: Path, *, macos_system: bool = True) -> Iterable[ArtifactRecord]:
+    # WHY: format rule (at(1)): the at spools below /var/spool/cron hold job scripts and their output, not crontabs.
+    at_spools = [root.joinpath(*parts) for parts in (*AT_SPOOLS, *AT_OUTPUT_SPOOLS)]
+    # WHY: evidence identity: the /etc/crontab of a macOS volume is a macos-cron-entry of the macOS collector; read here
+    # too, each job of it was two rows and met the autorun rule twice. Imported late: macos imports this module.
+    from .macos import owns_system_cron
+
     for relative_parts in CRON_PATHS:
         path = root.joinpath(*relative_parts)
         files = [path] if path.is_file() else sorted_evidence_files(path) if path.is_dir() else []
         for cron_file in files:
+            if any(cron_file.is_relative_to(spool) for spool in at_spools):
+                continue
+            if relative_parts == ("etc", "crontab") and macos_system and owns_system_cron(root):
+                continue
             # WHY: format rule (crontab(5)): only the system tables under /etc name the user to run as.
             yield from collect_cron_file(cron_file, owner=cron_file.name, has_user_field=relative_parts[0] == "etc")
 
 
 def collect_cron_file(path: Path, *, owner: str, has_user_field: bool) -> Iterable[ArtifactRecord]:
     source_hashes, lines = yield from hashed_text_lines(path)
-    for index, line in enumerate(lines):
-        parsed = parse_cron_line(line, has_user_field=has_user_field)
-        if not parsed:
-            continue
+    for index, parsed in cron_entries(lines, has_user_field=has_user_field):
         command = str(parsed.get("command") or "")
         flags = ["scheduled-command", *command_risk_flags(command)]
         yield source_record(
@@ -870,6 +1042,87 @@ def collect_cron_file(path: Path, *, owner: str, has_user_field: bool) -> Iterab
             },
             artifact_type="linux-cron-entry",
         )
+
+
+def collect_at_jobs(root: Path) -> Iterable[ArtifactRecord]:
+    """Pending at(1) jobs: one ``linux-cron-entry`` row per command of the job, with its run time and user."""
+    users: dict[str, set[str]] = {}
+    for fields in passwd_entries(root):
+        if fields[0] and fields[2].isdecimal():
+            users.setdefault(fields[2].lstrip("0") or "0", set()).add(fields[0])
+    for parts in AT_SPOOLS:
+        spool = root.joinpath(*parts)
+        if not spool.is_dir():
+            continue
+        for path in sorted(spool.iterdir(), key=lambda item: item.name):
+            # WHY: format rule (at.c): ".SEQ" holds the last job number; a folder is the output spool of Red Hat.
+            if path.name.startswith(".") or path.is_symlink() or not path.is_file():
+                continue
+            yield from collect_at_job(path, users)
+
+
+def collect_at_job(path: Path, users: Mapping[str, set[str]]) -> Iterable[ArtifactRecord]:
+    source_hashes, lines = yield from hashed_text_lines(path)
+    owner = next((match for line in lines[:8] if (match := AT_OWNER.fullmatch(line.strip()))), None)
+    uid, gid = (owner["uid"], owner["gid"]) if owner else ("", "")
+    candidates = sorted(users.get(uid.lstrip("0") or "0", ())) if owner else []
+    name = AT_JOB_NAME.fullmatch(path.name)
+    run_at = isoformat_from_unix(str(int(name["minutes"], 16) * 60)) if name else ""
+    # WHY: format of the script atd writes: a preamble (umask, exported environment) ends with
+    # "cd <directory> || {" ... "}"; the user's commands follow it.
+    start = 0
+    for index, line in enumerate(lines):
+        if re.fullmatch(r"cd .* \|\| \{", line.strip()):
+            start = next((after + 1 for after in range(index + 1, len(lines)) if lines[after].strip() == "}"), 0)
+            break
+    # WHY: format of the script at 3.1.14 and later writes (at.c): the user's commands are a here-document of
+    # "${SHELL:-/bin/sh} << '<delimiter>'" that ends at the delimiter line; those two lines are at's, not the user's.
+    wrapper: set[int | None] = set()
+    opening = next((index for index in range(start, len(lines)) if lines[index].strip()), None) if start else None
+    if opening is not None and (heredoc := AT_HEREDOC.fullmatch(lines[opening].strip())):
+        closing = next((after for after in range(opening + 1, len(lines)) if lines[after] == heredoc["delimiter"]), None)
+        wrapper = {opening, closing}
+    for index in range(start, len(lines)):
+        command = lines[index].strip()
+        if not command or index in wrapper or (start == 0 and AT_PREAMBLE.fullmatch(command)) or command.startswith("#"):
+            continue
+        flags = ["scheduled-command", *command_risk_flags(command)]
+        yield source_record(
+            "linux-at-job",
+            path,
+            source_hashes,
+            {
+                **line_locator(index),
+                "scheduler": "at",
+                "owner": path.name,
+                "user": candidates[0] if len(candidates) == 1 else "",
+                **({"user_candidates": candidates} if len(candidates) > 1 else {}),
+                "uid": uid,
+                "gid": gid,
+                "at_queue": name["queue"] if name else "",
+                "at_job_number": int(name["number"], 16) if name else None,
+                "schedule": f"at {run_at}" if run_at else "at",
+                "scheduled_at": run_at,
+                "command": command,
+                "risk_flags": sorted(set(flags)),
+                "risk_score": command_risk_score(flags),
+            },
+            artifact_type="linux-cron-entry",
+        )
+
+
+def cron_entries(lines: Iterable[str], *, has_user_field: bool) -> Iterable[tuple[int, dict[str, object]]]:
+    zone = None
+    for index, line in enumerate(lines):
+        if declaration := re.fullmatch(r"\s*([\"']?)CRON_TZ\1\s*=\s*(.*?)\s*", line):
+            zone = declaration[2]
+            if len(zone) >= 2 and zone[0] in ("'", '"') and zone[-1] == zone[0]:
+                zone = zone[1:-1]
+            continue
+        if job := parse_cron_line(line, has_user_field=has_user_field):
+            if zone is not None:
+                job["cron_tz"] = zone
+            yield index, job
 
 
 def parse_cron_line(line: str, *, has_user_field: bool) -> dict[str, object]:
@@ -892,29 +1145,72 @@ def collect_systemd_units(root: Path) -> Iterable[ArtifactRecord]:
         yield from unit_records(scope, "", units)
 
 
-def unit_records(scope: str, user: str, units: list[Unit]) -> Iterable[ArtifactRecord]:
+def user_scope_services(root: Path) -> dict[str, dict[str, object]]:
+    """The settings of the system-wide user services (``/etc/systemd/user``, ``/usr/lib/systemd/user``), by name.
+
+    Their rows, and the refusal of a file or folder that cannot be read, come from :func:`collect_systemd_units`."""
     services: dict[str, dict[str, object]] = {}
+    try:
+        for _ in unit_records("user", "", dict(system_units(root))["user"], services=services):
+            pass
+    except OSError:
+        return {}
+    return services
+
+
+def unit_records(
+    scope: str,
+    user: str,
+    units: list[Unit],
+    outer: Mapping[str, dict[str, object]] | None = None,
+    *,
+    services: dict[str, dict[str, object]] | None = None,
+) -> Iterable[ArtifactRecord]:
+    """Rows of service and timer units; a timer whose unit is not among ``units`` takes it from ``outer``."""
+    services = {} if services is None else services
+    outer = outer or {}
     for unit in sorted(units, key=lambda unit: (not unit.name.endswith(".service"), unit.name.lower(), str(unit.path).lower())):
+        for link, target in unit.missing:
+            yield absent_source_record(
+                LinuxSystemArtifactsProvider.name,
+                link,
+                f"링크 대상이 증거에 없음: systemd 유닛 링크 {link.name}이(가) 가리키는 {target}을(를) 읽지 않았습니다. "
+                "분석 컴퓨터의 같은 경로는 증거가 아니므로 쓰지 않았습니다. 원본 시스템에서 링크 대상을 확인하세요.",
+                reason="link-target-missing",
+                unit_name=unit.name,
+                unit_scope=scope,
+                link_target=target,
+            )
+        if unit.file is None and not unit.drop_ins:
+            continue
         lines: list[str] = []
         hashes: dict[str, str] = {}
+        drop_in_sha256: list[str] = []
+        exec_start_files: list[str] = []
         for path in (unit.file, *unit.drop_ins):
             if path is not None:
                 # WHY: format rule (systemd.unit(5)): drop-in files are read after the unit file, so their settings win.
                 path_hashes, path_lines = yield from hashed_text_lines(path)
                 hashes = hashes or path_hashes
+                if path is not unit.file:
+                    drop_in_sha256.append(path_hashes.get("sha256", ""))
+                exec_start_files = setting_files(path_lines, str(path.resolve()), "ExecStart", exec_start_files)
                 lines += [*path_lines, ""]
         shared = {
             "unit_name": unit.name,
             "unit_scope": scope,
             "unit_owner": user,
             "drop_in_files": [str(path.resolve()) for path in unit.drop_ins],
+            # WHY: evidence provenance: a drop-in can replace what the unit file says; every file read is cited.
+            "drop_in_sha256": drop_in_sha256,
             "unit_file_found": unit.file is not None,
             "overridden_by": str(unit.overridden_by.resolve()) if unit.overridden_by else "",
+            **({"unit_link_path": str(unit.link.absolute()), "unit_link_target": unit.link_target} if unit.link else {}),
         }
         if unit.name.endswith(".timer"):
             details = timer_details(unit.name, unit_lines(lines))
             if details:
-                service = services.get(str(details["activates"]), {})
+                service = services.get(str(details["activates"])) or outer.get(str(details["activates"]), {})
                 fields = {**shared, **details, "exec_start": service.get("exec_start", []), "user": service.get("user", "")}
                 yield source_record("linux-systemd-timer", unit.path, hashes, fields, artifact_type="linux-systemd-timer")
             continue
@@ -927,8 +1223,29 @@ def unit_records(scope: str, user: str, units: list[Unit]) -> Iterable[ArtifactR
         if scope == "user":
             flags = [flag for flag in flags if flag != "runs-as-root"]
         command = " ".join(details.get("exec_start", []))
-        fields = {**shared, **details, "risk_flags": flags, "risk_score": command_risk_score([*flags, *command_risk_flags(command)])}
+        fields = {
+            **shared,
+            **details,
+            "exec_start_files": exec_start_files,
+            "risk_flags": flags,
+            "risk_score": command_risk_score([*flags, *command_risk_flags(command)]),
+        }
         yield source_record("linux-systemd-service", unit.path, hashes, fields, artifact_type="linux-systemd-service")
+
+
+def setting_files(lines: list[str], path: str, key: str, files: list[str]) -> list[str]:
+    """The files that give the ``[Service]`` list ``key`` its value, after the lines of ``path``.
+
+    systemd.service(5): an empty assignment empties the list, so only the files after the last one count."""
+    section = ""
+    for line in unit_lines(lines):
+        if line.startswith("[") and line.endswith("]"):
+            section = line.strip("[]")
+            continue
+        name, separator, value = (part.strip() for part in line.partition("="))
+        if section == "Service" and separator and name == key:
+            files = list(dict.fromkeys([*files, path])) if value else []
+    return files
 
 
 def unit_lines(lines: list[str]) -> Iterable[str]:
@@ -982,7 +1299,8 @@ USER_WRITABLE_EXEC_DIRS = ("/tmp/", "/dev/shm/", "/var/tmp/", "/home/")
 def systemd_risk_flags(details: dict[str, object], unit_path: Path, *, drop_ins: Iterable[Path] = ()) -> list[str]:
     flags: list[str] = []
     command = " ".join(line for name in EXEC_KEYS.values() for line in details.get(name) or [])
-    if str(details.get("user") or "") in {"", "root"}:
+    # WHY: format rule (systemd.exec(5), User=): a numeric UID is accepted; UID 0 is root.
+    if str(details.get("user") or "").strip() in {"", "root", "0"}:
         flags.append("runs-as-root")
     if any(("etc", "systemd") in zip(path.parts, path.parts[1:]) for path in (unit_path, *drop_ins)):
         flags.append("local-systemd-unit")
@@ -990,7 +1308,7 @@ def systemd_risk_flags(details: dict[str, object], unit_path: Path, *, drop_ins:
     return sorted(set(flags))
 
 
-def command_risk_flags(command: str) -> list[str]:
+def command_risk_flags(command: str, writable_dirs: tuple[str, ...] = USER_WRITABLE_EXEC_DIRS) -> list[str]:
     """자동 실행 명령의 위험 표시. cron 과 systemd 가 같은 눈으로 본다.
 
     경로 검사는 systemd 에만 있었다. cron 이 ``/tmp/update.sh`` 를 돌려도 아무
@@ -999,7 +1317,7 @@ def command_risk_flags(command: str) -> list[str]:
     flags: list[str] = []
     if suspicious_command_tokens(command):
         flags.append("suspicious-command-token")
-    if any(directory in command for directory in USER_WRITABLE_EXEC_DIRS):
+    if any(directory in command for directory in writable_dirs):
         flags.append("user-writable-exec-path")
     return flags
 
@@ -1040,7 +1358,7 @@ def hashed_text_lines(
         yield source
         return {}, []
     data, cut = source.read(), source.size > MAX_TEXT_BYTES
-    if path.suffix in {".gz", ".bz2", ".xz", ".zst", ".lz4", ".Z"}:
+    if path.suffix in COMPRESSED_SUFFIXES:
         opener = DECOMPRESSORS.get(path.suffix)
         if opener is None:
             yield failed_source_record(
@@ -1080,6 +1398,137 @@ def hashed_text_lines(
             source_hashes=source.hashes,
         )
     return source.hashes, lines[: len(lines) - omitted]
+
+
+@dataclass
+class LogText:
+    """Lines of a log and the index in the file of the first of them (more than 0 when a limit left out older lines)."""
+
+    hashes: dict[str, str]
+    lines: list[str]
+    first_index: int = 0
+
+
+def hashed_log_lines(path: Path, *, provider: str = "linux-system-artifacts") -> Generator[ArtifactRecord, None, LogText]:
+    """The newest lines of a log that is written from its start to its end, and the sha256 of the whole file.
+
+    Like :func:`hashed_text_lines`, but a limit (``MAX_LOG_LINES`` lines, ``MAX_TEXT_BYTES`` bytes) keeps the end of the
+    file: the last lines of a log (a login that ends a run of failures) are the ones an examiner needs. The row of the
+    limit names the first line read and its time as the log wrote it."""
+    opener = DECOMPRESSORS.get(path.suffix)
+    if path.suffix in COMPRESSED_SUFFIXES and opener is None:
+        hashes, lines = yield from hashed_text_lines(path, provider=provider)
+        return LogText(hashes, lines)
+    source = hashed_source_or_refusal(
+        provider,
+        path,
+        algorithms=("sha256",),
+        retain=None if opener else MAX_TEXT_BYTES,
+        memory_limit=SNAPSHOT_MEMORY_LIMIT if opener else None,
+        tail=opener is None,
+    )
+    if isinstance(source, ArtifactRecord):
+        yield source
+        return LogText({}, [])
+    error, unpack_limited = "", False
+    with source:
+        if opener is None:
+            data, dropped, cut = source.read(), source.dropped_newlines, source.size > MAX_TEXT_BYTES
+        else:
+            tail = TailBuffer(MAX_TEXT_BYTES)
+            with source.open() as raw, opener(raw) as stream:
+                try:
+                    # WHY: read1() hands over what is unpacked before it raises, so a damaged end costs no evidence line before it.
+                    while chunk := stream.read1(65536):
+                        room = MAX_UNPACKED_LOG_BYTES - tail.size
+                        tail.add(chunk[:room])
+                        if len(chunk) > room or (tail.size == MAX_UNPACKED_LOG_BYTES and stream.read1(1)):
+                            # WHY: evidence completeness: a healthy file over the unpack limit is not damaged; stopping
+                            # here keeps the end of its unpacked start, not its newest lines, and is told as such.
+                            unpack_limited = True
+                            break
+                except (OSError, EOFError, zlib.error, lzma.LZMAError) as exc:
+                    error = f"{type(exc).__name__}: {exc}"
+            data, dropped, cut = tail.value(), tail.dropped_newlines, tail.size > MAX_TEXT_BYTES
+            if error:
+                yield failed_source_record(
+                    provider,
+                    path,
+                    f"{path.name}의 압축을 끝까지 풀지 못해 그 앞부분만 읽었습니다({error}). 원본 매체에서 파일을 다시 확인하세요.",
+                    reason="damaged-compression",
+                    source_hashes=source.hashes,
+                )
+    lines = re.split(r"\r?\n", data.decode("utf-8", errors="replace"))
+    if cut and len(lines) > 1:
+        # WHY: the byte limit starts the kept text inside a line; its rest is counted with the lines left out.
+        lines.pop(0)
+        dropped += 1
+    if unpack_limited and len(lines) > 1:
+        # WHY: the unpack limit ends the text inside a line, as the byte limit starts it inside one; that piece is no line.
+        lines.pop()
+    elif not lines[-1]:
+        lines.pop()
+    omitted = max(0, len(lines) - MAX_LOG_LINES)
+    log = LogText(source.hashes, lines[omitted:], dropped + omitted)
+    if log.first_index or unpack_limited:
+        first_time = next((stamp for line in log.lines[:1000] if (stamp := line_time(line))), "")
+        first = f"{log.first_index + 1:,}번째 줄{f', {first_time}' if first_time else ''}부터"
+        if unpack_limited:
+            # WHY: evidence completeness: the lines after the limit were not read, so the file's line count is unknown.
+            yield truncated_source_record(
+                provider,
+                path,
+                f"{path.name}은 손상되지 않았지만 풀린 크기가 {MAX_UNPACKED_LOG_BYTES:,}바이트를 넘어 그만큼만 풀었습니다. "
+                f"그 가운데 끝부분 {len(log.lines):,}줄({first})만 읽었고, 그 앞의 {log.first_index:,}줄과 상한 뒤의 줄은 "
+                f"읽지 않았습니다. 원본 파일에서 직접 확인하세요.",
+                rows_read=len(log.lines),
+                reason="unpacked-size-limit",
+                kept_rows="end-of-unpacked-part",
+                first_line_read=log.first_index + 1,
+                first_line_read_time=first_time,
+                read_byte_limit=MAX_TEXT_BYTES,
+                unpacked_byte_limit=MAX_UNPACKED_LOG_BYTES,
+                source_hashes=source.hashes,
+            )
+        elif error:
+            yield truncated_source_record(
+                provider,
+                path,
+                f"{path.name}의 풀 수 있었던 부분 가운데 마지막 {len(log.lines):,}줄({first})만 읽었습니다. "
+                f"그 앞의 {log.first_index:,}줄은 원본 파일에서 직접 확인하세요.",
+                rows_read=len(log.lines),
+                reason="read-limit-reached",
+                kept_rows="end-of-unpacked-part",
+                first_line_read=log.first_index + 1,
+                first_line_read_time=first_time,
+                read_byte_limit=MAX_TEXT_BYTES,
+                source_hashes=source.hashes,
+            )
+        else:
+            yield truncated_source_record(
+                provider,
+                path,
+                f"{path.name}의 마지막 {len(log.lines):,}줄({first})만 "
+                f"읽었습니다. 그 앞의 {log.first_index:,}줄은 원본 파일에서 직접 확인하세요.",
+                rows_read=len(log.lines),
+                rows_total=log.first_index + len(log.lines),
+                reason="read-limit-reached",
+                kept_rows="newest",
+                first_line_read=log.first_index + 1,
+                first_line_read_time=first_time,
+                read_byte_limit=MAX_TEXT_BYTES,
+                source_hashes=source.hashes,
+            )
+    return log
+
+
+def line_time(line: str) -> str:
+    """The time a log line starts with (syslog, dpkg, apt, auditd), as the log wrote it."""
+    if header := SYSLOG_LINE.match(line):
+        return header["stamp"]
+    if audit := AUDIT_TIME.search(line):
+        return isoformat_from_unix(audit[1])
+    return iso[0] if (iso := ISO_LINE_TIME.search(line)) else ""
 
 
 def isoformat_from_unix(value: str) -> str:

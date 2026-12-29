@@ -112,7 +112,7 @@ class RapidTriageOcrQueueTests(unittest.TestCase):
             self.assertAlmostEqual(item["confidence"], 0.91)
             self.assertEqual(item["sidecar"]["metadata"]["engine"], "external")
             self.assertEqual(item["translation_status"], "sidecar-imported")
-            self.assertEqual(item["translation_sidecar"]["target_language"], "en")
+            self.assertEqual(item["translation_sidecar"]["target_language"], "unknown")
             self.assertTrue(item["quality_metrics"]["korean_text_present"])
 
     def test_ocr_queue_never_gives_one_stem_sidecar_to_two_images(self) -> None:

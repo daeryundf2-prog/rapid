@@ -166,6 +166,31 @@ describe("search collection columns", () => {
     expect(container.textContent).not.toContain("{");
   });
 
+  it("selects ZIP member hits separately while citing the same archive record", () => {
+    const archive = {
+      collection: "artifacts",
+      kind: "generic-documents",
+      locator: "/artifacts/0",
+      artifact_type: "archive-file",
+      title: "box.zip",
+      doc_id: 1,
+    };
+    const hits = [
+      archive,
+      ...["a.txt", "b.txt", "a.txt", "c.md", "d", "한글", "a/b", "E", ".f", "g h"].map((title, i) => ({
+        ...archive,
+        artifact_type: "archive-entry",
+        doc_id: i + 2,
+        title,
+      })),
+    ];
+    const rows = hits.map((hit, i) => searchCollection.mapRow(hit, i, ctx));
+    const again = hits.map((hit, i) => searchCollection.mapRow(hit, 20 - i, ctx));
+    expect(new Set(rows.map((row) => row.rowKey)).size).toBe(11);
+    for (const row of rows) expect(row.ref).toEqual(rows[0]?.ref);
+    expect(again.map((row) => row.rowKey)).toEqual(rows.map((row) => row.rowKey));
+  });
+
   it("marks the hit of an index snippet, counted in code points", () => {
     const raw = {
       doc_id: 1,

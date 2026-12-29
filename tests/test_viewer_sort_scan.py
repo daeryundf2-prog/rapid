@@ -300,9 +300,13 @@ class ViewerSortScanParityTests(unittest.TestCase):
                 self.assertEqual([1], list(index.invalid))
                 self.assertIn("line 4502", logged.output[0])
 
-    def test_bad_profile_code_outside_the_sort_key_still_raises(self):
-        self.records.write_bytes(b'{"profile_ref":"eventlog-event","details":{"file_path":3}}')
-        self.assert_same_error("timestamp", IndexError, _PROFILES)
+    def test_unknown_profile_code_does_not_stop_the_sort(self):
+        """``expand_profile`` keeps such a code as ``{"raw_code": ...}``: the row is sorted by its other values."""
+        self.records.write_bytes(
+            b'{"profile_ref":"eventlog-event","details":{"file_path":3,"timestamp":"2024-01-02T00:00:00Z"}}\n'
+            b'{"details":{"timestamp":"2024-01-01T00:00:00Z"}}'
+        )
+        self.assert_same_index("timestamp", _PROFILES)
 
     def test_nonempty_nonobject_details_preserve_profile_expansion_error(self):
         self.records.write_bytes(b'{"profile_ref":"eventlog-event","details":"x"}')

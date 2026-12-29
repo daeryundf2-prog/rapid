@@ -13,9 +13,10 @@ from .base import (
     as_list,
     as_number,
     base_name,
+    count_without_file_time,
     evidence,
+    evidence_file_time,
     least_gap,
-    parse_time,
     register,
     select,
 )
@@ -99,8 +100,11 @@ class ModifiedVsFs(Rule):
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         internal = row.time("modified_at")
-        fs_time = row.time("source_file_mtime", "fs_modified_at") or parse_time(ctx.shared.get("file_mtimes", {}).get(row.path().casefold()))
-        if internal is None or fs_time is None:
+        if internal is None:
+            return None
+        fs_time = evidence_file_time(row, ctx)
+        if fs_time is None:
+            count_without_file_time(ctx, self.rule_id, row.path())
             return None
         gap = abs(least_gap(fs_time, internal)) / 3600
         if gap <= float(self.param("max_gap_hours", 24)):

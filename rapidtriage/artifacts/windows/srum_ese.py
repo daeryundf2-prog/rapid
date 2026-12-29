@@ -222,8 +222,15 @@ def srum_id_map(tables: Iterable[EseTable], db: EseDatabase) -> dict[int, dict[s
             for node, row, _markers in db.iter_table_rows(table):
                 index = row.get("IdIndex")
                 if isinstance(index, int):
-                    (deleted if node.deleted else live).setdefault(index, row)
-    return deleted | live
+                    if node.deleted:
+                        deleted.setdefault(index, row)
+                        continue
+                    previous = live.setdefault(index, row)
+                    if previous != row:
+                        candidates = previous.get("candidates", [previous])
+                        if row not in candidates:
+                            live[index] = {"IdIndex": index, "candidates": [*candidates, row]}
+    return {index: {**row, "deleted": True} for index, row in deleted.items()} | live
 
 
 def srum_row_limits(row_counts: Mapping[str, int], limit: int) -> dict[str, int]:

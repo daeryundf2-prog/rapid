@@ -27,7 +27,7 @@ from .file_items import (
 from .mail_items import MAIL_PROPERTIES, RECOVERY_METHOD, is_mail_item, mail_index_rows
 from .property_store import IndexItem, IndexReadStatus, read_db_items, read_edb_items
 
-ROWS_PARSER_VERSION = "windows-search-index-rows-v4"
+ROWS_PARSER_VERSION = "windows-search-index-rows-v10"
 # WHY: the evidence itself lists a file it still holds, so those rows may not crowd out the missing files.
 PRESENT_FILE_LIMIT = 50_000
 _MAIL, _FILE, _PRESENT_FILE, _PAGE, _NOTE = "mail", "file", "present_file", "page", "note"
@@ -86,11 +86,17 @@ def _index_volume(index_path: Path) -> Path | None:
     return index_path.parents[len(SEARCH_EDB_PATH) - 1] if at_home else None
 
 
-def search_index_rows(path: Path, inventory_hashes: Mapping[str, object]) -> tuple[list[ArtifactRecord], dict[str, object]]:
+def search_index_rows(
+    path: Path, inventory_hashes: Mapping[str, object], root: Path, *, verified_volumes: Mapping[Path, str] | None = None
+) -> tuple[list[ArtifactRecord], dict[str, object]]:
     """``(rows, what was read)`` of one ``Windows.edb`` or ``Windows.db``."""
     status = IndexReadStatus()
     reader = read_db_items if path.suffix.lower() == ".db" else read_edb_items
-    tree = EvidenceTree(_index_volume(path), system_volume=True)
+    volume = _index_volume(path)
+    if volume is not None and not volume.is_relative_to(root):
+        volume = None
+    drive = verified_volumes.get(volume, "") if verified_volumes and volume is not None else ""
+    tree = EvidenceTree(volume, system_volume=True, verified_drive=drive)
     selection = _Selection(tree)
     mails: list[IndexItem] = []
     records: list[ArtifactRecord] = []
@@ -171,7 +177,7 @@ def search_index_notes(path: Path, summary: Mapping[str, object]) -> list[str]:
         if summary["presence_unknown_reason_ko"]:
             notes.append(f"{path.name}: 색인의 파일이 지금 증거에 있는지 확인하지 못함({summary['presence_unknown_reason_ko']})")
     if summary["other_outlook_items"]:
-        notes.append(f"{path.name}: 일정·연락처 등 메일이 아닌 Outlook 항목 {summary['other_outlook_items']:,}건은 행으로 만들지 않음")
+        notes.append(f"{path.name}: 일정·연락처 등 메일이 아닌 Outlook 항목 {summary['other_outlook_items']:,}건을 색인 항목으로 기록함")
     if skipped := summary["items_without_row"]:
         listed = ", ".join(f"{_STORE_KO.get(store, store)} {count:,}개" for store, count in skipped.items())
         notes.append(f"{path.name}: 행으로 만들지 않은 색인 항목: {listed}")

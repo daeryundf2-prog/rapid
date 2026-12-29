@@ -13,6 +13,7 @@ from pathlib import Path
 from ...artifacts import collect_rows
 from .. import collection_index
 from ..artifact_profiles import PROFILES_PAYLOAD_KEY, StreamingProfileBuilder
+from ..artifact_profiles.output_rows import numbered_record
 from ..artifact_store import (
     ArtifactIdAllocator,
     adapt_artifact_row,
@@ -160,13 +161,13 @@ def _write_hoisted_rows(
     with raw_path.open("r", encoding="utf-8", buffering=_STREAM_BUFFER_BYTES) as raw, final_tmp.open(
         "w", encoding="utf-8", errors="backslashreplace", newline="\n", buffering=_STREAM_BUFFER_BYTES
     ) as final:
-        for line in raw:
+        for position, line in enumerate(raw):
             row = json.loads(line)
             if isinstance(row, dict):
                 row = builder.strip_context(row)
             if len(preview) < max(0, preview_limit):
                 preview.append(row)
-            final.write(dump_row(row) + "\n")
+            final.write(dump_row(numbered_record(row, position)) + "\n")
     return preview
 
 

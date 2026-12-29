@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path
+from typing import BinaryIO
 
 from ..evidence_text import JSON_ERRORS
 from .log_index import LogIndex
@@ -46,7 +47,24 @@ CONTENT_UNKNOWN = "unknown"
 
 
 class DeletedRows(LogIndex, Mapping[str, bytes]):
-    """The log lines by path, read from the log at each look-up; the last line of a path counts."""
+    """The log lines by path, read from the log at each look-up; the last line of a path counts.
+
+    ``ambiguous``: likewise the record numbers of the deleted files one of which the copy at a path is."""
+
+    def __init__(self, log: BinaryIO | None) -> None:
+        self.ambiguous: dict[str, tuple[int, ...]] = {}
+        super().__init__(log)
+
+    def _keys(self, log: BinaryIO) -> Iterator[tuple[int, str]]:
+        position = len(log.readline())
+        for line in log:
+            row = json.loads(line)
+            key = normalize_relative_key(row["output_path"])
+            if row.get("ambiguous_index"):
+                self.ambiguous[key] = tuple(row["records"])
+            else:
+                yield position, key
+            position += len(line)
 
     def __getitem__(self, key: str) -> bytes:
         lines = self.lines(key)
@@ -73,7 +91,11 @@ class DeletedRows(LogIndex, Mapping[str, bytes]):
         with self._path.open("rb") as log:
             position = len(log.readline())
             for line in log:
-                key = normalize_relative_key(json.loads(line)["output_path"])
+                row = json.loads(line)
+                key = normalize_relative_key(row["output_path"])
+                if row.get("ambiguous_index"):
+                    position += len(line)
+                    continue
                 if position not in shared or self._found(key)[-1][0] == position:
                     yield key, line
                 position += len(line)
@@ -85,6 +107,10 @@ class DeletedListing:
 
     source: str = ""
     rows: DeletedRows = field(default_factory=lambda: DeletedRows(None))
+
+    @property
+    def ambiguous(self) -> Mapping[str, tuple[int, ...]]:
+        return self.rows.ambiguous
 
     @property
     def covers_volume(self) -> bool:

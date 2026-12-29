@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import stat
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
@@ -53,6 +54,14 @@ def bookmarks_here(case_payload: Mapping[str, object], locate: Callable[[str], s
         return {**bookmark, "snapshot": snapshot, "reference": reference}
 
     return {**case_payload, "bookmarks": [moved(bookmark) for bookmark in bookmarks]}
+
+
+def _source_mode(path: Path) -> int:
+    # WHY: Access errors cannot establish that an evidence path names an embedded member.
+    try:
+        return path.stat().st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return 0
 
 
 def case_identity(details: Mapping[str, object] | None, evidence: Mapping[str, object] | None) -> dict[str, str]:
@@ -106,31 +115,45 @@ def build_submission_manifest(
 
         snapshot = bookmark.get("snapshot")
         snapshot_payload = snapshot if isinstance(snapshot, Mapping) else {}
+        reference_payload = dict(reference) if isinstance(reference, Mapping) else {}
+        withheld = verify_reference_row(reference_payload, source_cache)
         raw_path = snapshot_payload.get("path")
         holder_reference: Mapping[str, object] | None = None
-        if not raw_path and isinstance(reference, Mapping) and reference.get("command") == "indicators":
-            raw_path, holder_reference = _indicator_file(reference, source_cache, locate)
+        if reference_payload.get("command") == "indicators":
+            raw_path, holder_reference = _indicator_file(reference_payload, raw_path, source_cache, locate)
         if not isinstance(raw_path, str) or not raw_path:
-            skipped.append(build_skip(bookmark, reason="no-source-path"))
+            skipped.append(build_skip(bookmark, reason=withheld or "no-source-path"))
             continue
         raw_path = locate(raw_path)
 
         if names_remote_or_device(raw_path) and not any(lexically_within(raw_path, str(root)) for root in allowed):
             skipped.append(build_skip(bookmark, path=Path(raw_path), reason="outside-allowed-roots"))
             continue
-        reference_payload = dict(reference) if isinstance(reference, Mapping) else {}
-        source_path = Path(raw_path).expanduser().resolve()
+        try:
+            source_path = Path(raw_path).expanduser().resolve()
+            mode = _source_mode(source_path)
+        except OSError:
+            skipped.append(build_skip(bookmark, path=Path(raw_path), reason="source-unreadable"))
+            continue
         item_path = ""
-        withheld = verify_reference_row(reference_payload, source_cache)
-        if not withheld and any(source_path.is_relative_to(root) for root in allowed) and not source_path.is_file():
+        if not withheld and any(source_path.is_relative_to(root) for root in allowed) and not mode:
             holder = holding_file(raw_path, holder_reference or reference_payload, source_cache, locate)
             if holder and not names_remote_or_device(holder):
-                source_path, item_path = Path(holder).expanduser().resolve(), raw_path
+                try:
+                    source_path, item_path = Path(holder).expanduser().resolve(), raw_path
+                    mode = _source_mode(source_path)
+                except OSError:
+                    skipped.append(build_skip(bookmark, path=Path(holder), reason="source-unreadable"))
+                    continue
         if not any(source_path.is_relative_to(root) for root in allowed):
             skipped.append(build_skip(bookmark, path=source_path, reason="outside-allowed-roots"))
             continue
-        folder = source_path.is_dir()
-        lost = not folder and not source_path.is_file()
+        folder = stat.S_ISDIR(mode)
+        if folder and str(reference_payload.get("command") or "") in {"files", "docs"}:
+            # WHY: the rows of these outputs are files: a folder of that name is not the marked evidence.
+            skipped.append(build_skip(bookmark, path=source_path, reason="file-became-folder"))
+            continue
+        lost = not folder and not stat.S_ISREG(mode)
         lost_row = _row_of_lost_file(reference_payload, raw_path, source_path, source_cache) if lost and not withheld else None
         if lost and lost_row is None:
             skipped.append(build_skip(bookmark, path=source_path, reason="missing-or-not-file"))
@@ -146,8 +169,26 @@ def build_submission_manifest(
             facts = _lost_file_facts(lost_row, reference_payload, source_path, source_cache)
         else:
             facts = _file_facts(source_path, reference_payload, source_cache)
-        if not folder and lost_row is None and not item_path and reference_payload.get("command") in ("files", "docs"):
-            reference_payload["file_verification"] = _file_verification(reference_payload, snapshot_payload, facts, source_cache)
+            if isinstance(facts, str):
+                skipped.append(build_skip(bookmark, path=source_path, reason=facts))
+                continue
+        if not folder and lost_row is None and (not item_path or ARCHIVED_SOURCE_SEPARATOR in item_path) and reference_payload.get("command") in ("files", "docs"):
+            reference_payload["file_verification"] = _file_verification(reference_payload, snapshot_payload, facts, source_cache, member=bool(item_path))
+
+        if reference_payload.get("command") == "compare":
+            row = cited_row(reference_payload, source_cache) or {}
+            checks = {}
+            for side in ("left", "right"):
+                prior = row.get(side)
+                if not isinstance(prior, Mapping):
+                    checks[side] = {"status": "unknown"}
+                    continue
+                current = _comparison_facts(locate(str(prior.get("path") or "")), allowed, source_path, facts)
+                if prior.get("exists") is False and "exists" in current:
+                    checks[side] = {"recorded_exists": False, "status": "changed" if current["exists"] else "matched"}
+                else:
+                    checks[side] = _check_file(prior, current)
+            reference_payload["comparison_verification"] = checks
 
         items.append(
             {
@@ -216,7 +257,8 @@ _REFUSED = frozenset({REASON_LOCKED, REASON_PERMISSION})
 _FOLDER_FACTS = {"entry_type": "folder", "hashes": {}, "hash_source": "none-for-a-folder"}
 
 
-def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[str, object]) -> dict[str, object]:
+def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[str, object]) -> dict[str, object] | str:
+    """What the file is now, or the reason it cannot be submitted."""
     # WHY: the evidence path is already resolved and checked. Read the timestamp
     # and fresh digests from the same open file without resolving the path again.
     unhashed: dict[str, object] = {}
@@ -224,9 +266,15 @@ def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[
         with source_path.open("rb") as handle:
             stat_result = os.fstat(handle.fileno())
             hashes = hash_stream(handle)
+            after = os.fstat(handle.fileno())
+            if handle.tell() != stat_result.st_size or after.st_size != stat_result.st_size or after.st_mtime_ns != stat_result.st_mtime_ns:
+                return "changed-while-read"
     except OSError as exc:
         # WHY: evidence completeness: one file that does not open keeps its record in the report; what a file is comes from its own row.
-        stat_result, hashes = source_path.stat(), {}
+        try:
+            stat_result, hashes = source_path.stat(), {}
+        except OSError:
+            return "source-unreadable"
         unhashed = {"unhashed_reason": UNHASHED_LOCKED if classify_collector_error(exc) in _REFUSED else UNHASHED_READ_ERROR}
     return {
         "size": stat_result.st_size,
@@ -241,13 +289,23 @@ def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[
 
 
 def _indicator_file(
-    reference: Mapping[str, object], cache: dict[str, object], locate: Callable[[str], str]
-) -> tuple[str | None, Mapping[str, object]]:
-    """``(path, reference of its row)`` of the first place of the cited indicator that is still there, else of its first place.
+    reference: dict[str, object], recorded: object, cache: dict[str, object], locate: Callable[[str], str]
+) -> tuple[object, Mapping[str, object] | None]:
+    """``(path, reference of its row)`` of the file to hash for the cited indicator: the first one that is still there.
 
-    An indicator row has no file of its own: its ``sources`` name files, or only the output rows that do."""
-    sources = (cited_row(reference, cache) or {}).get("sources")
-    first: tuple[str | None, Mapping[str, object]] = (None, reference)
+    ``recorded`` (the path of the bookmark) goes before the ``sources`` of the indicator, which name files or only the
+    output rows that do. ``reference.indicator_sources`` says when that file is not known to be the only one."""
+    from .case import incomplete_indicator_sources, indicator_source_path
+
+    def available(path: str, source: Mapping[str, object]) -> bool:
+        found = locate(path)
+        return not names_remote_or_device(found) and (Path(found).is_file() or Path(holding_file(found, source, cache, locate)).is_file())
+
+    indicator = cited_row(reference, cache) or {}
+    payload = load_reference_document(str(reference.get("file") or ""), cache) or {}
+    sources = indicator.get("sources")
+    paths: dict[str, Mapping[str, object]] = {}
+    chosen: tuple[str, Mapping[str, object]] | None = None
     for item in sources if isinstance(sources, list) else ():
         if not isinstance(item, Mapping):
             continue
@@ -256,47 +314,81 @@ def _indicator_file(
         folder = Path(str(reference.get("file"))).parent
         output = next((path for path in (folder / "artifacts" / name, folder / name) if name and path.is_file()), None)
         source = {"file": str(output or ""), "pointer": "/".join(str(item.get("pointer") or "").split("/")[:3])}
-        row = {} if item.get("source_path") or item.get("path") else cited_row(source, cache) or {}
-        details = row.get("details")
-        path = next((
-            value for value in (item.get("source_path"), item.get("path"), row.get("path"), details.get("source_path") if isinstance(details, Mapping) else None)
-            if isinstance(value, str) and value
-        ), None)
+        path = indicator_source_path(item)
+        if path in paths:
+            continue
+        here = path is not None and available(path, source)
+        if not here:
+            # WHY: provenance: a nested ``path`` can be a path that the record tells of; the row names the evidence file it came from.
+            row_path = indicator_source_path(cited_row(source, cache) or {})
+            if row_path and ((here := available(row_path, source)) or path is None):
+                path = row_path
         if path is None:
             continue
-        found = locate(path)
-        if not names_remote_or_device(found) and (Path(found).is_file() or Path(holding_file(found, source, cache, locate)).is_file()):
-            return path, source
-        if first[0] is None:
-            first = path, source
-    return first
+        paths.setdefault(path, source)
+        if here and chosen is None:
+            chosen = path, source
+    truncated = incomplete_indicator_sources(indicator, payload)
+    if len(paths) > 1 or truncated:
+        reference["indicator_sources"] = {"listed_file_count": len(paths), "truncated": truncated}
+    if isinstance(recorded, str) and recorded and (chosen is None or available(recorded, paths.get(recorded, reference))):
+        return recorded, paths.get(recorded)
+    return chosen or next(iter(paths.items()), (None, reference))
 
 
 def _file_verification(
-    reference: Mapping[str, object], snapshot: Mapping[str, object], facts: Mapping[str, object], cache: dict[str, object]
+    reference: Mapping[str, object], snapshot: Mapping[str, object], facts: Mapping[str, object], cache: dict[str, object], *, member: bool
 ) -> dict[str, object]:
     """What the run and the review recorded of the file, against the file now.
 
     ``changed``: another size or digest. ``unknown``: no digest was recorded, or the digest is that of the review and the
     file was written to between the run and the review. ``modified_differs`` says whether the modification time is another
     one than the run recorded (absent when it recorded none, or the run was moved)."""
-    from .case_db.database.run_rows import recorded_candidate_hashes
-
     row = cited_row(reference, cache) or {}
     path = row.get("path")
     if not path or path not in (snapshot.get("path"), reference.get("recorded_path")):
         row = {}
+    if member and row:
+        row = _file_row_beside(reference, str(path).partition(ARCHIVED_SOURCE_SEPARATOR)[0], cache) or {}
     original = row
-    if row and reference.get("command") == "docs":
+    if row and not member and reference.get("command") == "docs":
         original = _file_row_beside(reference, str(path), cache) or row
+    saved = "" if member else str(snapshot.get("hash") or "").strip().lower()
+    return _check_file({**original, "size": row.get("size", original.get("size"))}, facts, saved, moved=bool(reference.get("recorded_path")))
+
+
+def _comparison_facts(
+    path: str, allowed: Sequence[Path], submitted: Path, facts: Mapping[str, object]
+) -> Mapping[str, object]:
+    """Read a comparison input only within the same evidence roots as the submitted file; ``exists`` tells whether one is there."""
+    if not path or (names_remote_or_device(path) and not any(lexically_within(path, str(root)) for root in allowed)):
+        return {}
+    try:
+        source = Path(path).expanduser().resolve()
+        if source == submitted:
+            return {**facts, "exists": True}
+        if not any(source.is_relative_to(root) for root in allowed):
+            return {}
+        if not source.is_file():
+            return {"exists": source.exists()}
+        current = _file_facts(source, {}, {})
+        return {**(current if isinstance(current, Mapping) else {}), "exists": True}
+    except (OSError, RuntimeError, ValueError):
+        return {}
+
+
+def _check_file(
+    original: Mapping[str, object], facts: Mapping[str, object], saved: str = "", *, moved: bool = False
+) -> dict[str, object]:
+    from .case_db.database.run_rows import recorded_candidate_hashes
+
     recorded = recorded_candidate_hashes(original)
-    saved = str(snapshot.get("hash") or "").strip().lower()
     fresh = facts.get("hashes") if isinstance(facts.get("hashes"), Mapping) else {}
-    size = row.get("size", original.get("size"))
+    size = original.get("size")
     resized = isinstance(size, int) and isinstance(facts.get("size"), int) and size != facts["size"]
     comparison: dict[str, object] = {"recorded_size": size, "status": "changed" if resized else "unknown"}
     # WHY: evidence: copying a finished run to another place can give every file a new time.
-    if original.get("source_file_mtime") and not reference.get("recorded_path"):
+    if original.get("source_file_mtime") and not moved:
         comparison["modified_differs"] = original["source_file_mtime"] != facts.get("modified_at")
     for algorithm, length in (("sha256", 64), ("sha1", 40), ("md5", 32)):
         prior = (recorded.get(algorithm) or saved).lower()
@@ -503,10 +595,25 @@ def _recorded_deletion(row: Mapping[str, object]) -> dict[str, object]:
     }
 
 
+def recorded_incomplete_copy(row: Mapping[str, object]) -> dict[str, object]:
+    """``incomplete_copy`` of a file the extraction could not copy in full (``files.apply_incomplete_copy``)."""
+    recovery = row.get("recovery")
+    if not isinstance(recovery, Mapping) or "listing_size" not in recovery or not recovery.get("content_status"):
+        return {}
+    listed = recovery["listing_size"]
+    return {"incomplete_copy": {"original_size": listed if isinstance(listed, int) else None, "reason": str(recovery["content_status"])}}
+
+
+def _output_of_run(reference: Mapping[str, object], name: str) -> str:
+    """The output ``name`` of the run whose output is cited: beside it, or above it for a collector's (``artifacts/``) or an analysis's row."""
+    folders = Path(str(reference.get("file") or "")).parents
+    return str(next((folder / name for folder in folders[:3] if (folder / name).is_file()), name))
+
+
 def _file_row_beside(reference: Mapping[str, object], path: str, cache: dict[str, object]) -> Mapping[str, object] | None:
     """The row of the file ``path`` in the files output beside the cited output: a document row holds neither the
     original's times nor whether it was deleted."""
-    files_output = str(Path(str(reference.get("file") or "")).with_name("rapidtriage-files.json"))
+    files_output = _output_of_run(reference, "rapidtriage-files.json")
     key = f"{files_output}#by-path"
     if key not in cache:
         payload = load_reference_document(files_output, cache) or {}
@@ -515,8 +622,41 @@ def _file_row_beside(reference: Mapping[str, object], path: str, cache: dict[str
     return cache[key].get(path)  # type: ignore[attr-defined]
 
 
+def document_row_beside(reference: Mapping[str, object], path: str, cache: dict[str, object]) -> Mapping[str, object] | None:
+    """The row of the file ``path`` in the documents output beside the cited output: only it says whether the text could be read."""
+    docs_output = _output_of_run(reference, "rapidtriage-docs.json")
+    key = f"{docs_output}#by-path"
+    if key not in cache:
+        payload = load_reference_document(docs_output, cache) or {}
+        rows = payload.get("candidates") or []
+        cache[key] = {row.get("path"): row for row in rows if isinstance(row, Mapping)}  # type: ignore[attr-defined]
+    return cache[key].get(path)  # type: ignore[attr-defined]
+
+
+# WHY: a picture or shortcut cited from the file list has only its size, times and digests there; the row that the
+# collector made of the same file says whether its content could be read.
+_COLLECTORS_BY_SUFFIX = {
+    **dict.fromkeys((".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".heic", ".heif"), "media-image"),
+    ".lnk": "recent-files",
+}
+
+
+def collector_row_beside(reference: Mapping[str, object], path: str, cache: dict[str, object]) -> Mapping[str, object] | None:
+    """The row the picture or shortcut collector made of the file ``path``; only it says whether the content could be read."""
+    kind = _COLLECTORS_BY_SUFFIX.get(Path(path).suffix.lower())
+    if kind is None:
+        return None
+    output = _output_of_run(reference, f"artifacts/rapidtriage-artifacts-{kind}.json")
+    key = f"{output}#by-path"
+    if key not in cache:
+        payload = load_reference_document(output, cache) or {}
+        cache[key] = {row.get("path"): row for row in payload.get("artifacts") or () if isinstance(row, Mapping)}  # type: ignore[attr-defined]
+    return cache[key].get(path)  # type: ignore[attr-defined]
+
+
 def recorded_file_times(reference: Mapping[str, object], source_path: Path, cache: dict[str, object]) -> dict[str, object]:
-    """What the submitted file's own mtime is, the original mtime the run recorded for it, and whether it was deleted.
+    """What the submitted file's own mtime is, the original mtime the run recorded for it, and whether it was deleted
+    or not copied in full.
 
     ``evidence.modified_at`` is a stat of the file at ``source_path`` now. For an extracted copy
     that is the copy's host time, not the evidence time. The cited output row (only once
@@ -542,7 +682,7 @@ def recorded_file_times(reference: Mapping[str, object], source_path: Path, cach
     if row is not None and cited:
         if "time_origin" not in row:
             row = _file_row_beside(reference, str(row_path), cache) or row
-        deletion = _recorded_deletion(row)
+        deletion = {**_recorded_deletion(row), **recorded_incomplete_copy(row)}
         time_origin = str(row.get("time_origin") or row.get("modified_at_origin") or "")
         if time_origin == "filesystem":
             subject = "original-filesystem"
@@ -555,6 +695,11 @@ def recorded_file_times(reference: Mapping[str, object], source_path: Path, cach
             # WHY: core/files.py fills fs_* of a copy only from an image listing (fls/MFT); a
             # filesystem-origin row took them from the original's own stat timestamp.
             original_origin = "filesystem" if subject == "original-filesystem" else "listing"
+    elif row is not None and isinstance(row_path, str):
+        # WHY: for evidence inside another file (a member of a ZIP, a mail) only the loss of the file that holds it bears on the item.
+        holder = _file_row_beside(reference, row_path.partition(ARCHIVED_SOURCE_SEPARATOR)[0], cache)
+        if holder is not None and Path(str(holder["path"])).name == source_path.name:
+            deletion = recorded_incomplete_copy(holder)
     return {
         "modified_at_subject": subject,
         "modified_at_label": MODIFIED_AT_LABELS[subject],
@@ -593,6 +738,9 @@ SKIP_REASON_LABELS = {
     "no-source-path": "원본 파일 경로가 없음",
     "outside-allowed-roots": "허용된 증거 루트 밖",
     "missing-or-not-file": "원본이 파일이 아니거나 없음",
+    "changed-while-read": "해시를 계산하는 동안 파일 크기가 바뀜(파일을 쓰는 프로그램을 닫고 다시 생성)",
+    "file-became-folder": "파일로 기록된 경로에 지금은 같은 이름의 폴더가 있음",
+    "source-unreadable": "원본 파일을 읽을 수 없어 해시를 확인하지 못함",
     "review-mark-row-not-found": "검토 표시의 행을 이 처리 작업 산출물에서 찾을 수 없음",
     "review-mark-not-citable": "분석 결과 행은 제출 항목으로 인용할 수 없음",
     "review-mark-source-unreadable": "검토 표시가 가리키는 산출물을 읽을 수 없음",

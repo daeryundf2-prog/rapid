@@ -46,12 +46,12 @@ export function resetSearchCursors(): void {
 /** One index page and the server's notes on the query. */
 async function cursorPage(
   runId: string,
-  { q, hideHashLists }: IndexPlan,
+  { q, hideHashLists, tz }: IndexPlan,
   query: SearchPageQuery,
   signal: AbortSignal | undefined,
 ): Promise<{ readonly page: RawPage; readonly warnings: readonly string[] }> {
   const indexRequestedAt = Date.now();
-  const key = JSON.stringify([runId, q, hideHashLists ?? []]);
+  const key = JSON.stringify([runId, q, hideHashLists ?? [], tz ?? ""]);
   // WHY: only a first page restarts the search; until then a refused cursor offset stays refused.
   const trail = cursors.get(key) ?? { build: undefined, offsets: new Map<number, string>() };
   if (!cursors.has(key)) cursors.set(key, trail);
@@ -68,11 +68,14 @@ async function cursorPage(
   while (position < query.offset) {
     const skipped = await querySearchIndex(
       runId,
-      { q, limit: Math.min(INDEX_LIMIT, query.offset - position), cursor, hideHashLists },
+      { q, limit: Math.min(INDEX_LIMIT, query.offset - position), cursor, hideHashLists, tz },
       signal,
     );
     if (!skipped.nextCursor || skipped.rows.length === 0) {
-      const total = skipped.nextCursor || skipped.truncated ? null : position + skipped.rows.length;
+      const total =
+        skipped.nextCursor || skipped.truncated || skipped.timesUncertain
+          ? null
+          : position + skipped.rows.length;
       const { truncated, elapsedMs, warnings } = skipped;
       return {
         page: {
@@ -81,6 +84,7 @@ async function cursorPage(
           confirmedTotal: skipped.reviewMarksTruncated ? null : skipped.confirmedTotal,
           reviewMarksTruncated: skipped.reviewMarksTruncated,
           indexBuild: skipped.indexBuild,
+          indexStale: skipped.indexStale,
           indexRequestedAt,
           offset: query.offset,
           backend: "index",
@@ -94,7 +98,7 @@ async function cursorPage(
     cursor = skipped.nextCursor;
     known.set(position, cursor);
   }
-  const page = await querySearchIndex(runId, { q, limit: query.limit, cursor, hideHashLists }, signal);
+  const page = await querySearchIndex(runId, { q, limit: query.limit, cursor, hideHashLists, tz }, signal);
   if (query.offset === 0) {
     // WHY: a refetched first page of the same build keeps the offset cursors; the pages below would walk up again.
     if (page.indexBuild === undefined || page.indexBuild !== trail.build) known.clear();
@@ -107,10 +111,11 @@ async function cursorPage(
     page: {
       rows: page.rows,
       // The last page fixes the total; before that it comes from the count request.
-      total: page.nextCursor || page.truncated ? null : end,
+      total: page.nextCursor || page.truncated || page.timesUncertain ? null : end,
       confirmedTotal: page.reviewMarksTruncated ? null : page.confirmedTotal,
       reviewMarksTruncated: page.reviewMarksTruncated,
       indexBuild: page.indexBuild,
+      indexStale: page.indexStale,
       indexRequestedAt,
       offset: query.offset,
       backend: "index",
@@ -215,13 +220,12 @@ async function scanPage(
   return { page: { ...page, rows, offset: query.offset }, warnings };
 }
 
-function isMissingIndex(error: unknown): error is ApiError {
-  // WHY: search/query also answers 404 / 409 for a missing hash set or an unfinished run; only NO_INDEX and CORRUPT_INDEX (rapidtriage/api/app/search_index_service.py) leave the artifacts to the scan.
-  return (
-    error instanceof ApiError &&
-    ((error.status === 404 && error.message.startsWith("검색 색인이 없습니다")) ||
-      (error.status === 409 && error.message.startsWith("검색 색인을 읽을 수 없습니다")))
-  );
+function indexFailure(error: unknown): "none" | "corrupt" | "stale" | null {
+  if (!(error instanceof ApiError)) return null;
+  if (error.status === 404 && error.message.startsWith("검색 색인이 없습니다")) return "none";
+  if (error.status !== 409) return null;
+  if (error.code === "INDEX_VERSION_MISMATCH") return "stale";
+  return error.message.startsWith("검색 색인을 읽을 수 없습니다") ? "corrupt" : null;
 }
 
 async function searchPage(
@@ -248,11 +252,10 @@ async function searchPage(
         return { page, backend: "index" };
       } catch (error) {
         // No usable index (none yet, or unreadable): the bounded scan still answers.
-        if (!isMissingIndex(error)) throw error;
-        if (first === "index") {
-          throw new Error(INDEX_CHANGED);
-        }
-        activity?.fallBack(search, error.status === 409 ? "corrupt" : "none");
+        const failure = indexFailure(error);
+        if (!failure || (failure === "stale" && scanLimitation(spec))) throw error;
+        if (first === "index") throw new Error(INDEX_CHANGED);
+        activity?.fallBack(search, failure);
       }
     }
     const { page, warnings } = await scanPage(runId, spec, query, signal);

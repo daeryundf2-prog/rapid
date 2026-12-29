@@ -17,8 +17,9 @@ history keep ``""``. Registered as a schema extension, idempotent.
 
 from __future__ import annotations
 
+import json
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 
 from .schema import register_schema_extension
@@ -44,17 +45,54 @@ def verdict_changed(previous: Mapping[str, object], current_status: str) -> bool
     return previous.get("status") != current_status
 
 
-def _history_sql(column: str, mark: str) -> str:
-    """``column`` (``actor`` / ``changed_at``) of the newest history version that set the mark's verdict."""
+def _history_sql(column: str, mark: str, field: str = "status") -> str:
+    """Newest change of the verdict or report flag, excluding defaults on creation."""
+    default = {"status": "'unreviewed'", "include_in_report": "0", "note": "''"}[field]
+    explicit = "AND COALESCE(json_extract(CASE WHEN json_valid(h.current_json) THEN h.current_json END, '$.report_flag_set'), 0) = 0" if field == "include_in_report" else ""
     return (
         f"COALESCE((SELECT h.{column} FROM review_mark_history h "
         f"WHERE h.case_id = {mark}.case_id AND h.target_type = {mark}.target_type AND h.target_id = {mark}.target_id "
         "AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(h.changed_fields_json) "
-        "THEN h.changed_fields_json ELSE '[]' END) AS f WHERE f.value = 'status') "
-        "AND NOT ((CASE WHEN json_valid(h.previous_json) THEN json_extract(h.previous_json, '$.status') END) IS NULL "
-        "AND (CASE WHEN json_valid(h.current_json) THEN json_extract(h.current_json, '$.status') END) = 'unreviewed') "
+        f"THEN h.changed_fields_json ELSE '[]' END) AS f WHERE f.value = '{field}') "
+        f"AND NOT ((CASE WHEN json_valid(h.previous_json) THEN json_extract(h.previous_json, '$.{field}') END) IS NULL "
+        f"AND (CASE WHEN json_valid(h.current_json) THEN json_extract(h.current_json, '$.{field}') END) = {default} {explicit}) "
         "ORDER BY h.version DESC LIMIT 1), '')"
     )
+
+
+def _has_history(connection: sqlite3.Connection) -> bool:
+    return connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'review_mark_history'").fetchone() is not None
+
+
+def review_field_times_sql(connection: sqlite3.Connection) -> str:
+    """Last explicit changes to the report flag and note."""
+    if not _has_history(connection):
+        return "'', ''"
+    return ", ".join(_history_sql("changed_at", "review_mark", field) for field in ("include_in_report", "note"))
+
+
+def tag_edits(states: Iterable[tuple[object, Collection[str], Collection[str]]]) -> tuple[dict[str, str], dict[str, str]]:
+    """``({tag: added at}, {tag: removed at})`` of ``(time, tags after it, tags it was asked to remove)`` in order."""
+    added: dict[str, str] = {}
+    removed: dict[str, str] = {}
+    before: set[str] = set()
+    for at, tags, dropped in states:
+        after = set(tags)
+        added.update(dict.fromkeys(after - before, str(at or "")))
+        removed.update(dict.fromkeys((before - after) | (set(dropped) - after), str(at or "")))
+        before = after
+    return added, removed
+
+
+def mark_tag_edits(connection: sqlite3.Connection, case_id: str, target_type: str, target_id: str) -> tuple[dict[str, str], dict[str, str]]:
+    """:func:`tag_edits` of a review mark."""
+    if not _has_history(connection):
+        return {}, {}
+    rows = connection.execute(
+        "SELECT changed_at, CASE WHEN json_valid(current_json) THEN json_extract(current_json, '$.tags') END FROM review_mark_history "
+        "WHERE case_id = ? AND target_type = ? AND target_id = ? ORDER BY version", (case_id, target_type, target_id),
+    )
+    return tag_edits((row[0], [str(tag) for tag in json.loads(row[1] or "[]")], ()) for row in rows)
 
 
 def _has_verdict_columns(connection: sqlite3.Connection) -> bool:
@@ -66,6 +104,8 @@ def verdict_select_sql(connection: sqlite3.Connection, mark: str = "review_mark"
     """``status_by, status_at`` of ``mark``; a read-only DB not migrated yet derives them from the history."""
     if _has_verdict_columns(connection):
         return f"{mark}.status_by, {mark}.status_at"
+    if not _has_history(connection):
+        return "'' AS status_by, '' AS status_at"
     return f"{_history_sql('actor', mark)} AS status_by, {_history_sql('changed_at', mark)} AS status_at"
 
 

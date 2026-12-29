@@ -13,6 +13,11 @@ from tests.unified_trace_fixture import lz4_block
 FILE_ID = bytes(range(16, 32))
 
 
+def collected(root):
+    """Entries and diagnostics; the row that names a file read in part is tested in ``test_unread_evidence_said``."""
+    return [row for row in journald.JournaldProvider().collect(root) if row.artifact_type != "collection-error"]
+
+
 class Packed(bytes):
     """Compressed bytes that remember their text."""
 
@@ -105,7 +110,7 @@ class JournalTests(unittest.TestCase):
 
     def rows(self, data):
         self.path.write_bytes(data)
-        return [row.details for row in journald.JournaldProvider().collect(self.root)]
+        return [row.details for row in collected(self.root)]
 
     def test_regular_and_compact_entries_with_both_hash_modes(self):
         expected = {
@@ -294,7 +299,7 @@ class JournalTests(unittest.TestCase):
         for name in ("system@b.journal", "system@a.journal~", "system.journal"):
             (self.path.parent / name).write_bytes(data)
         with patch.object(journald, "MAX_FILES", 2):
-            rows = list(journald.JournaldProvider().collect(self.root))
+            rows = collected(self.root)
         self.assertEqual([Path(row.path).name for row in rows],
                          ["system.journal", "system@a.journal~", "system@b.journal"])
         self.assertEqual(rows[-1].details["reason"], "file-limit")
@@ -342,6 +347,18 @@ class JournalTests(unittest.TestCase):
         issue, row = self.rows(data)
         self.assertEqual(issue["reason"], "unexpected-object-type")
         self.assertEqual(row["fields"]["MESSAGE"], "last")
+
+    def test_high_invalid_entry_offset_does_not_hide_later_entries(self):
+        for compact in (False, True):
+            data, offsets = make_journal([[b"MESSAGE=bad"], [b"MESSAGE=two"], [b"MESSAGE=three"]], compact=compact)
+            slot = offsets["arrays"][0] + 24
+            for target, reason in ((2**32 - 1, "invalid-object-offset"), (offsets["arrays"][-1], "unexpected-object-type")):
+                with self.subTest(compact=compact, target=target):
+                    struct.pack_into("<I" if compact else "<Q", data, slot, target)
+                    rows = self.rows(data)
+                    self.assertEqual([row["fields"]["MESSAGE"] for row in rows if "fields" in row], ["two", "three"])
+                    issue, = [row for row in rows if "reason" in row]
+                    self.assertEqual((issue["reason"], issue["source_offset"], issue["reference_offset"]), (reason, target, slot))
 
     def test_short_header_invalid_features_and_timestamp_range(self):
         self.assertEqual(self.rows(b"short")[0]["reason"], "truncated-read")

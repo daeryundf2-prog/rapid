@@ -42,13 +42,13 @@ __all__ = [
 ]
 
 
-def _recovered_manifest(image_result: object) -> Mapping[str, object]:
+def image_recovered_root_manifest(image_result: object) -> Mapping[str, object]:
     recovery = getattr(image_result, "raw_result", image_result)
     return getattr(recovery, "recovered_root_manifest", None) or {}
 
 
 def _extraction_stats(image_result: object) -> Mapping[str, object]:
-    return _recovered_manifest(image_result).get("native_extraction_stats") or {}  # type: ignore[return-value]
+    return image_recovered_root_manifest(image_result).get("native_extraction_stats") or {}  # type: ignore[return-value]
 
 
 def files_left_out(image_result: object) -> int:
@@ -59,7 +59,7 @@ def files_left_out(image_result: object) -> int:
 
 def image_incomplete(image_result: object) -> bool:
     """Whether files of the image set are missing or not whole, or its end is cut off."""
-    return bool(_recovered_manifest(image_result).get("image_parts_problem") or getattr(image_result, "extraction_notes", ()))
+    return bool(image_recovered_root_manifest(image_result).get("image_parts_problem") or getattr(image_result, "extraction_notes", ()))
 
 
 def extraction_left_out(image_result: object) -> str | None:
@@ -85,7 +85,7 @@ def _holds_damage(image_result: object) -> bool:
 
 
 def _read_errors(image_result: object) -> Mapping[str, object]:
-    return _recovered_manifest(image_result).get("image_read_errors") or {}  # type: ignore[return-value]
+    return image_recovered_root_manifest(image_result).get("image_read_errors") or {}  # type: ignore[return-value]
 
 
 def _container_damage(image_result: object) -> Mapping[str, object]:
@@ -189,8 +189,12 @@ def _image_source_record(
             "conversion_tool": image_result.conversion_tool,
             "partition_start_sector": image_result.raw_result.partition_start_sector,
             "recovery_mode": image_result.raw_result.recovery_mode,
+            "extraction_left_out": files_left_out(image_result),
             "damage_notes": read_error_notes(_read_errors(image_result)),
             "extraction_notes": list(image_result.raw_result.recovered_root_manifest.get("extraction_notes_ko") or ()),
+            "extraction_reading_notes": list(
+                image_result.raw_result.recovered_root_manifest.get("extraction_reading_notes_ko") or ()
+            ),
             "source_integrity": image_result.source_integrity,
             "converted_raw_integrity": image_result.converted_raw_integrity,
             "virtual_disk_workflow_manifest": build_virtual_disk_integrated_workflow_manifest(

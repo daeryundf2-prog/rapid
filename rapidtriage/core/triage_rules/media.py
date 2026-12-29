@@ -7,6 +7,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterator, Mapping
 
+from ..filetime import iso_offset_seconds
 from ..image_color import colors_agree, parse_color_signature
 from .base import (
     FlagContext,
@@ -15,7 +16,9 @@ from .base import (
     Rule,
     RuleResult,
     base_name,
+    count_without_file_time,
     evidence,
+    evidence_file_time,
     extension,
     hamming64,
     hex_hash,
@@ -24,6 +27,7 @@ from .base import (
     parse_time,
     register,
     select,
+    shortcut_key,
     split_windows_path,
 )
 
@@ -61,14 +65,19 @@ def capture_utc(row: RowView, default_offset_hours: float) -> tuple[dt.datetime 
     return utc, known
 
 
-def file_time(row: RowView) -> dt.datetime | None:
-    return row.time("source_file_mtime", "fs_modified_at", "modified_at")
+def file_time(row: RowView, ctx: FlagContext) -> dt.datetime | None:
+    """When the file of the picture was last modified: by the export that holds it, or by the file listing of the evidence."""
+    if row.type != "media-image":
+        return row.time("fs_modified_at", "modified_at")
+    return evidence_file_time(row, ctx)
 
 
-def capture_on_clock_of(row: RowView, modified: dt.datetime | None, captured: dt.datetime) -> dt.datetime:
-    """``captured``, or the clock of the camera when ``modified`` is a wall clock too (a memory card is FAT)."""
+def seconds_after_capture(row: RowView, captured: dt.datetime, modified: dt.datetime) -> float:
+    """Seconds from the capture to ``modified``; a file time without a zone is read off the same clock as the capture."""
     local = capture_local(row)
-    return captured if modified is None or local is None or not is_wall_clock(modified) else local.replace(tzinfo=modified.tzinfo)
+    if is_wall_clock(modified) and local is not None:
+        captured = local.replace(tzinfo=modified.tzinfo)
+    return (modified - captured).total_seconds()
 
 
 def image_format(row: RowView) -> str:
@@ -90,11 +99,13 @@ class ExifVsFsTime(Rule):
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         captured, known = capture_utc(row, float(self.param("tz_offset_hours", 9)))
-        modified = file_time(row)
-        if captured is None or modified is None:
+        if captured is None:
             return None
-        captured = capture_on_clock_of(row, modified, captured)
-        gap = abs((modified - captured).total_seconds()) / 3600
+        modified = file_time(row, ctx)
+        if modified is None:
+            count_without_file_time(ctx, self.rule_id, row.path())
+            return None
+        gap = abs(seconds_after_capture(row, captured, modified)) / 3600
         if gap <= float(self.param("max_gap_hours", 24)):
             return None
         return RuleResult(evidence(datetime_original=row.text("exif_datetime_original"), offset_known=known, fs_modified=modified, gap_hours=round(gap, 1)))
@@ -112,9 +123,10 @@ class ExifFutureOrPreDevice(Rule):
             return None
         if captured.year < int(self.param("min_year", 1995)):
             return RuleResult(evidence(datetime_original=row.text("exif_datetime_original"), camera=row.text("exif_model")), note="기기 시대보다 이른 촬영 시각")
-        modified = file_time(row)
-        captured = capture_on_clock_of(row, modified, captured)
-        if modified is not None and captured > modified + dt.timedelta(hours=float(self.param("future_slack_hours", 24))):
+        modified = file_time(row, ctx)
+        if modified is None:
+            count_without_file_time(ctx, self.rule_id, row.path())
+        elif seconds_after_capture(row, captured, modified) < -3600 * float(self.param("future_slack_hours", 24)):
             return RuleResult(evidence(datetime_original=row.text("exif_datetime_original"), fs_modified=modified), note="촬영 시각이 파일 수정 시각보다 늦음")
         return None
 
@@ -309,17 +321,40 @@ class LivePhotoOrphan(Rule):
     selector = IMAGES
     needs = "file-listing"
 
+    def missing_input(self, ctx: FlagContext) -> str:
+        """The listing counts as given when it is complete and holds HEIC/MOV files, landmark folders or not."""
+        return "" if ctx.shared.get("live_photo_paths") else super().missing_input(ctx)
+
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        if not ctx.file_paths_known or extension(row.path()) not in {"heic", "heif"}:
+        listed = ctx.shared.get("live_photo_paths")
+        if not listed or extension(row.path()) not in {"heic", "heif"}:
             return None
-        _drive, rest = split_windows_path(row.path())
-        stem = rest.rsplit(".", 1)[0]
-        folder = stem.rsplit("\\", 1)[0] if "\\" in stem else ""
-        if folder not in ctx.file_dirs:
+        # WHY: evidence paths of a phone extraction have no volume landmark folder, so the listing's
+        # volume-relative keys never hold them; the row and the listing share the host path instead.
+        key = shortcut_key(row.path())
+        if key not in listed:
             return None
-        if f"{stem}.mov" in ctx.file_paths:
+        if f"{key.rsplit('.', 1)[0]}.mov" in listed:
             return None
         return RuleResult(evidence(file=base_name(row.path())), note="짝 MOV 없음(메신저 전송 시 분리될 수 있음)")
+
+
+def _metadata_instant(row: RowView, key: str, local: dt.datetime) -> dt.datetime | None:
+    raw = row.text(key, "xmp_createdate") if key == "xmp_create_date" else row.text(key)
+    try:
+        explicit = dt.datetime.fromisoformat(raw[:10].replace(":", "-") + raw[10:])
+    except ValueError:
+        explicit = local
+    if explicit.tzinfo is not None:
+        return explicit
+    offset = capture_offset(row) if key == "exif_datetime_original" else None
+    zone = row.text("exif_offset_time_digitized", "offset_time_digitized") if key == "exif_datetime_digitized" else ""
+    zone = zone or row.time_zone(key)
+    if offset is None and (seconds := iso_offset_seconds(zone)) is not None:
+        offset = dt.timedelta(seconds=seconds)
+    if offset is not None and abs(offset) < dt.timedelta(days=1):
+        return local.replace(tzinfo=dt.timezone(offset))
+    return None
 
 
 @register("media.metadata_conflict")
@@ -347,7 +382,13 @@ class MetadataConflict(Rule):
                 present[key] = day
         if len(present) < 2:
             return None
-        spread = (max(present.values()) - min(present.values())).total_seconds()
+        # WHY: Compare known instants by UTC, keeping the original wall
+        # readings for pairs whose offsets are unknown or date-only.
+        instants = {key: _metadata_instant(row, key, value) for key, value in present.items() if values[key] is not None}
+        spread = max(
+            abs((instants[a] - instants[b] if instants.get(a) and instants.get(b) else present[a] - present[b]).total_seconds())
+            for a in present for b in present if a != b
+        )
         if spread <= float(self.param("tolerance_minutes", 1)) * 60:
             return None
-        return RuleResult(evidence(**{key: value.isoformat() for key, value in present.items()}, spread_seconds=int(spread)))
+        return RuleResult(evidence(**{key: (instants.get(key) or value).isoformat() for key, value in present.items()}, spread_seconds=int(spread)))

@@ -1,6 +1,7 @@
 export {
   ANALYSIS_SOURCE_LABELS,
   activeChips,
+  CARVED_FROM_LABELS,
   CHANNEL_GROUP_LABELS,
   type ChipLabelOptions,
   type FilterChip,

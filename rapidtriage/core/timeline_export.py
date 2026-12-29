@@ -11,14 +11,17 @@ from .filetime import (
     FILETIME_TICKS_PER_SECOND,
     LOCAL_TIMEZONE_LABELS,
     bound_unit,
+    event_is_date,
     event_timestamp_utc_ticks,
     filetime_to_iso_7,
+    span_in_window,
 )
 from .search import load_run_summary
 from .timeline import event_sort_key, event_types, event_utc_ticks
 
 ZONE_UTC_INSTANT = "utc-instant"
 ZONE_UNDETERMINED = "wall-clock-zone-undetermined"
+TIME_UNREADABLE = "timestamp-unreadable"
 # A wall clock of undetermined zone is UTC + offset for some offset in [-12:00, +14:00]:
 # it can fall inside a UTC range [start, end] only when it lies in [start - 12 h, end + 14 h].
 _MAX_WEST_TICKS = 12 * 3600 * FILETIME_TICKS_PER_SECOND
@@ -48,7 +51,8 @@ def build_unified_timeline_export(
     clock whose zone the evidence does not establish (``timezone`` such as
     ``local-unknown``) is never decided against them: it leaves ``events`` and,
     when some UTC offset could put it inside the range, is listed in
-    ``zone_undetermined_events``. ``assume_local_timezone`` (``+09:00`` or an
+    ``zone_undetermined_events``; an event whose time cannot be read is listed in
+    ``unreadable_time_events``. ``assume_local_timezone`` (``+09:00`` or an
     IANA name) converts such wall clocks under that stated assumption instead;
     the result goes to ``assumed_utc``/``assumed_timezone`` and decides the
     range, and the source ``timestamp`` stays as written.
@@ -91,9 +95,13 @@ def build_unified_timeline_export(
     ]
     ranged = bool(start or end)
     undetermined: list[dict[str, object]] = []
+    unreadable: list[dict[str, object]] = []
     kept: list[dict[str, object]] = []
     for event in events:
         if not matches_filters(event, {**filters, "start": None, "end": None}):
+            continue
+        if ranged and event["zone_status"] == TIME_UNREADABLE:
+            unreadable.append(event)
             continue
         candidates = event.get("assumed_utc_candidate_ticks")
         if ranged and isinstance(candidates, list):
@@ -104,7 +112,10 @@ def build_unified_timeline_export(
                 undetermined.append(event)
             continue
         if ranged and event["zone_status"] == ZONE_UNDETERMINED and "assumed_utc_ticks" not in event:
-            if _may_fall_in_range(event, start, end):
+            verdict = _span_in_range(event, start, end)
+            if verdict and event_is_date(event):
+                kept.append(event)
+            elif verdict is not False:
                 undetermined.append(event)
             continue
         if ranged and not matches_filters(event, {"start": start, "end": end}):
@@ -143,16 +154,19 @@ def build_unified_timeline_export(
                 ),
                 "assumed_timezone": assumed_zone[1] if assumed_zone is not None else None,
                 "zone_undetermined_event_count": len(undetermined),
+                "unreadable_time_event_count": len(unreadable),
                 "note": (
                     "시간대가 확정되지 않은 현지 시각은 UTC 범위로 판정하지 않습니다. 범위 밖으로 빼고, "
                     "UTC 오프셋 -12:00~+14:00 중 어느 값으로든 범위에 들 수 있는 행은 "
                     "zone_undetermined_events에 따로 둡니다. assume_local_timezone을 주면 그 가정으로 "
-                    "환산한 값(assumed_utc)으로 판정합니다."
+                    "환산한 값(assumed_utc)으로 판정합니다. 읽을 수 없는 시각은 범위로 판정하지 않고 "
+                    "unreadable_time_events에 따로 둡니다."
                 ),
             },
         },
         "events": events,
         "zone_undetermined_events": undetermined,
+        "unreadable_time_events": unreadable,
     }
 
 
@@ -169,7 +183,10 @@ def normalize_event(
     summary = str(event.get("summary") or event.get("description") or event_type)
     event_id = stable_event_id(timestamp, source, event_type, path, summary, index)
     timezone = str(event.get("timezone") or "")
-    zone_status = ZONE_UNDETERMINED if timezone in LOCAL_TIMEZONE_LABELS else ZONE_UTC_INSTANT
+    if event_utc_ticks({"timestamp": timestamp}) is None:
+        zone_status = TIME_UNREADABLE
+    else:
+        zone_status = ZONE_UNDETERMINED if timezone in LOCAL_TIMEZONE_LABELS else ZONE_UTC_INSTANT
     normalized: dict[str, object] = {
         "event_id": event_id,
         "timestamp": timestamp,
@@ -186,7 +203,12 @@ def normalize_event(
         "details": event.get("details") if isinstance(event.get("details"), Mapping) else {},
         "raw": dict(event),
     }
-    if zone_status == ZONE_UNDETERMINED and assumed_zone is not None:
+    if event_is_date(event) and zone_status != TIME_UNREADABLE:
+        normalized["zone_status"] = ZONE_UNDETERMINED
+        normalized["time_precision"] = "date"
+        if assumed_zone is not None and timezone in LOCAL_TIMEZONE_LABELS:
+            normalized["assumed_timezone"] = assumed_zone[1]
+    elif zone_status == ZONE_UNDETERMINED and assumed_zone is not None:
         candidates = _assumed_utc_candidates(timestamp, assumed_zone[0])
         if candidates is not None:
             normalized["assumed_timezone"] = assumed_zone[1]
@@ -265,7 +287,7 @@ def _range_endpoint(events: Iterable[Mapping[str, object]]) -> str | None:
     for event in events:
         if event.get("assumed_utc"):
             return str(event["assumed_utc"])
-        if event_utc_ticks(event) is not None:
+        if event.get("zone_status") == ZONE_UTC_INSTANT and not event_is_date(event) and event_utc_ticks(event) is not None:
             return str(event["timestamp"])
     return None
 
@@ -293,25 +315,35 @@ def _end_ticks(end: str) -> int | None:
 
 def _not_before(event: Mapping[str, object], bound: str, *, strictly_after: bool = False) -> bool:
     """``event >= bound`` (``event > bound`` with ``strictly_after``), compared as
-    integer UTC ticks; text comparison only when either side has no instant."""
+    integer UTC ticks. The caller sets events and bounds without a readable time apart."""
     ticks = _event_ticks(event)
     bound_ticks = _end_ticks(bound) if strictly_after else event_utc_ticks({"timestamp": bound})
-    if ticks is None or bound_ticks is None:
-        timestamp = str(event.get("timestamp") or "")
-        return timestamp > bound if strictly_after else timestamp >= bound
     return ticks > bound_ticks if strictly_after else ticks >= bound_ticks
 
 
-def _may_fall_in_range(event: Mapping[str, object], start: str | None, end: str | None) -> bool:
-    """A wall clock that some UTC offset (-12:00..+14:00) puts inside ``[start, end]``."""
-    wall = event_timestamp_utc_ticks(event.get("timestamp"))[0]
+def _span_in_range(event: Mapping[str, object], start: str | None, end: str | None) -> bool | None:
+    """Whether the possible times of this record lie inside the requested bounds."""
+    wall = event_utc_ticks(event)
+    known_zone = wall is not None and (event.get("timezone") or event_timestamp_utc_ticks(event.get("timestamp"))[1] == "iso-offset")
+    if wall is None:
+        wall = event_utc_ticks({"timestamp": event.get("timestamp")})
     if wall is None:
         return False
     start_ticks = event_utc_ticks({"timestamp": start}) if start else None
     end_ticks = _end_ticks(end) if end else None
-    if start_ticks is not None and wall < start_ticks - _MAX_WEST_TICKS:
-        return False
-    return not (end_ticks is not None and wall > end_ticks + _MAX_EAST_TICKS)
+    earliest, latest = wall - _MAX_EAST_TICKS, wall + _MAX_WEST_TICKS
+    if event_is_date(event):
+        day = 86400 * FILETIME_TICKS_PER_SECOND
+        if known_zone:
+            earliest, latest = wall, wall + day - 1
+        elif zone := _assumed_zone(event.get("assumed_timezone")):
+            date = str(event["timestamp"])[:10]
+            first = _assumed_utc_candidates(date + "T00:00:00", zone[0])
+            last = _assumed_utc_candidates(date + "T23:59:59.9999999", zone[0])
+            earliest, latest = min(first or [earliest]), max(last or [latest + day - 1])
+        else:
+            latest += day - 1
+    return span_in_window(earliest, latest, start_ticks, end_ticks)
 
 
 def _assumed_zone(value: str | None) -> tuple[dt.tzinfo, str] | None:

@@ -47,8 +47,8 @@ import {
   strOrNull,
   TIME_MIN_WIDTH,
 } from "./common";
-import { isCopyTime, isCopyTimeField, recordsFileTimes, withFileTime } from "./fileTimes";
-import { folderName, MAIL_TIME_HINT, mailTimeMeaning, mailTimeZone, peopleText } from "./mail";
+import { fileTimeKey, isCopyTime, isCopyTimeField, recordsFileTimes, withFileTime } from "./fileTimes";
+import { folderName, MAIL_TIME_HINT, mailTimeKind, mailTimeMeaning, mailTimeZone, peopleText } from "./mail";
 import { shownPathCell } from "./PathCell";
 
 const TS_KIND_LABELS: Record<string, string> = {
@@ -122,6 +122,7 @@ export function cellTsKind(
   from: string,
 ): string | undefined {
   if (def.format !== "time") return undefined;
+  if (def.key === "sent_at") return mailTimeKind(details, from);
   if (from === "timestamp" || def.key === "timestamp") {
     const own = rowTimestampKind(details);
     if (own) return own;
@@ -168,6 +169,9 @@ export function readColumn(
   details: Record<string, unknown>,
   def: Pick<CatalogColumn, "key" | "aliases">,
 ): { value: unknown; from: string } | null {
+  if (def.key === "sent_at" && def.aliases?.includes("timestamp") && present(details.timestamp)) {
+    return { value: details.timestamp, from: "timestamp" };
+  }
   for (const key of [def.key, ...(def.aliases ?? [])]) {
     const value = readKey(details, key);
     if (present(value)) return { value, from: key };
@@ -272,12 +276,18 @@ function columnTimeZone(def: CatalogColumn, details: Record<string, unknown>, hi
   );
 }
 
+function runSlotText(status: unknown, slot: number): string {
+  const known = Array.isArray(status) ? status[slot] : undefined;
+  return known === "unreadable" ? "(읽지 못한 실행 시각)" : known === "empty" ? "(빈 칸)" : "(시각 없음)";
+}
+
 /** WHY: a cell clips long text to `max`, but the selection CSV is evidence and passes Infinity for the whole value. */
 function displayValue(
   def: CatalogColumn,
   value: unknown,
   sourceZone: string | null = null,
   max = 300,
+  slotStatus?: unknown,
 ): string {
   const reading = catalogValueReading(def, value);
   if (reading) return reading;
@@ -289,7 +299,11 @@ function displayValue(
     return clipValue(
       value
         .filter((item) => typeof item === "string" || isEvidenceNumber(item))
-        .map((item) => formatGridTime(typeof item === "bigint" ? String(item) : item, currentTimezone()))
+        .map((item, slot) =>
+          item === ""
+            ? runSlotText(slotStatus, slot)
+            : formatGridTime(typeof item === "bigint" ? String(item) : item, currentTimezone()),
+        )
         .join(", "),
       300,
     );
@@ -440,8 +454,12 @@ function mailColumn(def: CatalogColumn): ColumnSpec {
 export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
   if (def.derive) return derivedCatalogColumn({ ...def, derive: def.derive }, aux);
   const column = plainColumn(def, aux);
-  if (!def.fileTime) return column;
-  return withFileTime(column, (row) => readColumn(detailsOf(row), def)?.from ?? null);
+  if (!def.fileTime && def.format !== "time") return column;
+  return withFileTime(column, (row) => {
+    const details = detailsOf(row);
+    const hit = readColumn(details, def);
+    return hit ? fileTimeKey(details, hit.from, def.fileTime) : null;
+  });
 }
 
 function plainColumn(def: CatalogColumn, aux: boolean): ColumnSpec {
@@ -450,7 +468,13 @@ function plainColumn(def: CatalogColumn, aux: boolean): ColumnSpec {
   const read = (row: { fields: Record<string, unknown> }) => readShown(detailsOf(row), def);
   const tsKind = def.format === "time" ? def.ts_kind : undefined;
   const shown = (row: GridRow, hit: ColumnHit) =>
-    displayValue(def, hit.value, columnTimeZone(def, detailsOf(row), hit));
+    displayValue(
+      def,
+      hit.value,
+      columnTimeZone(def, detailsOf(row), hit),
+      undefined,
+      detailsOf(row).last_run_time_slot_status,
+    );
   return {
     id: familyColumnId(def.key),
     header: def.label,
@@ -694,13 +718,13 @@ function rowFacts(row: GridRow): { facts: SummaryEntry[]; time: SummaryEntry | n
     const hit = readShown(details, def);
     if (!hit) continue;
     const zone = columnTimeZone(def, details, hit);
-    const value = displayValue(def, hit.value, zone).trim();
+    const value = displayValue(def, hit.value, zone, undefined, details.last_run_time_slot_status).trim();
     if (!value) continue;
     if (def.format === "time") {
       if (time) continue;
+      const key = fileTimeKey(details, hit.from, def.fileTime);
       const copied =
-        (def.fileTime && isCopyTimeField(details, hit.from)) ||
-        (isCopyTime(row) && strOrNull(hit.value) === row.timestamp);
+        (key && isCopyTimeField(details, key)) || (isCopyTime(row) && strOrNull(hit.value) === row.timestamp);
       const label = def.ts_kind ? tsKindLabel(def.ts_kind) : def.label;
       time = { label: copied ? COPY_TIME_LABEL : label, value, zone };
     } else if (facts.length < 3) facts.push({ label: def.label, value });

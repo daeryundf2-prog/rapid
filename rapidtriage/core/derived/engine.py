@@ -88,7 +88,7 @@ from ..triage_rules.engine import (
     coverage_block,
 )
 from .map_urls import maybe_map_url, parse_map_url
-from .normalize import clean, credential_record, normalize
+from .normalize import MAX_VALUE_CHARS, clean, credential_record, normalize
 from .url_classes import UrlClasses, load_url_classes
 
 SUMMARY_FILE_NAME = "summary.json"
@@ -290,14 +290,14 @@ class DerivedCollector:
         moment: dt.datetime | None,
         details: Mapping[str, object],
     ) -> bool:
-        text = clean(raw)
+        text = clean(raw, max_chars=None)
         if text is None:
             return False
         extra: dict[str, object] | None = None
         if table == "credentials":
             # Hash and length over the full value (``clean`` cuts display text to 2,048 chars).
             record = credential_record(
-                clean(raw, max_chars=None) or text,
+                text,
                 sha256=_sibling(details, field, "sha256"),
                 length=_sibling(details, field, "length"),
             )
@@ -309,7 +309,7 @@ class DerivedCollector:
             if not normalized:
                 return False
             key = normalized
-            shown = normalized if table == "urls" else text
+            shown = (normalized if table == "urls" else text)[:MAX_VALUE_CHARS]
         state = self.tables[table]
         entry = state.entries.get(key)
         if entry is None:
@@ -505,12 +505,14 @@ def collect_row(
     moment: dt.datetime | None = None
     timed = False
     row_hit = False
+    seen: set[tuple[str, str]] = set()
     for column in plan.columns:
         if column.when and not _matches(details, column):
             continue
         hit = read_column(details, column.candidates)
-        if hit is None:
+        if hit is None or (column.semantic, hit[1]) in seen:
             continue
+        seen.add((column.semantic, hit[1]))
         if not column.table:
             if untabled is not None:
                 untabled[column.semantic] = untabled.get(column.semantic, 0) + 1
@@ -518,6 +520,8 @@ def collect_row(
         if not timed:
             moment, timed = _row_time(details, plan, artifact_type), True
         for item in iter_items(hit[0], column.semantic):
+            if hit[1] == "participants" and item in (details.get("sender"), details.get("recipient")):
+                continue
             if collector.add(
                 column.table,
                 column.semantic,
@@ -525,7 +529,7 @@ def collect_row(
                 kind=kind,
                 family=plan.family,
                 record_index=record_index,
-                field=column.key,
+                field=hit[1],
                 artifact_type=artifact_type,
                 moment=moment,
                 details=details,
@@ -587,6 +591,11 @@ def run_derived(
         failed = False
         try:
             for index, row in source.rows():
+                if row is None:
+                    failed = True
+                    error = errors.setdefault(f"source:{source.kind}", {"count": 0, "message": f"읽기 실패: 행 {index}"})
+                    error["count"] = int(error["count"]) + 1
+                    continue
                 count += 1
                 reached = max(reached, index + 1)
                 if count % CANCEL_CHECK_EVERY == 0:

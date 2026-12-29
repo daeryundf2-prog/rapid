@@ -15,6 +15,7 @@ from rapidtriage.core.artifact_export import (
 from rapidtriage.core.evidence_display import EvidenceDisplay
 from rapidtriage.core.extraction_failures.deleted_listing import (
     SOURCE_MFT,
+    deleted_log_path,
     write_deleted_log,
 )
 from rapidtriage.core.extraction_failures.existing_listing import (
@@ -88,6 +89,23 @@ def test_a_windows_volume_read_on_linux_has_windows_paths(tmp_path: Path) -> Non
     assert display.show("/srv/run/_disk_image/filesystem/Users/a.txt") == r"kim.dd › \Users\a.txt"
 
 
+def test_only_extraction_roots_treat_the_sweep_folder_as_deleted(tmp_path: Path) -> None:
+    summary, root = image_run(tmp_path)
+    image = EvidenceDisplay.for_run(summary)
+    plain = EvidenceDisplay.for_run({"root": str(root)})
+    for n in range(10):
+        path = str(root / f"_deleted_mft/{n}-plan.txt")
+        assert plain.name(path) == f"{n}-plan.txt"
+        assert not plain.locate(path).recovered
+        assert image.locate(path).recovered
+    for name in ("a.doc", "B.doc", "3.txt", "other/1-x", "photos/a.jpg"):
+        assert not plain.locate(str(root / name)).recovered
+    path = str(root / "_deleted_mft/99-x.txt")
+    assert image.locate(path).recovered
+    assert not plain.locate(path).recovered
+    assert plain.name(path) == "99-x.txt"
+
+
 def test_folder_evidence_and_paths_outside_it() -> None:
     display = EvidenceDisplay.for_run({"root": r"D:\수집\PC01", "output_dir": r"E:\out"})
     assert display.show(r"d:\수집\pc01\Users\a.txt") == r"PC01 › \Users\a.txt"
@@ -107,8 +125,40 @@ def test_a_moved_run_shows_the_recorded_and_the_present_path_alike(tmp_path: Pat
     moved = {**summary, "root": source["analysis_root"], "recorded_output_dir": recorded, "source": source}
     display = EvidenceDisplay.for_run(moved)
     assert display.show(recorded + r"\_disk_image\filesystem\_deleted_mft\31-a_b.txt") == r"kim.dd › \Users\kim\a?b.txt"
-    # WHY: provenance: the run was made on Windows, so its evidence keeps Windows paths on every system.
-    assert display.show(str(root / "_deleted_mft" / "31-a_b.txt")) == r"kim.dd › \Users\kim\a?b.txt"
+    # WHY: a run recorded on Windows keeps Windows-style evidence paths wherever it is opened (0450c9cf4).
+    assert display.show(f"{root.as_posix()}/_deleted_mft/31-a_b.txt") == r"kim.dd › \Users\kim\a?b.txt"
+
+
+@pytest.mark.parametrize("damaged", [False, True])
+def test_readable_recovery_paths_on_both_sides_of_a_damaged_line(tmp_path: Path, damaged: bool) -> None:
+    summary, root = image_run(tmp_path)
+    log = deleted_log_path(root.parent)
+    lines = [json.dumps({"output_path": f"_deleted_mft/{n}-x", "source_path": f"folder/{n}/x"}).encode() for n in range(6)]
+    if damaged:
+        lines.insert(2, b"{")
+    log.write_bytes(b"\n".join(lines))
+    view = EvidenceDisplay.for_run(summary).console_view()
+    assert view["roots"] == [str(root)]
+    assert view["recovered"] == {f"folder/{n}/": [f"{n}-x"] for n in range(6)}
+    folder = "삭제 전 위치 확인 불가, 복구 기록 일부 손상" if damaged else "삭제 전 위치 기록 없음"
+    assert EvidenceDisplay.for_run(summary).show(str(root / "_deleted_mft/99-y")).replace("\\", "/") == f"kim.dd › /({folder})/y"
+    if damaged:
+        assert view["recovery_log_issues"] == {log.name: [3]}
+
+
+def test_damaged_log_values_do_not_invent_paths_or_hide_following_records(tmp_path: Path) -> None:
+    summary, root = image_run(tmp_path)
+    log = deleted_log_path(root.parent)
+    damaged = [
+        b'{"output_path":"_deleted_mft/1-x","source_path":["wrong"]}',
+        b"[" * 2000 + b"]" * 2000,
+        b"\xff",
+    ]
+    lines = [json.dumps({"output_path": f"_deleted_mft/{n}-x", "source_path": f"folder/{n}/x"}).encode() for n in range(10)]
+    log.write_bytes(b"\n".join(lines[:5] + damaged + lines[5:]))
+    view = EvidenceDisplay.for_run(summary).console_view()
+    assert view["recovered"] == {f"folder/{n}/": [f"{n}-x"] for n in range(10)}
+    assert view["recovery_log_issues"] == {log.name: [6, 7, 8]}
 
 
 def test_the_console_view_names_every_recovered_copy_once(tmp_path: Path) -> None:

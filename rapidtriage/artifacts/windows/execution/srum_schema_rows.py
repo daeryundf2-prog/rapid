@@ -132,8 +132,8 @@ def build_srum_schema_row_record(
     table_name = str(entry.get("table_name") or "")
     record_offset = int(entry.get("record_file_offset") or 0)
     identity = srum_schema_row_identities(row, entry.get("id_map"))
-    app_identity = identity["app_identity"]
-    user_sid = identity["user_sid"]
+    app_identity = str(identity["app_identity"])
+    user_sid = str(identity["user_sid"])
     timestamp = srum_timestamp_utc(row.get("TimeStamp") or row.get("Timestamp"))
     # A record whose structure could not be decoded is still emitted at its
     # offset (counted, never dropped) but carries no decoded values; a row of
@@ -319,6 +319,8 @@ def srum_schema_row_user_sid(row: Mapping[str, object]) -> str:
     blob = row.get("IdBlob")
     if not srum_id_map_row_is_user_sid(row) or not isinstance(blob, (bytes, bytearray)):
         return ""
+    if len(blob) < 12 or blob[0] != 1 or not 1 <= blob[1] <= 15 or len(blob) != 8 + blob[1] * 4:
+        return ""
     return decode_sid(bytes(blob))
 
 
@@ -335,12 +337,15 @@ def srum_schema_row_identity(row: Mapping[str, object]) -> str:
     if isinstance(row.get("AppId"), str):
         return str(row["AppId"])
     text = srum_id_blob_text(row)
+    if "\\" in text or "/" in text.split("!", 1)[0]:
+        if not text.startswith("!"):
+            return text
     # SruDbIdMapTable IdBlob values are "!"-separated: identity, install
     # timestamp, and context tokens; the leading segment is the app/user path.
     return next((part for part in text.split("!") if part.strip()), text.strip())
 
 
-def srum_schema_row_identities(row: Mapping[str, object], id_map: object) -> dict[str, str]:
+def srum_schema_row_identities(row: Mapping[str, object], id_map: object) -> dict[str, object]:
     """Application and user of a row: from its own IdBlob, or through the AppId/UserId numbers of a usage row.
 
     ``app_id_status``/``user_id_status`` say what the number led to; an unresolved number is never the identity.
@@ -352,7 +357,22 @@ def srum_schema_row_identities(row: Mapping[str, object], id_map: object) -> dic
     user = entries.get(row.get("UserId"))
     if isinstance(row.get("AppId"), str):
         app = row
-    identities = {
+    if app and app.get("deleted"):
+        app = None
+    if user and user.get("deleted"):
+        user = None
+    candidates: dict[str, list[str]] = {}
+    for column, entry in (("AppId", app), ("UserId", user)):
+        texts: dict[str, Mapping[str, object]] = {}
+        for item in (entry or {}).get("candidates", ()):
+            texts.setdefault((srum_id_blob_text(item) or srum_schema_row_user_sid(item)).casefold(), item)
+        if len(texts) > 1:
+            candidates[column] = sorted(srum_id_blob_text(item) or srum_schema_row_user_sid(item) for item in texts.values())
+        elif texts and column == "AppId":
+            app = next(iter(texts.values()))
+        elif texts:
+            user = next(iter(texts.values()))
+    identities: dict[str, object] = {
         "app_identity": srum_schema_row_identity(app or {}),
         "app_id_text": srum_id_blob_text(app or {}),
         "user_sid": srum_schema_row_user_sid(user or {}),
@@ -362,12 +382,20 @@ def srum_schema_row_identities(row: Mapping[str, object], id_map: object) -> dic
             status = "not-present"
         elif entry is None:
             status = "not-in-id-map"
+        elif column in candidates:
+            status = "conflict"
+            identities["app_id_candidates" if column == "AppId" else "user_id_candidates"] = candidates[column]
         else:
             status = "resolved" if value else "id-map-entry-without-value"
+            if "\ufffd" in str(value):
+                status = "damaged-id-map-entry"
         identities["app_id_status" if column == "AppId" else "user_id_status"] = status
     return identities
 
 
 def srum_timestamp_utc(value: object) -> str:
-    """SRUM TimeStamp (OLE Automation date, UTC) with its offset; empty when the column holds no date."""
-    return f"{value}+00:00" if isinstance(value, str) and value else ""
+    """SRUM TimeStamp (OLE Automation date, UTC) with its offset; empty when the column holds no date.
+
+    WHY: OLE date 0.0 (1899-12-30) is the "no date" value, and SRUM has no records before 1900: such a stored value
+    stays in ``row_fields`` and is no record time."""
+    return f"{value}+00:00" if isinstance(value, str) and value >= "1900-01-01" else ""

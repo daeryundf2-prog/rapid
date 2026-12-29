@@ -8,11 +8,12 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ...core import mediascan_engine
-from ...core.collector_errors import REASON_CUT
+from ...core.collector_errors import REASON_CORRUPT, REASON_CUT
 from ...core.files.recorded_times import file_modified
 from ...core.hash_cache import compute_hashes_cached
 from ...core.image_io import IMAGE_MAX_SOURCE_BYTES
 from ...core.models import ArtifactRecord
+from ...core.no_content import EMPTY_FILE_STATUS
 from ...core.submission import compute_hashes
 from .._coverage import is_deleted_copy
 from .._shared import mapping_field, open_zone_labels
@@ -146,6 +147,11 @@ def build_media_av_record(
         ],
     }
     details.update(media_container_timestamp_fields(container_profile))
+    if container_profile.get("parse_status") == "zero-filled":
+        details.update(
+            parser_error=True, error_type="media-file-blank", reason=REASON_CORRUPT,
+            error="파일 앞부분이 모두 0이라 읽지 못했습니다(내용을 꺼내지 못한 사본일 수 있음).",
+        )
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type=f"media-{media_kind}",
@@ -217,7 +223,7 @@ def _undecoded_image_fields(
         "decode_status": decode_status,
         "decode_reason": decode_reason,
         "parser_confidence": 0.35 if decode_status not in METADATA_ONLY_DECODE_STATUSES else 0.6,
-        "ocr_candidate": True,
+        "ocr_candidate": decode_status != EMPTY_FILE_STATUS,
         "note": decode_reason,
     }
     if decode_error:
@@ -237,6 +243,9 @@ def _undecoded_image_fields(
     damaged = decode_status in PIXELS_NOT_READ_STATUSES and bool(structure_problem(structure))
     metadata_only = decode_status in METADATA_ONLY_DECODE_STATUSES and not damaged
     fields["coverage_status"] = "container-metadata-only" if metadata_only else "unreadable-image-content"
+    # WHY: evidence of another kind under a picture's name was read and is a signature mismatch, not a damaged picture.
+    if decode_status == EMPTY_FILE_STATUS:
+        fields["coverage_status"] = EMPTY_FILE_STATUS
     return "media-image" if metadata_only else "media-image-unreadable", fields
 
 
@@ -289,11 +298,11 @@ def _is_markup(path: Path) -> bool:
     return re.match(rb"</?[A-Za-z!?]", head.lstrip(b"\xef\xbb\xbf \t\r\n")) is not None
 
 
-def _damaged_picture_fields(path: Path, details: Mapping[str, object]) -> dict[str, object]:
+def _damaged_picture_fields(path: Path, details: Mapping[str, object], *, broken_header: bool) -> dict[str, object]:
     """What names a picture that cannot be shown in the notes of the step; nothing for the copy of a deleted one.
 
     WHY: format: a placeholder of a few bytes and the ``._`` file that macOS writes beside a file (AppleDouble) are no pictures."""
-    if int(str(details["source_size"])) < _SMALLEST_PICTURE_BYTES or path.name.startswith("._") or is_deleted_copy(path):
+    if (int(str(details["source_size"])) < _SMALLEST_PICTURE_BYTES and not broken_header) or path.name.startswith("._") or is_deleted_copy(path):
         return {}
     if details.get("decode_status") == "content-not-image" and _is_markup(path):
         return {}
@@ -379,7 +388,8 @@ def build_image_record(
         )
         details.update(undecoded)
         if artifact_type == "media-image-unreadable":
-            details.update(_damaged_picture_fields(path, details))
+            broken = content_format in DECODABLE_IMAGE_FORMATS and not header_size and not header.get("width") and bool(decode_error)
+            details.update(_damaged_picture_fields(path, details, broken_header=broken))
     else:
         details.update(_decoded_image_fields(image, decoder))
         details.update(_stored_tiff_size(structure, details))

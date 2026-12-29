@@ -91,12 +91,20 @@ class AuthLogTests(LinuxTests):
         [event] = extract_artifact_events({"kind": "linux-system", "artifacts": [artifact]}, self.root)
         self.assertEqual(event["timestamp"], "2024-03-31T16:02:03.250000+00:00")
 
+    def test_utc_overflow_preserves_the_auth_event_and_following_lines(self) -> None:
+        stamps = ["0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-03:00", "2024-05-01T09:00:00+09:00"]
+        self.write("var/log/auth.log", "".join(f"{stamp} host CROND[7]: (test) CMD (sample)\n" for stamp in stamps))
+        rows = self.records("linux-auth-log-event")
+        self.assertEqual([row["timestamp_hint"] for row in rows], stamps)
+        self.assertEqual([row["timestamp"] for row in rows], ["", "", "2024-05-01T00:00:00+00:00"])
+
     def test_a_year_change_inside_a_log_is_told(self) -> None:
-        """RFC 3164: the time has no year; December before January belongs to the year before."""
+        """RFC 3164: the time has no year; December before January belongs to the year before. A Dec 31 line written
+        late after a Jan 1 line is of the old year, not a second year change."""
         login = "host sshd[7]: Accepted password for kim from 192.0.2.7 port 50000 ssh2"
         self.write("var/log/auth.log", "".join(f"{day} 10:00:00 {login}\n" for day in ("Nov 30", "Dec 31", "Jan  1", "Dec 31", "Jan  2")))
         rows = self.records("linux-auth-log-event")
-        self.assertEqual([row["years_before_last_line"] for row in rows], [2, 2, 1, 1, 0])
+        self.assertEqual([row["years_before_last_line"] for row in rows], [1, 1, 0, 1, 0])
         self.assertEqual({row["timestamp"] for row in rows}, {""})
 
     def test_rotated_and_cut_logs(self) -> None:
@@ -109,14 +117,14 @@ class AuthLogTests(LinuxTests):
         with mock.patch.object(linux, "MAX_LOG_LINES", 3):
             records = list(LinuxSystemArtifactsProvider().collect(self.root))
         users = [record.details["user"] for record in records if record.artifact_type == "linux-auth-log-event"]
-        self.assertEqual(users[:4], ["u0", "u1", "u2", "old"])
+        self.assertEqual(users[:4], ["u1", "u2", "u3", "old"])
         self.assertNotIn("no", users)
         errors = {Path(record.path).name: record.details for record in records if record.artifact_type == "collection-error"}
         self.assertEqual(
             {name: details["reason"] for name, details in errors.items()},
             {"auth.log": "read-limit-reached", "auth.log.3.gz": "damaged-compression", "auth.log.4.zst": "unsupported-compression"},
         )
-        self.assertEqual(errors["auth.log"]["rows_read"], 3)
+        self.assertEqual((errors["auth.log"]["rows_read"], errors["auth.log"]["first_line_read"]), (3, 2))
 
 
 class AuditTests(unittest.TestCase):

@@ -8,12 +8,15 @@ listed for a person instead of being trusted. No autoresearcher code is copied.
 Two kinds of numbers:
 
 * **Bound fields** are the count and size lines the report generator writes from
-  the records: the rows ``| 검토 항목 수 | N건 |`` and the size row of an item, tied to
-  the manifest by the citation of the same table. Reports made before that layout
+  the records: the rows ``| 보고서 포함 항목 수 | N건 |``, the size row of an item, tied to
+  the manifest by the citation of the same table, and the size in a row of the file
+  hash list, tied by its citation or by the path and SHA-256 in an uncited legacy row.
+  Reports made before that layout
   (``- 검토 항목 수: N``, ``- 크기: N바이트`` of evidence ``5.i``) are read too.
   A bound field whose number differs from its record is a mismatch: the verdict
-  is ``failed``. A record the field needs but that was not given makes the
-  verdict ``incomplete``.
+  is ``failed``. A bound field that cannot be compared (its record was not given,
+  its value is not a number, its citation is gone, or the cited item has no size)
+  makes the verdict ``incomplete``.
 * **Free numbers** are every other number in the prose (scope, conclusion,
   analyst notes, anything edited after export). Each is ``recorded`` when some
   value of the given records shows as that number at the precision written
@@ -36,19 +39,26 @@ import re
 from collections.abc import Iterator, Mapping
 from decimal import Decimal, InvalidOperation
 
+from .evidence_display import EvidenceDisplay
 from .report_evidence import size_text
+from .report_items import report_file_place
+from .report_markdown import LINE_BREAK, table_cell
 
 # WHY: the report labels are the ones report_sections.py writes from these source records; the list form is in delivered reports.
 BOUND_FIELDS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "표시한 항목 수(북마크·판정·보고서 포함)": ("case", ("summary", "bookmark_count")),
+    "북마크한 항목 수": ("case", ("summary", "bookmark_count")),
     "검토 항목 수": ("case", ("summary", "bookmark_count")),
     "검토 완료 항목 수": ("case", ("summary", "bookmark_count")),
     "보고서 포함 후보 수": ("case", ("summary", "report_item_count")),
+    "전체 제출 대상 수": ("manifest", ("summary", "report_candidate_count")),
     "보고서 포함 항목 수": ("case", ("summary", "report_item_count")),
     "해시 산출 항목 수": ("manifest", ("summary", "hashed_item_count")),
     "해시를 계산한 제출 항목 수": ("manifest", ("summary", "hashed_item_count")),
     "해시를 계산하지 못한 파일 수": ("manifest", ("summary", "unhashed_item_count")),
     "인계 증거 항목 수": ("manifest", ("summary", "hashed_item_count")),
     "해시 산출 제외 항목 수": ("manifest", ("summary", "skipped_count")),
+    "폴더 기록 항목 수(해시 없음)": ("manifest", ("summary", "folder_item_count")),
     "처리 경고 수": ("run_summary", ("processing", "warning_count")),
     "Processing warning count": ("run_summary", ("processing", "warning_count")),
 }
@@ -56,9 +66,14 @@ _BOUND_LINE = re.compile(r"^\s*-\s*(?P<label>[^:]+?)\s*:\s*(?P<value>-?[\d,]+(?:
 _EVIDENCE_HEADING = re.compile(r"^###\s+5\.(?P<index>\d+)\.\s")
 _SIZE_LINE = re.compile(r"^\s*-\s*크기\s*:\s*(?P<value>[\d,]+)\s*(?:바이트|bytes)\s*$")
 
-_BOUND_ROW = re.compile(r"^\|\s*(?P<label>[^|]+?)\s*\|\s*(?P<value>-?[\d,]+(?:\.\d+)?)건?\s*\|$")
-_SIZE_ROW = re.compile(r"^\|\s*크기\s*\|\s*(?P<text>(?:[\d.,]+ [KMGT]B \()?(?P<value>[\d,]+)바이트\)?)\s*\|$")
-_CITATION_ROW = re.compile(r"^\|\s*인용 번호\s*\|\s*`(?P<citation>[^`]+)`\s*\|$")
+_BOUND_ROW = re.compile(r"^\|\s*(?P<label>[^|]+?)\s*\|\s*(?P<value>[^|]*?)\s*\|\s*$")
+_COUNT = re.compile(r"(?P<value>-?[\d,]+(?:\.\d+)?)\s*건?")
+_ITEM_HEADING = re.compile(r"^#{3,4}\s+\d+\.\d+\s")
+_SIZE_ROW = re.compile(r"^\|\s*크기\s*\|\s*(?P<text>[^|]*?)\s*\|\s*$")
+_SIZE = re.compile(r"(?:[\d.,]+\s*[KMGT]B\s*\(\s*)?(?P<value>[\d,]+)\s*바이트\s*\)?")
+_CITATION_ROW = re.compile(r"^\|\s*인용 번호\s*\|\s*`(?P<citation>[^`]+)`\s*\|\s*$")
+_HASH_ROW = re.compile(r"^\|\s*\d+\.\d+\s*\|(?P<cell>.*)\|\s*$")
+_HASH_ROW_CITATION = re.compile(r"인용 번호 `(?P<citation>[^`]+)`\s*$")
 _NO_CLAIMS = re.compile(r"^(?:<!--|\[img-\d+\]:)")
 
 _CODE_SPAN = re.compile(r"(`+).*?\1")
@@ -83,6 +98,12 @@ _NUMBER = re.compile(
     r"\s*(?P<unit>%|퍼센트|개|건|명|회|장|대|일|시간|분|초|바이트|bytes?\b|[KMGT]i?B\b|ms\b|s\b)?"
 )
 _SECONDS_KEYS = ("_ms",)
+_PROBLEMS = {
+    "no-record": "needs {record}, which was not given",
+    "unreadable": "has a value that is not a number: {reported}",
+    "no-citation": "has no citation, so its record is unknown",
+    "no-item": "cites an item without a recorded size",
+}
 
 
 def check_report_numbers(markdown: str, records: Mapping[str, object]) -> dict[str, object]:
@@ -102,45 +123,80 @@ def check_report_numbers(markdown: str, records: Mapping[str, object]) -> dict[s
     bound: list[dict[str, object]] = result["bound"]  # type: ignore[assignment]
     # WHY: the report format breaks lines only at CR, LF and CRLF (case_report.py), so U+2028 in an evidence name is no new line.
     lines = [line.rstrip("\n") for line in io.StringIO(markdown, newline=None)]
+    legacy_paths: dict[tuple[str, str], str | None] | None = None
     bound_lines: set[int] = set()
     evidence_index: int | None = None
-    open_size: tuple[int, re.Match[str]] | None = None
+    in_item = False
+    open_size: tuple[int, str] | None = None
+
+    def close_item() -> None:
+        # WHY: only the citation row names the evidence item in the manifest; an item table that lost it cannot vouch for its size.
+        if open_size is not None:
+            bound.append(_item_size_entry(*open_size, None, records))
+            bound_lines.add(open_size[0])
+
     for number, line in enumerate(lines, start=1):
         heading = _EVIDENCE_HEADING.match(line)
+        if line.startswith("#"):
+            close_item()
+            evidence_index = open_size = None
+            in_item = bool(_ITEM_HEADING.match(line))
         if heading:
             evidence_index = int(heading["index"])
             continue
-        if line.startswith("#"):
-            evidence_index = open_size = None
         size_row, citation = _SIZE_ROW.match(line), _CITATION_ROW.match(line)
-        if size_row:
-            open_size = (number, size_row)
+        if size_row and in_item:
+            open_size = (number, size_row["text"])
+            continue
+        hash_row = _HASH_ROW.match(line)
+        if hash_row:
+            # WHY: an evidence path in a code span can hold any text, also a line break and a size.
+            parts = _CODE_SPAN.sub("", hash_row["cell"]).split(LINE_BREAK)
+            size_part = next((part.strip() for part in parts if _SIZE.fullmatch(part.strip())), None)
+            cited = _HASH_ROW_CITATION.search(hash_row["cell"])
+            if size_part:
+                item_id = cited["citation"] if cited else None
+                if not cited and not any(part.strip().startswith("인용 번호") for part in parts):
+                    if legacy_paths is None:
+                        legacy_paths = _legacy_paths(records)
+                    cell = hash_row["cell"].strip()
+                    digest = re.search(r"<br>SHA-256 `([a-fA-F0-9]{64})`(?=<br>|$)", cell)
+                    if digest:
+                        path = cell.partition(LINE_BREAK)[0]
+                        item_id = legacy_paths.get((path, digest[1].lower()))
+                bound.append(_item_size_entry(number, size_part, item_id, records))
             continue
         if citation and open_size is not None:
-            bound.append(_item_size_entry(*open_size, citation["citation"], records))
-            bound_lines.add(open_size[0])
+            if _states_file_size(_cited_item(records, citation["citation"])[1]):
+                bound.append(_item_size_entry(*open_size, citation["citation"], records))
+                bound_lines.add(open_size[0])
             open_size = None
             continue
         size = _SIZE_LINE.match(line)
         if size and evidence_index is not None:
             path = ("items", str(evidence_index - 1), "evidence", "size")
-            bound.append(_bound_entry(number, f"크기 (5.{evidence_index})", size["value"], "manifest", path, records))
+            bound.append(_size_entry(_bound_entry(number, f"크기 (5.{evidence_index})", size["value"], "manifest", path, records)))
             bound_lines.add(number)
             continue
         field = _BOUND_LINE.match(line) or _BOUND_ROW.match(line)
         if field and field["label"] in BOUND_FIELDS:
             name, path = BOUND_FIELDS[field["label"]]
-            bound.append(_bound_entry(number, field["label"], field["value"], name, path, records))
+            count = _COUNT.fullmatch(field["value"])
+            entry = _bound_entry(number, field["label"], count["value"] if count else field["value"], name, path, records)
+            if not count:
+                entry["status"] = "unreadable"
+            bound.append(entry)
             bound_lines.add(number)
+    close_item()
     for entry in bound:
         if entry["status"] == "mismatch":
             result["mismatches"].append(  # type: ignore[union-attr]
                 f"line {entry['line']}: {entry['label']} says {entry['reported']}, "
                 f"{entry['record']} gives {entry['expected']}"
             )
-        elif entry["status"] == "no-record":
+        elif entry["status"] != "match":
             result["problems"].append(  # type: ignore[union-attr]
-                f"line {entry['line']}: {entry['label']} needs {entry['record']}, which was not given"
+                f"line {entry['line']}: {entry['label']} {_PROBLEMS[str(entry['status'])].format_map(entry)}"
             )
 
     values = list(_record_values(records))
@@ -167,15 +223,67 @@ def check_report_numbers(markdown: str, records: Mapping[str, object]) -> dict[s
     return result
 
 
-def _item_size_entry(line: int, row: re.Match[str], citation: str, records: Mapping[str, object]) -> dict[str, object]:
-    """The size row of the item cited as ``citation``; the rounded size must be the one its bytes give."""
+def _legacy_paths(records: Mapping[str, object]) -> dict[tuple[str, str], str | None]:
+    """An item of the file that an uncited 0.2.1 appendix row names by displayed path and digest; ``None``: its items differ in size."""
+    summary = records.get("run_summary")
+    display = EvidenceDisplay.for_run(summary if isinstance(summary, Mapping) else {})
     items = _descend(records.get("manifest"), ("items",))
-    index = next(
-        (index for index, item in enumerate(items if isinstance(items, list) else ()) if _descend(item, ("bookmark_id",)) == citation), len(items or ())
-    )
-    entry = _bound_entry(line, f"크기 ({citation})", row["value"], "manifest", ("items", str(index), "evidence", "size"), records)
-    if entry["status"] == "match" and row["text"] != size_text(entry["expected"]):
-        entry.update(status="mismatch", reported=row["text"], expected=size_text(entry["expected"]))
+    paths: dict[tuple[str, str], str | None] = {}
+    sizes: dict[tuple[str, str], object] = {}
+    for item in items if isinstance(items, list) else ():
+        evidence = _descend(item, ("evidence",))
+        digest = _descend(evidence, ("hashes", "sha256"))
+        if not isinstance(evidence, Mapping) or not evidence.get("path") or not digest:
+            continue
+        path = report_file_place(display, str(evidence["path"]), str(evidence.get("item_path") or ""))
+        key = table_cell(path), str(digest).lower()
+        # WHY: evidence: several marks can name one file, and one digest has one size, so any of them proves the row.
+        if sizes.setdefault(key, evidence.get("size")) != evidence.get("size"):
+            paths[key] = None
+        else:
+            paths.setdefault(key, item.get("bookmark_id"))
+    return paths
+
+
+def _item_size_entry(line: int, text: str, citation: str | None, records: Mapping[str, object]) -> dict[str, object]:
+    """The size ``text`` of the item cited as ``citation``; the rounded size must be the one its bytes give."""
+    if citation is None:
+        return {"line": line, "label": "크기", "reported": text, "record": "manifest:items", "expected": None, "status": "no-citation"}
+    index, _item = _cited_item(records, citation)
+    size = _SIZE.fullmatch(text)
+    path = ("items", str(index), "evidence", "size")
+    entry = _size_entry(_bound_entry(line, f"크기 ({citation})", size["value"] if size else text, "manifest", path, records))
+    if not size:
+        entry["status"] = "unreadable"
+    elif entry["status"] == "match" and _unspaced(text) != _unspaced(size_text(entry["expected"])):
+        entry.update(status="mismatch", reported=text, expected=size_text(entry["expected"]))
+    return entry
+
+
+def _cited_item(records: Mapping[str, object], citation: str) -> tuple[int, object]:
+    """Position and entry of the manifest item cited as ``citation``; the position behind the last one when there is none."""
+    items = _descend(records.get("manifest"), ("items",))
+    items = items if isinstance(items, list) else []
+    return next(((index, item) for index, item in enumerate(items) if _descend(item, ("bookmark_id",)) == citation), (len(items), None))
+
+
+def _states_file_size(item: object) -> bool:
+    """Whether the size row of ``item`` is the size of the file the manifest hashed.
+
+    WHY: a record states a size of its own (a download, a mail attachment), and so does a document in a ZIP; the manifest has
+    the size of the file that holds it. Such a size stays a free number."""
+    command = _descend(item, ("reference", "command"))
+    return not _descend(item, ("evidence", "item_path")) and command in (None, "", "files", "docs", "indicators", "compare")
+
+
+def _unspaced(text: str) -> str:
+    return "".join(text.split())
+
+
+def _size_entry(entry: dict[str, object]) -> dict[str, object]:
+    """A count absent from its record is printed as 0, a size is not: an item without one cannot confirm 0 bytes."""
+    if entry["status"] == "match" and entry["expected"] is None:
+        entry["status"] = "no-item"
     return entry
 
 
@@ -239,7 +347,7 @@ def _free_numbers(line: str) -> Iterator[tuple[str, str | None]]:
         yield raw, unit
 
 
-def _record_values(records: Mapping[str, object]) -> Iterator[tuple[str, float]]:
+def _record_values(records: Mapping[str, object]) -> Iterator[tuple[str, Decimal]]:
     """Every number of the records with its place; ``*_ms`` values also as seconds."""
     for name, payload in records.items():
         stack: list[tuple[str, object]] = [(name, payload)]
@@ -248,10 +356,11 @@ def _record_values(records: Mapping[str, object]) -> Iterator[tuple[str, float]]
             if isinstance(value, bool) or value is None:
                 continue
             if isinstance(value, (int, float)):
-                if math.isfinite(value):
-                    yield where, float(value)
+                if isinstance(value, int) or math.isfinite(value):
+                    exact = Decimal(value)
+                    yield where, exact
                     if where.endswith(_SECONDS_KEYS):
-                        yield where + "/1000", value / 1000
+                        yield where + "/1000", _shifted(exact, -3)
                 continue
             if isinstance(value, Mapping):
                 stack.extend((f"{where}.{key}", item) for key, item in value.items())
@@ -259,13 +368,19 @@ def _record_values(records: Mapping[str, object]) -> Iterator[tuple[str, float]]
                 stack.extend((f"{where}.{index}", item) for index, item in enumerate(value))
 
 
-def _find_record(raw: str, unit: str | None, values: list[tuple[str, float]]) -> str | None:
+def _shifted(value: Decimal, places: int) -> Decimal:
+    """``value`` times a power of ten, exact: Decimal arithmetic would round to 28 digits."""
+    sign, digits, exponent = value.as_tuple()
+    return Decimal((sign, digits, int(exponent) + places))
+
+
+def _find_record(raw: str, unit: str | None, values: list[tuple[str, Decimal]]) -> str | None:
     shown = _decimal(raw)
     if shown is None:
         return None
     places = max(0, -shown.as_tuple().exponent)  # type: ignore[operator]
     for where, value in values:
-        candidates = (value, value * 100) if unit in ("%", "퍼센트") else (value,)
+        candidates = (value, _shifted(value, 2)) if unit in ("%", "퍼센트") else (value,)
         for candidate in candidates:
             if _decimal(f"{candidate:.{places}f}") == shown:
                 return where

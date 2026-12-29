@@ -5,18 +5,21 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+import zipfile
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from unittest import mock
 
+from rapidtriage.artifacts.windows.prefetch import WindowsPrefetchProvider
 from rapidtriage.core import case
 from rapidtriage.core.artifact_profiles import hoist_constant_blocks
 from rapidtriage.core.case_db import CaseDatabase, run_search_rows
 from rapidtriage.core.case_db.audit_trail.audit_chain import build_audit_integrity_chain
 from rapidtriage.core.case_db.earlier_decisions import EVIDENCE_CHANGED
 from rapidtriage.core.case_db.helpers import SHARED_DETAILS_KEY
-from rapidtriage.core.case_db.run_locator import RunLocatorIndex
+from rapidtriage.core.case_db.run_locator import RunLocatorIndex, RunOutputRows
 from rapidtriage.core.case_db.schema import encode_artifact_data
+from rapidtriage.core.docs import run_docs_search
 from rapidtriage.core.evidence_state import (
     CHANGED_DURING_RUN,
     NO_STATE,
@@ -30,6 +33,7 @@ from rapidtriage.core.run.persist import (
 )
 from rapidtriage.core.search import run_unified_search
 from tests.test_invalid_unicode_names import DOCX, NAMES, PAIR
+from tests.test_r3_prefetch_decoding import BURST, build_pf, tool_paths, two_volumes
 
 _real_output_rows = run_search_rows._output_rows
 
@@ -75,6 +79,50 @@ class ResumeReviewLinkTests(unittest.TestCase):
         record = build_run_case_db(self.output_dir, self.outputs, root="C:/", input_fingerprint="same", **options)
         self.assertEqual(record["status"], "completed", record.get("error"))
         return record
+
+    def test_same_named_members_are_marked_by_candidate_position(self) -> None:
+        with zipfile.ZipFile(self.output_dir / "archive.zip", "w") as archive:
+            archive.writestr("memo.txt", "spring")
+            with self.assertWarns(UserWarning):
+                archive.writestr("memo.txt", "autumn")
+        docs = self.output_dir / "docs.json"
+        self.outputs["docs"] = str(docs)
+        payload = run_docs_search(self.output_dir, ["autumn"], manifest={})
+        docs.write_text(json.dumps(payload), encoding="utf-8")
+        self.persist()
+        target = self.mark("docs", "/results/0")
+        self.assertEqual(target, ("indexed_document", "2"))
+        with self.database.connect() as connection:
+            index = RunLocatorIndex(connection, self.case_id, self.outputs)
+            self.assertEqual(index.locate(*target)["locator"], "/candidates/1")
+            self.assertNotIn("results_locator", index.locate("indexed_document", "1"))
+            del payload["results"][0]["candidate_index"]
+            for both in (False, True):
+                payload["candidates"][0]["matched"] = both
+                docs.write_text(json.dumps(payload), encoding="utf-8")
+                self.assertEqual(RunOutputRows(self.outputs).exists("docs", "/results/0"), not both)
+
+    def test_legacy_document_positions_do_not_duplicate_the_import(self) -> None:
+        docs = self.output_dir / "docs.json"
+        self.outputs["docs"] = str(docs)
+        rows = [{"path": item["path"], "kind": "txt"} for item in self.files]
+        docs.write_text(json.dumps({"command": "docs", "candidates": rows}), encoding="utf-8")
+        self.persist()
+        target = self.mark("docs", "/candidates/0")
+        with self.database.connect() as connection:
+            connection.execute("UPDATE indexed_document SET candidate_locator = NULL")
+        self.assertTrue(self.persist()["reused"])
+        with self.database.connect() as connection:
+            index = RunLocatorIndex(connection, self.case_id, self.outputs)
+            self.assertEqual(index.resolve("docs", "/candidates/0"), target)
+        docs.write_text(json.dumps({"command": "docs", "candidates": rows[::-1]}), encoding="utf-8")
+        self.persist()
+        with self.database.connect() as connection:
+            index = RunLocatorIndex(connection, self.case_id, self.outputs)
+            self.assertEqual(index.resolve("docs", "/candidates/3"), target)
+        with self.database.connect() as connection:
+            count = connection.execute("SELECT COUNT(*) FROM superseded_row WHERE target_type='indexed_document'").fetchone()[0]
+            self.assertEqual(count, len(rows))
 
     def make_old_import(self) -> None:
         """The case DB as a version before import revisions wrote it."""
@@ -182,7 +230,8 @@ class ResumeReviewLinkTests(unittest.TestCase):
         self.files = [{**row, "size": 6} for row in self.files[1:]]
         self.events = [
             {"timestamp": "2023-01-01T00:00:00Z", "event_type": "login", "path": "C:/x", "summary": "new", "details": {}},
-            *({**row, "summary": f"로그온 {row['summary']}"} for row in self.events),
+            # WHY: evidence: a newer reader states the 100 ns digit that the earlier one dropped.
+            *({**row, "timestamp": str(row["timestamp"]).replace("Z", ".0000004Z"), "summary": f"로그온 {row['summary']}"} for row in self.events),
         ]
         with mock.patch("rapidtriage.core.review_carryover.resume_bookmarks.load_source_payload", lambda path: json.loads(path.read_text(encoding="utf-8"))):
             record = self.persist()
@@ -218,6 +267,139 @@ class ResumeReviewLinkTests(unittest.TestCase):
         self.assertEqual(self.persist()["review_marks"], {"linked": 1, "not_linked": []})
         self.assertEqual(self.row_of(target), self.visits[1])
 
+    def test_mobile_marks_follow_the_same_export_rows_after_time_and_category_corrections(self) -> None:
+        source = {"parser": "mobile-export", "source_hashes": {"sha256": "ab" * 32}}
+        self.visits = [
+            {"artifact_type": "mobile-message", "path": "sms.csv", "details": {
+                **source, "source_index": 0, "raw": {"text": "MINT", "sender": "A"}, "timestamp": "2025-02-01",
+            }},
+            {"artifact_type": "mobile-file", "path": "contacts.csv", "details": {
+                **source, "source_index": 1, "raw": {"mobile": "123456", "filename": ""},
+            }},
+        ]
+        self.persist()
+        targets = [self.mark("artifacts", f"/artifacts/{n}", "browser") for n in (0, 1)]
+        self.visits[0]["details"]["timestamp"] = "2025-02-01T10:00:00+00:00"
+        self.visits[1]["artifact_type"] = "mobile-contact"
+        self.visits.reverse()
+        self.assertEqual(self.persist()["review_marks"], {"linked": 2, "not_linked": []})
+        self.assertEqual([self.row_of(target) for target in targets], self.visits[::-1])
+
+    def test_a_mark_follows_a_message_whose_time_is_now_known_as_that_of_sending(self) -> None:
+        def event(kind: str, time: str) -> dict[str, object]:
+            return {
+                "timestamp": time, "event_type": f"artifact-mobile-message-{kind}", "timestamp_kind": kind, "source": "artifacts",
+                "path": "C:/sms.csv", "summary": "Artifact event: mobile-message sms.csv", "details": {},
+            }
+
+        self.events = [event("recorded-message-time", "2024-05-01T00:00:00Z"), event("recorded-message-time", "2024-05-02T00:00:00Z")]
+        self.persist()
+        targets = [self.mark("timeline", f"/events/{n}") for n in (0, 1)]
+        self.events = [event("sent", "2024-05-03T00:00:00Z"), event("sent", "2024-05-02T00:00:00Z")]
+        marks = self.persist()["review_marks"]
+        self.assertEqual((marks["linked"], len(marks["not_linked"])), (1, 1))
+        self.assertEqual(self.row_of(targets[1]), self.events[1])
+
+    def test_mobile_marks_follow_rows_moved_by_messages_found_before_them(self) -> None:
+        def message(index: int, text: str) -> dict[str, object]:
+            return {"artifact_type": "mobile-message", "path": "sms.csv", "details": {
+                "parser": "mobile-export", "source_hashes": {"sha256": "ab" * 32}, "source_index": index,
+                "raw": {"text": text, "sender": "A"}, "message_text": text,
+            }}
+
+        self.visits = [message(0, "MINT"), message(1, "TAIL")]
+        self.persist()
+        target = self.mark("artifacts", "/artifacts/1", "browser")
+        self.visits = [message(0, "MINT"), message(1, "FOUND"), message(2, "TAIL")]
+        self.assertEqual(self.persist()["review_marks"], {"linked": 1, "not_linked": []})
+        self.assertEqual(self.row_of(target), self.visits[2])
+
+    def test_mobile_marks_follow_the_same_source_cells_across_type_corrections(self) -> None:
+        cells = [
+            {number: "555", media: "clip.aac", "Type": "incoming"}
+            for number in ("Phone", "Phone Number", "Number", "Mobile Phone", "전화번호", "상대 번호")
+            for media in ("MediaPath", "Media Filename", "Media Path", "미디어 경로", "メディアパス")
+        ]
+        source = {"parser": "mobile-export", "source_hashes": {"sha256": "a" * 64}}
+        self.visits = [
+            {"artifact_type": "mobile-media", "path": "C:/calls.csv", "details": {**source, "source_format": "csv", "raw": raw}}
+            for raw in [*cells, {"Phone": "777"}]
+        ]
+        self.persist()
+        targets = [self.mark("artifacts", f"/artifacts/{i}", "browser") for i in range(len(self.visits))]
+        self.visits = [
+            {"artifact_type": "mobile-call", "path": "C:/calls.csv", "details": {**source, "phone_number": "555", "raw": raw}}
+            for raw in reversed(cells)
+        ]
+        marks = self.persist()["review_marks"]
+        self.assertEqual(marks["linked"], len(cells))
+        self.assertEqual(len(marks["not_linked"]), 1)
+        for target, expected in zip(targets[:-1], reversed(self.visits), strict=True):
+            self.assertEqual(self.row_of(target), expected)
+
+    def prefetch_rows(self, *names: str) -> list[dict[str, object]]:
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder, "Windows/Prefetch")
+            directory.mkdir(parents=True)
+            for name in names:
+                (directory / f"{name}-1A2B3C4D.pf").write_bytes(
+                    build_pf(version=30, executable=name, paths=tool_paths(name), run_times=BURST[:2], run_count=2, volumes=two_volumes())
+                )
+            rows = [row.to_dict() for row in WindowsPrefetchProvider().collect(Path(folder))]
+        rows = [row for row in rows if row["artifact_type"] == "prefetch-file"]
+        return [json.loads(json.dumps(row).replace(str(directory.resolve()), "C:/Windows/Prefetch")) for row in rows]
+
+    def test_marks_on_a_prefetch_file_follow_the_fields_a_later_parser_adds(self) -> None:
+        new = self.prefetch_rows("CMD.EXE", "ANYDESK.EXE")
+        self.visits = json.loads(json.dumps(new))
+        for row in self.visits:  # WHY: the artifact row as prefetch-inventory-v12 wrote it
+            details = row["details"]
+            details["parser_version"] = "prefetch-inventory-v12"
+            for name in ("prefetch_hash_source", "filename_prefetch_hash_hint"):
+                del details[name]
+            for item in details["referenced_files"]:
+                del item["load_order_index"]
+        self.persist()
+        targets = [self.mark("artifacts", f"/artifacts/{number}", "browser") for number in range(2)]
+        decisions = self.decisions()
+        self.visits = new[::-1]
+        self.assertEqual(self.persist()["review_marks"], {"linked": 2, "not_linked": []})
+        self.assertEqual([self.row_of(target) for target in targets], new)
+        self.assertEqual(self.decisions(), decisions)
+
+    def test_a_mark_on_a_file_row_follows_a_corrected_value_and_says_so(self) -> None:
+        def row(kind: str, path: str, **details: object) -> dict[str, object]:
+            return {"artifact_type": kind, "path": path, "details": details}
+
+        self.visits = [
+            row("registry-hive", "C:/NTUSER.DAT", status="complete", key_count=5),
+            row("browser-parse-error", "C:/NTUSER.DAT", status="complete", key_count=5),
+        ]
+        self.persist()
+        hive, other = self.mark("artifacts", "/artifacts/0", "browser"), self.mark("artifacts", "/artifacts/1", "browser")
+        self.visits = [{**item, "details": {**item["details"], "status": "incomplete"}} for item in self.visits]
+        marks = self.persist()["review_marks"]
+        self.assertEqual((marks["linked"], marks["values_changed"]), (1, [{"target_type": hive[0], "target_id": hive[1]}]))
+        self.assertEqual([item["target_id"] for item in marks["not_linked"]], [other[1]])
+        self.assertEqual([self.row_of(hive), self.row_of(other)], [self.visits[0], None])
+
+    def test_the_time_a_summary_was_written_does_not_hold_back_its_mark(self) -> None:
+        summary = {"artifact_type": "kakaotalk-macos-summary", "path": "C:/kakao", "details": {"account_count": 2}}
+        self.visits = [{**summary, "details": {"account_count": 2, "generated_at": "2026-01-01T00:00:00+00:00"}}]
+        self.persist()
+        target = self.mark("artifacts", "/artifacts/0", "browser")
+        self.visits = [summary]
+        self.assertEqual(self.persist()["review_marks"], {"linked": 1, "not_linked": []})
+        self.assertEqual(self.row_of(target), summary)
+
+    def test_a_second_file_row_of_the_same_path_is_not_guessed(self) -> None:
+        hive = {"artifact_type": "registry-hive", "path": "C:/NTUSER.DAT", "details": {"key_count": 5}}
+        self.visits = [hive]
+        self.persist()
+        target = self.mark("artifacts", "/artifacts/0", "browser")
+        self.visits = [{**hive, "details": {"key_count": number}} for number in (6, 7)]
+        self.assertEqual(self.persist()["review_marks"]["linked"], 0)
+        self.assertIsNone(self.row_of(target))
     def test_a_mark_follows_the_row_of_a_file_whose_time_was_that_of_the_copy(self) -> None:
         own, copied = "2014-12-16T12:10:26", "2014-12-16T03:10:26+00:00"
 
@@ -252,6 +434,21 @@ class ResumeReviewLinkTests(unittest.TestCase):
         self.assertEqual(record["review_marks"]["linked"], 0)
         self.assertEqual({(item["target_type"], item["target_id"]) for item in record["review_marks"]["not_linked"]}, {gone, copied})
         self.assertEqual([self.row_of(gone), self.row_of(copied)], [None, None])
+
+    def test_new_parser_does_not_carry_an_equal_table_to_different_evidence(self) -> None:
+        def tables(version: str) -> list[dict[str, object]]:
+            return [{"artifact_type": "srum-table", "path": "C:/SRUDB.dat",
+                     "details": {"table_family": family, "source_offsets": [64, 128], "parser_version": version}}
+                    for family in ("network-usage", "energy-usage", "push")]
+
+        self.visits = tables("v1")
+        self.persist()
+        targets = [self.mark("artifacts", f"/artifacts/{index}", "browser") for index in range(3)]
+        self.visits = tables("v2")[::-1]
+        marks = self.persist(evidence=EvidenceState("other"))["review_marks"]
+        self.assertEqual(marks["linked"], 0)
+        self.assertEqual([row["reason"] for row in marks["not_linked"]], [EVIDENCE_CHANGED] * 3)
+        self.assertEqual([self.row_of(target) for target in targets], [None] * 3)
 
     def test_no_verdict_or_bookmark_goes_along_without_proof_of_the_same_evidence(self) -> None:
         same = EvidenceState("unchanged")

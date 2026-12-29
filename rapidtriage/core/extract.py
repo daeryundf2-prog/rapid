@@ -4,6 +4,8 @@ import datetime as dt
 import json
 import os
 import shutil
+import stat
+import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
@@ -11,6 +13,7 @@ from ..artifacts.windows.antiforensics import file_holds_recovery_secret
 from ..artifacts.windows.system_extras import file_holds_store_secret
 from .audit import compute_sha256
 from .docs.archive_members import split_member_path
+from .failures import is_path_too_long
 from .files import (
     ALL_FILE_CATEGORIES,
     normalize_extensions,
@@ -71,6 +74,7 @@ def run_extract(
     max_extract_size_bytes: int = 0,
     max_file_count: int = 0,
     overwrite: bool = False,
+    reserved_outputs: Sequence[Path] = (),
     payload: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     if payload is None:
@@ -104,11 +108,20 @@ def run_extract(
     extracted_entries: list[dict[str, object]] = []
     skipped_entries: list[dict[str, object]] = []
     copied_bytes = 0
+    targets = _CopyTargets(output_dir, reserved_outputs)
+    copied_sources: dict[tuple[int, int], Path] = {}
     for item, source_path in selected_items:
         if split_member_path(source_path) is not None:
             skipped_entries.append({"original_path": str(source_path), "reason": "inside-archive"})
             continue
-        if not source_path.exists() or not source_path.is_file():
+        try:
+            source_stat = source_path.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            source_stat = None
+        except OSError as exc:
+            skipped_entries.append({"original_path": str(source_path), "reason": "source-unreadable", "error": str(exc)})
+            continue
+        if source_stat is None or not stat.S_ISREG(source_stat.st_mode):
             skipped_entries.append(
                 {
                     "original_path": str(source_path),
@@ -119,16 +132,27 @@ def run_extract(
 
         destination_relative = build_destination_relative_path(source_path, root)
         destination_path = output_dir / destination_relative
-        if destination_path.is_symlink() or not destination_path.resolve().is_relative_to(resolved_output_dir):
-            skipped_entries.append(
-                {
-                    "original_path": str(source_path),
-                    "reason": "destination-outside-output-dir",
-                }
-            )
+        try:
+            destination_path = targets.destination(destination_relative)
+            if destination_path.is_symlink() or not destination_path.resolve().is_relative_to(resolved_output_dir):
+                skipped_entries.append(
+                    {
+                        "original_path": str(source_path),
+                        "reason": "destination-outside-output-dir",
+                    }
+                )
+                continue
+            prior_source = None
+            if copied_sources and destination_path.is_file():
+                existing = destination_path.stat()
+                prior_source = copied_sources.get((existing.st_dev, existing.st_ino))
+            if prior_source is not None and prior_source != source_path:
+                destination_path = targets.unused(destination_path)
+            destination_relative = destination_path.relative_to(output_dir)
+            destination_path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            skipped_entries.append(_long_destination_skip(source_path, destination_path, exc))
             continue
-        destination_path.parent.mkdir(parents=True, exist_ok=True)
-        source_stat = source_path.stat()
 
         reason = ""
         if dry_run:
@@ -149,18 +173,32 @@ def run_extract(
             # wallet/credential/browser-login stores, private keys and texts holding saved passwords
             # (WinSCP INI/.reg, FileZilla <Pass>; R5 L2 + review) are never copied verbatim:
             # the manifest keeps the hash for chain of custody.
+            try:
+                digest = compute_sha256(source_path)
+            except OSError as exc:
+                skipped_entries.append({"original_path": str(source_path), "reason": "source-unreadable", "error": str(exc)})
+                continue
             skipped_entries.append(
                 {
                     "original_path": str(source_path),
                     "reason": "secret-redacted",
-                    "sha256": compute_sha256(source_path),
+                    "sha256": digest,
                     "size": source_stat.st_size,
                 }
             )
             continue
 
-        shutil.copy2(source_path, destination_path)
-        entry = _extracted_entry(item, source_path, source_stat, destination_path, destination_relative, source_command)
+        try:
+            error = _copy_source(source_path, destination_path)
+        except OSError as exc:
+            skipped_entries.append(_long_destination_skip(source_path, destination_path, exc))
+            continue
+        if error is not None:
+            skipped_entries.append({"original_path": str(source_path), "reason": "source-unreadable", "error": str(error)})
+            continue
+        copied = destination_path.stat()
+        copied_sources[copied.st_dev, copied.st_ino] = source_path
+        entry = _extracted_entry(item, source_path, source_stat, destination_path, destination_relative, source_command, copied.st_size)
         extracted_entries.append(entry)
         copied_bytes += entry["size"]
 
@@ -197,6 +235,84 @@ def run_extract(
     }
 
 
+def _long_destination_skip(source: Path, destination: Path, exc: OSError) -> dict[str, object]:
+    """The skipped entry of a copy whose path in the output folder is longer than the system allows; any other output
+    failure (full disk, no permission) still fails the extraction."""
+    if not is_path_too_long(exc):
+        raise exc
+    return {
+        "original_path": str(source),
+        "reason": "destination-path-too-long",
+        "destination_path_length": len(str(destination)),
+        "error": str(exc),
+    }
+
+
+def _copy_source(source: Path, destination: Path) -> OSError | None:
+    """Return only source read errors; an output failure must still fail the extraction."""
+    if destination.exists() and source.samefile(destination):
+        raise shutil.SameFileError(f"{source} and {destination} are the same file")
+    try:
+        reader = source.open("rb")
+    except OSError as exc:
+        return exc
+    with reader:
+        writer = tempfile.NamedTemporaryFile(dir=destination.parent, delete=False)
+        staged = Path(writer.name)
+        try:
+            with writer:
+                while True:
+                    try:
+                        block = reader.read(1024 * 1024)
+                    except OSError as exc:
+                        return exc
+                    if not block:
+                        break
+                    writer.write(block)
+            try:
+                shutil.copystat(source, staged)
+            except OSError as exc:
+                # WHY: Source metadata may become unreadable after the last byte. Output errors still prevent delivery.
+                if exc.filename == str(source):
+                    return exc
+                raise
+            staged.replace(destination)
+        finally:
+            staged.unlink(missing_ok=True)
+    return None
+
+
+class _CopyTargets:
+    """Keep metadata and copies disjoint, even when one needs the other's name as a directory."""
+
+    def __init__(self, output: Path, metadata: Sequence[Path]) -> None:
+        paths = [path.resolve() for path in metadata]
+        self.files = {str(path).casefold() for path in paths}
+        self.reserved = self.files | {str(parent).casefold() for path in paths for parent in path.parents}
+        self.directories = {Path(): output}
+
+    def destination(self, relative: Path) -> Path:
+        # WHY: Sanitizing evidence paths can make a file and folder collide. Every child must use the same renamed folder.
+        for directory in reversed(relative.parents):
+            if directory not in self.directories:
+                path = self.directories[directory.parent] / directory.name
+                if path.is_file() or str(path.resolve()).casefold() in self.files:
+                    path = self.unused(path)
+                self.directories[directory] = path
+        path = self.directories[relative.parent] / relative.name
+        if not path.is_symlink() and (path.is_dir() or str(path.resolve()).casefold() in self.reserved):
+            return self.unused(path)
+        return path
+
+    def unused(self, path: Path) -> Path:
+        number = 1
+        while True:
+            candidate = path.with_name(f"{path.stem}-{number}{path.suffix}")
+            if not os.path.lexists(candidate) and str(candidate.resolve()).casefold() not in self.reserved:
+                return candidate
+            number += 1
+
+
 def _extracted_entry(
     item: Mapping[str, object],
     source_path: Path,
@@ -204,6 +320,7 @@ def _extracted_entry(
     destination_path: Path,
     destination_relative: Path,
     source_command: str,
+    copied_size: int,
 ) -> dict[str, object]:
     """Manifest row of one copied file."""
     entry: dict[str, object] = {
@@ -213,7 +330,7 @@ def _extracted_entry(
         # WHY: this identifies the exported bytes, not a separate acquisition-time source hash.
         "sha256": compute_sha256(destination_path),
         **file_modified(source_path, source_stat).fields("modified_at"),
-        "size": destination_path.stat().st_size,
+        "size": copied_size,
     }
     if isinstance(item.get("recovery"), dict):
         entry["recovery"] = dict(item["recovery"])

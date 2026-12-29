@@ -64,7 +64,7 @@ beforeEach(() => {
   resetCommandRegistry();
   window.location.hash = "";
   useAppStore.setState({ route: { ...EMPTY_ROUTE } });
-  useAnalysisStore.setState({ runId: null, analyses: [], available: true, dialog: null });
+  useAnalysisStore.setState({ runId: null, analyses: [], dialog: null });
   announceMock.mockReset();
 });
 afterEach(() => {

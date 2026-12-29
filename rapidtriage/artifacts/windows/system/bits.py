@@ -24,10 +24,9 @@ from .sqlite_inventory import (
 )
 from .strings import (
     URL_RE,
-    WINDOWS_PATH_RE,
+    evidence_paths,
+    evidence_strings,
     extract_ascii_strings,
-    extract_utf16_strings,
-    unique_strings,
 )
 from .values import source_details, unique_preserve_order
 
@@ -63,9 +62,9 @@ def collect_bits_qmgr_artifacts(root: Path, notes: list[str] | None = None) -> I
                 yield source
                 continue
             blob, citation = source.read(), {"source_hashes": source.hashes}
-        strings = unique_strings([*extract_ascii_strings(blob), *extract_utf16_strings(blob)])
+        strings = evidence_strings(blob, truncated=stat_result.st_size > len(blob))
         all_urls = regex_candidates(strings, URL_RE)
-        all_paths = regex_candidates(strings, WINDOWS_PATH_RE)
+        all_paths = evidence_paths(strings)
         urls, paths = all_urls[:BITS_QMGR_CANDIDATE_LIMIT], all_paths[:BITS_QMGR_CANDIDATE_LIMIT]
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
@@ -180,10 +179,10 @@ def bits_qmgr_sqlite_profile(path: Path, database_copy: DatabaseCopy) -> tuple[d
                     "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name"
                 ).fetchall()
                 if safe_sqlite_identifier(str(row[0]))
-            ][:BITS_QMGR_SQLITE_TABLE_LIMIT]
+            ]
             candidates: list[dict[str, object]] = []
             table_profiles = []
-            for table_name in table_names:
+            for table_name in table_names[:BITS_QMGR_SQLITE_TABLE_LIMIT]:
                 columns = sqlite_table_columns(connection, table_name)
                 selected = bits_qmgr_candidate_columns(columns)
                 table_profiles.append(
@@ -196,17 +195,30 @@ def bits_qmgr_sqlite_profile(path: Path, database_copy: DatabaseCopy) -> tuple[d
                 )
                 if not selected:
                     continue
-                selected_clause = ", ".join(f'"{column}"' for column in selected)
-                try:
-                    rows = connection.execute(
-                        f'SELECT rowid AS "__rapid_rowid__", {selected_clause} FROM "{table_name}" LIMIT ?',
-                        (BITS_QMGR_SQLITE_ROW_LIMIT - len(candidates),),
-                    ).fetchall()
-                except sqlite3.Error:
-                    continue
-                candidates.extend(bits_qmgr_row_candidate(table_name, selected, row) for row in rows)
-                if len(candidates) >= BITS_QMGR_SQLITE_ROW_LIMIT:
+                # WHY: A declared rowid shadows the SQLite alias. WITHOUT ROWID tables have only their key.
+                names = {column.casefold() for column in columns}
+                alias = next((a for a in ("rowid", "_rowid_", "oid") if a not in names), "NULL")
+                key_info = connection.execute(f'PRAGMA table_info("{table_name}")').fetchall()
+                keys = [str(x[1]) for x in key_info if x[5] and safe_sqlite_identifier(str(x[1]))]
+                fields = list(dict.fromkeys([*selected, *keys]))
+                selected_clause = ", ".join(f'"{column}"' for column in fields)
+                for locator in (alias, "NULL"):
+                    try:
+                        rows = connection.execute(
+                            f'SELECT {locator} AS "__rapid_rowid__", {selected_clause} FROM "{table_name}" LIMIT ?',
+                            (BITS_QMGR_SQLITE_ROW_LIMIT + 1 - len(candidates),),
+                        ).fetchall()
+                    except sqlite3.Error as exc:
+                        if locator == "NULL":
+                            table_profiles[-1]["read_error"] = str(exc)
+                        continue
+                    candidates.extend(bits_qmgr_row_candidate(table_name, selected, row, keys) for row in rows)
                     break
+                if len(candidates) > BITS_QMGR_SQLITE_ROW_LIMIT:
+                    break
+            truncated = (len(candidates) > BITS_QMGR_SQLITE_ROW_LIMIT or len(table_names) > len(table_profiles)
+                         or any("read_error" in table for table in table_profiles))
+            del candidates[BITS_QMGR_SQLITE_ROW_LIMIT:]
             profile.update(
                 {
                     "opened_readonly": True,
@@ -215,7 +227,7 @@ def bits_qmgr_sqlite_profile(path: Path, database_copy: DatabaseCopy) -> tuple[d
                     "tables": table_profiles,
                     "row_candidate_count": len(candidates),
                     "row_candidates": candidates,
-                    "scan_truncated": len(candidates) >= BITS_QMGR_SQLITE_ROW_LIMIT,
+                    "scan_truncated": truncated,
                     "review_profile": {
                         "profile_version": "bits-qmgr-sqlite-review-profile-v1",
                         "review_priority": "high" if any(item.get("url_candidates") for item in candidates) else "normal",
@@ -230,35 +242,37 @@ def bits_qmgr_sqlite_profile(path: Path, database_copy: DatabaseCopy) -> tuple[d
     return profile, blob
 
 
-def bits_qmgr_row_candidate(table_name: str, selected: list[str], row: sqlite3.Row) -> dict[str, object]:
+def bits_qmgr_row_candidate(table_name: str, selected: list[str], row: sqlite3.Row, keys: Sequence[str] = ()) -> dict[str, object]:
     rowid = row["__rapid_rowid__"]
+    primary = {key: stringify_sqlite_value(row[key]) for key in keys} if rowid is None else {}
     row_values = {column: stringify_sqlite_value(row[column]) for column in selected}
-    row_text = " ".join(value for value in row_values.values() if value)
+    cells = list(row_values.values())
     url_columns = bits_column_values(row_values, ("url", "uri", "remote"))
     path_columns = bits_column_values(row_values, ("local", "path", "file"))
     row_hash = hashlib.sha256(
         json.dumps(
-            {"table": table_name, "rowid": rowid, "values": row_values},
+            {"table": table_name, "rowid": rowid, "values": row_values, **({"primary_key": primary} if primary else {})},
             ensure_ascii=False,
             sort_keys=True,
         ).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return {
         "table": table_name,
-        "rowid": int(rowid),
+        "rowid": rowid,
         "columns": selected,
         "values": row_values,
-        "url_candidates": unique_preserve_order([*url_columns, *regex_candidates([row_text], URL_RE)])[:10],
-        "path_candidates": unique_preserve_order([*path_columns, *regex_candidates([row_text], WINDOWS_PATH_RE)])[:10],
+        "url_candidates": unique_preserve_order([*url_columns, *regex_candidates(cells, URL_RE)])[:10],
+        "path_candidates": unique_preserve_order([*path_columns, *evidence_paths(cells)])[:10],
         "owner_candidates": bits_column_values(row_values, ("owner", "user", "account", "sid")),
-        "state_candidates": bits_column_values(row_values, ("state", "status", "priority", "type")),
-        "job_id_candidates": bits_column_values(row_values, ("job", "id", "name", "display")),
+        "state_candidates": bits_column_values(row_values, ("state", "status")),
+        "job_id_candidates": bits_column_values(row_values, ("jobid", "job_id", "jobguid")),
         "row_hash": row_hash,
-        "citation_text": f"SQLite table {table_name} rowid {rowid}",
+        "citation_text": f"SQLite table {table_name} rowid {rowid}" if rowid is not None else f"SQLite table {table_name} key {primary}",
         "source_locator": {
             "locator_type": "sqlite-table-row",
             "table": table_name,
-            "rowid": int(rowid),
+            "rowid": rowid,
+            **({"primary_key": primary} if primary else {}),
             "columns": selected,
         },
     }
@@ -311,7 +325,7 @@ def stringify_sqlite_value(value: object) -> str:
         return ""
     if isinstance(value, bytes):
         return " ".join(extract_ascii_strings(value)[:5])[:500]
-    return " ".join(str(value).split())[:500]
+    return str(value)
 
 
 def bits_qmgr_risk_flags(

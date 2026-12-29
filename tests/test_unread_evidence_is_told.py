@@ -15,6 +15,7 @@ from rapidtriage.api.app.dashboard import _normalize_partitions
 from rapidtriage.api.app.unanalyzed import build_unanalyzed_summary
 from rapidtriage.core import audit
 from rapidtriage.core.case import load_source_payload
+from rapidtriage.core.disk_image import extraction as disk_image_extraction
 from rapidtriage.core.docs import document_search
 from rapidtriage.core.e01 import segments
 from rapidtriage.core.e01.damage_warnings import read_error_notes
@@ -62,7 +63,7 @@ class UnreadEvidenceTests(unittest.TestCase):
         read = document_search.extract_document_text
 
         def refused(path: Path, *args: object, **named: object) -> object:
-            if path.name == "나.txt":
+            if Path(path).name == "나.txt":
                 raise PermissionError(13, "denied", str(path))
             return read(path, *args, **named)
 
@@ -268,7 +269,7 @@ class UnreadImageTests(unittest.TestCase):
 
     def test_the_run_is_partial_and_says_what_is_missing(self) -> None:
         at = self.fat_image() + 6000
-        with patch.object(RawMediaHandle, "_open", lambda _self, part, buffering=-1: _Failing(part, range(at, at + 100), buffering)), patch.object(segments, "compute_sha256", side_effect=OSError(5, "cannot be read")):
+        with patch.object(RawMediaHandle, "_open", lambda _self, part, buffering=-1: _Failing(part, range(at, at + 100), buffering)), patch.object(segments, "compute_sha256", side_effect=OSError(5, "cannot be read")), patch.object(disk_image_extraction, "missing_raw_image_tools", return_value=["mmls"]):
             summary = run_triage_mode(self.image, mode="seizure", output_dir=self.base / "out", memory_residue=False)
         self.assertEqual(summary["plan"]["outcome"], "partial")
         self.assertIn("파일 1개는 결과에 없거나", json.dumps(summary["disclosures"], ensure_ascii=False))

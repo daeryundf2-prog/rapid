@@ -34,6 +34,7 @@ from .deliverable_files import (
 from .report_run_record import RUN_AUDIT_NAME, mapping, rows
 from .run.persist import CASE_DB_FILE_NAME
 from .run.progress import RUN_PROGRESS_FILE_NAME
+from .search_index.schema import INDEX_FILE_NAME
 from .source_paths import recorded_path
 
 BUNDLE_MANIFEST_NAME = "rapidtriage-bundle-manifest.json"
@@ -42,6 +43,9 @@ COURT_INDEX_NAME = "rapidtriage-court-exhibit-index.json"
 READINESS_NAME = "rapidtriage-submission-readiness.json"
 EXPORTS_NAME = CASE_REPORT_EXPORTS["manifest"]
 CASE_DB_NAMES = frozenset({CASE_DB_FILE_NAME, f"{CASE_DB_FILE_NAME}-wal", f"{CASE_DB_FILE_NAME}-shm"})
+_INDEX_FILES = re.compile(rf"{re.escape(INDEX_FILE_NAME)}(?:-wal|-shm)?")
+_HISTORY_FILES = re.compile(r"search/history\.sqlite(?:-wal|-shm|-journal)?")
+_ANALYSIS_FILE = re.compile(r"analyses/[A-Za-z0-9_-]{1,64}/.+")
 MAX_RECORD_BYTES = 512 * 1024**2
 MAX_ZIP_RECORD_BYTES = 128 * 1024**2
 MAX_SIDECAR_BYTES = 4096
@@ -312,7 +316,7 @@ def _verify_folder(target: Path) -> tuple[str, _Verification]:
     if files.size(RUN_AUDIT_NAME) is not None:
         _read_run_folder(check)
         check.compare(extras=True)
-        check.items = [_case_db_item(item) for item in check.items]
+        check.items = [_later_work_item(item) for item in check.items]
         if any(item.status in ("extra", "changed") for item in check.items):
             check.notes.append(
                 "처리 작업이 끝난 뒤 분석이나 내보내기를 하면 새 파일이 생깁니다. "
@@ -339,8 +343,15 @@ def _verify_folder(target: Path) -> tuple[str, _Verification]:
     return "bundle-folder", check
 
 
-def _case_db_item(item: VerifyItem) -> VerifyItem:
-    """The case DB takes every later mark and note, so its hash from the end of the run proves no damage."""
+def _later_work_item(item: VerifyItem) -> VerifyItem:
+    """What the console itself writes after the run: the case DB, the search index and the analyses. No hash of the run covers them,
+    which says nothing of damage."""
+    if item.status == "extra" and _INDEX_FILES.fullmatch(item.name):
+        return VerifyItem(item.name, "unverified", "처리가 끝난 뒤 콘솔이 검색하려고 만드는 색인이라 감사 기록에 해시가 없습니다. 증거에서 다시 만들 수 있습니다")
+    if item.status == "extra" and _HISTORY_FILES.fullmatch(item.name):
+        return VerifyItem(item.name, "unverified", "콘솔에서 검색한 기록이라 검색할 때마다 바뀌고 감사 기록에 해시가 없습니다")
+    if item.status == "extra" and _ANALYSIS_FILE.fullmatch(item.name):
+        return VerifyItem(item.name, "unverified", "처리가 끝난 뒤 콘솔에서 실행한 분석의 결과라 감사 기록에 해시가 없습니다")
     if item.name not in CASE_DB_NAMES or item.status not in ("changed", "extra"):
         return item
     return VerifyItem(
@@ -469,11 +480,15 @@ def _read_audit(check: _Verification, name: str, prefix: str, payload: Mapping[s
     provenance = mapping(payload.get("provenance"))
     is_run = payload.get("command") == "run"
     output_dir = str(mapping(provenance.get("options")).get("output_dir") or "") if is_run else ""
+    assigned: dict[str, str] = {}
     for item in rows(mapping(payload["integrity"]).get("generated_outputs")):
         recorded = str(item.get("path") or "")
         found = _inside(recorded, output_dir) if is_run else _tail_beside(check.files, prefix, recorded)
         if found is None:
             check.add(recorded, "unverified", f"{name}에 기록됐지만 전달물의 어느 파일인지 정할 수 없음(산출물 폴더 밖 경로)")
+            continue
+        if assigned.setdefault(found, recorded) != recorded:
+            check.add(recorded, "unverified", f"{name}의 서로 다른 기록 경로가 같은 사본에 대응합니다: {found}")
             continue
         check.expect(
             prefix + found, {"sha256": item.get("sha256")}, item.get("size"),

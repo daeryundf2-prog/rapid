@@ -373,7 +373,8 @@ def apply_manifest_insertions(message: str, fields: Sequence[str]) -> str:
             return "{" + fields[index] + "}"
         return match.group(0)
 
-    return re.sub(r"%(\d+)", replace, message)
+    # WHY: a manifest insertion may carry a FormatMessage printf format ("%1!s!"); it goes with its insertion.
+    return re.sub(r"%(\d+)(?:![^!\s]{1,16}!)?", replace, message)
 
 
 def event_message_catalog_entry(
@@ -399,11 +400,6 @@ def event_message_catalog_entry(
         if not isinstance(entry, Mapping) or not entry.get("message"):
             continue
         if "catalog_provider" not in entry or entry["catalog_provider"] in keys:
-            return entry
-    wildcard = catalog.get("*") or catalog.get("any")
-    if isinstance(wildcard, Mapping):
-        entry = wildcard.get(normalized_event_id)
-        if isinstance(entry, Mapping) and entry.get("message"):
             return entry
     return None
 

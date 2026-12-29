@@ -7,6 +7,7 @@ import csv
 import io
 import itertools
 import json
+import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from functools import lru_cache
@@ -14,9 +15,11 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ...core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
+from .._export_columns import ExportFields, export_fields
+from .._export_rows import ExportRows
+from .._export_tables import csv_table
 from .._json_prefix import json_until_break
 from .._shared import (
-    CSV_EXTRA_FIELDS_KEY,
     mapping_field,
     normalize_key,
     optional_text,
@@ -30,7 +33,28 @@ from .._written_time import ZONE_UNRECORDED, DayMonthOrder, read_time
 
 CSV_HEAD_BYTES = 64 * 1024
 CSV_LINE_MAX_CHARS = 8 * 1024 * 1024
+# WHY: a .json outside an export root is no evidence until its head shows an audit schema; a multi-GB
+# app dump must not be read whole into memory just to learn that.
+JSON_HEAD_BYTES = 64 * 1024
 _normalized_key = lru_cache(maxsize=4096)(normalize_key)
+
+
+def cloud_columns(row: Mapping[str, object], kind: str = "") -> Mapping[str, object]:
+    if all(key.isascii() for key in row):
+        return row
+    fields = export_fields(row, kind)
+    if not isinstance(fields, ExportFields) or not fields.family:
+        return row
+    aliases = {
+        "mail": {"recipient": "to", "messagetext": "body", "senttime": "sentdatetime", "receivedtime": "receiveddatetime"},
+        "message": {"senttime": "createddatetime"},
+        "file": {"filesize": "size", "modified": "modifiedtime", "created": "createdtime"},
+        "account": {"accountname": "name"},
+    }
+    for source, target in aliases.get(fields.family, {}).items():
+        if source in fields:
+            fields.setdefault(target, fields[source])
+    return fields
 
 
 def parse_json_export(data: bytes) -> tuple[object | None, str, str]:
@@ -60,18 +84,28 @@ class CsvExportRows:
     ``total`` are the two counts and ``error`` says why the reading stopped early, if it did.
     """
 
-    def __init__(self, open_stream: Callable[[], AbstractContextManager[BinaryIO]], *, limit: int) -> None:
+    def __init__(self, open_stream: Callable[[], AbstractContextManager[BinaryIO]], *, limit: int, suffix: str = ".csv") -> None:
         self._open_stream = open_stream
         self._limit = limit
-        self.encoding = detect_text_encoding(open_stream)
+        self.suffix = suffix
+        self.encoding = detect_text_encoding(open_stream) if suffix == ".csv" else ""
         self.read = 0
         self.total = 0
         self.error = ""
 
+    def _rows(self, handle: BinaryIO) -> Iterator[Mapping[str, object]]:
+        if self.suffix == ".csv":
+            yield from _csv_rows(handle, self.encoding)
+            return
+        table = ExportRows(handle, self.suffix)
+        self.encoding = table.encoding
+        yield from table
+        self.error = table.error
+
     def __iter__(self) -> Iterator[Mapping[str, object]]:
         with self._open_stream() as handle:
             try:
-                for row in _csv_rows(handle, self.encoding):
+                for row in self._rows(handle):
                     self.total += 1
                     if self.read < self._limit:
                         self.read += 1
@@ -82,14 +116,16 @@ class CsvExportRows:
     def reread(self) -> Iterator[Mapping[str, object]]:
         """The rows handed out, once more and without touching the counts."""
         with self._open_stream() as handle, contextlib.suppress(csv.Error, UnicodeError):
-            yield from itertools.islice(_csv_rows(handle, self.encoding), self._limit)
+            yield from itertools.islice(self._rows(handle), self._limit)
 
 
 def _csv_rows(handle: BinaryIO, encoding: str) -> Iterator[Mapping[str, object]]:
     codec, errors = codec_and_errors(encoding)
     text = io.TextIOWrapper(handle, encoding=codec, errors=errors, newline="")
-    for row in csv.DictReader(_csv_lines(text), restkey=CSV_EXTRA_FIELDS_KEY):
-        yield {str(key): value for key, value in row.items()}
+    found: list[str] = []
+    yield from csv_table(_csv_lines(text), found, keep_joined=False)[1]
+    if found:
+        raise csv.Error("; ".join([*found[:10], *([f"{len(found) - 10:,} more"] if len(found) > 10 else [])]))
 
 
 def _csv_lines(text: io.TextIOWrapper) -> Iterator[str]:
@@ -100,16 +136,30 @@ def _csv_lines(text: io.TextIOWrapper) -> Iterator[str]:
         yield line
 
 
-def first_csv_row(path: Path) -> Mapping[str, object] | None:
-    """The first record of a CSV file, from its first 64 KiB, to tell whether it is a known export at all."""
+def csv_header(path: Path) -> Mapping[str, object] | None:
+    """The header of a CSV file, from its first 64 KiB, to tell whether it is a known export at all."""
     try:
         encoding = detect_text_encoding(lambda: path.open("rb"), head_bytes=CSV_HEAD_BYTES)
         with path.open("rb") as handle:
             head = handle.read(CSV_HEAD_BYTES)
         codec, _errors = codec_and_errors(encoding)
-        return next(_csv_rows(io.BytesIO(head.decode(codec, "ignore").encode("utf-8")), "utf-8-sig"), None)
+        return dict.fromkeys(csv_table(io.StringIO(head.decode(codec, "ignore"), newline=""), [], keep_joined=False)[0])
     except (OSError, UnicodeError, csv.Error):
         return None
+
+
+def json_export_head(path: Path, limit: int = JSON_HEAD_BYTES) -> object | None:
+    """The records in the bounded prefix of a JSON file, to tell whether it is a known export at all.
+
+    Objects the cut left open carry ``CUT_MARK`` (see :func:`whole_cloud_records`)."""
+    try:
+        encoding = detect_text_encoding(lambda: path.open("rb"), head_bytes=JSON_HEAD_BYTES)
+        with path.open("rb") as handle:
+            head = handle.read(limit)
+    except OSError:
+        return None
+    codec, _errors = codec_and_errors(encoding)
+    return json_until_break(head.decode(codec, "ignore"), [])
 
 
 def normalize_cloud_actor(value: object) -> str:
@@ -140,7 +190,7 @@ def normalize_cloud_actor(value: object) -> str:
 
 
 def sequence_value(row: Mapping[str, object], keys: Iterable[str]) -> list[object]:
-    value = first_value(row, keys)
+    value = next((item for key in keys if (item := first_value(row, (key,))) not in (None, "", [], (), {})), "")
     if isinstance(value, list):
         return value
     if isinstance(value, tuple):
@@ -218,6 +268,9 @@ def cloud_time_fields(value: object, order: DayMonthOrder | None = None, *, utc_
     text, status = order.read(raw) if order else read_time(raw)
     if not text:
         return {"timestamp": raw, "timestamp_status": status}
+    # WHY: evidence time: ISO validation through datetime keeps only microseconds. The source may distinguish events within one.
+    if fraction := re.search(r"[Tt ]\d\d:?\d\d:?\d\d[.,](\d{7,})(?:Z| ?[+-]\d\d(?::?\d\d)?)?$", raw):
+        text = re.sub(r"(?<=T\d\d:\d\d:\d\d)(?:\.\d+)?", "." + fraction[1], text, count=1)
     if not status:
         return {"timestamp": text}
     if utc_by_format and status == ZONE_UNRECORDED:
@@ -232,9 +285,14 @@ def cloud_time_fields(value: object, order: DayMonthOrder | None = None, *, utc_
 
 def e7_to_decimal(value: object) -> float | None:
     try:
-        return round(float(value) / 10_000_000, 7)
+        number = float(value)
     except (TypeError, ValueError):
         return None
+    # WHY: Takeout Records.json is known to write negative E7 values as unsigned 32-bit integers
+    # (4252147296 = -4.282°); no valid latitude/longitude E7 exceeds 1,800,000,000 in that format.
+    if number > 1_800_000_000:
+        number -= 2**32
+    return round(number / 10_000_000, 7)
 
 
 def normalize_products(value: object) -> list[str]:

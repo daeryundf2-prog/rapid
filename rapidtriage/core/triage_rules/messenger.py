@@ -9,8 +9,11 @@ import re
 import statistics
 from collections import defaultdict
 from collections.abc import Iterator
+from itertools import groupby
+from operator import itemgetter
 
 from .base import (
+    ZONE_UNDETERMINED,
     FlagContext,
     RowRef,
     RowView,
@@ -19,6 +22,7 @@ from .base import (
     as_bool,
     base_name,
     comparable,
+    count_not_compared,
     email_domain,
     evidence,
     host_matches,
@@ -32,12 +36,12 @@ from .base import (
     url_host,
     window_groups,
 )
+from .mobile import deletion_flag, state_says_deleted
 
 MESSAGES = select(types={"mobile-message", "cloud-message", "kakaotalk-message", "messenger-message", "chat-message"})
 CHAT_TRANSFERS = select(types={"chat-attachment", "chat-contact"})
 # WHY: chat evidence writes a link as "<https://host|label>", so "|" ends a URL directly after "<"; elsewhere it is part of the URL.
 _URL = re.compile(r"https?://(?:(?:(?<=<http://)|(?<=<https://))[^\s<>\"'|]+|(?<!<http://)(?<!<https://)[^\s<>\"']+)", re.IGNORECASE)
-DELETED_STATES = frozenset({"deleted", "recovered", "wal", "freelist", "free-page", "freepage", "journal", "unallocated", "carved"})
 OUTGOING = frozenset({"out", "outgoing", "sent", "send", "from_me", "1", "true", "발신"})
 
 
@@ -53,8 +57,15 @@ def conversation(row: RowView) -> str:
 
 
 def numeric_id(row: RowView) -> int | None:
-    value = row.number("message_id", "msg_id", "log_id", "row_id", "id")
-    return int(value) if value is not None else None
+    value = row.get("message_id", "msg_id", "log_id", "row_id", "id")
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    try:
+        if isinstance(value, str):
+            value = re.sub(r"\.0+$", "", value.strip())
+        return int(value)
+    except (ValueError, OverflowError):
+        return None
 
 
 def message_store(row: RowView) -> str:
@@ -97,22 +108,39 @@ class TimeRegression(Rule):
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         tolerance = float(self.param("tolerance_seconds", 60))
-        undecided = 0
+        undecided = conflicts = 0
         for rows in self.rows.values():
             last: dict[bool, tuple[int, dt.datetime]] = {}
-            before: tuple[int, dt.datetime] | None = None
-            for number, moment, ref in sorted((item for item in rows if not is_day_only(item[1])), key=lambda item: item[0]):
-                compared = [last[kind]] if (kind := is_wall_clock(moment)) in last else []
-                if before is not None and not comparable(moment, before[1]):
-                    compared.append(before)
-                    undecided += least_gap(moment, before[1]) == 0
-                for prev_id, prev_time in compared:
-                    if least_gap(moment, prev_time) < -tolerance:
+            before: list[tuple[int, dt.datetime]] = []
+            ordered = sorted((item for item in rows if not is_day_only(item[1])), key=itemgetter(0))
+            for number, copies in groupby(ordered, key=itemgetter(0)):
+                group = list(copies)
+                earlier = []
+                unordered = False
+                for _, moment, _ in group:
+                    compared = [last[kind]] if (kind := is_wall_clock(moment)) in last else []
+                    for message in before:
+                        if not comparable(moment, message[1]):
+                            compared.append(message)
+                            unordered |= least_gap(moment, message[1]) == 0
+                    earlier.append(next((message for message in compared if least_gap(moment, message[1]) < -tolerance), None))
+                undecided += unordered
+                # WHY: evidence: copies of one message may record different times: it is out of order only when each of them is.
+                if all(earlier):
+                    for (_, moment, ref), (prev_id, prev_time) in zip(group, earlier, strict=True):
                         yield ref, RuleResult(evidence(message_id=number, time=moment, previous_id=prev_id, previous_time=prev_time))
-                        break
-                before = last[kind] = (number, moment)
+                else:
+                    first = group[0][1]
+                    conflicts += any(not comparable(first, other) or abs(other - first).total_seconds() > tolerance for _, other, _ in group)
+                before = []
+                for kind in (False, True):
+                    if times := [moment for _, moment, _ in group if is_wall_clock(moment) is kind]:
+                        last[kind] = (number, min(times))
+                        before.append(last[kind])
         if undecided:
-            ctx.shared.setdefault("rule_limits", {})[self.rule_id] = {"zone_undetermined_comparisons": undecided}
+            count_not_compared(ctx, self.rule_id, key=ZONE_UNDETERMINED, count=undecided)
+        if conflicts:
+            count_not_compared(ctx, self.rule_id, key="conflicting_message_ids", count=conflicts)
 
 
 @register("messenger.server_client_skew")
@@ -170,8 +198,7 @@ class DeletedRecovered(Rule):
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         state = row.text("deleted_state", "recovery_source", "record_state", "source_state", "deletion_state").lower()
-        wal = as_bool(row.get("wal_origin", "is_deleted", "deleted")) is True
-        if state not in DELETED_STATES and not any(item in state for item in ("deleted", "wal", "free")) and not wal:
+        if not (state_says_deleted(state) or row.flag("wal_origin") or deletion_flag(row)):
             return None
         return RuleResult(evidence(state=state or "wal/deleted", message_id=row.text("message_id"), time=message_time(row)))
 

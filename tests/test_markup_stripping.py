@@ -127,6 +127,15 @@ class MailTextTests(unittest.TestCase):
             path.write_text(body.replace("<!-- hidden > note -->", ""), encoding="utf-8")
             self.assertEqual(extract_text(path, "html"), expected)
 
+    def test_a_comment_or_an_unclosed_quote_does_not_make_a_tag_of_the_text(self) -> None:
+        for body, shown in (
+            ("a <<!-- note -->b and c> d", "a <b and c> d"),
+            ('<a href="x>"text" to you</a> <i>end</i>', '"text" to you end'),
+            ("wo<b>r</b>d<!-- a > b -->s", "words"),
+        ):
+            with self.subTest(body=body):
+                self.assertEqual(" ".join(strip_html_tags(body).split()), shown)
+
     def test_damaged_mail_markup_takes_linear_time(self) -> None:
         for piece in ("<a", "<!--", "<style ", "<script>", "<style></style ", "</style>", "<!-- <style"):
             with self.subTest(piece=piece):

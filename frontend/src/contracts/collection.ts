@@ -115,7 +115,13 @@ export function hasRecordFields(fields: RecordFieldFilters | undefined): boolean
 /** Stable text form of record-field filters (cache / selection keys); "" when none. */
 export function recordFieldsKey(fields: RecordFieldFilters | undefined): string {
   return RECORD_FIELD_KEYS.filter((key) => fields?.[key]?.length)
-    .map((key) => `${key}=${[...(fields?.[key] ?? [])].sort().join(",")}`)
+    .map(
+      (key) =>
+        `${key}=${[...(fields?.[key] ?? [])]
+          .sort()
+          .map((value) => value.replace(/[%&,]/g, encodeURIComponent))
+          .join(",")}`,
+    )
     .join("&");
 }
 
@@ -183,6 +189,8 @@ export interface CollectionQuery {
     keywordPacks?: string[];
     hideKnownGood?: boolean;
     hideHashLists?: string[];
+    /** WHY: evidence times are stored in UTC. The zone a date in a `time:` condition is read in (the display zone). */
+    tz?: string;
   };
 }
 

@@ -92,6 +92,7 @@ PROVENANCE_SUBTREE_SUFFIXES: tuple[str, ...] = (
     "_locator",
     "_trusted_diffs",
     "_trusted_diff",
+    "_uplift_evidence",
 )
 PROVENANCE_LEAF_KEYS: frozenset[str] = frozenset(
     {
@@ -100,6 +101,7 @@ PROVENANCE_LEAF_KEYS: frozenset[str] = frozenset(
         "records_file",
         "output",
         "output_path",
+        "format_reference",
         "artifacts_output",
         "run_summary",
         "root",
@@ -131,7 +133,7 @@ EVIDENCE_HASH_KEYS: frozenset[str] = frozenset(
 # Matched per word of the key (``script_block_text``/``description`` contain
 # "ip" as letters, not as a word).
 IP_CONTEXT_KEY_WORDS: frozenset[str] = frozenset(
-    {"ip", "ipv4", "ipaddress", "addr", "address", "host", "hostname", "remote", "source", "destination", "dest",
+    {"ip", "ipv4", "ipv6", "ipaddress", "addr", "address", "host", "hostname", "remote", "source", "destination", "dest",
      "peer", "client", "server", "gateway", "dns", "src", "dst", "nameserver", "servers"}
 )
 _KEY_WORD_RE = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+")
@@ -143,7 +145,7 @@ def field_key_words(field_key: str) -> set[str]:
 
 
 def has_ip_context_key(field_key: str) -> bool:
-    return bool(field_key_words(field_key) & IP_CONTEXT_KEY_WORDS) or "ipaddress" in field_key.lower()
+    return field_key.lower() in IP_CONTEXT_KEY_WORDS or bool(field_key_words(field_key) & IP_CONTEXT_KEY_WORDS) or "ipaddress" in field_key.lower()
 
 
 # Bulk inventory rows with no evidence indicator content of their own

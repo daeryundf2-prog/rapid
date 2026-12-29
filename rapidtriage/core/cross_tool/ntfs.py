@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from .event_logs import evtx_timestamp_identity
 from .field_aliases import (
     MFT_FIELD_ALIASES,
     MFT_IN_USE_ALIASES,
@@ -55,6 +56,9 @@ def usn_state_replay_field_index(rows: Sequence[Mapping[str, object]]) -> dict[s
 
 
 def mft_key_variants(row: Mapping[str, object]) -> list[str]:
+    # WHY: Record format: a USN record names the $MFT record of its file; it is not that record (as in row_keys).
+    if ntfs_int_value(row, USN_FIELD_ALIASES["usn"]):
+        return []
     record_number = ntfs_int_value(row, MFT_FIELD_ALIASES["record_number"])
     file_path = mft_path_value(row, MFT_FIELD_ALIASES["file_path"])
     record_offset = ntfs_int_value(row, MFT_FIELD_ALIASES["record_offset"])
@@ -111,8 +115,12 @@ def usn_state_replay_key_variants(row: Mapping[str, object]) -> list[str]:
 def mft_normalized_fields(row: Mapping[str, object]) -> dict[str, str]:
     fields: dict[str, str] = {}
     for canonical, aliases in MFT_FIELD_ALIASES.items():
-        if canonical in {"record_number", "sequence_number", "parent_reference", "record_offset"}:
+        if canonical in {"record_number", "sequence_number", "record_offset"}:
             value = ntfs_int_value(row, aliases)
+        elif canonical == "parent_reference":
+            value = file_reference_record_number(ntfs_int_value(row, aliases))
+        elif canonical == "timestamp":
+            value = evtx_timestamp_identity(first_value(row, aliases))
         elif canonical == "file_path":
             value = mft_path_value(row, aliases)
         elif canonical == "deleted":
@@ -140,6 +148,8 @@ def usn_normalized_fields(row: Mapping[str, object]) -> dict[str, str]:
             value = normalize_ntfs_file_name(first_value(row, aliases))
         elif canonical in {"reason", "source_info", "file_attributes"}:
             value = normalize_ntfs_list(first_value(row, aliases))
+        elif canonical == "timestamp":
+            value = evtx_timestamp_identity(first_value(row, aliases))
         else:
             raw = first_value(row, aliases)
             value = normalize_field_value(raw) if raw is not None and str(raw).strip() else ""
@@ -157,12 +167,21 @@ def usn_state_replay_normalized_fields(row: Mapping[str, object]) -> dict[str, s
             value = ntfs_path_value(row, aliases)
         elif canonical == "file_name":
             value = normalize_ntfs_file_name(first_value(row, aliases))
+        elif canonical == "timestamp":
+            value = evtx_timestamp_identity(first_value(row, aliases))
         else:
             raw = first_value(row, aliases)
             value = normalize_field_value(raw) if raw is not None and str(raw).strip() else ""
         if value:
             fields[canonical] = value
     return fields
+
+
+def file_reference_record_number(value: str) -> str:
+    """Record-number part of an NTFS file reference given as a decimal number; other text unchanged."""
+    # WHY: Record format: a file reference is a 48-bit record number plus a 16-bit sequence number, and MFTECmd's
+    # ParentEntryNumber holds only the record number while RapidTriage keeps the whole 64-bit reference.
+    return str(int(value) & 0xFFFF_FFFF_FFFF) if value.isdigit() else value
 
 
 def compare_mft_fields(

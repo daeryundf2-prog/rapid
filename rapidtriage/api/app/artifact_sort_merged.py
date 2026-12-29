@@ -21,7 +21,9 @@ from .artifact_sort import (
     SortState,
     read_rows_at,
     sort_records_path,
+    times_for_sort,
 )
+from .evidence_times import EvidenceFileTimes
 from .jsonl_records import payload_profiles
 
 MERGED_SORT_KEY = "timestamp"
@@ -40,7 +42,9 @@ class KindSource:
     payload_path: Path
 
 
-def merged_states(run_id: str, sources: Sequence[KindSource]) -> tuple[SortState, list[SortIndex]]:
+def merged_states(
+    run_id: str, sources: Sequence[KindSource], file_times: EvidenceFileTimes | None = None
+) -> tuple[SortState, list[SortIndex]]:
     """The combined state of the kinds' time indexes; the indexes only when every one is ready."""
     states = []
     for source in sources:
@@ -57,6 +61,7 @@ def merged_states(run_id: str, sources: Sequence[KindSource]) -> tuple[SortState
                 key=MERGED_SORT_KEY,
                 records_path=records_path,
                 profiles=payload_profiles(source.payload),
+                file_times=times_for_sort(file_times, MERGED_SORT_KEY, source.payload),
             )
         )
     refused = next((state for state in states if state.status == "unsupported"), None)

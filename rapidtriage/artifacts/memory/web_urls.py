@@ -6,9 +6,9 @@ from collections.abc import Mapping, Sequence
 from urllib.parse import parse_qsl, unquote_plus, urlparse
 
 from ...core.ai_service_domains import AI_CHAT_SERVICE_DOMAINS
+from ..windows.browser.urls import is_search_engine_host, search_query
 from .constants import (
     PRIVATE_BROWSING_TERMS,
-    SEARCH_ENGINE_DOMAINS,
     SEARCH_QUERY_PARAM_NAMES,
 )
 from .pivot_values import compute_text_sha256
@@ -39,9 +39,15 @@ def classify_memory_url(url: str, context_preview: str = "") -> dict[str, object
         categories.append("ai-service-context")
     if any(term in context_lower for term in PRIVATE_BROWSING_TERMS):
         categories.append("private-browsing-context")
-    if any(token in host for token in SEARCH_ENGINE_DOMAINS):
+    if host and is_search_engine_host(host):
         categories.append("search-engine")
-    query_terms = extract_url_query_terms(parsed.query if parsed else "")
+    # WHY: a field named q, p or text is evidence of a search only on a search engine's result page or in a prompt to an AI
+    # service; elsewhere it is a page number or a post id (blog.example/?p=4512).
+    if service:
+        query_terms = extract_url_query_terms(parsed.query if parsed else "")
+    else:
+        field, term = search_query(url)
+        query_terms = [query_term(field, term)] if term else []
     if query_terms:
         categories.append("search-query")
     categories = sorted(set(categories))
@@ -53,7 +59,7 @@ def classify_memory_url(url: str, context_preview: str = "") -> dict[str, object
     if "search-engine" in categories:
         confidence += 0.08
     return {
-        "profile_version": "memory-url-classification-v1",
+        "profile_version": "memory-url-classification-v3",
         "host": host,
         "scheme": parsed.scheme if parsed else "",
         "service": service,
@@ -75,16 +81,14 @@ def extract_url_query_terms(query: str) -> list[dict[str, str]]:
         decoded = unquote_plus(value).strip()
         if not decoded:
             continue
-        terms.append(
-            {
-                "parameter": normalized_key,
-                "value_preview": decoded[:160],
-                "value_sha256": compute_text_sha256(decoded),
-            }
-        )
+        terms.append(query_term(normalized_key, decoded))
         if len(terms) >= 5:
             break
     return terms
+
+
+def query_term(parameter: str, value: str) -> dict[str, str]:
+    return {"parameter": parameter, "value_preview": value[:160], "value_sha256": compute_text_sha256(value)}
 
 
 def build_memory_web_recovery_profile(pivots: Sequence[Mapping[str, object]], *, memory_file_kind: str) -> dict[str, object]:

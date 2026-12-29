@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { create } from "zustand";
 import { getProcessingSnapshot, type ProcessingSnapshot } from "../../api/cases";
+import { ApiError } from "../../api/client";
 
 export interface RunCaseLink {
   caseId: string;
@@ -95,8 +96,9 @@ export function citationDisabledReason(runId: string | null | undefined): string
 const pendingLinks = new Map<string, Promise<RunCaseLink | null>>();
 
 /**
- * The run's case link, fetched when nothing has loaded it yet (the viewer window has no
- * CaseFeature): citation builders await this before reading `caseCitationParts`.
+ * WHY: the run's case link, fetched when nothing has loaded it yet (the viewer window has no
+ * CaseFeature): evidence citation builders await this before reading `caseCitationParts`. Only a 404 (the
+ * run has no snapshot) settles to "no case"; any other failure rejects and stays unknown.
  */
 export async function resolveCaseLink(runId: string | null | undefined): Promise<RunCaseLink | null> {
   if (!runId) return null;
@@ -106,7 +108,13 @@ export async function resolveCaseLink(runId: string | null | undefined): Promise
   if (!pending) {
     pending = getProcessingSnapshot(runId)
       .then(linkFromSnapshot)
-      .catch(() => null)
+      .catch((failure: unknown) => {
+        /* WHY: caching "no case" after a network blip made every later citation in the viewer
+           window drop its 사건=/증거= evidence prefix; the copy fails now and the next one retries. */
+        if (failure instanceof ApiError && failure.status === 404) return null;
+        pendingLinks.delete(runId);
+        throw failure;
+      })
       .then((link) => {
         useCaseLinks.getState().setLink(runId, link);
         pendingLinks.delete(runId);

@@ -20,7 +20,9 @@ from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
+from ..command_terms import ENCODED_COMMAND
 from ..evidence_zone import field_time_zone
+from ..file_times import TimesByPath
 from ..filetime import (
     LOCAL_TIMEZONE_LABELS,
     UNDECLARED_WALL_CLOCK_TIMEZONE,
@@ -28,9 +30,16 @@ from ..filetime import (
     WALL_CLOCK_MAX_WEST,
     clock_in_window,
     is_date_only,
+    iso_offset_seconds,
 )
 
 GRADES = ("A", "B", "C")
+NO_FILE_TIME = "without_evidence_file_time"
+LISTING_CUT = "file_listing_cut_at_the_limit"
+LISTING_UNREAD = "file_listing_not_read"
+LISTING_PARTIAL = "file_not_in_the_listing"
+LISTING_WITHOUT_ORIGINS = "file_listing_without_time_origins"
+ZONE_UNDETERMINED = "zone_undetermined_comparisons"
 GRADE_RANK = {"A": 0, "B": 1, "C": 2}
 EVIDENCE_TEXT_MAX = 300
 EVENT_DATA_KEYS = ("event_data", "data", "user_data", "binxml_event_data_values_by_name", "event_data_values_by_name")
@@ -155,11 +164,14 @@ class RowView:
     def time_zone(self, key: str) -> str:
         """Zone of an offset-free ``key``: the record's label or declaration. An event log export is read
         as UTC (``timestamp_utc_basis``), anything else without a statement as undetermined."""
+        declared = field_time_zone(self.type, self.details, key)
+        if declared and iso_offset_seconds(declared) is not None:
+            return declared
         if self.collection == "files":
             return str(self.details.get("fs_timezone") or "UTC")
         if self.source_kind == "eventlog" or self.type in ("eventlog-event", "eventlog-detection"):
             return "UTC"
-        return field_time_zone(self.type, self.details, key) or UNDECLARED_WALL_CLOCK_TIMEZONE
+        return declared or UNDECLARED_WALL_CLOCK_TIMEZONE
 
     def number(self, *keys: str) -> float | None:
         return as_number(self.get(*keys))
@@ -184,7 +196,7 @@ class RowView:
 
     def is_duplicate(self) -> bool:
         """A second row of a counted event: a recovered EVTX copy of a live record, or the row a built-in
-        detection rule adds beside its event (counted once by aggregate rules)."""
+        detection rule adds beside its event. The rule pass skips it: the event is judged once, on its own row."""
         return as_bool(self.details.get("duplicate_of_live_record")) is True or (
             self.type == "eventlog-detection" and self.details.get("parser") == BUILTIN_DETECTION_PARSER
         )
@@ -359,7 +371,33 @@ def shortcut_key(path: str) -> str:
 
 def shortcut_written(row: RowView, ctx: FlagContext) -> dt.datetime | None:
     """When a shortcut file was last written: its own time, else the time the file listing of the image gives."""
-    return row.time("modified_at") or parse_time((ctx.shared.get("shortcut_times") or {}).get(shortcut_key(row.path())))
+    return row.time("modified_at") or evidence_file_time(row, ctx)
+
+
+def evidence_file_time(row: RowView, ctx: FlagContext) -> dt.datetime | None:
+    """When the evidence says the file of ``row`` was last modified; ``None`` when it does not say.
+
+    WHY: a collector's row has the time of the file it read. For a file taken out of an image or a folder of copies that can
+    be the time of the copying, and a comparison with it finds an anomaly of the analysis, not of the evidence."""
+    return file_mtimes(ctx).of_row(row.path())
+
+
+def file_mtimes(ctx: FlagContext) -> TimesByPath[dt.datetime]:
+    """The times the file listing gives (``engine._files_context``); empty for a pass without one."""
+    return ctx.shared.get("file_mtimes") or TimesByPath()
+
+
+def count_without_file_time(ctx: FlagContext, rule_id: str, path: str) -> None:
+    """State that ``rule_id`` had no time of the evidence for the file ``path``: the evidence has none, or the listing did not say."""
+    times = file_mtimes(ctx)
+    listed = times.file_of_row(path) in times
+    count_not_compared(ctx, rule_id, key=NO_FILE_TIME if listed else str(ctx.shared.get("file_listing_gap") or NO_FILE_TIME))
+
+
+def count_not_compared(ctx: FlagContext, rule_id: str, *, key: str = NO_FILE_TIME, count: int = 1) -> None:
+    """State that ``rule_id`` left a comparison out, for the run summary (``stage.limit_messages``)."""
+    limits = ctx.shared.setdefault("rule_limits", {}).setdefault(rule_id, {})
+    limits[key] = limits.get(key, 0) + count
 
 
 # --- value helpers -------------------------------------------------------------------
@@ -433,6 +471,8 @@ def parse_time(value: object, zone: str | None = None) -> dt.datetime | None:
         return None
     if moment.tzinfo is None:
         undetermined = WALL_CLOCK if zone in LOCAL_TIMEZONE_LABELS else dt.timezone.utc
+        if zone and (seconds := iso_offset_seconds(zone)) is not None:
+            undetermined = dt.timezone(dt.timedelta(seconds=seconds))
         moment = moment.replace(tzinfo=DAY_ONLY if zone is not None and is_date_only(text) else undetermined)
     if moment.year < 1971:
         return None  # 1601/1970 placeholders are "no time"
@@ -516,7 +556,7 @@ def evidence(**values: object) -> dict[str, object]:
 
 # --- network / mail helpers --------------------------------------------------------------
 
-_IP_PORT = re.compile(r"^\[?([0-9a-fA-F:.]+?)\]?(?::(\d+))?$")
+_IP_PORT = re.compile(r"(?:\[([0-9a-fA-F:.%\w]+)\](?::\d+)?|((?:::ffff:)?[0-9.]+):\d*)", re.IGNORECASE)
 
 
 def clean_ip(value: object) -> str:
@@ -524,15 +564,14 @@ def clean_ip(value: object) -> str:
     text = str(value or "").strip()
     if not text or text == "-":
         return ""
-    if text.count(":") == 1 and "." in text:
-        text = text.split(":", 1)[0]
-    match = _IP_PORT.match(text)
-    candidate = match.group(1) if match else text
     try:
-        address = ipaddress.ip_address(candidate)
+        address = ipaddress.ip_address(text)
     except ValueError:
+        match = _IP_PORT.fullmatch(text)
+        if not match:
+            return ""
         try:
-            address = ipaddress.ip_address(text)
+            address = ipaddress.ip_address(match.group(1) or match.group(2))
         except ValueError:
             return ""
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
@@ -593,7 +632,21 @@ _DRIVE = re.compile(r"^([a-z]):\\", re.IGNORECASE)
 
 
 def split_windows_path(raw: object) -> tuple[str, str]:
-    """``(drive, rest)``: drive letter (lowercase), ``"unc"``, ``"volume"`` or ``""``; ``rest`` casefolded, ``\\``-joined."""
+    """``(drive, rest)``: drive letter (lowercase), ``"unc"``, ``"volume"`` or ``""``; ``rest`` casefolded, ``\\``-joined.
+
+    ``%APPDATA%``, ``%LOCALAPPDATA%``, ``%TEMP%``, ``%PUBLIC%`` and the other user-folder variables in ``rest`` are the
+    folders they name (``users\\%username%\\appdata\\local\\…``)."""
+    drive, rest = _split_windows_path(raw)
+    if "%" in rest:
+        # WHY: one expansion for every reader: the catalogue exclusions (\appdata\local\microsoft\) and the user-writable markers
+        # must see the same evidence text, else a REG_EXPAND_SZ autostart passed the markers and missed the exclusions.
+        for variable, folder in _USER_FOLDER_VARIABLES:
+            rest = rest.replace(variable, folder)
+        rest = rest.lstrip("\\")
+    return drive, rest
+
+
+def _split_windows_path(raw: object) -> tuple[str, str]:
     text = str(raw or "").strip().strip('"').replace("/", "\\")
     if not text:
         return "", ""
@@ -612,7 +665,8 @@ def split_windows_path(raw: object) -> tuple[str, str]:
     drive = _DRIVE.match(lowered)
     if drive:
         return drive.group(1), lowered[3:]
-    for env, value in (("%systemroot%\\", "windows\\"), ("%windir%\\", "windows\\"), ("%programfiles%\\", "program files\\")):
+    # WHY: evidence of XP ProfileList: ProfileImagePath is stored unexpanded as %SystemDrive%\Documents and Settings\….
+    for env, value in (("%systemroot%\\", "windows\\"), ("%windir%\\", "windows\\"), ("%programfiles%\\", "program files\\"), ("%systemdrive%\\", "")):
         if lowered.startswith(env):
             return "c", value + lowered[len(env):]
     return "", lowered.lstrip("\\")
@@ -633,9 +687,25 @@ USER_WRITABLE_MARKERS = (
 )
 
 
+# WHY: artifacts (task actions, services and Run values) store these unexpanded; each always names a folder below a user
+# profile, Public or ProgramData, so it carries the marker its expanded path would.
+_USER_FOLDER_VARIABLES = (
+    ("%appdata%\\", "\\users\\%username%\\appdata\\roaming\\"),
+    ("%localappdata%\\", "\\users\\%username%\\appdata\\local\\"),
+    ("%temp%\\", "\\users\\%username%\\appdata\\local\\temp\\"),
+    ("%tmp%\\", "\\users\\%username%\\appdata\\local\\temp\\"),
+    ("%userprofile%\\", "\\users\\%username%\\"),
+    ("%homepath%\\", "\\users\\%username%\\"),
+    ("%public%\\", "\\users\\public\\"),
+    ("%programdata%\\", "\\programdata\\"),
+    ("%allusersprofile%\\", "\\programdata\\"),
+)
+
+
 def user_writable_marker(raw: object, markers: Iterable[str] = USER_WRITABLE_MARKERS) -> str:
-    """The user-writable path marker in ``raw`` (``""`` when none)."""
-    drive, rest = split_windows_path(raw)
+    """The user-writable path marker in ``raw`` (``""`` when none); ``%APPDATA%``, ``%TEMP%``, ``%PUBLIC%`` and the
+    other user-folder variables count as the folders they name."""
+    _drive, rest = split_windows_path(raw)
     if not rest:
         return ""
     probe = "\\" + rest
@@ -673,11 +743,6 @@ LOLBINS = (
     "forfiles",
     "hh.exe",
     "cmstp",
-)
-# WHY: argument format of powershell.exe: "-e", "-ec", every prefix of "-encodedcommand", any dash or "/" ("/e" alone is a common switch of others).
-_ENCODED_NAMES = "|".join(["encodedcommand"[:length] for length in range(14, 1, -1)] + ["ec"])
-ENCODED_COMMAND = re.compile(
-    rf"(?:^|[\s\"'])(?:[-\u2013\u2014\u2015](?:{_ENCODED_NAMES}|e)|/(?:{_ENCODED_NAMES}))\s+[\"']?[A-Za-z0-9+/=]{{16,}}", re.IGNORECASE
 )
 ENCODED_POWERSHELL = re.compile(
     ENCODED_COMMAND.pattern + r"|frombase64string|\biex\b|invoke-expression|downloadstring|-encodedcommand",

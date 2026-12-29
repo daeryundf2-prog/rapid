@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -11,7 +12,12 @@ from ....core.audit import compute_sha256
 from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
-from ..._shared import hashed_source_or_refusal, local_name, mapping_field
+from ..._shared import (
+    hashed_source_or_refusal,
+    local_name,
+    mapping_field,
+    unreadable_source_record,
+)
 from ..._walk import sorted_evidence_files
 from .constants import (
     PROVIDER_NAME,
@@ -23,9 +29,7 @@ from .review import (
 )
 from .values import (
     decode_text_auto,
-    first_text,
     preview_text,
-    read_lines,
     source_details,
     unique_preserve_order,
 )
@@ -61,8 +65,12 @@ def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
     기본 윈도우 hosts 는 주석뿐이므로 **항목이 하나라도 있으면 그 자체가 단서**다. 그 사실을
     행에 적는다 — 판정은 하지 않는다.
     """
-    for parts in HOSTS_FILE_PATHS:
-        path = root.joinpath(*parts)
+    paths = [root]
+    for component in HOSTS_FILE_PATHS[0][:-1]:
+        paths = [entry for directory in paths for entry in directory.iterdir()
+                 if entry.name.casefold() == component.casefold() and not entry.is_symlink() and entry.is_dir()]
+    wanted = {parts[-1].casefold() for parts in HOSTS_FILE_PATHS}
+    for path in sorted(entry for directory in paths for entry in directory.iterdir() if entry.name.casefold() in wanted):
         if not path.is_file():
             continue
         try:
@@ -78,11 +86,12 @@ def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
         source_hashes, source_size = snapshot.hashes, snapshot.size
         byte_truncated = source_size > HOSTS_MAX_BYTES
         text = decode_text_auto(snapshot.read())
-        lines = text.splitlines()
+        lines = re.split(r"\r\n?|\n", text)
         if byte_truncated and not text.endswith(("\n", "\r")):
             # WHY: the retained byte cap cut the last kept hosts line short.
             lines = lines[:-1]
         entries, comment_lines, unparsed_lines = parse_hosts_lines(lines)
+        valid_count = sum(entry["redirect_kind"] != "unrecognized-address" for entry in entries)
         source = source_details(path, "hosts-file")
         for entry in entries:
             yield ArtifactRecord(
@@ -121,13 +130,13 @@ def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
                 **file_modified(path, stat_result).fields("modified_at"),
                 "source_size": source_size,
                 "source_hashes": source_hashes,
-                "entry_count": len(entries),
+                "entry_count": valid_count,
                 "comment_line_count": comment_lines,
                 "unparsed_line_count": unparsed_lines,
                 "scan_truncated": len(entries) >= HOSTS_MAX_ENTRIES or byte_truncated,
                 # 기본 윈도우 hosts 는 주석만 있다: 항목이 있다는 것 자체가 볼 거리다.
-                "has_entries": bool(entries),
-                "risk_flags": ["hosts-entries-present"] if entries else [],
+                "has_entries": bool(valid_count),
+                "risk_flags": ["hosts-entries-present"] if valid_count else [],
                 "validation_guidance": (
                     "기본 hosts 는 주석뿐이다. 항목이 있으면 누가 언제 넣었는지 파일 시각과 "
                     "$MFT·$UsnJrnl 로 확인한다."
@@ -153,11 +162,13 @@ def parse_hosts_lines(lines: Sequence[str]) -> tuple[list[dict[str, object]], in
             unparsed_lines += 1
             continue
         address, *names = parts
+        if hosts_redirect_kind(address) == "unrecognized-address":
+            unparsed_lines += 1
         entries.append(
             {
                 "line_number": line_number,
                 "address": address,
-                "host_names": names[:HOSTS_MAX_NAMES_PER_LINE],
+                "host_names": names,
                 "host_name": names[0],
                 "redirect_kind": hosts_redirect_kind(address),
                 "raw_line": stripped[:300],
@@ -171,9 +182,11 @@ def parse_hosts_lines(lines: Sequence[str]) -> tuple[list[dict[str, object]], in
 def hosts_redirect_kind(address: str) -> str:
     """항목이 어디로 보내는지 — 차단인지 다른 호스트로 돌리는지."""
     try:
-        parsed = ipaddress.ip_address(address.strip().partition("%")[0])
+        parsed = ipaddress.ip_address(address.strip())
     except ValueError:
         return "unrecognized-address"
+    if parsed == ipaddress.IPv4Address("255.255.255.255") or parsed.is_multicast:
+        return "broadcast-or-multicast"
     if parsed.is_loopback or parsed.is_unspecified:
         return "loopback-or-null"
     if any(parsed in network for network in HOSTS_PRIVATE_NETWORKS):
@@ -190,7 +203,7 @@ def hosts_risk_flags(address: str, names: object) -> list[str]:
         # 바깥 주소로 돌리는 항목은 가로채기 후보다.
         flags.append("hosts-redirects-to-routable-address")
     listed = names if isinstance(names, list) else []
-    if any(str(name).lower().startswith(("localhost", "::1")) for name in listed):
+    if address in {"127.0.0.1", "::1"} and any(str(name).lower() == "localhost" for name in listed):
         flags.append("hosts-default-localhost-entry")
     return sorted(set(flags))
 
@@ -202,7 +215,11 @@ def collect_wifi_profile_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         normalized = str(path).lower().replace("\\", "/")
         if WIFI_PROFILE_ROOT_MARKER not in normalized and "wlan" not in path.name.lower():
             continue
-        profile = parse_wifi_profile(path)
+        try:
+            profile = parse_wifi_profile(path)
+        except (ET.ParseError, UnsafeXmlError, LookupError, ValueError, OSError) as exc:
+            yield unreadable_source_record(PROVIDER_NAME, path, OSError(f"WLAN XML: {type(exc).__name__}"))
+            continue
         if not profile:
             continue
         stat_result = path.stat()
@@ -250,46 +267,53 @@ def collect_wifi_profile_artifacts(root: Path) -> Iterable[ArtifactRecord]:
 
 
 def parse_wifi_profile(path: Path) -> dict[str, object]:
-    try:
-        tree = safe_xml_parse(path)
-    except (ET.ParseError, UnsafeXmlError, OSError):
-        return {}
+    tree = safe_xml_parse(path)
     root = tree.getroot()
-    if local_name(root.tag).lower() != "wlanprofile" and not any(local_name(element.tag).lower() == "ssidconfig" for element in root.iter()):
+    if local_name(root.tag) != "WLANProfile":
         return {}
-    profile_name = first_text(root, "name")
-    ssid = wifi_ssid_name(root) or profile_name
-    key_material = first_text(root, "keyMaterial")
-    non_broadcast = first_text(root, "nonBroadcast")
+    namespace = root.tag.removesuffix("WLANProfile")
+
+    def text(path: str) -> str:
+        return (root.findtext("/".join(namespace + part for part in path.split("/"))) or "").strip()
+
+    networks = []
+    for config in root.findall(namespace + "SSIDConfig"):
+        for item in config.findall(namespace + "SSID"):
+            name = item.findtext(namespace + "name") or ""
+            raw = (item.findtext(namespace + "hex") or "").strip()
+            decoded = ""
+            if raw:
+                try:
+                    decoded = bytes.fromhex(raw).decode("utf-8")
+                except ValueError:
+                    pass
+            networks.append({"name": name, "hex": raw, "ssid": decoded or name,
+                             "needs_review": bool(raw and (not decoded or (name and name != decoded)))})
+    first = networks[0] if networks else {}
+    key_material = text("MSM/security/sharedKey/keyMaterial")
+    auth = "MSM/security/authEncryption/"
+    connection_type = text("connectionType")
+    non_broadcast = text("SSIDConfig/nonBroadcast") or text("nonBroadcast")
     return {
-        "profile_name": profile_name,
-        "ssid": ssid,
-        "ssid_hex": first_text(root, "hex"),
-        "connection_type": first_text(root, "connectionType"),
-        "connection_mode": first_text(root, "connectionMode"),
-        "authentication": first_text(root, "authentication"),
-        "encryption": first_text(root, "encryption"),
-        "use_one_x": first_text(root, "useOneX"),
-        "protected": first_text(root, "protected"),
-        "hidden_network": str(non_broadcast).lower() == "true",
+        "profile_name": text("name"),
+        "ssid": first.get("ssid", ""),
+        "ssid_hex": first.get("hex", ""),
+        "ssids": networks,
+        "connection_type": connection_type,
+        "connection_mode": text("connectionMode") or ("auto" if connection_type == "ESS" else ""),
+        "authentication": text(auth + "authentication"),
+        "encryption": text(auth + "encryption"),
+        "use_one_x": text(auth + "useOneX"),
+        "protected": text("MSM/security/sharedKey/protected"),
+        "hidden_network": non_broadcast.lower() in {"true", "1"},
         "key_material_present": bool(key_material),
-        "key_material_length": len(key_material) if key_material else 0,
+        "key_material_length": len(key_material),
         "key_material_redacted": bool(key_material),
         "mac_randomization": {
-            "enabled": first_text(root, "enableRandomization"),
-            "randomization_seed": first_text(root, "randomizationSeed"),
+            "enabled": root.findtext("{*}MacRandomization/{*}enableRandomization") or "",
+            "randomization_seed": root.findtext("{*}MacRandomization/{*}randomizationSeed") or "",
         },
     }
-
-
-def wifi_ssid_name(root: ET.Element) -> str:
-    for element in root.iter():
-        if local_name(element.tag).lower() != "ssid":
-            continue
-        for child in list(element):
-            if local_name(child.tag).lower() == "name" and child.text:
-                return child.text.strip()
-    return ""
 
 
 def wifi_profile_review_profile(path: Path, profile: Mapping[str, object]) -> dict[str, object]:
@@ -304,10 +328,9 @@ def wifi_profile_review_profile(path: Path, profile: Mapping[str, object]) -> di
     else:
         security_level = ""
     interface_guid = ""
-    for part in path.parts:
-        if part.startswith("{") and part.endswith("}"):
-            interface_guid = part
-            break
+    part = path.parent.name
+    if path.parent.parent.name.casefold() == "interfaces" and part.startswith("{") and part.endswith("}"):
+        interface_guid = part
     key_present = bool(profile.get("key_material_present"))
     one_x_enabled = str(profile.get("use_one_x") or "").lower() in {"true", "1"}
     return {
@@ -320,7 +343,7 @@ def wifi_profile_review_profile(path: Path, profile: Mapping[str, object]) -> di
         "enterprise_authentication_candidate": one_x_enabled or "802.1x" in auth or "eap" in auth,
         "hidden_network": bool(profile.get("hidden_network")),
         "auto_connect": str(profile.get("connection_mode") or "").lower() == "auto",
-        "mac_randomization_enabled": str(mapping_field(profile, "mac_randomization").get("enabled")).lower() == "true",
+        "mac_randomization_enabled": str(mapping_field(profile, "mac_randomization").get("enabled")).strip().lower() in {"true", "1"},
         "correlation_targets": ["WLAN-AutoConfig EVTX", "NetworkList registry", "SRUM network rows", "DNS cache", "browser/network artifacts"],
         "reportability_warning": "Profile configuration is not proof of actual connection time without WLAN event/log correlation.",
     }
@@ -332,7 +355,7 @@ def wifi_profile_risk_flags(profile: Mapping[str, object], review_profile: Mappi
         flags.append("weak-or-open-wifi-profile")
     if review_profile.get("enterprise_authentication_candidate"):
         flags.append("wifi-enterprise-profile")
-    elif profile.get("authentication"):
+    elif str(profile.get("authentication") or "").lower() not in {"", "open", "none"}:
         flags.append("wifi-personal-or-shared-profile")
     if review_profile.get("credential_material_present"):
         flags.append("wifi-credential-material-present-redacted")
@@ -344,67 +367,101 @@ def wifi_profile_risk_flags(profile: Mapping[str, object], review_profile: Mappi
 
 
 def collect_firewall_logs(root: Path) -> Iterable[ArtifactRecord]:
-    for parts in FIREWALL_LOG_PATHS:
-        path = root.joinpath(*parts)
-        if not path.is_file():
+    folder = root.joinpath(*FIREWALL_LOG_PATHS[0][:-1])
+    if not folder.is_dir():
+        return
+    for path in sorted(folder.iterdir()):
+        if not path.name.lower().endswith((".log", ".log.old")) or not path.is_file():
             continue
-        samples: list[dict[str, str]] = []
-        entry_count = blocked_count = allowed_count = 0
-        for row in parse_firewall_log(path):
-            entry_count += 1
-            action = row.get("action", "").upper()
-            blocked_count += action == "DROP"
-            allowed_count += action == "ALLOW"
-            if len(samples) < FIREWALL_SAMPLE_LIMIT:
-                samples.append(row)
-        stat_result = path.stat()
-        source_hashes = {"sha256": compute_sha256(path)}
-        validation_checks = {
-            "w3c_fields_present": bool(entry_count),
-            "blocked_entries_present": bool(blocked_count),
-            "allowed_entries_present": bool(allowed_count),
-            "firewall_rule_store_correlated": False,
-            "firewall_policy_export_validated": False,
-        }
-        yield ArtifactRecord(
-            provider=PROVIDER_NAME,
-            artifact_type="firewall-log",
-            path=str(path.resolve()),
-            supported=True,
-            details=with_system_deep_parser_manifest("firewall", {
-                **source_details(path, "w3c-log"),
-                "entry_count": entry_count,
-                "blocked_count": blocked_count,
-                "sample_entries": samples,
-                "coverage_status": "firewall-w3c-log-normalized",
-                "reportability": "triage",
-                "parser_confidence": "medium" if entry_count else "low",
-                "validation_required": True,
-                **system_review_fields(
-                    "firewall",
-                    path,
-                    source_hashes,
-                    validation_checks,
-                    gate_evidence={"sample_entries": samples},
-                    primary_evidence=[f"entry_count={entry_count}", f"blocked_count={blocked_count}"],
-                ),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": SYSTEM_REPORT_GRADE_BLOCKERS,
-                **file_modified(path, stat_result).fields("modified_at", "timestamp"),
-                "timestamp_source": "firewall_log_modified_at",
-                "source_hashes": source_hashes,
-                "raw_preview": preview_text(path),
-            }),
-        )
+        try:
+            initial = path.stat()
+            invalid = 0
+            samples: list[dict[str, str]] = []
+            entry_count = blocked_count = allowed_count = 0
+            for row in parse_firewall_log(path):
+                if "parse_error" in row:
+                    invalid += 1
+                    continue
+                entry_count += 1
+                action = row.get("action", "").upper()
+                blocked_count += action == "DROP"
+                allowed_count += action == "ALLOW"
+                if len(samples) < FIREWALL_SAMPLE_LIMIT:
+                    samples.append(row)
+            stat_result = path.stat()
+            source_hashes = {"sha256": compute_sha256(path)}
+            current = path.stat()
+            if (initial.st_ino, initial.st_size, initial.st_mtime_ns, initial.st_ctime_ns) != (
+                current.st_ino, current.st_size, current.st_mtime_ns, current.st_ctime_ns
+            ):
+                raise OSError("firewall log changed while reading")
+            validation_checks = {
+                "w3c_fields_present": bool(entry_count),
+                "blocked_entries_present": bool(blocked_count),
+                "allowed_entries_present": bool(allowed_count),
+                "firewall_rule_store_correlated": False,
+                "firewall_policy_export_validated": False,
+            }
+            yield ArtifactRecord(
+                provider=PROVIDER_NAME,
+                artifact_type="firewall-log",
+                path=str(path.resolve()),
+                supported=True,
+                details=with_system_deep_parser_manifest("firewall", {
+                    **source_details(path, "w3c-log"),
+                    "entry_count": entry_count,
+                    "unparsed_line_count": invalid,
+                    "collection_status": "unreadable-partial" if invalid else "completed",
+                    "blocked_count": blocked_count,
+                    "sample_entries": samples,
+                    "coverage_status": "firewall-w3c-log-normalized",
+                    "reportability": "triage",
+                    "parser_confidence": "medium" if entry_count else "low",
+                    "validation_required": True,
+                    **system_review_fields(
+                        "firewall",
+                        path,
+                        source_hashes,
+                        validation_checks,
+                        gate_evidence={"sample_entries": samples},
+                        primary_evidence=[f"entry_count={entry_count}", f"blocked_count={blocked_count}"],
+                    ),
+                    "commercial_grade_ready": False,
+                    "commercial_grade_blockers": SYSTEM_REPORT_GRADE_BLOCKERS,
+                    **file_modified(path, stat_result).fields("modified_at"),
+                    "timestamp": "",
+                    "timestamp_source": "",
+                    "source_hashes": source_hashes,
+                    "raw_preview": preview_text(path),
+                }),
+            )
+        except OSError as exc:
+            yield unreadable_source_record(PROVIDER_NAME, path, exc)
 
 
 def parse_firewall_log(path: Path) -> Iterable[dict[str, str]]:
     """Every entry of a W3C firewall log, one at a time (the log can hold hundreds of thousands)."""
+    time_format = ""
     fields: list[str] = []
-    for line in read_lines(path, limit=None):
-        if line.startswith("#Fields:"):
-            fields = line.removeprefix("#Fields:").strip().split()
-            continue
-        if not line or line.startswith("#") or not fields:
-            continue
-        yield dict(zip(fields, line.split()))
+    with path.open("rb") as stream:
+        for number, raw in enumerate(stream, 1):
+            line = raw.decode("utf-8-sig", errors="replace").strip()
+            if line.lower().startswith("#version:"):
+                time_format = ""
+            if line.lower().startswith("#time format:"):
+                time_format = line.partition(":")[2].strip()
+                continue
+            if line.lower().startswith("#fields:"):
+                fields = line.partition(":")[2].lower().split()
+                continue
+            if not line or line.startswith("#"):
+                continue
+            values = line.split()
+            # WHY: After an upgrade Windows may append the pid field under a header in the older log format.
+            if not 0 < len(fields) <= len(values) or len(set(fields)) != len(fields) or "action" not in fields:
+                yield {"parse_error": "missing or inconsistent #Fields", "line_number": str(number)}
+                continue
+            entry = {**dict(zip(fields, values, strict=False)), "line_number": str(number)}
+            if time_format:
+                entry["time_format"] = time_format
+            yield entry

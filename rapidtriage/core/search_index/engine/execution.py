@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..query import ParsedQuery, QueryError, parse_query
+from ..regex_guard import GuardedRegex, RowTimeout, RowTruncated
 from ..row_values import NO_MATCH_NOTE
 from ..schema import INDEX_VERSION
-from ..staleness import rows_not_read
+from ..staleness import CUT_ROW_NAMES, coverage_warnings
 from ..textutil import fold, ms_to_iso
 from .aggregates import BUCKETS, EMPTY_FACETS, build_aggregates
 from .budget import Budget, Interrupted
@@ -29,6 +31,7 @@ from .rows import _row_payload, fetch_rows
 from .session import TOTAL_CAP, Prepared, SearchIndex, long_row_warning
 
 SORT_TS_CAP = 50_000
+CITE_SECONDS = 1.0
 PAGE_MAX = 1000
 
 
@@ -54,7 +57,7 @@ class QueryRequest:
 
 def _check_index(meta: Mapping[str, object]) -> None:
     if meta.get("index_version") != INDEX_VERSION:
-        raise QueryError("검색 색인 형식이 오래되었습니다. 처리 단계에서 색인을 다시 만드세요", status=409)
+        raise QueryError("검색 색인 형식이 오래되었습니다. 처리 단계에서 색인을 다시 만드세요", status=409, code="INDEX_VERSION_MISMATCH")
 
 
 def _sql_error(exc: Exception) -> QueryError:
@@ -73,6 +76,7 @@ def _sql_error(exc: Exception) -> QueryError:
 
 
 def _partial_times(meta: Mapping[str, object], prepared: Prepared) -> bool:
+    """Whether the indexed times cannot settle a time condition: neither a total nor a listed last page is a count then."""
     ctx = prepared.ctx
     if not ctx.uses_time:
         return False
@@ -83,20 +87,37 @@ def _partial_times(meta: Mapping[str, object], prepared: Prepared) -> bool:
     elif skipped.get("times-capped"):
         ctx.warn("한 기록의 시각이 너무 많아 일부를 색인에 넣지 않았으므로 날짜 검색에서 일부 기록이 빠질 수 있습니다.")
     else:
-        return False
+        return ctx.submillisecond
     return True
 
 
-def truncated_warning(meta: Mapping[str, object], domains: Iterable[str]) -> str | None:
-    """Matched domains (all domains when nothing matched) that hold rows cut at an index cap."""
-    summary = meta.get("summary") if isinstance(meta.get("summary"), Mapping) else {}
+def truncated_warning(index: SearchIndex, prepared: Prepared) -> str | None:
+    """The shortened rows this text search could reach, whether or not it returned any."""
+    summary = index.meta.get("summary") if isinstance(index.meta.get("summary"), Mapping) else {}
     by_domain = summary.get("truncated_by_domain") if isinstance(summary.get("truncated_by_domain"), Mapping) else {}
-    wanted = set(domains) or set(by_domain)
-    hits = {str(name): int(count) for name, count in by_domain.items() if name in wanted and isinstance(count, int) and count > 0}
+    hits = Counter({str(name): count for name, count in by_domain.items() if isinstance(count, int) and count > 0})
     if not hits:
         return None
-    detail = ", ".join(f"{name} {count:,}건" for name, count in sorted(hits.items(), key=lambda item: -item[1])[:6])
-    return f"색인 상한에서 본문 일부가 잘린 행이 있어 그 부분은 검색되지 않습니다({detail})"
+    rows = index.cut_rows_in_reach(prepared)
+    names: list[str] = []
+    if rows is not None:
+        hits = Counter(domain for domain, _name in rows)
+        names = list(dict.fromkeys(name for _domain, name in rows if name))[:CUT_ROW_NAMES]
+    if not hits:
+        return None
+    detail = ", ".join(f"{name} {count:,}건" for name, count in hits.most_common(6))
+    listed = f". 해당 자료: {', '.join(names)}{' 등' if sum(hits.values()) > len(names) else ''}" if names else ""
+    return f"색인 상한에서 본문 일부가 잘린 행이 있어 그 부분은 검색되지 않습니다({detail}){listed}"
+
+
+def _query_gaps(index: SearchIndex, prepared: Prepared) -> list[str]:
+    domains = prepared.ctx.text_domains
+    gaps = coverage_warnings(index.meta, include_bodies=prepared.ctx.searches_text and (not domains or "media" in domains))
+    if prepared.ctx.searches_text:
+        warning = truncated_warning(index, prepared)
+        if warning:
+            gaps.append(warning)
+    return gaps
 
 
 def stale_index_warnings(reasons: Sequence[str]) -> list[str]:
@@ -149,6 +170,10 @@ def run_query(
         raise QueryError(f"검색 색인을 읽을 수 없습니다(손상): {exc}. 색인을 다시 만드세요", status=409) from exc
 
 
+def _regex_timeout_warning(prepared: Prepared) -> str:
+    return f"정규식 확인이 행당 시간 한도를 넘어 {prepared.regex_unchecked:,}개 행은 확인하지 못했습니다"
+
+
 def _regex_pre_pass(index: SearchIndex, prepared: Prepared, warnings: list[str]) -> str | None:
     """Run the regex jobs; warn about rows left unchecked and return why the result is partial (``None``: it is not)."""
     truncated_reason: str | None = None
@@ -159,7 +184,7 @@ def _regex_pre_pass(index: SearchIndex, prepared: Prepared, warnings: list[str])
         warnings.append("시간 예산이 끝나 정규식 후보를 모두 확인하지 못했습니다(일부 결과)")
         index.grace()
     if prepared.regex_unchecked:
-        warnings.append(f"정규식 확인이 행당 시간 한도를 넘어 {prepared.regex_unchecked:,}개 행은 확인하지 못했습니다")
+        warnings.append(_regex_timeout_warning(prepared))
         truncated_reason = truncated_reason or "정규식 확인이 오래 걸리는 행이 있어 일부 행을 확인하지 못했습니다"
     if prepared.regex_long_rows:
         warnings.append(long_row_warning(prepared))
@@ -200,6 +225,8 @@ def _run_query(
     warnings.extend(stale_index_warnings(stale_reasons))
     warnings.extend(_shared_value_warnings(meta, ctx.text_terms))
     truncated_reason = _regex_pre_pass(index, prepared, warnings)
+    gaps = _query_gaps(index, prepared)
+    warnings.extend(message for message in gaps if message not in stale_reasons)
     connection = index.connection
     total: int | None = None
     complete = False
@@ -235,7 +262,7 @@ def _run_query(
         if materialized:
             groups, docs = connection.execute("SELECT COALESCE(SUM(first), 0), COUNT(*) FROM temp.m").fetchone()
             total = int(groups if request.collapse else docs)
-            complete = truncated_reason is None and not capped and not partial_times and not rows_not_read(meta)
+            complete = truncated_reason is None and not capped and not gaps and not partial_times
             if cursor_sort is None:
                 effective = sort
                 if sort in {"ts", "-ts"} and total > SORT_TS_CAP:
@@ -263,7 +290,8 @@ def _run_query(
     next_cursor, previous_cursor = _page_cursors(qhash, sort, effective, page_rows, more=more, direction=direction, resumed=after is not None)
     facets: dict[str, object] | None = None
     histogram: dict[str, object] | None = None
-    matched_domains: set[str] = {str(row.get("domain") or "") for row in rows_payload}
+    if index.warn_undecided_times(prepared, collapse=request.collapse):
+        partial_times, complete = True, False
     if materialized and request.aggregates:
         try:
             facets, histogram = build_aggregates(
@@ -277,8 +305,6 @@ def _run_query(
                 warnings=warnings,
                 exact=complete,
             )
-            if facets is not None:
-                matched_domains |= {str(item["key"]) for item in facets["domain"]}  # type: ignore[index, union-attr]
         except sqlite3.OperationalError:
             if not index.budget.expired():
                 raise
@@ -286,15 +312,10 @@ def _run_query(
             truncated_reason = truncated_reason or index.budget.reason
     if request.aggregates and request.facets and facets is None:
         facets = {"exact": False, **EMPTY_FACETS}
-    index.warn_undecided_times(ctx)
     if capped:
         warnings.append(f"결과가 {TOTAL_CAP:,}건을 넘어 건수·집계는 처음 {TOTAL_CAP:,}건 기준입니다")
     if ctx.text_terms and total == 0:
         warnings.append(NO_MATCH_NOTE)
-    if ctx.text_terms or ctx.regex_jobs:
-        message = truncated_warning(meta, {domain for domain in matched_domains if domain})
-        if message:
-            warnings.append(message)
     return {
         "query": {"raw": request.q, "parsed": {"clauses": parsed.clauses(), "warnings": warnings}},
         "rows": rows_payload,
@@ -307,6 +328,7 @@ def _run_query(
             "limit": limit,
             "total": total,
             "total_exact": complete,
+            "times_uncertain": partial_times,
             "total_cap": TOTAL_CAP,
             "sort": effective,
             "collapse": request.collapse,
@@ -316,8 +338,8 @@ def _run_query(
         "histogram": histogram,
         "index": {"build_id": index.build_id, "generation": index.generation, "built_at": meta.get("built_at"), "stale": bool(stale_reasons), "stale_reasons": list(stale_reasons), "tokenizer": index.tokenizer, "index_tokenizer": index.tokenizer},
         "elapsed_ms": budget.elapsed_ms(),
-        "truncated": truncated_reason is not None,
-        "truncated_reason": truncated_reason,
+        "truncated": truncated_reason is not None or bool(gaps),
+        "truncated_reason": truncated_reason or (gaps[0] if gaps else None),
         "uses_review": ctx.uses_review,
     }
 
@@ -401,6 +423,16 @@ def _fast_page(
         raise
 
 
+def _first_span(matcher: GuardedRegex, text: str, known: tuple[int, int] | None, deadline: float) -> tuple[int, int] | None:
+    """The first match of a listed row, which its snippet and attachment cite; ``known`` (a match of the pre-pass) past ``deadline``."""
+    if known is None or known[0] == 0 or time.monotonic() >= deadline:
+        return known
+    try:
+        return matcher.search(text) or known
+    except (RowTimeout, RowTruncated):
+        return known
+
+
 def _page_payload(
     index: SearchIndex,
     prepared: Prepared,
@@ -420,33 +452,40 @@ def _page_payload(
         group_ids = [rid for rid, _rep, _key in page_rows]
         marks = ", ".join("?" for _ in group_ids)
         if materialized:
-            sql = f"SELECT group_id, ts_kind FROM temp.m WHERE group_id IN ({marks}) AND ts_kind != '' ORDER BY ts"
+            sql = f"SELECT group_id, ts_kind, ts_labels FROM temp.m WHERE group_id IN ({marks}) AND ts_kind != '' ORDER BY ts"
             params: list[object] = list(group_ids)
         else:
             # The page's groups only: the row-mode predicate never materialises a subquery.
             where, where_params = (prepared.row_where, prepared.row_params) if prepared.row_where is not None else (prepared.where, prepared.params)
-            sql = f"SELECT d.group_id, d.ts_kind FROM search_doc d WHERE d.group_id IN ({marks}) AND d.ts_kind != '' AND ({where}) ORDER BY d.ts"
+            sql = f"SELECT d.group_id, d.ts_kind, d.ts_labels FROM search_doc d WHERE d.group_id IN ({marks}) AND d.ts_kind != '' AND ({where}) ORDER BY d.ts"
             params = [*group_ids, *where_params]
-        for group_id, ts_kind in connection.execute(sql, params):
+        for group_id, ts_kind, labels in connection.execute(sql, params):
             bucket = kinds.setdefault(int(group_id), [])
-            if ts_kind not in bucket:
-                bucket.append(str(ts_kind))
+            for label in (ts_kind, *labels.split(",")):
+                if label and label not in bucket:
+                    bucket.append(label)
     positive = [job for job in ctx.regex_jobs if job.positive]
+    cite_by = min(index.budget.deadline, time.monotonic() + CITE_SECONDS)
     rows_payload: list[dict[str, object]] = []
     for rid, rep, _key in page_rows:
         row = details.get(rep)
         if row is None:
             continue
         group_id = int(row["group_id"])
-        regexes = [(job.matcher, prepared.regex_spans.get(job.table, {}).get(group_id)) for job in positive]
+        regexes = [
+            (job.matcher, _first_span(job.matcher, str(row["ptext"] or ""), prepared.regex_spans.get(job.table, {}).get(group_id), cite_by))
+            for job in positive
+        ]
         rows_payload.append(
             _row_payload(
                 row,
                 tz=ctx.tz,
                 terms=ctx.text_terms,
+                near_terms=ctx.near_terms,
                 regexes=regexes,
                 highlight=request.highlight,
                 ts_kinds=kinds.get(rid) if request.collapse else None,
+                case_sensitive=ctx.options.case_sensitive,
             )
         )
     if review_lookup is not None:
@@ -493,10 +532,15 @@ def run_count(
                     total, first, last = index.connection.execute("SELECT COALESCE(SUM(first), 0), MIN(ts), MAX(ts) FROM temp.m").fetchone()
                     item["count"] = int(total)
                     partial_review = prepared.ctx.uses_review and review_truncated is not None and review_truncated()
-                    item["count_exact"] = not (_partial_times(meta, prepared) or rows_not_read(meta) or capped or prepared.regex_unchecked or prepared.regex_long_rows or partial_review)
+                    gaps = _query_gaps(index, prepared)
+                    prepared.ctx.warnings.extend(gaps)
+                    item["count_exact"] = not (_partial_times(meta, prepared) or gaps or capped or prepared.regex_unchecked or prepared.regex_long_rows or partial_review)
+                    if prepared.regex_unchecked:
+                        prepared.ctx.warnings.append(_regex_timeout_warning(prepared))
                     if prepared.regex_long_rows:
                         prepared.ctx.warnings.append(long_row_warning(prepared))
-                    index.warn_undecided_times(prepared.ctx)
+                    if index.warn_undecided_times(prepared, collapse=True):
+                        item["count_exact"] = False
                     item["first_ts"] = ms_to_iso(first, tz) if first is not None else None
                     item["last_ts"] = ms_to_iso(last, tz) if last is not None else None
                     item["by_domain"] = {
@@ -576,7 +620,11 @@ def _lookup_hashes(
             details.update(fetch_rows(connection, wanted_ids[start : start + 500]))
             budget.check()
         for (algorithm, value), ids in sorted(hits.items()):
-            docs = [_row_payload(details[doc_id], tz=tz, terms=[], regexes=[], highlight=False, ts_kinds=None) for doc_id in ids if doc_id in details]
+            docs = [
+                _row_payload(details[doc_id], tz=tz, terms=[], regexes=[], highlight=False, ts_kinds=None, case_sensitive=False)
+                for doc_id in ids
+                if doc_id in details
+            ]
             matched.append({"hash": value, "algorithm": algorithm, "docs": docs, "doc_count": counts[algorithm, value]})
         unique = int(connection.execute("SELECT COUNT(*) FROM temp.wanted").fetchone()[0])
     return {

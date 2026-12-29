@@ -109,3 +109,9 @@ describe("selection summary", () => {
     expect(mixed).toEqual([{ label: "건수", value: "3건 (파일 2 · 타임라인 1)" }]);
   });
 });
+
+it("refuses partial explicit selections and names the rows without an address", () => {
+  const source = row({ ref: { collection: "files", locator: "/candidates/7" } });
+  const unknown = row({ title: "missing", ref: { collection: "search", locator: "unknown" } });
+  expect(rowsSelection([source, unknown])).toEqual({ rows: [], unresolved: ["missing"] });
+});

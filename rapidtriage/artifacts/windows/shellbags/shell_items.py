@@ -170,7 +170,8 @@ def decode_beef0004_block(item: bytes) -> dict[str, object]:
     index = item.find(SHELL_ITEM_BEEF0004)
     if index < 4:
         return {}
-    block = item[index - 4 :]
+    # WHY: format: each extension block declares its size; the bytes behind it belong to the next one.
+    block = item[index - 4 : index - 4 + int.from_bytes(item[index - 4 : index - 2], "little")]
     if len(block) < 0x14:
         return {}
     version = int.from_bytes(block[2:4], "little")
@@ -207,9 +208,27 @@ def decode_beef0004_block(item: bytes) -> dict[str, object]:
 
 
 def decode_shell_item_entry(item: bytes) -> dict[str, object]:
-    """Decode one SHITEMID into kind/name/times; never raises."""
+    """Decode one SHITEMID into kind/name/times; never raises.
+
+    ``item_cut``: the bytes end before the size the item declares; ``name_cut``: its name may go on there."""
     if len(item) < 3:
         return {"item_kind": "truncated", "name": "", "item_type": 0, "decode_method": "truncated"}
+    result = _decode_shell_item(item)
+    if int.from_bytes(item[:2], "little") > len(item):
+        result["item_cut"] = True
+        result["name_cut"] = not _name_ends_in(item, str(result["name"]), str(result["decode_method"]))
+    return result
+
+
+def _name_ends_in(item: bytes, name: str, method: str) -> bool:
+    if method in _FIXED_NAME_METHODS:
+        return True
+    return any(
+        name.encode(encoding, "replace") + end in item for encoding, end in (("utf-16-le", b"\0\0"), ("cp949", b"\0"), ("cp1252", b"\0"))
+    )
+
+
+def _decode_shell_item(item: bytes) -> dict[str, object]:
     item_type = item[2]
     result: dict[str, object] = {"item_type": item_type, "item_type_hex": f"0x{item_type:02x}", "size": len(item)}
     signature = item[6:10] if len(item) >= 10 else b""
@@ -279,15 +298,19 @@ def decode_shell_item_entry(item: bytes) -> dict[str, object]:
         block = decode_beef0004_block(item)
         if block:
             result.update(block)
+        inner_name = ""
         if signature == b"CFSF" and len(item) >= 24:
             # WHY: libfwsi "Delegate folder": from offset 10 on it is a file entry with size, FAT time and attributes.
             inner = decode_shell_file_entry(item[10:], {"item_type": item[12]})
             result.update({key: inner[key] for key in ("file_size", "file_attributes", "modified_at", "short_name")})
+            inner_name = str(inner["short_name"])
         name = str(block.get("long_name") or "") if block else ""
+        method = "delegate-beef0004"
         if not name:
-            name = shell_item_ansi(item[0x18:]) if len(item) > 0x18 else ""
+            name = inner_name or (shell_item_ansi(item[0x18:]) if len(item) > 0x18 else "")
+            method = "delegate-unicode" if inner_name and item[12] & 0x04 else "delegate-ansi"
         result["name"] = name or "<위임 항목>"
-        result["decode_method"] = "delegate-beef0004" if block.get("long_name") else "delegate-ansi"
+        result["decode_method"] = method
         return result
     block = decode_beef0004_block(item)
     if block.get("long_name"):
@@ -336,6 +359,9 @@ def decode_shell_file_entry(item: bytes, result: dict[str, object]) -> dict[str,
     return result
 
 
+_FIXED_NAME_METHODS = frozenset(
+    {"control-panel-category", "control-panel-guid", "drive-letter", "guid", "known-folder-guid", "root-embedded-drive", "volume-guid"}
+)
 SHELL_PROPERTY_FMTID_ITEM = "b725f130-47ef-101a-a5f1-02608c9eebac"
 SHELL_PROPERTY_FMTID_NAMED = "d5cdd505-2e9c-101b-9397-08002b2cf9ae"
 SHELL_PROPERTY_JUNK_STRINGS = {"autolist", "item", "items"}
@@ -383,7 +409,7 @@ def shell_item_property_strings(item: bytes) -> list[tuple[str, int, str]]:
 def shell_item_property_store_name(item: bytes) -> str:
     """System.ItemNameDisplay ({B725F130-...},10) from embedded property stores, if any."""
     for fmtid, property_id, text in shell_item_property_strings(item):
-        if fmtid == SHELL_PROPERTY_FMTID_ITEM and property_id == 10 and is_plausible_shell_text(text):
+        if fmtid == SHELL_PROPERTY_FMTID_ITEM and property_id == 10:
             return text
     return ""
 

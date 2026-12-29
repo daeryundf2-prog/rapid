@@ -165,6 +165,28 @@ class MovedImageRunTests(unittest.TestCase):
 
 
 class RecordedPathTests(unittest.TestCase):
+    def test_case_only_move_uses_the_new_posix_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            for old, new in (("a", "b"), ("old", "moved"), ("1", "2"), ("이전", "사본"), ("a b", "a-b"), ("Case", "case")):
+                with self.subTest(old=old, new=new):
+                    original, moved = base / old, base / new
+                    moved.mkdir()
+                    if original.exists():
+                        continue  # WHY: these spellings name the same evidence folder on this volume.
+                    (moved / "note").write_bytes(b"copy")
+                    here = recorded_path_here({"recorded_output_dir": str(original), "output_dir": str(moved)}, str(original / "note"))
+                    self.assertEqual(Path(here).read_bytes(), b"copy")
+
+    def test_case_sensitive_move_even_on_a_case_insensitive_host(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(Path, "samefile", return_value=False):
+            old, new = Path(tmp) / "Case", Path(tmp) / "case"
+            summary = {"recorded_output_dir": str(old), "output_dir": str(new)}
+            for number in range(10):
+                name = f"item-{number}.zip::a.txt"
+                self.assertEqual(recorded_path_here(summary, str(old / name)), str(new / name))
+                self.assertEqual(recorded_path_here(summary, str(new / name)), str(new / name))
+
     SUMMARY: ClassVar = {"recorded_output_dir": "D:\\case\\run", "output_dir": str(Path("/new/run").absolute())}
 
     def test_only_paths_below_the_recorded_folder_move(self) -> None:

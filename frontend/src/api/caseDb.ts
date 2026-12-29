@@ -145,6 +145,7 @@ export interface ReviewMapMark {
   collection: string;
   kind: string;
   locator: string;
+  results_locator?: string;
   /** Source row's display label (analysis rows: the row title), when the server knows it. */
   label?: string;
   title?: string;
@@ -157,7 +158,7 @@ export interface ReviewMapMark {
 /** Where a mark lives and its version token: what the console needs to send `expected_version`. */
 export type MarkVersionEntry = Pick<
   ReviewMapMark,
-  "target_type" | "target_id" | "version" | "collection" | "kind" | "locator"
+  "target_type" | "target_id" | "version" | "collection" | "kind" | "locator" | "results_locator"
 >;
 
 export interface ReviewMapPayload {

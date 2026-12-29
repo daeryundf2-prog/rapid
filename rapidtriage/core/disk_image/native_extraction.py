@@ -87,6 +87,19 @@ def encrypted_start(image_paths: Sequence[Path], requested_sector: int | None) -
     return encryption_note(start, name) if name else ""
 
 
+def name_encrypted_volumes(image_paths: Sequence[Path], partitions: Sequence[dict[str, object]]) -> None:
+    """WHY: evidence: the type in an ``mmls`` table calls an encrypted partition NTFS; its first sector says what it is."""
+    found = [dict(row) for row in partitions]
+    try:
+        with contextlib.closing(e01_native.RawMediaHandle(*image_paths)) as handle:
+            identify_partition_filesystems(handle, found)
+    except (OSError, ValueError):
+        return
+    for row, looked_at in zip(partitions, found, strict=True):
+        if looked_at.get("filesystem_guess") in ENCRYPTED_GUESSES:
+            row["filesystem_guess"] = looked_at["filesystem_guess"]
+
+
 def damaged_start(image_paths: Sequence[Path], requested_sector: int | None) -> e01_native.DamagedImageError | None:
     """Why no file system of the image can be read, when the first sector of the image or of the partition is empty."""
     try:

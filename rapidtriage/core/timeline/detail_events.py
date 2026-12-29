@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from ..files.recorded_times import is_copy_time
 from ..filetime import event_timestamp_utc_ticks, precise_time_value
+from ..mail_times import mail_times
 from .context import (
     TIMESTAMP_LIKE_KEY_RE,
     collect_scalar_context,
@@ -113,6 +114,7 @@ def iter_artifact_detail_events(
         if event is not None:
             yield event
         return
+    details = mail_times(artifact_type, details)
     if details.get("timestamp") and details.get("timestamp_status") in UNREAD_TIMESTAMP_STATUSES:
         # WHY: the export reader found no certain timestamp in this cell; its text must not be read again by looser formats.
         if stats is not None:
@@ -309,6 +311,8 @@ def _resolve_field(
                         yield from walk(item, index + 1, item, f"{identity}/{part[:-2]}:{item_identity}")
             return
         child = node.get(part) if isinstance(node, Mapping) else None
+        if index == 1 and parts[0] == "decoded_values" and isinstance(node, Mapping) and child is None:
+            child = next((v for k, v in node.items() if str(k).casefold() == part.casefold()), None)
         if index == len(parts) - 1:
             # A 100 ns sibling (``<field>_100ns``) of the same instant keeps the FILETIME ticks.
             child = precise_time_value(node, part, child)
@@ -384,30 +388,36 @@ def eventlog_detail_event(artifact_type: str, details: Mapping[str, object]) -> 
     # Slack/inactive-chunk/outside-chunk recoveries are recovery candidates,
     # never normal events: own event type, state and source offset.
     record_state = str(details.get("evtx_record_state") or "")
-    recovery_candidate = bool(record_state) and record_state != "live"
+    # WHY: a damaged EVTX file signature leaves open whether the record was in use; that is neither live nor recovered.
+    activity_unknown = record_state == "chunk-activity-unknown"
+    recovery_candidate = bool(record_state) and record_state != "live" and not activity_unknown
     if record_state:
         context["record_state"] = record_state
     if recovery_candidate:
         context["recovery_candidate"] = True
+    if recovery_candidate or activity_unknown:
         if details.get("evtx_record_offset") not in (None, ""):
             context["record_offset"] = details.get("evtx_record_offset")
-    if details.get("timestamp_utc_basis") == "iso-no-offset-assumed-utc":
+    local = details.get("timestamp_status") in ("zone-unrecorded", "zone-name-unresolved", "date-only")
+    if not local and details.get("timestamp_utc_basis") == "iso-no-offset-assumed-utc":
         # WHY: the event is labelled UTC although its export format wrote no zone; the timeline says that this is assumed.
         context["timestamp_utc_basis"] = "iso-no-offset-assumed-utc"
     if artifact_type != "eventlog-event":
         event_type = "eventlog-detection"
     elif recovery_candidate:
         event_type = "eventlog-recovery-candidate"
+    elif activity_unknown:
+        event_type = "eventlog-activity-unknown"
     else:
         event_type = f"eventlog-{category}"
     field_path = f"details.{time_field}"
     identity = f"record_id={details.get('record_id')}" if details.get("record_id") not in (None, "") else ""
-    if identity and recovery_candidate:
+    if identity and (recovery_candidate or activity_unknown):
         identity = f"{identity}|state={record_state}|offset={details.get('evtx_record_offset')}"
     return {
         "timestamp": timestamp,
         "timestamp_kind": "event",
-        "timezone": "UTC",
+        "timezone": "" if local else "UTC",
         "event_type": event_type,
         "field_path": field_path,
         "identity": identity,

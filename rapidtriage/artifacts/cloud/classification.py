@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .._json_prefix import CUT_MARK
 from .._shared import normalize_key, optional_text
-from .values import nested_value
+from .values import cloud_columns, nested_value
 
 CLOUD_RECORD_LIST_KEYS = ("messages", "mail", "files", "items", "events", "auditRecords", "records", "Records", "value")
 CLOUD_HINT_WORD_RE = re.compile(r"[^0-9a-z]+")
@@ -34,6 +34,7 @@ CLOUD_FILE_STATE_KEYS = {"id", "size", "modifiedtime", "createdtime", "lastmodif
 CLOUD_AUDIT_OPERATION_KEYS = {"operation", "operations", "activity", "action", "activitydisplayname"}
 CLOUD_AUDIT_TIME_KEYS = {"creationtime", "creationdate", "time", "timestamp", "createddatetime", "activitydatetime"}
 CLOUD_AUDIT_ACTOR_KEYS = {"userid", "userids", "actor", "user", "userprincipalname", "initiatedby", "ipaddress", "clientip"}
+IAAS_AUDIT_KEYS = {"eventsource", "eventname", "eventtime", "eventtimestamp", "operationname", "protopayload", "useridentity"}
 M365_UAL_DETAIL_KEYS = {
     "auditdata",
     "recordtype",
@@ -59,10 +60,25 @@ CLOUD_ACCOUNT_PROFILE_KEYS = {
     "createdtime",
     "birthday",
 }
+# WHY: only the Google Photos per-item sidecar format (``IMG_0001.jpg.json``) carries these keys.
+GOOGLE_PHOTOS_SIDECAR_KEYS = {"phototakentime", "geodataexif"}
 
 
 def cloud_hint_words(source_hint: str) -> set[str]:
     return {word for word in CLOUD_HINT_WORD_RE.split(str(source_hint).lower()) if word}
+
+
+def in_provider_content_folder(source_hint: str | Path) -> bool:
+    """Whether ``source_hint`` lies below a folder of the user's own stored files (``Takeout/Drive/``, ``iCloud Drive/``).
+
+    Such a file becomes a row only by a self-describing audit schema or Drive API file keys
+    (:data:`CLOUD_FILE_ID_KEYS`), never by generic keys or path words."""
+    parts = [part.lower() for part in re.split(r"[\\/]", str(source_hint)) if part]
+    # WHY: these export folders hold the user's own files, so a products.csv with id/name/size there is
+    # content stored in Drive, not export metadata; reading its keys as a provider schema forges evidence rows.
+    return "icloud drive" in parts[:-1] or any(
+        first == "takeout" and second == "drive" for first, second in zip(parts[:-2], parts[1:-1])
+    )
 
 
 def is_m365_unified_audit_row(keys: set[str]) -> bool:
@@ -86,28 +102,24 @@ def detect_export_type(source_hint: str | Path, payload: object, *, family: str 
 
     hint = str(source_hint).lower()
     words = cloud_hint_words(hint)
-    if isinstance(payload, Mapping):
-        locations = payload.get("locations")
-        if family == "google" and isinstance(locations, list):
-            sample = [item for item in locations[:5] if isinstance(item, Mapping)]
-            if any({normalize_key(key) for key in item} & {"latitudee7", "timestampms", "timestamp"} for item in sample):
-                return "google-location"
-        rows = extract_list_or_single_rows(payload)
-        if rows:
-            row_type = detect_row_export_type(hint, rows[0], family=family)
-            if row_type:
-                return row_type
-            if family == "google" and is_takeout_activity_rows(rows, words):
-                return "google-activity"
-        if family and is_cloud_account_payload(payload):
-            return "cloud-account"
-    if isinstance(payload, list) and payload and all(isinstance(item, Mapping) for item in payload[:5]):
-        row_type = detect_row_export_type(hint, payload[0], family=family)
-        if row_type:
-            return row_type
-        if family == "google" and is_takeout_activity_rows(payload, words):
+    content = in_provider_content_folder(hint)
+    if not content and family == "google" and isinstance(payload, Mapping):
+        locations = extract_google_location_rows(payload)
+        if any({normalize_key(key) for key in item} & {"latitudee7", "timestampms", "timestamp"}
+               for item in locations[:5] if isinstance(item, Mapping)):
+            return "google-location"
+    rows = extract_list_or_single_rows(payload)
+    # WHY: evidence completeness: generic keys such as "subject" in one later row do not say what the whole file is.
+    if (first := next((row for row in rows if row and isinstance(row, Mapping)), None)) is None:
+        return ""
+    if kind := detect_row_export_type(hint, first, family=family):
+        return kind
+    if not content:
+        if family == "google" and is_takeout_activity_rows(rows, words):
             return "google-activity"
-    return ""
+        if family and isinstance(payload, Mapping) and is_cloud_account_payload(payload):
+            return "cloud-account"
+    return next((kind for row in rows if isinstance(row, Mapping) and (kind := detect_row_export_type(hint, row))), "")
 
 
 def is_takeout_activity_rows(rows: Sequence[object], words: set[str]) -> bool:
@@ -124,7 +136,19 @@ def is_takeout_activity_rows(rows: Sequence[object], words: set[str]) -> bool:
     return False
 
 
+def has_audit_name(row: Mapping[str, object]) -> bool:
+    """Whether a row that a cut left unfinished holds a member name that only audit records use."""
+    return any(normalize_key(key) in IAAS_AUDIT_KEYS | {"creationtime", "auditdata", "additionaleventdata"} for key in row)
+
+
+def has_audit_field(row: Mapping[str, object]) -> bool:
+    """Whether a row without the full schema of its audit file still holds a time, an action or an account."""
+    known = CLOUD_AUDIT_OPERATION_KEYS | CLOUD_AUDIT_TIME_KEYS | CLOUD_AUDIT_ACTOR_KEYS | IAAS_AUDIT_KEYS
+    return any(normalize_key(key) in known for key in row)
+
+
 def is_cloud_account_payload(payload: Mapping[str, object]) -> bool:
+    payload = cloud_columns(payload, "account")
     keys = {normalize_key(key) for key in payload}
     identity = keys & CLOUD_ACCOUNT_IDENTITY_KEYS
     if not identity or not keys & CLOUD_ACCOUNT_PROFILE_KEYS:
@@ -142,6 +166,10 @@ def detect_row_export_type(source_hint: str, row: Mapping[str, object], *, famil
         return "cloud-audit"
     if not family:
         return ""
+    keys.update(normalize_key(key) for key in cloud_columns(row))
+    name_keys = keys & CLOUD_FILE_NAME_KEYS
+    if in_provider_content_folder(source_hint):
+        return "cloud-file" if name_keys and keys & CLOUD_FILE_ID_KEYS else ""
     words = cloud_hint_words(source_hint)
     has_subject = "subject" in keys
     sender = keys & CLOUD_MAIL_SENDER_KEYS
@@ -156,7 +184,9 @@ def detect_row_export_type(source_hint: str, row: Mapping[str, object], *, famil
         return "cloud-message"
     if family == "collaboration-saas" and "ts" in keys and "text" in keys and keys & {"user", "userprofile", "botid"}:
         return "cloud-message"
-    name_keys = keys & CLOUD_FILE_NAME_KEYS
+    # WHY: a Takeout photo sidecar has no Drive id key, yet its photoTakenTime/geoDataExif are the evidence the photo rules read.
+    if family == "google" and name_keys and keys & GOOGLE_PHOTOS_SIDECAR_KEYS:
+        return "cloud-file"
     if name_keys and keys & CLOUD_FILE_ID_KEYS:
         return "cloud-file"
     if name_keys and keys & CLOUD_FILE_STATE_KEYS and words & {"drive", "onedrive", "photos", "sharepoint", "files"}:
@@ -166,9 +196,9 @@ def detect_row_export_type(source_hint: str, row: Mapping[str, object], *, famil
     return ""
 
 
-def extract_google_location_rows(payload: object) -> list[Mapping[str, object]]:
+def extract_google_location_rows(payload: object) -> list[object]:
     if isinstance(payload, Mapping) and isinstance(payload.get("locations"), list):
-        return [item for item in payload["locations"] if isinstance(item, Mapping)]
+        return payload["locations"]
     return []
 
 
@@ -183,14 +213,14 @@ def whole_cloud_records(payload: object) -> object | None:
     return {key: records for key, records in lists.items() if records} or None
 
 
-def extract_list_or_single_rows(payload: object) -> list[Mapping[str, object]]:
+def extract_list_or_single_rows(payload: object) -> list[object]:
     if isinstance(payload, list):
-        return [item for item in payload if isinstance(item, Mapping)]
+        return payload
     if isinstance(payload, Mapping):
         for key in CLOUD_RECORD_LIST_KEYS:
             value = payload.get(key)
             if isinstance(value, list):
-                return [item for item in value if isinstance(item, Mapping)]
+                return value
         return [payload]
     return []
 

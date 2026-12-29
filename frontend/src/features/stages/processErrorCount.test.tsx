@@ -37,7 +37,7 @@ function installRunRoutes() {
 beforeEach(() => {
   resetCommandRegistry();
   resetStageMemory();
-  useAnalysisStore.setState({ runId: null, analyses: [], available: true, dialog: null });
+  useAnalysisStore.setState({ runId: null, analyses: [], dialog: null });
 });
 
 afterEach(() => {

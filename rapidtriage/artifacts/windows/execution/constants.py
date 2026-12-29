@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-PARSER_VERSION = "windows-execution-v18"
+from ..._export_tables import TABLE_SUFFIXES
+
+PARSER_VERSION = "windows-execution-v32"
 PROVIDER_NAME = "windows-execution"
 STRING_CANDIDATE_LIMIT = 100
-REGISTRY_EXPORT_EXT = ".reg"
-SRUM_IMPORT_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}
+SRUM_IMPORT_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"} | TABLE_SUFFIXES
 AMCACHE_HIVE_NAME = "AMCACHE.HVE"
 SYSTEM_HIVE_NAME = "SYSTEM"
 MAX_NATIVE_AMCACHE_SCAN_BYTES = 64 * 1024 * 1024

@@ -5,6 +5,23 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 
+RUN_KEY_SUFFIXES = (
+    r"Microsoft\Windows\CurrentVersion\Run",
+    r"Microsoft\Windows\CurrentVersion\RunOnce",
+    r"Microsoft\Windows\CurrentVersion\RunOnceEx",
+    r"Microsoft\Windows\CurrentVersion\RunServices",
+    r"Microsoft\Windows\CurrentVersion\RunServicesOnce",
+    r"Microsoft\Windows\CurrentVersion\Policies\Explorer\Run",
+    r"Wow6432Node\Microsoft\Windows\CurrentVersion\Run",
+    r"Wow6432Node\Microsoft\Windows\CurrentVersion\RunOnce",
+)
+
+def run_command_value(suffix: str, root: bool, name: str) -> bool:
+    return not suffix.casefold().endswith("\\runonceex") or (
+        not root and name.casefold() not in {"", "(default)", "depend"}
+    )
+
+
 PERSISTENCE_TERMS = ("run\\", "\\runonce", "\\policies\\explorer\\run", "\\services\\")
 SUSPICIOUS_VALUE_TERMS = (
     "powershell",
@@ -29,10 +46,10 @@ HIVE_PIVOT_TERMS = SUSPICIOUS_VALUE_TERMS + (
 )
 
 
-def registry_risk_flags(key: str, values: Mapping[str, str]) -> list[str]:
+def registry_risk_flags(key: str, values: Mapping[str, str], *, run_key: bool = False) -> list[str]:
     flags: list[str] = []
     lowered_key = key.lower()
-    if any(term in lowered_key for term in PERSISTENCE_TERMS) or lowered_key.endswith("\\run"):
+    if run_key or "\\services\\" in lowered_key:
         flags.append("persistence-key")
     for term in suspicious_value_flags(" ".join(values.values())):
         flags.append(term)

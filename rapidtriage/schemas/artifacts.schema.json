@@ -456,6 +456,7 @@
               "corrupt",
               "source-cut",
               "sqlite-read-in-part",
+              "unsupported-compression",
               "unknown"
             ]
           },

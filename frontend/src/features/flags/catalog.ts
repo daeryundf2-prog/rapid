@@ -125,7 +125,7 @@ function column(raw: unknown): CatalogColumn | null {
   return {
     key: raw.key,
     label: label.replace(FILE_TIME_LABEL, (mark) => (mark.endsWith(")") ? "" : "(")),
-    ...(FILE_TIME_LABEL.test(label) ? { fileTime: true as const } : {}),
+    ...(raw.key === "source_file_mtime" || FILE_TIME_LABEL.test(label) ? { fileTime: true as const } : {}),
     ...(typeof raw.format === "string" ? { format: raw.format } : {}),
     ...(typeof raw.ts_kind === "string" && raw.ts_kind ? { ts_kind: raw.ts_kind } : {}),
     ...(typeof raw.width === "number" && raw.width > 0 ? { width: raw.width } : {}),

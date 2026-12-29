@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ..artifacts.windows.registry.timezone import TIME_ZONE_KO_LABELS
+from .disk_image import is_raw_image_path
+from .evidence import discover_raw_parts_for_guidance
 from .report_markdown import LINE_BREAK, markdown_code, markdown_text
 from .report_run_record import HASH_STATUS_TEXT, UNKNOWN, mapping, rows
 from .report_text import SOURCE_KIND_LABELS
@@ -99,13 +101,13 @@ def source_parts(run_summary: Mapping[str, object], run_audit: Mapping[str, obje
     return list(found.values())
 
 
-def _unhashed_segments(image: Mapping[str, object], parts: list[tuple[str, int | None, str]]) -> list[tuple[str, int]]:
+def _unhashed_segments(image: Mapping[str, object], parts: list[tuple[str, int | None, str]]) -> list[tuple[str, int | None]]:
     """``(path, size)`` of the segment files of an E01 set that ``parts`` leaves out: a run records only the first."""
     known = {file_name(path).casefold() for path, _size, _digest in parts}
     return [
-        (str(row.get("path") or ""), size)
+        (str(row.get("path") or ""), size if isinstance(size := row.get("size"), int) else None)
         for row in rows(mapping(image.get("segment_set_profile")).get("segments"))
-        if isinstance(size := row.get("size"), int) and file_name(row.get("path")).casefold() not in known
+        if file_name(row.get("path")).casefold() not in known
     ]
 
 
@@ -148,7 +150,8 @@ def evidence_facts(
     intake = intake or {}
     image = image_output(run_summary)
     others = _unhashed_segments(image, parts)
-    size = sum(part[1] for part in parts if part[1] is not None) + sum(size for _path, size in others) or intake.get("size_bytes")
+    sizes = [size for size in (*(part[1] for part in parts), *(size for _path, size in others)) if size is not None]
+    size = sum(sizes) if sizes else intake.get("size_bytes")
     files = len(parts) + len(others)
     name = evidence_name(run_summary)
     facts = [
@@ -158,7 +161,13 @@ def evidence_facts(
         ("종류", markdown_text(SOURCE_KIND_LABELS.get(kind) or kind or UNKNOWN) + (f", 파일 {files}개로 나뉨" if files > 1 else "")),
     ]
     if size_text(size):
-        note = f"파일 {files}개를 더한 크기입니다." if files > 1 else ""
+        note = ""
+        if not sizes and files > 1:
+            note = "사건에 증거를 등록할 때 기록한 크기입니다. 나뉜 파일 각각의 크기는 확인하지 못했습니다."
+        elif len(sizes) < files:
+            note = f"파일 {files}개 중 크기를 확인한 {len(sizes)}개만 더한 소계이며 전체 크기가 아닙니다." if sizes else ""
+        elif files > 1:
+            note = f"파일 {files}개를 더한 크기입니다."
         if kind == "e01" and not image:
             note = "이미지 추출 기록을 읽지 못해, 나뉜 이미지라면 첫 파일만의 크기입니다."
         facts.append(("크기", size_text(size) + (LINE_BREAK + note if note else "")))
@@ -213,7 +222,13 @@ def _hash_facts(
         facts.append(("의뢰 때 받은 해시", markdown_code(expected)))
     if computed:
         label, read = ("디스크 내용의 해시", "디스크 내용을") if kind == "e01" else ("등록 때 계산한 해시", "파일을")
-        facts.append((label, f"{_digest_lines(computed)}{LINE_BREAK}사건에 증거를 등록할 때 {read} 끝까지 읽어 계산한 값입니다."))
+        scope = ""
+        if kind != "e01" and (split := _raw_split_part_count(intake)) > 1:
+            # WHY: the registration hash of a split RAW reads the selected part only (e01_hash.py hash_scope),
+            # yet the evidence row stood unnamed beside a size that adds every part.
+            label += f" ({markdown_text(file_name(intake.get('path')))})"
+            scope = f"{LINE_BREAK}이 조각 파일 하나의 값입니다. 분할 이미지 파일 {split}개 전체의 해시가 아닙니다."
+        facts.append((label, f"{_digest_lines(computed)}{LINE_BREAK}사건에 증거를 등록할 때 {read} 끝까지 읽어 계산한 값입니다.{scope}"))
     elif kind == "e01" and intake.get("hash_status") in _MEDIA_UNREAD_STATUSES:
         # WHY: "failed" also means that the evidence file changed while it was read, so the reason is the recorded one.
         reason = markdown_text(intake.get("hash_message")) if intake.get("hash_status") == "failed" else ""
@@ -244,6 +259,15 @@ def _hash_facts(
     if checked:
         facts.append(("해시 확인 시각", checked))
     return facts if parts else [*facts, *_inventory_facts(run_audit)]
+
+
+def _raw_split_part_count(intake: Mapping[str, object]) -> int:
+    """Files of the split RAW set the registered evidence file belongs to (1: not a split RAW, or not found)."""
+    recorded = str(intake.get("path") or "")
+    path = Path(recorded)
+    if not recorded or not is_raw_image_path(path) or not path.is_file():
+        return 1
+    return len(discover_raw_parts_for_guidance(path))
 
 
 def _stored_hash_cell(recorded: list[Mapping[str, object]]) -> str:

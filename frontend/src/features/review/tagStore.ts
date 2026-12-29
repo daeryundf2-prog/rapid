@@ -123,8 +123,9 @@ export async function tagHandle(runId: string): Promise<CaseDbHandle> {
 }
 
 export async function saveNewTag(runId: string, input: CaseTagInput): Promise<CaseTag> {
+  const reviewer = currentReviewer();
   const handle = await tagHandle(runId);
-  const { tag } = await createCaseTag(runId, handle.case_id, { ...input, created_by: currentReviewer() });
+  const { tag } = await createCaseTag(runId, handle.case_id, { ...input, created_by: reviewer });
   await loadCaseTags(runId, { force: true });
   return tag;
 }
@@ -134,8 +135,9 @@ export async function saveTagChanges(
   tagId: number,
   input: Partial<CaseTagInput>,
 ): Promise<CaseTag> {
+  const reviewer = currentReviewer();
   const handle = await tagHandle(runId);
-  const { tag } = await updateCaseTag(runId, handle.case_id, tagId, { ...input, actor: currentReviewer() });
+  const { tag } = await updateCaseTag(runId, handle.case_id, tagId, { ...input, actor: reviewer });
   await loadCaseTags(runId, { force: true });
   // A rename rewrites the marks that carry the tag (new mark versions, audit 2026-11-29 #7):
   // re-read the review map so the rows show the new name and expect the new versions.
@@ -144,8 +146,9 @@ export async function saveTagChanges(
 }
 
 export async function removeTag(runId: string, tagId: number): Promise<number> {
+  const reviewer = currentReviewer();
   const handle = await tagHandle(runId);
-  const result = await deleteCaseTag(runId, handle.case_id, tagId, currentReviewer());
+  const result = await deleteCaseTag(runId, handle.case_id, tagId, reviewer);
   await loadCaseTags(runId, { force: true });
   if (result.removed_from_marks) notifyReviewApplied(runId);
   return result.removed_from_marks ?? 0;

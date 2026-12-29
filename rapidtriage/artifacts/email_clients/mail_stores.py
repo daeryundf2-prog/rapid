@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from ...core.evidence_volumes import windows_volumes
 from ...core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
+from .._mbox import MboxBoundaries
 from ..windows.common import iter_windows_user_homes
 from .constants import (
     _SECRET_MARKERS,
@@ -22,6 +23,7 @@ from .constants import (
     MAX_ADDRESS_CANDIDATES,
     MAX_MESSAGE_BYTES,
     MAX_MESSAGES_PER_ROOT,
+    MBOX_LINE_READ_BYTES,
     PREF_PREFIXES,
     PREF_RE,
     PRTIME_DIVISOR,
@@ -205,16 +207,22 @@ def iter_mbox_messages(path: Path, *, read_limit: int, message_limit: int = MAX_
     buffer = bytearray()
     truncated = False
     previous_blank = True
+    line_start = True
     with path.open("rb") as handle:
-        for line in handle:
+        boundaries = MboxBoundaries(handle, read_limit=read_limit)
+        # WHY: unbounded ``for line in handle`` held a whole newline-free run (crash NUL blocks) in memory before the
+        # read_limit byte check; 64 KiB pieces keep memory bounded, and only a piece that starts a line can be a separator.
+        for line in iter(lambda: handle.readline(MBOX_LINE_READ_BYTES), b""):
+            separator = line_start and boundaries.separator(line, offset, allowed=previous_blank)
             if offset >= read_limit:
-                # WHY: evidence: this unread line belongs to the open message unless it is the ``From `` line of the next one (mbox, RFC 4155).
-                if start >= 0 and not (line.startswith(b"From ") and previous_blank):
+                # WHY: the unread line still belongs to the open message unless it is the next ``From `` separator,
+                # so the last message's bytes (and the body digest of them) are partial evidence.
+                if start >= 0 and not separator:
                     truncated = True
                 break
             if digest is not None:
                 digest.update(line)
-            if line.startswith(b"From ") and previous_blank:
+            if separator:
                 if start >= 0:
                     yield start, bytes(buffer), truncated
                 start, buffer, truncated = offset, bytearray(), False
@@ -223,7 +231,8 @@ def iter_mbox_messages(path: Path, *, read_limit: int, message_limit: int = MAX_
                     buffer += line
                 else:
                     truncated = True
-            previous_blank = line in (b"\n", b"\r\n")
+            previous_blank = line_start and line in (b"\n", b"\r\n")
+            line_start = line.endswith(b"\n")
             offset += len(line)
     if start >= 0:
         yield start, bytes(buffer), truncated
@@ -288,10 +297,10 @@ def address_candidates(blob: bytes, limit: int = MAX_ADDRESS_CANDIDATES) -> list
             return list(found)
     for shift in (0, 1):
         try:
-            text = blob[shift: len(blob) - ((len(blob) - shift) % 2)].decode("utf-16-le", errors="ignore")
+            text = blob[shift: len(blob) - ((len(blob) - shift) % 2)].decode("utf-16-le", errors="replace")
         except ValueError:  # pragma: no cover - errors=ignore never raises
             continue
-        for match in EMAIL_RE.finditer(text.encode("ascii", "ignore")):
+        for match in EMAIL_RE.finditer(text.encode("ascii", "replace")):
             found.setdefault(match.group(0).decode("ascii", "ignore").lower(), None)
             if len(found) >= limit:
                 return list(found)

@@ -21,7 +21,12 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 
 from ..evidence_text import json_text
-from .base import CaseDatabaseError, normalize_identifier, now_iso
+from .base import (
+    CaseDatabaseError,
+    available_citation_prefix,
+    normalize_identifier,
+    now_iso,
+)
 from .constants import CITATION_KIND_PREFIXES, CITATION_WIDTH
 
 LOGGER = logging.getLogger(__name__)
@@ -343,13 +348,7 @@ class CaseIntake:
 
     def _unique_prefix(self, connection: sqlite3.Connection, case_number: str) -> str:
         base = normalize_identifier(case_number.upper(), fallback="CASE")[:36]
-        used = {str(row[0]) for row in connection.execute("SELECT citation_prefix FROM case_record")}
-        candidate = base
-        index = 2
-        while candidate in used:
-            candidate = f"{base}-{index}"
-            index += 1
-        return candidate
+        return available_citation_prefix(connection, base)
 
     def create_case(self, *, case_id: str, fields: Mapping[str, str], case_root: str, actor: str) -> dict[str, object]:
         case_number = str(fields.get("case_number") or "").strip()
@@ -675,8 +674,13 @@ class CaseIntake:
                 )
         return [str(row[0]) for row in rows]
 
-    def restart_hash(self, case_id: str, citation_id: str, *, actor: str) -> dict[str, object]:
-        """Mark an evidence row ``hashing`` again (re-hash); the caller starts the worker."""
+    def restart_hash(
+        self, case_id: str, citation_id: str, *, actor: str, interrupted: bool = False
+    ) -> dict[str, object]:
+        """Mark an evidence row ``hashing`` again (re-hash); the caller starts the worker.
+
+        ``interrupted``: the caller found no live worker for a row still stored ``hashing``, so it is hashed again.
+        """
         with self.connect() as connection:
             _begin_immediate(connection)
             self._case_row(connection, case_id)
@@ -685,7 +689,7 @@ class CaseIntake:
             ).fetchone()
             if row is None:
                 raise CaseNotFoundError("증거를 찾을 수 없습니다")
-            if row["hash_status"] == "hashing":
+            if row["hash_status"] == "hashing" and not interrupted:
                 raise CaseConflictError("이미 해시를 계산하고 있습니다")
             expected = str(row["hash_expected"] or "")
             connection.execute(

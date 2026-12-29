@@ -33,6 +33,14 @@ def peak_bytes(call: Callable[[], object]) -> int:
         tracemalloc.stop()
 
 
+def decodes(data: bytearray, encoding: str) -> bool:
+    try:
+        data.decode(encoding)
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
 def whole_file_rows(path: Path, stats: dict[str, object]) -> list[tuple[int | None, object]]:
     """The reader's contract: the rows and errors of parsing the file's whole text at once."""
     try:
@@ -63,7 +71,9 @@ def whole_file_rows(path: Path, stats: dict[str, object]) -> list[tuple[int | No
     elements = payload if isinstance(payload, list) else []
     if isinstance(payload, dict):
         elements = payload.get("events") or payload.get("Events") or payload.get("records") or payload.get("Rows")
-        if not isinstance(elements, (list, dict)):
+        if isinstance(elements, dict):
+            elements = [elements]
+        elif not isinstance(elements, list):
             elements = [payload]
     for element, row in enumerate(elements):
         if isinstance(row, dict):
@@ -120,6 +130,13 @@ class EventExportStreamTests(unittest.TestCase):
         ):
             self.assert_same("events.jsonl", data)
 
+    def test_a_single_event_object_under_events_is_one_row(self) -> None:
+        path = self.folder / "one.json"
+        path.write_text('{"events": {"EventID": 4624, "Channel": "Security"}}', encoding="utf-8")
+        stats: dict[str, object] = {}
+        self.assertEqual(list(exports.iter_json_rows(path, stats)), [(None, {"EventID": 4624, "Channel": "Security"})])
+        self.assertEqual(stats, {})
+
     def test_undecodable_files_give_the_whole_file_error(self) -> None:
         rng = random.Random(11)
         text = ('{"EventID": 1, "Message": "한글 로그"}\n' * 4).encode()
@@ -130,6 +147,9 @@ class EventExportStreamTests(unittest.TestCase):
                 del data[rng.randrange(len(data)) :]
             if rng.random() < 0.3:
                 data[:0] = b"\xef\xbb\xbf"
+            if not decodes(data, "utf-8") and decodes(data, "cp949"):
+                # WHY: the damaged byte makes this evidence a whole file in the Korean encoding, which is read as such.
+                continue
             self.assert_same("events.jsonl", bytes(data))
             self.assert_same("events.json", bytes(data))
 

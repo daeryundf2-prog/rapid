@@ -142,3 +142,54 @@ def test_a_backup_that_does_not_match_its_manifest_replaces_nothing(tmp_path: Pa
     assert sorted(path.name for path in tmp_path.glob("*target*")) == ["target.db"]
     assert backup.restore_case_backup(manifest_path=manifest, output_path=target, overwrite=True, force=True)["hash_verified"] is False
     assert _notes(target) == ["first"]
+
+
+@pytest.mark.parametrize("tables", [True, False])
+def test_backup_of_a_database_that_is_no_case_db_is_refused_unchanged(tmp_path: Path, tables: bool) -> None:
+    """An evidence database whose rows are only in its ``-wal``, or one without tables, is no case DB."""
+    live, evidence = tmp_path / "live.db", tmp_path / "evidence.db"
+    with contextlib.closing(sqlite3.connect(live)) as connection:
+        connection.execute("PRAGMA journal_mode = WAL")
+        connection.execute("PRAGMA wal_autocheckpoint = 0")
+        if tables:
+            connection.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, body TEXT)")
+            connection.executemany("INSERT INTO messages (body) VALUES (?)", [(f"msg {n}",) for n in range(50)])
+        connection.commit()
+        shutil.copy(live, evidence)
+        if tables:
+            shutil.copy(tmp_path / "live.db-wal", tmp_path / "evidence.db-wal")
+    seized = {path.name: path.read_bytes() for path in tmp_path.glob("evidence.db*")}
+
+    with pytest.raises(backup.BackupError, match="unversioned database") as refused:
+        backup.build_case_backup(database_path=evidence, output_dir=tmp_path / "b")
+
+    assert {name: (tmp_path / name).read_bytes() for name in seized} == seized
+    assert not (tmp_path / "b").exists()
+    # WHY: the refusal names the WAL index SQLite wrote beside the evidence, instead of saying no file changed.
+    shm_created = "evidence.db-shm" not in seized and (tmp_path / "evidence.db-shm").exists()
+    assert ("evidence.db-shm" in str(refused.value)) is shm_created
+    assert ("파일은 바꾸지 않았습니다" in str(refused.value)) is not shm_created
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs POSIX folder permissions that bind the user")
+def test_backup_of_a_wal_case_db_in_a_read_only_folder(tmp_path: Path) -> None:
+    """A case DB left in WAL mode and closed (no ``-wal``/``-shm``) on read-only media is backed up, not refused."""
+    folder, restored = tmp_path / "ro", tmp_path / "restored.db"
+    folder.mkdir()
+    source = folder / "case.db"
+    with _open_case(source):
+        pass
+    with contextlib.closing(sqlite3.connect(source)) as connection:
+        assert connection.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+    assert sorted(path.name for path in folder.iterdir()) == ["case.db"]
+    stored = source.read_bytes()
+    folder.chmod(0o555)
+    try:
+        backup.build_case_backup(database_path=source, output_dir=tmp_path / "b")
+    finally:
+        folder.chmod(0o755)
+
+    assert source.read_bytes() == stored
+    payload = backup.restore_case_backup(manifest_path=tmp_path / "b" / backup.BACKUP_MANIFEST_NAME, output_path=restored)
+    assert payload["hash_verified"] is True
+    assert _notes(restored) == ["first"]

@@ -106,16 +106,17 @@ def read_lines(path: Path, *, limit: int | None) -> list[str]:
 
 def read_bounded_text(path: Path, *, limit: int) -> str:
     try:
-        data = path.read_bytes()[:limit]
+        with path.open("rb") as stream:
+            data = stream.read(limit)
     except OSError:
         return ""
-    encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8"
-    return data.decode(encoding, errors="replace")
+    return decode_text_auto(data)
 
 
 def preview_text(path: Path, *, limit: int = 600) -> str:
     try:
-        data = path.read_bytes()
+        with path.open("rb") as stream:
+            data = stream.read(max(limit * 4, 4096))
     except OSError:
         return ""
     # Decode a bounded prefix (UTF-16 needs twice the bytes per character).

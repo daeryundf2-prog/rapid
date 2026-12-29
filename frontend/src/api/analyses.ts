@@ -144,7 +144,7 @@ export interface AnalysisRowsQuery {
   /** 특이사항 filters (`flag=` repeated, `flag_grade=`). */
   flags?: string[];
   flagGrade?: string;
-  /** Exact `details` filters (`source=` / `signature_kind=` / `recovery_method=` / `in_use=`, repeated). */
+  /** WHY: exact artifact `details` filters (`source=` / `signature_kind=` / `recovery_method=` / `deletion_state=` / `in_use=`, repeated). */
   detailFilters?: Record<string, string[]>;
 }
 
@@ -153,6 +153,7 @@ export const ANALYSIS_DETAIL_FILTER_KEYS: readonly string[] = [
   "source",
   "signature_kind",
   "recovery_method",
+  "deletion_state",
   // MFT record allocation state (`true` / `false`): 타임스탬프 불일치 defaults to in-use records.
   "in_use",
   "indicator_kind",
@@ -168,6 +169,7 @@ interface RowsPayload {
     has_more?: unknown;
     scanned?: unknown;
     truncated?: unknown;
+    unreadable_rows?: unknown;
     details_filter?: { truncated?: boolean };
     filtered?: unknown;
     matched?: unknown;
@@ -234,6 +236,11 @@ export async function fetchAnalysisRowsPage(
         });
   const hasMore = payload.pagination?.has_more === true || payload.has_more === true;
   // A path-filtered page counts matches as it scans: the total is known only on the last page.
+  const unreadableRows = asNumber(payload.pagination?.unreadable_rows) ?? 0;
+  const truncated =
+    unreadableRows > 0 ||
+    payload.pagination?.truncated === true ||
+    payload.pagination?.details_filter?.truncated === true;
   const filtered = payload.pagination?.filtered === true;
   const matched = asNumber(payload.matched ?? payload.pagination?.matched);
   const total = filtered
@@ -241,11 +248,11 @@ export async function fetchAnalysisRowsPage(
     : (asNumber(payload.total) ?? asNumber(payload.record_count));
   return {
     rows,
-    total: filtered ? total : (total ?? rows.length),
+    total: truncated ? null : filtered ? total : (total ?? rows.length),
     offset: query.offset,
     backend: "file",
-    truncated:
-      payload.pagination?.truncated === true || payload.pagination?.details_filter?.truncated === true,
+    truncated,
+    ...(unreadableRows > 0 ? { unreadableRows } : {}),
     hasMore,
     ...(filtered ? { meta: { matched } } : {}),
     scanned: asNumber(payload.pagination?.scanned) ?? undefined,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import binascii
 import email
 import hashlib
 import re
@@ -16,9 +17,11 @@ from ...core.mail_decoding import (
     ATTACHMENT_INCOMPLETE_KO,
     MAIL_POLICY,
     MESSAGE_INCOMPLETE_KO,
+    enclosed_mail_bytes,
     is_enclosed_message,
     iter_attachment_parts,
     missing_end,
+    parse_mail,
     parse_mail_date,
     part_bytes,
     part_text,
@@ -46,15 +49,26 @@ def own_message_parts(message: EmailMessage, *, _root: bool = True) -> Iterable[
 
 
 def message_body_parts(message: EmailMessage) -> Iterable[EmailMessage]:
-    """text/plain and text/html parts forming ``message``'s own body: no attachment part and nothing inside
-    an enclosed message (that text belongs to the enclosure's attachment entry)."""
-    for part in own_message_parts(message):
-        if part.get_content_disposition() == "attachment":
-            continue
-        if part is not message and part.get_content_maintype() == "message":
-            continue
-        if part.get_content_type() in {"text/plain", "text/html"}:
-            yield part
+    """RFC 2046 alternatives are body renditions even when a client supplies a filename."""
+    body: list[EmailMessage] = []
+    named: list[EmailMessage] = []
+
+    def visit(part: EmailMessage, alternative: bool = False) -> None:
+        if part.get_content_disposition() == "attachment" or (part is not message and part.get_content_maintype() == "message"):
+            return
+        if part.is_multipart():
+            kind = part.get_content_type()
+            for index, child in enumerate(part.iter_parts()):
+                # WHY: format: the first part of a multipart/related is the text itself (RFC 2387 3.2); the others are its pictures.
+                visit(child, kind == "multipart/alternative" or (kind == "multipart/related" and not index))
+        elif part.get_content_type() in {"text/plain", "text/html"}:
+            if part is message or alternative or not part.get_filename():
+                body.append(part)
+            else:
+                named.append(part)
+
+    visit(message)
+    return body or named
 
 
 def message_body_summary(message: EmailMessage) -> tuple[str, str, bool]:
@@ -67,8 +81,8 @@ def message_body_summary(message: EmailMessage) -> tuple[str, str, bool]:
         if isinstance(text, str):
             parts.append(strip_html(text) if part.get_content_type() == "text/html" else text)
     body = "\n".join(item.strip() for item in parts if item.strip())
-    preview = " ".join(body.split())[:4000]
-    return preview, sha256_text(body) if body else "", len(body) > len(preview)
+    normalized = " ".join(body.split())
+    return normalized[:4000], sha256_text(body) if body else "", len(normalized) > 4000
 
 
 def unknown_body_charsets(message: EmailMessage) -> dict[str, list[str]]:
@@ -196,7 +210,16 @@ def _attachment_summaries(
             "export_warning": "Attachment export is bounded metadata/content evidence; validate against the original mailbox and trusted parser before report-grade use.",
         }
         if is_enclosed_message(part):
-            entry.update(enclosed_message_summary(part.get_payload(0), raw, raw_offset, stored, depth=depth))
+            try:
+                decoded = enclosed_mail_bytes(part, payload)
+                if decoded == payload:
+                    entry.update(enclosed_message_summary(part.get_payload(0), raw, raw_offset, stored, depth=depth))
+                elif depth >= MAX_ENCLOSURE_DEPTH:
+                    entry["enclosed_message_depth_limited"] = True
+                else:
+                    entry.update(enclosed_message_summary(parse_mail(decoded)[0], None, 0, {}, depth=depth))
+            except binascii.Error:
+                entry["enclosed_message_decode_error"] = "base64"
         elif PurePath(str(entry["filename"])).suffix.lower() in MSG_SUFFIXES and 0 < len(payload) <= MAX_ATTACHED_MSG_BYTES:
             entry.update(enclosed_msg(str(entry["filename"]), payload))
         attachments.append(entry)

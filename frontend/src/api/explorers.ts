@@ -46,6 +46,8 @@ export interface FsSpecialNode {
   source: "files" | "ntfs-meta" | "carve";
   files_query?: { special: string };
   analysis?: { analysis_id: string; kind: string };
+  /** WHY: these `details` filters leave exactly the counted artifact rows of the analysis. */
+  rows_query?: Record<string, string>;
   note?: string;
 }
 
@@ -157,7 +159,8 @@ export interface RegistryValue {
   data_hex: string | null;
   data_truncated: boolean;
   decoded: string | number | string[] | null;
-  decoded_kind: "text" | "number" | "list" | "binary" | "empty" | "too-large" | "unavailable";
+  decoded_kind: "text" | "number" | "list" | "binary" | "empty" | "too-large" | "unavailable" | "partial";
+  data_bytes_read?: number;
   decoded_hex?: string;
   decoded_truncated?: boolean;
 }
@@ -176,7 +179,7 @@ export interface RegistryValues {
   key: RegistryKey;
   values: RegistryValue[];
   value_total: number;
-  values_status: "parsed" | "names-only";
+  values_status: "parsed" | "names-only" | "partial";
   reason?: string;
   citation: {
     text: string;

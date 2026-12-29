@@ -55,6 +55,18 @@ describe("route slice", () => {
     expect(s().viewerTarget).toBeNull();
   });
 
+  it("a shared link's tz survives tree and dialog navigation; only patchRoute clears it", () => {
+    s().syncRouteFromLocation(parseHash("#/case/r1/explore/timeline?tz=Asia%2FSeoul"));
+    s().openCollection("files");
+    expect(window.location.hash).toBe("#/case/r1/explore/files?tz=Asia%2FSeoul");
+    s().navigate({ runId: "r1", collection: "timeline", from: "2025-01-01T00:00:00Z" });
+    expect(s().route.tz).toBe("Asia/Seoul");
+    s().navigate({ runId: "r1", collection: "files", tz: "utc" });
+    expect(s().route.tz).toBe("utc");
+    s().patchRoute({ tz: undefined });
+    expect(s().route).toEqual({ runId: "r1", collection: "files" });
+  });
+
   it("restores a viewer target from a refreshed URL", () => {
     s().syncRouteFromLocation(
       parseHash("#/case/r1/explore/files?row=files%7C%7C%2Fcandidates%2F3%7C&mode=hex"),

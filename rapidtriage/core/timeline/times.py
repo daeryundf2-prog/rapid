@@ -15,13 +15,23 @@ from ..filetime import (
     datetime_to_filetime,
     event_timestamp_utc_ticks,
     filetime_to_iso_7,
+    is_date_only,
+    iso_offset_seconds,
     parse_iso_utc,
+    with_labelled_offset,
 )
 from .stats import TimelineStats
 
 DATE_ONLY_NOTE = " (날짜만 기록됨)"
-_OFFSET_LABEL_RE = re.compile(r"^[+-]\d{2}:?\d{2}$")
-_NON_ISO_FORMATS = ("%m/%d/%Y %H:%M:%S", "%Y:%m:%d %H:%M:%S", "%Y:%m:%d %H:%M:%SZ", "%Y-%m-%d %H:%M:%S")
+# WHY: EXIF GPSTimeStamp seconds is a rational, so the gps-fix candidate format can carry a
+# fraction ("2024:05:01 03:12:47.52Z"); without the %f form that fix never reaches the timeline.
+_NON_ISO_FORMATS = (
+    "%m/%d/%Y %H:%M:%S",
+    "%Y:%m:%d %H:%M:%S",
+    "%Y:%m:%d %H:%M:%SZ",
+    "%Y:%m:%d %H:%M:%S.%fZ",
+    "%Y-%m-%d %H:%M:%S",
+)
 DOS_ZERO_SENTINEL = dt.datetime(1980, 1, 1, tzinfo=dt.timezone.utc)
 
 
@@ -105,18 +115,21 @@ def normalize_event_time(
         tz_label = "UTC" if has_offset or not text else UNDECLARED_WALL_CLOCK_TIMEZONE
     source_timezone = ""
     local = tz_label in LOCAL_TIMEZONE_LABELS and not has_offset and bool(text)
-    applied_offset: dt.timedelta | None = None
-    if not local and _OFFSET_LABEL_RE.match(tz_label):
-        if not has_offset and text:
-            applied_offset = _parse_offset_label(tz_label)
+    offset_seconds = 0
+    if tz_label.strip().startswith(("+", "-")):
+        source_timezone = tz_label
+        # WHY: parse_event_timestamp already converted an explicit offset.
+        offset = 0 if has_offset or not text else iso_offset_seconds(tz_label.strip())
+        local = offset is None
+        tz_label = UNDECLARED_WALL_CLOCK_TIMEZONE if local else "UTC"
+        if offset:
+            offset_seconds = offset
             try:
-                parsed = parsed.replace(tzinfo=dt.timezone(applied_offset)).astimezone(dt.timezone.utc)
+                parsed -= dt.timedelta(seconds=offset)
             except OverflowError:
                 if stats is not None:
                     stats.unparseable[field_path] += 1
                 return None
-        source_timezone = tz_label
-        tz_label = "UTC"
         if stats is not None:
             stats.timezone_relabelled += 1
     elif tz_label in LOCAL_TIMEZONE_LABELS and has_offset:
@@ -141,6 +154,9 @@ def normalize_event_time(
             if len(stats.out_of_range_samples) < 20:
                 stats.out_of_range_samples.append({"event_type": event_type, "field": field_path, "value": str(value)})
             return None
+    if is_date_only(text) and source_timezone and not local:
+        zone = dt.timezone(dt.timedelta(seconds=offset_seconds))
+        return parsed.astimezone(zone).isoformat(), source_timezone, source_timezone
     # UTC text already carries the original fraction, including its seventh digit.
     if not local and text and _is_utc_iso_text(text) and not source_timezone:
         return (text.replace("Z", "+00:00") if text.endswith("Z") else text), tz_label, source_timezone
@@ -148,25 +164,17 @@ def normalize_event_time(
     ticks = event_timestamp_utc_ticks(text)[0] if text else None
     exact = None
     if ticks is not None and ticks % 10:
-        if applied_offset is not None:
-            ticks -= int(applied_offset.total_seconds()) * 10_000_000
-        exact = filetime_to_iso_7(ticks)
+        exact = filetime_to_iso_7(ticks - offset_seconds * 10_000_000)
     if local:
         return (exact[:-1] if exact else parsed.replace(tzinfo=None).isoformat()), tz_label, source_timezone
     return (f"{exact[:-1]}+00:00" if exact else parsed.isoformat()), tz_label, source_timezone
 
 
-_EXPLICIT_OFFSET_RE = re.compile(r"(Z|[+-]\d{2}:?\d{2})$")
+_EXPLICIT_OFFSET_RE = re.compile(r"([Zz]|[+-]\d{2}:?\d{2})$")
 
 
 def _has_explicit_offset(text: str) -> bool:
-    return len(text) >= 19 and text[10:11] in ("T", " ") and bool(_EXPLICIT_OFFSET_RE.search(text))
-
-
-def _parse_offset_label(label: str) -> dt.timedelta:
-    sign = -1 if label.startswith("-") else 1
-    digits = label[1:].replace(":", "")
-    return sign * dt.timedelta(hours=int(digits[:2]), minutes=int(digits[2:4]))
+    return len(text) > 10 and text[10] in ("T", "t", " ") and bool(_EXPLICIT_OFFSET_RE.search(text))
 
 
 def _is_utc_iso_text(text: str) -> bool:
@@ -200,7 +208,13 @@ def event_utc_ticks(event: Mapping[str, object]) -> int | None:
     stored = details.get("timestamp_utc_ticks") if isinstance(details, Mapping) else None
     if isinstance(stored, (str, int)) and not isinstance(stored, bool) and str(stored).isdigit():
         return int(stored)
-    return _text_ticks(event.get("timestamp"))
+    value = event.get("timestamp")
+    if isinstance(value, str):
+        zone = str(event.get("timezone") or "")
+        if is_date_only(value) and zone.startswith(("+", "-")):
+            value = dt.date.fromisoformat(value.strip()).isoformat() + "T00:00:00"
+        value = with_labelled_offset(value, zone)
+    return _text_ticks(value)
 
 
 def event_sort_key(event: Mapping[str, object]) -> tuple[int, int, str, str, str]:

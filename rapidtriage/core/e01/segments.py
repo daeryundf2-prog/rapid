@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ..audit import compute_sha256
@@ -47,12 +47,12 @@ def discover_e01_segments(source_path: Path) -> list[Path]:
     return sorted(candidates or [source_path], key=lambda path: candidates.get(path, 0))
 
 
-def build_e01_segment_set_profile(source_path: Path) -> dict[str, object]:
+def build_e01_segment_set_profile(source_path: Path, *, max_sections: int | None = QUICK_LOOK_SECTIONS) -> dict[str, object]:
     segments = discover_e01_segments(source_path)
     numbers = [number for path in segments if (number := ewf_segment_number(path)) is not None]
-    checked = ewf_image_parts(segments, max_sections=QUICK_LOOK_SECTIONS)
+    checked = ewf_image_parts(segments, max_sections=max_sections)
     warnings = [note for note in (checked.problem, checked.doubt) if note]
-    acquisition_errors = acquisition_error_facts(segments, max_sections=QUICK_LOOK_SECTIONS)
+    acquisition_errors = acquisition_error_facts(checked.acquisition, max_sections=max_sections)
     if source_path.resolve() != segments[0].resolve():
         warnings.append(f"Selected segment is not the first discovered EWF segment: first={segments[0].name}")
     return {
@@ -61,6 +61,7 @@ def build_e01_segment_set_profile(source_path: Path) -> dict[str, object]:
         "segment_count": len(segments),
         "segment_numbers": numbers,
         "contiguous": not checked.problem,
+        "trailing_segment_count": checked.trailing,
         "readable_segment_count": len(checked.readable),
         "selected_is_first_segment": source_path.resolve() == segments[0].resolve(),
         "total_size_bytes": sum(path.stat().st_size for path in segments if path.is_file()),
@@ -79,6 +80,10 @@ def build_e01_segment_set_profile(source_path: Path) -> dict[str, object]:
         "validation_status": "review-required" if warnings else "sequence-contiguous",
         "commercial_note": "This is filename/segment-order provenance, not native EWF segment-table decoding.",
     }
+
+
+def single_complete_segment(profile: Mapping[str, object]) -> bool:
+    return int(profile.get("segment_count") or 0) <= 1 and profile.get("contiguous") is not False
 
 
 def build_e01_intake_profile(
@@ -123,6 +128,8 @@ def build_e01_intake_profile(
             }
         )
     )
+    if integrity.get("hash_status") == "computed" and not single_complete_segment(segment_profile):
+        integrity["hash_status"] = "computed-selected-segment-only"
     source_size = int(stat_payload.get("size_bytes") or integrity.get("size") or 0)
     profile: dict[str, object] = {
         "profile_version": "e01-intake-profile-v1",
@@ -151,7 +158,11 @@ def build_e01_intake_profile(
             "preflight_sha256": integrity.get("sha256"),
             "max_preflight_hash_bytes": max_hash_bytes,
             "source_size_bytes": source_size,
-            "full_hash_feasible_in_preflight": bool(exists and source_size <= max_hash_bytes),
+            # WHY: describe_source_integrity hashes the selected segment file only, so a split EWF set's full
+            # evidence hash cannot come from preflight however small that one file is.
+            "full_hash_feasible_in_preflight": bool(
+                exists and source_size <= max_hash_bytes and single_complete_segment(segment_profile)
+            ),
             "full_image_hash_required_before_report": True,
             "acquisition_hash_warning": (
                 "Full source hash was computed in preflight."
@@ -190,18 +201,46 @@ def build_e01_intake_profile(
     return profile
 
 
+SIGNED_BYTES_MAX = 32 << 30
+"""Hashed to tell a replaced image: about five minutes from a USB disk, and as much as :mod:`..evidence_state` reads."""
+
+
+def image_part_signatures(paths: Sequence[Path], source_state: str) -> list[dict[str, object]]:
+    """Bind extraction to the run's evidence state or, where there is none, to the bytes of every part.
+
+    A larger image, or a part with an unreadable place, is bound to the time of its last change."""
+    rows: list[dict[str, object]] = []
+    stats = []
+    for path in paths:
+        try:
+            stats.append(path.stat())
+        except OSError:
+            stats.append(None)
+    hashed = not source_state and sum(stat.st_size for stat in stats if stat) <= SIGNED_BYTES_MAX
+    for path, stat in zip(paths, stats, strict=True):
+        if stat is None:
+            rows.append({"path": str(path), "missing": True})
+            continue
+        row: dict[str, object] = {"path": str(path), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+        digest = _part_sha256(path) if hashed else ""
+        row |= {"evidence_state": source_state} if source_state else {"sha256": digest} if digest else {"ctime_ns": stat.st_ctime_ns}
+        rows.append(row)
+    return rows
+
+
+def _part_sha256(path: Path) -> str:
+    try:
+        return compute_sha256(path)
+    except OSError:
+        # WHY: evidence: one bad sector of the drive that holds the image must not keep the rest of it from being extracted.
+        return ""
+
+
 def e01_source_signature(path: Path, source_state: str = "") -> dict[str, object]:
     """Bind a checkpoint to every discovered source segment, not just the selected file, and to the state of the evidence
     (:mod:`..evidence_state`) when a run names it."""
     segments = discover_e01_segments(path)
-    rows: list[dict[str, object]] = []
-    for segment in segments:
-        try:
-            stat = segment.stat()
-        except OSError:
-            rows.append({"path": str(segment), "missing": True})
-            continue
-        rows.append({"path": str(segment), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns, **({"evidence_state": source_state} if source_state else {})})
+    rows = image_part_signatures(segments, source_state)
     if ewf_image_parts(segments, max_sections=QUICK_LOOK_SECTIONS).problem:
         # WHY: versions without this mark could put evidence bytes of an incomplete set in the wrong place; their copies are not reused.
         rows[0]["incomplete_set"] = True
@@ -219,7 +258,7 @@ def stored_acquisition_hashes(source_path: Path) -> dict[str, str] | None:
     They cover the decoded media, never the bytes of the segment files."""
     if pyewf is None or not is_e01_path(source_path):
         return None
-    segments = discover_e01_segments(source_path)
+    segments = ewf_image_parts(discover_e01_segments(source_path)).acquisition
     handle = pyewf.handle()
     try:
         if ewf_segment_end(segments[-1], max_sections=QUICK_LOOK_SECTIONS) == "next":
@@ -250,10 +289,21 @@ def describe_source_integrity(path: Path, *, max_hash_bytes: int = DIRECT_IMAGE_
         payload["stored_acquisition_hashes"] = stored
     if stat_result.st_size <= max_hash_bytes:
         try:
-            payload.update(sha256=compute_sha256(resolved), hash_status="computed")
+            payload["sha256"] = compute_sha256(resolved)
         except OSError as exc:
             # WHY: evidence: a bad spot of the drive under the image costs its hash, not the files that were read from the rest.
-            payload.update(sha256=None, hash_status="unreadable-source", error=str(exc))
+            return {**payload, "sha256": None, "hash_status": "unreadable-source", "error": str(exc)}
+        segment_profile = build_e01_segment_set_profile(resolved) if is_e01_path(resolved) else {}
+        # WHY: this digest covers the bytes of one file; "computed" reads downstream (intake profile, validation
+        # plan) as the full source hash, which a split EWF set only has once every segment file is hashed.
+        if not single_complete_segment(segment_profile):
+            payload["hash_status"] = "computed-selected-segment-only"
+            payload["hash_note"] = (
+                "Only the selected EWF segment file was hashed; the image is split or incomplete. "
+                "Hash the full set (e01-hash) or attach the acquisition hash before report-grade use."
+            )
+        else:
+            payload["hash_status"] = "computed"
     else:
         payload["sha256"] = None
         payload["hash_status"] = "deferred-large-source"

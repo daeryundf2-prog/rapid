@@ -60,8 +60,10 @@ _BROWSER_FIELDS: tuple[TimelineField, ...] = (
 # no events (their unmapped timestamp-like fields are counted in the summary).
 TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     # WHY: RFC 5322 3.6.1 lets the sender write Date; one without an offset (-0000) is a wall clock of unknown zone.
-    "email-message": (F("sent_at", "sent", timezone=""),),
+    "email-message": (F("sent_at", "sent", timezone=""), F("received_at", "received", timezone="")),
     "cloud-mail": (F("timestamp", "sent", timezone=""),),
+    "cloud-audit": (F("timestamp", "event", timezone=""),),
+    "cloud-iaas-audit": (F("timestamp", "event", timezone=""),),
     "macos-knowledgec-event": (F("start_at", "started"), F("end_at", "ended")),
     "linux-journald-entry": (F("timestamp", "logged"),),
     # WHY: evidence time: auth.log rows carry one only when syslog wrote RFC 3339; a BSD syslog time has no year.
@@ -130,6 +132,7 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
         F("last_run_times[*]", "run"),
         *(F(f"run_time_{index}", f"run-{index}") for index in range(1, 9)),
         F("volume_created_at", "volume-created"),
+        F("volumes[].volume_created_at", "volume-created"),
     ),
     "prefetch-invalid-content": (),
     # link_date/compile_time (PE TimeDateStamp) are build stamps (often
@@ -325,6 +328,10 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     # Minidump header times only; module TimeDateStamps are build hashes, not events.
     "crash-dump-indicators": (F("dump_time", "crash"), F("process_create_time", "process-created")),
     "memory-minidump": (F("dump_time", "crash"), F("process_create_time", "process-created")),
+    # WHY: Volatility prints these times in UTC or with an offset; one that names a zone without an offset stays a wall
+    # clock, and the row's ``<field>_timezone`` then says local-unknown.
+    "memory-process": (F("created_at", "process-created"), F("exited_at", "process-ended")),
+    "memory-network": (F("created_at", "created"),),
     "notification-row-candidate": (F("normalized_time", "notification", timezone=""),),
     "webshell-source-candidate": (F("normalized_time", "event", timezone=""),),
     "task-scheduler-task": (F("task_temporal_profile.registration_date", "registered", timezone="local-unknown"),),
@@ -393,7 +400,10 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     ),
     "mobile-call": (F("timestamp", "call", timezone=""),),
     "mobile-location": (F("timestamp", "located", timezone=""),),
-    "mobile-message": (F("message_timestamp", "message"), F("sent_at", "message"), F("edited_at", "edited")),
+    "mobile-mail": (F("received_at", "received", timezone=""),),
+    "mobile-calendar": (F("timestamp", "scheduled", timezone=""), F("end_time", "scheduled-end", timezone="")),
+    "mobile-bank": (F("timestamp", "transaction", timezone=""),),
+    "mobile-message": (F("message_timestamp", "message"), F("sent_at", "message"), F("received_at", "received", timezone=""), F("edited_at", "edited")),
     "cloud-message": (F("timestamp", "message", timezone=""),),
     # Cloud sync clients (R2 M4): events/files use the row-level contract
     # (``timestamp`` + ``timestamp_kind`` cloud-upload/cloud-modified/...);

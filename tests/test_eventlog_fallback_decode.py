@@ -15,6 +15,7 @@ from rapidtriage.artifacts.windows.eventlog import (
 from rapidtriage.artifacts.windows.eventlog.indicators import (
     native_evtx_promoted_fields,
 )
+from rapidtriage.core.timeline.detail_events import eventlog_detail_event
 from tests.evtx_engine_corpus import (
     BASE_TIME,
     CHUNK_SIZE,
@@ -23,6 +24,7 @@ from tests.evtx_engine_corpus import (
     Event,
     Sub,
     add_event,
+    add_slack_event,
     el,
     file_bytes,
     filetime,
@@ -43,6 +45,64 @@ def event_details(blob: bytes) -> list[dict[str, object]]:
         path = Path(tmp) / "Application.evtx"
         path.write_bytes(blob)
         return [row.details for row in collect_native_evtx_events(path, structure_rows=False)]
+
+
+class DamagedFileHeaderTests(unittest.TestCase):
+    def test_slack_has_the_activity_of_its_containing_chunk(self) -> None:
+        chunks = []
+        for number in range(1, 11):
+            chunk = Chunk()
+            self.assertTrue(add_event(chunk, Event(number, WHEN)))
+            self.assertTrue(add_slack_event(chunk, Event(100 + number, WHEN)))
+            chunks.append(chunk.finish())
+        for count in (5, 10):
+            rows = event_details(file_bytes(chunks, declared_chunks=count))
+            self.assertEqual(len(rows), 20)
+            for number, (record, slack) in enumerate(zip(rows[::2], rows[1::2]), 1):
+                self.assertEqual(record["record_id"], str(number))
+                self.assertEqual(slack["record_id"], str(100 + number))
+                self.assertEqual(slack["evtx_record_state"], "slack-recovered")
+                self.assertIs(record["evtx_chunk_active"], number <= count)
+                self.assertIs(slack["evtx_chunk_active"], number <= count)
+
+    def test_corrupt_signature_and_overlong_record_preserve_unknown_activity(self) -> None:
+        chunk = Chunk()
+        for number in (1, 2, 3):
+            self.assertTrue(add_event(chunk, Event(number, WHEN)))
+        blob = bytearray(file_bytes([chunk.finish()]))
+        blob[0] ^= 1
+        first = 4096 + 512
+        size, = struct.unpack_from("<I", blob, first + 4)
+        struct.pack_into("<I", blob, first + 4, size + 1)
+
+        rows = event_details(bytes(blob))
+        self.assertEqual([row["record_id"] for row in rows], ["1", "2", "3"])
+        self.assertEqual(rows[1]["evtx_record_offset"], first + size)
+        self.assertFalse(rows[0]["evtx_record_integrity"]["declared_size_valid"])
+        for row in rows:
+            self.assertIsNone(row["evtx_chunk_active"])
+            self.assertEqual(row["evtx_record_state"], "chunk-activity-unknown")
+
+    def test_aligned_chunks_survive_without_claiming_the_records_are_live(self) -> None:
+        chunks = []
+        for number in (1, 2):
+            chunk = Chunk()
+            self.assertTrue(add_event(chunk, Event(number, WHEN)))
+            chunks.append(chunk.finish())
+        blob = bytearray(file_bytes(chunks))
+        blob[0] ^= 1
+        rows = event_details(bytes(blob))
+        self.assertEqual([r["record_id"] for r in rows], ["1", "2"])
+        for row in rows:
+            self.assertIsNone(row["evtx_chunk_active"])
+            self.assertEqual(row["evtx_record_state"], "chunk-activity-unknown")
+            self.assertTrue(row["evtx_validation_required"])
+            event = eventlog_detail_event("eventlog-event", row)
+            self.assertEqual(event["event_type"], "eventlog-activity-unknown")
+            self.assertNotIn("recovery_candidate", event["context"])
+            self.assertEqual((event["context"]["record_state"], event["context"]["record_offset"]),
+                             ("chunk-activity-unknown", row["evtx_record_offset"]))
+        self.assertEqual(event_details(b"not an event log" + bytes(blob)), [])
 
 
 class TemplateCacheScopeTests(unittest.TestCase):

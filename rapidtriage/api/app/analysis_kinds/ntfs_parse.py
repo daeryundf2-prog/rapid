@@ -55,12 +55,13 @@ class _NodeView(Mapping):
         self._name_length = array("H")
         self._namespace = bytearray()
         self._in_use = bytearray()
+        self._directory = bytearray()
         self._names = bytearray()
         self._namespaces: list[str] = []
         self._namespace_codes: dict[str, int] = {}
         self._count = 0
 
-    def add(self, number: int, *, sequence: int, name: str, parent: object, parent_sequence: object, namespace: str, in_use: bool) -> None:
+    def add(self, number: int, *, sequence: int, name: str, parent: object, parent_sequence: object, namespace: str, in_use: bool, directory: bool) -> None:
         if number < 0:
             return
         grow = number + 1 - len(self._sequence)
@@ -71,6 +72,7 @@ class _NodeView(Mapping):
             self._name_length.extend([0] * grow)
             self._namespace.extend(b"\x00" * grow)
             self._in_use.extend(b"\x00" * grow)
+            self._directory.extend(b"\x00" * grow)
         if self._sequence[number] == _MISSING:
             self._count += 1
         encoded = name.encode("utf-8", "surrogatepass")[:65535]
@@ -88,6 +90,7 @@ class _NodeView(Mapping):
             code = self._namespace_codes[namespace] = len(self._namespaces)
         self._namespace[number] = code or 0
         self._in_use[number] = in_use
+        self._directory[number] = directory
 
     def __contains__(self, key: object) -> bool:
         return isinstance(key, int) and 0 <= key < len(self._sequence) and self._sequence[key] != _MISSING
@@ -107,6 +110,7 @@ class _NodeView(Mapping):
             "parent_sequence_number": "" if parent_sequence == _MISSING else parent_sequence,
             "namespace": self._namespaces[code - 1] if code else "",
             "in_use": bool(self._in_use[key]),
+            "directory": bool(self._directory[key]),
         }
 
     def __iter__(self) -> Iterator[int]:
@@ -165,6 +169,7 @@ class _ExtensionRecords:
                 number, sequence=int(node["sequence_number"]), name=str(best.get("file_name") or ""),
                 parent=parent.get("record_number"), parent_sequence=parent.get("sequence_number"),
                 namespace=str(best.get("namespace") or ""), in_use=bool(node["in_use"]),
+                directory=bool(node["directory"]),
             )
         return chosen
 
@@ -255,6 +260,7 @@ def _stage_mft_records(
                     parent_sequence=parent.get("sequence_number", ""),
                     namespace=str(file_name.get("namespace") or ""),
                     in_use=bool(record.get("in_use")),
+                    directory=bool(record.get("directory")),
                 )
                 if record.get("base_file_reference"):
                     extensions.add(record, file_name, split_mft_reference(int(record["base_file_reference"])))

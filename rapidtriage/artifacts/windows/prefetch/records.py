@@ -30,7 +30,7 @@ from .review import (
     with_prefetch_depth_manifest,
 )
 from .scca import prefetch_volume_device_path
-from .values import executable_hint, prefetch_hash_hint, resolved_path_text
+from .values import executable_hint, prefetch_hash_fields, resolved_path_text
 
 
 def run_budget_fields(header: Mapping[str, object]) -> dict[str, object]:
@@ -51,6 +51,24 @@ def run_budget_fields(header: Mapping[str, object]) -> dict[str, object]:
             "Prefetch 폴더를 나누어 다시 수집하면 압축 해제를 다시 시도합니다."
         ),
     }
+
+
+_PARTIAL_FIELD_LABELS = {"header_executable_name": "실행 파일명", "header_prefetch_hash": "프리페치 해시", "run_count": "실행 횟수"}
+
+
+def _partial_fields_text(incomplete: Mapping[str, object]) -> str:
+    """Which values of a cut file are still there, with offset, and which have no bytes left."""
+
+    def label(name: str) -> str:
+        return _PARTIAL_FIELD_LABELS.get(name) or f"실행 시각 {name.rpartition('_')[2]}번 칸"
+
+    observed = ", ".join(
+        f"{label(str(item['field']))} {item['value'] or '판독 불가'}(0x{item['offset']:X})" for item in incomplete["observed_fields"]
+    )
+    missing = ", ".join(label(str(name)) for name in incomplete["missing_fields"])
+    return " ".join(
+        text for text in (observed and f"남은 값(부분 관찰): {observed}.", missing and f"바이트가 없는 값: {missing}.") if text
+    )
 
 
 def build_prefetch_invalid_content_record(
@@ -124,7 +142,7 @@ def build_prefetch_invalid_content_record(
                 "실행 횟수와 실행 시각은 결과에 없습니다."
             ),
             "note": (
-                f"SCCA 서명은 있으나 내용이 잘려 있습니다({content_label}). 실행 파일명·실행 횟수·실행 시각 영역이 없어 "
+                f"SCCA 서명은 있으나 내용이 잘려 파일 정보 섹션이 끝까지 없습니다({content_label}). {_partial_fields_text(incomplete)} "
                 "실행 근거로 쓰지 않으며, 파일명에서 실행 파일명을 추정하지 않습니다. 원본 Prefetch를 다시 확보하거나 MFT/USN으로 확인하십시오."
             ),
         }
@@ -134,6 +152,9 @@ def build_prefetch_invalid_content_record(
         status_fields = {
             "coverage_status": "invalid-content",
             "prefetch_parse_status": "size-exceeded" if size_exceeded else "invalid-content",
+            "parser_error": True,
+            "error_type": "prefetch-invalid-content",
+            "error": f"프리페치 파일을 읽지 못했습니다: {content_label}.",
             "risk_flags": ["prefetch-size-exceeded"] if size_exceeded else ["prefetch-invalid-content", "signature-extension-mismatch"],
             "note": (
                 "파일명은 Prefetch(.pf)이지만 내용이 SCCA/MAM Prefetch 구조가 아닙니다"
@@ -217,7 +238,7 @@ def build_prefetch_file_record(
             "executable_hint_source": "prefetch_header" if header_executable_name else "filename",
             "filename_executable_hint": filename_executable_hint,
             **header,
-            "prefetch_hash": prefetch_hash_hint(path.name),
+            **prefetch_hash_fields(path.name, str(header.get("header_prefetch_hash") or "")),
             "entry_name": path.name,
             "size": stat_result.st_size,
             "reference_row_count": emitted_reference_count,
@@ -256,7 +277,7 @@ def build_prefetch_file_record(
                 primary_evidence=[
                     f"executable={header_executable_name or filename_executable_hint}",
                     f"version={header.get('prefetch_version', '')}",
-                    f"run_count={header.get('run_count', 0)}",
+                    f"run_count={'unknown' if header.get('run_count') is None else header['run_count']}",
                     f"last_run_at={header.get('last_run_at', '')}",
                     f"referenced_paths={header.get('referenced_path_count', 0)}",
                 ],
@@ -281,6 +302,7 @@ def build_prefetch_reference_record(
     source_hashes: dict[str, str],
     *,
     source_offset: int | None = None,
+    load_order_index: int | None = None,
 ) -> ArtifactRecord:
     executable_name = str(header.get("header_executable_name") or executable_hint(path.name))
     validation_checks = header.get("prefetch_validation_checks") or {}
@@ -318,18 +340,19 @@ def build_prefetch_reference_record(
             "source_offset_space": header.get("source_offset_space", "file"),
             "prefetch_entry_name": path.name,
             "executable_hint": executable_name,
-            "prefetch_hash": prefetch_hash_hint(path.name),
+            **prefetch_hash_fields(path.name, str(header.get("header_prefetch_hash") or "")),
             "referenced_path": referenced_path,
             "referenced_file_name": PureWindowsPath(referenced_path).name,
             "referenced_extension": PureWindowsPath(referenced_path).suffix.lower(),
             "volume_device_path": prefetch_volume_device_path(referenced_path),
-            "run_count": header.get("run_count", 0),
+            "run_count": header.get("run_count"),
             "last_run_at": header.get("last_run_at", ""),
             # Reference rows are not separate events: the run time lives on the
             # prefetch-file row (run_time_1..8).
             "timestamp": "",
             "timestamp_source": "none-reference-row-see-prefetch-file-run-times",
-            "load_order_index": index,
+            # WHY: this is the index of the artifact's file metrics entry; a path found without one has no known load order.
+            "load_order_index": load_order_index,
             "evidence_strength": "prefetch-file-reference",
             "validation_required": True,
             "core_accuracy_gates": core_accuracy_gates,

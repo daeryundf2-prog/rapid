@@ -13,6 +13,7 @@ import { ApiError } from "../../api/client";
 import { setReviewer, useReviewerName } from "../review/author";
 import { navigate } from "../tree/adapter";
 import { messageOf } from "./messageOf";
+import { PENDING_REASON } from "./ReasonButton";
 import { NO_APPLIED_RUN_PLAN } from "./RunPlanGroupsField";
 import { caseRunBody, caseRunFormReason, DEFAULT_RUN_FORM, type RunForm, validateRunForm } from "./runForm";
 import { OUTPUT_BLOCKED_REASON, useOutputCheck } from "./useOutputCheck";
@@ -124,7 +125,7 @@ export function useCaseWizard({
     overwrite: runForm.overwrite,
   });
   const submitReason = busy
-    ? "처리 중입니다"
+    ? PENDING_REASON
     : (infoReason ??
       evidenceReason ??
       uncheckedReason ??
@@ -167,12 +168,14 @@ export function useCaseWizard({
           const adopted = adoptableEvidence(await listEvidence(caseId), draft);
           if (!adopted) throw failure;
           saved = adopted;
-          if (adopted.evidence_number !== draft.evidenceNumber.trim()) {
-            // The server keeps one row per path; citations use that row's number.
-            setDrafts((list) =>
-              list.map((d) => (d.key === draft.key ? { ...d, evidenceNumber: adopted.evidence_number } : d)),
-            );
-          }
+        }
+        if (Object.values(state.evidence).includes(saved.citation_id))
+          throw new Error("같은 경로의 증거가 이미 있습니다. 증거 경로를 확인하세요.");
+        if (saved.evidence_number && saved.evidence_number !== draft.evidenceNumber.trim()) {
+          // WHY: Evidence citations use the number of the saved row.
+          setDrafts((list) =>
+            list.map((d) => (d.key === draft.key ? { ...d, evidenceNumber: saved.evidence_number } : d)),
+          );
         }
         state.evidence[draft.key] = saved.citation_id;
         setProgress({ ...state, evidence: { ...state.evidence } });
@@ -211,10 +214,11 @@ export function useCaseWizard({
     const results: Record<string, DraftCheck> = {};
     for (const draft of drafts) {
       const current = checks[draft.key];
-      results[draft.key] =
-        current && current.for === draftCheckKey(draft) && !current.unverified
-          ? current
-          : await checkDraft(draft);
+      /* WHY: a failed or register-only result may come from an unplugged drive or a transient read
+         of the evidence; only a clean result is reused, the rest are checked again on 다음. */
+      const reusable =
+        current?.for === draftCheckKey(draft) && current.ok && current.runnable && !current.unverified;
+      results[draft.key] = reusable && current ? current : await checkDraft(draft);
     }
     setChecks(results);
     setChecking(false);
@@ -228,14 +232,14 @@ export function useCaseWizard({
     if (step === 0) {
       if (!infoReason) setStep(1);
     } else if (step === 1) {
-      if (!evidenceReason && !checking && !checkProblem) void checkAll();
+      if (!evidenceReason && !checking) void checkAll();
     }
   };
   const nextReason =
     step === 0
       ? infoReason
       : step === 1
-        ? (evidenceReason ?? (checking ? "증거 경로를 확인하는 중입니다" : checkProblem))
+        ? (evidenceReason ?? (checking ? "증거 경로를 확인하는 중입니다" : undefined))
         : undefined;
 
   return {

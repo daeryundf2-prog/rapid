@@ -81,7 +81,9 @@ function mapCaseDbMark(raw: RawRow, index: number) {
   const kind = strOrNull(raw.kind) ?? undefined;
   const ref = {
     ...makeRef("review", `case-db:${targetType}:${targetId}`, kind),
-    ...(/^\d+$/.test(targetId) ? { caseDbId: Number(targetId) } : {}),
+    ...(/^\d+$/.test(targetId) && Number.isSafeInteger(Number(targetId))
+      ? { caseDbId: Number(targetId) }
+      : {}),
   };
   const locator = str(raw.locator);
   const eventTime = strOrNull(raw.timestamp);
@@ -121,7 +123,7 @@ function mapCaseDbMark(raw: RawRow, index: number) {
       sourceRecord: { output: record.output_name, row_index: record.row_index },
       size: report.size,
       pointer: locator,
-      sourceCommand: kind ? `artifacts:${kind}` : collection,
+      sourceCommand: collection === "artifacts" && kind ? `artifacts:${kind}` : collection,
       note: str(raw.note),
       includeInReport: raw.include_in_report === true,
       store: "case-db",

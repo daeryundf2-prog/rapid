@@ -66,6 +66,8 @@ def parse_destlist_entries_strict(
     entries: list[dict[str, object]] = []
     offset = DESTLIST_HEADER_SIZE
     while offset + fixed_size <= len(data):
+        if not any(data[offset : offset + fixed_size]) and not any(data[offset:]):
+            break  # WHY: zero bytes behind the last entry are padding
         path_chars = read_u16(data, offset + fixed_size - 2)
         path_end = offset + fixed_size + path_chars * 2
         property_store_size = read_u32(data, path_end) if trailer else 0
@@ -73,11 +75,14 @@ def parse_destlist_entries_strict(
         if path_chars > DESTLIST_MAX_PATH_CHARS or entry_end > len(data):
             return entries or None
         raw_path = data[offset + fixed_size : path_end]
-        path = raw_path.decode("utf-16le", errors="replace")
+        try:
+            path = raw_path.decode("utf-16le")
+        except UnicodeDecodeError:
+            path = ""
         if "\x00" in path:
-            return entries or None
+            path = ""
         entry_number = read_u32(data, offset + 0x58)
-        stream_name = f"{entry_number:x}"
+        stream_name = _stored_stream_name(f"{entry_number:x}", lnk_stream_names)
         hostname, hostname_encoding = decode_destlist_hostname(data[offset + 0x48 : offset + 0x58])
         raw_file_droid = data[offset + 0x18 : offset + 0x28]
         file_droid_node, file_droid_node_kind = uuid_v1_node(raw_file_droid)
@@ -137,6 +142,9 @@ def parse_destlist_entries_strict(
             "parser_confidence": 0.9 if linked else 0.8,
             "entry_sha256": sha256_bytes(entry_bytes),
         }
+        if raw_path and not path:
+            entry["path_status"] = "invalid-text"
+            entry["path_raw_hex"] = raw_path.hex()
         if version >= 2:
             entry["access_count"] = read_u32(data, offset + 0x74)
             entry["unknown_u32_0x70"] = read_u32(data, offset + 0x70)
@@ -147,6 +155,14 @@ def parse_destlist_entries_strict(
         entries.append(entry)
         offset = entry_end
     return entries
+
+
+def _stored_stream_name(name: str, stored: set[str]) -> str:
+    """``name`` as the container spells it: compound file names are looked up without regard to case (MS-CFB 2.6.4)."""
+    if name in stored:
+        return name
+    spelled = [item for item in stored if item.lower() == name]
+    return spelled[0] if len(spelled) == 1 else name
 
 
 def parse_destlist_metadata(ole_streams: Sequence[dict[str, object]]) -> dict[str, object]:
@@ -218,12 +234,16 @@ def parse_destlist_metadata(ole_streams: Sequence[dict[str, object]]) -> dict[st
     # parse cap or a short chain) or with fewer entries than its header
     # declares is reported as partial, never as a complete entry list.
     declared_total = sum(declared_counts)
-    unparsed_entry_count = max(declared_total - len(entry_candidates), 0)
+    decoded_count = sum("layout_status" in entry for entry in entry_candidates)
+    unparsed_entry_count = max(declared_total - decoded_count, 0)
     unparsed_stream_bytes = sum(
         max(int(summary["source_stream_size"]) - int(summary["source_stream_parsed_bytes"]), 0)
         for summary in stream_summaries
     )
-    if unparsed_entry_count or unparsed_stream_bytes:
+    if entry_candidates and not decoded_count:
+        # WHY: the heuristic scan names byte ranges that look like entries; none of them is a decoded one.
+        entry_coverage = "candidates-only"
+    elif unparsed_entry_count or unparsed_stream_bytes or any(e.get("path_status") == "invalid-text" for e in entry_candidates):
         entry_coverage = "partial"
     elif declared_total:
         entry_coverage = "complete"
@@ -231,7 +251,7 @@ def parse_destlist_metadata(ole_streams: Sequence[dict[str, object]]) -> dict[st
         entry_coverage = "declared-count-unknown"
     return {
         "destlist_declared_entry_count": declared_total,
-        "destlist_parsed_entry_count": len(entry_candidates),
+        "destlist_parsed_entry_count": decoded_count,
         "destlist_unparsed_entry_count": unparsed_entry_count,
         "destlist_unparsed_stream_bytes": unparsed_stream_bytes,
         "destlist_entry_coverage": entry_coverage,
@@ -528,6 +548,16 @@ def destlist_validation_checks(
     }
 
 
+def unique_stream_starts(destinations: Sequence[Mapping[str, object]]) -> dict[str, int]:
+    """Index only the first LNK at offset zero of an unambiguous compound stream."""
+    starts: dict[str, int] = {}
+    for index, destination in enumerate(destinations):
+        name = str(destination.get("stream_name") or "").casefold()
+        if name and destination.get("lnk_offset") == 0:
+            starts[name] = index if name not in starts else -1
+    return {name: index for name, index in starts.items() if index >= 0}
+
+
 def enrich_destinations_with_destlist_candidates(
     destinations: list[dict[str, object]],
     destlist_candidates: object,
@@ -538,19 +568,20 @@ def enrich_destinations_with_destlist_candidates(
     for candidate in destlist_candidates:
         if not isinstance(candidate, dict):
             continue
-        for match in candidate.get("matched_lnk_stream_candidates", []):
-            if not isinstance(match, dict):
-                continue
-            stream_name = str(match.get("stream_name_candidate") or "")
-            if stream_name:
-                by_stream.setdefault(stream_name, []).append(candidate)
-    for destination in destinations:
-        stream_name = str(destination.get("stream_name") or "")
-        matches = by_stream.get(stream_name, [])
-        if not matches:
+        # WHY: Multiple offsets of a legacy candidate can refer to the same stream. Keep each offset in the citation.
+        names = {
+            str(match["stream_name_candidate"]).casefold()
+            for match in candidate.get("matched_lnk_stream_candidates", [])
+            if isinstance(match, dict) and match.get("stream_name_candidate")
+        }
+        for name in names:
+            by_stream.setdefault(name, []).append(candidate)
+    for name, index in unique_stream_starts(destinations).items():
+        matches = by_stream.get(name, [])
+        if len(matches) != 1:
             continue
         match = matches[0]
-        destination.update(
+        destinations[index].update(
             {
                 "destlist_entry_index_candidate": match.get("index"),
                 "destlist_entry_offset_candidate": match.get("entry_offset"),

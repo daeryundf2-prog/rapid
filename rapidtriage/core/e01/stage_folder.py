@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ..e01_extract_engine import E01_CATALOG_FILE_NAME
 from ..e01_lazy import PLAN_FILE_NAME, SERVER_LOG_NAME, STATS_FILE_NAME, stop_lazy_tree
+from ..e01_native.fat_extraction import DISC_FILESYSTEMS, DISC_PATH_VERSION
 from ..extraction_failures import (
     ADS_MAP_NAME,
     LONG_PATH_MAP_NAME,
@@ -95,12 +96,14 @@ def claim_extraction_folder(
     *,
     other_partition: bool = False,
     former_path: Path | None = None,
+    stale_reason: str = "",
 ) -> list[str]:
     """Refuse a folder that holds another image's files, before anything is written into it.
 
     The same image goes on as before. When the files of the image differ from the record, or an older
     record cannot tell, the earlier result is moved aside whole; the returned warning names where to. ``former_path`` is what earlier
-    versions recorded as the path of this image.
+    versions recorded as the path of this image. ``stale_reason`` (Korean, ending "...어") moves the earlier result
+    of the same image aside too: the caller knows it was made wrongly.
     """
     if not holds_extracted_files(stage, extract_dir):
         return []
@@ -115,12 +118,16 @@ def claim_extraction_folder(
         found = ""
     if found:
         raise E01ExtractionError(_refusal(found, extract_dir))
-    if earlier == current:
+    manifest = checkpoint.get("recovered_root_manifest")
+    facts = manifest.get("fat_extraction") if isinstance(manifest, Mapping) else None
+    if isinstance(facts, Mapping) and str(facts.get("filesystem")).lower() in DISC_FILESYSTEMS and facts.get("disc_path_version") != DISC_PATH_VERSION:
+        stale_reason = stale_reason or "광디스크 파일의 추출 경로 규칙이 달라져"
+    if earlier == current and not stale_reason:
         return []
-    reason = (
+    reason = stale_reason or (
         "이전 버전의 기록으로는 지난 추출 뒤에 이미지가 그대로인지 확인할 수 없어"
-        if earlier[0].get("path") != current[0].get("path") or "evidence_state" not in earlier[0]
-        else "이미지 파일의 구성, 크기, 수정 시각이나 변경 기록이 지난 추출 때와 달라"
+        if earlier[0].get("path") != current[0].get("path") or not earlier[0].keys() & {"evidence_state", "sha256", "ctime_ns"}
+        else "이미지 파일의 구성, 크기, 내용, 수정 시각이나 변경 기록이 지난 추출 때와 달라"
     )
     aside = next(
         path for number in itertools.count(1) if not (path := stage.with_name(f"{stage.name}-previous-{number}")).exists()

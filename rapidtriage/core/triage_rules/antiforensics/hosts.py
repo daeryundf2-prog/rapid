@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from ..base import (
     FlagContext,
     RowView,
@@ -26,10 +28,14 @@ SECURITY_VENDOR_TOKENS = (
     "drweb",
     "eset",
     "fsecure",
+    # WHY: evidence of real hosts lines: F-Secure / WithSecure update domains are hyphenated (update.f-secure.com).
+    "f-secure",
+    "withsecure",
     "kaspersky",
     "mcafee",
     "malwarebytes",
     "nod32",
+    "esetnod32",
     "norton",
     "panda",
     "sophos",
@@ -55,15 +61,21 @@ MICROSOFT_SECURITY_TOKENS = (
 )
 
 
+def _names_product(token: str, host: str) -> bool:
+    """Whether a label of ``host`` starts with ``token``; vendors run update hosts such as symantecliveupdate.com.
+
+    WHY: a short name also begins or ends ordinary words (reset, avgeek), so it needs a label of its own."""
+    end = "" if len(token) >= 5 else r"(?:[.-]|\d|$)"
+    return re.search(r"(?:^|[.-])" + re.escape(token) + end, host) is not None
+
+
 def security_token_hit(host: str) -> tuple[str, str] | None:
     """호스트 이름에 보안 벤더·윈도우 갱신 토큰이 들어 있으면 (토큰, 갈래)."""
     lowered = host.lower()
-    for token in SECURITY_VENDOR_TOKENS:
-        if token in lowered:
-            return token, "security-vendor"
-    for token in MICROSOFT_SECURITY_TOKENS:
-        if token in lowered:
-            return token, "windows-update"
+    for tokens, family in ((SECURITY_VENDOR_TOKENS, "security-vendor"), (MICROSOFT_SECURITY_TOKENS, "windows-update")):
+        for token in tokens:
+            if _names_product(token, lowered):
+                return token, family
     return None
 
 

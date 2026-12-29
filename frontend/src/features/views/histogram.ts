@@ -8,6 +8,7 @@ import type { RunTree, TreeNode } from "../../api/runs";
 import type { CollectionId, GridRow } from "../../contracts/collection";
 import {
   formatTimestamp,
+  nextDayStartMs,
   startOfDayMs,
   type TimezoneChoice,
   tzOffsetMinutes,
@@ -40,6 +41,8 @@ export interface TimelineHistogramPayload {
   max_bucket_count?: number;
   /** WHY: With `instants=1`, wall-clock timestamps without a known zone are counted here, not in the buckets. */
   zone_undetermined_events?: number;
+  /** WHY: with `instants=1`, evidence days recorded without a time of day are counted here, not in the buckets. */
+  date_only_events?: number;
   sources: Array<{ name: string; count: number }>;
   /** WHY: The `group=kind` schema retains folded artifact keys so `__other__` can be opened as a timeline filter. */
   group?: string;
@@ -65,11 +68,6 @@ export interface TimeBucket {
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
 
-/** Start of the next local date after a day boundary, accounting for the clock change. */
-export function nextDayStartMs(at: number, tz: TimezoneChoice): number {
-  const next = startOfDayMs(at + 26 * HOUR, tz);
-  return next > at ? next : startOfDayMs(at + 48 * HOUR, tz);
-}
 /** Hour bars up to three days of span, day bars up to ~13 months; wider spans keep the server buckets. */
 export const HOUR_SPAN_LIMIT = 3 * DAY;
 export const DAY_SPAN_LIMIT = 400 * DAY;

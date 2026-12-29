@@ -12,10 +12,10 @@ from ...validation_state import move_unrecorded_slots
 from ..constants import (
     AUDIT_HEAD_ACTION,
     CHAIN_OF_CUSTODY_GAP_ID,
+    CUSTODY_REPORT_GRADE_BLOCKERS,
     CUSTODY_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     CUSTODY_TRUSTED_DIFF_BLOCKER_86,
     FUNCTIONAL_VALIDATION_BATCH_ID,
-    SOURCE_PROVENANCE_REPORT_GRADE_BLOCKERS,
 )
 from ..helpers import optional_int, stable_payload_sha256
 from ..trusted_diffs import custody_workflow_core_accuracy_gates
@@ -435,7 +435,7 @@ def build_custody_report_grade_validation_plan(
         "blocking_slots": blocking_slots,
         "ready_slot_count": len(ready_slots),
         "blocking_slot_count": len(blocking_slots),
-        "external_blocker_catalog": list(SOURCE_PROVENANCE_REPORT_GRADE_BLOCKERS),
+        "external_blocker_catalog": list(CUSTODY_REPORT_GRADE_BLOCKERS),
         "blockers": sorted({str(slot.get("blocker") or "") for slot in blocking_slots if slot.get("blocker")}),
         "commercial_claim_allowed": False,
         "reporting_boundary": "This plan makes Case DB custody exports auditable, but court/commercial custody claims still require external handoff, acquisition-device, write-blocker, policy, and trusted-manifest evidence.",

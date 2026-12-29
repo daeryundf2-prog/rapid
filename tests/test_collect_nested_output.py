@@ -85,6 +85,7 @@ class NestedOutputTests(unittest.TestCase):
         changed.write_bytes(b"%PDF-1.4 before")
         output = self.root / "rapidtriage-run-case"
         run.run_triage_mode(self.root, mode="seizure", output_dir=output, read_only=False, overwrite=True, allow_output_in_evidence=True)
+        first = json.loads((output / "rapidtriage-files.json").read_bytes())
         changed.write_bytes(b"%PDF-1.4 synthetic replacement bytes")
         added.write_bytes(b"%PDF-1.4 synthetic addition")
         run.run_triage_mode(self.root, mode="seizure", output_dir=output, read_only=False, resume=True, allow_output_in_evidence=True)
@@ -93,6 +94,9 @@ class NestedOutputTests(unittest.TestCase):
         sizes = {row["path"]: row["size"] for row in inventory["candidates"]}
         for path in (unchanged, changed, added):
             self.assertEqual(sizes.get(str(path)), path.stat().st_size, path.name)
+        for step in (first, inventory):
+            self.assertEqual(step["file_exclusions"]["reasons"].get("tool-output-dir"), 1)
+            self.assertEqual(step["file_exclusions"]["total"], 0)
 
     def test_listings_for_a_subroot_created_after_build(self):
         files.enable_evidence_path_cache(self.root)

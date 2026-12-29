@@ -71,3 +71,13 @@ def normalize_identifier(value: str, *, fallback: str) -> str:
 def default_citation_prefix(case_id: str) -> str:
     normalized = normalize_identifier(case_id.upper(), fallback="CASE")
     return normalized[:40]
+
+
+def available_citation_prefix(connection: sqlite3.Connection, base: str) -> str:
+    """Allocate a distinct prefix inside the case creation transaction."""
+    candidate = base
+    index = 2
+    while connection.execute("SELECT 1 FROM case_record WHERE citation_prefix = ?", (candidate,)).fetchone():
+        candidate = f"{base}-{index}"
+        index += 1
+    return candidate

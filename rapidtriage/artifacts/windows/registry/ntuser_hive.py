@@ -118,7 +118,10 @@ def mru_positions(hive: NativeRegistryHive, key: NativeRegistryKey) -> dict[str,
     value = hive.value(key, "MRUList")
     if value is not None:
         text = registry_text(hive.value_data(value))
-        return {char: position for position, char in enumerate(text)}
+        positions: dict[str, int] = {}
+        for position, char in enumerate(text):
+            positions.setdefault(char.casefold(), position)
+        return positions
     return {}
 
 
@@ -222,7 +225,7 @@ def run_mru_records(context: NativeHiveRowContext) -> Iterable[ArtifactRecord]:
     positions = mru_positions(hive, key)
     for value in hive.values(key):
         name = str(value.name)
-        if name == "MRUList":
+        if name.casefold() in {"mrulist", "mrulistex"}:
             continue
         command = registry_text(hive.value_data(value))
         yield activity_row(
@@ -232,7 +235,7 @@ def run_mru_records(context: NativeHiveRowContext) -> Iterable[ArtifactRecord]:
             key=key,
             value_name=name,
             activity_value=command.removesuffix("\\1"),
-            mru_position=positions.get(name),
+            mru_position=positions.get(name.casefold()),
         )
 
 

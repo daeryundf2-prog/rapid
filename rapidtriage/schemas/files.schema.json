@@ -221,6 +221,13 @@
         "excluded_file_count": {
           "type": "integer"
         },
+        "unread_paths": {
+          "type": "array",
+          "$comment": "Folders and files the walk could not open (at most 200); exclusion_reason_counts has their number.",
+          "items": {
+            "type": "string"
+          }
+        },
         "exclusion_reason_counts": {
           "type": "object"
         },
@@ -363,6 +370,11 @@
         ],
         "properties": {
           "name_invalid_unicode": { "const": true },
+          "incremental_reuse": {
+            "type": "object",
+            "additionalProperties": true,
+            "$comment": "--resume: whether this row was kept from the earlier run or collected again, and why"
+          },
           "path": {
             "type": "string"
           },
@@ -939,6 +951,11 @@
         "array",
         "null"
       ]
+    },
+    "incremental_delta": {
+      "type": "object",
+      "additionalProperties": true,
+      "$comment": "--resume: rows kept from the earlier run and rows collected again from the changed evidence"
     },
     "stage_reuse": {
       "type": "object",

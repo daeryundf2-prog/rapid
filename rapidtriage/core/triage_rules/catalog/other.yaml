@@ -816,7 +816,7 @@ rules:
   sources:
   - https://www.csirt.gov.sk/wp-content/uploads/2021/08/LNK_File_Forensics.pdf
   - https://learn.microsoft.com/en-us/windows/win32/sysinfo/file-times
-  version: 1
+  version: 2
   status: provisional
   params:
     min_year: 1980

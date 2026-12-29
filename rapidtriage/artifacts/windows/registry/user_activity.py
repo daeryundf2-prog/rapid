@@ -9,7 +9,7 @@ from collections.abc import Mapping, Sequence
 
 from ....core.report_grade import as_mapping
 from ..._shared import parse_hex_bytes
-from .indicators import executable_hint, suspicious_value_flags
+from .indicators import RUN_KEY_SUFFIXES, executable_hint, suspicious_value_flags
 from .values import clean_reg_value, decode_registry_sz, extract_utf16le_strings
 
 USER_ACTIVITY_KEY_PATTERNS: tuple[tuple[str, str, str], ...] = (
@@ -19,6 +19,9 @@ USER_ACTIVITY_KEY_PATTERNS: tuple[tuple[str, str, str], ...] = (
     ("recentdocs", "recent-document", "RecentDocs MRU"),
     ("\\currentversion\\run", "persistence", "CurrentVersion Run persistence"),
     ("\\currentversion\\runonce", "persistence", "CurrentVersion RunOnce persistence"),
+    ("\\currentversion\\runonceex", "persistence", "CurrentVersion RunOnceEx persistence"),
+    ("\\currentversion\\runservices", "persistence", "CurrentVersion RunServices persistence"),
+    ("\\currentversion\\runservicesonce", "persistence", "CurrentVersion RunServicesOnce persistence"),
     ("\\policies\\explorer\\run", "persistence", "Explorer policy Run persistence"),
     ("\\explorer\\comdlg32\\opensavepidlmru", "file-dialog-mru", "OpenSavePidlMRU file dialog history"),
     ("\\explorer\\comdlg32\\lastvisitedpidlmru", "file-dialog-mru", "LastVisitedPidlMRU file dialog history"),
@@ -40,23 +43,41 @@ ROT13_TRANS = str.maketrans(
 )
 
 
+def _names_run_key(key: str, pattern: str) -> bool:
+    # WHY: format: RunOnceEx keeps its commands one level down, in numbered sections.
+    parent = key.rpartition("\\")[0]
+    location = parent if pattern.endswith("\\runonceex") and parent.endswith(pattern) else key
+    if not location.endswith(pattern):
+        return False
+    # WHY: evidence: a hive of another machine is exported under the name it was loaded with (HKLM\OFFLINE\Microsoft\Windows\...).
+    return location.endswith(tuple("\\" + suffix.casefold() for suffix in RUN_KEY_SUFFIXES))
+
+
 def classify_user_activity_key(value: str) -> dict[str, str] | None:
+    if value.startswith("-"):
+        return None
     lowered = value.lower()
     normalized = lowered.replace("/", "\\")
     for pattern, category, label in USER_ACTIVITY_KEY_PATTERNS:
+        if pattern in {"typedurls", "typedpaths"} and normalized.rstrip("\\").rpartition("\\")[2] != pattern:
+            continue
+        if category == "persistence" and not _names_run_key(normalized.rstrip("\\"), pattern):
+            continue
         if pattern in normalized and (category != "network-share" or USER_NETWORK_KEY.match(normalized)):
             return {"category": category, "label": label, "matched_pattern": pattern}
     return None
 
 
-def decode_user_activity_values(key: str, values: Mapping[str, str]) -> dict[str, object]:
+def decode_user_activity_values(key: str, values: Mapping[str, str], *, ansi: bool = False) -> dict[str, object]:
     decoded: dict[str, object] = {}
     lowered_key = key.lower()
-    positions = export_mru_positions(lowered_key, values)
+    # WHY: evidence: the value names of a Run key are free text, so "MRUList" there is a command like any other.
+    commands = (classify_user_activity_key(key) or {}).get("category") == "persistence"
+    positions = {} if commands else export_mru_positions(lowered_key, values)
     for name, raw_value in sorted(values.items()):
-        if name.casefold() in MRU_LIST_NAMES:
+        if not commands and name.casefold() in MRU_LIST_NAMES:
             continue
-        cleaned = clean_reg_value(raw_value)
+        cleaned = clean_reg_value(raw_value, ansi=ansi)
         payload_bytes = reg_export_hex_to_bytes(cleaned)
         payload_strings = extract_utf16le_strings(payload_bytes)[:8] if payload_bytes else []
         item: dict[str, object] = {
@@ -105,8 +126,9 @@ def decode_user_activity_values(key: str, values: Mapping[str, str]) -> dict[str
             item["mount_point_hint"] = name.strip("#")
             item["activity_value"] = item["mount_point_hint"]
         elif "\\network\\" in lowered_key:
-            item["network_share_hint"] = key.split("\\Network\\", 1)[-1] if "\\Network\\" in key else cleaned
-            item["activity_value"] = item["network_share_hint"]
+            item["drive_letter"] = key.rstrip("\\").rsplit("\\", 1)[-1]
+            item["network_share_hint"] = item["drive_letter"]
+            item["activity_value"] = cleaned
         else:
             item["value"] = cleaned
             item["activity_value"] = cleaned
@@ -159,6 +181,7 @@ def build_normalized_user_activity_rows(
                 "key": key,
                 "value_name": str(value_name),
                 "display_value": display_value,
+                **({"timestamp": item["timestamp"], "timestamp_label": "typed_url_time"} if item.get("timestamp") else {}),
                 "source_format": source_format,
                 "mru_position": item.get("mru_position"),
                 "binary_payload_sha256": str(payload.get("sha256") or ""),

@@ -27,14 +27,20 @@ def enrich_unified_search_matches(
     return enriched
 
 
+def _source_sha256(match: Mapping[str, object]) -> str:
+    metadata = match.get("metadata") if isinstance(match.get("metadata"), Mapping) else {}
+    source = metadata.get("source_hashes") if isinstance(metadata.get("source_hashes"), Mapping) else {}
+    hashes = metadata.get("hashes") if match.get("source") == "files" else None
+    digest = hashes.get("sha256") if isinstance(hashes, Mapping) else None
+    return str(source.get("sha256") or metadata.get("sha256") or metadata.get("hash_sha256") or digest or "")
+
+
 def build_advanced_search_hit_manifest(
     match: Mapping[str, object],
     *,
     search_options: Mapping[str, object],
 ) -> dict[str, object]:
-    metadata = match.get("metadata") if isinstance(match.get("metadata"), Mapping) else {}
-    source_hashes = metadata.get("source_hashes") if isinstance(metadata.get("source_hashes"), Mapping) else {}
-    source_sha256 = str(source_hashes.get("sha256") or metadata.get("sha256") or metadata.get("hash_sha256") or "")
+    source_sha256 = _source_sha256(match)
     search_match = match.get("search_match") if isinstance(match.get("search_match"), Mapping) else {}
     proximity = search_match.get("proximity") if isinstance(search_match.get("proximity"), Mapping) else {}
     manifest_core: dict[str, object] = {
@@ -168,9 +174,7 @@ def search_match_source_verification_profile(match: Mapping[str, object]) -> dic
     source = str(match.get("source") or "")
     path = str(match.get("path") or "")
     pointer = str(match.get("pointer") or "")
-    metadata = match.get("metadata") if isinstance(match.get("metadata"), Mapping) else {}
-    source_hashes = metadata.get("source_hashes") if isinstance(metadata.get("source_hashes"), Mapping) else {}
-    source_sha256 = str(source_hashes.get("sha256") or metadata.get("sha256") or metadata.get("hash_sha256") or "")
+    source_sha256 = _source_sha256(match)
     viewer_supported = bool(path) and source in {"documents", "files", "web", "artifacts", "timeline", "indicators", "ocr"}
     hash_or_pointer = bool(source_sha256 or pointer)
     return {

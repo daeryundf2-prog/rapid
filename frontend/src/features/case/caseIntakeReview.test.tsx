@@ -14,7 +14,7 @@ import { EvidenceHashButton } from "./IntegritySeal";
 import { summarizeRunRequest } from "./runSummary";
 import { caseEvidence, mockFetch, type RecordedCall, renderWithQuery } from "./testUtils";
 import { adoptableEvidence } from "./useCaseWizard";
-import { newEvidenceDraft, outputDirReason, samePathText } from "./wizardModel";
+import { evidenceListReason, newEvidenceDraft, outputDirReason, samePathText } from "./wizardModel";
 
 configure({ asyncUtilTimeout: 5000 });
 
@@ -124,22 +124,28 @@ describe("review 2: register-only evidence", () => {
     expect(onNotice.mock.calls[0]?.[0]).toContain("등록만 한 증거 1개(E-02)");
   });
 
-  it("keeps the examiner on the evidence step when a path fails the pre-check", async () => {
+  it("keeps the examiner on the evidence step when a path fails the pre-check, and re-checks it on 다음", async () => {
+    const missing = {
+      ok: false,
+      problem: "증거 경로가 없습니다: E:\\case\\disk.E01",
+      runnable: false,
+      run_blocked_reason: "",
+    };
+    let plugged = false;
     const { calls } = mockFetch({
-      "POST /api/cases/evidence-check": {
-        ok: false,
-        problem: "증거 경로가 없습니다: D:\\nope",
-        runnable: false,
-        run_blocked_reason: "",
-      },
+      "POST /api/cases/evidence-check": () => (plugged ? RUNNABLE : missing),
     });
     renderWithQuery(<CaseWizard onClose={vi.fn()} />);
-    await fillWizard([["folder", "D:\\nope"]]);
+    await fillWizard([["e01", "E:\\case\\disk.E01"]]);
     expect(await screen.findByTestId("wizard-evidence-problem")).toBeTruthy();
     expect(screen.getByTestId("wizard-step-evidence")).toBeTruthy();
-    expect(screen.getByTestId("wizard-next").getAttribute("aria-disabled")).toBe("true");
     // Nothing was saved.
     expect(calls.filter((call) => call.url === "/api/cases")).toHaveLength(0);
+    // WHY: hunt4 #6: the evidence USB drive is plugged in; 다음 checks the same path again and moves on.
+    plugged = true;
+    fireEvent.click(screen.getByTestId("wizard-next"));
+    await screen.findByTestId("wizard-step-options");
+    expect(calls.filter((call) => call.url === "/api/cases/evidence-check")).toHaveLength(2);
   });
 
   it("AddRunDialog does not offer register-only evidence and says why", async () => {
@@ -283,6 +289,48 @@ describe("review 9: edit sends only changed fields", () => {
 });
 
 describe("review 10: retry adopts evidence that already exists", () => {
+  it("recognizes duplicate folder paths without collapsing case-sensitive paths", () => {
+    const first = { ...newEvidenceDraft([]), sourceType: "folder" as const, path: "C:/자료" };
+    const second = { ...newEvidenceDraft([first]), sourceType: "folder" as const, path: "c:\\자료\\" };
+    expect(evidenceListReason([first, second])).toContain("같은 경로");
+    expect(
+      evidenceListReason([
+        { ...first, path: "/a" },
+        { ...second, path: "/A" },
+      ]),
+    ).toBeUndefined();
+  });
+
+  it("rejects a 409 adoption that belongs to another draft", async () => {
+    const saved = evidenceRow({ path: "D:/alias", citation_id: "ref" });
+    let first = true;
+    const { calls } = mockFetch({
+      "POST /api/cases/evidence-check": RUNNABLE,
+      "POST /api/cases": { case: { case_id: "case-9", case_number: "9", evidence: [] } },
+      "POST /api/cases/case-9/evidence": () => {
+        if (!first) return new Response(JSON.stringify({ detail: "같은 경로의 증거" }), { status: 409 });
+        first = false;
+        return { evidence: saved };
+      },
+      "GET /api/cases/case-9/evidence": { evidence: [saved] },
+      "POST /api/cases/case-9/runs": { run: { run_id: "run-9" }, snapshot: {} },
+    });
+    const close = vi.fn();
+    renderWithQuery(<CaseWizard onClose={close} />);
+    await fillWizard(
+      [
+        ["folder", "D:/original"],
+        ["folder", "D:/alias"],
+      ],
+      "9",
+    );
+    await screen.findByTestId("wizard-step-options");
+    fireEvent.click(screen.getByTestId("wizard-submit"));
+    await screen.findByText(/추가 실패.*같은 경로/);
+    expect(calls.some((call) => call.url.endsWith("/runs") && call.method === "POST")).toBe(false);
+    expect(close).not.toHaveBeenCalled();
+  });
+
   it("adopts the saved row on 409 instead of failing forever", async () => {
     let attempts = 0;
     const { calls } = mockFetch({
@@ -343,6 +391,32 @@ describe("review 11: citation prefix while the case link loads", () => {
       null,
     );
     expect(text.startsWith("사건=2026-고단-1; 증거=E-03; ")).toBe(true);
+  });
+
+  it("hunt4 #7: a failed snapshot read is not cached as 'no case'; the next copy retries, a 404 is", async () => {
+    let down = true;
+    mockFetch({
+      "GET /api/runs/r3/processing-snapshot": () =>
+        down
+          ? new Response(JSON.stringify({ detail: "서버 재시작 중" }), { status: 503 })
+          : {
+              source: "case-db",
+              run_id: "r3",
+              case_id: "c1",
+              evidence_citation_id: "e1",
+              snapshot: {},
+              case: { case_number: "2026-고단-2" },
+              evidence: { evidence_number: "E-04" },
+            },
+      "GET /api/runs/gone/processing-snapshot": () =>
+        new Response(JSON.stringify({ detail: "없음" }), { status: 404 }),
+    });
+    await expect(resolveCaseLink("r3")).rejects.toBeTruthy();
+    expect(useCaseLinks.getState().byRun.r3).toBeUndefined();
+    down = false;
+    expect((await resolveCaseLink("r3"))?.evidenceNumber).toBe("E-04");
+    expect(await resolveCaseLink("gone")).toBeNull();
+    expect(useCaseLinks.getState().byRun.gone).toBeNull();
   });
 });
 

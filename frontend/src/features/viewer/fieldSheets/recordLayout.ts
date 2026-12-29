@@ -4,6 +4,7 @@ import { parseInstant } from "../../../utils/time";
 import { artifactTypeLabel } from "../../filters/typeLabels";
 import { typeValueLabel } from "../../flags/catalog";
 import { detailTimeZone } from "../../grid/columns/common";
+import { isCopyTimeField } from "../../grid/columns/fileTimes";
 import { sheetForRow } from "./catalog";
 import { isRecord, present } from "./fieldValues";
 import { fieldLabel } from "./keyLabels";
@@ -155,7 +156,10 @@ function coreEntry(
     for (const key of aliases) suppressed.set(key, hit);
     return {
       key: hit,
-      label: def.label,
+      label:
+        hit === "source_file_mtime" && !isCopyTimeField(fields, hit)
+          ? "파일 수정 시각(증거에 기록된 시각)"
+          : def.label,
       raw: fields[hit],
       format,
       aliases,
@@ -237,7 +241,10 @@ export function recordLayout(row: GridRow | null): RecordLayout {
     if (used.has(key) || suppressed.has(key) || HIDDEN_KEYS.has(key) || !present(raw)) continue;
     const entry: SheetEntry = {
       key,
-      label: fieldLabel(key),
+      label:
+        key === "source_file_mtime" && !isCopyTimeField(fields, key)
+          ? "파일 수정 시각(증거에 기록된 시각)"
+          : fieldLabel(key),
       raw,
       format: LOOSE_TIME_KINDS[key] ? "time" : "text",
       ...(LOOSE_TIME_KINDS[key] ? { timeKind: LOOSE_TIME_KINDS[key] } : {}),

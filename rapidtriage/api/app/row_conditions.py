@@ -10,7 +10,8 @@ Query parameters (all optional, AND-ed with each other and with the listing's ot
 * ``from`` / ``to`` -- inclusive ISO-8601 bounds on the row time (``Z`` / ``+09:00``; a value
   without an offset is read in ``tz``). ``to`` covers the whole unit it is written to: a date
   (``2025-05-30``) includes that entire day, ``…T09:00`` the whole minute 09:00:00-09:00:59.999999,
-  ``…T09:00:30`` the whole second; a value with a fraction is exact. ``from`` > ``to`` is a 422.
+  ``…T09:00:30`` the whole second; a value with a fraction is exact, down to its seventh digit (100 ns).
+  A ``from`` after the end of ``to`` is a 422, and so is a clock time that ``tz`` skipped.
 * ``weekday`` -- repeatable or comma-joined ``mon``..``sun`` (or the full English day name,
   case-insensitive): the row's local weekday is one of them.
 * ``hours`` -- ``HH-HH`` local hour window ``[start, end)``; it wraps past midnight (``18-09`` =
@@ -66,9 +67,12 @@ from typing import TYPE_CHECKING
 from ...core.evidence_zone import field_time_zone
 from ...core.filetime import (
     LOCAL_TIMEZONE_LABELS,
+    UNDECLARED_WALL_CLOCK_TIMEZONE,
     bound_unit,
     clock_in_window,
+    event_is_date,
     is_date_only,
+    precise_time_value,
 )
 from ...core.jobs import file_revision
 from .artifact_sort import TIME_KEYS
@@ -163,7 +167,6 @@ PATH_IS_CONTENT_TYPES = frozenset(
     {
         "file",
         "file-signature-mismatch",
-        "ios-backup-file",
         "cloud-sync-file",
         "kakaotalk-shared-picture",
         "email-attachment",
@@ -238,6 +241,7 @@ COORDINATE_KEYS: tuple[tuple[str, str], ...] = (
     ("lat", "lng"),
 )
 _FRACTION = re.compile(r"(\.\d{6})\d+")
+_TENTH_MICROSECOND = re.compile(r"[.,]\d{6}(\d)")
 _EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
 _OFFSET = re.compile(r"^([+-])(\d{2}):?(\d{2})$")
 _WALL_CLOCK = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?$", re.ASCII)
@@ -284,6 +288,22 @@ def parse_moment(value: object, default_tz: dt.tzinfo = dt.timezone.utc) -> dt.d
     return moment if moment.tzinfo is not None else moment.replace(tzinfo=default_tz)
 
 
+def _tenth_microsecond(value: object) -> int:
+    """The seventh fraction digit (100 ns) of an ISO text, which :func:`parse_moment` cannot hold."""
+    match = _TENTH_MICROSECOND.search(value) if isinstance(value, str) else None
+    return int(match.group(1)) if match else 0
+
+
+def _iso_100ns(moment: dt.datetime, tenth: int) -> str:
+    """ISO text of ``moment`` plus ``tenth`` (0-10) times 100 ns."""
+    if tenth == 10:
+        moment, tenth = moment + dt.timedelta(microseconds=1), 0
+    if not tenth:
+        return moment.isoformat()
+    text = moment.isoformat(timespec="microseconds")
+    return f"{text[:26]}{tenth}{text[26:]}"
+
+
 def _details(row: Mapping[str, object]) -> Mapping[str, object]:
     details = row.get("details")
     return details if isinstance(details, Mapping) else {}
@@ -314,14 +334,49 @@ def _wall_clock(value: object, zone: object) -> bool:
     return _WALL_CLOCK.match(value.strip()) is not None or is_date_only(value)
 
 
-def _records_day_only(row: Mapping[str, object], collection: str) -> bool:
+def _zoned_reading(value: object, zone: object) -> tuple[dt.datetime | None, bool]:
+    """``value`` read in the zone its row states (an offset applies to text without its own one), and
+    whether it is a wall clock of undetermined zone."""
+    label = str(zone or "")
+    match = _OFFSET.match(label)
+    if match is None:
+        return parse_moment(value), _wall_clock(value, label)
+    sign, hours, minutes = match.group(1), int(match.group(2)), int(match.group(3))
+    if hours > 23 or minutes > 59:
+        return parse_moment(value), _wall_clock(value, UNDECLARED_WALL_CLOCK_TIMEZONE)
+    offset = dt.timedelta(hours=hours, minutes=minutes)
+    return parse_moment(value, dt.timezone(-offset if sign == "-" else offset)), False
+
+
+def records_day_only(row: Mapping[str, object], collection: str) -> bool:
     """The row's time (:func:`row_reading`) is a recorded day without a time of day."""
     if collection == "timeline":
-        return _details(row).get("time_precision") == "date"
+        return event_is_date(row)
     if collection == "files":
-        return is_date_only(row.get("fs_modified_at"))
+        return is_date_only(row.get("fs_modified_at") or row.get("modified_at"))
     details = _details(row)
     return is_date_only(next((details[key] for key in TIME_KEYS if parse_moment(details.get(key)) is not None), None))
+
+
+def artifact_display_time(row: Mapping[str, object], tz: dt.tzinfo) -> str | None:
+    """The filtered time in the selected display zone, beside the original workbook fields."""
+    raw, moment, wall = _row_time(row, "artifacts", None)
+    if moment is None:
+        return None
+    if is_date_only(raw):
+        return f"{raw} (날짜만 기록됨)"
+    if wall:
+        return f"{raw} (현지 시각·시간대 미확정)"
+    try:
+        return _iso_100ns(moment.astimezone(tz), _tenth_microsecond(raw))
+    except (OverflowError, ValueError):
+        return str(raw)
+
+
+def artifact_sort_time(row: Mapping[str, object]) -> str | None:
+    """The listing instant with the original seventh fractional digit."""
+    raw, moment, _wall = _row_time(row, "artifacts", None)
+    return _iso_100ns(moment, _tenth_microsecond(raw)) if moment is not None else None
 
 
 def row_reading(
@@ -330,33 +385,38 @@ def row_reading(
     """The row's time (module doc) and whether it is a wall clock of undetermined zone (read as
     UTC, so its UTC fields are the written ones). ``ntfs_time`` (files) resolves the NTFS ``$SI``
     modified time of an acquisition copy that carries no joined ``ntfs`` yet."""
+    return _row_time(row, collection, ntfs_time)[1:]
+
+
+def _row_time(
+    row: Mapping[str, object], collection: str, ntfs_time: NtfsTime | None
+) -> tuple[object, dt.datetime | None, bool]:
+    """:func:`row_reading` after the text it was read from."""
     if collection == "artifacts":
         details = _details(row)
         for key in TIME_KEYS:
             value = details.get(key)
-            if _scalar(value):
-                moment = parse_moment(value)
-                if moment is not None:
-                    artifact_type = str(row.get("artifact_type") or "")
-                    return moment, _wall_clock(value, field_time_zone(artifact_type, details, key))
-        return None, False
+            if _scalar(value) and parse_moment(value) is not None:
+                zone = field_time_zone(str(row.get("artifact_type") or ""), details, key)
+                return precise_time_value(details, key, value), *_zoned_reading(value, zone)
+        return None, None, False
     if collection == "files":
         fs_time = row.get("fs_modified_at")
         if _scalar(fs_time):
-            return parse_moment(fs_time), _wall_clock(fs_time, row.get("fs_timezone"))
+            return fs_time, *_zoned_reading(fs_time, row.get("fs_timezone"))
         if row.get("modified_at_origin") == "acquisition-copy":
             ntfs = row.get("ntfs")
             if isinstance(ntfs, Mapping):
                 value = ntfs.get("si_modified_at")
             else:
                 value = ntfs_time(row) if ntfs_time is not None else None
-            return (parse_moment(value) if _scalar(value) else None), False
+            return value, (parse_moment(value) if _scalar(value) else None), False
         value = row.get("modified_at")
-        return (parse_moment(value) if _scalar(value) else None), False
+        return value, *_zoned_reading(value, row.get("fs_timezone"))
     value = row.get("timestamp")
     if not _scalar(value):
-        return None, False
-    return parse_moment(value), _wall_clock(value, row.get("timezone") or _details(row).get("timestamp_timezone"))
+        return None, None, False
+    return value, *_zoned_reading(value, row.get("timezone") or _details(row).get("timestamp_timezone"))
 
 
 def _partial_status(value: object) -> bool:
@@ -438,7 +498,9 @@ def row_content_types(row: Mapping[str, object], collection: str) -> set[str]:
     details = _details(row)
     artifact_type = str(row.get("artifact_type") or details.get("artifact_type") or "").lower()
     target = ""
-    for key in TARGET_PATH_KEYS:
+    # WHY: an iOS backup row points at Manifest.db; the listed evidence file is its ``relative_path``.
+    target_keys = ("relative_path",) if artifact_type == "ios-backup-file" else TARGET_PATH_KEYS
+    for key in target_keys:
         value = details.get(key)
         if isinstance(value, str) and path_extension(value):
             target = path_extension(value)
@@ -536,6 +598,16 @@ def parse_bound(name: str, raw: str | None, tz: dt.tzinfo) -> dt.datetime | None
     moment = parse_moment(text, tz)
     if moment is None:
         raise ValueError(f"{name} 값 '{text[:64]}'은(는) ISO-8601 시각이 아닙니다(예: 2025-05-30T09:00:00+09:00)")
+    if moment.tzinfo is tz and not is_date_only(text):
+        try:
+            back = moment.astimezone(dt.timezone.utc).astimezone(tz)
+        except OverflowError:
+            return moment
+        if back.replace(tzinfo=None) != moment.replace(tzinfo=None):
+            raise ValueError(
+                f"{name} 값 '{text[:64]}'은(는) 이 시간대에 없는 시각입니다(서머타임으로 건너뜀). "
+                "다른 시각을 쓰거나 UTC 오프셋을 함께 입력하세요"
+            )
     return moment
 
 
@@ -667,6 +739,9 @@ class RowConditions:
     time_to: dt.datetime | None = None
     # Exclusive end: ``time_to`` + the unit it was written to (:func:`bound_unit`); None = open.
     time_until: dt.datetime | None = None
+    # WHY: evidence timestamps have 100 ns steps, but ``time_from`` / ``time_until`` hold microseconds; these are the steps behind them.
+    from_tenth: int = 0
+    until_tenth: int = 0
     weekdays: frozenset[int] | None = None
     hours: tuple[int, int] | None = None
     offhours: bool = False
@@ -706,25 +781,31 @@ class RowConditions:
         return self.hours is None and self.weekdays is not None and day.weekday() in self.weekdays
 
     def matches_moment(
-        self, moment: dt.datetime | None, wall_clock: bool = False, *, day_only: bool = False
+        self, moment: dt.datetime | None, wall_clock: bool = False, *, day_only: bool = False, value: object = None
     ) -> bool | None:
         """``wall_clock``: ``moment`` is a wall clock of undetermined zone read as UTC (:func:`row_reading`);
-        ``day_only``: it is the midnight of a recorded day. ``None``: its zone decides, and nobody stated it."""
+        ``day_only``: it is the midnight of a recorded day; ``value``: the text it was read from. ``None``: its zone decides, and nobody stated it."""
         if moment is None:
             return False
         if day_only and self.clock:
             unbounded = replace(self, weekdays=None, hours=None, offhours=False)
             return self._day_matches(moment) and unbounded.matches_moment(moment, wall_clock, day_only=True)
-        if wall_clock:
+        if wall_clock or day_only:
             # WHY: the written timestamp fields of an undetermined wall clock are its clock.
             if self.clock and not self._clock_matches(moment, dt.timezone.utc):
                 return False
-            last = self.time_until - dt.timedelta(microseconds=1) if self.time_until is not None else None
-            return clock_in_window(moment, self.time_from, last, day_only=day_only)
+            last = self.time_until
+            if last is not None and not self.until_tenth:
+                last -= dt.timedelta(microseconds=1)
+            return clock_in_window(moment, self.time_from, last, day_only=day_only, known_zone=not wall_clock)
         try:
             if self.time_from is not None and moment < self.time_from:
                 return False
-            if self.time_until is not None and moment >= self.time_until:
+            if self.time_until is not None and moment >= self.time_until and (
+                moment > self.time_until or _tenth_microsecond(value) >= self.until_tenth
+            ):
+                return False
+            if self.from_tenth and moment == self.time_from and _tenth_microsecond(value) < self.from_tenth:
                 return False
         except (OverflowError, ValueError):
             return False
@@ -736,9 +817,10 @@ class RowConditions:
         if self.catalog_family is not None and not self.catalog_family.matches(row):
             return False
         if self.uses_time:
-            moment, wall_clock = row_reading(row, collection, ntfs_time)
-            midnight = (self.clock or wall_clock) and moment is not None and moment.time() == dt.time.min
-            in_time = self.matches_moment(moment, wall_clock, day_only=midnight and _records_day_only(row, collection))
+            value, moment, wall_clock = _row_time(row, collection, ntfs_time)
+            in_time = self.matches_moment(
+                moment, wall_clock, day_only=records_day_only(row, collection), value=value
+            )
             if in_time is False:
                 return False
         if self.partial and not row_is_partial(row):
@@ -772,8 +854,8 @@ class RowConditions:
     def cache_key(self) -> tuple[object, ...]:
         """Hashable identity of the conditions (matched-index caches)."""
         return (
-            self.time_from.isoformat() if self.time_from else None,
-            self.time_until.isoformat() if self.time_until else None,
+            _iso_100ns(self.time_from, self.from_tenth) if self.time_from else None,
+            _iso_100ns(self.time_until, self.until_tenth) if self.time_until else None,
             tuple(sorted(self.weekdays)) if self.weekdays is not None else None,
             self.hours,
             self.offhours,
@@ -793,11 +875,11 @@ class RowConditions:
         if self.catalog_family is not None:
             out["catalog_family"] = sorted(self.catalog_family.ids)
         if self.time_from is not None:
-            out["from"] = self.time_from.isoformat()
+            out["from"] = _iso_100ns(self.time_from, self.from_tenth)
         if self.time_to is not None:
-            out["to"] = self.time_to.isoformat()
+            out["to"] = _iso_100ns(self.time_to, max(0, self.until_tenth - 1))
             if self.time_until is not None:
-                out["to_exclusive"] = self.time_until.isoformat()
+                out["to_exclusive"] = _iso_100ns(self.time_until, self.until_tenth)
         if self.weekdays is not None:
             out["weekday"] = [WEEKDAYS[day] for day in sorted(self.weekdays)]
         if self.hours is not None:
@@ -832,18 +914,26 @@ def parse_row_conditions(
     zone, label = parse_tz(tz)
     start = parse_bound("from", time_from, zone)
     end = parse_bound("to", time_to, zone)
-    if start is not None and end is not None and start > end:
-        raise ValueError("from이 to보다 늦습니다. 시작 시각을 종료 시각 이전으로 지정하세요")
+    from_tenth, until_tenth = _tenth_microsecond(time_from), 0
     until: dt.datetime | None = None
     if end is not None:
-        try:
-            until = end + bound_unit(time_to)
-        except OverflowError:
-            until = None  # 9999-12-31: no upper bound left
+        if _TENTH_MICROSECOND.search(time_to or ""):
+            until, until_tenth = end, _tenth_microsecond(time_to) + 1
+        else:
+            try:
+                # WHY: a minute typed without an offset names every reading of the clock that shows it; on the day the
+                # clock goes back it is shown twice, and leaving the second one out hid evidence inside the range.
+                until = end + bound_unit(time_to)
+            except OverflowError:
+                until = None  # 9999-12-31: no upper bound left
+    if start is not None and until is not None and (start, from_tenth) >= (until, until_tenth):
+        raise ValueError("from이 to보다 늦습니다. 시작 시각을 종료 시각 이전으로 지정하세요")
     conditions = RowConditions(
         time_from=start,
         time_to=end,
         time_until=until,
+        from_tenth=from_tenth,
+        until_tenth=until_tenth,
         weekdays=parse_weekdays(weekday),
         hours=parse_hours(hours),
         offhours=bool(offhours),

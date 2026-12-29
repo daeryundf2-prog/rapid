@@ -4,9 +4,14 @@ from __future__ import annotations
 
 from array import array
 from collections.abc import Callable, Mapping, Sequence
+from functools import partial
+
+from fastapi import HTTPException
 
 from ...core.files.deleted_rows import deleted_positions
 from ...core.jobs import RunJobStore
+from .analyses import RunScope, run_scope
+from .files_ntfs import latest_parsed_ntfs_analysis, ntfs_deleted_entries, prefix_rows
 from .fs_tree import SCOPES, files_output_key
 from .helpers import get_named_output, get_output_path
 from .index_cache import SingleFlightIndexCache
@@ -25,10 +30,20 @@ def _file_lists(store: RunJobStore, run_id: str) -> dict[str, Sequence[object]]:
     return {scope: payload.get(scope) or [] for scope in SCOPES}
 
 
+def _scope_of(store: RunJobStore, run_id: str) -> RunScope | None:
+    try:
+        return run_scope(store, run_id, require_ready=False)
+    except HTTPException:
+        return None
+
+
 def _positions(store: RunJobStore, run_id: str, lists: Mapping[str, Sequence[object]]) -> dict[str, array]:
+    # WHY: a listed row takes its unknown deletion from the NTFS analysis; without it the same file was deleted in one list only.
+    joined = ntfs_deleted_entries(_scope_of(store, run_id), partial(prefix_rows, lists["candidates"], lists["inventory"]))
+    key = files_output_key(run_id, get_output_path(store, run_id, "files"))
     return _CACHE.get_or_build(
-        files_output_key(run_id, get_output_path(store, run_id, "files")),
-        lambda: deleted_positions(lists),
+        (*key, joined[0] if joined else None),
+        lambda: deleted_positions(lists, joined[1] if joined else None),
     )
 
 
@@ -36,7 +51,9 @@ def deleted_file_count(store: RunJobStore, run_id: str, files_summary: Mapping[s
     """The rows of :func:`deleted_file_rows` without a filter."""
     recorded = files_summary.get("deleted_file_count")
     if isinstance(recorded, int):
-        return recorded
+        scope = _scope_of(store, run_id)
+        if scope is None or latest_parsed_ntfs_analysis(scope) is None:
+            return recorded
     # WHY: an evidence run older than deleted_file_count names its deleted files only in the rows.
     return sum(len(found) for found in _positions(store, run_id, _file_lists(store, run_id)).values())
 

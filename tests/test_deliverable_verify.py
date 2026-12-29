@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -98,6 +99,51 @@ class BundleVerifyTests(_Sandbox):
         self.assertIn("[없음] rapidtriage-case-report.pdf", text)
         self.assertNotIn("\x1b", text)
         self.assertIn("결과: 실패", text)
+
+    def test_a_rebuild_that_fails_part_way_leaves_the_earlier_bundle(self) -> None:
+        def snapshot() -> dict[str, bytes]:
+            return {path.relative_to(self.root).as_posix(): path.read_bytes() for path in (self.root / "work").rglob("*") if path.is_file()}
+
+        before = snapshot()
+        options = {
+            "case_json": self.root / "case.json", "output_dir": self.folder, "allowed_roots": [self.root / "evidence"],
+            "case_payload": {"case_id": "synthetic", "bookmarks": [
+                {"bookmark_id": "b2", "summary": "다른 메모", "review": {"include_in_report": True},
+                 "snapshot": {"path": str(self.root / "evidence" / "메모.txt")}}
+            ]},
+        }
+        full_disk = OSError(errno.ENOSPC, "No space left on device")
+        with mock.patch("rapidtriage.core.bundle.builder.write_case_report_exports", side_effect=full_disk):
+            with self.assertRaises(OSError):
+                build_submission_bundle(**options)
+        self.assertEqual(snapshot(), before)
+        self.assertEqual(verify_deliverable(self.folder)["verdict"], "passed")
+        build_submission_bundle(**options)
+        self.assertEqual(verify_deliverable(self.folder)["verdict"], "passed")
+        self.assertEqual(sorted(snapshot()), sorted(before))
+
+    def test_a_rebuild_that_cannot_move_a_member_aside_leaves_the_earlier_bundle(self) -> None:
+        def snapshot() -> dict[str, bytes]:
+            return {path.relative_to(self.root).as_posix(): path.read_bytes() for path in (self.root / "work").rglob("*") if path.is_file()}
+
+        before = snapshot()
+        replace = os.replace
+
+        def held_open(source: os.PathLike[str], target: os.PathLike[str]) -> None:
+            # WHY: a PDF that a viewer holds open on Windows cannot be moved.
+            if Path(source).name == "rapidtriage-case-report.pdf" and Path(target).name.endswith(".previous"):
+                raise PermissionError(errno.EACCES, "The process cannot access the file", str(source))
+            replace(source, target)
+
+        with mock.patch("rapidtriage.core.bundle.builder.os.replace", side_effect=held_open):
+            with self.assertRaises(PermissionError):
+                build_submission_bundle(
+                    case_json=self.root / "case.json", output_dir=self.folder, allowed_roots=[self.root / "evidence"],
+                    case_payload={"case_id": "synthetic", "bookmarks": []},
+                )
+        self.assertIn("bundle/rapidtriage-case-report.pdf", {name.removeprefix("work/") for name in before})
+        self.assertEqual(snapshot(), before)
+        self.assertEqual(verify_deliverable(self.folder)["verdict"], "passed")
 
     def test_an_added_plain_file_is_extra(self) -> None:
         result = verify_deliverable(self.rewritten(lambda members: members.update({"added.txt": b"x"})))
@@ -250,6 +296,21 @@ class RunFolderVerifyTests(_Sandbox):
         )
         (self.run / "rapidtriage-files.json").write_text("[]", encoding="utf-8")
         self.assertEqual(verify_deliverable(self.run)["verdict"], "failed")
+
+    def test_what_the_console_makes_after_the_run_is_unverified_not_a_failure(self) -> None:
+        (self.run / "rapidtriage-search.db").write_bytes(b"index")
+        (self.run / "search").mkdir()
+        (self.run / "search" / "history.sqlite").write_bytes(b"searches")
+        (self.run / "analyses" / "a1").mkdir(parents=True)
+        (self.run / "analyses" / "a1" / "state.json").write_text("{}", encoding="utf-8")
+        result = verify_deliverable(self.run)
+        self.assertEqual(
+            (result["verdict"], statuses(result)),
+            ("incomplete", {"rapidtriage-search.db": "unverified", "search/history.sqlite": "unverified", "analyses/a1/state.json": "unverified"}),
+        )
+        (self.run / "analyses" / "added.txt").write_text("x", encoding="utf-8")
+        result = verify_deliverable(self.run)
+        self.assertEqual((result["verdict"], statuses(result)["analyses/added.txt"]), ("failed", "extra"))
 
     def test_a_file_written_again_is_checked_against_its_later_audit(self) -> None:
         target = self.run / "rapidtriage-files.json"

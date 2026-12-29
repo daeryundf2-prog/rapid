@@ -708,7 +708,7 @@ class CloudTestServer:
     def __enter__(self) -> CloudTestServer:
         self.handler_class = type("PerTestCloudApiHandler", (CloudApiHandler,), {"request_count": 0, "last_authorization": ""})
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self.handler_class)
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         self.thread.start()
         host, port = self.server.server_address
         self.url = f"http://{host}:{port}"

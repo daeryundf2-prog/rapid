@@ -13,10 +13,11 @@ import {
   parseInstant,
   WALL_CLOCK_ZONES,
   wallClockOf,
+  withSourceOffset,
   zoneName,
 } from "../../utils/time";
 import { rowCoordinates } from "../views/geo";
-import { inGeoBox, parseGeo, parseHours, WEEKDAY_IDS } from "./conditionValues";
+import { inGeoBox, parseGeo, parseHours } from "./conditionValues";
 import { rowContentTypes } from "./contentTypes";
 
 export { inGeoBox, parseGeo, parseHours };
@@ -237,7 +238,7 @@ export function rowWallClock(row: GridRow): string | null {
 
 /* WHY: the timestamp zone label rule of grid/columns/common rowTimeZone (timeline tsZone, else the artifact's
    timestamp_timezone); kept here because importing that module pulls the store and React into this pure filter module. */
-function rowZoneLabel(row: GridRow): string | null {
+export function rowZoneLabel(row: GridRow): string | null {
   const zone = row.fields.tsZone;
   if (typeof zone === "string" && zone.trim()) return zone.trim();
   const details = isRecord(row.fields.details) ? row.fields.details : {};
@@ -253,10 +254,15 @@ export interface RowConditionFilters extends ClockConditions {
   family?: readonly string[];
 }
 
+/** WHY: Some outputs and acquired copies have no evidence modification time. */
+export function documentTimeUnknown(row: GridRow): boolean {
+  return row.ref.collection === "docs" && !parseInstant(row.timestamp);
+}
+
 /** Client check of the clock / 부분 결과 / 콘텐츠 유형 / 위치 conditions (the time range is checked by the caller). */
 export function rowMatchesConditions(row: GridRow, filters: RowConditionFilters, tz: string): boolean {
-  if (hasClock(filters)) {
-    const at = parseInstant(row.timestamp);
+  if (hasClock(filters) && !documentTimeUnknown(row)) {
+    const at = parseInstant(withSourceOffset(row.timestamp, rowZoneLabel(row)));
     // WHY: parseInstant reads offset-free text as UTC, so the UTC clock of a wall clock is its written timestamp.
     if (!at) return false;
     if (dateOnlyOf(row.timestamp)) {
@@ -312,13 +318,16 @@ export function orderedRange(
 } {
   const a = from ? Date.parse(from) : Number.NaN;
   const b = to ? Date.parse(to) : Number.NaN;
+  const unit = to ? boundUnitMs(to) : 0;
   if (
     from &&
     to &&
     !Number.isNaN(a) &&
     !Number.isNaN(b) &&
-    (a > b ||
-      (a === b && subMillisecondDigits(from).padEnd(7, "0") > subMillisecondDigits(to).padEnd(7, "0")))
+    (a >= b + unit ||
+      (a === b &&
+        unit === 1 &&
+        subMillisecondDigits(from).padEnd(7, "0") > subMillisecondDigits(to).padEnd(7, "0")))
   )
     return { from: to, to: from, reversed: true };
   return { ...(from ? { from } : {}), ...(to ? { to } : {}), reversed: false };
@@ -348,9 +357,13 @@ export function wallClockInWindow(
   clockMs: number,
   dayOnly: boolean,
   { from, until }: { from: number | null; until: number | null },
+  unknownZone = true,
 ): boolean {
-  const latest = clockMs + 12 * HOUR_MS + (dayOnly ? 24 * HOUR_MS - 1 : 0);
-  return (from === null || clockMs - 14 * HOUR_MS >= from) && (until === null || latest < until);
+  const latest = clockMs + (unknownZone ? 12 * HOUR_MS : 0) + (dayOnly ? 24 * HOUR_MS - 1 : 0);
+  return (
+    (from === null || clockMs - (unknownZone ? 14 * HOUR_MS : 0) >= from) &&
+    (until === null || latest < until)
+  );
 }
 
 /**
@@ -361,6 +374,10 @@ export function serverUpperBound(value: string | undefined): string | undefined 
   const iso = serverInstant(value);
   if (!iso || !value) return iso;
   const unit = boundUnitMs(value);
+  if (unit > 60_000) {
+    const last = new Date(Date.parse(iso) + unit - 1).toISOString();
+    return `${last.slice(0, 16)}Z`;
+  }
   if (unit === 60_000) return `${iso.slice(0, 16)}Z`;
   if (unit === 1_000) return `${iso.slice(0, 19)}Z`;
   return iso;
@@ -386,7 +403,7 @@ export function serverConditionParams(
     if (to && range.to) {
       params.to = to;
       if (options.timeline) {
-        const unit = boundUnitMs(range.to);
+        const unit = boundUnitMs(to);
         const end = Date.parse(to);
         // WHY: A whole-unit or millisecond `to` (bar end, cursor span) covers the 100 ns FILETIME timestamp digits of its last millisecond.
         if (unit > 1 || !subMillisecondDigits(range.to)) {

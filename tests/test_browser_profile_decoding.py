@@ -498,6 +498,20 @@ class FirefoxPlacesTests(unittest.TestCase):
             rows = [r.details for r in firefox.firefox_places_reader(CONTEXT)(db, Path("places.sqlite")) if r.artifact_type == "browser-search"]
         self.assertEqual([(r["term"], r["timestamp"], r["source_row_id"]) for r in rows], [("증거 삭제", INSTANT, 1)])
 
+    def test_search_place_requires_a_visit_not_just_a_saved_url(self) -> None:
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.row_factory = sqlite3.Row
+            db.executescript("""
+                CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url TEXT, visit_count INTEGER, last_visit_date INTEGER);
+                CREATE TABLE moz_historyvisits (id INTEGER PRIMARY KEY, place_id INTEGER, visit_date INTEGER);
+                INSERT INTO moz_historyvisits VALUES (11, 4, NULL);
+            """)
+            for place, count, date in [(1, 0, None), (2, 1, None), (3, 0, 1700000000000000), (4, 0, None)]:
+                db.execute("INSERT INTO moz_places VALUES (?, ?, ?, ?)", (place, f"https://www.google.com/search?q=test{place}", count, date))
+            rows = firefox.firefox_places_reader(CONTEXT)(db, Path("places.sqlite"))
+        self.assertEqual([r.details["source_row_id"] for r in rows if r.artifact_type == "browser-history"], [1, 2, 3, 4])
+        self.assertEqual([r.details["source_row_id"] for r in rows if r.artifact_type == "browser-search"], [2, 3, 4])
+
     def test_bookmark_with_a_missing_parent_says_its_path_is_incomplete(self) -> None:
         """moz_bookmarks.parent of a partly recovered store can point at a lost folder: the known part of the
         path is kept and flagged. ``dateAdded`` is PRTime (us since 1970); type 3 is a separator."""
@@ -633,6 +647,39 @@ class LegacyChromiumDownloadTests(_Temp):
             [("browser-top-site", "https://forced.example/", -1, INSTANT, "thumbnail-forced"),
              ("browser-top-site", "https://a.example/", 0, INSTANT, "thumbnail-updated")],
         )
+
+    def test_equal_invalid_clocks_do_not_link_a_transition_to_a_summary(self) -> None:
+        path = self.root / "History"
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript("""
+                CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, last_visit_time INTEGER);
+                CREATE TABLE visits(id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, transition INTEGER, visit_duration INTEGER);
+            """)
+            for i, clock in enumerate(("bad", 0, 2**63 - 1), 1):
+                db.execute("INSERT INTO urls VALUES (?, ?, '', 1, ?)", (i, f"https://{i}.example", clock))
+                db.execute("INSERT INTO visits VALUES (?, ?, ?, 1, 300)", (i, i, clock))
+            db.commit()
+        rows, _ = extract_chromium_history_and_downloads(path)
+        self.assertEqual(len(rows), 3)
+        for row in rows:
+            self.assertIsNone(row["last_visited_at"])
+            self.assertIsNone(row["visit_id"])
+            self.assertEqual(row["transition_core"], "")
+            self.assertIsNone(row["visit_duration_micros"])
+
+    def test_only_a_unique_visit_at_the_summary_time_supplies_details(self) -> None:
+        path = self.root / "History"
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript("""
+                CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, last_visit_time INTEGER);
+                CREATE TABLE visits(id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, transition INTEGER, visit_duration INTEGER);
+            """)
+            db.executemany("INSERT INTO urls VALUES (?, ?, '', 2, ?)", [(n, f"https://{n}.example", WEBKIT_US) for n in (1, 2, 3)])
+            db.executemany("INSERT INTO visits VALUES (?,?,?,?,?)", [(11,1,WEBKIT_US-1,1,4), (21,2,WEBKIT_US,0,0), (31,3,WEBKIT_US,1,8), (32,3,WEBKIT_US,0,9)])
+            db.commit()
+        rows, _ = extract_chromium_history_and_downloads(path)
+        self.assertEqual([(r["source_row_id"], r["last_visited_at"], r["visit_id"], r["transition_core"], r["visit_duration_micros"]) for r in rows],
+                         [(1, INSTANT, None, "", None), (2, INSTANT, 21, "LINK", 0), (3, INSTANT, None, "", None)])
 
     def test_history_before_chrome_20_has_no_visit_duration(self) -> None:
         """visit_database.cc of 19.0.1084.0 creates ``visits`` without visit_duration; 20.0.1132.0 adds the column."""

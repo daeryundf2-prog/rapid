@@ -48,10 +48,10 @@ class MailboxScan:
     damaged: list[dict[str, object]] = field(default_factory=list)
     truncated: list[str] = field(default_factory=list)
 
-    def candidates(self, path: Path, mailboxes: MailboxItems) -> Iterator[DocumentCandidate]:
+    def candidates(self, path: Path | str, mailboxes: MailboxItems) -> Iterator[DocumentCandidate]:
         """One document per item of the mailbox ``path``; none, and an ``unreadable`` entry, when it cannot be opened."""
         self.mailbox_count += 1
-        kind = path.suffix.lower().lstrip(".")
+        kind = Path(path).suffix.lower().lstrip(".")
         try:
             store = mailboxes.store(path)
             listed = 0
@@ -64,13 +64,16 @@ class MailboxScan:
                 listed += 1
                 self.item_count += 1
                 row = entry.row
-                ticks = (row.filetime(PR_MODIFICATION_TIME) or row.filetime(PR_DELIVERY_TIME)) if row is not None else 0
+                modified = ""
+                if row is not None:
+                    modified = filetime_to_iso(row.filetime(PR_MODIFICATION_TIME)) or filetime_to_iso(row.filetime(PR_DELIVERY_TIME)) or ""
+                size = row.integer(PR_MESSAGE_SIZE, -1) if row is not None else -1
                 yield DocumentCandidate(
                     path=f"{path}{ARCHIVED_SOURCE_SEPARATOR}{entry_name(entry)}",
                     kind=kind,
-                    size=max(0, row.integer(PR_MESSAGE_SIZE)) if row is not None else 0,
-                    modified_at=filetime_to_iso(ticks) or "",
-                    modified_at_origin=MAILBOX_ITEM_TIME_ORIGIN if ticks else "",
+                    size=size if size >= 0 else None,
+                    modified_at=modified,
+                    modified_at_origin=MAILBOX_ITEM_TIME_ORIGIN if modified else "",
                 )
             if store.problems.counts:
                 self.damaged.append({"path": str(path), "counts": dict(sorted(store.problems.counts.items()))})
@@ -98,8 +101,12 @@ def extract_item_text(item: StoredItem, read_file: ReadFile, *, max_bytes: int, 
     texts, entries = _item_texts(item, read_file, max_bytes, max_depth)
     text = "\n\n".join(part for part in texts if part)
     title = " ".join((item.subject or item.values.text(PR_DISPLAY_NAME)).split())
+    size = item.values.integer(PR_MESSAGE_SIZE, -1)
     return replace(
-        finalize_document_text(text, method="outlook-item"), attachments=entries, title=title, item_kind=item_kind(item.message_class)
+        finalize_document_text(text, method="outlook-item"), attachments=entries, title=title, item_kind=item_kind(item.message_class),
+        item_size=size if size >= 0 else None,
+        item_modified_at=filetime_to_iso(item.values.filetime(PR_MODIFICATION_TIME)) or "",
+        item_delivered_at=filetime_to_iso(item.values.filetime(PR_DELIVERY_TIME)) or "",
     )
 
 

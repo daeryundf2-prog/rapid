@@ -31,6 +31,7 @@ from .constants import (
     EVTX_RECORD_STATE_LIVE,
     EVTX_RECORD_STATE_SLACK,
     EVTX_RECORD_STATE_UNCHUNKED,
+    EVTX_RECORD_STATE_UNKNOWN,
 )
 from .detections import build_builtin_detection_record, build_builtin_detection_records
 from .evtx_profiles import (
@@ -109,6 +110,7 @@ __all__ = [
     "EVTX_RECORD_STATE_LIVE",
     "EVTX_RECORD_STATE_SLACK",
     "EVTX_RECORD_STATE_UNCHUNKED",
+    "EVTX_RECORD_STATE_UNKNOWN",
     "PROVIDER_DEFENDER",
     "PROVIDER_FIREWALL",
     "PROVIDER_PRINT_SERVICE",

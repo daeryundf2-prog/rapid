@@ -13,13 +13,13 @@ from rapidtriage.core.timeline_export import (
 )
 
 
-def _run(tmp_path: Path) -> Path:
+def _run(tmp_path: Path, extra: tuple[dict[str, object], ...] = ()) -> Path:
     events = [
         {"timestamp": f"2026-01-01T00:00:0{index}Z", "timezone": "UTC", "source": "fs", "event_type": "modified", "path": f"f{index}"}
         for index in range(5)
     ]
     timeline = tmp_path / "timeline.json"
-    timeline.write_text(json.dumps({"command": "timeline", "events": [*events, "damaged"]}), encoding="utf-8")
+    timeline.write_text(json.dumps({"command": "timeline", "events": [*events, *extra, "damaged"]}), encoding="utf-8")
     (tmp_path / "rapidtriage-run-summary.json").write_text(
         json.dumps({"command": "run", "outputs": {"timeline": str(timeline)}}), encoding="utf-8"
     )
@@ -33,6 +33,22 @@ def test_limit_reports_the_matching_events_it_left_out(tmp_path: Path) -> None:
     summary = export["summary"]
     assert (summary["event_count"], summary["matched_event_count"], summary["omitted_by_limit_count"]) == (2, 4, 2)
     assert summary["unreadable_event_count"] == 1
+
+
+def test_time_that_cannot_be_read_is_not_placed_in_the_range(tmp_path: Path) -> None:
+    unread = tuple(
+        {"timestamp": text, "timezone": zone, "source": "fs", "event_type": "modified", "path": f"{text}/{zone}"}
+        for text, zone in (("unknown", "UTC"), ("0000", "UTC"), ("unknown", "local-unknown"))
+    )
+    run = _run(tmp_path, unread)
+    for bounds in ({"start": "2026-01-01"}, {"end": "2026-01-01"}):
+        export = build_unified_timeline_export(run, **bounds)
+        assert [event["path"] for event in export["events"]] == [f"f{index}" for index in range(5)]
+        assert [event["path"] for event in export["unreadable_time_events"]] == [event["path"] for event in unread]
+        assert export["summary"]["range_filter"]["unreadable_time_event_count"] == 3
+    whole = build_unified_timeline_export(run)
+    assert [event["zone_status"] for event in whole["events"] if event["path"].startswith("unknown")] == ["timestamp-unreadable"] * 2
+    assert whole["unreadable_time_events"] == []
 
 
 def test_whole_export_omits_nothing(tmp_path: Path) -> None:

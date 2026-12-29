@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
+from ....core.command_terms import term_in
 from ..._shared import stable_json_sha256_lossy
 from ..ese import ESE_SCAN_READ_SIZE
 from .constants import (
@@ -85,7 +86,7 @@ def srum_row_evidence(candidate: Mapping[str, object]) -> dict[str, object]:
 
 def srum_usage_evidence(
     *,
-    artifact_type: str,
+    table_family: str,
     app_id: str,
     user: str,
     timestamp: str,
@@ -98,7 +99,7 @@ def srum_usage_evidence(
     counter_presence: Mapping[str, str],
 ) -> dict[str, object]:
     return {
-        "table_family": "network-usage" if artifact_type == "srum-network-usage" else "app-resource",
+        "table_family": table_family,
         "app_id": app_id,
         "user": user,
         "timestamp": timestamp,
@@ -329,7 +330,7 @@ def srum_candidate_risk_flags(prefix: str, value: str) -> list[str]:
     return [
         f"{prefix}:{term}"
         for term in SUSPICIOUS_COMMAND_TERMS
-        if term in lowered or (" " not in term and term.split()[0] in lowered)
+        if term_in(term, lowered) or (" " not in term and term.split()[0] in lowered)
     ]
 
 

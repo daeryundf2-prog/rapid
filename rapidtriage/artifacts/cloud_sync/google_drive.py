@@ -134,13 +134,20 @@ def google_account_hints(connection: sqlite3.Connection, tables: Mapping[str, Se
 
 
 def google_stub_rows(collector: CloudSyncCollector) -> Iterator[ArtifactRecord]:
-    stubs = sorted(collector.google_stubs, key=lambda item: str(item).lower())
-    first = stubs[0]
+    by_profile: dict[str, list[Path]] = {}
+    for path in sorted(collector.google_stubs, key=lambda item: str(item).lower()):
+        by_profile.setdefault(profile_for(path, collector.root), []).append(path)
+    # WHY: each row's user_profile is evidence attribution; alice's and bob's .gdoc stubs are two scopes, not one.
+    for profile, stubs in by_profile.items():
+        yield from _google_stub_profile_rows(collector, profile, stubs)
+
+
+def _google_stub_profile_rows(collector: CloudSyncCollector, profile: str, stubs: list[Path]) -> Iterator[ArtifactRecord]:
     instance = ClientInstance(
         client="google-drive",
-        key="google-drive|doc-stubs",
-        root=str(first.parent),
-        user_profile=profile_for(first, collector.root),
+        key=f"google-drive|doc-stubs|{profile}",
+        root=str(stubs[0].parent),
+        user_profile=profile,
     )
     instance.notes.append("Google 문서 바로가기(.gdoc 등) 파일: 문서 내용은 클라우드에만 있음(바로가기의 문서 ID·계정·URL만)")
     if collector.google_stubs_truncated:
@@ -340,21 +347,28 @@ def drivefs_mirror(collector: CloudSyncCollector, instance: ClientInstance, path
         "name": find_column(columns, "local_filename", "filename", "local_title", "name", "title"),
         "id": find_column(columns, "cloud_id", "cloud_stable_id", "local_stable_id", "id"),
         "size": find_column(columns, "size", "file_size", "local_size"),
-        "modified": find_column(columns, "local_mtime", "mtime", "modified_time", "cloud_mtime"),
+        "modified": find_column(columns, "mtime", "modified_time"),
+        "local": find_column(columns, "local_mtime"),
+        "cloud": find_column(columns, "cloud_mtime"),
         "folder": find_column(columns, "is_folder", "is_directory"),
     }
     if not col["name"]:
         instance.unparsed.append(f"{path.name}/{table}: 파일 이름 열 없음")
         return []
     rows: list[ArtifactRecord] = []
-    for rowid, cells in select_cells(connection, table, col, MAX_FILE_ROWS_PER_SOURCE + 1):
-        if len(rows) >= MAX_FILE_ROWS_PER_SOURCE:
-            instance.unparsed.append(f"{path.name}/{table}: 파일 행 상한 {MAX_FILE_ROWS_PER_SOURCE:,}건에서 중단")
+    where = f" WHERE {quote_sqlite_identifier(col['folder'])} IS NOT 1" if col["folder"] else ""
+    candidates = select_cells(connection, table, col, MAX_FILE_ROWS_PER_SOURCE + 1, where=where)
+    for index, (rowid, cells) in enumerate(candidates):
+        if index >= MAX_FILE_ROWS_PER_SOURCE:
+            instance.unparsed.append(f"{path.name}/{table}: 후보 행 상한 {MAX_FILE_ROWS_PER_SOURCE:,}건에서 중단")
             break
         if as_flag(cells["folder"]):
             continue
         name = str(cells["name"] or "")
-        modified = epoch_to_iso(cells["modified"])
+        local = epoch_to_iso(cells["local"])
+        cloud = epoch_to_iso(cells["cloud"])
+        modified = cloud or local or epoch_to_iso(cells["modified"])
+        kind = "cloud-modified" if cloud else "local-modified" if local else "modified"
         record = collector.record(
             instance,
             path,
@@ -368,8 +382,10 @@ def drivefs_mirror(collector: CloudSyncCollector, instance: ClientInstance, path
             item_id=scalar(cells["id"]),
             size=as_int(cells["size"]),
             timestamp=modified,
-            timestamp_kind="cloud-modified" if modified else None,
+            timestamp_kind=kind if modified else None,
             modified_at=modified,
+            local_modified_at=local,
+            cloud_modified_at=cloud,
             sync_state="mirror",
             sync_state_semantics="drivefs-mirror-local-copy",
             source_table=table,
@@ -407,9 +423,11 @@ def backup_sync_snapshot(collector: CloudSyncCollector, instance: ClientInstance
         names = item_names(connection, table, col["id"], col["name"])
     rows: list[ArtifactRecord] = []
     chains: ChainCache = {}
-    for rowid, cells in select_cells(connection, table, col, MAX_FILE_ROWS_PER_SOURCE + 1):
-        if len(rows) >= MAX_FILE_ROWS_PER_SOURCE:
-            instance.unparsed.append(f"{path.name}/{table}: 파일 행 상한 {MAX_FILE_ROWS_PER_SOURCE:,}건에서 중단")
+    where = f" WHERE {quote_sqlite_identifier(col['type'])} IS NOT 0" if col["type"] else ""
+    candidates = select_cells(connection, table, col, MAX_FILE_ROWS_PER_SOURCE + 1, where=where)
+    for index, (rowid, cells) in enumerate(candidates):
+        if index >= MAX_FILE_ROWS_PER_SOURCE:
+            instance.unparsed.append(f"{path.name}/{table}: 후보 행 상한 {MAX_FILE_ROWS_PER_SOURCE:,}건에서 중단")
             break
         if as_int(cells["type"]) == 0:
             continue  # doc_type 0 = folder in Backup and Sync snapshots

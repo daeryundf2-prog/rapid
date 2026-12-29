@@ -20,12 +20,32 @@ class IncrementalTextCoverageTests(unittest.TestCase):
         for name, body in zip("abc", ("alpha beta gamma delta", "north south east west", "red green blue yellow")):
             (self.root / f"{name}.txt").write_text(body, encoding="ascii")
 
-    def scan(self, *, resume=True, max_file_count=0):
+    def scan(self, *, resume=True, max_file_count=0, mode="fraud"):
         skip = tuple(g for g, _, _ in GROUP_CATALOG if g != "files" and g not in UNSKIPPABLE_GROUPS)
         with patch.dict(os.environ, RAPIDTRIAGE_TEXTDUP_ENGINE="python"):
-            run_triage_mode(self.root, mode="fraud", output_dir=self.out, skip_groups=skip,
+            run_triage_mode(self.root, mode=mode, output_dir=self.out, skip_groups=skip,
                             case_db=False, read_only=True, resume=resume, max_file_count=max_file_count)
         return json.loads((self.out / "rapidtriage-files.json").read_bytes())
+
+    def test_delta_rows_have_the_current_times_and_no_evidence_time_range(self):
+        os.utime(self.root / "a.txt", (1735700000, 1735700000))
+        self.assertIsNone(self.scan(resume=False)["summary"]["newest_modified_at"])
+        os.utime(self.root / "a.txt", (1735872800, 1735872800))
+        (self.root / "b.txt").unlink()
+        merged, whole = self.scan(), self.scan(resume=False)
+        rows = {row["name"]: row for row in merged["candidates"]}
+        self.assertTrue(rows["a.txt"]["source_file_mtime"].startswith("2025-01-03T02:53:20"))
+        self.assertEqual(sorted(rows), sorted(row["name"] for row in whole["candidates"]))
+        for key in ("newest_modified_at", "oldest_modified_at", "source_file_mtime_range"):
+            self.assertEqual(merged["summary"][key], whole["summary"][key], key)
+
+    def test_name_of_the_output_folder_selects_no_file(self):
+        self.out = self.out.with_name("recycle-results")
+        self.scan(resume=False, mode="recovery")
+        (self.root / "recycle").mkdir()
+        for path in (self.root / "plain.txt", self.root / "recycle" / "gone.txt"):
+            path.write_text("new text", encoding="ascii")
+        self.assertEqual([row["name"] for row in self.scan(mode="recovery")["candidates"]], ["gone.txt"])
 
     def check_report(self, result, status):
         manifest = result["duplicate_content_manifest"]

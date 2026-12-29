@@ -33,6 +33,21 @@ export function gridStatusLines(
   shownCount: number | null,
 ): { id: string; text: string }[] {
   const statusLines: { id: string; text: string }[] = [];
+  if (cq.reviewMapLimited)
+    statusLines.push({
+      id: "review-limit",
+      text: "검토 표시가 조회 한도를 넘어 일부 행의 판정과 메모는 보이지 않습니다.",
+    });
+  if (cq.documentTimeUnknown !== undefined)
+    statusLines.push({
+      id: "docs-time",
+      text:
+        "문서 수정 시각 기준" +
+        (cq.documentTimeUnknown
+          ? ` · 수정 시각을 확인할 수 없는 ${formatCount(cq.documentTimeUnknown)}행도 남겼습니다. 시간 조건의 일치 건수는 미확정입니다.`
+          : ""),
+    });
+  if (cq.countNotice) return statusLines;
   if (cq.clientColumnFilters) {
     statusLines.push({
       id: "colfilter",

@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import re
 import threading
 import time
 from collections.abc import Mapping
@@ -32,6 +31,7 @@ from ...core.jobs import RunJob, RunJobStore, read_output_json
 from ...core.run.profiles import RUN_PROFILES
 from ...core.triage_rules import load_catalog
 from ...core.triage_rules.catalog import Catalog
+from .constants import EXTRACT_FOLDER_PATTERN
 from .helpers import (
     default_artifact_export_path,
     default_case_report_path,
@@ -49,7 +49,6 @@ from .triage_flags import tree_flags_section
 CASE_NOTES_FILE_NAME = "rapidtriage-case-notes.json"
 CASE_NOTES_PROFILE = "rapidtriage-case-notes-v1"
 IMAGE_OUTPUT_NAMES = ("e01", "disk_image", "virtual_disk", "archive_image")
-EXTRACT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 EXPORT_HISTORY_MAX = 200
 _CASE_NOTES_WRITE_LOCK = threading.Lock()
 
@@ -370,7 +369,7 @@ def build_export_history(store: RunJobStore, run_id: str, job: RunJob) -> list[d
     extract_root = output_dir / "extract" if output_dir is not None else None
     if extract_root is not None and extract_root.is_dir():
         for folder in sorted(extract_root.iterdir()):
-            if not folder.is_dir() or not EXTRACT_NAME_PATTERN.fullmatch(folder.name):
+            if not folder.is_dir() or not EXTRACT_FOLDER_PATTERN.fullmatch(folder.name):
                 continue
             archive = extract_root / f"{folder.name}.zip"
             extracted = None

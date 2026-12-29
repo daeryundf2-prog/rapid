@@ -31,6 +31,15 @@ from ..analysis_state import STATE_FILE_NAME
 from ..artifact_profiles import payload_record_count
 from ..json_safe import json_default
 from ..provider_progress import stage_tick
+from .base import (
+    LISTING_CUT,
+    LISTING_PARTIAL,
+    LISTING_UNREAD,
+    LISTING_WITHOUT_ORIGINS,
+    NO_FILE_TIME,
+    ZONE_UNDETERMINED,
+)
+from .catalog import load_catalog
 from .engine import (
     FLAGS_FILE_NAME,
     Progress,
@@ -120,9 +129,14 @@ def stage_progress(
 def limit_messages(summary: Mapping[str, object]) -> list[str]:
     """What the rules left out: flags over the cap and rows a rule did not compare."""
     messages: list[str] = []
+    specs = load_catalog().specs
+
+    def named(rule_id: str) -> str:
+        return specs[rule_id].label_ko if rule_id in specs else rule_id
+
     suppressed = summary.get("suppressed")
     if isinstance(suppressed, Mapping) and suppressed:
-        listed = ", ".join(f"{rule_id} {count}건" for rule_id, count in sorted(suppressed.items()))
+        listed = ", ".join(f"{named(rule_id)} {count}건" for rule_id, count in sorted(suppressed.items()))
         messages.append(f"특이사항 상한을 넘어 표시하지 않음: {listed}")
     window = summary.get("incident_window")
     undetermined = window.get("zone_undetermined_times") if isinstance(window, Mapping) else None
@@ -131,10 +145,18 @@ def limit_messages(summary: Mapping[str, object]) -> list[str]:
     limits = summary.get("rule_limits")
     if isinstance(limits, Mapping) and limits:
         for key, unit, text in (
+            ("unknown_account_rows", "행", "계정 기록이 없어 폴더별로 집계한 기록"),
+            ("name_only_rows", "행", "파일명만으로 집계해 개체 구분이 불확실한 기록"),
+            ("conflicting_message_ids", "건", "사본 간 시각이 달라 순서를 확정하지 못한 메시지 ID"),
             ("rows_not_fully_compared", "행", "비교 대상이 많아 일부만 비교한 규칙"),
-            ("zone_undetermined_comparisons", "건", "한쪽 시각의 시간대를 알 수 없어 앞뒤를 판정하지 못한 비교"),
+            (NO_FILE_TIME, "건", "증거에 기록된 파일 수정 시각이 없어 비교하지 못한 규칙(사본의 시각은 쓰지 않음)"),
+            (LISTING_CUT, "건", "파일 목록을 행 수 상한까지만 읽어 증거의 파일 수정 시각을 확인하지 못한 규칙"),
+            (LISTING_UNREAD, "건", "파일 목록을 끝까지 읽지 못해 증거의 파일 수정 시각을 확인하지 못한 규칙"),
+            (LISTING_PARTIAL, "건", "파일 목록에 없는 파일이라 증거의 파일 수정 시각을 확인하지 못한 규칙"),
+            (LISTING_WITHOUT_ORIGINS, "건", "이전 버전의 파일 목록이 시각의 출처를 기록하지 않아 비교하지 못한 규칙"),
+            (ZONE_UNDETERMINED, "건", "한쪽 시각의 시간대를 알 수 없어 앞뒤를 판정하지 못한 비교"),
         ):
-            listed = ", ".join(f"{rule_id} {entry[key]}{unit}" for rule_id, entry in sorted(limits.items()) if entry.get(key))
+            listed = ", ".join(f"{named(rule_id)} {entry[key]}{unit}" for rule_id, entry in sorted(limits.items()) if entry.get(key))
             if listed:
                 messages.append(f"{text}: {listed}")
     return messages

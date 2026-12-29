@@ -13,6 +13,7 @@ from .base import (
     RowView,
     Rule,
     RuleResult,
+    count_not_compared,
     evidence,
     is_wall_clock,
     parse_time,
@@ -53,6 +54,17 @@ def device_serial(row: RowView) -> str:
     return normalize_serial(row.get("serial_number", "serial", "usb_serial_number"))
 
 
+def _compatible_usb_bus(value: str) -> bool:
+    """Partition Diagnostic uses STORAGE_BUS_TYPE (BusTypeUsb = 7), or its label."""
+    text = value.strip().casefold()
+    if not text or text == "usb":
+        return True
+    try:
+        return int(text, 16 if text.startswith("0x") else 10) == 7
+    except ValueError:
+        return False
+
+
 def is_usbstor(row: RowView) -> bool:
     key = row.text("key_path", "key").lower()
     return "\\usbstor\\" in key or "usbstor" in row.text("device_class_id").lower() or row.text("device_class_id").lower().startswith("disk&")
@@ -68,7 +80,7 @@ class NewDevice(Rule):
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if not ctx.has_incident_window:
             return None
-        moment = row.time("first_install_at", "install_at", "timestamp")
+        moment = row.time("first_install_at", "install_at")
         if not ctx.in_incident(moment, row.ref):
             return None
         return RuleResult(evidence(device=row.text("friendly_name", "product"), serial=device_serial(row), first_install_at=moment))
@@ -88,6 +100,8 @@ class SerialMissing(Rule):
         self.by_serial: dict[str, list[tuple[RowRef, str]]] = defaultdict(list)
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        if row.type == "usb-setupapi-device-install-candidate":
+            return None
         serial = device_serial(row)
         name = row.text("friendly_name", "product")
         if row.flag("serial_is_os_generated") is True:
@@ -162,7 +176,10 @@ class NonStorageHid(Rule):
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         # Amcache InventoryDevicePnp rows carry ``first_install_date`` / ``install_date``.
-        moment = row.time("first_install_at", "install_at", "first_install_date", "install_date", "timestamp")
+        moment = row.time("first_install_at", "install_at", "first_install_date", "install_date")
+        if moment is None and not row.text("timestamp_source").endswith("_modified_at"):
+            # WHY: that timestamp is of the log file; for a log copied out of an image it can be the time of the analysis.
+            moment = row.time("timestamp")
         minute = moment.replace(second=0, microsecond=0) if moment is not None else None
         if minute is not None:
             self.installs_per_minute[minute] += 1
@@ -178,6 +195,8 @@ class NonStorageHid(Rule):
         if enumerator and enumerator in {str(item).lower() for item in self.param("exclude_enumerators", [])}:
             return None
         if ctx.has_incident_window and not ctx.in_incident(moment, row.ref):
+            if moment is None:
+                count_not_compared(ctx, self.rule_id)
             return None
         result = RuleResult(evidence(device=row.text("friendly_name", "description", "product"), first_install_at=moment, class_hint=text[:120]))
         self.candidates.append((row.ref, minute, result))
@@ -199,7 +218,7 @@ class CrossMatch(Rule):
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.usb_vsns: dict[str, str] = {}
+        self.usb_vsns: dict[str, set[str]] = defaultdict(set)
         self.shortcuts: list[tuple[RowRef, str, str]] = []
         self.devices: list[tuple[RowRef, str, str]] = []
         self.serial_vsns: dict[str, set[str]] = defaultdict(set)
@@ -207,11 +226,13 @@ class CrossMatch(Rule):
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if row.type == "eventlog-event":
             if row.event_id() == "1006" and row.channel() == PARTITION_CHANNEL:
+                if not _compatible_usb_bus(row.ev_text("BusType")):
+                    return None
                 serial = normalize_serial(row.ev_text("SerialNumber"))
                 for name in ("Vbr0", "Vbr1", "Vbr2", "Vbr3"):
                     vsn = vbr_serial(row.ev_text(name))
                     if vsn:
-                        self.usb_vsns[vsn] = serial
+                        self.usb_vsns[vsn].add(serial)
                         if serial:
                             self.serial_vsns[serial].add(vsn)
             return None
@@ -226,9 +247,12 @@ class CrossMatch(Rule):
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         linked: set[str] = set()
         for ref, vsn, target in self.shortcuts:
-            if vsn in self.usb_vsns:
+            # WHY: An event without a serial number supplies no evidence against a device.
+            serials = self.usb_vsns.get(vsn, set())
+            serials = serials - {""} or serials
+            if len(serials) == 1:
                 linked.add(vsn)
-                yield ref, RuleResult(evidence(volume_serial=vsn, usb_serial=self.usb_vsns[vsn], target=target))
+                yield ref, RuleResult(evidence(volume_serial=vsn, usb_serial=next(iter(serials)), target=target))
         for ref, serial, name in self.devices:
             vsns = sorted(self.serial_vsns.get(serial, set()) & linked)
             if vsns:

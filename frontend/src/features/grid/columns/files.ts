@@ -90,6 +90,8 @@ function fsTime(id: string, header: string, key: string): ColumnSpec {
       if (!value) return "";
       return formatGridTime(value, currentTimezone(), rowTimeZone(r));
     },
+    exportFormat: (r) =>
+      formatGridTime(strOrNull(r.fields[key]), currentTimezone(), rowTimeZone(r), "source"),
     sourceZone: rowTimeZone,
     filterKind: "time",
     zoneInHeader: true,
@@ -106,6 +108,12 @@ function ntfsTime(id: string, header: string, key: string): ColumnSpec {
     },
     filterKind: "time",
     zoneInHeader: true,
+    exportFormat: (r) => {
+      const value = ntfsOf(r)[key];
+      return typeof value === "string" || typeof value === "number"
+        ? formatGridTime(value, currentTimezone(), null, "source")
+        : "";
+    },
     emptyHint: ntfsHint,
   });
 }
@@ -342,7 +350,7 @@ export const filesCollection: CollectionDef = {
     // A category-filtered page is not candidate-ordered: keep the candidate's own index.
     const own = typeof raw.candidate_index === "number" ? raw.candidate_index : raw.record_index;
     const index = typeof own === "number" && Number.isInteger(own) && own >= 0 ? own : position;
-    const path = strOrNull(raw.path);
+    const path = typeof raw.path === "string" && raw.path.trim() ? raw.path : null;
     // Inventory rows (files outside the selected categories, `scope=inventory`) live in `inventory`.
     const inventoryOnly = raw.inventory_only === true;
     const recovery = isRecord(raw.recovery) ? raw.recovery : {};
@@ -428,6 +436,9 @@ export const filesCollection: CollectionDef = {
         const value = strOrNull(r.fields.modifiedAt);
         return value ? formatGridTime(value, currentTimezone(), rowTimeZone(r)) : "";
       },
+      exportFormat: (r) =>
+        formatGridTime(strOrNull(r.fields.modifiedAt), currentTimezone(), rowTimeZone(r), "source"),
+      sourceZone: rowTimeZone,
       tooltip: (r) => modifiedTooltip(r),
     }),
     {

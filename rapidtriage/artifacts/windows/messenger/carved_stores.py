@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
+import marshal
+import tempfile
 import zlib
 from collections.abc import Mapping
 from pathlib import Path
+from typing import BinaryIO
 
-from ....core.models import ArtifactRecord
 from ..leveldb import (
     MAX_TABLE_DECOMPRESSED,
     LevelDBError,
@@ -15,8 +18,8 @@ from ..leveldb import (
     iter_table_records,
 )
 from .app_run import AppRun
-from .carving import json_fragments, localstorage_text, v8_key_objects, walk_dicts
-from .classify import classify_object
+from .carving import json_fragments, localstorage_text, v8_key_groups, walk_dicts
+from .classify import classify_object, sent_text_key
 from .files import GZIP_MAGIC, _inflate_gzip
 
 MAX_GZIP_MEMBERS_PER_CACHE_FILE = 64  # Chromium blockfile data_N files hold many bodies
@@ -33,27 +36,42 @@ def read_leveldb_store(run: AppRun, directory: Path) -> None:
         files = files[: run.limits.max_store_files]
     store_entry: dict[str, object] = {"path": str(directory), "kind": "leveldb", "files": len(files), "status": "read"}
     run.stores.append(store_entry)
-    # Single pass, one file in memory at a time: carved message rows remember their LevelDB key and
-    # sequence; a deletion tombstone newer than the value (seen in any file of the store) marks them
-    # deleted after the pass.
-    deleted_keys: dict[bytes, int] = {}
-    carved: list[tuple[bytes, int, ArtifactRecord]] = []
+    # WHY: evidence is read once and tombstones may be in the last file: the value stream is kept in a private spool
+    # rather than merging versions before their deletion state is known.
     local_storage = directory.name.lower() == "leveldb" and directory.parent.name.lower() == "local storage"
-    for path in files:
-        data = run.read_bounded(path)
+    with tempfile.SpooledTemporaryFile(max_size=1024 * 1024) as values:
+        deleted_keys: dict[bytes, int] = {}
+        _read_files(run, files, store_entry, values, deleted_keys)
+        end = values.tell()
+        values.seek(0)
+        while values.tell() < end:
+            file_index, source_format, key, sequence, offset, value, extra = marshal.load(values)
+            deleted = sequence is not None and deleted_keys.get(key, -1) > sequence
+            if source_format != "leveldb-raw":
+                extra.update(leveldb_sequence=sequence, leveldb_key_preview=_key_preview(key),
+                             leveldb_key_sha256=hashlib.sha256(key).hexdigest())
+            path = files[file_index]
+            try:
+                _carve_blob(run, path, source_format, value, offset=offset, extra=extra,
+                            local_storage=local_storage and source_format != "leveldb-raw", deleted=deleted)
+            except Exception as exc:
+                run.parse_error(path, source_format, exc, reason_ko=_FILE_ERROR_REASON_KO)
+
+
+def _read_files(run: AppRun, files: list[Path], store_entry: dict[str, object], values: BinaryIO,
+                deleted_keys: dict[bytes, int]) -> None:
+    for file_index, path in enumerate(files):
+        source_format = "leveldb-log" if path.suffix.lower() == ".log" else "leveldb-table"
+        data = run.read_bounded(path, source_format)
         if data is None:
             continue
         stats = ReadStats()
-        source_format = "leveldb-log" if path.suffix.lower() == ".log" else "leveldb-table"
         try:
-            _leveldb_file(run, path, source_format, data, stats, deleted_keys, carved, local_storage=local_storage)
+            _leveldb_file(run, file_index, source_format, data, stats, deleted_keys, values)
         except LevelDBError as exc:
             # Structure unreadable (truncated table, bad footer): record the error, carve the raw bytes.
             run.parse_error(path, source_format, exc)
-            try:
-                _carve_blob(run, path, "leveldb-raw", data, offset=0, extra={"carve_scope": "raw-file-after-parse-error"})
-            except Exception as raw_exc:  # hostile bytes must not end the store
-                run.parse_error(path, "leveldb-raw", raw_exc, reason_ko=_FILE_ERROR_REASON_KO)
+            marshal.dump((file_index, "leveldb-raw", b"", None, 0, data, {"carve_scope": "raw-file-after-parse-error"}), values)
         except Exception as exc:  # one hostile file must not end the store
             run.parse_error(path, source_format, exc, reason_ko=_FILE_ERROR_REASON_KO)
         finally:
@@ -66,15 +84,10 @@ def read_leveldb_store(run: AppRun, directory: Path) -> None:
                 {"file": path.name, **{key: value for key, value in stats.as_dict().items() if key != "errors"}}
             )
         del data
-    for user_key, sequence, row in carved:
-        if row.artifact_type == "chat-message" and deleted_keys.get(user_key, -1) > sequence:
-            row.details["deleted_state"] = "deleted"
-            row.details["deleted_basis"] = "leveldb-tombstone-newer-than-value"
 
 
-def _leveldb_file(run: AppRun, path: Path, source_format: str, data: bytes, stats: ReadStats,
-                  deleted_keys: dict[bytes, int], carved: list[tuple[bytes, int, ArtifactRecord]], *,
-                  local_storage: bool) -> None:
+def _leveldb_file(run: AppRun, file_index: int, source_format: str, data: bytes, stats: ReadStats,
+                  deleted_keys: dict[bytes, int], values: BinaryIO) -> None:
     if source_format == "leveldb-log":
         reader = iter_log_records(data, stats)
     else:
@@ -91,58 +104,50 @@ def _leveldb_file(run: AppRun, path: Path, source_format: str, data: bytes, stat
             continue
         if not record.value:
             continue
-        emitted = _carve_blob(
-            run,
-            path,
-            source_format,
-            record.value,
-            offset=record.file_offset,
-            extra={
+        marshal.dump((file_index, source_format, record.user_key, record.sequence, record.file_offset, record.value, {
                 "leveldb_origin": record.origin,
-                "leveldb_sequence": record.sequence,
                 "leveldb_entry_offset": record.entry_offset,
                 "leveldb_checksum_ok": record.checksum_ok,
-                "leveldb_key_preview": _key_preview(record.user_key),
-            },
-            local_storage=local_storage,
-        )
-        if record.sequence is not None:
-            carved.extend((record.user_key, record.sequence, row) for row in emitted)
+        }), values)
 
 
 def _carve_blob(run: AppRun, path: Path, source_format: str, blob: bytes, *, offset: int | None,
-                extra: Mapping[str, object], local_storage: bool = False) -> list[ArtifactRecord]:
-    """Carve one value/body; returns the rows it added (not the merged duplicates)."""
+                extra: Mapping[str, object], local_storage: bool = False, deleted: bool = False) -> None:
     limits = run.limits
-    added: list[ArtifactRecord] = []
-    objects: list[tuple[int, Mapping[object, object], str]] = []
-    for position, group in v8_key_objects(blob):
-        objects.append((position, group, "v8-key-run"))
+    objects: list[tuple[int, Mapping[object, object], str, int]] = []
+    sent_spans: list[tuple[int, int]] = []
+    for position, group, spans in v8_key_groups(blob):
+        objects.append((position, group, "v8-key-run", 0))
+        key = sent_text_key(group)
+        sent_spans.extend(span for name, span in spans.items() if key and name.lower() == key)
     if local_storage:
         text = localstorage_text(blob)
     elif source_format == "chromium-cache" or blob[:1] != b"\xff":
         # HTTP bodies and plain values are UTF-8; V8 (``0xFF`` envelope) one-byte strings are Latin-1.
         text = blob.decode("utf-8", errors="replace")
+        # WHY: the spans count bytes, the fragments characters; a message is hidden only where its own bytes are.
+        sent_spans = [(at := len(blob[:start].decode("utf-8", errors="replace")), at + len(blob[start:end].decode("utf-8", errors="replace"))) for start, end in sent_spans]
     else:
         text = blob.decode("latin-1")
     if "\"" in text:
         for position, value in json_fragments(text, max_attempts=limits.max_json_attempts, max_window=limits.max_json_window):
-            for record in walk_dicts(value):
-                objects.append((position, record, "json-fragment"))
-    for position, record, method in objects:
+            if any(start <= position < end for start, end in sent_spans):
+                continue  # WHY: this JSON is text that a user wrote in a message, not an artifact of the messenger
+            for index, record in enumerate(walk_dicts(value, content_key=sent_text_key)):
+                objects.append((position, record, "json-fragment", index))
+    for position, record, method, index in objects:
         for candidate in classify_object(record, max_text_chars=limits.max_text_chars, owner=run.owner):
-            row = run.emit(
+            state = {"deleted_state": "deleted", "deleted_basis": "leveldb-tombstone-newer-than-value"} if deleted and candidate.artifact_type == "chat-message" else {}
+            run.emit(
                 candidate,
                 path,
                 source_format,
                 recovery_method="carved",
                 offset=offset,
-                extra={**extra, "carve_method": method, "carve_value_offset": position},
+                extra={**extra, **state, "carve_method": method, "carve_value_offset": position,
+                       **({"carve_object_index": index} if index else {})},
                 raw=record,
             )
-            if row is not None:
-                added.append(row)
-    return added
 
 
 def read_cache_store(run: AppRun, directory: Path) -> None:
@@ -152,7 +157,7 @@ def read_cache_store(run: AppRun, directory: Path) -> None:
         files = files[: run.limits.max_store_files]
     run.stores.append({"path": str(directory), "kind": "chromium-cache", "files": len(files), "status": "read"})
     for path in files:
-        data = run.read_bounded(path)
+        data = run.read_bounded(path, "chromium-cache")
         if not data:
             continue
         try:

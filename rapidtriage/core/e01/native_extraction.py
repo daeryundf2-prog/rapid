@@ -183,7 +183,7 @@ def _extract_e01_native_fallback(
             "extract_dir": str(extract_dir),
             "raw_image_path": str(source_path),
             "recovered_root_manifest": recovered_manifest,
-            "recovered_inventory_fingerprint": recovered_inventory_fingerprint(recovered_manifest),
+            "recovered_inventory_fingerprint": recovered_inventory_fingerprint(recovered_manifest, whole_tree=False),
         }
     )
     write_e01_stage_checkpoint(checkpoint_path, checkpoint_payload)

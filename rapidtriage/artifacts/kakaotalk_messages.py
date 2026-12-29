@@ -63,11 +63,13 @@ from ..core.kakaotalk import (
     scan_pk_candidates_from_file,
 )
 from ..core.models import ArtifactRecord
+from ..core.source_reader.sqlite_tables import sqlite_table_rowid_name
 from ..core.submission import compute_hashes
 from ._shared import JSON_READ_ERRORS, read_numbers
 from ._walk import iter_evidence_paths
+from ._written_time import DATE_ONLY_STATUS, ZONE_UNRECORDED, read_time
 
-PARSER_VERSION = "kakaotalk-windows-messages-v1"
+PARSER_VERSION = "kakaotalk-windows-messages-v6"
 PROVIDER_NAME = "kakaotalk-windows-correlation"
 SQLITE_HEADER = b"SQLite format 3\x00"
 PAGE_SIZE = 4096
@@ -124,6 +126,10 @@ REASON_TEXTS = {
     "row-budget": "메시지 행 상한 도달",
 }
 TABLE_HINTS = ("chatlogs", "chat_logs", "chatlog", "messages", "message")
+COPY_TABLE = re.compile(r"bak|backup|copy|pinned|starred|bookmark")
+SUMMARY_TABLE = re.compile(r"draft|search|fts|notice|rooms?$")
+MESSAGE_IDENTITY = ("chat", "id", "author", "time", "text")
+MESSAGE_CONTENT = ("chat", "author", "text")
 COLUMN_HINTS: dict[str, tuple[str, ...]] = {
     "id": ("logid", "log_id", "msgid", "msg_id", "id", "_id"),
     "chat": ("chatid", "chat_id", "roomid", "room_id"),
@@ -455,17 +461,34 @@ def pick_column(columns: Sequence[str], role: str) -> str:
     return ""
 
 
-def pick_message_table(connection: sqlite3.Connection) -> tuple[str, list[str]]:
+def message_tables(connection: sqlite3.Connection):
+    """Read logs and shards first, then identified copies, then a fallback only when no messages were found."""
     tables = [str(row[0]) for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
     ranked = sorted(
         tables,
         key=lambda name: next((index for index, hint in enumerate(TABLE_HINTS) if hint == name.lower()), len(TABLE_HINTS)),
     )
+    copies = []
+    others = []
     for table in ranked:
-        columns = [str(row[1]) for row in connection.execute(f"PRAGMA table_info({quote(table)})")]
-        if pick_column(columns, "text") and (pick_column(columns, "time") or pick_column(columns, "author")):
-            return table, columns
-    return "", []
+        try:
+            columns = [str(row[1]) for row in connection.execute(f"PRAGMA table_info({quote(table)})")]
+        except sqlite3.DatabaseError:
+            yield table, [], "log"
+            continue
+        if not pick_column(columns, "text") or not (pick_column(columns, "time") or pick_column(columns, "author")):
+            continue
+        name = table.lower()
+        known = any(re.fullmatch(rf"{hint}(?:[_-]?\d+)*", name) for hint in TABLE_HINTS)
+        identified = all(pick_column(columns, role) for role in ("id", "chat", "author", "time"))
+        if identified and COPY_TABLE.search(name):
+            copies.append((table, columns, "copy"))
+        elif known or (identified and (not SUMMARY_TABLE.search(name) or pick_column(columns, "id").lower() not in {"id", "_id"})):
+            yield table, columns, "log"
+        else:
+            others.append((table, columns, "fallback"))
+    yield from copies
+    yield from others
 
 
 def quote(identifier: str) -> str:
@@ -478,6 +501,13 @@ def epoch_to_iso(value: object) -> str:
     try:
         number = float(value)
     except (TypeError, ValueError, OverflowError):
+        if isinstance(value, str):
+            try:
+                moment = dt.datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+                if moment.tzinfo:
+                    return moment.astimezone(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+            except (ValueError, OverflowError):
+                pass
         return ""
     if not math.isfinite(number) or number <= 0:
         return ""
@@ -491,25 +521,76 @@ def epoch_to_iso(value: object) -> str:
         return ""
 
 
+def _identity(message: Mapping[str, object], keys: Sequence[str]) -> tuple[str, ...]:
+    values = tuple(str(message.get(key)) for key in keys)
+    return values if all(message.get(key) not in (None, "", b"") for key in keys) else ()
+
+
 def read_chat_messages(sqlite_path: Path, *, remaining_rows: int) -> tuple[list[dict[str, object]], bool]:
     connection = sqlite3.connect(f"{sqlite_path.resolve().as_uri()}?mode=ro&immutable=1", uri=True)
     try:
-        table, columns = pick_message_table(connection)
-        if not table:
-            return [], False
-        mapping = {role: pick_column(columns, role) for role in COLUMN_HINTS}
-        selected = ["rowid", *dict.fromkeys(column for column in mapping.values() if column)]
-        order = mapping["time"] or "rowid"
-        sql = f"SELECT {', '.join(quote(c) if c != 'rowid' else c for c in selected)} FROM {quote(table)} ORDER BY {quote(order) if order != 'rowid' else order}, rowid LIMIT ?"
-        rows = connection.execute(sql, (max(remaining_rows, 0) + 1,)).fetchall()
+        messages: list[dict[str, object]] = []
+        damage: sqlite3.DatabaseError | None = None
+        unread = False
+        originals: dict[tuple[str, ...], list[dict[str, object]]] = {}
+        indexed = 0
+        for table, columns, role in message_tables(connection):
+            if messages and role == "fallback":
+                break
+            if role == "copy":
+                for original in messages[indexed:]:
+                    for keys in (MESSAGE_IDENTITY, MESSAGE_CONTENT):
+                        if identity := _identity(original, keys):
+                            originals.setdefault(identity, []).append(original)
+                indexed = len(messages)
+            if not columns:
+                unread = True
+                continue
+            try:
+                mapping = {role: pick_column(columns, role) for role in COLUMN_HINTS}
+                selected = list(dict.fromkeys(column for column in mapping.values() if column))
+                rowid = sqlite_table_rowid_name(connection, table)
+                order = [mapping["time"]] if mapping["time"] else []
+                if rowid:
+                    order.append(rowid)
+                else:
+                    info = connection.execute(f"PRAGMA table_info({quote(table)})")
+                    order.extend(name for _, name in sorted((col[5], col[1]) for col in info if col[5]))
+                fields = ", ".join(quote(c) for c in selected)
+                ordering = " ORDER BY " + ", ".join(quote(c) for c in order) if order else ""
+                sql = f"SELECT {rowid or 'NULL'}, {fields} FROM {quote(table)}{ordering} LIMIT ?"
+                limit = remaining_rows if role == "copy" else remaining_rows - len(messages)
+                for index, values in enumerate(connection.execute(sql, (max(limit, 0) + 1,))):
+                    if index >= limit:
+                        return messages, True
+                    record = dict(zip(selected, values[1:], strict=True))
+                    fields_by_role = {role: record.get(column) for role, column in mapping.items() if column}
+                    if mapping["deleted"].lower() in {"deletedat", "deleted_at"}:
+                        value = fields_by_role.get("deleted")
+                        if epoch_to_iso(value) or (isinstance(value, str) and read_time(value.strip())[1] in {ZONE_UNRECORDED, DATE_ONLY_STATUS}):
+                            fields_by_role["deleted_at_raw"] = value
+                            fields_by_role["deleted"] = True
+                    if role == "copy":
+                        found = originals.get(_identity(fields_by_role, MESSAGE_IDENTITY))
+                        if not found and mapping["id"].lower() in {"id", "_id"}:
+                            # WHY: schema: a list of bookmarks can number and date its own entries; what it repeats is then known by its content.
+                            found = originals.get(_identity(fields_by_role, MESSAGE_CONTENT))
+                        original = found[0] if found and len(found) == 1 else None
+                        if original and all(fields_by_role.get(key) in (None, original.get(key)) for key in ("type", "deleted", "attachment")):
+                            sources = original.setdefault("copy_sources", [])
+                            if isinstance(sources, list):
+                                sources.append({"source_table": table, "source_rowid": values[0]})
+                            continue
+                    if len(messages) >= remaining_rows:
+                        return messages, True
+                    messages.append({"table": table, **fields_by_role, "rowid": values[0]})
+            except sqlite3.DatabaseError as exc:
+                damage = exc
+        if damage is not None and not messages:
+            raise damage
+        return messages, unread or damage is not None
     finally:
         connection.close()
-    truncated = len(rows) > remaining_rows
-    messages: list[dict[str, object]] = []
-    for values in rows[:remaining_rows]:
-        record = dict(zip(selected, values))
-        messages.append({"table": table, **{role: record.get(column) for role, column in mapping.items() if column}, "rowid": record["rowid"]})
-    return messages, truncated
 
 
 def message_attachments(raw: object, message_type: int) -> list[dict[str, object]]:
@@ -536,13 +617,16 @@ def message_attachments(raw: object, message_type: int) -> list[dict[str, object
                     "basenames": kakao_attachment_basenames(item)[:10],
                 }
             )
-    return out[:50]
+    return out
 
 
 def deleted_state(message: Mapping[str, object], message_type: int | None) -> str:
     flag = message.get("deleted")
-    if flag not in (None, "", 0, "0", False):
+    value = str(flag).strip().casefold() if flag is not None else ""
+    if value in {"1", "true", "yes", "deleted"}:
         return "deleted"
+    if value not in {"", "0", "false", "no"}:
+        return "확인 못 함(삭제 표식 미상)"
     if message_type is None:
         return "확인 못 함(메시지 종류 값 손상)"
     if message_type >= DELETED_TYPE_FLAG:
@@ -701,21 +785,29 @@ def message_details(
     numbers, unread = read_numbers(message_type=message.get("type"))
     message_type = numbers["message_type"]
     text_raw = message.get("text")
-    text = text_raw.decode("utf-8", errors="replace") if isinstance(text_raw, bytes) else str(text_raw or "")
+    text = text_raw.decode("utf-8", errors="replace") if isinstance(text_raw, bytes) else str(text_raw if text_raw is not None else "")
     author = str(message.get("author") if message.get("author") is not None else "")
     chat_match = CHATLOG_PATTERN.match(result.path.name)
-    chat_id = str(message.get("chat") or (chat_match.group("chat_id") if chat_match else ""))
-    attachments = message_attachments(message.get("attachment"), message_type or 0)
+    stored_id = message.get("chat")
+    chat_id = str(stored_id) if stored_id not in (None, "") else ""
+    inferred = not chat_id and chat_match is not None
+    if not chat_id and chat_match:
+        chat_id = chat_match.group("chat_id")
+    items = message_attachments(message.get("attachment"), message_type or 0)
+    attachments = items[:50]
+    message_id = message.get("id") if message.get("id") is not None else message.get("rowid")
     direction = ""
     if user_hash and author:
         direction = "발신" if sha256_text(author) == user_hash else "수신"
     return {
         "service": "KakaoTalk PC",
         "conversation_id": chat_id,
+        "conversation_id_inferred": inferred,
         "sender": author,
         "direction": direction,
         "timestamp": epoch_to_iso(message.get("time")),
-        "message_id": str(message.get("id") if message.get("id") is not None else message.get("rowid")),
+        "timestamp_raw": str(message["time"]) if message.get("time") is not None else "",
+        "message_id": str(message_id) if message_id is not None else "",
         "message_type": message_type,
         "message_text": text[:MESSAGE_TEXT_LIMIT],
         "message_text_preview": " ".join(text.split())[:PREVIEW_LIMIT],
@@ -723,9 +815,13 @@ def message_details(
         "message_text_sha256": sha256_text(text) if text else "",
         "attachment_name": ", ".join(str(item.get("name") or "") for item in attachments if item.get("name"))[:500],
         "attachments": attachments,
+        "attachment_total": len(items),
+        "attachments_truncated": len(attachments) < len(items),
         "deleted_state": deleted_state(message, message_type),
+        **({"deleted_at_raw": message["deleted_at_raw"]} if "deleted_at_raw" in message else {}),
         "source_table": str(message.get("table") or ""),
         "source_rowid": message.get("rowid"),
+        **({"copy_sources": message["copy_sources"]} if message.get("copy_sources") else {}),
         "source_path": str(result.path.resolve()),
         "source_sha256": source_sha256,
         "source_offset": None,

@@ -10,7 +10,7 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from .evidence_state import changed_since, mixed_evidence
 from .merged_results import MERGED_RESULT_NOTICE
-from .report_codes import comparison_text
+from .report_codes import comparison_text, comparison_warning
 from .report_disclosures import (
     COUNTED_ERRORS,
     FINISHED_STATUSES,
@@ -79,8 +79,12 @@ Fact = tuple[str, str]
 
 def fact_table(facts: Iterable[Fact], *, blanks: bool = False) -> list[str]:
     """A label and value sheet. ``blanks``: an empty value is a rule to fill in; otherwise its row is left out."""
-    table = [(name, value or BLANK) for name, value in facts if value or blanks]
-    return [*markdown_table(FACT_HEADER, table), ""] if table else []
+    rows = [(name, value) for name, value in facts if value or blanks]
+    if not rows:
+        return []
+    empty = ",".join(str(i) for i, (_, value) in enumerate(rows) if not value)
+    form = [f"<!-- rapid-blank-rows {empty} -->"] if empty else []
+    return [*form, *markdown_table(FACT_HEADER, ((name, value or BLANK) for name, value in rows)), ""]
 
 
 def table(header: Sequence[str], body: Sequence[Sequence[str]]) -> list[str]:
@@ -93,7 +97,9 @@ def bullets(lines: Iterable[str]) -> list[str]:
 
 
 def time_heading(items: Sequence[ReportItem]) -> str:
-    return "시각(한국 표준시)" if any(instant(item.time, item.time_zone) for item in items) else "시각"
+    """WHY: evidence times: a list that also holds a clock of an unknown zone names the zone at each time instead."""
+    zoned = [instant(item.time, item.time_zone) is not None for item in items if item.time]
+    return "시각(한국 표준시)" if zoned and all(zoned) else "시각"
 
 
 def time_sentence(items: Sequence[ReportItem]) -> str:
@@ -107,13 +113,14 @@ def time_sentence(items: Sequence[ReportItem]) -> str:
 
 def summary_table(items: Sequence[ReportItem], number: str) -> list[str]:
     tagged = any(item.tags for item in items)
+    mixed = any(item.time and instant(item.time, item.time_zone) is None for item in items)
     header = ["번호", "내용", "종류", time_heading(items), "판정", *(["태그"] if tagged else [])]
     body = [
         [
             f"{number}.{index}",
             markdown_text(item.title) + (" (삭제됨)" if item.deleted else ""),
             item.kind,
-            markdown_text(short_time(item.time, item.time_zone)) + (" (사본)" if item.copy_time else ""),
+            markdown_text(short_time(item.time, item.time_zone, with_zone=mixed)) + (" (사본)" if item.copy_time else ""),
             markdown_text(item.status),
             *([markdown_text(", ".join(item.tags)) or "-"] if tagged else []),
         ]
@@ -153,9 +160,15 @@ def _item_facts(item: ReportItem, detail: str) -> list[Fact]:
         ("증거 안 위치", item.place),
         (item.time_label or "시각", f"{when}{note}" if when else UNKNOWN_TIME),
         ("상태", item.state),
+        ("읽지 못한 부분", item.unread),
     ]
     if detail != "brief":
-        facts += [("크기", size_text(item.size) if not item.hash_note else ""), *item.details, ("본문 일부", item.excerpt)]
+        facts.append(("크기", size_text(item.size) if not item.hash_note else ""))
+    facts.append(item.incomplete)
+    if detail != "brief":
+        facts.extend(item.details)
+        if item.excerpt and ("본문", item.excerpt) not in item.details:
+            facts.append(("본문 일부", item.excerpt))
     # WHY: verdict: the name stands for who chose the item; without a verdict it must not read as "looked at, not reviewed".
     chosen = f" ({'' if item.judged else '보고서에 넣은 사람: '}{reviewed})" if reviewed else ""
     facts += [("판정", markdown_text(f"{item.status}{chosen}")), ("분석관 메모", item.note)]
@@ -203,6 +216,17 @@ def key_limits(
     recovered = sum(item.recovered_record for item in items)
     if recovered:
         limits.append(f"이 보고서의 항목 중 {recovered}건은 비활성 영역에서 복원한 후보 기록입니다. 정상 기록과 같은 신뢰도로 볼 수 없습니다.")
+    unknown = sum(item.activity_unknown for item in items)
+    if unknown:
+        limits.append(f"이 보고서의 항목 중 {unknown}건은 이벤트 로그 파일의 헤더가 손상되어 활성 기록인지 확인하지 못했습니다.")
+    incomplete = sum(bool(item.incomplete[1]) for item in items)
+    if incomplete:
+        limits.append(
+            f"이 보고서의 항목 중 {incomplete}건은 증거에서 끝까지 꺼내지 못한 파일의 것입니다. 사본의 크기와 해시는 원본의 값이 아니며, 사본에 없는 내용은 확인하지 못했습니다."
+        )
+    unread = sum(bool(item.unread) for item in items)
+    if unread:
+        limits.append(f"이 보고서의 항목 중 {unread}건은 내용의 전부나 일부를 읽지 못한 것입니다. 항목마다 읽지 못한 부분을 적었습니다.")
     copied = sum(item.copy_time for item in items)
     if copied:
         limits.append(f"파일 {copied}건의 수정 시각은 분석한 사본의 것만 있습니다. 증거의 파일시스템에 기록된 시각과 대조해야 합니다.")
@@ -329,11 +353,10 @@ def side_notes(disclosures: RunDisclosures, run_audit: Mapping[str, object] | No
         reading.append(f"분석한 컴퓨터에 없던 보조 프로그램: {idle}. 이번 증거의 결과에는 영향이 없습니다.")
     if reading:
         lines += ["### 결과를 읽을 때 알아 둘 점", "", *bullets(reading)]
-    if disclosures.unread_files:
-        rest = disclosures.unread_file_count - len(disclosures.unread_files)
-        lines += ["### 읽지 못한 파일", "", *(f"- {markdown_code(place)}: {markdown_line(reason)}" for place, reason in disclosures.unread_files), ""]
-        if rest > 0:
-            lines += [f"그 밖에 {rest:,}개가 더 있습니다. 전체 목록은 처리 결과 폴더의 `rapidtriage-docs.json`에 있습니다.", ""]
+    if disclosures.unread_files or disclosures.unread_remainders:
+        lines += [f"### {disclosures.unread_heading}", "", *(f"- {markdown_code(place)}: {markdown_line(reason)}" for place, reason in disclosures.unread_files), ""]
+        for note in disclosures.unread_remainders:
+            lines += [note, ""]
     if disclosures.skipped_paths:
         lines += ["### 카빙에서 건너뛴 파일", "", *(f"- {markdown_code(path)}" for path in disclosures.skipped_paths), ""]
     if disclosures.partly_searched:
@@ -479,9 +502,12 @@ def settings_facts(run_summary: Mapping[str, object]) -> list[Fact]:
 
 def review_facts(case_payload: Mapping[str, object], manifest: Mapping[str, object]) -> list[Fact]:
     case, summary = mapping(case_payload.get("summary")), mapping(manifest.get("summary"))
+    selection = ("보고서 포함 항목 수", f"{case.get('report_item_count', 0)}건")
+    if mapping(manifest.get("options")).get("include_all"):
+        selection = ("전체 제출 대상 수", f"{summary.get('report_candidate_count', 0)}건")
     return [
-        ("검토 항목 수", f"{case.get('bookmark_count', 0)}건"),
-        ("보고서 포함 항목 수", f"{case.get('report_item_count', 0)}건"),
+        ("표시한 항목 수(북마크·판정·보고서 포함)", f"{case.get('bookmark_count', 0)}건"),
+        selection,
         ("해시 산출 항목 수", f"{summary.get('hashed_item_count', 0)}건"),
         ("해시 산출 제외 항목 수", f"{summary.get('skipped_count', 0)}건"),
         ("해시를 계산하지 못한 파일 수", f"{summary['unhashed_item_count']}건" if summary.get("unhashed_item_count") else ""),
@@ -498,10 +524,12 @@ def reviewed_pivots(manifest: Mapping[str, object]) -> list[str]:
         if not kind:
             continue
         review = mapping(bookmark.get("review"))
+        warning = comparison_warning(mapping(bookmark.get("reference")))
+        summary = comparison_text(bookmark.get("summary")) or str(bookmark.get("bookmark_id") or "")
         body.append(
             [
                 kind,
-                markdown_text(comparison_text(bookmark.get("summary")) or bookmark.get("bookmark_id") or ""),
+                markdown_text(f"{warning} {summary}".strip()),
                 markdown_text(label(REVIEW_LABELS, review.get("status") or "unreviewed")),
                 "예" if review.get("include_in_report") else "아니요",
                 markdown_lines(bookmark.get("note") or "") or "-",
@@ -530,13 +558,20 @@ def hash_section(items: Sequence[ReportItem], number: str) -> list[str]:
             described.insert(0, item.file_warning)
         if item.hash_limits:
             described = [*(described if values else described[:-1]), *item.hash_limits]
+        if item.incomplete[1]:
+            described.append(" ".join(item.incomplete))
         if item.time:
             described.append(f"기록된 시각 원문 {markdown_code(item.time)}")
+        # WHY: this list also stands alone (hash-only report); the citation ties the size to its evidence item in the manifest.
+        if item.citation:
+            described.append(f"인용 번호 {markdown_code(item.citation)}")
         body.append([f"{number}.{index}", LINE_BREAK.join([item.file_place, *described])])
     if not body:
         return ["해시를 계산한 파일이 없습니다.", ""]
     fresh = "해시는 보고서를 만들 때 분석 사본을 다시 읽어 계산했습니다. 삭제된 파일은 복구한 사본의 해시입니다."
-    unverified = sum(item.unverified for item in items)
+    if not any(item.hashes.get(key) for item in items for key, _ in _HASH_NAMES):
+        fresh = "해시를 계산한 파일이 없습니다."
+    unverified = sum(item.unverified and bool(item.hashes) for item in items)
     if unverified:
         fresh += (
             f" 파일 {unverified}건은 처리하거나 검토할 때 계산한 해시가 없어 현재 해시와 비교하지 못했습니다."

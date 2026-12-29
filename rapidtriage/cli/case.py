@@ -387,7 +387,7 @@ def handle_case_review(args: argparse.Namespace, parser: argparse.ArgumentParser
                 target_id=args.target_id,
                 status=args.status,
                 verification_status=args.verification_status,
-                tags=args.tag or [],
+                tags=args.tag,
                 note="\n\n".join(review_note_parts) if review_note_parts else None,
                 reviewer=resolve_reviewer_identity(args.reviewer),
                 assignee=args.assignee,
@@ -428,6 +428,9 @@ def handle_case_db_report(args: argparse.Namespace, parser: argparse.ArgumentPar
             print_json(payload)
         else:
             print(f"Case DB report candidates: {payload['summary']['exported_item_count']}")
+            summary = payload["summary"]
+            if summary["omitted_item_count"]:
+                print(f"선택 {summary['selected_item_count']:,}건 중 최대 항목 수 제한으로 {summary['omitted_item_count']:,}건 생략")
             changed = payload["audit_integrity"]["summary"]["recorded_head_mismatch_count"]
             if changed:
                 print(f"경고: 감사 기록이 이전에 저장한 해시 {changed}개와 다릅니다. 그 뒤에 감사 기록이 바뀌었습니다.")
@@ -622,6 +625,14 @@ def handle_bundle(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
 REPORT_NUMBER_VERDICTS = {"passed": "기록과 일치", "failed": "기록과 다름", "incomplete": "일부 확인 못 함"}
 
 
+REPORT_NUMBER_PROBLEMS = {
+    "no-record": "대조할 기록({record})을 지정하지 않음",
+    "unreadable": "숫자로 읽을 수 없는 값({reported})이라 대조하지 못함",
+    "no-citation": "인용 번호가 없어 어느 항목의 크기({reported})인지 확인하지 못함",
+    "no-item": "기록에 이 항목의 크기가 없어 대조하지 못함",
+}
+
+
 def handle_report_numbers(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         """Exit 1 when a bound line differs from its record, 2 (argparse) when a file cannot be read."""
         try:
@@ -651,8 +662,8 @@ def handle_report_numbers(args: argparse.Namespace, parser: argparse.ArgumentPar
                         f"  ! {item['line']}행 {item['label']}: 보고서 {item['reported']}, "
                         f"기록 {item['expected']} ({item['record']})"
                     )
-                elif item["status"] == "no-record":
-                    print(f"  ! {item['line']}행 {item['label']}: 대조할 기록({item['record']})을 지정하지 않음")
+                elif item["status"] != "match":
+                    print(f"  ! {item['line']}행 {item['label']}: {REPORT_NUMBER_PROBLEMS[item['status']].format_map(item)}")
             typed = [item for item in result["free"] if item["status"] == "typed"]
             print(f"어느 기록에도 없는 숫자: {len(typed)}개 (하나씩 직접 확인해야 함)")
             for item in typed:

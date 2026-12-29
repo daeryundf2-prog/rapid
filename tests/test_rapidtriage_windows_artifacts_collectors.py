@@ -2945,6 +2945,8 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             lnk_path.write_bytes(
                 build_minimal_lnk(r"C:\Users\alice\Documents\Case Notes.docx", datetime(2024, 3, 5, 6, 7, 8, tzinfo=timezone.utc))
             )
+            cut_list = lnk_path.parent / "CustomDestinations" / "0011223344556677.CUSTOMDESTINATIONS-MS"
+            cut_list.write_bytes(b"\x02\x00\x00\x00")
             ntuser = root / "Users" / "alice" / "NTUSER.DAT"
             ntuser.write_bytes(
                 build_minimal_registry_hive(
@@ -3097,6 +3099,16 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             recent_provider = providers["windows-recent-files"]
             recent_types = {artifact["artifact_type"] for artifact in recent_provider["artifacts"]}
             self.assertEqual(recent_types, {"recent-shortcut", "jumplist-automatic", "jumplist-custom", "collection-error"})
+            damaged = [
+                item["path"]
+                for item in recent_provider["artifacts"]
+                if item["details"].get("jump_list_parse_status") == "damaged-header"
+            ]
+            self.assertEqual(len(damaged), 2)
+            errors = [item["path"] for item in recent_provider["artifacts"] if item["artifact_type"] == "collection-error"]
+            self.assertTrue(all(errors.count(path) == 1 for path in damaged), errors)
+            cut_rows = [item for item in recent_provider["artifacts"] if Path(item["path"]).name == cut_list.name]
+            self.assertEqual({row["artifact_type"] for row in cut_rows}, {"jumplist-custom", "collection-error"})
             shortcut = next(artifact for artifact in recent_provider["artifacts"] if artifact["artifact_type"] == "recent-shortcut")
             self.assertEqual(shortcut["details"]["entry_name"], "Case Notes.lnk")
             self.assertEqual(shortcut["details"]["user"], "alice")

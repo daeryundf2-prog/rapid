@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from ....core.appid import appid_candidates, appid_folder_matches
 from ..._shared import file_hashes
@@ -17,6 +19,7 @@ from .constants import (
 from .destlist import (
     enrich_destinations_with_destlist_candidates,
     parse_destlist_metadata,
+    unique_stream_starts,
 )
 from .jumplist_review import (
     jumplist_analyst_review_profile,
@@ -31,6 +34,16 @@ from .jumplist_review import (
 from .lnk import lnk_structural_length, parse_lnk_metadata_from_bytes
 from .report_grade import recent_report_grade_assessment, recent_validation_matrix
 from .values import extract_windows_paths, find_lnk_offsets, sha256_bytes
+
+# WHY: evidence attribution: every key ``appid_resolution_fields`` can set; entry rows copy them from their container.
+APPID_RESOLUTION_KEYS = (
+    "application_name",
+    "application_path",
+    "application_path_candidate",
+    "application_path_status",
+    "application_name_status",
+    "application_name_basis",
+)
 
 
 def appid_resolution_fields(
@@ -212,10 +225,13 @@ def jump_list_metadata(
         **destlist_metadata,
         "note": "OLE Jump List streams are traversed when recoverable; DestList rows are exposed as metadata candidates and embedded Shell Link/path extraction is provided for triage search.",
     }
+    entries = jumplist_entry_payloads(artifact_type, destlist_entries_all, destinations)
+    if any(entry.get("destlist_path_conflict") for entry in entries):
+        details["destlist_entry_coverage"] = "path-conflict"
     details["jumplist_analyst_review_profile"] = jumplist_analyst_review_profile(details)
     details["jumplist_destlist_depth_manifest"] = jumplist_destlist_depth_manifest(details)
     details["jumplist_destlist_depth_manifest_hash"] = details["jumplist_destlist_depth_manifest"]["manifest_sha256"]
-    details["_jumplist_entries"] = jumplist_entry_payloads(artifact_type, destlist_entries_all, destinations)
+    details["_jumplist_entries"] = entries
     return details
 
 
@@ -228,6 +244,8 @@ JUMPLIST_ENTRY_DESTLIST_FIELDS = (
     ("layout_status", "destlist_layout_status"),
     ("entry_offset", "destlist_entry_offset"),
     ("path", "destlist_path"),
+    ("path_status", "destlist_path_status"),
+    ("path_raw_hex", "destlist_path_raw_hex"),
     ("hostname", "destlist_hostname"),
     ("hostname_encoding", "destlist_hostname_encoding"),
     ("hostname_raw_hex", "destlist_hostname_raw_hex"),
@@ -249,6 +267,7 @@ JUMPLIST_ENTRY_DESTLIST_FIELDS = (
 )
 JUMPLIST_ENTRY_LNK_FIELDS = (
     ("target_path", "target_path"),
+    ("target_is_directory", "target_is_directory"),
     ("target_created_at", "target_created_at"),
     ("target_accessed_at", "target_accessed_at"),
     ("target_modified_at", "target_modified_at"),
@@ -270,7 +289,40 @@ JUMPLIST_ENTRY_LNK_FIELDS = (
     ("stream_name", "lnk_stream_name"),
     ("stream_sha256", "lnk_stream_sha256"),
     ("lnk_offset", "lnk_offset"),
+    ("lnk_size", "lnk_size"),
+    ("lnk_sha256", "lnk_sha256"),
 )
+
+
+def _names_another_file(recorded: str, linked: str) -> bool:
+    """Whether two absolute paths cannot be spellings of one file.
+
+    WHY: evidence: one file is written ``Z:\\a.txt`` through a mapped drive and ``\\\\server\\share\\a.txt`` in the link, with a
+    ``\\\\?\\`` prefix, or with an 8.3 name; none of these sets the shortcut and the DestList entry apart.
+    """
+    first, second = (
+        PureWindowsPath(re.sub(r"\A\\\\\?\\(UNC\\)?", lambda match: "\\\\" if match[1] else "", text, flags=re.IGNORECASE))
+        for text in (recorded, linked)
+    )
+    if not (first.is_absolute() and second.is_absolute()):
+        return False
+    left, right = first.parts[1:], second.parts[1:]
+    if first.drive.startswith("\\\\") == second.drive.startswith("\\\\"):
+        if first.drive.lower() != second.drive.lower() or len(left) != len(right):
+            return True
+    else:
+        mapped, shared = (right, left) if first.drive.startswith("\\\\") else (left, right)
+        if len(mapped) > len(shared):
+            return True
+        left, right = mapped, shared[len(shared) - len(mapped) :]
+    return any(
+        one != other and not _short_name_of(one, other) and not _short_name_of(other, one)
+        for one, other in zip((part.lower() for part in left), (part.lower() for part in right))
+    )
+
+
+def _short_name_of(short: str, name: str) -> bool:
+    return bool(re.fullmatch(r"[^~.]{1,6}~\d+(?:\.[^.]{0,3})?", short)) and name.startswith(short[0])
 
 
 def jumplist_entry_payloads(
@@ -281,19 +333,24 @@ def jumplist_entry_payloads(
     """One payload per DestList entry (joined to its LNK stream by entry
     number = hex stream name), plus LNK streams without a DestList entry and
     custom-destination LNKs. No cap: every entry becomes a ``jumplist-entry`` row."""
-    by_stream = {str(item.get("stream_name") or ""): item for item in destinations if item.get("stream_name")}
-    used_streams: set[str] = set()
+    starts = unique_stream_starts(destinations)
+    # WHY: Duplicate DestList numbers leave the shortcut timestamp ambiguous.
+    owners = Counter(str(entry.get("lnk_stream_name") or "").casefold() for entry in destlist_entries if entry.get("layout_status") is not None)
+    joined: set[int] = set()
     payloads: list[dict[str, object]] = []
     for entry in destlist_entries:
         if entry.get("layout_status") is None:
             continue  # legacy heuristic candidates are not emitted as rows
         payload: dict[str, object] = {"destlist_entry_present": True}
         payload.update({target: entry.get(source) for source, target in JUMPLIST_ENTRY_DESTLIST_FIELDS if source in entry})
-        stream_name = str(entry.get("lnk_stream_name") or "")
-        destination = by_stream.get(stream_name)
-        if destination:
-            used_streams.add(stream_name)
+        stream_name = str(entry.get("lnk_stream_name") or "").casefold()
+        if stream_name in starts and owners[stream_name] == 1:
+            index = starts[stream_name]
+            joined.add(index)
+            destination = destinations[index]
             payload.update({target: destination.get(source) for source, target in JUMPLIST_ENTRY_LNK_FIELDS})
+            if _names_another_file(str(payload.get("destlist_path") or ""), str(payload.get("target_path") or "")):
+                payload["destlist_path_conflict"] = True
         payload["timestamp"] = str(entry.get("last_modified_at") or "")
         # The DestList FILETIME to the tick (row time sort, timeline order).
         payload["timestamp_100ns"] = str(entry.get("last_modified_at_100ns") or "")
@@ -301,9 +358,8 @@ def jumplist_entry_payloads(
         payload["timestamp_source"] = "destlist_entry_last_modified" if payload["timestamp"] else "missing_destlist_time"
         payload["timestamp_kind"] = "last-access"
         payloads.append(payload)
-    for destination in destinations:
-        stream_name = str(destination.get("stream_name") or "")
-        if stream_name in used_streams:
+    for index, destination in enumerate(destinations):
+        if index in joined:
             continue
         payload = {"destlist_entry_present": False}
         payload.update({target: destination.get(source) for source, target in JUMPLIST_ENTRY_LNK_FIELDS})
@@ -366,7 +422,9 @@ def append_lnk_destinations(
             "lnk_offset": offset,
             "lnk_size": length,
             "target_path": target_path,
+            "target_is_directory": metadata.get("target_is_directory"),
             "embedded_paths": embedded_paths,
+            **({"lnk_incomplete": True, "link_info": metadata["link_info"]} if metadata.get("lnk_incomplete") else {}),
             "target_created_at": metadata.get("target_created_at", ""),
             "target_accessed_at": metadata.get("target_accessed_at", ""),
             "target_modified_at": metadata.get("target_modified_at", ""),
@@ -399,6 +457,9 @@ def append_lnk_destinations(
                 }
             )
         else:
-            destination.update({"stream_name": "container-scan", "stream_path": "", "stream_sha256": sha256_bytes(data)})
+            # WHY: no stream was read: the digest is of the link itself, ``lnk_size`` bytes at ``lnk_offset`` of the file.
+            destination.update(
+                {"stream_name": "container-scan", "stream_path": "", "stream_sha256": "", "lnk_sha256": sha256_bytes(tail[:length])}
+            )
         destinations.append(destination)
         seen.add(dedupe_key)

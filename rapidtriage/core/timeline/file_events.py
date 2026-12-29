@@ -12,6 +12,7 @@ from ..filetime import (
     event_timestamp_utc_ticks,
     is_date_only,
 )
+from ..models import document_positions
 from ..provider_progress import stage_tick
 from .builder import STAGE_CHECK_EVENTS
 from .stats import TimelineStats
@@ -63,7 +64,7 @@ def extract_file_events(
     input_path: Path,
     *,
     stats: TimelineStats | None = None,
-    file_times: dict[str, str] | None = None,
+    file_times: dict[str, tuple[str, bool]] | None = None,
     deleted_files: dict[str, str] | None = None,
 ) -> list[dict[str, object]]:
     return list(iter_file_events(payload, input_path, stats=stats, file_times=file_times, deleted_files=deleted_files))
@@ -74,7 +75,7 @@ def iter_file_events(
     input_path: Path,
     *,
     stats: TimelineStats | None = None,
-    file_times: dict[str, str] | None = None,
+    file_times: dict[str, tuple[str, bool]] | None = None,
     deleted_files: dict[str, str] | None = None,
     mft_records: ListedMftRecords | None = None,
 ) -> Iterator[dict[str, object]]:
@@ -90,6 +91,9 @@ def iter_file_events(
     root = Path(str(payload.get("root") or ""))
     mft_path = str((root.parent if is_extraction_root(root.parent) else root) / "$MFT")
     candidates = payload.get("candidates", [])
+    if stats is not None:
+        # WHY: The timeline counts excluded evidence files separately so system events do not obscure selected categories.
+        stats.unselected_files += len(payload.get("inventory") or ())
     for index, candidate in enumerate(candidates):
         if index % STAGE_CHECK_EVENTS == 0 and stage_tick("타임라인 만드는 중 · 파일", index, len(candidates)):
             break
@@ -128,7 +132,7 @@ def iter_file_events(
             # WHY: FAT stores the day of the last access only; midnight here is not a recorded time.
             date_only = is_date_only(raw)
             if file_times is not None and field in {"fs_modified_at", "modified_at"}:
-                file_times[path] = timestamp
+                file_times[path] = (timestamp, date_only)
             listed.append(timestamp)
             yield {
                 "timestamp": timestamp,
@@ -171,16 +175,17 @@ def _document_deletion(path: str, deleted_files: Mapping[str, str] | None) -> di
     return {} if original is None else {"is_deleted": True, **({"original_path": original} if original else {})}
 
 
-def _zone_label(timestamp: str) -> str:
-    """Zone of a time ``iter_file_events`` put in ``file_times``: only a wall clock has no offset there."""
-    return "UTC" if _has_explicit_offset(timestamp) else UNDECLARED_WALL_CLOCK_TIMEZONE
+def _document_time(recorded: tuple[str, bool]) -> tuple[str, str, dict[str, str]]:
+    """``(time, zone, precision)`` of a document from what ``iter_file_events`` put in ``file_times``: only a wall clock has no offset there."""
+    timestamp, date_only = recorded
+    return timestamp, "UTC" if _has_explicit_offset(timestamp) else UNDECLARED_WALL_CLOCK_TIMEZONE, {"time_precision": "date"} if date_only else {}
 
 
 def extract_document_candidate_events(
     candidates: Sequence[object],
     input_path: Path,
     *,
-    file_times: Mapping[str, str] | None = None,
+    file_times: Mapping[str, tuple[str, bool]] | None = None,
     deleted_files: Mapping[str, str] | None = None,
 ) -> list[dict[str, object]]:
     """Document candidates have no evidence time of their own; only a known
@@ -188,21 +193,23 @@ def extract_document_candidate_events(
     events: list[dict[str, object]] = []
     for candidate in candidates:
         path = str(getattr(candidate, "path", "") or "")
-        timestamp = (file_times or {}).get(path)
-        if not path or not timestamp:
+        recorded = (file_times or {}).get(path)
+        if not path or recorded is None:
             continue
         deleted = _document_deletion(path, deleted_files)
+        timestamp, zone, precision = _document_time(recorded)
         events.append(
             {
                 "timestamp": timestamp,
                 "timestamp_kind": "modified",
-                "timezone": _zone_label(timestamp),
+                "timezone": zone,
                 "source": "docs",
                 "event_type": "document-modified",
                 "path": path,
                 "input_file": str(input_path),
-                "summary": f"{'삭제된 ' if deleted else ''}문서 수정: {Path(path).name}",
+                "summary": f"{'삭제된 ' if deleted else ''}문서 수정{DATE_ONLY_NOTE if precision else ''}: {Path(path).name}",
                 "details": {
+                    **precision,
                     "kind": str(getattr(candidate, "kind", "")),
                     "size": getattr(candidate, "size", None),
                     **deleted,
@@ -217,37 +224,35 @@ def extract_docs_events(
     payload: Mapping[str, object],
     input_path: Path,
     *,
-    file_times: Mapping[str, str] | None = None,
+    file_times: Mapping[str, tuple[str, bool]] | None = None,
     deleted_files: Mapping[str, str] | None = None,
 ) -> list[dict[str, object]]:
     """Keyword hits placed at the document's filesystem modified time (when known)."""
     events: list[dict[str, object]] = []
-    candidates_by_path = {
-        str(candidate.get("path")): candidate
-        for candidate in payload.get("candidates", [])
-        if isinstance(candidate, dict) and candidate.get("path")
-    }
-    for result in payload.get("results", []):
-        if not isinstance(result, dict):
-            continue
+    candidates = [row for row in payload.get("candidates", []) if isinstance(row, dict)]
+    results = [row for row in payload.get("results", []) if isinstance(row, dict)]
+    positions, _ = document_positions(candidates, results)
+    for result, index in zip(results, positions, strict=True):
         path = str(result.get("path", ""))
-        timestamp = (file_times or {}).get(path)
-        if timestamp is None:
+        recorded = (file_times or {}).get(path)
+        if recorded is None:
             continue
-        candidate = candidates_by_path.get(path, {})
+        candidate = candidates[index] if index is not None else {}
         matched_keywords = [str(keyword) for keyword in result.get("matched_keywords", [])]
         kind = str(result.get("kind", candidate.get("kind", "")))
+        timestamp, zone, precision = _document_time(recorded)
         events.append(
             {
                 "timestamp": timestamp,
                 "timestamp_kind": "modified",
-                "timezone": _zone_label(timestamp),
+                "timezone": zone,
                 "source": "docs",
                 "event_type": "document-keyword-hit",
                 "path": path,
                 "input_file": str(input_path),
-                "summary": build_document_summary(path, matched_keywords),
+                "summary": build_document_summary(path, matched_keywords) + (DATE_ONLY_NOTE if precision else ""),
                 "details": {
+                    **precision,
                     "kind": kind,
                     "matched_keywords": matched_keywords,
                     "preview": result.get("preview"),

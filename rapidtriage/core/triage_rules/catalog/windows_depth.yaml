@@ -296,6 +296,8 @@ families:
     format: number
   - key: last_run_times
     label: 프리페치 실행 시각 전체
+    format: time
+    ts_kind: run
   - key: target_path
     semantic: path
     label: 바로 가기 대상

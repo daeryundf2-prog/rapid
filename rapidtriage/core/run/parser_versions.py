@@ -3,7 +3,7 @@
 Nothing is listed by hand: the modules a collector imports are followed through the package source, function-level
 imports included, and every version they declare counts. A collector that reads another one's records (remote access
 reads Prefetch files and shortcuts) therefore changes with it. An import that no row depends on costs one more
-collection of the evidence, never a stale row.
+collection of the evidence, never a stale row. A class-level collection_version belongs only to that collector and its subclasses.
 """
 
 from __future__ import annotations
@@ -70,6 +70,9 @@ def _collector_versions(collector: type) -> dict[str, str]:
     for owner in collector.__mro__:
         if owner.__module__.startswith(f"{PACKAGE}."):
             versions.update(_module_versions(owner.__module__))
+            # WHY: evidence selection belongs to the collector alone. Importing its helpers does not select its rows.
+            if version := vars(owner).get("collection_version"):
+                versions[f"{owner.__module__}.{owner.__qualname__}.collection_version"] = str(version)
         elif owner.__module__.startswith(artifacts.PLUGIN_MODULE_PREFIX):
             versions.update(_plugin_versions(owner.__module__))
     return versions

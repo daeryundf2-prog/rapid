@@ -10,14 +10,12 @@ from ....core.audit import compute_sha256
 from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ..._places import EvidencePlaces
-from ..._shared import read_prefix, regex_candidates
+from ..._shared import read_prefix, unreadable_source_record
 from ..._walk import sorted_evidence_files
 from .constants import PROVIDER_NAME
 from .strings import (
-    WINDOWS_PATH_RE,
-    extract_ascii_strings,
-    extract_utf16_strings,
-    unique_strings,
+    evidence_paths,
+    evidence_strings,
 )
 from .values import source_details
 
@@ -55,57 +53,61 @@ def collect_print_spooler_artifacts(root: Path, notes: list[str] | None = None) 
         if not _in_spool_folder(place(path)):
             place.leave_out(path, _in_spool_folder)
             continue
-        stat_result = path.stat()
-        blob = read_prefix(path, SPOOLER_SCAN_LIMIT)
-        strings = unique_strings([*extract_ascii_strings(blob), *extract_utf16_strings(blob)])
-        path_candidates = regex_candidates(strings, WINDOWS_PATH_RE)[:20]
-        spooler_profile = print_spooler_job_profile(path, strings, path_candidates)
-        companion_profile = print_spooler_companion_profile(path)
-        yield ArtifactRecord(
-            provider=PROVIDER_NAME,
-            artifact_type="print-spooler-job",
-            path=str(path.resolve()),
-            supported=True,
-            details={
-                **source_details(path, "print-spooler-file"),
-                "source_hashes": {"sha256": compute_sha256(path)},
-                "spooler_file_kind": path.suffix.lower().lstrip("."),
-                "job_name_hint": path.stem,
-                "size": stat_result.st_size,
-                **file_modified(path, stat_result).fields("modified_at", "timestamp"),
-                "timestamp_source": "spooler_file_modified_at",
-                "scan_bytes": len(blob),
-                "extracted_string_count": len(strings),
-                "string_samples": strings[:40],
-                "path_candidates": path_candidates,
-                "print_spooler_job_profile": spooler_profile,
-                "print_spooler_companion_profile": companion_profile,
-                "document_name_candidates": spooler_profile["document_name_candidates"],
-                "printer_name_candidates": spooler_profile["printer_name_candidates"],
-                "user_name_candidates": spooler_profile["user_name_candidates"],
-                "coverage_status": "spooler-metadata-pivot-inventory"
-                if spooler_profile["document_name_candidates"] or spooler_profile["printer_name_candidates"]
-                else "spooler-file-string-inventory",
-                "reportability": "triage",
-                "parser_confidence": spooler_profile["parser_confidence"],
-                "risk_flags": print_spooler_risk_flags(spooler_profile, companion_profile),
-                "validation_required": True,
-                "validation_guidance": "SPL/SHD file is inventoried with bounded metadata pivots and timestamps. Validate printed document identity, owner, and printer using spool structures, print EVTX, and source document metadata before report-grade claims.",
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "spl-shd-full-binary-structure-decoder-required",
-                    "printer-driver-spool-fixture-required",
-                    "print-eventlog-correlation-required",
-                ],
-            },
-        )
+        try:
+            stat_result = path.stat()
+            blob = read_prefix(path, SPOOLER_SCAN_LIMIT)
+            strings = evidence_strings(blob, truncated=stat_result.st_size > len(blob))
+            path_candidates = evidence_paths(strings)[:20]
+            spooler_profile = print_spooler_job_profile(path, strings, path_candidates)
+            companion_profile = print_spooler_companion_profile(path)
+            yield ArtifactRecord(
+                provider=PROVIDER_NAME,
+                artifact_type="print-spooler-job",
+                path=str(path.resolve()),
+                supported=True,
+                details={
+                    **source_details(path, "print-spooler-file"),
+                    "source_hashes": {"sha256": compute_sha256(path)},
+                    "spooler_file_kind": path.suffix.lower().lstrip("."),
+                    "job_name_hint": path.stem,
+                    "size": stat_result.st_size,
+                    **file_modified(path, stat_result).fields("modified_at", "timestamp"),
+                    "timestamp_source": "spooler_file_modified_at",
+                    "scan_bytes": len(blob),
+                    "extracted_string_count": len(strings),
+                    "string_samples": strings[:40],
+                    "path_candidates": path_candidates,
+                    "print_spooler_job_profile": spooler_profile,
+                    "print_spooler_companion_profile": companion_profile,
+                    "document_name_candidates": spooler_profile["document_name_candidates"],
+                    "printer_name_candidates": spooler_profile["printer_name_candidates"],
+                    "user_name_candidates": spooler_profile["user_name_candidates"],
+                    "coverage_status": "spooler-metadata-pivot-inventory"
+                    if spooler_profile["document_name_candidates"] or spooler_profile["printer_name_candidates"]
+                    else "spooler-file-string-inventory",
+                    "reportability": "triage",
+                    "parser_confidence": spooler_profile["parser_confidence"],
+                    "risk_flags": print_spooler_risk_flags(spooler_profile, companion_profile),
+                    "validation_required": True,
+                    "validation_guidance": "SPL/SHD file is inventoried with bounded metadata pivots and timestamps. Validate printed document identity, owner, and printer using spool structures, print EVTX, and source document metadata before report-grade claims.",
+                    "commercial_grade_ready": False,
+                    "commercial_grade_blockers": [
+                        "spl-shd-full-binary-structure-decoder-required",
+                        "printer-driver-spool-fixture-required",
+                        "print-eventlog-correlation-required",
+                    ],
+                },
+            )
+        except OSError as exc:
+            yield unreadable_source_record(PROVIDER_NAME, path, exc)
     place.tell(notes)
 
 
 def print_spooler_job_profile(path: Path, strings: Sequence[str], path_candidates: Sequence[str]) -> dict[str, object]:
     document_names = print_document_name_candidates(strings, path_candidates)
-    printer_names = print_printer_name_candidates(strings)
-    user_names = print_user_name_candidates(strings, path_candidates)
+    labels = [value for value in strings if Path(value).suffix.lower() not in PRINT_DOCUMENT_SUFFIXES]
+    printer_names = print_printer_name_candidates(labels)
+    user_names = print_user_name_candidates(labels, path_candidates)
     return {
         "profile_version": "print-spooler-job-profile-v1",
         "spooler_file_kind": path.suffix.lower().lstrip("."),
@@ -130,12 +132,10 @@ def _find_sibling_file_case_insensitive(base: Path, suffix: str) -> Path | None:
     # filesystems too (Linux CI, mounted evidence trees).
     wanted = (base.name + suffix).lower()
     try:
-        for entry in base.parent.iterdir():
-            if entry.name.lower() == wanted and entry.is_file():
-                return entry
+        matches = [entry for entry in base.parent.iterdir() if entry.name.lower() == wanted and entry.is_file()]
+        return matches[0] if len(matches) == 1 else None
     except OSError:
         return None
-    return None
 
 
 def print_spooler_companion_profile(path: Path) -> dict[str, object]:
@@ -144,18 +144,23 @@ def print_spooler_companion_profile(path: Path) -> dict[str, object]:
     siblings = []
     present_exts = set()
     for suffix in sibling_exts:
-        sibling = _find_sibling_file_case_insensitive(base, suffix)
+        sibling = path if path.suffix.lower() == suffix else _find_sibling_file_case_insensitive(base, suffix)
         if sibling is None:
             continue
+        try:
+            stat_result = sibling.stat()
+            digest = compute_sha256(sibling)
+        except OSError as exc:
+            siblings.append({"path": str(sibling), "kind": suffix.lstrip("."), "read_error": type(exc).__name__})
+            continue
         present_exts.add(suffix)
-        stat_result = sibling.stat()
         siblings.append(
             {
                 "path": str(sibling.resolve()),
                 "kind": suffix.lstrip("."),
                 "size": stat_result.st_size,
                 **file_modified(sibling, stat_result).fields("modified_at"),
-                "sha256": compute_sha256(sibling),
+                "sha256": digest,
             }
         )
     if present_exts == {".shd", ".spl"}:

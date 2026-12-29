@@ -229,6 +229,10 @@ def system_manifest_semantics(artifact_family: str, details: Mapping[str, object
             "principal_count": int(details.get("principal_count") or 0),
             "hidden": bool(details.get("hidden")),
         }
+    if artifact_family == "defender" and "defender_policy_profile" in details:
+        policy = mapping_field(details, "defender_policy_profile")
+        return {key: policy.get(key) for key in ("policy_entry_count", "exclusion_entry_count",
+                                                 "disabled_protection_entry_count", "policy_entries")}
     if artifact_family == "defender":
         return {
             "entry_count": int(details.get("entry_count") or 0),
@@ -420,6 +424,9 @@ def system_field_citations(
                             "field": field,
                             "value": citation_value,
                             "value_index": index,
+                            **({"line_number": details["interesting_line_numbers"][index]}
+                               if field == "interesting_entries" and index < len(details.get("interesting_line_numbers") or []) else {}),
+                            **({"line_number": item["line_number"]} if isinstance(item, Mapping) and "line_number" in item else {}),
                             "structure": system_field_structure(artifact_family, field),
                             "reportability": "source-context-candidate",
                         }
@@ -507,9 +514,22 @@ def source_line_references(
     seen: set[tuple[str, int]] = set()
     for citation in field_citations:
         value = str(citation.get("value") or "").strip()
-        if len(value) < 4:
+        if citation.get("line_number"):
+            line_number = int(citation["line_number"])
+            if not 1 <= line_number <= len(lines):
+                continue
+            line_text = lines[line_number - 1]
+        elif len(value) < 4:
             continue
-        line_number, line_text = first_line_containing(lines, value)
+        elif citation.get("field") in {"command_line", "executable_name"}:
+            candidates = [(i, line) for i, line in enumerate(lines, 1)
+                          if re.search(r"<(?:[\w.-]+:)?Command(?:\s[^>]*)?>", line)
+                          and value.casefold() in line.casefold()]
+            if len(candidates) != 1:
+                continue
+            line_number, line_text = candidates[0]
+        else:
+            line_number, line_text = first_line_containing(lines, value)
         if not line_number:
             continue
         key = (str(citation.get("field") or ""), line_number)

@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import partial
 from pathlib import Path
 from types import MappingProxyType
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from .. import collection_index
 from ..collection_scope import current_scope
@@ -71,7 +71,6 @@ from .duplicate_groups import (
 )
 from .duplicate_report import (
     build_duplicate_content_manifest,
-    duplicate_content_core_accuracy_gates,
     duplicate_detection_assessment,
 )
 from .extraction_records import ExtractionRecords
@@ -104,6 +103,7 @@ from .text_duplicates import (
 EXCLUSION_CATEGORY_NOT_SELECTED = "category-not-selected"
 UNOPENED_FOLDERS_LISTED = 20
 UNREAD_FILES_LISTED = 200
+EXCLUSION_FILE_UNREADABLE = "file-unreadable"
 INVENTORY_NOTE = (
     "선택되지 않은 범주(기타 포함)의 파일도 경로·크기·시각·범주·속성만 inventory에 기록합니다 "
     "(해시·내용 스캔은 선택 범주만). 케이스 DB file_record와 이벤트·아티팩트 연결에 쓰입니다."
@@ -128,11 +128,13 @@ def run_files_scan(
     known_good_max_hash_bytes: int = DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
     inventory_all_files: bool = False,
     keep_deleted_files: bool = False,
+    report_root: Path | None = None,
     inventory_spool: RowSpool | None = None,
 ) -> dict[str, object]:
     """Scan files; ``inventory_all_files`` also records every non-candidate
     file in ``inventory`` (lightweight rows for the case DB file_record);
     ``keep_deleted_files`` lets deleted files through ``path_contains``.
+    ``report_root``: the evidence folder ``root`` is a copy of; paths are judged and reported there.
     With an ``inventory_spool`` those rows stay in it instead of a list
     (``payload["inventory"]`` is the spool)."""
     input_root = resolve_input_root(root, kind=input_kind)
@@ -174,6 +176,7 @@ def run_files_scan(
             exclusions=exclusions,
             inventory=inventory,
             signature_sink=signature_sink,
+            report_root=report_root,
             keep_deleted_files=keep_deleted_files,
         )
     refused = watch.refused()
@@ -218,6 +221,7 @@ def run_files_scan(
         hashes=computed_hashes if combined_hashes else None,
         hash_stats=computed_stats if combined_hashes else None,
     )
+    _add_unopened_files(exclusions, signature_result["unopened_paths"])
     change_check_complete = True
     if collection_index.index_for(input_root.root_path) is not None:
         change_check_complete = _mark_changed_rows(candidate_payloads, inventory)
@@ -229,6 +233,11 @@ def run_files_scan(
     )
     hash_cache_manifest = build_hash_cache_manifest(scope=input_root.root_path.resolve())
     hash_cache_profile = hash_cache_assessment(cache_manifest=hash_cache_manifest)
+    duplicate_assessment = duplicate_detection_assessment(
+        duplicates.groups,
+        duplicate_manifest=duplicate_content_manifest,
+        fuzzy_text_groups=duplicates.text_groups,
+    )
     payload = {
         "command": "files",
         "root": str(input_root.root_path),
@@ -269,18 +278,12 @@ def run_files_scan(
         "hash_cache_manifest": hash_cache_manifest,
         "hash_cache_assessment": hash_cache_profile,
         "duplicate_content_manifest": duplicate_content_manifest,
-        "duplicate_detection_assessment": duplicate_detection_assessment(
-            duplicates.groups,
-            duplicate_manifest=duplicate_content_manifest,
-            fuzzy_text_groups=duplicates.text_groups,
-        ),
+        "duplicate_detection_assessment": duplicate_assessment,
+        # WHY: the #77 gate must be the assessment's own (with its validation plan hash and ready-slot evidence),
+        # the same gate incremental.py swaps in on resume, so a fresh and a resumed scan report one gate.
         "core_accuracy_gates": [
             *hash_cache_profile["core_accuracy_gates"],
-            *duplicate_content_core_accuracy_gates(
-                duplicates.groups,
-                fuzzy_text_groups=duplicates.text_groups,
-                duplicate_manifest=duplicate_content_manifest,
-            ),
+            *duplicate_assessment["core_accuracy_gates"],
         ],
         "duplicate_content_groups": duplicates.groups,
         "fuzzy_text_duplicate_groups": duplicates.text_groups,
@@ -416,6 +419,7 @@ def _files_summary(
         },
         "excluded_file_count": int(exclusions.get("total") or 0),
         "exclusion_reason_counts": dict(exclusions.get("reasons") or {}),
+        **({"unread_paths": exclusions["unread_paths"]} if exclusions.get("unread_paths") else {}),
         "excluded_category_counts": dict(exclusions.get("category_not_selected") or {}),
         "limit_reached": bool(exclusions.get("limit_reached")),
         "attribute_counts": dict(Counter(name for candidate in visible_candidates for name in candidate.attributes)),
@@ -458,6 +462,13 @@ def _files_summary(
             SIGNATURE_MISMATCH_GAP_ID,
         ],
     }
+
+
+def _add_unopened_files(exclusions: dict[str, Any], unopened: Sequence[str]) -> None:
+    """Count and name the listed files whose content did not open, beside the folders the walk could not open."""
+    if unopened:
+        exclusions["reasons"][EXCLUSION_FILE_UNREADABLE] = len(unopened)
+        exclusions["unread_paths"] = [*exclusions.get("unread_paths", ()), *unopened][:UNREAD_FILES_LISTED]
 
 
 def _mark_changed_rows(candidates: list[dict[str, object]], inventory: list[dict[str, object]] | RowSpool | None) -> bool:
@@ -529,6 +540,7 @@ def scan_file_candidates(
     inventory: list[dict[str, object]] | RowSpool | None = None,
     signature_sink: dict[str, SignatureScan] | None = None,
     keep_deleted_files: bool = False,
+    report_root: Path | None = None,
 ) -> tuple[list[FileCandidate], int]:
     """Walk ``root`` and return profile-matched candidates plus the scanned count.
 
@@ -556,6 +568,7 @@ def scan_file_candidates(
         inventory=inventory,
         signature_sink=signature_sink,
         keep_deleted_files=keep_deleted_files,
+        report_root=report_root,
     )
     try:
         walk.scan_tree()
@@ -598,6 +611,7 @@ class _CandidateWalk:
         inventory: list[dict[str, object]] | RowSpool | None,
         signature_sink: dict[str, SignatureScan] | None,
         keep_deleted_files: bool,
+        report_root: Path | None,
     ) -> None:
         self.root = root
         self.categories = categories
@@ -612,6 +626,7 @@ class _CandidateWalk:
         self.inventory = inventory
         self.signature_sink = signature_sink
         self.keep_deleted_files = keep_deleted_files
+        self.report_root = report_root
         self.signature_outcomes: dict[str, SignatureScan] = {}
         self.candidates: list[FileCandidate] = []
         self.scanned_files = 0
@@ -676,8 +691,6 @@ class _CandidateWalk:
                             self.on_disk_keys.add(key)
                         yield _ListedFile(Path(entry.path), entry_stat, key, self.root)
             except OSError as exc:
-                if current == self.root and not isinstance(exc, (FileNotFoundError, NotADirectoryError, PermissionError)):
-                    raise
                 self.reason_counts["directory-unreadable"] += 1
                 self._note_unopened(current, exc)
                 continue
@@ -868,7 +881,10 @@ class _CandidateWalk:
 
     def _filter_reason(self, candidate: FileCandidate) -> str | None:
         kept = self.keep_deleted_files and candidate.is_deleted is True
-        if not kept and normalized_path_mismatch(candidate.path, self.path_contains):
+        path = candidate.path
+        if self.report_root is not None and candidate.relative_path:
+            path = str(self.report_root / candidate.relative_path)
+        if not kept and normalized_path_mismatch(path, self.path_contains):
             return "path-filter"
         if normalized_name_mismatch(candidate.name, self.name_contains):
             return "name-filter"
@@ -876,10 +892,9 @@ class _CandidateWalk:
             return "extension-filter"
         # Date filters use the filesystem time when one is known; an
         # acquisition copy's host time is the copy time.
-        modified_dt = _filter_time(candidate)
-        if self.modified_after and modified_dt < self.modified_after:
+        if self.modified_after and _compare_modified(candidate, self.modified_after) < 0:
             return "modified-filter"
-        if self.modified_before and modified_dt > self.modified_before:
+        if self.modified_before and _compare_modified(candidate, self.modified_before) > 0:
             return "modified-filter"
         return None
 
@@ -908,12 +923,30 @@ class _CandidateWalk:
                 self.limit_text_file_count += 1
 
 
+def _compare_modified(candidate: FileCandidate, bound: dt.datetime) -> int:
+    # WHY: Without offsets the timestamps can only be compared on a wall clock.
+    if bound.tzinfo is not None:
+        text = candidate.fs_modified_at
+        moment = dt.datetime.fromisoformat(text) if text else None
+        if moment is not None and moment.tzinfo is not None:
+            return (moment > bound) - (moment < bound)
+        if not text or not candidate.fs_timezone:
+            epoch = iso_to_epoch(text) if text else candidate.modified_epoch
+            return (epoch > bound.timestamp()) - (epoch < bound.timestamp())
+    wall = _filter_time(candidate)
+    local = bound.replace(tzinfo=None)
+    return (wall > local) - (wall < local)
+
+
 def _filter_time(candidate: FileCandidate) -> dt.datetime:
     """The modification time to compare with the date bounds, on the analyst's wall clock."""
     if not candidate.fs_modified_at:
         return _naive_local_datetime(candidate.modified_epoch)
     if candidate.fs_timezone:
-        return dt.datetime.fromisoformat(candidate.fs_modified_at)
+        parsed = dt.datetime.fromisoformat(candidate.fs_modified_at)
+        # WHY: exFAT records a UTC-offset bit per timestamp, so a wall-clock zone label can sit
+        # beside an offset-bearing modified time; compare that one by its instant, never as aware.
+        return parsed if parsed.tzinfo is None else _naive_local_datetime(parsed.timestamp())
     return _naive_local_datetime(iso_to_epoch(candidate.fs_modified_at))
 
 

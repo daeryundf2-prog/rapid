@@ -338,7 +338,7 @@ rules:
   rationale_ko: '작업 동작이 사용자 쓰기 경로·PowerShell·LOLBin이거나, 숨김 작업이 분 단위 반복·SYSTEM으로 실행: 지속성.'
   false_positive_ko: 업데이터.
   sources: *id001
-  version: 1
+  version: 3
   status: verified
   params:
     max_repeat_minutes: 5
@@ -349,7 +349,7 @@ rules:
   rationale_ko: TaskCache 키에 SD 값이 없거나(숨김 작업 기법) 작업 파일과 TaskCache 키가 한쪽에만 있음.
   false_positive_ko: 손상, 수집 범위 차이.
   sources: *id001
-  version: 1
+  version: 2
   status: provisional
   params: {}
 - id: accounts.service_suspicious
@@ -359,7 +359,7 @@ rules:
   rationale_ko: '서비스 ServiceDll이 System32/SysWOW64 밖: 지속성(svchost 호스팅 악성 DLL).'
   false_positive_ko: 서드파티 드라이버·서비스.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params: {}
 - id: accounts.profile_anomaly
@@ -369,7 +369,7 @@ rules:
   rationale_ko: 'ProfileList 프로필 경로가 Users·서비스 프로필 밖: 은닉 계정·비정상 프로필.'
   false_positive_ko: 이전 OS에서 옮긴 프로필.
   sources: *id001
-  version: 1
+  version: 2
   status: provisional
   params: {}
 - id: accounts.wer_anomaly
@@ -379,6 +379,6 @@ rules:
   rationale_ko: 'WER 보고서의 앱 경로가 Temp/Downloads/Public이거나 실행 파일이 목록에 없음: 실행 흔적 보강.'
   false_positive_ko: 정상 앱 크래시.
   sources: *id001
-  version: 1
+  version: 2
   status: provisional
   params: {}

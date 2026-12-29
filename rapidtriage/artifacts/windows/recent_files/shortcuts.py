@@ -7,20 +7,16 @@ from pathlib import Path
 
 from ..._shared import file_hashes
 from ..filesystem import CONTENT_KIND_LABELS_KO, sniff_content_kind
-from .constants import SHORTCUT_PATTERN
+from .constants import RECENT_ROOT, SHORTCUT_PATTERN
 from .jumplist import jump_list_metadata
 from .lnk import parse_lnk_metadata
 
 
 def iter_profile_shortcuts(user_root: Path, recent_root: Path) -> Iterable[Path]:
-    """``.lnk`` files under the profile outside the Recent folder (the Recent walk owns that subtree).
-
-    Containment is decided per path component, case-insensitively, so a sibling such as
-    ``Recent-Archive`` is not mistaken for ``Recent``.
-    """
+    """Profile links except those directly in Recent, already emitted by the Recent walk."""
     recent_parts = tuple(part.lower() for part in recent_root.parts)
     for candidate in sorted(user_root.rglob(SHORTCUT_PATTERN), key=lambda item: str(item).lower()):
-        if tuple(part.lower() for part in candidate.parts[: len(recent_parts)]) == recent_parts:
+        if len(candidate.parts) == len(recent_parts) + 1 and tuple(part.lower() for part in candidate.parent.parts) == recent_parts:
             continue
         if candidate.is_file():
             yield candidate
@@ -32,7 +28,6 @@ SHORTCUT_LOCATION_MARKERS = (
     ("\\internet explorer\\quick launch\\user pinned\\taskbar\\", "taskbar-pinned"),
     ("\\internet explorer\\quick launch\\", "quick-launch"),
     ("\\microsoft\\windows\\winx\\", "winx-menu"),
-    ("\\microsoft\\office\\recent\\", "office-recent"),
     ("\\desktop\\", "desktop"),
     ("\\documents\\", "documents"),
     ("\\downloads\\", "downloads"),
@@ -42,7 +37,15 @@ SHORTCUT_LOCATION_MARKERS = (
 
 
 def shortcut_location(path: Path, user_root: Path) -> str:
-    relative = "\\" + str(path.relative_to(user_root)).replace("/", "\\").lower()
+    local = path.relative_to(user_root)
+    if tuple(part.casefold() for part in local.parent.parts) in (
+        ("appdata", "roaming", "microsoft", "office", "recent"),
+        ("application data", "microsoft", "office", "recent"),
+    ):
+        return "office-recent"
+    relative = "\\" + str(local).replace("/", "\\").lower()
+    if relative.startswith("\\" + "\\".join(RECENT_ROOT).lower() + "\\"):
+        return "other-profile"  # WHY: a nested evidence archive is not a second system shortcut directory
     for marker, label in SHORTCUT_LOCATION_MARKERS:
         if marker in relative:
             return label
@@ -71,6 +74,9 @@ def lnk_invalid_content_details(path: Path) -> dict[str, object]:
     label = CONTENT_KIND_LABELS_KO.get(kind, kind)
     return {
         "lnk_parse_status": "invalid-content",
+        "parser_error": True,
+        "error_type": "lnk-invalid-content",
+        "error": f"바로 가기 파일을 읽지 못했습니다: 내용이 Shell Link 구조가 아닙니다({label}).",
         "detected_content_kind": kind,
         "detected_content_label": label,
         "detected_content_basis": content["basis"],

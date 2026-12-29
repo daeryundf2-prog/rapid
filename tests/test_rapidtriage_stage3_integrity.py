@@ -477,6 +477,23 @@ class Stage3DisplayedHashTests(unittest.TestCase):
         self.assertEqual(integrity["hash_source"], "fresh-file-read")
         self.assertEqual(outputs["items"][0]["hashes"]["sha256"], expected)
 
+    @unittest.skipIf(os.name == "nt", "POSIX ctime is not creation time")
+    def test_birth_time_is_unknown_when_the_host_only_has_status_change_time(self) -> None:
+        import datetime as dt
+        from types import SimpleNamespace
+
+        from rapidtriage.api.app.runops import source_preview
+
+        path = Path("a.txt")
+        for birth in (0, 1, 60, 100, 1000, 10000, 86400, 946684800, 1709164800, 1893456000, None):
+            info = SimpleNamespace(st_mtime=500, st_ctime=600, st_size=3)
+            if birth is not None:
+                info.st_birthtime = birth
+            with self.subTest(birth=birth), patch.object(Path, "stat", return_value=info), patch.object(source_preview, "hash_cache_assessment", return_value={}):
+                expected = dt.datetime.fromtimestamp(birth, dt.timezone.utc).isoformat() if birth is not None else None
+                self.assertEqual(source_preview.build_directory_metadata(path)["created_at"], expected)
+                self.assertEqual(source_preview.build_source_metadata(path, include_hashes=False)["created_at"], expected)
+
     def test_source_metadata_hash_reads_current_bytes(self) -> None:
         from rapidtriage.api.app.runops import build_source_metadata
 

@@ -207,12 +207,20 @@ def build_core_stage_checks(
     doc_candidate_count = int_value(doc_summary, "candidate_count")
     doc_match_count = int_value(doc_summary, "match_count")
     timeline_count = int_value(timeline_summary, "event_count")
+    reasons = file_summary.get("exclusion_reason_counts") if isinstance(file_summary, Mapping) else None
+    unread = sum(int_value(reasons, reason) for reason in ("directory-unreadable", "stat-error", "file-unreadable")) if isinstance(reasons, Mapping) else 0
     checks = [
         make_check(
             "files-scanned",
             "failed" if scanned_count == 0 else "pass",
             f"scanned_file_count={scanned_count}",
             "스캔한 파일이 없습니다. 증거 경로나 마운트가 잘못됐을 수 있습니다.",
+        ),
+        make_check(
+            "files-readable",
+            "warning" if unread else "pass",
+            f"unread_count={unread}",
+            "읽지 못한 폴더나 파일이 있어 그 안의 기록이 빠졌습니다.",
         ),
         make_check(
             "documents-indexed",

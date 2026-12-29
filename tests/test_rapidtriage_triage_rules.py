@@ -359,16 +359,20 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(summary["files_context"]["rows_folded"], 4)
         self.assertFalse(summary["file_listing_known"])  # a partial listing is "unknown", never "missing"
 
-    def test_files_context_keeps_mtimes_only_for_documents(self) -> None:
+    def test_files_context_keeps_mtimes_only_of_the_evidence_and_only_for_compared_kinds(self) -> None:
         from rapidtriage.core.triage_rules.base import FlagContext
 
         ctx = FlagContext()
         payload = {"candidates": [
             {"path": r"C:\Users\u\a.docx", "name": "a.docx", "fs_modified_at": "2024-01-01T00:00:00Z"},
             {"path": r"C:\Users\u\b.bin", "name": "b.bin", "fs_modified_at": "2024-01-01T00:00:00Z"},
+            {"path": r"C:\Users\u\copy.docx", "name": "copy.docx", "modified_at": "2026-01-01T00:00:00Z", "modified_at_origin": "acquisition-copy"},
         ]}
         triage_engine._files_context(ctx, triage_engine.FilesOutput(payload, None))
-        self.assertEqual(list(ctx.shared["file_mtimes"]), [r"c:\users\u\a.docx"])
+        mtimes = ctx.shared["file_mtimes"]
+        self.assertEqual(mtimes.get(r"C:\Users\u\a.docx").isoformat(), "2024-01-01T00:00:00+00:00")
+        self.assertIsNone(mtimes.get(r"C:\Users\u\copy.docx"))
+        self.assertNotIn(r"C:\Users\u\b.bin", mtimes)
 
 
 class CatalogLabelTests(unittest.TestCase):

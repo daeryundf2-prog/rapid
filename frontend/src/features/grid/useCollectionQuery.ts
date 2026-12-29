@@ -17,7 +17,9 @@ import {
   partitionFilters,
   TEXT_SERVER_COLLECTIONS,
 } from "../filters/filterModel";
+import { needsReview } from "../filters/filterModel/rowMatch";
 import { useFilterStore } from "../filters/filterStore";
+import { documentTimeUnknown, hasClock } from "../filters/rowConditions";
 import { useSearchTotal } from "../search/counts";
 import { categoryLabel } from "../tree/categories";
 import { useRoute } from "./adapter";
@@ -95,11 +97,17 @@ export interface CollectionQueryResult {
   error: Error | null;
   refetch: () => void;
   reviewMapError: Error | null;
+  reviewMapLimited: boolean;
   refetchReviewMap: () => void;
   backend: string;
   truncated: boolean;
-  /** WHY: most recorded evidence rows one loaded page reports as unreadable (0: every row was read). */
+  countNotice?: string;
+  /** WHY: With missing evidence outputs the matches establish a minimum count only. */
+  countIsLowerBound: boolean;
+  documentTimeUnknown?: number;
+  /** WHY: A page can disclose unreadable evidence rows beyond those it returns. */
   unreadableRows: number;
+  missingOutput: boolean;
   timeUndecidedRows: number;
   elapsedMs: number;
   /** True when no page has total info for server-side text filtering: text is applied to loaded rows. */
@@ -302,13 +310,15 @@ export function useCollectionQuery(
             (page.indexRequestedAt ?? 0) >= (firstData.indexRequestedAt ?? 0),
         )
       : pageData;
-  const total0 = currentPages.find((d) => d && d.total !== null)?.total ?? gateTotal;
+  const missingOutput = currentPages.some((page) => page?.missingOutput);
+  const total0 = missingOutput ? null : (currentPages.find((d) => d && d.total !== null)?.total ?? gateTotal);
   const signature = `${firstPass.join(",")}|${results.map((r) => r.dataUpdatedAt).join(",")}`;
 
   // Stored review state (case DB) overlays rows by run-output locator; the review board is the map itself.
   const {
     map: reviewMap,
     error: reviewMapError,
+    limited: reviewMapLimited,
     refetch: refetchReviewMap,
   } = useReviewMap(runId, REVIEW_OVERLAY_COLLECTIONS.has(query.ref.id));
 
@@ -368,13 +378,14 @@ export function useCollectionQuery(
 
   const getRow = useCallback(
     (index: number): GridRow | undefined => {
-      if (def.source === "whole" || clientFiltering) return loadedRows[index];
+      // WHY: Unreadable evidence rows shorten pages. Dense display positions must preserve each source locator.
+      if (def.source === "whole" || clientFiltering || serverTotal === null) return loadedRows[index];
       const page = Math.floor(index / pageSize);
       const row = mappedByPage.get(page)?.[index - page * pageSize];
       if (row && overlay.size > 0) return applyOverlay(row);
       return row;
     },
-    [def.source, clientFiltering, loadedRows, mappedByPage, overlay, pageSize, applyOverlay],
+    [def.source, clientFiltering, serverTotal, loadedRows, mappedByPage, overlay, pageSize, applyOverlay],
   );
 
   const requestPages = useCallback(
@@ -408,11 +419,13 @@ export function useCollectionQuery(
   const canLoadMore =
     def.source === "paged" &&
     (pageCount !== null ? mappedByPage.size < pageCount : lastData?.hasMore === true);
-  const highestLoaded = mappedByPage.size > 0 ? Math.max(...mappedByPage.keys()) : -1;
+  // WHY: after a jump (End) the loaded evidence pages have a gap; the page after the highest one is past the end, so "load more" fills the lowest page not loaded yet.
+  let firstMissing = 0;
+  while (mappedByPage.has(firstMissing)) firstMissing += 1;
   const loadMore = useCallback(() => {
     if (def.source === "whole") return;
-    requestPages((highestLoaded + 1) * pageSize, (highestLoaded + 1) * pageSize);
-  }, [def.source, requestPages, highestLoaded, pageSize]);
+    requestPages(firstMissing * pageSize, firstMissing * pageSize);
+  }, [def.source, requestPages, firstMissing, pageSize]);
 
   useEffect(() => {
     if (passive) return;
@@ -458,16 +471,39 @@ export function useCollectionQuery(
         ? metaMatched
         : null;
   const confirmed = currentPages.find((page) => page?.confirmedTotal != null)?.confirmedTotal;
+  // WHY: A terminal cursor counts returned rows without establishing coverage of the evidence.
+  const provisional =
+    firstData?.backend === "index" &&
+    (firstData.indexStale || (searchCount?.count != null && !searchCount.exact));
   const pageTotal =
-    firstData?.confirmedTotal ??
-    (firstData?.backend === "index" ? firstData.total : null) ??
-    confirmed ??
-    (currentPages.some((page) => page?.truncated) ? null : serverTotal);
-  const reviewLimited = currentPages.some((page) => page?.reviewMarksTruncated);
-  const serverCount = resolveGridCount(pageTotal, serverTotal, searchCount, reviewLimited);
+    confirmed ?? (provisional || currentPages.some((page) => page?.truncated) ? null : serverTotal);
+  const reviewLimited =
+    currentPages.some((page) => page?.reviewMarksTruncated) ||
+    (REVIEW_OVERLAY_COLLECTIONS.has(def.id) &&
+      needsReview(clientFilters) &&
+      (!reviewMap || !!reviewMapError || reviewMapLimited));
+  const unknownTimes =
+    def.id === "docs" && (clientFilters.from || clientFilters.to || hasClock(clientFilters))
+      ? loadedRows.filter(documentTimeUnknown).length
+      : undefined;
+  const serverCount = resolveGridCount(pageTotal, serverTotal, searchCount, reviewLimited || !!unknownTimes);
   const result = clientFiltering
     ? filteredCount(serverCount, unfilteredRows.length, loadedRows.length)
     : serverCount;
+  const unreadableRows = Math.max(0, ...currentPages.map((page) => page?.unreadableRows ?? 0));
+  // WHY: A pending verdict or time condition may still exclude an otherwise matching row.
+  const countIsLowerBound = (missingOutput || unreadableRows > 0) && !reviewLimited && !unknownTimes;
+  const countNotice = reviewLimited
+    ? !reviewMap && !reviewMapError
+      ? "검토 정보를 확인하고 있습니다."
+      : "검토 정보를 모두 확인할 수 없어 일치 건수가 미확정입니다."
+    : unknownTimes
+      ? "수정 시각이 없는 행을 포함해 일치 건수가 미확정입니다."
+      : countIsLowerBound
+        ? "일부 결과를 읽지 못해 일치 건수가 미확정입니다."
+        : provisional && !result.exact
+          ? "색인에서 전체 일치 건수를 확인할 수 없습니다."
+          : undefined;
   const capped = clientFiltering && def.source === "paged" && canLoadMore;
   const filtering = hasActiveFilters(filters);
   useEffect(() => {
@@ -483,6 +519,7 @@ export function useCollectionQuery(
       shown: loadedRows.length,
       capped,
       truncated: truncatedFlag,
+      countNotice,
       ...(serverMatched !== undefined ? { matched: serverMatched } : {}),
       ...(category ? { scope: categoryScopeText(category) } : {}),
     });
@@ -494,6 +531,7 @@ export function useCollectionQuery(
     loadedRows.length,
     capped,
     truncatedFlag,
+    countNotice,
     serverMatched,
     setReport,
     passive,
@@ -523,10 +561,15 @@ export function useCollectionQuery(
       for (const r of results) void r.refetch();
     },
     reviewMapError,
+    reviewMapLimited,
     refetchReviewMap,
     backend: firstData?.backend ?? "",
     truncated: truncatedFlag,
-    unreadableRows: Math.max(0, ...pageData.map((page) => page?.unreadableRows ?? 0)),
+    documentTimeUnknown: unknownTimes,
+    missingOutput,
+    unreadableRows,
+    countNotice,
+    countIsLowerBound,
     timeUndecidedRows: Math.max(0, ...pageData.map((page) => page?.timeUndecidedRows ?? 0)),
     elapsedMs: firstData?.elapsedMs ?? 0,
     textFilterIsClientSide: !TEXT_SERVER_COLLECTIONS.has(query.ref.id),

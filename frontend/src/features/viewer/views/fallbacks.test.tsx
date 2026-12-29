@@ -524,3 +524,38 @@ describe("server-masked previews say so in every text view", () => {
     expect(screen.queryByTestId("source-redacted-note")).toBeNull();
   });
 });
+
+it("distinguishes a cut attachment with unknown length from an empty one", () => {
+  const attachments = [
+    { index: 1, size: null, truncated: true },
+    { index: 2, size: 0 },
+  ];
+  render(
+    <EmailView
+      runId="mail"
+      onCopy={() => undefined}
+      terms={[]}
+      preview={preview({ email: { messages: [{ index: 1, attachments }] } })}
+    />,
+  );
+  expect(screen.getByText(/크기 모름.*잘림/)).toBeTruthy();
+  expect(screen.getAllByText(/0 B/)).toHaveLength(1);
+});
+
+it("discloses a limited XML outline even with a complete body", () => {
+  render(
+    <SourceView
+      runId="xml"
+      onOpenHex={() => undefined}
+      terms={[]}
+      preview={preview({
+        extension: ".xml",
+        preview_type: "xml",
+        text: "<r/>",
+        truncated: false,
+        xml: { root_tag: "r", nodes: [{ tag: "r" }], truncated: true },
+      })}
+    />,
+  );
+  expect(screen.getByText(/XML 구조.*구조 요약이 제한/)).toBeTruthy();
+});

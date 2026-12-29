@@ -11,8 +11,10 @@ from ....core.evidence_json import decimal_number
 from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ....core.unread_evidence import note_zeroed_start
+from ..._shared import unreadable_source_record
 from ..._walk import iter_evidence_paths
 from ..common import isoformat_from_timestamp
+from ..registry.values import filetime_to_iso_ticks
 from .constants import (
     PROVIDER_NAME,
     WER_REPORT_GRADE_BLOCKERS,
@@ -36,32 +38,35 @@ def collect_wer_reports(root: Path) -> Iterable[ArtifactRecord]:
         candidates.extend(path for path in iter_evidence_paths(programdata, "Report.wer") if path.is_file())
     users = root / "Users"
     if users.is_dir():
-        candidates.extend(path for path in iter_evidence_paths(users, "Report.wer") if path.is_file() and "WER" in str(path))
+        candidates.extend(path for path in iter_evidence_paths(users, "Report.wer") if path.is_file() and "wer" in {part.casefold() for part in path.relative_to(users).parts[1:-1]})
     for path in sorted(set(candidates), key=lambda item: str(item).lower()):
-        note_zeroed_start(path)
-        fields = parse_key_value_file(path, limit=None)
-        stat_result = path.stat()
-        source_hashes = {"sha256": compute_sha256(path)}
-        normalized = normalized_wer_report(path, fields, source_hashes, root=root)
-        yield ArtifactRecord(
-            provider=PROVIDER_NAME,
-            artifact_type="wer-report",
-            path=str(path.resolve()),
-            supported=True,
-            details=with_system_deep_parser_manifest("wer", {
-                **source_details(path, "wer"),
-                "event_type": fields.get("EventType", ""),
-                "application": fields.get("AppName", fields.get("FriendlyEventName", "")),
-                "module": fields.get("FaultModuleName", ""),
-                "bucket": fields.get("Bucket", fields.get("Response.BucketId", "")),
-                **normalized,
-                "fields": fields,
-                # Host mtime of the acquired copy: provenance only, never an event.
-                **file_modified(path, stat_result).fields("source_file_mtime"),
-                "source_hashes": source_hashes,
-                "raw_preview": preview_text(path),
-            }),
-        )
+        try:
+            note_zeroed_start(path)
+            fields = parse_key_value_file(path, limit=None)
+            stat_result = path.stat()
+            source_hashes = {"sha256": compute_sha256(path)}
+            normalized = normalized_wer_report(path, fields, source_hashes, root=root)
+            yield ArtifactRecord(
+                provider=PROVIDER_NAME,
+                artifact_type="wer-report",
+                path=str(path.resolve()),
+                supported=True,
+                details=with_system_deep_parser_manifest("wer", {
+                    **source_details(path, "wer"),
+                    "event_type": fields.get("EventType", ""),
+                    "application": normalized["application_name"],
+                    "module": fields.get("FaultModuleName", ""),
+                    "bucket": fields.get("Bucket", fields.get("Response.BucketId", "")),
+                    **normalized,
+                    "fields": fields,
+                    # Host mtime of the acquired copy: provenance only, never an event.
+                    **file_modified(path, stat_result).fields("source_file_mtime"),
+                    "source_hashes": source_hashes,
+                    "raw_preview": preview_text(path),
+                }),
+            )
+        except OSError as exc:
+            yield unreadable_source_record(PROVIDER_NAME, path, exc)
 
 
 WER_SIGNATURE_NAMES = {
@@ -97,12 +102,12 @@ def normalized_wer_report(
     path: Path, fields: dict[str, str], source_hashes: Mapping[str, object], *, root: Path
 ) -> dict[str, object]:
     signature = wer_signature_fields(fields)
-    app_name = first_field(fields, "AppName", "ApplicationName") or signature.get("application_name", "") or first_field(fields, "FriendlyEventName")
+    app_name = first_field(fields, "AppName", "ApplicationName") or signature.get("application_name", "")
     module_name = first_field(fields, "FaultModuleName", "FaultingModule") or signature.get("fault_module_name", "")
     exception_code = first_field(fields, "ExceptionCode", "Exception Code") or signature.get("exception_code", "")
     event_time_raw = first_field(fields, "EventTime", "ReportTime")
     event_time = wer_time_to_iso(event_time_raw)
-    report_id = first_field(fields, "ReportIdentifier", "ReportId", "CabId") or path.parent.name
+    report_id = first_field(fields, "ReportIdentifier", "ReportId")
     bucket = first_field(fields, "Bucket", "Response.BucketId", "BucketId")
     validation_checks = {
         "has_event_type": bool(first_field(fields, "EventType")),
@@ -124,7 +129,8 @@ def normalized_wer_report(
         "report_id": report_id,
         "report_store": wer_report_store(path, root),
         "application_name": app_name,
-        "application_path": first_field(fields, "ApplicationPath", "AppPath", "TargetAppId"),
+        "application_path": first_field(fields, "ApplicationPath", "AppPath"),
+        "target_app_id": first_field(fields, "TargetAppId"),
         "fault_module_name": module_name,
         "fault_module_path": first_field(fields, "FaultModulePath", "ModulePath"),
         "exception_code": exception_code,
@@ -189,8 +195,8 @@ def wer_problem_signature(fields: dict[str, str]) -> list[dict[str, str]]:
 
 def wer_report_store(path: Path, root: Path) -> str:
     lowered = [part.lower() for part in path.relative_to(root).parts]
-    for store in ("reportarchive", "reportqueue", "reporttemp"):
-        if store in lowered:
+    for i, store in enumerate(lowered):
+        if i and lowered[i-1] == "wer" and store in {"reportarchive", "reportqueue", "reporttemp"}:
             return store
     if "users" in lowered:
         return "user-wer"
@@ -207,12 +213,11 @@ def wer_time_to_iso(value: str) -> str:
         except ValueError:
             return ""
         if number > 10_000_000_000:
-            try:
-                base = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
-                return (base + dt.timedelta(microseconds=number // 10)).isoformat()
-            except (OverflowError, ValueError):
-                return ""
+            stamp = filetime_to_iso_ticks(number)
+            return stamp if number % 10 or "." not in stamp else stamp[:-7] + stamp[-6:]
         return isoformat_from_timestamp(number) or ""
+    if len(cleaned) == 10:
+        return ""
     try:
         parsed = dt.datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
     except ValueError:

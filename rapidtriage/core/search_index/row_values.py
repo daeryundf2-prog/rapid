@@ -10,11 +10,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
+from ..docs import MAX_EXTRACT_TEXT_BYTES
 from ..evidence_zone import field_time_zone
-from ..filetime import is_date_only, is_undetermined_time
+from ..filetime import is_date_only, is_undetermined_time, iso_offset_seconds
 from .textutil import normalize_hash, parse_ts_ms
 
 TEXT_MAX_CHARS = 64 * 1024
+# WHY: a KakaoTalk export or a log goes on for megabytes; a word past a cap would be searched with 0 hits. No extracted text is longer.
+DOCUMENT_TEXT_MAX_CHARS = MAX_EXTRACT_TEXT_BYTES
 ARTIFACT_TEXT_MAX_CHARS = 8 * 1024
 EVENTLOG_TEXT_MAX_CHARS = 64 * 1024
 VALUE_MAX_CHARS = 1024
@@ -27,7 +30,8 @@ PAYLOAD_KEYS = frozenset(
 )
 FIELDS_MAX_CHARS = 16 * 1024
 # WHY: the path column can hold a name that is not valid Unicode only as plain text; this field keeps the evidence path.
-ORIGINAL_PATH_FIELD = "original_path"
+# No evidence field has this name: a recycle bin row has an ``original_path`` of its own.
+ORIGINAL_PATH_FIELD = "$evidence_path"
 FIELDS_MAX_ENTRIES = 20
 LIST_MAX_ITEMS = 200
 MAX_TIMES_PER_ROW = 2000
@@ -53,7 +57,7 @@ ISO_LIKE_RE = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}([.,]\d+)?)?\s
 LONG_HEX_RE = re.compile(r"^(0x)?[0-9a-fA-F]{24,}$")
 EMPTY_VALUES = frozenset({"", "-", "0", "none", "null", "n/a", "{00000000-0000-0000-0000-000000000000}"})
 
-HASH_DETAIL_KEYS = ("md5", "sha1", "sha256", "media_sha256", "file_sha1", "file_sha256", "file_md5", "file_id", "sha1_candidates")
+HASH_DETAIL_KEYS = ("md5", "sha1", "sha256", "media_sha256", "file_sha1", "file_sha256", "file_md5", "sha1_candidates")
 FILE_HASH_FIELD = "file_hash"
 # Kinds/types whose ``source_hashes`` describe the row's own subject file.
 FILE_SUBJECT_KINDS = frozenset({"media-image", "synthetic-media", "generic-documents", "windows-filesystem", "android-apk", "email"})
@@ -61,7 +65,9 @@ FILE_SUBJECT_TYPE_SUFFIXES = ("-file", "-hive", "-database")
 # WHY: provenance: rows of these kinds describe the whole evidence file at their ``path``, a few rows per file.
 WHOLE_FILE_KINDS = frozenset({"android-apk", "generic-documents", "media-image", "synthetic-media"})
 CONTAINER_KINDS = frozenset({"eventlog", "windows-registry", "windows-shellbags"})
-CONTAINER_TYPES = frozenset({"prefetch-reference"})
+# WHY: an iOS backup row is a file the Manifest.db lists; the digests of the row's source are those of the Manifest.db.
+CONTAINER_PATH_TYPES = frozenset({"prefetch-reference"})
+CONTAINER_TYPES = CONTAINER_PATH_TYPES | {"ios-backup-file"}
 
 ACTOR_KEYS = ("target_user_name", "user_name", "username", "user", "account_name", "subject_user_name", "owner")
 SID_KEYS = ("target_user_sid", "user_sid", "sid", "subject_user_sid")
@@ -100,6 +106,12 @@ def ts_family(label: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+class DataPair(str):
+    """A body part of a :class:`Doc` that is an EventData ``Name=Value`` pair, not text that looks like one."""
+
+    __slots__ = ()
+
+
 class DocTime(NamedTuple):
     """One time of a row: a UTC instant (``millis``), or the text of a time that names none (``wall``)."""
 
@@ -109,11 +121,36 @@ class DocTime(NamedTuple):
     wall: str = ""
 
 
+def indexed_day(text: str) -> tuple[str, str] | None:
+    """Decode the index's date and optional offset, including the UTC marker on existing rows."""
+    if len(text) > 16:
+        return None
+    day = text[:10] if text[4:5] == "-" else text[:8]
+    if not is_date_only(day):
+        return None
+    suffix = text[len(day):]
+    if suffix and iso_offset_seconds(suffix) is None:
+        return None
+    return dt.date.fromisoformat(day).isoformat(), ("UTC" if suffix == "Z" else suffix)
+
+
 def doc_time(value: object, zone: str | None, label: str, labels: tuple[str, ...] = (), *, day_only: bool = False) -> DocTime | None:
     """The indexed time of ``value``; offset-free text in an undetermined ``zone`` and a day without a
     time of day stay as written: a time condition holds only where every zone puts them inside (``sx_wall``)."""
     if day_only or is_date_only(value):
-        return DocTime(None, label, labels, str(value).strip()[:10])
+        text = str(value).strip()
+        day = text[:10]
+        if len(day) == 8 and is_date_only(day):
+            day = dt.date.fromisoformat(day).isoformat()
+        explicit = re.search(r"(Z|[+-]\d{2}:?\d{2})$", text[10:])
+        offset = explicit[1] if explicit else zone
+        if offset in ("UTC", "Z", "+00:00", "-00:00"):
+            return DocTime(None, label, labels, day + "Z")
+        return DocTime(None, label, labels, day + (offset if offset and iso_offset_seconds(offset) is not None else ""))
+    if zone and zone.startswith(("+", "-")) and is_undetermined_time(value, "local-unknown"):
+        if iso_offset_seconds(zone) is None:
+            return DocTime(None, label, labels, str(value).strip())
+        value = str(value).strip() + zone
     if is_undetermined_time(value, zone):
         return DocTime(None, label, labels, str(value).strip())
     millis = parse_ts_ms(value)
@@ -391,6 +428,11 @@ def _collect_hashes(details: Mapping[str, object], doc: Doc, *, include_source: 
                 add(item)
         else:
             add(value)
+    # WHY: Record format: an Amcache FileId is "0000" and the SHA-1 of the file. Other file ids (iOS backup: the SHA-1 of
+    # domain and path) say nothing about the content.
+    file_id = details.get("file_id")
+    if isinstance(file_id, str) and len(file_id.strip()) == 44:
+        add(file_id)
     hashes = details.get("hashes")
     if isinstance(hashes, Mapping):
         for value in hashes.values():

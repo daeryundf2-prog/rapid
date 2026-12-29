@@ -147,6 +147,7 @@ it("rows that could not be read are named as such, not as a cap", async () => {
   renderWithClient(<DataGrid collection={{ id: "artifacts", kind: "eventlog" }} />);
   await advance(10);
   expect(screen.getByText(unreadableRowsNotice(301)).textContent).toContain("301행 이상을 읽지 못해");
+  expect(screen.getByTestId("filter-result-count").textContent).toBe("1건 이상");
   expect(screen.queryByText(TRUNCATED_NOTICE)).toBeNull();
 });
 
@@ -779,4 +780,93 @@ it("replaces sort feedback that another announcement displaced before publicatio
     grid.unmount();
     useAppStore.setState({ runs, runsStatus });
   }
+});
+
+it("does not announce zero when the final cursor belongs to an incomplete index", async () => {
+  route({ collection: { id: "search" }, search: { keywords: ["absent"], mode: "exact" } });
+  const index = { build_id: "partial", stale: true };
+  installFetch({
+    "/search/index": () => jsonResponse({ status: "stale", doc_count: 30 }),
+    "/search/count": () => jsonResponse({ index, items: [{ count: 0, count_exact: false }] }),
+    "/search/query": () =>
+      jsonResponse({ index, rows: [], page: { total: null, total_exact: false, next_cursor: null } }),
+  });
+  renderWithClient(view());
+  await settleAnnouncement();
+  expect([aria(), spoken()]).toEqual(["-1", ""]);
+});
+
+it("does not claim an exact count while the index cannot settle the times of the listing", async () => {
+  route({ collection: { id: "search" }, search: { keywords: ["absent"], mode: "exact" } });
+  const index = { build_id: "times", stale: false };
+  installFetch({
+    "/search/index": () => jsonResponse({ status: "ready", doc_count: 30 }),
+    "/search/count": () => jsonResponse({ index, items: [{ count: null, count_exact: false }] }),
+    "/search/query": () =>
+      jsonResponse({
+        index,
+        rows: [],
+        page: { total: null, total_exact: false, times_uncertain: true, next_cursor: null },
+      }),
+  });
+  renderWithClient(view());
+  await settleAnnouncement();
+  expect([aria(), spoken()]).toEqual(["-1", ""]);
+});
+
+it("holds both visible and spoken zero while a note predicate waits for review data", async () => {
+  const filters = useFilterStore.getState().filters;
+  const { promise, resolve } = deferred();
+  route({ collection: { id: "files" } });
+  useFilterStore.setState({ filters: { ...filters, notes: true } });
+  installFetch({
+    "/files": filesHandler(1),
+    "/review-map": async () => {
+      await promise;
+      return jsonResponse({
+        marks: [
+          { collection: "files", locator: "/candidates/0", kind: "", tags: [], note: "found", version: 1 },
+        ],
+      });
+    },
+  });
+  try {
+    renderWithClient(view());
+    await settleAnnouncement();
+    expect(shown()).not.toBe("0건");
+    expect(spoken()).toBe("");
+    expect(screen.getByTestId("grid-empty").textContent).toContain("검토 정보를 확인");
+    await act(async () => resolve());
+    await settleAnnouncement();
+    expect([shown(), spoken()]).toEqual(["1건", expect.stringMatching(/^1건/)]);
+  } finally {
+    resolve();
+    cleanup();
+    useFilterStore.setState({ filters });
+  }
+});
+
+it("discloses the missing kind instead of displaying an exact count or a scan cap", async () => {
+  installFetch({
+    "/artifacts": () =>
+      jsonResponse({
+        artifacts: {
+          browser: {
+            artifacts: [{ path: "e", artifact_type: "browser-visit", details: {} }],
+            record_count: 1,
+          },
+          eventlog: {
+            artifacts: [],
+            records_status: "missing-output",
+            record_count: null,
+            pagination: { truncated: true },
+          },
+        },
+      }),
+  });
+  renderWithClient(<DataGrid collection={{ id: "artifacts" }} />);
+  await advance(10);
+  expect(screen.getByTestId("filter-result-count").textContent).toBe("1건 이상");
+  expect(screen.getByText(/결과 파일이 없어/)).toBeTruthy();
+  expect(screen.queryByText(TRUNCATED_NOTICE)).toBeNull();
 });

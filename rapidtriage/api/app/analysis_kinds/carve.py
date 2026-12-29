@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 from pydantic import Field, field_validator
@@ -22,6 +22,7 @@ from ....core.carving import (
     normalize_extensions,
     partly_searched_row,
 )
+from ....core.carving.allocation import UNKNOWN
 from ....core.link_safe_walk import WalkStats
 from ..analyses import AnalysisContext, AnalysisFailure, RunScope
 from .base import GIB, _Options, iter_evidence_files
@@ -118,11 +119,14 @@ class _CarveTally:
         self.last_offset = 0
         self.kind_counts: Counter[str] = Counter()
         self.status_counts: Counter[str] = Counter()
+        self.deletion_state_counts: Counter[str] = Counter()
 
     def write(self, entry: dict[str, object]) -> None:
         # Rows are written as each candidate is built, so a cancel inside a
         # large file keeps the candidates found before it.
         status = str(entry.get("status") or "")
+        recovery = entry.get("recovery")
+        deletion_state = recovery.get("deletion_state") if isinstance(recovery, Mapping) else None
         if status == STATUS_REJECTED:
             self.rejected += 1
             if not self.options.include_rejected or self.rejected_rows >= self.options.max_candidates:
@@ -132,6 +136,7 @@ class _CarveTally:
             self.candidates += 1
             self.last_offset = int(entry.get("offset") or 0)  # type: ignore[call-overload]
             self.kind_counts[str(entry.get("kind"))] += 1
+            self.deletion_state_counts[str(deletion_state or UNKNOWN)] += 1
         self.status_counts[status] += 1
         notes = status
         if entry.get("rejected_reason"):
@@ -161,6 +166,7 @@ class _CarveTally:
                         else carved_family(str(entry.get("kind") or ""))
                     ),
                     "source_offset": entry.get("offset"),
+                    "deletion_state": deletion_state or UNKNOWN,
                 },
                 path=str(entry.get("source_path") or ""),
             )
@@ -187,6 +193,7 @@ def _carve_sources(
     partly_searched: list[dict[str, object]] = []
     partly_searched_count = 0
     cap_reached = False
+    scan_stats: dict[str, object] = {}
 
     for path in _iter_spooled(spool):
         ctx.check_cancel()
@@ -217,6 +224,9 @@ def _carve_sources(
                 check_cancel=ctx.check_cancel,
                 on_entry=tally.write,
                 count_rejected=False,
+                # WHY: hunt4 evidence — with uncounted rejections a kind stops being checked in a source after
+                # MAX_UNCOUNTED_REJECTIONS_PER_KIND; only these stats say so, and coverage was reported complete.
+                stats=scan_stats,
             )
         except OSError as exc:
             skipped.append({"path": str(path), "reason": f"read-error:{exc}"})
@@ -238,6 +248,7 @@ def _carve_sources(
         ctx.set_total(done, message=f"후보 상한 {options.max_candidates}건 도달 · 파일 {done}/{source_count}개 확인")
     elif partly_searched_count:
         ctx.set_message(f"후보 {tally.candidates}건 · 일부만 봄: 파일 {partly_searched_count:,}개(결과 요약에 본 범위)")
+    rejection_capped = dict(scan_stats.get("rejection_capped_kinds") or {})
     ctx.summary.update(
         {
             "source_root": str(root),
@@ -254,7 +265,13 @@ def _carve_sources(
             "candidate_cap_reached": cap_reached or tally.candidates >= options.max_candidates,
             "kind_counts": dict(tally.kind_counts),
             "status_counts": dict(tally.status_counts),
-            "search_coverage": "partial" if partly_searched_count or cap_reached or skipped else "complete",
+            # WHY: a picture carved out of a document is not evidence from free space, so candidates are counted by the state of their source.
+            "deletion_state_counts": dict(tally.deletion_state_counts),
+            "search_coverage": (
+                "partial" if partly_searched_count or cap_reached or skipped or rejection_capped else "complete"
+            ),
+            # WHY: signature kind -> evidence sources where it stopped being checked after too many structural rejections.
+            "rejection_capped_kinds": rejection_capped,
             "partly_searched_count": partly_searched_count,
             "partly_searched": partly_searched,
             "skipped_count": len(skipped),

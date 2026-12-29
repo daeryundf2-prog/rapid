@@ -7,9 +7,6 @@ from collections.abc import Mapping, Sequence
 from ....core.forensic_accuracy import build_accuracy_gate
 from ....core.report_grade import as_mapping
 from .constants import (
-    MAX_HIVE_CELL_RECORDS,
-    MAX_HIVE_CELL_SCAN_BYTES,
-    MAX_HIVE_CELL_SIZE,
     MAX_HIVE_STRING_SCAN_BYTES,
     PARSER_VERSION,
     REGISTRY_REPORT_GRADE_BLOCKERS,
@@ -109,12 +106,14 @@ def registry_commercial_uplift_evidence(details: Mapping[str, object]) -> dict[s
         "report_grade_status": report_grade["status"],
         "commercial_blockers": list(report_grade["blockers"]),
         "commercial_blocker_analysis": registry_commercial_blocker_analysis(report_grade["blockers"]),
+        # WHY: these rows come from iter_registry_free_cell_candidates, a whole-hive hbin walk with no byte or record
+        # cap (hive.py), so the evidence must not cite the 16 MiB / 500-record limits of the old cells.py scanner.
         "large_data_controls": {
-            "bounded_cell_scan_bytes": MAX_HIVE_CELL_SCAN_BYTES,
+            "bounded_cell_scan_bytes": None,
             "bounded_string_scan_bytes": MAX_HIVE_STRING_SCAN_BYTES,
-            "cell_record_limit": MAX_HIVE_CELL_RECORDS,
-            "max_cell_size_bytes": MAX_HIVE_CELL_SIZE,
-            "reader": "bounded-hbin-cell-scan",
+            "cell_record_limit": None,
+            "max_cell_size_bytes": None,
+            "reader": "native-whole-hive-hbin-walk",
             "transaction_log_replay_required_for_commercial_claims": True,
         },
         "next_internal_step": (

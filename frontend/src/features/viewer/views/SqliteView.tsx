@@ -6,6 +6,7 @@ import {
   type SqliteSidecarStateProfile,
   type SqliteWalPreview,
 } from "../../../api/viewer";
+import { sqliteRowId } from "../../grid/columns/artifactSummary/recordHighlight";
 import { errorText, useAsync } from "../useAsync";
 import { ViewerSkeleton } from "../ViewerSkeleton";
 
@@ -102,6 +103,14 @@ function WalBanner({
               체크섬이 맞지 않는 프레임부터는 SQLite가 적용하지 않습니다(손상되었거나 이전 WAL의 남은 내용).
             </p>
           ) : null}
+          {(wal.data.wal.frames || []).some(
+            (frame) => frame.checksum_valid === true && frame.committed === false,
+          ) ? (
+            <p className="viewer-note">
+              마지막 커밋 프레임 뒤의 프레임은 끝나지 않은 쓰기라서 체크섬이 맞아도 SQLite가 적용하지
+              않습니다.
+            </p>
+          ) : null}
           <table className="data-table viewer-table">
             <thead>
               <tr>
@@ -110,6 +119,7 @@ function WalBanner({
                 <th scope="col">커밋</th>
                 <th scope="col">솔트 일치</th>
                 <th scope="col">체크섬 일치</th>
+                <th scope="col">SQLite 적용</th>
               </tr>
             </thead>
             <tbody>
@@ -122,6 +132,7 @@ function WalBanner({
                   <td>
                     {frame.checksum_valid === undefined ? "미확인" : frame.checksum_valid ? "예" : "아니오"}
                   </td>
+                  <td>{frame.committed == null ? "미확인" : frame.committed ? "예" : "아니오"}</td>
                 </tr>
               ))}
             </tbody>
@@ -141,6 +152,8 @@ interface SqliteViewProps {
 }
 
 export function SqliteView({ runId, preview, highlight, record }: SqliteViewProps) {
+  const id = sqliteRowId(highlight?.rowid);
+  const sameRow = (rowid: unknown) => id !== undefined && String(sqliteRowId(rowid)) === String(id);
   const sqlite = preview.sqlite || {};
   const tables = sqlite.tables || [];
   const hiddenTables = Math.max(0, (sqlite.table_count ?? tables.length) - tables.length);
@@ -221,10 +234,12 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
             table === locatedTable &&
             highlight?.rowid !== undefined &&
             page.status === "ok" &&
-            !page.data.rows.some((row) => String(row.rowid) === String(highlight.rowid)) ? (
+            !page.data.rows.some((row) => sameRow(row.rowid)) ? (
               <p className="viewer-warning" role="note" data-testid="sqlite-record-unlocated">
-                선택한 행(rowid {highlight.rowid})은 이 페이지에 없습니다. 행 위치를 확인하지 못했으니 아래
-                행을 선택한 레코드로 보지 마세요.
+                {id === undefined
+                  ? "선택한 행의 식별자가 정확하지 않습니다."
+                  : `선택한 행(rowid ${id})은 이 페이지에 없습니다.`}{" "}
+                행 위치를 확인하지 못했으니 아래 행을 선택한 레코드로 보지 마세요.
               </p>
             ) : null}
             {page.status === "loading" ? <ViewerSkeleton label="행을 불러오는 중…" shape="table" /> : null}
@@ -233,6 +248,13 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
             ) : null}
             {page.status === "ok" ? (
               <>
+                {/* WHY: table_page.py sends at most SQLITE_PREVIEW_COLUMN_LIMIT columns plus the schema's real column_count; the evidence columns left out must be named. */}
+                {page.data.column_count > page.data.columns.length ? (
+                  <p className="viewer-warning" role="note" data-testid="sqlite-columns-truncated">
+                    열 {page.data.column_count.toLocaleString("ko-KR")}개 중 앞{" "}
+                    {page.data.columns.length.toLocaleString("ko-KR")}개만 표시합니다.
+                  </p>
+                ) : null}
                 <div className="viewer-table-wrap">
                   <table className="data-table viewer-table">
                     <thead>
@@ -249,9 +271,7 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
                     <tbody>
                       {page.data.rows.map((row) => {
                         const isTarget =
-                          highlight?.rowid !== undefined &&
-                          table === highlight.table &&
-                          String(row.rowid) === String(highlight.rowid);
+                          highlight?.rowid !== undefined && table === highlight.table && sameRow(row.rowid);
                         return (
                           <tr
                             key={`${row.row_number}-${row.rowid}`}

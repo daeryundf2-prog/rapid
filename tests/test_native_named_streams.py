@@ -40,6 +40,21 @@ class NamedStreamTests(unittest.TestCase):
         rows = [row for row in payload["streams"] if str(row["host_relative_path"]).startswith("Users/kim/Downloads/설치")]
         return {str(row["stream_name"]): row for row in rows}
 
+    def test_reused_attribute_numbers_do_not_share_output_paths(self) -> None:
+        from rapidtriage.core.e01_native import ntfs_named_streams
+
+        listing = ntfs_named_streams._named_streams
+
+        def reused(*args, **kwargs):
+            for inode, name, _ in listing(*args, **kwargs):
+                yield inode, name, 0
+
+        with mock.patch.object(ntfs_named_streams, "_named_streams", reused):
+            rows = self.mine(self.recover())
+        self.assertNotEqual(rows["Zone.Identifier"]["recovered_path"], rows["긴스트림"]["recovered_path"])
+        self.assertEqual(Path(rows["Zone.Identifier"]["recovered_path"]).read_bytes(), ZONE)
+        self.assertEqual(Path(rows["긴스트림"]["recovered_path"]).read_bytes(), b"x" * 9000)
+
     def test_streams_keep_their_long_path_and_bytes(self) -> None:
         rows = self.mine(self.recover())
         self.assertEqual(set(rows), {"Zone.Identifier", "긴스트림"})

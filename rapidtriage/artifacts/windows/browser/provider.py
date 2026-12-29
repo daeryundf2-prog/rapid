@@ -31,6 +31,7 @@ from .constants import (
     CHROMIUM_SINGLE_PROFILE_ROOTS,
     FIREFOX_PROFILE_ROOT,
     PROVIDER_NAME,
+    profile_folder,
 )
 from .firefox import collect_firefox_profile_rows, extract_firefox_history_and_downloads
 from .profile_records import (
@@ -103,7 +104,7 @@ class WindowsBrowserArtifactsProvider:
     ) -> Iterable[ArtifactRecord]:
         budgets = (cache_budget, storage_budget, storage_guard)
         for browser_name, relative_parts in CHROMIUM_BROWSER_ROOTS:
-            user_data_root = user_root.joinpath(*relative_parts)
+            user_data_root = profile_folder(user_root, relative_parts)
             yield from self._isolated(
                 user_data_root,
                 lambda name=browser_name, path=user_data_root: self._collect_chromium_root(
@@ -111,8 +112,8 @@ class WindowsBrowserArtifactsProvider:
                 ),
             )
         for browser_name, roaming_parts, local_parts in CHROMIUM_SINGLE_PROFILE_ROOTS:
-            profile_dir = user_root.joinpath(*roaming_parts)
-            local_root = user_root.joinpath(*local_parts)
+            profile_dir = profile_folder(user_root, roaming_parts)
+            local_root = profile_folder(user_root, local_parts)
             yield from self._isolated(
                 profile_dir,
                 lambda name=browser_name, path=profile_dir, local=local_root: self._collect_single_profile_root(
@@ -171,9 +172,7 @@ class WindowsBrowserArtifactsProvider:
         )
 
     def _collect_firefox_root(self, user_root: Path) -> Iterable[ArtifactRecord]:
-        firefox_root = user_root.joinpath(*FIREFOX_PROFILE_ROOT)
-        if not firefox_root.is_dir():
-            firefox_root = user_root / "Application Data" / "Mozilla" / "Firefox" / "Profiles"
+        firefox_root = profile_folder(user_root, FIREFOX_PROFILE_ROOT)
         if not firefox_root.is_dir():
             return
         for profile_dir in sorted(firefox_root.iterdir(), key=lambda item: item.name.lower()):
@@ -195,6 +194,9 @@ class WindowsBrowserArtifactsProvider:
         if history_rows or download_rows:
             yield from build_browser_artifacts(
                 provider=self.name,
+                # WHY: the summary is always the history-downloads aggregate, which the timeline skips because
+                # the per-row source records below already carry every visit and download timestamp; typed
+                # browser-history, a profile without downloads put each visit on the timeline twice.
                 artifact_type="browser-history-downloads",
                 user=user_name,
                 browser="firefox",
@@ -229,7 +231,9 @@ class WindowsBrowserArtifactsProvider:
             history_rows, download_rows = extract_chromium_history_and_downloads(
                 history_path, database_copy=database_copy
             )
-            yield from collect_sqlite_deleted_record_rows(provider=self.name, source_path=history_path)
+            yield from collect_sqlite_deleted_record_rows(
+                provider=self.name, source_path=history_path, notes=self.collection_notes
+            )
         if not history_rows and not download_rows:
             # An unreadable or empty History must not hide the rest of
             # the profile: keep the storage-only inventory.

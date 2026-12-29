@@ -31,6 +31,7 @@ from .zip_members import ARCHIVED_SOURCE_SEPARATOR
 
 EVIDENCE_SEPARATOR = " › "
 UNKNOWN_FOLDER = "(삭제 전 위치 기록 없음)"
+UNREADABLE_FOLDER = "(삭제 전 위치 확인 불가, 복구 기록 일부 손상)"
 _DELETED_PREFIX = f"{DELETED_SWEEP_DIR}/"
 _STAGE_DIRS = ("_e01", "_disk_image", "_archive_image", "_virtual_disk")
 _EXTRACT_DIRS = (E01_EXTRACT_DIR_NAME, *E01_LEGACY_EXTRACT_DIR_NAMES)
@@ -91,7 +92,7 @@ class EvidenceDisplay:
         inside = self._inside(container)
         if inside is None:
             return None
-        recovered = inside.startswith(_DELETED_PREFIX)
+        recovered = bool(self.stage) and inside.startswith(_DELETED_PREFIX)
         if recovered:
             leaf, colon, stream = inside.removeprefix(_DELETED_PREFIX).partition(":")
             inside = self._before_deletion(leaf) + colon + stream
@@ -122,7 +123,8 @@ class EvidenceDisplay:
         A copy whose file name is ``<record>-<original name>`` is listed by its name alone, any other one
         as ``[copy, original name]``."""
         folders: dict[str, list[object]] = {}
-        for copy, original in self._recovered.values():
+        recovered, issues = self._recovered
+        for copy, original in recovered.values():
             folder, slash, name = original.rpartition("/")
             folders.setdefault(folder + slash, []).append(copy if copy.partition("-")[2] == name else [copy, name])
         return {
@@ -131,6 +133,7 @@ class EvidenceDisplay:
             "extracted": bool(self.stage),
             "windows": self.windows,
             "recovered": folders,
+            **({"recovery_log_issues": issues} if issues else {}),
         }
 
     @cached_property
@@ -152,15 +155,16 @@ class EvidenceDisplay:
         return text.lstrip("/") if container.startswith("\\") and not container.startswith("\\\\") else None
 
     @cached_property
-    def _recovered(self) -> Mapping[str, tuple[str, str]]:
-        return _recovered_files(self.stage, *_log_times(self.stage)) if self.stage else {}
+    def _recovered(self) -> tuple[Mapping[str, tuple[str, str]], dict[str, list[int]]]:
+        return _recovered_files(self.stage, *_log_times(self.stage)) if self.stage else ({}, {})
 
     def _before_deletion(self, leaf: str) -> str:
-        known = self._recovered.get(normalize_relative_key(leaf))
+        recovered, issues = self._recovered
+        known = recovered.get(normalize_relative_key(leaf))
         if known:
             return known[1]
         number, dash, name = leaf.partition("-")
-        return f"{UNKNOWN_FOLDER}/{name if dash and name and number.isdigit() else leaf}"
+        return f"{UNREADABLE_FOLDER if issues else UNKNOWN_FOLDER}/{name if dash and name and number.isdigit() else leaf}"
 
 
 def _last_name(path: str) -> str:
@@ -176,17 +180,28 @@ def _log_times(stage: str) -> tuple[int, ...]:
 
 
 @lru_cache(maxsize=4)
-def _recovered_files(stage: str, *_revision: int) -> Mapping[str, tuple[str, str]]:
+def _recovered_files(stage: str, *_revision: int) -> tuple[Mapping[str, tuple[str, str]], dict[str, list[int]]]:
     """``(copy name, original path)`` of each extracted deleted file, by the key of its copy name."""
     found: dict[str, tuple[str, str]] = {}
+    issues: dict[str, list[int]] = {}
     for log in _logs(stage):
         if not log.is_file():
             continue
-        with log.open(encoding="utf-8") as lines:
-            for line in lines:
-                row = json.loads(line)
-                copy = str(row.get("output_path") or row.get("listed_path") or "")
-                if copy.startswith(_DELETED_PREFIX) and row.get("source_path"):
+        with log.open("rb") as lines:
+            for number, line in enumerate(lines, 1):
+                try:
+                    row = json.loads(line)
+                except (ValueError, RecursionError):
+                    row = None
+                if not isinstance(row, dict):
+                    issues.setdefault(log.name, []).append(number)
+                    continue
+                copy = row.get("output_path") or row.get("listed_path") or ""
+                source = row.get("source_path")
+                if not isinstance(copy, str) or (source is not None and not isinstance(source, str)):
+                    issues.setdefault(log.name, []).append(number)
+                    continue
+                if copy.startswith(_DELETED_PREFIX) and source:
                     leaf = copy.removeprefix(_DELETED_PREFIX)
-                    found[normalize_relative_key(leaf)] = (leaf, str(row["source_path"]).strip("/"))
-    return found
+                    found[normalize_relative_key(leaf)] = (leaf, source.strip("/"))
+    return found, issues

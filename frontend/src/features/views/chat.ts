@@ -9,12 +9,16 @@
 
 import type { GridRow } from "../../contracts/collection";
 import { shownPath } from "../../state/evidenceView";
+import { utcTicksOf } from "../../utils/time";
 
 export interface ChatMessage {
   row: GridRow;
   conversationId: string;
   conversationLabel: string;
+  /** WHY: account and database the conversation belongs to: one id in two evidence stores is two conversations. */
   store: string;
+  /** WHY: messenger account shown beside a repeated label ("" when the evidence store names it). */
+  account: string;
   service: string;
   sender: string;
   recipient: string;
@@ -123,6 +127,19 @@ function isOutgoing(sources: Rec[]): boolean {
   return false;
 }
 
+/**
+ * WHY: a desktop messenger numbers its conversations per account, so 5 in two accounts (or in two
+ * services) of one Windows user is two rooms. Without the account an evidence database stands for it; the
+ * LevelDB and cache stores of one service carry ids of the service, and share its conversations.
+ */
+function messengerAccount(details: Rec): { key: string[]; shown: string } {
+  const app = text(details.app_id);
+  if (!app) return { key: [], shown: "" };
+  const owner = text(details.account_owner);
+  const database = !owner && text(details.source_format) === "sqlite" ? text(details.store_path) : "";
+  return { key: [app, owner || database], shown: owner || (database ? shownPath(database) : "") };
+}
+
 export function chatMessageFromRow(row: GridRow): ChatMessage {
   const details = isRec(row.fields.details) ? row.fields.details : {};
   const raw = isRec(details.raw) ? details.raw : {};
@@ -144,11 +161,13 @@ export function chatMessageFromRow(row: GridRow): ChatMessage {
   const database = (row.artifactType ?? "").toLowerCase().startsWith("kakaotalk-")
     ? text(details.source_path) || row.sourcePath || ""
     : "";
+  const account = messengerAccount(details);
   return {
     row,
     conversationId,
     conversationLabel: isUnresolvedId(label) ? `${label} ${UNRESOLVED_NAME_HINT}` : label,
-    store: [text(details.user), database].filter(Boolean).join("\n"),
+    store: [text(details.user), database, ...account.key].filter(Boolean).join("\n"),
+    account: account.shown,
     service: serviceOf(details, row),
     sender: firstText(sources, ["sender", "sender_name", "from", "author", "user_name", "remotejid"]),
     recipient: firstText(sources, ["recipient", "to", "receiver"]),
@@ -161,15 +180,18 @@ export function chatMessageFromRow(row: GridRow): ChatMessage {
   };
 }
 
-function timeValue(value: string | null): number | null {
+function timeValue(value: string | null): bigint | null {
   if (!value) return null;
+  const precise = utcTicksOf(value);
+  if (precise?.offset) return precise.ticks;
   const ms = Date.parse(value);
-  return Number.isNaN(ms) ? null : ms;
+  return Number.isNaN(ms) ? null : (BigInt(ms) + 11_644_473_600_000n) * 10_000n;
 }
 
-function accountOf(store: string): string {
+function accountOf({ store, account, service }: ChatMessage): string {
   const user = store.match(/[\\/]Users[\\/]([^\\/\n]+)[\\/](?:AppData|Library)[\\/]/i)?.[1] ?? "";
   const folder = store.match(/[\\/]users[\\/]([0-9a-f]{40}[^\\/\n]*)/i)?.[1] ?? "";
+  if (account) return [service, account].filter(Boolean).join(" · ");
   return (
     [user, folder].filter(Boolean).join(" · ") ||
     store
@@ -180,9 +202,9 @@ function accountOf(store: string): string {
 }
 
 /**
- * Group message rows into conversations. Messages are in time order (rows
- * without a time keep their source order after the timed ones of the same
- * position); conversations are newest-first, then by label.
+ * WHY: messages sort timed first by timestamp, then untimed ones in source order, because a
+ * comparator mixing time and source position is not transitive and leaves timed messages out of
+ * order. Group message rows into conversations; conversations are newest-first, then by label.
  */
 export function groupConversations(rows: readonly GridRow[]): Conversation[] {
   const map = new Map<string, Conversation>();
@@ -209,13 +231,14 @@ export function groupConversations(rows: readonly GridRow[]): Conversation[] {
   const labelCounts = new Map<string, number>();
   for (const { label } of conversations) labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
   for (const conversation of conversations) {
-    const store = conversation.messages[0]?.store;
-    if (store && (labelCounts.get(conversation.label) ?? 0) > 1) {
-      conversation.label = `${conversation.label}: ${accountOf(store)}`;
+    const first = conversation.messages[0];
+    if (first?.store && (labelCounts.get(conversation.label) ?? 0) > 1) {
+      conversation.label = `${conversation.label}: ${accountOf(first)}`;
     }
     const indexed = conversation.messages.map((m, i) => ({ m, i, t: timeValue(m.timestamp) }));
     indexed.sort((a, b) => {
-      if (a.t !== null && b.t !== null && a.t !== b.t) return a.t - b.t;
+      if ((a.t === null) !== (b.t === null)) return a.t === null ? 1 : -1;
+      if (a.t !== null && b.t !== null && a.t !== b.t) return a.t < b.t ? -1 : 1;
       return a.i - b.i;
     });
     conversation.messages = indexed.map((x) => x.m);
@@ -228,10 +251,21 @@ export function groupConversations(rows: readonly GridRow[]): Conversation[] {
     const timed = indexed.filter((x) => x.t !== null);
     conversation.lastTimestamp = timed.length ? (timed[timed.length - 1]?.m.timestamp ?? null) : null;
   }
+  const usersOf = new Map<string, Set<string>>();
+  const named = conversations.map((conversation) => {
+    const details = conversation.messages[0]?.row.fields.details;
+    const user = isRec(details) ? text(details.user) : "";
+    const users = usersOf.get(conversation.label) ?? new Set();
+    usersOf.set(conversation.label, users.add(user));
+    return { conversation, user, users };
+  });
+  for (const { conversation, user, users } of named) {
+    if (user && users.size > 1) conversation.label += ` · ${user}`;
+  }
   return conversations.sort((a, b) => {
-    const ta = timeValue(a.lastTimestamp) ?? -1;
-    const tb = timeValue(b.lastTimestamp) ?? -1;
-    return tb - ta || a.label.localeCompare(b.label);
+    const ta = timeValue(a.lastTimestamp) ?? -1n;
+    const tb = timeValue(b.lastTimestamp) ?? -1n;
+    return ta === tb ? a.label.localeCompare(b.label) : ta < tb ? 1 : -1;
   });
 }
 

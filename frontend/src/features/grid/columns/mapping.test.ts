@@ -179,6 +179,12 @@ describe("API row -> GridRow mapping", () => {
     expect(row.fields.count).toBe(4);
   });
 
+  it("indicators: a filtered page row keeps its record_index locator, not its page position", () => {
+    const row = map("indicators", { type: "domain", value: "evil.com", record_index: 523 }, 0);
+    expect(row.rowKey).toBe("indicators:/indicators/523");
+    expect(map("indicators", { value: "x", record_index: -1 }, 3).rowKey).toBe("indicators:/indicators/3");
+  });
+
   it("artifacts: /artifacts/{kind-local index} with kind; hoisted details and record hash used", () => {
     const row = map(
       "artifacts",

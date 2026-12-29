@@ -198,5 +198,13 @@
   "folder-modified": "폴더 수정",
   "call-start": "통화 시작",
   "photo-taken": "사진 촬영",
-  "photo-synced": "사진 동기화"
+  "photo-synced": "사진 동기화",
+  "process-ended": "프로세스 종료",
+  "mailbox-item-created": "사서함 항목 생성",
+  "recorded": "기록",
+  "delivered": "배달",
+  "scheduled": "일정 시작",
+  "scheduled-end": "일정 종료",
+  "transaction": "거래",
+  "local-modified": "로컬 수정"
 }

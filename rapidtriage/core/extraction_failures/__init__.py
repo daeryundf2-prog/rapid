@@ -84,6 +84,7 @@ from .recovery import (
 from .sidecars import (
     SidecarFile,
     extraction_stage_for_root,
+    has_unrestored_times,
     is_extracted_copy,
     iso_to_epoch,
     iter_extraction_sidecar_files,
@@ -157,6 +158,7 @@ __all__ = [
     "fat_entry_times",
     "gap_recovery_enabled",
     "gap_recovery_workers",
+    "has_unrestored_times",
     "has_wall_clock",
     "incomplete_copy_summary",
     "is_extracted_copy",

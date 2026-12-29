@@ -159,6 +159,11 @@ export const OS_DOMAIN: DomainDef = {
       target: a("macos-system", ["macos-login-item"]),
     },
     {
+      id: "os-macos-cron",
+      label: "macOS 예약 작업(cron)",
+      target: a("macos-system", ["macos-cron-entry"]),
+    },
+    {
       id: "os-macos-install-history",
       label: "macOS 설치 이력",
       target: a("macos-system", ["macos-install-history"]),

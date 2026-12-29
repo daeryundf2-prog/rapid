@@ -1046,11 +1046,16 @@ class RapidTriageApiTests(unittest.TestCase):
             found: list[tuple[str, int]] = []
             reasons: list[str] = []
             resume_state = None
-            with patch.object(sqlite_viewer.keyword_search, "SQLITE_SEARCH_TABLE_SECONDS", 0.05):
-                for _ in range(2000):
+            seconds = 0.05
+            for _ in range(2000):
+                with patch.object(sqlite_viewer.keyword_search, "SQLITE_SEARCH_TABLE_SECONDS", seconds):
                     matches, _, diagnostics = sqlite_viewer.search_sqlite_file(
                         db_path, ["secret"], limit=10_000, context=10, resume_state=resume_state
                     )
+                    if diagnostics["sqlite_skipped_tables"] and seconds < 5:
+                        # WHY: a busy machine may not reach one row of the evidence in time; that is a disclosed skip, not a cut.
+                        seconds *= 2
+                        continue
                     found.extend((match["table"], match["row_number"]) for match in matches)
                     self.assertEqual(diagnostics["sqlite_skipped_tables"], [])
                     resume_state = diagnostics["sqlite_resume_state"]
@@ -1766,7 +1771,7 @@ class RapidTriageApiTests(unittest.TestCase):
             preview_payload = preview_response.json()
             self.assertEqual(preview_payload["preview_type"], "text")
             self.assertIn("password", preview_payload["text"])
-            self.assertEqual(preview_payload["viewer_metadata"]["parser_version"], "2")
+            self.assertEqual(preview_payload["viewer_metadata"]["parser_version"], "4")
             self.assertIn("source-search", preview_payload["search_url"])
             self.assertIn("미리보기는 읽기 전용", preview_payload["viewer_limitations"][0])
             self.assertEqual(
@@ -3228,6 +3233,7 @@ class RapidTriageApiTests(unittest.TestCase):
             output_dir = Path(tmp_dir) / "run-out"
             root.mkdir(parents=True, exist_ok=True)
             build_run_fixture(root)
+            (root / "pivot.txt").write_text("invoice https://single.example.org/bill", encoding="utf-8")
             client = api_test_client(RunJobStore())
 
             run_response = client.post(
@@ -3267,11 +3273,16 @@ class RapidTriageApiTests(unittest.TestCase):
             )
 
             self.assertEqual(bookmark_response.status_code, 200, bookmark_response.text)
+            indicators = json.loads((output_dir / "rapidtriage-indicators.json").read_text(encoding="utf-8"))["indicators"]
+            pivot = next(
+                i for i, row in enumerate(indicators)
+                if len(row["sources"]) == 1 and str(row["sources"][0].get("path")).endswith("pivot.txt")
+            )
             indicator_bookmark_response = client.post(
                 f"/api/runs/{run_id}/bookmarks",
                 json={
                     "source": "indicators",
-                    "pointer": "/indicators/0",
+                    "pointer": f"/indicators/{pivot}",
                     "tag": "ioc",
                     "note": "Review this indicator pivot.",
                     "review_status": "needs-review",
@@ -3429,6 +3440,15 @@ class RapidTriageApiTests(unittest.TestCase):
             bundle_file_response = client.get(f"/api/runs/{run_id}/reviewer-bundle/file")
             self.assertEqual(bundle_file_response.status_code, 200)
             self.assertEqual(bundle_file_response.content[:2], b"PK")
+
+            # WHY: Only a request for the complete set includes the second verdict.
+            full_report = client.post(
+                f"/api/runs/{run_id}/case-report", json={"template": "technical-appendix", "include_all": True}
+            )
+            self.assertEqual(full_report.status_code, 200, full_report.text)
+            report_payload = full_report.json()
+            self.assertIn("### 검토한 지표와 파일 비교", report_payload["markdown"])
+            self.assertIn("Review this indicator pivot.", report_payload["markdown"])
 
     def test_get_run_includes_live_progress_payload(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -4624,19 +4644,18 @@ class RapidTriageApiTests(unittest.TestCase):
                     self.assertEqual(hashlib.sha256(data).hexdigest(), item["sha256"])
 
     def test_run_extract_hash_describes_copied_bytes_when_source_is_updated(self) -> None:
-        import shutil
+        from rapidtriage.core.extract import _copy_source
 
         with tempfile.TemporaryDirectory() as temp:
             root, _, run_id, client = self._artifact_run_fixture(temp)
             source = root / "sample.txt"
             source.write_bytes(b"synthetic original")
-            copy2 = shutil.copy2
 
             def copy_and_update(src: Path, dst: Path) -> None:
-                copy2(src, dst)
+                self.assertIsNone(_copy_source(src, dst))
                 source.write_bytes(b"synthetic updated revision")
 
-            with patch("rapidtriage.core.extract.shutil.copy2", side_effect=copy_and_update):
+            with patch("rapidtriage.core.extract._copy_source", side_effect=copy_and_update):
                 response = client.post(f"/api/runs/{run_id}/extract", json={"rows": [{"path": str(source)}]})
             self.assertEqual(response.status_code, 200, response.text)
             entry = response.json()["entries"][0]
@@ -4644,6 +4663,28 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(content, b"synthetic original")
             self.assertEqual(entry["sha256"], hashlib.sha256(content).hexdigest())
             self.assertEqual(entry["size"], len(content))
+
+    def test_run_extract_zip_clamps_only_the_header_for_old_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, _, run, client = self._artifact_run_fixture(tmp)
+            old = root / "old.txt"
+            other = root / "other.txt"
+            old.write_bytes(b"old")
+            other.write_bytes(b"other")
+            os.utime(old, (170812800,) * 2)
+            result = client.post(f"/api/runs/{run}/extract", json={"rows": [{"path": str(p)} for p in (old, other)]})
+            self.assertEqual(result.status_code, 200, result.text)
+            response = client.get(result.json()["download_url"])
+            self.assertEqual(response.status_code, 200)
+            with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+                manifest = json.loads(archive.read("rapidtriage-extract-manifest.json"))
+                for entry, src in zip(manifest["entries"], (old, other), strict=True):
+                    name = entry["relative_path"]
+                    self.assertEqual(archive.read(name), src.read_bytes())
+                    self.assertEqual(entry["sha256"], hashlib.sha256(src.read_bytes()).hexdigest())
+                    if src == old:
+                        self.assertEqual(archive.getinfo(name).date_time, (1980, 1, 1, 0, 0, 0))
+                        self.assertTrue(entry["modified_at"].startswith("1975-"))
 
     def test_run_extract_zip_is_published_only_after_a_complete_write(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

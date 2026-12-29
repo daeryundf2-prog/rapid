@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import hashlib
 import re
@@ -126,3 +127,29 @@ def iso(moment: dt.datetime) -> str:
 def safe_folder(parts: Sequence[str]) -> str:
     """Export folder path; ``.`` / ``..`` segments (a PST folder can be named so) are neutralised."""
     return "/".join("\uff0e" * len(part) if part and set(part) == {"."} else part for part in parts)
+
+
+# WHY: [MS-OXOMSG] 2.2.1.3 - PidTagConversationIndex is a 22-byte header block (reserved byte, FILETIME, GUID) shared by
+# every message of one conversation, then a 5-byte child block per reply; only the header groups a thread.
+CONVERSATION_HEADER_BYTES = 22
+CONVERSATION_INDEX_MAX_BYTES = 1024
+
+
+def conversation_fields(index: bytes) -> dict[str, str]:
+    """``thread_id``: the shared header block of a conversation index, hex; ``conversation_index``: the whole index, hex."""
+    return {
+        "thread_id": index[:CONVERSATION_HEADER_BYTES].hex(),
+        "conversation_index": index[:CONVERSATION_INDEX_MAX_BYTES].hex(),
+    }
+
+
+def thread_index_fields(header: str) -> dict[str, str]:
+    """The same fields from a ``Thread-Index`` header (the index in base64); text that is no index is kept as it is."""
+    text = "".join(header.split())
+    try:
+        index = base64.b64decode(text, validate=True)
+    except ValueError:  # WHY: binascii.Error, raised for a bad base64 encoding, is a ValueError
+        index = b""
+    if len(index) >= CONVERSATION_HEADER_BYTES:
+        return conversation_fields(index)
+    return {"thread_id": text[:200], "conversation_index": text[:200]}

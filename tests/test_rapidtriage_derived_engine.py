@@ -57,6 +57,7 @@ NO_IDENTIFIER_FAMILIES = frozenset(
         "timezone",  # one registry value
         "web-upload-candidate",  # restates its source row (r2 console fix m3)
         "messenger-error",  # store read failures (r2 console fix m2)
+        "messenger-unlinked",  # WHY: artifact rows whose values are kept raw, without a reading of them
         "email-client-error",  # mail client store read failures (r5 L1)
         "ntfs-logfile-transaction",  # LSN / op codes; file names are bare candidates, not paths (R3 §3.3)
         "logon-banner",  # caption/text of a legal notice (R5 L2)
@@ -181,7 +182,8 @@ class CatalogSemanticTests(unittest.TestCase):
         # + R5 L2 (15: startup, banner, Office x2, SSH x5, VM, wallet, AV, wallpaper, credential stores, NTFS volume)
         # + R6 S2 lane A (1: av-product-presence)
         # + 메모리 분석 행·페이지파일을 크래시 덤프에서 떼어낸 것 (3: memory-row, disk-memory-file, kakaotalk-memory).
-        self.assertEqual(len(catalog.families), 180)
+        # WHY: the artifact rows messenger-unlinked and macos-cron have a family each, on top of the sum above.
+        self.assertEqual(len(catalog.families), 182)
         # + 백엔드는 파싱하는데 계열이 없던 브라우저 유형 (4: profile-account, session-tab,
         #   omnibox-shortcut, top-site).
         # + hosts 파일 항목 (1: hosts-entry).
@@ -292,6 +294,7 @@ class R2ConsoleCatalogTests(unittest.TestCase):
     def test_messenger_error_family_and_attachment_tags(self) -> None:
         self.assertEqual(self.catalog.family_for("chat-parse-error"), "messenger-error")
         self.assertEqual(self.catalog.family_for("chat-app-inventory"), "messenger-app")
+        self.assertEqual(self.catalog.family_for("chat-unlinked-row"), "messenger-unlinked")
         self.assertEqual(self.core_labels("messenger-error")[:3], ["앱", "사유", "앱 폴더"])
         attachment = self.column("messenger", "attachments")
         self.assertEqual((attachment["semantic"], attachment["aliases"][0]), ("attachment", "attachment_name"))

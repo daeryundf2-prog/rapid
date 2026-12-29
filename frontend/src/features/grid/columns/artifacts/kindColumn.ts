@@ -12,7 +12,7 @@ import {
   isRecord,
   TIME_MIN_WIDTH,
 } from "../common";
-import { withFileTime } from "../fileTimes";
+import { fileTimeKey, withFileTime } from "../fileTimes";
 
 /** An ISO 8601 date-time as the parsers write it ("2026-10-13T01:51:39.506937+00:00"). */
 const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/;
@@ -137,8 +137,12 @@ export function kindColumn(def: KindColumnDef): ColumnSpec {
       ? { tooltip: (row) => (def.tooltip as (d: Record<string, unknown>) => string)(detailsOf(row)) }
       : {}),
   };
-  if (!def.fileTime) return column;
-  return withFileTime(column, (row) => def.keys.find((key) => detailsOf(row)[key]) ?? null);
+  if (!def.fileTime && !def.time) return column;
+  return withFileTime(column, (row) => {
+    const details = detailsOf(row);
+    const key = def.keys.find((name) => details[name]);
+    return key ? fileTimeKey(details, key, def.fileTime) : null;
+  });
 }
 
 export const firstOfList = (key: string) => (details: Record<string, unknown>) => {

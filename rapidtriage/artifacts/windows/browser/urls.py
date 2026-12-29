@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from urllib.parse import parse_qs, unquote_plus, urlparse
+from urllib.parse import parse_qs, urlparse
 
 from ..._shared import carried_numbers
 from .constants import (
@@ -16,7 +16,6 @@ from .constants import (
     M365_COPILOT_CHAT_HOST,
     M365_COPILOT_CHAT_PATH,
     QUERY_HINT_KEYS,
-    SEARCH_HOST_HINTS,
     SEARCH_PAGES,
     SOCIAL_HOST_HINTS,
 )
@@ -111,13 +110,17 @@ def detect_ai_service(url: str, title: str = "") -> str:
         if domain == "notion.so" and "ai" not in lowered:
             continue
         return service
-    if "chatgpt" in lowered:
+    # WHY: for a browser address the service name must be in its host or path: a page title or search
+    # query ("Claude Monet - Wikipedia", ?q=copilot) is no evidence of AI use. Free text from export
+    # and storage artifacts has no host and is read whole.
+    named = f"{host} {parsed.path}".lower() if host else url.lower()
+    if "chatgpt" in named:
         return "ChatGPT"
-    if "claude" in lowered:
+    if "claude" in named:
         return "Claude"
-    if "perplexity" in lowered:
+    if "perplexity" in named:
         return "Perplexity"
-    if "copilot" in lowered or "bing chat" in lowered:
+    if "copilot" in named or "bing chat" in named:
         return "Microsoft Copilot"
     return ""
 
@@ -127,14 +130,14 @@ def classify_url(parsed, title: str, ai_service: str) -> str:
     lowered = f"{host} {parsed.path} {parsed.query} {title}".lower()
     if ai_service:
         return "ai"
-    if any(token in host for token in SEARCH_HOST_HINTS):
-        return "search"
     if any(host_matches(host, token) for token in EMAIL_HOST_HINTS):
         return "email"
     if any(host_matches(host, token) for token in SOCIAL_HOST_HINTS):
         return "social"
     if any(host_matches(host, token) for token in CLOUD_HOST_HINTS):
         return "cloud"
+    if _search_query_field(parsed):
+        return "search"
     if any(token in lowered for token in ("download", ".zip", ".exe", ".dmg", ".pkg", ".msi")):
         return "download"
     return "web"
@@ -146,7 +149,9 @@ def extract_query_hint(url: str) -> str:
         values = query.get(key)
         if not values:
             continue
-        value = unquote_plus(str(values[0])).strip()
+        # WHY: parse_qs already decoded %xx and "+" of the URL format; a second decode turns a typed
+        # "c++" into "c  " and "%41" into "A", a search the user never made.
+        value = str(values[0]).strip()
         if value:
             return value[:240]
     return ""
@@ -165,16 +170,33 @@ def _query_fields(text: str) -> dict[str, list[str]]:
         return parse_qs(text, encoding="cp949", errors="replace")
 
 
+def _search_query_field(parts) -> str:
+    """The query field with the search words when ``parts`` is a page of a web search engine, else empty."""
+    host, folder = normalize_host(parts.netloc), parts.path.strip("/").partition("/")[0].lower()
+    return next((name for hosts, folders, name in SEARCH_PAGES if folder in folders and hosts.fullmatch(host)), "")
+
+
 def search_term(url: str) -> str:
     """What was searched for at a search engine, by the address of its result page; empty for any other address."""
+    return search_query(url)[1]
+
+
+def search_query(url: str) -> tuple[str, str]:
+    """``(query field, search words)`` of the result page of a search engine; two empty texts for any other address."""
     parts = safe_parse_url(url)
-    host, folder = normalize_host(parts.netloc), parts.path.strip("/").partition("/")[0].lower()
-    key = next((name for hosts, folders, name in SEARCH_PAGES if folder in folders and hosts.fullmatch(host)), "")
+    key = _search_query_field(parts)
     if not key:
-        return ""
+        return "", ""
     # WHY: format: a page that changes its search in place keeps the first one in the query and puts the last behind "#".
     terms = (" ".join(_query_fields(text).get(key, [""])[-1].split()) for text in (parts.fragment, parts.query))
-    return next(filter(None, terms), "")[:240]
+    term = next(filter(None, terms), "")[:240]
+    return (key, term) if term else ("", "")
+
+
+def is_search_engine_host(host: str) -> bool:
+    """True for a host of a web search engine whose result pages :func:`search_query` reads."""
+    host = normalize_host(host)
+    return any(hosts.fullmatch(host) for hosts, _folders, _field in SEARCH_PAGES)
 
 
 def ai_usage_confidence(service: str, url: str, title: str, query_hint: str) -> float:
@@ -194,7 +216,11 @@ def safe_parse_url(url: str):
 
 
 def normalize_host(host: str) -> str:
-    return host.lower().split("@")[-1].split(":")[0].strip(".")
+    host = host.lower().split("@")[-1]
+    # WHY: URL format: an IPv6 address is written in brackets because it holds colons itself.
+    if host.startswith("["):
+        return host[1:].partition("]")[0]
+    return host.split(":")[0].strip(".")
 
 
 def host_matches(host: str, domain: str) -> bool:

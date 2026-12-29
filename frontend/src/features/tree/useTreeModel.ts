@@ -91,7 +91,7 @@ export function useTreeData(runId: string | null) {
   };
   return {
     live,
-    analyses: analyses.unavailable || analyses.loading ? undefined : analyses.analyses,
+    analyses: analyses.error || analyses.loading ? undefined : analyses.analyses,
     summary: summary.data,
     tree: tree.data,
     review: review.data,

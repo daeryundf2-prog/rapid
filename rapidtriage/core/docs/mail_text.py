@@ -2,19 +2,28 @@
 
 from __future__ import annotations
 
-import email
 import html
+import io
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from email.message import EmailMessage
 from pathlib import Path
 
+from ...artifacts._markup import strip_html_tags
+from ...artifacts._mbox import MboxReader
 from .. import collection_index
 from ..doc_text import decode_text_bytes, read_document_bytes
-from ..mail_decoding import MAIL_POLICY, part_content, unknown_charset
+from ..html_tags import TAG_REST
+from ..mail_decoding import (
+    is_enclosed_message,
+    parse_mail,
+    part_content,
+    unknown_charset,
+)
 from ..pst.mailbox import MAIL_KINDS
 from ..text_runs import ascii_runs, utf16le_runs
-from ..textnorm import locate_normalized
+from ..textnorm import locate_normalized, normalize_nfc
+from .redaction import redact_document_text
 
 BOUNDED_MAIL_CONTAINER_SCAN_LIMIT = 2 * 1024 * 1024
 UNTITLED_MAIL = "제목 없는 메일"
@@ -36,7 +45,7 @@ def attachment_at(text: str, position: int, names: Sequence[str]) -> str:
         start = -1
         while headings and start < 0:
             heading, at = headings.pop()
-            start = at if heading == name else -1
+            start = at if normalize_nfc(heading) == normalize_nfc(name) else -1
         if 0 <= start <= position:
             return name
     return ""
@@ -66,14 +75,11 @@ def iter_mail_messages(path: Path, kind: str) -> Iterator[EmailMessage]:
     """The message of an ``eml`` or every message of an ``mbox`` file."""
     data = read_document_bytes(path)
     if kind == "eml":
-        yield email.message_from_bytes(data, policy=MAIL_POLICY)
+        yield parse_mail(data)[0]
         return
-    for chunk in re.split(rb"\n(?=From [^\n]+\n)", data):
-        if chunk.startswith(b"From "):
-            chunk = chunk.split(b"\n", 1)[1] if b"\n" in chunk else b""
-        if not chunk.strip():
-            continue
-        yield email.message_from_bytes(chunk, policy=MAIL_POLICY)
+    # WHY: The document has passed the input limit. A hit may occur in the final byte of a message.
+    for record in MboxReader(io.BytesIO(data), message_limit=None, max_bytes=len(data)):
+        yield parse_mail(record.raw)[0]
 
 
 def _extract_bounded_container_text(path: Path, *, scan_limit: int = BOUNDED_MAIL_CONTAINER_SCAN_LIMIT) -> str:
@@ -87,26 +93,28 @@ def _read_prefix(path: Path, limit: int) -> bytes:
         return handle.read(limit)
 
 
-def email_message_to_text(message: EmailMessage) -> str:
+def message_parts(message: EmailMessage) -> Iterator[EmailMessage]:
+    """Walk one message only. Enclosed messages own their descendants."""
+    pending = [message]
+    while pending:
+        part = pending.pop()
+        yield part
+        if part.is_multipart() and (part is message or not is_enclosed_message(part)):
+            pending.extend(reversed(list(part.iter_parts())))
+
+
+def email_message_to_text(message: EmailMessage, attachments: Collection[EmailMessage]) -> str:
     header_names = ("From", "To", "Cc", "Bcc", "Subject", "Date", "Message-ID", "In-Reply-To")
     sections: list[str] = []
     for name in header_names:
         value = message.get(name)
         if value:
             sections.append(f"{name}: {value}")
-    body_parts: list[str] = []
-    if message.is_multipart():
-        for part in message.walk():
-            if part.get_content_maintype() == "multipart":
-                continue
+    for part in message_parts(message):
+        if part not in attachments:
             body = _email_part_to_text(part)
             if body:
-                body_parts.append(body)
-    else:
-        body = _email_part_to_text(message)
-        if body:
-            body_parts.append(body)
-    sections.extend(body_parts)
+                sections.append(body)
     return "\n".join(sections)
 
 
@@ -122,8 +130,10 @@ def _email_part_to_text(part: EmailMessage) -> str:
     if not isinstance(content, str):
         return ""
     if content_type == "text/html":
-        return _strip_markup(content)
-    return content.strip()
+        content = _strip_markup(content, html_inline=True)
+    name = part.get_filename()
+    # WHY: evidence mail attaches WinSCP.ini as text/plain; its saved-password rule keys on the attached file's name.
+    return redact_document_text(Path(name), content).strip() if name else content.strip()
 
 
 def _extract_ascii_strings(blob: bytes, *, min_chars: int = 5) -> list[str]:
@@ -164,10 +174,15 @@ def _without_elements(text: str, opening: re.Pattern[str], closing: re.Pattern[s
     return "".join((*kept, text[position:]))
 
 
-def _strip_markup(text: str) -> str:
+# WHY: the HTML specification (13.2.5.6, tag open state) starts a tag only at a letter, "/", "!" or "?"; any other "<" is text.
+_TAG = re.compile(r"<(?=[A-Za-z/!?])" + TAG_REST)
+
+
+def _strip_markup(text: str, *, html_inline: bool = False) -> str:
+    if html_inline:
+        return " ".join(strip_html_tags(text).split())
     text = _without_elements(text, *_SCRIPT)
     text = _without_elements(text, *_STYLE)
-    # WHY: the HTML specification (13.2.5.6, tag open state) starts a tag only at a letter, "/", "!" or "?"; any other "<" is text.
     last = text.rfind(">") + 1
-    text = re.sub(r"<(?=[A-Za-z/!?])[^>]+>", " ", text[:last]) + text[last:]
+    text = _TAG.sub(" ", text[:last]) + text[last:]
     return re.sub(r"\s+", " ", html.unescape(text)).strip()

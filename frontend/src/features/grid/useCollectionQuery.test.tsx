@@ -6,6 +6,7 @@ import { collectionQueryKey } from "./collectionQueryKey";
 import { optimisticPatch } from "./reviewActions";
 import { reviewMapKey } from "./reviewMap";
 import {
+  crossKindOf,
   filesHandler,
   installFetch,
   jsonResponse,
@@ -68,6 +69,18 @@ describe("useCollectionQuery paging", () => {
     act(() => result.current.ensureRange(290, 5000));
     await waitFor(() => expect(result.current.pagesLoaded).toBe(2));
     expect(calls.length).toBe(2);
+  });
+
+  it("loadMore after a jump to the end fills the lowest page not loaded yet", async () => {
+    installFetch({ "/files": filesHandler(2000) });
+    const { wrapper } = queryWrapper();
+    const { result } = renderHook(() => useCollectionQuery(filesQuery, { runId: "run-1" }), { wrapper });
+    await waitFor(() => expect(result.current.total).toBe(2000));
+    act(() => result.current.ensureRange(1990, 1990));
+    await waitFor(() => expect(result.current.getRow(1990)?.rowKey).toBe("files:/candidates/1990"));
+    expect(result.current.canLoadMore).toBe(true);
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.getRow(250)?.rowKey).toBe("files:/candidates/250"));
   });
 
   it("uses stable keys: re-render does not refetch", async () => {
@@ -223,19 +236,23 @@ describe("useCollectionQuery paging", () => {
         const offset = Number(url.searchParams.get("offset") ?? 0);
         const limit = Number(url.searchParams.get("limit"));
         const wanted = url.searchParams.getAll("kind");
-        const artifacts: Record<string, unknown> = {};
+        const artifacts: Parameters<typeof crossKindOf>[0] = {};
         for (const [kind, n] of Object.entries(counts)) {
           if (wanted.length > 0 && !wanted.includes(kind)) continue;
-          artifacts[kind] = {
+          const page = {
             total: n,
             artifacts: Array.from({ length: Math.max(0, Math.min(limit, n - offset)) }, (_, i) => ({
+              record_index: offset + i,
               artifact_type: kind,
               path: `C:/${kind}`,
               details: { name: `${kind}-${offset + i}` },
             })),
           };
+          artifacts[kind] = page;
         }
-        return jsonResponse({ artifacts });
+        // WHY: the server pages a path filter over several kinds as one listing (routes_runs/artifacts.py).
+        const filtered = url.searchParams.has("path_contains");
+        return jsonResponse({ artifacts, ...(filtered ? { cross_kind: crossKindOf(artifacts) } : {}) });
       },
     });
     const { wrapper } = queryWrapper();
@@ -573,4 +590,30 @@ describe("useCollectionQuery optimistic overlay lifecycle", () => {
     expect(result.current.getRow(0)?.reviewStatus).toBeNull();
     expect(result.current.getRow(0)?.tags).toContain("긴급");
   });
+});
+
+it("keeps the last readable row reachable after a short, damaged artifact window", async () => {
+  installFetch({
+    "/artifacts": (url) => {
+      const next = url.searchParams.get("offset") === String(PAGE_SIZE);
+      return jsonResponse({
+        artifacts: {
+          browser: {
+            record_count: PAGE_SIZE + 1,
+            artifacts: [{ record_index: next ? PAGE_SIZE : 0, artifact_type: "browser-history", path: "x" }],
+            pagination: { unreadable_rows: next ? 0 : PAGE_SIZE - 1 },
+          },
+          email: { records_status: "missing-output" },
+        },
+      });
+    },
+  });
+  const { wrapper } = queryWrapper();
+  const query: CollectionQuery = { ref: { id: "artifacts" }, offset: 0, limit: PAGE_SIZE };
+  const { result } = renderHook(() => useCollectionQuery(query, { runId: "mixed-damage" }), { wrapper });
+  await waitFor(() => expect(result.current.canLoadMore).toBe(true));
+  act(() => result.current.loadMore());
+  await waitFor(() => expect(result.current.loadedCount).toBe(2));
+  expect(result.current.result.exact).toBe(false);
+  expect(result.current.getRow(1)?.ref.locator).toBe(`/artifacts/${PAGE_SIZE}`);
 });

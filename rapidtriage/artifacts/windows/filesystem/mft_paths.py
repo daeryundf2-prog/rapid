@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from ....core.ntfs_volume import previous_mft_sequence
 from ..._shared import mapping_field
 from .values import count_values, mapping_items
 
@@ -12,7 +13,7 @@ def same_mft_generation(referenced: int, sequence: int, in_use: object) -> bool:
     """Whether a file reference with sequence number ``referenced`` names the file whose record has ``sequence``."""
     # WHY: Record format: the sequence number is incremented when a record is freed, so a free record is one ahead of
     # the references to the file it last held.
-    return sequence == referenced or (in_use is False and sequence == referenced + 1)
+    return sequence == referenced or (in_use is False and referenced == previous_mft_sequence(sequence))
 
 
 def build_mft_bounded_path_cache(records: Sequence[Mapping[str, object]]) -> dict[int, dict[str, object]]:
@@ -34,7 +35,7 @@ def build_mft_bounded_path_cache(records: Sequence[Mapping[str, object]]) -> dic
         if record_number < 0:
             continue
         sequence = int(record.get("sequence_number") or 0)
-        generation = sequence - 1 if record.get("in_use") is False else sequence
+        generation = previous_mft_sequence(sequence) if record.get("in_use") is False else sequence
         moved = extension_names.get(generation << 48 | record_number) or []
         file_name_entry = mft_preferred_file_name_entry({"file_name_entries": [*mapping_items(record, "file_name_entries"), *moved]})
         parent_reference = mapping_field(file_name_entry, "parent_reference")
@@ -46,13 +47,16 @@ def build_mft_bounded_path_cache(records: Sequence[Mapping[str, object]]) -> dic
             "parent_record_number": parent_reference.get("record_number", ""),
             "parent_sequence_number": parent_reference.get("sequence_number", ""),
             "namespace": str(file_name_entry.get("namespace") or ""),
-            "directory": bool(record.get("directory")),
+            "directory": record.get("directory"),
             "in_use": bool(record.get("in_use")),
+            "file_name_entry": file_name_entry,
         }
 
     cache: dict[int, dict[str, object]] = {}
     for record_number in sorted(nodes):
         cache[record_number] = resolve_mft_bounded_path(record_number, nodes)
+        # WHY: a file with hard links has one parent per name, so the row names the NTFS $FILE_NAME its path was built from.
+        cache[record_number]["file_name_entry"] = nodes[record_number]["file_name_entry"]
     return cache
 
 
@@ -101,6 +105,8 @@ def mft_preferred_file_name_entry(record: Mapping[str, object]) -> dict[str, obj
     entries = mapping_items(record, "file_name_entries")
     if not entries:
         return {}
+    # WHY: a name whose bytes could not be decoded names no file; it is taken only for its parent when there is no other.
+    entries = [entry for entry in entries if entry.get("file_name")] or entries
     namespace_rank = {"WIN32": 0, "WIN32_AND_DOS": 1, "POSIX": 2, "DOS": 3}
     return dict(
         sorted(
@@ -137,7 +143,11 @@ def resolve_mft_bounded_path(record_number: int, nodes: Mapping[int, Mapping[str
         if parent_number < 0:
             status = "partial-parent-reference-missing"
             break
-        if parent_number == current:
+        if not node.get("name"):
+            status = "partial-file-name-unreadable"
+            warnings.append(f"file-name-unreadable:{current}")
+            break
+        if parent_number == current == 5:
             break
         parent_node = nodes.get(parent_number)
         if not parent_node:
@@ -151,6 +161,11 @@ def resolve_mft_bounded_path(record_number: int, nodes: Mapping[int, Mapping[str
         ):
             status = "partial-parent-sequence-mismatch"
             warnings.append(f"parent-sequence-mismatch:{parent_number}")
+            break
+        # WHY: a caller whose NTFS nodes do not tell folders from files leaves the flag out.
+        if parent_node.get("directory") is False:
+            status = "partial-parent-not-a-directory"
+            warnings.append(f"parent-is-a-file:{parent_number}")
             break
         current = parent_number
     else:
@@ -173,6 +188,7 @@ def resolve_mft_bounded_path(record_number: int, nodes: Mapping[int, Mapping[str
                 "record_number": item.get("record_number", ""),
                 "sequence_number": item.get("sequence_number", ""),
                 "in_use": item.get("in_use"),
+                "directory": item.get("directory"),
                 "name": item.get("name", ""),
                 "namespace": item.get("namespace", ""),
                 "parent_record_number": item.get("parent_record_number", ""),
@@ -195,9 +211,11 @@ def mft_path_reconstruction_profile(
     record: Mapping[str, object],
     file_path: str,
     bounded_parent_path: Mapping[str, object] | None = None,
+    primary: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
+    """``primary``: the ``$FILE_NAME`` the path was built from, when it is not the best one of ``record`` itself."""
     file_name_entries = mapping_items(record, "file_name_entries")
-    primary = mft_preferred_file_name_entry(record)
+    primary = primary or mft_preferred_file_name_entry(record)
     parent_reference = mapping_field(primary, "parent_reference")
     path_candidates = [str(item) for item in record.get("path_candidates") or [] if item]
     best_name = str(primary.get("file_name") or file_path or "")

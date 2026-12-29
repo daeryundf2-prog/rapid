@@ -33,7 +33,7 @@ from .records import PROVIDER_NAME
 class MobileExportProvider:
     collector_kind = "mobile-export"
     name = PROVIDER_NAME
-    description = "Cellebrite/XRY/GrayKey/AXIOM-style mobile export CSV/JSON normalization"
+    description = "Mobile export CSV, JSON, XLSX and HTML table normalization"
     target_platform = "mobile"
 
     def supported(self) -> bool:
@@ -96,6 +96,11 @@ class MobileExportProvider:
             root_details = acquisition_root.to_details(root)
             try:
                 for record in self._collect_file(path, hint, acquisition_root):
+                    profile = record.details.get("ios_backup_root_profile")
+                    if isinstance(profile, dict) and profile.get("encrypted_backup_state") == "encrypted-or-unknown":
+                        note = f"{acquisition_root.path.name} iOS 백업에 암호화 징후가 있어 일부 자료를 읽지 못했을 수 있습니다."
+                        if note not in self.collection_notes:
+                            self.collection_notes.append(note)
                     record.details.update(root_details)
                     yield record
             except OSError as exc:
@@ -125,14 +130,14 @@ class MobileExportProvider:
 
     @staticmethod
     def _collect_file(path: Path, hint: Path, acquisition_root: MobileAcquisitionRoot) -> Iterable[ArtifactRecord]:
-        if is_ios_keychain_candidate(hint):
-            yield collect_ios_keychain_inventory(path)
-        elif (
+        if (
             acquisition_root.kind == "ios-backup"
             and path.parent == acquisition_root.path
             and is_ios_backup_metadata_file(path)
         ):
             yield from collect_ios_backup_metadata(path)
+        elif is_ios_keychain_candidate(hint):
+            yield collect_ios_keychain_inventory(path)
         elif is_chat_app_database_candidate(hint):
             yield collect_chat_app_database_inventory(path, hint=hint)
         elif path.suffix.lower() in MOBILE_EXPORT_SUFFIXES:

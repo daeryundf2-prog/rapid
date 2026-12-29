@@ -26,6 +26,7 @@ const columns: ColumnFilter[] = [
   { col: "f:in_use", op: ":", value: "false" },
   { col: "f:signature_kind", op: ":", value: "wav,mp3" },
   { col: "f:recovery_method", op: ":", value: "carved" },
+  { col: "f:deletion_state", op: ":", value: "unallocated-candidate" },
   // A visible column's own header filter is not a chip (the filter row shows it).
   { col: "d:reason", op: ":", value: "생성" },
 ];
@@ -49,6 +50,7 @@ describe("hidden server filter chips", () => {
       "삭제된 레코드",
       "서명 종류 WAV 오디오, MP3 오디오",
       "복구 방법 카빙",
+      "찾은 곳 미할당 영역",
     ]);
     // The run's /tree labels win over the bundled ones.
     expect(

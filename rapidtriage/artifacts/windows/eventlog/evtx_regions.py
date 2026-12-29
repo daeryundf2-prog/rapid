@@ -21,6 +21,7 @@ from .constants import (
     EVTX_RECORD_STATE_INACTIVE,
     EVTX_RECORD_STATE_LIVE,
     EVTX_RECORD_STATE_SLACK,
+    EVTX_RECORD_STATE_UNKNOWN,
     MAX_NATIVE_EVTX_RECORD_SIZE,
 )
 
@@ -45,23 +46,40 @@ def iter_evtx_record_candidates(
         if offset < 0:
             return
         declared_size = read_u32(blob, offset + 4)
-        available_size = len(blob) - offset
+        # WHY: Record format: a record lies inside one 64 KiB chunk; the bytes behind that slot are another chunk's.
+        slot_end = offset + EVTX_CHUNK_SIZE - (offset - EVTX_FILE_HEADER_SIZE) % EVTX_CHUNK_SIZE
+        limit = min(scan_end, slot_end) if offset >= EVTX_FILE_HEADER_SIZE else scan_end
+        available_size = limit - offset
         if declared_size < EVTX_RECORD_HEADER_SIZE:
             reason, preview_size = "declared-size-too-small", 4096
         elif declared_size > MAX_NATIVE_EVTX_RECORD_SIZE:
             reason, preview_size = "declared-size-too-large", 4096
         elif offset + declared_size > len(blob):
             reason, preview_size = "record-extends-past-eof", min(declared_size, 4096)
+        elif offset + declared_size > limit and not _ends_as_a_record(blob, offset, declared_size):
+            reason, preview_size = "record-extends-past-chunk", min(declared_size, 4096)
         else:
             yield NativeEvtxRecordCandidate(
-                offset, declared_size, blob[offset : offset + declared_size], True, "record-size-plausible", available_size
+                offset, declared_size, blob[offset : offset + declared_size], True, "record-size-plausible", max(available_size, declared_size)
             )
             offset += declared_size
             continue
         yield NativeEvtxRecordCandidate(
-            offset, declared_size, blob[offset : offset + preview_size], False, reason, available_size
+            offset, declared_size, blob[offset : min(limit, offset + preview_size)], False, reason, available_size
         )
         offset += len(EVTX_RECORD_MAGIC)
+
+
+def _ends_as_a_record(blob: bytes | mmap.mmap, offset: int, size: int) -> bool:
+    """Whether the evidence itself says that a record ends there: its size is repeated, or another record, a chunk or the
+    empty end of its chunk follows."""
+    # WHY: a log that lost or gained bytes has its chunks beside the 64 KiB slots, so an intact record can cross one.
+    end = offset + size
+    if read_u32(blob, end - 4) == size or blob[end : end + 4] == EVTX_RECORD_MAGIC or blob_startswith(blob, EVTX_CHUNK_SIGNATURE, end):
+        return True
+    behind = blob[end : end + EVTX_RECORD_HEADER_SIZE]
+    inside = (find_bytes(blob, magic, offset + EVTX_RECORD_HEADER_SIZE, end) for magic in (EVTX_RECORD_MAGIC, EVTX_CHUNK_SIGNATURE))
+    return bool(behind) and not any(behind) and all(at < 0 for at in inside)
 
 
 @contextmanager
@@ -91,7 +109,8 @@ def native_evtx_file_header(blob: bytes | mmap.mmap) -> dict[str, object]:
         "minor_version": read_u16(blob, 36),
         "major_version": read_u16(blob, 38),
         "header_block_size": read_u16(blob, 40),
-        "chunk_count": read_u16(blob, 42),
+        # WHY: Record format (libevtx, "File header"): the chunk count has 4 bytes.
+        "chunk_count": read_u32(blob, 42),
         "header_flags": read_u32(blob, 120),
         "header_checksum": checksum,
         "header_checksum_present": checksum != 0,
@@ -120,7 +139,10 @@ def native_evtx_chunk_header(chunk_blob: bytes, chunk_offset: int) -> dict[str, 
         "events_checksum": read_u32(chunk_blob, 52) if signature_valid else 0,
         "header_checksum": read_u32(chunk_blob, 124) if signature_valid else 0,
         "flags": read_u32(chunk_blob, 120) if signature_valid else 0,
-        "computed_header_crc32": evtx_crc32(chunk_blob[:120]) if len(chunk_blob) >= 120 else 0,
+        # WHY: the EVTX chunk header CRC32 covers bytes 0-120 and 128-512, skipping the checksum field at offset 124 (libevtx format specification).
+        "computed_header_crc32": evtx_crc32(chunk_blob[:120] + chunk_blob[128:EVTX_CHUNK_HEADER_SIZE])
+        if len(chunk_blob) >= EVTX_CHUNK_HEADER_SIZE
+        else 0,
         "computed_records_crc32": evtx_crc32(chunk_blob[EVTX_CHUNK_HEADER_SIZE:free_space_offset])
         if free_space_offset > EVTX_CHUNK_HEADER_SIZE and free_space_offset <= len(chunk_blob)
         else 0,
@@ -143,7 +165,8 @@ def native_evtx_chunk_integrity(chunk_blob: bytes, header: Mapping[str, object])
     free_space_offset = int(header.get("free_space_offset") or 0)
     first_record_id = int(header.get("first_event_record_identifier") or 0)
     last_record_id = int(header.get("last_event_record_identifier") or 0)
-    header_size_plausible = header_size in {0, EVTX_CHUNK_HEADER_SIZE}
+    # WHY: Record format (libevtx, "Chunk header"): the field holds 128, the header without its string and template tables.
+    header_size_plausible = header_size in {0, 128, EVTX_CHUNK_HEADER_SIZE}
     offsets_plausible = (
         free_space_offset == 0
         or EVTX_CHUNK_HEADER_SIZE <= free_space_offset <= len(chunk_blob) <= EVTX_CHUNK_SIZE
@@ -293,19 +316,36 @@ def native_evtx_chunk_free_space_offset(chunk: bytes) -> int:
     return free_space
 
 
-def iter_evtx_chunk_record_slots(chunk: bytes, *, active: bool) -> Iterable[EvtxRecordSlot]:
+def _corroborated_size(chunk: bytes, start: int, declared: int, walk_end: int) -> int:
+    """Shorten a damaged record only when its footer and the next record agree on the boundary."""
+    minimum = EVTX_RECORD_HEADER_SIZE + 4
+    # WHY: An overlapping signature can end past the declared byte range while starting inside it.
+    stop = min(walk_end, start + declared + len(EVTX_RECORD_MAGIC) - 1)
+    cursor = start + minimum
+    while (hit := chunk.find(EVTX_RECORD_MAGIC, cursor, stop)) >= 0:
+        if read_u32(chunk, hit - 4) == hit - start and hit + minimum <= walk_end:
+            following = read_u32(chunk, hit + 4)
+            if minimum <= following <= walk_end - hit and read_u32(chunk, hit + following - 4) == following:
+                return hit - start
+        cursor = hit + len(EVTX_RECORD_MAGIC)
+    return declared
+
+
+def iter_evtx_chunk_record_slots(chunk: bytes, *, active: bool | None) -> Iterable[EvtxRecordSlot]:
     """Live records (header walk up to the free-space offset), then the records behind the first break of that walk.
 
     Behind the break a record is still live when it lies before the free-space offset and continues the record
     identifiers that the chunk header declares; every other one is a slack hit.
 
     ``active`` is False for chunks past the file header's chunk count; their
-    records are labelled ``inactive-chunk``.
+    records are labelled ``inactive-chunk``. None means the file signature is invalid.
     """
     limit = min(len(chunk), EVTX_CHUNK_SIZE)
     free_space = native_evtx_chunk_free_space_offset(chunk)
     walk_end = min(free_space, limit) if free_space >= EVTX_CHUNK_HEADER_SIZE else EVTX_CHUNK_HEADER_SIZE
     state = EVTX_RECORD_STATE_LIVE if active else EVTX_RECORD_STATE_INACTIVE
+    if active is None:
+        state = EVTX_RECORD_STATE_UNKNOWN
     position = EVTX_CHUNK_HEADER_SIZE
     previous_id = max(0, read_u64(chunk, 24) - 1)
     while position + EVTX_RECORD_HEADER_SIZE <= walk_end:
@@ -314,6 +354,8 @@ def iter_evtx_chunk_record_slots(chunk: bytes, *, active: bool) -> Iterable[Evtx
         size = read_u32(chunk, position + 4)
         if size < EVTX_RECORD_HEADER_SIZE + 4 or position + size > limit:
             break
+        if read_u32(chunk, position + size - 4) != size:
+            size = _corroborated_size(chunk, position, size, walk_end)
         yield EvtxRecordSlot(position, size, True, "record-size-plausible", state)
         position += size
         previous_id = read_u64(chunk, position - size + 8)

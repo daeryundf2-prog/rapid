@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from email import policy
 from email.message import EmailMessage
 from email.parser import HeaderParser
-from email.utils import format_datetime
+from email.utils import format_datetime, getaddresses
 
 from ..filetime import filetime_to_datetime
 from ..mail_decoding import MAIL_HEADER_FACTORY, MAIL_POLICY, parse_mail_date
@@ -30,7 +30,7 @@ def header_text(headers: EmailMessage, name: str) -> str:
 
 
 def _address(name: str, address: str) -> str:
-    return f"{name} <{address}>" if name and address and name != address else address or name
+    return props.display_address(name, address)
 
 
 @dataclass(frozen=True)
@@ -56,7 +56,9 @@ class MailHeaders:
 
     @property
     def date(self) -> dt.datetime | None:
-        return self.submitted or self.delivered or parse_mail_date(header_text(self.parsed, "Date"))
+        written = parse_mail_date(header_text(self.parsed, "Date"))
+        # WHY: a Date header without an offset is a wall clock; the stored submit time is an instant.
+        return written if written is not None and written.tzinfo is not None else self.submitted or self.delivered or written
 
 
 def mail_headers(item: StoredItem) -> MailHeaders:
@@ -69,15 +71,33 @@ def mail_headers(item: StoredItem) -> MailHeaders:
     address_type, smtp = text(props.PR_REPRESENTING_TYPE), text(props.PR_REPRESENTING_SMTP)
     if not address and not smtp and author_name in ("", sender_name):
         author_name, address, address_type = sender_name, sender_address, text(props.PR_SENDER_TYPE)
-    if not smtp and address == sender_address:
         smtp = sender_smtp
-    address_type = address_type.upper()
-    x500 = address if address.upper().startswith("/O=") else ""
-    if not address_type:
-        address_type = "EX" if x500 else "SMTP" if "@" in address else ""
+    elif not smtp and address and address.casefold() == sender_address.casefold():
+        smtp = sender_smtp
     author = _address(author_name, smtp if "@" in smtp else address)
     handed_in = _address(sender_name, sender_smtp if "@" in sender_smtp else sender_address)
     from_header = header_text(parsed, "From")
+    transport_sender = header_text(parsed, "Sender")
+    written = [found for _name, found in getaddresses([from_header]) if "@" in found]
+    agents = [found.casefold() for _name, found in getaddresses([transport_sender]) if "@" in found]
+    authors = [found.casefold() for found in written]
+    if written and smtp.casefold() not in authors:
+        # WHY: A stored sender can differ from the author. Multiple authors leave the evidence ambiguous.
+        if authors == [sender_smtp.casefold()]:
+            address, address_type = sender_address, text(props.PR_SENDER_TYPE)
+        elif smtp or "@" in address or (address == sender_address and agents and agents != authors):
+            address = address_type = ""
+        smtp = written[0] if len(written) == 1 else ""
+    address_type = address_type.upper()
+    x500 = address if address.upper().startswith("/O=") else ""
+    if not address_type:
+        address_type = "EX" if x500 else "SMTP" if "@" in (smtp or address) else ""
+    author_mailbox = smtp if "@" in smtp else address
+    agent_mailbox = sender_smtp if "@" in sender_smtp else sender_address
+    if author_mailbox and author_mailbox.casefold() == agent_mailbox.casefold():
+        handed_in = ""
+    if written and transport_sender and agents == authors:
+        transport_sender = handed_in = ""
     people: dict[str, list[str]] = {"to": [], "cc": [], "bcc": []}
     for recipient in item.recipients:
         people[recipient.kind].append(str(recipient))
@@ -89,7 +109,7 @@ def mail_headers(item: StoredItem) -> MailHeaders:
         raw=raw,
         parsed=parsed,
         sender=from_header or author,
-        sent_by=handed_in if author and handed_in and handed_in != author else "",
+        sent_by=transport_sender or (handed_in if author and handed_in and handed_in != author else ""),
         sender_smtp=smtp if "@" in smtp else address if "@" in address else "",
         sender_x500=x500,
         address_type="SMTP" if from_header and address_type != "EX" else address_type,

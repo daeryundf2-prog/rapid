@@ -87,8 +87,12 @@ export async function buildSearchIndex(runId: string): Promise<AnalysisState | n
 }
 
 /** WHY: the search body's schema (SearchOptionsBody) takes the hidden lists as `options.hide_hashsets`. */
-function hideOptions(hideHashLists: readonly string[] | undefined) {
-  return hideHashLists?.length ? { options: { hide_hashsets: hideHashLists } } : {};
+function searchOptions(hideHashLists: readonly string[] | undefined, tz: string | undefined) {
+  const options = {
+    ...(hideHashLists?.length ? { hide_hashsets: hideHashLists } : {}),
+    ...(tz ? { tz } : {}),
+  };
+  return Object.keys(options).length ? { options } : {};
 }
 
 function indexBuild(payload: unknown): string | undefined {
@@ -104,10 +108,13 @@ export interface SearchIndexPage {
   readonly rows: RawRow[];
   /** Resumes after this page; null on the last page. */
   readonly nextCursor: string | null;
+  readonly indexStale?: boolean;
   readonly reviewMarksTruncated: boolean;
   readonly confirmedTotal: number | null;
   readonly elapsedMs: number;
   readonly truncated: boolean;
+  /** WHY: indexed timestamps cannot settle the time condition of every row; the end of the listing is no exact count. */
+  readonly timesUncertain: boolean;
   /** Server notes on the query and the index (short terms scan, a stale index, cut rows). */
   readonly warnings: readonly string[];
 }
@@ -124,6 +131,7 @@ export async function querySearchIndex(
     readonly limit: number;
     readonly cursor?: string;
     readonly hideHashLists?: readonly string[];
+    readonly tz?: string;
   },
   signal?: AbortSignal,
 ): Promise<SearchIndexPage> {
@@ -131,7 +139,7 @@ export async function querySearchIndex(
     `/api/runs/${enc(runId)}/search/query`,
     {
       q: request.q,
-      ...hideOptions(request.hideHashLists),
+      ...searchOptions(request.hideHashLists, request.tz),
       aggregates: false,
       page: { limit: request.limit, ...(request.cursor ? { cursor: request.cursor } : {}) },
     },
@@ -142,6 +150,7 @@ export async function querySearchIndex(
   const parsed = isRecord(body.query) && isRecord(body.query.parsed) ? body.query.parsed : {};
   return {
     indexBuild: indexBuild(body),
+    ...(isRecord(body.index) && body.index.stale === true ? { indexStale: true } : {}),
     rows: Array.isArray(body.rows) ? body.rows.filter(isRecord) : [],
     nextCursor: typeof page.next_cursor === "string" && page.next_cursor ? page.next_cursor : null,
     reviewMarksTruncated:
@@ -152,6 +161,7 @@ export async function querySearchIndex(
     confirmedTotal: page.total_exact === true ? numberOf(page.total) : null,
     elapsedMs: numberOf(body.elapsed_ms) ?? 0,
     truncated: body.truncated === true || (page.total_exact === false && numberOf(page.total) !== null),
+    timesUncertain: page.times_uncertain === true,
     warnings: Array.isArray(parsed.warnings) ? parsed.warnings.map(String) : [],
   };
 }
@@ -173,11 +183,12 @@ export async function countSearch(
   runId: string,
   q: string,
   hideHashLists: readonly string[],
+  tz?: string,
   signal?: AbortSignal,
 ): Promise<SearchCount> {
   const raw = await queryApi<unknown>(
     `/api/runs/${enc(runId)}/search/count`,
-    { terms: [{ q }], ...hideOptions(hideHashLists) },
+    { terms: [{ q }], ...searchOptions(hideHashLists, tz) },
     signal,
   );
   const items = isRecord(raw) && Array.isArray(raw.items) ? raw.items : [];

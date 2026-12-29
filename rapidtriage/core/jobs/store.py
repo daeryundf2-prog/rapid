@@ -29,6 +29,7 @@ from ..run.plan import (
     PlanTargetError,
     append_control_request,
     evaluate_control,
+    parse_utc,
     plan_counts_brief,
     report_started,
 )
@@ -48,10 +49,12 @@ from .execution import (
     poke_run_control,
     progress_belongs_to_job,
 )
+from .folder_claim import folder_claim, replaced_output
 from .jsonl_log import append_jsonl, read_jsonl
 from .output_cache import (
     _invalidate_summary_outputs,
     invalidate_output_json_cache,
+    open_file_revision,
     read_output_json,
 )
 from .output_dirs import (
@@ -68,6 +71,7 @@ from .output_dirs import (
 from .records import RunJob, RunRequest, int_or_default, string_tuple
 from .statuses import (
     ACTIVE_JOB_STATUSES,
+    IMPORT_CHANGED_MESSAGE,
     INTERRUPTED_MESSAGE,
     LIVE_UNAVAILABLE_MESSAGE,
     NOT_RUNNING_MESSAGE,
@@ -75,6 +79,7 @@ from .statuses import (
     PLAN_NOT_WRITTEN_MESSAGE,
     QUEUED_CONTROL_MESSAGE,
     REMOVE_ACTIVE_MESSAGE,
+    REPLACED_OUTPUT_MESSAGE,
     RETRY_NOT_ALLOWED_MESSAGE,
     RETRYABLE_RUN_STATUSES,
     SHUTDOWN_INTERRUPTED_MESSAGE,
@@ -138,6 +143,19 @@ def _imported_run_request(summary: Mapping[str, object]) -> RunRequest:
             DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
         ),
     )
+
+
+def _folder_or_none(job: RunJob) -> Path | None:
+    """The job's output folder; ``None`` when a saved path no longer resolves on this machine."""
+    try:
+        return job.output_dir()
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def _written_at(job: RunJob) -> dt.datetime | None:
+    """When the results of a finished job were written."""
+    return parse_utc((job.summary or {}).get("generated_at")) or parse_utc(job.completed_at)
 
 
 class RunJobStore:
@@ -359,6 +377,8 @@ class RunJobStore:
             raise PermissionError(f"run output is outside output_dir: {output_path}")
         if not output_path.is_file():
             raise FileNotFoundError(str(output_path))
+        if replaced_output(job.folder_claim, outputs, output_name):
+            raise FileNotFoundError(REPLACED_OUTPUT_MESSAGE)
         return output_path
 
     def output_files(self, run_id: str) -> builtins.list[dict[str, object]]:
@@ -399,8 +419,10 @@ class RunJobStore:
         appends a ``job-reimported`` transition naming the importer, the new digest
         and the digest it replaced, and keeps the replaced summary in
         :meth:`import_revisions` before the new one is registered.
+        Raises :class:`RunOutputDirBusy` (409) while a queued/running run writes into the folder.
         """
         summary_path = resolve_run_summary_path(Path(output_dir_or_summary).expanduser())
+        read_from = open_file_revision(summary_path)
         data = read_run_summary_bytes(summary_path)
         summary = json.loads(data.decode("utf-8"))
         if not isinstance(summary, dict):
@@ -441,6 +463,13 @@ class RunJobStore:
         if output_dir_replaced:
             details["declared_output_dir"] = declared_output_dir
         with self._lock:
+            busy = self._busy_output_dir_job_locked(summary_path.parent)
+            if busy:
+                raise RunOutputDirBusy(busy)
+            # WHY: provenance: a run that started and ended since the summary was read left other results in the folder.
+            if open_file_revision(summary_path) != read_from:
+                raise ValueError(IMPORT_CHANGED_MESSAGE)
+            job.folder_claim = self._known_claim_locked(job)
             existing = self._jobs.get(run_id)
             if existing is None:
                 append_job_transition(
@@ -451,7 +480,8 @@ class RunJobStore:
                 if (
                     prior_digest == digest
                     and imported_summary_path(existing) is not None
-                    and existing.plan_outcome == job.plan_outcome
+                    and not existing.superseded_by
+                    and (existing.summary or {}).get("plan") == summary.get("plan")
                 ):
                     return existing  # the same bytes again: nothing to record
                 self._record_reimport_locked(job, existing, prior_digest=prior_digest, details=details, archived_at=imported_at)
@@ -548,8 +578,7 @@ class RunJobStore:
             future = self._futures.get(run_id)
             if self._jobs[run_id].status in ACTIVE_JOB_STATUSES or (future is not None and not future.done()):
                 raise RunControlConflict(REMOVE_ACTIVE_MESSAGE)
-            job = self._jobs.pop(run_id)
-            self._futures.pop(run_id, None)
+            job = self._jobs[run_id]
             output_dir = job.output_dir()
             record = {
                 "run_id": run_id,
@@ -562,7 +591,13 @@ class RunJobStore:
             }
             # The record is on disk before the run leaves runs.json.
             self._append_jsonl_locked(self.removed_runs_log_path, self._removed, [record])
-            self._write_state_locked()
+            del self._jobs[run_id]
+            try:
+                self._write_state_locked()
+            except BaseException:
+                self._jobs[run_id] = job
+                raise
+            self._futures.pop(run_id, None)
         _invalidate_summary_outputs(job.summary)
 
     def removed_runs(self) -> builtins.list[dict[str, object]]:
@@ -609,11 +644,11 @@ class RunJobStore:
             if job.status not in ACTIVE_JOB_STATUSES:
                 return job
             future = self._futures.get(run_id)
-            job.cancellation_requested = True
             append_job_transition(
                 job, event_type="cancel-requested", status=job.status, message="Cancellation requested", details={"actor": by or "web"}
             )
             if job.status == "queued":
+                job.cancellation_requested = True
                 if future is not None:
                     future.cancel()
                 job.status = "cancelled"
@@ -621,6 +656,18 @@ class RunJobStore:
                 job.steps = update_step(job.steps, "prepare", "cancelled", message="Canceled before execution")
                 append_job_transition(job, event_type="job-cancelled", status="cancelled", step="prepare", message="Canceled before execution")
             elif job.status == "running":
+                control_dir = job.output_dir()
+                try:
+                    if control_dir is None:
+                        raise RunControlConflict("출력 폴더를 확인할 수 없습니다.")
+                    control_dir.mkdir(parents=True, exist_ok=True)
+                    append_control_request(control_dir, "cancel_all", (), actor="web", by=by)
+                except (ControlFileError, OSError, RunControlConflict) as exc:
+                    append_job_transition(job, event_type="running-cancel-failed", status=job.status, message=str(exc))
+                    job.updated_at = now_iso()
+                    self._save_settled_locked(job)
+                    raise RunControlConflict(str(exc)) from exc
+                job.cancellation_requested = True
                 job.steps = update_step(
                     job.steps,
                     "triage",
@@ -634,15 +681,9 @@ class RunJobStore:
                     step="triage",
                     message="cancel_all written to the run control file",
                 )
-                control_dir = job.output_dir()
             job.updated_at = now_iso()
             self._save_settled_locked(job)
         if control_dir is not None:
-            control_dir.mkdir(parents=True, exist_ok=True)
-            try:
-                append_control_request(control_dir, "cancel_all", (), actor="web", by=by)
-            except ControlFileError as exc:
-                raise RunControlConflict(str(exc)) from exc
             poke_run_control(control_dir)
         return job
 
@@ -800,6 +841,21 @@ class RunJobStore:
             job = self._jobs[run_id]
             if job.status == "interrupted":
                 return {}  # interrupt_queued() reached it after a worker had picked it up
+            # WHY: A cancelled queued job has written no evidence output and cannot supersede its predecessor.
+            target = job.output_dir()
+            replaced = []
+            if target is not None and not job.cancellation_requested:
+                for earlier in self._jobs.values():
+                    if earlier is job or earlier.superseded_by not in (None, run_id):
+                        continue
+                    directory = earlier.output_dir()
+                    if directory is None or not _same_dir(directory, target):
+                        continue
+                    if earlier.summary is not None and earlier.folder_claim is None:
+                        earlier.folder_claim = folder_claim(earlier.summary.get("outputs"), now_iso())
+                    if earlier.superseded_by is None:
+                        earlier.superseded_by = run_id
+                        replaced.append(earlier)
             job.status = "running"
             job.started_at = now_iso()
             job.updated_at = job.started_at
@@ -807,6 +863,8 @@ class RunJobStore:
             try:
                 self._write_state_locked()
             except Exception as exc:
+                for earlier in replaced:
+                    earlier.superseded_by = None
                 self._fail_locked(job, exc, step="prepare")
                 raise
             _LOG.info("run %s started: mode=%s resume=%s", run_id, job.request.mode, job.request.resume)
@@ -825,6 +883,7 @@ class RunJobStore:
             summary = execute_run_request(job.request, run_id=run_id, control_since=job.created_at)
         except Exception as exc:
             with self._lock:
+                self._give_back_folder_locked(job)
                 self._fail_locked(job, exc, step="triage")
             raise
         plan = summary.get("plan") if isinstance(summary, Mapping) else None
@@ -858,6 +917,45 @@ class RunJobStore:
             self._run_completion_hooks(job)
         return summary
 
+    def _give_back_folder_locked(self, failed: RunJob) -> None:
+        """Serve the finished run of the folder again when ``failed`` left no summary of its own.
+
+        Its plan then says that a later run stopped in the folder, as a re-import does. Row outputs
+        that ``failed`` replaced stay refused (:meth:`output_path`)."""
+        target = _folder_or_none(failed)
+        if target is None:
+            return
+        finished = [
+            job for job in self._jobs.values()
+            if job.summary is not None and job.superseded_by in (None, failed.run_id)
+            and (directory := _folder_or_none(job)) is not None and _same_dir(directory, target)
+        ]
+        if not finished:
+            return
+        job = max(finished, key=lambda item: item.completed_at or "")
+        job.superseded_by = None
+        for earlier in finished:
+            if earlier.folder_claim is None:
+                earlier.folder_claim = self._known_claim_locked(earlier)
+
+    def _known_claim_locked(self, job: RunJob) -> dict[str, object] | None:
+        """The claim on ``job``'s results that the list tells of: noted for the same summary, or a later run without one."""
+        directory = _folder_or_none(job)
+        written = _written_at(job)
+        if directory is None or written is None:
+            return None
+        stopped: dict[dt.datetime, str] = {}
+        for other in self._jobs.values():
+            folder = _folder_or_none(other)
+            if other is job or folder is None or not _same_dir(folder, directory):
+                continue
+            if other.folder_claim is not None and _written_at(other) == written:
+                return other.folder_claim
+            started = parse_utc(other.started_at)
+            if other.summary is None and started is not None and started > written:
+                stopped[started] = str(other.started_at)
+        return {"started_at": stopped[min(stopped)], "outputs": {}} if stopped else None
+
     def _fail_locked(self, job: RunJob, exc: Exception, *, step: str) -> None:
         """End ``job`` as failed because of ``exc``, also when the run list cannot be saved."""
         app_log.log_failure(exc, f"run {job.run_id} failed")
@@ -877,6 +975,7 @@ class RunJobStore:
         try:
             self._write_state_locked()
         except Exception as exc:
+            job.state_file_persisted = False
             app_log.log_failure(exc, f"run list could not be saved after run {job.run_id} became {job.status}")
             failure = explain_failure(exc)
             append_job_transition(
@@ -951,6 +1050,19 @@ class RunJobStore:
                 append_job_transition(job, event_type="job-recovered-interrupted", status="interrupted", message=job.error)
                 changed = True
             self._jobs[job.run_id] = job
+        # WHY: Older state files linked retries only. Folder ownership follows the jobs that wrote evidence.
+        latest: dict[Path, RunJob] = {}
+        earliest = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+        for writer in sorted(jobs, key=lambda item: parse_utc(item.started_at) or earliest, reverse=True):
+            if not writer.started_at or writer.origin == "imported" or writer.superseded_by:
+                continue
+            if writer.summary is None:
+                self._give_back_folder_locked(writer)
+                continue
+            directory = _folder_or_none(writer)
+            if directory is not None and (newer := latest.setdefault(directory, writer)) is not writer:
+                writer.superseded_by = newer.run_id
+                changed = True
         if changed:
             try:
                 with self._lock:
@@ -1015,10 +1127,12 @@ class RunJobStore:
         payload = {
             "version": 1,
             "updated_at": now_iso(),
-            "runs": [job.to_record() for job in self.list_locked()],
+            "runs": [replace(job, state_file_persisted=True).to_record() for job in self.list_locked()],
         }
         self._state_path.parent.mkdir(parents=True, exist_ok=True)
         write_text_atomic(self._state_path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n", owner_only=True)
+        for job in self._jobs.values():
+            job.state_file_persisted = True
 
     def list_locked(self) -> builtins.list[RunJob]:
         return sorted(self._jobs.values(), key=lambda item: item.created_at, reverse=True)

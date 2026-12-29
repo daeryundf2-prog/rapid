@@ -28,9 +28,11 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from ..file_times import TimesByPath
 from ..json_safe import json_default
 from ..json_stream import (
     ARRAY_TYPES,
@@ -42,6 +44,10 @@ from . import RULE_CLASSES
 from .base import (
     GRADE_RANK,
     GRADES,
+    LISTING_CUT,
+    LISTING_PARTIAL,
+    LISTING_UNREAD,
+    LISTING_WITHOUT_ORIGINS,
     FlagContext,
     RowRef,
     RowView,
@@ -53,7 +59,7 @@ from .base import (
 )
 from .catalog import Catalog, load_catalog
 from .records import iter_artifact_rows, iter_jsonl_rows
-from .usb import vbr_serial
+from .usb import _compatible_usb_bus, vbr_serial
 
 FLAGS_FILE_NAME = "flags.jsonl"
 SUMMARY_FILE_NAME = "summary.json"
@@ -64,11 +70,8 @@ CANCEL_CHECK_EVERY = 2_000
 # Files rows folded into the shared file-listing context (paths/folders/names). Beyond it the
 # listing is treated as unknown (``file_missing`` -> None) instead of growing without bound.
 FILES_CONTEXT_MAX_ROWS = 1_000_000
-# File-system mtimes kept for documents.modified_vs_fs (the document parser has no fs time):
-# only document-like files, inside the same row cap.
-DOCUMENT_MTIME_EXTENSIONS = frozenset(
-    {"doc", "docx", "docm", "dot", "dotx", "xls", "xlsx", "xlsm", "ppt", "pptx", "pptm", "hwp", "hwpx", "pdf", "odt", "ods", "odp", "rtf"}
-)
+# WHY: evidence of a phone extraction has no volume landmark folder, so the Live Photo halves (media.live_photo_orphan) are kept by host path.
+LIVE_PHOTO_SUFFIXES = (".heic", ".heif", ".mov")
 VOLUME_SENTINELS = frozenset({"windows", "users", "program files", "program files (x86)", "programdata", "$recycle.bin", "documents and settings"})
 # Policy-dependent event sources (U-F4 "부재 ≠ 미발생"): id -> (Korean label, note when no record).
 POLICY_SOURCES: dict[str, tuple[str, str]] = {
@@ -102,7 +105,7 @@ class RowSource:
     kind: str
     collection: str
     source_kind: str
-    rows: Callable[[], Iterable[tuple[int, Mapping[str, object]]]]
+    rows: Callable[[], Iterable[tuple[int, Mapping[str, object] | None]]]
     total: int | None = None
     types: frozenset[str] | None = None
 
@@ -118,6 +121,18 @@ class TriageInputs:
     # Without ``files_payload`` the files output is streamed member by member (never loaded whole).
     artifact_payload_objects: Mapping[str, Mapping[str, object]] = field(default_factory=dict)
     files_payload: Mapping[str, object] | None = None
+    # WHY: rules that drop forged future dates (email.deleted_folder_recent) need the acquisition time the case DB
+    # records as evidence of when the image was taken; without it they fall back to the analysis time.
+    acquisition_time: str | None = None
+
+
+def latest_acquisition_time(acquisitions: Iterable[Mapping[str, object]]) -> str | None:
+    """The latest acquisition completion (else start) time of ``acquisitions`` as ISO text; None when none parses."""
+    moments = [
+        parse_time(item.get("acquisition_completed_at") or item.get("acquisition_started_at")) for item in acquisitions
+    ]
+    known = [moment for moment in moments if moment is not None]
+    return max(known).isoformat() if known else None
 
 
 @dataclass
@@ -154,6 +169,22 @@ def build_rules(catalog: Catalog, overrides: Mapping[str, Mapping[str, Any]] | N
         params = {**dict(spec.params), **dict((overrides or {}).get(spec.id) or {})}
         rules.append(cls(params))
     return rules
+
+
+@lru_cache(maxsize=1)
+def compared_file_names() -> tuple[str, ...]:
+    """Endings of the lower-case names whose times are kept (``base.evidence_file_time``): the files the collectors read into
+    the rows the comparing rules take."""
+    # WHY: the mail collectors import this package (``email.folder_is_deleted`` names the evidence's deleted-mail folders), so
+    # importing the collectors when this module loads would run in a circle.
+    from ...artifacts.generic.constants import (
+        ARCHIVE_SUFFIXES,
+        DOCUMENT_METADATA_SUFFIXES,
+    )
+    from ...artifacts.media.constants import IMAGE_EXTENSIONS, PSD_EXTENSIONS
+    from ...artifacts.windows.execution.constants import POWERSHELL_HISTORY
+
+    return (*sorted(ARCHIVE_SUFFIXES | DOCUMENT_METADATA_SUFFIXES | IMAGE_EXTENSIONS | PSD_EXTENSIONS), ".lnk", POWERSHELL_HISTORY[-1].lower())
 
 
 FILES_COLLECTIONS = ("candidates", "inventory")
@@ -230,8 +261,10 @@ class FilesOutput:
 def _files_context(ctx: FlagContext, files: FilesOutput, *, max_rows: int | None = None) -> dict[str, object]:
     """Fold the file listing into ``ctx`` (at most ``max_rows`` rows); returns the ``files_context`` summary block."""
     cap = FILES_CONTEXT_MAX_ROWS if max_rows is None else max_rows
-    mtimes: dict[str, object] = {}
-    shortcut_times: dict[str, object] = {}
+    mtimes: TimesByPath[dt.datetime] = TimesByPath()
+    compared = compared_file_names()
+    without_origins = False
+    live_photo_paths: set[str] = set()
     folded = 0
     unlisted = 0
     capped = False
@@ -248,7 +281,9 @@ def _files_context(ctx: FlagContext, files: FilesOutput, *, max_rows: int | None
                     break
                 folded += 1
                 path = str(row.get("path") or "")
-                relative = volume_relative(path)
+                # WHY: evidence paths under the examiner's own home (C:\Users\analyst\cases\…) stop at that Users folder;
+                # the path under the scan root does not. A profile-only scan (root C:\Users\bob) has no landmark there.
+                relative = volume_relative(row.get("relative_path")) or volume_relative(path)
                 if relative:
                     ctx.file_paths.add(relative)
                     if "\\" in relative:
@@ -256,11 +291,13 @@ def _files_context(ctx: FlagContext, files: FilesOutput, *, max_rows: int | None
                 name = str(row.get("name") or "").casefold() or path.replace("/", "\\").rsplit("\\", 1)[-1].casefold()
                 if name:
                     ctx.file_names.add(name)
-                modified = row.get("fs_modified_at") or row.get("modified_at")
-                if path and modified and name.rsplit(".", 1)[-1] in DOCUMENT_MTIME_EXTENSIONS:
-                    mtimes[path.casefold()] = parse_time(modified, str(row.get("fs_timezone") or "UTC"))
-                elif name.endswith(".lnk") and row.get("fs_modified_at"):
-                    shortcut_times[shortcut_key(path)] = parse_time(row["fs_modified_at"], str(row.get("fs_timezone") or "UTC"))
+                if path and name.endswith(compared):
+                    if "fs_modified_at" in row or "modified_at_origin" in row or "time_origin" in row:
+                        mtimes.add(path, parse_time(row.get("fs_modified_at"), str(row.get("fs_timezone") or "UTC")))
+                    else:
+                        without_origins = True
+                if path and name.endswith(LIVE_PHOTO_SUFFIXES):
+                    live_photo_paths.add(shortcut_key(path))
             if capped:
                 break
         else:
@@ -276,7 +313,12 @@ def _files_context(ctx: FlagContext, files: FilesOutput, *, max_rows: int | None
     else:
         ctx.file_paths_known = bool(ctx.file_paths)
     ctx.shared["file_mtimes"] = mtimes
-    ctx.shared["shortcut_times"] = shortcut_times
+    ctx.shared["file_listing_gap"] = (
+        LISTING_CUT if capped else LISTING_UNREAD if error else LISTING_WITHOUT_ORIGINS if without_origins else LISTING_PARTIAL if unlisted else ""
+    )
+    # WHY: evidence of a phone-only extraction has no volume landmark, so file_paths_known stays False; a complete
+    # listing is enough to tell whether a Live Photo's MOV is missing.
+    ctx.shared["live_photo_paths"] = set() if capped or error or unlisted else live_photo_paths
     block: dict[str, object] = {
         "rows_folded": folded,
         "max_rows": cap,
@@ -303,18 +345,18 @@ def _collect_context(view: RowView, ctx: FlagContext) -> None:
         if name:
             ctx.hostnames.add(name)
     elif row_type in {"windows-usb-device", "registry-usb"}:
-        arrival = parse_time(view.get("last_arrival_at"))
+        arrival = view.time("last_arrival_at")
         if arrival is not None:
             ctx.shared.setdefault("usb_arrivals", []).append(arrival)
     elif kind == "eventlog":
         computer = view.text("computer")
         if computer and len(ctx.hostnames) < 64:
             ctx.hostnames.add(computer.split(".")[0])
-        moment = parse_time(view.get("timestamp"))
+        moment = view.time("timestamp")
         if moment is not None and not view.is_duplicate():
             ctx.shared.setdefault("activity_days", Counter())[moment.date().isoformat()] += 1
         _count_policy(view, ctx)
-        if view.event_id() == "1006" and view.channel() == _PARTITION_DIAGNOSTIC:
+        if view.event_id() == "1006" and view.channel() == _PARTITION_DIAGNOSTIC and _compatible_usb_bus(view.ev_text("BusType")):
             for name in ("Vbr0", "Vbr1", "Vbr2", "Vbr3"):
                 vsn = vbr_serial(view.ev_text(name))
                 if vsn:
@@ -391,7 +433,7 @@ def _row_sources(inputs: TriageInputs, files: FilesOutput, load_errors: dict[str
             )
     for analysis_id, analysis_kind, rows_path, row_count in inputs.analyses:
         def analysis_rows(rows_path: Path = rows_path, row_count: int = row_count):
-            return ((index, row) for index, row in iter_jsonl_rows(rows_path, limit=row_count) if row is not None)
+            return iter_jsonl_rows(rows_path, limit=row_count)
 
         sources.append(RowSource(f"analysis:{analysis_id}", "analysis", analysis_kind, analysis_rows, row_count))
     return sources
@@ -491,6 +533,8 @@ def run_triage_flags(
     catalog = catalog or load_catalog()
     rules = build_rules(catalog, params)
     ctx = FlagContext(incident_start=parse_time(incident_start), incident_end=parse_time(incident_end))
+    if inputs.acquisition_time:
+        ctx.shared["acquisition_time"] = inputs.acquisition_time
     files = FilesOutput(inputs.files_payload, inputs.files_path)
     files_block = _files_context(ctx, files) if files.available else None
     if files.load_error is not None:
@@ -525,15 +569,19 @@ def run_triage_flags(
         progress.begin(source.kind, position, len(sources))
         cache: dict[tuple[str, str], list[Rule]] = {}
         count = 0
+        unread = 0
         reached = 0
         failed = False
         try:
             for index, row in source.rows():
-                count += 1
                 reached = max(reached, index + 1)
-                if count % CANCEL_CHECK_EVERY == 0:
+                if reached % CANCEL_CHECK_EVERY == 0:
                     progress.check_cancel()
                     progress.rows(source.kind, count)
+                if row is None:
+                    unread += 1
+                    continue
+                count += 1
                 view = RowView(
                     kind=source.kind,
                     collection=source.collection,
@@ -546,6 +594,10 @@ def run_triage_flags(
                     _collect_context(view, ctx)
                 except Exception as exc:  # a malformed row never stops the pass
                     record_error("context", exc)
+                if view.is_duplicate():
+                    # WHY: a second artifact row of one event (its built-in detection row, or a recovered copy of a live
+                    # record) is judged through that event's row: one event is one flag.
+                    continue
                 key = (source.collection, view.type)
                 applicable = cache.get(key)
                 if applicable is None:
@@ -564,7 +616,7 @@ def run_triage_flags(
             failed = True
             errors.setdefault(f"source:{source.kind}", {"count": 1, "message": f"읽기 실패: {exc}"[:300]})
         scanned[source.kind] = count
-        coverage[source.kind] = {"expected": source.total, "reached": reached, "error": failed}
+        coverage[source.kind] = {"expected": source.total, "reached": reached, "error": failed, **({"unread": unread} if unread else {})}
         progress.rows(source.kind, count)
     progress.check_cancel()
     for rule in rules:
@@ -629,12 +681,12 @@ def rules_not_evaluated(
 
 
 def coverage_block(coverage: Mapping[str, Mapping[str, object]]) -> dict[str, object]:
-    """``{complete, incomplete: [kind], sources: {kind: {expected, reached, error}}}``: a source is incomplete
-    when it failed to load or read, or fewer records were reached than its ``record_count``."""
+    """Count parse gaps even when the last record reached the declared record count."""
     incomplete = sorted(
         kind
         for kind, entry in coverage.items()
         if entry.get("error")
+        or entry.get("unread")
         or (isinstance(entry.get("expected"), int) and int(entry.get("reached") or 0) < int(entry["expected"]))
     )
     return {"complete": not incomplete, "incomplete": incomplete, "sources": {kind: dict(entry) for kind, entry in sorted(coverage.items())}}

@@ -68,6 +68,8 @@ class TimelineStats:
         self.unmapped_types: Counter[str] = Counter()
         self.excluded_types: Counter[str] = Counter()
         self.copy_time_candidates = 0
+        self.unselected_files = 0
+        self.recycle_indexes_without_time = 0
         self.legacy_file_time_events = 0
         self.evidence_timezone: dict[str, object] | None = None
 
@@ -85,6 +87,8 @@ class TimelineStats:
             "unmapped_artifact_type_counts": dict(self.unmapped_types.most_common()),
             "excluded_artifact_type_counts": dict(self.excluded_types.most_common()),
             "acquisition_copy_time_candidates_not_emitted": self.copy_time_candidates,
+            **({"unselected_category_files_not_emitted": self.unselected_files} if self.unselected_files else {}),
+            **({"recycle_indexes_without_time": self.recycle_indexes_without_time} if self.recycle_indexes_without_time else {}),
             "legacy_file_time_events": self.legacy_file_time_events,
             "label_variants_merged": sum(self.label_merges.values()),
             "label_variants_merged_by_type": dict(self.label_merges.most_common()),
@@ -120,6 +124,8 @@ class TimelineStats:
         """
         if artifact_type == "eventlog-summary":
             return  # WHY: this artifact restates the tallies of the eventlog-file rows.
+        if artifact_type == "recycle-bin-entry" and not details.get("deleted_at"):
+            self.recycle_indexes_without_time += 1
         flagged = False
         previewed = False
         self._note_partly_read(kind, artifact_type, details)
@@ -137,6 +143,8 @@ class TimelineStats:
             }
         for key, value in details.items():
             name = str(key)
+            if name == "native_records_truncated":
+                continue  # WHY: a damaged event log lost whole evidence records; no value was cut, and its error row says so.
             if value is True and (name.endswith(_CUT_SUFFIXES) or name in _CUT_NAMES):
                 if details.get(_SAME_CUT.get(name, "")) is True:
                     continue

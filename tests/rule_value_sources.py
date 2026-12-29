@@ -374,6 +374,7 @@ def collector_values() -> Domains:
             eventlog.EVTX_RECORD_STATE_SLACK,
             eventlog.EVTX_RECORD_STATE_INACTIVE,
             eventlog.EVTX_RECORD_STATE_UNCHUNKED,
+            eventlog.EVTX_RECORD_STATE_UNKNOWN,
         },
         "location_name": set(browser.CHROMIUM_EXTENSION_LOCATIONS.values()),
         "location": {str(code) for code in browser.CHROMIUM_EXTENSION_LOCATIONS},

@@ -14,9 +14,13 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
+from rapidtriage.artifacts.cloud.collection import CloudSkips, collect_cloud_json
 from rapidtriage.artifacts.cloud.files import normalize_cloud_file
 from rapidtriage.artifacts.cloud.provider import CloudExportProvider
+from rapidtriage.artifacts.cloud.row_checks import cloud_file_risk_flags
+from rapidtriage.artifacts.cloud_sync import classify_operation
 from rapidtriage.artifacts.cloud_sync.provider import CloudSyncClientsProvider
 from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
 
@@ -165,6 +169,61 @@ class CloudExportValueTests(unittest.TestCase):
         (self.root / "Records.json").write_text(json.dumps({"locations": [{"latitudeE7": 1, "longitudeE7": 1, "accuracy": 0, "timestamp": "2024-01-15T01:30:00Z"}]}), encoding="utf-8")
         ((_, row),) = self.rows()
         self.assertEqual(row["accuracy_meters"], "0")
+
+    def test_a_takeout_photo_sidecar_is_a_row_the_photo_rules_read(self) -> None:
+        """Google Takeout Photos: ``<photo>.json`` holds title, photoTakenTime, creationTime, geoData and geoDataExif."""
+        (self.root / "archive_browser.html").write_text("<html/>", encoding="utf-8")
+        folder = self.root / "Google Photos" / "Photos from 2020"
+        folder.mkdir(parents=True)
+        sidecar = {"title": "IMG_0001.jpg", "description": "", "imageViews": "3",
+                   "creationTime": {"timestamp": "1714554000"}, "photoTakenTime": {"timestamp": "1577869200"},
+                   "geoData": {"latitude": 37.5, "longitude": 127.0}, "geoDataExif": {"latitude": 35.1, "longitude": 129.0},
+                   "url": "https://photos.google.com/photo/AF1Qip"}
+        (folder / "IMG_0001.jpg.json").write_text(json.dumps(sidecar), encoding="utf-8")
+        ((kind, row),) = self.rows()
+        self.assertEqual((kind, row["file_name"], row["raw"]["photoTakenTime"]), ("cloud-file", "IMG_0001.jpg", {"timestamp": "1577869200"}))
+
+    def test_user_files_stored_in_takeout_drive_are_not_provider_rows(self) -> None:
+        """Google Takeout ``Drive/`` holds the account's own stored files, not export metadata."""
+        drive = self.root / "Takeout" / "Drive"
+        drive.mkdir(parents=True)
+        (self.root / "Takeout" / "archive_browser.html").write_text("<html/>", encoding="utf-8")
+        (drive / "products.csv").write_text("id,name,size,price\n1,Widget,3,9.99\n2,Gadget,4,5.00\n", encoding="utf-8")
+        with zipfile.ZipFile(drive / "backup.zip", "w") as archive:
+            archive.writestr("mail.json", json.dumps([{"subject": "s", "from": "a@a.com", "to": "b@b.com"}]))
+        self.assertEqual(self.rows(), [])
+
+    def test_a_large_json_outside_an_export_root_is_judged_by_its_head(self) -> None:
+        path = self.root / "app" / "dump.json"
+        path.parent.mkdir()
+        path.write_text(json.dumps([{"key": "v" * 100}] * 2000), encoding="utf-8")
+        with mock.patch.object(Path, "read_bytes", side_effect=AssertionError("the whole file was read")):
+            self.assertEqual(list(collect_cloud_json(path, skips=CloudSkips(), walk_root=self.root)), [])
+
+    def test_a_negative_e7_coordinate_written_unsigned_is_negative(self) -> None:
+        """Takeout Records.json writes some negative E7 values as unsigned 32-bit integers."""
+        (self.root / "archive_browser.html").write_text("<html/>", encoding="utf-8")
+        location = {"latitudeE7": 4252147296, "longitudeE7": 1271234567, "timestamp": "2024-01-15T01:30:00Z"}
+        (self.root / "Records.json").write_text(json.dumps({"locations": [location]}), encoding="utf-8")
+        ((_, row),) = self.rows()
+        self.assertEqual((row["latitude"], row["longitude"]), (-4.282, 127.1234567))
+
+    def test_an_archive_or_document_name_is_reviewable_with_or_without_a_url(self) -> None:
+        cases = [("case.zip", ""), ("notes", "https://contoso.sharepoint.com/sites/s/case.pdf?web=1"), ("case.zip", "https://drive.google.com/file/d/1/view?usp=drivesdk")]
+        self.assertEqual(["reviewable-document-or-archive" in cloud_file_risk_flags(name, url) for name, url in cases], [True, True, True])
+        self.assertNotIn("reviewable-document-or-archive", cloud_file_risk_flags("notes.txt", "https://drive.google.com/file/d/1/view"))
+
+    def test_an_unshare_is_not_a_share(self) -> None:
+        """OneDrive log function UnshareItem and a Dropbox sync_history ``unshare`` event revoke sharing."""
+        self.assertEqual([classify_operation(name) for name in ("UnshareItem", "OnSharingStateChanged")], ["unshare", "share"])
+        store = self.root / "Users/kim/AppData/Local/Dropbox/instance1"
+        store.mkdir(parents=True)
+        with sqlite3.connect(store / "sync_history.db") as connection:
+            connection.execute("CREATE TABLE sync_history (file_event_type, direction, local_path, timestamp)")
+            connection.executemany("INSERT INTO sync_history VALUES (?, 'local', 'C:\\a', 1705282200)", [("unshare",), ("share",)])
+        connection.close()
+        rows = [row.details for row in CloudSyncClientsProvider().collect(self.root) if row.artifact_type == "cloud-sync-event"]
+        self.assertEqual([(row["operation"], row["timestamp_kind"]) for row in rows], [("unshare", "cloud-unshare"), ("share", "cloud-share")])
 
 
 if __name__ == "__main__":

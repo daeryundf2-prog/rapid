@@ -31,9 +31,9 @@ can hold a worker (and the GIL) for minutes. The guard has two layers:
    ``\\Z``, ``\\b``, lookaheads) may have read the window end instead of the
    row is re-checked with more text or left to the next window. A row longer
    than ``ROW_MAX_CHARS`` without a match in its first ``ROW_MAX_CHARS``
-   characters is reported as partly checked (:class:`RowTruncated`). A match
-   longer than the overlap that crosses a window boundary is not found
-   (documented limit).
+   characters (:class:`RowTruncated`) is searched to its end within
+   ``LONG_ROW_SECONDS``, else reported as partly checked. Windows grow
+   on a miss when a longer match is possible and the budget allows it.
 
 :func:`analyze_regex` derives the FTS prefilter literal from the same
 parse tree (``\\x44``, ``\\u…``, ``\\N{…}``, octal, ``{,n}``, ``(?x)``,
@@ -62,6 +62,7 @@ ROW_MAX_CHARS = 64 * 1024
 SLICE_CHARS = 384
 SLICE_OVERLAP = 128
 ROW_SECONDS = 0.05
+LONG_ROW_SECONDS = 2.0  # WHY: bounds the whole of one evidence row past ROW_MAX_CHARS, such as a chat export or a log.
 COMPLEX = "정규식이 너무 복잡합니다"
 
 _MAXREPEAT = _sre.MAXREPEAT
@@ -520,8 +521,8 @@ class GuardedRegex:
         """A match ending at ``match_end`` read nothing at or past ``window_end``, or that is the row's end."""
         return window_end >= length or match_end + self.read_ahead <= window_end
 
-    def search(self, text: str) -> tuple[int, int] | None:
-        """First match span or ``None``.
+    def search(self, text: str, *, earliest: bool = True) -> tuple[int, int] | None:
+        """First match span or ``None``; ``earliest`` False: a match that a longer one could precede is enough.
 
         A match that may have read the window end instead of the row is left to
         the next window when that one starts at or before it, else matched again
@@ -533,10 +534,16 @@ class GuardedRegex:
         """
         length = len(text)
         limit = min(length, ROW_MAX_CHARS)
-        found = self._first(text, limit, SLICE_CHARS, time.monotonic() + self.row_seconds)
+        deadline = time.monotonic() + self.row_seconds
+        found = self._search_by(text, limit, deadline, earliest=earliest)
         if found is None and limit < length:
             raise RowTruncated(limit)
         return found
+
+    def search_whole(self, text: str, deadline: float, *, earliest: bool = True) -> tuple[int, int] | None:
+        """First match span in all of ``text``, in the windows of :meth:`search`; :class:`RowTimeout` when that is not known by
+        ``deadline`` (``time.monotonic``)."""
+        return self._search_by(text, len(text), deadline, earliest=earliest)
 
     def matches_by(self, text: str, deadline: float) -> bool:
         """Whether the pattern matches anywhere in the whole ``text``; :class:`RowTimeout` when
@@ -546,18 +553,35 @@ class GuardedRegex:
         match longer than their overlap; wider passes follow, up to the whole text, while the time
         left allows for a pass that takes the square of the growth longer (two repeats that share
         characters are cubic in the window)."""
+        return self._search_by(text, len(text), deadline, earliest=False) is not None
+
+    def _search_by(self, text: str, limit: int, deadline: float, *, earliest: bool) -> tuple[int, int] | None:
         size = SLICE_CHARS
+        found: tuple[int, int] | None = None
         while True:
             began = time.monotonic()
-            if self._first(text, len(text), size, deadline) is not None:
-                return True
-            if size >= len(text) or self.longest + self.read_ahead <= _overlap(size):
-                return False
+            try:
+                wider = self._first(text, limit, size, deadline)
+            except RowTimeout:
+                if found is None:
+                    raise
+                return found
+            if wider is not None and (found is None or wider[0] <= found[0]):
+                found = wider
+            if size >= limit or self.longest + self.read_ahead <= _overlap(size):
+                return found
+            if found is not None and (
+                not earliest or found[0] == 0 or found[0] + self.longest + self.read_ahead <= size - _overlap(size)
+            ):
+                return found
             now = time.monotonic()
             growth = math.sqrt(max(0.0, deadline - now) / max(now - began, 1e-6))
             if growth < 2:
+                # WHY: a row known to match is evidence of the search even when time ends before its first match is certain.
+                if found is not None:
+                    return found
                 raise RowTimeout()
-            size = min(len(text), int(size * growth))
+            size = min(limit, int(size * growth))
 
     @functools.cached_property
     def longest(self) -> int:

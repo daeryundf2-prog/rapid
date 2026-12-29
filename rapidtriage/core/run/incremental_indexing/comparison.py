@@ -163,6 +163,13 @@ def compare_replay_input_fingerprint(
     return {**result, "status": status, "reasons": reasons}
 
 
+def has_ambiguous_legacy_paths(payload: Mapping[str, object]) -> bool:
+    return os.sep != "\\" and any(
+        isinstance(row, Mapping) and "relative_path_exact" not in row and "/" in str(row.get("relative_path") or "")
+        for row in payload.get("files") or ()
+    )
+
+
 def incremental_fingerprints_equivalent(
     previous: Mapping[str, object],
     current: Mapping[str, object],
@@ -171,7 +178,14 @@ def incremental_fingerprints_equivalent(
     if fingerprint_reuse_blockers(previous, current):
         return False
     previous_digest = str(previous.get("fingerprint") or "")
-    return bool(previous_digest) and previous_digest == str(current.get("fingerprint") or "")
+    if not previous_digest or previous_digest != str(current.get("fingerprint") or "") or has_ambiguous_legacy_paths(previous):
+        return False
+    before, after = previous.get("files") or [], current.get("files") or []
+    return len(before) == len(after) and all(
+        isinstance(old, Mapping) and isinstance(new, Mapping)
+        and (old.get("relative_path_exact") or old.get("relative_path")) == (new.get("relative_path_exact") or new.get("relative_path"))
+        for old, new in zip(before, after)
+    )
 
 
 def build_incremental_reuse_plan(

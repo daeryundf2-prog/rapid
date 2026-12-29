@@ -26,6 +26,9 @@ class DocumentText:
     """Mail and Outlook items only: the subject, else the name the item was stored under."""
     item_kind: str = ""
     """Mail and Outlook items only: ``message``, ``mailbox`` (an mbox file) or a kind of ``pst.mailbox.item_kind``."""
+    item_size: int | None = None
+    item_modified_at: str = ""
+    item_delivered_at: str = ""
 
     def as_metadata(self) -> dict[str, object]:
         meta: dict[str, object] = {
@@ -43,7 +46,7 @@ class DocumentText:
     @property
     def not_indexed(self) -> str:
         """``"status: reason"`` of a document whose text was not extracted although nothing failed, else empty."""
-        return f"{self.status}: {self.reason}" if self.status in {"encrypted", "binary-rejected", "unsupported"} else ""
+        return f"{self.status}: {self.reason}" if self.status in {"encrypted", "binary-rejected", "unsupported", "error"} else ""
 
 
 # --- text hygiene -----------------------------------------------------------
@@ -103,6 +106,12 @@ def detect_and_decode_text(data: bytes, *, final: bool = True) -> tuple[str, str
         if data.startswith(bom):
             return decode_text_with(data, codec, final=final), codec
     sample = data[:8192]
+    if 4 <= len(sample) < 16 and len(sample) % 2 == 0:
+        for lane, codec in ((1, "utf-16-le"), (0, "utf-16-be")):
+            if sample[lane::2].count(0) >= max(2, len(sample) // 4) and 0 not in sample[1-lane::2]:
+                text = decode_text_with(data, codec, final=final)
+                if "\ufffd" not in text and printable_ratio(text) == 1:
+                    return text, codec
     if len(sample) >= 16:
         even_nul = sample[0::2].count(0) / max(1, len(sample[0::2]))
         odd_nul = sample[1::2].count(0) / max(1, len(sample[1::2]))
@@ -115,6 +124,17 @@ def detect_and_decode_text(data: bytes, *, final: bool = True) -> tuple[str, str
             return codecs.getincrementaldecoder(codec)().decode(data, final), codec
         except UnicodeDecodeError:
             continue
+    if len(sample) >= 16:
+        for lane, codec in ((1, "utf-16-le"), (0, "utf-16-be")):
+            if not any(high == 0 and low in b" \r\n\t" for high, low in zip(sample[lane::2], sample[1-lane::2])):
+                continue
+            try:
+                text = codecs.getincrementaldecoder(codec)().decode(data, final)
+            except UnicodeDecodeError:
+                continue
+            head = text[:4096]
+            if printable_ratio(head) == 1 and sum("가" <= char <= "힣" for char in head) * 2 > len(head):
+                return text, codec
     return decode_text_with(data, "utf-8", final=final), "utf-8"
 
 

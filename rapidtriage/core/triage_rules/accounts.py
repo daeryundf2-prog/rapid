@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ntpath
 import re
 from collections.abc import Iterator, Mapping
 
@@ -27,7 +28,11 @@ from .eventlog import target_user
 ADMIN_GROUP_SIDS = frozenset({"S-1-5-32-544"})
 ADMIN_GROUP_NAMES = frozenset({"administrators", "관리자", "domain admins", "enterprise admins"})
 TASK = select(types={"task-scheduler-task"})
+# WHY: artifact paths: OneDrive holds the desktop below the profile, and a moved one lies in the root of another drive.
+_PROFILE_DESKTOP = re.compile(r"(?:^|\\)(?:users|documents and settings)\\(?:[^\\]+\\)+desktop\\|^(?:%onedrive\w*%\\)?desktop\\")
 _MINUTE_REPETITION = re.compile(r"PT(\d+)M\b", re.IGNORECASE)
+# WHY: format of a task command line: an argument is a quoted string or a run without blanks or rundll32's entry-point comma.
+_ARGUMENT = re.compile(r'"[^"]*"|[^\s,"]+')
 
 
 @register("accounts.new_account")
@@ -38,7 +43,7 @@ class NewAccount(Rule):
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if row.source_kind == "eventlog":
-            if row.event_id() != "4720" or row.is_duplicate():
+            if row.event_id() != "4720":
                 return None
             moment = row.time("timestamp", "time_created")
             if ctx.has_incident_window and not ctx.in_incident(moment, row.ref):
@@ -59,7 +64,7 @@ class AdminAdded(Rule):
     selector = EVENTLOG
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        if row.event_id() not in {"4732", "4728", "4756"} or row.is_duplicate():
+        if row.event_id() not in {"4732", "4728", "4756"}:
             return None
         group_sid = row.ev_text("TargetSid").upper()
         group = (row.ev_text("TargetUserName") or target_user(row)).lower()
@@ -78,15 +83,29 @@ class AdminAdded(Rule):
 
 @register("accounts.task_suspicious")
 class TaskSuspicious(Rule):
-    """Scheduled task running a user-writable/LOLBin/encoded command, or a hidden task with a minute-level trigger or SYSTEM."""
+    """Scheduled task with an action running a user-writable/LOLBin/encoded command, or a hidden task with a
+    minute-level trigger or SYSTEM. Every action is judged, not only the first."""
 
     selector = TASK
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        command = " ".join(
-            part for part in (row.text("command", "executable_name"), row.text("arguments")) if part
-        ) or row.text("command_line", "action_preview")
-        reasons = suspicious_command(command) if command else []
+        uri = row.text("task_uri")
+        actions = _task_actions(row)
+        command = actions[0][0] if actions else ""
+        reasons: list[str] = []
+        for candidate, directory in actions:
+            markers = PERSISTENCE_MARKERS
+            if _PROFILE_DESKTOP.search(split_windows_path(candidate)[1]):
+                markers = (*markers, "\\desktop\\")
+            found = suspicious_command(candidate, markers)
+            if _builtin_task(uri, candidate) and "http" not in candidate.lower() and _system_arguments(candidate, directory):
+                # WHY: evidence of stock Windows 10/11 tasks (Autochk\Proxy, StartupAppTask): System32 rundll32 loading a
+                # DLL by bare name; a DLL in ProgramData, a user folder or a UNC share keeps the LOLBin reason.
+                found = [reason for reason in found if not reason.startswith("LOLBin")]
+            if found:
+                command, reasons = candidate, found
+                break
+        builtin = all(_builtin_task(uri, candidate) for candidate, _ in actions or [("", "")])
         hidden = row.flag("hidden") is True
         minutes = [int(value) for value in _MINUTE_REPETITION.findall(_repetition_text(row.get("trigger_details", "trigger_types")))]
         minute_trigger = any(value <= int(self.param("max_repeat_minutes", 5)) for value in minutes)
@@ -94,7 +113,7 @@ class TaskSuspicious(Rule):
         system = account in {"S-1-5-18", "SYSTEM", "NT AUTHORITY\\SYSTEM"}
         if not reasons and not (hidden and (minute_trigger or system)):
             return None
-        if not reasons and _builtin_task(row.text("task_uri"), command):
+        if not reasons and builtin:
             return None  # Windows' own hidden SYSTEM tasks (system binary or COM handler action)
         conditions = list(reasons)
         if hidden:
@@ -104,6 +123,22 @@ class TaskSuspicious(Rule):
         if system:
             conditions.append("SYSTEM 실행")
         return RuleResult(evidence(task=row.text("task_uri"), command=command, conditions=conditions))
+
+
+def _task_actions(row: RowView) -> list[tuple[str, str]]:
+    """Command line and working directory of each action, falling back to the task summary."""
+    actions = []
+    for action in as_list(row.get("actions")):
+        if isinstance(action, Mapping):
+            command = " ".join(str(action[key]) for key in ("command", "arguments") if action.get(key))
+            if command:
+                actions.append((command, str(action.get("working_directory") or "")))
+    if actions:
+        return actions
+    command = " ".join(
+        part for part in (row.text("command", "executable_name"), row.text("arguments")) if part
+    ) or row.text("command_line", "action_preview")
+    return [(command, row.text("working_directory"))] if command else []
 
 
 def _repetition_text(value: object) -> str:
@@ -124,26 +159,48 @@ def _builtin_task(uri: str, command: str) -> bool:
     return not command or under_system_dir(command)
 
 
+def _system_arguments(command: str, directory: str) -> bool:
+    """Only a system working directory can justify treating a bare filename as a system file."""
+    for argument in _ARGUMENT.findall(command)[1:]:
+        token = argument.strip('"')
+        if "\\" in token or "/" in token[1:]:
+            if not under_system_dir(ntpath.normpath(token)):
+                return False
+        elif directory and not token.startswith(("/", "-")) and not under_system_dir(ntpath.normpath(directory)):
+            return False
+    return True
+
+
 def _task_key(value: str) -> str:
     return value.replace("/", "\\").strip("\\").casefold()
 
 
 @register("accounts.task_mismatch")
 class TaskMismatch(Rule):
-    """TaskCache Tree key without its task file (or without the ``SD`` value: hidden task), or a task file without a TaskCache key."""
+    """TaskCache Tree key without its task file (or without the ``SD`` value: hidden task), or a task file without a TaskCache key.
+    A task file that is present but could not be read (damaged XML, I/O error) is told apart from a missing one."""
 
-    selector = select(types={"task-scheduler-task", "registry-key-tree-node"}, kinds={"windows-system", "windows-registry"})
+    selector = select(
+        types={"task-scheduler-task", "collection-error", "registry-key-tree-node"}, kinds={"windows-system", "windows-registry"}
+    )
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.files: dict[str, RowRef] = {}
-        self.tree: dict[str, tuple[RowRef, bool]] = {}
+        self.files: dict[tuple[str, str], RowRef] = {}
+        self.unreadable: set[tuple[str, str]] = set()
+        self.tree: dict[tuple[str, str], tuple[RowRef, bool]] = {}
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        if row.type == "task-scheduler-task":
+        path = str(row.row.get("path") or row.get("source_path") or "").replace("/", "\\").casefold()
+        volume, marker_path, _ = path.rpartition("\\windows\\system32\\")
+        scope = volume if marker_path else ""
+        if row.type in {"task-scheduler-task", "collection-error"}:
             uri = _task_key(row.text("task_uri"))
             if uri:
+                uri = (scope, uri)
                 self.files[uri] = row.ref
+                if row.type == "collection-error":
+                    self.unreadable.add(uri)
             return None
         key = row.text("key_path")
         marker = key.lower().find("\\schedule\\taskcache\\tree\\")
@@ -152,20 +209,27 @@ class TaskMismatch(Rule):
         names = {str(name).lower() for name in as_list(row.get("value_names"))}
         if "id" not in names:
             return None  # a folder node, not a task
-        self.tree[_task_key(key[marker + len("\\schedule\\taskcache\\tree\\") :])] = (row.ref, "sd" in names)
+        self.tree[scope, _task_key(key[marker + len("\\schedule\\taskcache\\tree\\") :])] = (row.ref, "sd" in names)
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         if not self.files or not self.tree:
             return  # one side was not collected: no comparison
+        # WHY: A detached task or SOFTWARE hive lacks an installation prefix. Only a single installation resolves its provenance.
+        if len({scope for scope, _ in (*self.tree, *self.files) if scope}) <= 1:
+            self.tree = {("", name): value for (_, name), value in self.tree.items()}
+            self.files = {("", name): ref for (_, name), ref in self.files.items()}
+            self.unreadable = {("", name) for _, name in self.unreadable}
         for uri, (ref, has_sd) in self.tree.items():
             if not has_sd:
-                yield ref, RuleResult(evidence(task=uri), note="TaskCache 키에 SD 값이 없음(숨김 작업 기법)")
+                yield ref, RuleResult(evidence(task=uri[1]), note="TaskCache 키에 SD 값이 없음(숨김 작업 기법)")
             elif uri not in self.files:
-                yield ref, RuleResult(evidence(task=uri), note="TaskCache에는 있으나 작업 파일이 없음")
+                yield ref, RuleResult(evidence(task=uri[1]), note="TaskCache에는 있으나 작업 파일이 없음")
+            elif uri in self.unreadable:
+                yield ref, RuleResult(evidence(task=uri[1]), note="작업 파일은 있으나 읽지 못함(손상 또는 읽기 오류): 삭제 아님, 파일 확인 필요")
         for uri, ref in self.files.items():
             if uri not in self.tree:
-                yield ref, RuleResult(evidence(task=uri), note="작업 파일은 있으나 TaskCache 키가 없음")
+                yield ref, RuleResult(evidence(task=uri[1]), note="작업 파일은 있으나 TaskCache 키가 없음")
 
 
 @register("accounts.service_suspicious")

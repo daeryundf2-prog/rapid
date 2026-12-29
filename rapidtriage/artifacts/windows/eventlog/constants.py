@@ -4,17 +4,22 @@ from __future__ import annotations
 
 import re
 
+from ..._export_tables import TABLE_SUFFIXES
+
 EVENT_LOG_ROOT = ("Windows", "System32", "winevt", "Logs")
-PARSER_VERSION = "eventlog-normalized-v23"
+PARSER_VERSION = "eventlog-normalized-v33"
 PROVIDER_NAME = "windows-eventlog"
-EVENT_EXPORT_SUFFIXES = {".xml", ".json", ".jsonl", ".ndjson", ".csv"}
+EVENT_EXPORT_SUFFIXES = {".xml", ".json", ".jsonl", ".ndjson", ".csv"} | TABLE_SUFFIXES
 ETL_SUFFIXES = {".etl"}
 EVENTLOG_SUFFIXES = EVENT_EXPORT_SUFFIXES | ETL_SUFFIXES | {".evtx", ".evt"}
 # WHY: MPLog-*.log is evidence of Defender scan/detection/exclusion activity, UTF-16LE on a real host.
 MPLOG_FILENAME_RE = re.compile(r"^mplog-.*\.log$", re.IGNORECASE)
+MPLOG_DEFENDER_NAME_RE = re.compile(r"^mplog-\d{8}-\d{6}\b.*\.log$", re.IGNORECASE)
 MPLOG_LINE_RE = re.compile(r"^(?P<time>\d{4}-\d{2}-\d{2}T[0-9:.]+Z?)\s+(?P<body>.+)$")
-MPLOG_PATH_RE = re.compile(r"[A-Za-z]:\\[^\s]+")
-MPLOG_PARSER_VERSION = "defender-mplog-v1"
+# WHY: in the MPLog format a path runs to the end of its field (``;``, ``, Key:``, another ``key:`` token or the line end):
+# Windows paths hold spaces (C:\Program Files\...), and no path component holds a colon after a space.
+MPLOG_PATH_RE = re.compile(r"[A-Za-z]:\\(?:(?!\s+[\w-]+:|,\s*[\w ]+:|;)[^\r\n])*")
+MPLOG_PARSER_VERSION = "defender-mplog-v5"
 ETL_SCAN_LIMIT = 4 * 1024 * 1024
 ETL_PROVIDER_HINTS = (
     "Microsoft-Windows-Kernel-PnP",
@@ -39,7 +44,7 @@ ETL_IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 # walk hit ``CalendarEventColorPickerDropdownView.xml`` and friends), so an
 # ``.xml`` match on it alone is not enough to read the file as a log.
 EVENT_EXPORT_STRONG_HINTS = ("evtx", "hayabusa", "chainsaw", "winevt", "winlog")
-EVENT_EXPORT_HINTS = ("event", *EVENT_EXPORT_STRONG_HINTS)
+EVENT_EXPORT_HINTS = ("event", "이벤트", "イベント", *EVENT_EXPORT_STRONG_HINTS)
 #: 이벤트 내보내기인지 확인하려고 앞에서 읽어 보는 줄 수. 신원이 하나도 없으면 파일을 버린다.
 EVENT_EXPORT_IDENTITY_PROBE_ROWS = 20
 #: 이벤트 한 건이라면 적어도 하나는 있어야 하는 키(소문자·구분자 제거 기준).
@@ -162,6 +167,9 @@ EVENTLOG_TRIAGE_IDENTITY_KEYS = (
     "event_data_duplicate_names",
     "evtx_lone_surrogate_references",
     "export_lone_surrogate_escapes",
+    # WHY: a replaced .evt string must say so and keep its stored bytes also in the default (triage) collection.
+    "evt_string_status",
+    "evt_invalid_utf16_strings_hex",
 )
 # Pivot fields kept only when non-empty (consumers read them with .get()).
 EVENTLOG_TRIAGE_PIVOT_KEYS = (
@@ -348,6 +356,7 @@ EVTX_RECORD_STATE_LIVE = "live"
 EVTX_RECORD_STATE_SLACK = "slack-recovered"
 EVTX_RECORD_STATE_INACTIVE = "inactive-chunk"
 EVTX_RECORD_STATE_UNCHUNKED = "outside-chunk"
+EVTX_RECORD_STATE_UNKNOWN = "chunk-activity-unknown"
 # Record states that form the file's record-id sequence (slack and inactive
 # chunk recoveries do not).
 EVTX_SEQUENCED_RECORD_STATES = frozenset({EVTX_RECORD_STATE_LIVE, EVTX_RECORD_STATE_UNCHUNKED})

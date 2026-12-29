@@ -267,6 +267,21 @@ class SearchExportTests(TemporaryRoot):
         self.assertEqual([row["System.ItemPathDisplay"] for row in rows], ["C:\\a.txt", "C:\\b.txt"])
         self.assertEqual((rows.unreadable_row_count, rows.first_unreadable_line), (2, 2))
 
+    def test_utf8_with_one_damaged_byte_is_not_read_as_cp949(self) -> None:
+        """UTF-8 ``C3 A9`` is a cp949 character too; one damaged byte must not change the other rows."""
+        data = '{"Path": "C:\\\\Café à demain.txt"}\n{"Path": "C:\\\\Très bien.txt"}\n'.encode().replace("é".encode(), b"\xc3A", 1)
+        rows = ExportRows(io.BytesIO(data), ".jsonl")
+        self.assertEqual([row["Path"] for row in rows], ["C:\\Caf\ufffdA à demain.txt", "C:\\Très bien.txt"])
+        self.assertEqual(rows.encoding, "utf-8")
+        self.assertIn("U+FFFD", rows.error)
+
+    def test_utf16_with_a_cut_last_byte_keeps_its_rows(self) -> None:
+        data = '{"Path": "C:\\\\a.txt"}\r\n{"Path": "C:\\\\b.txt"}\r\n'.encode("utf-16")[:-1]
+        rows = ExportRows(io.BytesIO(data), ".jsonl")
+        self.assertEqual([row["Path"] for row in rows], ["C:\\a.txt", "C:\\b.txt"])
+        self.assertEqual((rows.encoding, rows.unreadable_row_count), ("utf-16", 0))
+        self.assertEqual(rows.error, "UTF-16 text ends in a single byte (0x0a), which is left out")
+
     def test_undecodable_documents_give_no_rows_and_an_error(self) -> None:
         for data, reported in ((b'[{"Path": "C:\\\\a.txt"}, {"Path"', True), (b'{"Path": "\xff"}', True), (b'"text"', False), (b"7", False)):
             with self.subTest(data=data):

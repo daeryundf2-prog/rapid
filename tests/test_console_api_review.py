@@ -13,6 +13,7 @@ examiner relies on.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -222,7 +223,10 @@ class ReviewRun:
 
     def get(self, endpoint: str, query: str = "") -> tuple[int, object]:
         """``(status, body)``; a server error's body (a unique crash id) is left out."""
-        response = self.client.get(f"/api/runs/{self.run_id}/{endpoint}?{query}")
+        return self.page(self.client.get(f"/api/runs/{self.run_id}/{endpoint}?{query}"))
+
+    @staticmethod
+    def page(response) -> tuple[int, object]:
         if response.status_code >= 500:
             return response.status_code, None
         return response.status_code, response.json()
@@ -285,13 +289,23 @@ class RowIndexDifferentialTests(unittest.TestCase):
         return ReviewRun(base, timeline=timeline, files=files)
 
     def responses(self, run: ReviewRun, endpoint: str, queries: Iterable[str], *, enabled: bool) -> dict[str, tuple[int, object]]:
+        import httpx
+
+        async def compare() -> dict[str, tuple[int, object]]:
+            transport = httpx.ASGITransport(app=run.client.app, raise_app_exceptions=False)
+            async with httpx.AsyncClient(
+                transport=transport, base_url=str(run.client.base_url), headers=dict(run.client.headers), follow_redirects=True
+            ) as client:
+                paths = [(query, f"/api/runs/{run.run_id}/{endpoint}?{query}") for query in queries]
+                # WHY: the second pass must read the cached row offsets and orders for exactly the same evidence pages.
+                first = {query: run.page(await client.get(path)) for query, path in paths}
+                second = {query: run.page(await client.get(path)) for query, path in paths}
+                self.assertEqual(first, second, endpoint)
+                return first
+
         clear_caches()
         with indexed(enabled):
-            # Twice: the second pass reads the cached index / matches / orders.
-            first = {query: run.get(endpoint, query) for query in queries}
-            second = {query: run.get(endpoint, query) for query in queries}
-        self.assertEqual(first, second, endpoint)
-        return first
+            return asyncio.run(compare())
 
     def assert_same_pages(self, run: ReviewRun, endpoint: str, queries: list[str]) -> None:
         old = self.responses(run, endpoint, queries, enabled=False)

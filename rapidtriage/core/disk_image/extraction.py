@@ -49,6 +49,8 @@ from ..e01.gap_stage import (
 )
 from ..e01.native_extraction import native_start_sector
 from ..e01.partitions import selected_partition_bytes
+from ..e01.recovered_root import recovered_tree_matches
+from ..e01.segments import image_part_signatures
 from ..e01.stage_folder import (
     claim_extraction_folder,
     earlier_output,
@@ -83,6 +85,7 @@ from .native_extraction import (
     encrypted_start,
     is_disc_image_path,
     is_readable_disc,
+    name_encrypted_volumes,
     native_raw_filesystems,
     raw_image_problem,
     raw_image_refusal,
@@ -247,14 +250,7 @@ class DiskImageExtractionResult:
 
 
 def raw_image_source_signature(image_paths: Sequence[Path], source_state: str = "") -> dict[str, object]:
-    """Path, size and time of the image files, and the state of the evidence (:mod:`..evidence_state`) when a run names it."""
-    parts: list[dict[str, object]] = [
-        {
-            "path": str(path), "size": path.stat().st_size, "mtime_ns": path.stat().st_mtime_ns,
-            **({"evidence_state": source_state} if source_state else {}),
-        }
-        for path in image_paths
-    ]
+    parts = image_part_signatures(image_paths, source_state)
     checked = raw_image_parts(image_paths)
     if checked.problem or checked.doubt:
         # WHY: versions without this mark joined what was left of an incomplete set of evidence parts; their copies are not reused.
@@ -266,20 +262,48 @@ def raw_image_source_signature(image_paths: Sequence[Path], source_state: str = 
     }
 
 
+_SPLIT_GAP_STALE_REASON = "이전 추출은 빠진 분할 조각 뒤의 조각까지 Sleuth Kit에 넘겨 그 뒤 파일의 위치가 어긋났을 수 있어"
+
+
+def _recovery_crossed_split_gap(checkpoint: Mapping[str, object], image_paths: Sequence[Path]) -> bool:
+    """Whether the recorded Sleuth Kit recovery read split parts after a missing one."""
+    tool_inputs = checkpoint.get("tool_inputs")
+    argv = tool_inputs.get("tsk_recover_argv") if isinstance(tool_inputs, Mapping) else None
+    if not isinstance(argv, list):
+        return False
+    part_names = {path.name for path in image_paths}
+    read = [Path(str(argument)).name for argument in argv[1:-1] if Path(str(argument)).name in part_names]
+    return read != [path.name for path in raw_image_parts(image_paths).readable]
+
+
 def claim_raw_extraction_folder(
-    stage: Path, signed_paths: Sequence[Path], *, partition_start_sector: int | None = None, former_path: Path | None = None, source_state: str = "",
+    stage: Path,
+    signed_paths: Sequence[Path],
+    *,
+    partition_start_sector: int | None = None,
+    former_path: Path | None = None,
+    image_paths: Sequence[Path] = (),
+    source_state: str = "",
+    signature: Mapping[str, object] | None = None,
 ) -> list[str]:
-    """:func:`claim_extraction_folder` for the image that ``signed_paths`` identify."""
+    """:func:`claim_extraction_folder` for the image that ``signed_paths`` identify.
+
+    ``image_paths``: the discovered split parts the image is read from."""
     checkpoint = load_e01_stage_checkpoint(stage / RAW_IMAGE_STAGE_STATUS_NAME)
     recorded = checkpoint.get("partition_start_sector")
+    # WHY: a recovery recorded before Sleuth Kit stopped at a missing part read the parts after it at the wrong offsets
+    # (argv evidence: its tsk_recover image arguments include them); the same evidence gives the same source signature,
+    # so that tree would be resumed, or recovered over, with the misplaced files left in it.
+    stale_reason = _SPLIT_GAP_STALE_REASON if image_paths and _recovery_crossed_split_gap(checkpoint, image_paths) else ""
     try:
         return claim_extraction_folder(
             stage,
             stage / "filesystem",
             checkpoint,
-            raw_image_source_signature(signed_paths, source_state),
+            signature or raw_image_source_signature(signed_paths, source_state),
             other_partition=partition_start_sector is not None and partition_start_sector != (recorded or 0),
             former_path=former_path,
+            stale_reason=stale_reason,
         )
     except E01ExtractionError as exc:
         raise DiskImageExtractionError(str(exc)) from exc
@@ -300,15 +324,7 @@ def raw_image_checkpoint_resume_ready(
     tool_inputs = checkpoint.get("tool_inputs")
     if not isinstance(tool_inputs, Mapping) or not tsk_recover_tool_inputs_match(tool_inputs):
         return False
-    expected_fingerprint = checkpoint.get("recovered_inventory_fingerprint")
-    if not isinstance(expected_fingerprint, Mapping):
-        return False
-    if not extract_dir.is_dir():
-        return False
-    if not any(extract_dir.iterdir()):
-        return False
-    current_fingerprint = recovered_inventory_fingerprint(build_recovered_root_manifest(extract_dir))
-    return current_fingerprint.get("fingerprint_sha256") == expected_fingerprint.get("fingerprint_sha256")
+    return recovered_tree_matches(checkpoint, extract_dir)
 
 
 def _command_failure_detail(result: subprocess.CompletedProcess[str]) -> str:
@@ -416,7 +432,10 @@ def extract_raw_image_to_directory(
     split_part_warnings = tuple(split_set_profile["warnings"])
     stage = stage_dir.expanduser().resolve()
     signed = tuple(signed_paths or image_paths)
-    set_aside = claim_raw_extraction_folder(stage, signed, partition_start_sector=partition_start_sector, source_state=source_state)
+    source_signature = raw_image_source_signature(signed, source_state)
+    set_aside = claim_raw_extraction_folder(
+        stage, signed, partition_start_sector=partition_start_sector, signature=source_signature, image_paths=image_paths
+    )
     if set_aside:
         result = extract_raw_image_to_directory(
             image_path, stage_dir, runner=runner, stream_runner=stream_runner, tool_resolver=tool_resolver,
@@ -429,7 +448,6 @@ def extract_raw_image_to_directory(
     extract_dir.mkdir(parents=True, exist_ok=True)
 
     checkpoint_path = stage / RAW_IMAGE_STAGE_STATUS_NAME
-    source_signature = raw_image_source_signature(signed, source_state)
     checkpoint = load_e01_stage_checkpoint(checkpoint_path)
     earlier_sector = int(str(checkpoint.get("partition_start_sector") or 0)) if holds_extracted_files(stage, extract_dir) else None
     resume_ready = raw_image_checkpoint_resume_ready(
@@ -440,7 +458,7 @@ def extract_raw_image_to_directory(
 
     def resume() -> DiskImageExtractionResult:
         resume_warnings = [
-            "Raw/split extraction resumed from a completed recovery checkpoint; verify checkpoint provenance before report use."
+            "Raw/split extraction resumed from a completed recovery checkpoint; verify checkpoint provenance before report use.",
         ]
         if gap_stage_done(checkpoint):
             complete_fat_times(stage, image_paths[0], checkpoint, checkpoint.get("partition_start_sector"))
@@ -558,7 +576,7 @@ def extract_raw_image_to_directory(
                 },
                 "partition_table": native.partition_table,
                 "recovered_root_manifest": native.recovered_manifest,
-                "recovered_inventory_fingerprint": recovered_inventory_fingerprint(native.recovered_manifest),
+                "recovered_inventory_fingerprint": recovered_inventory_fingerprint(native.recovered_manifest, whole_tree=False),
                 "command_history": [native.history],
                 # WHY: evidence copies of an earlier Sleuth Kit run stay in the folder, so its tool stays unknown.
                 **({EARLIER_OUTPUT_PENDING: attempted} if attempted == TOOL_UNKNOWN else {}),
@@ -600,6 +618,7 @@ def extract_raw_image_to_directory(
     )
     if resume_ready and earlier_sector == (start_sector or 0):
         return resume()
+    name_encrypted_volumes(readable, partition_table)
     # WHY: evidence copies of the built-in readers, or of an unknown tool, are moved aside before Sleuth Kit writes into the
     # same folder, after the partition check; the checkpoint names the tool until they are gone, so a retry still finds them.
     start(start_sector, sleuth_kit_inputs, earlier)
@@ -632,8 +651,11 @@ def extract_raw_image_to_directory(
             mmls_detail = _command_failure_detail(mmls_result)
             detail = f"{detail}; mmls failed before whole-image fallback: {mmls_detail}".strip("; ")
         failure = f"tsk_recover failed for raw/split image: {detail}"
+        if encrypted := encrypted_start(image_paths, start_sector):
+            raise image_error(DiskImageExtractionError(f"{encrypted} ({failure})"), ENCRYPTED_VOLUME)
         if parts_problem:
-            raise DiskImageExtractionError(f"{parts_problem} 이 상태로는 파일 목록을 읽지 못했습니다({failure}).")
+            error = DiskImageExtractionError(f"{parts_problem} 이 상태로는 파일 목록을 읽지 못했습니다({failure}).")
+            raise incomplete_image_error(error, image_parts.problem)
         raise DiskImageExtractionError(failure) from damaged_start(image_paths, start_sector)
     volume_offset = (start_sector or 0) * sector_size
     write_vss_volume_copy(extract_dir, lambda: image_volume(image_paths[0], volume_offset))

@@ -19,6 +19,7 @@ FOLDER_UNREADABLE = "folder-unreadable"
 TABLE_UNREADABLE = "table-unreadable"
 ITEM_UNREADABLE = "item-unreadable"
 ITEM_LISTED_TWICE = "item-listed-twice"
+FOLDER_PARENT_MISMATCH = "folder-parent-mismatch"
 VALUE_UNREADABLE = "value-unreadable"
 ATTACHMENT_UNREADABLE = "attachment-unreadable"
 ATTACHMENT_LIMIT = "attachment-limit"
@@ -36,6 +37,7 @@ PROBLEM_LABELS = {
     TABLE_UNREADABLE: "읽지 못한 수신자·첨부 목록",
     ITEM_UNREADABLE: "읽지 못한 항목",
     ITEM_LISTED_TWICE: "두 번 나온 항목",
+    FOLDER_PARENT_MISMATCH: "항목의 부모와 일치하지 않는 폴더 목록",
     VALUE_UNREADABLE: "읽지 못한 속성값",
     ATTACHMENT_UNREADABLE: "읽지 못한 첨부",
     ATTACHMENT_LIMIT: "첨부 상한을 넘은 항목",

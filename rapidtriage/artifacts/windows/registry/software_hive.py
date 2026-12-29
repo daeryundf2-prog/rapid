@@ -9,7 +9,12 @@ from ....core.models import ArtifactRecord
 from ....core.windows_versions import windows_os_name
 from .hive import NativeRegistryKey
 from .hive_rows import NativeHiveRowContext
-from .indicators import executable_hint, suspicious_value_flags
+from .indicators import (
+    RUN_KEY_SUFFIXES,
+    executable_hint,
+    run_command_value,
+    suspicious_value_flags,
+)
 from .values import (
     filetime_to_iso_ticks,
     registry_filetime_from_bytes,
@@ -18,16 +23,6 @@ from .values import (
     registry_unix_time_iso,
 )
 
-RUN_KEY_SUFFIXES = (
-    r"Microsoft\Windows\CurrentVersion\Run",
-    r"Microsoft\Windows\CurrentVersion\RunOnce",
-    r"Microsoft\Windows\CurrentVersion\RunOnceEx",
-    r"Microsoft\Windows\CurrentVersion\RunServices",
-    r"Microsoft\Windows\CurrentVersion\RunServicesOnce",
-    r"Microsoft\Windows\CurrentVersion\Policies\Explorer\Run",
-    r"Wow6432Node\Microsoft\Windows\CurrentVersion\Run",
-    r"Wow6432Node\Microsoft\Windows\CurrentVersion\RunOnce",
-)
 VOLUME_INFO_CACHE = r"Microsoft\Windows Search\VolumeInfoCache"
 READYBOOST_VOLUMES = r"Microsoft\Windows NT\CurrentVersion\EMDMgmt"
 # WHY: format: the device is a path of its bus that ends in a GUID, or six characters ("TO_B__") that name none.
@@ -141,26 +136,35 @@ def persistence_records(context: NativeHiveRowContext, *, prefix: str) -> Iterab
         key = hive.open_key(relative)
         if key is None:
             continue
-        for value in hive.values(key):
-            command = registry_text(hive.value_data(value))
-            name = str(value.name) or "(default)"
-            yield context.row(
-                "registry-persistence-entry",
-                label="자동 실행(Run/RunOnce)",
-                relative_key=relative,
-                key=key,
-                fields={
-                    "persistence_category": suffix.rsplit("\\", 1)[-1],
-                    "value_name": name,
-                    "command": command,
-                    "executable_hint": executable_hint(command),
-                    "evidence_note": "자동 실행 등록은 실행 증거가 아닙니다(등록 사실).",
-                },
-                timestamp=key.last_written_at,
-                timestamp_label="last_written",
-                raw_preview=f"{name} = {command}",
-                risk_flags=suspicious_value_flags(command),
-            )
+        sections = [(relative, key)]
+        if suffix.endswith("RunOnceEx"):
+            for child in hive.subkeys(key):
+                name = str(child.name)
+                sections.append((f"{relative}\\{name}", child))
+        for location, section in sections:
+            for value in hive.values(section):
+                if not run_command_value(suffix, section is key, str(value.name)):
+                    continue
+                command = registry_text(hive.value_data(value))
+                name = str(value.name) or "(default)"
+                yield context.row(
+                    "registry-persistence-entry",
+                    label="자동 실행(Run/RunOnce)",
+                    relative_key=location,
+                    key=section,
+                    fields={
+                        "persistence_category": suffix.rsplit("\\", 1)[-1],
+                        "value_name": name,
+                        "command": command,
+                        "executable_hint": executable_hint(command),
+                        "evidence_note": "자동 실행 등록은 실행 증거가 아닙니다(등록 사실).",
+                    },
+                    timestamp=section.last_written_at,
+                    timestamp_label="last_written",
+                    raw_preview=f"{name} = {command}",
+                    risk_flags=suspicious_value_flags(command),
+                )
+
 
 
 def winlogon_records(context: NativeHiveRowContext, relative: str, key: NativeRegistryKey) -> Iterable[ArtifactRecord]:

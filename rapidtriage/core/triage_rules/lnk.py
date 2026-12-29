@@ -11,9 +11,11 @@ from .base import (
     RowView,
     Rule,
     RuleResult,
+    count_without_file_time,
     evidence,
     extension,
     fix_mojibake,
+    least_gap,
     parse_time,
     register,
     select,
@@ -207,13 +209,18 @@ class TimestampAnomaly(Rule):
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         created = parse_time(row.get("target_created_at"))
-        modified = parse_time(row.get("target_modified_at"))
-        accessed = parse_time(row.get("target_accessed_at"))
         link_written = shortcut_written(row, ctx)
         tolerance = dt.timedelta(minutes=float(self.param("tolerance_minutes", 1)))
-        if created is not None and link_written is not None and created > link_written + tolerance:
+        if created is not None and link_written is None:
+            count_without_file_time(ctx, self.rule_id, row.path())
+        if created is not None and link_written is not None and least_gap(created, link_written) > tolerance.total_seconds():
             return RuleResult(evidence(target_created_at=created, shortcut_modified_at=link_written, target=lnk_target(row)), note="대상 생성 시각이 바로 가기 기록 시각보다 늦음")
-        has_link_info = bool(_link_info(row).get("local_base_path"))
-        if has_link_info and created is None and modified is None and accessed is None:
-            return RuleResult(evidence(target=lnk_target(row)), note="대상 시각 3종이 모두 0(비어 있음)")
+        info = _link_info(row)
+        if info.get("local_base_path") or info.get("net_name"):
+            fields = ("target_created_at", "target_modified_at", "target_accessed_at")
+            ticks = tuple(row.details.get(f"{field}_filetime") for field in fields)
+            if all(type(value) is int and value == 0 for value in ticks):
+                return RuleResult(evidence(target=lnk_target(row)), note="대상 시각 3종이 모두 0(비어 있음)")
+            if info.get("local_base_path") and all(value is None for value in ticks) and not any(row.get(field) for field in fields):
+                return RuleResult(evidence(target=lnk_target(row)), note="대상 시각 3종이 비어 있음(원본 FILETIME 미확인)")
         return None

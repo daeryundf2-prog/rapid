@@ -21,6 +21,7 @@ from operator import itemgetter
 from pathlib import Path
 
 from .case_db.base import CaseDatabaseError, normalize_identifier
+from .case_db.given_case_id import stored_case_id
 from .case_db.schema import (
     artifact_data_select_sql,
     artifact_row_data_json,
@@ -311,6 +312,12 @@ def correlate_case_databases(
         for database_path in resolved_paths:
             label = str(database_path) if name_counts[database_path.name] > 1 else database_path.name
             with closing(_open_readonly(database_path)) as connection:
+                try:
+                    for given in case_ids or ():
+                        if given.strip() and given.strip() != normalize_identifier(given, fallback=""):
+                            stored_case_id(connection, given)
+                except CaseDatabaseError as exc:
+                    raise CrossCaseError(str(exc)) from exc
                 case_rows = connection.execute(
                     "SELECT case_id, name FROM case_record ORDER BY case_id ASC"
                 ).fetchall()

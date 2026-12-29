@@ -14,7 +14,7 @@ import re
 import stat
 import uuid
 from collections.abc import Mapping
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from .zip_members import ARCHIVED_SOURCE_SEPARATOR
 
@@ -42,8 +42,15 @@ def _inside(path: str, folder: str) -> list[str] | None:
     Only the last part may name a stream (``a.exe:Zone.Identifier``)."""
     prefix = folder.replace("\\", "/").rstrip("/") + "/"
     text = path.replace("\\", "/")
-    if len(prefix) < 2 or text[: len(prefix)].casefold() != prefix.casefold():
+    candidate = text[: len(prefix)]
+    if len(prefix) < 2 or candidate.casefold() != prefix.casefold():
         return None
+    if candidate != prefix and not PureWindowsPath(folder).drive:
+        try:
+            if not Path(candidate).samefile(folder):
+                return None
+        except OSError:
+            return None
     parts = text[len(prefix) :].split("/")
     names = [*parts[:-1], _STREAM.sub("", parts[-1])]
     return None if any(part in {"", ".", ".."} or ":" in part for part in names) else parts

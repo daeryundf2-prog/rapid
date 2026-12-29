@@ -78,7 +78,7 @@ fn parse_standard_information(value: &[u8]) -> (Value, [String; 4]) {
 }
 
 /// `parse_file_name_attribute`, plus `timestamps_filetime` (raw 100 ns ticks; Rust only).
-fn parse_file_name_attribute(value: &[u8]) -> (Value, [String; 4]) {
+fn parse_file_name_attribute(value: &[u8]) -> (Value, [String; 4], bool) {
     let parent_reference_raw = u64_at(value, 0);
     let name_length = int_from(value, 64, 1) as usize;
     let namespace = int_from(value, 65, 1);
@@ -88,6 +88,7 @@ fn parse_file_name_attribute(value: &[u8]) -> (Value, [String; 4]) {
     } else {
         String::new()
     };
+    let name_unread = name_length != 0 && name.is_empty();
     let file_attributes = u32_at(value, 56);
     let (ticks, texts) = timestamps(value, 8);
     let (text, raw) = timestamp_dicts(&ticks, &texts);
@@ -104,7 +105,7 @@ fn parse_file_name_attribute(value: &[u8]) -> (Value, [String; 4]) {
         "namespace" => file_name_namespace(namespace),
         "file_name" => name,
     };
-    (parsed, texts)
+    (parsed, texts, name_unread)
 }
 
 fn parse_attribute_list_attribute(value: &[u8]) -> Value {
@@ -176,7 +177,8 @@ enum Decoded {
     None,
     StandardInformation(Value, [String; 4]),
     AttributeList(Vec<Value>),
-    FileName(Value, [String; 4]),
+    /// The entry, its times and whether a name is declared that the value does not hold.
+    FileName(Value, [String; 4], bool),
     Data(Value, DataFacts),
 }
 
@@ -294,19 +296,29 @@ fn parse_resident_attribute(
 ) -> Decoded {
     let value_length = u32_at(attribute, 16) as usize;
     let value_offset = u16_at(attribute, 20);
-    let value: &[u8] = if value_offset + value_length <= attribute.len() {
-        &attribute[value_offset..value_offset + value_length]
+    // The value lies behind the 24-byte header of a resident attribute and behind its name.
+    let name_length = int_from(attribute, 9, 1) as usize;
+    let content_start = if name_length != 0 {
+        24.max(u16_at(attribute, 10) + name_length * 2)
     } else {
-        &[]
+        24
     };
-    items.push((
-        "resident_metadata",
-        dict! {
-            "value_length" => value_length,
-            "value_offset" => value_offset,
-            "indexed_flag" => int_from(attribute, 22, 1),
-        },
-    ));
+    let outside = value_length > 0
+        && (value_offset < content_start || value_offset + value_length > attribute.len());
+    let value: &[u8] = if outside || value_length == 0 {
+        &[]
+    } else {
+        &attribute[value_offset..value_offset + value_length]
+    };
+    let mut metadata: Items = vec![
+        ("value_length", value_length.into()),
+        ("value_offset", value_offset.into()),
+        ("indexed_flag", int_from(attribute, 22, 1).into()),
+    ];
+    if outside {
+        metadata.push(("value_outside_content", true.into()));
+    }
+    items.push(("resident_metadata", Value::Dict(metadata)));
     match attribute_type {
         0x10 => {
             let (parsed, texts) = parse_standard_information(value);
@@ -323,9 +335,9 @@ fn parse_resident_attribute(
             Decoded::AttributeList(entries)
         }
         0x30 => {
-            let (parsed, texts) = parse_file_name_attribute(value);
+            let (parsed, texts, name_unread) = parse_file_name_attribute(value);
             items.push(("file_name", parsed.clone()));
-            Decoded::FileName(parsed, texts)
+            Decoded::FileName(parsed, texts, name_unread)
         }
         0x80 => {
             let data = dict! {
@@ -387,6 +399,9 @@ pub(super) fn parse_mft_attributes(
         }
         let (attribute, type_name, decoded) =
             parse_mft_attribute(&record[offset..offset + length], offset);
+        let outside = attribute
+            .get("resident_metadata")
+            .is_some_and(|metadata| metadata.get("value_outside_content").is_some());
         parsed.attributes.push(attribute);
         parsed.attribute_types.push(type_name);
         match decoded {
@@ -394,9 +409,21 @@ pub(super) fn parse_mft_attributes(
                 parsed.standard_information = Some((value, texts))
             }
             Decoded::AttributeList(entries) => parsed.attribute_list_entries.extend(entries),
-            Decoded::FileName(value, texts) => parsed.file_name_entries.push((value, texts)),
+            Decoded::FileName(value, texts, name_unread) => {
+                parsed.file_name_entries.push((value, texts));
+                if name_unread {
+                    parsed
+                        .warnings
+                        .push(format!("file-name-overruns-value:{offset}"));
+                }
+            }
             Decoded::Data(value, facts) => parsed.data_attributes.push((value, facts)),
             Decoded::None => {}
+        }
+        if outside {
+            parsed
+                .warnings
+                .push(format!("resident-value-outside-content:{offset}"));
         }
         offset += align8(length);
         seen += 1;

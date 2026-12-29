@@ -14,7 +14,7 @@ from ..doctor import default_app_data_dir
 from ..local_paths import one_spelling, path_within
 from ..run.output_claim import holds_results_of
 from ..run_summary_file import RUN_SUMMARY_NAME
-from .statuses import UNCONFINED_IMPORT_MESSAGE
+from .statuses import SUPERSEDED_MESSAGE, UNCONFINED_IMPORT_MESSAGE
 
 if TYPE_CHECKING:
     from .records import RunJob
@@ -153,6 +153,8 @@ def confined_run_output_dir(job: RunJob) -> Path:
     An imported run recorded before imports named their summary file keeps the output_dir
     its summary declared; no folder can be shown to be the imported one, so it is refused.
     """
+    if job.superseded_by:
+        raise PermissionError(SUPERSEDED_MESSAGE.format(job.superseded_by))
     if is_unconfined_import(job):
         raise PermissionError(UNCONFINED_IMPORT_MESSAGE)
     return run_output_dir(job.summary or {})

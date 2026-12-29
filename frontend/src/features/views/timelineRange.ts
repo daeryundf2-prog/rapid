@@ -8,15 +8,15 @@
  * zone (`tz`), like the grid's 시각 column.
  */
 
-import { fractionDigits, startOfDayMs, type TimezoneChoice, wallClockToMs } from "../../utils/time";
-import { boundUnitMs } from "../filters/rowConditions";
 import {
-  type Granularity,
+  fractionDigits,
   nextDayStartMs,
-  rebucket,
-  type TimeBucket,
-  type TimelineHistogramPayload,
-} from "./histogram";
+  startOfDayMs,
+  type TimezoneChoice,
+  wallClockToMs,
+} from "../../utils/time";
+import { boundUnitMs } from "../filters/rowConditions";
+import { type Granularity, rebucket, type TimeBucket, type TimelineHistogramPayload } from "./histogram";
 
 export interface MsRange {
   fromMs: number;

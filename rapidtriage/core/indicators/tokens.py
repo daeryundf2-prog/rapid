@@ -10,17 +10,29 @@ from .field_policy import has_ip_context_key
 
 # WHY: chat evidence writes a link as "<https://host|label>", so "|" ends a URL directly after "<"; elsewhere it is part of the URL.
 URL_RE = re.compile(
+    r"https?://\[[a-f0-9:.]+\][^\s\]\[\)\(\}\{\"'<>|]*|"
     r"https?://(?:(?:(?<=<http://)|(?<=<https://))[^\s\]\[\)\(\}\{\"'<>|]+"
     r"|(?<!<http://)(?<!<https://)[^\s\]\[\)\(\}\{\"'<>]+)",
     re.IGNORECASE,
 )
+# WHY: URL_RE stops at "(" and ")" so that a URL in parentheses ends before them; a pair inside the path
+# (invoice(1).exe, Foo_(bar)) is part of the URL in the evidence and continues it.
+URL_PAREN_TAIL_RE = re.compile(r"\([^\s\]\[\)\(\}\{\"'<>]*\)[^\s\]\[\)\(\}\{\"'<>]*")
+# WHY: a chat link "<https://host/Foo_(bar)|label>" ends at "|" after its parentheses too, like URL_RE after "<".
+URL_LABELLED_PAREN_TAIL_RE = re.compile(r"\([^\s\]\[\)\(\}\{\"'<>|]*\)[^\s\]\[\)\(\}\{\"'<>|]*")
 IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 HASH_RE = re.compile(r"\b(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})\b")
 
 
 def may_hold_indicator(text: str) -> bool:
     """False when none of the three patterns above can match ``text``."""
-    return "://" in text or text.count(".") >= 3 or (len(text) >= 32 and HASH_RE.search(text) is not None)
+    # WHY: Times contain two colons. An IPv6 literal needs a double colon or at least six in this format.
+    return "://" in text or "::" in text or text.count(":") >= 6 or text.count(".") >= 3 or (len(text) >= 32 and HASH_RE.search(text) is not None)
+
+
+def holds_indicator(text: str) -> bool:
+    """Whether one of the three patterns above occurs in ``text``."""
+    return may_hold_indicator(text) and any(pattern.search(text) is not None for pattern in (URL_RE, IP_RE, HASH_RE))
 
 
 # Hex blobs that are not hashes: SOCKADDR (ClientAddress/RemoteAddress),
@@ -65,6 +77,8 @@ NON_INDICATOR_URL_HOSTS = frozenset(
 
 
 LOOPBACK_URL_HOSTS = frozenset({"localhost", "localhost.localdomain", "ip6-localhost"})
+# WHY: "%d0%bf" (percent-encoded UTF-8) and "%u0441" (IIS %u encoding) are encoded characters, not printf conversions.
+PRINTF_URL_CONVERSION_RE = re.compile(r"%(?![0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4})[sdux]")
 
 
 def url_indicator_status(url: str) -> str:
@@ -84,7 +98,7 @@ def url_indicator_status(url: str) -> str:
             return "loopback-host"
     except ValueError:
         pass
-    if "%" in host or "{" in url[:16] or re.search(r"%[sdux]", url):
+    if "%" in host or "{" in url[:16] or PRINTF_URL_CONVERSION_RE.search(url):
         return "format-template"
     if host in NON_INDICATOR_URL_HOSTS:
         return "xml-namespace"
@@ -131,7 +145,10 @@ def is_version_like_ipv4(text: str, start: int, end: int) -> bool:
     if (len(before) == 2 and before[1] == "." and before[0].isdigit()) or (after[:1] == "." and after[1:2].isdigit()):
         return True  # part of a longer dotted sequence (10.0.19041.1)
     previous = text[start - 1] if start > 0 else ""
-    if previous and (previous.isalnum() or previous in "-_@+~"):
+    # WHY: in evidence text "@" before an address is the target host of ssh/scp and of URLs with credentials
+    # (root@203.0.113.50); a version after "@" (pkg@1.2.3.4) is still caught by the octet shape checks of
+    # ipv4_indicator_status.
+    if previous and (previous.isalnum() or previous in "-_+~"):
         return True  # app-1.0.0.30, v1.2.3.4
     following = text[end] if end < len(text) else ""
     if following and (following.isalnum() or following in "-_"):
@@ -233,7 +250,11 @@ def indicator_risk_flags(indicator_type: str, value: str) -> list[str]:
         flags.append("global-ip")
     if indicator_type == "url":
         parsed = urlparse(value)
-        if parsed.hostname and valid_ipv4(parsed.hostname):
+        try:
+            ipaddress.ip_address(parsed.hostname or "")
+        except ValueError:
+            pass
+        else:
             flags.append("url-ip-host")
         if parsed.scheme == "http":
             flags.append("cleartext-url")
@@ -242,15 +263,35 @@ def indicator_risk_flags(indicator_type: str, value: str) -> list[str]:
     return flags
 
 
+def url_end(text: str, start: int, end: int) -> int:
+    """End of the URL that a URL_RE match ``start:end`` starts, past each balanced pair of parentheses."""
+    tail = URL_LABELLED_PAREN_TAIL_RE if start > 0 and text[start - 1] == "<" else URL_PAREN_TAIL_RE
+    while match := tail.match(text, end):
+        end = match.end()
+    return end
+
+
 def normalize_url(value: str) -> str:
-    """Trim trailing punctuation; the original case is kept (paths and
+    """Trim trailing punctuation and an unpaired closing parenthesis; the original case is kept (paths and
     queries are case-sensitive). :func:`indicator_compare_key` folds."""
-    return value.strip().rstrip(".,);]")
+    text = value.strip()
+    while text and (text[-1] in ".,;" or (text[-1] == "]" and text.count("]") > text.count("[")) or (text[-1] == ")" and text.count(")") > text.count("("))):
+        text = text[:-1]
+    return text
 
 
 def indicator_compare_key(indicator_type: str, value: str) -> str:
-    """Dedupe/compare key: URLs case-folded, other types as normalized."""
-    return value.lower() if indicator_type == "url" else value
+    """Scheme and host are case insensitive. Keep the letter case of credentials, path, query and fragment."""
+    if indicator_type != "url":
+        return value
+    scheme, separator, rest = value.partition("://")
+    if not separator:
+        return value
+    authority = re.split(r"[/#?]", rest, maxsplit=1)[0]
+    user, at, host_port = authority.rpartition("@")
+    # WHY: URL format (RFC 3986 6.2.2.1): "%ea" and "%EA" are one byte.
+    path = re.sub(r"%[0-9A-Fa-f]{2}", lambda octet: octet[0].upper(), rest[len(authority):])
+    return scheme.lower() + separator + user + at + host_port.lower() + path
 
 
 def valid_ipv4(value: str) -> bool:

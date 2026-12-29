@@ -21,7 +21,7 @@ import shutil
 import sqlite3
 import tempfile
 import zlib
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -67,6 +67,34 @@ def _scratch_error(exc: OSError) -> SnapshotScratchError:
     return SnapshotScratchError(exc.errno, exc.strerror or str(exc))
 
 
+class TailBuffer:
+    """The last ``limit`` bytes of a stream, with the number of line ends in the bytes left out before them."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.size = 0
+        self.dropped_newlines = 0
+        self._chunks: deque[bytes] = deque()
+        self._kept = 0
+
+    def add(self, chunk: bytes) -> None:
+        self._chunks.append(chunk)
+        self._kept += len(chunk)
+        self.size += len(chunk)
+        while self._kept - len(self._chunks[0]) >= self.limit:
+            first = self._chunks.popleft()
+            self._kept -= len(first)
+            self.dropped_newlines += first.count(b"\n")
+
+    def value(self) -> bytes:
+        data = b"".join(self._chunks)
+        if (extra := len(data) - self.limit) > 0:
+            self.dropped_newlines += data.count(b"\n", 0, extra)
+            data = data[extra:]
+        self._chunks, self._kept = deque([data]), len(data)
+        return data
+
+
 class HashedSnapshot:
     """Digests and parser input taken from one read of an evidence file.
 
@@ -76,11 +104,15 @@ class HashedSnapshot:
     temporary copy outside the evidence root instead of RAM.
     """
 
-    def __init__(self, source: Path, *, retain: int | None, memory_limit: int | None) -> None:
+    def __init__(self, source: Path, *, retain: int | None, memory_limit: int | None, tail: bool = False) -> None:
         self.source = source
         self.hashes: dict[str, str] = {}
         self.size = 0
         self._retain = retain
+        # WHY: ``tail`` keeps the last ``retain`` bytes in memory instead of the first; ``dropped_newlines`` counts the line
+        # ends of what was left out, so a line keeps its number in the file.
+        self._tail = TailBuffer(retain) if tail and retain is not None else None
+        self.dropped_newlines = 0
         self._memory_limit = memory_limit
         self._data: bytes | None = None
         self._copy_dir: Path | None = None
@@ -98,6 +130,9 @@ class HashedSnapshot:
                 for hasher in hashers.values():
                     hasher.update(chunk)
                 self.size += len(chunk)
+                if self._tail is not None:
+                    self._tail.add(chunk)
+                    continue
                 keep = chunk if self._retain is None else chunk[: max(0, self._retain - kept)]
                 if not keep:
                     continue
@@ -119,7 +154,11 @@ class HashedSnapshot:
         finally:
             if spill is not None:
                 spill.close()
-        if memory is not None:
+        if self._tail is not None:
+            self._data = self._tail.value()
+            self.dropped_newlines = self._tail.dropped_newlines
+            self._tail = None
+        elif memory is not None:
             # WHY: getvalue() hands over the buffer itself, so read()/open() never hold a second copy of the bytes.
             self._data = memory.getvalue()
         self.hashes = {name: hasher.hexdigest() for name, hasher in hashers.items()}
@@ -220,15 +259,16 @@ def hashed_source_or_refusal(
     algorithms: tuple[str, ...] = SNAPSHOT_HASH_ALGORITHMS,
     retain: int | None = None,
     memory_limit: int | None = None,
+    tail: bool = False,
 ) -> HashedSnapshot | ArtifactRecord:
     """One read of ``path`` as a :class:`HashedSnapshot`, or the refusal row to emit in its place.
 
     A file that changes yields :func:`changed_source_record`; any other read failure yields
     :func:`unreadable_source_record`, so one bad file never ends the provider's walk. With the
     default ``memory_limit=None`` the bytes stay in RAM; pass a limit for inputs that can be large and
-    close the snapshot (use it as a context manager) to remove its spill copy.
+    close the snapshot (use it as a context manager) to remove its spill copy. ``tail`` keeps the last ``retain`` bytes.
     """
-    snapshot = HashedSnapshot(path, retain=retain, memory_limit=memory_limit)
+    snapshot = HashedSnapshot(path, retain=retain, memory_limit=memory_limit, tail=tail)
     try:
         with collection_index.open_content(path) as stream:
             snapshot.capture(stream, algorithms)
@@ -257,6 +297,15 @@ def changed_source_record(provider: str, path: Path) -> ArtifactRecord:
             "collection_status": "unreadable-partial",
         },
     )
+
+
+def open_refusal(path: Path) -> OSError | None:
+    """Why ``path`` cannot be opened for reading, or ``None`` when it can."""
+    try:
+        with path.open("rb"):
+            return None
+    except OSError as exc:
+        return exc
 
 
 def unreadable_source_record(provider: str, path: Path, exc: OSError) -> ArtifactRecord:

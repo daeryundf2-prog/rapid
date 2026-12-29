@@ -11,7 +11,8 @@ equal the grid's totals for that folder.
   is neither (absolute path outside every root, ``..`` segments) is outside the
   evidence root: it is never placed in the tree and counted in
   ``index.outside_root``. Folders group case-insensitively (NTFS semantics);
-  the first spelling seen is displayed.
+  the first spelling seen is displayed. Two spellings that are two folders on
+  the scanned medium (a case-sensitive file system) stay two folders.
 * **Counts.** Per scope (``candidates`` | ``inventory``): direct files and
   their size sum, and recursive totals (the folder and every subfolder).
 * **Bounds.** At most ``FS_TREE_MAX_ROWS`` rows per scope and
@@ -41,6 +42,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from ...core.carving.allocation import UNALLOCATED_CANDIDATE
 from ...core.jobs import Revision, RunJobStore, open_file_revision
 from .helpers import get_named_output, get_output_path
 from .index_cache import SingleFlightIndexCache
@@ -114,12 +116,24 @@ def _absolute_variants(text: str) -> list[str]:
 
 def _relative_to_roots(raw: str, roots: Sequence[str]) -> tuple[str, ...] | None:
     text = raw.replace("\\", "/")
-    folded = _fold(text)
+    parts = text.split("/")
     for root in roots:
-        prefix = _fold(root) + "/"
-        if folded.startswith(prefix):
-            return _clean_parts(text[len(prefix) :])
+        # WHY: folded text can be longer ("ß" -> "ss"), so the root is taken off an evidence path by its folders, never by its folded length.
+        above = root.split("/")
+        if len(parts) > len(above) and [_fold(part) for part in parts[: len(above)]] == [_fold(part) for part in above]:
+            return _clean_parts("/".join(parts[len(above) :]))
     return None
+
+
+def _separate_folders(roots: Sequence[str], parent: str, name: str, other: str) -> bool:
+    """Whether two spellings of a folder below ``parent`` are two folders on the scanned medium; ``False`` when it cannot tell."""
+    for root in roots:
+        try:
+            first, second = (os.stat(os.path.join(root, parent, spelling)) for spelling in (name, other))
+        except (OSError, ValueError):
+            continue
+        return not os.path.samestat(first, second)
+    return False
 
 
 def row_parts(row: Mapping[str, object], roots: Sequence[str]) -> tuple[str, ...] | None:
@@ -152,6 +166,10 @@ class FsIndex:
     parents: array = field(default_factory=lambda: array("i", [-1]))
     children: dict[int, list[int]] = field(default_factory=dict)
     lookup: dict[tuple[int, str], int] = field(default_factory=dict)
+    # WHY: a case-sensitive evidence medium can hold folders whose names differ only in case, so a spelling other than the first one
+    # seen leads to that folder or to its own one.
+    spellings: dict[tuple[int, str], int] = field(default_factory=dict)
+    split: set[tuple[int, str]] = field(default_factory=set)
     # [scope] -> per folder: direct count/size, recursive count/size
     direct_n: dict[str, array] = field(default_factory=dict)
     direct_size: dict[str, array] = field(default_factory=dict)
@@ -173,19 +191,34 @@ class FsIndex:
     restrictions_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     def child(self, parent: int, name: str) -> int | None:
-        return self.lookup.get((parent, _fold(name)))
+        key = (parent, _fold(name))
+        found = self.lookup.get(key)
+        if found is None or self.names[found] == name:
+            return found
+        return self.spellings.get((parent, name), None if key in self.split else found)
 
     def ensure_dir(self, parent: int, name: str) -> int | None:
         key = (parent, _fold(name))
         found = self.lookup.get(key)
         if found is not None:
-            return found
+            if self.names[found] == name:
+                return found
+            spelled = self.spellings.get((parent, name))
+            if spelled is not None:
+                return spelled
+            if not _separate_folders(self.roots, self.path_of(parent), name, self.names[found]):
+                self.spellings[parent, name] = found
+                return found
         if len(self.names) >= FS_TREE_MAX_DIRS:
             return None
         node = len(self.names)
         self.names.append(name)
         self.parents.append(parent)
-        self.lookup[key] = node
+        if found is None:
+            self.lookup[key] = node
+        else:
+            self.spellings[parent, name] = node
+            self.split.add(key)
         self.children.setdefault(parent, []).append(node)
         return node
 
@@ -387,14 +420,22 @@ def decode_cursor(value: str | None) -> str | None:
     return name
 
 
+def _is_absolute(text: str) -> bool:
+    return bool(_DRIVE.match(text)) or text.startswith(("\\\\", "//")) or (os.name != "nt" and text.startswith("/"))
+
+
 def parse_folder_path(value: str | None, roots: Sequence[str]) -> tuple[str, ...]:
     """Folder segments relative to the volume root (see module doc for the rules)."""
-    text = (value or "").strip()
+    # WHY: an evidence folder name can end with a space, "Lab " beside "Lab"; only a path typed as absolute loses the space before it.
+    text = value or ""
+    absolute = text.lstrip()
+    if _is_absolute(absolute):
+        text = absolute
     if len(text) > FS_PATH_MAX_CHARS:
         raise HTTPException(status_code=422, detail=f"경로는 {FS_PATH_MAX_CHARS:,}자 이하여야 합니다")
     if _CONTROL.search(text):
         raise HTTPException(status_code=422, detail="경로에 제어 문자를 쓸 수 없습니다")
-    if _DRIVE.match(text) or text.startswith(("\\\\", "//")) or (os.name != "nt" and text.startswith("/")):
+    if _is_absolute(text):
         folded_roots = {_fold(root) for root in roots}
         for variant in _absolute_variants(text):
             parts = _relative_to_roots(variant, roots)
@@ -526,7 +567,7 @@ def special_kind(row: Mapping[str, object]) -> str | None:
     if kind == "orphan-record" or "orphan" in markers:
         return "orphan"
     # WHY: a carved evidence row can state that its bytes lie in an allocated or deleted file; one without a state is from free space.
-    if state == "unallocated-candidate" or "unallocated" in markers or (kind == "carved" and not state):
+    if state == UNALLOCATED_CANDIDATE or "unallocated" in markers or (kind == "carved" and not state):
         return "unallocated"
     return None
 
@@ -595,20 +636,29 @@ def special_nodes(
                     }
                 )
                 continue
-        if special == "unallocated" and carve_state is not None and int(carve_state.get("row_count") or 0) > 0:
+        carved = _carved_in_free_space(carve_state) if special == "unallocated" else None
+        if carved:
             shown.append(
                 {
                     "id": special,
                     "label": label,
-                    "count": int(carve_state.get("row_count") or 0),
+                    "count": carved,
                     "source": "carve",
                     "analysis": {"analysis_id": carve_state.get("analysis_id"), "kind": "carve"},
-                    "note": "카빙 분석이 시그니처로 찾은 후보 행 수",
+                    "rows_query": {"deletion_state": UNALLOCATED_CANDIDATE, "recovery_method": "carved"},
+                    "note": "카빙 분석이 미할당 영역 덤프에서 시그니처로 찾은 후보 수",
                 }
             )
             continue
         hidden.append({"id": special, "label": label, "reason": _hidden_reason(special, ntfs_state, carve_state)})
     return shown, hidden
+
+
+def _carved_in_free_space(carve_state: Mapping[str, object] | None) -> int | None:
+    """Candidates of a carve that lie in a dump of free space; ``None`` for a result that did not record it."""
+    summary = carve_state.get("summary") if carve_state is not None else None
+    states = summary.get("deletion_state_counts") if isinstance(summary, Mapping) else None
+    return int(states.get(UNALLOCATED_CANDIDATE) or 0) if isinstance(states, Mapping) else None
 
 
 def _hidden_reason(special: str, ntfs_state: Mapping[str, object] | None, carve_state: Mapping[str, object] | None) -> str:
@@ -619,5 +669,7 @@ def _hidden_reason(special: str, ntfs_state: Mapping[str, object] | None, carve_
     if special == "unallocated":
         if carve_state is None:
             return "파일 목록에 미할당 영역 후보가 없고 완료된 카빙 분석도 없습니다"
-        return "카빙 분석이 미할당 영역 후보를 찾지 못했습니다"
+        if _carved_in_free_space(carve_state) is None:
+            return "이 카빙 결과에는 후보가 미할당 영역에서 나왔는지 기록이 없습니다. 카빙 분석을 다시 실행하면 구분합니다"
+        return "카빙 분석이 미할당 영역에서 찾은 후보가 없습니다. 파일 안에서 찾은 후보는 카빙 분석 결과에 있습니다"
     return "파일 목록·NTFS 메타 분석에 파일 슬랙 데이터가 없습니다(처리 단계가 슬랙 영역을 행으로 만들지 않음)"

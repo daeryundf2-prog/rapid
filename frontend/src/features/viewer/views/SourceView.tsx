@@ -238,6 +238,7 @@ export function SourceView({ runId, preview, terms, onOpenHex }: SourceViewProps
         <details className="viewer-details">
           <summary>
             XML 구조 · 루트 {preview.xml.root_tag || "알 수 없음"} · 노드 {preview.xml.nodes?.length ?? 0}개
+            {preview.xml.truncated ? " · 구조 요약이 제한되었습니다" : ""}
           </summary>
           <ul className="viewer-outline">
             {(preview.xml.nodes || []).map((node, index) => (

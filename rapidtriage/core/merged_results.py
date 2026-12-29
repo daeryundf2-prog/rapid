@@ -47,11 +47,20 @@ def is_merged_result(output_dir: Path, summary_time: object = None) -> bool:
     )
 
 
+def holds_input(source: Path, output_dir: Path) -> bool:
+    """Whether removing the previous merge's leftovers would remove the evidence itself."""
+    resolved = source.resolve()
+    return any(resolved.is_relative_to((output_dir / name).resolve()) for name in (*_MERGE_LEFTOVERS, _WORK_FOLDER))
+
+
 def start_reading_again(output_dir: Path) -> bool:
     """Prepare a folder for new outputs; whether it holds merged ones, which stay marked until a newer summary is written.
 
     WHY: evidence: what the merge left lies in the evidence when the output folder does, so it goes before anything is read."""
     merged = is_merged_result(output_dir)
+    # WHY: a folder name alone does not establish that the evidence inside was staged by an earlier merge.
+    if not merged and not any((output_dir / name).is_file() for name in (MERGE_MANIFEST_NAME, MERGE_SCOPE_NAME)):
+        return False
     if merged:
         started = output_dir / _WORK_FOLDER / _STARTED
         started.parent.mkdir(exist_ok=True)
@@ -65,6 +74,8 @@ def start_reading_again(output_dir: Path) -> bool:
 def end_reading_again(output_dir: Path) -> None:
     """The summary and the report of the new outputs are written."""
     folder = output_dir / _WORK_FOLDER
+    if not (folder / _STARTED).is_file():
+        return
     try:
         (folder / _STARTED).unlink(missing_ok=True)
         if folder.is_dir():

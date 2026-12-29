@@ -50,8 +50,12 @@ export const REGISTRY_DOMAIN: DomainDef = {
     {
       id: "reg-shellbags",
       label: "ShellBags",
-      target: a("windows-shellbags", ["shellbag-entry", "shellbag-hive-summary"]),
-      typeLabels: { "shellbag-entry": "ShellBags 항목", "shellbag-hive-summary": "ShellBags 하이브 요약" },
+      target: a("windows-shellbags", ["shellbag-entry", "shellbag-hive-summary", "shellbag-key"]),
+      typeLabels: {
+        "shellbag-entry": "ShellBags 항목",
+        "shellbag-hive-summary": "ShellBags 하이브 요약",
+        "shellbag-key": "내보낸 키",
+      },
     },
     // r3 O1 registry depth (plan r3-os-depth §3.1): Korean-sorted block (Hangul before Latin).
     {

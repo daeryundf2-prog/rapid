@@ -23,7 +23,10 @@ def query_error(exc: QueryError) -> JSONResponse:
     damaged index, 503 when the index or the case DB cannot be read now."""
     if exc.status == 404:
         return JSONResponse(status_code=404, content={"detail": exc.detail})
-    return JSONResponse(status_code=exc.status, content={"detail": exc.detail, "position": exc.position, "message": exc.message})
+    content = {"detail": exc.detail, "position": exc.position, "message": exc.message}
+    if exc.code:
+        content["code"] = exc.code
+    return JSONResponse(status_code=exc.status, content=content)
 
 
 class RequestGone(Exception):

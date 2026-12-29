@@ -501,9 +501,13 @@ class RapidTriageDocsTests(unittest.TestCase):
                     flat = redact_document_text(path, pre_layout_text(path, "xlsx"))
 
                     self.assertEqual(extract_redacted_text(path, "xlsx"), (flat, masked))
-                    preview = f"{SECRET_NOTICE}\n\n{flat}" if masked else flat
+                    # WHY: a part past the size limit is left out as before; an unreadable one is damaged evidence and is named.
+                    unread = "" if "overstating" in name else f"부품 미판독: xl/{target}"
+                    preview = f"{SECRET_NOTICE}\n\n{flat}" if masked else "\n".join(filter(None, (flat, unread)))
                     self.assertEqual(extract_redacted_text(path, "xlsx", include_layout=True), (preview, masked))
-                    self.assertEqual(extract_document_text(path, "xlsx").status, "ok")
+                    result = extract_document_text(path, "xlsx")
+                    self.assertEqual(result.status, "ok")
+                    self.assertIn(unread, " ".join(result.warnings))
                     if masked:
                         self.assertNotIn(RECOVERY_GROUPS[3], flat)
 
@@ -584,7 +588,8 @@ class RapidTriageDocsTests(unittest.TestCase):
                 damage_local_header(path, "xl/worksheets/data.xml")
 
                 self.assertEqual(
-                    extract_redacted_text(path, "xlsx", include_layout=True, max_archive_total_bytes=2000), (pre_layout_text(path, "xlsx"), False),
+                    extract_redacted_text(path, "xlsx", include_layout=True, max_archive_total_bytes=2000),
+                    (f"{pre_layout_text(path, 'xlsx')}\n부품 미판독: xl/worksheets/data.xml", False),
                 )
 
     def test_xlsx_search_guard_does_not_depend_on_worksheet_order(self) -> None:
@@ -676,7 +681,7 @@ class RapidTriageDocsTests(unittest.TestCase):
             indexed = extract_document_body(str(path), "xlsx")
             preview, _ = extract_redacted_text(path, "xlsx", include_layout=True)
 
-        self.assertEqual(indexed, (f"{repeated} TailNeedle", False))
+        self.assertEqual(indexed, ((repeated + " ") * 2000 + "TailNeedle", False))
         self.assertIn(f"A1: {repeated}\nA2: {repeated}\n", preview)
         self.assertIn("A2001: TailNeedle", preview)
 
@@ -1021,6 +1026,18 @@ class RapidTriageDocsTests(unittest.TestCase):
         self.assertEqual(list(row.items()), list(expected.items()))
         candidate.matched_keywords.clear()
         self.assertEqual(row["matched_keywords"], ["계약", "서류"])
+
+    def test_same_named_members_do_not_share_rule_text(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            with zipfile.ZipFile(root / "items.zip", "w") as archive:
+                archive.writestr("memo.txt", "match " + "a" * 900)
+                with self.assertWarns(UserWarning):
+                    archive.writestr("memo.txt", "match " + "b" * 900 + " autumn")
+            rules = root / "rules.json"
+            rules.write_text(json.dumps({"rules": [{"id": "season", "keywords": ["autumn"]}]}))
+            payload = run_docs_search(root, ["match"], rule_set=load_rule_set(rules), manifest={})
+            self.assertEqual([row.get("matched_rules", []) for row in payload["results"]], [[], ["season"]])
 
     def test_only_the_texts_a_rule_reads_are_kept(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

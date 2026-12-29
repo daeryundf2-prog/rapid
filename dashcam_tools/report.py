@@ -19,6 +19,7 @@ try:
     from ._rename_impl import (
         VENDOR_PROFILES,
         best_guess_time,
+        ocr_only_time,
         get_file_times,
         get_duration_ffprobe,
     )
@@ -26,6 +27,8 @@ except Exception as exc:
     RENAME_HELPER_IMPORT_ERROR = f"{type(exc).__name__}: {exc}"
     VENDOR_PROFILES = {}
     def best_guess_time(path, profile, use_metadata_first=True, prefer_start_from_filetime=False, allow_ocr=True):
+        return (None, "none")
+    def ocr_only_time(path, profile):
         return (None, "none")
     def get_file_times(path):
         try:
@@ -38,6 +41,18 @@ except Exception as exc:
         return 0.0
 
 VIDEO_EXTS = {".mp4", ".mov", ".avi", ".mkv", ".mts", ".m2ts", ".ts"}
+FILE_TIME_METHODS = {"birthtime", "mtime", "birth_minus_duration", "mtime_minus_duration"}
+
+
+def with_local_zone(value: dt.datetime | None) -> dt.datetime | None:
+    """A naive file time (``fromtimestamp``, this computer's clock) with its UTC offset written out."""
+    return value.astimezone() if value is not None and value.tzinfo is None else value
+
+
+def timeline_order(row: Dict[str, object]) -> dt.datetime:
+    """The instant of a row; a camera clock without a zone is read as this computer's local time."""
+    value = dt.datetime.fromisoformat(str(row["time"]))
+    return value if value.tzinfo else value.astimezone()
 
 
 def iter_videos(root: Path) -> Iterable[Path]:
@@ -83,17 +98,18 @@ def video_events(
         errors.append({"path": str(p), "stage": "stat", "error": f"{type(exc).__name__}: {exc}"})
 
     # Filesystem times
-    btime, mtime = get_file_times(p)
+    # WHY: ffprobe gives aware UTC times while file times are naive local; written side by side they misorder and lose the zone.
+    btime, mtime = (with_local_zone(value) for value in get_file_times(p))
     # Metadata/overlay decisions
     decided, method = best_guess_time(
         p, profile, use_metadata_first=True, prefer_start_from_filetime=args.prefer_start, allow_ocr=not args.no_ocr,
     ) if profile else (None, "none")
+    if method in FILE_TIME_METHODS:
+        decided = with_local_zone(decided)
     overlay = None
     if not args.no_ocr and profile:
-        # Derive overlay start by forcing OCR path only
-        ocr_decided, mth = best_guess_time(p, profile, use_metadata_first=False, prefer_start_from_filetime=False)
-        if mth == "ocr":
-            overlay = ocr_decided
+        # WHY: best_guess_time(use_metadata_first=False) still answers with a filename timestamp before OCR, hiding the overlay row.
+        overlay, _method = ocr_only_time(p, profile)
     # Hash
     hval = None
     if args.hash:
@@ -176,8 +192,7 @@ def main(argv=None) -> int:
         total += 1
         rows.extend(video_events(p, profile, args, errors))
 
-    # Sort by time
-    rows.sort(key=lambda r: r.get("time", ""))
+    rows.sort(key=timeline_order)
 
     # Write CSV
     with open(out_csv, "w", newline="") as fp:

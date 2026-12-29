@@ -81,6 +81,14 @@ export const RECOVERY_METHOD_LABELS: Readonly<Record<string, string>> = {
   rejected: "거부됨(오탐)",
 };
 
+/** WHY: the carve rows' `details.deletion_state` says where the bytes of the match lie; these are its Korean readings. */
+export const CARVED_FROM_LABELS: Readonly<Record<string, string>> = {
+  allocated: "삭제되지 않은 파일 안",
+  deleted: "삭제된 파일 안",
+  "unallocated-candidate": "미할당 영역",
+  unknown: "확인 안 됨",
+};
+
 export const INDICATOR_KIND_LABELS: Readonly<Record<string, string>> = {
   phone: "전화번호",
   mail: "메일 주소",
@@ -104,6 +112,7 @@ export const HIDDEN_FILTER_COLUMNS: readonly string[] = [
   "f:in_use",
   "f:signature_kind",
   "f:recovery_method",
+  "f:deletion_state",
   "f:indicator_kind",
 ];
 
@@ -133,7 +142,7 @@ export function timeRangeText(
   const { until } = timeWindow(range.from, range.to);
   const seconds = (fromMs !== null && fromMs % 60_000 !== 0) || (until !== null && until % 60_000 !== 0);
   // WHY: The inclusive minute timestamp "14:16" includes seconds through 14:16:59.
-  return formatTimeRange(fromMs, seconds && until !== null ? until - 1 : toMs, tz, { seconds });
+  return formatTimeRange(fromMs, until === null ? null : until - 1, tz, { seconds });
 }
 
 function listText(names: string[], unit: string): string {
@@ -178,6 +187,8 @@ export function hiddenFilterLabel(filter: ColumnFilter, options: ChipLabelOption
       )}`;
     case "f:recovery_method":
       return `복구 방법 ${commaValues.map((value) => RECOVERY_METHOD_LABELS[value] ?? value).join("·")}`;
+    case "f:deletion_state":
+      return `찾은 곳 ${commaValues.map((value) => CARVED_FROM_LABELS[value] ?? value).join("·")}`;
     case "f:indicator_kind":
       return `지표 종류 ${commaValues.map((value) => INDICATOR_KIND_LABELS[value] ?? value).join("·")}`;
     default:

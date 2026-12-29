@@ -41,6 +41,13 @@ class ExecutionExportTests(unittest.TestCase):
         self.assertEqual(row["executable_path"], "\\Device\\HarddiskVolume3\\Windows\\notepad.exe")
         return row
 
+    def test_hex_looking_text_is_not_binary_execution_evidence(self) -> None:
+        for literal in (f'"{NEW_YEAR_2024.hex()}"', '"note 2024-01-01T00:00:00Z"'):
+            row = self.bam(literal)
+            self.assertFalse(row["timestamp"])
+            self.assertNotEqual(row["timestamp_source"], "bam_value_filetime")
+            self.assertIn(literal.strip('"'), row["values"].values())
+
     def test_bam_binary_value_starts_with_the_last_run_time(self) -> None:
         row = self.bam(binary(NEW_YEAR_2024))
         self.assertEqual((row["timestamp"], row["timestamp_source"]), ("2024-01-01T00:00:00+00:00", "bam_value_filetime"))
@@ -108,6 +115,20 @@ class ExecutionExportTests(unittest.TestCase):
         self.assertEqual((row["decoded_name"], row["executable_path"]), ("UEME_RUNPATH:C:\\Tools\\a.exe", "C:\\Tools\\a.exe"))
         rows = self.collect(COUNT_KEY, ("HRZR_EHACNGU:P:\\\\Gbbyf\\\\n.rkr", binary(bytes(16))))
         self.assertEqual({row["executable_path"] for row in rows}, {"C:\\Tools\\a.exe"})
+
+    def test_partial_userassist_export_requires_a_count_layout(self) -> None:
+        key = COUNT_KEY.replace(r"HKEY_CURRENT_USER\Software", r"HKEY_LOCAL_MACHINE\OFFLINE")
+        for data in (bytes(8) + NEW_YEAR_2024[:8], bytes(60) + NEW_YEAR_2024[:8] + bytes(4)):
+            rows = self.collect(key, (r"P:\\n.rkr", binary(data)))
+            self.assertEqual([r["artifact_type"] for r in rows], ["userassist-entry", "userassist-schema-entry"])
+            self.assertEqual(rows[1]["timestamp"], "2024-01-01T00:00:00+00:00")
+            self.assertEqual(rows[1]["source_key"], key)
+        [entry, _value] = self.collect(key, (r"P:\\n.rkr", binary(bytes(24))))
+        self.assertEqual(entry["executable_path"], r"C:\a.exe")
+        self.assertFalse(self.collect(key.replace("Explorer", "Other"), ("name", binary(bytes(72)))))
+        short = "HKEY_LOCAL_MACHINE\\OFFLINE" + key[key.index("\\Explorer") :]
+        self.assertTrue(self.collect(short, (r"P:\\n.rkr", binary(bytes(72)))))
+        self.assertFalse(self.collect(short, ("name", binary(bytes(24)))))
 
     def test_damaged_userassist_value_keeps_its_row(self) -> None:
         rows = self.collect(COUNT_KEY, ("P:\\\\n.rkr", "hex:00,1ff"), ("P:\\\\o.rkr", binary(bytes(16))))

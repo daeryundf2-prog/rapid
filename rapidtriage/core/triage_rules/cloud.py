@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 import re
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Iterator, Mapping
 
 from ..evidence_json import decimal_number
@@ -18,8 +18,11 @@ from .base import (
     as_list,
     as_number,
     comparable,
+    count_not_compared,
     email_domain,
     evidence,
+    is_day_only,
+    is_wall_clock,
     org_domain,
     parse_time,
     register,
@@ -64,8 +67,29 @@ def actor(row: RowView) -> str:
     return row.text("actor", "account", "user", "user_id", "account_email").lower()
 
 
-def item_key(row: RowView) -> str:
-    return row.text("object_id", "item_path", "file_path", "file_name", "file_id").lower()
+UNKNOWN_ACCOUNT_NOTE = "기록에 계정이 없어 같은 폴더의 기록을 함께 셌습니다. 한 계정의 활동인지 확인해야 합니다."
+
+
+def account_scope(row: RowView, ctx: FlagContext, rule_id: str) -> tuple[str, str]:
+    """The account of a row; without one, the client folder or export folder that the row came from.
+
+    WHY: evidence: sync-client logs often record no account. Their rows stay in the count, but two folders may be two people."""
+    if account := actor(row):
+        return account, ""
+    count_not_compared(ctx, rule_id, key="unknown_account_rows")
+    return "", row.text("client_instance_root") or re.split(r"[\\/](?=[^\\/]*$)", row.path())[0]
+
+
+def item_names(row: RowView) -> dict[str, str]:
+    """What the row calls the item, strongest first: its ``id`` (letter case kept), ``path`` or URL, and ``name``."""
+    identifier = row.text("object_id")
+    located = re.match(r"[\\/]|[A-Za-z]:[\\/]|[A-Za-z][A-Za-z0-9+.-]*://", identifier)
+    names = {
+        "id": row.text("file_id") if located else identifier or row.text("file_id"),
+        "path": (identifier if located else row.text("item_path", "file_path")).lower(),
+        "name": row.text("file_name").lower(),
+    }
+    return {basis: name for basis, name in names.items() if name}
 
 
 def _matches(op: str, names: tuple[str, ...]) -> bool:
@@ -109,21 +133,25 @@ class BulkDownload(Rule):
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.items: dict[str, list[tuple[dt.datetime, RowRef]]] = defaultdict(list)
+        self.items: dict[tuple[str, str], list[tuple[dt.datetime, RowRef]]] = defaultdict(list)
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if _matches(operation(row), DOWNLOAD_OPERATIONS):
             moment = row.time("timestamp", "event_time")
             if moment is not None:
-                self.items[actor(row)].append((moment, row.ref))
+                self.items[account_scope(row, ctx, self.rule_id)].append((moment, row.ref))
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         window = dt.timedelta(minutes=float(self.param("window_minutes", 10)))
-        for account, items in self.items.items():
+        for (account, _folder), items in self.items.items():
             for group in window_groups(items, window, int(self.param("min_count", 100))):
+                result = RuleResult(
+                    evidence(account=account, burst_count=len(group), burst_start=group[0][0], burst_end=group[-1][0]),
+                    note=None if account else UNKNOWN_ACCOUNT_NOTE,
+                )
                 for _moment, ref in group:
-                    yield ref, RuleResult(evidence(account=account, burst_count=len(group), burst_start=group[0][0], burst_end=group[-1][0]))
+                    yield ref, result
 
 
 def _internal_share(row: RowView, op: str, shared: str) -> bool:
@@ -155,7 +183,7 @@ class ExternalShare(Rule):
             return None
         if not anyone and _internal_share(row, op, shared):
             return None
-        return RuleResult(evidence(operation=op, item=item_key(row), shared_with=shared, account=actor(row)))
+        return RuleResult(evidence(operation=op, item=row.text("object_id", "file_id", "item_id", "item_path", "file_path", "file_name"), shared_with=shared, account=actor(row)))
 
 
 @register("cloud.new_device_login")
@@ -166,7 +194,7 @@ class NewDeviceLogin(Rule):
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.logins: dict[str, list[tuple[dt.datetime, RowRef, str]]] = defaultdict(list)
+        self.logins: dict[tuple[str, str], list[tuple[dt.datetime, RowRef, str]]] = defaultdict(list)
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         op = operation(row)
@@ -175,47 +203,63 @@ class NewDeviceLogin(Rule):
         moment = row.time("timestamp", "event_time")
         origin = row.text("ip_address", "client_ip", "device", "user_agent")
         if moment is not None and origin:
-            self.logins[actor(row)].append((moment, row.ref, origin))
+            self.logins[account_scope(row, ctx, self.rule_id)].append((moment, row.ref, origin))
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         baseline = int(self.param("baseline_logins", 5))
-        for account, items in self.logins.items():
+        for (account, _folder), items in self.logins.items():
             items.sort(key=lambda item: item[0])
             known = {origin for _moment, _ref, origin in items[:baseline]}
             for moment, ref, origin in items[baseline:]:
                 if origin not in known:
                     known.add(origin)
-                    yield ref, RuleResult(evidence(account=account, origin=origin, first_seen=moment))
+                    yield ref, RuleResult(
+                        evidence(account=account, origin=origin, first_seen=moment), note=None if account else UNKNOWN_ACCOUNT_NOTE
+                    )
 
 
 @register("cloud.delete_after_share")
 class DeleteAfterShare(Rule):
-    """Delete of an item within ``window_minutes`` after it was shared or downloaded."""
+    """Delete of an item within ``window_minutes`` after it was shared or downloaded.
+
+    Two rows name one item when the strongest name that both record (id, then path, then file name) is the same."""
 
     selector = ACTIVITY
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.touched: dict[str, list[dt.datetime]] = defaultdict(list)
-        self.deletes: list[tuple[dt.datetime, RowRef, str]] = []
+        self.touched: dict[tuple[str, str], list[tuple[dt.datetime, frozenset[str]]]] = defaultdict(list)
+        self.deletes: list[tuple[dt.datetime, RowRef, dict[str, str]]] = []
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        op, item, moment = operation(row), item_key(row), row.time("timestamp", "event_time")
-        if not item or moment is None:
+        op, moment = operation(row), row.time("timestamp", "event_time")
+        if moment is None:
             return None
         if _matches(op, SHARE_OPERATIONS) or _matches(op, DOWNLOAD_OPERATIONS):
-            self.touched[item].append(moment)
+            names = item_names(row)
+            for name in names.items():
+                self.touched[name].append((moment, frozenset(names)))
         elif _matches(op, DELETE_OPERATIONS):
-            self.deletes.append((moment, row.ref, item))
+            self.deletes.append((moment, row.ref, item_names(row)))
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         window = dt.timedelta(minutes=float(self.param("window_minutes", 60)))
-        for moment, ref, item in self.deletes:
-            before = [at for at in self.touched.get(item, ()) if comparable(at, moment) and moment - window <= at <= moment]
-            if before:
-                yield ref, RuleResult(evidence(item=item, shared_or_downloaded_at=max(before), deleted_at=moment))
+        for moment, ref, names in self.deletes:
+            stronger: set[str] = set()
+            for basis, item in names.items():
+                before = [
+                    at for at, recorded in self.touched.get((basis, item), ())
+                    if stronger.isdisjoint(recorded) and comparable(at, moment) and moment - window <= at <= moment
+                ]
+                if before:
+                    yield ref, RuleResult(
+                        evidence(item=item, item_basis=basis, shared_or_downloaded_at=max(before), deleted_at=moment),
+                        note="파일명만 일치하므로 같은 파일인지 확인해야 합니다." if basis == "name" else None,
+                    )
+                    break
+                stronger.add(basis)
 
 
 @register("cloud.taken_vs_creation_gap")
@@ -286,7 +330,7 @@ def _log_only(row: RowView) -> bool:
 @register("cloud.bulk_upload")
 class BulkUpload(Rule):
     """One account's uploads within ``window_minutes``: ≥ ``min_count`` distinct items, or ≥ ``min_bytes``
-    bytes over at least two distinct items.
+    bytes over at least two distinct items. Rows without an account are counted per source folder, with a note.
 
     Items are counted once per window (a client log restating one transfer, a retried upload) and
     each item's size is summed once. Sync-client rows the parser marks ``bulk_rule_eligible = false``
@@ -299,46 +343,49 @@ class BulkUpload(Rule):
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.items: dict[tuple[str, str], list[tuple[dt.datetime, RowRef, float, str, bool]]] = defaultdict(list)
+        self.items: dict[tuple[str, str, str, bool], list[tuple[dt.datetime, RowRef, float, tuple[str, str], bool]]] = defaultdict(list)
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if not _matches(operation(row), UPLOAD_OPERATIONS) or row.flag("bulk_rule_eligible") is False:
             return None
         moment = row.time("timestamp", "event_time")
-        if moment is None:
+        if moment is None or is_day_only(moment):
             return None
         size = row.number("size", "size_bytes") or 0.0
         size = size if math.isfinite(size) and size > 0 else 0.0
-        item = item_key(row) or f"{row.ref[0]}#{row.ref[1]}"
-        self.items[(row.text("client", "service").lower(), actor(row))].append((moment, row.ref, size, item, _log_only(row)))
+        item = next(iter(item_names(row).items()), ("row", f"{row.ref[0]}#{row.ref[1]}"))
+        if item[0] == "name":
+            count_not_compared(ctx, self.rule_id, key="name_only_rows")
+        key = (row.text("client", "service").lower(), *account_scope(row, ctx, self.rule_id), is_wall_clock(moment))
+        self.items[key].append((moment, row.ref, size, item, _log_only(row)))
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         window = dt.timedelta(minutes=float(self.param("window_minutes", 60)))
         min_count = max(int(self.param("min_count", 50)), 2)
         min_bytes = float(self.param("min_bytes", 500_000_000))
-        for (client, account), raw in self.items.items():
+        for (client, account, _folder, _wall_clock), raw in self.items.items():
             items = sorted(raw, key=lambda item: (item[0], item[1]))
-            # Sliding window over rows; per item: (rows in window, the size counted for it).
-            in_window: dict[str, list[float]] = {}
+            # WHY: Only the largest artifact sizes contribute to the sum.
+            in_window: dict[tuple[str, str], deque[int]] = defaultdict(deque)
             left, total, structured, flagged_upto = 0, 0.0, 0, -1
             for right, (moment, _ref, size, item, log_only) in enumerate(items):
-                entry = in_window.get(item)
-                if entry is None:
-                    in_window[item] = [1, size]
-                    total += size
-                else:
-                    entry[0] += 1
-                    if size > entry[1]:  # one size per item: the largest restatement
-                        total += size - entry[1]
-                        entry[1] = size
+                sizes = in_window[item]
+                previous = items[sizes[0]][2] if sizes else 0
+                while sizes and items[sizes[-1]][2] <= size:
+                    sizes.pop()
+                sizes.append(right)
+                total += items[sizes[0]][2] - previous
                 structured += 0 if log_only else 1
                 while moment - items[left][0] > window:
                     gone = in_window[items[left][3]]
-                    gone[0] -= 1
-                    if gone[0] == 0:
-                        total -= gone[1]
-                        del in_window[items[left][3]]
+                    if gone[0] == left:
+                        gone.popleft()
+                        total -= items[left][2]
+                        if gone:
+                            total += items[gone[0]][2]
+                        else:
+                            del in_window[items[left][3]]
                     structured -= 0 if items[left][4] else 1
                     left += 1
                 count = len(in_window)
@@ -354,7 +401,8 @@ class BulkUpload(Rule):
                     window_end=moment,
                     **({"evidence_basis": "log-record-carved", "grade_cap": "B"} if not structured else {}),
                 )
-                result = RuleResult(values, note=None if structured else LOG_ONLY_NOTE, grade=None if structured else "B")
+                notes = [note for note, holds in ((LOG_ONLY_NOTE, not structured), (UNKNOWN_ACCOUNT_NOTE, not account)) if holds]
+                result = RuleResult(values, note=". ".join(notes) or None, grade=None if structured else "B")
                 for index in range(max(left, flagged_upto + 1), right + 1):
                     yield items[index][1], result
                 flagged_upto = right

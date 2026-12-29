@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { announce, DisabledReason } from "../../a11y";
+import { getReviewHistory } from "../../api/reviewTools";
 import { KeyCap } from "../../commands/CommandButton";
 import { getCommand, runCommand } from "../../commands/registry";
 import { CLEAR_VERDICT_COMMAND, UNREPORT_COMMAND } from "../../commands/review";
@@ -18,11 +19,12 @@ import {
   type ExpectedVersions,
   pinExpected,
   ReviewConflictError,
+  reviewTargetOf,
   storeNotice,
 } from "../grid/reviewActions";
-import { getSessionNote, noteKey, setSessionNote } from "../grid/sessionNotes";
+import { noteKey, sessionDraft, setSessionNote } from "../grid/sessionNotes";
 import { useJudgeCursor } from "../review/judgeCursor";
-import { useViewerRowContext, useViewerTarget } from "./adapter";
+import { getViewerTarget, useViewerRowContext, useViewerTarget } from "./adapter";
 import { VIEWER_COMMAND_IDS } from "./commands";
 import { pivotItems, propagationItems, reviewToolItems } from "./menuItems";
 import { NoteForm } from "./NoteForm";
@@ -77,7 +79,7 @@ export function ViewerToolbar({ sourceCommands, ctx, onRun, rowsForSource }: Vie
   const [noteForm, setNoteForm] = useState<{ pin: ExpectedVersions; initial: string } | null>(null);
   const moreRef = useRef<HTMLSpanElement>(null);
   const key = target ? noteKey(target.runId, target.ref) : "";
-  const noteReason = target ? markDisabledReason(target, "relevant") : "뷰어에 표시된 행이 없습니다.";
+  const noteReason = target ? markDisabledReason(target, "relevant", row) : "뷰어에 표시된 행이 없습니다.";
 
   const isPressed = (action: string) => hasVerdict(row, action);
 
@@ -103,24 +105,38 @@ export function ViewerToolbar({ sourceCommands, ctx, onRun, rowsForSource }: Vie
 
   const noteRow = (): GridRow | null => (target ? (row ?? targetAsGridRow(target)) : null);
 
-  const openNote = () => {
+  const openNote = async () => {
     const current = noteRow();
     if (!target || !current) return;
-    const note = getSessionNote(key) ?? (typeof current.fields.note === "string" ? current.fields.note : "");
-    setNoteForm({ pin: pinExpected(target.runId, [current]), initial: note });
+    if (current.fields.reviewUnknown) {
+      const address = reviewTargetOf(current);
+      if (!address) return;
+      try {
+        const latest = (await getReviewHistory(target.runId, address)).entries[0];
+        if (getViewerTarget() === target)
+          setNoteForm({ pin: [latest?.version ?? 0], initial: latest?.note_after ?? "" });
+      } catch {
+        announce("기존 메모와 버전을 확인하지 못해 편집을 열 수 없습니다.", { politeness: "assertive" });
+      }
+      return;
+    }
+    const saved = sessionDraft(key, current);
+    const note = saved?.text ?? (typeof current.fields.note === "string" ? current.fields.note : "");
+    setNoteForm({ pin: saved ? [saved.version] : pinExpected(target.runId, [current]), initial: note });
   };
 
   const saveNote = async (text: string) => {
     const current = noteRow();
     if (!target || !current || !noteForm) return;
-    const saved = (notice: string) => {
-      setSessionNote(key, text.trim());
+    const saved = (notice: string, version?: number) => {
+      setSessionNote(key, text.trim(), version);
       setNoteForm(null);
       announce(`메모를 저장했습니다.${notice}`);
       moreRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
     };
     try {
-      saved(storeNotice(await applyNote(target.runId, [current], text, { expected: noteForm.pin })));
+      const answer = await applyNote(target.runId, [current], text, { expected: noteForm.pin });
+      saved(storeNotice(answer), answer.versions?.[0]);
     } catch (error) {
       if (error instanceof ReviewConflictError) {
         // The conflict prompt decides: "내 판정으로" saved this note; "그대로 두기" keeps the form and

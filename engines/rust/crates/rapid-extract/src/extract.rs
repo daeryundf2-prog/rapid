@@ -165,6 +165,7 @@ pub struct Outcome {
     /// Records written under a tagged name or not at all because their name was taken
     /// (`output_name_collisions`, the first [`crate::names::REPORT_LIMIT`]).
     pub collisions: Vec<Collision>,
+    pub additional_renames: Vec<(u64, String, String)>,
     /// Files with bytes that were never written (`uninitialized_tails`, same limit).
     pub uninitialized: Vec<UninitializedTail>,
     pub walk_seconds: f64,
@@ -313,6 +314,7 @@ fn finish<M: Media>(
     Ok(Outcome {
         stats: walker.stats,
         collisions: walker.names.report,
+        additional_renames: walker.names.additional_renames,
         uninitialized: walker.names.uninitialized,
         walk_seconds,
         copy_seconds,

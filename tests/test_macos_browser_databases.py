@@ -251,9 +251,11 @@ class SafariTests(_Temp):
         rows = macos.extract_safari_download_rows_from_quarantine(path)
         self.assertEqual(
             [(r["source_url"], r["tab_url"], r["started_at"], r["source_row_id"]) for r in rows],
-            [("https://c.example/", "https://c.example/", "2023-11-14T22:13:23+00:00", 4), ("https://a.example/a.dmg", "https://a.example/", INSTANT, 1)],
+            [("", "https://c.example/", "2023-11-14T22:13:23+00:00", 4), ("https://a.example/a.dmg", "https://a.example/", INSTANT, 1)],
         )
-        self.assertEqual(len(macos.extract_quarantine_rows(path)), 4)
+        original = macos.extract_quarantine_rows(path)
+        self.assertEqual(len(original), 4)
+        self.assertEqual((original[0]["source_row_id"], original[0]["data_url"], original[0]["origin_url"]), (4, "", "https://c.example/"))
 
 
 class TccTests(_Temp):

@@ -88,7 +88,7 @@ class SetupApiZoneTests(unittest.TestCase):
             log = Path(folder) / "setupapi.dev.log"
             log.write_text("x", encoding="utf-8")
             device = {"device_id": "USB\\VID_0781&PID_5581\\1", "first_timestamp_hint": WALL, "last_timestamp_hint": WALL}
-            (row,) = setupapi_usb_device_rows(log, {"devices": [device]})
+            (row,) = setupapi_usb_device_rows([(log, device)])
         self.assertEqual((row.details["timestamp"], row.details["timestamp_timezone"]), (WALL, "local-unknown"))
 
     def test_time_conditions_do_not_read_it_as_utc(self) -> None:
@@ -120,8 +120,8 @@ class FieldZoneTests(unittest.TestCase):
             for field in fields
             if (field.timezone in LOCAL_TIMEZONE_LABELS or not field.timezone) and re.fullmatch(r"\w+", field.path)
         }
-        # WHY: ``timestamp`` and ``sent_at`` take the row's own label, because other types keep UTC timestamps under these keys.
-        self.assertLessEqual(declared - {"timestamp", "sent_at"}, listed)
+        # WHY: these take the row's own label (``received_at_timezone``), because other types keep UTC timestamps under the same keys.
+        self.assertLessEqual(declared - {"timestamp", "sent_at", "received_at", "end_time"}, listed)
 
 
 class SearchIndexZoneTests(unittest.TestCase):
@@ -262,12 +262,18 @@ class SearchDaylightTests(unittest.TestCase):
                     "time_zone_key_name": zone, "utc_offset": "-04:00", "utc_offset_minutes": -240, "bias_minutes": 300,
                     "daylight_start": {"month": 3}, "dynamic_daylight_time_disabled": 0}},
                 {"artifact_type": "windows-usb-device", "path": "SYSTEM", "details": {"product": "DSTSTICK"}},
+                {"artifact_type": "windows-usb-device", "path": "SYSTEM", "details": {"product": "CLOCKCHANGE"}},
             ]
             summary["outputs"]["artifacts_windows-registry"] = str(write_kind(run_dir, "windows-registry", rows))
             source = {"source_record": {"output": "artifacts_windows-registry", "row_index": 1}}
             stamps = ("2025-01-15T02:30:00", "2025-07-15T02:30:00")
             timeline = {"command": "timeline", "summary": {}, "events": [
                 {"timestamp": f"{stamp}+00:00", "timezone": "UTC", "timestamp_kind": f"run-{index}", "details": source} for index, stamp in enumerate(stamps)]}
+            for stamp in ("2025-03-09T07:30:00", "2025-11-02T05:30:00", "2025-11-02T06:30:00"):
+                timeline["events"].append({
+                    "timestamp": f"{stamp}+00:00", "timezone": "UTC", "timestamp_kind": "arrival",
+                    "details": {"source_record": {"output": "artifacts_windows-registry", "row_index": 2}},
+                })
             Path(summary["outputs"]["timeline"]).write_text(json.dumps(timeline), encoding="utf-8")
             build_search_index(run_dir, summary, run_id=zone)
             cls.indexes[zone] = (run_dir / INDEX_FILE_NAME, index_meta(run_dir / INDEX_FILE_NAME))
@@ -290,6 +296,19 @@ class SearchDaylightTests(unittest.TestCase):
     def test_a_date_is_a_day_of_the_evidence_clock(self) -> None:
         self.assertEqual(len(self.query("DSTSTICK time:[2025-01-14T21:30 .. 2025-01-14T21:30]")["rows"]), 1)
         self.assertEqual(len(self.query("DSTSTICK time:[2025-01-14T22:30 .. 2025-01-14T22:30]")["rows"]), 0)
+
+    def test_clock_changes_do_not_silently_choose_another_time(self) -> None:
+        def clocks(value: str) -> list[str]:
+            return [row["ts_local"] for row in self.query(f"CLOCKCHANGE time:{value}")["rows"]]
+
+        for local in ("2025-03-09T02:30", "2025-11-02T01:30"):
+            with self.subTest(local=local), self.assertRaisesRegex(QueryError, "오프셋"):
+                clocks(local)
+        # WHY: a whole local day still spans both UTC instants of the repeated hour.
+        self.assertEqual(clocks("2025-03-09T03:30"), ["2025-03-09T03:30:00.000-04:00"])
+        self.assertEqual(len(clocks("2025-11-02")), 2)
+        for offset in ("-04:00", "-05:00"):
+            self.assertEqual(clocks(f"2025-11-02T01:30{offset}"), [f"2025-11-02T01:30:00.000{offset}"])
 
     def test_day_buckets_start_at_midnight_in_both_seasons(self) -> None:
         histogram = self.query("DSTSTICK", histogram="1d")["histogram"]
@@ -465,7 +484,7 @@ class RecordedDayRuleTests(unittest.TestCase):
 
         hits, said = flagged("2024-01-15T10:00:00Z", "2024-01-15T12:00:00", "2024-01-15T09:00:00Z")
         self.assertEqual((hits, len(said)), (1, 1))
-        self.assertIn("messenger.time_regression 2건", said[0])
+        self.assertIn("메시지 순서·시각 역전 2건", said[0])
         # WHY: no UTC offset moves a timestamp by more than 14 hours, so a distance of two days is decided.
         self.assertEqual(flagged("2024-01-15T10:00:00Z", "2024-01-13T10:00:00"), (1, []))
         self.assertEqual(flagged("2024-01-15T10:00:00Z", "2024-01-17T10:00:00"), (0, []))

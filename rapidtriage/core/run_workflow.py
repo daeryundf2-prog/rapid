@@ -80,7 +80,7 @@ STEP_STAGE_MAP: Mapping[str, str] = {
     "files": "parse",
     "timeline": "index",
     "indicators": "index",
-    "silent-failure-detection": "review",
+    "silent-failure-detector": "review",
 }
 
 

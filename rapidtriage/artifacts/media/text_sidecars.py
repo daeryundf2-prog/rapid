@@ -10,16 +10,22 @@ from collections import Counter, OrderedDict
 from collections.abc import Iterator
 from pathlib import Path
 
+from ...core.doc_text.decoding import detect_and_decode_text
 from ...core.submission import compute_hashes
 from .constants import (
+    AUDIO_EXTENSIONS,
     HANGUL_RE,
     IMAGE_EXTENSIONS,
     OCR_SIDECAR_MAX_CHARS,
     TRANSLATION_SIDECAR_MAX_CHARS,
+    VIDEO_EXTENSIONS,
 )
 
 _SIBLING_STEMS_LOCK = threading.Lock()
-_SIBLING_STEMS_CACHE: OrderedDict[tuple[str, int], Counter[str]] = OrderedDict()
+_SIBLING_STEMS_CACHE: OrderedDict[tuple[str, int, str], Counter[str]] = OrderedDict()
+# WHY: a stem-only sidecar is ambiguous evidence only between files of one kind: clip.mp4 and clip.mov
+# both claim clip.srt, while clip.wav beside clip.mp4 (or a clip's own clip.jpg poster) is no rival.
+_RIVAL_EXTENSIONS = {"image": IMAGE_EXTENSIONS, "video": VIDEO_EXTENSIONS, "audio": AUDIO_EXTENSIONS}
 SIBLING_STEMS_CACHE_MAX_DIRECTORIES = 64
 # A folder changed this recently may change again within the same mtime tick (HFS+ 1 s,
 # FAT 2 s): its listing is used but not cached, or a same-tick addition would stay unseen.
@@ -32,8 +38,13 @@ def clear_sibling_stems_cache() -> None:
         _SIBLING_STEMS_CACHE.clear()
 
 
-def _sibling_stems(directory: Path) -> Counter[str] | None:
-    """Casefolded stems of the images in ``directory``, listed once per directory version.
+def _rival_kind(path: Path) -> str:
+    suffix = path.suffix.lower()
+    return "video" if suffix in VIDEO_EXTENSIONS else "audio" if suffix in AUDIO_EXTENSIONS else "image"
+
+
+def _sibling_stems(directory: Path, kind: str = "image") -> Counter[str] | None:
+    """Casefolded stems of the files of ``kind`` (image, video, audio) in ``directory``, listed once per directory version.
 
     A collection asks this for every image with a stem sidecar: one ``listdir``
     per folder (keyed by the folder's mtime) keeps a large folder linear. A
@@ -44,7 +55,7 @@ def _sibling_stems(directory: Path) -> Counter[str] | None:
         mtime_ns = directory.stat().st_mtime_ns
     except OSError:
         return None
-    key = (str(directory), mtime_ns)
+    key = (str(directory), mtime_ns, kind)
     with _SIBLING_STEMS_LOCK:
         cached = _SIBLING_STEMS_CACHE.get(key)
         if cached is not None:
@@ -54,9 +65,10 @@ def _sibling_stems(directory: Path) -> Counter[str] | None:
         names = os.listdir(directory)
     except OSError:
         return None
-    # Only images compete for a stem sidecar: OCR outputs (.hocr/.tsv/.pdf) and edit
+    # WHY: only files of one kind compete for a stem sidecar: OCR outputs (.hocr/.tsv/.pdf) and edit
     # sidecars (iOS .AAE) next to the one image never make its text ambiguous.
-    stems = Counter(Path(name).stem.casefold() for name in names if Path(name).suffix.lower() in IMAGE_EXTENSIONS)
+    extensions = _RIVAL_EXTENSIONS[kind]
+    stems = Counter(Path(name).stem.casefold() for name in names if Path(name).suffix.lower() in extensions)
     if time.time_ns() - mtime_ns < SIBLING_STEMS_RACY_NS:
         return stems
     with _SIBLING_STEMS_LOCK:
@@ -67,11 +79,13 @@ def _sibling_stems(directory: Path) -> Counter[str] | None:
 
 
 def stem_shared_with_sibling(path: Path) -> bool:
-    """Whether another image next to ``path`` has the same stem (``sample.png`` and ``sample.jpg``)."""
-    stems = _sibling_stems(path.parent)
+    """Whether another file of ``path``'s kind next to it has the same stem (``sample.png`` and
+    ``sample.jpg``; ``clip.mp4`` and ``clip.mov``)."""
+    kind = _rival_kind(path)
+    stems = _sibling_stems(path.parent, kind)
     if stems is None:
         return True  # unknown neighbours: a stem-only sidecar cannot be attributed
-    own = 1 if path.suffix.lower() in IMAGE_EXTENSIONS else 0
+    own = 1 if path.suffix.lower() in _RIVAL_EXTENSIONS[kind] else 0
     return stems[path.stem.casefold()] > own
 
 
@@ -85,7 +99,27 @@ def ocr_sidecar_candidates(path: Path) -> Iterator[Path]:
     yield path.with_suffix(".txt")
 
 
-def load_ocr_sidecar(path: Path) -> dict[str, object]:
+def read_sidecar(candidate: Path, limit: int, warnings: list[str] | None) -> tuple[str, int, bool] | None:
+    try:
+        data = candidate.read_bytes()
+    except OSError as exc:
+        if warnings is not None:
+            warnings.append(f"{candidate.name}: {type(exc).__name__}")
+        return None
+    raw, codec = detect_and_decode_text(data)
+    raw = raw.replace("\r\n", "\n").replace("\r", "\n")
+    if not raw.strip():
+        if warnings is not None:
+            warnings.append(f"{candidate.name}: 빈 텍스트")
+        return None
+    if "\ufffd" in raw and warnings is not None:
+        warnings.append(f"{candidate.name}: {codec} 판독 중 대체 문자 발견")
+    if not raw[:limit].strip():
+        raw = raw.lstrip()
+    return raw[:limit], len(data), len(raw) > limit
+
+
+def load_ocr_sidecar(path: Path, *, warnings: list[str] | None = None) -> dict[str, object]:
     """OCR text kept next to ``path``.
 
     ``<name>.ocr.txt`` names this file. A stem-only ``<stem>.ocr.txt`` or
@@ -100,16 +134,14 @@ def load_ocr_sidecar(path: Path) -> dict[str, object]:
     for candidate, match in candidates:
         if candidate == path or not candidate.is_file():
             continue
-        try:
-            raw = candidate.read_text(encoding="utf-8", errors="replace")
-            stat = candidate.stat()
-        except OSError:
+        read = read_sidecar(candidate, OCR_SIDECAR_MAX_CHARS, warnings)
+        if read is None:
             continue
-        text = raw[:OCR_SIDECAR_MAX_CHARS]
+        text, size, truncated = read
         return {
             "source_path": str(candidate.resolve()),
             "source_format": "text",
-            "source_size": stat.st_size,
+            "source_size": size,
             "source_sha256": compute_hashes(candidate).get("sha256", ""),
             "text": text,
             "text_sha256": hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest(),
@@ -117,41 +149,46 @@ def load_ocr_sidecar(path: Path) -> dict[str, object]:
             "contains_hangul": contains_hangul(text),
             "language_hint": language_hint_for_text(text),
             "quality_metrics": ocr_quality_metrics(text),
-            "truncated": len(raw) > OCR_SIDECAR_MAX_CHARS,
+            "truncated": truncated,
             "match": match,
         }
     return {}
 
 
 def translation_sidecar_candidates(path: Path) -> Iterator[Path]:
+    """Every name :func:`load_translation_sidecar` may read for ``path`` (no file system access)."""
     yield path.with_name(f"{path.name}.translation.txt")
     yield path.with_name(f"{path.name}.en.txt")
     yield path.with_name(f"{path.stem}.translation.txt")
     yield path.with_name(f"{path.stem}.en.txt")
 
 
-def load_translation_sidecar(path: Path) -> dict[str, object]:
-    for candidate in translation_sidecar_candidates(path):
+def load_translation_sidecar(path: Path, *, source_language: str = "unknown", warnings: list[str] | None = None) -> dict[str, object]:
+    """Translation text kept next to ``path``; a stem-only sidecar only while no other image shares the stem."""
+    candidates = [path.with_name(f"{path.name}.translation.txt"), path.with_name(f"{path.name}.en.txt")]
+    stem_candidates = [path.with_name(f"{path.stem}.translation.txt"), path.with_name(f"{path.stem}.en.txt")]
+    # WHY: IMG_0001.JPG beside IMG_0001.HEIC leaves IMG_0001.en.txt unattributable evidence, as for OCR text.
+    if any(candidate.is_file() for candidate in stem_candidates) and not stem_shared_with_sibling(path):
+        candidates += stem_candidates
+    for candidate in candidates:
         if not candidate.is_file():
             continue
-        try:
-            raw = candidate.read_text(encoding="utf-8", errors="replace")
-            stat = candidate.stat()
-        except OSError:
+        read = read_sidecar(candidate, TRANSLATION_SIDECAR_MAX_CHARS, warnings)
+        if read is None:
             continue
-        text = raw[:TRANSLATION_SIDECAR_MAX_CHARS]
+        text, size, truncated = read
         return {
             "source_path": str(candidate.resolve()),
             "source_format": "text",
-            "source_size": stat.st_size,
+            "source_size": size,
             "source_sha256": compute_hashes(candidate).get("sha256", ""),
             "text": text,
             "text_sha256": hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest(),
             "character_count": len(text),
-            "source_language": "ko" if contains_hangul(path.name) else "unknown",
-            "target_language": "en",
+            "source_language": source_language,
+            "target_language": "en" if candidate.name.endswith(".en.txt") else "unknown",
             "quality_metrics": ocr_quality_metrics(text),
-            "truncated": len(raw) > TRANSLATION_SIDECAR_MAX_CHARS,
+            "truncated": truncated,
         }
     return {}
 

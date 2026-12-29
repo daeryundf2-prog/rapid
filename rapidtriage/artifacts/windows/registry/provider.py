@@ -15,7 +15,7 @@ from ..._shared import (
     stable_json_sha256_lossy,
     unreadable_source_record,
 )
-from ..._walk import iter_evidence_paths
+from ..common import registry_export_paths
 from ..registry_depth import (
     DepthStats,
     export_depth_records,
@@ -84,7 +84,9 @@ class WindowsRegistryProvider:
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
         summary_records: list[ArtifactRecord] = []
         key_tree_counts: Counter[str] = Counter()
-        for path in sorted(iter_evidence_paths(root, "*.reg"), key=lambda item: str(item).lower()):
+        export_depth: list[dict[str, object]] = []
+        one_shot: list[ArtifactRecord] = []
+        for path in registry_export_paths(root):
             if not path.is_file():
                 continue
             snapshot = read_export_snapshot(path, self.name)
@@ -93,14 +95,24 @@ class WindowsRegistryProvider:
                 continue
             lines, source_hashes = snapshot
             for record in collect_reg_export(path, lines=lines, source_hashes=source_hashes):
+                # WHY: Earlier citations depend on the order of the existing Run artifacts.
+                if str(record.details.get("persistence_kind", "")).casefold() == "runonce":
+                    one_shot.append(record)
+                    continue
                 summary_records.append(record)
                 yield record
+            depth_stats = DepthStats()
             for record in chain(
-                export_depth_records(path, source_hashes, lines=lines),
+                export_depth_records(path, source_hashes, depth_stats, lines=lines),
                 export_timezone_records(path, source_hashes, lines=lines),
             ):
                 summary_records.append(record)
                 yield record
+            # WHY: a .reg export has no hive row to carry native_walk.registry_depth, so its row caps, key budget,
+            # oversized values and decoder errors are disclosed on the summary artifact instead of being dropped.
+            export_depth.append({"source_path": str(path.resolve()), **depth_stats.summary()})
+        summary_records.extend(one_shot)
+        yield from one_shot
         context = RegistryCollectionContext(root)
         for path in candidate_registry_hive_paths(root):
             for record in collect_registry_hive(path, context=context):
@@ -109,7 +121,9 @@ class WindowsRegistryProvider:
                 else:
                     summary_records.append(registry_summary_input(record))
                 yield record
-        summary = build_registry_summary(root, summary_records, key_tree_counts=key_tree_counts)
+        summary = build_registry_summary(
+            root, summary_records, key_tree_counts=key_tree_counts, export_depth=export_depth
+        )
         if summary is not None:
             yield summary
 
@@ -248,6 +262,13 @@ def collect_registry_hive(
             )
         if completeness["status"] != "complete":
             record.details["risk_flags"] = sorted({*record.details["risk_flags"], f"registry-hive-{completeness['status']}"})
+        if key_tree_status in ("root-unresolved", "partial"):
+            record.details.update(
+                parser_error=True,
+                error_type=coverage_status,
+                error="레지스트리 하이브가 손상되어 "
+                + ("키를 읽지 못했습니다." if key_tree_status == "root-unresolved" else "키를 일부만 읽었습니다."),
+            )
         record.details["native_header"] = {
             key: value for key, value in metadata.items() if key not in {"native_walk"}
         }
@@ -284,6 +305,9 @@ def _hive_strings_record(
     source_hashes: Mapping[str, str],
 ) -> ArtifactRecord | None:
     strings = hive.utf16le_strings(min(file_size, MAX_HIVE_STRING_SCAN_BYTES))
+    # WHY: the extractor stops at MAX_HIVE_STRINGS before the secret filter runs (registry/values.py), so the cap
+    # evidence must be measured on the raw list; counting after filtering hid the cap whenever a secret was among them.
+    string_limit_reached = len(strings) >= MAX_HIVE_STRINGS
     # R5 L2: PuTTY/WinSCP password values never reach the string pivot — neither the current
     # values nor the data of deleted/free vk cells named Password/ProxyPassword/… (old passwords).
     secrets = hive_secret_strings(hive) | deleted_secret_value_strings(hive._data, recovery_candidates)
@@ -292,7 +316,8 @@ def _hive_strings_record(
     if not strings:
         return None
     record = build_registry_hive_strings_record(path, strings, metadata, source_hashes)
-    record.details["string_limit_reached"] = file_size > MAX_HIVE_STRING_SCAN_BYTES or len(strings) >= MAX_HIVE_STRINGS
+    record.details["scan_truncated"] = file_size > MAX_HIVE_STRING_SCAN_BYTES
+    record.details["string_limit_reached"] = string_limit_reached
     record.details["string_limit"] = MAX_HIVE_STRINGS
     record.details["cap_disclosure"] = (
         f"문자열 스캔은 앞 {MAX_HIVE_STRING_SCAN_BYTES // (1024 * 1024)}MB·최대 {MAX_HIVE_STRINGS}개로 제한된 "

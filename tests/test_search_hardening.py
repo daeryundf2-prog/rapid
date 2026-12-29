@@ -297,8 +297,20 @@ class HardeningEngineTests(unittest.TestCase):
         start, end = row["snippet"]["marks"][0]
         self.assertEqual(row["snippet"]["text"][start:end], "AnyDesk.exe")
 
-    def test_regex_rows_past_the_cap_are_reported_not_skipped(self) -> None:
+    def test_regex_rows_past_the_cap_are_searched_to_their_end(self) -> None:
+        whole = self.run_q(r"re:/Any\x44esk\.exe/")
         with mock.patch("rapidtriage.core.search_index.regex_guard.ROW_MAX_CHARS", 1):
+            result = self.run_q(r"re:/Any\x44esk\.exe/")
+        self.assertEqual(result["page"]["total"], whole["page"]["total"])
+        self.assertFalse(result["truncated"])
+
+    def test_regex_rows_past_the_cap_without_time_are_reported_not_skipped(self) -> None:
+        with (
+            mock.patch("rapidtriage.core.search_index.regex_guard.ROW_MAX_CHARS", 1),
+            mock.patch("rapidtriage.core.search_index.engine.session.LONG_ROW_SECONDS", -1),
+            mock.patch("rapidtriage.core.search_index.regex_guard.SLICE_CHARS", 8),
+            mock.patch("rapidtriage.core.search_index.regex_guard.SLICE_OVERLAP", 2),
+        ):
             result = self.run_q(r"re:/Any\x44esk\.exe/")
             counts = engine.run_count(
                 self.index, self.meta, [{"q": r"re:/Any\x44esk\.exe/"}, {"q": "AnyDesk.exe"}], SearchOptions(), offset=0, budget=Budget(15)

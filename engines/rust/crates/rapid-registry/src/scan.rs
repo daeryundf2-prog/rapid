@@ -194,6 +194,7 @@ pub fn free_cell_candidates(hive: &Hive<'_>) -> (Vec<FreeCell>, OrderedCounter) 
     let end = hive.geometry.hbin_end as u64;
     let mut candidates = Vec::new();
     let mut stats = OrderedCounter::default();
+    let mut unread_seen = false;
     let mut offset = HIVE_BIN_BASE_OFFSET as u64;
     while offset + HBIN_HEADER_SIZE as u64 <= end {
         let bin = offset as usize;
@@ -217,6 +218,15 @@ pub fn free_cell_candidates(hive: &Hive<'_>) -> (Vec<FreeCell>, OrderedCounter) 
             let size = i64::from(raw_size).unsigned_abs() as usize;
             if size < 8 || cursor + size > hbin_end {
                 stats.add("cell-walk-break", 1);
+                // Zeros hold no cell to miss.
+                if data[cursor..hbin_end].iter().any(|byte| *byte != 0) {
+                    if !unread_seen {
+                        stats.add("cell-walk-first-unread-offset", cursor as u64);
+                    }
+                    unread_seen = true;
+                    stats.add("cell-walk-unread-hbins", 1);
+                    stats.add("cell-walk-unread-bytes", (hbin_end - cursor) as u64);
+                }
                 break;
             }
             let signature = &data[cursor + 4..cursor + 6];

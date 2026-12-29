@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ...core.collection_index import read_current_head
+from ...core.doc_text import is_blank
+from ...core.no_content import EMPTY_FILE_STATUS
 from .bmff import is_bmff_header, mp4_file_profile
 
 
@@ -53,7 +55,7 @@ def media_container_profile(path: Path, *, media_kind: str) -> dict[str, object]
         "profile_version": "media-container-profile-v1",
         "media_kind": media_kind,
         "container_hint": suffix.lstrip("."),
-        "parse_status": "signature-not-recognized",
+        "parse_status": EMPTY_FILE_STATUS if not blob else "zero-filled" if is_blank(blob) else "signature-not-recognized",
         "scan_bytes": len(blob),
     }
 

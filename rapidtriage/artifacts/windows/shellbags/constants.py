@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-PARSER_VERSION = "windows-shellbags-native-v5"
+PARSER_VERSION = "windows-shellbags-native-v8"
 SHELLBAG_BLOCKERS = [
     "binary shell item payload decoding is not report-grade yet",
     "bag/node relationships require validation against a dedicated ShellBags parser",

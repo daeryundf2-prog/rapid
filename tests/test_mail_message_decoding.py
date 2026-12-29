@@ -15,6 +15,7 @@ from email.message import EmailMessage
 from pathlib import Path
 
 from rapidtriage.api.app.email.messages import (
+    parse_mbox_messages_with_diagnostics,
     read_email_messages_with_diagnostics,
     summarize_email_message,
 )
@@ -114,6 +115,28 @@ class BodyTests(unittest.TestCase):
         message = email.message_from_bytes(raw, policy=MAIL_POLICY)
         self.assertEqual(str(message["Subject"]), "똠")
         self.assertEqual(message.as_bytes(), raw)
+
+    def test_named_alternative_is_body_unless_attached(self) -> None:
+        for headers, expected in (
+            (b'; name=body.html', "plain alternate"),
+            (b'\nContent-Disposition: inline; filename=body.html', "plain alternate"),
+            (b'\nContent-Disposition: attachment; filename=body.html', "plain"),
+        ):
+            raw = (
+                b"MIME-Version: 1.0\nContent-Type: multipart/alternative; boundary=A\n\n"
+                b"--A\nContent-Type: text/plain\n\nplain\n--A\nContent-Type: text/html" + headers + b"\n\n<p>alternate</p>\n--A--\n"
+            )
+            message = parse(raw)
+            self.assertEqual(message_body_summary(message)[0], expected)
+            self.assertEqual(attachment_summaries(message, raw=raw)[0]["filename"], "body.html")
+
+    def test_named_text_of_a_related_part_is_body(self) -> None:
+        raw = (
+            b"MIME-Version: 1.0\nContent-Type: multipart/alternative; boundary=A\n\n--A\nContent-Type: text/plain\n\nplain\n"
+            b"--A\nContent-Type: multipart/related; boundary=B\n\n--B\nContent-Type: text/html; name=body.html\n\n<p>alternate</p>\n"
+            b"--B\nContent-Type: text/plain; name=log.txt\n\nattached\n--B--\n--A--\n"
+        )
+        self.assertEqual(message_body_summary(parse(raw))[0], "plain alternate")
 
     def test_body_of_nested_multiparts_and_their_attachments(self) -> None:
         """RFC 2046 5.1 nesting, preamble and epilogue; RFC 2231 3 / 4 filename continuation in UTF-8 (계약.txt)."""
@@ -301,6 +324,18 @@ class MailboxTests(unittest.TestCase):
         self.assertIn(b"\n>From y\n", messages[0].raw)
         cut = MboxReader(io.BytesIO(data), message_limit=2)
         self.assertEqual((list(cut), cut.read, cut.total), (messages[:2], 2, 3))
+
+    def test_blank_lines_after_the_separator_do_not_hide_the_headers(self) -> None:
+        for blank in (b"\n", b"\r\n", b" \n\n"):
+            with self.subTest(blank=blank), tempfile.TemporaryDirectory() as tmp:
+                data = b"From a\n" + blank + b"Subject: A\nMessage-ID: <m1@x>\n\nfirst\n\nFrom b\nSubject: B\n\nsecond\n"
+                messages = list(MboxReader(io.BytesIO(data), message_limit=10))
+                self.assertEqual([m.offset for m in messages], [data.index(b"Subject: A"), data.index(b"Subject: B")])
+                self.assertEqual([mbox_message_row(m.raw)["subject"] for m in messages], ["A", "B"])
+                path = Path(tmp) / "a.mbox"
+                path.write_bytes(data)
+                shown, _ = parse_mbox_messages_with_diagnostics(path)
+                self.assertEqual([(m.raw, m.raw_offset) for m in shown], [(m.raw, m.offset) for m in messages])
 
     def test_every_message_of_a_large_mailbox_is_searchable(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,5 +1,11 @@
 from __future__ import annotations
 
+import re
+
+# WHY: the folder name format is a requested name of up to 64 characters, the time of the request and a number.
+EXTRACT_FOLDER_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,128}")
+
+
 SQLITE_HEADER = b"SQLite format 3\x00"
 
 
@@ -78,6 +84,12 @@ SOURCE_OCR_TRANSLATION_MAX_CHARS = 8000
 VIRTUAL_TABLE_ROW_LIMIT = 300
 
 
+# WHY: a list request without ``limit`` used to return the whole output (a 200k-row artifact listing is
+# hundreds of MB); the console pages 250 rows (useCollectionQuery PAGE_SIZE) and never asks for more than 1000.
+DEFAULT_PAGE_LIMIT = 250
+MAX_PAGE_LIMIT = 1000
+
+
 HEX_PREVIEW_MAX_BYTES = 4096
 
 
@@ -99,7 +111,7 @@ MEDIA_TRANSCRIPT_SUFFIXES = (".srt", ".vtt", ".txt", ".transcript.txt", ".ocr.tx
 MEDIA_CUE_EXPORT_MAX_CHARS = 4000
 
 
-SOURCE_VIEWER_VERSION = "2"
+SOURCE_VIEWER_VERSION = "4"
 
 
 FUNCTIONAL_UI_BATCH_ID = "commercial-uplift-021-025"

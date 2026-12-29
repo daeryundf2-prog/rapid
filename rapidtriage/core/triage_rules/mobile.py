@@ -25,13 +25,31 @@ from .cloud import distance_km
 
 CALLS_MESSAGES = select(types={"mobile-call", "mobile-message"})
 DELETED_STATES = frozenset({"deleted", "recovered", "freelist", "free-page", "journal", "wal", "unallocated", "carved"})
+# WHY: words of the export formats (Cellebrite "Incoming"/"Outgoing", Android "inbox"/"sent", iOS "is_from_me"); a draft is
+# the owner's.
+INCOMING_WORDS = frozenset({"in", "incoming", "inbound", "inbox", "received", "receive", "수신", "받은"})
+OUTGOING_WORDS = frozenset({"out", "outgoing", "outbound", "outbox", "sent", "send", "draft", "발신", "보낸"})
+_DIRECTION_WORD = re.compile(r"[a-z]+|수신|발신|받은|보낸")
+# WHY: in the export formats "Not deleted", "Non-deleted", "No" deny the state they name ("Intact" names none).
+_NEGATIONS = frozenset({"not", "non", "no", "never"})
+_WORD = re.compile(r"[a-z]+")
 
 
-def phone_key(value: str) -> str:
-    digits = re.sub(r"\D", "", value)
+def phone_key(value: str) -> tuple[str, str]:
+    """``(last 10 digits, the whole number when it is written with "+<country>")``; empty for less than 7 digits.
+
+    WHY: format: a contact list and a call log of one phone write a number with or without its country code, so only two
+    numbers that both state one are known to differ by it."""
+    from ..shared_contacts import phone_value
+
+    written = value.replace("(0)", "")
+    digits = re.sub(r"\D", "", written)
     if digits.startswith("82") and len(digits) > 9:
         digits = "0" + digits[2:]
-    return digits[-10:] if len(digits) >= 7 else ""
+    if len(digits) < 7:
+        return "", ""
+    stated = re.match(r"\s*(?:(?:tel|sms|smsto):)?\s*\+", written, re.IGNORECASE)
+    return digits[-10:], (phone_value(written, as_written=True) or "") if stated else ""
 
 
 def export_of(row: RowView) -> str:
@@ -39,8 +57,28 @@ def export_of(row: RowView) -> str:
     return f"{row.kind}|{row.text('mobile_acquisition_root', 'cloud_export_root')}"
 
 
+def outgoing_direction(direction: str) -> bool | None:
+    words = set(_DIRECTION_WORD.findall(direction.lower()))
+    outgoing, incoming = bool(words & OUTGOING_WORDS), bool(words & INCOMING_WORDS)
+    return outgoing if outgoing != incoming else None
+
+
 def counterpart(row: RowView) -> str:
-    return row.text("phone_number", "recipient", "sender", "counterpart", "address")
+    """The other side of a call or message: the sender of an incoming one, the recipient of an outgoing one.
+
+    WHY: a message export names the phone's owner on one side; without a direction either side may be the owner, so
+    neither is taken for the other side.
+    """
+    stated = row.text("phone_number", "counterpart", "address")
+    sender, recipient = row.text("sender"), row.text("recipient")
+    if stated or not (sender and recipient):
+        return stated or sender or recipient
+    outgoing = as_bool(row.get("from_me", "is_from_me", "key_from_me"))
+    if outgoing is None:
+        outgoing = outgoing_direction(row.text("direction"))
+    if outgoing is None:
+        return ""
+    return recipient if outgoing else sender
 
 
 @register("mobile.backup_encrypted_partial")
@@ -56,6 +94,23 @@ class BackupUnencrypted(Rule):
         return RuleResult(evidence(backup=row.text("device_name", "source_path"), encrypted=False), note="비암호화 백업은 건강·키체인·Safari 일부를 담지 않음")
 
 
+def deletion_flag(row: RowView) -> bool:
+    return any(row.flag(key) is True for key in ("deleted", "is_deleted"))
+
+
+def state_says_deleted(state: str) -> bool:
+    """A deletion state or flag of an export: ``deleted``, ``freelist`` …, or a yes flag (``Yes``, ``true``, ``1``) in
+    the Deleted column; ``Not deleted``, ``Undeleted`` and ``Intact`` are not deleted."""
+    flag = as_bool(state)
+    if flag is not None:
+        return flag
+    words = _WORD.findall(state)
+    if _NEGATIONS.intersection(words):
+        return False
+    return bool(DELETED_STATES.intersection(words) or "freepage" in words or "free" in words and "page" in words
+                or any("deleted" in word and not word.startswith("un") for word in words))
+
+
 @register("mobile.deleted_calls_sms")
 class DeletedCallsSms(Rule):
     """Call/SMS row recovered from free pages/journal or marked deleted."""
@@ -64,7 +119,7 @@ class DeletedCallsSms(Rule):
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         state = row.text("deleted_state", "recovery_source", "record_state", "deletion_state").lower()
-        if state not in DELETED_STATES and "deleted" not in state and as_bool(row.get("deleted", "is_deleted")) is not True:
+        if not (state_says_deleted(state) or deletion_flag(row)):
             return None
         return RuleResult(evidence(state=state or "deleted", counterpart=counterpart(row), timestamp=row.text("timestamp")))
 
@@ -77,27 +132,35 @@ class CallToUnsavedNumber(Rule):
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.contacts: dict[str, set[str]] = defaultdict(set)
-        self.calls: dict[tuple[str, str], list[RowRef]] = defaultdict(list)
+        self.contacts: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+        self.calls: dict[tuple[str, str], dict[str, list[RowRef]]] = defaultdict(lambda: defaultdict(list))
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        key = phone_key(counterpart(row))
-        if not key:
+        number, stated = phone_key(counterpart(row))
+        if not number:
             return None
         if row.type == "mobile-contact":
-            self.contacts[export_of(row)].add(key)
+            self.contacts[export_of(row)][number].add(stated)
         else:
-            self.calls[export_of(row), key].append(row.ref)
+            self.calls[export_of(row), number][stated].append(row.ref)
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         minimum = int(self.param("min_calls", 5))
-        for (export, number), refs in self.calls.items():
+        for (export, number), calls in self.calls.items():
             contacts = self.contacts.get(export)
             # WHY: evidence without a contact list cannot tell a saved number from an unsaved one.
-            if contacts and number not in contacts and len(refs) >= minimum:
-                for ref in refs:
-                    yield ref, RuleResult(evidence(number_suffix=number[-4:], occurrences=len(refs)))
+            if not contacts:
+                continue
+            saved = contacts.get(number, set())
+            countries = {stated for stated in calls if stated}
+            groups = [[ref for refs in calls.values() for ref in refs]] if not saved and len(countries) < 2 else [
+                refs for stated, refs in calls.items() if not saved or stated and "" not in saved and stated not in saved
+            ]
+            for refs in groups:
+                if len(refs) >= minimum:
+                    for ref in refs:
+                        yield ref, RuleResult(evidence(number_suffix=number[-4:], occurrences=len(refs)))
 
 
 @register("mobile.call_burst_event")

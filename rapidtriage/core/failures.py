@@ -73,8 +73,9 @@ _TEXT: dict[str, tuple[str, str]] = {
         "입력 경로와 출력 폴더가 옮겨지거나 지워지지 않았는지 확인한 뒤 다시 실행하세요.",
     ),
     PATH_TOO_LONG: (
-        "파일 경로가 너무 길어 Windows가 처리하지 못했습니다.",
-        "출력 폴더를 C:\\Rapid처럼 짧은 경로로 바꾸거나 Windows의 긴 경로 지원을 켠 뒤 다시 실행하세요.",
+        "파일 경로가 너무 길어 운영체제가 처리하지 못했습니다.",
+        "출력 폴더를 C:\\Rapid처럼 짧은 경로로 바꾸거나, 원본 폴더가 깊다면 더 짧은 경로로 옮기세요. "
+        "Windows라면 긴 경로 지원을 켠 뒤 다시 실행하세요.",
     ),
     FILE_LOCKED: (
         "다른 프로그램이 파일을 사용하고 있습니다.",
@@ -207,6 +208,11 @@ def _missing_path_code(exc: OSError) -> str:
     return DRIVE_MISSING if anchor and not os.path.exists(anchor) else PATH_MISSING
 
 
+def is_path_too_long(exc: OSError) -> bool:
+    """Whether the system refused ``exc``'s path for its length (ENAMETOOLONG, Windows MAX_PATH)."""
+    return _os_error_code(exc) == PATH_TOO_LONG
+
+
 def _os_error_code(exc: OSError) -> str | None:
     code = _WINERROR_CODES.get(getattr(exc, "winerror", None)) or _ERRNO_CODES.get(exc.errno)
     if code is not None:
@@ -319,6 +325,13 @@ def partial_result_failure(tasks: Sequence[Mapping[str, object]]) -> Failure:
             "그 전에는 이 단계의 흔적이 없다고 판단하지 마세요."
         )
     return Failure(code=PARTIAL_RESULT, cause=cause, action=action)
+
+
+READ_IN_PART = Failure(
+    code=PARTIAL_RESULT,
+    cause="모든 단계를 실행했지만 읽지 못한 폴더나 파일이 있어 결과가 일부만 있습니다.",
+    action="처리 화면의 ‘처리 문제’에서 어느 파일인지와 이유를 확인하세요. 그 전에는 거기에 있던 기록이 없다고 판단하지 마세요.",
+)
 
 
 def explain_failure(exc: BaseException) -> Failure:

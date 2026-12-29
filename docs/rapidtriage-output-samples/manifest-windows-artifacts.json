@@ -128,7 +128,7 @@
     },
     {
       "name": "mobile-export-artifacts",
-      "description": "Cellebrite/XRY/GrayKey/AXIOM-style mobile export CSV/JSON normalization",
+      "description": "Mobile export CSV, JSON, XLSX and HTML table normalization",
       "target_platform": "mobile",
       "supported": true,
       "artifacts": []
@@ -244,7 +244,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v11",
+            "parser_version": "windows-browser-v21",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "chrome",
@@ -274,6 +274,9 @@
             "url_chain": [
               "https://download.example.com/report.zip"
             ],
+            "url_chain_indices": [
+              0
+            ],
             "mime_type": "",
             "original_mime_type": "",
             "opened": null,
@@ -300,7 +303,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v11",
+            "parser_version": "windows-browser-v21",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "edge",
@@ -311,7 +314,7 @@
             "source_path": "<ROOT>/Users/alice/AppData/Local/Microsoft/Edge/User Data/Profile 1/History",
             "source_table": "downloads",
             "source_row_id": 1,
-            "source_url": "https://contoso.example/recent",
+            "source_url": "",
             "target_path": "C:\\Users\\alice\\Downloads\\briefing.pdf",
             "tab_url": "https://contoso.example/recent",
             "total_bytes": 8192,
@@ -328,6 +331,7 @@
             "tab_referrer_url": "",
             "site_url": "",
             "url_chain": [],
+            "url_chain_indices": [],
             "mime_type": "",
             "original_mime_type": "",
             "opened": null,
@@ -354,7 +358,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v11",
+            "parser_version": "windows-browser-v21",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "chrome",
@@ -390,7 +394,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v11",
+            "parser_version": "windows-browser-v21",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "chrome",
@@ -426,7 +430,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v11",
+            "parser_version": "windows-browser-v21",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "edge",
@@ -462,7 +466,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v11",
+            "parser_version": "windows-browser-v21",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "firefox",
@@ -498,7 +502,7 @@
           "supported": true,
           "details": {
             "parser": "browser-history",
-            "parser_version": "windows-browser-v11",
+            "parser_version": "windows-browser-v21",
             "coverage_status": "parsed",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/AppData/Local/Google/Chrome/User Data/Default/History",
@@ -558,7 +562,8 @@
                 "last_visit_time_source": "urls.last_visit_time",
                 "transition": "",
                 "transition_core": "",
-                "visit_duration_micros": 0,
+                "visit_duration_micros": null,
+                "visit_id": null,
                 "query_hint": "",
                 "sqlite_snapshot": {
                   "profile_version": "sqlite-working-snapshot-v1",
@@ -612,7 +617,8 @@
                 "last_visit_time_source": "urls.last_visit_time",
                 "transition": "",
                 "transition_core": "",
-                "visit_duration_micros": 0,
+                "visit_duration_micros": null,
+                "visit_id": null,
                 "query_hint": "",
                 "sqlite_snapshot": {
                   "profile_version": "sqlite-working-snapshot-v1",
@@ -678,6 +684,9 @@
                 "site_url": "",
                 "url_chain": [
                   "https://download.example.com/report.zip"
+                ],
+                "url_chain_indices": [
+                  0
                 ],
                 "mime_type": "",
                 "original_mime_type": "",
@@ -830,7 +839,7 @@
             "browser_storage_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
             "browser_storage_depth_manifest": {
               "manifest_version": "browser-storage-depth-manifest-v1",
-              "parser_version": "windows-browser-v11",
+              "parser_version": "windows-browser-v21",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 19,
               "gap_id": "#19",
@@ -975,7 +984,7 @@
                 "typed_count": 0,
                 "transition": "",
                 "transition_core": "",
-                "visit_duration_micros": 0,
+                "visit_duration_micros": null,
                 "ai_service": "",
                 "query_hint": "",
                 "source_path": "<ROOT>/Users/alice/AppData/Local/Google/Chrome/User Data/Default/History",
@@ -998,7 +1007,7 @@
                 "typed_count": 0,
                 "transition": "",
                 "transition_core": "",
-                "visit_duration_micros": 0,
+                "visit_duration_micros": null,
                 "ai_service": "",
                 "query_hint": "",
                 "source_path": "<ROOT>/Users/alice/AppData/Local/Google/Chrome/User Data/Default/History",
@@ -1194,7 +1203,7 @@
             "browser_history_download_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
             "browser_timeline_depth_manifest": {
               "manifest_version": "browser-timeline-depth-manifest-v1",
-              "parser_version": "windows-browser-v11",
+              "parser_version": "windows-browser-v21",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 20,
               "gap_id": "#20",
@@ -1872,7 +1881,7 @@
           "supported": true,
           "details": {
             "parser": "browser-history",
-            "parser_version": "windows-browser-v11",
+            "parser_version": "windows-browser-v21",
             "coverage_status": "parsed",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/AppData/Local/Microsoft/Edge/User Data/Profile 1/History",
@@ -1924,7 +1933,8 @@
                 "last_visit_time_source": "urls.last_visit_time",
                 "transition": "",
                 "transition_core": "",
-                "visit_duration_micros": 0,
+                "visit_duration_micros": null,
+                "visit_id": null,
                 "query_hint": "",
                 "sqlite_snapshot": {
                   "profile_version": "sqlite-working-snapshot-v1",
@@ -1972,7 +1982,7 @@
               {
                 "source_table": "downloads",
                 "source_row_id": 1,
-                "source_url": "https://contoso.example/recent",
+                "source_url": "",
                 "target_path": "C:\\Users\\alice\\Downloads\\briefing.pdf",
                 "tab_url": "https://contoso.example/recent",
                 "total_bytes": 8192,
@@ -1989,6 +1999,7 @@
                 "tab_referrer_url": "",
                 "site_url": "",
                 "url_chain": [],
+                "url_chain_indices": [],
                 "mime_type": "",
                 "original_mime_type": "",
                 "opened": null,
@@ -2129,7 +2140,7 @@
             "browser_storage_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
             "browser_storage_depth_manifest": {
               "manifest_version": "browser-storage-depth-manifest-v1",
-              "parser_version": "windows-browser-v11",
+              "parser_version": "windows-browser-v21",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 19,
               "gap_id": "#19",
@@ -2274,7 +2285,7 @@
                 "typed_count": 0,
                 "transition": "",
                 "transition_core": "",
-                "visit_duration_micros": 0,
+                "visit_duration_micros": null,
                 "ai_service": "",
                 "query_hint": "",
                 "source_path": "<ROOT>/Users/alice/AppData/Local/Microsoft/Edge/User Data/Profile 1/History",
@@ -2437,7 +2448,7 @@
             "browser_history_download_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
             "browser_timeline_depth_manifest": {
               "manifest_version": "browser-timeline-depth-manifest-v1",
-              "parser_version": "windows-browser-v11",
+              "parser_version": "windows-browser-v21",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 20,
               "gap_id": "#20",
@@ -3110,7 +3121,7 @@
           "supported": true,
           "details": {
             "parser": "browser-history",
-            "parser_version": "windows-browser-v11",
+            "parser_version": "windows-browser-v21",
             "coverage_status": "parsed",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
@@ -3295,7 +3306,7 @@
             "browser_storage_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
             "browser_storage_depth_manifest": {
               "manifest_version": "browser-storage-depth-manifest-v1",
-              "parser_version": "windows-browser-v11",
+              "parser_version": "windows-browser-v21",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 19,
               "gap_id": "#19",
@@ -3545,7 +3556,7 @@
             "browser_history_download_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
             "browser_timeline_depth_manifest": {
               "manifest_version": "browser-timeline-depth-manifest-v1",
-              "parser_version": "windows-browser-v11",
+              "parser_version": "windows-browser-v21",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 20,
               "gap_id": "#20",
@@ -4211,7 +4222,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v11",
+            "parser_version": "windows-browser-v21",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "firefox",
@@ -4288,7 +4299,7 @@
           "supported": true,
           "details": {
             "parser": "windows-recent-files",
-            "parser_version": "windows-recent-files-v11",
+            "parser_version": "windows-recent-files-v15",
             "user": "alice",
             "location": "recent",
             "profile_template": false,
@@ -4331,6 +4342,7 @@
                 "lnk_offset": 14,
                 "lnk_size": 310,
                 "target_path": "C:\\Users\\alice\\Documents\\Case Notes.docx",
+                "target_is_directory": false,
                 "embedded_paths": [
                   "C:\\Users\\alice\\Documents",
                   "C:\\Users\\alice\\Documents\\Case Notes.docx"
@@ -4362,7 +4374,8 @@
                 "tracker_machine_id": "ALICE-PC",
                 "stream_name": "container-scan",
                 "stream_path": "",
-                "stream_sha256": "ae143e19a1ddda24e8396b307d423f857ba63cbfcf31cbb4537c1e36d0c22eee"
+                "stream_sha256": "",
+                "lnk_sha256": "93debeb08da1aac00128392a8f574844e49817440a100d5e13fef7b48d4c09e7"
               }
             ],
             "destinations_truncated": false,
@@ -4777,7 +4790,7 @@
             },
             "jumplist_destlist_depth_manifest": {
               "manifest_version": "jumplist-destlist-depth-manifest-v1",
-              "parser_version": "windows-recent-files-v11",
+              "parser_version": "windows-recent-files-v15",
               "commercial_batch_id": "commercial-uplift-011-015",
               "item_number": 14,
               "qc_prep_item_number": 29,
@@ -4934,7 +4947,7 @@
           "supported": true,
           "details": {
             "parser": "windows-recent-files",
-            "parser_version": "windows-recent-files-v11",
+            "parser_version": "windows-recent-files-v15",
             "user": "alice",
             "location": "recent",
             "profile_template": false,
@@ -4977,6 +4990,7 @@
                 "lnk_offset": 16,
                 "lnk_size": 306,
                 "target_path": "C:\\Users\\alice\\Downloads\\installer.exe",
+                "target_is_directory": false,
                 "embedded_paths": [
                   "C:\\Users\\alice\\Documents",
                   "C:\\Users\\alice\\Downloads\\installer.exe"
@@ -5008,7 +5022,8 @@
                 "tracker_machine_id": "ALICE-PC",
                 "stream_name": "container-scan",
                 "stream_path": "",
-                "stream_sha256": "c04f2f402446ea24335c08475374b0167bc59f82017cb8c64ef9cf95f2eb382d"
+                "stream_sha256": "",
+                "lnk_sha256": "02b74e1c4df30a7e84c3f31b188fb339dcd025d93be7b435882dc21144176e0d"
               }
             ],
             "destinations_truncated": false,
@@ -5423,7 +5438,7 @@
             },
             "jumplist_destlist_depth_manifest": {
               "manifest_version": "jumplist-destlist-depth-manifest-v1",
-              "parser_version": "windows-recent-files-v11",
+              "parser_version": "windows-recent-files-v15",
               "commercial_batch_id": "commercial-uplift-011-015",
               "item_number": 14,
               "qc_prep_item_number": 29,
@@ -5580,12 +5595,16 @@
           "supported": true,
           "details": {
             "parser": "windows-recent-files",
-            "parser_version": "windows-recent-files-v11",
+            "parser_version": "windows-recent-files-v15",
             "artifact_type": "jumplist-entry",
             "user": "alice",
             "location": "recent",
             "jumplist_kind": "automatic",
             "application_id_hash": "5f7b5f1e01b83767",
+            "application_name": "",
+            "application_path": "",
+            "application_name_status": "appid-not-matched-in-evidence",
+            "application_name_basis": "",
             "source_path": "<ROOT>/Users/alice/AppData/Roaming/Microsoft/Windows/Recent/AutomaticDestinations/5f7b5f1e01b83767.automaticDestinations-ms",
             "source_hashes": {
               "sha256": "ae143e19a1ddda24e8396b307d423f857ba63cbfcf31cbb4537c1e36d0c22eee"
@@ -5595,6 +5614,7 @@
             "reportability": "triage",
             "destlist_entry_present": false,
             "target_path": "C:\\Users\\alice\\Documents\\Case Notes.docx",
+            "target_is_directory": false,
             "target_created_at": "2024-03-05T06:08:09+00:00",
             "target_accessed_at": "2024-03-05T06:08:09+00:00",
             "target_modified_at": "2024-03-05T06:08:09+00:00",
@@ -5614,8 +5634,10 @@
             "tracker_machine_id": "ALICE-PC",
             "has_tracker_data": true,
             "lnk_stream_name": "container-scan",
-            "lnk_stream_sha256": "ae143e19a1ddda24e8396b307d423f857ba63cbfcf31cbb4537c1e36d0c22eee",
+            "lnk_stream_sha256": "",
             "lnk_offset": 14,
+            "lnk_size": 310,
+            "lnk_sha256": "93debeb08da1aac00128392a8f574844e49817440a100d5e13fef7b48d4c09e7",
             "timestamp": "",
             "timestamp_source": "none-lnk-target-times-are-target-file-metadata",
             "timestamp_kind": ""
@@ -5628,12 +5650,16 @@
           "supported": true,
           "details": {
             "parser": "windows-recent-files",
-            "parser_version": "windows-recent-files-v11",
+            "parser_version": "windows-recent-files-v15",
             "artifact_type": "jumplist-entry",
             "user": "alice",
             "location": "recent",
             "jumplist_kind": "custom",
             "application_id_hash": "9b9cdc69c1c24e2b",
+            "application_name": "",
+            "application_path": "",
+            "application_name_status": "appid-not-matched-in-evidence",
+            "application_name_basis": "",
             "source_path": "<ROOT>/Users/alice/AppData/Roaming/Microsoft/Windows/Recent/CustomDestinations/9b9cdc69c1c24e2b.customDestinations-ms",
             "source_hashes": {
               "sha256": "c04f2f402446ea24335c08475374b0167bc59f82017cb8c64ef9cf95f2eb382d"
@@ -5643,6 +5669,7 @@
             "reportability": "triage",
             "destlist_entry_present": false,
             "target_path": "C:\\Users\\alice\\Downloads\\installer.exe",
+            "target_is_directory": false,
             "target_created_at": "2024-03-05T06:09:10+00:00",
             "target_accessed_at": "2024-03-05T06:09:10+00:00",
             "target_modified_at": "2024-03-05T06:09:10+00:00",
@@ -5662,8 +5689,10 @@
             "tracker_machine_id": "ALICE-PC",
             "has_tracker_data": true,
             "lnk_stream_name": "container-scan",
-            "lnk_stream_sha256": "c04f2f402446ea24335c08475374b0167bc59f82017cb8c64ef9cf95f2eb382d",
+            "lnk_stream_sha256": "",
             "lnk_offset": 16,
+            "lnk_size": 306,
+            "lnk_sha256": "02b74e1c4df30a7e84c3f31b188fb339dcd025d93be7b435882dc21144176e0d",
             "timestamp": "",
             "timestamp_source": "none-lnk-target-times-are-target-file-metadata",
             "timestamp_kind": ""
@@ -5676,7 +5705,7 @@
           "supported": true,
           "details": {
             "parser": "windows-recent-files",
-            "parser_version": "windows-recent-files-v11",
+            "parser_version": "windows-recent-files-v15",
             "user": "alice",
             "location": "recent",
             "profile_template": false,
@@ -5701,6 +5730,7 @@
             "file_attribute_names": [
               "ARCHIVE"
             ],
+            "target_is_directory": false,
             "target_created_at": "2024-03-05T06:07:08+00:00",
             "target_accessed_at": "2024-03-05T06:07:08+00:00",
             "target_modified_at": "2024-03-05T06:07:08+00:00",
@@ -5990,7 +6020,7 @@
             "artifact_type": "recent-shortcut",
             "lnk_target_context_citation_profile": {
               "profile_version": "lnk-target-context-citation-profile-v1",
-              "parser_version": "windows-recent-files-v11",
+              "parser_version": "windows-recent-files-v15",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 17,
               "gap_id": "#17",
@@ -6210,9 +6240,9 @@
                   "LECmd or known-answer corpus attached for critical shortcuts"
                 ]
               },
-              "profile_sha256": "2241badd90e1fccd41425e79c4d6ffa24a2eea2be90a4b6d431bdffabe6accdf"
+              "profile_sha256": "af3dedfc5fa64a88ffe82e07b164eff841720a9e293a9728f5f4759201f38091"
             },
-            "lnk_target_context_citation_profile_hash": "2241badd90e1fccd41425e79c4d6ffa24a2eea2be90a4b6d431bdffabe6accdf",
+            "lnk_target_context_citation_profile_hash": "af3dedfc5fa64a88ffe82e07b164eff841720a9e293a9728f5f4759201f38091",
             "commercial_uplift_evidence": {
               "batch_id": "commercial-uplift-016-020",
               "item_numbers": [
@@ -6247,11 +6277,11 @@
                 "source_sha256:9acc17da47c5d23d5d4c6307982fe7726fa5714d1fb26f5ae429d06b0a463f8d",
                 "target_path:C:\\Users\\alice\\Documents\\Case Notes.docx",
                 "artifact_type:recent-shortcut",
-                "target_context_profile_sha256:2241badd90e1fccd41425e79c4d6ffa24a2eea2be90a4b6d431bdffabe6accdf"
+                "target_context_profile_sha256:af3dedfc5fa64a88ffe82e07b164eff841720a9e293a9728f5f4759201f38091"
               ],
               "implemented_controls": {
                 "target_context_citation_profile_present": true,
-                "target_context_citation_profile_hash": "2241badd90e1fccd41425e79c4d6ffa24a2eea2be90a4b6d431bdffabe6accdf",
+                "target_context_citation_profile_hash": "af3dedfc5fa64a88ffe82e07b164eff841720a9e293a9728f5f4759201f38091",
                 "field_source_count": 14,
                 "extra_data_bound_count": 1
               },
@@ -6328,7 +6358,7 @@
                 "max_extra_data_blocks": 64,
                 "max_shell_items": 128,
                 "target_context_citation_profile_present": true,
-                "target_context_citation_profile_hash": "2241badd90e1fccd41425e79c4d6ffa24a2eea2be90a4b6d431bdffabe6accdf",
+                "target_context_citation_profile_hash": "af3dedfc5fa64a88ffe82e07b164eff841720a9e293a9728f5f4759201f38091",
                 "property_store_decode_required_for_commercial_claims": true
               },
               "next_internal_step": "Finish Shell Item property store semantics and tracker/LinkInfo known-answer corpus validation.",
@@ -6361,7 +6391,7 @@
                 "target_modified_at",
                 "target_accessed_at"
               ],
-              "target_context_citation_profile_hash": "2241badd90e1fccd41425e79c4d6ffa24a2eea2be90a4b6d431bdffabe6accdf",
+              "target_context_citation_profile_hash": "af3dedfc5fa64a88ffe82e07b164eff841720a9e293a9728f5f4759201f38091",
               "source_field_values": {
                 "target_path": "C:\\Users\\alice\\Documents\\Case Notes.docx",
                 "working_dir": "C:\\Users\\alice\\Documents",
@@ -6403,7 +6433,7 @@
             },
             "lnk_metadata_depth_manifest": {
               "manifest_version": "lnk-metadata-depth-manifest-v1",
-              "parser_version": "windows-recent-files-v11",
+              "parser_version": "windows-recent-files-v15",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 17,
               "gap_id": "#17",
@@ -6497,7 +6527,7 @@
               },
               "target_context_citation_profile": {
                 "profile_version": "lnk-target-context-citation-profile-v1",
-                "profile_sha256": "2241badd90e1fccd41425e79c4d6ffa24a2eea2be90a4b6d431bdffabe6accdf",
+                "profile_sha256": "af3dedfc5fa64a88ffe82e07b164eff841720a9e293a9728f5f4759201f38091",
                 "field_source_count": 14,
                 "extra_data_bound_count": 1,
                 "viewer": "lnk-shell-link"
@@ -6537,7 +6567,7 @@
                 },
                 {
                   "kind": "lnk-target-context-profile",
-                  "profile_sha256": "2241badd90e1fccd41425e79c4d6ffa24a2eea2be90a4b6d431bdffabe6accdf",
+                  "profile_sha256": "af3dedfc5fa64a88ffe82e07b164eff841720a9e293a9728f5f4759201f38091",
                   "target_identity_hash": "77fc2b6f245a33fef9db6f91bb2056cb01e033595ad499cb4a1c8b49b099932d"
                 }
               ],
@@ -6589,7 +6619,7 @@
           "supported": true,
           "details": {
             "parser": "windows-mounted-device-reg-export",
-            "parser_version": "windows-os-account-v12",
+            "parser_version": "windows-os-account-v13",
             "coverage_status": "mapped-reg-export",
             "reportability": "review",
             "source_path": "<ROOT>/Windows/System32/config/software.reg",
@@ -6620,7 +6650,7 @@
           "supported": true,
           "details": {
             "parser": "windows-os-account-reg-export",
-            "parser_version": "windows-os-account-v12",
+            "parser_version": "windows-os-account-v13",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/config/software.reg",
@@ -6653,7 +6683,7 @@
           "supported": true,
           "details": {
             "parser": "windows-user-profile-inventory",
-            "parser_version": "windows-os-account-v12",
+            "parser_version": "windows-os-account-v13",
             "coverage_status": "parsed",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice",
@@ -6683,7 +6713,7 @@
           "supported": false,
           "details": {
             "parser": "windows-srum-ese-inventory",
-            "parser_version": "windows-execution-v18",
+            "parser_version": "windows-execution-v32",
             "coverage_status": "ese-header-string-scan",
             "reportability": "inventory-only",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -6892,6 +6922,8 @@
                 "raw_candidate": "SruDbTable=NetworkUsage Application=powershell.exe UserSid=S-1-5-21-1000 Timestamp=2024-04-01T05:06:07Z BytesSent=512 BytesReceived=2048 InterfaceLuid=12 NetworkProfile=CorpWiFi Url=https://download.example/tools/installer.exe"
               }
             ],
+            "native_srum_row_candidates_emitted": 2,
+            "native_srum_row_candidates_truncated": false,
             "native_ese_catalog": {
               "decode_status": "no-tables",
               "page_size": 0,
@@ -7106,7 +7138,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v18",
+              "parser_version": "windows-execution-v32",
               "artifact_type": "srum-database-file",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -7841,7 +7873,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-string-pivot",
-            "parser_version": "windows-execution-v18",
+            "parser_version": "windows-execution-v32",
             "coverage_status": "native-ese-string-pivot",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -8032,7 +8064,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v18",
+              "parser_version": "windows-execution-v32",
               "artifact_type": "srum-database-pivot",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -8581,7 +8613,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-string-pivot",
-            "parser_version": "windows-execution-v18",
+            "parser_version": "windows-execution-v32",
             "coverage_status": "native-ese-string-pivot",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -8772,7 +8804,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v18",
+              "parser_version": "windows-execution-v32",
               "artifact_type": "srum-database-pivot",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -9321,7 +9353,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-string-pivot",
-            "parser_version": "windows-execution-v18",
+            "parser_version": "windows-execution-v32",
             "coverage_status": "native-ese-string-pivot",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -9512,7 +9544,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v18",
+              "parser_version": "windows-execution-v32",
               "artifact_type": "srum-database-pivot",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -10058,7 +10090,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-string-pivot",
-            "parser_version": "windows-execution-v18",
+            "parser_version": "windows-execution-v32",
             "coverage_status": "native-ese-string-pivot",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -10249,7 +10281,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v18",
+              "parser_version": "windows-execution-v32",
               "artifact_type": "srum-database-pivot",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -10795,7 +10827,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-row-candidate",
-            "parser_version": "windows-execution-v18",
+            "parser_version": "windows-execution-v32",
             "coverage_status": "native-ese-string-row-candidate",
             "reportability": "review",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -11053,7 +11085,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v18",
+              "parser_version": "windows-execution-v32",
               "artifact_type": "srum-row-candidate",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -11666,7 +11698,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-row-candidate",
-            "parser_version": "windows-execution-v18",
+            "parser_version": "windows-execution-v32",
             "coverage_status": "native-ese-string-row-candidate",
             "reportability": "review",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -11922,7 +11954,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v18",
+              "parser_version": "windows-execution-v32",
               "artifact_type": "srum-row-candidate",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -12548,7 +12580,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-table-candidate",
-            "parser_version": "windows-execution-v18",
+            "parser_version": "windows-execution-v32",
             "coverage_status": "native-ese-table-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -12737,7 +12769,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v18",
+              "parser_version": "windows-execution-v32",
               "artifact_type": "srum-table-candidate",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -13260,7 +13292,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-table-candidate",
-            "parser_version": "windows-execution-v18",
+            "parser_version": "windows-execution-v32",
             "coverage_status": "native-ese-table-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -13440,7 +13472,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v18",
+              "parser_version": "windows-execution-v32",
               "artifact_type": "srum-table-candidate",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -13962,7 +13994,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-table-candidate",
-            "parser_version": "windows-execution-v18",
+            "parser_version": "windows-execution-v32",
             "coverage_status": "native-ese-table-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -14144,7 +14176,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v18",
+              "parser_version": "windows-execution-v32",
               "artifact_type": "srum-table-candidate",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -14666,7 +14698,7 @@
           "supported": true,
           "details": {
             "parser": "windows-execution-summary",
-            "parser_version": "windows-execution-v18",
+            "parser_version": "windows-execution-v32",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>",
@@ -15032,7 +15064,7 @@
           "supported": true,
           "details": {
             "parser": "windows-ads-stream-inventory",
-            "parser_version": "windows-filesystem-v12",
+            "parser_version": "windows-filesystem-v24",
             "coverage_status": "ads-export-file-inventory",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/Downloads/report.zip.Zone.Identifier",
@@ -15041,6 +15073,7 @@
               "sha256": "5714e0b56ffd9122261cdc9bc8b1ac5362198030d7a391d443052630f0f1ae3a"
             },
             "source_size": 119,
+            "scan_truncated": false,
             "modified_at": "2024-03-05T06:18:19+00:00",
             "modified_at_origin": "acquisition-copy",
             "host_file_name": "report.zip",
@@ -15126,7 +15159,7 @@
           "supported": true,
           "details": {
             "parser": "windows-defender-mplog",
-            "parser_version": "defender-mplog-v1",
+            "parser_version": "defender-mplog-v5",
             "source_format": "defender-mplog",
             "source_path": "<ROOT>/ProgramData/Microsoft/Windows Defender/Support/MPLog-20260426.log",
             "source_hashes": {
@@ -15146,7 +15179,7 @@
           "supported": true,
           "details": {
             "parser": "windows-defender-mplog",
-            "parser_version": "defender-mplog-v1",
+            "parser_version": "defender-mplog-v5",
             "source_format": "defender-mplog",
             "source_path": "<ROOT>/ProgramData/Microsoft/Windows Defender/Support/MPLog-20260426.log",
             "source_hashes": {
@@ -15166,7 +15199,7 @@
           "supported": true,
           "details": {
             "parser": "windows-defender-mplog",
-            "parser_version": "defender-mplog-v1",
+            "parser_version": "defender-mplog-v5",
             "source_format": "defender-mplog",
             "source_path": "<ROOT>/ProgramData/Microsoft/Windows Defender/Support/MPLog-20260426.log",
             "source_hashes": {
@@ -15181,12 +15214,33 @@
         },
         {
           "provider": "windows-eventlog",
+          "artifact_type": "defender-mplog-file",
+          "path": "<ROOT>/ProgramData/Microsoft/Windows Defender/Support/MPLog-20260426.log",
+          "supported": true,
+          "details": {
+            "parser": "windows-defender-mplog",
+            "parser_version": "defender-mplog-v5",
+            "source_format": "defender-mplog",
+            "source_path": "<ROOT>/ProgramData/Microsoft/Windows Defender/Support/MPLog-20260426.log",
+            "source_hashes": {
+              "sha256": "122bb5f0a02d6904c5818a5d7f2da3553f01bdb37d85500fb4c69afe770ad731"
+            },
+            "coverage_status": "parsed",
+            "text_encoding": "utf-8",
+            "decode_notes": [],
+            "line_count": 3,
+            "event_count": 3,
+            "unrecognized_line_count": 0
+          }
+        },
+        {
+          "provider": "windows-eventlog",
           "artifact_type": "eventlog-detection",
           "path": "<ROOT>/Windows/System32/winevt/Logs/Security.xml",
           "supported": true,
           "details": {
             "parser": "windows-eventlog-builtin-rulepack",
-            "parser_version": "eventlog-normalized-v23",
+            "parser_version": "eventlog-normalized-v33",
             "rulepack_version": "eventlog-builtin-rules-v2",
             "coverage_status": "detected-by-rule",
             "reportability": "triage",
@@ -15306,7 +15360,7 @@
           "supported": true,
           "details": {
             "parser": "windows-eventlog-xml",
-            "parser_version": "eventlog-normalized-v23",
+            "parser_version": "eventlog-normalized-v33",
             "coverage_status": "mapped",
             "reportability": "reportable",
             "parser_confidence": 0.9,
@@ -15558,7 +15612,7 @@
           "supported": false,
           "details": {
             "parser": "windows-eventlog-export-inventory",
-            "parser_version": "eventlog-normalized-v23",
+            "parser_version": "eventlog-normalized-v33",
             "coverage_status": "detected",
             "reportability": "inventory-only",
             "source_path": "<ROOT>/Windows/System32/winevt/Logs/Security.xml",
@@ -15592,7 +15646,7 @@
           "supported": true,
           "details": {
             "parser": "windows-eventlog-logon-session-builder",
-            "parser_version": "eventlog-normalized-v23",
+            "parser_version": "eventlog-normalized-v33",
             "coverage_status": "logon-events-correlated-by-logon-id-or-pivots",
             "reportability": "triage",
             "source_path": "<ROOT>",
@@ -15632,6 +15686,8 @@
                 "computer": "WIN-CASE01",
                 "user_name": "alice",
                 "target_domain_name": "",
+                "account_domain_name": "",
+                "user_sid": "",
                 "logon_type": "10",
                 "logon_id": "",
                 "source_ip": "10.0.0.5",
@@ -15684,7 +15740,7 @@
           "supported": true,
           "details": {
             "parser": "windows-eventlog-summary",
-            "parser_version": "eventlog-normalized-v23",
+            "parser_version": "eventlog-normalized-v33",
             "coverage_status": "summarized",
             "reportability": "triage",
             "source_path": "<ROOT>",
@@ -15692,6 +15748,7 @@
             "event_count": 1,
             "event_count_scope": "live-and-recovery-candidate-rows",
             "live_event_count": 1,
+            "activity_unknown_event_count": 0,
             "detection_count": 1,
             "parsed_row_count": 2,
             "inventory_count": 1,
@@ -15909,7 +15966,8 @@
               "first_event_at/last_event_at are the earliest/latest active events by UTC instant (100 ns FILETIME ticks; first_event_at_100ns/last_event_at_100ns). They and record_sequence_gaps exclude out-of-range timestamps (before 1980 or later than collection time + 1 day); the time range also excludes slack/inactive-chunk/outside-chunk recoveries, which are counted in recovery_candidate_event_count and listed with source file and offset in recovery_candidate_events.",
               "최초/최종 시각은 활성(live) 이벤트만 UTC 시각(100ns FILETIME 단위)으로 비교해 정했습니다. 시각 범위(1980년 이전 또는 수집 시각+1일 이후)를 벗어난 타임스탬프는 최초/최종 시각과 레코드 ID 간격 통계에서 제외했고, 슬랙·비활성 청크·청크 밖 복구 레코드는 시각 범위에 넣지 않고 복구 후보(recovery_candidate_events: 원본 파일·오프셋)로만 집계했습니다.",
               "event_count counts live and recovery-candidate rows together (live_event_count / recovery_candidate_event_count state each part); event_id/category/family/channel/user/IP/process breakdowns and detection_rule_counts count live records only, and recovery_candidate_event_id_counts / recovery_candidate_detection_rule_counts list the candidates.",
-              "logon_success_counts: 활성(live) 로그온 성공과 복원 후보(슬랙·비활성 청크) 로그온 성공을 따로 셉니다. 복원 후보는 활성 로그온 합계에 넣지 않습니다."
+              "logon_success_counts: 활성(live) 로그온 성공과 복원 후보(슬랙·비활성 청크) 로그온 성공을 따로 셉니다. 복원 후보는 활성 로그온 합계에 넣지 않습니다.",
+              "activity_unknown_event_count: 파일 헤더가 손상되어 활성 여부를 알 수 없는 기록의 수입니다. 활성이라고 확인할 수 없어 recovery_candidate_* 집계에 함께 들어 있지만, 비활성으로 확인된 것은 아닙니다."
             ]
           }
         }
@@ -15928,7 +15986,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-reg-export",
-            "parser_version": "registry-native-walk-v16",
+            "parser_version": "registry-native-walk-v26",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/NTUSER-shellbags.reg",
@@ -15995,7 +16053,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-reg-export",
-            "parser_version": "registry-native-walk-v16",
+            "parser_version": "registry-native-walk-v26",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/config/rdp.reg",
@@ -16060,7 +16118,8 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-reg-export",
-            "parser_version": "registry-native-walk-v16",
+            "persistence_kind": "Run",
+            "parser_version": "registry-native-walk-v26",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/config/software.reg",
@@ -16137,7 +16196,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-summary",
-            "parser_version": "registry-native-walk-v16",
+            "parser_version": "registry-native-walk-v26",
             "coverage_status": "summarized",
             "reportability": "triage",
             "source_path": "<ROOT>",
@@ -16300,6 +16359,53 @@
             "os_version": {},
             "hives": [],
             "transaction_log_disclosures": [],
+            "reg_export_depth": [
+              {
+                "source_path": "<ROOT>/Users/alice/NTUSER-shellbags.reg",
+                "parser": "windows-registry-depth",
+                "parser_version": "registry-depth-v2",
+                "row_counts": {},
+                "capped_types": [],
+                "row_cap_per_type": 50000,
+                "key_budget_exhausted_decoders": [],
+                "key_budget_per_decoder": 200000,
+                "oversized_export_value_count": 0,
+                "oversized_export_values": [],
+                "export_value_char_cap": 16777216,
+                "decoder_errors": [],
+                "decoder_error_count": 0
+              },
+              {
+                "source_path": "<ROOT>/Windows/System32/config/rdp.reg",
+                "parser": "windows-registry-depth",
+                "parser_version": "registry-depth-v2",
+                "row_counts": {},
+                "capped_types": [],
+                "row_cap_per_type": 50000,
+                "key_budget_exhausted_decoders": [],
+                "key_budget_per_decoder": 200000,
+                "oversized_export_value_count": 0,
+                "oversized_export_values": [],
+                "export_value_char_cap": 16777216,
+                "decoder_errors": [],
+                "decoder_error_count": 0
+              },
+              {
+                "source_path": "<ROOT>/Windows/System32/config/software.reg",
+                "parser": "windows-registry-depth",
+                "parser_version": "registry-depth-v2",
+                "row_counts": {},
+                "capped_types": [],
+                "row_cap_per_type": 50000,
+                "key_budget_exhausted_decoders": [],
+                "key_budget_per_decoder": 200000,
+                "oversized_export_value_count": 0,
+                "oversized_export_values": [],
+                "export_value_char_cap": 16777216,
+                "decoder_errors": [],
+                "decoder_error_count": 0
+              }
+            ],
             "summary_list_limit": 100,
             "summary_list_totals": {
               "hive_string_hits": 0,
@@ -16359,7 +16465,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-reg-export",
-            "parser_version": "registry-native-walk-v16",
+            "parser_version": "registry-native-walk-v26",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/config/software.reg",
@@ -16429,7 +16535,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-user-hive-activity",
-            "parser_version": "registry-native-walk-v16",
+            "parser_version": "registry-native-walk-v26",
             "coverage_status": "mapped-reg-export",
             "reportability": "review",
             "source_path": "<ROOT>/Users/alice/NTUSER-shellbags.reg",
@@ -16688,7 +16794,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-user-hive-activity",
-            "parser_version": "registry-native-walk-v16",
+            "parser_version": "registry-native-walk-v26",
             "coverage_status": "mapped-reg-export",
             "reportability": "review",
             "source_path": "<ROOT>/Windows/System32/config/software.reg",
@@ -16910,7 +17016,7 @@
           "supported": true,
           "details": {
             "parser": "windows-remote-access",
-            "parser_version": "windows-remote-access-v5",
+            "parser_version": "windows-remote-access-v6",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/AppData/Local/Microsoft/Terminal Server Client/Cache/Cache0000.bin",
@@ -16938,7 +17044,7 @@
           "supported": true,
           "details": {
             "parser": "windows-remote-access",
-            "parser_version": "windows-remote-access-v5",
+            "parser_version": "windows-remote-access-v6",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/Documents/Default.rdp",
@@ -16969,7 +17075,7 @@
           "supported": true,
           "details": {
             "parser": "windows-remote-access",
-            "parser_version": "windows-remote-access-v5",
+            "parser_version": "windows-remote-access-v6",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/config/rdp.reg",
@@ -17018,7 +17124,7 @@
           "supported": false,
           "details": {
             "parser": "windows-search-edb-inventory",
-            "parser_version": "windows-search-index-import-v9",
+            "parser_version": "windows-search-index-import-v11",
             "coverage_status": "ese-header-string-scan",
             "reportability": "inventory-only",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -17258,7 +17364,7 @@
             },
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v9",
+              "parser_version": "windows-search-index-import-v11",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-file",
@@ -18004,7 +18110,7 @@
                 "색인이 정상 종료되지 않았고 트랜잭션 로그는 반영하지 않음: 마지막 변경이 빠졌을 수 있음"
               ],
               "error": "unsupported-format-major=0",
-              "parser_version": "windows-search-index-rows-v4"
+              "parser_version": "windows-search-index-rows-v10"
             }
           }
         },
@@ -18015,7 +18121,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-page-map",
-            "parser_version": "windows-search-index-import-v9",
+            "parser_version": "windows-search-index-import-v11",
             "coverage_status": "native-ese-page-map-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -18078,7 +18184,7 @@
             },
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v9",
+              "parser_version": "windows-search-index-import-v11",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-page-candidate",
@@ -18825,7 +18931,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-string-pivot",
-            "parser_version": "windows-search-index-import-v9",
+            "parser_version": "windows-search-index-import-v11",
             "coverage_status": "native-ese-string-pivot",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -18844,7 +18950,7 @@
             "content_snippet": "rapid forensic case notes",
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v9",
+              "parser_version": "windows-search-index-import-v11",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-pivot",
@@ -19420,7 +19526,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-string-pivot",
-            "parser_version": "windows-search-index-import-v9",
+            "parser_version": "windows-search-index-import-v11",
             "coverage_status": "native-ese-string-pivot",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -19439,7 +19545,7 @@
             "content_snippet": "C:\\Users\\alice\\Documents\\Case Notes.docx",
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v9",
+              "parser_version": "windows-search-index-import-v11",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-pivot",
@@ -20009,7 +20115,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-string-pivot",
-            "parser_version": "windows-search-index-import-v9",
+            "parser_version": "windows-search-index-import-v11",
             "coverage_status": "native-ese-string-pivot",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -20028,7 +20134,7 @@
             "content_snippet": "https://example.com/search-hit",
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v9",
+              "parser_version": "windows-search-index-import-v11",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-pivot",
@@ -20600,7 +20706,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-string-pivot",
-            "parser_version": "windows-search-index-import-v9",
+            "parser_version": "windows-search-index-import-v11",
             "coverage_status": "native-ese-string-pivot",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -20619,7 +20725,7 @@
             "content_snippet": "https://example.com/search-hit",
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v9",
+              "parser_version": "windows-search-index-import-v11",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-pivot",
@@ -21191,7 +21297,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-row-candidate",
-            "parser_version": "windows-search-index-import-v9",
+            "parser_version": "windows-search-index-import-v11",
             "coverage_status": "native-ese-single-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -21264,7 +21370,7 @@
             },
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v9",
+              "parser_version": "windows-search-index-import-v11",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-row-candidate",
@@ -22040,7 +22146,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-row-candidate",
-            "parser_version": "windows-search-index-import-v9",
+            "parser_version": "windows-search-index-import-v11",
             "coverage_status": "native-ese-single-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -22113,7 +22219,7 @@
             },
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v9",
+              "parser_version": "windows-search-index-import-v11",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-row-candidate",
@@ -22882,7 +22988,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-row-candidate",
-            "parser_version": "windows-search-index-import-v9",
+            "parser_version": "windows-search-index-import-v11",
             "coverage_status": "native-ese-single-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -22955,7 +23061,7 @@
             },
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v9",
+              "parser_version": "windows-search-index-import-v11",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-row-candidate",
@@ -23728,7 +23834,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-table-candidate",
-            "parser_version": "windows-search-index-import-v9",
+            "parser_version": "windows-search-index-import-v11",
             "coverage_status": "native-ese-table-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -23786,7 +23892,7 @@
             },
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v9",
+              "parser_version": "windows-search-index-import-v11",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-table-candidate",
@@ -24442,7 +24548,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-table-candidate",
-            "parser_version": "windows-search-index-import-v9",
+            "parser_version": "windows-search-index-import-v11",
             "coverage_status": "native-ese-table-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -24500,7 +24606,7 @@
             },
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v9",
+              "parser_version": "windows-search-index-import-v11",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-table-candidate",
@@ -25156,7 +25262,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-table-candidate",
-            "parser_version": "windows-search-index-import-v9",
+            "parser_version": "windows-search-index-import-v11",
             "coverage_status": "native-ese-table-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -25215,7 +25321,7 @@
             },
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v9",
+              "parser_version": "windows-search-index-import-v11",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-table-candidate",
@@ -25872,7 +25978,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-table-candidate",
-            "parser_version": "windows-search-index-import-v9",
+            "parser_version": "windows-search-index-import-v11",
             "coverage_status": "native-ese-table-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -25929,7 +26035,7 @@
             },
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v9",
+              "parser_version": "windows-search-index-import-v11",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-table-candidate",
@@ -26584,7 +26690,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-table-candidate",
-            "parser_version": "windows-search-index-import-v9",
+            "parser_version": "windows-search-index-import-v11",
             "coverage_status": "native-ese-table-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -26643,7 +26749,7 @@
             },
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v9",
+              "parser_version": "windows-search-index-import-v11",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-table-candidate",
@@ -27300,7 +27406,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-index-import",
-            "parser_version": "windows-search-index-import-v9",
+            "parser_version": "windows-search-index-import-v11",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/analysis/windows-search-index.csv",
@@ -27325,7 +27431,7 @@
             "store": "",
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v9",
+              "parser_version": "windows-search-index-import-v11",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-index-entry",
@@ -27782,7 +27888,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-index-summary",
-            "parser_version": "windows-search-index-import-v9",
+            "parser_version": "windows-search-index-import-v11",
             "coverage_status": "summarized",
             "reportability": "triage",
             "source_path": "<ROOT>",
@@ -27906,266 +28012,7 @@
           "supported": true,
           "details": {
             "parser": "windows-shellbags-reg-export",
-            "parser_version": "registry-native-walk-v16",
-            "coverage_status": "mapped-reg-export",
-            "reportability": "review",
-            "source_path": "<ROOT>/Users/alice/NTUSER-shellbags.reg",
-            "source_format": "reg",
-            "source_hashes": {
-              "sha256": "0f139d73d428d6766d10fca441717b54de3ef17f11947d296c2ba37d5c5cafb4"
-            },
-            "hive_hint": "HKEY_CURRENT_USER",
-            "user_hive_scope": "exported-user-hive",
-            "user_activity_category": "shellbag",
-            "activity_label": "ShellBags BagMRU",
-            "key": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
-            "value_count": 2,
-            "value_names": [
-              "0",
-              "NodeSlot"
-            ],
-            "decoded_values": {
-              "0": {
-                "raw": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
-                "value_name": "0",
-                "mru_position": null,
-                "binary_payload": {
-                  "byte_count": 18,
-                  "sha256": "8d73b708f0070e92e700e38718dbf8fb09a01ecc43824c4d3e69de276694c550",
-                  "utf16le_strings": [
-                    "C:\\Cases",
-                    "㨀尀䌀愀猀攀猀"
-                  ],
-                  "decode_status": "bounded-payload-hash-and-string-scan"
-                },
-                "value": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
-                "activity_value": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00"
-              },
-              "NodeSlot": {
-                "raw": "dword:00000001",
-                "value_name": "NodeSlot",
-                "mru_position": null,
-                "value": "dword:00000001",
-                "activity_value": "dword:00000001"
-              }
-            },
-            "normalized_activity_rows": [
-              {
-                "activity_family": "shellbag",
-                "activity_label": "ShellBags BagMRU",
-                "key": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
-                "value_name": "0",
-                "display_value": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
-                "source_format": "reg",
-                "mru_position": null,
-                "binary_payload_sha256": "8d73b708f0070e92e700e38718dbf8fb09a01ecc43824c4d3e69de276694c550",
-                "binary_payload_byte_count": 18,
-                "confidence": 0.86,
-                "reportability": "review-pivot",
-                "normalization_status": "value-normalized",
-                "citation": {
-                  "registry_key": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
-                  "value_name": "0"
-                }
-              },
-              {
-                "activity_family": "shellbag",
-                "activity_label": "ShellBags BagMRU",
-                "key": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
-                "value_name": "NodeSlot",
-                "display_value": "dword:00000001",
-                "source_format": "reg",
-                "mru_position": null,
-                "binary_payload_sha256": "",
-                "binary_payload_byte_count": 0,
-                "confidence": 0.86,
-                "reportability": "review-pivot",
-                "normalization_status": "value-normalized",
-                "citation": {
-                  "registry_key": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
-                  "value_name": "NodeSlot"
-                }
-              }
-            ],
-            "normalized_activity_row_count": 2,
-            "registry_user_activity_profile": {
-              "profile_version": "registry-user-activity-normalization-v1",
-              "commercial_batch_id": "commercial-uplift-011-015",
-              "item_number": 11,
-              "target_artifacts": [
-                "UserAssist",
-                "RecentDocs",
-                "RunMRU",
-                "TypedURLs",
-                "TypedPaths",
-                "OpenSavePidlMRU",
-                "LastVisitedPidlMRU",
-                "MUICache",
-                "Clipboard",
-                "ShellBags",
-                "MountPoints2",
-                "Network",
-                "ComDlg32"
-              ],
-              "activity_category": "shellbag",
-              "activity_label": "ShellBags BagMRU",
-              "matched_pattern": "\\shell\\bagmru",
-              "source_format": "reg",
-              "current_decode_level": "normalized-values",
-              "decoded_value_count": 2,
-              "normalized_activity_row_count": 2,
-              "normalized_activity_schema": {
-                "fields": [
-                  "activity_family",
-                  "activity_label",
-                  "key",
-                  "value_name",
-                  "display_value",
-                  "mru_position",
-                  "binary_payload_sha256",
-                  "citation"
-                ],
-                "safe_for_search_index": true,
-                "binary_payload_policy": "hash-and-bounded-string-scan-only"
-              },
-              "target_artifact_coverage": {
-                "matched_targets": [
-                  "ShellBags"
-                ],
-                "missing_in_this_row": [
-                  "UserAssist",
-                  "RecentDocs",
-                  "RunMRU",
-                  "TypedURLs",
-                  "TypedPaths",
-                  "OpenSavePidlMRU",
-                  "LastVisitedPidlMRU",
-                  "MUICache",
-                  "Clipboard",
-                  "MountPoints2",
-                  "Network",
-                  "ComDlg32"
-                ],
-                "coverage_note": "Coverage is row-local; full case coverage is summarized by registry-summary user_activity_entries."
-              },
-              "source_integrity": {
-                "source_sha256": "0f139d73d428d6766d10fca441717b54de3ef17f11947d296c2ba37d5c5cafb4",
-                "regf_valid": true,
-                "key_or_string_present": true
-              },
-              "reportability_decision": {
-                "decision": "review-grade-user-activity-pivot",
-                "allowed_use": "searchable-user-activity-row",
-                "validation_required": false,
-                "required_before_report": [
-                  "replay NTUSER.DAT/UsrClass.dat LOG transaction files when present",
-                  "decode binary UserAssist/ShellBag/MRU payloads with source offsets",
-                  "cross-check timestamps and user attribution against profile path and account SID",
-                  "diff critical rows against RECmd/ShellBagsExplorer/UserAssist parser output"
-                ]
-              },
-              "large_data_controls": {
-                "normalized_row_is_small": true,
-                "raw_binary_payloads_are_not_expanded": true,
-                "safe_for_case_db_indexing": true
-              },
-              "analyst_wording": "Registry export row normalized into a user activity artifact.",
-              "commercial_grade_ready": false,
-              "commercial_grade_blockers": [
-                "native-user-hive-binary-payload-decode-required",
-                "ntuser-usrclass-transaction-log-replay-required",
-                "trusted-user-activity-parser-diff-required"
-              ]
-            },
-            "registry_analyst_review_profile": {
-              "profile_version": "registry-analyst-review-profile-v1",
-              "artifact_type": "registry-user-activity",
-              "category": "shellbag",
-              "catalog_key": "shellbag",
-              "source_format": "reg",
-              "hive_name": "",
-              "hive_hint": "HKEY_CURRENT_USER",
-              "key_path": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
-              "name": "",
-              "severity": "info",
-              "summary": "ShellBag registry location; decode shell items and correlate folder browsing with filesystem evidence.",
-              "analyst_questions": [
-                "Which folder path is represented after shell item decoding?",
-                "Does UsrClass/NTUSER transaction-log context change the interpretation?",
-                "Can filesystem or shortcut artifacts corroborate folder access?"
-              ],
-              "primary_pivots": [
-                "key_path",
-                "decoded_values",
-                "raw_preview"
-              ],
-              "source_field_values": {
-                "key_path": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
-                "decoded_values": {
-                  "0": {
-                    "raw": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
-                    "value_name": "0",
-                    "mru_position": null,
-                    "binary_payload": {
-                      "byte_count": 18,
-                      "sha256": "8d73b708f0070e92e700e38718dbf8fb09a01ecc43824c4d3e69de276694c550",
-                      "utf16le_strings": [
-                        "C:\\Cases",
-                        "㨀尀䌀愀猀攀猀"
-                      ],
-                      "decode_status": "bounded-payload-hash-and-string-scan"
-                    },
-                    "value": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
-                    "activity_value": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00"
-                  },
-                  "NodeSlot": {
-                    "raw": "dword:00000001",
-                    "value_name": "NodeSlot",
-                    "mru_position": null,
-                    "value": "dword:00000001",
-                    "activity_value": "dword:00000001"
-                  }
-                }
-              },
-              "correlation_targets": [
-                "shellbags-native",
-                "mft-usn",
-                "lnk",
-                "jumplist",
-                "removable-media"
-              ],
-              "risk_tags": [
-                "folder-browsing",
-                "folder-view-history",
-                "user-activity",
-                "user-activity:shellbag"
-              ],
-              "validation_required": false,
-              "transaction_log_status": "not-evaluated",
-              "report_grade_ready": false,
-              "commercial_blockers": [],
-              "report_guidance": "Use this registry row as a review/search pivot. Final reporting needs source hive hash, transaction-log handling, parser-version disclosure, and trusted parser or known-answer validation."
-            },
-            "parser_confidence": 0.86,
-            "evidence_strength": "registry-export-key",
-            "risk_flags": [
-              "folder-view-history",
-              "user-activity:shellbag"
-            ],
-            "risk_score": 60,
-            "validation_required": false,
-            "validation_guidance": "Registry export keys preserve explicit paths and values, but report-grade user activity should still be cross-checked against source hive hashes and collection context.",
-            "raw_preview": "[HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0]"
-          }
-        },
-        {
-          "provider": "windows-shellbags",
-          "artifact_type": "shellbag-key",
-          "path": "<ROOT>/Users/alice/NTUSER-shellbags.reg",
-          "supported": true,
-          "details": {
-            "parser": "windows-shellbags-reg-export",
-            "parser_version": "registry-native-walk-v16",
+            "parser_version": "registry-native-walk-v26",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/NTUSER-shellbags.reg",
@@ -28222,7 +28069,238 @@
             "usb_device": {},
             "risk_flags": [],
             "risk_score": 0,
-            "raw_preview": "[HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0]"
+            "raw_preview": "[HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0]",
+            "user_activity": {
+              "user_hive_scope": "exported-user-hive",
+              "user_activity_category": "shellbag",
+              "activity_label": "ShellBags BagMRU",
+              "decoded_values": {
+                "0": {
+                  "raw": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
+                  "value_name": "0",
+                  "mru_position": null,
+                  "binary_payload": {
+                    "byte_count": 18,
+                    "sha256": "8d73b708f0070e92e700e38718dbf8fb09a01ecc43824c4d3e69de276694c550",
+                    "utf16le_strings": [
+                      "C:\\Cases",
+                      "㨀尀䌀愀猀攀猀"
+                    ],
+                    "decode_status": "bounded-payload-hash-and-string-scan"
+                  },
+                  "value": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
+                  "activity_value": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00"
+                },
+                "NodeSlot": {
+                  "raw": "dword:00000001",
+                  "value_name": "NodeSlot",
+                  "mru_position": null,
+                  "value": "dword:00000001",
+                  "activity_value": "dword:00000001"
+                }
+              },
+              "normalized_activity_rows": [
+                {
+                  "activity_family": "shellbag",
+                  "activity_label": "ShellBags BagMRU",
+                  "key": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
+                  "value_name": "0",
+                  "display_value": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
+                  "source_format": "reg",
+                  "mru_position": null,
+                  "binary_payload_sha256": "8d73b708f0070e92e700e38718dbf8fb09a01ecc43824c4d3e69de276694c550",
+                  "binary_payload_byte_count": 18,
+                  "confidence": 0.86,
+                  "reportability": "review-pivot",
+                  "normalization_status": "value-normalized",
+                  "citation": {
+                    "registry_key": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
+                    "value_name": "0"
+                  }
+                },
+                {
+                  "activity_family": "shellbag",
+                  "activity_label": "ShellBags BagMRU",
+                  "key": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
+                  "value_name": "NodeSlot",
+                  "display_value": "dword:00000001",
+                  "source_format": "reg",
+                  "mru_position": null,
+                  "binary_payload_sha256": "",
+                  "binary_payload_byte_count": 0,
+                  "confidence": 0.86,
+                  "reportability": "review-pivot",
+                  "normalization_status": "value-normalized",
+                  "citation": {
+                    "registry_key": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
+                    "value_name": "NodeSlot"
+                  }
+                }
+              ],
+              "normalized_activity_row_count": 2,
+              "registry_user_activity_profile": {
+                "profile_version": "registry-user-activity-normalization-v1",
+                "commercial_batch_id": "commercial-uplift-011-015",
+                "item_number": 11,
+                "target_artifacts": [
+                  "UserAssist",
+                  "RecentDocs",
+                  "RunMRU",
+                  "TypedURLs",
+                  "TypedPaths",
+                  "OpenSavePidlMRU",
+                  "LastVisitedPidlMRU",
+                  "MUICache",
+                  "Clipboard",
+                  "ShellBags",
+                  "MountPoints2",
+                  "Network",
+                  "ComDlg32"
+                ],
+                "activity_category": "shellbag",
+                "activity_label": "ShellBags BagMRU",
+                "matched_pattern": "\\shell\\bagmru",
+                "source_format": "reg",
+                "current_decode_level": "normalized-values",
+                "decoded_value_count": 2,
+                "normalized_activity_row_count": 2,
+                "normalized_activity_schema": {
+                  "fields": [
+                    "activity_family",
+                    "activity_label",
+                    "key",
+                    "value_name",
+                    "display_value",
+                    "mru_position",
+                    "binary_payload_sha256",
+                    "citation"
+                  ],
+                  "safe_for_search_index": true,
+                  "binary_payload_policy": "hash-and-bounded-string-scan-only"
+                },
+                "target_artifact_coverage": {
+                  "matched_targets": [
+                    "ShellBags"
+                  ],
+                  "missing_in_this_row": [
+                    "UserAssist",
+                    "RecentDocs",
+                    "RunMRU",
+                    "TypedURLs",
+                    "TypedPaths",
+                    "OpenSavePidlMRU",
+                    "LastVisitedPidlMRU",
+                    "MUICache",
+                    "Clipboard",
+                    "MountPoints2",
+                    "Network",
+                    "ComDlg32"
+                  ],
+                  "coverage_note": "Coverage is row-local; full case coverage is summarized by registry-summary user_activity_entries."
+                },
+                "source_integrity": {
+                  "source_sha256": "0f139d73d428d6766d10fca441717b54de3ef17f11947d296c2ba37d5c5cafb4",
+                  "regf_valid": true,
+                  "key_or_string_present": true
+                },
+                "reportability_decision": {
+                  "decision": "review-grade-user-activity-pivot",
+                  "allowed_use": "searchable-user-activity-row",
+                  "validation_required": false,
+                  "required_before_report": [
+                    "replay NTUSER.DAT/UsrClass.dat LOG transaction files when present",
+                    "decode binary UserAssist/ShellBag/MRU payloads with source offsets",
+                    "cross-check timestamps and user attribution against profile path and account SID",
+                    "diff critical rows against RECmd/ShellBagsExplorer/UserAssist parser output"
+                  ]
+                },
+                "large_data_controls": {
+                  "normalized_row_is_small": true,
+                  "raw_binary_payloads_are_not_expanded": true,
+                  "safe_for_case_db_indexing": true
+                },
+                "analyst_wording": "Registry export row normalized into a user activity artifact.",
+                "commercial_grade_ready": false,
+                "commercial_grade_blockers": [
+                  "native-user-hive-binary-payload-decode-required",
+                  "ntuser-usrclass-transaction-log-replay-required",
+                  "trusted-user-activity-parser-diff-required"
+                ]
+              },
+              "registry_analyst_review_profile": {
+                "profile_version": "registry-analyst-review-profile-v1",
+                "artifact_type": "registry-user-activity",
+                "category": "shellbag",
+                "catalog_key": "shellbag",
+                "source_format": "reg",
+                "hive_name": "",
+                "hive_hint": "HKEY_CURRENT_USER",
+                "key_path": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
+                "name": "",
+                "severity": "info",
+                "summary": "ShellBag registry location; decode shell items and correlate folder browsing with filesystem evidence.",
+                "analyst_questions": [
+                  "Which folder path is represented after shell item decoding?",
+                  "Does UsrClass/NTUSER transaction-log context change the interpretation?",
+                  "Can filesystem or shortcut artifacts corroborate folder access?"
+                ],
+                "primary_pivots": [
+                  "key_path",
+                  "decoded_values",
+                  "raw_preview"
+                ],
+                "source_field_values": {
+                  "key_path": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
+                  "decoded_values": {
+                    "0": {
+                      "raw": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
+                      "value_name": "0",
+                      "mru_position": null,
+                      "binary_payload": {
+                        "byte_count": 18,
+                        "sha256": "8d73b708f0070e92e700e38718dbf8fb09a01ecc43824c4d3e69de276694c550",
+                        "utf16le_strings": [
+                          "C:\\Cases",
+                          "㨀尀䌀愀猀攀猀"
+                        ],
+                        "decode_status": "bounded-payload-hash-and-string-scan"
+                      },
+                      "value": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
+                      "activity_value": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00"
+                    },
+                    "NodeSlot": {
+                      "raw": "dword:00000001",
+                      "value_name": "NodeSlot",
+                      "mru_position": null,
+                      "value": "dword:00000001",
+                      "activity_value": "dword:00000001"
+                    }
+                  }
+                },
+                "correlation_targets": [
+                  "shellbags-native",
+                  "mft-usn",
+                  "lnk",
+                  "jumplist",
+                  "removable-media"
+                ],
+                "risk_tags": [
+                  "folder-browsing",
+                  "folder-view-history",
+                  "user-activity",
+                  "user-activity:shellbag"
+                ],
+                "validation_required": false,
+                "transaction_log_status": "not-evaluated",
+                "report_grade_ready": false,
+                "commercial_blockers": [],
+                "report_guidance": "Use this registry row as a review/search pivot. Final reporting needs source hive hash, transaction-log handling, parser-version disclosure, and trusted parser or known-answer validation."
+              },
+              "parser_confidence": 0.86,
+              "evidence_strength": "registry-export-key",
+              "validation_required": false,
+              "validation_guidance": "Registry export keys preserve explicit paths and values, but report-grade user activity should still be cross-checked against source hive hashes and collection context."
+            }
           }
         }
       ]
@@ -28240,7 +28318,7 @@
           "supported": true,
           "details": {
             "parser": "windows-prefetch-inventory",
-            "parser_version": "prefetch-inventory-v13",
+            "parser_version": "prefetch-inventory-v16",
             "artifact_type": "prefetch-file",
             "coverage_status": "detected",
             "reportability": "triage",
@@ -28341,7 +28419,7 @@
             },
             "prefetch_section_bounds_profile": {
               "profile_version": "prefetch-section-bounds-profile-v1",
-              "parser_version": "prefetch-inventory-v13",
+              "parser_version": "prefetch-inventory-v16",
               "prefetch_version": 30,
               "layout_name": "windows-10",
               "actual_file_size": 512,
@@ -28406,7 +28484,7 @@
                 }
               ],
               "decode_boundary": "file metrics, filename strings and volume records are decoded natively (not corpus-validated); trace chains are counted only",
-              "section_profile_hash": "6203e3761f236a9390ecd1a62a41313b6f4bfd39649f2d756b69a91026458d0d"
+              "section_profile_hash": "20146625789f605ad275ce003a8bb6fa59ad8744c6677cd481596c304372688b"
             },
             "prefetch_validation_checks": {
               "has_scca_signature": true,
@@ -28480,6 +28558,8 @@
               "trace_chains": "not-declared"
             },
             "prefetch_hash": "12345678",
+            "prefetch_hash_source": "filename",
+            "filename_prefetch_hash_hint": "12345678",
             "entry_name": "POWERSHELL.EXE-12345678.pf",
             "size": 512,
             "reference_row_count": 1,
@@ -28668,7 +28748,7 @@
                 "source_index:",
                 "source_sha256:4ed0441ececfe85a462ba5770a37ae31ada11a969d8a3f75ab7fa567ed6c0d5a",
                 "artifact_type:prefetch-file",
-                "section_profile_hash:6203e3761f236a9390ecd1a62a41313b6f4bfd39649f2d756b69a91026458d0d"
+                "section_profile_hash:20146625789f605ad275ce003a8bb6fa59ad8744c6677cd481596c304372688b"
               ],
               "passed_validation_matrix_ids": [
                 "scca-signature",
@@ -28733,7 +28813,7 @@
                 "prefetch_version": 30,
                 "section_bounds_status": "section-locators-recorded",
                 "section_count_declared": 0,
-                "section_profile_hash": "6203e3761f236a9390ecd1a62a41313b6f4bfd39649f2d756b69a91026458d0d",
+                "section_profile_hash": "20146625789f605ad275ce003a8bb6fa59ad8744c6677cd481596c304372688b",
                 "full_file_metrics_decode_required_for_commercial_claims": true
               },
               "next_internal_step": "Diff decoded file metrics, MFT references, volumes and run times against a PECmd known-answer cross-version corpus.",
@@ -28802,7 +28882,7 @@
                 "prefetch_version": 30,
                 "section_bounds_status": "section-locators-recorded",
                 "section_count_declared": 0,
-                "section_profile_hash": "6203e3761f236a9390ecd1a62a41313b6f4bfd39649f2d756b69a91026458d0d",
+                "section_profile_hash": "20146625789f605ad275ce003a8bb6fa59ad8744c6677cd481596c304372688b",
                 "run_count": 3,
                 "last_run_at": "2024-04-01T09:10:11+00:00",
                 "referenced_path_count": 1
@@ -28840,7 +28920,7 @@
             },
             "prefetch_execution_depth_manifest": {
               "manifest_version": "prefetch-execution-depth-manifest-v1",
-              "parser_version": "prefetch-inventory-v13",
+              "parser_version": "prefetch-inventory-v16",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 16,
               "gap_id": "#16",
@@ -28886,7 +28966,7 @@
                 "declared_file_size": 512,
                 "actual_file_size": 512,
                 "file_size_matches_declared": true,
-                "section_bounds_profile_hash": "6203e3761f236a9390ecd1a62a41313b6f4bfd39649f2d756b69a91026458d0d",
+                "section_bounds_profile_hash": "20146625789f605ad275ce003a8bb6fa59ad8744c6677cd481596c304372688b",
                 "section_bounds_status": "section-locators-recorded",
                 "section_count_declared": 0,
                 "declared_sections_within_file": false
@@ -28944,7 +29024,7 @@
                 "bounds_status": "section-locators-recorded",
                 "section_count_declared": 0,
                 "declared_sections_within_file": false,
-                "section_profile_hash": "6203e3761f236a9390ecd1a62a41313b6f4bfd39649f2d756b69a91026458d0d",
+                "section_profile_hash": "20146625789f605ad275ce003a8bb6fa59ad8744c6677cd481596c304372688b",
                 "sections": [
                   {
                     "section": "file_metrics_array",
@@ -29032,7 +29112,7 @@
                 {
                   "kind": "prefetch-section-bounds",
                   "bounds_status": "section-locators-recorded",
-                  "section_profile_hash": "6203e3761f236a9390ecd1a62a41313b6f4bfd39649f2d756b69a91026458d0d"
+                  "section_profile_hash": "20146625789f605ad275ce003a8bb6fa59ad8744c6677cd481596c304372688b"
                 },
                 {
                   "kind": "prefetch-compression-state",
@@ -29072,7 +29152,7 @@
           "supported": true,
           "details": {
             "parser": "windows-prefetch-reference",
-            "parser_version": "prefetch-inventory-v13",
+            "parser_version": "prefetch-inventory-v16",
             "artifact_type": "prefetch-reference",
             "coverage_status": "native-reference-string",
             "reportability": "triage",
@@ -29088,6 +29168,8 @@
             "prefetch_entry_name": "POWERSHELL.EXE-12345678.pf",
             "executable_hint": "POWERSHELL.EXE",
             "prefetch_hash": "12345678",
+            "prefetch_hash_source": "filename",
+            "filename_prefetch_hash_hint": "12345678",
             "referenced_path": "\\DEVICE\\HARDDISKVOLUME3\\WINDOWS\\SYSTEM32\\WINDOWSPOWERSHELL\\V1.0\\POWERSHELL.EXE",
             "referenced_file_name": "POWERSHELL.EXE",
             "referenced_extension": ".exe",
@@ -29096,7 +29178,7 @@
             "last_run_at": "2024-04-01T09:10:11+00:00",
             "timestamp": "",
             "timestamp_source": "none-reference-row-see-prefetch-file-run-times",
-            "load_order_index": 0,
+            "load_order_index": null,
             "evidence_strength": "prefetch-file-reference",
             "validation_required": true,
             "core_accuracy_gates": [
@@ -29275,7 +29357,7 @@
                 "source_index:0",
                 "source_sha256:4ed0441ececfe85a462ba5770a37ae31ada11a969d8a3f75ab7fa567ed6c0d5a",
                 "artifact_type:prefetch-reference",
-                "section_profile_hash:6203e3761f236a9390ecd1a62a41313b6f4bfd39649f2d756b69a91026458d0d"
+                "section_profile_hash:20146625789f605ad275ce003a8bb6fa59ad8744c6677cd481596c304372688b"
               ],
               "passed_validation_matrix_ids": [
                 "scca-signature",
@@ -29340,7 +29422,7 @@
                 "prefetch_version": 30,
                 "section_bounds_status": "section-locators-recorded",
                 "section_count_declared": 0,
-                "section_profile_hash": "6203e3761f236a9390ecd1a62a41313b6f4bfd39649f2d756b69a91026458d0d",
+                "section_profile_hash": "20146625789f605ad275ce003a8bb6fa59ad8744c6677cd481596c304372688b",
                 "full_file_metrics_decode_required_for_commercial_claims": true
               },
               "next_internal_step": "Diff decoded file metrics, MFT references, volumes and run times against a PECmd known-answer cross-version corpus.",
@@ -29473,7 +29555,7 @@
           "supported": true,
           "details": {
             "parser": "windows-system-artifacts",
-            "parser_version": "windows-system-v9",
+            "parser_version": "windows-system-v33",
             "source_path": "<ROOT>/ProgramData/Microsoft/Windows Defender/Support/MPLog-20260426.log",
             "source_format": "text-log",
             "source_size": 199,
@@ -29483,6 +29565,11 @@
               "2026-04-26T01:02:03.000Z Threat Name: Trojan:Win32/TestLoader",
               "2026-04-26T01:02:04.000Z Remediation action: Quarantine",
               "2026-04-26T01:02:05.000Z Exclusion path observed: C:\\Users\\alice\\AppData\\Roaming"
+            ],
+            "interesting_line_numbers": [
+              1,
+              2,
+              3
             ],
             "interesting_entries_limit": 25,
             "interesting_entries_truncated": false,
@@ -29616,11 +29703,11 @@
                 "source_sha256:122bb5f0a02d6904c5818a5d7f2da3553f01bdb37d85500fb4c69afe770ad731",
                 "artifact_type:",
                 "artifact_family:defender",
-                "source_citation_profile_sha256:da37d239a8609c191fbd5f0204c6c3565ef163b1f21da4a5ae3bd415fe3d52a8"
+                "source_citation_profile_sha256:8358324922a00805eab8c31eae14db83dc0de6660b43f2ebdcb26f20ce6e1cec"
               ],
               "implemented_controls": {
                 "source_citation_profile_present": true,
-                "source_citation_profile_hash": "da37d239a8609c191fbd5f0204c6c3565ef163b1f21da4a5ae3bd415fe3d52a8",
+                "source_citation_profile_hash": "8358324922a00805eab8c31eae14db83dc0de6660b43f2ebdcb26f20ce6e1cec",
                 "field_citation_count": 5,
                 "line_reference_count": 3,
                 "binary_offset_reference_count": 0
@@ -29664,7 +29751,7 @@
                 "cross_artifact_correlation_required_for_commercial_claims": true,
                 "native_repository_or_rule_store_decode_required": false,
                 "source_citation_profile_present": true,
-                "source_citation_profile_hash": "da37d239a8609c191fbd5f0204c6c3565ef163b1f21da4a5ae3bd415fe3d52a8"
+                "source_citation_profile_hash": "8358324922a00805eab8c31eae14db83dc0de6660b43f2ebdcb26f20ce6e1cec"
               },
               "next_internal_step": "Finish TaskCache, Defender/EventLog, Firewall rule-store, WER dump/CAB, and WMI repository correlation validation.",
               "external_evidence_required": true
@@ -29711,17 +29798,16 @@
               "windows-system-trusted-artifact-diff-required"
             ],
             "modified_at": "2024-03-05T06:15:16+00:00",
-            "timestamp": "2024-03-05T06:15:16+00:00",
             "modified_at_origin": "acquisition-copy",
-            "timestamp_origin": "acquisition-copy",
-            "timestamp_source": "defender_support_log_modified_at",
+            "timestamp": "",
+            "timestamp_source": "",
             "source_hashes": {
               "sha256": "122bb5f0a02d6904c5818a5d7f2da3553f01bdb37d85500fb4c69afe770ad731"
             },
             "raw_preview": "2026-04-26T01:02:03.000Z Threat Name: Trojan:Win32/TestLoader\n2026-04-26T01:02:04.000Z Remediation action: Quarantine\n2026-04-26T01:02:05.000Z Exclusion path observed: C:\\Users\\alice\\AppData\\Roaming",
             "system_source_citation_profile": {
               "profile_version": "windows-system-source-citation-profile-v1",
-              "parser_version": "windows-system-v9",
+              "parser_version": "windows-system-v33",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 18,
               "gap_id": "#18",
@@ -29758,6 +29844,7 @@
                   "field": "interesting_entries",
                   "value": "2026-04-26T01:02:03.000Z Threat Name: Trojan:Win32/TestLoader",
                   "value_index": 0,
+                  "line_number": 1,
                   "structure": "Defender support/policy text line",
                   "reportability": "source-context-candidate"
                 },
@@ -29765,6 +29852,7 @@
                   "field": "interesting_entries",
                   "value": "2026-04-26T01:02:04.000Z Remediation action: Quarantine",
                   "value_index": 1,
+                  "line_number": 2,
                   "structure": "Defender support/policy text line",
                   "reportability": "source-context-candidate"
                 },
@@ -29772,6 +29860,7 @@
                   "field": "interesting_entries",
                   "value": "2026-04-26T01:02:05.000Z Exclusion path observed: C:\\Users\\alice\\AppData\\Roaming",
                   "value_index": 2,
+                  "line_number": 3,
                   "structure": "Defender support/policy text line",
                   "reportability": "source-context-candidate"
                 }
@@ -29831,9 +29920,9 @@
                   "defender-event-and-mpcmdrun-correlation-not-implemented"
                 ]
               },
-              "profile_sha256": "da37d239a8609c191fbd5f0204c6c3565ef163b1f21da4a5ae3bd415fe3d52a8"
+              "profile_sha256": "8358324922a00805eab8c31eae14db83dc0de6660b43f2ebdcb26f20ce6e1cec"
             },
-            "system_source_citation_profile_hash": "da37d239a8609c191fbd5f0204c6c3565ef163b1f21da4a5ae3bd415fe3d52a8",
+            "system_source_citation_profile_hash": "8358324922a00805eab8c31eae14db83dc0de6660b43f2ebdcb26f20ce6e1cec",
             "system_analyst_review_profile": {
               "profile_version": "windows-system-analyst-review-profile-v1",
               "artifact_family": "defender",
@@ -29864,7 +29953,7 @@
                   "2026-04-26T01:02:05.000Z Exclusion path observed: C:\\Users\\alice\\AppData\\Roaming"
                 ]
               },
-              "source_citation_profile_hash": "da37d239a8609c191fbd5f0204c6c3565ef163b1f21da4a5ae3bd415fe3d52a8",
+              "source_citation_profile_hash": "8358324922a00805eab8c31eae14db83dc0de6660b43f2ebdcb26f20ce6e1cec",
               "source_citation_field_count": 5,
               "correlation_targets": [
                 "Defender EVTX",
@@ -29899,7 +29988,7 @@
             },
             "system_deep_parser_manifest": {
               "manifest_version": "windows-system-deep-parser-manifest-v1",
-              "parser_version": "windows-system-v9",
+              "parser_version": "windows-system-v33",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 18,
               "gap_id": "#18",
@@ -29929,7 +30018,7 @@
               },
               "source_citation_profile": {
                 "profile_version": "windows-system-source-citation-profile-v1",
-                "profile_sha256": "da37d239a8609c191fbd5f0204c6c3565ef163b1f21da4a5ae3bd415fe3d52a8",
+                "profile_sha256": "8358324922a00805eab8c31eae14db83dc0de6660b43f2ebdcb26f20ce6e1cec",
                 "field_citation_count": 5,
                 "line_reference_count": 3,
                 "binary_offset_reference_count": 0,
@@ -29978,7 +30067,7 @@
                 {
                   "kind": "windows-system-source-citation-profile",
                   "artifact_family": "defender",
-                  "profile_sha256": "da37d239a8609c191fbd5f0204c6c3565ef163b1f21da4a5ae3bd415fe3d52a8",
+                  "profile_sha256": "8358324922a00805eab8c31eae14db83dc0de6660b43f2ebdcb26f20ce6e1cec",
                   "field_citation_count": 5
                 },
                 {
@@ -30018,11 +30107,13 @@
           "supported": true,
           "details": {
             "parser": "windows-system-artifacts",
-            "parser_version": "windows-system-v9",
+            "parser_version": "windows-system-v33",
             "source_path": "<ROOT>/Windows/System32/LogFiles/Firewall/pfirewall.log",
             "source_format": "w3c-log",
             "source_size": 216,
             "entry_count": 2,
+            "unparsed_line_count": 0,
+            "collection_status": "completed",
             "blocked_count": 1,
             "sample_entries": [
               {
@@ -30034,7 +30125,8 @@
                 "dst-ip": "203.0.113.9",
                 "src-port": "51512",
                 "dst-port": "4444",
-                "size": "60"
+                "size": "60",
+                "line_number": "3"
               },
               {
                 "date": "2026-04-26",
@@ -30045,7 +30137,8 @@
                 "dst-ip": "198.51.100.7",
                 "src-port": "51513",
                 "dst-port": "443",
-                "size": "120"
+                "size": "120",
+                "line_number": "4"
               }
             ],
             "coverage_status": "firewall-w3c-log-normalized",
@@ -30177,11 +30270,11 @@
                 "source_sha256:a96274791ced73ab67dd0987a4e08f5f813c1c5b543fda3cc501d163bd462f3e",
                 "artifact_type:",
                 "artifact_family:firewall",
-                "source_citation_profile_sha256:3d88fa6fb0f0033c04b9a2fad7ecc9d555fd36a456a62afb94cee5d08f297d30"
+                "source_citation_profile_sha256:03581c270986f5e06cfe1bcf4139bc6f3731136f9669da5686f94a38d7771649"
               ],
               "implemented_controls": {
                 "source_citation_profile_present": true,
-                "source_citation_profile_hash": "3d88fa6fb0f0033c04b9a2fad7ecc9d555fd36a456a62afb94cee5d08f297d30",
+                "source_citation_profile_hash": "03581c270986f5e06cfe1bcf4139bc6f3731136f9669da5686f94a38d7771649",
                 "field_citation_count": 4,
                 "line_reference_count": 2,
                 "binary_offset_reference_count": 0
@@ -30225,7 +30318,7 @@
                 "cross_artifact_correlation_required_for_commercial_claims": true,
                 "native_repository_or_rule_store_decode_required": true,
                 "source_citation_profile_present": true,
-                "source_citation_profile_hash": "3d88fa6fb0f0033c04b9a2fad7ecc9d555fd36a456a62afb94cee5d08f297d30"
+                "source_citation_profile_hash": "03581c270986f5e06cfe1bcf4139bc6f3731136f9669da5686f94a38d7771649"
               },
               "next_internal_step": "Finish TaskCache, Defender/EventLog, Firewall rule-store, WER dump/CAB, and WMI repository correlation validation.",
               "external_evidence_required": true
@@ -30272,17 +30365,16 @@
               "windows-system-trusted-artifact-diff-required"
             ],
             "modified_at": "2024-03-05T06:16:17+00:00",
-            "timestamp": "2024-03-05T06:16:17+00:00",
             "modified_at_origin": "acquisition-copy",
-            "timestamp_origin": "acquisition-copy",
-            "timestamp_source": "firewall_log_modified_at",
+            "timestamp": "",
+            "timestamp_source": "",
             "source_hashes": {
               "sha256": "a96274791ced73ab67dd0987a4e08f5f813c1c5b543fda3cc501d163bd462f3e"
             },
             "raw_preview": "#Version: 1.5\n#Fields: date time action protocol src-ip dst-ip src-port dst-port size\n2026-04-26 01:03:00 DROP TCP 10.0.0.5 203.0.113.9 51512 4444 60\n2026-04-26 01:03:05 ALLOW TCP 10.0.0.5 198.51.100.7 51513 443 120\n",
             "system_source_citation_profile": {
               "profile_version": "windows-system-source-citation-profile-v1",
-              "parser_version": "windows-system-v9",
+              "parser_version": "windows-system-v33",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 18,
               "gap_id": "#18",
@@ -30319,6 +30411,7 @@
                   "field": "sample_entries",
                   "value": "DROP",
                   "value_index": 0,
+                  "line_number": "3",
                   "structure": "W3C firewall log row",
                   "reportability": "source-context-candidate"
                 },
@@ -30326,6 +30419,7 @@
                   "field": "sample_entries",
                   "value": "ALLOW",
                   "value_index": 1,
+                  "line_number": "4",
                   "structure": "W3C firewall log row",
                   "reportability": "source-context-candidate"
                 }
@@ -30345,7 +30439,7 @@
                 }
               ],
               "binary_offset_references": [],
-              "semantic_identity_hash": "88a079d82d89fe5853cb6391654750a3ac24b935d0fe75e246ca247d74a1312b",
+              "semantic_identity_hash": "c344caa378b219075056a2eaede2c07c2796449d980ec1b96a9bf47eb8eb6ab3",
               "correlation_targets": [
                 "Firewall rule store",
                 "Firewall/Security EVTX",
@@ -30379,9 +30473,9 @@
                   "firewall-rule-store-correlation-not-implemented"
                 ]
               },
-              "profile_sha256": "3d88fa6fb0f0033c04b9a2fad7ecc9d555fd36a456a62afb94cee5d08f297d30"
+              "profile_sha256": "03581c270986f5e06cfe1bcf4139bc6f3731136f9669da5686f94a38d7771649"
             },
-            "system_source_citation_profile_hash": "3d88fa6fb0f0033c04b9a2fad7ecc9d555fd36a456a62afb94cee5d08f297d30",
+            "system_source_citation_profile_hash": "03581c270986f5e06cfe1bcf4139bc6f3731136f9669da5686f94a38d7771649",
             "system_analyst_review_profile": {
               "profile_version": "windows-system-analyst-review-profile-v1",
               "artifact_family": "firewall",
@@ -30416,7 +30510,8 @@
                     "dst-ip": "203.0.113.9",
                     "src-port": "51512",
                     "dst-port": "4444",
-                    "size": "60"
+                    "size": "60",
+                    "line_number": "3"
                   },
                   {
                     "date": "2026-04-26",
@@ -30427,11 +30522,12 @@
                     "dst-ip": "198.51.100.7",
                     "src-port": "51513",
                     "dst-port": "443",
-                    "size": "120"
+                    "size": "120",
+                    "line_number": "4"
                   }
                 ]
               },
-              "source_citation_profile_hash": "3d88fa6fb0f0033c04b9a2fad7ecc9d555fd36a456a62afb94cee5d08f297d30",
+              "source_citation_profile_hash": "03581c270986f5e06cfe1bcf4139bc6f3731136f9669da5686f94a38d7771649",
               "source_citation_field_count": 4,
               "correlation_targets": [
                 "Firewall policy store",
@@ -30465,7 +30561,7 @@
             },
             "system_deep_parser_manifest": {
               "manifest_version": "windows-system-deep-parser-manifest-v1",
-              "parser_version": "windows-system-v9",
+              "parser_version": "windows-system-v33",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 18,
               "gap_id": "#18",
@@ -30490,7 +30586,8 @@
                     "dst-ip": "203.0.113.9",
                     "src-port": "51512",
                     "dst-port": "4444",
-                    "size": "60"
+                    "size": "60",
+                    "line_number": "3"
                   },
                   {
                     "date": "2026-04-26",
@@ -30501,7 +30598,8 @@
                     "dst-ip": "198.51.100.7",
                     "src-port": "51513",
                     "dst-port": "443",
-                    "size": "120"
+                    "size": "120",
+                    "line_number": "4"
                   }
                 ]
               },
@@ -30514,7 +30612,7 @@
               },
               "source_citation_profile": {
                 "profile_version": "windows-system-source-citation-profile-v1",
-                "profile_sha256": "3d88fa6fb0f0033c04b9a2fad7ecc9d555fd36a456a62afb94cee5d08f297d30",
+                "profile_sha256": "03581c270986f5e06cfe1bcf4139bc6f3731136f9669da5686f94a38d7771649",
                 "field_citation_count": 4,
                 "line_reference_count": 2,
                 "binary_offset_reference_count": 0,
@@ -30562,7 +30660,7 @@
                 {
                   "kind": "windows-system-source-citation-profile",
                   "artifact_family": "firewall",
-                  "profile_sha256": "3d88fa6fb0f0033c04b9a2fad7ecc9d555fd36a456a62afb94cee5d08f297d30",
+                  "profile_sha256": "03581c270986f5e06cfe1bcf4139bc6f3731136f9669da5686f94a38d7771649",
                   "field_citation_count": 4
                 },
                 {
@@ -30603,7 +30701,7 @@
           "supported": true,
           "details": {
             "parser": "windows-system-artifacts",
-            "parser_version": "windows-system-v9",
+            "parser_version": "windows-system-v33",
             "source_path": "<ROOT>/Windows/System32/Tasks/Microsoft/Windows/UpdateOrchestrator/SecurityUpdater",
             "source_format": "task-xml",
             "source_size": 685,
@@ -30658,6 +30756,7 @@
             "trigger_details": [
               {
                 "trigger_type": "LogonTrigger",
+                "user_id": "",
                 "enabled": true,
                 "start_boundary": "",
                 "end_boundary": "",
@@ -30831,11 +30930,11 @@
                 "source_sha256:67f0d7c2747654b49140ab0a51f30fcf2ff41d4792b2b60bc77725f32b897f79",
                 "artifact_type:",
                 "artifact_family:task-scheduler",
-                "source_citation_profile_sha256:9c89a4d0275ff8e40450cded3bf6dbff0d2f40819adefe01bc34eba4383952bb"
+                "source_citation_profile_sha256:9ec1e4260ee5ee23fc04b972e338c39c3080517fb2e1d19371295eeea1708fce"
               ],
               "implemented_controls": {
                 "source_citation_profile_present": true,
-                "source_citation_profile_hash": "9c89a4d0275ff8e40450cded3bf6dbff0d2f40819adefe01bc34eba4383952bb",
+                "source_citation_profile_hash": "9ec1e4260ee5ee23fc04b972e338c39c3080517fb2e1d19371295eeea1708fce",
                 "field_citation_count": 7,
                 "line_reference_count": 2,
                 "binary_offset_reference_count": 0
@@ -30884,7 +30983,7 @@
                 "cross_artifact_correlation_required_for_commercial_claims": true,
                 "native_repository_or_rule_store_decode_required": true,
                 "source_citation_profile_present": true,
-                "source_citation_profile_hash": "9c89a4d0275ff8e40450cded3bf6dbff0d2f40819adefe01bc34eba4383952bb"
+                "source_citation_profile_hash": "9ec1e4260ee5ee23fc04b972e338c39c3080517fb2e1d19371295eeea1708fce"
               },
               "next_internal_step": "Finish TaskCache, Defender/EventLog, Firewall rule-store, WER dump/CAB, and WMI repository correlation validation.",
               "external_evidence_required": true
@@ -30945,7 +31044,7 @@
             "raw_preview": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Task version=\"1.4\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n  <RegistrationInfo>\n    <Author>alice</Author>\n    <URI>\\Microsoft\\Windows\\UpdateOrchestrator\\SecurityUpdater</URI>\n  </RegistrationInfo>\n  <Triggers>\n    <LogonTrigger>\n      <Enabled>true</Enabled>\n    </LogonTrigger>\n  </Triggers>\n  <Principals>\n    <Principal id=\"Author\">\n      <UserId>S-1-5-21-1000</UserId>\n    </Principal>\n  </Principals>\n  <Actions Context=\"Author\">\n    <Exec>\n      <Command>powershell.exe</Command>\n      <Arguments>-ExecutionPolicy Bypass -File C:\\",
             "system_source_citation_profile": {
               "profile_version": "windows-system-source-citation-profile-v1",
-              "parser_version": "windows-system-v9",
+              "parser_version": "windows-system-v33",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 18,
               "gap_id": "#18",
@@ -31019,7 +31118,7 @@
                 {
                   "field": "executable_name",
                   "line_number": 19,
-                  "line_preview": "<Command>powershell.exe</Command>",
+                  "line_preview": "      <Command>powershell.exe</Command>",
                   "value_sha256": "7237e0de5323addc130ed5e08f14e800c4dc4ee79633517ce660c9e5869a7f62"
                 }
               ],
@@ -31063,9 +31162,9 @@
                   "task-history-event-correlation-not-implemented"
                 ]
               },
-              "profile_sha256": "9c89a4d0275ff8e40450cded3bf6dbff0d2f40819adefe01bc34eba4383952bb"
+              "profile_sha256": "9ec1e4260ee5ee23fc04b972e338c39c3080517fb2e1d19371295eeea1708fce"
             },
-            "system_source_citation_profile_hash": "9c89a4d0275ff8e40450cded3bf6dbff0d2f40819adefe01bc34eba4383952bb",
+            "system_source_citation_profile_hash": "9ec1e4260ee5ee23fc04b972e338c39c3080517fb2e1d19371295eeea1708fce",
             "system_analyst_review_profile": {
               "profile_version": "windows-system-analyst-review-profile-v1",
               "artifact_family": "task-scheduler",
@@ -31101,7 +31200,7 @@
                 "principal_count": 1,
                 "hidden": false
               },
-              "source_citation_profile_hash": "9c89a4d0275ff8e40450cded3bf6dbff0d2f40819adefe01bc34eba4383952bb",
+              "source_citation_profile_hash": "9ec1e4260ee5ee23fc04b972e338c39c3080517fb2e1d19371295eeea1708fce",
               "source_citation_field_count": 7,
               "correlation_targets": [
                 "TaskCache Registry",
@@ -31142,7 +31241,7 @@
             },
             "system_deep_parser_manifest": {
               "manifest_version": "windows-system-deep-parser-manifest-v1",
-              "parser_version": "windows-system-v9",
+              "parser_version": "windows-system-v33",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 18,
               "gap_id": "#18",
@@ -31178,7 +31277,7 @@
               },
               "source_citation_profile": {
                 "profile_version": "windows-system-source-citation-profile-v1",
-                "profile_sha256": "9c89a4d0275ff8e40450cded3bf6dbff0d2f40819adefe01bc34eba4383952bb",
+                "profile_sha256": "9ec1e4260ee5ee23fc04b972e338c39c3080517fb2e1d19371295eeea1708fce",
                 "field_citation_count": 7,
                 "line_reference_count": 2,
                 "binary_offset_reference_count": 0,
@@ -31236,7 +31335,7 @@
                 {
                   "kind": "windows-system-source-citation-profile",
                   "artifact_family": "task-scheduler",
-                  "profile_sha256": "9c89a4d0275ff8e40450cded3bf6dbff0d2f40819adefe01bc34eba4383952bb",
+                  "profile_sha256": "9ec1e4260ee5ee23fc04b972e338c39c3080517fb2e1d19371295eeea1708fce",
                   "field_citation_count": 7
                 },
                 {
@@ -31281,7 +31380,7 @@
           "supported": true,
           "details": {
             "parser": "windows-system-artifacts",
-            "parser_version": "windows-system-v9",
+            "parser_version": "windows-system-v33",
             "source_path": "<ROOT>/ProgramData/Microsoft/Windows/WER/ReportArchive/AppCrash_powershell.exe_123/Report.wer",
             "source_format": "wer",
             "source_size": 488,
@@ -31297,6 +31396,7 @@
             "report_store": "reportarchive",
             "application_name": "powershell.exe",
             "application_path": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "target_app_id": "",
             "fault_module_name": "evil.dll",
             "fault_module_path": "C:\\Users\\alice\\AppData\\Roaming\\evil.dll",
             "exception_code": "c0000005",
@@ -31463,11 +31563,11 @@
                 "source_sha256:83260608bb0ab69fd0500bc550a6d55a26881c92c36dd12f3b35cd13f2c01b36",
                 "artifact_type:",
                 "artifact_family:wer",
-                "source_citation_profile_sha256:83493ee13d304bc62dd3878910e47d4a5320de2ac39a2161d5b48121e6e89f83"
+                "source_citation_profile_sha256:21b7b908dcf534ca2786e8fd896783570777daf19a14b6fb0b1d819ec047cfa6"
               ],
               "implemented_controls": {
                 "source_citation_profile_present": true,
-                "source_citation_profile_hash": "83493ee13d304bc62dd3878910e47d4a5320de2ac39a2161d5b48121e6e89f83",
+                "source_citation_profile_hash": "21b7b908dcf534ca2786e8fd896783570777daf19a14b6fb0b1d819ec047cfa6",
                 "field_citation_count": 7,
                 "line_reference_count": 5,
                 "binary_offset_reference_count": 0
@@ -31515,7 +31615,7 @@
                 "cross_artifact_correlation_required_for_commercial_claims": true,
                 "native_repository_or_rule_store_decode_required": false,
                 "source_citation_profile_present": true,
-                "source_citation_profile_hash": "83493ee13d304bc62dd3878910e47d4a5320de2ac39a2161d5b48121e6e89f83"
+                "source_citation_profile_hash": "21b7b908dcf534ca2786e8fd896783570777daf19a14b6fb0b1d819ec047cfa6"
               },
               "next_internal_step": "Finish TaskCache, Defender/EventLog, Firewall rule-store, WER dump/CAB, and WMI repository correlation validation.",
               "external_evidence_required": true
@@ -31586,7 +31686,7 @@
             "raw_preview": "Version=1\nEventType=APPCRASH\nAppName=powershell.exe\nApplicationPath=C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\nFaultModuleName=evil.dll\nFaultModulePath=C:\\Users\\alice\\AppData\\Roaming\\evil.dll\nExceptionCode=c0000005\nEventTime=134216390450000000\nReportIdentifier=11111111-2222-3333-4444-555555555555\nBucket=123456789\nSig[0].Name=Application Name\nSig[0].Value=powershell.exe\nSig[3].Name=Fault Module Name\nSig[3].Value=evil.dll\nSig[6].Name=Exception Code\nSig[6].Value=c0000005\n",
             "system_source_citation_profile": {
               "profile_version": "windows-system-source-citation-profile-v1",
-              "parser_version": "windows-system-v9",
+              "parser_version": "windows-system-v33",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 18,
               "gap_id": "#18",
@@ -31722,9 +31822,9 @@
                   "wer-cab-metadata-validation-not-implemented"
                 ]
               },
-              "profile_sha256": "83493ee13d304bc62dd3878910e47d4a5320de2ac39a2161d5b48121e6e89f83"
+              "profile_sha256": "21b7b908dcf534ca2786e8fd896783570777daf19a14b6fb0b1d819ec047cfa6"
             },
-            "system_source_citation_profile_hash": "83493ee13d304bc62dd3878910e47d4a5320de2ac39a2161d5b48121e6e89f83",
+            "system_source_citation_profile_hash": "21b7b908dcf534ca2786e8fd896783570777daf19a14b6fb0b1d819ec047cfa6",
             "system_analyst_review_profile": {
               "profile_version": "windows-system-analyst-review-profile-v1",
               "artifact_family": "wer",
@@ -31759,7 +31859,7 @@
                 "event_time": "2026-04-26T01:04:05+00:00",
                 "bucket_id": "123456789"
               },
-              "source_citation_profile_hash": "83493ee13d304bc62dd3878910e47d4a5320de2ac39a2161d5b48121e6e89f83",
+              "source_citation_profile_hash": "21b7b908dcf534ca2786e8fd896783570777daf19a14b6fb0b1d819ec047cfa6",
               "source_citation_field_count": 7,
               "correlation_targets": [
                 "WER dump/CAB",
@@ -31797,7 +31897,7 @@
             },
             "system_deep_parser_manifest": {
               "manifest_version": "windows-system-deep-parser-manifest-v1",
-              "parser_version": "windows-system-v9",
+              "parser_version": "windows-system-v33",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 18,
               "gap_id": "#18",
@@ -31827,7 +31927,7 @@
               },
               "source_citation_profile": {
                 "profile_version": "windows-system-source-citation-profile-v1",
-                "profile_sha256": "83493ee13d304bc62dd3878910e47d4a5320de2ac39a2161d5b48121e6e89f83",
+                "profile_sha256": "21b7b908dcf534ca2786e8fd896783570777daf19a14b6fb0b1d819ec047cfa6",
                 "field_citation_count": 7,
                 "line_reference_count": 5,
                 "binary_offset_reference_count": 0,
@@ -31880,7 +31980,7 @@
                 {
                   "kind": "windows-system-source-citation-profile",
                   "artifact_family": "wer",
-                  "profile_sha256": "83493ee13d304bc62dd3878910e47d4a5320de2ac39a2161d5b48121e6e89f83",
+                  "profile_sha256": "21b7b908dcf534ca2786e8fd896783570777daf19a14b6fb0b1d819ec047cfa6",
                   "field_citation_count": 7
                 },
                 {
@@ -31924,7 +32024,7 @@
           "supported": true,
           "details": {
             "parser": "windows-system-artifacts",
-            "parser_version": "windows-system-v9",
+            "parser_version": "windows-system-v33",
             "source_path": "<ROOT>/Windows/System32/wbem/Repository/OBJECTS.DATA",
             "source_format": "wmi-repository",
             "source_size": 29,
@@ -32084,11 +32184,11 @@
                 "source_sha256:460fe33f8af0c81663b71e4c639af092c35bcc4b79c00e4574b1ea2a21741148",
                 "artifact_type:",
                 "artifact_family:wmi",
-                "source_citation_profile_sha256:0898a75c7a6525fd33d64199d2e58120fdb47520d3d890b96551b39b6051b7e7"
+                "source_citation_profile_sha256:88bbe32dcd763fce103bfa2508f9e4d9ed8f77ac73afba37940e3dd2cf6ff566"
               ],
               "implemented_controls": {
                 "source_citation_profile_present": true,
-                "source_citation_profile_hash": "0898a75c7a6525fd33d64199d2e58120fdb47520d3d890b96551b39b6051b7e7",
+                "source_citation_profile_hash": "88bbe32dcd763fce103bfa2508f9e4d9ed8f77ac73afba37940e3dd2cf6ff566",
                 "field_citation_count": 6,
                 "line_reference_count": 0,
                 "binary_offset_reference_count": 0
@@ -32133,7 +32233,7 @@
                 "cross_artifact_correlation_required_for_commercial_claims": true,
                 "native_repository_or_rule_store_decode_required": true,
                 "source_citation_profile_present": true,
-                "source_citation_profile_hash": "0898a75c7a6525fd33d64199d2e58120fdb47520d3d890b96551b39b6051b7e7"
+                "source_citation_profile_hash": "88bbe32dcd763fce103bfa2508f9e4d9ed8f77ac73afba37940e3dd2cf6ff566"
               },
               "next_internal_step": "Finish TaskCache, Defender/EventLog, Firewall rule-store, WER dump/CAB, and WMI repository correlation validation.",
               "external_evidence_required": true
@@ -32195,7 +32295,7 @@
             "note": "WMI repository file inventoried with bounded string pivots for persistence review; validate findings with a dedicated WMI repository parser.",
             "system_source_citation_profile": {
               "profile_version": "windows-system-source-citation-profile-v1",
-              "parser_version": "windows-system-v9",
+              "parser_version": "windows-system-v33",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 18,
               "gap_id": "#18",
@@ -32289,9 +32389,9 @@
                   "native-wmi-repository-decoding-not-implemented"
                 ]
               },
-              "profile_sha256": "0898a75c7a6525fd33d64199d2e58120fdb47520d3d890b96551b39b6051b7e7"
+              "profile_sha256": "88bbe32dcd763fce103bfa2508f9e4d9ed8f77ac73afba37940e3dd2cf6ff566"
             },
-            "system_source_citation_profile_hash": "0898a75c7a6525fd33d64199d2e58120fdb47520d3d890b96551b39b6051b7e7",
+            "system_source_citation_profile_hash": "88bbe32dcd763fce103bfa2508f9e4d9ed8f77ac73afba37940e3dd2cf6ff566",
             "system_analyst_review_profile": {
               "profile_version": "windows-system-analyst-review-profile-v1",
               "artifact_family": "wmi",
@@ -32324,7 +32424,7 @@
                 "path_candidate_count": 0,
                 "url_candidate_count": 0
               },
-              "source_citation_profile_hash": "0898a75c7a6525fd33d64199d2e58120fdb47520d3d890b96551b39b6051b7e7",
+              "source_citation_profile_hash": "88bbe32dcd763fce103bfa2508f9e4d9ed8f77ac73afba37940e3dd2cf6ff566",
               "source_citation_field_count": 6,
               "correlation_targets": [
                 "WMI repository decoder",
@@ -32361,7 +32461,7 @@
             },
             "system_deep_parser_manifest": {
               "manifest_version": "windows-system-deep-parser-manifest-v1",
-              "parser_version": "windows-system-v9",
+              "parser_version": "windows-system-v33",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 18,
               "gap_id": "#18",
@@ -32390,7 +32490,7 @@
               },
               "source_citation_profile": {
                 "profile_version": "windows-system-source-citation-profile-v1",
-                "profile_sha256": "0898a75c7a6525fd33d64199d2e58120fdb47520d3d890b96551b39b6051b7e7",
+                "profile_sha256": "88bbe32dcd763fce103bfa2508f9e4d9ed8f77ac73afba37940e3dd2cf6ff566",
                 "field_citation_count": 6,
                 "line_reference_count": 0,
                 "binary_offset_reference_count": 0,
@@ -32441,7 +32541,7 @@
                 {
                   "kind": "windows-system-source-citation-profile",
                   "artifact_family": "wmi",
-                  "profile_sha256": "0898a75c7a6525fd33d64199d2e58120fdb47520d3d890b96551b39b6051b7e7",
+                  "profile_sha256": "88bbe32dcd763fce103bfa2508f9e4d9ed8f77ac73afba37940e3dd2cf6ff566",
                   "field_citation_count": 6
                 },
                 {
@@ -32484,7 +32584,7 @@
           "supported": true,
           "details": {
             "parser": "windows-system-artifacts",
-            "parser_version": "windows-system-v9",
+            "parser_version": "windows-system-v33",
             "source_path": "<ROOT>/Users/alice/Downloads/report.zip.Zone.Identifier",
             "source_format": "ini-ads-export",
             "source_size": 119,

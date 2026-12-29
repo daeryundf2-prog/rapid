@@ -44,6 +44,8 @@ async function jsonPaged(
     payload.pagination && typeof payload.pagination === "object" && !Array.isArray(payload.pagination)
       ? (payload.pagination as Record<string, unknown>)
       : {};
+  if (endpoint === "timeline" && Array.isArray(payload.histogram_rows))
+    meta.filtersApplied = "applied_filters" in payload || "matched" in pagination;
   const base = {
     ...(Array.isArray(payload.histogram_rows)
       ? { histogramRows: payload.histogram_rows as TimelineHistogramRow[] }

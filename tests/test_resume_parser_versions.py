@@ -101,6 +101,14 @@ class ParserVersionReuseTests(unittest.TestCase):
                     {*(f"artifacts-{kind}" for kind in collectors), "manifest", "timeline", "indicators"},
                 )
 
+    def test_collection_versions_only_invalidate_their_own_artifacts(self) -> None:
+        collectors = artifact_collectors()
+        current = parser_versions()
+        for kind in ("linux-system", "macos-system", "windows-system", "cloud-export"):
+            with mock.patch.object(type(collectors[kind]), "collection_version", "older"):
+                older = parser_versions()
+            self.assertEqual({name for name in current if current[name] != older[name]}, {kind})
+
     def test_corrected_times_are_collected_again(self) -> None:
         kinds = ["generic-documents", "media-image", "windows-filesystem", "browser", "macos-system", "email", "windows-system", "eventlog"]
         current = bindings(kinds)

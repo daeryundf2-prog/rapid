@@ -41,7 +41,7 @@ from .._shared import mapping_field, read_prefix
 from .common import build_forensic_review
 
 PARSER = "windows-superfetch-candidate-scan"
-PARSER_VERSION = "superfetch-candidate-v2"
+PARSER_VERSION = "superfetch-candidate-v3"
 SUPERFETCH_ROOT = ("Windows", "Prefetch")
 # ``Ag*.db`` plus the ``Ag*.db.trx`` transaction files of the same service.
 SUPERFETCH_NAME_PREFIX = "ag"

@@ -302,6 +302,7 @@ def run_rust_extraction(
     min_free_bytes: int = 0,
     free_space_probe: Callable[[], int] | None = None,
     skip_extensions: frozenset[str] = frozenset(),
+    renamed: dict[tuple[int, str], str] | None = None,
     reference_engine: bool = True,
 ) -> bool:
     """Run the Rust walk into ``stats``, ``collisions`` (``output_name_collisions``) and
@@ -372,6 +373,11 @@ def run_rust_extraction(
         return False
     stats.update({key: int(value) for key, value in dict(result["stats"]).items()})
     collisions.extend(dict(entry) for entry in result["output_name_collisions"])
+    if renamed is not None:
+        for entry in collisions:
+            if entry.get("status") == "renamed" and entry.get("source_path") is not None and entry.get("mft_segment") is not None:
+                renamed[int(entry["mft_segment"]), str(entry["source_path"])] = str(entry["output_path"])
+        renamed.update({(number, source): output for number, source, output in result.get("additional_renames", ())})
     uninitialized.extend(dict(entry) for entry in result["uninitialized_tails"])
     status["media_reader"] = str(result["media_reader"])
     status["python_reads"] = int(result["python_reads"])

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field, is_dataclass
 
 from .evidence_text import flagged
@@ -50,7 +51,7 @@ class ArtifactRecord:
 class DocumentCandidate:
     path: str
     kind: str
-    size: int
+    size: int | None
     modified_at: str
     # Parser-quality r1: extraction outcome per candidate (docs collection
     # lists every candidate; ``matched`` filters the keyword hits).
@@ -67,6 +68,7 @@ class DocumentCandidate:
     title: str = ""
     item_kind: str = ""
     """Mail and Outlook items only, as in ``DocumentText``."""
+    text_warnings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, object]:
         attachments = {
@@ -89,6 +91,7 @@ class DocumentCandidate:
             "matched": self.matched,
             "matched_keywords": self.matched_keywords.copy(),
             "modified_at_origin": self.modified_at_origin,
+            "text_warnings": self.text_warnings.copy(),
             **(attachments if self.attachments else {}),
             **({"title": self.title, "item_kind": self.item_kind} if self.item_kind else {}),
         }
@@ -134,13 +137,32 @@ class FileCandidate:
         return flagged(row, self.path)
 
 
+def document_positions(
+    candidates: Iterable[Mapping[str, object]], hits: Iterable[Mapping[str, object]],
+) -> tuple[list[int | None], list[str]]:
+    """Link each hit to its listed document, leaving ambiguous legacy hits unassigned."""
+    paths: list[str] = []
+    unique: dict[str, int | None] = {}
+    for i, row in enumerate(candidates):
+        name = str(row.get("path") or "")
+        paths.append(name)
+        if name and row.get("matched") is not False:
+            unique[name] = None if name in unique else i
+    results = []
+    for row in hits:
+        name = str(row.get("path") or "")
+        index = row.get("candidate_index", unique.get(name))
+        results.append(index if name and type(index) is int and 0 <= index < len(paths) and paths[index] == name else None)
+    return results, paths
+
+
 @dataclass
 class DocumentMatch:
     path: str
     kind: str
     matched_keywords: list[str]
     preview: str
-    size: int
+    size: int | None
     # Set when every keyword occurrence sits in a known noise token
     # (``desktop.ini`` ``[.ShellClassInfo]``/``shell32.dll`` for "shell"):
     # a legitimate substring hit the report groups apart.

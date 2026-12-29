@@ -521,7 +521,7 @@ export function DataGrid(props: DataGridProps = {}) {
     }
   }, [itemSignature, displayCount]);
 
-  const { setSelectionKeys, rangeKeys, moveFocus, toggleAt } = useRangeSelection({
+  const { setSelectionKeys, rangeKeys, extendRange, moveFocus, toggleAt } = useRangeSelection({
     cq,
     selectRaw: selection.select,
     selectedKeys,
@@ -560,6 +560,7 @@ export function DataGrid(props: DataGridProps = {}) {
     getDisplayRow,
     rangeKeys,
     setSelectionKeys,
+    extendRange,
     chooseRow,
     moveFocus,
     toggleAt,
@@ -770,23 +771,25 @@ export function DataGrid(props: DataGridProps = {}) {
         ?.emptyHint
     : undefined;
   const statusLines = gridStatusLines(cq, ntfsJoin, exactResultCount);
-  const emptyState = gridEmptyState({
-    runId,
-    ref,
-    hasKeywords: Boolean(route.search && route.search.keywords.length > 0),
-    sortBuilding,
-    filteredListing: Boolean(
-      filtersActive ||
-        needle ||
-        (ref.id === "search" && route.search) ||
-        (ref.id === "review" && ref.status) ||
-        (ref.id === "docs" && ref.category === DOCS_MATCHED),
-    ),
-    clientTextFilter,
-    compactMode,
-    emptyText: def.emptyText,
-    folderOnly: ref.id === "files" && shell.route.dir !== undefined && !shell.route.rec,
-  });
+  const emptyState = cq.countNotice
+    ? { icon: "filter" as const, text: cq.countNotice, filtered: true }
+    : gridEmptyState({
+        runId,
+        ref,
+        hasKeywords: Boolean(route.search && route.search.keywords.length > 0),
+        sortBuilding,
+        filteredListing: Boolean(
+          filtersActive ||
+            needle ||
+            (ref.id === "search" && route.search) ||
+            (ref.id === "review" && ref.status) ||
+            (ref.id === "docs" && ref.category === DOCS_MATCHED),
+        ),
+        clientTextFilter,
+        compactMode,
+        emptyText: def.emptyText,
+        folderOnly: ref.id === "files" && shell.route.dir !== undefined && !shell.route.rec,
+      });
 
   const serverFiltering =
     cq.serverColumnFilters || filterTypes.length > 0 || Boolean(storePath) || serverTextFilter;
@@ -914,10 +917,15 @@ export function DataGrid(props: DataGridProps = {}) {
           runId
             ? {
                 // WHY: a list that failed to load has no count; "0건" would read as no such evidence.
-                count: cq.isLoading || (cq.error && displayCount === 0) ? null : resultCount,
+                count:
+                  cq.isLoading ||
+                  (cq.countNotice && !(cq.countIsLowerBound && displayCount > 0)) ||
+                  (cq.error && displayCount === 0)
+                    ? null
+                    : resultCount,
                 loading: cq.isLoading,
                 loadingMore: cq.isFetching && !cq.fetchingFirstPage,
-                atLeast: countIsLoadedRows,
+                atLeast: countIsLoadedRows || cq.countIsLowerBound,
               }
             : undefined
         }
@@ -1085,6 +1093,7 @@ export function DataGrid(props: DataGridProps = {}) {
         total={exactResultCount}
         shown={displayCount}
         truncated={cq.truncated}
+        missingOutput={cq.missingOutput}
         unreadableRows={cq.unreadableRows}
         timeUndecidedRows={cq.timeUndecidedRows}
         filtering={needle !== ""}

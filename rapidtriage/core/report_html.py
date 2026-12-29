@@ -8,7 +8,6 @@ import re
 from collections.abc import Iterable
 
 from .report_document import (
-    BLANK_TEXT,
     Block,
     Bullet,
     Heading,
@@ -134,7 +133,7 @@ def _table_lines(table: Table) -> list[str]:
     if table.is_facts:
         return [
             '<table class="facts"><tbody>',
-            *(f'<tr><th scope="row">{_inline(label)}</th>{_value_cell(value)}</tr>' for label, value in table.rows),
+            *(f'<tr><th scope="row">{_inline(label)}</th>{_value_cell(value, form=True)}</tr>' for label, value in table.rows),
             "</tbody></table>",
         ]
     head = "".join(f'<th scope="col" class="short">{_inline(cell)}</th>' for cell in table.header)
@@ -145,9 +144,9 @@ def _table_lines(table: Table) -> list[str]:
     ]
 
 
-def _value_cell(value: str) -> str:
+def _value_cell(value: str, *, form: bool = False) -> str:
     text = plain_text(value)
-    if text == BLANK_TEXT:
+    if form and not value:
         return '<td class="blank"></td>'
     return f'<td class="short">{_inline(value)}</td>' if len(text) <= _SHORT_CELL else f"<td>{_inline(value)}</td>"
 

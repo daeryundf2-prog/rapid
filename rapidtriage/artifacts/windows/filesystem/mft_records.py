@@ -7,7 +7,8 @@ from collections.abc import Mapping, Sequence
 
 from ..._shared import mapping_field
 from .constants import MFT_RECORD_SCAN_LIMIT
-from .mft_attributes import parse_mft_attributes
+from .mft_attributes import mft_data_size, parse_mft_attributes
+from .mft_paths import same_mft_generation
 from .mft_timestamps import mft_timestamp_validation
 from .values import (
     extract_path_candidates,
@@ -295,6 +296,27 @@ def _resolve_attribute_list_entry(
     }
 
 
+def _extension_data_size(
+    record: Mapping[str, object],
+    resolved_entries: Sequence[Mapping[str, object]],
+    records_by_number: Mapping[int, Mapping[str, object]],
+) -> int | None:
+    """Size of the unnamed ``$DATA`` whose first extent is in an extension record of ``record``."""
+    for entry in resolved_entries:
+        extension = records_by_number[int(entry["extension_record_number"])]
+        base = int(extension.get("base_file_reference") or 0)
+        if (
+            entry["attribute_type"] != 0x80
+            or base & 0xFFFF_FFFF_FFFF != record.get("record_number_candidate")
+            or not same_mft_generation(base >> 48, int(record.get("sequence_number") or 0), record.get("in_use"))
+        ):
+            continue
+        size = mft_data_size(extension)
+        if size is not None:
+            return size
+    return None
+
+
 def enrich_mft_records_with_attribute_list_resolution(
     records: Sequence[Mapping[str, object]],
 ) -> list[dict[str, object]]:
@@ -340,6 +362,10 @@ def enrich_mft_records_with_attribute_list_resolution(
         for entry in entries:
             resolution = _resolve_attribute_list_entry(entry, records_by_number)
             (unresolved_entries if "blocker" in resolution else resolved_entries).append(resolution)
+        if mft_data_size(record) is None:
+            size = _extension_data_size(record, resolved_entries, records_by_number)
+            if size is not None:
+                record["extension_data_size"] = size
 
         if len(resolved_entries) == len(entries):
             status = "all-resolved-bounded-scan"

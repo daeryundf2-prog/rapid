@@ -48,6 +48,8 @@ from ..analysis_state import (
 )
 from ..artifact_profiles import read_artifact_output_head, resolve_records_path
 from ..docs import OFFICE_SEARCH_TEXT_VERSION
+from ..docs.formats import LISTED_DOC_EXTS
+from ..evidence_text import json_text
 from ..json_stream import JsonStreamError, iter_array_items
 from ..moved_run import evidence_locator
 from .build_inputs import (
@@ -58,20 +60,25 @@ from .build_inputs import (
     OUTSIDE_ROOTS_DOC_SKIP,
     OUTSIDE_ROOTS_OUTPUT_SKIP,
     SEARCH_INDEX_KIND,
+    DocumentBodies,
     _legacy_empty_office_source,
     _requires_office_text_rebuild,
     _source_present,
     extract_document_body,
+    imported_document_key,
     indexable_analyses,
     iter_jsonl_rows,
-    load_document_bodies,
     load_timeline_times,
     run_outputs,
     source_signature,
     summary_sha256,
-    unfiled_document_key,
 )
-from .flatteners import flatten_doc, flatten_file, flatten_indicator
+from .flatteners import (
+    DOCUMENT_TIME_ORIGINS,
+    flatten_doc,
+    flatten_file,
+    flatten_indicator,
+)
 from .row_values import BuildContext, _evidence_roots, target_path, ts_family
 from .schema import (
     BUILDING_SUFFIX,
@@ -135,10 +142,26 @@ def default_domain_of(kind: str, artifact_type: str) -> str:
     return artifact_type_domain(kind, artifact_type)
 
 
+def _recorded_document_times(files_path: Path | None, hooks: BuildHooks) -> dict[str, tuple[object, str]]:
+    """The modification times of the document files as the file list gives them, by path."""
+    times: dict[str, tuple[object, str]] = {}
+    if files_path is None or not files_path.is_file():
+        return times
+    for scope in ("inventory", "candidates"):
+        for index, row in enumerate(iter_array_items(files_path, scope)):
+            if index % CANCEL_EVERY_ROWS == 0:
+                hooks.check_cancel()
+            path = str(row.get("path") or "") if isinstance(row, dict) else ""
+            if path and row.get("fs_modified_at") and Path(path).suffix.lower() in LISTED_DOC_EXTS:
+                times[path] = (row["fs_modified_at"], str(row.get("fs_timezone") or ""))
+    return times
+
+
 def _index_documents(
     writer: IndexWriter,
     ctx: BuildContext,
     docs_path: Path | None,
+    files_path: Path | None,
     summary: Mapping[str, object],
     case_db: Path,
     hooks: BuildHooks,
@@ -155,32 +178,40 @@ def _index_documents(
         ctx.rows_not_read("docs", 1)
         return
     sources[str(docs_path)] = source_signature(docs_path)
-    bodies = load_document_bodies(case_db)
+    bodies = DocumentBodies(case_db, summary)
     locate = evidence_locator(summary)
+    recorded: dict[str, tuple[object, str]] | None = None
+    imported = -1  # WHY: the case DB import skips an invalid evidence row
     for index, row in enumerate(iter_array_items(docs_path, "candidates")):
         if index % CANCEL_EVERY_ROWS == 0:
             hooks.check_cancel()
         if not isinstance(row, dict):
             ctx.skipped["invalid-record"] += 1
             continue
+        imported += 1
         path = str(row.get("path") or "")
-        stored = bodies.get(os.path.normcase(path)) or bodies.get(unfiled_document_key(index, Path(path).name))
+        stored = bodies.get(json_text([index, path]), "file:" + path, imported_document_key(imported, Path(path).name))
         loaded = stored[:2] if stored is not None and not stored[2] else None
         kind = str(row.get("kind") or "")
         status = row.get("text_status")
-        if loaded is None and (stored is not None or status == "ok" or _legacy_empty_office_source(path, kind, status, summary)):
+        preview = row.get("extraction_method") == "hwp5-prvtext" and bool(row.get("text_length"))
+        if loaded is None and (stored is not None or status == "ok" or preview
+                               or ("text_warnings" not in row and _legacy_empty_office_source(path, kind, status, summary))):
             admitted = source_allowed is None or source_allowed(path)
             if not admitted:
                 ctx.skipped[OUTSIDE_ROOTS_DOC_SKIP] += 1
             loaded = extract_document_body(locate(path), kind) if admitted else None
-            if loaded is None and stored is not None:
+            if stored is not None and (loaded is None or not loaded[0].strip()):
                 # WHY: the case DB still holds the pre-revision Office body of evidence that cannot be re-extracted; index it and disclose the legacy text through summary.skipped and stale_reasons.
                 loaded = stored[:2]
                 ctx.skipped[LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP if not admitted or _source_present(locate(path)) else LEGACY_OFFICE_BODY_SKIP] += 1
             elif loaded is None and admitted:
                 ctx.skipped["doc-body-unavailable"] += 1
         body, body_cut = loaded if loaded is not None else (None, False)
-        writer.add(flatten_doc(ctx, index, row, body, body_cut=body_cut))
+        if recorded is None and row.get("modified_at_origin") not in DOCUMENT_TIME_ORIGINS:
+            recorded = _recorded_document_times(files_path, hooks)
+        writer.add(flatten_doc(ctx, index, row, body, body_cut=body_cut, recorded=recorded.get(path) if recorded else None))
+    bodies.close()
 
 
 def _index_files(
@@ -265,7 +296,8 @@ def build_search_index(
     target = Path(index_path) if index_path is not None else output_dir / INDEX_FILE_NAME
     if mode == "incremental":
         meta = (index_meta(target) or {}) if target.is_file() else {}
-        if meta.get("index_version") != INDEX_VERSION or _requires_office_text_rebuild(meta, summary):
+        if (meta.get("index_version") != INDEX_VERSION or meta.get("flatten_version") != FLATTEN_VERSION
+                or _requires_office_text_rebuild(meta, summary)):
             mode = "full"  # WHY: existing document evidence can't be refreshed by analysis-only updates.
         else:
             return _build_incremental(
@@ -296,6 +328,8 @@ def build_search_index(
     sources: dict[str, object] = {}
     if timeline_path is not None and timeline_path.is_file():
         sources[str(timeline_path)] = source_signature(timeline_path)
+    elif timeline_path is not None:
+        ctx.rows_not_read("timeline", 1)
     connection = open_writable(building, bulk=True)
     try:
         create_schema(connection, tokenizer, with_indexes=False)
@@ -303,7 +337,7 @@ def build_search_index(
         connection.execute("BEGIN")
         # documents first (index order = relevance order): bodies from the case DB.
         _collect_doc_meta(ctx, outputs.get("artifacts_generic-documents"), hooks)
-        _index_documents(writer, ctx, outputs.get("docs"), summary, case_db if case_db is not None else output_dir / "rapidtriage-case.db", hooks, sources, source_allowed)
+        _index_documents(writer, ctx, outputs.get("docs"), outputs.get("files"), summary, case_db if case_db is not None else output_dir / "rapidtriage-case.db", hooks, sources, source_allowed)
         hooks.advance("문서를 색인했습니다")
         _index_files(writer, ctx, outputs.get("files"), hooks, sources)
         hooks.advance("파일 목록을 색인했습니다")

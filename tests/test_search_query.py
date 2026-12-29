@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import bisect
 import datetime as dt
+import json
 import random
 import re
 import sqlite3
@@ -151,6 +152,39 @@ class TimeBoundTests(unittest.TestCase):
             text = ms_to_iso(millis).replace("+00:00", "Z")
             for end in (False, True):
                 self.assertEqual(resolve_time(text, 0, end=end, tz=dt.timedelta(0), ref_ms=None), millis, text)
+
+
+class FileQueryBoundaryTests(unittest.TestCase):
+    def index_files(self, *rows: dict[str, object]) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        fixture = build_fixture_run(Path(temp.name))
+        summary = fixture["summary"]
+        Path(summary["outputs"]["files"]).write_text(json.dumps({"command": "files", "candidates": rows}), encoding="utf-8")
+        build_search_index(fixture["run_dir"], summary, run_id="bounds")
+        self.index = fixture["run_dir"] / INDEX_FILE_NAME
+        self.meta = index_meta(self.index)
+
+    def files(self, condition: str) -> list[str]:
+        result = run_query(self.index, self.meta, QueryRequest(q=f"in:files {condition}"), budget=Budget(15))
+        return [row["title"] for row in result["rows"]]
+
+    def test_size_filter_distinguishes_adjacent_byte_counts_above_2_to_53(self) -> None:
+        self.index_files({"path": "small.bin", "size": 2**53}, {"path": "large.bin", "size": 2**53 + 1})
+        self.assertEqual(self.files(f"size:{2**53 + 1}"), ["large.bin"])
+        self.assertEqual(self.files(f"size:[ .. {2**43}.001KB]"), ["small.bin", "large.bin"])
+        with self.assertRaises(QueryError):
+            self.files(f"size:>{2**62 + 1}")
+
+    def test_out_of_range_size_does_not_block_the_index_or_become_a_different_size(self) -> None:
+        huge = 2**64 - 1
+        self.index_files({"path": "overflow.bin", "size": huge}, {"path": "empty.bin", "size": 0})
+        self.assertEqual(self.files("size:0"), ["empty.bin"])
+        result = run_query(self.index, self.meta, QueryRequest(q="path:overflow.bin"), budget=Budget(15))
+        (row,) = result["rows"]
+        self.assertIsNone(row["size"])
+        self.assertEqual(row["fields"]["size"], huge)
+        self.assertEqual(self.meta["summary"]["skipped"]["integer-out-of-range"], 1)
 
 
 class WordFunctionTests(unittest.TestCase):
@@ -336,6 +370,17 @@ class QueryEngineTests(unittest.TestCase):
         self.assertEqual(expanded["page"]["total"], 2)
         self.assertEqual(self.run_q("tskind:(item-created, item-accessed)")["page"]["total"], 1)
 
+    def test_collapsed_descending_time_shows_the_timestamp_that_ordered_the_group(self) -> None:
+        query = "tskind:(item-created, item-accessed, event)"
+        rows = self.run_q(query, sort="-ts")["rows"]
+        times = [row["ts"] for row in rows]
+        self.assertEqual(times, sorted(times, reverse=True))
+        shellbag = next(row for row in rows if row["kind"] == "windows-shellbags")
+        self.assertEqual((shellbag["ts_kind"], shellbag["ts"]), ("item-accessed", "2025-05-28T10:40:00.000+00:00"))
+        self.assertEqual(shellbag["ts_kinds"], ["item-created", "item-accessed"])
+        (created,) = self.run_q("tskind:item-created", sort="-ts")["rows"]
+        self.assertEqual(created["ts_kind"], "item-created")
+
     def test_histogram_gaps_and_after_hours(self) -> None:
         result = self.run_q("time:2025-05-28", collapse=False, view="timeline", histogram="auto")
         histogram = result["histogram"]
@@ -449,7 +494,14 @@ class QueryEngineTests(unittest.TestCase):
         # In UTC the 00:00 KST logon is 15:00 (not after hours) and two early-morning UTC times are.
         self.assertEqual(self.total("afterhours:true", options=SearchOptions(tz="+00:00")), 2)  # 00:10Z, 01:00Z
         with self.assertRaises(QueryError):
-            self.run_q("x", options=SearchOptions(tz="Asia/Seoul"))
+            self.run_q("x", options=SearchOptions(tz="Mars/Olympus"))
+        for day in ("2025-05-28", "2025-05-29"):
+            # WHY: evidence times: a date is the day of the zone the caller shows, by name or by offset, not a UTC day.
+            named, offset, utc = (self.total(f"time:{day}", options=SearchOptions(tz=tz)) for tz in ("Asia/Seoul", "+09:00", "UTC"))
+            self.assertEqual(named, offset)
+            bounds = f"time:[{dt.date.fromisoformat(day) - dt.timedelta(days=1)}T15:00Z .. {day}T14:59Z]"
+            self.assertEqual(named, self.total(bounds, options=SearchOptions(tz="UTC")))
+            self.assertEqual(utc, self.total(f"time:[{day}T00:00Z .. {day}T23:59Z]"))
 
     def test_around_validates_locators(self) -> None:
         for q in ("around:(artifacts:eventlog/artifacts/../x, 5m)", "around:(/etc/passwd, 5m)", "around:(artifacts:eventlog/artifacts/999, 5m)", "around:(/artifacts/0, 5m)"):

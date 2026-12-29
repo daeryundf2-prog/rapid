@@ -9,6 +9,7 @@ export function useViewerCommands(controller: ViewerController) {
     () =>
       buildViewerCommands({
         getTarget: () => latest.current.getTarget(),
+        getRow: () => latest.current.getRow?.() ?? null,
         openOriginal: () => latest.current.openOriginal(),
         copyHash: () => latest.current.copyHash(),
         copyPath: () => latest.current.copyPath(),

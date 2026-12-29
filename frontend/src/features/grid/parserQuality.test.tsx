@@ -3,13 +3,17 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GridRow } from "../../contracts/collection";
 import { timestampKindLabel } from "../../utils/timeKinds";
-import { rowWallClock } from "../filters/rowConditions";
+import { rowContentTypes } from "../filters/contentTypes";
+import { applyClientFilters, EMPTY_FILTERS } from "../filters/filterModel";
+import { rowIsPartial, rowWallClock } from "../filters/rowConditions";
+import { buildSelectionCsv } from "../review/csv";
 import { useGridLocalStore } from "./adapter";
 import { docsCollection, textStatusLabel } from "./columns/docs";
 import { filesCollection, modifiedTimeOf } from "./columns/files";
 import { COPY_TIME_TITLE } from "./columns/fileTimes";
 import { timelineCollection } from "./columns/timeline";
 import { DataGrid } from "./DataGrid";
+import { draftRow } from "./reportDraft";
 import { bookmarkTarget } from "./reviewActions";
 import { installFetch, jsonResponse, mockLayout, renderWithClient, resetGridStore } from "./testSupport";
 import type { ColumnSpec } from "./types";
@@ -32,6 +36,12 @@ afterEach(() => {
 
 const column = (columns: ColumnSpec[], id: string) => columns.find((c) => c.id === id) as ColumnSpec;
 const mapFile = (raw: Record<string, unknown>) => filesCollection.mapRow(raw, 0, { ref: { id: "files" } });
+
+it("keeps the file row's exact viewer path", () => {
+  for (const path of ["/note", "/note.txt", "/신고.txt", "/.private", "/a b", "/note.txt "]) {
+    expect(mapFile({ path }).sourcePath).toBe(path);
+  }
+});
 
 describe("files 수정 cell (parser-quality r1 time origin)", () => {
   it("prefers fs_modified_at, then the NTFS $SI join for an acquisition copy", () => {
@@ -292,4 +302,52 @@ describe("docs collection (every document, 일치만 toggle)", () => {
     expect(textStatusLabel("ok")).toBe("본문 있음");
     expect(textStatusLabel("no-text")).toBe("본문 없음");
   });
+});
+
+it("classifies document formats, paths and items inside mail stores", () => {
+  const types = (raw: Record<string, unknown>) =>
+    rowContentTypes(docsCollection.mapRow(raw, 0, { ref: { id: "docs" } }));
+  expect(types({ kind: "PDF" })).toContain("document");
+  expect(types({ path: "message.eml" })).toContain("mail");
+  expect(types({ item_kind: "message" })).toContain("mail");
+});
+
+it("uses evidence modification time and retains unknown document times", () => {
+  const docs = (modified_at?: string) => docsCollection.mapRow({ modified_at }, 0, { ref: { id: "docs" } });
+  const mon = docs("2026-04-06T12:00:00Z"),
+    tue = docs("2026-04-07T12:00:00Z"),
+    unknown = docs();
+  expect(
+    applyClientFilters(
+      [mon, tue, unknown],
+      { ...EMPTY_FILTERS, weekdays: ["mon"], hours: "09-17", from: "2026-04-06" },
+      "utc",
+    ),
+  ).toEqual([mon, unknown]);
+});
+
+it("distinguishes unread evidence and missing attachments from a searched empty document", () => {
+  const doc = (raw: Record<string, unknown>) =>
+    docsCollection.mapRow({ matched: false, ...raw }, 0, { ref: { id: "docs" } });
+  expect(
+    ["ok", "no-text", "encrypted", "error", "too-large"].map((text_status) =>
+      rowIsPartial(doc({ text_status })),
+    ),
+  ).toEqual([false, false, true, true, true]);
+  const mail = doc({ text_status: "ok", attachments_not_indexed: [{ name: "a.pdf", status: "encrypted" }] });
+  expect(rowIsPartial(mail)).toBe(true);
+  for (const matched of [false, true]) {
+    const row = doc({
+      text_status: "ok",
+      attachments_not_indexed: [{ name: "a.pdf", status: "encrypted", reason: "locked" }],
+      matched,
+    });
+    const warning = "미색인 첨부 1개 · a.pdf · 암호화 · locked";
+    expect(buildSelectionCsv([row], docsCollection.columns, null)).toContain(warning);
+    expect(draftRow(row, "run").summary).toContain(warning);
+    expect(column(docsCollection.columns, "matched").tooltip?.(row)).toContain(warning);
+  }
+  expect(column(docsCollection.columns, "matched").tooltip?.(mail)).toMatch(
+    /읽은 범위.*미색인 첨부 1개.*a.pdf.*암호화/,
+  );
 });

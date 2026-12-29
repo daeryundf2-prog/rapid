@@ -20,6 +20,7 @@ from .._coverage import (
     unread_page_rows,
     unreadable_path_record,
 )
+from .._mbox import MESSAGE_PARSE_ERRORS
 from ..email_pst import (
     HEADER_POLICY,
     base_details,
@@ -207,35 +208,44 @@ class EmailClientsProvider:
             action()
         except Exception as exc:  # one unreadable source never stops the client
             run.sources.append({"path": str(path), "format": source_format, "status": "parse-error"})
-            run.errors.append(
-                ArtifactRecord(
-                    provider=self.name,
-                    artifact_type="email-client-parse-error",
-                    path=str(path),
-                    supported=True,
-                    details={
-                        **self._attribution(run, account="", store=path, recovery_method="none"),
-                        "source_path": str(path),
-                        "source_format": source_format,
-                        "parser_error": True,
-                        "coverage_status": "parser-error",
-                        "error_type": type(exc).__name__,
-                        "error": str(exc)[:500],
-                        "reason_ko": f"{CLIENT_LABELS_KO[run.client]} 원본({path.name})을 읽지 못해 건너뜀({type(exc).__name__}); 나머지는 계속 처리",
-                        "timestamp": "",
-                        "timestamp_source": "none-parse-error",
-                    },
-                )
-            )
+            run.errors.append(self._parse_error(
+                run, path, source_format, exc,
+                f"{CLIENT_LABELS_KO[run.client]} 원본({path.name})을 읽지 못해 건너뜀({type(exc).__name__}); 나머지는 계속 처리",
+            ))
 
-    def _add(self, run: _ClientRun, record: ArtifactRecord) -> None:
-        run.rows.append(ArtifactRecord(provider=self.name, artifact_type=record.artifact_type, path=record.path,
-                                       supported=True, details=record.details))
+    def _parse_error(self, run: _ClientRun, path: Path, source_format: str, exc: BaseException, reason_ko: str,
+                     **extra: object) -> ArtifactRecord:
+        return ArtifactRecord(
+            provider=self.name,
+            artifact_type="email-client-parse-error",
+            path=str(path),
+            supported=True,
+            details={
+                **self._attribution(run, account="", store=path, recovery_method="none"),
+                "source_path": str(path),
+                "source_format": source_format,
+                **extra,
+                "parser_error": True,
+                "coverage_status": "parser-error",
+                "error_type": type(exc).__name__,
+                "error": str(exc)[:500],
+                "reason_ko": reason_ko,
+                "timestamp": "",
+                "timestamp_source": "none-parse-error",
+            },
+        )
+
+    def _add(self, run: _ClientRun, record: ArtifactRecord) -> ArtifactRecord:
+        kept = ArtifactRecord(provider=self.name, artifact_type=record.artifact_type, path=record.path,
+                              supported=True, details=record.details)
+        run.rows.append(kept)
         run.counts[record.artifact_type] = run.counts.get(record.artifact_type, 0) + 1
+        return kept
 
     def _message(self, run: _ClientRun, raw: bytes, *, store: Path, source_format: str, folder: str, account: str,
-                 recovery_method: str, offset: int | None, index: int, truncated: bool, source_sha256: str) -> list[ArtifactRecord]:
-        """Normalised rows of one RFC 5322 message (``email_pst.mbox_message`` + client attribution)."""
+                 recovery_method: str, offset: int | None, index: int, truncated: bool, source_sha256: str,
+                 extra: dict[str, object] | None = None) -> list[ArtifactRecord]:
+        """Keeps the normalised rows of one RFC 5322 message (``email_pst.mbox_message`` + client attribution)."""
         from ...core.triage_rules.email import folder_is_deleted
 
         parsed = email.message_from_bytes(raw, policy=HEADER_POLICY)
@@ -253,12 +263,15 @@ class EmailClientsProvider:
         base = base_details(source_path=store, source_sha256=source_sha256, source_format=source_format,
                             recovery_method=recovery_method, parser_version=PARSER_VERSION)
         base.update(self._attribution(run, account=account, store=store, recovery_method=recovery_method))
-        base.update({"source_offset": offset, "source_index": index, **({"message_bytes_truncated": True} if truncated else {})})
-        records = message_records(message, base=base)
+        if truncated:
+            base["message_bytes_truncated"] = True
+        base.update({"source_offset": offset, "source_index": index, "message_truncated": truncated, **(extra or {})})
+        kept = [self._add(run, record) for record in message_records(message, base=base)]
+        # WHY: the Gloda pass (global-messages-db.sqlite) skips every message ID in this set as already parsed, so an ID enters it only with its kept rows.
         message_id = normalize_message_id(message.get("message_id"))
         if message_id:
             run.message_ids.add(message_id)
-        return records
+        return kept
 
     def _note_cut_end(self, run: _ClientRun, path: Path, records: list[ArtifactRecord], *, whole_headers: bool = True) -> None:
         """Name ``path`` when the last message in it stops before its end, and how many others do."""
@@ -339,31 +352,44 @@ class EmailClientsProvider:
             run.folders.append({"folder": folder, "path": str(path), "bytes": size, "status": "skipped-byte-cap"})
             return
         digest = hashlib.sha256()
-        produced: list[ArtifactRecord] = []
+        kept: list[ArtifactRecord] = []
         parsed = 0
-        for index, (offset, raw, truncated) in enumerate(iter_mbox_messages(path, read_limit=budget, digest=digest)):
-            if run.messages >= MAX_MESSAGES_PER_ROOT:
-                run.cap("message-cap")
-                break
-            run.messages += 1
-            parsed += 1
-            produced.extend(self._message(run, raw, store=path, source_format="thunderbird-mbox", folder=folder,
+        complete = False
+        try:
+            for index, (offset, raw, truncated) in enumerate(iter_mbox_messages(path, read_limit=budget, digest=digest)):
+                if run.messages >= MAX_MESSAGES_PER_ROOT:
+                    run.cap("message-cap")
+                    break
+                run.messages += 1
+                parsed += 1
+                try:
+                    kept += self._message(run, raw, store=path, source_format="thunderbird-mbox", folder=folder,
                                           account=account, recovery_method="mbox-parse", offset=offset, index=index,
-                                          truncated=truncated, source_sha256=""))
-        read = min(size, budget)
-        run.mbox_bytes += read
-        complete = read >= size and run.messages < MAX_MESSAGES_PER_ROOT
-        sha256 = digest.hexdigest() if complete else ""
-        if not complete:
-            run.cap("mbox-read-cap")
-        for record in produced:
-            record.details["source_sha256"] = sha256
-            record.details["source_sha256_status"] = "full-file" if sha256 else "not-computed-partial-read"
-            self._add(run, record)
-        if complete:
-            self._note_cut_end(run, path, produced, whole_headers=not parsed or headers_end(raw))
-        run.folders.append({"folder": folder, "account": account, "path": str(path), "bytes": size, "messages": parsed,
-                            "msf_present": path.with_name(path.name + ".msf").is_file(), "complete": complete})
+                                          truncated=truncated, source_sha256="")
+                except MESSAGE_PARSE_ERRORS as exc:
+                    # WHY: one damaged message used to drop every artifact row of the folder; like email/sources.py message_rows,
+                    # it becomes its own row and the next message is still read.
+                    run.errors.append(self._parse_error(
+                        run, path, "thunderbird-mbox", exc,
+                        f"{CLIENT_LABELS_KO[run.client]} {folder} 폴더의 {index + 1:,}번째 메일을 해석하지 못해 건너뜀"
+                        f"({type(exc).__name__}); 다음 메일은 계속 처리",
+                        source_index=index, source_offset=offset,
+                    ))
+            read = min(size, budget)
+            run.mbox_bytes += read
+            complete = read >= size and run.messages < MAX_MESSAGES_PER_ROOT
+            if complete:
+                self._note_cut_end(run, path, kept, whole_headers=not parsed or headers_end(raw))
+            else:
+                run.cap("mbox-read-cap")
+            run.folders.append({"folder": folder, "account": account, "path": str(path), "bytes": size, "messages": parsed,
+                                "msf_present": path.with_name(path.name + ".msf").is_file(), "complete": complete})
+        finally:
+            # WHY: rows kept before a read error stay in the output; only a fully read file has a whole-file digest.
+            sha256 = digest.hexdigest() if complete else ""
+            for record in kept:
+                record.details["source_sha256"] = sha256
+                record.details["source_sha256_status"] = "full-file" if sha256 else "not-computed-partial-read"
 
     @staticmethod
     def _table_rows(run: _ClientRun, connection: sqlite3.Connection, table: str) -> list[dict[str, object]]:
@@ -385,10 +411,11 @@ class EmailClientsProvider:
                 for row in self._table_rows(run, connection, tables["folderlocations"]):
                     folders[str(row.get("id"))] = str(row.get("name") or row.get("folderuri") or "")
             texts: dict[str, dict[str, object]] = {}
-            if "messagestext_content" in tables:
-                texts = _gloda_texts(connection, tables["messagestext_content"])
             if "messages" in tables:
-                for index, row in enumerate(self._table_rows(run, connection, tables["messages"])):
+                messages = self._table_rows(run, connection, tables["messages"])
+                if "messagestext_content" in tables:
+                    texts = _gloda_texts(connection, tables["messagestext_content"], [row["id"] for row in messages if row.get("id") is not None])
+                for index, row in enumerate(messages):
                     indexed += 1
                     header_id = normalize_message_id(row.get("headermessageid"))
                     if header_id and header_id in run.message_ids:
@@ -415,7 +442,7 @@ class EmailClientsProvider:
                         "thread_id": str(row.get("conversationid") or ""),
                         "body_preview": " ".join(body.split())[:500],
                         "body_sha256": hashlib.sha256(body.encode("utf-8", "replace")).hexdigest() if body and body_complete else "",
-                        "body_length": int(text.get("body_length") or 0),
+                        "body_length": text.get("body_length"),
                         "attachment_names": attachment_names,
                         "attachment_count": len(attachment_names),
                         "deleted_state": "deleted-or-recovered-candidate" if str(row.get("deleted") or "0") not in ("0", "", "None") else "index-only",
@@ -492,8 +519,17 @@ class EmailClientsProvider:
                     if not key[1]:
                         continue
                     text = str(row.get("icalstring") or row.get("attendee_id") or "")
-                    match = re.search(r"mailto:([^\s;:\r\n]+)", text, re.IGNORECASE)
-                    attendees.setdefault(key, []).append(match.group(1) if match else text[:200])
+                    # WHY: In the vCard format a colon inside a quoted parameter belongs to the parameter.
+                    text = re.sub(r"\r?\n[ \t]", "", text)
+                    if text.lower().startswith("attendee"):
+                        quoted = False
+                        for index, char in enumerate(text):
+                            if char == '"':
+                                quoted = not quoted
+                            elif char == ":" and not quoted:
+                                text = text[index + 1 :]
+                                break
+                    attendees.setdefault(key, []).append(re.sub("^mailto:", "", text, flags=re.IGNORECASE).strip())
             base = self._store_base(run, path, "thunderbird-calendar", "sqlite-table")
             if "cal_events" in tables:
                 for row in self._table_rows(run, connection, tables["cal_events"]):
@@ -519,7 +555,7 @@ class EmailClientsProvider:
                         "location": extra.get("LOCATION", ""),
                         "description": extra.get("DESCRIPTION", ""),
                         "organizer": extra.get("ORGANIZER", ""),
-                        "attendees": attendees.get(key, [])[:100],
+                        "attendees": attendees.get(key, []),
                         "uid": key[1],
                         "status": str(row.get("ical_status") or ""),
                         "created": prtime_iso(row.get("time_created")),
@@ -598,12 +634,11 @@ class EmailClientsProvider:
         raw = raw[:MAX_EML_BYTES]
         sha256 = hashlib.sha256(raw).hexdigest() if not truncated else ""
         run.messages += 1
-        for record in self._message(run, raw, store=path, source_format=source_format, folder=folder, account=account,
-                                    recovery_method="eml-parse", offset=0, index=0, truncated=truncated, source_sha256=sha256):
-            record.details["source_size"] = size
-            self._add(run, record)
-            if not truncated:
-                self._note_cut_end(run, path, [record])
+        records = self._message(run, raw, store=path, source_format=source_format, folder=folder, account=account,
+                      recovery_method="eml-parse", offset=0, index=0, truncated=truncated, source_sha256=sha256,
+                      extra={"source_size": size})
+        if not truncated:
+            self._note_cut_end(run, path, records)
 
     def _oeaccount(self, run: _ClientRun, path: Path, account: str) -> None:
         text = _read_text(path, 1024 * 1024)

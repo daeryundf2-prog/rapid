@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ...core.doc_text import is_blank
+from ...core.no_content import EMPTY_FILE_STATUS, is_empty_file
 from .._shared import find_bytes
 from .bmff import heif_brand_format, iter_bmff_boxes, mapped_file, parse_ftyp_box
 from .constants import FORMAT_FAMILIES, HEIF_EXIF_SCAN_BYTES
@@ -292,7 +294,7 @@ def scan_image_structure(path: Path) -> dict[str, object]:
         size = len(buf)
         result["file_size"] = size
         if not size:
-            result["structure_status"] = "empty-or-unreadable"
+            result["structure_status"] = EMPTY_FILE_STATUS if is_empty_file(path) else "empty-or-unreadable"
             return result
         header = bytes(buf[:512])
         content_format = sniff_image_format(header)
@@ -329,7 +331,7 @@ def scan_image_structure(path: Path) -> dict[str, object]:
                 "exif_range": None,
             }
         else:
-            result["structure_status"] = "content-not-image"
+            result["structure_status"] = "zero-filled" if is_blank(header) else "content-not-image"
             return result
         result["structure_status"] = structure.get("status")
         for key in ("segments", "chunk_count", "frame_count", "ispe_width", "ispe_height", "ispe_count", "psd", "embedded_dates"):

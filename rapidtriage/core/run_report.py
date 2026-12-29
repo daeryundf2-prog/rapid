@@ -6,7 +6,6 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 
 from .evidence_display import EvidenceDisplay
-from .failures import partial_result_failure
 from .report_disclosures import RunDisclosures, collect_disclosures
 from .report_document import meta_line
 from .report_evidence import evidence_facts, evidence_name, size_text
@@ -39,7 +38,7 @@ from .report_text import (
 )
 from .report_times import short_time, time_cell
 from .run.later_run import CHECK_LABEL, OUTCOME_LABEL
-from .run.plan import settled_run_plan, unfinished_tasks
+from .run.plan import incomplete_run_failure, summary_outcome
 from .timeline import ActivityCounts
 
 DOCUMENT_LIMIT = 10
@@ -131,13 +130,12 @@ def build_run_report(
 
 def run_outcome(summary: Mapping[str, object], disclosures: RunDisclosures) -> str:
     """Whether every stage ran to its end and what the results lack all the same; otherwise which one did not."""
-    plan = settled_run_plan(summary)
-    outcome = str(plan.get("outcome") or "") if plan else ""
+    outcome = summary_outcome(summary)
     if not outcome:
         return ""
     text = PLAN_OUTCOME_TEXT.get(outcome, outcome)
     if outcome != "complete":
-        return text if outcome == "cancelled" else f"{text}. {partial_result_failure(unfinished_tasks(plan or {}))['cause']}"
+        return text if outcome == "cancelled" else f"{text}. {incomplete_run_failure(summary)['cause']}"
     if disclosures.partly_read:
         return f"모든 단계를 실행했으나 읽지 않은 기록이 있습니다. {partly_read_sentence(disclosures.partly_read)}"
     if disclosures.lack_evidence:
@@ -168,7 +166,7 @@ def _summary(summary: Mapping[str, object], disclosures: RunDisclosures, timelin
     )
     if disclosures.checks_to_review:
         lines += ["### 확인할 점", "", *bullets(disclosures.checks_to_review)]
-    activity = ActivityCounts()
+    activity = ActivityCounts(mapping(timeline.get("summary")))
     for event in timeline.get("events") or ():  # type: ignore[union-attr]
         if isinstance(event, Mapping):
             activity.add(event)

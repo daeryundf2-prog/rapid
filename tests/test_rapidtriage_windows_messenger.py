@@ -412,6 +412,18 @@ class ReviewRegressionTests(unittest.TestCase):
             states = {details(row)["message_text"]: details(row)["deleted_state"] for row in rows}
             self.assertEqual(states, {"지워질 메시지": "deleted", "남은 메시지": "unknown"})
 
+    def test_same_message_rewritten_after_tombstone_retains_both_versions(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            store = root.joinpath("Users", "u", *fx.ROAMING, "Slack", "IndexedDB", "test.leveldb")
+            message = b'{"id":"m","text":"ok","user":"U","channel":"C"}'
+            # WHY: the newest value is visited first; the tombstone is in a different evidence file.
+            for name, seq, value in (("1", 3, message), ("2", 1, message), ("3", 2, None), ("4", 3, message)):
+                fx.write(store / f"{name}.log", fx.leveldb_log([fx.write_batch(seq, [(b"k", value)])]))
+            rows = [details(r) for r in by_app(collect(root), "slack", "chat-message")]
+            self.assertEqual([(r["leveldb_sequence"], r["deleted_state"], r.get("duplicate_count")) for r in rows],
+                             [(3, "unknown", 1), (1, "deleted", None)])
+
     def test_whatsapp_contact_objects(self) -> None:
         found = classify_object({"id": "821012345678@c.us", "name": "홍길동", "pushname": "Gildong", "isMyContact": True}, max_text_chars=100)
         self.assertEqual([(item.artifact_type, item.fields["contact_name"]) for item in found], [("chat-contact", "홍길동")])
@@ -555,6 +567,26 @@ class HostileInputRegressionTests(unittest.TestCase):
             texts = [details(row)["message_text"] for row in by_app(rows, "slack", "chat-message")]
             self.assertIn("later file message", texts)
             self.assertEqual(by_app(rows, "slack", "chat-parse-error"), [])
+
+    def test_an_unreadable_log_does_not_hide_its_neighbours(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            store = root.joinpath("Users", "u", *fx.ROAMING, "Slack", "IndexedDB", "test.leveldb")
+            for n in (1, 2, 3):
+                message = json.dumps({"user": "U", "text": str(n), "id": str(n)}).encode()
+                fx.write(store / f"{n}.log", fx.leveldb_log([fx.write_batch(n, [(b"k", message)])]))
+            original = Path.open
+
+            def open_file(path, *args, **kwargs):
+                if path == store / "2.log":
+                    raise PermissionError("synthetic denial")
+                return original(path, *args, **kwargs)
+
+            with mock.patch.object(Path, "open", open_file):
+                rows = collect(root)
+            self.assertEqual([details(r)["message_text"] for r in by_app(rows, "slack", "chat-message")], ["1", "3"])
+            errors = by_app(rows, "slack", "chat-parse-error")
+            self.assertEqual([(r["path"], details(r)["error_type"]) for r in errors], [(str(store / "2.log"), "PermissionError")])
 
     def test_m5_a_failing_file_is_isolated_per_file(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from email.message import EmailMessage
 from pathlib import Path
 
+from ...core.mail_times import mail_times
 from ...core.models import ArtifactRecord
 from ...core.submission import compute_hashes
 from .._markup import strip_html_tags
@@ -144,8 +145,9 @@ def attachment_record(attachment: Mapping[str, object], message: Mapping[str, ob
 
 
 def message_records(message: Mapping[str, object], *, base: Mapping[str, object]) -> list[ArtifactRecord]:
-    details = {**base, **message, "sent_at": message.get("date", "")}
+    details = {**base, "sent_at": message.get("date", ""), **message}
     details.update(open_zone_labels(details, ("date", "submit_time", "delivery_time", "sent_at")))
+    details = dict(mail_times("email-message", details))
     records = [
         ArtifactRecord(
             provider=PROVIDER_NAME,

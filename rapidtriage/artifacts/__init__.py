@@ -12,19 +12,23 @@ from pathlib import Path
 from typing import Any
 
 from ..core.ai_agent_kinds import AI_AGENT_LABELS
+from ..core.collection_scope import evidence_kind
 from ..core.collector_errors import (
     REASON_PARTLY_READ,
     classify_collector_error,
     is_empty_file,
     is_recycle_record,
 )
+from ..core.no_content import is_companion_file
 from ..core.provider_progress import StageCancelled
 from ..core.sqlite_salvage import source_damage_sink
 from ..core.unread_evidence import ReadWatch, refused_read, watching
 from ._coverage import (
     COLLECTION_ERROR_TYPE,
     damaged_start_rows,
+    damaged_start_text,
     failed_source_record,
+    is_deleted_copy,
     is_filler,
     named_in_passing,
     row_reason,
@@ -32,6 +36,7 @@ from ._coverage import (
     says_incomplete,
     says_unread,
     unreadable_path_record,
+    without_empty_sources,
 )
 from ._owners import needs_file, owners, system_file_owner
 from ._starts import begins_wrong
@@ -85,8 +90,8 @@ PLUGIN_DIRS_ENV = "RAPIDTRIAGE_PLUGIN_DIRS"
 # The cache is cleared at the start of every run so a long-lived server
 # process never serves stale results for a root that changed on disk.
 _COLLECT_CACHE_MAX_ENTRIES = 256
-_collect_cache: dict[tuple[str, str], list[object]] = {}
-_collect_failures: dict[tuple[str, str], Exception] = {}
+_collect_cache: dict[tuple[str, str, str], list[object]] = {}
+_collect_failures: dict[tuple[str, str, str], Exception] = {}
 _collect_cache_lock = threading.Lock()
 # WHY: names the evidence rows a collector gave before an error stopped it, carried on the exception.
 PARTIAL_ROWS_ATTR = "rapidtriage_partial_rows"
@@ -108,7 +113,7 @@ def collect_rows(provider: object, root_path: Path) -> Iterator[object]:
     told: set[str] = set()
     with source_damage_sink(lambda source, reason_ko: notes.setdefault((source, reason_ko))), watching(root_path) as watch:
         try:
-            for row in _rows_past_refused_files(provider, root_path, watch):
+            for row in without_empty_sources(_rows_past_refused_files(provider, root_path, watch)):
                 if says_error(row):
                     place = root_path / str(getattr(row, "path", ""))
                     if not says_unread(row) and _cannot_be_damaged(kind, place):
@@ -117,6 +122,10 @@ def collect_rows(provider: object, root_path: Path) -> Iterator[object]:
                         row.details = {k: v for k, v in row.details.items() if k not in ("collection_status", "reason_ko")} | {"parser_error": False}
                         yield row
                         continue
+                    if row.details.get("error_type") in {"lnk-invalid-content", "prefetch-invalid-content"} and (
+                        row.details.get("prefetch_parse_status") != "size-exceeded" and not is_deleted_copy(place)
+                    ):
+                        row.details.update(collection_status="unreadable-partial", reason_ko=damaged_start_text(place))
                     if (refusal := refused_read(place)) is not None and row_reason(row) != classify_collector_error(refusal):
                         # WHY: provenance: nothing is known of the content of evidence that the system did not let this program read.
                         row = unreadable_path_record(name, place, refusal, subject_ko="이 파일을")
@@ -166,7 +175,7 @@ def collect_rows(provider: object, root_path: Path) -> Iterator[object]:
 def _cannot_be_damaged(kind: str, place: Path) -> bool:
     """Whether a reader that finds no file of its format at ``place`` met no damage: the file is empty, or it is the record
     that Windows keeps of a recycled file under the extension of that file, or holds none (:func:`is_filler`)."""
-    return is_empty_file(place) or is_filler(place) or kind != "windows-filesystem" and is_recycle_record(place)
+    return is_empty_file(place) or is_companion_file(place) or is_filler(place) or kind != "windows-filesystem" and is_recycle_record(place)
 
 
 MAX_PASSED_OVER = 1000
@@ -222,13 +231,13 @@ def _rows_past_refused_files(provider: object, root_path: Path, watch: ReadWatch
 
 
 def collect_cached(provider: object, root_path: Path) -> list[object]:
-    """Return ``provider.collect(root_path)`` cached by (kind, root)."""
+    """Return ``provider.collect(root_path)`` cached by collector, root and evidence kind."""
     kind = str(getattr(provider, "collector_kind", "") or "").strip().lower()
     # Providers configured with non-default collector options (e.g. the
     # eventlog ``structure_rows``/``record_detail`` switches) expose an
     # ``options_key`` so differently-shaped collections never share a slot.
     options_key = str(getattr(provider, "options_key", "") or "")
-    key = (f"{kind}|{options_key}" if options_key else kind, str(root_path))
+    key = (f"{kind}|{options_key}" if options_key else kind, str(root_path), evidence_kind.get())
     with _collect_cache_lock:
         cached = _collect_cache.get(key)
         failure = _collect_failures.get(key)

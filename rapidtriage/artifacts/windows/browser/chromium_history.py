@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import NamedTuple
 
 from ....core.models import ArtifactRecord
 from ....core.sqlite_snapshot import DatabaseCopy
@@ -16,12 +17,15 @@ from ..common import (
 )
 from .row_records import (
     BrowserRowContext,
+    DownloadChainError,
+    browser_parse_error_record,
     browser_row_record,
     readable_downloads,
     unreadable_part_records,
 )
 from .urls import extract_query_hint, normalize_host, safe_parse_url
 from .values import (
+    browser_flag,
     browser_int,
     chromium_time_to_iso,
     chromium_transition_profile,
@@ -64,11 +68,13 @@ CHROMIUM_DOWNLOAD_DANGER = {
 }
 
 
-def collect_sqlite_deleted_record_rows(*, provider: str, source_path: Path) -> Iterable[ArtifactRecord]:
+def collect_sqlite_deleted_record_rows(*, provider: str, source_path: Path, notes: list[str]) -> Iterable[ArtifactRecord]:
     """``sqlite-deleted-record`` rows carved from this database's own freelist pages.
 
     WHY: a History-like SQLite file this provider already opened is read a second time (its own
     bytes, not another provider's data) as evidence of rows a DELETE left behind without VACUUM.
+    What the reading limits left out is in every row (``recovery_limits``) and in ``notes``; so is what a damaged
+    freelist kept from being read (``freelist_damage``), which is no reading limit.
     """
     # WHY: a module-level import of the SQLite freelist reader would cycle back through core.docs into this package.
     from ....core.sqlite_wal import (
@@ -76,10 +82,24 @@ def collect_sqlite_deleted_record_rows(*, provider: str, source_path: Path) -> I
         sqlite_freelist_deleted_table_rows,
     )
 
+    limits: dict[str, int] = {}
+    damage: dict[str, object] = {}
     try:
-        candidates = sqlite_freelist_deleted_table_rows(source_path)
+        candidates = sqlite_freelist_deleted_table_rows(source_path, limits=limits, damage=damage)
     except (OSError, ValueError):
         return
+    if limits:
+        notes.append(
+            f"{source_path}: 지운 SQLite 행 복구가 읽기 상한에서 멈췄습니다 — {len(candidates)}행을 꺼냈고, "
+            f"살펴보지 않은 빈 페이지 {limits.get('freelist_pages_not_examined', 0)}쪽과 읽지 않은 칸 "
+            f"{limits.get('cells_not_read', 0)}개가 남았습니다. 신뢰 도구로 전체를 복구해 확인하세요."
+        )
+    if damage:
+        notes.append(
+            f"{source_path}: 지운 SQLite 행 복구에서 빈 페이지 목록이 손상되어 빈 페이지 "
+            f"{damage['freelist_pages_unreachable']}쪽에 닿지 못했습니다({', '.join(map(str, damage['freelist_anomalies']))}). "
+            f"{len(candidates)}행을 꺼냈습니다. 도구의 상한이 아니라 파일 손상 때문이므로 신뢰 도구로 파일 무결성과 전체 복구를 확인하세요."
+        )
     for candidate in candidates:
         yield ArtifactRecord(
             provider=provider,
@@ -100,6 +120,8 @@ def collect_sqlite_deleted_record_rows(*, provider: str, source_path: Path) -> I
                 "recovered_values_preview": candidate.get("values_preview", []),
                 "schema_mapping": candidate.get("schema_mapping", {}),
                 "payload_sha256": candidate.get("payload_sha256", ""),
+                **({"recovery_limits": dict(limits)} if limits else {}),
+                **({"freelist_damage": dict(damage)} if damage else {}),
                 "evidence_strength": "carve-candidate",
                 "validation_required": True,
                 "validation_guidance": (
@@ -119,24 +141,16 @@ def extract_chromium_history_and_downloads(
             if not sqlite_table_exists(connection, "urls"):
                 return [], []
 
-            has_visits = sqlite_table_exists(connection, "visits")
             url_columns = sqlite_table_columns(connection, "urls")
-            # WHY: format: ``visits`` has no visit_duration before Chrome 20.
-            visit_duration = column_or_null(sqlite_table_columns(connection, "visits"), "visit_duration")
-            visit_join = (
-                f"""
-                    LEFT JOIN (
-                        SELECT url, transition, {visit_duration}, MAX(visit_time) AS max_visit_time
-                        FROM visits
-                        GROUP BY url
-                    ) AS latest_visit ON latest_visit.url = urls.id
-                """
-                if has_visits
-                else ""
-            )
-            transition_column = "latest_visit.transition" if has_visits else "NULL"
-            duration_column = "latest_visit.visit_duration" if has_visits else "NULL"
+            visit_columns = sqlite_table_columns(connection, "visits")
+            match_visits = {"url", "visit_time"} <= visit_columns and "last_visit_time" in url_columns
+            visit_join = "LEFT JOIN visits ON visits.url = urls.id AND visits.visit_time = urls.last_visit_time" if match_visits else ""
+
+            def visit_column(name: str) -> str:
+                return f"visits.{name}" if match_visits and name in visit_columns else "NULL"
+
             typed_count_column = "urls.typed_count" if "typed_count" in url_columns else "NULL"
+            last_visit_column = "urls.last_visit_time" if "last_visit_time" in url_columns else "NULL"
             history_rows = []
             for row in connection.execute(
                 f"""
@@ -146,17 +160,25 @@ def extract_chromium_history_and_downloads(
                     urls.title AS title,
                     urls.visit_count AS visit_count,
                     {typed_count_column} AS typed_count,
-                    urls.last_visit_time AS last_visit_time,
-                    {transition_column} AS transition,
-                    {duration_column} AS visit_duration
+                    {last_visit_column} AS last_visit_time,
+                    {"COUNT(visits.url)" if match_visits else "0"} AS matched_visits,
+                    {visit_column("id")} AS visit_id,
+                    {visit_column("transition")} AS transition,
+                    {visit_column("visit_duration")} AS visit_duration
                 FROM urls
                 {visit_join}
                 WHERE urls.url IS NOT NULL AND urls.url != ''
-                ORDER BY urls.last_visit_time DESC, urls.url ASC
+                {"GROUP BY urls.id" if match_visits else ""}
+                ORDER BY last_visit_time DESC, urls.url ASC
                 """
             ):
+                # WHY: SQLite joins equal corrupt clocks too. A visit needs one unambiguous timestamp.
+                visited_at = webkit_micros_to_iso(row["last_visit_time"])
+                matched = visited_at is not None and row["matched_visits"] == 1
+                transition = row["transition"] if matched else None
                 numbers, unread = read_numbers(
-                    visit_count=row["visit_count"], typed_count=row["typed_count"], visit_duration_micros=row["visit_duration"]
+                    visit_count=row["visit_count"], typed_count=row["typed_count"],
+                    visit_duration_micros=row["visit_duration"] if matched else None,
                 )
                 history_rows.append({
                     "source_table": "urls",
@@ -165,18 +187,19 @@ def extract_chromium_history_and_downloads(
                     "title": row["title"] or "",
                     "visit_count": numbers["visit_count"],
                     "typed_count": numbers["typed_count"],
-                    "last_visited_at": isoformat_from_webkit_micros(row["last_visit_time"]),
-                    "last_visit_time_source": "urls.last_visit_time",
+                    "last_visited_at": visited_at,
+                    "last_visit_time_source": "urls.last_visit_time" if "last_visit_time" in url_columns else "",
                     # 0 is Chromium's LINK core; only NULL is unknown.
-                    "transition": "" if row["transition"] is None else str(row["transition"]),
-                    "transition_core": chromium_transition_profile(row["transition"])["transition_core"],
-                    "visit_duration_micros": numbers["visit_duration_micros"],
+                    "transition": "" if transition is None else str(transition),
+                    "transition_core": chromium_transition_profile(transition)["transition_core"],
+                    "visit_duration_micros": numbers["visit_duration_micros"] if matched else None,
+                    "visit_id": row_number(row["visit_id"]) if matched else None,
                     "query_hint": extract_query_hint(row["url"] or ""),
                     **unread,
                 })
 
             unreadable: list[Exception] = []
-            download_rows = readable_downloads(lambda: extract_chromium_downloads(connection), unreadable)
+            download_rows = readable_downloads(lambda: extract_chromium_downloads(connection, unreadable), unreadable)
             if errors is not None:
                 errors.extend(unreadable)
             for row in [*history_rows, *download_rows]:
@@ -188,7 +211,7 @@ def extract_chromium_history_and_downloads(
         return [], []
 
 
-def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str, object]]:
+def extract_chromium_downloads(connection: sqlite3.Connection, errors: list[Exception] | None = None) -> list[dict[str, object]]:
     columns = sqlite_table_columns(connection, "downloads")
     if "id" not in columns:
         return []
@@ -197,13 +220,17 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
     # download_database.cc) in start_time and, from Chrome 16, end_time.
     legacy = "full_path" in columns
     download_iso = isoformat_from_timestamp if legacy else isoformat_from_webkit_micros
-    url_chains: dict[int, list[str]] = {}
-    if sqlite_table_exists(connection, "downloads_url_chains"):
-        for row in connection.execute(
-            "SELECT id, url FROM downloads_url_chains WHERE url IS NOT NULL AND url != '' ORDER BY id ASC, chain_index ASC"
-        ):
-            if (chain_id := row_number(row["id"])) is not None:
-                url_chains.setdefault(chain_id, []).append(str(row["url"]))
+    url_chains: dict[int, list[tuple[int | None, str]]] = {}
+    try:
+        if sqlite_table_exists(connection, "downloads_url_chains"):
+            if not {"id", "chain_index", "url"} <= sqlite_table_columns(connection, "downloads_url_chains"):
+                raise DownloadChainError("missing id, chain_index or url")
+            for row in connection.execute("SELECT id, chain_index, url FROM downloads_url_chains ORDER BY id, chain_index"):
+                if (chain_id := row_number(row["id"])) is not None:
+                    url_chains.setdefault(chain_id, []).append((row_number(row["chain_index"]), str(row["url"] or "")))
+    except sqlite3.DatabaseError as exc:
+        if errors is not None:
+            errors.append(DownloadChainError(str(exc)))
     selected = [
         "id",
         *(
@@ -224,13 +251,15 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
         download_id = row_number(row["id"])
         numbers, unread = read_numbers(total_bytes=row["total_bytes"], state=row["state"], received_bytes=row["received_bytes"])
         target_path = row["target_path"] or row["current_path"] or row["full_path"] or ""
-        url_chain = url_chains.get(download_id, []) if download_id is not None else []
+        chain = url_chains.get(download_id, []) if download_id is not None else []
+        origins = {url for index, url in chain if index == 0}
+        origin = next(iter(origins)) if len(origins) == 1 else ""
         danger_type = browser_int(row["danger_type"])
         rows.append(
             {
                 "source_table": "downloads",
                 "source_row_id": download_id,
-                "source_url": url_chain[0] if url_chain else row["tab_url"] or row["url"] or "",
+                "source_url": origin or row["url"] or "",
                 "target_path": str(target_path),
                 "tab_url": row["tab_url"] or "",
                 "total_bytes": numbers["total_bytes"],
@@ -242,16 +271,17 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
                 "state_name": CHROMIUM_DOWNLOAD_STATES.get(numbers["state"], ""),
                 "danger_type": danger_type,
                 "danger_type_name": (
-                    CHROMIUM_DOWNLOAD_DANGER.get(danger_type or 0, "") if row["danger_type"] is not None else ""
+                    CHROMIUM_DOWNLOAD_DANGER.get(danger_type, "") if danger_type is not None else ""
                 ),
                 "interrupt_reason": browser_int(row["interrupt_reason"]),
                 "referrer": str(row["referrer"] or ""),
                 "tab_referrer_url": str(row["tab_referrer_url"] or ""),
                 "site_url": str(row["site_url"] or ""),
-                "url_chain": url_chain,
+                "url_chain": [url for _, url in chain if url],
+                "url_chain_indices": [index for index, url in chain if url],
                 "mime_type": str(row["mime_type"] or ""),
                 "original_mime_type": str(row["original_mime_type"] or ""),
-                "opened": bool(row["opened"]) if row["opened"] is not None else None,
+                "opened": browser_flag(row["opened"]),
                 "last_accessed_at": isoformat_from_webkit_micros(row["last_access_time"]),
                 "guid": str(row["guid"] or ""),
                 "by_extension_id": str(row["by_ext_id"] or ""),
@@ -264,16 +294,31 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
     return rows
 
 
+class _HistoryURL(NamedTuple):
+    url: str = ""
+    title: str = ""
+    domain: str = ""
+    last_visit: str | None = None
+
+
+_UNRESOLVED = _HistoryURL()
+
+
 def chromium_history_row_reader(context: BrowserRowContext):
     def reader(connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
-        if not sqlite_table_exists(connection, "urls"):
-            return []
-        urls: dict[int, tuple[str, str, str]] = {}
-        records = chromium_url_rows(context, connection, source, urls)
+        urls: dict[int, _HistoryURL] = {}
+        records: list[ArtifactRecord] = []
+        if sqlite_table_exists(connection, "urls"):
+            records = chromium_url_rows(context, connection, source, urls)
+        elif sqlite_table_exists(connection, "visits") or sqlite_table_exists(connection, "keyword_search_terms"):
+            records.append(browser_parse_error_record(context, source, reason="urls 표가 없어 방문 URL을 확인할 수 없습니다."))
         records.extend(chromium_visit_rows(context, connection, source, urls))
-        records.extend(chromium_search_rows(context, connection, source, urls))
         unreadable: list[Exception] = []
-        for download in readable_downloads(lambda: extract_chromium_downloads(connection), unreadable):
+        try:
+            records.extend(chromium_search_rows(context, connection, source, urls))
+        except sqlite3.DatabaseError as exc:
+            unreadable.append(exc)
+        for download in readable_downloads(lambda: extract_chromium_downloads(connection, unreadable), unreadable):
             records.append(
                 browser_row_record(
                     context,
@@ -293,9 +338,9 @@ def chromium_history_row_reader(context: BrowserRowContext):
 
 
 def chromium_url_rows(
-    context: BrowserRowContext, connection: sqlite3.Connection, source: Path, urls: dict[int, tuple[str, str, str]]
+    context: BrowserRowContext, connection: sqlite3.Connection, source: Path, urls: dict[int, _HistoryURL]
 ) -> list[ArtifactRecord]:
-    """``urls`` rows; fills ``urls`` with the (url, title, domain) of each id for the tables that refer to it."""
+    """Read the URL dictionary once for both visits and search terms."""
     records: list[ArtifactRecord] = []
     url_select = select_columns(connection, "urls", ("id", "url", "title", "visit_count", "typed_count", "last_visit_time", "hidden"))
     for row in connection.execute(f"SELECT {url_select} FROM urls ORDER BY id"):
@@ -304,14 +349,15 @@ def chromium_url_rows(
         url = str(row["url"] or "")
         title = str(row["title"] or "")
         domain = normalize_host(safe_parse_url(url).netloc)
+        last_visit = webkit_micros_to_iso(row["last_visit_time"])
         if url_id is not None:
-            urls[url_id] = (url, title, domain)
+            urls[url_id] = _HistoryURL(url, title, domain, last_visit)
         records.append(
             browser_row_record(
                 context,
                 "browser-history",
                 source,
-                timestamp=webkit_micros_to_iso(row["last_visit_time"]),
+                timestamp=last_visit,
                 timestamp_kind="last-visited",
                 source_table="urls",
                 source_row_id=url_id,
@@ -321,7 +367,7 @@ def chromium_url_rows(
                     "title": title,
                     "domain": domain,
                     **numbers,
-                    "hidden": bool(row["hidden"]),
+                    "hidden": browser_flag(row["hidden"]),
                     "last_visit_time_raw": browser_int(row["last_visit_time"]),
                     **unread,
                 },
@@ -331,7 +377,7 @@ def chromium_url_rows(
 
 
 def chromium_visit_rows(
-    context: BrowserRowContext, connection: sqlite3.Connection, source: Path, urls: Mapping[int, tuple[str, str, str]]
+    context: BrowserRowContext, connection: sqlite3.Connection, source: Path, urls: Mapping[int, _HistoryURL]
 ) -> list[ArtifactRecord]:
     if not sqlite_table_exists(connection, "visits"):
         return []
@@ -345,7 +391,7 @@ def chromium_visit_rows(
     records: list[ArtifactRecord] = []
     for row in visit_rows:
         url_id = browser_int(row["url"])
-        url, title, domain = urls.get(url_id or -1, ("", "", ""))
+        page = urls.get(url_id, _UNRESOLVED) if url_id is not None else _UNRESOLVED
         numbers, unread = read_numbers(
             from_visit=row["from_visit"], opener_visit=row["opener_visit"], visit_duration_micros=row["visit_duration"]
         )
@@ -362,13 +408,13 @@ def chromium_visit_rows(
                 source_table="visits",
                 source_row_id=row_number(row["id"]),
                 fields={
-                    "url": url,
-                    "title": title,
+                    "url": page.url,
+                    "title": page.title,
                     "url_id": url_id,
-                    "domain": domain,
+                    "domain": page.domain,
                     "visit_time_raw": browser_int(row["visit_time"]),
                     "from_visit": from_visit,
-                    "from_url": urls.get(from_url_id or -1, ("", "", ""))[0] if from_visit else "",
+                    "from_url": urls.get(from_url_id, _UNRESOLVED).url if from_url_id is not None else "",
                     "opener_visit": numbers["opener_visit"],
                     **chromium_transition_profile(row["transition"]),
                     "visit_duration_micros": duration,
@@ -385,25 +431,21 @@ def chromium_visit_rows(
 
 
 def chromium_search_rows(
-    context: BrowserRowContext, connection: sqlite3.Connection, source: Path, urls: Mapping[int, tuple[str, str, str]]
+    context: BrowserRowContext, connection: sqlite3.Connection, source: Path, urls: Mapping[int, _HistoryURL]
 ) -> list[ArtifactRecord]:
     if not sqlite_table_exists(connection, "keyword_search_terms"):
         return []
     term_select = select_columns(connection, "keyword_search_terms", ("keyword_id", "url_id", "term", "normalized_term"))
-    last_visit = {
-        row_number(row["id"]): browser_int(row["last_visit_time"])
-        for row in connection.execute("SELECT id, last_visit_time FROM urls")
-    }
     records: list[ArtifactRecord] = []
     for index, row in enumerate(connection.execute(f"SELECT rowid AS source_rowid, {term_select} FROM keyword_search_terms ORDER BY rowid")):
         url_id = browser_int(row["url_id"])
-        url, title, domain = urls.get(url_id or -1, ("", "", ""))
+        page = urls.get(url_id, _UNRESOLVED) if url_id is not None else _UNRESOLVED
         records.append(
             browser_row_record(
                 context,
                 "browser-search",
                 source,
-                timestamp=webkit_micros_to_iso(last_visit.get(url_id or -1)),
+                timestamp=page.last_visit,
                 timestamp_kind="search-url-last-visited",
                 source_table="keyword_search_terms",
                 source_row_id=browser_int(row["source_rowid"]) if row["source_rowid"] is not None else index,
@@ -412,9 +454,9 @@ def chromium_search_rows(
                     "normalized_term": str(row["normalized_term"] or ""),
                     "keyword_id": browser_int(row["keyword_id"]),
                     "url_id": url_id,
-                    "url": url,
-                    "title": title,
-                    "search_engine_host": domain,
+                    "url": page.url,
+                    "title": page.title,
+                    "search_engine_host": page.domain,
                 },
             )
         )

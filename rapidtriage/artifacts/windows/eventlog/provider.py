@@ -16,8 +16,12 @@ from ....core.json_safe import json_default
 from ....core.models import ArtifactRecord
 from ....core.native_engines import AUTO, warn_fallback_notice
 from ....core.unread_evidence import note_damaged_start, note_zeroed_start
-from ..._coverage import cut_source_rows
-from ..._shared import read_prefix
+from ..._coverage import (
+    cut_source_rows,
+    unreadable_path_record,
+)
+from ..._export_tables import TABLE_SUFFIXES
+from ..._shared import open_refusal, read_prefix
 from ..._walk import iter_evidence_paths, sorted_evidence_files
 from ..evtx_engine import (
     requested_evtx_engine,
@@ -206,6 +210,10 @@ class WindowsEventLogProvider:
                     continue
                 seen.add(resolved)
                 suffix = path.suffix.lower()
+                refusal = open_refusal(path)
+                if refusal is not None:
+                    yield emit(unreadable_path_record(PROVIDER_NAME, path, refusal, subject_ko="이벤트 로그를"))
+                    continue
                 if suffix in EVENT_EXPORT_SUFFIXES:
                     # Exported XML/JSON/JSONL/CSV: events, then one eventlog-file row with the
                     # file hash (events link to it by source_path) and how completely it was read.
@@ -227,7 +235,7 @@ class WindowsEventLogProvider:
                         # parser error either. It is dropped without a row.
                         continue
                     if (
-                        export_stats.get("names_other_fields")
+                        (export_stats.get("names_other_fields") or suffix in TABLE_SUFFIXES)
                         and not export_stats.get("rows_emitted")
                         and not strong_eventlog_location(path, root)
                     ):

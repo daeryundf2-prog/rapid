@@ -18,7 +18,15 @@ from ..row_values import (
     unindexed_value_note,
 )
 from ..schema import TOKENIZER_TRIGRAM
-from ..textutil import HASH_LENGTHS, Zone, fold, nfc, normalize_hash, path_key
+from ..textutil import (
+    HASH_LENGTHS,
+    WINDOWS_PREFIXES,
+    Zone,
+    fold,
+    nfc,
+    normalize_hash,
+    path_key,
+)
 from ..zone import offset_sql
 from .values import (
     _bool,
@@ -31,6 +39,7 @@ from .values import (
     parse_duration,
     parse_size,
     resolve_time,
+    splits_millisecond,
 )
 from .wall_clocks import Window, any_of, inside_sql
 
@@ -124,15 +133,19 @@ class CompileContext:
     hash_algorithms: set[str] = field(default_factory=set)
     gap_seconds: int | None = None
     time_range: tuple[int | None, int | None] | None = None
+    submillisecond: bool = False
     uses_time: bool = False
     """Any time condition, also inside NOT and OR, where there is no single ``time_range``."""
     text_terms: list[tuple[str, str]] = field(default_factory=list)  # (field, literal)
+    near_terms: list[tuple[str, str, int]] = field(default_factory=list)
     regex_jobs: list[RegexJob] = field(default_factory=list)
     drivers: list[Driver] = field(default_factory=list)
     attached: dict[str, str] = field(default_factory=dict)
     connection_aliases: dict[str, str] = field(default_factory=dict)
     temp_tables: int = 0
     uses_review: bool = False
+    searches_text: bool = False
+    text_domains: set[str] = field(default_factory=set)
     zone_undetermined: int = 0
     # WHY: the ranges asked for; evidence times of unknown zone at their limits are counted once the result is there.
     undecided_windows: list[Window] = field(default_factory=list)
@@ -160,12 +173,21 @@ def after_hours_sql(column: str, offset: str) -> str:
 
 
 class Compiler:
-    """``mode="set"`` for the whole index, ``mode="row"`` for checking known candidates."""
+    """``mode="set"`` for the whole index, ``mode="row"`` for checking known candidates.
 
-    def __init__(self, ctx: CompileContext, *, mode: str = "set") -> None:
+    ``mode="reach"`` takes every text condition as undecided: the rows it keeps are those a text search could still
+    return if the part of their text that was cut at a cap held what is asked.
+
+    ``undecided``: rows only the unknown zone or hour of their time decides about are let through as well.
+    ``regex_tables``: those another compiler of the same query filled, the only way to check a regex in row mode."""
+
+    def __init__(
+        self, ctx: CompileContext, *, mode: str = "set", undecided: bool = False, regex_tables: dict[int, str] | None = None
+    ) -> None:
         self.ctx = ctx
         self.mode = mode
-        self._regex_tables: dict[int, str] = {}
+        self.undecided = undecided
+        self.regex_tables: dict[int, str] = {} if regex_tables is None else regex_tables
 
     def compile(self, node: Node, *, negated: bool = False, top: bool = True) -> tuple[str, list[object]]:
         if isinstance(node, Term):
@@ -194,22 +216,24 @@ class Compiler:
         return self.ctx.tokenizer == TOKENIZER_TRIGRAM and len(literal) >= 3 and "%" not in literal and "_" not in literal
 
     def text_check(self, literal: str, extra: str = "", extra_params: Sequence[object] = ()) -> tuple[str, list[object]]:
-        """Rows whose primary text contains ``literal`` (+ ``extra`` on ``{text}``)."""
+        """Rows whose primary text contains ``literal`` (+ ``extra`` on ``{text}`` and ``{data_lines}``)."""
         if self.mode == "row":
             sql = "p.text IS NOT NULL AND instr(lower(p.text), ?) > 0"
             params: list[object] = [ascii_lower(literal)]
             if extra:
-                sql += " AND " + extra.format(text="p.text")
+                sql += " AND " + extra.format(text="p.text", data_lines="p.data_lines")
                 params.extend(extra_params)
             return f"EXISTS (SELECT 1 FROM search_doc p WHERE p.doc_id = d.group_id AND {sql})", params
         if self._fts_ok(literal):
             sql = "SELECT rowid FROM search_text WHERE text LIKE ?"
             params = [f"%{literal}%"]
+            data_lines = "(SELECT data_lines FROM search_doc WHERE doc_id = search_text.rowid)"
         else:
             sql = "SELECT doc_id FROM search_doc WHERE text IS NOT NULL AND instr(lower(text), ?) > 0"
             params = [ascii_lower(literal)]
+            data_lines = "data_lines"
         if extra:
-            sql += " AND " + extra.format(text="text")
+            sql += " AND " + extra.format(text="text", data_lines=data_lines)
             params.extend(extra_params)
         return f"d.group_id IN ({sql})", params
 
@@ -221,13 +245,13 @@ class Compiler:
 
     def regex_term(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
         key = id(term)
-        table = self._regex_tables.get(key)
+        table = self.regex_tables.get(key)
         if table is None:
             flags = value.flags if value.kind == "regex" else ""
             info = validate_regex(value.text, value.pos or term.pos, flags)
             self.ctx.temp_tables += 1
             table = f"rx_{self.ctx.temp_tables}"
-            self._regex_tables[key] = table
+            self.regex_tables[key] = table
             literal = info.literal if len(info.literal) >= 3 else ""
             if not literal:
                 self.ctx.warn("정규식에 3자 이상 고정 문자열이 없어 전체 본문을 훑습니다(느릴 수 있음)")
@@ -245,7 +269,7 @@ class Compiler:
         if self.ctx.options.whole_word and name == "kw":
             name = "word"
         if name == "re" or value.kind == "regex":
-            if self.mode == "row":
+            if self.mode == "row" and id(term) not in self.regex_tables:
                 raise QueryError("정규식은 행 검사 모드에서 쓸 수 없습니다")  # callers never compile regexes in row mode
             return self.regex_term(term, value, negated)
         if name == "near":
@@ -264,6 +288,7 @@ class Compiler:
             self.warn_letter_case(left + right)
             if not negated and self.mode == "set":
                 self.ctx.text_terms.extend([("near", left), ("near", right)])
+                self.ctx.near_terms.append((left, right, distance))
             self.add_driver(left, negated, top)
             extra = "sx_near({text}, ?, ?, ?, ?)"
             params: list[object] = [left, right, distance, int(self.ctx.options.case_sensitive)]
@@ -308,6 +333,10 @@ class Compiler:
     def term(self, term: Term, negated: bool, top: bool) -> tuple[str, list[object]]:
         name = term.field
         value = term.value
+        if name in {"kw", "word", "re", "near"} or name.startswith("data."):
+            self.ctx.searches_text = True
+            if self.mode == "reach":
+                return ("0" if negated else "1"), []
         if name in {"kw", "word", "re", "near"}:
             return self.text_term(term, value, negated, top)
         if name.startswith("data."):
@@ -317,7 +346,7 @@ class Compiler:
         handler = getattr(self, "field_" + name, None)
         if handler is None:
             raise QueryError(f"알 수 없는 필드입니다: {name}", term.pos)
-        if name in {"time", "around"}:
+        if name in {"time", "around", "in"}:
             return handler(term, value, negated, top)
         return handler(term, value, negated)
 
@@ -336,7 +365,7 @@ class Compiler:
             self.warn_letter_case(literal)
             if len(items) == 1:
                 self.add_driver(literal, negated, top)
-            sql, sql_params = self.text_check(literal, "sx_data({text}, ?, ?, ?)", (data_name, wanted, 1 if prefix else 0))
+            sql, sql_params = self.text_check(literal, "sx_data({text}, {data_lines}, ?, ?, ?)", (data_name, wanted, 1 if prefix else 0))
             parts.append(sql)
             params.extend(sql_params)
         return " OR ".join(parts), params
@@ -350,6 +379,11 @@ class Compiler:
             high = resolve_time(value.text, value.pos, end=True, tz=self.ctx.tz, ref_ms=self.ctx.ref_ms)
         else:
             raise QueryError("time: 값은 [시작 .. 끝] 또는 날짜여야 합니다", value.pos or term.pos)
+        low_text, high_text = (value.low, value.high) if value.kind == "range" else (value.text, value.text)
+        low_split, high_split = splits_millisecond(low_text, end=False), splits_millisecond(high_text, end=True)
+        if low_split or high_split:
+            self.ctx.submillisecond = True
+            self.ctx.warn("색인은 밀리초 단위입니다. 밀리초 미만 경계의 결과는 원본 시각으로 확인하세요.")
         if low is not None and high is not None:
             if low > high:
                 raise QueryError("시간 범위의 시작이 끝보다 늦습니다", value.pos or term.pos)
@@ -359,12 +393,13 @@ class Compiler:
             self.ctx.time_range = (low, high)
         clauses = ["d.ts IS NOT NULL"]
         params: list[object] = []
+        # WHY: an evidence record in a millisecond the bound splits can lie on either side: a search keeps it, and so does its exclusion.
         if low is not None:
             clauses.append("d.ts >= ?")
-            params.append(low)
+            params.append(low + (negated and low_split))
         if high is not None:
             clauses.append("d.ts <= ?")
-            params.append(high)
+            params.append(high - (negated and high_split))
         return self._with_wall_clocks(" AND ".join(clauses), params, [low, high], negated)
 
     def _with_wall_clocks(
@@ -380,7 +415,7 @@ class Compiler:
         if self.mode == "set":
             self.ctx.undecided_windows.extend(window for window in asked if window not in self.ctx.undecided_windows)
         # WHY: NOT turns the clause around, and an undecided timestamp belongs to neither side.
-        walls, wall_params = inside_sql("d.ts_wall", asked, undecided=negated)
+        walls, wall_params = inside_sql("d.ts_wall", asked, undecided=negated != self.undecided)
         return f"(({instants}) OR {walls})", [*params, *wall_params]
 
     def field_around(self, term: Term, value: Value, negated: bool, top: bool) -> tuple[str, list[object]]:
@@ -455,7 +490,7 @@ class Compiler:
             params.extend([family, label, f"%,{like_escape(label)},%"])
         return " OR ".join(f"({clause})" for clause in clauses), params
 
-    def field_in(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+    def field_in(self, term: Term, value: Value, negated: bool, top: bool) -> tuple[str, list[object]]:
         names: list[str] = []
         for item in _items(value):
             name = fold(_scalar(item, "in"))
@@ -463,6 +498,9 @@ class Compiler:
             if name not in DOMAINS and name not in COLLECTIONS:
                 raise QueryError(f"알 수 없는 도메인입니다: {name}", item.pos or term.pos)
             names.append(name)
+        if top and not negated and not {"artifacts", "analysis"}.intersection(names):
+            domains = {"files": "filesystem", "docs": "media", "indicators": "incident"}
+            self.ctx.text_domains.update(domains.get(name, name) for name in names)
         marks = ", ".join("?" for _ in names)
         return f"d.domain IN ({marks}) OR d.collection IN ({marks})", [*names, *names]
 
@@ -615,35 +653,44 @@ class Compiler:
             parts.append(sql)
         return " OR ".join(parts), []
 
-    def _path_patterns(self, raw: str) -> list[str]:
-        """The folded path without its drive letter (evidence paths start at the volume root), then as typed when it had one."""
+    def _path_patterns(self, raw: str, *, under: bool) -> tuple[str, str]:
+        """The volume-relative pattern and the optional drive that constrains absolute paths."""
         text = path_key(nfc(raw))
-        if len(text) >= 2 and text[1] == ":" and text[0].isalpha():
-            return [text[2:], text]
-        return [text]
+        if text.startswith(WINDOWS_PREFIXES) and re.match(r"[a-z]:($|/)", text[4:]):
+            text = text[4:]
+        if under:
+            text = text.replace("*", "").replace("?", "")
+        drive = text[:2] if len(text) >= 2 and text[1] == ":" and text[0].isalpha() else ""
+        root = text[len(drive):]
+        if under:
+            root = root if root.startswith("/") else "/" + root
+            root = root.rstrip("/") + "/*"
+        elif "*" not in root and "?" not in root:
+            root = root + "*" if drive else "*" + root + "*"
+        return drive, glob_escape(root)
 
     def field_path(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
         clauses: list[str] = []
         params: list[object] = []
         for item in _items(value):
-            for pattern in self._path_patterns(_scalar(item, "path")):
-                if "*" not in pattern and "?" not in pattern:
-                    pattern = f"*{pattern}*"
+            drive, pattern = self._path_patterns(_scalar(item, term.field), under=term.field == "under")
+            if not drive:
                 clauses.append("d.path_fold GLOB ? OR d.path2_fold GLOB ?")
-                params.extend([glob_escape(pattern)] * 2)
+                params.extend([pattern] * 2)
+                continue
+            relative = "/" + pattern if pattern.startswith(("*", "?")) else pattern
+            prefixes = ",".join("?" for _ in WINDOWS_PREFIXES)
+            clauses.append(
+                f"(d.path_fold GLOB ? AND (substr(d.path_fold,1,4) NOT IN ({prefixes}) "
+                "OR substr(d.path_fold,5,3) NOT GLOB '[a-z]:/')) OR d.path2_fold GLOB ?"
+            )
+            params.extend([relative, *WINDOWS_PREFIXES, relative])
+            for prefix in ("", *WINDOWS_PREFIXES):
+                clauses.append("d.path_fold GLOB ?")
+                params.append(prefix.replace("?", "[?]") + drive + pattern)
         return " OR ".join(clauses), params
 
-    def field_under(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
-        clauses: list[str] = []
-        params: list[object] = []
-        for item in _items(value):
-            root, *typed = self._path_patterns(_scalar(item, "under").replace("*", "").replace("?", ""))
-            if not root.startswith("/"):
-                root = "/" + root
-            for prefix in (root, *typed):
-                clauses.append("d.path_fold GLOB ? OR d.path2_fold GLOB ?")
-                params.extend([glob_escape(prefix.rstrip("/") + "/") + "*"] * 2)
-        return " OR ".join(clauses), params
+    field_under = field_path
 
     def field_ext(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
         names = [fold(_scalar(item, "ext")).lstrip(".") for item in _items(value)]

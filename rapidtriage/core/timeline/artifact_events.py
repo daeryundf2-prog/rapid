@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import sqlite3
 from collections.abc import Iterator, Mapping
+from contextlib import closing
 from pathlib import Path
 
 from ..artifact_profiles import iter_payload_records, payload_record_count
@@ -24,7 +28,7 @@ from .field_map import (
 from .file_events import ListedMftRecords
 from .inventory import MAX_SUMMARY_LENGTH, InventoryKeyTimes
 from .stats import TimelineStats
-from .times import DATE_ONLY_NOTE, normalize_event_time
+from .times import DATE_ONLY_NOTE, _instant_key, normalize_event_time
 from .timezones import detect_evidence_timezone
 
 _RECYCLE_BODY_TEXTS = {
@@ -38,6 +42,7 @@ _RECYCLE_BODY_TEXTS = {
     "unconfirmed": "대응 $R 파일을 복구했지만 원래 내용인지 확인하지 못함",
     "incomplete-copy": "대응 $R 파일을 이미지에서 끝까지 꺼내지 못함(사본이 불완전함)",
     "unreadable": "대응 $R 파일을 읽지 못함",
+    "unlisted": "휴지통 폴더의 목록을 끝까지 읽지 못해 대응 본문이 있는지 알 수 없음",
     "ambiguous": "이름이 같은 $I나 $R가 여럿이라 어느 파일의 본문인지 알 수 없음",
 }
 
@@ -63,6 +68,62 @@ def iter_artifact_events(
     *,
     stats: TimelineStats | None = None,
     mft_records: ListedMftRecords | None = None,
+) -> Iterator[dict[str, object]]:
+    if payload.get("kind") == "browser" and (
+        not (types := _payload_artifact_types(payload)) or (
+            "browser-visit" in types and not types.isdisjoint({"browser-history", "browser-search"})
+        )
+    ):
+        # WHY: a history artifact may precede or follow its visits. Only the lookup keys are kept, on disk, not a second
+        # in-memory copy of a potentially JSONL-backed browser history.
+        with closing(sqlite3.connect("")) as visits:
+            visits.execute("CREATE TABLE visit (k BLOB PRIMARY KEY, source TEXT) WITHOUT ROWID")
+            for index, row in enumerate(iter_payload_records(payload, payload_path=input_path)):
+                if index % STAGE_CHECK_EVENTS == 0 and stage_tick("브라우저 방문 대조 중", index, payload_record_count(payload)):
+                    return
+                if row.get("artifact_type") != "browser-visit":
+                    continue
+                details = row.get("details")
+                if not isinstance(details, Mapping):
+                    continue
+                table, row_id = details.get("source_table"), details.get("source_row_id")
+                if table not in _VISIT_TABLES.values() or row_id is None or details.get("url_id") is None or not details.get("timestamp"):
+                    continue
+                key = _visit_key(row.get("path"), table, details["url_id"], details["timestamp"])
+                visits.execute(
+                    "INSERT INTO visit VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET source=NULL WHERE source != excluded.source",
+                    (key, f"{table}:{row_id}"),
+                )
+            yield from _artifact_events(payload, input_path, stats, mft_records, visits)
+    else:
+        yield from _artifact_events(payload, input_path, stats, mft_records, None)
+
+
+_VISIT_TABLES = {"urls": "visits", "moz_places": "moz_historyvisits", "keyword_search_terms": "visits"}
+
+
+def _visit_key(path: object, table: object, url_id: object, timestamp: object) -> bytes:
+    return json.dumps((path, table, url_id, _instant_key(timestamp))).encode("ascii")
+
+
+def _content_identity(details: Mapping[str, object], record_identity: str, row_index: int) -> str:
+    """Identity of a message or download that does not name its database row.
+
+    WHY: record format: a target path, an address or a position in the output repeats among distinct records of one second,
+    so it counts together with everything else the record says. Two inputs that hold one record still give one event."""
+    for key in _OWN_NUMBER_FIELDS:
+        if details.get(key) not in (None, ""):
+            return json.dumps((key, details.get("source_table"), details[key], details.get("message_id")), default=str)
+    content = hashlib.blake2b(json.dumps(details, sort_keys=True, default=str).encode("ascii"), digest_size=16).hexdigest()
+    return f"{record_identity or f'row={row_index}'}|{content}"
+
+
+_OWN_NUMBER_FIELDS = ("record_id", "rowid", "entry_offset", "cell_offset")
+
+
+def _artifact_events(
+    payload: Mapping[str, object], input_path: Path, stats: TimelineStats | None,
+    mft_records: ListedMftRecords | None, visits: sqlite3.Connection | None,
 ) -> Iterator[dict[str, object]]:
     inventory = InventoryKeyTimes()
     kind = str(payload.get("kind", ""))
@@ -107,7 +168,25 @@ def iter_artifact_events(
                 continue
             context = compact_event_context(detail_event["context"], event_path=artifact_path)
             record_identity = "" if artifact_type in ROW_RECORD_TYPES else _record_identity(details)
-            identity = detail_event.get("identity") or record_identity or f"row={row_index}"
+            fallback = f"row={input_path}:{row_index}"
+            identity = detail_event.get("identity") or record_identity or fallback
+            table, row_id = details.get("source_table"), details.get("source_row_id")
+            is_message = artifact_type.endswith("-message")
+            if row_id not in (None, "") and (is_message or artifact_type in {"browser-download", "browser-bookmark"}):
+                identity = json.dumps((artifact_type, table, row_id))
+            elif is_message or artifact_type == "browser-download":
+                identity = _content_identity(details, record_identity, row_index)
+            elif artifact_type == "browser-visit" and row_id is not None and table in _VISIT_TABLES.values():
+                identity = f"visit={table}:{row_id}"
+            elif visits is not None and isinstance(table, str) and table in _VISIT_TABLES:
+                url_id = row_id if artifact_type == "browser-history" else None
+                if artifact_type == "browser-search" and details.get("timestamp_kind") == "search-url-last-visited":
+                    url_id = details.get("url_id")
+                if url_id is not None:
+                    key = _visit_key(artifact_path, _VISIT_TABLES[table], url_id, timestamp)
+                    match = visits.execute("SELECT source FROM visit WHERE k=?", (key,)).fetchone()
+                    if match and match[0] is not None:
+                        identity = f"visit={match[0]}"
             element_identity = str(detail_event.get("element_identity") or "")
             event_details: dict[str, object] = {
                 "kind": kind,
@@ -126,7 +205,7 @@ def iter_artifact_events(
                 event_details["source_timezone"] = source_timezone
             if timezone in LOCAL_TIMEZONE_LABELS and not declared_timezone:
                 event_details["timezone_declared"] = False
-            elif timezone not in LOCAL_TIMEZONE_LABELS:
+            elif not date_only and timezone not in LOCAL_TIMEZONE_LABELS:
                 # Exact UTC instant as decimal 100 ns ticks (a string: JSON
                 # readers that use doubles would round an 18-digit integer).
                 ticks = event_timestamp_utc_ticks(timestamp)[0]
@@ -139,7 +218,7 @@ def iter_artifact_events(
                 "source": "artifacts",
                 "event_type": event_type,
                 "path": artifact_path,
-                "summary": _short(build_artifact_summary(artifact_type, artifact_path, context), MAX_SUMMARY_LENGTH)
+                "summary": _short(build_artifact_summary(artifact_type, artifact_path, context, timestamp_kind=detail_event["timestamp_kind"]), MAX_SUMMARY_LENGTH)
                 + (DATE_ONLY_NOTE if date_only else ""),
                 "details": event_details,
                 "record_key": listed[0] if listed else f"{artifact_path}|{identity}|{element_identity}",
@@ -225,7 +304,7 @@ def field_label(name: str, value: object) -> str:
     return f"{name}={value}" if value not in (None, "") else ""
 
 
-def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapping[str, object]) -> str:
+def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapping[str, object], *, timestamp_kind: object = "sent") -> str:
     if artifact_type == "macos-knowledgec-event":
         return " ".join(str(item) for item in ("KnowledgeC", context.get("stream"), context.get("bundle_id")) if item)
     if artifact_type == "macos-unified-log-event":
@@ -235,7 +314,8 @@ def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapp
     if artifact_type in {"email-message", "cloud-mail"}:
         people = " → ".join(str(item) for item in (context.get("from"), context.get("to")) if item)
         copy = " (Windows 검색 색인 사본)" if context.get("recovery_method") == "search-index" else ""
-        return f"메일 발송: {' · '.join(item for item in (str(context.get('subject') or '(제목 없음)'), people) if item)}{copy}"
+        action = {"sent": "메일 발송", "received": "메일 수신", "delivered": "메일 배달", "mailbox-item-created": "사서함 항목 생성"}.get(str(timestamp_kind), "메일")
+        return f"{action}: {' · '.join(item for item in (str(context.get('subject') or '(제목 없음)'), people) if item)}{copy}"
     if artifact_type == "cloud-sync-event" and context.get("operation_label"):
         what = context.get("item_path") or context.get("account") or ""
         return f"{context.get('client_label') or '클라우드 동기화'} {context['operation_label']}: {what}".rstrip(": ")
@@ -247,6 +327,8 @@ def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapp
         label = "EventLog detection" if artifact_type == "eventlog-detection" else "EventLog event"
         if context.get("recovery_candidate"):
             label = f"EventLog recovery candidate ({context.get('record_state')}, not a live record)"
+        elif context.get("record_state") == "chunk-activity-unknown":
+            label += " (live state unknown: damaged file header)"
         bits = [
             field_label("id", context.get("event_id")),
             str(context.get("event_category") or ""),

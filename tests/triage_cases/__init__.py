@@ -43,6 +43,7 @@ class Case(TypedDict, total=False):
     flagged: list[int]
     params: dict[str, Any]
     incident: tuple[str | None, str | None]
+    acquisition_time: str
 
 
 def row_refs(rows: list[Mapping[str, Any]]) -> list[tuple[str, int]]:
@@ -94,7 +95,13 @@ def run_case(case: Mapping[str, Any], rule_id: str, *, base: Path | None = None)
         incident = case.get("incident") or (None, None)
         out = root / "out"
         summary = run_triage_flags(
-            TriageInputs(output_dir=root, artifact_payloads=artifact_paths, files_path=files_path, analyses=analysis_inputs),
+            TriageInputs(
+                output_dir=root,
+                artifact_payloads=artifact_paths,
+                files_path=files_path,
+                analyses=analysis_inputs,
+                acquisition_time=case.get("acquisition_time"),
+            ),
             out,
             source_label="test",
             params={rule_id: dict(case["params"])} if case.get("params") else None,

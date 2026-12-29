@@ -1,378 +1,461 @@
-"""Every row of one evidence file gives the time the evidence gives, whatever the time zone of the PC.
-
-A FAT volume stores a wall clock without a zone and the extracted copy holds it as read in the zone of this PC;
-exFAT stores the offset, NTFS stores UTC, and the copy of a folder has only the time of the copy."""
+"""The console's lists and the 특이사항 rules use the file times of the evidence, never the time of the working copy."""
 
 from __future__ import annotations
 
-import datetime as dt
-import io
 import json
 import os
-import struct
-import tempfile
-import unittest
+import sqlite3
+import time
 import zipfile
-import zlib
-from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import patch
 
-from rapidtriage.core.artifacts import run_artifact_collection
-from rapidtriage.core.derived import engine as derived_engine
-from rapidtriage.core.disk_image import extract_raw_image_to_directory
-from rapidtriage.core.e01_extract_engine import load_extract_extension
-from rapidtriage.core.e01_native import reference_engine_problem
-from rapidtriage.core.e01_native.fat_volume import FatTime
-from rapidtriage.core.evidence_display import EvidenceDisplay
-from rapidtriage.core.evidence_zone import field_time_zone
-from rapidtriage.core.files import run_files_scan
-from rapidtriage.core.files.recorded_times import file_modified, folder_modified
-from rapidtriage.core.input_root import InputRoot
-from rapidtriage.core.report_items import ReportItem, _fill_record
-from rapidtriage.core.review_carryover.rows import _Rows
-from rapidtriage.core.run import run_triage_mode
-from rapidtriage.core.timeline import run_timeline
-from rapidtriage.core.timeline.stats import TimelineStats
-from rapidtriage.core.timeline.times import normalize_event_time
-from tests import ntfs_volume_gen as ntfs
-from tests.fat_volume_gen import STAMP, ExfatBuilder, FatBuilder, dos
-from tests.triage_cases import run_case
-from tests.triage_cases.archives import archive, usb_device
-from tests.triage_cases.media import camera
+import pytest
+from fastapi.testclient import TestClient
+from openpyxl import load_workbook
 
-SKIPPED_GROUPS = (
-    "os-account", "execution", "eventlog", "filesystem", "web", "messaging", "cloud", "media-docs", "remote-system", "memory",
-    "mobile", "cross-platform",
+from rapidtriage.api.app import create_app
+from rapidtriage.api.app.artifact_sort import build_sort_index, times_for_sort
+from rapidtriage.api.app.evidence_times import EvidenceFileTimes
+from rapidtriage.api.app.runops.artifact_export import (
+    COPY_TIME_TEXT,
+    EVIDENCE_TIME_TEXT,
+    _with_file_times,
+    build_run_artifact_export,
 )
-CREATED = dt.datetime(2024, 9, 1, 8, 0)
-HOSTS = b"127.0.0.1 blocked.example\n"
-KINDS = {
-    "generic-documents": "archive-file-inventory",
-    "media-image": "media-image",
-    "windows-filesystem": "file-signature-mismatch",
-}
+from rapidtriage.artifacts.generic.constants import ARCHIVE_SUFFIXES
+from rapidtriage.artifacts.media.constants import IMAGE_EXTENSIONS, PSD_EXTENSIONS
+from rapidtriage.core.case_db import CaseDatabase
+from rapidtriage.core.case_db.helpers import normalize_path_for_db
+from rapidtriage.core.case_db.run_locator import canonical_run_case
+from rapidtriage.core.file_times import TimesByPath, timestamp_is_of_file
+from rapidtriage.core.jobs import RunJobStore
+from rapidtriage.core.run import run_triage_mode
+from rapidtriage.core.triage_rules import engine
+from rapidtriage.core.triage_rules.stage import limit_messages
+from tests.test_audit_rule_conclusions import run_rows
+from tests.test_console_api_review import TOKEN
+from tests.triage_cases.archives import archive
+from tests.triage_cases.lnk import shortcut
+from tests.triage_cases.media import camera
+from tests.triage_cases.usb import INCIDENT, KEYBOARD_GUID, pnp
+
+COPIED = "2026-12-01T00:00:00+00:00"
+KEY = "details.source_file_mtime"
 
 
-def zipped() -> bytes:
-    data = io.BytesIO()
-    with zipfile.ZipFile(data, "w") as archive:
-        archive.writestr(zipfile.ZipInfo("memo.txt", (2020, 1, 2, 3, 4, 6)), "memo")
-    return data.getvalue()
+def test_a_list_shows_and_sorts_by_the_time_of_the_evidence_and_marks_the_rest(tmp_path: Path) -> None:
+    evidence, output = tmp_path.resolve() / "evidence", tmp_path / "out"
+    evidence.mkdir()
+    # WHY: the timestamps of the copies give the order a, b, c, d; the evidence has b newer than a, no zone for c, nothing for d.
+    for number, name in enumerate("abcd"):
+        with zipfile.ZipFile(evidence / f"{name}.zip", "w") as handle:
+            handle.writestr("note.txt", name)
+        os.utime(evidence / f"{name}.zip", (1_700_000_000 + number, 1_700_000_000 + number))
+    run_triage_mode(evidence, mode="fraud", output_dir=output)
+    store = RunJobStore()
+    run_id = store.import_completed_run(output).run_id
+    database, case_id = canonical_run_case(store.get(run_id).summary, run_id)
+    recorded = {"a.zip": "2021-05-01T00:00:00+00:00", "b.zip": "2022-05-01T00:00:00+00:00", "c.zip": "2020-05-01T09:00:00"}
+    client = TestClient(create_app(store, auth_token=TOKEN), headers={"X-RapidTriage-Token": TOKEN})
+
+    def rows(**params: object) -> list[dict]:
+        for _ in range(100):
+            answer = client.get(
+                f"/api/runs/{run_id}/artifacts",
+                params={"kind": "generic-documents", "artifact_type": "archive-file-inventory", "limit": 50, "view": "list", **params},
+            ).json()
+            page = answer["artifacts"]["generic-documents"]
+            if page.get("sort", {}).get("status") != "building":
+                return page["artifacts"]
+            time.sleep(0.05)
+        raise AssertionError("the sort never finished")
+
+    def names(found: list[dict]) -> list[str]:
+        return [Path(row["path"]).name for row in found]
+
+    assert names(rows(sort=KEY, order="asc")) == ["a.zip", "b.zip", "c.zip", "d.zip"]
+    with closing(sqlite3.connect(database)) as connection, connection:
+        for name, modified in recorded.items():
+            changed = connection.execute(
+                "UPDATE file_record SET id = id + 1000, modified_at = ? WHERE case_id = ? AND normalized_path = ?",
+                (modified, case_id, normalize_path_for_db(str(evidence / name))),
+            )
+            assert changed.rowcount == 1
+    shown = {Path(row["path"]).name: row["details"] for row in rows()}
+    for name, modified in recorded.items():
+        assert shown[name]["source_file_mtime"] == modified
+        assert shown[name]["source_file_mtime_origin"] == "evidence"
+        assert shown[name]["source_file_copy_mtime"].startswith("2023-11-14")
+    assert shown["c.zip"]["source_file_mtime_timezone"] == "local-unknown"
+    assert "source_file_mtime_timezone" not in shown["a.zip"]
+    assert shown["d.zip"]["source_file_mtime_origin"] == "acquisition-copy"
+    assert names(rows(sort=KEY, order="asc")) == ["c.zip", "a.zip", "b.zip", "d.zip"]
+    assert names(rows(sort=KEY, order="desc")) == ["d.zip", "b.zip", "a.zip", "c.zip"]
 
 
-def png() -> bytes:
-    def chunk(kind: bytes, body: bytes) -> bytes:
-        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
-
-    head = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(b"\0\xff\0\0")) + chunk(b"IEND", b"")
-
-
-FILES = {"data.zip": zipped(), "photo.png": png(), "fake.txt": zipped()}
-
-
-@contextmanager
-def pc_in_zone(hours: int) -> Iterator[None]:
-    """This PC reads a wall clock without a zone as one of UTC+``hours``."""
-
-    def unix_ns(time: FatTime) -> int:
-        minutes = 60 * hours if time.utc_offset_minutes is None else time.utc_offset_minutes
-        moment = time.local.replace(microsecond=0, tzinfo=dt.timezone(dt.timedelta(minutes=minutes)))
-        return int(moment.timestamp()) * 10**9 + time.local.microsecond * 1000
-
-    with patch.object(FatTime, "unix_ns", unix_ns):
-        yield
+def test_rules_that_compare_file_times_say_what_they_could_not_compare() -> None:
+    old = {"name": "a.txt", "last_modified": "2030-03-10T12:00:00"}
+    document = {
+        "artifact_type": "document-metadata", "path": r"C:\Users\u\a.docx",
+        "details": {"source_file_mtime": COPIED, "document_metadata": {"modified_at": "2020-01-01T00:00:00Z"}, "modified_at": "2020-01-01T00:00:00Z"},
+    }
+    kinds = {
+        "generic-documents": [archive("copy.zip", mtime=COPIED, sample_entries=[old])["row"], document],
+        "media-image": [camera(source_file_mtime=COPIED)["row"]],
+    }
+    flags, summary = run_rows(kinds)
+    compared = {"archives.entry_time_later_than_container", "media.exif_vs_fs_time", "media.exif_future_or_pre_device"}
+    assert not compared & set(flags)
+    for rule in compared:
+        assert summary["rule_limits"][rule] == {"without_evidence_file_time": 1}
+    assert "documents.modified_vs_fs" not in flags
+    assert any("증거에 기록된 파일 수정 시각이 없어" in message for message in limit_messages(summary))
 
 
-def fat_image(files: dict[str, bytes] | None = None) -> bytes:
-    volume = FatBuilder(16, 5000)
-    for name, data in (files or FILES).items():
-        placed = volume.add(volume.root, name, data)
-        date, time = dos(CREATED)
-        placed.patch(13, "<BHHH", 0, time, date, date)
-    return volume.image()
+RECORDED = "2021-05-01T00:00:00+00:00"
+COPY_EPOCH = 1_700_000_000
 
 
-def exfat_image() -> bytes:
-    volume = ExfatBuilder(200)
-    for name, data in FILES.items():
-        volume.add(volume.root, name, data, offset_minutes=-240)
-    return volume.image()
+def _run(tmp_path: Path, *, case_db: bool = True) -> Path:
+    evidence, output = tmp_path.resolve() / "evidence", tmp_path / "out"
+    evidence.mkdir()
+    for name in ("listed.zip", "bare.zip"):
+        with zipfile.ZipFile(evidence / name, "w") as handle:
+            handle.writestr("note.txt", name)
+        os.utime(evidence / name, (COPY_EPOCH, COPY_EPOCH))
+    run_triage_mode(evidence, mode="fraud", output_dir=output, case_db=case_db)
+    return output
 
 
-class EvidenceTimeCase(unittest.TestCase):
-    def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.base = Path(temporary.name).resolve()
-
-    def extract(self, image: Path, name: str) -> Path:
-        return extract_raw_image_to_directory(image, self.base / name, tool_resolver=lambda _tool: None).extract_dir
-
-    def collect(self, root: Path, input_kind: str, kind: str, *, streamed: bool = False) -> list[dict]:
-        records = self.base / "rows.jsonl" if streamed else None
-        payload = run_artifact_collection(
-            InputRoot(str(root), root, input_kind), kind=kind, use_cache=False, records_path=records,
-            check_cancel=(lambda: False) if streamed else None,
-        )
-        return payload["artifacts"]
-
-    def rows(self, root: Path, input_kind: str, *, streamed: bool = False) -> dict[str, dict[str, object]]:
-        """What the row of each file says about its modification time, by collector."""
-        found = {}
-        for kind, artifact_type in KINDS.items():
-            for row in self.collect(root, input_kind, kind, streamed=streamed):
-                if row["artifact_type"] == artifact_type and Path(row["path"]).name in FILES:
-                    times = {key: value for key, value in row["details"].items() if key.startswith("source_file_mtime")}
-                    found[f"{artifact_type}:{Path(row['path']).name}"] = times
-        return found
-
-    def listed(self, root: Path, input_kind: str) -> dict[str, tuple[object, object, object]]:
-        payload = run_files_scan(InputRoot(str(root), root, input_kind), inventory_all_files=True)
-        rows = (*payload["candidates"], *payload["inventory"])
-        return {row["name"]: (row["fs_modified_at"], row.get("fs_timezone"), row["source_file_mtime"]) for row in rows}
+def _rewrite(path: Path, change) -> None:
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    change(payload)
+    path.write_text(json.dumps(payload), encoding="utf-8")
 
 
-ROWS = {"archive-file-inventory:data.zip", "media-image:photo.png", "file-signature-mismatch:fake.txt"}
+def _list_the_evidence_time(payload: dict) -> None:
+    """The listing as the run writes it for a file whose time the image keeps."""
+    for row in payload["candidates"]:
+        if row["name"] == "listed.zip":
+            row.update(fs_modified_at=RECORDED, modified_at=RECORDED, modified_at_origin="listing")
 
 
-class RowTimeTests(EvidenceTimeCase):
-    def test_a_fat_time_is_the_recorded_wall_clock_on_every_pc(self) -> None:
-        source = self.base / "stick.raw"
-        source.write_bytes(fat_image())
-        copies = set()
-        for hours in (9, -5):
-            with self.subTest(pc=hours), pc_in_zone(hours):
-                root = self.extract(source, f"fat{hours}")
-                copies.add((root / "data.zip").stat().st_mtime)
-                rows = self.rows(root, "disk-image-derived")
-                self.assertEqual(set(rows), ROWS)
-                for times in rows.values():
-                    self.assertEqual(times, {"source_file_mtime": STAMP.isoformat(), "source_file_mtime_timezone": "local-unknown"})
-                for recorded, zone, _copy in self.listed(root, "disk-image-derived").values():
-                    self.assertEqual((recorded, zone), (STAMP.isoformat(), "local-unknown"))
-        self.assertEqual(len(copies), 2, "the copies hold the time as each PC reads it")
-
-    def test_an_exfat_time_keeps_its_offset_on_every_pc(self) -> None:
-        source = self.base / "stick.raw"
-        source.write_bytes(exfat_image())
-        for hours in (9, -5):
-            with self.subTest(pc=hours), pc_in_zone(hours):
-                root = self.extract(source, f"exfat{hours}")
-                rows = self.rows(root, "disk-image-derived")
-                self.assertEqual(set(rows), ROWS)
-                for times in rows.values():
-                    self.assertEqual(times, {"source_file_mtime": "2024-05-01T16:34:56.500000+00:00"})
-                self.assertEqual(
-                    {row[:2] for row in self.listed(root, "disk-image-derived").values()}, {("2024-05-01T16:34:56.500000+00:00", None)}
-                )
-
-    @unittest.skipUnless(load_extract_extension()[0] is not None or not reference_engine_problem(), "no NTFS engine in this environment")
-    def test_an_ntfs_time_is_that_of_the_record_also_when_the_copy_did_not_get_it(self) -> None:
-        builder = ntfs.VolumeBuilder(seed=5)
-        docs = builder.makedirs("Users", "kim", "Documents")
-        recorded = ntfs.BASE_TIME // 10_000_000 * 10_000_000
-        for name, data in FILES.items():
-            builder.entries[builder.add_file(docs, name, data)].times = (recorded,) * 4
-        source = self.base / "disk.raw"
-        ntfs.build_disk_image(source, bulk_files=2, bulk_dirs=1, builder=builder)
-        root = self.extract(source, "ntfs")
-        expected = (dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc) + dt.timedelta(microseconds=recorded // 10)).isoformat()
-        folder = root / "Users" / "kim" / "Documents"
-        for restored in (True, False):
-            if not restored:
-                for name in FILES:
-                    os.utime(folder / name)
-            with self.subTest(copy_has_the_time=restored):
-                rows = self.rows(root, "disk-image-derived")
-                self.assertEqual(set(rows), ROWS)
-                self.assertEqual([times for times in rows.values()], [{"source_file_mtime": expected}] * 3)
-                listed = self.listed(root, "disk-image-derived")
-                self.assertEqual({listed[name][0] for name in FILES}, {expected})
-
-    def folder(self) -> tuple[Path, str]:
-        root = self.base / "folder"
-        root.mkdir()
-        for name, data in FILES.items():
-            (root / name).write_bytes(data)
-            os.utime(root / name, (1_700_000_000, 1_700_000_000))
-        return root, "2023-11-14T22:13:20+00:00"
-
-    def test_the_time_of_a_copied_folder_is_named_as_that_of_the_copy(self) -> None:
-        root, copied = self.folder()
-        for input_kind, marks in (("folder", {"source_file_mtime_origin": "acquisition-copy"}), ("mounted-image", {})):
-            for streamed in (False, True):
-                with self.subTest(input_kind=input_kind, streamed=streamed):
-                    rows = self.rows(root, input_kind, streamed=streamed)
-                    self.assertEqual(set(rows), ROWS)
-                    self.assertEqual([times for times in rows.values()], [{"source_file_mtime": copied, **marks}] * 3)
-
-    def test_the_report_calls_the_time_of_the_copy_that(self) -> None:
-        root, _copied = self.folder()
-        for input_kind, label in (("folder", "분석한 사본의 수정 시각"), ("mounted-image", "파일 수정 시각")):
-            with self.subTest(input_kind=input_kind):
-                (row,) = [row for row in self.collect(root, input_kind, "generic-documents") if row["path"].endswith("data.zip")]
-                item = ReportItem(citation="", title="", place="", step="artifacts-generic-documents")
-                _fill_record(item, row, "artifacts", EvidenceDisplay("", ()), "", recorded_times=True)
-                self.assertEqual((item.time_label, item.copy_time), (label, input_kind == "folder"))
-
-    def test_a_recorded_file_without_a_time_is_said_to_have_none(self) -> None:
-        volume = FatBuilder(16, 5000)
-        volume.add(volume.root, "undated.zip", zipped()).patch(22, "<HH", 0, 0)
-        source = self.base / "stick.raw"
-        source.write_bytes(volume.image())
-        path = self.extract(source, "undated") / "undated.zip"
-        self.assertEqual(
-            file_modified(path).fields("modified_at"), {"modified_at": None, "modified_at_status": "이미지에서 확인하지 못함"}
-        )
-
-    def test_a_folder_out_of_an_image_never_has_the_time_of_the_extraction(self) -> None:
-        source = self.base / "stick.raw"
-        volume = FatBuilder(16, 5000)
-        volume.add(volume.mkdir(volume.root, "docs"), "data.zip", zipped())
-        source.write_bytes(volume.image())
-        self.assertEqual(folder_modified(self.extract(source, "stick") / "docs").text, "")
-
-    def test_new_records_beside_the_same_tree_are_read_again(self) -> None:
-        source = self.base / "stick.raw"
-        source.write_bytes(fat_image())
-        path = self.extract(source, "stick") / "data.zip"
-        self.assertEqual(file_modified(path).text, STAMP.isoformat())
-        log = path.parent.parent / "_system" / "fat_entries.jsonl"
-        rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
-        log.write_text("".join(json.dumps({**row, "modified": "2011-02-03T04:05:06.500000"}) + "\n" for row in rows), encoding="utf-8")
-        self.assertEqual(file_modified(path).text, "2011-02-03T04:05:06.500000")
+def _shown(output: Path) -> dict[str, dict]:
+    store = RunJobStore()
+    run_id = store.import_completed_run(output).run_id
+    client = TestClient(create_app(store, auth_token=TOKEN), headers={"X-RapidTriage-Token": TOKEN})
+    answer = client.get(f"/api/runs/{run_id}/artifacts", params={"kind": "generic-documents", "limit": 50, "view": "list"}).json()
+    rows = answer["artifacts"]["generic-documents"]["artifacts"]
+    return {Path(row["path"]).name: row["details"] for row in rows if row["artifact_type"] == "archive-file-inventory"}
 
 
-class ReaderTests(unittest.TestCase):
-    """What the rules and the later run of the same evidence make of a time without a zone or of a copy."""
+@pytest.mark.parametrize("imported_again", [False, True])
+def test_a_run_that_did_not_record_where_its_times_come_from_keeps_the_mark_of_the_copy(tmp_path: Path, imported_again: bool) -> None:
+    output = _run(tmp_path)
+    copied = "2023-11-14T22:13:20+00:00"
 
-    def flagged(self, rule: str, rows: list[dict], **params: object) -> list[int]:
-        return sorted(index for _kind, index in run_case({"rows": rows, "flagged": [], "params": params}, rule)[0])
+    def without_origins(payload: dict) -> None:
+        for row in payload["candidates"] + payload["inventory"]:
+            for key in [key for key in row if key.startswith(("fs_", "source_file_")) or key in ("time_origin", "modified_at_origin")]:
+                del row[key]
+            row["modified_at"] = copied
 
-    def test_a_card_time_is_compared_on_the_clock_of_the_camera(self) -> None:
-        zone = {"source_file_mtime_timezone": "local-unknown"}
-        same = camera(exif_offset_time_original="+09:00", source_file_mtime="2024-03-01T10:00:02", **zone)
-        self.assertEqual(self.flagged("media.exif_vs_fs_time", [same]), [])
-        self.assertEqual(self.flagged("media.exif_vs_fs_time", [same], max_gap_hours=1), [], "9 hours lie only between the clock and UTC")
-        later = camera(exif_datetime_original="2024:06:10 12:00:00", source_file_mtime="2024-06-01T00:00:00", **zone)
-        self.assertEqual(self.flagged("media.exif_future_or_pre_device", [later]), [0])
-
-    def test_an_archive_time_without_a_zone_is_not_said_to_precede_a_usb_connection(self) -> None:
-        for zone, expected in (({}, [0]), ({"source_file_mtime_timezone": "local-unknown"}, [])):
-            row = archive("handover.7z", fmt="7z", encrypted=1, mtime="2024-05-01T09:00:00" + ("" if zone else "+00:00"))
-            row["row"]["details"].update(zone)  # type: ignore[index]
-            with self.subTest(zone=zone):
-                self.assertEqual(self.flagged("archives.enc_archive_with_exfil", [row, usb_device("2024-05-01T11:00:00+00:00")]), expected)
-
-    def test_a_decision_of_an_earlier_version_finds_its_row(self) -> None:
-        old = {"artifact_type": "archive-file-inventory", "path": "C:/e/a.zip", "details": {"source_file_mtime": "2024-05-01T03:34:56+00:00"}}
-        new_details = (
-            {"source_file_mtime": "2024-05-01T12:34:56", "source_file_mtime_timezone": "local-unknown"},
-            {"source_file_mtime": "2024-05-01T03:34:56+00:00", "source_file_mtime_origin": "acquisition-copy"},
-        )
-        with tempfile.TemporaryDirectory() as temp:
-            run = _Rows(Path(temp), temp, "C:/e")
-            for details in new_details:
-                with self.subTest(details=details):
-                    self.assertEqual(run.identity(old), run.identity({**old, "details": details}, like=old))
-            other = {**old, "details": {**new_details[0], "entry_count": 3}}
-            self.assertNotEqual(run.identity(old), run.identity(other, like=old))
+    _rewrite(output / "rapidtriage-files.json", without_origins)
+    _rewrite(output / "rapidtriage-run-summary.json", lambda summary: summary["disclosures"].pop("time_origin"))
+    summary = json.loads((output / "rapidtriage-run-summary.json").read_text(encoding="utf-8"))
+    database, case_id = canonical_run_case(summary, "run")
+    if imported_again:
+        database.unlink()
+        CaseDatabase(database).import_run_output(summary, case_id=case_id, hash_files=False)
+    with closing(sqlite3.connect(database)) as connection, connection:
+        connection.execute("UPDATE file_record SET modified_at = ?", (copied,))
+        assert connection.execute("SELECT COUNT(*) FROM file_record WHERE modified_at = ?", (copied,)).fetchone()[0] >= 2
+    for details in _shown(output).values():
+        assert details["source_file_mtime"] == copied
+        assert details["source_file_mtime_origin"] == "acquisition-copy"
 
 
-class TimelineTimeTests(EvidenceTimeCase):
-    def hosts(self, root: Path) -> Path:
-        path = root / "Windows" / "System32" / "drivers" / "etc" / "hosts"
-        path.parent.mkdir(parents=True)
-        path.write_bytes(HOSTS)
-        os.utime(path, (1_700_000_000, 1_700_000_000))
-        return path
-
-    def events(self, root: Path, input_kind: str) -> list[tuple[str, str]]:
-        rows = self.base / "artifacts.json"
-        artifacts = self.collect(root, input_kind, "windows-system")
-        rows.write_text(json.dumps({"command": "artifacts", "kind": "windows-system", "artifacts": artifacts}), encoding="utf-8")
-        files = self.base / "files.json"
-        files.write_text(json.dumps({"command": "files", "candidates": [], "summary": {}}), encoding="utf-8")
-        payload = run_timeline(root=root, files_inputs=[files], artifacts_inputs=[rows])
-        return [(event["timestamp"], event["timezone"]) for event in payload["events"] if event["path"].endswith("hosts")]
-
-    def test_a_row_gives_an_event_with_the_time_of_the_evidence_and_none_with_that_of_a_copy(self) -> None:
-        volume = FatBuilder(16, 5000)
-        folder = volume.root
-        for name in ("Windows", "System32", "drivers", "etc"):
-            folder = volume.mkdir(folder, name)
-        volume.add(folder, "hosts", HOSTS)
-        source = self.base / "stick.raw"
-        source.write_bytes(volume.image())
-        with pc_in_zone(-5):
-            root = self.extract(source, "stick")
-        self.assertEqual(set(self.events(root, "disk-image-derived")), {(STAMP.isoformat(), "local-unknown")})
-        plain = self.base / "folder"
-        self.hosts(plain)
-        self.assertEqual(self.events(plain, "folder"), [])
-        self.assertEqual(set(self.events(plain, "mounted-image")), {("2023-11-14T22:13:20+00:00", "UTC")})
-
-    def run_events(self, evidence: Path, name: str, **options: str) -> tuple[dict, dict]:
-        output = self.base / name
-        run_triage_mode(evidence, mode="fraud", output_dir=output, case_db=False, skip_groups=SKIPPED_GROUPS, **options)
-        payload = json.loads((output / "rapidtriage-timeline.json").read_text(encoding="utf-8"))
-        kinds: dict[str, set[str]] = {}
-        for event in payload["events"]:
-            if event["source"] == "files":
-                kinds.setdefault(event["timestamp_kind"], set()).add(event["timestamp"])
-        return kinds, payload["summary"]
-
-    def test_files_copied_onto_a_stick_keep_the_day_they_were_copied(self) -> None:
-        source = self.base / "stick.raw"
-        source.write_bytes(fat_image({"plan.txt": b"plan", "note.txt": b"note"}))
-        kinds, summary = self.run_events(source, "stick-run")
-        self.assertEqual(
-            kinds, {"modified": {STAMP.isoformat()}, "created": {CREATED.isoformat()}, "accessed": {CREATED.date().isoformat() + "T00:00:00"}}
-        )
-        self.assertEqual(summary["out_of_range_excluded_count"], 0)
-
-    def test_old_files_of_a_mounted_folder_keep_their_later_times(self) -> None:
-        root = self.base / "mounted"
-        root.mkdir()
-        for name in ("plan.txt", "note.txt"):
-            (root / name).write_bytes(b"plan")
-            os.utime(root / name, (1_600_000_000, 1_417_424_400))
-        kinds, summary = self.run_events(root, "folder-run", input_kind="mounted-image")
-        self.assertEqual(kinds["modified"], {"2014-12-01T09:00:00+00:00"})
-        self.assertIn("created" if os.name == "nt" else "mft-changed", kinds)
-        self.assertEqual(summary["out_of_range_excluded_count"], 0)
-
-    def test_a_time_before_1970_is_given_as_the_file_list_gives_it(self) -> None:
-        for epoch, text in ((-11_644_473_600, "1601-01-01T00:00:00+00:00"), (-631_152_000, "1950-01-01T00:00:00+00:00"), (0, "1970-01-01T00:00:00+00:00")):
-            self.assertEqual(file_modified(self.base / "any", SimpleNamespace(st_mtime=epoch)).text, text)  # type: ignore[arg-type]
-
-    def test_the_wall_clock_of_a_file_row_is_no_utc_time(self) -> None:
-        row = {"modified_at": "2015-01-08T17:08:24", "fs_modified_at": "2015-01-08T17:08:24", "fs_timezone": "local-unknown"}
-        self.assertEqual(field_time_zone("", row, "modified_at"), "local-unknown")
-        plan = SimpleNamespace(time_keys=[["modified_at"]])
-        with patch.object(derived_engine, "read_column", lambda details, keys: next(((details[key], key) for key in keys if key in details), None)):
-            self.assertIsNone(derived_engine._row_time(row, plan))  # type: ignore[arg-type]
-            self.assertIsNotNone(derived_engine._row_time({"modified_at": "2015-01-08T17:08:24+00:00", "fs_timezone": ""}, plan))  # type: ignore[arg-type]
-
-    def test_what_is_no_date_is_still_left_out(self) -> None:
-        start = dt.datetime(2026, 12, 27, tzinfo=dt.timezone.utc)
-        stats = TimelineStats(now=start, reference_basis="run-start")
-
-        def kept(value: str, zone: str = "UTC") -> bool:
-            return normalize_event_time(value, stats=stats, event_type="t", field_path="f", timezone=zone) is not None
-
-        self.assertTrue(kept("2026-12-26T23:59:59+00:00"))
-        for value in ("1601-01-01T00:00:00+00:00", "1980-01-01T00:00:00+00:00", "2027-01-01T00:00:00+00:00", "9999-12-31T00:00:00+00:00"):
-            self.assertFalse(kept(value), value)
-        self.assertFalse(kept("2107-12-31T23:59:58", "local-unknown"))
-        summary = stats.as_dict()
-        self.assertEqual((summary["out_of_range_excluded_count"], len(summary["out_of_range_samples"])), (5, 5))
-        self.assertEqual(summary["out_of_range_reason_counts"]["after-run-start-plus-1d"], 3)
+def test_a_run_without_a_case_database_shows_the_times_of_its_own_listing(tmp_path: Path) -> None:
+    output = _run(tmp_path, case_db=False)
+    assert not list(output.glob("*.db"))
+    _rewrite(output / "rapidtriage-files.json", _list_the_evidence_time)
+    shown = _shown(output)
+    assert (shown["listed.zip"]["source_file_mtime"], shown["listed.zip"]["source_file_mtime_origin"]) == (RECORDED, "evidence")
+    assert shown["bare.zip"]["source_file_mtime_origin"] == "acquisition-copy"
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_the_rows_of_an_earlier_import_of_the_folder_are_not_shown_as_times_of_the_evidence(tmp_path: Path) -> None:
+    """A folder processed again: its files hold other rows than the first import read, and a second import read those."""
+    output = _run(tmp_path)
+    summary = json.loads((output / "rapidtriage-run-summary.json").read_text(encoding="utf-8"))
+    database, case_id = canonical_run_case(summary, "run")
+    with closing(sqlite3.connect(database)) as connection, connection:
+        connection.execute("UPDATE file_record SET modified_at = '2026-12-01T00:00:00+00:00'")
+    _rewrite(output / "rapidtriage-files.json", _list_the_evidence_time)
+    CaseDatabase(database).import_run_output(summary, case_id=case_id, hash_files=False)
+    shown = _shown(output)
+    assert shown["listed.zip"]["source_file_mtime"] == RECORDED
+    assert shown["bare.zip"]["source_file_mtime_origin"] == "acquisition-copy"
+
+
+def test_image_and_copy_at_the_same_path_have_distinct_cached_times(tmp_path: Path) -> None:
+    from PIL import Image
+
+    from rapidtriage.core.artifacts.collection import run_artifact_collection
+
+    Image.new("RGB", (1, 1)).save(tmp_path / "picture.png")
+    for kind, expected in (("mounted-image", EVIDENCE_TIME_TEXT), ("folder", COPY_TIME_TEXT)):
+        result = run_artifact_collection(tmp_path, kind="media-image", input_kind=kind)
+        (row,) = _with_file_times(result["artifacts"], lambda row: row, recorded_times=True)
+        assert row["details"]["source_file_mtime_origin"] == expected
+
+
+def test_filtered_file_retains_the_collectors_time_origin() -> None:
+    picture = _photo("/e/filtered.png")
+    copy = _photo("/copy/filtered.png")
+    copy["details"]["source_file_mtime_origin"] = "acquisition-copy"
+    for recorded, expected in ((True, EVIDENCE_TIME_TEXT), (False, COPY_TIME_TEXT)):
+        rows = _with_file_times([picture, copy], lambda row: row, recorded_times=recorded)
+        assert [row["details"]["source_file_mtime_origin"] for row in rows] == [expected, COPY_TIME_TEXT]
+
+
+def test_the_workbook_holds_the_file_times_of_the_list_and_says_where_they_come_from(tmp_path: Path) -> None:
+    output = _run(tmp_path, case_db=False)
+    _rewrite(output / "rapidtriage-files.json", _list_the_evidence_time)
+    store = RunJobStore()
+    run_id = store.import_completed_run(output).run_id
+    book = load_workbook(build_run_artifact_export(store, run_id, generated_by=None)["output"], read_only=True)
+    found = {}
+    for sheet in book:
+        _title, *table = sheet.iter_rows(values_only=True)
+        header, rows = (table[0], table[1:]) if table else ((), [])
+        if "파일 수정 출처" in header:
+            for row in rows:
+                values = dict(zip(header, row, strict=False))
+                found[Path(str(values["이 PC의 위치"])).name] = (values["파일 수정(일부는 사본 기준)"], values["파일 수정 출처"])
+    assert found["listed.zip"] == (RECORDED, EVIDENCE_TIME_TEXT)
+    assert found["bare.zip"][1] == COPY_TIME_TEXT
+
+
+def _listed(path: str, modified: str | None, **more: object) -> dict[str, object]:
+    return {
+        "path": path, "name": path.replace("\\", "/").rsplit("/", 1)[-1], "fs_modified_at": modified, "time_origin": "acquisition-copy",
+        "modified_at_origin": "listing" if modified else "acquisition-copy", **more,
+    }
+
+
+def _photo(path: str) -> dict[str, object]:
+    row = camera("x.jpg")["row"]
+    row["path"] = path
+    row["details"].update(source_path=path, source_file_mtime=COPIED)
+    return row
+
+
+OLD_ENTRY = {"name": "a.txt", "last_modified": "2030-03-10T12:00:00"}
+PHOTO_RULE, ARCHIVE_RULE = "media.exif_vs_fs_time", "archives.entry_time_later_than_container"
+
+
+def test_every_type_a_collector_reads_is_compared() -> None:
+    pictures = [_photo(f"/e/a{suffix}") for suffix in sorted(IMAGE_EXTENSIONS | PSD_EXTENSIONS)]
+    archives = [archive(f"a{suffix}", sample_entries=[OLD_ENTRY])["row"] for suffix in sorted(ARCHIVE_SUFFIXES)]
+    files = [_listed(str(row["path"]), "2020-01-01T00:00:00Z") for row in pictures + archives]
+    flags, summary = run_rows({"media-image": pictures, "generic-documents": archives}, files={"candidates": files})
+    assert len(flags[PHOTO_RULE]) == len(pictures)
+    assert len(flags[ARCHIVE_RULE]) == len(archives)
+    assert not summary["rule_limits"]
+
+
+def test_a_listing_that_does_not_say_is_not_blamed_on_the_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = {"media-image": [_photo("/e/z.jpg")]}
+    first, wanted = _listed("/e/q.jpg", "2020-01-01T00:00:00Z"), _listed("/e/z.jpg", "2020-01-01T00:00:00Z")
+
+    def said(files: dict[str, object]) -> str:
+        flags, summary = run_rows(rows, files=files)
+        assert PHOTO_RULE not in flags
+        [message] = limit_messages(summary)
+        assert PHOTO_RULE not in message and "촬영 시각 ≠ 파일 시각 1건" in message
+        return message
+
+    assert said({"candidates": [first, _listed("/e/z.jpg", None)]}).startswith("증거에 기록된 파일 수정 시각이 없어")
+    assert said({"candidates": [first], "summary": {"raw_candidate_count": 3, "candidate_count": 1}}).startswith("파일 목록에 없는 파일이라")
+    assert said({"candidates": [{"path": "/e/z.jpg", "name": "z.jpg", "modified_at": COPIED}]}).startswith("이전 버전의 파일 목록이")
+    monkeypatch.setattr(engine, "FILES_CONTEXT_MAX_ROWS", 1)
+    assert said({"candidates": [first, wanted]}).startswith("파일 목록을 행 수 상한까지만 읽어")
+
+
+def test_names_that_differ_only_in_case_keep_their_own_times() -> None:
+    same_day = "2024-03-01T01:00:00Z"
+    rows = [_photo("/e/A.jpg"), _photo("/e/a.jpg"), _photo("/e/B.JPG"), _photo("/E/lone.jpg")]
+    files = [
+        _listed("/e/A.jpg", same_day), _listed("/e/a.jpg", "2020-01-01T00:00:00Z"), _listed("/e/B.JPG", None),
+        _listed("/e/b.jpg", "2020-01-01T00:00:00Z"), _listed("/e/LONE.jpg", "2020-01-01T00:00:00Z"),
+    ]
+    flags, summary = run_rows({"media-image": rows}, files={"candidates": files})
+    assert [flag["index"] for flag in flags[PHOTO_RULE]] == [1, 3]
+    assert summary["rule_limits"][PHOTO_RULE] == {"without_evidence_file_time": 1}
+
+
+def test_a_shortcut_on_a_medium_without_a_zone_is_compared_with_every_zone_in_mind() -> None:
+    """09:00 on a clock nine hours behind UTC is 18:00 UTC, after the target was made; two days earlier is before it anywhere."""
+    path = r"C:\Users\user1\Desktop\a.lnk"
+
+    def judged(files: list[dict[str, object]]) -> tuple[bool, dict[str, object]]:
+        row = shortcut(r"C:\Users\user1\Documents\a.docx")["row"]
+        row["path"] = path
+        row["details"].pop("modified_at", None)
+        row["details"].update(source_path=path, target_created_at="2024-05-01T12:00:00Z")
+        flags, summary = run_rows({"recent-files": [row]}, files={"candidates": files})
+        return "lnk.timestamp_anomaly" in flags, summary["rule_limits"].get("lnk.timestamp_anomaly", {})
+
+    assert judged([_listed(path, "2024-05-01T09:00:00", fs_timezone="local-unknown")]) == (False, {})
+    assert judged([_listed(path, "2024-04-29T09:00:00", fs_timezone="local-unknown")]) == (True, {})
+    assert judged([_listed(path, None)]) == (False, {"without_evidence_file_time": 1})
+
+
+def test_the_time_of_a_log_file_is_no_time_of_a_keyboard() -> None:
+    row = pnp("HID Keyboard Device", "Keyboard", KEYBOARD_GUID, "2024-05-01T10:00:00Z")["row"]
+    for key in ("first_install_date", "install_date", "first_install_at", "install_at"):
+        row["details"].pop(key, None)
+    window = dict(zip(("incident_start", "incident_end"), INCIDENT, strict=True))
+
+    def judged(source: str) -> tuple[bool, dict[str, object]]:
+        row["details"].update(timestamp="2024-05-01T10:00:00Z", timestamp_source=source)
+        flags, summary = run_rows({"windows-execution": [row]}, **window)
+        return "usb.non_storage_hid" in flags, summary["rule_limits"].get("usb.non_storage_hid", {})
+
+    assert judged("section_start") == (True, {})
+    assert judged("setupapi_log_modified_at") == (False, {"without_evidence_file_time": 1})
+
+
+HISTORY = "Users/kim/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt"
+
+
+@pytest.fixture(scope="module")
+def history_run(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A run over a history file and a hosts file; the image keeps the time of the first alone."""
+    base = tmp_path_factory.mktemp("history").resolve()
+    for name, text in ((HISTORY, "whoami\nInvoke-Expression (x)\n"), ("Windows/System32/drivers/etc/hosts", "10.0.0.1 a.example\n")):
+        path = base / "evidence" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        os.utime(path, (COPY_EPOCH, COPY_EPOCH))
+    run_triage_mode(base / "evidence", mode="hacking", output_dir=base / "out", case_db=False)
+
+    def listed(payload: dict) -> None:
+        for row in payload["candidates"] + payload["inventory"]:
+            if row["name"] == "ConsoleHost_history.txt":
+                row.update(fs_modified_at=RECORDED, modified_at=RECORDED, modified_at_origin="listing")
+
+    _rewrite(base / "out/rapidtriage-files.json", listed)
+    return base / "out"
+
+
+def _client(output: Path) -> tuple[TestClient, str]:
+    store = RunJobStore()
+    run_id = store.import_completed_run(output).run_id
+    return TestClient(create_app(store, auth_token=TOKEN), headers={"X-RapidTriage-Token": TOKEN}), run_id
+
+
+def _found(client: TestClient, run_id: str, **params: object) -> list[dict]:
+    for _ in range(100):
+        response = client.get(f"/api/runs/{run_id}/artifacts", params={"limit": 50, "view": "list", **params})
+        assert response.status_code == 200, response.text
+        answer = response.json()
+        pages = [*answer["artifacts"].values(), answer.get("cross_kind") or {}]
+        if not any((page.get("sort") or {}).get("status") == "building" for page in pages):
+            return [row for page in answer["artifacts"].values() for row in page["artifacts"]]
+        time.sleep(0.05)
+    raise AssertionError("the sort never finished")
+
+
+KINDS = ["windows-execution", "windows-system"]
+
+
+# WHY: one kind, several kinds by record, and several kinds by time are three paths that give the rows of the evidence.
+@pytest.mark.parametrize("asked", [{"kind": KINDS[:1]}, {"kind": KINDS}, {"kind": KINDS, "sort": "timestamp"}, {"kind": KINDS[:1], "sort": "timestamp"}])
+def test_the_time_of_a_history_file_is_shown_filtered_and_sorted_as_the_evidence_has_it(history_run: Path, asked: dict) -> None:
+    client, run_id = _client(history_run)
+    types = {"artifact_type": ["powershell-history-command", "hosts-file"]}
+    rows = {row["artifact_type"]: row["details"] for row in _found(client, run_id, **types, **asked)}
+    history = rows["powershell-history-command"]
+    assert (history["timestamp"], history["timestamp_origin"]) == (RECORDED, "evidence")
+    assert history["source_file_copy_mtime"].startswith("2023-11-14")
+    if len(asked["kind"]) > 1:
+        assert rows["hosts-file"]["timestamp"].startswith("2023-11-14") and rows["hosts-file"]["timestamp_origin"] == "acquisition-copy"
+
+    def names(**filters: object) -> set[str]:
+        return {row["artifact_type"] for row in _found(client, run_id, **types, **asked, **filters)}
+
+    assert names(**{"from": "2021-04-30T00:00:00Z", "to": "2021-05-02T00:00:00Z"}) == names(q="2021-05-01") == {"powershell-history-command"}
+    assert "powershell-history-command" not in names(**{"from": "2023-11-01T00:00:00Z", "to": "2023-11-30T00:00:00Z"}) | names(q="2023-11-14")
+    assert names(q="evidence whoami timestamp_origin") == set()
+
+
+def test_the_order_of_a_kind_follows_the_times_it_shows(tmp_path: Path) -> None:
+    records = tmp_path / "rows.jsonl"
+    rows = [{"path": name, "details": {"timestamp": at, "timestamp_source": "qmgr_file_modified_at"}} for name, at in (("/e/a", "2024-01-01"), ("/e/b", "2023-01-01"))]
+    records.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    listing = tmp_path / "files.json"
+    listing.write_text(json.dumps({"candidates": [{"path": "/e/a", "fs_modified_at": "2021-01-01T00:00:00Z"}]}), encoding="utf-8")
+    times = EvidenceFileTimes({"outputs": {"files": str(listing)}, "run_output_dir": str(tmp_path)}, "run", listing)
+    assert times_for_sort(times, "timestamp", {"summary": {"artifact_count": 2}}) is times
+    assert list(build_sort_index(records, "timestamp", None).order("asc")) == [1, 0]
+    assert list(build_sort_index(records, "timestamp", None, file_times=times).order("asc")) == [0, 1]
+
+
+@pytest.mark.parametrize(
+    ("details", "expected"),
+    [
+        ({"timestamp_source": "webcache_file_modified_at"}, True),
+        ({"timestamp_source": "etl_file_modified_at"}, True),
+        ({"timestamp_source": "target_modified_at"}, False),
+        ({"timestamp_source": "setupapi_context_timestamp"}, False),
+        ({"timestamp_source": "export_file_modified_at", "archive_entry_modified_at": "2024-01-01T00:00:00"}, False),
+        ({"timestamp_label": "modified", "modified_at": COPIED}, True),
+        ({"timestamp_label": "last_written", "modified_at": COPIED}, False),
+    ],
+)
+def test_the_rows_whose_timestamp_is_the_time_of_their_file(details: dict[str, object], expected: bool) -> None:
+    assert timestamp_is_of_file({"timestamp": COPIED, **details}) is expected
+
+
+def test_a_name_that_holds_two_colons_is_no_member_of_another_file() -> None:
+    times: TimesByPath[str] = TimesByPath()
+    times.add("/e/p.jpg", "2020-01-01")
+    times.add("/e/p.jpg::2.jpg", None)
+    assert [times.of_row(path) for path in ("/e/p.jpg::2.jpg", "/e/p.jpg::a.png", "/e/p.jpg")] == [None, "2020-01-01", "2020-01-01"]
+
+
+def test_a_document_without_a_time_in_the_evidence_is_counted_as_not_compared() -> None:
+    path = r"C:\Users\u\a.docx"
+    row = {"artifact_type": "document-metadata", "path": path, "details": {"source_path": path, "modified_at": "2020-01-01T00:00:00Z"}}
+    _flags, summary = run_rows({"generic-documents": [row]}, files={"candidates": [_listed(path, None)]})
+    assert summary["rule_limits"]["documents.modified_vs_fs"] == {"without_evidence_file_time": 1}
+
+
+def test_a_powershell_history_flag_cites_the_file_time_of_the_evidence() -> None:
+    path = r"C:\Users\kim\AppData\Roaming\Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt"
+    row = {
+        "artifact_type": "powershell-history-command", "path": path,
+        "details": {"source_path": path, "timestamp": COPIED, "command_line": "iex (x)", "risk_flags": ["suspicious-command:invoke-expression"]},
+    }
+    flags, _summary = run_rows({"windows-execution": [row]}, files={"candidates": [_listed(path, "2024-05-01T00:00:00Z")]})
+    [flag] = flags["antiforensics.powershell_hid_or_fetched_what_it_ran"]
+    assert flag["evidence"]["history_file_modified"] == "2024-05-01T00:00:00+00:00"
+    assert COPIED not in str(flag["evidence"])
+
+
+@pytest.mark.parametrize("zone,expected", [("+09:00", "+09:00"), ("-0330", "-0330"), ("UTC", ""), ("local-unknown", "")])
+def test_history_uses_the_listing_zone(tmp_path: Path, zone: str, expected: str) -> None:
+    listing = tmp_path / "files.json"
+    stamp = "2025-05-26T09:00:00"
+    listing.write_text(json.dumps({"candidates": [_listed("log.txt", stamp, fs_timezone=zone)]}))
+    times = EvidenceFileTimes({"outputs": {"files": str(listing)}, "run_output_dir": str(tmp_path)}, "run", listing)
+    row = {"path": "log.txt", "details": {"timestamp": COPIED, "timestamp_source": "history_file_modified_at"}}
+    with times.rows() as change:
+        actual = change(row)["details"]
+    assert actual["timestamp"] == stamp + expected
+    if not expected:
+        assert actual["timestamp_timezone"] == zone
+    assert actual["source_file_copy_mtime"] == COPIED

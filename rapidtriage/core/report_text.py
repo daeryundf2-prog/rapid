@@ -86,8 +86,10 @@ CATEGORY_LABELS = {
     "other": "기타",
 }
 TEXT_STATUS_LABELS = {
+    "cancelled": "작업 취소로 본문 추출 안 함",
     "ok": "본문 있음",
     "no-text": "본문 없음",
+    "zero-byte": "크기가 0바이트(내용을 꺼내지 못한 사본 포함)",
     "encrypted": "암호화",
     "binary-rejected": "이진 본문 제외",
     "unsupported": "지원 안 함",
@@ -103,6 +105,7 @@ SKIP_REASON_LABELS = {
     "missing": "원본 파일 없음",
     "destination-exists": "대상 파일이 이미 있음",
     "destination-outside-output-dir": "대상 경로가 산출물 폴더 밖",
+    "destination-path-too-long": "복사본 경로가 너무 김",
     "secret-redacted": "비밀 값이라 추출하지 않음",
 }
 TIME_ORIGIN_LABELS = {
@@ -337,6 +340,8 @@ _EVENT_PREFIXES = (
     ("Document keyword hit: ", "문서 키워드 일치: "),
     ("EventLog detection: ", "이벤트 로그 탐지: "),
     ("EventLog event: ", "이벤트 로그: "),
+    ("EventLog detection (live state unknown: damaged file header): ", "이벤트 로그 탐지(파일 헤더 손상, 활성 여부 미상): "),
+    ("EventLog event (live state unknown: damaged file header): ", "이벤트 로그(파일 헤더 손상, 활성 여부 미상): "),
 )
 _RECOVERED_EVENT = re.compile(r"EventLog recovery candidate \((.*?), not a live record\): ")
 

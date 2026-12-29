@@ -31,10 +31,7 @@ families:
     label: 발화자
   - key: recipient
     semantic: person_recipient
-    label: 상대
-    aliases:
-    - participants
-    - counterpart
+    label: 받는 사람
   - key: direction
     label: 방향
     width: 70
@@ -79,7 +76,23 @@ families:
     aliases:
     - status
     width: 90
+  report_columns:
+  - {key: received_at, label: 받은 시각, format: time}
+  - {key: counterpart, label: 상대 번호}
+  - {key: counterpart_name, label: 상대 이름}
+  - {key: listed_phone, label: 표에 적힌 전화번호}
   aux_columns:
+  - key: sender_phone
+    label: 발신 번호
+    semantic: person_sender
+  - key: recipient_phone
+    label: 수신 번호
+    semantic: person_recipient
+  - key: participants
+    label: 참여자
+    aliases:
+    - counterpart
+    semantic: person
   - key: message_id
     label: 메시지 ID
     format: mono
@@ -483,6 +496,37 @@ families:
   - key: parser_version
     label: 파서 버전
     format: mono
+# Rows of a messenger store that name no single counterpart row: evidence, not an error.
+- id: messenger-unlinked
+  label: 연결되지 않은 메신저 행
+  types:
+  - chat-unlinked-row
+  core_columns:
+  - key: service
+    label: 앱
+    aliases:
+    - app
+  - key: source_table
+    label: 원본 테이블
+  - key: source_row
+    label: 원본 행
+    format: number
+  - key: raw_fields
+    label: 원본 값
+    width: 360
+  - key: reason_ko
+    label: 연결하지 못한 까닭
+    width: 360
+  aux_columns:
+  - key: user
+    label: 사용자 프로필
+  - key: source_path
+    label: 원본
+    format: path
+  - key: parser_version
+    label: 파서 버전
+    format: mono
+  rules: []
 # r2 M2: KakaoTalk PC decryption status per profile and shared/saved pictures.
 - id: kakaotalk-app
   label: 카카오톡 앱 인벤토리

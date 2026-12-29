@@ -65,6 +65,17 @@ families:
     label: 형식
     aliases:
     - source_format
+  report_columns:
+  - {key: timestamp, label: 기록 시각, format: time}
+  - {key: media_path, label: 미디어 경로, format: path}
+  - {key: file_name, label: 파일 이름}
+  - {key: mime_type, label: 미디어 형식}
+  - {key: duration, label: 재생 시간}
+  - {key: contact_name, label: 상대}
+  - {key: phone_number, label: 전화번호}
+  - {key: sender, label: 보낸 사람}
+  - {key: recipient, label: 받는 사람}
+  - {key: received_at, label: 받은 시각, format: time}
   aux_columns:
   - key: perceptual_hash
     semantic: hash
@@ -429,7 +440,7 @@ rules:
   - https://exiftool.org/TagNames/EXIF.html
   - https://exiftool.org/forum/index.php?msg=85494
   - https://exiftool.org/TagNames/Composite.html
-  version: 1
+  version: 2
   status: verified
   params:
     tz_offset_hours: 9
@@ -441,7 +452,7 @@ rules:
   rationale_ko: '촬영 시각이 파일 수정 시각보다 하루 넘게 늦거나 기준 연도 이전: 날조.'
   false_positive_ko: 카메라 시계 오설정.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params:
     tz_offset_hours: 9

@@ -70,7 +70,10 @@ def build_native_shimcache_records(path: Path, *, hive: object = None) -> Iterab
     occurrences = [] if schema_rows else list(iter_registry_like_string_occurrences(blob))
     clusters = collect_shimcache_candidate_clusters(occurrences)
     for index, schema_row in enumerate(schema_rows):
-        yield build_shimcache_schema_entry_record(path, source_hashes, schema_row, index)
+        record = build_shimcache_schema_entry_record(path, source_hashes, schema_row, index)
+        if not index:
+            record.details["schema_decode_profile"] = schema_decode_profile
+        yield record
     for index, cluster in enumerate(clusters[:STRING_CANDIDATE_LIMIT]):
         yield build_shimcache_string_candidate_record(
             path,
@@ -318,8 +321,10 @@ def table_path_bounds(data: bytes, at: int, layout: EntryTableLayout) -> tuple[i
 
 def detect_entry_table_layout(
     data: bytes, header_size: int, count: int, layouts: Sequence[EntryTableLayout]
-) -> EntryTableLayout | None:
-    """Layout under which the first readable entry points at a path behind the table (32 and 64 bit share the signature)."""
+) -> tuple[EntryTableLayout, int] | None:
+    """``(layout, entries in the table)``: the layout under which the first readable entry points at a path behind the
+    table (32 and 64 bit share the signature). A header count larger than the table is answered by
+    :func:`entries_before_paths`."""
     for index in range(count):
         for layout in layouts:
             at = header_size + index * layout.entry_size
@@ -328,10 +333,32 @@ def detect_entry_table_layout(
             size, maximum, offset = table_path_bounds(data, at, layout)
             table_end = header_size + count * layout.entry_size
             if size and size % 2 == 0 and maximum >= size and table_end <= offset <= len(data) - size:
-                return layout
+                return layout, count
         if header_size + index * layouts[-1].entry_size >= len(data):
             break
+    for layout in layouts:
+        entries = entries_before_paths(data, header_size, count, layout)
+        if entries:
+            return layout, entries
     return None
+
+
+def entries_before_paths(data: bytes, header_size: int, count: int, layout: EntryTableLayout) -> int:
+    """Entries of a table whose header ``count`` reaches past its first path: the table ends at the lowest path offset.
+
+    WHY: a header count that is too high (a cache copied while it was rewritten) moves the computed table end behind
+    the paths, though entries and paths are intact; 0 when no entry points at a path behind itself."""
+    lowest = len(data)
+    for index in range(count):
+        at = header_size + index * layout.entry_size
+        if at + layout.entry_size > lowest:
+            break
+        size, maximum, offset = table_path_bounds(data, at, layout)
+        if size and size % 2 == 0 and maximum >= size and at + layout.entry_size <= offset <= len(data) - size:
+            lowest = min(lowest, offset)
+    if lowest == len(data):
+        return 0
+    return min(count, (lowest - header_size) // layout.entry_size)
 
 
 def decode_entry_table_cache(
@@ -340,22 +367,26 @@ def decode_entry_table_cache(
     """Windows 2003, Vista, 2008 (``nt5.2``) and Windows 7, 2008 R2 (``nt6.1``): entry table, paths behind it."""
     count = read_u32(data, 4)
     profile.update(format=name, expected_entry_count=count)
-    layout = detect_entry_table_layout(data, header_size, count, layouts)
-    if layout is None:
+    detected = detect_entry_table_layout(data, header_size, count, layouts)
+    if detected is None:
         profile["decode_status"] = "entry-layout-undetermined" if count else "no-entries"
         return [], profile
+    layout, table_count = detected
     profile["entry_bits"] = layout.bits
     profile["decode_status"] = "decoded"
+    if table_count < count:
+        profile["decode_status"] = "fewer-entries-than-header"
+        profile["stopped_at_offset"] = header_size + table_count * layout.entry_size
     entries: list[dict[str, object]] = []
     words: list[tuple[int, int]] = []
-    for index in range(min(count, SHIMCACHE_MAX_ENTRIES)):
+    for index in range(min(table_count, SHIMCACHE_MAX_ENTRIES)):
         at = header_size + index * layout.entry_size
         if at + layout.entry_size > len(data):
             profile["decode_status"] = "entry-table-out-of-bounds"
             profile["stopped_at_offset"] = at
             break
         size, _maximum, offset = table_path_bounds(data, at, layout)
-        readable = offset + size <= len(data)
+        readable = size % 2 == 0 and size <= _maximum and header_size + table_count * layout.entry_size <= offset <= len(data) - size
         entries.append(
             {
                 "cache_order": index,
@@ -368,11 +399,12 @@ def decode_entry_table_cache(
         words.append((read_u32(data, at + layout.flags_at), read_u32(data, at + layout.flags_at + 4)))
     # WHY: format ambiguity: Windows 2003 stores the file size where Vista and 2008 store insertion and shim flags. Vista
     # uses the two low flag bits only, so one larger value means sizes (ShimCacheParser); all zero says neither.
+    # One entry alone can be a file of 1-3 bytes, a table of them cannot.
     if name == "nt5.2" and any(low > 3 for low, _high in words):
         profile["flag_words"] = "file-size"
         for entry, (low, high) in zip(entries, words, strict=True):
             entry["size_bytes"] = low | high << 32
-    elif name == "nt6.1" or any(low for low, _high in words):
+    elif name == "nt6.1" or any(high or (low and len(words) > 1) for low, high in words):
         profile["flag_words"] = "insertion-and-shim-flags"
         for entry, (low, _high) in zip(entries, words, strict=True):
             entry["exec_flag"] = bool(low & 0x2)
@@ -380,7 +412,7 @@ def decode_entry_table_cache(
     else:
         profile["flag_words"] = "undetermined"
     profile["entry_count"] = len(entries)
-    profile["truncated_by_cap"] = count > SHIMCACHE_MAX_ENTRIES
+    profile["truncated_by_cap"] = table_count > SHIMCACHE_MAX_ENTRIES
     return entries, profile
 
 
@@ -406,13 +438,20 @@ def decode_winxp_cache(
         at = WINXP_HEADER_SIZE + slot * WINXP_SLOT_SIZE
         entry: dict[str, object] = {"cache_order": order, "entry_offset": at, "path": ""}
         entries.append(entry)
-        if slot in seen or at + WINXP_SLOT_SIZE > len(data):
+        if slot in seen or at + WINXP_PATH_BYTES > len(data):
             entry["entry_offset"] = lru_at
             entry["entry_decode_status"] = "slot-repeated" if slot in seen else "slot-out-of-bounds"
             continue
         seen.add(slot)
         path = data[at : at + WINXP_PATH_BYTES].decode("utf-16le", errors="replace")
         entry["path"] = path.partition("\0")[0]
+        if at + WINXP_SLOT_SIZE > len(data):
+            entry["entry_decode_status"] = "partial-slot"
+            if at + WINXP_PATH_BYTES + 8 <= len(data):
+                entry["last_mod_date"] = filetime_to_iso_ticks(read_u64(data, at + WINXP_PATH_BYTES))
+            if at + WINXP_PATH_BYTES + 16 <= len(data):
+                entry["size_bytes"] = read_u64(data, at + WINXP_PATH_BYTES + 8)
+            continue
         entry["last_mod_date"] = filetime_to_iso_ticks(read_u64(data, at + WINXP_PATH_BYTES))
         entry["size_bytes"] = read_u64(data, at + WINXP_PATH_BYTES + 8)
         entry["cache_entry_updated_at"] = filetime_to_iso_ticks(read_u64(data, at + WINXP_PATH_BYTES + 16))
@@ -450,6 +489,12 @@ def decode_shimcache_value_data(data: bytes) -> tuple[list[dict[str, object]], d
         return decode_entry_table_cache(data, profile, *SHIMCACHE_ENTRY_TABLES[magic])
     position = magic
     layout = SHIMCACHE_LAYOUTS.get((position, data[position : position + 4]))
+    if layout == "win8.1":
+        earlier = layout_behind_damaged_header(data, magic)
+        if earlier and earlier[0] < position:
+            first = earlier[0]
+            if first + 12 + read_u32(data, first + 8) == position:
+                layout = None
     if layout is None:
         profile["magic_hex"] = hex(magic)
         found = layout_behind_damaged_header(data, magic)
@@ -515,8 +560,9 @@ def decode_shimcache_value_data(data: bytes) -> tuple[list[dict[str, object]], d
                 entry["exec_flag_source"] = "insertion-flag-0x2"
                 entry["last_mod_date"] = filetime_to_iso_ticks(int.from_bytes(body[cursor + 8 : cursor + 16], "little"))
         else:
-            if cursor + 12 <= len(body):
+            if cursor + 8 <= len(body):
                 entry["last_mod_date"] = filetime_to_iso_ticks(read_u64(body, cursor))
+            if cursor + 12 <= len(body):
                 tags = win10_data_tags(body[cursor + 12 :], read_u32(body, cursor + 8))
                 if tags is not None:
                     entry["exec_flag"] = WIN10_EXECUTED_TAG in tags
@@ -668,38 +714,37 @@ def decode_shimcache_schema_native(hive: object) -> tuple[list[dict[str, object]
         for cache_key in ("AppCompatCache", "AppCompatibility"):
             node = hive.open_key(rf"Control\Session Manager\{cache_key}", start=control_set)  # type: ignore[attr-defined]
             value = hive.value(node, "AppCompatCache") if node is not None else None  # type: ignore[attr-defined]
-            if value is not None:
-                break
-        else:
-            continue
-        profile["values_seen"] = int(profile["values_seen"]) + 1
-        entries, value_profile = decode_shimcache_value_data(hive.value_bytes(value))  # type: ignore[attr-defined]
-        profile[f"decode_{control_set.name}"] = value_profile  # type: ignore[attr-defined]
-        for entry in entries:
-            rows.append(
-                {
-                    "control_set": str(control_set.name),  # type: ignore[attr-defined]
-                    "cache_key": cache_key,
-                    "key_cell_offset": 4096 + int(node.offset or 0),  # type: ignore[attr-defined]
-                    "value_cell_offset": 4096 + int(value.offset or 0),  # type: ignore[attr-defined]
-                    "value_format": value_profile.get("format", ""),
-                    "cache_order": entry.get("cache_order", 0),
-                    "entry_offset": entry.get("entry_offset", 0),
-                    "executable_path": entry.get("path", ""),
-                    "last_mod_date": entry.get("last_mod_date", ""),
-                    "packaged_app": entry.get("packaged_app", ""),
-                    "exec_flag": entry.get("exec_flag", ""),
-                    "exec_flag_source": entry.get("exec_flag_source", ""),
-                    "size_bytes": entry.get("size_bytes", ""),
-                    "cache_entry_updated_at": entry.get("cache_entry_updated_at", ""),
-                    "entry_decode_status": entry.get("entry_decode_status", "decoded"),
-                    "cache_decode_status": value_profile.get("decode_status", ""),
-                    "cache_stopped_at_offset": value_profile.get("stopped_at_offset", ""),
-                    "cache_header_status": value_profile.get("header_status", ""),
-                    "cache_header_note_ko": value_profile.get("header_note_ko", ""),
-                    "key_last_written_at": node.last_written_at,  # type: ignore[attr-defined]
-                }
-            )
+            if value is None:
+                continue
+            profile["values_seen"] = int(profile["values_seen"]) + 1
+            entries, value_profile = decode_shimcache_value_data(hive.value_bytes(value))  # type: ignore[attr-defined]
+            profile[f"decode_{control_set.name}_{cache_key}"] = value_profile
+            profile[f"decode_{control_set.name}"] = value_profile  # type: ignore[attr-defined]
+            for entry in entries:
+                rows.append(
+                    {
+                        "control_set": str(control_set.name),  # type: ignore[attr-defined]
+                        "cache_key": cache_key,
+                        "key_cell_offset": 4096 + int(node.offset or 0),  # type: ignore[attr-defined]
+                        "value_cell_offset": 4096 + int(value.offset or 0),  # type: ignore[attr-defined]
+                        "value_format": value_profile.get("format", ""),
+                        "cache_order": entry.get("cache_order", 0),
+                        "entry_offset": entry.get("entry_offset", 0),
+                        "executable_path": entry.get("path", ""),
+                        "last_mod_date": entry.get("last_mod_date", ""),
+                        "packaged_app": entry.get("packaged_app", ""),
+                        "exec_flag": entry.get("exec_flag", ""),
+                        "exec_flag_source": entry.get("exec_flag_source", ""),
+                        "size_bytes": entry.get("size_bytes", ""),
+                        "cache_entry_updated_at": entry.get("cache_entry_updated_at", ""),
+                        "entry_decode_status": entry.get("entry_decode_status", "decoded"),
+                        "cache_decode_status": value_profile.get("decode_status", ""),
+                        "cache_stopped_at_offset": value_profile.get("stopped_at_offset", ""),
+                        "cache_header_status": value_profile.get("header_status", ""),
+                        "cache_header_note_ko": value_profile.get("header_note_ko", ""),
+                        "key_last_written_at": node.last_written_at,  # type: ignore[attr-defined]
+                    }
+                )
     profile["decode_status"] = "decoded" if rows else "no-decodable-rows"
     profile["schema_row_count"] = len(rows)
     return rows, profile

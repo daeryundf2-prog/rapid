@@ -16,6 +16,7 @@ from rapidtriage.artifacts.windows.browser import (
     infer_ai_service_from_path,
     likely_ai_storage_text,
 )
+from rapidtriage.artifacts.windows.browser.urls import extract_query_hint
 from rapidtriage.cli import main
 from tests.windows_artifact_fixtures import ChromiumVisit, _write_chromium_history
 
@@ -86,6 +87,24 @@ class BrowserAiServiceRowsTests(unittest.TestCase):
         for url, service in M365_VISITS:
             with self.subTest(url=url):
                 self.assertEqual(detect_ai_service(url), service)
+
+    def test_service_name_counts_only_in_the_address_host_or_path(self) -> None:
+        # WHY: a page title or search query naming a service is no evidence of AI use; the host or path is.
+        visits = (
+            ("https://en.wikipedia.org/wiki/Impressionism", "Claude Monet - Wikipedia", ""),
+            ("https://www.google.com/search?q=perplexity+pricing", "perplexity pricing - Google Search", ""),
+            ("https://news.example/article/1", "GitHub Copilot review", ""),
+            ("https://chat.example.org/chatgpt/session", "Chat", "ChatGPT"),
+            ("https://perplexity.example/", "", "Perplexity"),
+        )
+        for url, title, service in visits:
+            with self.subTest(url=url):
+                self.assertEqual(detect_ai_service(url, title), service)
+
+    def test_query_hint_is_decoded_once(self) -> None:
+        # WHY: the URL format carries "c%2B%2B" for a typed "c++" and "%2541" for a typed "%41".
+        self.assertEqual(extract_query_hint("https://www.google.com/search?q=c%2B%2B+tutorial"), "c++ tutorial")
+        self.assertEqual(extract_query_hint("https://www.google.com/search?q=%2541"), "%41")
 
 
 class BrowserAiStorageHostBoundaryTests(unittest.TestCase):

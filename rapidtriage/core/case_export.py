@@ -8,16 +8,24 @@ downstream CASE-aware consumer can map it onto real ontology classes.
 from __future__ import annotations
 
 import datetime as dt
+import itertools
 import platform
 import sqlite3
-from collections.abc import Mapping, Sequence
-from pathlib import Path
+from collections.abc import Collection, Mapping, Sequence
+from pathlib import Path, PureWindowsPath
 
 from .. import __version__
 from .audit import compute_sha256
 from .case_db.base import CaseDatabaseError, normalize_identifier
-from .case_db.helpers import count_rows, parse_json_object
+from .case_db.given_case_id import stored_case_id
+from .case_db.helpers import (
+    count_rows,
+    event_time_for_review,
+    legacy_date_event,
+    parse_json_object,
+)
 from .case_db.schema import artifact_row_data_json, get_schema_version
+from .case_db.superseded import left_out_rows
 from .docs import write_result
 from .evidence_text import flagged, stored_path
 from .filetime import LOCAL_TIMEZONE_LABELS, is_date_only
@@ -97,7 +105,8 @@ def _hash_facets(row: Mapping[str, object]) -> list[dict[str, object]]:
 
 def _file_record_node(row: Mapping[str, object]) -> dict[str, object]:
     path = str(row["path"] or "")
-    name = Path(path).name or path or str(row["citation_id"])
+    parsed = PureWindowsPath(path) if PureWindowsPath(path).drive or ("\\" in path and "/" not in path) else Path(path)
+    name = parsed.name or path or str(row["citation_id"])
     file_facet: dict[str, object] = {
         "@type": "uco-observable:FileFacet",
         "uco-observable:fileName": name,
@@ -170,7 +179,7 @@ def _artifact_node(row: Mapping[str, object]) -> dict[str, object]:
     return node
 
 
-def _event_node(row: Mapping[str, object]) -> dict[str, object]:
+def _event_node(row: Mapping[str, object], file: Mapping[str, object] | None = None) -> dict[str, object]:
     node: dict[str, object] = {
         "@id": _node_id("event", str(row["citation_id"]), row["id"]),
         "@type": ["uco-core:UcoObject", "uco-action:Action"],
@@ -182,19 +191,24 @@ def _event_node(row: Mapping[str, object]) -> dict[str, object]:
         "rapidtriage:eventType": str(row["event_type"]),
         "rapidtriage:eventSource": str(row["source"] or ""),
     }
-    timestamp = _iso_literal(row["timestamp"])
-    if timestamp:
+    recorded = event_time_for_review(row, file)
+    timestamp = _iso_literal(recorded)
+    if is_date_only(recorded):
+        node["rapidtriage:startDate"] = {"@type": "xsd:date", "@value": recorded[:10]}
+        node["rapidtriage:timePrecision"] = "date"
+    elif timestamp:
         node["uco-action:startTime"] = timestamp
-        # The time's zone basis travels with it: a wall clock of undetermined zone
-        # (local-unknown) is written as recorded and must not be read as UTC.
-        zone = str(row.get("timezone") or "")
-        if zone:
-            node["rapidtriage:timezone"] = zone
-            node["rapidtriage:timeZoneStatus"] = (
-                "wall-clock-zone-undetermined" if zone in LOCAL_TIMEZONE_LABELS else "utc-instant"
-            )
-        if row.get("timestamp_kind"):
-            node["rapidtriage:timestampKind"] = str(row["timestamp_kind"])
+        if legacy_date_event(row):
+            node["rapidtriage:timePrecision"] = "date"
+    zone = str(row.get("timezone") or "")
+    if zone:
+        node["rapidtriage:timezone"] = zone
+        node["rapidtriage:timeZoneStatus"] = (
+            "wall-clock-zone-undetermined" if zone in LOCAL_TIMEZONE_LABELS else
+            "date-only" if node.get("rapidtriage:timePrecision") == "date" else "utc-instant"
+        )
+    if row.get("timestamp_kind"):
+        node["rapidtriage:timestampKind"] = str(row["timestamp_kind"])
     if row["actor"]:
         node["uco-action:actor"] = {"uco-core:name": str(row["actor"])}
     if row["confidence"] is not None:
@@ -353,14 +367,10 @@ def _select_rows(
     case_id: str,
     order_by: str,
     max_rows: int,
+    left_out: Collection[int] = (),
 ) -> list[dict[str, object]]:
-    return [
-        dict(row)
-        for row in connection.execute(
-            f"SELECT * FROM {table} WHERE case_id = ? ORDER BY {order_by} LIMIT ?",
-            (case_id, max_rows),
-        ).fetchall()
-    ]
+    rows = connection.execute(f"SELECT * FROM {table} WHERE case_id = ? ORDER BY {order_by}", (case_id,))
+    return [dict(row) for row in itertools.islice((row for row in rows if row["id"] not in left_out), max_rows)]
 
 
 def _provenance_nodes(
@@ -487,7 +497,7 @@ def build_case_uco_document(
     max_rows: int = CASE_UCO_DEFAULT_MAX_ROWS,
 ) -> dict[str, object]:
     """Build a CASE/UCO-shaped JSON-LD document for one case."""
-    normalized_case_id = normalize_identifier(case_id, fallback="case")
+    normalized_case_id = stored_case_id(connection, case_id)
     limit = max(1, int(max_rows))
     case_row = connection.execute(
         "SELECT * FROM case_record WHERE case_id = ?",
@@ -496,21 +506,28 @@ def build_case_uco_document(
     if case_row is None:
         raise CaseExportError(f"case not found: {normalized_case_id}")
 
+    # WHY: provenance: a run resumed with a newer version holds the same evidence rows twice in the database.
+    left_out = left_out_rows(connection, normalized_case_id)
+    left_out["hash_record"] = {
+        int(row[0])
+        for row in connection.execute("SELECT id, target_type, target_id FROM hash_record WHERE case_id = ?", (normalized_case_id,))
+        if str(row[2]).isdigit() and int(row[2]) in left_out.get(str(row[1]), ())
+    }
     rows: dict[str, list[dict[str, object]]] = {
         "evidence_source": _select_rows(
             connection, "evidence_source", normalized_case_id, "id ASC", limit
         ),
         "file_record": [
             flagged({**row, "path": path}, path)
-            for row in _select_rows(connection, "file_record", normalized_case_id, "id ASC", limit)
+            for row in _select_rows(connection, "file_record", normalized_case_id, "id ASC", limit, left_out.get("file_record", ()))
             for path in (stored_path(str(row["path"] or ""), str(row["normalized_path"])),)
         ],
         "artifact": _select_rows(
-            connection, "artifact", normalized_case_id, "id ASC", limit
+            connection, "artifact", normalized_case_id, "id ASC", limit, left_out.get("artifact", ())
         ),
-        "event": _select_rows(connection, "event", normalized_case_id, "id ASC", limit),
+        "event": _select_rows(connection, "event", normalized_case_id, "id ASC", limit, left_out.get("event", ())),
         "hash_record": _select_rows(
-            connection, "hash_record", normalized_case_id, "id ASC", limit
+            connection, "hash_record", normalized_case_id, "id ASC", limit, left_out["hash_record"]
         ),
         "acquisition_metadata": _select_rows(
             connection, "acquisition_metadata", normalized_case_id, "id ASC", limit
@@ -521,12 +538,13 @@ def build_case_uco_document(
         for table in _EXPORT_TABLES
     }
     truncated_tables = [
-        table for table in _EXPORT_TABLES if row_counts[table] > len(rows[table])
+        table for table in _EXPORT_TABLES if row_counts[table] - len(left_out.get(table, ())) > len(rows[table])
     ]
 
     file_nodes = [_file_record_node(row) for row in rows["file_record"]]
     artifact_nodes = [_artifact_node(row) for row in rows["artifact"]]
-    event_nodes = [_event_node(row) for row in rows["event"]]
+    files = {row["id"]: row for row in rows["file_record"]}
+    event_nodes = [_event_node(row, files.get(row["file_record_id"])) for row in rows["event"]]
     citations = {
         (table, str(row["id"])): str(row["citation_id"])
         for table in ("evidence_source", "file_record", "artifact", "event")
@@ -550,6 +568,7 @@ def build_case_uco_document(
         "rapidtriage:exportSummary": {
             "case_id": normalized_case_id,
             "row_counts": row_counts,
+            "same_rows_of_earlier_imports": {table: len(left_out[table]) for table in _EXPORT_TABLES if left_out.get(table)},
             "node_counts": {
                 "provenance": len(provenance_nodes),
                 "file": len(rows["file_record"]),
@@ -592,7 +611,7 @@ def resolve_case_uco_output(
     resolved = (
         output.expanduser().resolve()
         if output is not None
-        else case_uco_default_output(database_path, case_id)
+        else case_uco_default_output(database_path, case_id).resolve()
     )
     case_dir = database_path.expanduser().resolve().parent
     if resolved != case_dir and case_dir not in resolved.parents:
@@ -621,7 +640,7 @@ def export_case_uco_jsonld(
             schema_version = get_schema_version(connection)
             document = build_case_uco_document(
                 connection,
-                normalized_case_id,
+                case_id,
                 max_rows=max_rows,
             )
     except sqlite3.DatabaseError as exc:

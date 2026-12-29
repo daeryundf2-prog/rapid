@@ -96,7 +96,7 @@ const EVIDENCE: Record<string, string[]> = {
   ],
   // r2 M2: Outlook PST/OST rows (pffexport/readpst) and ICS calendars.
   email: ["email-attachment", "contact", "calendar-event"],
-  "windows-shellbags": ["shellbag-entry", "shellbag-hive-summary"],
+  "windows-shellbags": ["shellbag-entry", "shellbag-hive-summary", "shellbag-key"],
   // r2 M1: artifacts/windows/messenger.py row types.
   "windows-messenger": ["chat-message", "chat-attachment", "chat-contact", "chat-app-inventory"],
   browser: [
@@ -237,6 +237,15 @@ describe("domain mapping table (parser-quality r1)", () => {
     }
   }
 
+  it("opens exported registry keys in ShellBags without labeling them as decoded entries", () => {
+    expect(primaryNodes("windows-shellbags", "shellbag-key")).toMatchObject([
+      {
+        id: "reg-shellbags",
+        typeLabels: { "shellbag-key": "내보낸 키", "shellbag-entry": "ShellBags 항목" },
+      },
+    ]);
+  });
+
   it("string candidates resolve to one dimmed non-evidence node each", () => {
     for (const [kind, types] of Object.entries(NON_EVIDENCE)) {
       for (const type of types) {
@@ -293,11 +302,12 @@ describe("domain mapping table (parser-quality r1)", () => {
     // 대화 first, evidence then detail in Korean order, the per-app view last (orderGroup).
     expect(group?.children?.map((c) => [c.label, c.target.types])).toEqual([
       ["대화(메시지)", ["chat-message"]],
+      ["연결되지 않은 행", ["chat-unlinked-row"]],
       ["연락처", ["chat-contact"]],
       ["첨부 파일", ["chat-attachment"]],
       ["앱 목록", ["chat-app-inventory"]],
       ["처리 오류", ["chat-parse-error"]],
-      ["앱별 보기", ["chat-message", "chat-contact", "chat-attachment"]],
+      ["앱별 보기", ["chat-message", "chat-unlinked-row", "chat-contact", "chat-attachment"]],
     ]);
     expect(group?.target.types).toEqual(
       (group?.children ?? [])
@@ -401,6 +411,7 @@ describe("domain mapping table (parser-quality r1)", () => {
       ["메일 첨부", "email", ["email-attachment"]],
       ["메일(클라우드 내보내기)", "cloud-export", ["cloud-mail"]],
       ["일정(Outlook·ICS)", "email", ["calendar-event"]],
+      ["폴더 목록에만 남은 항목(PST/OST)", "email", ["outlook-contents-table-entry"]],
       ["메일 컨테이너(PST/OST)", "email", ["email-container-inventory"]],
       ["메일함 문자열(PST/OST)", "email", ["email-mailbox"]],
     ]);

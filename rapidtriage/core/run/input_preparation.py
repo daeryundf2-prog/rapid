@@ -267,7 +267,11 @@ def prepare_run_input_root(
     if is_virtual_disk_path(root_path):
         try:
             result = extract_virtual_disk_to_directory(
-                root_path, output_dir / "_virtual_disk", source_state=source_state, partition_start_sector=e01_partition_start_sector
+                root_path,
+                output_dir / "_virtual_disk",
+                partition_start_sector=e01_partition_start_sector,
+                on_progress=on_extract_progress,
+                source_state=source_state,
             )
         except VirtualDiskExtractionError as exc:
             raise _damaged_image_error(exc) or RunModeError(str(exc)) from exc

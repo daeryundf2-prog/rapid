@@ -7,6 +7,7 @@ import mimetypes
 import struct
 import zipfile
 import zlib
+from contextlib import suppress
 from dataclasses import replace
 from email.message import EmailMessage
 from pathlib import Path
@@ -24,16 +25,32 @@ from ..doc_text import (
     DAMAGED_START_NOTE,
     OLE_SIGNATURE,
     DocumentText,
+    OleError,
     decode_text_bytes,
     extract_pdf_document_text,
     extract_ppt_text,
     extract_xls_text,
+    is_blank,
     ole_damage,
+    open_ole,
     read_document_bytes,
 )
 from ..doc_text import finalize as finalize_document_text
-from ..mail_decoding import iter_attachment_parts, part_bytes
+from ..doc_text.pdf_text import PDF_HEADER_MISSING
+from ..mail_decoding import (
+    enclosed_mail_bytes,
+    is_enclosed_message,
+    iter_attachment_parts,
+    part_bytes,
+)
 from ..memory_file import MemoryFile
+from ..no_content import (
+    APPLEDOUBLE_MAGIC,
+    COMPANION_REASON,
+    EMPTY_FILE_REASON,
+    is_companion_file,
+    is_companion_name,
+)
 from ..pst.errors import PROBLEM_LABELS, OtherMsgError, PstError
 from ..pst.mailbox import split_item_path
 from ..pst.msg import MsgFile
@@ -58,11 +75,13 @@ from .formats import (
     TextExtractionTooLarge,
 )
 from .mail_text import (
+    _email_part_to_text,
     _extract_bounded_container_text,
     _strip_markup,
     attachment_heading,
     email_message_to_text,
     iter_mail_messages,
+    message_parts,
 )
 from .mailbox_members import extract_item_text
 from .office_text import _extract_office_open_xml_text, _extract_open_document_text
@@ -74,8 +93,16 @@ OUTLOOK_FILE_KINDS = {"msg", "oft"}
 UNREAD_OUTLOOK_FILE = "outlook-file-strings"
 """``extraction_method`` of a .msg file whose item could not be read: its text is the strings found in it."""
 MAX_ATTACHED_MAIL_DEPTH = 4
+_ZIP_CONTAINER_KINDS = frozenset({*OFFICE_OPEN_XML_EXTS, *HANCOM_OOXML_KINDS, *OPEN_DOCUMENT_EXTS, "hwpx"})
+"""Kinds whose files are ZIP containers; an OLE file under such a name is read by :func:`_ole_document`."""
+_ZIP_KINDS_OF_OLE_NAMES = {"doc": "docx", "xls": "xlsx", "ppt": "pptx", "hwp": "hwpx"}
+"""The ZIP format read for a ZIP file under the name of an OLE format."""
+_OLE_DOCUMENT_STREAMS = (("WordDocument", "doc"), ("Workbook", "xls"), ("Book", "xls"), ("PowerPoint Document", "ppt"), ("FileHeader", "hwp"))
+"""The legacy kind an OLE file is by the main stream it holds."""
+_PDF_READER_ANSWERS = frozenset({"ok", "encrypted", "no-text", "binary-rejected", "error"})
+"""Statuses of the PDF reader that stand; on the others the string scan reads a file that has a PDF header."""
 DOCUMENT_READ_ERRORS = (
-    OSError, ValueError, ET.ParseError, struct.error, IndexError, KeyError,
+    OSError, ValueError, ET.ParseError, struct.error, LookupError,
     # WHY: an unreadable ZIP member can raise its codec's error directly. Unsupported
     # compression and encrypted members raise RuntimeError or a subclass instead.
     zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError, RuntimeError,
@@ -83,33 +110,38 @@ DOCUMENT_READ_ERRORS = (
 
 
 def extract_document_text(
-    path: Path,
+    path: Path | str,
     kind: str,
     *,
     max_input_bytes: int = MAX_EXTRACT_TEXT_BYTES,
     archives: ContainerDocuments | None = None,
+    zip_index: int | None = None,
 ) -> DocumentText:
-    """Text plus status (ok/encrypted/no-text/binary-rejected/unsupported).
+    """Text plus status (ok/encrypted/no-text/binary-rejected/unsupported; ``error`` for a damaged file).
 
     Native binary formats (HWP/HWPX/DOC/XLS/PPT, PDF) go through
-    ``core.doc_text``; the other kinds wrap :func:`extract_text`. An OOXML
-    file that is an OLE container is an encrypted Office document. ``path`` may name a
+    ``core.doc_text``; the other kinds wrap :func:`extract_text`. A file whose container differs from the one its
+    name gives is read by its signature (:func:`_read_by_signature`). ``path`` may name a
     ZIP member (``archive.zip::member``) or a mailbox item (``mail.pst::folder/0x200024``); ``archives`` keeps its
     container open between calls.
     """
     if split_item_path(path) is not None:
         return _extract_mailbox_item(path, max_input_bytes, archives)
     try:
-        path = _document_source(path, max_input_bytes, archives)
+        path = _document_source(path, max_input_bytes, archives, zip_index)
     except EncryptedMemberError as exc:
         return DocumentText("", status="encrypted", method="zip-member", encrypted=True, reason=str(exc))
     collection_index.validate_content(path)
+    if path.stat().st_size == 0:
+        return DocumentText("", status="no-text", reason=EMPTY_FILE_REASON)
+    if is_companion_file(path):
+        return DocumentText("", status="unsupported", reason=COMPANION_REASON)
     try:
         result = _extract_document_text(path, kind, max_input_bytes=max_input_bytes)
     finally:
         # A parse failure can also be the first symptom of a concurrent edit.
         collection_index.validate_content(path)
-    return _redacted(path, result)
+    return _redacted(Path(path) if isinstance(path, str) else path, result)
 
 
 def _redacted(path: Path, result: DocumentText) -> DocumentText:
@@ -117,24 +149,24 @@ def _redacted(path: Path, result: DocumentText) -> DocumentText:
     return result if (text, title) == (result.text, result.title) else replace(result, text=text, title=title)
 
 
-def _extract_mailbox_item(path: Path, max_input_bytes: int, archives: ContainerDocuments | None = None) -> DocumentText:
+def _extract_mailbox_item(path: Path | str, max_input_bytes: int, archives: ContainerDocuments | None = None) -> DocumentText:
     if archives is None:
         with ContainerDocuments() as opened:
             return _extract_mailbox_item(path, max_input_bytes, opened)
     limit = max_input_bytes if max_input_bytes > 0 else MAX_EXTRACT_TEXT_BYTES
 
     def read_file(name: str, suffix: str, data: bytes) -> tuple[DocumentText, str, int, list[dict[str, object]]]:
-        return _extract_file_bytes(path, name, suffix, data, max_input_bytes=limit, depth=1)
+        return _extract_file_bytes(Path(path), name, suffix, data, max_input_bytes=limit, depth=1)
 
     result = extract_item_text(archives.mailboxes.item(path), read_file, max_bytes=limit, max_depth=MAX_ATTACHED_MAIL_DEPTH)
-    return _redacted(path, result)
+    return _redacted(Path(path) if isinstance(path, str) else path, result)
 
 
-def _document_source(path: Path, max_input_bytes: int, archives: ContainerDocuments | None = None) -> Path:
+def _document_source(path: Path | str, max_input_bytes: int, archives: ContainerDocuments | None = None, zip_index: int | None = None) -> Path:
     if archives is not None:
-        return archives.document(path, max_bytes=max_input_bytes)
+        return archives.document(path, max_bytes=max_input_bytes, zip_index=zip_index)
     with ContainerDocuments() as opened:
-        return opened.document(path, max_bytes=max_input_bytes)
+        return opened.document(path, max_bytes=max_input_bytes, zip_index=zip_index)
 
 
 def _extract_document_text(path: Path, kind: str, *, max_input_bytes: int, depth: int = 0) -> DocumentText:
@@ -149,27 +181,77 @@ def _extract_document_text(path: Path, kind: str, *, max_input_bytes: int, depth
         raise TextExtractionTooLarge(f"{kind} file exceeds text extraction size limit")
     if kind in MAIL_KINDS:
         return _extract_mail_text(path, kind, max_input_bytes=max_input_bytes, depth=depth)
+    kind, head, read = _read_by_signature(path, kind)
+    if read is not None:
+        return read
     if kind in NATIVE_BINARY_EXTRACTORS:
         return _with_damage(path, NATIVE_BINARY_EXTRACTORS[kind](path))
     if kind == "pdf":
-        return extract_pdf_document_text(path)
+        return _with_pdf_string_scan(path, extract_pdf_document_text(path), max_stream_bytes=MAX_PDF_STREAM_DECOMPRESSED_BYTES)
     if kind in OFFICE_OPEN_XML_EXTS or kind in HANCOM_OOXML_KINDS or kind in OPEN_DOCUMENT_EXTS:
-        with collection_index.open_content(path) as handle:
-            head = handle.read(8)
-        if head == OLE_SIGNATURE:
-            if kind in HANCOM_OOXML_KINDS:
-                legacy = extract_xls_text if kind == "cell" else extract_ppt_text
-                return _with_damage(path, legacy(path))
-            return finalize_document_text("", method="ooxml", encrypted=True, empty_reason="암호화된 Office 문서(OLE EncryptionInfo 컨테이너)")
         if head and not any(head):
             return DocumentText("", status="error", method="ooxml", reason=DAMAGED_START_NOTE)
         if not head.startswith(b"PK"):
-            return DocumentText("", status="unsupported", method="ooxml", reason="ZIP/OLE 헤더 없음")
+            return DocumentText("", status="error" if is_blank(head) else "unsupported", method="ooxml", reason="ZIP/OLE 헤더 없음")
         effective = HANCOM_OOXML_KINDS.get(kind, kind)
+        if effective in OFFICE_OPEN_XML_EXTS:
+            warnings: list[str] = []
+            text, _ = _extract_office_open_xml_text(path, effective, warnings=warnings)
+            result = finalize_document_text(text, method=f"{effective}-xml", warnings=warnings)
+            if warnings and result.text:
+                return replace(result, reason=" · ".join(warnings))
+            if warnings and effective == "xlsx" and result.status == "no-text":
+                # WHY: a workbook whose parts cannot be read is damaged evidence, not one without text.
+                return replace(result, status="error", reason=" · ".join(warnings))
+            return result
         text = extract_text(path, effective, max_input_bytes=max_input_bytes)
         return finalize_document_text(text, method=f"{effective}-xml")
     text = extract_text(path, kind, max_input_bytes=max_input_bytes)
     return finalize_document_text(text, method=f"{kind}-text")
+
+
+def _read_by_signature(path: Path, kind: str) -> tuple[str, bytes, DocumentText | None]:
+    """``(kind, first 8 bytes, text)`` of a file whose container differs from the one its name gives.
+
+    An OLE file under a ZIP format's name is read here (``text``); a ZIP file under an OLE format's name gets the
+    ZIP format's kind. Files of other kinds are not opened (``b""``)."""
+    if kind not in _ZIP_CONTAINER_KINDS and kind not in _ZIP_KINDS_OF_OLE_NAMES:
+        return kind, b"", None
+    with collection_index.open_content(path) as handle:
+        head = handle.read(8)
+    if head.startswith(b"PK"):
+        return _ZIP_KINDS_OF_OLE_NAMES.get(kind, kind), head, None
+    if head != OLE_SIGNATURE or kind in _ZIP_KINDS_OF_OLE_NAMES:
+        return kind, head, None
+    if kind in HANCOM_OOXML_KINDS:
+        # WHY: evidence of Hancom Office before 2014: Cell/Show files are OLE with the Excel/PowerPoint binary streams.
+        return kind, head, (extract_xls_text if kind == "cell" else extract_ppt_text)(path)
+    return kind, head, _ole_document(path)
+
+
+def _ole_document(path: Path) -> DocumentText:
+    """An OLE file under a ZIP format's name: an encrypted Office document, or the legacy document it holds."""
+    try:
+        ole = open_ole(path)
+    except OleError as exc:
+        return DocumentText("", status=exc.text_status, method="ole", reason=f"OLE 컨테이너를 읽지 못함: {exc}")
+    # WHY: MS-OFFCRYPTO specification: an encrypted OOXML file is an OLE file with EncryptionInfo and EncryptedPackage.
+    if ole.exists("EncryptionInfo") or ole.exists("EncryptedPackage"):
+        return finalize_document_text("", method="ooxml", encrypted=True, empty_reason="암호화된 Office 문서(OLE EncryptionInfo 컨테이너)")
+    for stream, legacy in _OLE_DOCUMENT_STREAMS:
+        if ole.exists(stream):
+            return NATIVE_BINARY_EXTRACTORS[legacy](path)
+    return DocumentText("", status="unsupported", method="ole", reason="OLE 컨테이너에 문서 스트림 없음")
+
+
+def _with_pdf_string_scan(path: Path, native: DocumentText, *, max_stream_bytes: int) -> DocumentText:
+    """``native``, or the string scan of :func:`_extract_pdf_text` for a PDF the reader refuses (bytes before the
+    header and no page object). The docs stage, the case DB and :func:`extract_text` all read a file this way."""
+    # WHY: Adobe PDF Reference, Appendix H: a file without the header in its first 1,024 bytes is no PDF.
+    if native.status in _PDF_READER_ANSWERS or native.reason == PDF_HEADER_MISSING:
+        return native
+    text = _extract_pdf_text(path, max_stream_decompressed_bytes=max_stream_bytes)
+    return finalize_document_text(text, method="pdf-strings", warnings=[native.reason]) if text.strip() else native
 
 
 def _with_damage(path: Path, result: DocumentText) -> DocumentText:
@@ -185,7 +267,7 @@ def _extract_msg_text(path: Path, *, max_input_bytes: int, depth: int = 0) -> Do
     limit = max_input_bytes if max_input_bytes > 0 else MAX_EXTRACT_TEXT_BYTES
 
     def read_file(name: str, suffix: str, data: bytes) -> tuple[DocumentText, str, int, list[dict[str, object]]]:
-        return _extract_file_bytes(path, name, suffix, data, max_input_bytes=limit, depth=depth + 1)
+        return _extract_file_bytes(Path(path), name, suffix, data, max_input_bytes=limit, depth=depth + 1)
 
     try:
         with collection_index.open_content(path) as stream:
@@ -208,10 +290,11 @@ def _extract_mail_text(path: Path, kind: str, *, max_input_bytes: int, depth: in
     attachments: list[dict[str, object]] = []
     title = ""
     for message in iter_mail_messages(path, kind):
-        texts.append(email_message_to_text(message))
+        attached_parts = dict.fromkeys(iter_attachment_parts(message, message_parts(message)))
+        texts.append(email_message_to_text(message, attached_parts))
         if kind == "eml":
             title = " ".join(str(message.get("Subject") or "").split())
-        for part in iter_attachment_parts(message, message.walk()):
+        for part in attached_parts:
             name = part.get_filename() or ""
             result, attached_kind, size, nested = _extract_attachment(
                 path, name, part, max_input_bytes=max_input_bytes, depth=depth
@@ -231,16 +314,25 @@ def _extract_attachment(
 ) -> tuple[DocumentText, str, int, list[dict[str, object]]]:
     """``(text and status, kind, size, attachments of an attached mail)`` of one attachment.
 
-    Text parts and enclosed messages give no text here: the caller's message walk already reads them.
+    Enclosed messages pass through the same bounded attachment reader as .eml files.
     """
     content_type = part.get_content_type()
     suffix = Path(name).suffix.lower() or (mimetypes.guess_extension(content_type) or "")
     kind = suffix.lstrip(".")
+    if is_enclosed_message(part):
+        if depth >= MAX_ATTACHED_MAIL_DEPTH:
+            return DocumentText("", status="unsupported", reason="첨부 메일 중첩 한도 초과"), "eml", 0, []
+        data = part.get_payload(0).as_bytes()
+        with suppress(ValueError):
+            data = enclosed_mail_bytes(part, data)
+        return _extract_file_bytes(mail, name or "message.eml", ".eml", data, max_input_bytes=max_input_bytes, depth=depth)
     if part.is_multipart():
-        return DocumentText(""), "eml", 0, []
+        return DocumentText("", status="no-text", reason="다중 부분 첨부"), kind, 0, []
     data, _ended_early = part_bytes(part)
-    if content_type in {"text/plain", "text/html"}:
-        return DocumentText(""), kind or "txt", len(data), []
+    if data and content_type in {"text/plain", "text/html"}:
+        text = _email_part_to_text(part)
+        result = DocumentText(text) if text else DocumentText("", status="no-text", reason="첨부에서 본문을 찾지 못함")
+        return result, kind or "txt", len(data), []
     return _extract_file_bytes(mail, name, suffix, data, max_input_bytes=max_input_bytes, depth=depth)
 
 
@@ -251,6 +343,8 @@ def _extract_file_bytes(
     kind = suffix.lstrip(".")
     if not data:
         return DocumentText("", status="empty", reason="첨부 내용이 비어 있음"), kind, 0, []
+    if data.startswith(APPLEDOUBLE_MAGIC) and is_companion_name(name.rpartition(ARCHIVED_SOURCE_SEPARATOR)[2]):
+        return DocumentText("", status="unsupported", reason=COMPANION_REASON), kind, len(data), []
     if suffix == ".zip" and depth < MAX_ATTACHED_MAIL_DEPTH:
         result, members = _extract_attached_zip(mail, name, data, max_input_bytes=max_input_bytes, depth=depth + 1)
         return result, kind, len(data), members
@@ -347,6 +441,7 @@ def extract_redacted_text(
     max_archive_member_count: int = MAX_ZIP_TEXT_MEMBER_COUNT,
     max_pdf_stream_decompressed_bytes: int = MAX_PDF_STREAM_DECOMPRESSED_BYTES,
     include_layout: bool = False,
+    resolved: bool = False,
 ) -> tuple[str, bool]:
     """``(text, redacted)``: :func:`extract_text`, and whether masking changed it (the console says so)."""
     text, masked = _extract_text(
@@ -358,6 +453,7 @@ def extract_redacted_text(
         max_archive_member_count=max_archive_member_count,
         max_pdf_stream_decompressed_bytes=max_pdf_stream_decompressed_bytes,
         include_layout=include_layout,
+        resolved=resolved,
     )
     if masked:
         return text, True
@@ -375,16 +471,22 @@ def _extract_text(
     max_archive_member_count: int,
     max_pdf_stream_decompressed_bytes: int,
     include_layout: bool,
+    resolved: bool,
 ) -> tuple[str, bool]:
     """``(text, masked)``: ``masked`` when the extractor returned text it already redacted."""
     kind = SAME_FORMAT_KINDS.get(kind, kind)
-    if split_item_path(path) is not None:
-        return _extract_mailbox_item(path, max_input_bytes).text, False
-    path = _document_source(path, max_input_bytes)
+    # WHY: The viewer has selected the bytes already. A literal filename can contain "::".
+    if not resolved:
+        if split_item_path(path) is not None:
+            return _extract_mailbox_item(path, max_input_bytes).text, False
+        path = _document_source(path, max_input_bytes)
     if kind in OUTLOOK_FILE_KINDS:
         return _extract_msg_text(path, max_input_bytes=max_input_bytes).text, False
     if max_input_bytes > 0 and path.stat().st_size > max_input_bytes:
         raise TextExtractionTooLarge(f"{kind} file exceeds text extraction size limit")
+    kind, _head, read = _read_by_signature(path, kind)
+    if read is not None:
+        return read.text, False
     if kind in NATIVE_BINARY_EXTRACTORS:
         return NATIVE_BINARY_EXTRACTORS[kind](path).text, False
     if kind in HANCOM_OOXML_KINDS:
@@ -396,7 +498,7 @@ def _extract_text(
     if kind in {"ost", "pst"}:
         return _extract_bounded_container_text(path), False
     if kind in HTML_EXTS:
-        return _strip_markup(decode_text_bytes(read_document_bytes(path))), False
+        return _strip_markup(decode_text_bytes(read_document_bytes(path)), html_inline=True), False
     if kind in OFFICE_OPEN_XML_EXTS:
         return _extract_office_open_xml_text(
             path,
@@ -416,9 +518,7 @@ def _extract_text(
         return text, False
     if kind == "pdf":
         native = extract_pdf_document_text(path, max_stream_bytes=max_pdf_stream_decompressed_bytes)
-        if native.status in {"ok", "encrypted", "no-text", "binary-rejected"}:
-            return native.text, False
-        return _extract_pdf_text(path, max_stream_decompressed_bytes=max_pdf_stream_decompressed_bytes), False
+        return _with_pdf_string_scan(path, native, max_stream_bytes=max_pdf_stream_decompressed_bytes).text, False
     if kind == "rtf":
         return _extract_rtf_text(path), False
     return "", False

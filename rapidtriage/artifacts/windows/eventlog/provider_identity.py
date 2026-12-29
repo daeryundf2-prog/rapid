@@ -18,6 +18,7 @@ PROVIDER_FIREWALL = "Microsoft-Windows-Windows Firewall With Advanced Security"
 PROVIDER_DEFENDER = "Microsoft-Windows-Windows Defender"
 PROVIDER_WMI_ACTIVITY = "Microsoft-Windows-WMI-Activity"
 PROVIDER_POWERSHELL = "Microsoft-Windows-PowerShell"
+PROVIDER_POWERSHELL_CORE = "PowerShellCore"
 PROVIDER_TASK_SCHEDULER = "Microsoft-Windows-TaskScheduler"
 PROVIDER_PRINT_SERVICE = "Microsoft-Windows-PrintService"
 
@@ -33,6 +34,7 @@ EVENT_PROVIDER_BY_GUID = {
     "d1bc9aff-2abf-4d71-9146-ecb2a986eb85": PROVIDER_FIREWALL,
     "1418ef04-b0b4-4623-bf7e-d74ab47bbdaa": PROVIDER_WMI_ACTIVITY,
     "a0c1853b-5c40-4b15-8766-3cf1c58f985a": PROVIDER_POWERSHELL,
+    "f90714a8-5509-434a-bf6d-b1624c8a19a2": PROVIDER_POWERSHELL_CORE,
     "5770385f-c22a-43e0-bf4c-06f5698ffbd9": PROVIDER_SYSMON,
     "9c205a39-1250-487d-abd7-e831c6290539": "Microsoft-Windows-Kernel-PnP",
     "2e35aaeb-857f-4beb-a418-2e6c0e54d988": "Microsoft-Windows-DriverFrameworks-UserMode",

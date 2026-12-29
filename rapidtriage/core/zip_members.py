@@ -23,15 +23,22 @@ def entry_names(info: zipfile.ZipInfo) -> tuple[str, ...]:
 
 
 def find_zip_entry(
-    archive: zipfile.ZipFile, entry_name: str, *, exact_only: bool = False
+    archive: zipfile.ZipFile, entry_name: str, *, exact_only: bool = False, zip_index: int | None = None
 ) -> tuple[int, zipfile.ZipInfo]:
-    """The one member ``entry_name`` names (see :func:`entry_names`); more than one is refused, never chosen from."""
+    """Identify a member by ordinal and exact name, or by a unique name when no ordinal was recorded."""
     # WHY: getinfo(name) selects the last duplicate, but a name-only locator cannot say
     # which row was reviewed. Bind the index and bytes to one central-directory record.
     infos = archive.infolist()
+    if zip_index is not None:
+        if not 0 <= zip_index < len(infos) or entry_name not in entry_names(infos[zip_index]):
+            raise SourceReadError("ZIP 항목 순번 또는 이름이 수집 당시와 다릅니다")
+        return zip_index, infos[zip_index]
     matches = ((i, info) for i, info in enumerate(infos) if entry_name in entry_names(info))
     match = next(matches, None)
     if match is None and not exact_only:
+        # WHY: ZIP evidence can contain both spellings. Only an unmatched locator may use a path alias.
+        if "\\" in entry_name:
+            return find_zip_entry(archive, entry_name.replace("\\", "/"))
         lower = entry_name.lower()
         matches = ((i, info) for i, info in enumerate(infos) if any(name.lower() == lower for name in entry_names(info)))
         match = next(matches, None)

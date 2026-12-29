@@ -34,6 +34,9 @@ from .constants import (
 )
 from .values import SQLITE_HEADER, count_field, file_hashes, relative_profile_path
 
+# WHY: Directory aliases change the inventory of browser artifacts independently of visit parsing.
+STORAGE_INVENTORY_VERSION = 3
+
 
 def source_context_profiles(storage_inventory: Sequence[Mapping[str, object]]) -> list[Mapping[str, object]]:
     return [
@@ -366,12 +369,20 @@ def browser_storage_review_profile(storage_inventory: Sequence[Mapping[str, obje
 
 def inventory_browser_storage_artifacts(profile_dir: Path) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
-    seen: set[Path] = set()
+    seen: dict[str, Path] = {}
     for storage_type, storage_name, relative_parts, artifact_hint, sensitive in BROWSER_STORAGE_LOCATIONS:
         source = profile_dir.joinpath(*relative_parts)
-        if source in seen or not source.exists():
+        if not source.exists():
             continue
-        seen.add(source)
+        # WHY: Chromium and Firefox extension directories can alias the same evidence on a case-insensitive volume.
+        key = str(source).casefold()
+        if key in seen:
+            try:
+                if source.samefile(seen[key]):
+                    continue
+            except OSError:
+                pass  # WHY: Unverified aliases may represent separate evidence.
+        seen[key] = source
         row = inventory_browser_storage_path(
             profile_dir=profile_dir,
             source=source,

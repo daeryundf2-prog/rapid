@@ -13,6 +13,20 @@ _UTF16_BOMS = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
 REPLACED_UTF8 = "utf-8-replace"
 
 
+def unmarked_utf16(head: bytes) -> str:
+    if len(head) >= 2 and head[0] in b"[{<" and head[1] == 0:
+        return "utf-16-le"
+    if len(head) >= 2 and head[0] == 0 and head[1] in b"[{<":
+        return "utf-16-be"
+    if b"\x00" in head:
+        # WHY: the first ASCII bytes in a Korean export may be the delimiter and the row boundary, which reveal the encoding.
+        for encoding in ("utf-16-le", "utf-16-be"):
+            sample = head.decode(encoding, "ignore")
+            if any(c in sample for c in "\r\n") and any(c in sample for c in ",<{["):
+                return encoding
+    return ""
+
+
 def detect_text_encoding(
     open_stream: Callable[[], AbstractContextManager[BinaryIO]], *, head_bytes: int | None = None
 ) -> str:
@@ -21,7 +35,9 @@ def detect_text_encoding(
     :data:`REPLACED_UTF8` means that no candidate fits, so damaged bytes are shown as U+FFFD.
     """
     with open_stream() as handle:
-        candidates = ("utf-16",) if handle.read(2) in _UTF16_BOMS else ("utf-8-sig", "cp949")
+        head = handle.read(min(head_bytes or 4096, 4096))
+        marked = "utf-16" if head.startswith(_UTF16_BOMS) else unmarked_utf16(head)
+        candidates = (marked,) if marked else ("utf-8-sig", "cp949")
     for encoding in candidates:
         decoder = codecs.getincrementaldecoder(encoding)()
         try:

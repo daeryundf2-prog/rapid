@@ -5,9 +5,10 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query
 
 from ....core.jobs import RunJobStore
+from ..constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from ..helpers import get_named_output
 from ..list_view import parse_view, project_page
-from ..pagination import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, paginate_payload
+from ..pagination import page_offset, paginate_payload
 from ..query_filters import strict_query_filters, with_applied_filters
 from ..text_filter import (
     combine_predicates,
@@ -34,6 +35,7 @@ def register_indicator_routes(router: APIRouter, store: RunJobStore) -> None:
         applied_filters: dict[str, list[str]] = Depends(strict_query_filters),
     ) -> dict[str, object]:
         """Paged indicators with optional server-side ``type`` and ``q`` filters."""
+        offset = page_offset(offset, cursor)
         list_view = parse_view(view)
         wanted_types = parse_type_values_or_422(indicator_type, param="type")
         text_tokens = parse_text_query_or_422(q)

@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
+from ..audit import replaced_atomically
 from ..evidence_json import decimal_number
 from ..evidence_text import JSON_ERRORS, PLAIN_ERRORS
 from ..filetime import LOCAL_TIMEZONE_LABELS
@@ -23,7 +24,8 @@ def build_timeline_report(payload: Mapping[str, object]) -> str:
 
 
 def write_timeline_report(payload: Mapping[str, object], output: Path) -> None:
-    with output.open("w", encoding="utf-8", errors=PLAIN_ERRORS) as handle:
+    # WHY: a --resume writes the report again over the finished one; a write cut by a full disk keeps the earlier report's bytes.
+    with replaced_atomically(output, errors=PLAIN_ERRORS) as handle:
         for line in _report_lines(payload):
             handle.write(line)
             handle.write("\n")
@@ -36,7 +38,7 @@ def _report_lines(payload: Mapping[str, object]) -> Iterator[str]:
     timezone = as_mapping(summary.get("timezone"))
     evidence_tz = timezone.get("evidence_timezone")
     basis = TimeBasisCounts()
-    activity = ActivityCounts()
+    activity = ActivityCounts(summary)
     undetermined_count = 0
     for event in events:
         if isinstance(event, Mapping):
@@ -72,7 +74,8 @@ def _report_lines(payload: Mapping[str, object]) -> Iterator[str]:
         ),
         f"- 파일 시각 출처: {label(TIME_ORIGIN_LABELS, summary.get('file_time_origin') or 'unknown')}",
         "- 취득 사본 시각(호스트 mtime/ctime/atime)은 증거 시각이 아니므로 이벤트로 넣지 않았습니다"
-        f" (사본 시각만 있는 파일 후보 {summary.get('acquisition_copy_time_candidates_not_emitted', 0)}건).",
+        f" (사본 시각만 있는 파일 후보 {summary.get('acquisition_copy_time_candidates_not_emitted', 0)}건,"
+        f" 선택하지 않은 범주라 시각을 싣지 않은 파일 {summary.get('unselected_category_files_not_emitted', 0)}건).",
         f"- 범위 밖 시각 제외: {summary.get('out_of_range_excluded_count', 0)}건 (1980-01-01 이전, DOS 0 시각, "
         f"{_valid_range_max_text(summary)} 이후)",
         f"- 해석 불가 시각: {summary.get('unparseable_timestamp_count', 0)}건",
@@ -161,6 +164,7 @@ _OTHER_RECYCLE_BODIES = {
     "incomplete-copy": "$R을 이미지에서 끝까지 꺼내지 못함",
     "folder-files": "지워진 폴더 안의 파일을 복구함",
     "unreadable": "$R을 읽지 못함",
+    "unlisted": "휴지통 폴더 목록을 읽지 못해 $R이 있는지 모름",
     "ambiguous": "$R이 어느 것인지 알 수 없음",
 }
 
@@ -169,9 +173,12 @@ class ActivityCounts:
     """Lawyer-facing activity counts that must not be misread: active logons apart from
     recovered (slack/inactive) logon candidates, Recycle Bin entries with/without a body."""
 
-    def __init__(self) -> None:
+    def __init__(self, timeline_summary: Mapping[str, object] | None = None) -> None:
+        unread = (timeline_summary or {}).get("recycle_indexes_without_time")
+        self.unread_indexes = unread if isinstance(unread, int) else 0
         self.active: Counter[str] = Counter()
         self.recovered: Counter[str] = Counter()
+        self.unknown: Counter[str] = Counter()
         self.recycle: Counter[str] = Counter()
 
     def add(self, event: Mapping[str, object]) -> None:
@@ -181,6 +188,8 @@ class ActivityCounts:
             self.active[str(details.get("logon_type") or "?")] += 1
         elif event_type == "eventlog-recovery-candidate" and details.get("event_category") == "logon-success":
             self.recovered[str(details.get("logon_type") or "?")] += 1
+        elif event_type == "eventlog-activity-unknown" and details.get("event_category") == "logon-success":
+            self.unknown[str(details.get("logon_type") or "?")] += 1
         elif details.get("artifact_type") == "recycle-bin-entry":
             self.recycle[str(details.get("recycle_body_status") or "unknown")] += 1
 
@@ -198,6 +207,11 @@ class ActivityCounts:
                 f" / 복원 후보 {sum(recovered.values())}건 ({by_type(recovered)})"
                 ": 복원 후보(슬랙·비활성 레코드)는 활성 로그온 합계에 넣지 않습니다."
             )
+        if self.unknown:
+            lines.append(
+                f"- 로그온 성공(4624), 활성 여부 미상: {sum(self.unknown.values())}건 ({by_type(self.unknown)})"
+                ": 이벤트 로그 파일의 헤더가 손상되어 활성 기록인지 확인하지 못했으며, 위 합계에 넣지 않습니다."
+            )
         if recycle:
             unknown = sum(count for status, count in recycle.items() if status not in ("present", "missing", *_OTHER_RECYCLE_BODIES))
             lines.append(
@@ -205,6 +219,10 @@ class ActivityCounts:
                 f" 대응 본문 없음 {recycle['missing']}건"
                 + "".join(f", {shown} {recycle[status]}건" for status, shown in _OTHER_RECYCLE_BODIES.items() if recycle[status])
                 + (f", 확인 불가 {unknown}건" if unknown else "")
+            )
+        if self.unread_indexes:
+            lines.append(
+                f"- 휴지통 기록($I) {self.unread_indexes}건은 지운 시각을 읽지 못해 위 휴지통 항목 수와 타임라인에 없습니다."
             )
         if len(lines) == 2:
             lines.append("- 해당 없음")
@@ -221,14 +239,15 @@ def write_timeline_result(payload: Mapping[str, object], output: Path) -> None:
     """Write ``timeline.json``: head keys indented, one compact event per line.
 
     Same JSON document as ``json.dump`` (readers and the streaming importer
-    are unchanged) without the indentation overhead of 300k+ events.
+    are unchanged) without the indentation overhead of 300k+ events. A failed
+    write (full disk, killed process) leaves the earlier ``output`` of a re-run as it was.
     """
     output.parent.mkdir(parents=True, exist_ok=True)
     head = {key: value for key, value in payload.items() if key != "events"}
     events: Iterable[object] = payload.get("events") or ()
     encoded = events.encoded() if isinstance(events, EventSpool) else map(encode_event, events)
     head_text = json.dumps(head, ensure_ascii=False, indent=2, default=str)
-    with output.open("w", encoding="utf-8", errors=JSON_ERRORS, newline="\n", buffering=4 * 1024 * 1024) as handle:
+    with replaced_atomically(output, errors=JSON_ERRORS, newline="\n", buffering=4 * 1024 * 1024) as handle:
         handle.write(head_text[:-1].rstrip())
         handle.write(',\n  "events": [')
         for index, text in enumerate(encoded):

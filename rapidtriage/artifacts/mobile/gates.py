@@ -42,6 +42,7 @@ def build_mobile_export_source_profile(
     emitted: int,
     detected_types: set[str],
     vendor_manifest_profile: Mapping[str, object] | None = None,
+    rows_after_cap: int = 0,
 ) -> dict[str, object]:
     key_counts: dict[str, int] = {}
     for row in rows[: min(len(rows), 500)]:
@@ -53,11 +54,17 @@ def build_mobile_export_source_profile(
     ]
     input_rows = len(rows)
     unclassified = max(input_rows - emitted, 0)
+    # WHY: the cap counts emitted artifacts, so whether evidence rows were dropped is known only from the collector's
+    # break; comparing input rows with the cap both missed real truncation and reported it when nothing was dropped.
+    not_classified = max(unclassified - rows_after_cap, 0)
     warnings: list[str] = []
-    if unclassified:
-        warnings.append(f"{unclassified} input rows were not classified into supported mobile artifact types.")
-    if input_rows > MAX_ROWS_PER_SOURCE:
-        warnings.append(f"Input has {input_rows} rows; per-source processing is capped at {MAX_ROWS_PER_SOURCE} emitted artifacts.")
+    if not_classified:
+        warnings.append(f"{not_classified} input rows were not classified into supported mobile artifact types.")
+    if rows_after_cap:
+        warnings.append(
+            f"{rows_after_cap} of {input_rows} input rows were not processed; per-source processing is capped at "
+            f"{MAX_ROWS_PER_SOURCE} emitted artifacts."
+        )
     if source_tool == "mobile-export":
         warnings.append("Vendor tool family was inferred as generic mobile-export; attach export metadata before reporting.")
     manifest_profile = dict(vendor_manifest_profile or {})
@@ -80,7 +87,7 @@ def build_mobile_export_source_profile(
         "sampled_key_count": len(key_counts),
         "common_keys": common_keys,
         "max_rows_per_source": MAX_ROWS_PER_SOURCE,
-        "truncated_by_row_cap": input_rows > MAX_ROWS_PER_SOURCE,
+        "truncated_by_row_cap": rows_after_cap > 0,
         "schema_registry_status": "candidate-needs-vendor-version-map",
         "vendor_schema_registry_profile": schema_registry_profile,
         "vendor_export_manifest_profile": manifest_profile,
@@ -699,14 +706,12 @@ def _ios_backup_checks(artifact_type: str, details: Mapping[str, object]) -> lis
     satisfied.extend(_plan_checks(details, "ios_backup_report_grade_validation_plan", "iOS backup report-grade validation plan", "iOS backup validation ready slots"))
     if as_mapping(details.get("mobile_schema_compatibility_matrix")).get("matrix_rows"):
         satisfied.append("mobile schema compatibility matrix")
-    if artifact_type == "ios-backup-source" and validation.get("manifest_db_present"):
+    if artifact_type == "ios-backup-source" and validation.get("file_mapping_columns_present"):
         satisfied.append("Manifest.db domain/fileID mapping")
     if artifact_type == "ios-backup-metadata" and validation.get("plist_parseable"):
         satisfied.append("Info/Status plist consistency")
     if details.get("legal_warning") or details.get("commercial_grade_blockers") or not validation.get("encrypted_backup_unlocked", False):
         satisfied.append("encrypted backup authority gate")
-    if "message-store-candidate" in details.get("risk_flags", []) or "structured-data-file" in details.get("risk_flags", []):
-        satisfied.append("app database schema detection")
     if details.get("commercial_grade_blockers"):
         satisfied.append("deleted-record limitation warning")
     if as_mapping(details.get("mobile_trusted_diff")).get("status") == "pass":

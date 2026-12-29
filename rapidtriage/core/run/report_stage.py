@@ -9,7 +9,7 @@ from pathlib import Path
 from ...artifacts.media import MEDIA_HASH_ALGORITHMS_BY_PROFILE
 from .. import collection_index
 from ..artifacts import media_hash_audit_files
-from ..audit import describe_file, write_audit_record
+from ..audit import describe_file, write_audit_record, write_text_atomic
 from ..case_db.output_contents import output_contents, outputs_id
 from ..docs import write_result
 from ..evidence_state import EvidenceState, evidence_content
@@ -43,7 +43,7 @@ from .receipt import (
     short_read_audit_notes,
 )
 from .scheduler import artifact_scheduler_workers, parallel_parser_scheduler_assessment
-from .source import build_run_source_record
+from .source import build_run_source_record, image_recovered_root_manifest
 from .sqlite_fts import build_sqlite_fts_run_optimization_manifest
 from .stage_reuse import artifact_records_path
 from .stage_state import RunOptions, RunPaths, StageState
@@ -194,7 +194,9 @@ def run_report_stage(
     # WHY: function-local, because the report reads the plan of this package to word what the artifact steps left out.
     from ..run_report import build_run_report
 
-    paths.report.write_text(
+    # WHY: a --resume writes the report again over the finished one; a write cut by a full disk keeps the earlier report's bytes.
+    write_text_atomic(
+        paths.report,
         build_run_report(
             summary_payload,
             docs_payload=results.docs,
@@ -203,7 +205,6 @@ def run_report_stage(
             timeline_payload=results.timeline,
             indicators_payload=results.indicators,
         ),
-        encoding="utf-8",
         errors=PLAIN_ERRORS,
     )
     write_result(summary_payload, paths.summary)
@@ -430,7 +431,7 @@ def _audit_options(
 ) -> dict[str, object]:
     """The audit's ``options`` block: what was asked, what ran and which builds produced the rows."""
     media_profile = options.collector_options["media-image"]["media_hash_profile"]
-    recovered_root_manifest = getattr(image_result, "recovered_root_manifest", None)
+    recovered_root_manifest = image_recovered_root_manifest(image_result)
     return {
         "mode": options.mode,
         "media_hash_profile": media_profile,

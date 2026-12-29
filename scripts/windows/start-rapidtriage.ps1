@@ -137,7 +137,8 @@ if ($code -ne 0) {
 }
 
 Write-Step "Running rapidtriage doctor"
-$code = Invoke-VenvPython @("-m", "rapidtriage", "doctor", "--host", $HostName, "--port", "$Port")
+# WHY: handle_doctor exits nonzero only with --strict; without it the fatal-error stop below never fired.
+$code = Invoke-VenvPython @("-m", "rapidtriage", "doctor", "--strict", "--host", $HostName, "--port", "$Port")
 if ($code -ne 0) {
     Write-Host "Doctor reported a fatal error. Fix the issue above, then rerun this script." -ForegroundColor Red
     exit $code

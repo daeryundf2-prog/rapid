@@ -9,14 +9,11 @@ import { useEffect, useRef } from "react";
 import { create } from "zustand";
 import { announce } from "../../a11y";
 import { type AnalysisKind, type AnalysisState, isAnalysisActive, listAnalyses } from "../../api/analyses";
-import { ApiError } from "../../api/client";
 import { useRunWithoutResults } from "../../state/hooks";
 import { kindLabel, STATUS_LABEL } from "./kinds";
 
 /** Poll interval while any job of the run is queued/running (plan §4: 1 s). */
 export const ANALYSIS_POLL_MS = 1000;
-
-export const ANALYSES_UNAVAILABLE_REASON = "이 서버는 분석 작업을 지원하지 않습니다";
 
 export interface AnalysisDialogRequest {
   kind: AnalysisKind;
@@ -27,10 +24,8 @@ export interface AnalysisDialogRequest {
 interface AnalysisStoreState {
   runId: string | null;
   analyses: AnalysisState[];
-  /** False when the server has no `/analyses` (404): every run command says why. */
-  available: boolean;
   dialog: AnalysisDialogRequest | null;
-  setSnapshot: (runId: string | null, analyses: AnalysisState[], available: boolean) => void;
+  setSnapshot: (runId: string | null, analyses: AnalysisState[]) => void;
   openDialog: (request: AnalysisDialogRequest) => void;
   closeDialog: () => void;
 }
@@ -38,9 +33,8 @@ interface AnalysisStoreState {
 export const useAnalysisStore = create<AnalysisStoreState>((set) => ({
   runId: null,
   analyses: [],
-  available: true,
   dialog: null,
-  setSnapshot: (runId, analyses, available) => set({ runId, analyses, available }),
+  setSnapshot: (runId, analyses) => set({ runId, analyses }),
   openDialog: (request) => set({ dialog: request }),
   closeDialog: () => set({ dialog: null }),
 }));
@@ -84,21 +78,18 @@ export function useAnalyses(runId: string | null, options: UseAnalysesOptions = 
       : false,
     refetchIntervalInBackground: true,
   });
-  const unavailable =
-    query.error instanceof ApiError && (query.error.status === 404 || query.error.status === 405);
   const data = query.data;
   // Re-render once the store mirrors this data: command buttons below compute their disabled
   // reasons from the store (commands have no React context of their own).
   useAnalysisStore((s) => s.analyses);
   useEffect(() => {
     if (!runId) return;
-    useAnalysisStore.getState().setSnapshot(runId, data ?? [], !unavailable);
-  }, [runId, data, unavailable]);
+    useAnalysisStore.getState().setSnapshot(runId, data ?? []);
+  }, [runId, data]);
   return {
     analyses: data ?? NO_ANALYSES,
     loading: query.isPending && enabled,
-    unavailable,
-    error: query.error && !unavailable ? query.error : null,
+    error: query.error ?? null,
     refetch: query.refetch,
   };
 }

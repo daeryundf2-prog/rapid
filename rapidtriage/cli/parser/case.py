@@ -270,7 +270,7 @@ def register_case_report_commands(sub: argparse._SubParsersAction) -> None:
     )
     timeline_export.add_argument("run_output", help="Completed run output directory or summary JSON")
     timeline_export.add_argument("--start", help="Keep events at or after this ISO timestamp (UTC when it has no offset)")
-    timeline_export.add_argument("--end", help="Keep events at or before this ISO timestamp; a date covers the whole day, HH:MM the whole minute")
+    timeline_export.add_argument("--end", help="Keep events at or before this ISO timestamp (UTC when it has no offset); a date covers the whole UTC day, HH:MM the whole minute")
     timeline_export.add_argument("--source", help="Filter by event source")
     timeline_export.add_argument("--event-type", help="Filter by event type")
     timeline_export.add_argument(
@@ -333,7 +333,7 @@ def register_case_report_commands(sub: argparse._SubParsersAction) -> None:
         ),
     )
     report_numbers.add_argument("report", help="보고서 Markdown(rapidtriage-case-report.md)")
-    report_numbers.add_argument("--case", help="보고서를 만든 사건 JSON(rapidtriage-case.json)")
+    report_numbers.add_argument("--case", help="보고서를 만든 검토 기록 JSON(rapidtriage-review-records.json)")
     report_numbers.add_argument("--manifest", help="제출 해시 목록 JSON(rapidtriage-submission-manifest.json)")
     report_numbers.add_argument("--run-summary", help="실행 요약 JSON(rapidtriage-run-summary.json)")
     report_numbers.add_argument("--json", action="store_true", help="결과를 JSON으로 출력")

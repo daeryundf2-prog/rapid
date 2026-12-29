@@ -2,15 +2,32 @@
 
 from __future__ import annotations
 
+import builtins
+import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 
 from ...artifacts.row_checks import registry_context_of
-from ...collector_errors import is_recycle_record
+from ...collector_errors import (
+    REASON_LABELS_KO,
+    classify_row_parser_error,
+    is_recycle_record,
+)
 from ...doc_text import CUT_SHORT_NOTE, UNREAD_PART_NOTE
 from ...docs.extraction import UNREAD_OUTLOOK_FILE
+from ...textnorm import normalize_nfc
+from ...zip_members import ARCHIVED_SOURCE_SEPARATOR
 
+REGISTRY_CONTEXT_KEYS = (
+    "computer_name",
+    "os_version",
+    "current_control_set",
+    "last_shutdown_at",
+    "timezone",
+    "transaction_log_disclosures",
+    "cap_disclosure",
+)
 MISSING_TOOL_NOTES = {
     "yara": "YARA 엔진 없음: .yar 규칙은 텍스트 문자열 규칙으로만 적용(정규식·16진 문자열·모듈 규칙은 건너뛰고 경고)",
     "tesseract": "Tesseract OCR 없음: 이미지 전용 PDF·이미지 텍스트는 색인되지 않음",
@@ -37,7 +54,7 @@ def detect_missing_tools() -> dict[str, dict[str, object]]:
 def not_indexed_document_status_counts(docs_payload: Mapping[str, object]) -> dict[str, int] | None:
     """``text_status`` counts of the document candidates whose text was not indexed (no text extracted).
 
-    ``ok`` with empty text counts as ``no-text``. ``None`` when the payload has no candidate list.
+    ``ok`` with empty text counts as ``no-text``; a file of 0 bytes as ``zero-byte``, as it is no scan. ``None`` when the payload has no candidate list.
     """
     candidates = docs_payload.get("candidates")
     if not isinstance(candidates, list):
@@ -46,41 +63,112 @@ def not_indexed_document_status_counts(docs_payload: Mapping[str, object]) -> di
     for item in candidates:
         if isinstance(item, Mapping) and not int(item.get("text_length") or 0):
             status = str(item.get("text_status") or "unknown")
-            counts["no-text" if status == "ok" else status] += 1
+            status = "no-text" if status == "ok" else status
+            counts["zero-byte" if status == "no-text" and item.get("size") == 0 else status] += 1
     return dict(sorted(counts.items()))
+
+
+_CHAT_EXPORT_NAME = re.compile(r"KakaoTalk(?:_|Chats).*\.(?:txt|csv)", re.IGNORECASE)
+UNREAD_SOURCE_LIMIT = 500
+
+
+def chat_exports(docs_payload: Mapping[str, object], artifact_payloads: Mapping[str, Mapping[str, object]]) -> dict[str, int]:
+    """How many documents are named as KakaoTalk names the chats its user exports, and of how many the messages were read."""
+    paths = (normalize_nfc(str(item.get("path") or "")) for item in _rows(docs_payload.get("candidates")))
+    exports = {path for path in paths if _CHAT_EXPORT_NAME.fullmatch(re.split(r"[\\/]|::", path)[-1])}
+    collected = artifact_payloads.get("mobile-export", {}).get("artifacts") if exports else None
+    read = {normalize_nfc(str(row.get("path") or "")) for row in _rows(collected) if row.get("artifact_type") == "mobile-message"}
+    return {"chat_export_count": len(exports), "chat_export_read_count": len(exports & read)}
+
+
+def unread_sources(artifact_payloads: Mapping[str, Mapping[str, object]]) -> dict[str, str]:
+    """``{file: why}`` of the evidence files a collector could not read or read only in part."""
+    found: dict[str, str] = {}
+    for payload in artifact_payloads.values():
+        for error in payload.get("parser_errors") or ():  # type: ignore[attr-defined]
+            if isinstance(error, Mapping) and error.get("path") and len(found) < UNREAD_SOURCE_LIMIT:
+                found.setdefault(str(error["path"]), str(error.get("message") or ""))
+    return found
 
 
 UNREAD_FILES_LISTED = 20
 
 
-def _not_read_whole(document: Mapping[str, object]) -> bool:
-    if is_recycle_record(str(document.get("path") or "")):
-        return False
+def _document_issue(document: Mapping[str, object]) -> str:
     status, reason = document.get("text_status"), str(document.get("text_reason") or "")
-    if document.get("extraction_method") == UNREAD_OUTLOOK_FILE:
-        return True
-    return status in ("error", "encrypted") or status == "ok" and any(note in reason for note in (CUT_SHORT_NOTE, UNREAD_PART_NOTE))
+    if status == "encrypted":
+        return "encrypted"
+    if document.get("extraction_method") == UNREAD_OUTLOOK_FILE or status == "ok" and UNREAD_PART_NOTE in reason:
+        return "error"
+    return "possible" if status == "ok" and CUT_SHORT_NOTE in reason else ""
 
 
-def unread_document_files(docs_payload: Mapping[str, object]) -> dict[str, object]:
-    """The files whose text could not be read, or not whole: how many, and the first ones with the reason the reader gave."""
-    candidates = docs_payload.get("candidates")
+def unread_document_files(docs_payload: Mapping[str, object], *, limit: int = UNREAD_FILES_LISTED) -> dict[str, object]:
+    """``{count, refused_count, listed: [{path, reason}]}`` of the documents, mail attachments, ZIP files and Outlook mailboxes that did not
+    open or are damaged; at most ``limit`` are named.
+
+    ``refused_count`` of them did not open at all: the file listing counts those too."""
+    errors = {str(error.get("path")): error for error in _rows(docs_payload.get("extraction_errors"))}
+    count = refused = 0
+    files: dict[str, dict[str, str]] = {}
+
+    def add(path: object, reason: str, issue: str = "error") -> None:
+        nonlocal count
+        key = _place(path)
+        if key not in files:
+            count += 1
+        elif issue != "error" or "issue" not in files[key]:
+            return
+        files[key] = {"path": str(path), "reason": reason}
+        if issue != "error":
+            files[key]["issue"] = issue
+
+    for item in _rows(docs_payload.get("candidates")):
+        path = str(item.get("path"))
+        if is_recycle_record(path):
+            continue
+        if item.get("text_status") == "error":
+            error = errors.get(path) or {}
+            add(path, str(item.get("text_reason") or _read_error_text(error)))
+            refused += ARCHIVED_SOURCE_SEPARATOR not in path and _is_refusal(error)
+        elif issue := _document_issue(item):
+            fallback = "암호화된 문서" if issue == "encrypted" else "메일로 읽지 못해 찾은 문자열만 색인함"
+            add(path, str(item.get("text_reason") or fallback), issue)
+        for attachment in _rows(item.get("attachments_not_indexed")):
+            if attachment.get("status") == "error":
+                add(f"{path}::{attachment.get('name') or ''}", "메일 첨부를 읽지 못함")
     summary = docs_payload.get("summary")
-    files = [
-        {"path": str(item.get("path") or ""), "reason": str(item.get("text_reason") or "")}
-        for item in (candidates if isinstance(candidates, list) else [])
-        if isinstance(item, Mapping) and _not_read_whole(item)
-    ]
-    more = 0
-    for name in ("archives", "mailboxes"):
-        containers = summary.get(name) if isinstance(summary, Mapping) else None
-        unopened = containers.get("unreadable") if isinstance(containers, Mapping) else None
-        listed = [item for item in unopened if isinstance(item, Mapping)] if isinstance(unopened, list) else []
-        files += [{"path": str(item.get("path") or ""), "reason": str(item.get("reason") or "")} for item in listed]
-        more += int(containers.get("unreadable_count") or 0) - len(listed) if isinstance(containers, Mapping) else 0
-    # WHY: a file system lists the evidence in its own order; the names that the report has room for must not depend on it.
-    files = [row for _place_of, row in sorted({_place(row["path"]): row for row in reversed(files)}.items())]
-    return {"count": len(files) + max(more, 0), "listed": files[:UNREAD_FILES_LISTED]}
+    for name, unopened in (("archives", "ZIP 파일을 열지 못함"), ("mailboxes", "Outlook 메일함을 열지 못함")):
+        held = summary.get(name) if isinstance(summary, Mapping) else None
+        if not isinstance(held, Mapping):
+            continue
+        listed = _rows(held.get("unreadable"))
+        for row in listed:
+            add(row.get("path"), str(row.get("reason") or unopened))
+        count += max(0, int(held.get("unreadable_count") or 0) - len(listed))
+        for row in _rows(held.get("damaged")):
+            add(row.get("path"), "손상되어 일부만 읽음")
+    issues = Counter(row["issue"] for row in files.values() if "issue" in row)
+    return {
+        "count": count, "refused_count": refused, "listed": [files[key] for key in sorted(files)[:limit]],
+        "failure_count": count - issues.total(), "possible_count": issues["possible"],
+    }
+
+
+def _rows(value: object) -> list[Mapping[str, object]]:
+    return [row for row in value if isinstance(row, Mapping)] if isinstance(value, list) else []
+
+
+def _is_refusal(error: Mapping[str, object]) -> bool:
+    error_type = getattr(builtins, str(error.get("error_type") or ""), None)
+    return isinstance(error_type, type) and issubclass(error_type, OSError)
+
+
+def _read_error_text(error: Mapping[str, object]) -> str:
+    """Why a document was not read; one without an ``extraction_errors`` entry opened and is damaged."""
+    if error.get("reason") == "changed-during-collection":
+        return "처리하는 동안 파일이 바뀜"
+    return REASON_LABELS_KO[classify_row_parser_error({"error_type": error.get("error_type")})]
 
 
 def files_no_step_read(
@@ -144,7 +232,7 @@ def build_run_disclosures(
                 ),
                 {},
             )
-    unread_documents = unread_document_files(docs_payload)
+    document_files = unread_document_files(docs_payload)
     timezone = timeline_summary.get("timezone") if isinstance(timeline_summary.get("timezone"), Mapping) else {}
     return {
         "image_extraction_notes": [str(note) for note in image_extraction_notes],
@@ -185,10 +273,11 @@ def build_run_disclosures(
             # Why the documents without text were not indexed, by text_status (D26 #6).
             "not_indexed_status_counts": not_indexed_document_status_counts(docs_payload),
             # Text-extraction byte caps (core/docs.py build_docs_size_cap_disclosure).
+            **chat_exports(docs_payload, artifact_payloads),
             "attachments": dict(docs_summary.get("attachments") or {}),
             "archives": dict(docs_summary.get("archives") or {}),
             "mailboxes": dict(docs_summary.get("mailboxes") or {}),
-            "unread_files": unread_documents,
+            "unread_files": document_files,
             "size_caps": dict(docs_summary["size_caps"]) if isinstance(docs_summary.get("size_caps"), Mapping) else None,
         },
         "indicators": {
@@ -204,11 +293,13 @@ def build_run_disclosures(
         "files": {
             "excluded_file_count": files_summary.get("excluded_file_count"),
             "exclusion_reason_counts": files_summary.get("exclusion_reason_counts", {}),
+            "unread_paths": files_summary.get("unread_paths") or [],
             "excluded_category_counts": files_summary.get("excluded_category_counts", {}),
         },
         "collection_notes": collection_notes,
+        "unread_sources": unread_sources(artifact_payloads),
         "unopened_folders": dict(files_summary.get("unopened_folders") or {}),
-        "unread_in_passing": files_no_step_read(unread_documents, artifact_payloads, files_summary.get("unread_files") or {}),
+        "unread_in_passing": files_no_step_read(document_files, artifact_payloads, files_summary.get("unread_files") or {}),
         "input_row_truncation": summarize_input_row_truncation(steps),
     }
 

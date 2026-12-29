@@ -27,16 +27,23 @@ from .report_codes import (
 )
 from .report_evidence import file_name
 from .report_run_record import mapping, rows
-from .report_text import CATEGORY_LABELS, NO_ROWS_NOTICE, counts_text, step_label
+from .report_text import (
+    CATEGORY_LABELS,
+    NO_ROWS_NOTICE,
+    counts_text,
+    step_label,
+)
 from .report_times import time_lines
 from .run.later_run import STATE_UNKNOWN, later_run_failure, later_unfinished_run
 from .run.plan import (
     REASON_DAMAGED_IMAGE,
     REASON_SOURCE_NOT_READ,
     REASON_UNREAD_PARTITION,
+    UNREAD_REASONS,
     iter_tasks,
     settled_run_plan,
     unfinished_tasks,
+    unread_document_count,
 )
 from .run.steps import NTFS_METADATA_SCAN_FLAGS, SCAN_CAP_FLAGS, partly_read_text
 from .run.summary.disclosures import cut_row_counts
@@ -107,10 +114,11 @@ class RunDisclosures:
     idle_tools: list[str] = field(default_factory=list)
     codes: list[Finding] = field(default_factory=list)
     checks_to_review: list[str] = field(default_factory=list)
-    unread_files: list[tuple[str, str]] = field(default_factory=list)
-    """Place and reason of the first documents that could not be read."""
-    unread_file_count: int = 0
+    unread_heading: str = "읽지 못한 파일"
+    unread_remainders: list[str] = field(default_factory=list)
     skipped_paths: list[str] = field(default_factory=list)
+    unread_files: list[tuple[str, str]] = field(default_factory=list)
+    """``(path, why)`` of the folders and files that did not open or are damaged; ``why`` is empty when only that is known."""
     partly_searched: list[tuple[str, int, int]] = field(default_factory=list)
     skipped_links: list[str] = field(default_factory=list)
     unread_partitions: str = ""
@@ -176,14 +184,61 @@ def collect_disclosures(run_summary: Mapping[str, object], *, for_report: bool =
     documents = mapping(mapping(recorded.get("documents")).get("unread_files"))
     _add_unread_files(found, documents, display, step="docs", listed_in=" 전체 목록은 처리 결과 폴더의 rapidtriage-docs.json에 있습니다.")
     _add_unread_files(found, mapping(recorded.get("unread_in_passing")), display)
+    named_places = {place for place, _ in found.unread_files}
+    explained = {item.place for item in found.affecting}
+    for path, reason in mapping(recorded.get("unread_sources")).items():
+        place = display.show(str(path))
+        if place not in named_places:
+            found.unread_files.append((place, "해당 단계의 읽기 오류 참조" if place in explained else str(reason)))
+            named_places.add(place)
     for text in unopened_folder_lines(recorded, display):
         found.add(text, "files", missing=True)
     _add_timeline(found, mapping(recorded.get("timeline_excluded")))
     _add_indicators(found, mapping(recorded.get("indicators")))
-    _add_reading_notes(found, recorded)
+    display = EvidenceDisplay.for_run(run_summary)
+    _add_reading_notes(found, recorded, display)
     _add_tools(found, run_summary, recorded)
     _add_carving(found, mapping(run_summary.get("carving")), display)
     return found
+
+
+def _legacy_unread_files(recorded: Mapping[str, object]) -> tuple[int, dict[str, str]]:
+    """How many folders, files and documents the listing and the document search of a run could not read, and
+    ``{path: why}`` of those it named. What a collector named as its own parser error is left out.
+
+    ``recorded`` is ``disclosures`` of the run summary."""
+    files, documents = mapping(recorded.get("files")), mapping(recorded.get("documents"))
+    counts = mapping(files.get("exclusion_reason_counts"))
+    count = sum(int(counts.get(reason) or 0) for reason in UNREAD_REASONS) + unread_document_count(documents)  # type: ignore[call-overload]
+    refused = mapping(documents.get("unread")).get("refused_count")
+    if isinstance(refused, int):
+        count -= min(refused, int(counts.get("file-unreadable") or 0))  # type: ignore[call-overload]
+    named = [(str(path), "") for path in files.get("unread_paths") or ()]  # type: ignore[attr-defined]
+    named += [(str(row.get("path")), str(row.get("reason") or "")) for row in rows(mapping(documents.get("unread")).get("files"))]
+    collected = mapping(recorded.get("unread_sources"))
+    found: dict[str, str] = {}
+    seen: set[str] = set()
+    for path, why in named:
+        # WHY: runs recorded before refused_count count a refused document of the evidence in both lists; only the names tell.
+        if path in collected if path not in seen else refused is None:
+            count -= 1
+        seen.add(path)
+        if path not in collected:
+            found[path] = why or found.get(path, "")
+    return count, found
+
+
+def unread_files(recorded: Mapping[str, object]) -> tuple[int, dict[str, str]]:
+    documents = mapping(mapping(recorded.get("documents")).get("unread_files"))
+    if not documents and "unread" in mapping(recorded.get("documents")):
+        return _legacy_unread_files(recorded)
+    other = (mapping(recorded.get("unread_in_passing")), mapping(recorded.get("unopened_folders")))
+    named = {
+        str(row["path"]): str(row.get("reason") or "")
+        for group in (documents, *other) for row in rows(group.get("listed")) if row.get("path") and not row.get("issue")
+    }
+    count = unread_document_count(mapping(recorded.get("documents")))
+    return count + sum(int(group.get("count") or 0) for group in other), named
 
 
 def _holds_merged_results(run_summary: Mapping[str, object]) -> bool:
@@ -496,6 +551,14 @@ def _add_documents(found: RunDisclosures, documents: Mapping[str, object]) -> No
         held = mapping(documents.get(name))
         if held.get(count_key):
             found.reading.append(text.format(held[count_key], held.get(items_key) or 0))
+    chats = documents.get("chat_export_count")
+    if isinstance(chats, int) and chats:
+        found.absent = [kind for kind in found.absent if not kind.startswith("kakaotalk")]
+        if unread_chats := chats - int(documents.get("chat_export_read_count") or 0):
+            found.add(
+                f"카카오톡에서 내보낸 대화로 보이는 파일 {unread_chats:,}개는 메시지 목록에 넣지 못했습니다. 문서에서 확인하세요.",
+                "docs",
+            )
     attachments = mapping(documents.get("attachments"))
     unread, unknown = reasons_text(mapping(attachments.get("not_indexed_status_counts")))
     found.add_codes(unknown, "docs")
@@ -524,11 +587,20 @@ def _add_documents(found: RunDisclosures, documents: Mapping[str, object]) -> No
 
 def _add_unread_files(found: RunDisclosures, unread: Mapping[str, object], display: EvidenceDisplay, *, step: str = "", listed_in: str = "") -> None:
     listed, count = rows(unread.get("listed")), unread.get("count")
-    if not listed or not isinstance(count, int):
+    if not isinstance(count, int) or not count:
         return
+    if unread.get("possible_count"):
+        found.unread_heading = "원문 확인이 필요한 파일"
+    if count > len(listed):
+        if listed_in:
+            note = f"그 밖에 {count - len(listed):,}개가 더 있습니다. 문서 검색 결과는 `rapidtriage-docs.json`에서 확인하세요."
+        elif listed:
+            note = f"파일 목록에서 읽지 못한 {count:,}개 중 경로는 처음 {len(listed):,}개만 기록했습니다."
+        else:
+            note = f"읽지 못한 파일 {count:,}개의 경로는 기록되지 않았습니다."
+        found.unread_remainders.append(note)
     files = [(display.show(str(row.get("path") or "")), read_failure_text(str(row.get("reason") or ""))) for row in listed]
     found.unread_files += files
-    found.unread_file_count += count
     # WHY: provenance: the collector of the mail in a ZIP or mailbox names the same file with the same loss.
     told = {finding.place for finding in found.affecting}
     count -= sum(place in told for place, _reason in files)
@@ -538,7 +610,11 @@ def _add_unread_files(found: RunDisclosures, unread: Mapping[str, object], displ
     named = ", ".join(f"{place} ({reason})" for place, reason in files[:_NAMED_FILES])
     more = f" 외 {count - _NAMED_FILES:,}개" if count > _NAMED_FILES else ""
     partly = any(note in reason for _place, reason in files for note in (CUT_SHORT_NOTE, UNREAD_PART_NOTE))
-    found.add(f"{'읽지 못했거나 일부만 읽은' if partly else '읽지 못한'} 파일 {count:,}개: {named}{more}.{listed_in}", step, missing=True)
+    if unread.get("possible_count") == unread.get("count"):
+        paths = ", ".join(place for place, _ in files[:_NAMED_FILES])
+        found.add(f"{paths}{more}에서 본문 일부가 빠졌을 수 있습니다.", step)
+    else:
+        found.add(f"{'읽지 못했거나 일부만 읽은' if partly else '읽지 못한'} 파일 {count:,}개: {named}{more}.{listed_in}", step, missing=True)
 
 
 def unopened_folder_lines(recorded: Mapping[str, object], display: EvidenceDisplay) -> list[str]:
@@ -551,7 +627,7 @@ def unopened_folder_lines(recorded: Mapping[str, object], display: EvidenceDispl
         more = f" 외 {count - _NAMED_FILES:,}개" if count > _NAMED_FILES else ""
         lines.append(
             f"폴더 {count:,}개를 열지 못했습니다: {named}{more}. 그 안의 파일은 파일 목록, 문서 검색, 흔적 수집 어디에도 없으므로 "
-            "기록이 없다고 판단하지 마세요. 관리자 권한으로 다시 처리하거나 디스크 이미지로 분석하면 볼 수 있습니다."
+            "기록이 없다고 판단하지 마세요. 접근 권한을 확인한 뒤 다시 처리하거나 디스크 이미지 분석을 검토하세요."
         )
     kept = unopened.get("system_only")
     if isinstance(kept, list) and kept:
@@ -599,7 +675,7 @@ def _add_indicators(found: RunDisclosures, indicators: Mapping[str, object]) -> 
         found.reading.append(f"증거에서 뽑은 URL·도메인·IP·해시{count}은 탐지 규칙과 일치한 것이 아니라 확인할 후보입니다.")
 
 
-def _add_reading_notes(found: RunDisclosures, recorded: Mapping[str, object]) -> None:
+def _add_reading_notes(found: RunDisclosures, recorded: Mapping[str, object], display: EvidenceDisplay) -> None:
     for name, builds in mapping(recorded.get("reused_from_other_builds")).items():
         shown = ", ".join(
             f"{str(build['package_source_sha256'])[:12]} (Python {build.get('python_version')})" if build.get("package_source_sha256") else "기록 없음"
@@ -627,7 +703,8 @@ def _add_reading_notes(found: RunDisclosures, recorded: Mapping[str, object]) ->
     files = mapping(recorded.get("files"))
     if files.get("excluded_file_count"):
         kinds = counts_text(mapping(files.get("excluded_category_counts")), CATEGORY_LABELS)
-        reasons, unknown = reasons_text(mapping(files.get("exclusion_reason_counts")))
+        excluded = {reason: count for reason, count in mapping(files.get("exclusion_reason_counts")).items() if reason not in UNREAD_REASONS}
+        reasons, unknown = reasons_text(excluded)
         found.add_codes(unknown, "files")
         found.reading.append(
             f"파일 {files['excluded_file_count']:,}개는 후보 목록에 넣지 않았습니다(사유: {reasons or '기록 없음'}, 종류: {kinds}). 전체 파일 목록에는 있습니다."

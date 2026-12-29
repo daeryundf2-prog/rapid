@@ -41,6 +41,7 @@ from .helpers import (
     artifact_summary,
     artifact_title,
     indexed_artifact_data,
+    recorded_day,
 )
 from .parallel_fts import ParallelTextIndex
 from .schema import encode_artifact_data
@@ -282,6 +283,18 @@ def bulk_import_run_artifacts(
     return count
 
 
+def recorded_event_timestamp(row: Mapping[str, object], connection: sqlite3.Connection | None = None, file_id: int | None = None) -> str:
+    """Discard the timeline's sort-only midnight when the source supplied just a date."""
+    timestamp = str(row.get("timestamp") or "")
+    details = row.get("details")
+    if isinstance(details, Mapping) and details.get("time_precision") == "date":
+        file = None
+        if connection is not None and file_id is not None and row.get("source") == "files" and timestamp[11:19] != "00:00:00":
+            file = connection.execute("SELECT created_at, modified_at, accessed_at, changed_at FROM file_record WHERE id = ?", (file_id,)).fetchone()
+        return recorded_day(timestamp, row.get("timestamp_kind"), file)
+    return timestamp
+
+
 def bulk_import_run_events(
     connection: sqlite3.Connection,
     citations: object,
@@ -311,9 +324,6 @@ def bulk_import_run_events(
     for row in rows:
         if not isinstance(row, Mapping):
             continue
-        timestamp = str(row.get("timestamp") or "")
-        if not timestamp:
-            continue
         details = row.get("details") if isinstance(row.get("details"), Mapping) else {}
         source_record = details.get("source_record") if isinstance(details.get("source_record"), Mapping) else {}
         artifact_id = None
@@ -323,6 +333,9 @@ def bulk_import_run_events(
         file_record_id = file_id_for(event_path) or file_id_for(
             str(details.get("target_path") or details.get("source_path") or "")
         )
+        timestamp = recorded_event_timestamp(row, connection, file_record_id)
+        if not timestamp:
+            continue
         event_type = str(row.get("event_type") or "")
         summary = str(row.get("summary") or "")
         source = str(row.get("source") or "")

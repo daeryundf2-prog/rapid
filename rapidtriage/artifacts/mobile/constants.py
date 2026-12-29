@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-PARSER_VERSION = "mobile-export-v6"
+from .._export_tables import TABLE_SUFFIXES
+
+PARSER_VERSION = "mobile-export-v16"
 
 
 FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
@@ -9,7 +11,7 @@ FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
 FUNCTIONAL_EXPANSION_BATCH_ID = "commercial-uplift-051-055"
 
 
-MOBILE_EXPORT_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}
+MOBILE_EXPORT_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"} | TABLE_SUFFIXES
 
 
 MAX_ROWS_PER_SOURCE = 50_000
@@ -311,11 +313,12 @@ LOCATION_KEYS = {
 }
 
 
+HEART_RATE_KEYS = ("heartrate", "heartbeatsperminute")
+
 HEALTH_KEYS = {
     "steps",
     "stepcount",
-    "heartrate",
-    "heartbeatsperminute",
+    *HEART_RATE_KEYS,
     "sleep",
     "sleepstart",
     "sleepend",
@@ -332,6 +335,7 @@ SCREEN_TIME_KEYS = {
     "appusage",
     "foregroundtime",
     "duration",
+    "durationseconds",
     "screenon",
     "screenoff",
     "unlockcount",
@@ -413,25 +417,30 @@ VENDOR_ARTIFACT_MAPPER_KEYS = {
 MESSAGE_TEXT_KEYS = ("messagetext", "messagebody", "body", "message", "content", "text", "snippet", "chat")
 
 
-MESSAGE_ID_KEYS = {"guid", "id", "messageid", "msgid", "rowid", "serverid"}
+# WHY: first_value takes the first key that has a value, so the order decides which column is the evidence id; a set
+# iterates by the per-process hash seed and gave a different message_id (and digest) on each run. guid outranks rowid.
+MESSAGE_ID_KEYS = ("guid", "messageid", "msgid", "serverid", "id", "rowid")
 
 
-REACTION_KEYS = {"reaction", "reactions", "emoji", "like", "likes"}
+REACTION_KEYS = ("reaction", "reactions", "emoji", "like", "likes")
 
 
-MEDIA_REFERENCE_KEYS = {
+# WHY: an ordered tuple for the same reason; the Telegram Desktop export format puts "file" and "thumbnail" on one
+# message, and the real file must be the media reference, so the thumbnail comes last.
+MEDIA_REFERENCE_KEYS = (
+    "attachmentpath",
     "attachment",
     "attachmentname",
-    "attachmentpath",
     "attachmenturl",
     "file",
     "filename",
+    "mediapath",
     "media",
     "mediafilename",
-    "mediapath",
     "mediaurl",
+    "photo",
     "thumbnail",
-}
+)
 
 
 CHAT_APP_PROFILES: tuple[dict[str, object], ...] = (
@@ -777,20 +786,10 @@ QC_PREP_CHAT_APP_CONTRACTS = {
 }
 
 
-TIMESTAMP_KEYS = (
-    "timestamp",
-    "time",
-    "date",
-    "datetime",
-    "created",
-    "createdtime",
-    "createddate",
-    "sent",
-    "senttime",
-    "received",
-    "receivedtime",
-    "starttime",
-)
+SENT_KEYS = ("sent", "senttime", "sentdatetime", "sentat")
+RECEIVED_KEYS = ("received", "receivedtime", "receiveddatetime", "receivedat")
+CREATED_KEYS = ("created", "createdtime", "createddate")
+TIMESTAMP_KEYS = ("timestamp", "time", "date", "datetime", *CREATED_KEYS, *SENT_KEYS, *RECEIVED_KEYS, "starttime")
 
 
 EXTENDED_MESSENGER_REVIEW_SERVICES = {"WeChat", "LINE", "Discord", "Instagram"}

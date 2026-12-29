@@ -40,6 +40,7 @@ def build_court_exhibit_index(
             "bookmark_id": str(item.get("bookmark_id") or ""),
             "summary": str(item.get("summary") or ""),
             "path": str(item.get("path") or ""),
+            **({"item_path": item["item_path"]} if item.get("item_path") else {}),
             "sha256": str(hashes.get("sha256") or ""),
             "review_status": str((item.get("review") or {}).get("status") if isinstance(item.get("review"), Mapping) else ""),
             "source_reference": dict(reference),

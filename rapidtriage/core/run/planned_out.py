@@ -63,8 +63,8 @@ def mark_stage_cancelled(payload: dict[str, object], reason: str, *, kept_rows: 
 
 
 def cancelled_stage_names(payloads: Mapping[str, Mapping[str, object]]) -> list[str]:
-    """Names of the stages whose payload a cancel left empty or incomplete."""
-    return [name for name, payload in payloads.items() if payload.get("plan_status") in {"partial", "cancelled"}]
+    """Names of the stages whose inputs were omitted or incomplete."""
+    return [name for name, payload in payloads.items() if payload.get("plan_status") not in (None, "", "completed")]
 
 
 def planned_out_artifact_payload(input_root: InputRoot, kind: str, records_path: Path) -> dict[str, object]:
@@ -158,7 +158,7 @@ def planned_out_step(name: str, *, status: str, reason: str | None, requested_by
             "requested_by": dict(requested_by or {}) or None,
         },
         warning_level="warning",
-        warning_messages=[f"{TASK_LABELS.get(name, name)} {label}: {reason or '사유 없음'}{who}"],
+        warning_messages=[f"{TASK_LABELS.get(name, name)} {label}: {reason or '사유 기록 없음'}{who}"],
     )
 
 
@@ -284,6 +284,7 @@ def apply_plan_to_steps(step_rows: list[dict[str, object]], plan: Mapping[str, o
         requested_by = task.get("requested_by") if isinstance(task.get("requested_by"), Mapping) else None
         who = f" ({requested_by.get('actor')}, {requested_by.get('at') or ''})" if requested_by else ""
         label = PLAN_STATUS_LABELS.get(status, status)
+        reason = task.get("reason") or ("읽지 못한 부분이 있습니다" if status == "partial" else "사유 기록 없음")
         rows = int(task.get("artifact_count") or 0)
         detail = f" · 읽은 기록 {rows:,}건" if status == "partial" else ""
         row["status"] = status
@@ -291,5 +292,5 @@ def apply_plan_to_steps(step_rows: list[dict[str, object]], plan: Mapping[str, o
         row["requested_by"] = dict(requested_by) if requested_by else None
         row["warning_level"] = "warning"
         messages = [str(item) for item in row.get("warning_messages") or [] if str(item)]
-        messages.insert(0, f"{TASK_LABELS.get(str(task_id), str(task_id))} {label}: {task.get('reason') or '사유 없음'}{who}{detail}")
+        messages.insert(0, f"{TASK_LABELS.get(str(task_id), str(task_id))} {label}: {reason}{who}{detail}")
         row["warning_messages"] = messages

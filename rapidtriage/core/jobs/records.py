@@ -13,7 +13,6 @@ from ..failures import (
     NOT_RECORDED,
     Failure,
     known_failure,
-    partial_result_failure,
 )
 from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
 from ..run.later_run import (
@@ -22,7 +21,7 @@ from ..run.later_run import (
     later_run_outcome,
     later_unfinished_run,
 )
-from ..run.plan import settled_run_plan, unfinished_tasks
+from ..run.plan import incomplete_run_failure, summary_outcome
 from ..run_summary_file import confine_imported_output_dir, leave_out_outside_outputs
 from .cancel_retry_evidence import cancellation_retry_assessment
 from .output_dirs import (
@@ -187,6 +186,9 @@ class RunJob:
     # is not this run's).
     retried_by: str | None = None
     superseded_by: str | None = None
+    # WHY: provenance: what the row outputs were when a later run started in the folder (:mod:`.folder_claim`).
+    folder_claim: dict[str, object] | None = None
+    state_file_persisted: bool = False
     # Who created the run, as the server names them (per-user token or RAPIDTRIAGE_REVIEWER);
     # ``None`` when the server named nobody (single shared token).
     owner: str | None = None
@@ -211,8 +213,8 @@ class RunJob:
 
     @property
     def plan_outcome(self) -> str | None:
-        plan = settled_run_plan(self.summary) if self.summary else None
-        own = normalize_run_status(plan["outcome"]) if plan and plan["outcome"] else None
+        outcome = summary_outcome(self.summary) if self.summary else None
+        own = normalize_run_status(outcome) if outcome else None
         progress = self.later_run
         later = later_run_outcome(progress) if progress is not None else own
         return own if later == STATE_UNKNOWN and own != "complete" else later
@@ -230,7 +232,7 @@ class RunJob:
         if (later := self.later_run) is not None and outcome == later_run_outcome(later):
             return later_run_failure(later)
         if self.status == "completed" and outcome not in {None, "complete", "cancelled"}:
-            return partial_result_failure(unfinished_tasks(settled_run_plan(self.summary) or {}))
+            return incomplete_run_failure(self.summary or {})
         return None
 
     def to_dict(self, *, include_summary: bool = False) -> dict[str, object]:
@@ -275,7 +277,8 @@ class RunJob:
 
     def to_record(self) -> dict[str, object]:
         # WHY: the saved record schema holds only a recorded failure; one derived from the status follows the run's later states.
-        return {**self.to_dict(include_summary=True), "failure": self.failure}
+        record = {**self.to_dict(include_summary=True), "failure": self.failure}
+        return {**record, "folder_claim": self.folder_claim} if self.folder_claim else record
 
     def output_dir(self) -> Path | None:
         """Output directory the job writes to, also while it is still running."""
@@ -334,7 +337,9 @@ class RunJob:
             retry_of_run_id=str(payload["retry_of_run_id"]) if payload.get("retry_of_run_id") else None,
             retry_attempt=int(payload.get("retry_attempt") or 0),
             retried_by=str(payload["retried_by"]) if payload.get("retried_by") else None,
+            state_file_persisted=True,
             superseded_by=str(payload["superseded_by"]) if payload.get("superseded_by") else None,
+            folder_claim=dict(payload["folder_claim"]) if isinstance(payload.get("folder_claim"), Mapping) else None,
             owner=str(payload["owner"]) if payload.get("owner") else None,
         )
         if origin == "imported" and job.summary is not None:

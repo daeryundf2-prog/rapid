@@ -41,7 +41,8 @@ is unknown (``null``) takes ``not ntfs.in_use``. The page serves either the
   parsed MFT records (``summary.mft_record_count > 0``) -- an extraction-only
   (``parse=false``) or unparsed run never hides an older parsed one.
 * **Volume prefix.** Determined once per (run, analysis, files output): the
-  run's scan root / stage dir when file paths directly under it start with an
+  selected $MFT folder for a partial copy unless system folders point
+  elsewhere. Without a selected $MFT, use the scan root when it holds an
   NTFS sentinel (``Windows``, ``Users``, ``$MFT``) present in the index, else
   the shallowest directory (depth ≤ ``MAX_PREFIX_DEPTH``) under those roots
   at which the sentinels match. Rows join only by their path relative to that
@@ -60,7 +61,7 @@ import os
 import struct
 import threading
 import unicodedata
-from collections import Counter, OrderedDict
+from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -87,6 +88,7 @@ TIME_FIELDS = (
 )
 SENTINELS = frozenset({"windows", "users", "$mft"})
 MAX_PREFIX_DEPTH = 3
+AMBIGUOUS_VOLUME = "ambiguous-volume-prefix"
 PREFIX_SAMPLE_ROWS = 200_000
 INDEX_CACHE_MAX_RUNS = 4
 INDEX_MAX_BYTES = 512 * 1024 * 1024
@@ -159,6 +161,8 @@ class NtfsIndex:
     entries: dict[int, bytes]
     top_level: frozenset[str]
     ambiguous: int = 0
+    invalid_entry_numbers: int = 0
+    first_invalid_entry_line: int | None = None
 
     def lookup(self, path_key: str) -> dict[str, object] | None:
         packed = self.entries.get(_hash_key(path_key))
@@ -195,6 +199,8 @@ def build_ntfs_index(key: tuple[str, str, int, int], rows_path: Path) -> NtfsInd
     """Compact index of fully reconstructed MFT paths (ambiguous keys never join)."""
     entries: dict[int, bytes] = {}
     top_level: set[str] = set()
+    invalid_numbers = 0
+    first_invalid_line = None
     with rows_path.open("rb") as handle:
         for line_number, line in enumerate(handle, start=1):
             stripped = line.strip()
@@ -207,19 +213,33 @@ def build_ntfs_index(key: tuple[str, str, int, int], rows_path: Path) -> NtfsInd
             if details.get("path_status") != FULL_PATH_STATUS:
                 continue  # partial paths could collide with unrelated files
             path_key = ntfs_path_key(details["path"])
+            if "/" not in path_key and path_key in SENTINELS:
+                top_level.add(path_key)
             hashed = _hash_key(path_key)
+            number = details.get("entry_number")
+            if isinstance(number, str):
+                # WHY: Historical exports use decimal strings. An underscore in an NTFS identifier signals damage.
+                digits = number.strip()
+                significant = digits.lstrip("0") or "0"
+                if digits.isdecimal() and len(significant) <= 19:
+                    number = int(significant, 10)
+            if type(number) is not int or not 0 <= number < 2**63:
+                # WHY: a namesake must not become the unique match of an evidence record that cannot be identified.
+                entries[hashed] = _AMBIGUOUS_IN_USE
+                invalid_numbers += 1
+                first_invalid_line = first_invalid_line or line_number
+                continue
             in_use = bool(details.get("in_use"))
             packed = _PACK.pack(
-                int(details.get("entry_number") or 0),
+                number,
                 *(_time_to_us(details.get(name)) for name in TIME_FIELDS),
                 _attribute_flags(details),
                 in_use,
             )
             entries[hashed] = _merge_entry(entries.get(hashed), packed, in_use)
-            if "/" not in path_key and path_key in SENTINELS:
-                top_level.add(path_key)
     ambiguous = sum(1 for value in entries.values() if len(value) != _PACK.size)
-    return NtfsIndex(key=key, entries=entries, top_level=frozenset(top_level), ambiguous=ambiguous)
+    return NtfsIndex(key=key, entries=entries, top_level=frozenset(top_level), ambiguous=ambiguous,
+                     invalid_entry_numbers=invalid_numbers, first_invalid_entry_line=first_invalid_line)
 
 
 class NtfsIndexCache:
@@ -281,6 +301,19 @@ def clear_ntfs_index_cache() -> None:
         _PREFIX_CACHE.clear()
 
 
+# WHY: the prefix is kept, so most requests need no rows of the evidence: a function reads them only when they are needed.
+PrefixSample = Sequence[object] | Callable[[], Sequence[object]]
+
+
+def prefix_rows(candidates: Sequence[object], inventory: Sequence[object] | None) -> list[object]:
+    """At most ``PREFIX_SAMPLE_ROWS`` rows of both files lists for the volume prefix.
+
+    WHY: the prefix is kept per files output; taken from the list asked for first, it left the rows of the other without NTFS times."""
+    inventory = inventory or ()
+    chosen = list(candidates[: max(PREFIX_SAMPLE_ROWS // 2, PREFIX_SAMPLE_ROWS - len(inventory))])
+    return [*chosen, *inventory[: PREFIX_SAMPLE_ROWS - len(chosen)]]
+
+
 def _scan_roots(scope: RunScope) -> list[Path]:
     roots: list[Path] = []
     for value in (
@@ -306,23 +339,45 @@ def _relative_parts(raw_path: object, root: Path) -> tuple[str, ...] | None:
         return None
 
 
-def detect_volume_prefix(roots: Sequence[Path], candidates: Sequence[object], top_level: frozenset[str]) -> tuple[str | None, str]:
+def detect_volume_prefix(
+    roots: Sequence[Path], candidates: Sequence[object], top_level: frozenset[str], *, mft_root: Path | None = None
+) -> tuple[str | None, str]:
     """``(prefix, method)``: the directory the volume's root maps to, or ``(None, reason)``."""
     if not top_level:
         return None, "no-sentinel-in-index"
     sample = [row for row in candidates[:PREFIX_SAMPLE_ROWS] if isinstance(row, Mapping)]
-    for root in roots:
-        if any((parts := _relative_parts(row.get("path"), root)) and parts[0].casefold() in top_level for row in sample):
-            return str(root), "scan-root"
-    for depth in range(1, MAX_PREFIX_DEPTH + 1):
-        counts: Counter[str] = Counter()
+    # WHY: A separate $MFT export can be the only evidence in a partial copy.
+    distinctive_names = top_level & (SENTINELS - {"$mft"})
+    if mft_root is not None and any(mft_root.is_relative_to(root) for root in roots):
+        beside = {parts[0].casefold() for row in sample if (parts := _relative_parts(row.get("path"), mft_root))}
+        if beside & distinctive_names:
+            return str(mft_root), "source-mft"
+        # WHY: A partial copy of the evidence may omit Users and Windows.
+        competing = any(
+            name.casefold() in distinctive_names and root.joinpath(*parts[:depth]) != mft_root
+            for root in roots for row in sample
+            if (parts := _relative_parts(row.get("path"), root))
+            for depth, name in enumerate(parts[:MAX_PREFIX_DEPTH + 1])
+        )
+        if not competing:
+            return str(mft_root), "source-mft"
+        if any(not name.startswith("$") for name in beside):
+            return None, "no-sentinel-at-mft-root"
+        # WHY: A separate $MFT export in the evidence does not establish another Windows installation.
+        top_level = distinctive_names
+    for depth in range(MAX_PREFIX_DEPTH + 1):
+        found: dict[Path, bool] = {}
         for root in roots:
             for row in sample:
                 parts = _relative_parts(row.get("path"), root)
-                if parts and len(parts) > depth and parts[depth].casefold() in top_level:
-                    counts[str(root.joinpath(*parts[:depth]))] += 1
-        if counts:
-            return counts.most_common(1)[0][0], f"sentinel-depth-{depth}"
+                if parts and len(parts) > depth and (name := parts[depth].casefold()) in top_level:
+                    candidate = root.joinpath(*parts[:depth])
+                    found[candidate] = found.get(candidate, False) or name in distinctive_names
+        prefixes = [prefix for prefix, distinctive in found.items() if distinctive] or list(found)
+        if len(prefixes) > 1:
+            return None, AMBIGUOUS_VOLUME
+        if prefixes:
+            return str(prefixes[0]), f"sentinel-depth-{depth}" if depth else "scan-root"
     return None, "no-sentinel-match"
 
 
@@ -336,13 +391,13 @@ def _files_stamp(scope: RunScope) -> tuple[object, ...]:
     return (str(raw), stat.st_size if stat else -1, stat.st_mtime_ns if stat else -1)
 
 
-def _volume_prefix(scope: RunScope, index: NtfsIndex, candidates: Sequence[object]) -> tuple[str | None, str]:
+def _volume_prefix(scope: RunScope, index: NtfsIndex, sample: PrefixSample, mft_root: Path | None) -> tuple[str | None, str]:
     key = (scope.run_id, index.key, _files_stamp(scope))
     with _PREFIX_LOCK:
         cached = _PREFIX_CACHE.get(key)
         if cached is not None:
             return cached
-    result = detect_volume_prefix(_scan_roots(scope), candidates, index.top_level)
+    result = detect_volume_prefix(_scan_roots(scope), sample() if callable(sample) else sample, index.top_level, mft_root=mft_root)
     with _PREFIX_LOCK:
         _PREFIX_CACHE[key] = result
         while len(_PREFIX_CACHE) > INDEX_CACHE_MAX_RUNS * 2:
@@ -394,16 +449,19 @@ def _null_fields(row: Mapping[str, object], source_image: str | None) -> dict[st
 
 
 def _join_context(
-    scope: RunScope | None, prefix_rows: Sequence[object]
+    scope: RunScope | None, sample: PrefixSample
 ) -> tuple[dict[str, object], str | None, NtfsIndex | None, str | None]:
     """``(ntfs_join info, source_image, index | None, volume prefix | None)`` of a run: the index
-    and prefix are set only when the join status is ``joined``."""
+    and prefix are set only when the join status is ``joined``. ``source_image`` is the image the run
+    was made from; the file the analysis read is ``analysis_source`` of the join."""
     join: dict[str, object] = {
         "analysis_id": None,
         "status": "no_analysis",
         "matched": 0,
         "total": 0,
         "analysis_total": None,
+        "analysis_source": None,
+        "analysis_source_kind": None,
         "volume_prefix": None,
         "prefix_method": None,
         "partition": None,
@@ -424,12 +482,15 @@ def _join_context(
             summary = state.get("summary") if isinstance(state.get("summary"), Mapping) else {}
             options = state.get("options") if isinstance(state.get("options"), Mapping) else {}
             partition = summary.get("partition") if isinstance(summary.get("partition"), Mapping) else {}
-            source_image = str(summary.get("image") or options.get("image_path") or "") or source_image
+            analysed = str(summary.get("image") or options.get("image_path") or "") or source_image
+            kind = "mft" if (summary.get("source") or options.get("source")) == "mft" else "image"
             mft_records = int(summary.get("mft_record_count") or 0)
             join.update(
                 {
                     "analysis_id": analysis_id,
                     "analysis_total": int(state.get("row_count") or 0),
+                    "analysis_source": analysed,
+                    "analysis_source_kind": kind if analysed else None,
                     "partition": partition.get("start_sector", options.get("partition_start_sector")),
                 }
             )
@@ -443,12 +504,19 @@ def _join_context(
                 )
             elif rows_path.is_file():
                 index = NTFS_INDEX_CACHE.get(scope.run_id, analysis_id, rows_path)
-                prefix, method = _volume_prefix(scope, index, prefix_rows)
+                if index.invalid_entry_numbers:
+                    join.update(invalid_entry_numbers=index.invalid_entry_numbers, first_invalid_entry_line=index.first_invalid_entry_line)
+                mft = Path(analysed) if analysed and kind == "mft" else None
+                prefix, method = _volume_prefix(scope, index, sample, mft.parent if mft and mft.name.casefold() == "$mft" else None)
                 join["volume_prefix"] = prefix
                 join["prefix_method"] = method
                 if prefix is None:
                     join["status"] = "no_volume_prefix"
-                    join["reason"] = "파일 경로에서 NTFS 볼륨 루트(Windows·Users·$MFT)를 찾지 못했습니다"
+                    join["reason"] = (
+                        "NTFS 볼륨 루트로 볼 수 있는 폴더가 여럿이라 이 $MFT가 어느 볼륨의 것인지 정하지 못했습니다"
+                        if method == AMBIGUOUS_VOLUME
+                        else "파일 경로에서 NTFS 볼륨 루트(Windows·Users·$MFT)를 찾지 못했습니다"
+                    )
                     index = None
                 else:
                     join["status"] = "joined"
@@ -461,12 +529,28 @@ def ntfs_entry_for(row: Mapping[str, object], index: NtfsIndex, prefix: str) -> 
     return index.lookup(ntfs_path_key("/".join(parts))) if parts else None
 
 
+def ntfs_deleted_entries(
+    scope: RunScope | None, sample: PrefixSample
+) -> tuple[tuple[object, ...], Callable[[Mapping[str, object]], object]] | None:
+    """``(index key, MFT entry number of a row whose record is not in use, else None)``: the join decides the deletion of
+    a row that has none of its own (:func:`join_files_page`). ``None`` unless ``joined``."""
+    _join, _source_image, index, prefix = _join_context(scope, sample)
+    if index is None or prefix is None:
+        return None
+
+    def deleted_entry(row: Mapping[str, object]) -> object:
+        entry = ntfs_entry_for(row, index, prefix)
+        return entry["entry_number"] if entry is not None and entry["is_deleted"] else None
+
+    return index.key, deleted_entry
+
+
 def ntfs_si_modified_resolver(
-    scope: RunScope | None, all_rows: Sequence[object]
+    scope: RunScope | None, sample: PrefixSample
 ) -> Callable[[Mapping[str, object]], object] | None:
     """Per-row ``$SI`` modified time of the NTFS join (row conditions of ``GET /files`` resolve an
     acquisition copy's time lazily instead of joining the whole list); None unless ``joined``."""
-    _join, _source_image, index, prefix = _join_context(scope, all_rows)
+    _join, _source_image, index, prefix = _join_context(scope, sample)
     if index is None or prefix is None:
         return None
 
@@ -480,23 +564,25 @@ def ntfs_si_modified_resolver(
 def join_files_page(
     scope: RunScope | None,
     page: dict[str, object],
-    all_candidates: Sequence[object] = (),
+    sample: PrefixSample = (),
     *,
     collection: str = "candidates",
 ) -> dict[str, object]:
     """Return ``page`` (a copy) with ``ntfs``/``filesystem``/``source_image`` per row of
     ``page[collection]`` (``candidates`` or ``inventory``) and ``ntfs_join``.
 
-    ``ntfs_join = {analysis_id, status, matched, total, analysis_total,
+    ``ntfs_join = {analysis_id, status, matched, total, analysis_total, analysis_source,
     volume_prefix, prefix_method, partition, reason?}``; ``matched``/``total``
     count this page's rows only. ``scope=None`` (no usable run output dir)
-    skips the join. ``all_candidates`` = the collection's full list (volume
+    skips the join. ``sample`` = :func:`prefix_rows` of the output's lists (volume
     prefix detection). Deletion states follow ``is_deleted`` (module doc).
     """
     rows = page.get(collection)
     rows = rows if isinstance(rows, list) else []
-    join, source_image, index, prefix = _join_context(scope, all_candidates or rows)
+    join, source_image, index, prefix = _join_context(scope, sample or rows)
     join["total"] = len(rows)
+    # WHY: a joined row is evidence from the image the analysis read, a row without a record only from that of the run.
+    joined_image = source_image if source_image or join["analysis_source_kind"] != "image" else str(join["analysis_source"])
     matched = 0
     joined: list[object] = []
     for row in rows:
@@ -510,7 +596,7 @@ def join_files_page(
             joined.append(nulled)
             continue
         matched += 1
-        merged = {**row, "ntfs": entry, "filesystem": "NTFS", "source_image": source_image, "match_method": MATCH_METHOD_PATH_FOLD}
+        merged = {**row, "ntfs": entry, "filesystem": "NTFS", "source_image": joined_image, "match_method": MATCH_METHOD_PATH_FOLD}
         if merged.get("is_deleted") is None:
             merged["is_deleted"] = entry["is_deleted"]
         joined.append(sync_row_deletion_state(merged))

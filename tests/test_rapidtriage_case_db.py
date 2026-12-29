@@ -8,6 +8,7 @@ import sqlite3
 import tempfile
 import unittest
 import zipfile
+from functools import cache
 from pathlib import Path
 from unittest import mock
 
@@ -38,6 +39,7 @@ from rapidtriage.core.case_db import (
 )
 from rapidtriage.core.case_db.review import normalize_tags
 from rapidtriage.core.sample_case import run_sample_workflow
+from tests.test_parser_quality_core import build_ole
 from tests.test_rapidtriage_macos_artifacts import build_macos_fixture
 from tests.windows_artifact_fixtures import build_windows_artifact_fixture
 
@@ -66,7 +68,27 @@ REQUIRED_TABLES = {
 }
 
 
+def _sample_hashes(root: Path) -> dict[Path, bytes]:
+    return {path.relative_to(root): hashlib.sha256(path.read_bytes()).digest() for path in root.rglob("*") if path.is_file()}
+
+
+@cache
+def _sample_run() -> tuple[Path, dict[Path, bytes]]:
+    temp = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(temp.cleanup)
+    unittest.addModuleCleanup(_sample_run.cache_clear)
+    root = Path(temp.name) / "sample"
+    payload = run_sample_workflow(root, overwrite=True, read_only=True)
+    return Path(payload["run"]["output_dir"]), _sample_hashes(root)
+
+
 class RapidTriageCaseDatabaseTests(unittest.TestCase):
+    def sample_output(self) -> Path:
+        # WHY: all imports must see identical evidence bytes, including the files referenced by the run.
+        output, hashes = _sample_run()
+        self.addCleanup(lambda: self.assertEqual(_sample_hashes(output.parent), hashes))
+        return output
+
     def test_parser_exposes_case_db_subcommand(self) -> None:
         parser = build_parser()
         commands = parser._subparsers._group_actions[0].choices
@@ -406,12 +428,11 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
     def test_import_run_output_populates_case_db_tables(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            sample_payload = run_sample_workflow(root / "sample", overwrite=True, read_only=True)
             db_path = root / "case.db"
             database = open_case_database(db_path)
 
             import_payload = database.import_run_output(
-                Path(sample_payload["run"]["output_dir"]),
+                self.sample_output(),
                 case_id="CASE-IMPORT-001",
                 case_name="Imported sample",
             )
@@ -623,7 +644,7 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
             contents = {
-                "locked.docx": bytes.fromhex("d0cf11e0a1b11ae1") + bytes(512),
+                "locked.docx": build_ole({"EncryptionInfo": b"\x04\x00", "EncryptedPackage": bytes(8)}),
                 "renamed.xlsx": b"not an Office container",
                 "plain.txt": b"readable text",
             }
@@ -1041,7 +1062,6 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
     def test_cli_case_db_import_run_outputs_counts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            sample_payload = run_sample_workflow(root / "sample", overwrite=True, read_only=True)
             db_path = root / "case.db"
             stdout = io.StringIO()
 
@@ -1051,7 +1071,7 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
                         "case-db",
                         str(db_path),
                         "--import-run",
-                        str(sample_payload["run"]["output_dir"]),
+                        str(self.sample_output()),
                         "--case-id",
                         "CASE-CLI-IMPORT",
                         "--name",
@@ -1273,9 +1293,8 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
     def test_search_case_finds_documents_files_artifacts_and_timeline(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            sample_payload = run_sample_workflow(root / "sample", overwrite=True, read_only=True)
             database = open_case_database(root / "case.db")
-            database.import_run_output(Path(sample_payload["run"]["output_dir"]), case_id="CASE-SEARCH-001")
+            database.import_run_output(self.sample_output(), case_id="CASE-SEARCH-001")
 
             payload = database.search_case(
                 case_id="CASE-SEARCH-001",
@@ -1432,11 +1451,10 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
     def test_cli_case_search_outputs_json_and_can_write_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            sample_payload = run_sample_workflow(root / "sample", overwrite=True, read_only=True)
             db_path = root / "case.db"
             output_path = root / "case-search.json"
             database = open_case_database(db_path)
-            database.import_run_output(Path(sample_payload["run"]["output_dir"]), case_id="CASE-CLI-SEARCH")
+            database.import_run_output(self.sample_output(), case_id="CASE-CLI-SEARCH")
             stdout = io.StringIO()
 
             with contextlib.redirect_stdout(stdout):
@@ -1463,9 +1481,8 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
     def test_review_marks_attach_to_search_results_and_can_filter_by_source_and_verification(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            sample_payload = run_sample_workflow(root / "sample", overwrite=True, read_only=True)
             database = open_case_database(root / "case.db")
-            database.import_run_output(Path(sample_payload["run"]["output_dir"]), case_id="CASE-REVIEW-SEARCH")
+            database.import_run_output(self.sample_output(), case_id="CASE-REVIEW-SEARCH")
 
             unfiltered = database.search_case(
                 case_id="CASE-REVIEW-SEARCH",
@@ -1608,10 +1625,9 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
     def test_cli_case_review_marks_result_for_filtered_case_search(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            sample_payload = run_sample_workflow(root / "sample", overwrite=True, read_only=True)
             db_path = root / "case.db"
             database = open_case_database(db_path)
-            database.import_run_output(Path(sample_payload["run"]["output_dir"]), case_id="CASE-CLI-REVIEW")
+            database.import_run_output(self.sample_output(), case_id="CASE-CLI-REVIEW")
             search_payload = database.search_case(case_id="CASE-CLI-REVIEW", keywords=["password"], sources=["documents"])
             target = search_payload["matches"][0]
             review_stdout = io.StringIO()
@@ -1770,9 +1786,8 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
     def test_saved_searches_and_batch_review_support_repeated_case_work(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            sample_payload = run_sample_workflow(root / "sample", overwrite=True, read_only=True)
             database = open_case_database(root / "case.db")
-            database.import_run_output(Path(sample_payload["run"]["output_dir"]), case_id="CASE-75")
+            database.import_run_output(self.sample_output(), case_id="CASE-75")
 
             search_payload = database.search_case(
                 case_id="CASE-75",
@@ -2412,9 +2427,9 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
                 export["audit_integrity"]["immutable_audit_report_grade_validation_plan_hash"],
                 audit_plan["validation_plan_sha256"],
             )
-            self.assertEqual(audit_plan["ready_slot_count"], 6)
-            self.assertGreaterEqual(audit_plan["blocking_slot_count"], 6)
-            self.assertEqual(export["audit_integrity"]["report_grade_ready_slot_count"], 6)
+            self.assertEqual(audit_plan["ready_slot_count"], 7)
+            self.assertGreaterEqual(audit_plan["blocking_slot_count"], 5)
+            self.assertEqual(export["audit_integrity"]["report_grade_ready_slot_count"], 7)
             self.assertEqual(export["audit_integrity"]["report_grade_blocking_slot_count"], audit_plan["blocking_slot_count"])
             audit_ready_slots = {slot["slot_id"] for slot in audit_plan["ready_slots"]}
             audit_blocking_slots = {slot["slot_id"] for slot in audit_plan["blocking_slots"]}
@@ -3127,7 +3142,7 @@ class ReviewMarkTargetValidationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.database = open_case_database(Path(self.temp.name) / "case.db")
-        self.database.create_case(case_id="CASE-A")
+        self.database.create_case(case_id="CASE A")
         self.database.create_case(case_id="CASE-B")
         with self.database.connect() as connection:
             self.own_id = self._artifact(connection, "CASE-A", "CASE-A-ART-000001")
@@ -3191,6 +3206,14 @@ class ReviewMarkTargetValidationTests(unittest.TestCase):
         self.assertEqual(self._mark_count(), 0)
         mark = self.database.mark_review(case_id="CASE-B", target_type="artifact", target_id=self.other_id, status="relevant")
         self.assertEqual(mark["case_id"], "CASE-B")
+
+    def test_unregistered_case_spelling_cannot_read_or_change_review(self) -> None:
+        with self.assertRaises(CaseDatabaseError):
+            self.database.mark_review(case_id="CASE#A", target_type="artifact", target_id=self.own_id, status="relevant")
+        self.assertEqual(self._mark_count(), 0)
+        self.database.mark_review(case_id="CASE-A", target_type="artifact", target_id=self.own_id, status="relevant")
+        with self.assertRaises(CaseDatabaseError):
+            self.database.get_review_mark("CASE#A", target_type="artifact", target_id=self.own_id)
 
     def test_get_review_mark_normalizes_case_id_like_the_writer(self) -> None:
         self.database.mark_review(case_id="CASE A", target_type="artifact", target_id=self.own_id, status="relevant")

@@ -15,9 +15,10 @@ from pathlib import Path
 from typing import Any
 
 from ...core.app_data_coverage import scan_unclaimed_app_data
+from ...core.evidence_display import EvidenceDisplay
 from ...core.moved_run import evidence_locator
-from ...core.report_disclosures import stopped_tasks
-from ...core.report_run_record import mapping
+from ...core.report_disclosures import stopped_tasks, unread_files
+from ...core.report_run_record import mapping, rows
 from ...core.report_text import step_label
 from ...core.task_labels import TASK_LABELS
 from ...core.unread_partitions import partition_label, recorded_unread_partitions
@@ -31,6 +32,7 @@ MISSING_KO: dict[str, str] = {
     "parser-error-corrupt": "손상 복구·전용 도구",
     "parser-error-source-cut": "온전한 원본 파일",
     "parser-error-sqlite-read-in-part": "온전한 원본 파일",
+    "parser-error-unsupported-compression": "해당 압축 방식을 지원하는 판독기",
     "parser-error-unknown": "원인 분석",
     "parser-error": "파서 원인 분석",
     "output-unreadable": "산출물 파일 복구 또는 다시 처리",
@@ -85,19 +87,25 @@ def _unclaimed_app_data_counts(summary: Mapping[str, object] | None) -> dict[str
 
 
 def _not_opened(summary: Mapping[str, object] | None) -> list[dict[str, Any]]:
-    """The files, folders and parts of the image that no step could read, as the run disclosed them."""
+    """The folders, files and parts of the image that no step could read, as the run disclosed them, and which they are."""
     recorded = mapping((summary or {}).get("disclosures"))
-    folders = mapping(recorded.get("unopened_folders"))
-    documents = mapping(mapping(recorded.get("documents")).get("unread_files"))
-    passing = mapping(recorded.get("unread_in_passing"))
+    if not recorded:
+        return []
+    unopened = mapping(recorded.get("unopened_folders"))
+    folders = int(str(unopened.get("count") or 0))
+    unread, named = unread_files(recorded)
+    in_folders = [str(row["path"]) for row in rows(unopened.get("listed")) if row.get("path")]
+    display = EvidenceDisplay.for_run(summary or {})
     damage = [str(note) for note in recorded.get("image_damage_notes") or ()]  # type: ignore[union-attr]
     found = (
-        ("folder-not-opened", "열지 못한 폴더", int(folders.get("count") or 0), "읽을 권한", ()),
-        ("file-not-read", "읽지 못한 파일", int(documents.get("count") or 0) + int(passing.get("count") or 0), "‘처리 문제’에 적힌 이유 해소", ()),
+        ("folder-not-opened", "열지 못한 폴더", folders, "읽을 권한", [display.show(path) for path in in_folders]),
+        ("file-not-read", "읽지 못한 파일", max(unread - folders, 0), "‘처리 문제’에 적힌 이유 해소",
+         [display.show(path) for path in named if path not in in_folders]),
         ("image-damaged", "이미지의 손상된 부분", len(damage), "온전한 이미지", damage),
     )
     return [
-        {"reason_id": reason, "label_ko": name, "count": count, "missing_ko": missing, **({"detail_ko": list(details)} if details else {})}
+        {"reason_id": reason, "label_ko": name, "count": count, "missing_ko": missing,
+         **({"detail_ko": details[:APP_DATA_DETAIL_LIMIT]} if details else {})}
         for reason, name, count, missing, details in found
         if count
     ]
@@ -167,6 +175,18 @@ def build_unanalyzed_summary(
                 "missing_ko": "출력 드라이브의 공간 확보나 파일 수 상한 조정 뒤 다시 처리",
             }
         )
+    recorded = (run_summary or {}).get("disclosures") or {}
+    documents = recorded.get("documents") if isinstance(recorded, Mapping) else None
+    limits = documents.get("unread_files") if isinstance(documents, Mapping) else None
+    if isinstance(limits, Mapping) and limits.get("possible_count"):
+        display = EvidenceDisplay.for_run(run_summary or {})
+        items.append({
+            "reason_id": "document-possibly-partial",
+            "label_ko": "본문 일부가 빠졌을 수 있음",
+            "count": limits["possible_count"],
+            "missing_ko": "원문과 색인된 본문 대조",
+            "detail_ko": [display.show(row["path"]) for row in limits.get("listed") or [] if isinstance(row, Mapping) and row.get("issue") == "possible" and row.get("path")][:APP_DATA_DETAIL_LIMIT],
+        })
     partitions = recorded_unread_partitions(run_summary or {})
     if partitions:
         items.append(

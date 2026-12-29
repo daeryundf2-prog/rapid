@@ -62,6 +62,8 @@ from .search import (
     match_keywords,
     normalize_document_extraction_error,
 )
+from .search.filters import matching_path
+from .search.sources import iter_file_matches
 from .search_budget import SearchBudget, SourceScan
 from .sqlite_files import sqlite_file_uri
 from .textnorm import json_search_text, normalize_nfc, normalize_search_text
@@ -257,10 +259,11 @@ def _read_vocabulary(
 
     Reading ``fts5vocab`` decodes the whole index, so the result is cached
     (one DB at a time) per DB file identity and FTS5 structure record, which
-    FTS5 rewrites on every write. ``None`` when the term list passes
+    FTS5 rewrites on every write. The term list is ``None`` when it passes
     ``MAX_CACHED_VOCABULARY_CHARS``: the caller then walks the table, which the
-    search time budget bounds, instead of decoding a huge index on every request
+    search time budget bounds, instead of holding a huge term list
     (the ``None`` is cached too, so an oversized index is read once per version).
+    The irregular terms are read past that cap too.
     """
     row = connection.execute(f"SELECT block FROM {fts_table}_data WHERE id = 10").fetchone()
     structure = bytes(row[0]) if row is not None and row[0] else b""
@@ -276,22 +279,23 @@ def _read_vocabulary(
         return cached[1], cached[2]
     vocab = f"rt_vocab_{fts_table}"
     connection.execute(f"CREATE VIRTUAL TABLE IF NOT EXISTS temp.{vocab} USING fts5vocab(main, {fts_table}, row)")
-    parts = [""]
+    parts: list[str] | None = [""]
     size = 0
-    terms: str | None = None
     irregular: dict[str, str | None] = {}
     # WHY: FTS5 cuts a long token at a byte count, which can split a UTF-8 character of the evidence text.
     for (term,) in connection.execute(f"SELECT CAST(term AS BLOB) FROM temp.{vocab}"):
         text = term.decode("utf-8", "ignore")
-        size += len(text) + 1
-        if size > MAX_CACHED_VOCABULARY_CHARS:
-            break
-        parts.append(text)
+        if parts is not None:
+            size += len(text) + 1
+            if size > MAX_CACHED_VOCABULARY_CHARS:
+                parts = None
+            else:
+                parts.append(text)
+        # WHY: build_candidate_query never walks for a needle after a separator, so an irregular term past the
+        # token byte cap left out here (``straße`` for ``/strasse``) drops the row the scan finds.
         if len(text) * 4 >= FTS5_MAX_TOKEN_BYTES or not text.isascii():
             irregular.update(_irregular_term(text))
-    else:
-        parts.append("")
-        terms = "\n".join(parts)
+    terms = "\n".join([*parts, ""]) if parts is not None else None
     if key and identity and structure:
         with _VOCABULARY_LOCK:
             for stale in [cached_key for cached_key in _VOCABULARY_CACHE if cached_key[0] != key[0]]:
@@ -415,9 +419,10 @@ class MatchCollector:
 
     def add(self, match: dict[str, object]) -> bool:
         """Keep ``match``; True when it counts as a visible result."""
-        if not self.accepts_path(str(match.get("path") or "")):
+        path = matching_path(match, self.extensions, self.path_fragment)
+        if path is None:
             return False
-        self.matches.append(match)
+        self.matches.append({**match, "path": path})
         if self.hidden is not None and self.hidden(match):
             return False
         self.visible += 1
@@ -568,6 +573,8 @@ def fts_unified_matches(
             "timeline": _timeline,
         }
         total_sources = len(wanted) + (1 if want_ocr else 0)
+        if "documents" in wanted:
+            document_errors = _document_errors(outputs)
         for position, source in enumerate(wanted):
             if collector.full:
                 budget.skip_source(source, "limit")
@@ -575,9 +582,9 @@ def fts_unified_matches(
             scan = budget.start_source(source, sources_left=total_sources - position)
             before = len(collector.matches)
             handlers[source](connection, context, scan, sources)
+            if source == "documents":
+                scan.unread_documents += len(document_errors)
             scan.finish(matches=len(collector.matches) - before, limit_reached=collector.full)
-        if "documents" in wanted:
-            document_errors = _document_errors(outputs)
     except sqlite3.Error as exc:
         raise CaseIndexError(f"case DB query failed: {exc}") from exc
     finally:
@@ -791,6 +798,13 @@ def _files(connection: sqlite3.Connection, context: _SearchContext, scan: Source
         )
         if collector.full:
             return
+
+    # WHY: Case imports index candidates only. Inventory citations need the original source record ordinal.
+    if not scan.stopped:
+        for match in iter_file_matches(context.outputs, "inventory", context.keywords, search_options=context.search_options, scan=scan):
+            collector.add(match)
+            if collector.full:
+                return
 
 
 def _artifacts(connection: sqlite3.Connection, context: _SearchContext, scan: SourceScan, sources: set[str]) -> None:

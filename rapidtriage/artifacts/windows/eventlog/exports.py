@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import csv
+import io
 import itertools
 import json
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import BinaryIO
 
 from ....core.evidence_json import evidence_json
+from ....core.hash_cache import hash_stream
 from ....core.json_safe import escape_lone_surrogates
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import (
@@ -18,7 +21,10 @@ from ....core.safe_xml import (
     reject_unsafe_xml_constructs,
     safe_xml_parse,
 )
-from ..._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS, file_hashes, local_name
+from ..._export_columns import export_fields
+from ..._export_rows import ExportRows, export_text_reading
+from ..._export_tables import TABLE_SUFFIXES, csv_table
+from ..._shared import JSON_READ_ERRORS, file_hashes, local_name
 from ..legacy_evt import EvtFormatError, iter_evt_records
 from .constants import (
     EVENT_EXPORT_IDENTITY_PROBE_ROWS,
@@ -70,19 +76,23 @@ def mapping_has_event_identity(row: object) -> bool:
     """
     if not isinstance(row, Mapping):
         return False
-    return any(normalize_key(str(key)) in EVENT_IDENTITY_KEYS for key in row)
+    if any(normalize_key(str(key)) in EVENT_IDENTITY_KEYS for key in row):
+        return True
+    fields = export_fields(row, "event")
+    return bool(fields.keys() & {"eventid", "eventrecordid"} or {"channel", "provider", "level"} <= fields.keys())
 
 
 def collect_legacy_evt(path: Path) -> Iterable[ArtifactRecord]:
     common = {
         "parser": "windows-eventlog-evt-native",
-        "parser_version": "evt-v2",
+        "parser_version": "evt-v4",
         "source_format": "evt",
         "source_path": resolved_path_text(path),
         "source_hashes": file_hashes(path),
     }
     channel = {"appevent": "Application", "secevent": "Security", "sysevent": "System"}.get(path.stem.lower(), "")
     count = 0
+    replaced = 0
     status = "complete-active-record-walk"
     try:
         with open_evtx_binary_view(path) as blob:
@@ -97,6 +107,7 @@ def collect_legacy_evt(path: Path) -> Iterable[ArtifactRecord]:
                     "reportability": "triage",
                 })
                 count += 1
+                replaced += "evt_string_status" in fields
     except EvtFormatError as exc:
         status = str(exc)
     yield ArtifactRecord(
@@ -111,6 +122,7 @@ def collect_legacy_evt(path: Path) -> Iterable[ArtifactRecord]:
             "reportability": "inventory-only",
             "native_parse_status": status,
             "native_record_count": count,
+            "native_invalid_utf16_record_count": replaced,
         },
     )
 
@@ -274,7 +286,7 @@ def collect_json_like_events(
         head.append(item)
         if len(head) >= EVENT_EXPORT_IDENTITY_PROBE_ROWS:
             break
-    if head and not any(mapping_has_event_identity(parsed) for _, parsed in head):
+    if (head or stats.get("no_table_identity")) and not any(mapping_has_event_identity(parsed) for _, parsed in head):
         stats["skipped_without_event_identity"] = True
         stats["skipped_reason"] = "no-event-identity-in-first-rows"
         stats["identity_probe_rows"] = len(head)
@@ -301,6 +313,11 @@ def collect_json_like_events(
         yield event_record(path, artifact_type, details)
 
 
+def _encoding(handle: BinaryIO) -> str:
+    encoding, damage = export_text_reading(handle)
+    return encoding if encoding and not damage and encoding != "utf-8" else "utf-8-sig"
+
+
 def collect_csv_events(
     path: Path,
     *,
@@ -309,12 +326,15 @@ def collect_csv_events(
 ) -> Iterable[ArtifactRecord]:
     """Rows of an exported CSV file; a read/decode error is recorded in ``stats``."""
     stats = stats if stats is not None else {}
-    source_hashes = file_hashes(path)
     try:
-        with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            reader = csv.DictReader(handle, restkey=CSV_EXTRA_FIELDS_KEY)
-            # JSON 쪽과 같은 이유: 머리글에 이벤트 신원이 하나도 없으면 이벤트 내보내기가 아니다.
-            if reader.fieldnames and not mapping_has_event_identity(dict.fromkeys(reader.fieldnames)):
+        with path.open("rb") as binary:
+            source_hashes = hash_stream(binary, ("sha256",))
+            binary.seek(0)
+            encoding = _encoding(binary)
+            binary.seek(0)
+            handle = io.TextIOWrapper(binary, encoding=encoding, newline="")
+            header, reader = csv_table(handle)
+            if header and not mapping_has_event_identity(dict.fromkeys(header)):
                 stats["skipped_without_event_identity"] = True
                 stats["skipped_reason"] = "no-event-identity-in-header"
                 return
@@ -430,13 +450,28 @@ def iter_json_rows(path: Path, stats: dict[str, object]) -> Iterable[tuple[int |
     no rows, as when it is read whole.
     """
     try:
-        if error := utf8_error(path):
+        if path.suffix.lower() in TABLE_SUFFIXES:
+            with path.open("rb") as stream:
+                table = ExportRows(stream, path.suffix)
+                found = False
+                for row in table:
+                    if mapping_has_event_identity(row):
+                        found = True
+                        yield None, row
+                if table.error:
+                    stats.update(error_type="TableError", error=table.error)
+                elif not found:
+                    stats["no_table_identity"] = True
+            return
+        with path.open("rb") as binary:
+            encoding = _encoding(binary)
+        if encoding == "utf-8-sig" and (error := utf8_error(path)):
             stats.update(error_type="UnicodeDecodeError", error=error)
             return
         if path.suffix.lower() in {".jsonl", ".ndjson"}:
-            yield from _iter_json_lines(path, stats)
+            yield from _iter_json_lines(path, stats, encoding)
             return
-        rows = _event_list(path)
+        rows = _event_list(path, encoding)
         for element, row in enumerate(rows):
             if isinstance(row, Mapping):
                 yield None, row
@@ -461,11 +496,11 @@ def _names_other_fields(text: str) -> bool:
 
     Without a single key the file is damaged or empty and keeps its row and its error."""
     keys = [normalize_key(key) for key in _JSON_KEY_RE.findall(text[:65536])]
-    return bool(keys) and EVENT_IDENTITY_KEYS.isdisjoint(keys)
+    return bool(keys) and not mapping_has_event_identity(dict.fromkeys(keys))
 
 
-def _iter_json_lines(path: Path, stats: dict[str, object]) -> Iterable[tuple[int, Mapping[str, object]]]:
-    with path.open("r", encoding="utf-8-sig") as handle:
+def _iter_json_lines(path: Path, stats: dict[str, object], encoding: str) -> Iterable[tuple[int, Mapping[str, object]]]:
+    with path.open("r", encoding=encoding) as handle:
         for line_number, line in enumerate(handle, 1):
             line = line.strip()
             if not line:
@@ -482,17 +517,20 @@ def _iter_json_lines(path: Path, stats: dict[str, object]) -> Iterable[tuple[int
                 record_export_row_failure(stats, {"line": line_number, "error": "not a JSON object"})
 
 
-def _event_list(path: Path) -> Iterable[object]:
+def _event_list(path: Path, encoding: str) -> Iterable[object]:
     """The event elements of a JSON export; small, damaged or listless files are parsed whole."""
     if path.stat().st_size > JSON_WHOLE_READ_BYTES:
         try:
-            return iter_event_list(path, find_event_list(path))
+            return iter_event_list(path, find_event_list(path, encoding), encoding)
         except NotStreamable:
             pass
-    payload = evidence_json(path.read_text(encoding="utf-8-sig"))
+    payload = evidence_json(path.read_text(encoding=encoding))
     if isinstance(payload, list):
         return payload
     if isinstance(payload, Mapping):
         rows = next((payload[key] for key in EVENT_LIST_KEYS if payload.get(key)), None)
-        return rows if isinstance(rows, (list, Mapping)) else [payload]
+        if isinstance(rows, list):
+            return rows
+        # WHY: a JSON export format of one event may hold that event object itself under ``events``, not a list of one.
+        return [rows] if isinstance(rows, Mapping) else [payload]
     return []

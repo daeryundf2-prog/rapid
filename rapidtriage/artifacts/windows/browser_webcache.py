@@ -47,7 +47,7 @@ from .browser_cache import (
 from .ese_native import RECORD_STRUCTURE_INVALID, EseDatabase, EseTable
 
 WEBCACHE_PARSER = "windows-webcachev01-rows"
-WEBCACHE_PARSER_VERSION = "webcache-ese-rows-v2"
+WEBCACHE_PARSER_VERSION = "webcache-ese-rows-v3"
 MAX_WEBCACHE_BYTES = 512 * 1024 * 1024
 MAX_WEBCACHE_ROWS = 200_000
 MAX_CONTENT_FILE_HASH_BYTES = 4 * 1024 * 1024

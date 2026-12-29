@@ -37,7 +37,7 @@ from ._coverage import is_deleted_copy
 from ._walk import iter_evidence_paths
 
 PARSER = "p2p-artifacts"
-PARSER_VERSION = "p2p-artifacts-v2"
+PARSER_VERSION = "p2p-artifacts-v3"
 MAX_BENCODE_BYTES = 64 * 1024 * 1024
 MAX_TORRENT_BYTES = 16 * 1024 * 1024
 MAX_BENCODE_DEPTH = 64

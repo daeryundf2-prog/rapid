@@ -62,6 +62,44 @@ def listed(details: dict[str, object]) -> list[tuple[str, int, str]]:
 
 
 class MailAttachmentParityTests(unittest.TestCase):
+    def test_link_in_named_text_part_does_not_belong_to_sender_body(self) -> None:
+        from rapidtriage.api.app.email.preview import build_email_preview
+
+        url = b"https://drive.google.com/file/d/demo"
+        text = b"Content-Type: text/plain\r\n\r\n" + url + b"\r\n"
+        named = text.replace(b"text/plain", b'text/plain; name="notes.txt"')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mail.eml"
+            for body, in_body in (
+                (text, True), (named, True), (text.replace(b"text/plain", b"text/html"), True),
+                (multipart(b"mixed", b"M", text, PNG), True), (TEXT, False),
+                (multipart(b"mixed", b"M", TEXT, named), False), (multipart(b"mixed", b"M", named, PNG), True),
+            ):
+                path.write_bytes(HEAD + body)
+                preview = build_email_preview(path, ".eml")["email"]["messages"][0]
+                with self.subTest(body=body):
+                    self.assertEqual(bool(preview["share_links"]), in_body)
+                    if body.endswith(b"--M--\r\n") and not in_body:
+                        self.assertEqual(preview["attachments"][0]["filename"], "notes.txt")
+
+    def test_numbered_preview_includes_every_decoded_attachment(self) -> None:
+        from rapidtriage.api.app.email.preview import build_email_preview
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mail.mbox"
+            for count in (0, 1, 2, 5, 19, 20, 21, 50, 51, 99, 100, 101):
+                names = [f"a{i}.pdf" for i in range(1, count + 1)]
+                parts = [(PDF % b"attachment").replace(b"c.pdf", name.encode()) for name in names]
+                path.write_bytes(b"From a\n" + HEAD + multipart(b"mixed", b"M", TEXT, *parts))
+                preview = build_email_preview(path, ".mbox")["email"]
+                message = preview["messages"][0]
+                with self.subTest(count=count):
+                    self.assertEqual(len(preview["attachment_package_profile"]["links"]), min(count, 100))
+                    self.assertEqual(message["attachment_count"], min(count, 100))
+                    self.assertEqual(message.get("attachments_truncated", False), count > 100)
+                    self.assertEqual(message.get("attachment_total", message["attachment_count"]), count)
+                    self.assertEqual([(a["index"], a["filename"]) for a in message["attachments"]], list(enumerate(names[:100], 1)))
+
     def test_every_reader_lists_the_same_files(self) -> None:
         for name, (body, files, inline) in SHAPES.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as folder:

@@ -59,6 +59,7 @@ def _create_schema(connection: sqlite3.Connection, *, base_sql: str = SCHEMA_SQL
         connection.execute(statement)
     ensure_column(connection, "artifact", "data_blob", "BLOB")
     ensure_column(connection, "artifact", "data_codec", "TEXT NOT NULL DEFAULT ''")
+    ensure_column(connection, "indexed_document", "candidate_locator", "TEXT")
     ensure_document_trigram_index(connection)
     ensure_column(connection, "review_mark", "assignee", "TEXT NOT NULL DEFAULT ''")
     ensure_column(connection, "review_mark", "priority", "TEXT NOT NULL DEFAULT 'normal'")
@@ -488,7 +489,15 @@ def get_schema_version(connection: sqlite3.Connection) -> int:
     if row is None:
         return 0
     version = connection.execute("SELECT value FROM schema_info WHERE key = 'schema_version'").fetchone()
-    return int(version[0]) if version is not None else 0
+    if version is None:
+        return 0
+    value = version[0]
+    # WHY: int() also takes " 2", "+2" or "٢"; a stored schema version Rapid never writes is refused, not read as another number.
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.isascii() and value.isdigit():
+        return int(value)
+    raise CaseDatabaseError(f"unsupported case DB schema version: {value!r}")
 
 
 def list_tables(connection: sqlite3.Connection) -> list[str]:

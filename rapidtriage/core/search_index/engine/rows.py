@@ -5,17 +5,21 @@ from __future__ import annotations
 import datetime as dt
 import json
 import sqlite3
+from collections.abc import Sequence
 
 from ...docs.mail_text import attachment_at, indexed_attachments
 from ...evidence_text import INVALID_UNICODE_FIELD, flagged
+from ...textnorm import FoldedText
 from ..regex_guard import GuardedRegex
-from ..row_values import ORIGINAL_PATH_FIELD
-from ..textutil import ms_to_iso
-from .sql_functions import _literal_regex, _word_regex
+from ..row_values import ORIGINAL_PATH_FIELD, indexed_day
+from ..textutil import fold, ms_to_iso, nfc
+from .sql_functions import literal_regex, near_positions
 
 SNIPPET_BEFORE = 80
 SNIPPET_AFTER = 200
 MAX_MARKS = 20
+# WHY: a snippet is one line: a line feed and a record separator of the evidence text show as spaces.
+_LINE_ENDS = str.maketrans("\n\x1e", "  ")
 
 
 # ---------------------------------------------------------------------------
@@ -29,6 +33,8 @@ def build_snippet(
     regexes: list[tuple[GuardedRegex, tuple[int, int] | None]],
     *,
     highlight: bool,
+    case_sensitive: bool,
+    near_terms: Sequence[tuple[str, str, int]] = (),
 ) -> tuple[dict[str, object], list[dict[str, str]], int | None]:
     """``{text, marks:[[start,end]…]}`` around the first match, the terms that matched and where the first match starts.
 
@@ -37,8 +43,22 @@ def build_snippet(
     """
     matched: list[dict[str, str]] = []
     spans: list[tuple[int, int]] = []
+    if near_terms:
+        form = nfc if case_sensitive else fold
+        compared = form(text)
+        offsets = FoldedText(text) if len(compared) != len(text) else None
+        for left, right, distance in near_terms:
+            positions = near_positions(compared, form(left), form(right), distance)
+            if positions is None:
+                continue
+            for at in positions:
+                span = (at, at + 1)
+                spans.append(offsets.span(*span) if offsets else span)
+            matched.extend({"term": literal, "field": "near"} for literal in (left, right))
     for field_name, literal in terms:
-        pattern = _word_regex(literal) if field_name == "word" else _literal_regex(literal)
+        if field_name == "near" and near_terms:
+            continue
+        pattern = literal_regex(field_name, literal, case_sensitive)
         found = pattern.search(text)
         if found is not None:
             matched.append({"term": literal, "field": field_name})
@@ -58,7 +78,7 @@ def build_snippet(
     marks: list[list[int]] = []
     if highlight:
         for field_name, literal in terms:
-            pattern = _word_regex(literal) if field_name == "word" else _literal_regex(literal)
+            pattern = literal_regex(field_name, literal, case_sensitive)
             for found in pattern.finditer(window):
                 if found.end() > found.start():
                     marks.append([found.start(), found.end()])
@@ -72,7 +92,8 @@ def build_snippet(
     prefix = "…" if start > 0 else ""
     suffix = "…" if end < len(text) else ""
     shift = len(prefix)
-    return {"text": prefix + window.replace("\n", " ") + suffix, "marks": [[a + shift, b + shift] for a, b in marks]}, matched, first
+    shown = window.translate(_LINE_ENDS)
+    return {"text": prefix + shown + suffix, "marks": [[a + shift, b + shift] for a, b in marks]}, matched, first
 
 
 def _row_payload(
@@ -83,9 +104,11 @@ def _row_payload(
     regexes: list[tuple[GuardedRegex, tuple[int, int] | None]],
     highlight: bool,
     ts_kinds: list[str] | None,
+    case_sensitive: bool,
+    near_terms: Sequence[tuple[str, str, int]] = (),
 ) -> dict[str, object]:
     text = str(row["ptext"] or "")
-    snippet, matched, first = build_snippet(text, terms, regexes, highlight=highlight)
+    snippet, matched, first = build_snippet(text, terms, regexes, highlight=highlight, case_sensitive=case_sensitive, near_terms=near_terms)
     try:
         fields = json.loads(row["pfields"] or "{}")
     except ValueError:
@@ -95,7 +118,10 @@ def _row_payload(
     path = str(fields.pop(ORIGINAL_PATH_FIELD, row["path"]))
     fields.pop(INVALID_UNICODE_FIELD, None)
     names = indexed_attachments(fields) if first is not None else []
+    wall = row["ts_wall"]
+    day = indexed_day(wall) if wall else None
     ts = row["ts"]
+    labels = row["ts_labels"].split(",") if "ts_labels" in row.keys() else []
     payload: dict[str, object] = {
         "doc_id": int(row["doc_id"]),
         "group_id": int(row["group_id"]),
@@ -111,9 +137,10 @@ def _row_payload(
         "size": row["size"],
         "ts": ms_to_iso(ts, dt.timedelta(0)) if ts is not None else None,
         "ts_local": ms_to_iso(ts, tz) if ts is not None else None,
-        "ts_wall": row["ts_wall"] or None,
+        "ts_wall": day[0] if day else wall or None,
+        **({"time_precision": "date", "ts_timezone": day[1] or "local-unknown"} if day else {}),
         "ts_kind": row["ts_kind"] or None,
-        "ts_kinds": ts_kinds if ts_kinds is not None else ([row["ts_kind"]] if row["ts_kind"] else []),
+        "ts_kinds": ts_kinds if ts_kinds is not None else list(dict.fromkeys(filter(None, (row["ts_kind"], *labels)))),
         "actor": row["actor"],
         "computer": row["computer"],
         "hashes": {"md5": row["md5"] or None, "sha1": row["sha1"] or None, "sha256": row["sha256"] or None},
@@ -127,6 +154,15 @@ def _row_payload(
         "pii": None,
         "masked_preview": [],
     }
+    if "candidates" in row.keys() and row["candidates"]:
+        candidates: dict[str, list[str]] = {}
+        for pair in row["candidates"].split(","):
+            algorithm, _, digest = pair.partition(":")
+            candidates.setdefault(algorithm, []).append(digest)
+        for algorithm, values in candidates.items():
+            if len(values) > 1:
+                payload["hashes"][algorithm] = None
+                payload.setdefault("hash_candidates", {})[algorithm] = values
     return flagged(payload, path)
 
 
@@ -135,7 +171,9 @@ def fetch_rows(connection: sqlite3.Connection, doc_ids: list[int]) -> dict[int, 
         return {}
     marks = ", ".join("?" for _ in doc_ids)
     rows = connection.execute(
-        "SELECT d.*, p.text AS ptext, p.fields_json AS pfields FROM search_doc d JOIN search_doc p ON p.doc_id = d.group_id "
+        "SELECT d.*, p.text AS ptext, p.fields_json AS pfields, "
+        "(SELECT group_concat(algorithm || ':' || value) FROM search_hash h WHERE h.doc_id = p.doc_id) AS candidates "
+        "FROM search_doc d JOIN search_doc p ON p.doc_id = d.group_id "
         f"WHERE d.doc_id IN ({marks})",
         doc_ids,
     ).fetchall()

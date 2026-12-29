@@ -12,7 +12,7 @@ from ..core.extraction_failures import (
 )
 from ..core.unread_evidence import adopt
 
-PLACE_RULE_VERSION = "place-in-evidence-v1"
+PLACE_RULE_VERSION = "place-in-evidence-v3"
 """Part of the reuse key of every collector that imports this module. WHY: provenance: a rule on places adds or drops whole rows and changes no
 value in a row, so the parser versions stay and earlier decisions find the rows that are still there."""
 
@@ -37,7 +37,12 @@ class EvidencePlaces:
 
     def __init__(self, root: Path, terms: Iterable[str], taken_for_ko: str) -> None:
         parts = [part.lower() for part in root.parts[:-1]]
-        starts = (index for index, part in enumerate(parts) if part in _SYSTEM_FOLDERS and _WORK_FOLDERS.isdisjoint(parts[index:]))
+        # WHY: provenance: ``/private/var/folders`` is the temporary folder of macOS, not the ``var`` of a system.
+        starts = (
+            index
+            for index, part in enumerate(parts)
+            if part in _SYSTEM_FOLDERS and _WORK_FOLDERS.isdisjoint(parts[index:]) and parts[index : index + 2] != ["var", "folders"]
+        )
         start = next(starts, len(parts))
         name = root.name.lower()
         self._base, self._taken_for_ko = str(root), taken_for_ko

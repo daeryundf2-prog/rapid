@@ -336,8 +336,11 @@ def prefetch_execution_depth_manifest(details: Mapping[str, object]) -> dict[str
     report_grade = mapping_field(details, "prefetch_report_grade_assessment")
     reportability = prefetch_reportability_decision(report_grade, details)
     referenced_paths = [str(item) for item in details.get("referenced_paths") or []]
+    # WHY: scca.py caps the inline ``referenced_paths`` evidence list at MAX_REFERENCED_PATHS; the count is the uncapped one.
+    referenced_path_count = int(details.get("referenced_path_count") or 0) or len(referenced_paths)
     if details.get("referenced_path"):
         referenced_paths = [str(details.get("referenced_path") or "")]
+        referenced_path_count = 1
     row_identity = {
         "entry_name": str(details.get("entry_name") or details.get("prefetch_entry_name") or ""),
         "executable_hint": str(details.get("executable_hint") or ""),
@@ -389,7 +392,7 @@ def prefetch_execution_depth_manifest(details: Mapping[str, object]) -> dict[str
             "last_run_times_not_future": bool(checks.get("last_run_times_not_future")),
         },
         "referenced_file_metrics": {
-            "referenced_path_count": len(referenced_paths) or int(details.get("referenced_path_count") or 0),
+            "referenced_path_count": referenced_path_count,
             "referenced_paths_preview": referenced_paths[:25],
             "volume_candidate_count": int(details.get("volume_candidate_count") or 0),
             "volume_candidates": [dict(item) for item in details.get("volume_candidates") or [] if isinstance(item, Mapping)][:25],
@@ -438,7 +441,7 @@ def prefetch_execution_depth_manifest(details: Mapping[str, object]) -> dict[str
             },
             {
                 "kind": "prefetch-reference-candidates",
-                "referenced_path_count": len(referenced_paths) or int(details.get("referenced_path_count") or 0),
+                "referenced_path_count": referenced_path_count,
                 "volume_candidate_count": int(details.get("volume_candidate_count") or 0),
             },
             {

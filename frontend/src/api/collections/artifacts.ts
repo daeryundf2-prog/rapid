@@ -22,15 +22,15 @@ import { asRows, now, type RawPage, type RawRow } from "./page";
 const COUNTS_TTL_MS = 30_000;
 
 /** Per-kind record counts (sorted by kind), via a limit=1 probe; cached briefly. */
-async function artifactKindCounts(runId: string, signal?: AbortSignal): Promise<[string, number][]> {
+async function artifactKindCounts(runId: string, signal?: AbortSignal): Promise<[string, number | null][]> {
   const cache = artifactPagingCache(runId);
   const cached = cache.counts;
   if (cached && Date.now() - cached.at < COUNTS_TTL_MS) return cached.counts;
   const window = await artifactWindow(runId, { limit: 1 }, signal);
   const counts = Object.keys(window)
     .sort()
-    .map((kind): [string, number] => [kind, kindTotal(window[kind] as ArtifactKindPage) ?? 0]);
-  cache.counts = { at: Date.now(), counts };
+    .map((kind): [string, number | null] => [kind, kindTotal(window[kind] as ArtifactKindPage)]);
+  if (counts.every(([, n]) => n !== null)) cache.counts = { at: Date.now(), counts };
   return counts;
 }
 
@@ -115,8 +115,8 @@ export async function fetchArtifactsPage(
       ...(sortState ? { sort: sortState } : {}),
     };
   }
-  // Types, channels or 특이사항 over every kind: one cross-kind listing (cursor paging).
-  if (types || channels || hasFlagFilter(flags) || q) {
+  // WHY: routes_runs/artifacts.py pages filtered artifacts over 0 / 2+ kinds as one cross-kind listing.
+  if (filter || types || channels || hasFlagFilter(flags) || q) {
     return fetchCrossKindPage(
       runId,
       undefined,
@@ -131,59 +131,29 @@ export async function fetchArtifactsPage(
       q,
     );
   }
-  if (filter) {
-    // All kinds + path filter: per-kind matches from the first window only.
-    const page = await firstFilteredWindow(runId, undefined, filter, offset, limit, signal);
-    return { ...page, elapsedMs: Math.round(now() - started) };
-  }
   const counts = await artifactKindCounts(runId, signal);
   const page = await pageAcrossKinds(runId, counts, offset, limit, signal);
-  return { ...page, offset, backend: "file", truncated: false, elapsedMs: Math.round(now() - started) };
-}
-
-async function firstFilteredWindow(
-  runId: string,
-  kinds: string[] | undefined,
-  filter: string,
-  offset: number,
-  limit: number,
-  signal?: AbortSignal,
-): Promise<Omit<RawPage, "elapsedMs">> {
-  const window = await artifactWindow(
-    runId,
-    { kind: kinds, offset: 0, limit, path_contains: filter },
-    signal,
-  );
-  const rows: RawRow[] = [];
-  for (const k of kinds ?? Object.keys(window).sort()) {
-    for (const [i, row] of asRows(window[k]?.artifacts).entries()) rows.push(withLocator(row, k, i));
-  }
-  const flags = pageFlags(Object.values(window));
-  return {
-    rows,
-    total: offset === 0 ? rows.length : null,
-    offset,
-    backend: "file",
-    hasMore: false,
-    truncated: flags.truncated || flags.hasMore,
-    scanned: flags.scanned,
-    unreadableRows: flags.unreadableRows,
-    timeUndecidedRows: flags.timeUndecidedRows,
-  };
+  return { ...page, offset, backend: "file", elapsedMs: Math.round(now() - started) };
 }
 
 /** Concatenate kinds in `counts` order and fetch the [offset, offset+limit) window (one `kind=` request per kind touched). */
 async function pageAcrossKinds(
   runId: string,
-  counts: [string, number][],
+  counts: [string, number | null][],
   offset: number,
   limit: number,
   signal?: AbortSignal,
-): Promise<Required<Pick<RawPage, "artifactKindStarts">> & { rows: RawRow[]; total: number }> {
+): Promise<Omit<RawPage, "offset" | "backend" | "elapsedMs">> {
+  const pages: ArtifactKindPage[] = [];
   const artifactKindStarts = new Map<string, number>();
   const rows: RawRow[] = [];
   let total = 0;
   for (const [k, n] of counts) {
+    // WHY: The readable artifact kinds provide only a lower bound.
+    if (n === null) {
+      pages.push({ records_status: "missing-output" });
+      continue;
+    }
     const base = total;
     artifactKindStarts.set(k, base);
     total += n;
@@ -192,12 +162,20 @@ async function pageAcrossKinds(
     if (end > start) {
       const local = start - base;
       const window = await artifactWindow(runId, { kind: [k], offset: local, limit: end - start }, signal);
+      pages.push(window[k] ?? { records_status: "missing-output" });
       for (const [i, row] of asRows(window[k]?.artifacts).entries()) {
         rows.push(withLocator(row, k, local + i));
       }
     }
   }
-  return { rows, total, artifactKindStarts };
+  const flags = pageFlags(pages);
+  return {
+    rows,
+    total: flags.truncated ? null : total,
+    artifactKindStarts,
+    ...flags,
+    hasMore: offset + limit < total,
+  };
 }
 
 /** Category window: page across the kinds `restrict` keeps (one `kind=` per kind, or repeated `kind=` with a path filter). */
@@ -219,10 +197,23 @@ async function fetchArtifactKindsPage(
   const allowed = new Set(restrict(all.map(([k]) => k)));
   const counts = all.filter(([k]) => allowed.has(k));
   const kinds = counts.map(([k]) => k);
+  if (kinds.length === 1 && counts[0]?.[1] === null) {
+    return {
+      rows: [],
+      total: null,
+      offset,
+      backend: "file",
+      truncated: true,
+      missingOutput: true,
+      hasMore: false,
+      elapsedMs: Math.round(now() - started),
+      kinds,
+    };
+  }
   if (kinds.length === 0) {
     return { rows: [], total: 0, offset, backend: "file", truncated: false, elapsedMs: 0, kinds };
   }
-  if (types || channels || hasFlagFilter(flags) || textQuery) {
+  if (filter || types || channels || hasFlagFilter(flags) || textQuery) {
     return fetchCrossKindPage(
       runId,
       kinds,
@@ -238,17 +229,11 @@ async function fetchArtifactKindsPage(
       sort,
     );
   }
-  if (filter) {
-    // Path filter: one request with every category kind (repeatable kind=), first window only.
-    const page = await firstFilteredWindow(runId, kinds, filter, offset, limit, signal);
-    return { ...page, elapsedMs: Math.round(now() - started), kinds };
-  }
   const page = await pageAcrossKinds(runId, counts, offset, limit, signal);
   return {
     ...page,
     offset,
     backend: "file",
-    truncated: false,
     elapsedMs: Math.round(now() - started),
     kinds,
   };

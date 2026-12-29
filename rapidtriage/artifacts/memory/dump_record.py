@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
 from ...core.submission import compute_hashes
+from .._shared import open_refusal, unreadable_source_record
 from .constants import (
     CRASH_DUMP_FILE_NAMES,
     DISK_MEMORY_FILE_NAMES,
@@ -24,21 +26,39 @@ from .minidump import minidump_top_level_fields, parse_minidump
 from .pivot_values import compute_text_sha256, environment_variables_from_pivots
 from .web_urls import build_memory_web_recovery_profile
 
+# WHY: evidence names: a hint must be a whole word of the file name ('ram.bin', 'win10_memorydump.bin'); as a bare
+# substring 'ram' also matches 'program.bin', 'parameters.bin' and 'telegram_cache.bin'.
+MEMORY_DUMP_NAME_TOKEN_RE = re.compile(
+    "(?:" + "|".join(sorted(MEMORY_DUMP_NAME_HINTS, key=len, reverse=True)) + ")+"
+)
+
 
 def collect_memory_dump_indicators(path: Path) -> ArtifactRecord:
+    # WHY: evidence coverage: a dump that cannot be opened was not scanned; a row of its own kind would say that
+    # nothing was found in it.
     try:
         file_size = path.stat().st_size
-    except OSError:
-        file_size = 0
+    except OSError as exc:
+        return unreadable_source_record(PROVIDER_NAME, path, exc)
+    refusal = open_refusal(path)
+    if refusal is not None:
+        return unreadable_source_record(PROVIDER_NAME, path, refusal)
     source_hashes = safe_memory_source_hashes(path, file_size=file_size)
     scan_ranges = build_scan_ranges(file_size)
-    pivots = scan_memory_dump(path, scan_ranges)
+    coverage: dict[str, list[tuple[int, int]]] = {}
+    read_errors: list[str] = []
+    pivots = scan_memory_dump(path, scan_ranges, coverage, read_errors)
+    indicator_ranges = coverage.get("indicators", [])
     memory_file_kind = classify_memory_file(path)
     web_recovery_profile = build_memory_web_recovery_profile(pivots, memory_file_kind=memory_file_kind)
-    flags = build_memory_dump_flags(pivots=pivots, file_size=file_size, scan_ranges=scan_ranges)
+    flags = build_memory_dump_flags(pivots=pivots, file_size=file_size, scan_ranges=indicator_ranges)
+    if read_errors:
+        flags.append("memory-dump-read-error")
     minidump = parse_minidump(path)
     if minidump and minidump.get("status") == "parsed":
         flags.append("minidump-header-parsed")
+        if minidump.get("unreadable_streams"):
+            flags.append("minidump-stream-unreadable")
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type=memory_artifact_type(memory_file_kind),
@@ -54,8 +74,14 @@ def collect_memory_dump_indicators(path: Path) -> ArtifactRecord:
             "source_size": file_size,
             "source_hashes": source_hashes,
             "scan_limit_bytes": MEMORY_DUMP_SCAN_LIMIT,
-            "scan_ranges": [{"start": start, "end": end} for start, end in scan_ranges],
-            "scan_truncated": scanned_bytes(scan_ranges) < file_size,
+            # WHY: evidence coverage: these are the byte ranges searched for every indicator type, cut where the pivot
+            # limit stopped the scan; BitLocker keys alone are searched on through the planned ranges.
+            "scan_ranges": [{"start": start, "end": end} for start, end in indicator_ranges],
+            "bitlocker_key_scan_ranges": [
+                {"start": start, "end": end} for start, end in coverage.get("bitlocker_keys", [])
+            ],
+            "scan_truncated": scanned_bytes(indicator_ranges) < file_size,
+            "read_errors": read_errors,
             "indicator_pivots": pivots,
             "pivot_limit": MEMORY_DUMP_PIVOT_LIMIT,
             "pivots_truncated": len(pivots) >= MEMORY_DUMP_PIVOT_LIMIT,
@@ -84,8 +110,10 @@ def is_memory_dump_candidate(path: Path) -> bool:
         return True
     if suffix not in MEMORY_DUMP_GENERIC_SUFFIXES:
         return False
-    lowered_name = path.name.lower()
-    return any(hint in lowered_name for hint in MEMORY_DUMP_NAME_HINTS)
+    # WHY: evidence names: acquisition tools also write CamelCase names (PhysicalMemory.bin, RamCapture.bin,
+    # CrashDump.bin) whose words only show before lowercasing; lowercase letter runs keep 'RAMdump' and 'memorydump'.
+    words = re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", path.name) + re.findall(r"[a-z]+", path.name.lower())
+    return any(MEMORY_DUMP_NAME_TOKEN_RE.fullmatch(word.lower()) for word in words)
 
 
 def classify_memory_file(path: Path) -> str:
@@ -207,4 +235,6 @@ def memory_dump_recommendation(flags: list[str]) -> str:
         return "Review memory/pagefile URL classifications as browser/AI/search residues, then correlate with browser history, WebCacheV01, DNS, and process context before reporting."
     if "suspicious-memory-string" in flags or "network-indicator" in flags:
         return "Review memory string pivots with Volatility process/network output before reporting."
+    if "memory-dump-read-error" in flags:
+        return "The dump could not be read to its end, so no finding here covers the unread bytes; copy the dump again and rescan before concluding that it holds nothing."
     return "No high-value bounded memory indicators were found; run Volatility/Volatility3 for full process, handle, network, and malfind analysis."

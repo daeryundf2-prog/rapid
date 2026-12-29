@@ -26,7 +26,7 @@ beforeEach(() => {
     "/plan": () => jsonResponse({ detail: "not found" }, 404),
     "/summary": () => jsonResponse({ steps: [], warnings: [] }),
   });
-  useAnalysisStore.setState({ runId: null, analyses: [], available: true, dialog: null });
+  useAnalysisStore.setState({ runId: null, analyses: [], dialog: null });
 });
 
 afterEach(() => {

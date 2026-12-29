@@ -11,6 +11,7 @@ describe("타임라인 이벤트 column reads event types in Korean (#77 남은 
 
   it("names an event-log event by its category, an unnamed category stays the id", () => {
     const evtx = artifactTypeLabel("eventlog-event") ?? "이벤트 로그";
+    expect(eventTypeLabel("eventlog-activity-unknown")).toContain("활성 여부 미상");
     expect(eventTypeLabel("eventlog-logon-success")).toBe(
       `${evtx} · ${EVENTLOG_CATEGORY_LABELS["logon-success"]}`,
     );

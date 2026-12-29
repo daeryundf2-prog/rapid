@@ -59,19 +59,25 @@ impl Walker<'_> {
     }
 
     /// `context_from_mapping`: present, non-empty fields in policy order.
-    fn context(&self, members: &[(Cow<[u8]>, Value)]) -> Result<Vec<u8>, ()> {
+    fn context(
+        &self,
+        members: &[(Cow<[u8]>, Value)],
+        paths: [Option<&[u8]>; 2],
+    ) -> Result<Vec<u8>, ()> {
         let mut encoded = Vec::new();
         let mut count = 0;
         for (slot, key) in self.policy.context_keys.iter().enumerate() {
-            let text = match member(members, key) {
-                None | Some(Value::Null) => continue,
-                // `str()` of a container is its repr: leave it to Python.
-                Some(Value::Array(_) | Value::Object(_)) => return Err(()),
-                Some(value) => scalar_text(value).ok_or(())?,
+            let text = match key.as_slice() {
+                b"path" => paths[0],
+                b"source_path" => paths[1],
+                _ => match member(members, key) {
+                    None | Some(Value::Null) => None,
+                    Some(value) => Some(scalar_text(value).ok_or(())?),
+                },
             };
-            if text.is_empty() {
+            let Some(text) = text.filter(|value| !value.is_empty()) else {
                 continue;
-            }
+            };
             put_u32(&mut encoded, slot as u32);
             put_bytes(&mut encoded, text)?;
             count += 1;
@@ -83,7 +89,21 @@ impl Walker<'_> {
     }
 
     /// `evidence_named`: the members are named by the evidence, so no name marks a tool field.
-    fn object(&mut self, members: &[(Cow<[u8]>, Value)], evidence_named: bool) -> Result<(), ()> {
+    fn object(
+        &mut self,
+        members: &[(Cow<[u8]>, Value)],
+        evidence_named: bool,
+        inherited: [Option<&[u8]>; 2],
+    ) -> Result<(), ()> {
+        let mut paths = [None; 2];
+        for (slot, key) in [b"path".as_slice(), b"source_path".as_slice()].iter().enumerate() {
+            if let Some(value) = member(members, key) {
+                if !matches!(value, Value::Null) {
+                    paths[slot] = Some(scalar_text(value).ok_or(())?).filter(|s| !s.is_empty());
+                }
+            }
+        }
+        let paths = if paths == [None; 2] { inherited } else { paths };
         let mut context: Option<Vec<u8>> = None;
         for (key, value) in members {
             let depth = self.pointer.len();
@@ -91,19 +111,19 @@ impl Walker<'_> {
             match value {
                 Value::Object(children) => {
                     if evidence_named || !self.policy.subtree(key) {
-                        self.object(children, self.policy.evidence_named_map(key))?;
+                        self.object(children, self.policy.evidence_named_map(key), paths)?;
                     }
                 }
                 Value::Array(items) => {
                     if evidence_named || !self.policy.subtree(key) {
-                        self.array(items)?;
+                        self.array(items, paths)?;
                     }
                 }
                 Value::Null => {}
                 scalar => {
                     let text = scalar_text(scalar).ok_or(())?;
                     if (evidence_named || !self.policy.leaf(key)) && !text.is_empty() {
-                        self.scalar(text, members, &mut context)?;
+                        self.scalar(text, members, &mut context, paths)?;
                     }
                 }
             }
@@ -112,21 +132,22 @@ impl Walker<'_> {
         Ok(())
     }
 
-    fn array(&mut self, items: &[Value]) -> Result<(), ()> {
+    fn array(&mut self, items: &[Value], paths: [Option<&[u8]>; 2]) -> Result<(), ()> {
         for (index, item) in items.iter().enumerate() {
             let depth = self.pointer.len();
             match item {
                 Value::Object(children) => {
                     self.pointer
                         .extend_from_slice(format!("/{index}").as_bytes());
-                    self.object(children, false)?;
+                    self.object(children, false, paths)?;
                 }
                 Value::Array(nested) => {
                     self.pointer
                         .extend_from_slice(format!("/{index}").as_bytes());
-                    self.array(nested)?;
+                    self.array(nested, paths)?;
                 }
-                // `iter_scalar_contexts` ignores list scalars.
+                // Python handles evidence strings, their array pointers and copied URL aliases.
+                Value::Str(_) => return Err(()),
                 _ => {}
             }
             self.pointer.truncate(depth);
@@ -139,10 +160,15 @@ impl Walker<'_> {
         text: &[u8],
         members: &[(Cow<[u8]>, Value)],
         context: &mut Option<Vec<u8>>,
+        paths: [Option<&[u8]>; 2],
     ) -> Result<(), ()> {
+        // Python interprets explicit IPv6 fields and bracketed URL hosts.
+        if text.iter().filter(|&&byte| byte == b':').nth(1).is_some() {
+            return Err(());
+        }
         let tag = if text.is_ascii() {
             if text.len() > self.policy.max_scalar {
-                return Ok(());
+                return Err(());
             }
             self.scalars += 1;
             self.spans.clear();
@@ -153,7 +179,7 @@ impl Walker<'_> {
             HIT
         } else {
             if characters(text) > self.policy.max_scalar {
-                return Ok(());
+                return Err(());
             }
             // Unicode classes and offsets stay with Python's regexes,
             // unless no candidate of any family can occur.
@@ -164,7 +190,7 @@ impl Walker<'_> {
             PYTHON_SCALAR
         };
         if context.is_none() {
-            *context = Some(self.context(members)?);
+            *context = Some(self.context(members, paths)?);
         }
         self.hit(tag, text, context.as_deref().unwrap_or_default())
     }
@@ -258,7 +284,7 @@ pub(super) fn scan_row(
         .pointer
         .extend_from_slice(format!("/artifacts/{}", walker.index).as_bytes());
     // Bound the reply: a row whose citations would dwarf its own text goes to Python.
-    match walker.object(members, false) {
+    match walker.object(members, false, [None; 2]) {
         Ok(()) if walker.out.len() <= 4 * line.len() + 65536 => Row::Native(walker.scalars),
         _ => Row::Python,
     }

@@ -21,6 +21,7 @@ from ..archive_entry import (
 from ..collector_errors import failed_read_reason, is_empty_file, is_recycle_record
 from ..memory_file import MemoryFile
 from ..models import DocumentCandidate
+from ..no_content import is_companion_entry
 from ..pst.mailbox import MailboxItems
 from ..zip_members import ARCHIVED_SOURCE_SEPARATOR, SourceReadError, find_zip_entry
 from ..zip_names import zip_datetime_iso, zip_entry_name
@@ -46,7 +47,7 @@ def split_member_path(path: Path | str) -> tuple[Path, str] | None:
     match = _MEMBER_PATH.fullmatch(str(path))
     if match is None or isinstance(path, MemoryFile):
         return None
-    return Path(match[1]), match[2].replace("\\", "/")
+    return Path(match[1]), match[2]
 
 
 class ContainerDocuments:
@@ -82,14 +83,14 @@ class ContainerDocuments:
             self._context, self._path = context, path
         return self._archive
 
-    def document(self, path: Path, *, max_bytes: int = MAX_EXTRACT_TEXT_BYTES) -> Path:
+    def document(self, path: Path | str, *, zip_index: int | None = None, max_bytes: int = MAX_EXTRACT_TEXT_BYTES) -> Path:
         """``path`` itself, or the bytes of the ZIP member it names (:class:`MemoryFile`)."""
         member = split_member_path(path)
         if member is None:
-            return path
+            return Path(path) if isinstance(path, str) else path
         archive = self.archive(member[0])
         try:
-            _, info = find_zip_entry(archive, member[1])
+            _, info = find_zip_entry(archive, member[1], exact_only=True, zip_index=zip_index)
         except KeyError as exc:
             raise ArchiveEntryError(MISSING_ENTRY_MESSAGE, status=404) from exc
         except SourceReadError as exc:
@@ -102,6 +103,16 @@ class ContainerDocuments:
         if 0 < max_bytes < info.file_size:
             raise TextExtractionTooLarge(f"{info.file_size:,}-byte ZIP member exceeds text extraction size limit")
         return MemoryFile.holding(path, archive.read(info))
+
+
+@dataclass
+class ZipDocumentCandidate(DocumentCandidate):
+    """Only a ZIP member has an ordinal in the central directory."""
+
+    zip_index: int = 0
+
+    def to_dict(self) -> dict[str, object]:
+        return {**super().to_dict(), "zip_index": self.zip_index}
 
 
 @dataclass
@@ -118,7 +129,8 @@ class ArchiveScan:
         """The documents of the ZIP ``path``; every other member is counted by its kind."""
         self.archive_count += 1
         try:
-            infos = archives.archive(path).infolist()
+            archive = archives.archive(path)
+            infos = archive.infolist()
         except (OSError, ValueError, NotImplementedError, collection_index.ChangedDuringCollectionError) as exc:
             if is_empty_file(path) or is_recycle_record(path):
                 return
@@ -126,19 +138,23 @@ class ArchiveScan:
             if len(self.unreadable) < _UNREADABLE_LISTED:
                 self.unreadable.append({"path": str(path), "reason": failed_read_reason(path, exc) if isinstance(exc, OSError) else f"{exc}"})
             return
-        for info in infos:
+        for index, info in enumerate(infos):
             if info.is_dir():
                 continue
             name = zip_entry_name(info)[0]
+            if is_companion_entry(archive, info, name):
+                continue
             suffix = Path(name).suffix.lower()
             if suffix not in ARCHIVED_DOC_EXTS:
-                self.unread_members[entry_kind(name, is_directory=False)] += 1
+                if info.file_size:
+                    self.unread_members[entry_kind(name, is_directory=False)] += 1
                 continue
             self.document_count += 1
-            yield DocumentCandidate(
+            yield ZipDocumentCandidate(
                 path=f"{path}{ARCHIVED_SOURCE_SEPARATOR}{name}",
                 kind=suffix.lstrip("."),
                 size=info.file_size,
+                zip_index=index,
                 modified_at=zip_datetime_iso(info),
                 modified_at_origin=ZIP_ENTRY_TIME_ORIGIN,
             )

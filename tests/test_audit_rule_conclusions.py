@@ -591,7 +591,7 @@ class SimilarImageTests(unittest.TestCase):
         rows = [self.image("a", f"p{index}", (index + 1) * 0x9E3779B97F4A7C15 % (1 << 57) << 7) for index in range(600)]
         _flags, summary = run_rows({"media-image": rows})
         self.assertEqual(summary["rule_limits"]["media.phash_dup_cross_folder"], {"rows_not_fully_compared": 600, "max_bucket": 500})
-        self.assertEqual(limit_messages(summary), ["비교 대상이 많아 일부만 비교한 규칙: media.phash_dup_cross_folder 600행"])
+        self.assertEqual(limit_messages(summary), ["비교 대상이 많아 일부만 비교한 규칙: 다른 폴더의 유사 이미지(검증 필요) 600행"])
 
 
 if __name__ == "__main__":

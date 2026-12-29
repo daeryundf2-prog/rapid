@@ -163,6 +163,26 @@ class MessageFieldTests(unittest.TestCase):
 
 
 class ShortcutTimeTests(unittest.TestCase):
+    def test_zero_target_times_use_the_header_for_local_and_network_links(self) -> None:
+        from rapidtriage.artifacts.windows.recent_files import (
+            parse_lnk_metadata_from_bytes,
+        )
+        from tests.test_d19_formats import lnk_header
+        from tests.test_parser_quality_prefetch_lnk import (
+            link_info_local,
+            link_info_network,
+        )
+
+        local = link_info_local(1, "L", "C:\\Lab\\", "notes.txt")
+        network = link_info_network(r"\\lab\share", "notes.txt")
+        rows = []
+        for info, ticks in ((local, 0), (network, 0), (b"", 0), (network, 2**64 - 1), (local, 2**64 - 1)):
+            header = bytearray(lnk_header(2 if info else 0))
+            struct.pack_into("<Q", header, 0x24, ticks)
+            rows.append({"artifact_type": "recent-shortcut", "details": parse_lnk_metadata_from_bytes(bytes(header) + info + bytes(4))})
+        flags, _ = run_rows({"recent-files": rows})
+        self.assertEqual([r["index"] for r in flags["lnk.timestamp_anomaly"]], [0, 1])
+
     def test_shortcut_file_times_come_from_the_image_listing(self) -> None:
         """MS-SHLLINK holds no time of the link file itself; $STANDARD_INFORMATION of the listing does. A copy's time is none."""
         folder = r"C:\Users\kim\Recent"
@@ -267,6 +287,31 @@ class MobileExportScopeTests(unittest.TestCase):
         self.assertEqual(self.flagged(rule, [contact, *calls("a", "010-1111-2222"), *calls("b", "010-1111-2222")]), set())
         other = self.row("b", "mobile-contact", 0, phone_number="010-9999-8888")
         self.assertEqual(self.flagged(rule, [contact, other, *calls("a", "010-1111-2222"), *calls("b", "010-1111-2222")]), {"b"})
+
+    def test_the_other_side_of_a_message_follows_its_direction(self) -> None:
+        """An export names the phone's owner on one side of every message: the sender of an incoming message is the
+        other side, the recipient of an outgoing one. Five saved friends who each wrote once do not make the owner an
+        unsaved number; without a direction neither side is taken."""
+        owner, stranger = "+821099990000", "+821055556666"
+        friends = [f"+8210111100{i:02d}" for i in range(5)]
+        rows: list[dict[str, object]] = []
+        for export, direction, sender, recipient in (
+            ("incoming", "Incoming", friends, [owner] * 5),
+            ("outgoing", "Outgoing", [owner] * 5, [stranger] * 5),
+            ("undirected", "", [stranger] * 5, [owner] * 5),
+        ):
+            rows += [self.row(export, "mobile-contact", i, phone_number=number) for i, number in enumerate(friends)]
+            rows += [
+                self.row(export, "mobile-message", i, sender=s, recipient=r, direction=direction, timestamp=f"2024-01-0{i + 1}T00:00:00Z")
+                for i, (s, r) in enumerate(zip(sender, recipient))
+            ]
+        self.assertEqual(self.flagged("mobile.call_to_unsaved_number", rows), {"outgoing"})
+
+    def test_a_deleted_column_is_read_as_a_flag(self) -> None:
+        """Vendor exports write the Deleted column as Yes/true/1 or as words; "Not deleted" and "Intact" are no deletion."""
+        values = ["Yes", "true", "1", "Deleted", "freelist", "Not deleted", "Intact", "No", "0", "Undeleted"]
+        rows = [self.row(value, "mobile-message", i, deleted_state=value, timestamp="2024-01-01T00:00:00Z") for i, value in enumerate(values)]
+        self.assertEqual(self.flagged("mobile.deleted_calls_sms", rows), {"Yes", "true", "1", "Deleted", "freelist"})
 
     def test_bursts_and_gaps_are_those_of_one_phone(self) -> None:
         calls = [

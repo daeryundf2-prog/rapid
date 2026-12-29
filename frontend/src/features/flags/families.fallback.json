@@ -1,5 +1,5 @@
 {
- "version": "d4065dcfc6f8b375",
+ "version": "5f973631a79d0aca",
  "families": [
   {
    "id": "sam-account",
@@ -5353,7 +5353,14 @@
     },
     {
      "key": "evtx_record_state",
-     "label": "레코드 상태"
+     "label": "레코드 상태",
+     "value_labels": {
+      "live": "활성",
+      "slack-recovered": "슬랙 영역에서 복구",
+      "inactive-chunk": "비활성 청크",
+      "chunk-activity-unknown": "활성 여부 미상",
+      "outside-chunk": "청크 밖에서 복구"
+     }
     },
     {
      "key": "evtx_record_id_position",
@@ -5741,7 +5748,14 @@
     },
     {
      "key": "evtx_record_state",
-     "label": "레코드 상태"
+     "label": "레코드 상태",
+     "value_labels": {
+      "live": "활성",
+      "slack-recovered": "슬랙 영역에서 복구",
+      "inactive-chunk": "비활성 청크",
+      "chunk-activity-unknown": "활성 여부 미상",
+      "outside-chunk": "청크 밖에서 복구"
+     }
     },
     {
      "key": "evtx_record_id_position",
@@ -5822,7 +5836,15 @@
     },
     {
      "key": "session_status",
-     "label": "세션 상태"
+     "label": "세션 상태",
+     "value_labels": {
+      "closed": "로그온과 로그오프 확인",
+      "open-or-not-observed": "로그오프 기록 없음(진행 중이거나 기록이 빠짐)",
+      "logoff-without-observed-logon": "로그온 기록 없이 로그오프만 있음",
+      "supplementary-events-only": "로그온과 로그오프 기록 없이 권한 부여나 재접속 기록만 있음",
+      "recovery-candidates-only": "복구한 후보 기록만 있음",
+      "activity-unknown-records-only": "활성 여부를 확인하지 못한 기록만 있음"
+     }
     }
    ],
    "aux_columns": [
@@ -5875,7 +5897,14 @@
     },
     {
      "key": "evtx_record_state",
-     "label": "레코드 상태"
+     "label": "레코드 상태",
+     "value_labels": {
+      "live": "활성",
+      "slack-recovered": "슬랙 영역에서 복구",
+      "inactive-chunk": "비활성 청크",
+      "chunk-activity-unknown": "활성 여부 미상",
+      "outside-chunk": "청크 밖에서 복구"
+     }
     },
     {
      "key": "evtx_record_id_position",
@@ -7172,6 +7201,16 @@
     {
      "key": "run_as",
      "label": "sudo 대상 계정",
+     "format": "mono"
+    },
+    {
+     "key": "run_as_candidates",
+     "label": "sudo 대상 계정 후보(줄만으로 못 가림)",
+     "format": "mono"
+    },
+    {
+     "key": "cwd_candidates",
+     "label": "sudo 작업 폴더 후보(줄만으로 못 가림)",
      "format": "mono"
     },
     {
@@ -8872,6 +8911,61 @@
    ]
   },
   {
+   "id": "macos-cron",
+   "label": "macOS 예약 작업 (cron)",
+   "types": [
+    "macos-cron-entry"
+   ],
+   "core_columns": [
+    {
+     "key": "command",
+     "label": "실행 명령어",
+     "format": "mono",
+     "width": 420
+    },
+    {
+     "key": "schedule",
+     "label": "실행 주기",
+     "format": "mono"
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "실행 계정"
+    },
+    {
+     "key": "owner",
+     "label": "cron 파일",
+     "format": "mono"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본 경로",
+     "format": "path"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "source_offset",
+     "label": "파일 줄 번호",
+     "format": "number"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "risk_score",
+     "label": "위험 점수",
+     "format": "number"
+    }
+   ],
+   "rules": [
+    "antiforensics.linux_autorun_runs_something_changeable"
+   ]
+  },
+  {
    "id": "macos-user-profile",
    "label": "macOS 사용자 계정",
    "types": [
@@ -9034,6 +9128,51 @@
      "aliases": [
       "source_format"
      ]
+    }
+   ],
+   "report_columns": [
+    {
+     "key": "timestamp",
+     "label": "기록 시각",
+     "format": "time"
+    },
+    {
+     "key": "media_path",
+     "label": "미디어 경로",
+     "format": "path"
+    },
+    {
+     "key": "file_name",
+     "label": "파일 이름"
+    },
+    {
+     "key": "mime_type",
+     "label": "미디어 형식"
+    },
+    {
+     "key": "duration",
+     "label": "재생 시간"
+    },
+    {
+     "key": "contact_name",
+     "label": "상대"
+    },
+    {
+     "key": "phone_number",
+     "label": "전화번호"
+    },
+    {
+     "key": "sender",
+     "label": "보낸 사람"
+    },
+    {
+     "key": "recipient",
+     "label": "받는 사람"
+    },
+    {
+     "key": "received_at",
+     "label": "받은 시각",
+     "format": "time"
     }
    ],
    "aux_columns": [
@@ -9655,11 +9794,7 @@
     {
      "key": "recipient",
      "semantic": "person_recipient",
-     "label": "상대",
-     "aliases": [
-      "participants",
-      "counterpart"
-     ]
+     "label": "받는 사람"
     },
     {
      "key": "direction",
@@ -9721,7 +9856,44 @@
      "width": 90
     }
    ],
+   "report_columns": [
+    {
+     "key": "received_at",
+     "label": "받은 시각",
+     "format": "time"
+    },
+    {
+     "key": "counterpart",
+     "label": "상대 번호"
+    },
+    {
+     "key": "counterpart_name",
+     "label": "상대 이름"
+    },
+    {
+     "key": "listed_phone",
+     "label": "표에 적힌 전화번호"
+    }
+   ],
    "aux_columns": [
+    {
+     "key": "sender_phone",
+     "label": "발신 번호",
+     "semantic": "person_sender"
+    },
+    {
+     "key": "recipient_phone",
+     "label": "수신 번호",
+     "semantic": "person_recipient"
+    },
+    {
+     "key": "participants",
+     "label": "참여자",
+     "aliases": [
+      "counterpart"
+     ],
+     "semantic": "person"
+    },
     {
      "key": "message_id",
      "label": "메시지 ID",
@@ -10391,6 +10563,58 @@
    "rules": []
   },
   {
+   "id": "messenger-unlinked",
+   "label": "연결되지 않은 메신저 행",
+   "types": [
+    "chat-unlinked-row"
+   ],
+   "core_columns": [
+    {
+     "key": "service",
+     "label": "앱",
+     "aliases": [
+      "app"
+     ]
+    },
+    {
+     "key": "source_table",
+     "label": "원본 테이블"
+    },
+    {
+     "key": "source_row",
+     "label": "원본 행",
+     "format": "number"
+    },
+    {
+     "key": "raw_fields",
+     "label": "원본 값",
+     "width": 360
+    },
+    {
+     "key": "reason_ko",
+     "label": "연결하지 못한 까닭",
+     "width": 360
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "user",
+     "label": "사용자 프로필"
+    },
+    {
+     "key": "source_path",
+     "label": "원본",
+     "format": "path"
+    },
+    {
+     "key": "parser_version",
+     "label": "파서 버전",
+     "format": "mono"
+    }
+   ],
+   "rules": []
+  },
+  {
    "id": "kakaotalk-app",
    "label": "카카오톡 앱 인벤토리",
    "types": [
@@ -10547,6 +10771,9 @@
     "mobile-account",
     "mobile-health",
     "mobile-screen-time",
+    "mobile-mail",
+    "mobile-calendar",
+    "mobile-bank",
     "mobile-chat-database",
     "mobile-export",
     "mobile-export-source",
@@ -10624,6 +10851,169 @@
     {
      "key": "deleted_state",
      "label": "삭제 여부"
+    }
+   ],
+   "report_columns": [
+    {
+     "key": "phone_number",
+     "label": "전화번호"
+    },
+    {
+     "key": "email",
+     "label": "이메일"
+    },
+    {
+     "key": "organization",
+     "label": "소속"
+    },
+    {
+     "key": "sender",
+     "label": "보낸 사람"
+    },
+    {
+     "key": "sender_phone",
+     "label": "발신 번호"
+    },
+    {
+     "key": "recipient",
+     "label": "받는 사람"
+    },
+    {
+     "key": "recipient_phone",
+     "label": "수신 번호"
+    },
+    {
+     "key": "cc",
+     "label": "참조"
+    },
+    {
+     "key": "bcc",
+     "label": "숨은 참조"
+    },
+    {
+     "key": "body",
+     "label": "본문"
+    },
+    {
+     "key": "attachment_name",
+     "label": "첨부"
+    },
+    {
+     "key": "received_at",
+     "label": "받은 시각",
+     "format": "time"
+    },
+    {
+     "key": "bank",
+     "label": "은행"
+    },
+    {
+     "key": "holder",
+     "label": "예금주"
+    },
+    {
+     "key": "account_number",
+     "label": "계좌번호"
+    },
+    {
+     "key": "deposit",
+     "label": "입금액"
+    },
+    {
+     "key": "withdrawal",
+     "label": "출금액"
+    },
+    {
+     "key": "amount",
+     "label": "거래 금액"
+    },
+    {
+     "key": "transaction_type",
+     "label": "거래 구분"
+    },
+    {
+     "key": "counterparty",
+     "label": "거래 상대"
+    },
+    {
+     "key": "counterparty_account",
+     "label": "상대 계좌번호"
+    },
+    {
+     "key": "memo",
+     "label": "적요·메모"
+    },
+    {
+     "key": "balance",
+     "label": "잔액"
+    },
+    {
+     "key": "end_time",
+     "label": "종료 시각",
+     "format": "time"
+    },
+    {
+     "key": "location",
+     "label": "장소"
+    },
+    {
+     "key": "organizer",
+     "label": "주최자"
+    },
+    {
+     "key": "attendees",
+     "label": "참석자"
+    },
+    {
+     "key": "description",
+     "label": "설명"
+    },
+    {
+     "key": "location_label",
+     "label": "위치"
+    },
+    {
+     "key": "account_name",
+     "label": "계정 이름"
+    },
+    {
+     "key": "account_identifier",
+     "label": "계정 식별자"
+    },
+    {
+     "key": "file_name",
+     "label": "파일 이름"
+    },
+    {
+     "key": "file_path",
+     "label": "파일 경로",
+     "format": "path"
+    },
+    {
+     "key": "metric_type",
+     "label": "측정 항목"
+    },
+    {
+     "key": "metric_value",
+     "label": "측정값"
+    },
+    {
+     "key": "unit",
+     "label": "단위"
+    },
+    {
+     "key": "screen_event",
+     "label": "사용 기록"
+    },
+    {
+     "key": "installed_at",
+     "label": "설치 시각",
+     "format": "time"
+    },
+    {
+     "key": "media_path",
+     "label": "녹음·미디어 파일",
+     "format": "path"
     }
    ],
    "aux_columns": [
@@ -11452,6 +11842,7 @@
       "incomplete-copy": "대응 $R 파일을 이미지에서 끝까지 꺼내지 못함(사본이 불완전함)",
       "folder-files": "지워진 폴더 안에 있던 파일을 복구함",
       "unreadable": "대응 $R 파일을 읽지 못함",
+      "unlisted": "휴지통 폴더의 목록을 끝까지 읽지 못해 대응 본문이 있는지 알 수 없음",
       "ambiguous": "이름이 같은 $I나 $R가 여럿이라 어느 파일의 본문인지 알 수 없음"
      }
     },
@@ -17060,7 +17451,9 @@
     },
     {
      "key": "last_run_times",
-     "label": "프리페치 실행 시각 전체"
+     "label": "프리페치 실행 시각 전체",
+     "format": "time",
+     "ts_kind": "run"
     },
     {
      "key": "target_path",
@@ -18429,7 +18822,7 @@
     "https://www.cybertriage.com/blog/windows-registry-forensics-cheat-sheet-2026/",
     "https://www.sans.org/blog/digital-forensics-application-execution/"
    ],
-   "version": 1,
+   "version": 3,
    "status": "verified",
    "params": {
     "max_repeat_minutes": 5
@@ -18448,7 +18841,7 @@
     "https://www.cybertriage.com/blog/windows-registry-forensics-cheat-sheet-2026/",
     "https://www.sans.org/blog/digital-forensics-application-execution/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -18465,7 +18858,7 @@
     "https://www.cybertriage.com/blog/windows-registry-forensics-cheat-sheet-2026/",
     "https://www.sans.org/blog/digital-forensics-application-execution/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -18482,7 +18875,7 @@
     "https://www.cybertriage.com/blog/windows-registry-forensics-cheat-sheet-2026/",
     "https://www.sans.org/blog/digital-forensics-application-execution/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -18499,7 +18892,7 @@
     "https://www.cybertriage.com/blog/windows-registry-forensics-cheat-sheet-2026/",
     "https://www.sans.org/blog/digital-forensics-application-execution/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -19045,7 +19438,7 @@
     "https://attack.mitre.org/techniques/T1546/003/",
     "https://learn.microsoft.com/en-us/windows/win32/wmisdk/receiving-a-wmi-event"
    ],
-   "version": 2,
+   "version": 3,
    "status": "provisional",
    "params": {}
   },
@@ -19135,7 +19528,7 @@
     "https://attack.mitre.org/techniques/T1053/003/",
     "https://attack.mitre.org/techniques/T1543/002/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {}
   },
@@ -19242,7 +19635,7 @@
     "https://pds-ppi.igpp.ucla.edu/volume/PV01_0001/SOFTWARE/SOURCE/ZIP_WARE/APPNOTE.TXT",
     "https://host-aws.elcomsoft.com/presentations/20190504_forensic_anlysis_cryptocontainers_en.pdf"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {
     "window_hours": 24
@@ -19368,7 +19761,7 @@
     "https://pds-ppi.igpp.ucla.edu/volume/PV01_0001/SOFTWARE/SOURCE/ZIP_WARE/APPNOTE.TXT",
     "https://host-aws.elcomsoft.com/presentations/20190504_forensic_anlysis_cryptocontainers_en.pdf"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "slack_hours": 24
@@ -19496,7 +19889,7 @@
     "https://research.chalmers.se/publication/521711",
     "https://docs.velociraptor.app/exchange/artifacts/pages/detection.application.cursedchrome/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {}
   },
@@ -20002,7 +20395,7 @@
     "https://learn.microsoft.com/en-us/windows/win32/stg/implementing-the-summary-information-property-set",
     "https://api-reference.pdf-tools.com/pdfsdk/1.20/dotnet/html/T_PdfTools_Pdf_Metadata.htm"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "max_gap_hours": 24
@@ -20481,7 +20874,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -20539,7 +20932,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -20556,7 +20949,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 2,
+   "version": 3,
    "status": "provisional",
    "params": {
     "min_gap": 10
@@ -20575,7 +20968,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "allowed_path_prefixes": [
@@ -20596,7 +20989,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "min_char_casts": 10
@@ -20615,7 +21008,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -20651,7 +21044,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "allowed_processes": [
@@ -20698,7 +21091,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "allowed_sources": [
@@ -20745,7 +21138,7 @@
    "sources": [
     "https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-microsoft-defender-antivirus"
    ],
-   "version": 2,
+   "version": 3,
    "status": "provisional",
    "params": {}
   },
@@ -20774,7 +21167,7 @@
    "sources": [
     "https://attack.mitre.org/techniques/T1197/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -20789,7 +21182,7 @@
     "https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_logging_windows",
     "https://attack.mitre.org/techniques/T1059/001/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "provisional",
    "params": {}
   },
@@ -20804,7 +21197,7 @@
     "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4726",
     "https://attack.mitre.org/techniques/T1531/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -20821,7 +21214,7 @@
     "https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/",
     "https://docs.velociraptor.app/exchange/artifacts/pages/evidenceofexecution/"
    ],
-   "version": 3,
+   "version": 4,
    "status": "verified",
    "params": {
     "exclude_markers": [
@@ -20845,7 +21238,7 @@
     "https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/",
     "https://docs.velociraptor.app/exchange/artifacts/pages/evidenceofexecution/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "provisional",
    "params": {
     "exclude_markers": [
@@ -20906,7 +21299,7 @@
     "https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/",
     "https://docs.velociraptor.app/exchange/artifacts/pages/evidenceofexecution/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {}
   },
@@ -20923,7 +21316,7 @@
     "https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/",
     "https://docs.velociraptor.app/exchange/artifacts/pages/evidenceofexecution/"
    ],
-   "version": 3,
+   "version": 4,
    "status": "provisional",
    "params": {}
   },
@@ -20967,7 +21360,7 @@
     "https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/",
     "https://docs.velociraptor.app/exchange/artifacts/pages/evidenceofexecution/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "min_sources": 3
@@ -20984,7 +21377,7 @@
     "https://attack.mitre.org/techniques/T1547/001/",
     "https://www.cybertriage.com/blog/windows-registry-forensics-cheat-sheet-2026/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {
     "exclude_markers": [
@@ -21045,7 +21438,7 @@
     "https://www.it-connect.tech/windows-forensics-jump-lists/",
     "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {}
   },
@@ -21062,7 +21455,7 @@
     "https://www.it-connect.tech/windows-forensics-jump-lists/",
     "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {}
   },
@@ -21114,7 +21507,7 @@
     "https://exiftool.org/forum/index.php?msg=85494",
     "https://exiftool.org/TagNames/Composite.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "tz_offset_hours": 9,
@@ -21133,7 +21526,7 @@
     "https://exiftool.org/forum/index.php?msg=85494",
     "https://exiftool.org/TagNames/Composite.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "tz_offset_hours": 9,
@@ -21608,7 +22001,7 @@
     "https://www.magnetforensics.com/blog/android-messaging-forensics-sms-mms-and-beyond/",
     "https://epochconverter.com/coredata"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -21625,7 +22018,7 @@
     "https://www.magnetforensics.com/blog/android-messaging-forensics-sms-mms-and-beyond/",
     "https://epochconverter.com/coredata"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "min_calls": 5
@@ -21948,7 +22341,7 @@
     "https://www.csirt.gov.sk/wp-content/uploads/2021/08/LNK_File_Forensics.pdf",
     "https://learn.microsoft.com/en-us/windows/win32/sysinfo/file-times"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {
     "min_year": 1980,
@@ -22040,7 +22433,7 @@
     "https://andreafortuna.org/2019/03/27/remote-desktop-connections-forensics/",
     "https://www.cybertriage.com/?p=26680"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -22093,7 +22486,7 @@
     "https://andreafortuna.org/2019/03/27/remote-desktop-connections-forensics/",
     "https://www.cybertriage.com/?p=26680"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "window_minutes": 5
@@ -22112,7 +22505,7 @@
     "https://andreafortuna.org/2019/03/27/remote-desktop-connections-forensics/",
     "https://www.cybertriage.com/?p=26680"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -22149,7 +22542,7 @@
     "https://forensics.wiki/usb_history_viewing/",
     "https://andreafortuna.org/2019/05/15/windows-forensics-program-execution-artifacts/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "exclude_markers": [
@@ -22176,7 +22569,7 @@
     "https://forensics.wiki/usb_history_viewing/",
     "https://andreafortuna.org/2019/05/15/windows-forensics-program-execution-artifacts/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -22227,7 +22620,7 @@
     "https://forensics.wiki/usb_history_viewing/",
     "https://andreafortuna.org/2019/05/15/windows-forensics-program-execution-artifacts/"
    ],
-   "version": 3,
+   "version": 4,
    "status": "verified",
    "params": {
     "ignore_extensions": [
@@ -22340,7 +22733,7 @@
     "https://www.it-connect.tech/windows-forensics-usb-history/",
     "https://hackmd.io/@M4shl3/USB-Forensics"
    ],
-   "version": 2,
+   "version": 3,
    "status": "provisional",
    "params": {
     "exclude_terms": [

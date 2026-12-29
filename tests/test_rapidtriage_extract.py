@@ -56,6 +56,79 @@ def sha256_file(path: Path) -> str:
 
 
 class RapidTriageExtractTests(unittest.TestCase):
+    def test_manifest_path_and_ancestors_remain_available_for_metadata(self) -> None:
+        for manifest_is_parent in (True, False):
+            with self.subTest(manifest_is_parent=manifest_is_parent), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                source, out = base / "input", base / "out"
+                nested = Path("subset.json/leaf.json")
+                original, metadata = (nested, nested.parent) if manifest_is_parent else (nested.parent, nested)
+                manifest, path = out / metadata, source / original
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b"selected")
+                index = base / "files.json"
+                index.write_text(json.dumps({"command": "files", "root": str(source), "candidates": [{"path": str(path)}]}), encoding="utf-8")
+                self.assertEqual(main(["extract", str(index), str(out), "--manifest", str(manifest)]), 0)
+                row, = json.loads(manifest.read_bytes())["entries"]
+                self.assertEqual((out / row["relative_path"]).read_bytes(), b"selected")
+
+    @unittest.skipIf(os.name == "nt", "colon in POSIX filename")
+    def test_sanitized_file_and_directory_both_survive(self) -> None:
+        for reverse in (True, False):
+            with self.subTest(reverse=reverse), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                (base / "a_b").mkdir()
+                paths = [base / "a:b", base / "a_b" / "entry.txt"]
+                for path in paths:
+                    path.write_bytes(path.name.encode())
+                if reverse:
+                    paths.reverse()
+                index, out = base / "files.json", base / "out"
+                index.write_text(json.dumps({"command": "files", "candidates": [{"path": str(p)} for p in paths]}), encoding="utf-8")
+                self.assertEqual(main(["extract", str(index), str(out), "--overwrite"]), 0)
+                rows = json.loads((out / "rapidtriage-extract-manifest.json").read_bytes())["entries"]
+                self.assertEqual([Path(row["extracted_path"]).read_bytes() for row in rows], [p.name.encode() for p in paths])
+
+    def test_selected_manifest_and_audit_names_keep_their_original_bytes(self) -> None:
+        for custom in (False, True):
+            with self.subTest(custom=custom), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                source, out = base / "input", base / "out"
+                source.mkdir()
+                name = "subset.json" if custom else "rapidtriage-extract-manifest.json"
+                manifest = out / name
+                paths = [source / name, source / f"{manifest.stem}.audit.json"]
+                for path in paths:
+                    path.write_text(path.name, encoding="utf-8")
+                index = base / "files.json"
+                index.write_text(json.dumps({"command": "files", "root": str(source), "candidates": [{"path": str(p)} for p in paths]}), encoding="utf-8")
+                args = ["--manifest", str(manifest)] if custom else []
+                self.assertEqual(main(["extract", str(index), str(out), *args]), 0)
+                rows = json.loads(manifest.read_bytes())["entries"]
+                self.assertEqual(len(rows), 2)
+                for row in rows:
+                    copy = Path(row["extracted_path"])
+                    self.assertEqual(copy.read_text(encoding="utf-8"), Path(row["original_path"]).name)
+                    self.assertEqual(sha256_file(copy), row["sha256"])
+
+    @unittest.skipIf(os.name == "nt", "colon is a valid source filename character on POSIX")
+    def test_sanitized_name_collision_preserves_both_selected_files(self) -> None:
+        for overwrite in (False, True):
+            with self.subTest(overwrite=overwrite), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                paths = [base / "a:b.txt", base / "a_b.txt"]
+                for p in paths:
+                    p.write_text(p.name, encoding="utf-8")
+                index, out = base / "files.json", base / "out"
+                index.write_text(json.dumps({"command": "files", "candidates": [{"path": str(p)} for p in paths]}), encoding="utf-8")
+                self.assertEqual(main(["extract", str(index), str(out), *(["--overwrite"] if overwrite else [])]), 0)
+                rows = json.loads((out / "rapidtriage-extract-manifest.json").read_bytes())["entries"]
+                self.assertEqual(len(rows), 2)
+                for row in rows:
+                    dest = Path(row["extracted_path"])
+                    self.assertEqual(dest.read_text(encoding="utf-8"), Path(row["original_path"]).name)
+                    self.assertEqual(sha256_file(dest), row["sha256"])
+
     def test_extract_command_copies_selected_files_candidates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

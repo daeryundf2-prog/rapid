@@ -8,10 +8,12 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._shared import counter_items, mapping_field
+from ..._written_time import DATE_ONLY_STATUS, ZONE_UNRECORDED, ZONE_UNRESOLVED
 from .constants import (
     EVENTLOG_TRIAGE_PAYLOAD_MAX_CHARS,
     EVENTLOG_TRIAGE_TEXT_MAX_CHARS,
     EVTX_NATIVE_PARSER,
+    EVTX_RECORD_STATE_UNKNOWN,
     EVTX_SEQUENCED_RECORD_STATES,
     NATIVE_EVTX_CAPABILITIES,
     NATIVE_EVTX_REPORT_GRADE_BLOCKERS,
@@ -25,6 +27,9 @@ from .values import (
     int_text,
     is_active_event_record,
 )
+
+# WHY: export format: these say how much of the time the export wrote, not that the time is impossible.
+_WRITTEN_STATUSES = (ZONE_UNRECORDED, ZONE_UNRESOLVED, DATE_ONLY_STATUS)
 
 
 class EventlogSummaryAccumulator:
@@ -82,6 +87,7 @@ class EventlogSummaryAccumulator:
     def _recovery_candidate(self, details: Mapping[str, object], source_path: str, timestamp: str) -> None:
         """Slack/inactive/outside-chunk recoveries: counted and listed, never in the event time range."""
         self.counts["recovery_candidate_event"] += 1
+        self.counts["activity_unknown_event"] += details.get("evtx_record_state") == EVTX_RECORD_STATE_UNKNOWN
         if len(self.recovery_candidates) < self.RECOVERY_CANDIDATE_KEEP:
             self.recovery_candidates.append(
                 {
@@ -200,7 +206,8 @@ class EventlogSummaryAccumulator:
         if record_state:
             self._inc("native_record_state_counts", "event", record_state)
         if timestamp_status != "ok":
-            self.counts["timestamp_out_of_range"] += 1
+            if timestamp_status not in _WRITTEN_STATUSES:
+                self.counts["timestamp_out_of_range"] += 1
             self._inc("timestamp_status_counts", "event", timestamp_status)
         if not active:
             self._recovery_candidate(details, source_path, timestamp)
@@ -211,7 +218,7 @@ class EventlogSummaryAccumulator:
         # The classic EVT walk already checks consecutive DWORD numbers per
         # file, including rollover. Sorting these with EVTX IDs invents gaps.
         if (details.get("source_format") != "evt" and record_id is not None
-                and (not record_state or record_state in EVTX_SEQUENCED_RECORD_STATES) and timestamp_status == "ok"):
+                and (not record_state or record_state in EVTX_SEQUENCED_RECORD_STATES) and timestamp_status in ("ok", *_WRITTEN_STATUSES)):
             self.record_ids_by_log[channel, str(details.get("computer") or "")].add(record_id)
         if int(details.get("risk_score") or 0) >= 40 or details.get("risk_flags"):
             self._high_risk(
@@ -288,7 +295,7 @@ class EventlogSummaryAccumulator:
         timestamp_status = str(details.get("timestamp_status") or "ok")
         if timestamp and timestamp_status == "ok" and is_active_event_record(details):
             self._timestamp(details, timestamp)
-        if record_id is not None and (not record_state or record_state in EVTX_SEQUENCED_RECORD_STATES) and timestamp_status == "ok":
+        if record_id is not None and (not record_state or record_state in EVTX_SEQUENCED_RECORD_STATES) and timestamp_status in ("ok", *_WRITTEN_STATUSES):
             self.record_ids_by_log[channel, str(details.get("computer") or "")].add(record_id)
         if int(details.get("risk_score") or 0) >= 40 or details.get("risk_flags"):
             self._high_risk(
@@ -357,6 +364,7 @@ class EventlogSummaryAccumulator:
             "event_count": self.counts["event"],
             "event_count_scope": "live-and-recovery-candidate-rows",
             "live_event_count": self.counts["event"] - self.counts["recovery_candidate_event"],
+            "activity_unknown_event_count": self.counts["activity_unknown_event"],
             "detection_count": self.counts["detection"],
             "parsed_row_count": self.counts["event"] + self.counts["detection"] + self.counts["candidate"],
             "inventory_count": self.counts["inventory"],
@@ -436,6 +444,7 @@ class EventlogSummaryAccumulator:
                 "최초/최종 시각은 활성(live) 이벤트만 UTC 시각(100ns FILETIME 단위)으로 비교해 정했습니다. 시각 범위(1980년 이전 또는 수집 시각+1일 이후)를 벗어난 타임스탬프는 최초/최종 시각과 레코드 ID 간격 통계에서 제외했고, 슬랙·비활성 청크·청크 밖 복구 레코드는 시각 범위에 넣지 않고 복구 후보(recovery_candidate_events: 원본 파일·오프셋)로만 집계했습니다.",
                 "event_count counts live and recovery-candidate rows together (live_event_count / recovery_candidate_event_count state each part); event_id/category/family/channel/user/IP/process breakdowns and detection_rule_counts count live records only, and recovery_candidate_event_id_counts / recovery_candidate_detection_rule_counts list the candidates.",
                 "logon_success_counts: 활성(live) 로그온 성공과 복원 후보(슬랙·비활성 청크) 로그온 성공을 따로 셉니다. 복원 후보는 활성 로그온 합계에 넣지 않습니다.",
+                "activity_unknown_event_count: 파일 헤더가 손상되어 활성 여부를 알 수 없는 기록의 수입니다. 활성이라고 확인할 수 없어 recovery_candidate_* 집계에 함께 들어 있지만, 비활성으로 확인된 것은 아닙니다.",
             ],
         }
         return ArtifactRecord(

@@ -265,6 +265,7 @@ class _PdfDocument:
         self._positions: dict[int, int] = {}
         self.superseded: list[_PdfObject] = []
         self.warnings: list[str] = []
+        self.missing_pages: set[int] = set()
         self.security: _PdfSecurity | None = None
         self.security_reason = ""
         self.fonts: dict[int, _PdfFont] = {}
@@ -400,15 +401,30 @@ class _PdfDocument:
         return bool(re.search(rb"/Encrypt\s+(\d+\s+\d+\s+R|<<)", self.data))
 
     def pages(self) -> list[_PdfObject]:
-        return [obj for obj in self.objects.values() if _PDF_PAGE_RE.search(obj.dictionary)]
+        ordered = self._listed_pages()
+        seen = {id(page) for page in ordered}
+        # WHY: Residual PDF pages follow the live tree so the recovery warning identifies them.
+        return ordered + [obj for obj in self.objects.values() if id(obj) not in seen and _PDF_PAGE_RE.search(obj.dictionary)]
 
-    def removed_pages(self) -> list[_PdfObject]:
-        """Pages the current page tree (7.7.3) does not list, such as pages deleted by an incremental update.
-
-        Empty when the tree cannot be followed to every one of its kids."""
+    def _page_tree_root(self) -> int | None:
         roots = re.findall(rb"/Root\s+(\d+)\s+\d+\s+R", self.data)
         catalog = self.get(int(roots[-1])) if roots else None
-        pending = [_pdf_ref(_pdf_dict_value(catalog.dictionary, b"Pages")) if catalog is not None else None]
+        return _pdf_ref(_pdf_dict_value(catalog.dictionary, b"Pages")) if catalog is not None else None
+
+    def _kids(self, node: _PdfObject) -> list[int]:
+        kids = self.resolve_dict(_pdf_dict_value(node.dictionary, b"Kids"))
+        return [int(kid) for kid, _generation in _PDF_REF_RE.findall(kids)]
+
+    def has_empty_page_tree(self) -> bool:
+        """Whether the page tree (7.7.3) is there and lists no page, as in a file that only carries attachments."""
+        root = self.get(self._page_tree_root())
+        return root is not None and b"/Kids" in root.dictionary and not self._kids(root)
+
+    def _listed_pages(self) -> list[_PdfObject]:
+        """Pages in the current page tree (7.7.3), in Kids order.
+
+        Children the file no longer holds go to ``missing_pages`` without reordering their siblings."""
+        pending = [self._page_tree_root()]
         listed: set[int | None] = set()
         kept: list[_PdfObject] = []
         while pending:
@@ -418,12 +434,19 @@ class _PdfDocument:
             listed.add(number)
             node = self.get(number)
             if node is None:
-                return []
+                if number is not None:
+                    self.missing_pages.add(number)
+                continue
             if _PDF_PAGE_RE.search(node.dictionary):
                 kept.append(node)
                 continue
-            kids = self.resolve_dict(_pdf_dict_value(node.dictionary, b"Kids"))
-            pending.extend(int(kid) for kid, _generation in _PDF_REF_RE.findall(kids))
+            pending.extend(reversed(self._kids(node)))
+        return kept
+
+    def removed_pages(self) -> list[_PdfObject]:
+        kept = self._listed_pages()
+        if self.missing_pages:
+            return []
         current = {id(page) for page in kept}
         return [page for page in self.pages() if id(page) not in current] if kept else []
 

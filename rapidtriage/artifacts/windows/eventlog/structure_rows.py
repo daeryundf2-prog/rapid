@@ -117,9 +117,9 @@ def native_evtx_chunk_record(
     *,
     chunk_index: int,
     chunk_size: int,
-    declared_chunk_count: int,
+    declared_chunk_count: int | None,
     integrity: Mapping[str, object],
-    active: bool,
+    active: bool | None,
 ) -> ArtifactRecord:
     chunk_offset = chunk_header["chunk_offset"]
     details = {

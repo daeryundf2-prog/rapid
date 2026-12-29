@@ -13,7 +13,7 @@ from pathlib import Path
 from ...artifact_store import read_jsonl_artifacts, validate_artifact_record
 from ...docs import OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION
 from ...docs.archive_members import split_member_path
-from ...evidence_text import json_text
+from ...evidence_text import json_text, plain_text
 from ...local_paths import names_remote_or_device
 from ...moved_run import evidence_locator
 from ...recovery import (
@@ -34,6 +34,7 @@ from ..bulk_import import (
     bulk_import_run_artifacts,
     bulk_import_run_events,
     iter_artifact_views,
+    recorded_event_timestamp,
 )
 from ..citations import CitationAllocator, next_citation_id_for_connection
 from ..earlier_decisions import (
@@ -364,6 +365,7 @@ class RunImports:
         # Parser-quality r1: rows link to each other (file_record <- artifact /
         # indexed_document / event, artifact <- event) through these maps.
         self._file_ids = {}
+        self._folded_ids = {}
         self._resolved_path_keys = {}
         self._artifact_ids = {}
         self._hash_record_count = 0
@@ -404,8 +406,11 @@ class RunImports:
             attribution["api_run_id"] = api_run_id
         # WHY: an output the import could not read leaves evidence rows out of the case; the result and the audit event name it.
         unread = {"unread_outputs": sorted(self._unread_outputs)} if self._unread_outputs else {}
+        if reader.changed:
+            unread["changed_evidence"] = sorted(reader.changed)
         if index_error:
             unread["search_index_error"] = index_error
+        touched = {"time_changed_evidence": sorted(reader.time_changed)} if reader.time_changed else {}
         audit_id = self.add_audit_event(
             case_id=case_id,
             action=RUN_IMPORTED_ACTION,
@@ -417,6 +422,7 @@ class RunImports:
                 {
                     "counts": counts,
                     **unread,
+                    **touched,
                     **attribution,
                     "evidence_state": run_evidence(summary, outputs_id(contents)).record(),
                     **({"input_fingerprint": input_fingerprint} if input_fingerprint is not None else {}),
@@ -430,6 +436,7 @@ class RunImports:
             "audit_citation_id": audit_id,
             "summary": counts,
             **unread,
+            **touched,
             **completed,
         }
 
@@ -599,6 +606,7 @@ class RunImports:
         reader: EvidenceReader | None = None,
     ) -> int:
         reader = reader or EvidenceReader(str, None)
+        self._folded_ids = {}
         # Candidates first, then the lightweight inventory of every other
         # scanned file (parser-quality r2): events/artifacts link to both;
         # inventory rows are never hashed here (only recorded hashes).
@@ -618,10 +626,14 @@ class RunImports:
                 if not isinstance(row, Mapping):
                     continue
                 path = str(row.get("path") or "")
-                if inventory_only and normalize_path_for_db(path) in self._file_ids:
+                if inventory_only and path in self._file_ids:
                     continue
                 rehash = hash_files and not inventory_only and reader.allowed(path)
-                hashes = reader.hashes(path) if rehash else recorded_candidate_hashes(row)
+                # WHY: a file gone since the run hashes to {} (hash_existing_file); test_case_import_recorded_hashes
+                # shows the run's recorded digests must then stay, as with hash_files=False.
+                hashes = reader.hashes(path) if rehash else {}
+                if not hashes or reader.changed_since_scan(row, hashes):
+                    hashes = recorded_candidate_hashes(row)
                 recovery = recovery_record_from_payload(row)
                 candidate_kind = str(recovery.get("candidate_kind") or "")
                 times = file_record_times(row)
@@ -657,7 +669,9 @@ class RunImports:
                     ),
                 )
                 file_id = int(cursor.lastrowid)
-                self._file_ids.setdefault(normalize_path_for_db(path), file_id)
+                self._file_ids[path] = None if path in self._file_ids else file_id
+                folded = normalize_path_for_db(path)
+                self._folded_ids[folded] = None if folded in self._folded_ids else file_id
                 for algorithm, value in hashes.items():
                     connection.execute(
                         """
@@ -718,7 +732,7 @@ class RunImports:
             CitationAllocator(connection, case_id, "indexed_document") as citations,
             self._parallel_document_index(connection, index_workers) as parallel_index,
         ):
-            for row in rows:
+            for position, row in enumerate(rows):
                 if not isinstance(row, Mapping):
                     continue
                 source = str(row.get("path") or "")
@@ -728,24 +742,28 @@ class RunImports:
                 in_step = supplied is not None and supplied[0] == source
                 if supplied is not None and not in_step:
                     texts = None  # out of step: extract the rest directly
-                if in_step and reader.text_is_current(source):
+                if not (in_step and document_texts is not None) and reader.changed_since_scan(row):
+                    body, extraction_error = "", "스캔 뒤 원본 변경으로 현재 본문을 색인하지 않았습니다."
+                elif in_step and reader.text_is_current(source):
                     body, extraction_error = supplied[1], supplied[2]
                 else:
                     body, extraction_error = reader.extract(source, kind)
                 # indexed_document is the content table of indexed_document_fts
                 # (external content): store NFC so the index, snippet() and
                 # 'rebuild' all see the same composed text (NFD Korean names).
-                body = normalize_nfc(body)
+                # WHY: evidence names and damaged documents hold lone surrogates; the parallel FTS workers' plain
+                # sqlite3 connections cannot bind them, so every copy gets the plain text the case DB stores.
+                body = plain_text(normalize_nfc(body))
                 if body and kind in OFFICE_SEARCH_TEXT_KINDS:
                     office_text_imported = True
-                title = normalize_nfc(path.name)
+                title = plain_text(normalize_nfc(path.name))
                 cursor = connection.execute(
                     """
                     INSERT INTO indexed_document (
                         citation_id, case_id, evidence_source_id, file_record_id, source_type, field_name,
-                        title, body, language, indexed_at
+                        title, body, language, indexed_at, candidate_locator
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         citations.next(),
@@ -758,6 +776,7 @@ class RunImports:
                         body,
                         "",
                         now_iso(),
+                        json_text([position, source]),
                     ),
                 )
                 if parallel_index is not None:
@@ -800,9 +819,8 @@ class RunImports:
         if split_member_path(source) is None:
             return self._file_id_for(source)
         normalized = normalize_path_for_db(source)
-        known = self._file_ids.get(normalized)
-        if known is not None:
-            return known
+        if source in self._file_ids:
+            return self._file_ids[source]
         cursor = connection.execute(
             """
             INSERT INTO file_record (
@@ -821,7 +839,7 @@ class RunImports:
             ),
         )
         file_id = int(cursor.lastrowid)
-        self._file_ids[normalized] = file_id
+        self._file_ids[source] = file_id
         sync_fts_row_nfc(connection, "file_record_fts", file_id, {"path": source, "extension": f".{row.get('kind') or ''}"})
         return file_id
 
@@ -897,9 +915,11 @@ class RunImports:
     def _file_id_for(self, path: str) -> int | None:
         if not path:
             return None
-        found = self._file_ids.get(normalize_path_for_db(path))
-        if found is not None:
-            return found
+        if path in self._file_ids or split_member_path(path):
+            return self._file_ids.get(path)
+        folded = normalize_path_for_db(path)
+        if folded in self._folded_ids:
+            return self._folded_ids[folded]
         # Files rows carry resolved paths; an event/artifact path may still use
         # an unresolved alias (macOS /var -> /private/var, Windows 8.3 short
         # names such as RUNNER~1). Resolve once per distinct path.
@@ -907,12 +927,16 @@ class RunImports:
         if resolved is None:
             try:
                 # WHY: an event path is evidence text and is compared by its spelling, not looked up on this computer.
-                resolved = "" if names_remote_or_device(path) else normalize_path_for_db(os.path.realpath(path))
+                resolved = "" if names_remote_or_device(path) else os.path.realpath(path)
             except (OSError, ValueError):
                 resolved = ""
             if len(self._resolved_path_keys) < RESOLVED_PATH_CACHE_LIMIT:
                 self._resolved_path_keys[path] = resolved
-        return self._file_ids.get(resolved) if resolved else None
+        if not resolved or resolved in self._file_ids:
+            return self._file_ids.get(resolved) if resolved else None
+        # WHY: Older imports stored a single evidence map keyed by normalized path.
+        normalized = normalize_path_for_db(resolved)
+        return self._folded_ids.get(normalized) if self._folded_ids else self._file_ids.get(normalized)
 
     def _link_counts(self, evidence_source_id: int) -> dict[str, int]:
         with self.connect() as connection:
@@ -948,9 +972,6 @@ class RunImports:
             for row in rows:
                 if not isinstance(row, Mapping):
                     continue
-                timestamp = str(row.get("timestamp") or "")
-                if not timestamp:
-                    continue
                 details = row.get("details") if isinstance(row.get("details"), Mapping) else {}
                 source_record = details.get("source_record") if isinstance(details.get("source_record"), Mapping) else {}
                 artifact_id = None
@@ -962,6 +983,9 @@ class RunImports:
                 file_record_id = self._file_id_for(event_path) or self._file_id_for(
                     str(details.get("target_path") or details.get("source_path") or "")
                 )
+                timestamp = recorded_event_timestamp(row, connection, file_record_id)
+                if not timestamp:
+                    continue
                 cursor = connection.execute(
                     """
                     INSERT INTO event (

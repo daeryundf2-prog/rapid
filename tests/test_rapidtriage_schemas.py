@@ -10,7 +10,7 @@ from rapidtriage.cli import main
 from rapidtriage.core.case import create_or_update_case_payload
 from rapidtriage.core.docs import run_docs_search
 from rapidtriage.core.files import run_files_scan
-from rapidtriage.core.models import DocumentMatch, FileCandidate
+from rapidtriage.core.models import DocumentCandidate, DocumentMatch, FileCandidate
 from tests.schema_validation import validate
 from tests.test_rapidtriage_run import build_run_fixture
 
@@ -80,6 +80,17 @@ class RapidTriageSchemaValidationTests(unittest.TestCase):
             validate(json.loads(indicators_path.read_text(encoding="utf-8")), load_schema("indicators.schema.json"))
             validate(json.loads(extract_path.read_text(encoding="utf-8")), load_schema("extract.schema.json"))
             validate(json.loads(case_path.read_text(encoding="utf-8")), load_schema("case.schema.json"))
+
+    def test_docs_schema_accepts_a_mailbox_item_without_size_or_time_and_a_partly_read_document(self) -> None:
+        properties = load_schema("docs.schema.json")["properties"]
+        undated = DocumentCandidate(path="a.pst::1", kind="pst", size=None, modified_at="")
+        partly_read = DocumentCandidate(
+            path="a.hwpx", kind="hwpx", size=1, modified_at="2026-05-11T00:00:00+00:00", text_warnings=["section1.xml: LookupError"]
+        )
+        match = DocumentMatch(path="a.pst::1", kind="pst", matched_keywords=["x"], preview="x", size=None)
+
+        validate([undated.to_dict(), partly_read.to_dict()], properties["candidates"])
+        validate([match.to_dict()], properties["results"])
 
     def test_case_schema_accepts_excluded_review_status(self) -> None:
         schema = load_schema("case.schema.json")

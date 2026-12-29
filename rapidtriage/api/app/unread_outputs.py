@@ -20,6 +20,7 @@ from fastapi import HTTPException
 
 from ...core.artifact_profiles import payload_record_count
 from ...core.jobs import RunJobStore, read_output_json
+from ...core.jobs.statuses import REPLACED_OUTPUT_MESSAGE
 from ...core.run_summary_file import OUTPUTS_LEFT_OUT
 from .helpers import get_output_path
 from .json_rows import Revision, file_revision
@@ -28,6 +29,7 @@ from .jsonl_records import iter_artifact_records, jsonl_records_path
 ROW_OUTPUTS = ("files", "docs", "timeline", "indicators")
 MISSING = "파일이 없습니다"
 OUTSIDE = "처리 작업 결과 폴더 밖을 가리킵니다"
+REPLACED = "같은 폴더에서 다시 시작했다가 멈춘 처리가 바꾼 파일입니다"
 CUT_OFF = "내용이 잘렸거나 깨졌습니다"
 ROWS_MISSING = "행 파일이 없습니다"
 ROWS_CUT_OFF = "행 파일이 잘렸거나 깨졌습니다"
@@ -84,6 +86,8 @@ def unread_output(store: RunJobStore, run_id: str, name: str) -> str | None:
     try:
         return _file_problem(get_output_path(store, run_id, name))
     except HTTPException as exc:
+        if exc.detail == REPLACED_OUTPUT_MESSAGE:
+            return REPLACED
         return {403: OUTSIDE, 404: MISSING}.get(exc.status_code, str(exc.detail))
     except OSError as exc:
         return f"파일을 읽을 수 없습니다({type(exc).__name__})"

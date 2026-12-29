@@ -128,7 +128,7 @@ def file_inventory_record(candidate: FileCandidate, *, reason: str) -> dict[str,
         record["mft_ref"] = mft_ref
     if candidate.fs_timezone:
         record["fs_timezone"] = candidate.fs_timezone
-    if candidate.recovery.get("source_id") in DELETED_FILE_SOURCE_IDS or "content_status" in candidate.recovery:
+    if candidate.recovery.get("source_id") == LONG_PATH_SOURCE_ID or candidate.recovery.get("source_id") in DELETED_FILE_SOURCE_IDS or "content_status" in candidate.recovery:
         record["recovery"] = candidate.recovery
     return flagged(record, candidate.path)
 
@@ -236,7 +236,7 @@ def _stat_time_iso(entry_stat: os.stat_result, field: str) -> str | None:
     return _epoch_to_iso(value) if isinstance(value, (int, float)) else None
 
 
-def _stat_birth_iso(entry_stat: os.stat_result) -> str | None:
+def stat_birth_iso(entry_stat: os.stat_result) -> str | None:
     if isinstance(getattr(entry_stat, "st_birthtime", None), (int, float)):
         return _stat_time_iso(entry_stat, "st_birthtime")
     if os.name == "nt":
@@ -308,7 +308,7 @@ def build_file_candidate(
     if time_origin == TIME_ORIGIN_FILESYSTEM:
         candidate.fs_modified_at = mtime_iso
         candidate.fs_accessed_at = _stat_time_iso(entry_stat, "st_atime")
-        candidate.fs_created_at = _stat_birth_iso(entry_stat)
+        candidate.fs_created_at = stat_birth_iso(entry_stat)
         if os.name != "nt":
             candidate.fs_changed_at = _stat_time_iso(entry_stat, "st_ctime")
         candidate.modified_at_origin = TIME_ORIGIN_FILESYSTEM
@@ -317,7 +317,7 @@ def build_file_candidate(
     else:
         candidate.source_file_mtime = mtime_iso
         candidate.source_file_atime = _stat_time_iso(entry_stat, "st_atime")
-        candidate.source_file_ctime = _stat_birth_iso(entry_stat) or _stat_time_iso(entry_stat, "st_ctime")
+        candidate.source_file_ctime = stat_birth_iso(entry_stat) or _stat_time_iso(entry_stat, "st_ctime")
         candidate.modified_at_origin = TIME_ORIGIN_ACQUISITION_COPY
         candidate.attributes_origin = "host-copy" if candidate.attributes else ""
     sync_deletion_state(candidate)

@@ -162,6 +162,19 @@ class GoogleStubTests(unittest.TestCase):
         self.assertEqual(google_doc_fields("application/vnd.google-apps.presentation", "1AbCdEfGhIjKlMnOp")["google_doc_type_label"], "Google 프레젠테이션")
         self.assertEqual(google_doc_fields("application/pdf", "x"), {})
 
+    def test_each_users_stubs_name_that_user(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for user, name in (("alice", "a.gdoc"), ("bob", "b.gdoc")):
+                folder = root / "Users" / user / "Google Drive"
+                folder.mkdir(parents=True)
+                (folder / name).write_text(json.dumps({"doc_id": f"1{user}DocIdentifier", "email": f"{user}@example.com"}), encoding="utf-8")
+            records = list(CloudSyncClientsProvider().collect(root))
+        files = {record.details["file_name"]: record.details["user_profile"] for record in records if record.artifact_type == "cloud-sync-file"}
+        self.assertEqual(files, {"a.gdoc": "alice", "b.gdoc": "bob"})
+        inventory = [(record.details["user_profile"], Path(str(record.details["source_path"])).parent.name) for record in records if record.artifact_type == "cloud-sync-inventory"]
+        self.assertEqual(inventory, [("alice", "alice"), ("bob", "bob")])
+
 
 class UrlCarvingTests(unittest.TestCase):
     def test_ascii_utf16_dedupe_redaction_and_boundary(self) -> None:

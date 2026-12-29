@@ -16,8 +16,11 @@ from ....core.evidence_json import evidence_json
 from ....core.models import ArtifactRecord
 from ....core.ntfs_indx import ARTIFACT_TYPE_ALLOCATED, ARTIFACT_TYPE_SLACK
 from ..._coverage import failed_source_record
+from ..._export_columns import export_fields
+from ..._export_rows import ExportRows, export_text_reading
+from ..._export_tables import TABLE_SUFFIXES, csv_table
 from ..._json_prefix import CUT_MARK, json_until_break
-from ..._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS
+from ..._shared import JSON_READ_ERRORS
 from ..row_values import first_value, normalized_fields
 from .constants import NTFS_FILESYSTEM_CAPABILITIES, PARSER_VERSION, PROVIDER_NAME
 from .mftecmd_exports import (
@@ -49,7 +52,7 @@ from .values import (
     whole_number,
 )
 
-SUPPORTED_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}
+SUPPORTED_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"} | TABLE_SUFFIXES
 MFT_HINTS = ("mft", "mftexcmd", "$mft")
 USN_HINTS = ("usn", "usnjrnl", "$j")
 
@@ -104,12 +107,21 @@ def _json_rows(path: Path, text: str, problems: list[str] | None = None) -> Iter
 def _import_rows(
     path: Path, stream: BinaryIO, problems: list[str] | None = None
 ) -> Generator[Mapping[str, object], None, None]:
+    if path.suffix.lower() in TABLE_SUFFIXES:
+        table = ExportRows(stream, path.suffix)
+        for row in table:
+            if export_fields(row, "file").keys() & {"filename", "filepath", "path", "fullpath", "recordnumber", "entrynumber"}:
+                yield row
+        if table.error and problems is not None:
+            problems.append(table.error)
+        return
+    encoding, damage = export_text_reading(stream)
     stream.seek(0)
     csv_input = path.suffix.lower() == ".csv"
-    text = io.TextIOWrapper(stream, encoding="utf-8-sig", newline="" if csv_input else None)
+    text = io.TextIOWrapper(stream, encoding=encoding if encoding and not damage else "utf-8-sig", newline="" if csv_input else None)
     try:
         if csv_input:
-            yield from csv.DictReader(text, restkey=CSV_EXTRA_FIELDS_KEY)
+            yield from csv_table(text)[1]
         else:
             content = text.read()
             yield from _json_rows(_json_layout(path, content), content, problems)
@@ -229,7 +241,7 @@ def build_filesystem_record(
     source_path: Path | None = None,
 ) -> ArtifactRecord:
     resolved = str(source_path if source_path is not None else path.resolve())
-    lowered = normalized_fields(row)
+    lowered = export_fields(row, "ntfs")
     # WHY: Every MFTECmd output name holds "mft", so the export format is known from its columns, not from the file name.
     family = mftecmd_family(lowered, family)
     if family == "indx":

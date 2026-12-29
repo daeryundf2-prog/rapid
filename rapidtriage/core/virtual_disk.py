@@ -43,6 +43,7 @@ from .e01.workflow_records import (
     trusted_workflow_diff_command,
     validation_command,
 )
+from .e01_native import ExtractProgress
 from .extraction_failures import default_stream_runner
 from .failures import missing_tools_error
 from .virtual_disk_references import disk_references
@@ -864,6 +865,7 @@ def extract_virtual_disk_to_directory(
     tool_resolver: ToolResolver = shutil.which,
     source_state: str = "",
     partition_start_sector: int | None = None,
+    on_progress: ExtractProgress | None = None,
 ) -> VirtualDiskExtractionResult:
     source_path = image_path.expanduser().resolve()
     if not source_path.is_file():
@@ -931,6 +933,7 @@ def extract_virtual_disk_to_directory(
             source_state=source_state,
             media_note=references.short_note(),
             partition_start_sector=partition_start_sector,
+            on_progress=on_progress,
         )
     except DiskImageExtractionError as exc:
         raise VirtualDiskExtractionError(str(exc)) from exc

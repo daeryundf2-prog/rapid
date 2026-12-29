@@ -4,6 +4,17 @@ Local quality infrastructure that complements the test suite and static
 analysis gates. All commands assume an environment with the `test` extra
 installed (`python -m pip install -e ".[web,test]"`).
 
+## Running both test frameworks
+
+`python scripts/run-tests.py` runs unittest in one process by default.
+Use `python scripts/run-tests.py --jobs 4` to assign whole unittest modules to
+up to four worker processes. Each worker discovers the suite and has its own
+temporary directory, run list and log directories. Module and class fixtures
+stay together. The runner reports failures in discovery order. Output written
+by the tests themselves can interleave. The remaining pytest functions still
+run once, after unittest. A failed worker, failed test or missing function
+makes the command exit with status 1. Use `--list` to check collection only.
+
 ## Test coverage
 
 `coverage` is included in the `test` extra and configured in
@@ -71,3 +82,39 @@ directly after its first heading; the scanner detects that marker and
 suppresses the file's findings entirely. CI runs the scanner as a real
 gate — it exits 1 on stale refs in maintained docs (see the "Check doc
 path references" step in `.github/workflows/rapidtriage-ci.yml`).
+
+## CI test shards
+
+CI runs `python -m unittest discover -s tests` in shards: each "Python
+tests (os, python, shard K)" job runs `scripts/run-test-shard.py`, which
+discovers the suite exactly as `unittest discover` does, splits the test
+modules into N shards (largest file first, each to the lightest shard) and
+runs the modules of shard K. Windows legs use 5 shards, Ubuntu legs 2, the
+weekly macOS legs 1 (set in `.github/workflows/rapidtriage-ci.yml`:
+`TEST_SHARD_COUNT` and the matrix `exclude` list, changed together). The
+release-evidence steps run beside the shards in "Release checks (os,
+python)". Each "Python test and release checks (os, python)" job then
+verifies its leg: every shard 1..N reported and passed, every module ran in
+exactly one shard, and the release checks passed.
+
+A shard writes its report before interpreter teardown, so when the test
+step still fails (a crash at exit) the next step rewrites the report's
+`ok` to false (`--mark-failed`) and the leg fails.
+
+The shards run only what `unittest discover` collects. A pytest step for
+pytest-style test files that discover never collects must run exactly once
+per OS/Python leg: in shard 1 only (`if: matrix.shard == 1`) or in
+"Release checks". Never run `pytest tests` in every shard, and never in the
+aggregating "Python test and release checks" job.
+
+```bash
+python scripts/run-test-shard.py --of 5 --list               # the split, nothing run
+python scripts/run-test-shard.py --shard 2 --of 5 --report shard-reports/shard-2.json
+python scripts/run-test-shard.py --verify shard-reports      # one leg's reports
+```
+
+Each shard report records the wall seconds of every module it ran
+(`module_seconds`; the artifacts `python-leg-<os>-py<python>-shard-<K>`).
+Merged into one `{"module": seconds}` JSON file and passed with
+`--weights`, measured seconds replace file size when splitting, which
+evens out the shards.

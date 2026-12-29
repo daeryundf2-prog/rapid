@@ -56,7 +56,7 @@ def why_not_same(before: EvidenceState, now: EvidenceState) -> str:
     for state in (now, before):
         if not state.digest:
             return state.reason
-    return EVIDENCE_CHANGED if before.digest != now.digest else ""
+    return EVIDENCE_CHANGED if before.digest not in (now.digest, now.hashed) else ""
 
 
 def why_not_same_runs(before: Mapping[str, object], now: Mapping[str, object], present_outputs_id: str) -> str:
@@ -215,7 +215,8 @@ def carry_marks(connection: sqlite3.Connection, case_id: str, current: int) -> d
 
     WHY: evidence: results of a stopped run can lie between two imports of the same evidence, so each import is compared by itself.
 
-    Returns ``{"linked": n, "not_linked": [{target_type, target_id, reason}]}``; the second part is the whole list."""
+    Returns ``{"linked": n, "not_linked": [{target_type, target_id, reason}]}``; the second part is the whole list.
+    ``values_changed`` identifies same-file rows with corrected evidence values when present."""
     now, answered = import_evidence(connection, case_id, current), _answered(connection, case_id)
     # WHY: evidence: a note stays on its old row when the examiner confirms it, so the confirmed row has to be followed for it.
     confirmed = [(target[0], row_id) for target, row_id in confirmed_rows(connection, case_id).items()]
@@ -224,11 +225,12 @@ def carry_marks(connection: sqlite3.Connection, case_id: str, current: int) -> d
     rows = {(table, one) for table, row_id in confirmed for one in (row_id, links.current(table, row_id))}
     sources |= {row[0] for table, row_id in rows for row in connection.execute(f"SELECT evidence_source_id FROM {table} WHERE id = ?", (row_id,))} - {current}
     linked = 0
+    changed: list[dict[str, str]] = []
     for source in sorted(sources):
         if not why_not_same(import_evidence(connection, case_id, source), now):
-            linked += link_marked_rows(connection, case_id, source, current, linked_at=now_iso(), leave=answered, also=confirmed)
+            linked += link_marked_rows(connection, case_id, source, current, linked_at=now_iso(), leave=answered, also=confirmed, changed=changed)
     left = [{"target_type": item.target_type, "target_id": item.target_id, "reason": item.reason} for item in earlier_decisions(connection, case_id)]
-    return {"linked": linked, "not_linked": left}
+    return {"linked": linked, "not_linked": left, **({"values_changed": changed} if changed else {})}
 
 
 def earlier_decisions(connection: sqlite3.Connection, case_id: str, present: int | None = None) -> list[EarlierDecision]:

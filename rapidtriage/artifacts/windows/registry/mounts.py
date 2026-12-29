@@ -131,9 +131,12 @@ class RegistryCollectionContext:
             for key in hive.subkeys(profile_list) if profile_list is not None else []:
                 value = hive.value(key, "ProfileImagePath")
                 image = str(hive.value_data(value)) if value is not None else ""
-                folder = image.replace("/", "\\").rstrip("\\").rsplit("\\", 1)[-1]
-                if folder and REGISTRY_SID_PATTERN.match(str(key.name)):
-                    sids[folder.casefold()] = str(key.name)
+                image = image.replace("/", "\\").rstrip("\\").casefold()
+                relative = re.sub(r"^(?:[a-z]:|%systemdrive%)?\\", "", image)
+                if relative and REGISTRY_SID_PATTERN.fullmatch(str(key.name)):
+                    # WHY: Equal basenames in different directories are insufficient evidence of ownership.
+                    if sids.setdefault(relative, str(key.name)) != str(key.name):
+                        sids[relative] = ""
         finally:
             hive.close()
         return sids
@@ -156,9 +159,12 @@ class RegistryCollectionContext:
         if self.root is None or not folder:
             return "", ""
         volume = path.parents[2 if name == "NTUSER.DAT" else 6]
-        sid = self._profile_list_sids(volume).get(folder.casefold(), "")
-        if not sid and volume != self.root and not is_earlier_windows_path(path, self.root):
-            sid = self._profile_list_sids(self.root).get(folder.casefold(), "")
+        relative = f"users\\{folder}".casefold()
+        profiles = self._profile_list_sids(volume)
+        sid = profiles.get(relative)
+        if sid is None and volume != self.root and not is_earlier_windows_path(path, self.root):
+            profiles = self._profile_list_sids(self.root)
+            sid = profiles.get(relative)
         return (sid, "software-profilelist") if sid else ("", "")
 
 

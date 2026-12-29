@@ -90,10 +90,11 @@ _OPERATORS = {"AND", "OR", "NOT"}
 class QueryError(ValueError):
     """A query the grammar rejects: Korean ``message`` and 1-based ``position`` (0 = whole query)."""
 
-    def __init__(self, message: str, position: int = 0, *, status: int = 400) -> None:
+    def __init__(self, message: str, position: int = 0, *, status: int = 400, code: str | None = None) -> None:
         self.message = message
         self.position = position
         self.status = status
+        self.code = code
         super().__init__(self.detail)
 
     @property

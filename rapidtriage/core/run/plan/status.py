@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 from collections.abc import Iterator, Mapping, Sequence
 
+from ...failures import READ_IN_PART, Failure, partial_result_failure
 from ...task_labels import TASK_LABELS
 from .catalog import (
     REASON_INTERRUPTED,
@@ -209,6 +210,56 @@ def settled_run_plan(summary: Mapping[str, object]) -> dict[str, object] | None:
         settled["updated_at"] = plan.get("updated_at")
     settled["outcome"] = recorded_plan_outcome(settled)
     return settled
+
+
+# WHY: these count what the file listing could not open: the files of such a folder are in no list at all, and of a
+# listed file that did not open no byte of evidence was read.
+UNREAD_REASONS = frozenset({"directory-unreadable", "stat-error", "file-unreadable"})
+
+
+def read_in_part(summary: Mapping[str, object]) -> bool:
+    """Whether the run met evidence it could not read, or not to its end, though its stages all ran.
+
+    That is a parser error of a collector, a folder or file the listing could not open, and a document, ZIP file or
+    Outlook mailbox that did not open or is damaged. A password, a size limit and a format Rapid does not read are
+    limits the run states on their own.
+    """
+    steps = summary.get("steps")
+    if any(isinstance(step, Mapping) and step.get("parser_error_count") for step in (steps if isinstance(steps, list) else [])):
+        return True
+    disclosures = _mapping(summary.get("disclosures"))
+    counts = _mapping(_mapping(disclosures.get("files")).get("exclusion_reason_counts"))
+    return any(counts.get(reason) for reason in UNREAD_REASONS) or unread_document_count(_mapping(disclosures.get("documents"))) > 0
+
+
+def unread_document_count(documents: Mapping[str, object]) -> int:
+    """The documents of ``disclosures.documents`` that did not open or are damaged.
+
+    A run recorded before these were named has only the number of failed extractions."""
+    unread = documents.get("unread_files") or documents.get("unread")
+    if isinstance(unread, Mapping):
+        return int(unread.get("failure_count", unread.get("count")) or 0)
+    return int(_mapping(documents.get("text_status_counts")).get("error") or 0)  # type: ignore[call-overload]
+
+
+def _mapping(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def summary_outcome(summary: Mapping[str, object]) -> str | None:
+    """How a run ended, for the console, the reports and the command line alike; ``None`` for a run without a plan.
+
+    ``partial`` is also a run whose stages all finished but which met evidence it could not read (:func:`read_in_part`).
+    """
+    plan = settled_run_plan(summary)
+    outcome = str(plan["outcome"]) if plan and plan["outcome"] else None
+    return "partial" if outcome == "complete" and read_in_part(summary) else outcome
+
+
+def incomplete_run_failure(summary: Mapping[str, object]) -> Failure:
+    """Why the finished run of ``summary`` is partial: the stages that did not end, else the evidence that was not read."""
+    plan = settled_run_plan(summary) or {}
+    return READ_IN_PART if plan.get("outcome") == "complete" else partial_result_failure(unfinished_tasks(plan))
 
 
 def interrupted_plan_view(plan: Mapping[str, object], *, at: str | None = None) -> dict[str, object]:

@@ -115,6 +115,9 @@ def collect_native_shellbag_hive(path: Path, *, context: object = None) -> Itera
                 "shellbag_entry_count": entry_count,
                 "item_kind_counts": dict(sorted(kind_counts.items())),
                 "bagmru_slot_reconciliation": {
+                    **({"other_key_count": reconciliation["other-key"]} if reconciliation["other-key"] else {}),
+                    **({"conflicting_child_reference_count": reconciliation["conflicting-reference"]}
+                       if reconciliation["conflicting-reference"] else {}),
                     "numbered_value_count": reconciliation["numbered-value"],
                     "child_key_count": reconciliation["child-key"],
                     "value_and_child_key_count": reconciliation["value-and-child-key"],
@@ -184,7 +187,17 @@ def iter_bagmru_entries(
         mru_value = values.get("MRUListEx")
         order = parse_mru_list_ex(hive.value_bytes(mru_value)) if mru_value is not None else []  # type: ignore[attr-defined]
         positions = {slot: position for position, slot in enumerate(order)}
-        child_keys = hive.subkeys(node)  # type: ignore[attr-defined]
+        child_keys = []
+        conflicts: dict[str, list[int]] = {}
+        for child in hive.subkeys(node):  # type: ignore[attr-defined]
+            if not str(child.name).isdecimal():
+                # WHY: format: Windows numbers the slots of a node; another key records no folder.
+                reconciliation["other-key"] += 1
+            elif child.parent_offset == offset:
+                child_keys.append(child)
+            else:
+                conflicts.setdefault(str(child.name), []).append(HIVE_BIN_BASE_OFFSET + child.offset)
+                reconciliation["conflicting-reference"] += 1
         child_slots = {str(child.name) for child in child_keys}
         slot_values = {name: value for name, value in values.items() if name.isdecimal()}
         reconciliation["numbered-value"] += len(slot_values)
@@ -202,10 +215,12 @@ def iter_bagmru_entries(
             for name, value in sorted(slot_values.items(), key=lambda item: int(item[0]))
             if name not in child_slots
         ]
+        # WHY: a dangling reference is evidence even when there is no value to name a folder, so it stays in the inventory.
+        slots.extend((name, None, None) for name in conflicts if name not in child_slots and name not in slot_values)
         children = []
         for slot_name, child, item_value in slots:
             if child is None:
-                status = "value-without-child-key"
+                status = "value-without-child-key" if item_value is not None else "conflicting-child-only"
             else:
                 status = "value-and-child-key" if item_value is not None else "child-key-without-value"
             reconciliation[status] += 1
@@ -213,7 +228,9 @@ def iter_bagmru_entries(
             items = split_shell_item_list(raw)
             decoded = decode_shell_item_entry(items[0]) if items else {}
             item_name = str(decoded.get("name") or "") or f"<슬롯 {slot_name}>"
-            shell_path = join_shell_path([parent_shell_path, item_name])
+            if decoded.get("name_cut"):
+                item_name += "…"
+            shell_path = join_shell_path([parent_shell_path, item_name]) if child is not None or item_value is not None else ""
             slot_number = int(slot_name) if slot_name.isdecimal() else None
             child_relative = f"{node_relative}\\{slot_name}"
             # Without a child key the slot exists only as a value of this node's key.
@@ -238,6 +255,9 @@ def iter_bagmru_entries(
                 item_value=item_value,
                 parent_items=parent_items,
             )
+            if slot_name in conflicts:
+                record.details["conflicting_child_offsets"] = conflicts[slot_name]
+                record.details["conflicting_child_note"] = "자식 키의 부모 오프셋이 이 키와 달라 연결하지 않았습니다."
             record.details["slot_reconciliation"] = status
             record.details["slot_child_key_present"] = child is not None
             if child is None:
@@ -287,7 +307,7 @@ def _shellbag_entry_record(
         "",
     )
     decoded_ok = bagmru_root or (
-        bool(decoded) and str(decoded.get("decode_method") or "") not in {"unresolved", "unsupported-type", "truncated"}
+        bool(decoded) and not decoded.get("item_cut") and str(decoded.get("decode_method") or "") not in {"unresolved", "unsupported-type", "truncated"}
     )
     details: dict[str, object] = {
         "parser": "windows-shellbags-native-hive",
@@ -309,6 +329,11 @@ def _shellbag_entry_record(
         "key_path": full_key_path,
         "shellbag_section": "bagmru",
         "shell_path": shell_path,
+        **(
+            {"shell_path_partial": True, "shell_path_note": "이름이 끝까지 남아 있지 않은 폴더가 경로에 있습니다(… 표시)."}
+            if any(item.get("name_cut") for item in [*parent_items, decoded])
+            else {}
+        ),
         "slot_name": slot_name,
         "node_slot": node_slot,
         "mru_position": mru_position,

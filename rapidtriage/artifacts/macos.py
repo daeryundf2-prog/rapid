@@ -29,12 +29,19 @@ from ._shared import (
 )
 from ._walk import iter_evidence_paths, sorted_evidence_files
 from .fsevents import decode_fsevents
+from .linux import SHELL_HISTORY_NAMES
 from .macos_history import (
+    collect_crontabs,
     collect_install_history,
     collect_shell_histories,
     root_home,
 )
-from .macos_login_items import collect_background_items, collect_user_login_items
+from .macos_login_items import (
+    USER_AGENT_STORE,
+    USER_LOGIN_ITEMS,
+    collect_background_items,
+    collect_user_login_items,
+)
 from .windows.browser import (
     build_browser_artifacts,
     build_browser_storage_only_artifacts,
@@ -50,7 +57,7 @@ from .windows.browser.row_records import (
 )
 from .windows.common import open_sqlite_snapshot
 
-PARSER_VERSION = "macos-system-v4"
+PARSER_VERSION = "macos-system-v7"
 NATIVE_SCAN_LIMIT = 8 * 1024 * 1024
 MACOS_EPOCH = dt.datetime(2001, 1, 1, tzinfo=dt.timezone.utc)
 # WHY: evidence completeness: only the Shared folder is no home; a kept Guest home shows what the guest account did.
@@ -66,6 +73,24 @@ QUARANTINE_DB = ("Library", "Preferences", "com.apple.LaunchServices.QuarantineE
 LAUNCH_AGENT_DIRS = (
     ("Library", "LaunchAgents"),
     ("Library", "LaunchDaemons"),
+)
+# WHY: evidence identity: these places exist only on a system volume, and the ones below only in the home of a user.
+SYSTEM_FOLDERS = (
+    ("System", "Library"),
+    ("private", "etc"),
+    ("private", "var"),
+    ("Library", "LaunchDaemons"),
+    ("Library", "Receipts", "InstallHistory.plist"),
+    ("Library", "Extensions"),
+    ("Library", "Preferences", "SystemConfiguration"),
+)
+LOGIN_STORES = (USER_AGENT_STORE, USER_LOGIN_ITEMS)
+HOME_FILES = (
+    SAFARI_HISTORY,
+    QUARANTINE_DB,
+    FIREFOX_PROFILE_ROOT,
+    *(parts for _browser, parts in CHROMIUM_BROWSER_ROOTS),
+    *((name,) for name in (*SHELL_HISTORY_NAMES, ".bash_sessions", ".zsh_sessions")),
 )
 LAUNCH_START_KEYS = (
     "RunAtLoad",
@@ -122,6 +147,7 @@ HIGH_VALUE_TCC_SERVICES = {
 class MacOsSystemArtifactsProvider:
     name = "macos-system-artifacts"
     collector_kind = "macos-system"
+    collection_version = "macos-system-v8"
     description = "macOS user, browser, quarantine, TCC privacy permission, and LaunchAgent triage artifacts"
     target_platform = "macos"
 
@@ -129,39 +155,40 @@ class MacOsSystemArtifactsProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        # WHY: an evidence root holding Library/ is walked as a user home and as the system root;
-        # one unreadable plist gets one refusal row, not one per walk.
         return without_repeated_refusals(self.collect_records(root))
 
     def collect_records(self, root: Path) -> Iterable[ArtifactRecord]:
-        volumes = [volume for volume in unix_volume_roots(root) if looks_like_macos_evidence(volume)]
+        roots = unix_volume_roots(root)
+        volumes = [volume for volume in roots if looks_like_macos_evidence(volume)]
         for volume in volumes:
             # WHY: only the evidence root can be an extracted home; the folder name of a collection is no user.
-            yield from self.collect_volume(volume, extracted_home=volume == root)
-        if not volumes:
-            return
-        for collector, collect in (
-            ("native-inventory", lambda: collect_macos_native_inventory(root)),
-            (
-                "ai-service-exports",
+            alone = volume == root and not (volume / "Users").is_dir()
+            system = not alone or has_any(volume, SYSTEM_FOLDERS)
+            yield from self.collect_volume(volume, extracted_home=alone and (not system or has_any(volume, (*HOME_FILES, *LOGIN_STORES))), system=system)
+        if volumes or any(has_any(volume, ((".fseventsd",), (".Spotlight-V100",))) for volume in roots):
+            yield from isolated_system_rows(root, "native-inventory", lambda: collect_macos_native_inventory(root))
+        if volumes:
+            yield from isolated_system_rows(
+                root, "ai-service-exports",
                 lambda: collect_ai_service_export_artifacts(root, provider=self.name, parser_version=PARSER_VERSION),
-            ),
-        ):
-            yield from isolated_system_rows(root, collector, collect)
+            )
 
-    def collect_volume(self, volume: Path, *, extracted_home: bool) -> Iterable[ArtifactRecord]:
+    def collect_volume(self, volume: Path, *, extracted_home: bool, system: bool) -> Iterable[ArtifactRecord]:
+        shared = extracted_home and system
         yield from collect_homes(
             self.name,
             volume / "Users",
             lambda: macos_home_candidates(volume, extracted_home=extracted_home),
-            collect_macos_home,
+            lambda home: collect_macos_home(home, shared_library=shared),
         )
-        system_tcc = volume.joinpath(*SYSTEM_TCC_DB)
+        if system:
+            system_tcc = volume.joinpath(*SYSTEM_TCC_DB)
+            yield from isolated_system_rows(volume, "tcc", lambda: collect_tcc_permissions(system_tcc, owner="system", scope="system"))
+            yield from isolated_system_rows(volume, "launch-agents", lambda: collect_system_launch_agents(volume))
         for collector, collect in (
-            ("tcc", lambda: collect_tcc_permissions(system_tcc, owner="system", scope="system")),
-            ("launch-agents", lambda: collect_system_launch_agents(volume)),
             ("shell-history", lambda: (row for home in root_home(volume) for row in collect_shell_histories(home, self.name))),
             ("install-history", lambda: collect_install_history(volume, self.name)),
+            ("cron", lambda: collect_crontabs(volume, self.name, system=owns_system_cron(volume))),
             ("login-items", lambda: collect_background_items(volume, self.name)),
         ):
             yield from isolated_system_rows(volume, collector, collect)
@@ -179,8 +206,27 @@ def isolated_system_rows(
     )
 
 
+def has_any(root: Path, places: Iterable[tuple[str, ...]]) -> bool:
+    return any(root.joinpath(*parts).exists() for parts in places)
+
+
+def macos_history_files(root: Path) -> set[Path]:
+    """History sources shared with the Linux passwd walk, excluding macOS-only session files."""
+    try:
+        if not looks_like_macos_evidence(root):
+            return set()
+        homes = [*macos_home_candidates(root, extracted_home=False), *root_home(root)]
+        return {path.resolve() for home in homes for name in SHELL_HISTORY_NAMES if (path := home / name).is_file()}
+    except OSError:
+        return set()
+
+
+def owns_system_cron(root: Path) -> bool:
+    return has_any(root, SYSTEM_FOLDERS) and looks_like_macos_evidence(root)
+
+
 def looks_like_macos_evidence(root: Path) -> bool:
-    if (root / "System" / "Library").is_dir() or (root / "private" / "var" / "db").is_dir():
+    if any(root.joinpath(*parts).is_dir() for parts in (("System", "Library"), ("private", "var", "db"), ("Library", "LaunchDaemons"))):
         return True
     return any(_has_library(candidate) for candidate in macos_home_candidates(root))
 
@@ -202,8 +248,11 @@ def macos_home_candidates(root: Path, *, extracted_home: bool = True) -> list[Pa
     return [root] if extracted_home and (root / "Library").is_dir() else []
 
 
-def collect_macos_home(user_root: Path) -> Iterable[ArtifactRecord]:
-    yield user_profile_record(user_root)
+def collect_macos_home(user_root: Path, *, shared_library: bool = False) -> Iterable[ArtifactRecord]:
+    """Rows of one home; ``shared_library`` when its ``Library`` is that of the system too, whose rows own TCC and launchd."""
+    # WHY: evidence identity: login stores alone, beside files of the system, do not show that the folder is named after a user.
+    user = user_root.name if not shared_library or has_any(user_root, HOME_FILES) else ""
+    yield user_profile_record(user_root, user)
     user_tcc = user_root.joinpath(*USER_TCC_DB)
     for collector, collect in (
         ("browsers", lambda: collect_macos_browsers(user_root)),
@@ -211,8 +260,10 @@ def collect_macos_home(user_root: Path) -> Iterable[ArtifactRecord]:
         ("tcc", lambda: collect_tcc_permissions(user_tcc, owner=user_root.name, scope="user")),
         ("launch-agents", lambda: collect_launch_agents(user_root)),
         ("shell-history", lambda: collect_shell_histories(user_root, MacOsSystemArtifactsProvider.name)),
-        ("login-items", lambda: collect_user_login_items(user_root, MacOsSystemArtifactsProvider.name)),
+        ("login-items", lambda: collect_user_login_items(user_root, MacOsSystemArtifactsProvider.name, user=user)),
     ):
+        if shared_library and collector in {"tcc", "launch-agents"}:
+            continue
         yield from isolated_rows(
             MacOsSystemArtifactsProvider.name,
             user_root,
@@ -222,13 +273,13 @@ def collect_macos_home(user_root: Path) -> Iterable[ArtifactRecord]:
         )
 
 
-def user_profile_record(user_root: Path) -> ArtifactRecord:
+def user_profile_record(user_root: Path, user: str) -> ArtifactRecord:
     details = {
         "parser": "macos-user-profile",
         "parser_version": PARSER_VERSION,
         "coverage_status": "inventory",
         "reportability": "triage",
-        "user_name": user_root.name,
+        "user_name": user,
         "home_path": str(user_root.resolve()),
         "source_path": str(user_root.resolve()),
         **folder_modified(user_root).fields("modified_at"),
@@ -293,16 +344,16 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
             yield from unreadable_history_records(user_root, "firefox", profile_dir.name, places_path, errors)
 
     safari_path = user_root.joinpath(*SAFARI_HISTORY)
-    if safari_path.is_file():
-        errors = []
-        database_copy = DatabaseCopy()
-        history_rows = extract_safari_history(safari_path, errors=errors, database_copy=database_copy)
-        download_rows = extract_safari_download_rows_from_quarantine(user_root.joinpath(*QUARANTINE_DB))
-        if history_rows or download_rows:
-            yield from browser_records(
-                user_root, "safari", "Default", safari_path, database_copy, history_rows, download_rows
-            )
-        yield from unreadable_history_records(user_root, "safari", "Default", safari_path, errors)
+    quarantine = user_root.joinpath(*QUARANTINE_DB)
+    errors = []
+    history_copy = DatabaseCopy()
+    history_rows = extract_safari_history(safari_path, errors=errors, database_copy=history_copy) if safari_path.is_file() else []
+    download_copy = DatabaseCopy()
+    download_rows = extract_safari_download_rows_from_quarantine(quarantine, database_copy=download_copy)
+    if history_rows or download_rows:
+        path, snapshot = (safari_path, history_copy) if history_rows else (quarantine, download_copy)
+        yield from browser_records(user_root, "safari", "Default", path, snapshot, history_rows, download_rows)
+    yield from unreadable_history_records(user_root, "safari", "Default", safari_path, errors)
 
 
 def unreadable_history_records(
@@ -367,20 +418,21 @@ def extract_safari_history(
         with open_sqlite_snapshot(history_db, database_copy=database_copy) as connection:
             if not sqlite_table_exists(connection, "history_items") or not sqlite_table_exists(connection, "history_visits"):
                 return []
+            item_columns = table_columns(connection, "history_items")
             title = "NULL"
-            if "title" in table_columns(connection, "history_items"):
+            if "title" in item_columns:
                 title = "i.title"
             elif "title" in table_columns(connection, "history_visits"):
                 title = "v.title"
             # WHY: format: Safari keeps the number of visits here and drops old rows of history_visits.
             visit_count = "COUNT(v.id) OVER (PARTITION BY i.id)"
-            if "visit_count" in table_columns(connection, "history_items"):
+            if "visit_count" in item_columns:
                 visit_count = f"COALESCE(i.visit_count, {visit_count})"
             rows = []
             for row in connection.execute(
                 f"""
-                SELECT url, title, visit_count, last_visit_time FROM (
-                    SELECT i.url, v.visit_time AS last_visit_time,
+                SELECT item_id, visit_id, url, title, visit_count, last_visit_time FROM (
+                    SELECT i.id AS item_id, v.id AS visit_id, i.url, v.visit_time AS last_visit_time,
                            FIRST_VALUE({title}) OVER (
                                PARTITION BY i.id ORDER BY COALESCE({title}, '') = '', v.visit_time DESC, v.id DESC
                            ) AS title,
@@ -399,6 +451,8 @@ def extract_safari_history(
                 numbers, unread = read_numbers(visit_count=row["visit_count"])
                 rows.append(
                     {
+                        "source_table": "history_visits" if row["visit_id"] is not None else "history_items",
+                        "source_row_id": row["visit_id"] if row["visit_id"] is not None else row["item_id"],
                         "url": row["url"],
                         "title": row["title"] or "",
                         **numbers,
@@ -413,10 +467,10 @@ def extract_safari_history(
         return []
 
 
-def extract_safari_download_rows_from_quarantine(path: Path) -> list[dict[str, object]]:
+def extract_safari_download_rows_from_quarantine(path: Path, *, database_copy: DatabaseCopy | None = None) -> list[dict[str, object]]:
     if not path.is_file():
         return []
-    database_copy = DatabaseCopy()
+    database_copy = database_copy or DatabaseCopy()
     quarantine_rows = extract_quarantine_rows(path, database_copy=database_copy)
     source_hashes = copied_sha256(database_copy)
     rows: list[dict[str, object]] = []
@@ -430,7 +484,7 @@ def extract_safari_download_rows_from_quarantine(path: Path) -> list[dict[str, o
             {
                 "started_at": row.get("timestamp") or "",
                 "ended_at": "",
-                "source_url": data_url or origin_url,
+                "source_url": data_url,
                 "tab_url": origin_url,
                 "target_path": "",
                 "total_bytes": 0,
@@ -459,7 +513,7 @@ def is_safari_quarantine_download(*, agent_name: str, data_url: str, origin_url:
     lowered_agent = agent_name.lower()
     if "safari" not in lowered_agent:
         return False
-    return bool(data_url.startswith(("http://", "https://")) or origin_url.startswith(("http://", "https://")))
+    return any(url.lower().startswith(("http://", "https://")) for url in (data_url, origin_url))
 
 
 def collect_quarantine_events(user_root: Path) -> Iterable[ArtifactRecord]:
@@ -626,7 +680,7 @@ def copied_sha256(database_copy: DatabaseCopy) -> dict[str, str]:
 
 
 def table_columns(connection: sqlite3.Connection, table: str) -> set[str]:
-    return {str(row["name"]) for row in connection.execute(f"PRAGMA table_info({table})")}
+    return {row["name"].lower() for row in connection.execute(f"PRAGMA table_info({table})") if row["name"].isascii()}
 
 
 def normalize_sqlite_value(value: object) -> object:
@@ -705,7 +759,19 @@ def collect_launch_agent_dir(path: Path, *, owner: str) -> Iterable[ArtifactReco
             yield source
             continue
         data, source_hashes = source.read(), source.hashes
-        details = parse_launch_agent_plist(data)
+        details, error = parse_launch_agent_plist(data)
+        if error:
+            # WHY: evidence completeness: a plist launchd may load but this reader cannot is said, and what it would
+            # start stays unknown instead of "not at load, no program".
+            yield failed_source_record(
+                MacOsSystemArtifactsProvider.name,
+                plist_path.resolve(),
+                f"launchd 설정 {plist_path.name}을(를) 해석하지 못해 자동 시작 여부와 실행 프로그램을 알 수 없습니다({error}). "
+                "원본 파일을 plutil -p 등으로 직접 확인하세요.",
+                reason="plist-unreadable",
+                source_hashes=source_hashes,
+            )
+        unknown = None if error else False
         yield ArtifactRecord(
             provider=MacOsSystemArtifactsProvider.name,
             artifact_type="macos-launch-agent",
@@ -714,7 +780,7 @@ def collect_launch_agent_dir(path: Path, *, owner: str) -> Iterable[ArtifactReco
             details={
                 "parser": "macos-launch-agent-plist",
                 "parser_version": PARSER_VERSION,
-                "coverage_status": "parsed" if details else "inventory",
+                "coverage_status": "unreadable" if error else "parsed" if details else "inventory",
                 "reportability": "triage",
                 "source_path": str(plist_path.resolve()),
                 "source_hashes": source_hashes,
@@ -722,9 +788,9 @@ def collect_launch_agent_dir(path: Path, *, owner: str) -> Iterable[ArtifactReco
                 "label": plist_text(details.get("Label")) or plist_path.stem,
                 "program": plist_text(details.get("Program")),
                 "program_arguments": list_strings(details.get("ProgramArguments")),
-                "run_at_load": bool(details.get("RunAtLoad", False)),
+                "run_at_load": bool(details["RunAtLoad"]) if "RunAtLoad" in details else unknown,
                 "start_conditions": launch_start_conditions(details),
-                "disabled": bool(details.get("Disabled", False)),
+                "disabled": bool(details["Disabled"]) if "Disabled" in details else unknown,
                 "run_as_user": str(details.get("UserName") or ""),
                 **file_modified(plist_path).fields("modified_at"),
             },
@@ -743,7 +809,19 @@ def collect_macos_native_inventory(root: Path) -> Iterable[ArtifactRecord]:
         if target is None:
             continue
         artifact_type, parser_name = target
-        yield build_macos_native_record(root, path, artifact_type=artifact_type, parser_name=parser_name)
+        record = build_macos_native_record(root, path, artifact_type=artifact_type, parser_name=parser_name)
+        yield record
+        # WHY: evidence completeness: a volume may hold nothing but this folder, and a row without events does not say that
+        # its log could not be read. The logs are named by their last event in hexadecimal digits.
+        if record.artifact_type == "macos-fsevents-file" and re.fullmatch(r"[0-9a-fA-F]+", path.name):
+            if record.details.get("fsevents_status") != "parsed" and not record.details.get("fsevents_record_count"):
+                yield failed_source_record(
+                    MacOsSystemArtifactsProvider.name,
+                    path.resolve(),
+                    f"FSEvents 기록 {path.name}에서 변경 기록을 하나도 읽지 못했습니다. 파일이 손상됐는지 원본에서 확인하세요.",
+                    reason="fsevents-unreadable",
+                    source_hashes=record.details["source_hashes"],
+                )
     for snapshot_path in iter_apfs_snapshot_hints(root):
         yield build_apfs_snapshot_hint(root, snapshot_path)
 
@@ -858,17 +936,23 @@ def macos_native_risk_flags(strings: list[str]) -> list[str]:
     return [f"macos-string:{term.strip()}" for term in MACOS_SUSPICIOUS_TERMS if term in blob]
 
 
-def parse_launch_agent_plist(data: bytes) -> dict[str, object]:
-    try:
-        payload = plistlib.loads(data)
-    except (ValueError, LookupError, AttributeError, RecursionError, ExpatError):
-        return {}
-    return payload if isinstance(payload, dict) else {}
+def parse_launch_agent_plist(data: bytes) -> tuple[dict[str, object], str]:
+    """The top dictionary of a launchd plist, and why it could not be read ("" when it was)."""
+    error = ""
+    # WHY: format rule (CFPropertyList, which launchd uses): white space before the XML header is accepted.
+    for candidate in dict.fromkeys((data, data.lstrip())):
+        try:
+            payload = plistlib.loads(candidate)
+        except (ValueError, LookupError, AttributeError, RecursionError, ExpatError) as exc:
+            error = error or f"{type(exc).__name__}: {str(exc)[:200]}"
+            continue
+        return (payload, "") if isinstance(payload, dict) else ({}, f"top level is {type(payload).__name__}, not a dictionary")
+    return {}, error
 
 
 def list_strings(value: object) -> list[str]:
     if isinstance(value, list):
-        return [text for item in value if item and (text := plist_text(item))]
+        return [text for item in value if (text := plist_text(item)) or isinstance(item, str)]
     return [text] if (text := plist_text(value)) else []
 
 

@@ -17,6 +17,8 @@ Deviations from the plan text (documented in docs/plans/search-2026-10-13.md §3
 * ``path2``/``path2_fold``: the row's target path (LNK/Jump List target,
   Prefetch executable, Amcache/ShimCache/BAM executable, download target);
   ``path:``/``under:`` match ``path_fold`` or ``path2_fold``.
+* ``data_lines``: the numbers (from 0, comma-separated, optional :line_count) of the lines of ``text``
+  that start an EventData ``Name=Value`` pair (``data.<Name>``).
 * ``truncated``: 1 when any value, list or the row text was cut at a cap
   (counted per field in ``summary.skipped`` / ``summary.skipped_fields``).
 * ``search_field`` rows named ``file_hash`` hold ``<path>\\n<digest>``: the hash
@@ -33,9 +35,9 @@ from ..evidence_text import EvidenceConnection, json_text
 
 INDEX_FILE_NAME = "rapidtriage-search.db"
 BUILDING_SUFFIX = ".building"
-INDEX_VERSION = "search-index-v3"
+INDEX_VERSION = "search-index-v6"
 # Bump when the flattening rules change: an index of an older rule set is stale.
-FLATTEN_VERSION = "flatten-v5"
+FLATTEN_VERSION = "flatten-v15"
 
 TOKENIZER_TRIGRAM = "trigram"
 TOKENIZER_FALLBACK = "unicode61"
@@ -79,6 +81,7 @@ CREATE TABLE IF NOT EXISTS search_doc (
     sha1 TEXT NOT NULL DEFAULT '',
     sha256 TEXT NOT NULL DEFAULT '',
     text TEXT,
+    data_lines TEXT NOT NULL DEFAULT '',
     fields_json TEXT NOT NULL DEFAULT '{}',
     deleted INTEGER NOT NULL DEFAULT 0,
     sig_mismatch INTEGER NOT NULL DEFAULT 0,
@@ -130,6 +133,7 @@ CREATE INDEX IF NOT EXISTS search_doc_artifact_type ON search_doc(artifact_type)
 CREATE INDEX IF NOT EXISTS search_doc_analysis_id ON search_doc(analysis_id);
 CREATE INDEX IF NOT EXISTS search_doc_group ON search_doc(group_id);
 CREATE INDEX IF NOT EXISTS search_doc_locator ON search_doc(locator, collection, kind);
+CREATE INDEX IF NOT EXISTS search_doc_truncated ON search_doc(group_id) WHERE truncated = 1;
 CREATE INDEX IF NOT EXISTS search_field_name_value ON search_field(name, value_fold);
 CREATE INDEX IF NOT EXISTS search_field_name_int ON search_field(name, value_int);
 CREATE INDEX IF NOT EXISTS search_field_doc ON search_field(doc_id);

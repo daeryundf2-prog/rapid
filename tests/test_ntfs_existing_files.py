@@ -326,6 +326,65 @@ class LaterRenameTests(unittest.TestCase):
         self.assertIn("3건", found.note())
         self.assertEqual(self.find(body, start=4096).of_user_files, 1)
 
+    def test_overrun_at_eof_does_not_hide_the_following_rename(self) -> None:
+        body = struct.pack("<IHH", 4096, 2, 0) + rename("a.docx", "b.docx", 42, 10)
+        found = self.find(body)
+        self.assertEqual([(r["file_name"], r["record_offset"]) for r in found.listed], [("a.docx", 8), ("b.docx", 80)])
+
+    def test_short_v3_header_cannot_hide_a_later_pair(self) -> None:
+        short = bytearray(usn_v3("a.docx", OLD, 42, 5, 1, JOURNAL_TIME)[:64])
+        struct.pack_into("<I", short, 0, len(short))
+        body = short + usn_v3("b.docx", NEW, 42, 5, 2, JOURNAL_TIME) + rename("c.docx", "d.docx", 43, 3)
+        found = self.find(body)
+        self.assertEqual([r["file_name"] for r in found.listed], ["c.docx", "d.docx"])
+
+    def test_empty_reads_are_searched_once_and_keep_a_split_length(self) -> None:
+        size = 131072
+        old = "a" * 92 + ".docx"
+        pair = rename(old, "new.docx", 42, 10)
+        self.assertEqual(pair[:2], b"\x00\x01")
+        start = 3 * size - 1
+        pattern = usn_renames._USN_NONZERO_BYTE
+        with patch.object(usn_renames, "NATIVE_SCAN_LIMIT", size), patch.object(
+            usn_renames, "_USN_NONZERO_BYTE", wraps=pattern
+        ) as scan:
+            found = self.find(bytes(start) + pair)
+        self.assertEqual([r["record_offset"] for r in found.listed], [start, start + 256])
+        self.assertEqual(sum(len(call.args[0]) >= size for call in scan.search.call_args_list), 3)
+
+    def test_alignment_uses_the_first_whole_pair_after_empty_reads(self) -> None:
+        old = "a" * 92 + ".docx"
+        pair = usn_v2(old, OLD, 42, 5, 1, JOURNAL_TIME) + usn_v2("new.docx", NEW, 42, 5, 2, JOURNAL_TIME)
+        self.assertEqual(pair[:2], b"\x00\x01")
+        with patch.object(usn_renames, "NATIVE_SCAN_LIMIT", 70_000):
+            for start in (3, 69_999, 70_003, 140_003):
+                with self.subTest(start=start):
+                    found = self.find(bytes(start) + pair)
+                    self.assertEqual([r["record_offset"] for r in found.listed], [start, start + 256])
+
+    def test_tail_start_in_padding_uses_journal_alignment(self) -> None:
+        body = bytes(4096) + rename("a.docx", "b.docx", 42, 10)
+        for start in (1, 5, 4093, 4096):
+            with self.subTest(start=start):
+                self.assertEqual([(r["file_name"], r["record_offset"]) for r in self.find(body, start).listed],
+                                 [("a.docx", 4096), ("b.docx", 4168)])
+
+    def test_a_journal_copy_cut_off_the_record_boundary_keeps_its_renames(self) -> None:
+        pair = rename("a.docx", "b.docx", 42, 10)
+        body = b"\1" * 3 + pair + bytes(800) + pair
+        self.assertEqual([r["record_offset"] for r in self.find(body, 3).listed], [3, 75, 1019, 1091])
+
+    def test_a_start_within_a_record_that_looks_like_a_header_keeps_the_renames(self) -> None:
+        first = bytearray(usn_v2("ab", 0x100, 7, 5, 1, JOURNAL_TIME))
+        struct.pack_into("<I", first, 52, 0x80)
+        body = bytes(first) + rename("a.docx", "b.docx", 42, 10)
+        for shift in (0, 3):
+            for start in (0, 52, 53):
+                with self.subTest(shift=shift, start=start):
+                    found = self.find(b"\1" * shift + body, shift + start)
+                    self.assertEqual([(r["file_name"], r["record_offset"]) for r in found.listed],
+                                     [("a.docx", 64 + shift), ("b.docx", 136 + shift)])
+
     def test_a_record_cut_by_the_read_size_is_read_whole(self) -> None:
         body = b"".join(rename(f"문서{index}.docx", f"그림{index}.png", index + 1, index * 1000) for index in range(1200))
         with patch.object(usn_renames, "NATIVE_SCAN_LIMIT", 70_000):

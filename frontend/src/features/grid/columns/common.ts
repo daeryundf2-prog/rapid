@@ -54,10 +54,19 @@ const WALL_CLOCK_FIELDS: ReadonlySet<string> = new Set([
   "download_time",
   "event_time",
   "normalized_time",
+  "received_at",
+  "end_time",
 ]);
 
 /** WHY: `timezone_status` of a calendar row whose start / end text kept its local wall clock (artifacts/email_pst.py parse_ics_time). */
 const LOCAL_CALENDAR_STATUS: ReadonlySet<string> = new Set(["floating", "unconverted"]);
+
+/** WHY: many artifact rows have no time of their own and say in `timestamp_source` that `timestamp` is their file's modified time (core/file_times.py). */
+export function timestampIsOfFile(details: Record<string, unknown>): boolean {
+  const source = str(details.timestamp_source);
+  if (source) return /^(?!target_).*_modified_at$/.test(source) && !details.archive_entry_modified_at;
+  return details.timestamp_label === "modified" && details.timestamp === details.modified_at;
+}
 
 /** WHY: a wall-clock timestamp without a recorded zone has no UTC instant; the record's own label keeps it from being converted. */
 export function detailTimeZone(details: Record<string, unknown>, key: string, value: unknown): string | null {

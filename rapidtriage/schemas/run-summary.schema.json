@@ -130,7 +130,8 @@
         "reason": { "type": "string" },
         "files": { "type": "string" },
         "outputs_id": { "type": "string" },
-        "content": { "type": "string" }
+        "content": { "type": "string" },
+        "hashed": { "type": "string", "$comment": "macOS only: the digest that versions up to 0.2.1 made of the same files, from their SHA-256; empty when no earlier run needs it." }
       }
     },
     "case_db": {

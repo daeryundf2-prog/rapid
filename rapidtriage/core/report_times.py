@@ -81,8 +81,8 @@ def time_cell(value: object, zone: object = None) -> str:
     return " / ".join(markdown_text(line) for line in time_lines(value, zone))
 
 
-def short_time(value: object, zone: object = None) -> str:
-    """One line for a list: Korean standard time without the zone, which the column header names."""
+def short_time(value: object, zone: object = None, *, with_zone: bool = False) -> str:
+    """One line for a list. Include KST unless the column header names the zone."""
     moment = instant(value, zone)
     if moment is None:
         text = str(value or "").strip()
@@ -90,7 +90,7 @@ def short_time(value: object, zone: object = None) -> str:
             return f"{text.replace('T', ' ')} ({_named_zone(zone) or '시간대 미확정'})"
         return (time_lines(value, zone) or ["-"])[0]
     try:
-        return f"{moment.astimezone(KST):%Y-%m-%d %H:%M:%S}"
+        return f"{moment.astimezone(KST):%Y-%m-%d %H:%M:%S}" + (" KST" if with_zone else "")
     except OverflowError:
         return str(value)
 

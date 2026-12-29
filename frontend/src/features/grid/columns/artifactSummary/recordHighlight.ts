@@ -1,4 +1,4 @@
-import { type EvidenceNumber, isEvidenceNumber } from "../../../../utils/exactNumber";
+import type { EvidenceNumber } from "../../../../utils/exactNumber";
 import { str, strOrNull } from "../common";
 import { type Details, num } from "./values";
 
@@ -25,6 +25,13 @@ const OFFSET_KEYS = [
 
 const LENGTH_KEYS = ["evtx_record_size", "record_size", "source_length", "candidate_length", "length"];
 
+export function sqliteRowId(value: unknown): EvidenceNumber | undefined {
+  if (typeof value === "number" && Number.isSafeInteger(value)) return value;
+  if (typeof value === "bigint") return value;
+  if (typeof value === "string" && /^-?\d+$/.test(value)) return BigInt(value);
+  return undefined;
+}
+
 /** Byte/record locator the viewer can jump to; undefined when the row has none. */
 export function recordHighlight(details: Details): RecordHighlight | undefined {
   const out: RecordHighlight = {};
@@ -46,7 +53,7 @@ export function recordHighlight(details: Details): RecordHighlight | undefined {
   // SQLite row locators: `table`/`rowid`, or `source_table`/`source_rowid` (ai_agent_editor,
   // email_clients, generic.py, …): either way the selected record's own row (D30-2).
   const table = strOrNull(details.table) ?? strOrNull(details.source_table);
-  const rowid = [details.rowid, details.source_rowid].find(isEvidenceNumber);
+  const rowid = sqliteRowId(details.rowid) ?? sqliteRowId(details.source_rowid);
   if (table && rowid !== undefined) {
     out.table = table;
     out.rowid = rowid;

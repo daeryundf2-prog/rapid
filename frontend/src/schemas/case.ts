@@ -77,6 +77,7 @@ case_db?: {
 }
 }
 snapshot: {
+source_pointer?: string
 path: (string | null)
 hash: (string | null)
 timestamp: (string | null)

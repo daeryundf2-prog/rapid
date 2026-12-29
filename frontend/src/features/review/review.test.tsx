@@ -26,6 +26,7 @@ import {
   CSV_COMMAND,
   csvExportNotice,
   csvReason,
+  exportSelectionCsv,
   NO_PROPAGATE_ROW,
   NO_TAGS_TO_PROPAGATE,
   ONLY_SYSTEM_TAGS,
@@ -399,6 +400,22 @@ describe("같은 해시 행에 태그 전파", () => {
     expect(propagateReason("r1", [])).toBe(NO_PROPAGATE_ROW);
   });
 
+  it("propagates each tag from the rows carrying that tag only", async () => {
+    const { calls } = mockFetch(
+      caseRoutes([...SYSTEM, tag({ id: 40, name: "사진" }), tag({ id: 41, name: "문서" })], {
+        "POST /api/case-db/review-batch": PROPAGATED,
+      }),
+    );
+    const rows = ["사진", "문서"].map((name, i) =>
+      makeRow(makeRef("files", `/candidates/${i}`), { title: name, tags: [name] }),
+    );
+    await propagateTagsByHash("r1", rows);
+    expect(batches(calls)).toMatchObject([
+      { tag_ids: [40], targets: [{ locator: "/candidates/0" }] },
+      { tag_ids: [41], targets: [{ locator: "/candidates/1" }] },
+    ]);
+  });
+
   it("surfaces the server's Korean refusal above the cap", async () => {
     mockFetch(
       caseRoutes([...SYSTEM, tag({ id: 40, name: "같은 사진" })], {
@@ -553,6 +570,50 @@ describe("media blur, CSV notice, tag nodes", () => {
     expect(CSV_COMMAND).toBe("grid.exportSelectionCsv");
   });
 
+  it("does not label a pending selection with another run's evidence", async () => {
+    mockFetch({
+      "GET /api/runs/r1/export-permission": {},
+      "GET /api/runs/r1/export-context": { case_number: "A", evidence_number: "EA" },
+    });
+    useAppStore.getState().navigate({ runId: "r1", collection: "files" });
+    const host = gridHost([
+      makeRow(makeRef("files", "/candidates/0"), { sourcePath: "C:/src/a.pdf", title: "a" }),
+    ]);
+    const pending = exportSelectionCsv(host);
+    useAppStore.getState().navigate({ runId: "r2", collection: "files" });
+    await expect(pending).rejects.toThrow("증거 경로가 변경");
+  });
+
+  it("exports with evidence names that arrive only after the export began", async () => {
+    mockFetch({
+      "GET /api/runs/r3/evidence-paths": {
+        evidence: "자료A",
+        roots: ["C:/src"],
+        extracted: true,
+        recovered: {},
+        final: true,
+      },
+      "GET /api/runs/r3/export-permission": {},
+      "GET /api/runs/r3/export-context": { case_number: "A", evidence_number: "EA" },
+    });
+    useAppStore.getState().navigate({ runId: "r3", collection: "files" });
+    const written: Blob[] = [];
+    vi.stubGlobal("URL", {
+      createObjectURL: (blob: Blob) => {
+        written.push(blob);
+        return "blob:x";
+      },
+      revokeObjectURL: () => {},
+    });
+    const row = makeRow(makeRef("files", "/candidates/0"), { sourcePath: "C:/src/a.pdf", title: "a" });
+    try {
+      await expect(exportSelectionCsv({ ...gridHost([row]), runId: "r3" })).resolves.toContain("1행");
+      await expect(written[0]?.text()).resolves.toContain("자료A › /a.pdf");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("leaves selected rows the filter hides out of the CSV and the tag propagation", () => {
     const [shown, hidden] = [0, 1].map((n) =>
       makeRow(makeRef("files", `/candidates/${n}`), { title: `f${n}` }),
@@ -607,6 +668,17 @@ describe("media blur", () => {
 });
 
 describe("selection CSV", () => {
+  it("keeps a source pointer alongside the physical offset", () => {
+    const row = makeRow(makeRef("files", "/candidates/0"), { title: "a" }, { sourceOffset: 64 });
+    const columns: ColumnSpec[] = [
+      { id: "pointer", header: "위치", width: 80, presets: ["analysis"], value: () => "/artifacts/48" },
+    ];
+    const csv = buildSelectionCsv([row], columns, null);
+    expect(csv).toContain("원본 행 위치");
+    expect(csv).toContain("/artifacts/48");
+    expect(csv).toContain("오프셋 64");
+  });
+
   it("BOM, leading 태그/메모, visible columns, then the seven trailing columns filled or 없음", () => {
     const columns: ColumnSpec[] = [
       { id: "title", header: "이름", width: 100, presets: ["analysis"], value: (r) => r.title },

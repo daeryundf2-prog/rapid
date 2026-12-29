@@ -10,10 +10,12 @@ import argparse
 import ast
 import inspect
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+import warnings
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
@@ -64,6 +66,94 @@ def cases(suite: unittest.TestSuite) -> Iterator[unittest.TestCase]:
             yield item
 
 
+def module_suites(loaded: Iterable[unittest.TestCase]) -> dict[str, list[unittest.TestCase]]:
+    groups: dict[str, list[unittest.TestCase]] = {}
+    for case in loaded:
+        groups.setdefault(type(case).__module__, []).append(case)
+    return groups
+
+
+_worker_suites: dict[str, list[unittest.TestCase]] = {}
+
+
+def start_worker(folder: Path, scratch: Path) -> None:
+    root = scratch / str(os.getpid())
+    root.mkdir()
+    tempfile.tempdir = str(root)
+    for key in ("TMPDIR", "TMP", "TEMP"):
+        os.environ[key] = str(root)
+    # WHY: discovery imports the sandbox before spawning, so children would inherit one run list and crash artifact folder.
+    os.environ.update(
+        RAPIDTRIAGE_STATE_PATH=str(root / "runs.json"),
+        RAPIDTRIAGE_CRASH_LOG_DIR=str(root / "crash"),
+        RAPIDTRIAGE_LOG_DIR=str(root / "logs"),
+        RAPIDTRIAGE_TELEMETRY_DIR=str(root / "telemetry"),
+    )
+    suite = unittest.defaultTestLoader.discover(str(folder))
+    _worker_suites.update(module_suites(cases(suite)))
+
+
+class CombinedResult(unittest.TextTestResult):
+    def getDescription(self, test):
+        return test if isinstance(test, str) else super().getDescription(test)
+
+
+def run_module(name: str, ids: list[str]) -> dict:
+    group = _worker_suites.pop(name)
+    if [case.id() for case in group] != ids:
+        raise RuntimeError(f"unittest discovery differs in worker for {name}")
+    result = unittest.TextTestResult(sys.stderr, True, 1)
+    with warnings.catch_warnings():
+        if not sys.warnoptions:
+            warnings.simplefilter("default")
+        unittest.TestSuite(group).run(result)
+    return {
+        "testsRun": result.testsRun,
+        "unexpectedSuccesses": [result.getDescription(test) for test in result.unexpectedSuccesses],
+        **{
+            key: [(result.getDescription(test), detail) for test, detail in getattr(result, key)]
+            for key in ("errors", "failures", "skipped", "expectedFailures")
+        },
+    }
+
+
+def run_parallel(folder: Path, loaded: list[unittest.TestCase], jobs: int) -> unittest.TestResult:
+    import multiprocessing
+    from concurrent.futures import ProcessPoolExecutor
+    from concurrent.futures.process import BrokenProcessPool
+
+    groups = module_suites(loaded)
+
+    def dispatch(result: unittest.TestResult) -> None:
+        if not groups:
+            return
+        with tempfile.TemporaryDirectory() as scratch, ProcessPoolExecutor(
+            max_workers=min(jobs, len(groups)), mp_context=multiprocessing.get_context("spawn"),
+            initializer=start_worker, initargs=(folder, Path(scratch).resolve()),
+        ) as pool:
+            futures = {
+                name: pool.submit(run_module, name, [case.id() for case in group])
+                for name, group in sorted(groups.items(), key=lambda pair: -len(pair[1]))
+            }
+            for name in groups:
+                future = futures[name]
+                if error := future.exception():
+                    result.errors.append((name, f"unittest worker failed: {error}"))
+                    continue
+                report = future.result()
+                result.testsRun += report.pop("testsRun")
+                for key, entries in report.items():
+                    getattr(result, key).extend(entries)
+
+    try:
+        return unittest.TextTestRunner(resultclass=CombinedResult).run(dispatch)
+    except (BrokenProcessPool, OSError) as exc:
+        print(f"unittest worker failed: {exc}", file=sys.stderr)
+        result = unittest.TestResult()
+        result.errors.append(("worker", str(exc)))
+        return result
+
+
 class _Rest:
     """Pytest plugin: keep the tests at ``wanted`` and note which of them ran and why others were skipped.
 
@@ -110,10 +200,13 @@ def run_rest(plan: Path, *, only_list: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--jobs", type=int, default=1, help="Run unittest modules in this many processes (default: 1).")
     parser.add_argument("--tests-dir", type=Path, default=ROOT / "tests")
     parser.add_argument("--list", action="store_true", help="Compare what is written with what would run, and run nothing.")
     parser.add_argument("--rest", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
     # WHY: format: `python -m unittest` puts the working folder first; this folder of scripts must not serve imports instead.
     sys.path[0] = str(Path.cwd())
     if args.rest is not None:
@@ -126,7 +219,10 @@ def main() -> int:
     broken = [case.id() for case in loaded if type(case).__name__ == "_FailedTest"]
     passed, skipped = not broken, Counter[str]()
     if not args.list:
-        result = unittest.TextTestRunner(warnings=None if sys.warnoptions else "default").run(suite)
+        if args.jobs == 1:
+            result = unittest.TextTestRunner(warnings=None if sys.warnoptions else "default").run(suite)
+        else:
+            result = run_parallel(folder, loaded, args.jobs)
         passed = result.wasSuccessful()
         skipped.update(reason for _case, reason in result.skipped)
 

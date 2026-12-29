@@ -258,7 +258,7 @@ def explorer_cache_entry_summary(cache_profile: Mapping[str, object]) -> dict[st
             format_counts[data_format] = format_counts.get(data_format, 0) + 1
     return {
         "profile_version": "thumbcache-entry-profile-v1",
-        "parser": THUMBCACHE_PARSER_VERSION,
+        "parser_version": THUMBCACHE_PARSER_VERSION,
         "header_status": str(cache_profile.get("header_status") or ""),
         "format_version": explorer_cache_candidate_int(cache_profile.get("format_version")),
         "format_version_label": str(cache_profile.get("format_version_label") or ""),

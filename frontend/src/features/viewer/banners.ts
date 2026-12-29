@@ -8,7 +8,7 @@
 
 import type { GridRow } from "../../contracts/collection";
 import { flatValue } from "../../utils/flatValue";
-import { COPY_ORIGIN, isCopyTimeField } from "../grid/columns/fileTimes";
+import { COPY_ORIGIN, fileTimeKey, isCopyTimeField } from "../grid/columns/fileTimes";
 import { isRecord, layoutFields } from "./fieldSheets";
 import { metaValueLabel } from "./views/metaLabels";
 
@@ -63,6 +63,12 @@ const STATE_READINGS: Record<string, { title: string; detail: string; tone: Bann
     tone: "warning",
     title: "비활성 청크의 레코드",
     detail: "파일 헤더가 가리키는 범위 밖의 청크에서 읽었습니다. 잔존 데이터일 수 있습니다.",
+  },
+  "chunk-activity-unknown": {
+    tone: "warning",
+    title: "활성 여부를 알 수 없는 청크의 레코드",
+    detail:
+      "파일 헤더 서명이 손상되어 이 청크가 쓰이던 것인지 확인할 수 없습니다. 원본 위치를 헥스로 확인하세요.",
   },
   "outside-chunk": {
     tone: "warning",
@@ -220,18 +226,18 @@ export function recordBanners(row: GridRow | null): RecordBanner[] {
 
   // Acquisition-copy times.
   const origin = text(fields.modified_at_origin) || text(fields.time_origin);
-  const copied = ["source_file_mtime", "modified_at", "timestamp"].find(
-    (key) => fields[`${key}_origin`] === COPY_ORIGIN,
-  );
-  const earlier = fields.source_file_mtime !== undefined && isCopyTimeField(fields, "source_file_mtime");
-  if (origin === "host-copy" || origin === COPY_ORIGIN || copied || earlier) {
+  const copied = ["source_file_mtime", "modified_at", "timestamp"].some((name) => {
+    const key = fileTimeKey(fields, name);
+    return key !== null && fields[name] !== undefined && isCopyTimeField(fields, key);
+  });
+  if (origin === "host-copy" || origin === COPY_ORIGIN || copied) {
     out.push({
       id: "acquisition-copy",
       tone: "info",
       title: "파일 시각은 취득 사본 시각",
       detail:
         "이 파일의 수정 시각은 증거를 복사한 시점일 수 있습니다(원본 파일 시스템 시각 아님). 레코드 안의 시각을 기준으로 보세요.",
-      keys: ["source_file_mtime", "modified_at_origin", "time_origin"],
+      keys: ["source_file_mtime", "modified_at_origin", "time_origin", "timestamp_source"],
     });
   }
 

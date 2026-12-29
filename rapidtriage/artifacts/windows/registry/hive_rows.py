@@ -66,6 +66,16 @@ def registry_hive_completeness(
                 "hbin_size_invalid": int(allocator_stats.get("hbin-size-invalid", 0)),
             }
         )
+    unread_hbins = int(allocator_stats.get("cell-walk-unread-hbins", 0))
+    if unread_hbins:
+        losses.append(
+            {
+                "kind": "cell-walk-break",
+                "unread_hbins": unread_hbins,
+                "first_unread_offset": int(allocator_stats["cell-walk-first-unread-offset"]),
+                "unread_bytes": int(allocator_stats["cell-walk-unread-bytes"]),
+            }
+        )
     if not root_resolved:
         losses.append(
             {
@@ -185,7 +195,9 @@ def registry_hive_coverage(completeness: Mapping[str, object], include_key_tree:
     if not include_key_tree:
         return "native-hive-inventory", 0.72 if status == "complete" else 0.5, "not-run"
     if status == "incomplete":
-        return "native-hive-partial-walk", 0.5, "partial"
+        # WHY: unread bytes of a bin hide deleted cells only; the live keys are read by their references.
+        only_cells = all(loss["kind"] == "cell-walk-break" for loss in completeness["loss_locations"])
+        return "native-hive-partial-walk", 0.5, "walked" if only_cells else "partial"
     return "native-hive-full-walk", 0.9, "walked"
 
 

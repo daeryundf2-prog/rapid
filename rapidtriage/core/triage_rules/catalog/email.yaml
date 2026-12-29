@@ -8,8 +8,6 @@ families:
   - cloud-mail
   kinds:
   - email
-  # WHY: every mail collector writes sent_at as ISO 8601 (the MAPI submit, else delivery time of Outlook items, the
-  # Date header of EML/mbox), so the whole list sorts on it; submit_time is missing outside Outlook rows.
   core_columns:
   - key: sent_at
     label: 시각

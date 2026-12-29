@@ -64,7 +64,12 @@ CASE_REPORT_EXPORTS = {
     "pdf": "rapidtriage-case-report.pdf",
     "manifest": "rapidtriage-case-report.exports.json",
 }
+# WHY: the marks of the console are in the case DB, which goes on changing; these are the source records the report was made from.
+REVIEW_RECORDS_NAME = "rapidtriage-review-records.json"
+# WHY: The report counts all verdicts while its appendix carries only the submitted ones.
+REVIEW_RECORDS_SCOPE = "제출한 항목의 기록만 담았습니다. summary의 건수는 제출하지 않은 항목까지 포함한 전체 표시 기준입니다."
 RUN_FOLDER_FILES = (
+    (REVIEW_RECORDS_NAME, "이 보고서에 제출한 항목의 검토·북마크 기록"),
     ("rapidtriage-case.db", "판정·메모 기록"),
     ("rapidtriage-case.json", "명령줄에서 만든 북마크 기록"),
     ("rapidtriage-submission-manifest.json", "제출 증거 해시 목록"),
@@ -91,6 +96,12 @@ EXPERT_LIMITS = (
 OPINION_HINT = "> {}이 확인한 내용과 의견을 적는 곳입니다."
 # WHY: names the tool itself gives an unnamed case or run; as a verdict author or case number they would mislead a reader.
 _TOOL_NAME = re.compile(r"(?:rapidtriage[- ](?:case|run)\b.*|처리 작업 .+|run-.+|local-user|web-ui)", re.IGNORECASE)
+
+
+def checked_template(value: str) -> str:
+    if value not in TEMPLATES:
+        raise ValueError(f"알 수 없는 보고서 양식입니다 ({value})")
+    return value
 
 
 def report_templates() -> list[dict[str, object]]:
@@ -120,9 +131,9 @@ def build_case_report_markdown(
     of its hash check; ``acquisitions`` are its acquisition records. ``attachments`` lists the files delivered or kept beside the report,
     ``attachments_note`` where."""
     metadata = metadata or {}
-    template = str(metadata.get("template") or DEFAULT_TEMPLATE)
+    template = checked_template(str(metadata.get("template", DEFAULT_TEMPLATE)))
     report = _CaseReport(
-        template=template if template in TEMPLATES else DEFAULT_TEMPLATE,
+        template=template,
         run_summary=run_summary,
         case_payload=case_payload,
         manifest=submission_manifest,
@@ -245,7 +256,7 @@ class _CaseReport:
         if not self.items:
             return ["보고서에 넣기로 표시한 항목이 없습니다.", "", *skipped_items(self.manifest)]
         count = mapping(self.case.get("summary")).get("bookmark_count")
-        chosen = f"표시한 {count:,}건 가운데 " if isinstance(count, int) and count > len(self.items) else ""
+        chosen = f"북마크하거나 판정을 남긴 {count:,}건 가운데 " if isinstance(count, int) and count > len(self.items) else ""
         intro = f"{chosen or '보고서에 넣기로 한 항목은 '}{len(self.items):,}건{'을 보고서에 담았습니다' if chosen else '입니다'}. {time_sentence(self.items)}".strip()
         detail = {"executive-summary": "brief", "technical-appendix": "technical"}.get(self.template, "full")
         blocks, pictures = item_blocks(self.items, number, detail=detail)
@@ -312,8 +323,8 @@ class _CaseReport:
         }.get(include_all if isinstance(include_all, bool) else None, "해시 목록에 담을 항목을 고른 기준의 기록이 없습니다.")
         identity = (
             "제출 파일의 SHA-256을 부록 4에 적었습니다. 압수 당시 해시와 같은지는 따로 대조해야 합니다."
-            if self.items
-            else "적을 증거 해시가 없어 이 문서로 동일성을 확인할 수 없습니다."
+            if any(item.hashes.get("sha256") for item in self.items)
+            else "제출 파일의 SHA-256 기록이 없어 이 문서로 동일성을 확인할 수 없습니다."
         )
         body = [
             ("동일성·무결성", identity),
@@ -330,7 +341,7 @@ def _own_name(value: object) -> str:
     return "" if _TOOL_NAME.fullmatch(text) else text
 
 
-def write_case_report_exports(markdown: str, markdown_path: Path, *, generated_by: str | None = None) -> dict[str, str]:
+def write_case_report_exports(markdown: str, markdown_path: Path, *, generated_by: str | None = None, published_path: Path | None = None) -> dict[str, str]:
     """Write markdown plus portable HTML, DOCX, PDF, and hash manifest variants.
 
     ``generated_by`` (the web server's actor) is recorded in the hash manifest."""
@@ -339,7 +350,7 @@ def write_case_report_exports(markdown: str, markdown_path: Path, *, generated_b
         written = dict(zip(("md", "html", "docx", "pdf"), staged, strict=True))
         for variant, path in written.items():
             write_case_report_variant(markdown, path, variant)
-        manifest = build_case_report_export_manifest(paths, written)
+        manifest = build_case_report_export_manifest(case_report_export_paths(published_path) if published_path else paths, written)
         if generated_by:
             manifest["generated_by"] = generated_by
         text = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"

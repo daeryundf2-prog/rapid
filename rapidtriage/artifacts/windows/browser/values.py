@@ -13,7 +13,7 @@ from ....core.stream_digest import update_digests
 from ..common import evidence_profile_folder
 from .constants import MAX_BROWSER_DEEP_FILE_HASH_BYTES
 
-CHROMIUM_TIME_PARSER_VERSION = "chromium-time-v2"
+CHROMIUM_TIME_PARSER_VERSION = "chromium-time-v3"
 SQLITE_HEADER = b"SQLite format 3\x00"
 CHROMIUM_TRANSITION_CORE = {
     0: "LINK",
@@ -162,18 +162,18 @@ def file_hashes(path: Path) -> dict[str, str]:
 
 def sqlite_table_exists(connection: sqlite3.Connection, table_name: str) -> bool:
     row = connection.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ? LIMIT 1",
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ? COLLATE NOCASE LIMIT 1",
         (table_name,),
     ).fetchone()
     return row is not None
 
 
 def sqlite_table_columns(connection: sqlite3.Connection, table_name: str) -> set[str]:
-    return {str(row[1]) for row in connection.execute(f"PRAGMA table_info({table_name})")}
+    return {str(row[1]).lower() for row in connection.execute(f"PRAGMA table_info({table_name})")}
 
 
 def column_or_null(columns: set[str], name: str) -> str:
-    if name in columns:
+    if name.lower() in columns:
         return name
     return f"NULL AS {name}"
 
@@ -189,6 +189,10 @@ def browser_int(value: object) -> int | None:
         return int(str(value).strip())
     except ValueError:
         return None
+
+
+def browser_flag(value: object) -> bool | None:
+    return {0: False, 1: True}.get(browser_int(value))
 
 
 def row_number(value: object) -> int | None:
@@ -255,10 +259,3 @@ def chromium_transition_profile(value: object) -> dict[str, object]:
 def select_columns(connection: sqlite3.Connection, table: str, wanted: Sequence[str]) -> str:
     present = sqlite_table_columns(connection, table)
     return ", ".join(column_or_null(present, name) for name in wanted)
-
-
-def first_existing(paths: Sequence[Path]) -> Path | None:
-    for path in paths:
-        if path.is_file():
-            return path
-    return None

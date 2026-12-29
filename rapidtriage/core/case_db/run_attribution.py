@@ -323,6 +323,9 @@ def unread_import_warning(connection: sqlite3.Connection, case_id: str, source_i
     """That an import (``source_id``, else any of the case) could not read some run outputs (empty: it read all)."""
     names: set[str] = set()
     for _summary, params in _import_records(connection, case_id):
+        changed = params.get("changed_evidence")
+        if changed and source_id in (None, params.get("evidence_source_id")):
+            names.add(f"스캔 후 원본 변경 {len(changed)}건 (현재 해시·본문 결합 보류)")
         unread = params.get("unread_outputs")
         if isinstance(unread, list) and source_id in (None, params.get("evidence_source_id")):
             names.update(str(name) for name in unread)

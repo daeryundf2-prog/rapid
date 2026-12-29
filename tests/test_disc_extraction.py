@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import random
 import struct
@@ -42,6 +43,26 @@ class DiscCase(unittest.TestCase):
         source.write_bytes(image)
         self.out = Path(tempfile.mkdtemp(dir=self.base))
         return e01_native.extract_e01_native(source, [source], self.out / "fs", system_dir=self.out / "_system", raw=True)
+
+    def test_old_disc_tree_is_preserved_outside_the_new_listing(self) -> None:
+        disc = IsoDisc("DISC")
+        disc.session({"photos;original": {"photo.jpg": MEMO}})
+        image, stage = self.base / "disk.iso", self.base / "stage"
+        image.write_bytes(disc.image())
+        options = {"source_state": hashlib.sha256(image.read_bytes()).hexdigest(), "tool_resolver": no_tools}
+        first = extract_raw_image_to_directory(image, stage, **options)
+        checkpoint = stage / "rapidtriage-raw-image-stage-status.json"
+        data = json.loads(checkpoint.read_text(encoding="utf-8"))
+        del data["recovered_root_manifest"]["fat_extraction"]["disc_path_version"]
+        checkpoint.write_text(json.dumps(data), encoding="utf-8")
+        (first.extract_dir / "photos;original").rename(first.extract_dir / "photos")
+        second = extract_raw_image_to_directory(image, stage, **options)
+        self.assertEqual((second.extract_dir / "photos;original/photo.jpg").read_bytes(), MEMO)
+        self.assertFalse((second.extract_dir / "photos").exists())
+        self.assertEqual((self.base / "stage-previous-1/filesystem/photos/photo.jpg").read_bytes(), MEMO)
+        self.assertIn("stage-previous-1", " ".join(second.warnings))
+        extract_raw_image_to_directory(image, stage, **options)
+        self.assertFalse((self.base / "stage-previous-2").exists())
 
     def files(self) -> dict[str, bytes]:
         tree = self.out / "fs"
@@ -86,6 +107,32 @@ class UdfTests(DiscCase):
         memo = next(row for row in self.rows() if row["source_path"] == "memo.txt")
         self.assertEqual(memo["modified"], STAMP.isoformat())
         self.assertEqual(memo["created"], (STAMP - dt.timedelta(days=1)).isoformat())
+
+    def test_udf_versions_with_same_fid_keep_distinct_copies(self) -> None:
+        disc = UdfDisc("Versions")
+        disc.session({"memo.txt": b"first"})
+        disc.rewrite_file("/memo.txt", b"later", remap=b"final")
+        disc.session({})
+        result = self.extract(disc.image())
+        rows = self.rows()
+        self.assertEqual((result["stats"]["deleted_files"], len(rows)), (3, 3))
+        self.assertEqual(rows, result["fat_extraction"]["deleted_recovery"]["files"])
+        self.assertEqual(len({row["directory_entry_offset"] for row in rows}), 1)
+        self.assertNotEqual(rows[1]["first_cluster"], rows[2]["first_cluster"])
+        self.assertEqual(rows[0]["first_cluster"], rows[1]["first_cluster"])
+        self.assertEqual(len({row["output_path"] for row in rows}), 3)
+        files = self.files()
+        self.assertEqual(set(files), {row["output_path"] for row in rows})
+        # WHY: the scan resolves symlinks in evidence paths (macOS /var -> /private/var).
+        root = (self.out / "fs").resolve()
+        candidates = run_files_scan(root, inventory_all_files=True)["candidates"]
+        scanned = {Path(item["path"]).relative_to(root).as_posix(): item for item in candidates}
+        for row, expected in zip(rows, (b"final", b"later", b"first"), strict=True):
+            path = row["output_path"]
+            self.assertEqual((row["status"], row["source_path"]), ("deleted-earlier-state", "memo.txt"))
+            self.assertEqual((row["size"], row["recovered_bytes"]), (len(expected), len(expected)))
+            self.assertEqual(files[path], expected)
+            self.assertEqual(scanned[path]["hashes"]["sha256"], hashlib.sha256(expected).hexdigest())
 
     def test_the_run_marks_them_deleted_on_the_e01_route(self) -> None:
         if not e01_native.native_e01_available():
@@ -326,6 +373,15 @@ class IsoTests(DiscCase):
             prepared, result = prepare_run_input_root(source, input_kind=None, output_dir=self.base / "run")
         self.assertEqual((prepared.root_path / "memo.txt").read_bytes(), MEMO)
         self.assertEqual(result.recovered_root_manifest["native_extraction_stats"]["deleted_files"], 1)
+
+
+class IsoNameTests(DiscCase):
+    def test_a_semicolon_in_a_name_is_kept_and_the_version_is_not(self) -> None:
+        disc = IsoDisc("NAMES")
+        files = {"예산;초안.xlsx": b"draft", "예산;확정.xlsx": b"final", "plain.txt": b"text", "폴더;2": {"안.txt": b"inner"}}
+        disc.session(files)
+        self.extract(disc.image())
+        self.assertEqual(self.files(), {"예산;초안.xlsx": b"draft", "예산;확정.xlsx": b"final", "plain.txt": b"text", "폴더;2/안.txt": b"inner"})
 
 
 if __name__ == "__main__":

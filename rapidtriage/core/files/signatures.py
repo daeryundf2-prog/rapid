@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -63,6 +64,7 @@ class SignatureScan(NamedTuple):
     read_error: bool = False
     mismatch_direction: str = ""
     unrecognized: bool = False
+    unopened: bool = False
 
 
 def signature_scan_from_head(name: str, extension: str, header: bytes, *, read_error: str = "") -> SignatureScan:
@@ -140,6 +142,11 @@ def signature_head_bytes(name: str, extension: str) -> int:
     return SHARED_SIGNATURE_SCAN_BYTES if rules["sniff"] is not None else MAX_SIGNATURE_HEADER_BYTES
 
 
+def _has_no_copy(error: OSError) -> bool:
+    """Whether the listing alone names the file: a deleted file, or one whose path is too long to write out."""
+    return isinstance(error, FileNotFoundError) or error.errno == errno.ENAMETOOLONG
+
+
 def scan_file_head(path: Path, name: str, extension: str) -> tuple[str | None, SignatureScan]:
     """Read one file head and settle both the category magic and the signature.
 
@@ -181,9 +188,8 @@ def scan_file_head(path: Path, name: str, extension: str) -> tuple[str | None, S
         # ``None``, so one failed attempt stays base's count instead of two (review P2-2).
         note_unread(path, exc)
         magic_id = probe_category_magic(path, extension) if opened and magic_window else None
-        if signature_bytes == 0:
-            return magic_id, signature_scan_from_head(name, extension, b"")
-        return magic_id, signature_scan_from_head(name, extension, b"", read_error=exc.__class__.__name__)
+        scan = signature_scan_from_head(name, extension, b"", read_error=exc.__class__.__name__ if signature_bytes else "")
+        return magic_id, scan._replace(unopened=not _has_no_copy(exc))
     return magic_id, signature_scan_from_head(name, extension, header if signature_bytes else b"")
 
 
@@ -225,6 +231,7 @@ def apply_file_signature_profile(
     skip_counts: Counter[str] = Counter()
     direction_counts: Counter[str] = Counter()
     mismatch_candidates: list[dict[str, object]] = []
+    unopened_paths: list[str] = []
 
     def scan(target: tuple[str, str, str]) -> SignatureScan | None:
         """The outcome of one ``(path, name, extension)``; ``None`` when the stage was cancelled."""
@@ -249,8 +256,11 @@ def apply_file_signature_profile(
             else:
                 header = collection_index.read_current_head(Path(path_text), head_bytes)
         except OSError as exc:
-            note_unread(path_text, exc)
-            return signature_scan_from_head(name, extension, b"", read_error=exc.__class__.__name__)
+            unread = signature_scan_from_head(name, extension, b"", read_error=exc.__class__.__name__)
+            # WHY: evidence known from a listing alone (a deleted file, a name too long to write out) has no copy to open.
+            if not _has_no_copy(exc):
+                note_unread(path_text, exc)
+            return unread._replace(unopened=not _has_no_copy(exc))
         except StageCancelled:
             return None
         return signature_scan_from_head(name, extension, header)
@@ -274,6 +284,8 @@ def apply_file_signature_profile(
             counts["checked"] += 1
         if outcome.read_error:
             counts["read_error"] += 1
+        if outcome.unopened:
+            unopened_paths.append(path_text)
         if outcome.unrecognized:
             counts["unrecognized"] += 1
         if outcome.mismatch_direction and storage_reuse(Path(path_text)) == "start":
@@ -384,6 +396,7 @@ def apply_file_signature_profile(
     return {
         "profile": {**profile_core, "profile_hash": profile_hash},
         "mismatch_candidates": mismatch_candidates[:200],
+        "unopened_paths": unopened_paths,
     }
 
 

@@ -51,6 +51,8 @@ skipped: {
 evidence_path?: string
 original_path: string
 reason: string
+error?: string
+destination_path_length?: number
 }[]
 /**
  * Run stage reuse binding a --resume run must match: evidence identity digest, input fingerprint, stage options digest

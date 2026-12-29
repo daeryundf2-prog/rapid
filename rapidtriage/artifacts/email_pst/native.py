@@ -24,10 +24,16 @@ from ...core.pst.items import Attachment, StoredItem
 from ...core.pst.mail import header_text, mail_headers
 from ...core.pst.mailbox import MAIL_KINDS, entry_name, folder_text, item_kind
 from ...core.pst.msg import MAX_ATTACHED_MSG_BYTES, MSG_SUFFIXES, MsgFile
-from ...core.pst.store import STATE_ORPHAN, STATE_UNLISTED, ItemEntry, PstStore
+from ...core.pst.store import (
+    STATE_ORPHAN,
+    STATE_PARENT_CONFLICT,
+    STATE_UNLISTED,
+    ItemEntry,
+    PstStore,
+)
 from ...core.triage_rules.email import folder_is_deleted
 from ...core.zip_members import ARCHIVED_SOURCE_SEPARATOR
-from .constants import ATTACHMENT_HASH_LIMIT, EXPORT_ITEM_LIMIT
+from .constants import ATTACHMENT_HASH_LIMIT, EXPORT_ITEM_LIMIT, PROVIDER_NAME
 from .native_calendar import EXCEPTION_CLASS, contact_card, event_fields, task_fields
 from .records import (
     attachment_counts,
@@ -37,7 +43,7 @@ from .records import (
     contact_record,
     message_records,
 )
-from .values import iso, sha256_text
+from .values import conversation_fields, iso, sha256_text, thread_index_fields
 
 MAX_ATTACHMENTS = 200
 MAX_ENCLOSURE_DEPTH = 8
@@ -69,7 +75,7 @@ class ItemRows:
             "deleted_state": deleted_state,
         }
         if kind == "appointment":
-            records = self._event_records(item, folder)
+            records = self._event_records(item, folder, deleted_state)
         elif kind in ("contact", "distribution-list"):
             attachments, nested = self._attachments(item)
             message = {"subject": item.subject, "folder": folder, "deleted_state": deleted_state}
@@ -108,12 +114,12 @@ class ItemRows:
         self.counts["attachments"] += len(records) - 1
         return records
 
-    def _event_records(self, item: StoredItem, folder: str) -> list[ArtifactRecord]:
+    def _event_records(self, item: StoredItem, folder: str, deleted_state: str) -> list[ArtifactRecord]:
         attachments, nested = self._attachments(item)
         event = event_fields(item)
         event["attachments"] = [found["filename"] for found in attachments]
         records = [calendar_record(event, base=self._base, folder=folder)]
-        about = {"subject": event["summary"], "folder": folder, "message_date": event["dtstart"]}
+        about = {"subject": event["summary"], "folder": folder, "date": event["dtstart"], "deleted_state": deleted_state}
         for found in (*attachments, *nested):
             if str(found.get("embedded_class") or "").startswith(EXCEPTION_CLASS):
                 continue
@@ -218,7 +224,7 @@ class NativeMailbox(ItemRows):
         with collection_index.open_content(self.path) as stream:
             size = stream.seek(0, 2)
             self.store = store = PstStore(stream, size)
-            for entry in store.entries():
+            for entry in store.entries(with_rows=True):
                 if self.counts["items"] >= EXPORT_ITEM_LIMIT:
                     self.counts["truncated"] = 1
                     return
@@ -238,7 +244,18 @@ class NativeMailbox(ItemRows):
             except PstError as exc:
                 self.counts["errors"] += 1
                 store.problems.note(ITEM_UNREADABLE, f"{name}: {exc}")
-                return
+                row = entry.row
+                if row is None:
+                    return
+                records = [ArtifactRecord(
+                    provider=PROVIDER_NAME, artifact_type="outlook-contents-table-entry",
+                    path=str(self.path), supported=True, details={
+                        **self._base, "folder": folder, "deleted_state": deleted,
+                        "message_class": row.text(pst_items.PR_MESSAGE_CLASS), "subject": row.text(pst_items.PR_SUBJECT),
+                        "delivery_time": time_text(row.filetime(pst_items.PR_DELIVERY_TIME)),
+                        "read_error": str(exc), "evidence_basis": "folder-contents-table-only",
+                    },
+                )]
         located = f"{self._base['source_path']}{ARCHIVED_SOURCE_SEPARATOR}{name}"
         citation: dict[str, object] = {
             "container_path": self._base["source_path"],
@@ -248,8 +265,14 @@ class NativeMailbox(ItemRows):
         }
         if notes:
             citation["read_problems"] = list(notes)
+        if entry.folder.hierarchy_name:
+            citation["folder_name_source"] = "parent-hierarchy-table"
         if entry.state == STATE_UNLISTED:
             citation["folder_table_damaged"] = True
+        if entry.state == STATE_PARENT_CONFLICT:
+            citation["folder_parent_conflict"] = {
+                "listed_in_node_id": f"0x{entry.listed_in:X}", "index_parent_node_id": f"0x{entry.index_parent:X}",
+            }
         for record in records:
             record.details.update(citation)
             yield replace(record, path=located)
@@ -312,7 +335,8 @@ def message_fields(item: StoredItem, attachments: list[dict[str, object]]) -> di
         "submit_time": iso(submitted) if submitted else "",
         "delivery_time": iso(delivered) if delivered else "",
         "read_state": ("읽음" if flags & _FLAG_READ else "읽지 않음") if pst_items.PR_MESSAGE_FLAGS in values else "",
-        "thread_id": values.binary(pst_items.PR_CONVERSATION_INDEX).hex()[:200] or header_text(mail.parsed, "Thread-Index"),
+        **(conversation_fields(index) if (index := values.binary(pst_items.PR_CONVERSATION_INDEX))
+           else thread_index_fields(header_text(mail.parsed, "Thread-Index"))),
         "conversation_topic": values.text(pst_items.PR_CONVERSATION_TOPIC),
         "message_id": mail.message_id,
         "in_reply_to": mail.in_reply_to,

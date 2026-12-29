@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { announce } from "../../a11y";
-import { toZonedInput, zonedInputToBound } from "../../utils/time";
+import { dayBounds, toZonedInput, zonedInputToBound } from "../../utils/time";
 
 const WALL_TIME = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(:[0-5]\d(?:\.\d{1,9})?)?$/;
 const INVALID_WALL_TIME = "표시 시간대에서 유효한 날짜와 시각을 입력하세요 (YYYY-MM-DD HH:mm).";
@@ -22,6 +22,8 @@ interface FilterDateTimeProps {
   timezone: string;
   onChange: (bound: string | undefined) => void;
   onValidityChange?: (valid: boolean) => void;
+  /** WHY: at the end of a range a date typed alone means its last minute, or the evidence of that day would be left out. */
+  end?: boolean;
   min?: string;
   max?: string;
   "data-testid"?: string;
@@ -53,6 +55,15 @@ export function FilterDateTime(props: FilterDateTimeProps) {
     setDraft(valid ? null : { value, timezone, text: next });
     setShowError(false);
     if (valid) onChange(bound);
+  }
+
+  /** WHY: a date is also the first half of a date and time, so it selects evidence only once the examiner leaves the field; its zone stands above. */
+  function finish() {
+    const day = invalidDraft ? dayBounds(invalidDraft.text.trim(), timezone) : null;
+    if (day) {
+      setDraft(null);
+      onChange(props.end ? day.to : day.from);
+    } else setShowError(true);
   }
 
   function switchMode() {
@@ -94,9 +105,9 @@ export function FilterDateTime(props: FilterDateTimeProps) {
         min={calendar ? toZonedInput(props.min, timezone) || undefined : undefined}
         max={calendar ? toZonedInput(props.max, timezone) || undefined : undefined}
         onChange={(event) => edit(event.target.value)}
-        onBlur={() => setShowError(true)}
+        onBlur={finish}
         onKeyDown={(event) => {
-          if (event.key === "Enter") setShowError(true);
+          if (event.key === "Enter") finish();
         }}
       />
       <button

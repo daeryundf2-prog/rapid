@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import math
 import re
 
 from ..query import QueryError, Value
@@ -74,10 +73,13 @@ def parse_size(text: str, position: int) -> int:
     match = SIZE_RE.match(text.strip())
     if match is None:
         raise QueryError("크기는 100KB·5MB 같은 형식이어야 합니다", position)
-    value = float(match.group(1)) * SIZE_UNITS[(match.group(2) or "").lower()]
-    if not math.isfinite(value) or value > 2**62:
+    # WHY: a float can round an exact byte count to the adjacent file's size.
+    whole, _, fraction = match.group(1).partition(".")
+    scale = 10 ** len(fraction)
+    value = int(whole + fraction) * SIZE_UNITS[(match.group(2) or "").lower()]
+    if value > 2**62 * scale:
         raise QueryError("크기가 너무 큽니다", position)
-    return int(value)
+    return value // scale
 
 
 def resolve_time(text: str, position: int, *, end: bool, tz: Zone, ref_ms: int | None) -> int | None:
@@ -118,6 +120,10 @@ def resolve_time(text: str, position: int, *, end: bool, tz: Zone, ref_ms: int |
         start_ms = epoch_ms(moment)
     except (ValueError, OverflowError) as exc:
         raise QueryError(f"없거나 다룰 수 없는 날짜·시각입니다: {value}", position) from exc
+    # WHY: ZoneInfo accepts skipped and repeated wall times. Neither identifies one UTC instant, while a date
+    # alone still denotes the whole local day.
+    if parts["h"] and moment.utcoffset() != moment.replace(fold=1).utcoffset():
+        raise QueryError(f"시간대 전환으로 없거나 두 번 나타나는 시각입니다. UTC 오프셋을 함께 입력하세요 ({value})", position)
     if not end or parts["f"]:
         return start_ms
     try:
@@ -135,3 +141,11 @@ def resolve_time(text: str, position: int, *, end: bool, tz: Zone, ref_ms: int |
         return epoch_ms(moment + step) - 1
     except (ValueError, OverflowError):
         return TS_LAST_MS  # the end of year 9999: one step later is past datetime's range
+
+
+def splits_millisecond(bound: str | None, *, end: bool) -> bool:
+    """Whether ``bound`` lies inside a millisecond, so the index (whole milliseconds) cannot place a record beside it.
+
+    ``.1450000`` starts one and ``.9999999`` ends one: the end bound is inclusive to its precision."""
+    finer = re.search(r"\.\d{3}(\d+)", bound or "")
+    return finer is not None and bool(finer[1].strip("9" if end else "0"))

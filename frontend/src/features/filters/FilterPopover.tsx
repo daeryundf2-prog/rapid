@@ -23,7 +23,7 @@ import {
 import { FilterDateTime } from "./FilterDateTime";
 import { timeRangeText } from "./filterModel";
 import { emitFilterApplied, useFilterStore } from "./filterStore";
-import { orderedRange } from "./rowConditions";
+import { boundUnitMs, orderedRange, serverUpperBound } from "./rowConditions";
 import { typeOptionsFor } from "./typeLabels";
 
 export const STATUS_ORDER: ReviewStatus[] = ["relevant", "needs-review", "excluded", "include-in-report"];
@@ -46,6 +46,7 @@ export function FilterPopoverBody({ tagListId }: { tagListId: string }) {
   const [typeQuery, setTypeQuery] = useState("");
   const { timezone } = useTimezone();
   const { reversed } = orderedRange(filters.from, filters.to);
+  const end = filters.to && boundUnitMs(filters.to) > 60_000 ? serverUpperBound(filters.to) : filters.to;
   useEffect(() => {
     if (reversed) announce(REVERSED_RANGE_MESSAGE);
   }, [reversed]);
@@ -67,14 +68,15 @@ export function FilterPopoverBody({ tagListId }: { tagListId: string }) {
             label="시작 시각"
             value={filters.from}
             timezone={timezone}
-            max={filters.to}
+            max={end}
             onChange={(from) => patch({ from })}
           />
           <FilterDateTime
             caption="종료"
             data-testid="filter-popover-body.input.patch-2"
             label="종료 시각"
-            value={filters.to}
+            end
+            value={end}
             timezone={timezone}
             min={filters.from}
             onChange={(to) => patch({ to })}

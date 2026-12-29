@@ -184,6 +184,22 @@ describe("clock conditions", () => {
 });
 
 describe("partition and server params", () => {
+  it.each(["files", "artifacts"] as const)("keeps the last minute and second of saved %s ranges", (id) => {
+    const restored = (from: string, to: string) =>
+      applyFiltersToQuery(
+        { ref: { id }, offset: 0, limit: 20 },
+        filtersFromRoute(parseHash(`#/case/A/explore/${id}?from=${from}&to=${to}`)),
+      ).rowConditions;
+    const day = "2025-05-26";
+    expect(restored(day, day)?.to).toBe("2025-05-26T23:59Z");
+    expect(timeRangeText(day, day, "utc")).toBe("2025-05-26 00:00 ~ 23:59 UTC");
+    expect(restored(`${day}T00:00:05Z`, `${day}T00:00Z`)).toEqual({
+      from: `${day}T00:00:05.000Z`,
+      to: `${day}T00:00Z`,
+    });
+    expect(restored(`${day}T00:00:05.9Z`, `${day}T00:00:05Z`)?.to).toBe(`${day}T00:00:05Z`);
+    expect(restored(`${day}T00:01Z`, `${day}T00:00Z`)?.to).toBe(`${day}T00:01Z`);
+  });
   const conditions = f({
     from: "2025-05-26T00:00",
     weekdays: ["sat"],
@@ -446,21 +462,17 @@ describe("condition panel sections", () => {
 
   it("prefills the incident time from the 특이사항 analysis and applies ± n hours", () => {
     useAppStore.getState().patchRoute({ runId: "run-1", collection: "artifacts" });
-    useAnalysisStore.getState().setSnapshot(
-      "run-1",
-      [
-        {
-          analysis_id: "a",
-          kind: "triage-flags",
-          status: "completed",
-          options: { incident_start: "2025-05-30T03:00:00Z" },
-          created_at: "2026-01-01T00:00:00Z",
-          progress: {} as never,
-          row_count: 0,
-        },
-      ],
-      true,
-    );
+    useAnalysisStore.getState().setSnapshot("run-1", [
+      {
+        analysis_id: "a",
+        kind: "triage-flags",
+        status: "completed",
+        options: { incident_start: "2025-05-30T03:00:00Z" },
+        created_at: "2026-01-01T00:00:00Z",
+        progress: {} as never,
+        row_count: 0,
+      },
+    ]);
     render(<IncidentRange />);
     fireEvent.change(screen.getByRole("combobox", { name: "앞뒤 시간" }), { target: { value: "1" } });
     fireEvent.click(screen.getByRole("button", { name: /사건 시각 ±1시간 적용/ }));
@@ -468,4 +480,48 @@ describe("condition panel sections", () => {
     expect(Date.parse(to as string) - Date.parse(from as string)).toBe(2 * 3_600_000);
     expect(new Date(Date.parse(from as string)).toISOString()).toBe("2025-05-30T02:00:00.000Z");
   });
+});
+
+it("keeps exact record filters when saving and reading a condition set", () => {
+  const fields = { browser: ["ie-edge-legacy", "Firefox"], service: ["Slack"] };
+  saveCondition("기록 필드", { ...EMPTY_FILTERS, fields });
+  expect(savedConditions()[0]?.filters.fields).toEqual(fields);
+  expect(normalizeFilters({ fields: { browser: [false, "Edge"], unknown: ["x"] } }).fields).toEqual({
+    browser: ["Edge"],
+  });
+});
+
+it("retains distinct legacy paths and scopes when their short labels collide", () => {
+  const prefix = `C:/${"긴 폴더/".repeat(20)}`;
+  const legacy = (suffix: string, columnScope = "files") => ({
+    name: "",
+    columnScope,
+    filters: { columns: [{ col: "path", op: ":", value: prefix + suffix }] },
+  });
+  localStorage.setItem(
+    "rapidtriage.v2.conditions.saved",
+    JSON.stringify([legacy("수신"), legacy("발신"), legacy("수신"), legacy("수신", "docs")]),
+  );
+  const saved = savedConditions();
+  expect(new Set(saved.map((s) => s.name)).size).toBe(3);
+  saveCondition("추가", f({ path: "/other" }));
+  expect(savedConditions().slice(1)).toEqual(saved);
+});
+
+it("keeps literal commas distinct from list boundaries in saved filters", () => {
+  saveCondition("one", f({ tags: ["서울,부산"] }));
+  saveCondition("two", f({ tags: ["서울", "부산"] }));
+  expect(savedConditions().map((s) => s.filters.tags)).toEqual([["서울", "부산"], ["서울,부산"]]);
+  expect(filtersEqual(f({ fields: { service: ["a,b"] } }), f({ fields: { service: ["a", "b"] } }))).toBe(
+    false,
+  );
+});
+
+it("recovers column-only sets written with an empty legacy name", () => {
+  const columns = [{ col: "path", op: ":", value: "logs" }];
+  localStorage.setItem(
+    "rapidtriage.v2.conditions.saved",
+    JSON.stringify([{ name: "", filters: { columns } }]),
+  );
+  expect(savedConditions()[0]).toMatchObject({ name: expect.stringContaining("logs"), filters: { columns } });
 });

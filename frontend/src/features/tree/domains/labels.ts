@@ -34,13 +34,19 @@ export const DESKTOP_MESSENGER_TYPE_LABELS: Readonly<Record<string, string>> = {
   "chat-app-inventory": "메신저 앱 목록",
   "chat-contact": "메신저 연락처",
   "chat-parse-error": "메신저 처리 오류",
+  "chat-unlinked-row": "연결되지 않은 메신저 행",
   "chat-attachment": "메신저 첨부",
 };
 /**
  * Evidence types of the group node: 앱 목록 (per-app inventory, r2 console fix m4) and 처리 오류
  * are detail children, never in the total.
  */
-export const DESKTOP_MESSENGER_EVIDENCE_TYPES = ["chat-message", "chat-contact", "chat-attachment"];
+export const DESKTOP_MESSENGER_EVIDENCE_TYPES = [
+  "chat-message",
+  "chat-unlinked-row",
+  "chat-contact",
+  "chat-attachment",
+];
 
 /** KakaoTalk (Windows) row types (kakaotalk_windows.py / kakaotalk_messages.py) → Korean. */
 export const KAKAOTALK_WINDOWS_TYPE_LABELS: Readonly<Record<string, string>> = {
@@ -60,10 +66,17 @@ export const EMAIL_TYPE_LABELS: Readonly<Record<string, string>> = {
   "email-attachment": "메일 첨부",
   contact: "메일 연락처(Outlook)",
   "calendar-event": "일정(Outlook·ICS)",
+  "outlook-contents-table-entry": "폴더 목록에만 남은 항목(PST/OST)",
   "email-mailbox": "메일함 문자열(PST/OST)",
   "email-container-inventory": "메일 컨테이너(PST/OST)",
 };
-export const EMAIL_EVIDENCE_TYPES = ["email-message", "email-attachment", "contact", "calendar-event"];
+export const EMAIL_EVIDENCE_TYPES = [
+  "email-message",
+  "email-attachment",
+  "contact",
+  "calendar-event",
+  "outlook-contents-table-entry",
+];
 
 // --- R5 L1: communication and media apps ------------------------------------------------------
 /** Desktop mail clients (artifacts/email_clients.py: Thunderbird, Windows Mail, Windows Live Mail) → Korean. */

@@ -79,6 +79,10 @@ def browser_row_record(
     )
 
 
+class DownloadChainError(sqlite3.DatabaseError):
+    pass
+
+
 class DownloadsUnreadableError(sqlite3.DatabaseError):
     """The downloads of a history database could not be read; its visits could."""
 
@@ -96,6 +100,8 @@ def readable_downloads(read: Callable[[], list[dict[str, object]]], errors: list
 
 
 def sqlite_failure_reason(error: Exception) -> str:
+    if isinstance(error, DownloadChainError):
+        return "다운로드 URL 경로 표(downloads_url_chains) 판독 실패"
     if isinstance(error, DownloadsUnreadableError):
         return "방문 기록은 읽었으나 다운로드 기록은 읽지 못함"
     if isinstance(error, JSON_READ_ERRORS):

@@ -58,6 +58,28 @@ class CollectIOErrorTests(unittest.TestCase):
         self.assertEqual(list(self.index.glob_entries()), [])
         self.assertEqual(list(collect.document_walk(self.root)), [])
 
+    def test_folder_past_the_path_limit_is_one_unread_folder(self):
+        deep = self.root / "deep"
+        deep.mkdir()
+        (deep / "far.txt").write_bytes(b"test")
+        (self.root / "near.txt").write_bytes(b"test")
+        list_dir = collect._list_dir
+
+        def too_long(path):
+            entries, error = list_dir(path)
+            return ([], errno.ENAMETOOLONG) if path == deep else (entries, error)
+
+        with patch.object(collect.index, "_list_dir", too_long):
+            self.build()
+        exclusions = {}
+        rows, scanned = files.scan_file_candidates(
+            self.root, categories=files.ALL_FILE_CATEGORIES, name_contains=(), path_contains=(),
+            extensions=(), modified_after=None, modified_before=None, limit=0, exclusions=exclusions,
+        )
+        self.assertEqual([row.name for row in rows], ["near.txt"])
+        self.assertEqual(scanned, 1)
+        self.assertEqual(exclusions["reasons"]["directory-unreadable"], 1)
+
     def make_files(self):
         payloads = {}
         for number in range(4):

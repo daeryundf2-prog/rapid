@@ -92,7 +92,7 @@ class RapidTriageMacOsArtifactsTests(unittest.TestCase):
                 for row in MacOsSystemArtifactsProvider().collect(root)
                 if row.artifact_type == "macos-launch-agent"
             ]
-        self.assertEqual(rows, [("a-truncated", "inventory"), ("org.example.valid", "parsed")])
+        self.assertEqual(rows, [("a-truncated", "unreadable"), ("org.example.valid", "parsed")])
 
     def test_safari_history_uses_latest_visit_title_when_items_have_no_title(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

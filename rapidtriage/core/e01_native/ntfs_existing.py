@@ -48,7 +48,12 @@ from .ntfs_volume_facts import (
     _Attribute,
     _restorable_times,
 )
-from .output_names import _safe_component
+from .output_names import (
+    _OUTPUT_NAME_ATTEMPTS,
+    OUTPUT_NAME_COLLISION_REPORT_LIMIT,
+    _safe_component,
+    _tagged_name,
+)
 
 USN_STREAM_NAME = "$J"
 USN_OUTPUT_PATH = f"$Extend/{USN_JOURNAL_NAME}/{USN_STREAM_NAME}"
@@ -77,12 +82,17 @@ def _used_names(names: list[_Name]) -> list[_Name]:
 class _ExistingFiles:
     """Writes a row for each name of each record in use."""
 
-    def __init__(self, write: Callable[[Mapping[str, object]], object], collisions: Sequence[Mapping[str, object]]) -> None:
+    def __init__(
+        self, write: Callable[[Mapping[str, object]], object], collisions: Sequence[Mapping[str, object]], extract_dir: Path,
+        renamed: dict[tuple[int, str], str] | None = None,
+    ) -> None:
         self.files: DeletedFiles
         self._write = write
-        self._renamed = {
+        self.renamed = renamed if renamed is not None else {
             (row["mft_segment"], row["source_path"]): str(row["output_path"]) for row in collisions if row["status"] == "renamed"
         }
+        # WHY: NTFS evidence paths are recorded in full only by newer readers. A literal tagged filename is not proof of a rename.
+        self._probe_root = extract_dir if renamed is None and len(collisions) >= OUTPUT_NAME_COLLISION_REPORT_LIMIT else None
         self._places: dict[tuple[int, int], _Place | None] = {}
         self.counts: Counter[str] = Counter()
         self.journal: int | None = None
@@ -159,7 +169,24 @@ class _ExistingFiles:
             source, output = name, _safe_component(name)
         else:
             source, output = f"{place.source}/{name}", f"{place.output}/{_safe_component(name)}"
-        return _Place(source, self._renamed.get((number, source), output) if self._renamed else output)
+        renamed = self.renamed.get((number, source)) if self.renamed else None
+        if renamed is None and self._probe_root is not None:
+            renamed = _tagged_on_disk(self._probe_root, place, number, _safe_component(name))
+        return _Place(source, renamed or output)
+
+
+def _tagged_on_disk(root: Path, place: _Place, number: int, base: str) -> str | None:
+    """The tagged output name the extraction gave record ``number`` in ``place``, ``None`` when it has none."""
+    # WHY: the extraction takes the first free tagged name (~mft<n>, ~mft<n>-2, ... output_names); every earlier one was
+    # taken, so the record's evidence copy is the last existing name of that run of names on disk.
+    found: str | None = None
+    for attempt in range(1, _OUTPUT_NAME_ATTEMPTS):
+        tagged = _tagged_name(base, number, attempt)
+        candidate = f"{place.output}/{tagged}" if place.source else tagged
+        if not os.path.lexists(extended_length_path(root / candidate)):
+            break
+        found = candidate
+    return found
 
 
 def write_ntfs_file_logs(
@@ -169,6 +196,8 @@ def write_ntfs_file_logs(
     collisions: Sequence[Mapping[str, object]],
     *,
     include_deleted: bool,
+    indexed_deleted: dict[int, list[str]] | None = None,
+    renamed: dict[tuple[int, str], str] | None = None,
 ) -> tuple[dict[str, object], dict[str, object], int | None]:
     """Log what exists and what is deleted on the volume next to ``extract_dir``.
 
@@ -176,10 +205,10 @@ def write_ntfs_file_logs(
     extraction had to change."""
     stage = extract_dir.parent
     with mft_path.open("rb") as mft, open_file_log(existing_log_path(stage), EXISTING_FILE_LOG_VERSION, SOURCE_MFT) as write:
-        existing = _ExistingFiles(write, collisions)
+        existing = _ExistingFiles(write, collisions, extract_dir, renamed)
         existing.files = files = DeletedFiles(volume, mft, extract_dir, existing.add)
         if include_deleted:
-            write_deleted_log(stage, SOURCE_MFT, files.rows())
+            write_deleted_log(stage, SOURCE_MFT, files.rows(indexed_deleted, existing.renamed))
         else:
             deque(files.rows(), maxlen=0)
     deleted: dict[str, object] = {"profile_version": "ntfs-deleted-files-v1", "counts": dict(files.counts)}

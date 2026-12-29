@@ -11,7 +11,7 @@ from ....core.files.recorded_times import file_modified
 from ....core.unread_evidence import note_zeroed_start
 from ..._shared import changed_source_record, read_prefix, sha256_text
 from .app_run import PARSER, AppRun
-from .classify import Candidate, clean_message_text
+from .classify import Candidate
 from .files import SQLITE_HEADER, _signature, _walk_files
 from .zoom import _zoom_folder_start, parse_zoom_chat_log
 
@@ -132,7 +132,7 @@ def read_zoom_chat_logs(run: AppRun, directory: Path) -> None:
         if path.name.lower() in ("meeting_saved_chat.txt", "chat.txt")
     ][: run.limits.max_store_files]
     for path in logs:
-        data = run.read_bounded(path)
+        data = run.read_bounded(path, "text-log")
         if data is None:
             continue
         text = data.decode("utf-8-sig", errors="replace")
@@ -149,7 +149,9 @@ def read_zoom_chat_logs(run: AppRun, directory: Path) -> None:
                 local_time = f"{day.isoformat()}T{message['time']}"
             else:
                 local_time = str(message["time"])
-            body, _fmt, truncated = clean_message_text(message["text"], run.limits.max_text_chars)
+            plain = str(message["text"])
+            body = plain[: run.limits.max_text_chars]
+            truncated = len(plain) > len(body)
             sender = message["sender"]
             candidate = Candidate(
                 "chat-message",
@@ -178,5 +180,5 @@ def read_zoom_chat_logs(run: AppRun, directory: Path) -> None:
                     "deleted_state": "live",
                 },
             )
-            run.emit(candidate, path, "text", recovery_method="text-log", offset=message["offset"], extra={"source_line": message["line"]})
+            run.emit(candidate, path, "text", recovery_method="text-log", offset=message["offset"] + (3 if data.startswith(b"\xef\xbb\xbf") else 0), extra={"source_line": message["line"]})
         run.stores.append({"path": str(path), "kind": "zoom-chat-log", "status": "read"})

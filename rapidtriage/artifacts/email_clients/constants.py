@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 PARSER = "email-clients"
-PARSER_VERSION = "email-clients-v4"
+PARSER_VERSION = "email-clients-v6"
 SQLITE_HEADER = b"SQLite format 3\x00"
 ESE_SIGNATURE = bytes.fromhex("efcdab89")
 
@@ -13,6 +13,7 @@ MAX_WALK_FILES = 100_000
 MAX_MBOX_READ_BYTES = 512 * 1024 * 1024
 MAX_PROFILE_MBOX_BYTES = 2 * 1024 * 1024 * 1024
 MAX_MESSAGE_BYTES = 32 * 1024 * 1024
+MBOX_LINE_READ_BYTES = 64 * 1024
 MAX_MESSAGES_PER_ROOT = 50_000
 MAX_EML_BYTES = 64 * 1024 * 1024
 MAX_SQLITE_BYTES = 1024 * 1024 * 1024

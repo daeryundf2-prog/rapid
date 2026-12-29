@@ -223,7 +223,7 @@ class ReviewMarkSubmissionTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         payload = response.json()
         markdown = payload["markdown"]
-        self.assertIn("| 검토 항목 수 | 10건 |", markdown)
+        self.assertIn("| 표시한 항목 수(북마크·판정·보고서 포함) | 10건 |", markdown)
         self.assertIn("| 보고서 포함 항목 수 | 10건 |", markdown)
         self.assertIn("| 해시 산출 항목 수 | 10건 |", markdown)
         html = Path(payload["exports"]["html"]).read_text(encoding="utf-8")

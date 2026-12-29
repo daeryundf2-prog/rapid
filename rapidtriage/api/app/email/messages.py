@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import email
 import hashlib
+import io
 import re
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -11,6 +12,7 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import urlparse
 
+from ....artifacts._mbox import MboxReader
 from ....artifacts.email import (
     attachment_payloads,
     email_date_to_utc,
@@ -18,8 +20,9 @@ from ....artifacts.email import (
     message_body_parts,
     unknown_body_charsets,
 )
+from ....artifacts.email.message_parts import attachment_limit_fields
 from ....core.docs import redact_document_text
-from ....core.mail_decoding import MAIL_POLICY, parse_mail_date, part_text
+from ....core.mail_decoding import parse_mail, parse_mail_date, part_text
 from ..constants import (
     EMAIL_ATTACHMENT_EXPORT_MAX_BYTES,
     EMAIL_BODY_PREVIEW_CHARS,
@@ -29,13 +32,23 @@ from ..constants import (
 )
 from .enclosed import enclosed_files, part_attachment
 
+TRUNCATED_HASH_BASIS = "truncated-preview"
+
 
 class EmailSource(NamedTuple):
-    """A parsed message with the exact bytes it was parsed from and their offset in the source file."""
+    """A parsed message with the exact bytes it was parsed from and their offset in the source file.
+
+    ``truncated``: ``raw`` stops before the end of the message (a read limit cut it)."""
 
     message: email.message.EmailMessage
     raw: bytes
     raw_offset: int
+    truncated: bool = False
+
+
+def attachment_cut(source: EmailSource, part: email.message.EmailMessage, provenance: Mapping[str, object]) -> bool:
+    """A bounded read cuts a single-file message or a MIME part that never reached its delimiter."""
+    return source.truncated and (part is source.message or bool(provenance.get("incomplete")))
 
 
 def read_bounded_email_bytes(source_path: Path, *, max_bytes: int | None = None) -> tuple[bytes, dict[str, object]]:
@@ -57,28 +70,21 @@ def read_bounded_email_bytes(source_path: Path, *, max_bytes: int | None = None)
 
 def parse_mbox_messages_with_diagnostics(source_path: Path) -> tuple[list[EmailSource], dict[str, object]]:
     raw, diagnostics = read_bounded_email_bytes(source_path)
-    separators = list(re.finditer(rb"(?m)^From .*$", raw))
-    starts = [0] + [match.end() for match in separators]
-    ends = [match.start() for match in separators] + [len(raw)]
     messages: list[EmailSource] = []
     message_size_truncated_count = 0
-    for start, end in zip(starts, ends):
-        chunk = raw[start:end]
-        if not chunk.strip():
-            continue
-        parse_chunk = chunk.lstrip(b"\r\n")
-        chunk_offset = start + len(chunk) - len(parse_chunk)
-        if len(parse_chunk) > EMAIL_PREVIEW_MESSAGE_MAX_BYTES:
-            parse_chunk = parse_chunk[:EMAIL_PREVIEW_MESSAGE_MAX_BYTES]
+    reader = MboxReader(io.BytesIO(raw), message_limit=EMAIL_PREVIEW_MESSAGE_LIMIT, max_bytes=EMAIL_PREVIEW_MESSAGE_MAX_BYTES)
+    for record in reader:
+        # WHY: read_bounded_email_bytes stops at EMAIL_PREVIEW_MAX_BYTES, so the last message of a longer file is cut.
+        cut = record.truncated or (bool(diagnostics["source_truncated"]) and record.offset + record.size == len(raw))
+        if record.truncated:
             message_size_truncated_count += 1
-        messages.append(EmailSource(email.message_from_bytes(parse_chunk, policy=MAIL_POLICY), parse_chunk, chunk_offset))
-        if len(messages) >= EMAIL_PREVIEW_MESSAGE_LIMIT:
-            break
+        message, start = parse_mail(record.raw)
+        messages.append(EmailSource(message, record.raw[start:], record.offset + start, cut))
     diagnostics.update(
         {
             "parse_mode": "bounded-mbox",
             "message_limit": EMAIL_PREVIEW_MESSAGE_LIMIT,
-            "message_limit_reached": len(messages) >= EMAIL_PREVIEW_MESSAGE_LIMIT,
+            "message_limit_reached": reader.total > reader.read,
             "max_message_bytes": EMAIL_PREVIEW_MESSAGE_MAX_BYTES,
             "message_size_truncated_count": message_size_truncated_count,
             "parsed_message_count": len(messages),
@@ -105,7 +111,9 @@ def read_email_messages_with_diagnostics(source_path: Path, suffix: str) -> tupl
                 "parsed_message_count": 1,
             }
         )
-        return [EmailSource(email.message_from_bytes(parse_raw, policy=MAIL_POLICY), parse_raw, 0)], diagnostics
+        truncated = bool(diagnostics.get("source_truncated")) or message_truncated
+        message, start = parse_mail(parse_raw)
+        return [EmailSource(message, parse_raw[start:], start, truncated)], diagnostics
     return parse_mbox_messages_with_diagnostics(source_path)
 
 
@@ -154,6 +162,8 @@ def body_share_links(body: str) -> list[dict[str, str]]:
 def summarize_email_message(source: EmailSource, index: int, *, source_path: Path) -> dict[str, object]:
     """Attachments are numbered exactly like the collector row (``attachment_payloads``), so attachment
     ``index`` k here, in the collector row and in the source-email-attachment export are the same bytes.
+    The attachment the read limit cut short (:func:`attachment_cut`) is ``truncated``: it has no size or
+    hash here, as hash_basis ``truncated-preview`` says; the attachment export reads it whole.
     Subject and body are masked as the file's text is (:func:`~rapidtriage.core.docs.redact_document_text`),
     before the body preview is cut."""
     message = source.message
@@ -161,8 +171,9 @@ def summarize_email_message(source: EmailSource, index: int, *, source_path: Pat
     for attachment_index, (part, payload, provenance) in enumerate(
         attachment_payloads(message, raw=source.raw, raw_offset=source.raw_offset), start=1
     ):
+        cut = attachment_cut(source, part, provenance)
         enclosed = enclosed_files(
-            part_attachment(part.get_filename() or "", part.get_content_type(), payload),
+            part_attachment(part, payload),
             attachment_index,
             message_limit=EMAIL_PREVIEW_MESSAGE_MAX_BYTES,
         )
@@ -173,11 +184,11 @@ def summarize_email_message(source: EmailSource, index: int, *, source_path: Pat
                 "filename": part.get_filename() or "",
                 "content_type": part.get_content_type(),
                 "content_id": str(part.get("content-id") or ""),
-                "size": len(payload),
-                "sha256": hashlib.sha256(payload).hexdigest() if payload else "",
+                "size": None if cut else len(payload),
+                "sha256": hashlib.sha256(payload).hexdigest() if payload and not cut else "",
                 **provenance,
-                "exportable": len(payload) <= EMAIL_ATTACHMENT_EXPORT_MAX_BYTES,
-                "export_limit": EMAIL_ATTACHMENT_EXPORT_MAX_BYTES,
+                **({"hash_basis": TRUNCATED_HASH_BASIS, "truncated": True} if cut else {}),
+                "exportable": not cut and len(payload) <= EMAIL_ATTACHMENT_EXPORT_MAX_BYTES,
             }
         )
     body_parts = []
@@ -205,8 +216,9 @@ def summarize_email_message(source: EmailSource, index: int, *, source_path: Pat
         "message_id": str(message.get("message-id") or ""),
         "in_reply_to": str(message.get("in-reply-to") or ""),
         "references": str(message.get("references") or ""),
-        "attachments": attachments[:20],
+        "attachments": attachments,
         "attachment_count": len(attachments),
+        **attachment_limit_fields(message, attachments),
         "body_preview": body[:EMAIL_BODY_PREVIEW_CHARS],
         "body_truncated": len(body) > EMAIL_BODY_PREVIEW_CHARS,
         **unknown_body_charsets(message),

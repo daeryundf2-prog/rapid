@@ -17,6 +17,7 @@ from ..browser_analytics import (
 )
 from .row_records import BrowserRowContext, browser_row_record
 from .values import (
+    browser_flag,
     browser_int,
     column_or_null,
     sqlite_table_columns,
@@ -54,6 +55,10 @@ def chromium_cookie_reader(context: BrowserRowContext):
         for row in connection.execute(f"SELECT rowid AS source_rowid, {select}, {', '.join(presence)} FROM cookies ORDER BY creation_utc, rowid"):
             created_at = webkit_micros_to_iso(row["creation_utc"])
             samesite = browser_int(row["samesite"])
+            has_expires, expires = browser_int(row["has_expires"]), browser_int(row["expires_utc"])
+            if has_expires is None and expires is not None:
+                # WHY: schema: cookie databases without has_expires state a session cookie by the expiry 0.
+                has_expires = int(expires != 0)
             records.append(
                 browser_row_record(
                     context,
@@ -72,10 +77,10 @@ def chromium_cookie_reader(context: BrowserRowContext):
                         "last_accessed_at": webkit_micros_to_iso(row["last_access_utc"]),
                         "last_updated_at": webkit_micros_to_iso(row["last_update_utc"]),
                         "expires_at": webkit_micros_to_iso(row["expires_utc"]),
-                        "session_cookie": not bool(row["has_expires"]) if row["has_expires"] is not None else not bool(row["expires_utc"]),
-                        "is_secure": bool(row["is_secure"]),
-                        "is_httponly": bool(row["is_httponly"]),
-                        "is_persistent": bool(row["is_persistent"]),
+                        "session_cookie": {0: True, 1: False}.get(has_expires),
+                        "is_secure": browser_flag(row["is_secure"]),
+                        "is_httponly": browser_flag(row["is_httponly"]),
+                        "is_persistent": browser_flag(row["is_persistent"]),
                         "samesite": CHROMIUM_COOKIE_SAMESITE.get(samesite, str(samesite)) if samesite is not None else "",
                         "priority": browser_int(row["priority"]),
                         "source_scheme": browser_int(row["source_scheme"]),
@@ -171,7 +176,7 @@ def firefox_analytics_cookie_rows(
     """GA cookies (``__utma`` / ``__utmz`` / ``_ga``) of a Firefox ``moz_cookies`` table."""
     if not {"name", "host", "value"} <= set(columns):
         return []
-    created = "creationTime" if "creationTime" in columns else "NULL AS creationTime"
+    created = "creationTime" if "creationtime" in columns else "NULL AS creationTime"
     marks = ", ".join("?" for _ in ANALYTICS_COOKIE_NAMES)
     records = []
     query = (
@@ -218,7 +223,7 @@ def firefox_cookie_reader(context: BrowserRowContext):
         )
         select = ", ".join(column_or_null(columns, name) for name in wanted)
         value_length = "length(value) AS value_length" if "value" in columns else "0 AS value_length"
-        order = "creationTime, rowid" if "creationTime" in columns else "rowid"
+        order = "creationTime, rowid" if "creationtime" in columns else "rowid"
         schema_version = connection.execute("PRAGMA user_version").fetchone()[0]
         expiry_to_iso = unix_millis_to_iso if schema_version >= FIREFOX_COOKIE_EXPIRY_MILLIS_SCHEMA else unix_seconds_to_iso
         records: list[ArtifactRecord] = []
@@ -244,10 +249,10 @@ def firefox_cookie_reader(context: BrowserRowContext):
                         "last_accessed_at": unix_micros_to_iso(row["lastAccessed"]),
                         "last_updated_at": None,
                         "expires_at": expiry_to_iso(expiry),
-                        "session_cookie": not bool(expiry),
-                        "is_secure": bool(row["isSecure"]),
-                        "is_httponly": bool(row["isHttpOnly"]),
-                        "is_persistent": bool(expiry),
+                        "session_cookie": not bool(expiry) if expiry is not None else None,
+                        "is_secure": browser_flag(row["isSecure"]),
+                        "is_httponly": browser_flag(row["isHttpOnly"]),
+                        "is_persistent": bool(expiry) if expiry is not None else None,
                         "samesite": FIREFOX_COOKIE_SAMESITE.get(samesite, str(samesite)) if samesite is not None else "",
                         "priority": None,
                         "source_scheme": None,

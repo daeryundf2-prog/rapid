@@ -17,10 +17,13 @@ from ..email.message_parts import (
 from ..email.values import strip_html
 from .classification import service_from_path
 from .row_checks import cloud_blockers, cloud_text_risk_flags, cloud_validation_checks
-from .values import cloud_time_fields, first_value, flag_value
+from .values import cloud_columns, cloud_time_fields, first_value, flag_value
 
 # WHY: format of a Microsoft Graph message: createdDateTime is when the mailbox item was made, which a migration sets anew.
-MAIL_TIME_KINDS = {"receivedDateTime": "received", "createdDateTime": "mailbox-item-created"}
+MAIL_TIME_KINDS = {
+    "sentDateTime": "sent", "date": "sent", "time": "recorded", "timestamp": "recorded",
+    "receivedDateTime": "received", "createdDateTime": "mailbox-item-created",
+}
 
 
 def mbox_message_row(raw: bytes) -> dict[str, object]:
@@ -35,6 +38,10 @@ def mbox_message_row(raw: bytes) -> dict[str, object]:
         "messageId": optional_text(message.get("message-id", "")),
         "inReplyTo": optional_text(message.get("in-reply-to", "")),
         "references": optional_text(message.get("references", "")),
+        "replyTo": optional_text(message.get("reply-to", "")),
+        "returnPath": optional_text(message.get("return-path", "")),
+        "authenticationResults": optional_text(message.get("authentication-results", "")),
+        "receivedHeaders": "\n".join(optional_text(value) for value in message.get_all("received") or [])[:4000],
         "gmailThreadProfile": gmail_thread_profile(message),
         "body": extract_email_text_body(message),
         **unknown_body_charsets(message),
@@ -44,21 +51,24 @@ def mbox_message_row(raw: bytes) -> dict[str, object]:
 
 
 def extract_email_text_body(message: email.message.Message) -> str:
-    """The first text/plain part of the message's own body that has text, else its HTML part without markup."""
-    if message.is_multipart():
-        parts = list(message_body_parts(message))
-    else:
-        parts = [message] if message.get_content_type() in {"text/plain", "text/html"} else []
-    for content_type in ("text/plain", "text/html"):
-        for part in parts:
-            if part.get_content_type() != content_type:
-                continue
+    """Join body sections in MIME order, selecting one rendition of each alternative."""
+    allowed = {id(part) for part in message_body_parts(message)}
+
+    def render(part: email.message.Message) -> str:
+        if id(part) in allowed:
             text = optional_text(part_text(part))
-            if content_type == "text/html":
-                text = strip_html(text)
-            if text.strip():
-                return text
-    return ""
+            return strip_html(text) if part.get_content_type() == "text/html" else text
+        if not part.is_multipart() or part.get_content_maintype() == "message" or part.get_content_disposition() == "attachment":
+            return ""
+        children = part.get_payload()
+        if part.get_content_type() == "multipart/alternative":
+            for child in sorted(children, key=lambda child: child.get_content_type() != "text/plain"):
+                if (text := render(child)).strip():
+                    return text
+            return ""
+        return "\n".join(text for child in children if (text := render(child)).strip())
+
+    return render(message)
 
 
 def count_email_attachments(message: email.message.Message) -> int:
@@ -121,22 +131,42 @@ def html_or_text_body(value: object) -> str:
     return strip_html(text) if optional_text(value.get("contentType")).lower() == "html" else text
 
 
+def _mail_time_role(row: Mapping[str, object], key: str) -> dict[str, str]:
+    # WHY: provenance: only a mailbox message (mbox) shows the Date header itself; a column of an export is the exporter's.
+    return {"timestamp_source": "date_header" if key == "date" and row.get("gmailThreadProfile") else key, "timestamp_kind": MAIL_TIME_KINDS[key]}
+
+
+def recorded_mail_time_role(raw: object, written: object) -> dict[str, str]:
+    """What the time ``written`` of a saved row is, by the column of its source row ``raw`` that holds it."""
+    row = cloud_columns(raw, "mail") if isinstance(raw, Mapping) else {}
+    key = next((key for key in MAIL_TIME_KINDS if optional_text(first_value(row, (key,))) == written), "")
+    return _mail_time_role(row, key) if key else {"timestamp_kind": "recorded"}
+
+
 def mail_time_fields(row: Mapping[str, object], order: DayMonthOrder | None = None) -> dict[str, str]:
-    for key in ("date", "sentDateTime", "time", "timestamp", "receivedDateTime", "createdDateTime"):
+    unread = None
+    for key in MAIL_TIME_KINDS:
         value = first_value(row, (key,))
         if value:
             fields = cloud_time_fields(value, order)
-            if key in MAIL_TIME_KINDS:
-                fields["timestamp_kind"] = MAIL_TIME_KINDS[key]
-            elif fields["timestamp"]:
+            if "timestamp_status" in fields and "timestamp_timezone" not in fields:
+                role = _mail_time_role(row, key)
+                unread = unread or {"timestamp_raw": optional_text(value), **fields, **role, **({"date": fields["timestamp"]} if role["timestamp_source"] == "date_header" else {})}
+                continue
+            fields.update(_mail_time_role(row, key))
+            if fields["timestamp_source"] == "date_header" and fields["timestamp"]:
                 fields["date"] = fields["timestamp"]
                 if "timestamp_timezone" in fields:
                     fields["date_timezone"] = fields["timestamp_timezone"]
             received = cloud_time_fields(first_value(row, ("receivedDateTime",)), order)
             if received["timestamp"]:
                 fields["delivery_time"] = received["timestamp"]
-            return {"timestamp_raw": optional_text(value), **fields}
-    return {"timestamp": ""}
+                if "timestamp_timezone" in received:
+                    fields["delivery_time_timezone"] = received["timestamp_timezone"]
+            # WHY: The timestamp in the message can differ from the time in the export column.
+            stated = {"date": unread["date"]} if unread and "date" in unread and "date" not in fields else {}
+            return {"timestamp_raw": optional_text(value), **fields, **stated}
+    return unread or {"timestamp": ""}
 
 
 def mail_attachment_fields(row: Mapping[str, object]) -> dict[str, object]:
@@ -158,8 +188,14 @@ def mail_attachment_fields(row: Mapping[str, object]) -> dict[str, object]:
 
 
 def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str, order: DayMonthOrder | None = None) -> dict[str, object]:
+    source_row = row
+    row = cloud_columns(row, "mail")
     subject = optional_text(first_value(row, ("subject", "Subject", "title")))
-    body = html_or_text_body(first_value(row, ("body", "snippet", "text", "plainText", "bodyPreview")))
+    body = ""
+    for key in ("body", "snippet", "text", "plainText", "bodyPreview"):
+        body = html_or_text_body(first_value(row, (key,)))
+        if body.strip():
+            break
     thread_profile = mapping_field(row, "gmailThreadProfile")
     archive_fields = {
         key: row[key]
@@ -201,6 +237,17 @@ def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str, order: 
         "to": mail_party(first_value(row, ("to", "recipients", "toRecipients"))),
         "cc": mail_party(first_value(row, ("cc", "ccRecipients"))),
         "bcc": mail_party(first_value(row, ("bcc", "bccRecipients"))),
+        # WHY: row schema readpst writes; the email.* header rules read these fields. Only mail that carries the headers (mbox) states them.
+        **{
+            key: value
+            for key, value in (
+                ("reply_to", mail_party(first_value(row, ("replyTo",)))),
+                ("return_path", optional_text(first_value(row, ("returnPath",)))),
+                ("authentication_results", optional_text(first_value(row, ("authenticationResults",)))),
+                ("received", optional_text(first_value(row, ("receivedHeaders",)))),
+            )
+            if value
+        },
         "message_id": optional_text(first_value(row, ("internetMessageId", "messageId", "id"))),
         "thread_root_id": optional_text(thread_profile.get("thread_root_id")),
         "thread_parent_id": optional_text(thread_profile.get("thread_parent_id")),
@@ -214,5 +261,5 @@ def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str, order: 
         "validation_checks": validation_checks,
         "commercial_grade_blockers": cloud_blockers("cloud-mail"),
         **archive_fields,
-        "raw": dict(row),
+        "raw": dict(source_row),
     }

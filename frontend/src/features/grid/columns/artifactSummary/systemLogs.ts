@@ -19,12 +19,15 @@ export function systemLogSummary(type: string, details: Details, name: string): 
       detail: [str(details.process_hint), str(details.exe), str(details.uid)].filter(Boolean).join(" · "),
     };
   }
-  if (type === "linux-cron-entry") {
+  if (type === "linux-cron-entry" || type === "macos-cron-entry") {
     // `owner` is the crontab file name (/etc/cron.d/backup → "backup"); `user` is the run-as field
     // of /etc/crontab and /etc/cron.d/*. Only spool crontabs (no user field) are named after the user.
+    // WHY: format: an at job file is named after a job number, not a user; its header gives the UID it runs under.
+    const uid = str(details.uid);
+    const runner = str(details.user) || (uid ? `UID ${uid}` : str(details.owner));
     return {
       title: clip(str(details.command) || name),
-      detail: [str(details.user) || str(details.owner), str(details.schedule)].filter(Boolean).join(" · "),
+      detail: [runner, str(details.schedule)].filter(Boolean).join(" · "),
     };
   }
   if (type === "linux-systemd-service") {
@@ -90,7 +93,7 @@ export function systemLogSummary(type: string, details: Details, name: string): 
     const page = num(details.page_index);
     const first = firstInList(details, ["path_candidates", "url_candidates", "content_candidates"]);
     const where = page !== null ? `페이지 ${page}` : "";
-    return { title: clip(first ?? where ?? name), detail: first ? where : "" };
+    return { title: clip(first ?? (where || name)), detail: first ? where : "" };
   }
   // KakaoTalk memory residue: one dump, many carved rows.
   if (type.startsWith("kakaotalk-memory-message")) {

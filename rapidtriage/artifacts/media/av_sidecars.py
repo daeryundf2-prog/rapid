@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import io
+import os
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from ...core.evidence_json import evidence_json
+from ...core.hash_cache import hash_stream, store_hashes
 from ...core.submission import compute_hashes
 from .._shared import JSON_READ_ERRORS, mapping_field
 from .constants import AV_EXTENSIONS, CODEC_METADATA_SIDECAR_MAX_BYTES
@@ -15,6 +18,7 @@ from .pixels import preview_image_profile
 from .text_sidecars import (
     contains_hangul,
     ocr_sidecar_candidates,
+    stem_shared_with_sibling,
     translation_sidecar_candidates,
 )
 from .values import parse_float, parse_int
@@ -28,17 +32,35 @@ def media_preview_candidates(path: Path) -> Iterator[Path]:
         yield path.parent / f"{path.stem}.poster{suffix}"
 
 
+def _adoptable_sidecars(path: Path, candidates: Iterator[Path]) -> Iterator[Path]:
+    """Existing sidecar files of ``path``, each once.
+
+    A name that starts with ``path.name`` belongs to this file. A stem-only name
+    (``clip.srt``, ``clip.jpg``) is adopted only while no other video (for audio: audio)
+    file shares the stem (``clip.mp4`` and ``clip.mov``): it could belong to either.
+    """
+    shared: bool | None = None
+    seen: set[Path] = set()
+    for candidate in candidates:
+        if candidate in seen or not candidate.is_file():
+            continue
+        seen.add(candidate)
+        # WHY: clip.srt beside clip.mp4 and clip.mov cannot be paired with one source digest.
+        if not candidate.name.startswith(path.name):
+            if shared is None:
+                shared = stem_shared_with_sibling(path)
+            if shared:
+                continue
+        yield candidate
+
+
 def find_media_preview_sidecars(
     path: Path, *, source_sha256: str | None = None, source_hashes: Callable[[Path], dict[str, str]] = compute_hashes,
     preview_hashes: Callable[[Path], dict[str, str]] | None = None,
     media_hash_profile: str = "full",
 ) -> list[dict[str, object]]:
     sidecars: list[dict[str, object]] = []
-    seen: set[str] = set()
-    for candidate in media_preview_candidates(path):
-        if str(candidate) in seen or not candidate.is_file():
-            continue
-        seen.add(str(candidate))
+    for candidate in _adoptable_sidecars(path, media_preview_candidates(path)):
         image_profile = preview_image_profile(candidate, capped=media_hash_profile == "evidence")
         sidecars.append(
             {
@@ -78,11 +100,7 @@ def find_codec_metadata_sidecars(
     path: Path, *, source_sha256: str | None = None, source_hashes: Callable[[Path], dict[str, str]] = compute_hashes,
 ) -> list[dict[str, object]]:
     sidecars: list[dict[str, object]] = []
-    seen: set[Path] = set()
-    for candidate in av_metadata_candidates(path, CODEC_METADATA_SUFFIXES):
-        if candidate in seen or not candidate.is_file():
-            continue
-        seen.add(candidate)
+    for candidate in _adoptable_sidecars(path, av_metadata_candidates(path, CODEC_METADATA_SUFFIXES)):
         payload, parse_status, error = read_codec_metadata_payload(candidate)
         sidecar: dict[str, object] = {
             "path": str(candidate.resolve()),
@@ -199,22 +217,33 @@ def find_transcript_sidecars(
     path: Path, *, source_sha256: str | None = None, source_hashes: Callable[[Path], dict[str, str]] = compute_hashes,
 ) -> list[dict[str, object]]:
     sidecars: list[dict[str, object]] = []
-    seen: set[Path] = set()
-    for candidate in av_metadata_candidates(path, TRANSCRIPT_SUFFIXES):
-        if candidate in seen or not candidate.is_file():
-            continue
-        seen.add(candidate)
+    for candidate in _adoptable_sidecars(path, av_metadata_candidates(path, TRANSCRIPT_SUFFIXES)):
+        encoding = "utf-8-sig"
+        error = ""
+        with candidate.open("rb") as stream:
+            opened = os.fstat(stream.fileno())
+            raw = stream.read()
+        media_sha256 = source_sha256 or source_hashes(path)["sha256"]
+        hashes = hash_stream(io.BytesIO(raw))
+        store_hashes(candidate, hashes, stat_result=opened)
+        if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+            encoding = "utf-32"
+        elif raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+            encoding = "utf-16"
         try:
-            text = candidate.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            text = ""
+            text = raw.decode(encoding)
+        except UnicodeDecodeError as exc:
+            error = str(exc)
+            text = raw.decode(encoding, errors="replace")
         sidecars.append(
             {
                 "path": str(candidate.resolve()),
-                "source_sha256": source_sha256 or source_hashes(path)["sha256"],
-                "sidecar_hashes": compute_hashes(candidate),
+                "source_sha256": media_sha256,
+                "sidecar_hashes": hashes,
                 "format": candidate.suffix.lower().lstrip("."),
-                "size": candidate.stat().st_size,
+                "size": len(raw),
+                "encoding": encoding,
+                "decode_error": error,
                 "contains_hangul": contains_hangul(text),
                 "preview": text[:500],
                 "cue_count": len(parse_transcript_cues(text)),

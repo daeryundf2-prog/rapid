@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sqlite3
 import subprocess
@@ -136,21 +137,26 @@ class WholeRunImportTests(unittest.TestCase):
         self.assertTrue(self.ensure().json()["imported"])
         self.assertEqual([path.name for path in folder.glob(".*.texts.tmp")], [foreign.name])
 
-    def test_a_file_that_changes_before_its_rows_are_written_is_read_again(self) -> None:
+    def test_a_file_that_changes_before_its_rows_are_written_keeps_what_the_run_recorded(self) -> None:
         begin = CaseDatabase.atomic_run_import
         memo = self.base / "source" / "memo1.txt"
+        recorded = hashlib.sha256(memo.read_bytes()).hexdigest()
 
         def changed_meanwhile(database: CaseDatabase):
             memo.write_text("고친 견적서", encoding="utf-8")
             return begin(database)
 
         with mock.patch.object(CaseDatabase, "atomic_run_import", changed_meanwhile):
-            self.assertTrue(self.ensure().json()["imported"])
+            answer = self.ensure().json()
+        self.assertTrue(answer["imported"])
         with closing(sqlite3.connect(self.database)) as connection:
             digest = connection.execute("SELECT hash_sha256 FROM file_record WHERE path LIKE '%memo1.txt'").fetchone()[0]
             bodies = {row[0] for row in connection.execute("SELECT body FROM indexed_document")}
-        self.assertEqual(digest, hashlib.sha256(memo.read_bytes()).hexdigest())
-        self.assertEqual(bodies, {"계약서 0", "고친 견적서", "계약서 2"})
+            (audit,) = connection.execute("SELECT params_json FROM audit_event WHERE params_json LIKE '%changed_evidence%'")
+        # WHY: The run identifies the scanned bytes. Later contents cannot supply hashes or search text for them.
+        self.assertEqual(digest, recorded)
+        self.assertEqual(bodies, {"계약서 0", "", "계약서 2"})
+        self.assertEqual(json.loads(audit[0])["changed_evidence"], [str(memo)])
 
     def test_a_mark_that_waited_in_vain_says_what_to_do(self) -> None:
         shared, mark = self.shared_case()

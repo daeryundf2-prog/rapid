@@ -9,7 +9,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import struct
+import subprocess
 import sys
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import suppress
@@ -32,7 +34,7 @@ FILES_MAX = 200_000
 HASHED_BYTES_MAX = 32 << 30
 """Read once more when a volume keeps no change time: about five minutes from a USB disk."""
 # WHY: timestamp: these file systems set the change time of a file at every write, and no program sets it back by the usual means.
-_CHANGE_TIME_SYSTEMS = frozenset({"NTFS", "REFS", "EXT2", "EXT3", "EXT4", "XFS", "BTRFS", "ZFS", "F2FS", "TMPFS", "OVERLAY"})
+_CHANGE_TIME_SYSTEMS = frozenset({"NTFS", "REFS", "EXT2", "EXT3", "EXT4", "XFS", "BTRFS", "ZFS", "F2FS", "TMPFS", "OVERLAY", "APFS"})
 LIVE = "켜져 있는 시스템은 처리하는 동안에도 바뀝니다"
 OUTPUT_INSIDE = "출력 폴더가 증거 폴더 안에 있어 증거가 처리할 때마다 달라집니다"
 CHANGED_DURING_RUN = "처리하는 동안 증거 파일이 바뀌어 결과에 바뀌기 전과 뒤의 내용이 섞였을 수 있습니다"
@@ -48,21 +50,27 @@ class EvidenceState(NamedTuple):
     digest: str
     """Empty when the evidence cannot be told apart from a changed one; ``reason`` (Korean) says why."""
     reason: str = ""
+    hashed: str = ""
+    """On a Mac, the digest that versions up to 0.2.1 made there of the same files, from their SHA-256."""
 
     @classmethod
     def recorded(cls, value: object) -> EvidenceState:
         """The state a run summary or an import receipt holds; versions before 2026-12-27 recorded none."""
         if isinstance(value, Mapping) and (value.get("digest") or value.get("reason")):
-            return cls(str(value.get("digest") or ""), str(value.get("reason") or ""))
+            return cls(str(value.get("digest") or ""), str(value.get("reason") or ""), str(value.get("hashed") or ""))
         return NO_STATE
 
     def of_part(self, kind: str, source: str, partition: int | None) -> EvidenceState:
         """The state of the evidence and of what a run read of it: two partitions of an image can hold files of the same names."""
-        part = json.dumps([self.digest, kind, os.path.normcase(os.path.realpath(source)), partition])
-        return EvidenceState(hashlib.sha256(part.encode("utf-8", "surrogatepass")).hexdigest()) if self.digest else self
+        place = [kind, os.path.normcase(os.path.realpath(source)), partition]
+
+        def part(digest: str) -> str:
+            return hashlib.sha256(json.dumps([digest, *place]).encode("utf-8", "surrogatepass")).hexdigest() if digest else ""
+
+        return EvidenceState(part(self.digest), hashed=part(self.hashed)) if self.digest else self
 
     def record(self) -> dict[str, str]:
-        return {"digest": self.digest, "reason": self.reason}
+        return {"digest": self.digest, "reason": self.reason, **({"hashed": self.hashed} if sys.platform == "darwin" else {})}
 
 
 NO_STATE = EvidenceState("", "이전 버전으로 처리해 증거의 상태가 기록되어 있지 않습니다")
@@ -83,14 +91,29 @@ def changed_since(summary: Mapping[str, object]) -> bool:
     recorded, source = summary.get("evidence_state"), summary.get("source")
     before = recorded.get("files") if isinstance(recorded, Mapping) else ""
     path = Path(str(source.get("source_path") or "")) if isinstance(source, Mapping) else Path()
-    if not before or not path.exists():
+    if not before or not path.exists() or _hashed_on_a_mac(recorded):
         return False
     now = evidence_state(path, hashed_bytes_max=0)
     return bool(now.digest) and now.digest != before
 
 
-def evidence_state(source: Path, *, hashed_bytes_max: int | None = None) -> EvidenceState:
-    """The state of the evidence ``source``, a folder or an image, now."""
+def _hashed_on_a_mac(recorded: object) -> bool:
+    """Whether a version up to 0.2.1 recorded this state on a Mac, where it read the SHA-256 of every file instead of change times."""
+    return sys.platform == "darwin" and isinstance(recorded, Mapping) and bool(recorded.get("digest")) and "hashed" not in recorded
+
+
+def comparable_state(state: EvidenceState, source: Path, earlier: Mapping[str, object]) -> EvidenceState:
+    """``state`` with the digest that the run ``earlier`` (its summary) would have made of these files, when it made another kind.
+
+    WHY: provenance: equal SHA-256 of all files prove the evidence of that run the same, so its decisions stay with their rows."""
+    recorded = earlier.get("evidence_state")
+    if not state.digest or not _hashed_on_a_mac(recorded) or recorded.get("files") == state.digest:  # type: ignore[union-attr]
+        return state
+    return state._replace(hashed=evidence_state(source, by_content=True).digest)
+
+
+def evidence_state(source: Path, *, hashed_bytes_max: int | None = None, by_content: bool = False) -> EvidenceState:
+    """The state of the evidence ``source``, a folder or an image, now; ``by_content`` leaves its change times out."""
     limit = HASHED_BYTES_MAX if hashed_bytes_max is None else hashed_bytes_max
     root = source.resolve()
     try:
@@ -102,7 +125,7 @@ def evidence_state(source: Path, *, hashed_bytes_max: int | None = None) -> Evid
             stage_tick("증거 파일의 상태 확인 중 · 파일", count)
             raise_if_stage_cancelled()
             size, change = _file_change(path)
-            if not change:
+            if by_content or not change:
                 hashed += size
                 if hashed > limit:
                     raise _Unknown(_TOO_LARGE)
@@ -214,9 +237,24 @@ if sys.platform == "win32":
         return name.value.upper() if found else ""
 
 
+def _mac_file_system(device: int) -> str:
+    # WHY: a byte-for-byte rewrite can restore mtime. Use the change timestamp only for a verified APFS device.
+    with suppress(OSError, subprocess.SubprocessError):
+        mounts = subprocess.check_output(["/sbin/mount", "-t", "apfs"], timeout=2, stderr=subprocess.DEVNULL)
+        for line in mounts.splitlines():
+            disk, sep, _ = line.partition(b" on ")
+            if sep and re.fullmatch(rb"/dev/disk[0-9]+(?:s[0-9]+)*", disk):
+                with suppress(OSError):
+                    if os.stat(disk).st_rdev == device:
+                        return "APFS"
+    return ""
+
+
 @lru_cache(maxsize=64)
 def _posix_file_system(device: int) -> str:
-    """The type of the mounted file system with this device number; empty where the system does not say (macOS)."""
+    """The type of the mounted file system with this device number; empty if unknown."""
+    if sys.platform == "darwin":
+        return _mac_file_system(device)
     with suppress(OSError), open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as handle:
         wanted = f"{os.major(device)}:{os.minor(device)}"  # type: ignore[attr-defined]
         for line in handle:
@@ -233,4 +271,4 @@ def stable_state(before: EvidenceState, source: Path, now: Callable[[Path], Evid
     after = now(source)
     if not after.digest:
         return after
-    return before if after == before else EvidenceState("", CHANGED_DURING_RUN)
+    return before if after.digest == before.digest else EvidenceState("", CHANGED_DURING_RUN)

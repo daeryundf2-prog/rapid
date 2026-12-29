@@ -22,6 +22,7 @@ from ..artifacts import (
     UNREADABLE_PARTIAL_STATUS,
     run_artifact_collection,
 )
+from ..artifacts.payload import IncompleteRecordStream, checked_artifact_records
 from ..collection_scope import capture_provider_decoders, decoder_audit_fields
 from ..collection_scope import scopes as collection_scopes
 from ..docs import write_result
@@ -166,6 +167,12 @@ class _ArtifactStage:
             path = self.artifacts_dir / f"rapidtriage-artifacts-{kind}.json"
             reusable = load_reusable_artifact_payload(path, reuse_binding=self._binding(kind)) if resume else None
             if reusable is not None and (progress is None or progress.task_should_run(kind)):
+                try:
+                    for _ in checked_artifact_records(reusable, payload_path=path, expand=False):
+                        pass
+                except IncompleteRecordStream:
+                    self.pending.append(_QueuedKind(kind, path))
+                    continue
                 self.results[kind] = (reusable, path, True)
                 if progress is not None:
                     progress.provider_reused(

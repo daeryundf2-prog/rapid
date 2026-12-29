@@ -523,6 +523,7 @@ const DELETION = {
   active: "삭제되지 않음",
   existing: "삭제되지 않음",
   orphan: "상위 폴더 기록 없음",
+  "unallocated-candidate": "미할당 영역",
 };
 const SIGNATURE_KINDS = {
   "7zip": "7z 압축 파일",

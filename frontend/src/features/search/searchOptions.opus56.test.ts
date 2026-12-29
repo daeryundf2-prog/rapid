@@ -213,3 +213,14 @@ describe("only a missing or unreadable index falls back to the scan (B5)", () =>
     expect((await page("급여대장")).rows).toHaveLength(2);
   });
 });
+
+describe("dates of a search are read in the display zone", () => {
+  it("sends the zone with a time condition only", async () => {
+    const calls = installFetch({ "/search/query": indexOf(1) });
+    const search = (q: string) => ({ ...specFor(q), tz: "Asia/Seoul" }) as ReturnType<typeof specFor>;
+    await fetchSearchPage("r1", { search: search("time:2026-12-29"), offset: 0, limit: PAGE });
+    await fetchSearchPage("r1", { search: search('급여 "time:"'), offset: 0, limit: PAGE });
+    expect(calls[0]?.body).toMatchObject({ options: { tz: "Asia/Seoul" } });
+    expect(calls[1]?.body).not.toHaveProperty("options");
+  });
+});

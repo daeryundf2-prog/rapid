@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import datetime as dt
+import os
+import stat as stat_mode
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
@@ -15,10 +17,18 @@ from ..collector_errors import (
     is_recycle_record,
 )
 from ..doc_text import DocumentText
+from ..extraction_failures import (
+    ZERO_BYTE_SOURCE_ID,
+    is_extraction_root,
+    iter_extraction_sidecar_files,
+    normalize_relative_key,
+)
 from ..files import file_time_origin_for_input_kind, is_tool_output_dir
+from ..files.candidates import TIME_ORIGIN_LISTING
 from ..input_root import InputRoot, resolve_input_root
 from ..link_safe_walk import RootLinkGuard
 from ..models import DocumentCandidate, DocumentMatch
+from ..no_content import EMPTY_FILE_REASON, is_companion_file
 from ..provider_progress import (
     PROVIDER_SCAN_REPORT_EVERY,
     CountMessage,
@@ -39,7 +49,7 @@ from .formats import (
     SUPPORTED_DOC_EXTS,
     TextExtractionTooLarge,
 )
-from .mailbox_members import MailboxScan
+from .mailbox_members import MAILBOX_ITEM_TIME_ORIGIN, MailboxScan
 from .manifest import build_manifest, build_manifest_summary
 
 DocsProgress = Callable[[int, str], None]
@@ -66,7 +76,36 @@ def scan_document_candidates(
     its Outlook mailboxes (``mail.pst::folder/0x200024``), also of those inside a ZIP file."""
     archives = archives if archives is not None else ContainerDocuments()
     with archives:
-        return _scan_candidates(root, limit, on_progress, archives, archive_scan or ArchiveScan(), mailbox_scan or MailboxScan())
+        candidates = _scan_candidates(root, limit, on_progress, archives, archive_scan or ArchiveScan(), mailbox_scan or MailboxScan())
+    if not stage_cancelled():
+        candidates.extend(_listed_empty_documents(resolve_input_root(root).root_path))
+    return candidates[:limit] if limit else candidates
+
+
+def _listed_empty_documents(root: Path) -> Iterator[DocumentCandidate]:
+    """Documents of 0 bytes that Sleuth Kit writes no copy of: the image extraction only lists them, as the file list does."""
+    # WHY: a run profile can read one folder of the extracted evidence tree; the listing names files from its root.
+    inside = is_extraction_root(root.parent)
+    tree = root.parent if inside else root
+    scope = f"{normalize_relative_key(root.name)}/" if inside else ""
+    for listed in iter_extraction_sidecar_files(tree):
+        suffix = Path(listed.relative_path).suffix.lower()
+        if listed.source_id != ZERO_BYTE_SOURCE_ID or suffix not in LISTED_DOC_EXTS:
+            continue
+        if not normalize_relative_key(listed.relative_path).startswith(scope):
+            continue
+        path = tree.joinpath(*listed.relative_path.strip("/").split("/"))
+        if collection_index.present(path):
+            continue
+        yield DocumentCandidate(
+            path=str(path),
+            kind=suffix.lstrip("."),
+            size=0,
+            modified_at=listed.modified_at or "",
+            modified_at_origin=TIME_ORIGIN_LISTING,
+            text_status="no-text",
+            text_reason=EMPTY_FILE_REASON,
+        )
 
 
 def _scan_candidates(
@@ -116,7 +155,17 @@ def _scan_candidates(
                 change_reason = str(exc)
             except OSError:
                 continue
+            if not stat_mode.S_ISREG(stat.st_mode):
+                # WHY: opening a named pipe of the evidence blocks until a writer comes; a cancel cannot reach a reader stuck in open(2).
+                candidates.append(_special_file_candidate(path, suffix, stat, origin))
+                if limit and len(candidates) >= limit:
+                    return candidates
+                continue
+            if is_companion_file(path):
+                continue
             if suffix == ".zip":
+                if not stat.st_size:
+                    continue
                 for member in archive_scan.candidates(path, archives):
                     for candidate in _member_candidates(member, archives, mailbox_scan):
                         candidates.append(candidate)
@@ -147,13 +196,34 @@ def _scan_candidates(
     return candidates
 
 
+def _special_file_candidate(path: Path, suffix: str, info: os.stat_result, origin: str) -> DocumentCandidate:
+    """A listed name of a document that is no regular file; its content is not read."""
+    if stat_mode.S_ISFIFO(info.st_mode):
+        kind = "이름 있는 파이프(FIFO)"
+    elif stat_mode.S_ISSOCK(info.st_mode):
+        kind = "소켓"
+    elif stat_mode.S_ISCHR(info.st_mode) or stat_mode.S_ISBLK(info.st_mode):
+        kind = "장치 파일"
+    else:
+        kind = f"특수 파일(mode {stat_mode.filemode(info.st_mode)})"
+    return DocumentCandidate(
+        path=str(path),
+        kind=suffix.lstrip("."),
+        size=info.st_size,
+        modified_at=dt.datetime.fromtimestamp(info.st_mtime, tz=dt.timezone.utc).isoformat(),
+        modified_at_origin=origin,
+        text_status="no-text",
+        text_reason=f"일반 파일이 아니라 내용을 읽지 않음: {kind}",
+    )
+
+
 def _member_candidates(
     member: DocumentCandidate, archives: ContainerDocuments, mailbox_scan: MailboxScan
 ) -> Iterator[DocumentCandidate]:
     """The items of a mailbox inside a ZIP file; the member itself when it is another document or cannot be read."""
-    if f".{member.kind}" in MAILBOX_SUFFIXES:
+    if f".{member.kind}" in MAILBOX_SUFFIXES and member.size:
         unreadable = mailbox_scan.unreadable_count
-        yield from mailbox_scan.candidates(Path(member.path), archives.mailboxes)
+        yield from mailbox_scan.candidates(member.path, archives.mailboxes)
         if mailbox_scan.unreadable_count == unreadable:
             return
     yield member
@@ -187,9 +257,11 @@ def _extract_candidate_text(candidate: DocumentCandidate, archives: ContainerDoc
     """``(text and status, exception text, skipped-document record)``; the last two are empty for a readable document."""
     try:
         path = Path(candidate.path)
+        if candidate.text_status == "no-text":
+            return DocumentText("", status=candidate.text_status, reason=candidate.text_reason), "", None
         if candidate.text_status == "error":
             raise collection_index.ChangedDuringCollectionError(path)
-        return extract_document_text(path, candidate.kind, archives=archives), "", None
+        return extract_document_text(candidate.path, candidate.kind, archives=archives, zip_index=getattr(candidate, "zip_index", None)), "", None
     except TextExtractionTooLarge as exc:
         return (
             DocumentText("", status="too-large", reason=f"{exc}"),
@@ -234,15 +306,19 @@ def run_docs_search(
     archives, archive_scan, mailbox_scan = ContainerDocuments(), ArchiveScan(), MailboxScan()
     candidates = scan_document_candidates(
         input_root,
-        limit=limit,
+        limit=limit + 1 if limit > 0 else limit,
         on_progress=on_progress,
         archives=archives,
         archive_scan=archive_scan,
         mailbox_scan=mailbox_scan,
     )
     listing_cancelled = stage_cancelled()
-    matches: list[DocumentMatch] = []
-    text_by_path: dict[str, str] = {}
+    limited = limit > 0 and len(candidates) > limit
+    if limited:
+        del candidates[limit:]
+    matches: list[dict[str, object]] = []
+    path_counts = Counter(candidate.path for candidate in candidates)
+    text_by_path: dict[str | int, str] = {}
     unread_count = 0
     extraction_errors: list[dict[str, object]] = []
     status_counts: Counter[str] = Counter()
@@ -253,7 +329,7 @@ def run_docs_search(
         every other document, which the loop reads itself."""
         if stage_cancelled():
             return None
-        if candidate.size > READ_AHEAD_MAX_BYTES or split_member_path(candidate.path) or split_item_path(candidate.path):
+        if candidate.size is None or candidate.size > READ_AHEAD_MAX_BYTES or split_member_path(candidate.path) or split_item_path(candidate.path):
             return None
         return _extract_candidate_text(candidate, archives)
 
@@ -280,8 +356,15 @@ def run_docs_search(
         candidate.text_length = len(text)
         candidate.encrypted = result.encrypted
         candidate.text_reason = result.reason
+        candidate.text_warnings = result.warnings
         candidate.attachments = result.attachments
         candidate.title, candidate.item_kind = result.title, result.item_kind
+        if candidate.size is None:
+            candidate.size = result.item_size
+        # WHY: A listing can use delivery time in place of the message modification timestamp.
+        if result.item_modified_at or (not candidate.modified_at and result.item_delivered_at):
+            candidate.modified_at = result.item_modified_at or result.item_delivered_at
+            candidate.modified_at_origin = MAILBOX_ITEM_TIME_ORIGIN
         status_counts[result.status] += 1
         if result.method:
             method_counts[result.method] += 1
@@ -296,8 +379,6 @@ def run_docs_search(
         candidate.matched_keywords = list(matched)
         if not matched:
             continue
-        if rule_set is not None:
-            text_by_path[candidate.path] = text
         matches.append(
             DocumentMatch(
                 path=candidate.path,
@@ -308,8 +389,12 @@ def run_docs_search(
                 noise_hint=keyword_noise_hint(haystack, matched),
                 title=candidate.title,
                 item_kind=candidate.item_kind,
-            )
+            ).to_dict()
         )
+        if path_counts[candidate.path] > 1:
+            matches[-1]["candidate_index"] = done
+        if rule_set is not None:
+            text_by_path[done if "candidate_index" in matches[-1] else candidate.path] = text
     archives.close()
     if on_progress is not None and not unread_count:
         on_progress(len(candidates), f"문서 텍스트 추출 중 · {len(candidates):,}/{len(candidates):,}개")
@@ -340,7 +425,7 @@ def run_docs_search(
             manifest if manifest is not None else build_manifest(input_root, normalized)
         ),
         "candidates": [item.to_dict() for item in candidates],
-        "results": [item.to_dict() for item in matches],
+        "results": matches,
     }
     if extraction_errors:
         payload["summary"]["extraction_error_count"] = len(extraction_errors)
@@ -350,8 +435,14 @@ def run_docs_search(
             payload["summary"]["not_opened_count"] = not_opened
     if unread_count:
         payload["summary"]["unread_document_count"] = unread_count
-    if listing_cancelled:
-        payload["summary"]["candidate_listing_complete"] = False
+    if listing_cancelled or limited:
+        payload["summary"].update(
+            candidate_listing_complete=False,
+            candidate_listing_reason="cancelled" if listing_cancelled else "limit",
+            listing_contract="candidates lists a subset of documents; matched=true rows are the keyword hits (results)",
+        )
+    if limited:
+        payload["summary"]["candidate_limit"] = limit
     if rule_set is not None:
         annotate_docs_payload(payload, rule_set, text_by_path=text_by_path)
     return payload

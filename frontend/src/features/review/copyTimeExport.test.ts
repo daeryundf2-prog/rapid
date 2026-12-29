@@ -55,6 +55,20 @@ describe("a copy's time in the selection CSV", () => {
     expect(csvCells([OWN], filesCollection.columns).column("수정")).toEqual(["2020-01-01 09:00:00 KST"]);
   });
 
+  it("keeps source digits on copy and evidence clocks", () => {
+    const rows = ["1234560", "1234561", "1234562"].map((fraction, index) =>
+      file({
+        modified_at: `2026-01-03T01:02:03.${fraction}Z`,
+        modified_at_origin: index === 0 ? "acquisition-copy" : "filesystem",
+      }),
+    );
+    expect(csvCells(rows, filesCollection.columns).column("수정 (사본 시각 포함)")).toEqual([
+      "2026-01-03 10:02:03.1234560 KST (사본)",
+      "2026-01-03 10:02:03.1234561 KST",
+      "2026-01-03 10:02:03.1234562 KST",
+    ]);
+  });
+
   it("the file list writes the exact size", () => {
     expect(csvCells([COPY], filesCollection.columns).column("크기")).toEqual(["1.2 MB (1234567 B)"]);
   });

@@ -120,7 +120,6 @@ export const PATH_NOT_CONTENT_PREFIXES = ["media-player-"];
 export const PATH_IS_CONTENT_TYPES: ReadonlySet<string> = new Set([
   "file",
   "file-signature-mismatch",
-  "ios-backup-file",
   "cloud-sync-file",
   "kakaotalk-shared-picture",
   "email-attachment",
@@ -155,6 +154,17 @@ function detailsOf(row: GridRow): Record<string, unknown> {
 /** 콘텐츠 유형 ids of a loaded row (module doc). */
 export function rowContentTypes(row: GridRow): Set<ContentTypeId> {
   const found = new Set<ContentTypeId>();
+  if (row.ref.collection === "docs") {
+    const kind = String(row.artifactType ?? "")
+      .toLowerCase()
+      .replace(/^\./, "");
+    const ext = pathExtension(row.sourcePath);
+    if (row.fields.itemKind) found.add("mail");
+    for (const id of CONTENT_TYPE_IDS) {
+      const { extensions } = CONTENT_TYPES[id];
+      if (extensions.has(kind) || extensions.has(ext)) found.add(id);
+    }
+  }
   if (row.ref.collection === "files") {
     const categories = Array.isArray(row.fields.categories) ? row.fields.categories.map(String) : [];
     const ext = pathExtension(row.sourcePath ?? row.title);
@@ -170,7 +180,9 @@ export function rowContentTypes(row: GridRow): Set<ContentTypeId> {
   const details = detailsOf(row);
   const type = String(details.artifact_type ?? row.artifactType ?? "").toLowerCase();
   let target = "";
-  for (const key of TARGET_PATH_KEYS) {
+  // WHY: an iOS backup row points at Manifest.db; the listed evidence file is its `relative_path`.
+  const targetKeys = type === "ios-backup-file" ? ["relative_path"] : TARGET_PATH_KEYS;
+  for (const key of targetKeys) {
     target = pathExtension(details[key]);
     if (target) break;
   }

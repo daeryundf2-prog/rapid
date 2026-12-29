@@ -9,6 +9,8 @@ from fastapi import HTTPException
 
 from ...core.artifact_profiles import payload_record_count
 from ...core.docs.formats import HTML_EXTS, TEXT_EXTS
+from ...core.files.candidates import TIME_ORIGIN_ACQUISITION_COPY
+from ...core.filetime import event_timestamp_utc_ticks, filetime_to_iso_7, is_date_only
 from ...core.validation_state import move_unrecorded_slots
 from .constants import (
     PAGINATION_CURSOR_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -26,10 +28,10 @@ from .viewer_core import (
     ui_virtualization_metadata,
 )
 
-# WHY: a list request without ``limit`` used to return the whole output (a 200k-row artifact listing is
-# hundreds of MB); the console pages 250 rows (useCollectionQuery PAGE_SIZE) and never asks for more than 1000.
-DEFAULT_PAGE_LIMIT = 250
-MAX_PAGE_LIMIT = 1000
+
+def page_offset(offset: int, cursor: str | None) -> int:
+    """Resolve the requested start before choosing a filtered or indexed reader."""
+    return decode_pagination_cursor(cursor) if cursor else offset
 
 
 def paginate_payload(
@@ -51,8 +53,7 @@ def paginate_payload(
     """
     if limit <= 0:
         return payload
-    if cursor:
-        offset = decode_pagination_cursor(cursor)
+    offset = page_offset(offset, cursor)
     windowed = row_window is not None and window_total is not None
     rows = payload.get(collection_name)
     if not isinstance(rows, list):
@@ -523,6 +524,37 @@ def _reading_rank(row: object) -> int:
     return 2 if kind in _PLAIN_KINDS else 1 if kind in _PAGE_KINDS else 0
 
 
+def _evidence_time(row: object) -> tuple[bool, str]:
+    """Sort key of a document's modification time: UTC text, which sorts as the instant it names."""
+    text = row.get("modified_at") if isinstance(row, Mapping) else None
+    if not isinstance(text, str) or not text:
+        return False, ""
+    if not text.endswith(("Z", "+00:00")):
+        ticks, _basis = event_timestamp_utc_ticks(f"{text}T00:00:00" if is_date_only(text) else text)
+        text = filetime_to_iso_7(ticks) or ""
+    utc = text.removesuffix("Z").removesuffix("+00:00").replace(" ", "T")
+    # WHY: provenance: the time of an acquisition copy is not one of the evidence, so it never ranks above one that is.
+    return bool(utc) and row.get("modified_at_origin") != TIME_ORIGIN_ACQUISITION_COPY, utc
+
+
+def _document_hits(results: list, candidates: list) -> list:
+    # WHY: Saved verdicts refer to the result index. Match coverage by the source path without replacing the hit or its preview.
+    wanted = {hit["path"] for hit in results if isinstance(hit, Mapping) and isinstance(hit.get("path"), str)}
+    by_path = {}
+    for row in candidates:
+        if not isinstance(row, Mapping) or row.get("matched") is False:
+            continue
+        path = row.get("path")
+        if isinstance(path, str) and path and path in wanted:
+            by_path[path] = row if path not in by_path else None
+    fields = ("text_status", "text_reason", "text_length", "encrypted", "attachments_not_indexed")
+    hits = []
+    for hit in results:
+        row = by_path.get(str(hit.get("path") or "")) if isinstance(hit, Mapping) else None
+        hits.append({**{key: row[key] for key in fields if key in row}, **hit} if row else hit)
+    return hits
+
+
 def docs_page(
     payload: Mapping[str, object],
     *,
@@ -543,7 +575,8 @@ def docs_page(
     output ``candidates``, ``matched`` and ``text_status``), optionally
     filtered by ``matched``; ``documents_first`` puts written documents and mail
     before tables and pages, and those before text and log files, each the
-    newest first. Every view reports ``candidate_count`` and
+    newest first; one whose time is that of the acquisition copy, or that has
+    none, comes after those with a time of the evidence. Every view reports ``candidate_count`` and
     ``matched_count``.
     """
     candidates = payload.get("candidates")
@@ -555,6 +588,7 @@ def docs_page(
         if matched is False:
             raise ValueError(DOCS_MATCHED_REQUIRES_ALL)
         page = dict(paginate_payload(dict(payload), "results", offset=offset, limit=limit, cursor=cursor, omit_fields=("candidates", "manifest")))
+        page["results"] = _document_hits(page["results"], candidates) if isinstance(page.get("results"), list) else []
         page.update(counts)
         return page
     result_paths = frozenset(str(row.get("path") or "") for row in results if isinstance(row, Mapping))
@@ -564,7 +598,7 @@ def docs_page(
         if matched is None or _doc_is_matched(row, result_paths) == matched
     ]
     if documents_first:
-        indexed.sort(key=lambda row: str(row.get("modified_at") or "") if isinstance(row, Mapping) else "", reverse=True)
+        indexed.sort(key=_evidence_time, reverse=True)
         indexed.sort(key=_reading_rank)
     view = {**payload, "candidates": indexed}
     if limit <= 0:

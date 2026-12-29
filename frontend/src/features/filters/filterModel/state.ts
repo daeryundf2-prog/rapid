@@ -55,7 +55,7 @@ export const EMPTY_FILTERS: FilterState = Object.freeze({
 }) as FilterState;
 
 export function normalizeExt(value: string): string {
-  return value.trim().replace(/^\.+/, "").toLowerCase();
+  return value.trim().replace(/^\.+/, "").normalize("NFC").toLowerCase();
 }
 
 export function filtersFromRoute(route: Route): FilterState {
@@ -107,6 +107,10 @@ export function filtersToRoutePatch(filters: FilterState): Partial<Route> {
   };
 }
 
+function sameList(a: readonly string[] = [], b: readonly string[] = []): boolean {
+  return a.length === b.length && a.every((value, i) => value === b[i]);
+}
+
 function columnsKey(columns: readonly ColumnFilter[] | undefined): string {
   return JSON.stringify((columns ?? []).map((f) => [f.col, f.op, f.value]));
 }
@@ -117,21 +121,21 @@ export function filtersEqual(a: FilterState, b: FilterState): boolean {
     (a.to ?? "") === (b.to ?? "") &&
     a.path === b.path &&
     Boolean(a.notes) === Boolean(b.notes) &&
-    a.statuses.join() === b.statuses.join() &&
-    a.types.join() === b.types.join() &&
-    a.tags.join() === b.tags.join() &&
-    a.ext.join() === b.ext.join() &&
-    (a.flags ?? []).join() === (b.flags ?? []).join() &&
+    sameList(a.statuses, b.statuses) &&
+    sameList(a.types, b.types) &&
+    sameList(a.tags, b.tags) &&
+    sameList(a.ext, b.ext) &&
+    sameList(a.flags, b.flags) &&
     (a.flagGrade ?? "") === (b.flagGrade ?? "") &&
     recordFieldsKey(a.fields) === recordFieldsKey(b.fields) &&
     columnsKey(a.columns) === columnsKey(b.columns) &&
-    (a.weekdays ?? []).join() === (b.weekdays ?? []).join() &&
+    sameList(a.weekdays, b.weekdays) &&
     (a.hours ?? "") === (b.hours ?? "") &&
     Boolean(a.offhours) === Boolean(b.offhours) &&
     Boolean(a.partial) === Boolean(b.partial) &&
-    (a.content ?? []).join() === (b.content ?? []).join() &&
+    sameList(a.content, b.content) &&
     (a.geo ?? "") === (b.geo ?? "") &&
-    (a.family ?? []).join() === (b.family ?? []).join()
+    sameList(a.family, b.family)
   );
 }
 

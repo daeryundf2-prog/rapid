@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ...artifacts import all_providers, clear_collect_cache
+from ..audit import compute_sha256
 from ..carving import CarvingError, run_bounded_carving
 from ..derived.stage import run_derived_stage
 from ..docs import (
@@ -330,7 +331,7 @@ def _run_manifest_stage(
     progress.begin_stage("manifest")
     payload, reused = load_or_build_json(
         paths.manifest,
-        resume=reuse.resume,
+        resume=reuse.resume and not partial_provider_kinds(progress.plan_snapshot()),
         required_keys=("providers",),
         reuse_binding=reuse.bindings["manifest"],
         producer=lambda: build_manifest(
@@ -548,6 +549,38 @@ def _run_carve_stage(
     return payload, None
 
 
+def _copies_match(cached: Mapping[str, object], directory: Path, count: int, manifest: Path | None = None) -> bool:
+    summary = as_mapping(cached.get("summary"))
+    entries = cached.get("entries")
+    if summary.get("input_count") != count or not isinstance(entries, list) or len(entries) != summary.get("extracted_count"):
+        return False
+    try:
+        root = directory.resolve()
+        expected = {manifest.resolve()} if manifest and manifest.is_file() else set()
+        for entry in entries:
+            if not isinstance(entry, Mapping) or not isinstance(entry.get("extracted_path"), str):
+                return False
+            path = Path(entry["extracted_path"]).resolve()
+            if not path.is_relative_to(root) or not path.is_file() or path.stat().st_size != entry.get("size"):
+                return False
+            if path in expected or compute_sha256(path) != entry.get("sha256"):
+                return False
+            expected.add(path)
+        pending = [root]
+        while pending:
+            for path in pending.pop().iterdir():
+                if path.is_symlink():
+                    return False
+                if path.is_dir():
+                    pending.append(path)
+                elif path not in expected and path.name != ".DS_Store":
+                    # WHY: Finder writes that file when the evidence copies are looked at.
+                    return False
+    except (OSError, RuntimeError, ValueError):
+        return False
+    return True
+
+
 def _run_extract_stage(
     options: RunOptions,
     state: StageState,
@@ -600,16 +633,20 @@ def _run_extract_stage(
                 max_extract_size_bytes=options.max_extract_size_bytes,
                 max_file_count=options.max_file_count,
                 overwrite=options.overwrite,
+                reserved_outputs=(manifest,),
                 payload=payload,
                 **selection,
             )
 
+        complete = not cancelled_stage_names({source_command: payload})
+        count = len(payload["candidates" if source_command == "files" else "results"])
         extracted, reused = load_or_build_json(
             manifest,
-            resume=reuse.resume,
+            resume=reuse.resume and complete,
+            valid=lambda cached: _copies_match(cached, directory, count, manifest),
             expected_command="extract",
             required_keys=("summary", "entries", "skipped"),
-            reuse_binding=reuse.bindings[stage],
+            reuse_binding=reuse.bindings[stage] if complete else None,
             # WHY: a second copy over existing files is skipped, which would lose the recorded digests of the evidence
             # copies; the run summary names the build that selected them.
             same_producer=False,
@@ -709,7 +746,7 @@ def _run_timeline_stage(
         else:
             payload, reused = load_or_build_json(
                 paths.timeline,
-                resume=reuse.resume,
+                resume=reuse.resume and not partial_kinds,
                 expected_command="timeline",
                 required_keys=("summary", "events"),
                 reuse_binding=reuse.bindings["timeline"],
@@ -770,7 +807,7 @@ def _run_indicators_stage(
         with state.reporting("indicators"):
             payload, reused = load_or_build_json(
                 paths.indicators,
-                resume=reuse.resume,
+                resume=reuse.resume and not partial_kinds,
                 expected_command="indicators",
                 required_keys=("summary", "indicators"),
                 reuse_binding=reuse.bindings["indicators"],

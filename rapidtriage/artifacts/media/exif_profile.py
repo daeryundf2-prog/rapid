@@ -14,6 +14,8 @@ from .tiff import EXIF_GPS_TAGS, exif_scalar
 
 EXIF_DATETIME_RE = re.compile(r"^\s*(\d{4})[:\-](\d{2})[:\-](\d{2})[ T](\d{2}):(\d{2}):(\d{2})")
 EXIF_OFFSET_RE = re.compile(r"^[+-]\d{2}:\d{2}$")
+# WHY: by the Exif 2.32 specification, 4.6.6, GPSLatitudeRef is "N" or "S", GPSLongitudeRef "E" or "W"; the coordinate itself has no sign.
+HEMISPHERE_SIGNS = {"latitude": {"N": 1, "S": -1}, "longitude": {"E": 1, "W": -1}}
 
 
 def exif_datetime_iso(value: object, *, subsec: object = "", offset: object = "") -> str:
@@ -37,15 +39,28 @@ def exif_datetime_iso(value: object, *, subsec: object = "", offset: object = ""
     return text
 
 
+def gps_time_of_day(timestamp: object) -> tuple[float, float, float] | None:
+    """Hour, minute and second of GPSTimeStamp, or None when they are not a time of day.
+
+    WHY: Exif 2.32 4.6.6: GPSTimeStamp is three RATIONALs of a UTC time (hour, minute, second); a damaged value such as
+    4294967295/1 hours is no time, and a leap second is 60.
+    """
+    if not isinstance(timestamp, Sequence) or isinstance(timestamp, (str, bytes, bytearray)) or len(timestamp) < 3:
+        return None
+    hour, minute, second = (rational_to_float(part) for part in timestamp[:3])
+    if hour is None or minute is None or second is None:
+        return None
+    if not (0 <= hour < 24 and 0 <= minute < 60 and 0 <= second < 61):
+        return None
+    return hour, minute, second
+
+
 def gps_iso_timestamp(datestamp: object, timestamp: object) -> str:
     date_match = re.match(r"^\s*(\d{4})[:\-](\d{2})[:\-](\d{2})", exif_text(datestamp))
-    if not date_match or not isinstance(timestamp, Sequence) or isinstance(timestamp, (str, bytes)) or len(timestamp) < 3:
+    time_of_day = gps_time_of_day(timestamp)
+    if not date_match or time_of_day is None:
         return ""
-    hour = rational_to_float(timestamp[0])
-    minute = rational_to_float(timestamp[1])
-    second = rational_to_float(timestamp[2])
-    if hour is None or minute is None or second is None:
-        return ""
+    hour, minute, second = time_of_day
     whole = int(second)
     micro = int(round((second - whole) * 1_000_000))
     try:
@@ -148,19 +163,34 @@ def apply_gps_fields(profile: dict[str, object], gps: Mapping[str, object], *, l
     lon_ref = exif_scalar(gps.get("longitude_ref"))
     latitude = gps_coordinate_to_decimal(gps.get("latitude"), lat_ref, axis="latitude")
     longitude = gps_coordinate_to_decimal(gps.get("longitude"), lon_ref, axis="longitude")
+    # WHY: a coordinate without its N/S or E/W reference is the stored degrees with an unknown sign, never evidence of a place.
+    without_hemisphere = {
+        axis: degrees
+        for axis, signed in (("latitude", latitude), ("longitude", longitude))
+        if signed is None and (degrees := gps_coordinate_degrees(gps.get(axis), axis=axis)) is not None
+    }
     altitude = gps_altitude_to_meters(exif_scalar(gps.get("altitude")), exif_scalar(gps.get("altitude_ref")))
     direction = rational_to_float(exif_scalar(gps.get("img_direction")))
     gps_time_text = gps_timestamp_to_text(gps.get("timestamp"))
+    if gps.get("timestamp") is not None and not gps_time_text:
+        profile["parse_notes"] = [*(profile.get("parse_notes") or []), "gps-timestamp-unreadable"]
     gps_date_text = exif_text(gps.get("datestamp"))
     gps_datetime_utc = f"{gps_date_text} {gps_time_text}Z" if gps_date_text and gps_time_text else ""
     has_gps = latitude is not None and longitude is not None
     datetime_present = bool(profile.get("image_datetime_original") or profile.get("image_datetime_digitized") or profile.get("image_datetime"))
+    if has_gps:
+        status = "parsed"
+    elif len(without_hemisphere) + (latitude is not None) + (longitude is not None) == 2:
+        status = "gps-hemisphere-unknown"
+    else:
+        status = "gps-ifd-without-complete-coordinate"
     profile.update(
         {
-            "status": "parsed" if has_gps else "gps-ifd-without-complete-coordinate",
+            "status": status,
             "has_gps": has_gps,
             "latitude": latitude,
             "longitude": longitude,
+            **({"coordinate_degrees_without_hemisphere": without_hemisphere} if without_hemisphere else {}),
             "altitude_meters": altitude,
             "coordinate_ref": {"latitude_ref": exif_text(lat_ref), "longitude_ref": exif_text(lon_ref)},
             "gps_datestamp": gps_date_text,
@@ -227,6 +257,16 @@ def rational_to_float(value: object) -> float | None:
 
 
 def gps_coordinate_to_decimal(value: object, ref: object, *, axis: str) -> float | None:
+    """Signed decimal degrees, or None when the value is no coordinate or its reference (N/S, E/W) is missing or unknown."""
+    degrees = gps_coordinate_degrees(value, axis=axis)
+    sign = HEMISPHERE_SIGNS[axis].get(exif_text(ref).upper())
+    if degrees is None or sign is None:
+        return None
+    return round(sign * degrees, 7)
+
+
+def gps_coordinate_degrees(value: object, *, axis: str) -> float | None:
+    """Decimal degrees of a GPS degrees/minutes/seconds triple as stored (no hemisphere), or None."""
     if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)) or len(value) < 3:
         return None
     degrees = rational_to_float(value[0])
@@ -235,9 +275,6 @@ def gps_coordinate_to_decimal(value: object, ref: object, *, axis: str) -> float
     if degrees is None or minutes is None or seconds is None:
         return None
     decimal = degrees + (minutes / 60.0) + (seconds / 3600.0)
-    ref_text = exif_text(ref).upper()
-    if ref_text in {"S", "W"}:
-        decimal *= -1
     limit = 90 if axis == "latitude" else 180
     if abs(decimal) > limit:
         return None
@@ -256,13 +293,10 @@ def gps_altitude_to_meters(value: object, ref: object) -> float | None:
 
 
 def gps_timestamp_to_text(value: object) -> str:
-    if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)) or len(value) < 3:
+    time_of_day = gps_time_of_day(value)
+    if time_of_day is None:
         return ""
-    hour = rational_to_float(value[0])
-    minute = rational_to_float(value[1])
-    second = rational_to_float(value[2])
-    if hour is None or minute is None or second is None:
-        return ""
+    hour, minute, second = time_of_day
     return f"{int(hour):02d}:{int(minute):02d}:{second:06.3f}".rstrip("0").rstrip(".")
 
 

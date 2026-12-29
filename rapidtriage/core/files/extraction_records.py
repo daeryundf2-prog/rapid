@@ -83,8 +83,10 @@ class ExtractionRecords:
         elif (existing := self.existing.find(relative)) is not None:
             apply_existing_file(candidate, existing)
         elif self.deleted.covers_volume:
-            candidate.is_deleted = False
+            candidate.is_deleted = key in self.deleted.ambiguous
             sync_deletion_state(candidate)
+            if candidate.is_deleted:
+                candidate.recovery["mft_ref_candidates"] = list(self.deleted.ambiguous[key])
 
     def close(self) -> None:
         """Let go of the log files, which Windows cannot replace while they are open; a later look-up opens them again."""

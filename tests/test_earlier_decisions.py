@@ -25,6 +25,7 @@ from rapidtriage.core.case_db.earlier_decisions import (
     EVIDENCE_CHANGED,
     NO_SINGLE_ROW,
     UNFINISHED,
+    why_not_same,
 )
 from rapidtriage.core.evidence_state import (
     NO_STATE,
@@ -237,6 +238,35 @@ class EvidenceStateTests(unittest.TestCase):
     def setUp(self) -> None:
         self.base = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
+    def test_apfs_change_times_require_a_matching_mounted_device(self) -> None:
+        mounts = b"/dev/disk3s1 on /Volumes/With spaces (apfs, local)\n"
+        with mock.patch.object(states.subprocess, "check_output", return_value=mounts) as listing, mock.patch.object(
+            states.os, "stat", return_value=mock.Mock(st_rdev=23)
+        ):
+            self.assertEqual(states._mac_file_system(23), "APFS")
+            self.assertEqual(states._mac_file_system(24), "")
+            listing.side_effect = OSError()
+            self.assertEqual(states._mac_file_system(23), "")
+
+    def test_a_mac_run_of_an_earlier_version_is_compared_by_the_hashes_it_was_made_from(self) -> None:
+        file = self.base / "a.bin"
+        file.write_bytes(b"one")
+        with mock.patch.object(states.sys, "platform", "darwin"), mock.patch.object(states, "_mac_file_system", return_value="APFS"):
+            states._posix_file_system.cache_clear()
+            self.addCleanup(states._posix_file_system.cache_clear)
+            old = states.evidence_state(file, by_content=True)
+            earlier = {"evidence_state": {"digest": old.digest, "reason": "", "files": old.digest}, "source": {"source_path": str(file)}}
+            before, now = (state.of_part("file", str(file), None) for state in (old, states.comparable_state(states.evidence_state(file), file, earlier)))
+            self.assertNotEqual(before.digest, now.digest)
+            self.assertEqual(why_not_same(before, states.EvidenceState.recorded(now.record())), "")
+            self.assertFalse(states.changed_since(earlier))
+            file.write_bytes(b"two")
+            changed = states.comparable_state(states.evidence_state(file), file, earlier).of_part("file", str(file), None)
+            self.assertEqual(why_not_same(before, changed), EVIDENCE_CHANGED)
+            # WHY: evidence of a run of this version is compared by the change times, so a rewrite with the same bytes counts.
+            again = {"evidence_state": {**now.record(), "files": now.digest}}
+            self.assertEqual(states.comparable_state(states.evidence_state(file), file, again).hashed, "")
+
     def test_every_write_changes_the_state_even_with_the_old_file_time(self) -> None:
         for hashed in (False, True):
             with self.subTest(hashed=hashed), mock.patch.object(states, "_CHANGE_TIME_SYSTEMS", frozenset() if hashed else states._CHANGE_TIME_SYSTEMS):
@@ -254,7 +284,7 @@ class EvidenceStateTests(unittest.TestCase):
                 b.rename(a)
                 (folder / "x").rename(b)
                 self.assertEqual((a.read_bytes(), a.stat().st_mtime_ns), (b"two", IMAGE_TIME))
-                self.assertEqual(stable_state(before, folder), ("", states.CHANGED_DURING_RUN))
+                self.assertEqual(stable_state(before, folder), EvidenceState("", states.CHANGED_DURING_RUN))
 
     def test_a_volume_without_change_times_has_no_state_above_the_limit(self) -> None:
         path = self.base / "disk.dd"

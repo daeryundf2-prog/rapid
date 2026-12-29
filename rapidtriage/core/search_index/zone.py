@@ -10,7 +10,8 @@ from .textutil import EPOCH, Zone, as_zone, epoch_ms, parse_offset
 FIRST_YEAR, LAST_YEAR = 1900, 2100
 
 
-def _load(name: str) -> dt.tzinfo | None:
+def named_zone(name: str) -> dt.tzinfo | None:
+    """The IANA zone ``name``; ``None`` when this computer does not know it."""
     from zoneinfo import ZoneInfo
 
     try:
@@ -25,7 +26,7 @@ def daylight_zone_name(key_name: object) -> str:
     from ...artifacts.email_pst.constants import WINDOWS_TZ_NAMES
 
     name = WINDOWS_TZ_NAMES.get(str(key_name or "").strip(), "")
-    zone = _load(name) if name else None
+    zone = named_zone(name) if name else None
     if zone is None:
         return ""
     winter, summer = (dt.datetime(2024, month, 1, tzinfo=zone).utcoffset() for month in (1, 7))
@@ -35,7 +36,7 @@ def daylight_zone_name(key_name: object) -> str:
 def index_zone(meta: Mapping[str, object]) -> dt.tzinfo:
     """The zone the index was built with; UTC when the evidence reported none."""
     name = str(meta.get("tz_name") or "")
-    return (_load(name) if name else None) or as_zone(parse_offset(meta.get("tz")))
+    return (named_zone(name) if name else None) or as_zone(parse_offset(meta.get("tz")))
 
 
 def offset_seconds(zone: Zone, millis: int) -> int:

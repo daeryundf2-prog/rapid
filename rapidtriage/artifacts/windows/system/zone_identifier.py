@@ -10,9 +10,10 @@ from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ..._walk import iter_evidence_paths
 from .constants import PROVIDER_NAME
-from .values import parse_key_value_file, preview_text, source_details
+from .values import decode_text_auto, preview_text, source_details
 
 ZONE_IDENTIFIER_PATTERN = re.compile(r"(?i)(?P<target>.+)(?::Zone\.Identifier|\.Zone\.Identifier)$")
+ZONE_EXPORT_SUFFIX = re.compile(r"(?i)(?:%3A|[\uf022_-])?Zone\.Identifier$")
 #: ZoneId 숫자의 뜻(URLZONE_*). 숫자만 보여주면 3 이 인터넷이라는 걸 외우게 된다.
 ZONE_ID_NAMES_KO = {
     "0": "로컬 컴퓨터",
@@ -33,13 +34,34 @@ def zone_host_file_path(path: Path) -> str:
     return text
 
 
+def zone_fields_from_text(text: str) -> dict[str, str]:
+    canonical = {name.casefold(): name for name in ("ZoneId", "HostUrl", "ReferrerUrl", "LastWriterPackageFamilyName", "AppZoneId")}
+    fields = {}
+    lines = text.lstrip("\ufeff").splitlines()
+    active = not any(line.lstrip().startswith("[") for line in lines)
+    for raw in lines:
+        line = raw.strip(" \t\0")
+        if line.startswith("["):
+            active = line.casefold() == "[zonetransfer]"
+        elif active and "=" in line and not line.startswith((";", "#")):
+            key, value = line.split("=", 1)
+            key = key.strip()
+            if key:
+                fields[canonical.get(key.casefold(), key)] = value.strip(" \t\0")
+    return fields
+
+
 def collect_zone_identifier_ads(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted(iter_evidence_paths(root, "*Zone.Identifier"), key=lambda item: str(item).lower()):
         if not path.is_file():
             continue
         match = ZONE_IDENTIFIER_PATTERN.match(path.name)
-        target_name = match.group("target") if match else path.name
-        fields = parse_key_value_file(path)
+        text = decode_text_auto(path.read_bytes())
+        if not match and "[zonetransfer]" not in text.casefold():
+            continue
+        # WHY: The exported stream format may encode the colon as %3A, U+F022, an underscore or an empty separator.
+        target_name = match.group("target") if match else ZONE_EXPORT_SUFFIX.sub("", path.name) or path.name
+        fields = zone_fields_from_text(text)
         stat_result = path.stat()
         zone_id = fields.get("ZoneId", "")
         yield ArtifactRecord(

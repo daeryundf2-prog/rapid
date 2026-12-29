@@ -32,6 +32,7 @@ _RENAME_OLD, _RENAME_NEW, _CLOSE = 0x1000, 0x2000, 0x80000000
 _LAYOUTS = {2: USN_V2_LAYOUT, 3: USN_V3_LAYOUT}
 _MAX_RECORD_BYTES = 65_536
 _OPEN_RENAMES = 10_000
+_NOTED_OFFSETS = 5
 
 
 @dataclass
@@ -41,6 +42,8 @@ class LaterRenames:
     found: int = 0
     of_user_files: int = 0
     listed: list[dict[str, object]] = field(default_factory=list)
+    unread_offsets: list[int] = field(default_factory=list)
+    """Journal offsets of the records of listed renames whose name could not be read."""
     error: str = ""
 
     def note(self) -> str:
@@ -51,10 +54,18 @@ class LaterRenames:
             return ""
         text = (
             f"$UsnJrnl의 나머지 부분에 이름 변경이 {self.found:,}건 있고, 이 가운데 문서, 사진, 영상, 압축 파일, "
-            f"메일, 데이터베이스 이름이 들어간 {self.of_user_files:,}건을 찾아 목록에 넣었습니다."
+            f"메일, 데이터베이스 이름이 들어간 {self.of_user_files:,}건을 "
         )
+        text += "찾았습니다." if self.unread_offsets else "찾아 목록에 넣었습니다."
         if self.of_user_files > RENAME_LIMIT:
             text += f" 최근 {RENAME_LIMIT:,}건까지만 넣었습니다."
+        if self.unread_offsets:
+            offsets = ", ".join(f"{offset:,}" for offset in self.unread_offsets[:_NOTED_OFFSETS])
+            more = " 등" if len(self.unread_offsets) > _NOTED_OFFSETS else ""
+            text += (
+                f" 이전 이름이나 새 이름 기록 {len(self.unread_offsets):,}개는 읽지 못해 목록에 없습니다"
+                f"(저널 오프셋 {offsets}{more})."
+            )
         return text + " 그 밖의 변경 기록은 목록에 없습니다."
 
 
@@ -65,17 +76,53 @@ def find_later_renames(path: Path, start: int) -> LaterRenames:
     opened: OrderedDict[bytes, tuple[int, bytes]] = OrderedDict()
     try:
         with collection_index.open_content(path) as journal:
+            # WHY: A USN rename can span the scan boundary. The earlier scan already counted complete NTFS pairs.
+            if start:
+                offset = max(0, start - NATIVE_SCAN_LIMIT)
+                journal.seek(offset)
+                prefix = journal.read(start - offset)
+                _walk(prefix, offset, opened, deque(maxlen=0), LaterRenames(), reserve=0, phase=None)
             journal.seek(start)
-            base, blob = start, b""
+            base, blob, phase = start, b"", None
             while chunk := journal.read(NATIVE_SCAN_LIMIT):
                 blob += chunk
-                used = _walk(blob, base, opened, kept, result, reserve=_MAX_RECORD_BYTES)
+                used, phase = _walk(blob, base, opened, kept, result, reserve=_MAX_RECORD_BYTES, phase=phase)
                 base, blob = base + used, blob[used:]
-            _walk(blob, base, opened, kept, result, reserve=0)
+            _walk(blob, base, opened, kept, result, reserve=0, phase=phase)
     except OSError as exc:
         result.error = str(exc)
-    result.listed = [parsed for pair in kept for record in pair if (parsed := _parsed(*record))]
+    for pair in kept:
+        for record in pair:
+            if record[0] < start:
+                continue
+            parsed = _parsed(*record)
+            if parsed:
+                result.listed.append(parsed)
+            else:
+                result.unread_offsets.append(record[0])
     return result
+
+
+def _record_phase(blob: bytes, base: int, nonzero: int) -> int | None:
+    """The journal offset modulo 8 at which records start.
+
+    It is 0 in a whole journal. A copy cut at another place holds its records at a shifted phase. ``blob`` can start
+    within a record whose bytes look like a header, so only a record that another one follows shows the phase."""
+    # WHY: Up to two low bytes of the little-endian record length can be zero.
+    for first in range(max(0, nonzero - 2), min(nonzero + 2 * _MAX_RECORD_BYTES, len(blob) - 6)):
+        length, major = struct.unpack_from("<IH", blob, first)
+        if _is_header(length, major) and first + length + 6 <= len(blob):
+            if _is_header(*struct.unpack_from("<IH", blob, first + length)):
+                return (base + first) % 8
+    return None  # WHY: The next byte range may complete the header.
+
+
+def _is_header(length: int, major: int) -> bool:
+    if length % 8 or length > _MAX_RECORD_BYTES:
+        return False
+    if major == 4:
+        return length >= 64
+    return major in _LAYOUTS and length >= _LAYOUTS[major]["minimum_length"]
 
 
 def _walk(
@@ -86,30 +133,42 @@ def _walk(
     result: LaterRenames,
     *,
     reserve: int,
-) -> int:
-    """Read the records of ``blob``, which starts at offset ``base`` of the journal; returns the bytes used.
+    phase: int | None,
+) -> tuple[int, int | None]:
+    """Read the records of ``blob``, which starts at offset ``base`` of the journal; return bytes used and the detected phase.
 
     A record in the last ``reserve`` bytes may go on in the next part and is left for it."""
-    offset, end = 0, len(blob) - reserve
+    if len(blob) <= reserve:
+        return 0, phase
+    if phase is None:
+        first = _USN_NONZERO_BYTE.search(blob)
+        if first is None:
+            # WHY: Only two low bytes of a length can precede the first nonzero byte of the next read.
+            return max(0, len(blob) - 2), None
+        phase = _record_phase(blob, base, first.start())
+    alignment = phase or 0
+    offset, end = (alignment - base) % 8, len(blob) - reserve
     while offset + 60 <= end:
         length, major = struct.unpack_from("<IH", blob, offset)
         if not length:
-            padding = _USN_NONZERO_BYTE.search(blob, offset)
-            # WHY: Record format: records start at multiples of 8 bytes.
-            offset = len(blob) if padding is None else max(padding.start() & ~7, offset + 8)
+            padding = _USN_NONZERO_BYTE.search(blob, offset, end)
+            # WHY: Record format: records start at multiples of 8 bytes of the journal, not of this read buffer.
+            next_byte = padding.start() if padding is not None else end
+            aligned = next_byte - (base + next_byte - alignment) % 8
+            offset = max(aligned, offset + 8)
             continue
-        if length % 8 or not 60 <= length <= _MAX_RECORD_BYTES or major not in (2, 3, 4):
+        if not _is_header(length, major) or offset + length > len(blob):
             offset += 8
             continue
         layout = _LAYOUTS.get(major)
-        if layout is not None and offset + length <= len(blob):
+        if layout is not None:
             (reason,) = struct.unpack_from("<I", blob, offset + layout["reason_offset"])
             if reason & (_RENAME_OLD | _RENAME_NEW) and not reason & _CLOSE:
                 record = (base + offset, blob[offset : offset + length])
                 file = record[1][layout["file_reference_offset"] :][: layout["reference_size"]]
                 _pair(record, file, bool(reason & _RENAME_NEW), opened, kept, result)
         offset += length
-    return min(offset, len(blob))
+    return min(offset, len(blob)), phase
 
 
 def _pair(

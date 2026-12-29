@@ -14,6 +14,7 @@ import type { GridRow } from "../../contracts/collection";
 import { useAppStore } from "../../state/store";
 import {
   betweenReviewWrites,
+  markKeys,
   markWriteSeq,
   rememberReviewMarks,
   reviewKey,
@@ -30,6 +31,7 @@ export const OUTPUTS_CHANGED_NOTICE =
 export const reviewMapKey = (runId: string | null) => ["review-map", runId] as const;
 
 /** Maps that list every mark of the run (not truncated): a row without one there has no mark. */
+const limitedMaps = new WeakSet<ReviewMap>();
 const completeMaps = new WeakSet<ReviewMap>();
 /** Per map: version tokens of the marks the board leaves out (cleared / assignment-only), by key. */
 const hiddenVersions = new WeakMap<ReviewMap, ReadonlyMap<string, number>>();
@@ -51,12 +53,12 @@ export function buildReviewMap(
 ): ReviewMap {
   const map = new Map<string, ReviewMapMark>();
   for (const mark of marks) {
-    if (mark.collection && mark.locator) map.set(reviewKey(mark.collection, mark.kind, mark.locator), mark);
+    for (const key of markKeys(mark)) map.set(key, mark);
   }
   const versions = new Map<string, number>();
   for (const entry of hidden) {
-    if (entry.collection && entry.locator && typeof entry.version === "number")
-      versions.set(reviewKey(entry.collection, entry.kind, entry.locator), entry.version);
+    if (typeof entry.version === "number")
+      for (const key of markKeys(entry)) versions.set(key, entry.version);
   }
   if (complete) completeMaps.add(map);
   if (versions.size) hiddenVersions.set(map, versions);
@@ -81,6 +83,8 @@ export function overlayReview(row: GridRow, map: ReviewMap | undefined): GridRow
   if (!mark) {
     const hidden = key ? hiddenVersions.get(map)?.get(key) : undefined;
     const version = hidden ?? (key && completeMaps.has(map) ? 0 : undefined);
+    if (key && version === undefined && limitedMaps.has(map))
+      return { ...row, fields: { ...row.fields, reviewUnknown: true } };
     return version !== undefined && row.fields.markVersion !== version
       ? { ...row, fields: { ...row.fields, markVersion: version } }
       : row;
@@ -117,6 +121,8 @@ async function readAgainOnceConfirmed(queryClient: QueryClient, runId: string): 
 export interface ReviewMapState {
   map: ReviewMap | undefined;
   error: Error | null;
+  /** WHY: One response may contain only part of the verdict history. */
+  limited: boolean;
   refetch: () => void;
 }
 
@@ -139,6 +145,7 @@ export function useReviewMap(runId: string | null, enabled = true): ReviewMapSta
       const complete = payload.truncated !== true && payload.hidden_truncated !== true;
       rememberReviewMarks(runId as string, [...marks, ...hidden], !complete, since);
       const map = buildReviewMap(marks, complete, hidden);
+      if (!complete) limitedMaps.add(map);
       if (overtaken) {
         overtakenMaps.add(map);
         unreadVerdicts.add(map);
@@ -162,10 +169,23 @@ export function useReviewMap(runId: string | null, enabled = true): ReviewMapSta
   return {
     map,
     error,
+    limited: map !== undefined && limitedMaps.has(map),
     refetch: () => {
       void query.refetch();
     },
   };
+}
+
+/** WHY: Compound searches also read current verdict fields from the case database. */
+function reviewSearch(key: readonly unknown[]): boolean {
+  const [head, , spec] = key;
+  const text =
+    head === "search-count"
+      ? spec
+      : head === "collection" && spec === "search"
+        ? JSON.stringify(key[5])
+        : null;
+  return typeof text === "string" && /\b(?:review|tag|note|bookmark)\s*:/i.test(text);
 }
 
 export function invalidateReviewQueries(queryClient: QueryClient, runId: string): Promise<void> {
@@ -174,6 +194,7 @@ export function invalidateReviewQueries(queryClient: QueryClient, runId: string)
       const [head, run, collection] = query.queryKey as unknown[];
       if (run !== runId) return false;
       return (
+        reviewSearch(query.queryKey) ||
         head === "review-counts" ||
         head === "review-map" ||
         head === "timeline-grid-histogram" ||

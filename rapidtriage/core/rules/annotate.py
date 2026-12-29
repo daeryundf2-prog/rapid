@@ -8,6 +8,8 @@ from collections.abc import Callable, Mapping, MutableMapping
 from pathlib import Path
 
 from ..artifact_store import evidence_details
+from ..filetime import is_undetermined_time
+from ..models import document_positions
 from .matching import _RuleEvaluator, build_context
 from .model import RecordContext, RuleSet
 from .summaries import apply_annotation_summary
@@ -27,18 +29,15 @@ def annotate_docs_payload(
     payload: MutableMapping[str, object],
     rule_set: RuleSet,
     *,
-    text_by_path: Mapping[str, str] | None = None,
+    text_by_path: Mapping[str | int, str] | None = None,
 ) -> MutableMapping[str, object]:
     results = [item for item in payload.get("results", []) if isinstance(item, dict)]
-    candidates_by_path = {
-        str(item.get("path")): item
-        for item in payload.get("candidates", [])
-        if isinstance(item, dict) and item.get("path")
-    }
+    candidates = [item for item in payload.get("candidates", []) if isinstance(item, dict)]
+    positions, _ = document_positions(candidates, results)
     evaluator = _RuleEvaluator(rule_set)
     contexts = (
-        context_from_doc_result(item, candidates_by_path.get(str(item.get("path")), {}), text_by_path=text_by_path)
-        for item in results
+        context_from_doc_result(item, candidates[index] if index is not None else {}, text_by_path=text_by_path)
+        for item, index in zip(results, positions, strict=True)
     )
     apply_annotation_summary(payload, evaluator.annotate_items(results, contexts), rule_set)
     return payload
@@ -122,7 +121,7 @@ def context_from_doc_result(
     result: Mapping[str, object],
     candidate: Mapping[str, object],
     *,
-    text_by_path: Mapping[str, str] | None = None,
+    text_by_path: Mapping[str | int, str] | None = None,
 ) -> RecordContext:
     path = str(result.get("path", ""))
     text_values = [
@@ -132,7 +131,9 @@ def context_from_doc_result(
     ]
     text_blob = ""
     if text_by_path is not None:
-        text_blob = str(text_by_path.get(path, ""))
+        position = result.get("candidate_index")
+        key = position if type(position) is int and candidate else path
+        text_blob = str(text_by_path.get(key, ""))
     elif path:
         text_blob = "\n".join(extract_text_for_rule_matching(Path(path)))
     if text_blob:
@@ -149,13 +150,14 @@ def context_from_doc_result(
 def context_from_artifact(artifact: Mapping[str, object]) -> RecordContext:
     path = str(artifact.get("path", ""))
     details = evidence_details(artifact)
-    strings = [path, str(artifact.get("provider", "")), str(artifact.get("artifact_type", ""))]
+    artifact_type = str(artifact.get("artifact_type", ""))
+    strings = [path, str(artifact.get("provider", "")), artifact_type]
     strings.extend(iter_scalar_strings(details))
     return build_context(
         path=path,
         extension=Path(path).suffix,
-        artifact_type=str(artifact.get("artifact_type", "")),
-        timestamp=find_primary_timestamp(details),
+        artifact_type=artifact_type,
+        timestamp=find_primary_timestamp(details, artifact_type),
         text_values=strings,
         hash_path=path,
     )
@@ -166,11 +168,16 @@ def context_from_timeline_event(event: Mapping[str, object]) -> RecordContext:
     details = event.get("details", {})
     strings = [path, str(event.get("summary", "")), str(event.get("event_type", "")), str(event.get("source", ""))]
     strings.extend(iter_scalar_strings(details))
+    timestamp = string_or_none(event.get("timestamp"))
+    if timestamp and isinstance(details, Mapping) and details.get("time_precision") == "date":
+        timestamp = timestamp[:10]
+    elif is_undetermined_time(timestamp, str(event.get("timezone") or "local-unknown")):
+        timestamp = None
     return build_context(
         path=path,
         extension=Path(path).suffix,
         artifact_type=str(details.get("artifact_type", "")) if isinstance(details, dict) else "",
-        timestamp=string_or_none(event.get("timestamp")),
+        timestamp=timestamp,
         text_values=strings,
         hash_path=path,
     )

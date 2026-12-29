@@ -23,6 +23,7 @@ export function isProvenanceKey(key: string): boolean {
  */
 export const LOOSE_TIME_KINDS: Record<string, string> = {
   source_file_mtime: "modified",
+  source_file_copy_mtime: "modified",
 };
 
 /** Grid-derived fields the record view never lists (internal or shown elsewhere). */
@@ -40,6 +41,9 @@ export const HIDDEN_KEYS = new Set([
   "markVersion",
   "modifiedOrigin",
   "namedMail",
+  "source_file_mtime_origin",
+  "source_file_mtime_timezone",
+  "timestamp_origin",
 ]);
 
 /** Provenance display order: path · locator/offsets · hashes · parser · decode state. */

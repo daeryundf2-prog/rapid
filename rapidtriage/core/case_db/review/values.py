@@ -50,7 +50,7 @@ def normalize_verification_status(value: str) -> str:
 
 
 def normalize_source_citation_package(package: object) -> dict[str, object]:
-    if not isinstance(package, Mapping):
+    if not isinstance(package, Mapping) or not any(key != "package_hash" for key in package):
         return {}
     normalized = dict(package)
     package_hash = str(normalized.get("package_hash") or "").strip()

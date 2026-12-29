@@ -39,10 +39,32 @@ describe("evidence path rule", () => {
     if (stored) expect(evidencePath(stored, image)).toBe(shown);
   });
 
+  it("does not say that a location was never recorded when the recovery log is damaged", () => {
+    const paths = {
+      evidence: "kim.dd",
+      roots: [ROOT],
+      extracted: true,
+      recovered: { "Users/": ["3-a.txt"] },
+    };
+    const damaged = evidenceView({ ...paths, recovery_log_issues: { "deleted_files.jsonl": [3] } });
+    expect(evidencePath(`${ROOT}\\_deleted_mft\\99-x.txt`, damaged)).toBe(
+      "kim.dd › \\(삭제 전 위치 확인 불가, 복구 기록 일부 손상)\\x.txt",
+    );
+    expect(evidencePath(`${ROOT}\\_deleted_mft\\3-a.txt`, damaged)).toBe("kim.dd › \\Users\\a.txt");
+  });
+
   it("leaves paths outside the evidence as they are", () => {
     for (const path of [`${ROOT}2\\a.txt`, "D:\\out\\report.html", "\\\\server\\share\\a", "a.txt"])
       expect(evidencePath(path, image)).toBe(path);
     expect(evidencePath(`${ROOT}\\a.txt`, undefined)).toBe(`${ROOT}\\a.txt`);
+  });
+
+  it("keeps literal sweep folder names in directory evidence", () => {
+    const view = { ...image, extracted: false };
+    expect(recoveredName(`${ROOT}\\_deleted_mft\\30-plan.docx`, view)).toBeNull();
+    expect(evidencePath(`${ROOT}\\_deleted_mft\\30-plan.docx`, view)).toContain(
+      "\\_deleted_mft\\30-plan.docx",
+    );
   });
 
   it("names only recovered files anew", () => {

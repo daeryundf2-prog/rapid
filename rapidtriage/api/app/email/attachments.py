@@ -18,7 +18,12 @@ from ..helpers import (
     stable_payload_sha256,
 )
 from ..viewer_core import viewer_workflow_reportability_decision
-from .messages import read_email_messages_with_diagnostics
+from .attachment_file import SOURCE_READ_ERRORS, file_attachment
+from .messages import (
+    TRUNCATED_HASH_BASIS,
+    attachment_cut,
+    read_email_messages_with_diagnostics,
+)
 from .report_grade import (
     build_email_viewer_report_grade_validation_plan,
     email_viewer_core_accuracy_gates,
@@ -45,8 +50,9 @@ def email_attachment_package_profile(
                     "message_index": message_index,
                     "attachment_index": attachment_index,
                     "filename": str(attachment.get("filename") or ""),
-                    "size": optional_int_for_api(attachment.get("size")) or 0,
+                    "size": optional_int_for_api(attachment.get("size")),
                     "sha256": str(attachment.get("sha256") or ""),
+                    **({"hash_basis": TRUNCATED_HASH_BASIS} if attachment.get("truncated") else {}),
                     "package_url": (
                         f"/api/runs/{run_id}/source-email-attachment?path={quoted_path}&message_index={message_index}&attachment_index={attachment_index}"
                         if run_id and message_index and attachment_index
@@ -59,7 +65,7 @@ def email_attachment_package_profile(
         "commercial_gap_ids": [VIEWER_WORKFLOW_GAP_IDS["email"]],
         "endpoint": "/api/runs/{run_id}/source-email-attachment",
         "attachment_count": len(links),
-        "links": links[:50],
+        "links": links,
         "max_inline_content_bytes": EMAIL_ATTACHMENT_EXPORT_MAX_BYTES,
         "supports_hash_inventory": True,
         "supports_bounded_content_export": True,
@@ -96,13 +102,30 @@ def build_email_attachment_package(
     if attachment_index > len(attachments):
         raise HTTPException(status_code=404, detail="attachment_index not found")
     part, payload, provenance = attachments[attachment_index - 1]
-    hashes = compute_hashes_for_bytes(payload) if stored is None else {"sha256": str(stored["sha256"])}
-    size = len(payload) if stored is None else int(str(stored["size"]))
+    size: int | None
+    if stored is not None:
+        hashes, size = {"sha256": str(stored["sha256"])}, int(str(stored["size"]))
+    elif attachment_cut(source, part, provenance):
+        # WHY: the parse above stops at EMAIL_PREVIEW_MESSAGE_MAX_BYTES; a hash of the cut part matches no copy of the file.
+        hashes, size, payload = _whole_attachment(source_path, suffix, message_index, attachment_index)
+        facts = _stored_facts(source_path, attachment_index) if size is None else None
+        if facts is not None:
+            hashes, size = {"sha256": str(facts["sha256"])}, int(str(facts["size"]))
+            provenance = {**provenance, "hash_basis": str(facts["hash_basis"])}
+        elif size is None:
+            provenance = {**provenance, "hash_basis": TRUNCATED_HASH_BASIS, "truncated": True}
+    else:
+        hashes, size = compute_hashes_for_bytes(payload), len(payload)
     content_b64 = ""
     content_status = "not-requested"
     if include_content:
-        if size > EMAIL_ATTACHMENT_EXPORT_MAX_BYTES:
+        if size is None:
+            content_status = "truncated"
+        elif size > EMAIL_ATTACHMENT_EXPORT_MAX_BYTES:
             content_status = "too-large"
+        elif len(payload) != size:
+            # WHY: stored facts give the size and hash of an attachment whose parsed bytes were cut short.
+            content_status = "truncated"
         else:
             content_b64 = base64.b64encode(payload).decode("ascii")
             content_status = "included-base64"
@@ -135,7 +158,7 @@ def build_email_attachment_package(
         conversation={"threads": []},
         attachment_manifest=proof_manifest,
         content_status=content_status,
-        copy_safe_citation_ready=True,
+        copy_safe_citation_ready=size is not None,
     )
     core_accuracy_gates = email_viewer_core_accuracy_gates(
         source_path=source_path,
@@ -184,7 +207,7 @@ def build_email_attachment_package(
                 "deleted-mailbox-item-recovery-not-implemented",
             ],
             controls={
-                "hashes": True,
+                "hashes": size is not None,
                 "bounded_content_export": include_content and content_status == "included-base64",
                 "max_inline_content_bytes": EMAIL_ATTACHMENT_EXPORT_MAX_BYTES,
                 "native_pst_ost_msg": False,
@@ -198,6 +221,46 @@ def build_email_attachment_package(
     }
 
 
+def _whole_attachment(
+    source_path: Path, suffix: str, message_index: int, attachment_index: int
+) -> tuple[dict[str, str], int | None, bytes]:
+    """Hashes, size and (up to the inline limit) bytes of the attachment read whole, as the download reads it;
+    empty hashes and size ``None`` when it cannot be read that way."""
+    unknown = {name: "" for name in ("md5", "sha1", "sha256")}
+    # WHY: a rebuilt MSG item (msg_item_file) is named .msg but holds .eml bytes, which file_attachment would read as MSG.
+    if source_path.suffix.lower() != suffix:
+        return unknown, None, b""
+    try:
+        found = file_attachment(source_path, message_index, attachment_index)
+    except HTTPException:
+        return unknown, None, b""
+    digests = {name: hashlib.new(name) for name in unknown}
+    size, kept = 0, bytearray()
+    try:
+        for block in found.blocks():
+            for digest in digests.values():
+                digest.update(block)
+            size += len(block)
+            if size <= EMAIL_ATTACHMENT_EXPORT_MAX_BYTES:
+                kept += block
+    except SOURCE_READ_ERRORS:
+        return unknown, None, b""
+    finally:
+        found.close()
+    return {name: digest.hexdigest() for name, digest in digests.items()}, size, bytes(kept)
+
+
+def _stored_facts(source_path: Path, attachment_index: int) -> Mapping[str, object] | None:
+    """Size and SHA-256 an Outlook item (:class:`~..mailbox_items.MailboxItemFile`) holds for the attachment, if any."""
+    # WHY: mailbox_items reads enclosed mail evidence through email.enclosed, so a module-level import here would be circular.
+    from ..mailbox_items import MailboxItemFile
+
+    if not isinstance(source_path, MailboxItemFile) or attachment_index > len(source_path.stored):
+        return None
+    facts = source_path.stored[attachment_index - 1]
+    return facts if isinstance(facts.get("size"), int) and facts.get("sha256") else None
+
+
 def build_email_attachment_proof_manifest(
     *,
     source_path: Path,
@@ -205,7 +268,7 @@ def build_email_attachment_proof_manifest(
     attachment_index: int,
     filename: str,
     content_type: str,
-    size: int,
+    size: int | None,
     hashes: Mapping[str, str],
     content_status: str,
     citation_id: str,

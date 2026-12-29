@@ -9,12 +9,16 @@ import { useEffect, useRef } from "react";
 import { announce } from "../../a11y";
 import { cancelAnalysis, isAnalysisActive } from "../../api/analyses";
 import { WaitPanel, waitText } from "../../components/WaitPanel";
+import { useTimezone } from "../../state/hooks";
+import { useAppStore } from "../../state/store";
+import { tzOffsetLabel, zoneName } from "../../utils/time";
 import { ErrorText } from "../case/ErrorText";
 import { formatCount } from "../grid/gridUtils";
 import { useNow } from "../stages/useNow";
 import { useSearchActivity } from "./activity";
 import { buildSearchIndex, type SearchIndexStatus } from "./api";
 import { SEARCH_COUNT_KEY, SEARCH_INDEX_KEY, searchIndexQuery } from "./counts";
+import { readsClock } from "./queryModel";
 import { resetSearchCursors } from "./rows";
 
 const SCAN_WAIT = "원본 스캔 중… 문서·파일·아티팩트·지표·타임라인 순서로 찾고 시간 제한에서 멈춥니다";
@@ -144,18 +148,32 @@ export function SearchStatus({ runId }: { runId: string }) {
   const notice = scanReason
     ? null
     : refused
-      ? indexNotice(indexFailure, null)
+      ? indexNotice(indexFailure, indexFailure === "stale" ? "이전 형식이라 원본을 스캔합니다" : null)
       : index
         ? indexNotice(index.state, index.reason)
         : null;
   const warnings = arrived?.warnings ?? [];
+  const { timezone } = useTimezone();
+  const query = useAppStore((s) => s.route.q ?? "");
+  const zoneNote =
+    arrived?.backend === "index" && readsClock(query)
+      ? `시간 조건에서 시간대를 쓰지 않은 날짜와 시각은 화면 표시 시간대(${zoneName(timezone)}, ${tzOffsetLabel(timezone)}) 기준입니다.`
+      : null;
   const waitLabel =
     pending === "scan"
       ? SCAN_WAIT
       : index?.docCount
         ? `색인 문서 ${formatCount(index.docCount)}건에서 찾는 중…`
         : "색인에서 찾는 중…";
-  if (!pending && !cancelled && !scanReason && !notice && !index?.building && warnings.length === 0) {
+  if (
+    !pending &&
+    !cancelled &&
+    !scanReason &&
+    !notice &&
+    !index?.building &&
+    !zoneNote &&
+    warnings.length === 0
+  ) {
     return null;
   }
   return (
@@ -194,6 +212,11 @@ export function SearchStatus({ runId }: { runId: string }) {
         </p>
       ) : null}
       {build.error ? <ErrorText>색인을 만들지 못했습니다. {build.error.message}</ErrorText> : null}
+      {zoneNote ? (
+        <p className="search-status-line" role="note" data-testid="search-zone">
+          {zoneNote}
+        </p>
+      ) : null}
       {warnings.map((warning) => (
         <p key={warning} className="search-status-line" role="note">
           {warning}

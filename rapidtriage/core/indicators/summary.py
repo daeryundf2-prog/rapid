@@ -8,6 +8,7 @@ import logging
 import os
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from ..artifact_profiles import resolve_records_path
@@ -18,6 +19,9 @@ from ..rules import (
     rule_set_record,
     skipped_rules_message,
 )
+from ..rules.annotate import context_from_artifact
+from ..rules.matching import _RuleEvaluator
+from ..rules.model import Rule
 from ..run_summary_file import RunSummaryFileError, localize_run_outputs
 from .extraction import (
     collect_indicators_from_artifact_records,
@@ -25,13 +29,13 @@ from .extraction import (
     collect_indicators_from_text,
 )
 from .field_policy import INDICATOR_SCANNED_OUTPUTS
-from .row_walk import iter_scalar_contexts
+from .row_walk import MAX_SCALAR_LENGTH, RowRules, iter_scalar_contexts
 from .scanner_hits import (
     build_ioc_scanner_manifest,
     collect_ioc_scanner_hits_from_payload,
     finalize_ioc_scanner_hits,
 )
-from .ti_feeds import load_ti_feeds, lookup_ti_enrichment
+from .ti_feeds import fold_feed_urls, load_ti_feeds, lookup_ti_enrichment
 from .ti_policy import (
     DEFAULT_MAX_SOURCES_PER_INDICATOR,
     IOC_TI_GAP_ID,
@@ -75,6 +79,42 @@ YARA_STATUS = {
 }
 
 
+def _conditional(rule: Rule) -> bool:
+    groups = sum(bool(items) for items in (rule.keywords, rule.domains, rule.urls, rule.hashes))
+    return bool(rule.artifact_types or rule.ext or rule.path_terms or rule.date_on or rule.date_after or rule.date_before
+                or groups > 1 or rule.match_all)
+
+
+class _ConditionalRules:
+    """:class:`RowRules` of the rules whose other conditions a stored row must meet."""
+
+    def __init__(self, rule_set: RuleSet, rules: tuple[Rule, ...]) -> None:
+        self._rules = rules
+        # WHY: The indicator supplies its own digest. Stored conditions must not depend on the present file.
+        self._evaluator = _RuleEvaluator(replace(rule_set, rules=tuple(replace(rule, hashes=()) for rule in rules)))
+
+    def names(self, indicator_type: str, value: str) -> bool:
+        return any(_rule_names(rule, indicator_type, value.lower()) for rule in self._rules)
+
+    def matching(self, row: Mapping[str, object]) -> list[str]:
+        context = context_from_artifact(row if "details" in row else {**row, "details": row})
+        return self._evaluator.evaluate_context(replace(context, hash_path=None))[0]
+
+
+def _row_evaluator(rule_set: RuleSet | None) -> RowRules | None:
+    rules = tuple(rule for rule in rule_set.rules if _conditional(rule)) if rule_set else ()
+    return _ConditionalRules(rule_set, rules) if rules else None
+
+
+def _rule_names(rule: Rule, indicator_type: str, value: str) -> bool:
+    """Whether ``rule`` lists the lower-case indicator ``value``."""
+    return (
+        (indicator_type == "domain" and any(domain_term_matches(item, value) for item in rule.domains))
+        or (indicator_type == "url" and any(item.lower() in value for item in rule.urls))
+        or (indicator_type in {"md5", "sha1", "sha256"} and value in rule.hashes)
+    )
+
+
 def build_indicator_summary(
     run_output: Path | Mapping[str, object],
     *,
@@ -103,27 +143,42 @@ def build_indicator_summary(
         )
 
     batch = IndicatorBatch(apply_row) if os.environ.get(WORKER_ENV) == "1" else None
+    row_rules = _row_evaluator(rule_set)
+    errors = []
     for output_name, output_path in iter_run_json_outputs(outputs):
-        if _scan_output(
-            output_name,
-            output_path,
-            accumulator,
-            scanner_accumulator,
-            streamed=output_name in streamed,
-            payload=(output_payloads or {}).get(output_name),
-            max_sources_per_indicator=max_sources_per_indicator,
-            rejections=rejections,
-            batch=batch,
-        ):
-            source_counts[output_name] += 1
+        try:
+            if _scan_output(
+                output_name,
+                output_path,
+                accumulator,
+                scanner_accumulator,
+                streamed=output_name in streamed,
+                row_rules=row_rules,
+                payload=(output_payloads or {}).get(output_name),
+                max_sources_per_indicator=max_sources_per_indicator,
+                rejections=rejections,
+                batch=batch,
+            ):
+                source_counts[output_name] += 1
+                continue
+            reason = "invalid-json" if output_path.is_file() else "missing"
+        except ValueError as exc:
+            # WHY: Callers must see malformed JSONL records to count losses.
+            if output_name not in streamed:
+                raise
+            reason = type(exc).__name__
+        except OSError as exc:
+            reason = type(exc).__name__
+        errors.append({"output": output_name, "path": str(output_path), "reason": reason})
     if batch is not None:
         batch.flush()
 
     enrichment, ti_feed_sources = load_ti_feeds(ti_feeds or [])
-    indicators = [
-        finalize_indicator(record, rule_set=rule_set, enrichment=enrichment)
-        for record in accumulator.values()
-    ]
+    folded_urls = fold_feed_urls(enrichment)
+    indicators = []
+    for record in accumulator.values():
+        indicator = finalize_indicator(record, rule_set=rule_set, enrichment=enrichment, folded_urls=folded_urls)
+        indicators.append(indicator)
     indicators.sort(key=lambda item: (SEVERITY_ORDER.get(str(item.get("severity")), 9), -int(item["count"]), str(item["type"]), str(item["value"])))
     total_before_cap = len(indicators)
     type_counts_before_cap = Counter(str(item["type"]) for item in indicators)
@@ -131,7 +186,7 @@ def build_indicator_summary(
         indicators = indicators[:max_indicators]
     truncated = len(indicators) < total_before_cap
     cap_policy = indicator_cap_policy(max_indicators, total_before_cap=total_before_cap, kept=len(indicators))
-    sources_truncated_count = sum(1 for item in indicators if int(item.get("count") or 0) > len(item.get("sources") or []))
+    sources_truncated_count = sum(1 for item in indicators if item.get("sources_truncated"))
     indicators = attach_ioc_ti_indicator_manifests(indicators)
     ioc_scanner_hits = finalize_ioc_scanner_hits(scanner_accumulator, limit=max_indicators)
     ioc_scanner_manifest = build_ioc_scanner_manifest(
@@ -165,6 +220,9 @@ def build_indicator_summary(
             "severity_counts": dict(Counter(str(item.get("severity") or "") for item in indicators)),
             "rejected_token_counts": dict(sorted(rejections.items())),
             "scanned_outputs": sorted(source_counts),
+            "complete": not errors and not rejections["field:too-long"],
+            "max_scalar_length": MAX_SCALAR_LENGTH,
+            "output_errors": errors,
             "field_policy": INDICATOR_FIELD_POLICY_NOTE,
             "rule_count": rule_set.rule_count if rule_set else 0,
             "rules_loaded": bool(rule_set and rule_set.rule_count),
@@ -213,6 +271,7 @@ def _scan_output(
     scanner_accumulator: dict[tuple[str, str, str], dict[str, object]],
     *,
     streamed: bool,
+    row_rules: RowRules | None,
     payload: Mapping[str, object] | None,
     max_sources_per_indicator: int,
     rejections: Counter[str],
@@ -234,11 +293,12 @@ def _scan_output(
             max_sources_per_indicator=max_sources_per_indicator,
             rejections=rejections,
             batch=batch,
+            row_rules=row_rules,
         )
         return True
     if payload is None:
         payload = read_json_path(output_path)
-    if not payload:
+    if payload is None:
         return False
     if output_name.startswith("artifacts_") and (payload.get("records_path") or payload.get("records_file")):
         try:
@@ -255,6 +315,7 @@ def _scan_output(
             max_sources_per_indicator=max_sources_per_indicator,
             rejections=rejections,
             batch=batch,
+            row_rules=row_rules,
         )
         return True
     collect_ioc_scanner_hits_from_payload(
@@ -263,7 +324,7 @@ def _scan_output(
         source=source,
         max_sources_per_hit=max_sources_per_indicator,
     )
-    for pointer, value, context in iter_scalar_contexts(payload, wanted=may_hold_indicator if batch is None else None):
+    for pointer, value, context in iter_scalar_contexts(payload, wanted=may_hold_indicator if batch is None else None, rejections=rejections, row_rules=row_rules):
         collect_indicators_from_text(
             value,
             accumulator,
@@ -330,14 +391,13 @@ def iter_run_json_outputs(outputs: Mapping[str, object]) -> Iterable[tuple[str, 
         if not output_name.startswith("artifacts_") and output_name not in INDICATOR_SCANNED_OUTPUTS:
             continue
         path = Path(str(raw_path)).expanduser().resolve()
-        if path.is_file():
-            yield output_name, path
+        yield output_name, path
 
 
 def read_json_path(path: Path) -> Mapping[str, object] | None:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, OSError, json.JSONDecodeError):
+    except (OSError, UnicodeError, json.JSONDecodeError):
         return None
     return payload if isinstance(payload, Mapping) else None
 
@@ -347,6 +407,7 @@ def finalize_indicator(
     *,
     rule_set: RuleSet | None,
     enrichment: Mapping[tuple[str, str], Mapping[str, object]] | None = None,
+    folded_urls: Mapping[str, tuple[str, str]] | None = None,
 ) -> dict[str, object]:
     indicator = {
         "type": str(record.get("type", "")),
@@ -355,18 +416,19 @@ def finalize_indicator(
         "count": int(record.get("count", 0)),
         "classification": classify_indicator(str(record.get("type", "")), str(record.get("value", ""))),
         "risk_flags": indicator_risk_flags(str(record.get("type", "")), str(record.get("value", ""))),
+        "sources_truncated": bool(record.get("sources_truncated")),
         "sources": list(record.get("sources", [])) if isinstance(record.get("sources"), list) else [],
         "commercial_gap_ids": [IOC_TI_GAP_ID],
         "ready_for_court_report": False,
     }
-    matched_rules = match_indicator_rules(indicator, rule_set)
+    matched_rules = match_indicator_rules(record, rule_set)
     if matched_rules:
         indicator["matched_rules"] = matched_rules
         indicator["rule_provenance"] = [
             {"rule_id": rule_id, "rule_set": rule_set.path if rule_set else "", "format": rule_set.format if rule_set else ""}
             for rule_id in matched_rules
         ]
-    enrichment_hit = lookup_ti_enrichment(indicator, enrichment or {})
+    enrichment_hit = lookup_ti_enrichment(indicator, enrichment or {}, folded_urls)
     if enrichment_hit:
         indicator["ti_enrichment"] = dict(enrichment_hit)
         indicator["risk_flags"] = sorted(set(indicator["risk_flags"]) | {"ti-enriched"})
@@ -398,13 +460,10 @@ def match_indicator_rules(indicator: Mapping[str, object], rule_set: RuleSet | N
     if indicator_type == "ip" and classify_indicator(indicator_type, value) in {"private", "loopback"}:
         return []  # private addresses are flagged, never rule-matched
     for rule in rule_set.rules:
-        if rule.match_all and len(rule.keywords) + len(rule.hashes) + len(rule.domains) + len(rule.urls) > 1:
-            # WHY: one indicator value is no evidence that every string of the rule is present.
+        if _conditional(rule) and rule.id not in (indicator.get("_rule_ids") or ()):
             continue
-        if (
-            (indicator_type == "domain" and any(domain_term_matches(item, value) for item in rule.domains))
-            or (indicator_type == "url" and any(item.lower() in value for item in rule.urls))
-            or (indicator_type in {"md5", "sha1", "sha256"} and value in rule.hashes)
-        ):
+        if rule.hashes and (indicator_type not in {"md5", "sha1", "sha256"} or (rule.match_all and len(rule.hashes) > 1)):
+            continue
+        if _rule_names(rule, indicator_type, value):
             matched.append(rule.id)
     return sorted(set(matched))

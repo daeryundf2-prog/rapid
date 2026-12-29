@@ -52,8 +52,7 @@ class XlsxSharedStringProperties(unittest.TestCase):
         # Reserve the final entry as an orphan. Repeated indices are valid distinct cells.
         indices = [reference % (len(strings) - 1) for reference in references]
         values = [strings[index] for index in indices]
-        # WHY: Only search compacts repeated shared-string evidence; preview still lists every address.
-        searchable = list(dict.fromkeys(values))
+        searchable = values
         cells = [f"{col}1: {value}" for col, value in zip(ascii_uppercase, values)]
         shuffled = list(reversed(strings))
         with tempfile.TemporaryDirectory() as temp:

@@ -174,6 +174,32 @@ class EggTests(unittest.TestCase):
         path.write_bytes(data)
         return path
 
+    def test_short_filename_metadata_keeps_verified_preceding_entries(self):
+        first = egg_file("first.txt", b"paid")
+        second = egg_file("next.txt", b"next", file_id=2)
+        for flags in (0x10, 0x20, 0x30):
+            broken = second.replace(extra(EGG_FILENAME, b"next.txt"), extra(EGG_FILENAME, b"x", flags))
+            listing = list_egg(self.write("short.egg", egg_archive(first, broken)))
+            self.assertEqual(listing["analysis_status"], "egg-partial")
+            self.assertEqual(len(listing["entries"]), 1)
+            self.assertTrue(listing["entries"][0]["sha256"])
+
+    def test_entry_crc_requires_every_block_and_the_declared_length(self):
+        first = egg_file("a", b"paid", "store")
+        extra_block = egg_file("b", b"two", "azo")
+        extra_block = extra_block[extra_block.index(struct.pack("<I", EGG_BLOCK)):]
+        for size, tail, reason in ((18, b"", "size-mismatch"), (7, extra_block, "list-only-method:azo")):
+            item = first[:8] + struct.pack("<Q", size) + first[16:] + tail
+            entry = list_egg(self.write("blocks.egg", egg_archive(item)))["entries"][0]
+            self.assertIsNone(entry["crc_ok"])
+            self.assertIsNone(entry["sha256"])
+            self.assertEqual(entry["extract_note"], reason)
+
+    def test_filetime_fraction_keeps_the_seventh_digit(self):
+        item = egg_file("entry.txt", b"data").replace(struct.pack("<Q", FILETIME_2024), struct.pack("<Q", FILETIME_2024 + 7))
+        entry = list_egg(self.write("times.egg", egg_archive(item)))["entries"][0]
+        self.assertEqual(entry["last_modified"], "2024-05-01T12:00:00.0000007Z")
+
     def test_methods_extract_and_list(self) -> None:
         body = "고객 명단 synthetic ".encode() * 50
         path = self.write(
@@ -263,6 +289,26 @@ class IsoTests(unittest.TestCase):
         self.assertTrue(listing["volume"]["joliet"])
         self.assertEqual(listing["volume"]["volume_id"], "SYNTH_VOLUME")
         self.assertIn("directory-loop-skipped", listing["notes"])
+
+    def test_joliet_semicolon_only_separates_a_version(self) -> None:
+        image = bytearray(iso_image())
+        names = ["예산;초안.xlsx", "예산;확정.xlsx", "목록;서식.pdf;1"]
+        records = b"".join(dir_record(name.encode("utf-16-be"), i, 5, directory=False) for i, name in enumerate(names, 30))
+        image[22 * 2048 + 68 : 23 * 2048] = records.ljust(2048 - 68, bytes(1))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "test.iso"
+            path.write_bytes(image)
+            entries = list_iso(path)["entries"]
+        self.assertEqual([e["identifier"] for e in entries], names)
+        self.assertEqual([e["name"] for e in entries], [*names[:2], "목록;서식.pdf"])
+
+    def test_the_dot_of_a_primary_name_without_extension_is_dropped(self) -> None:
+        image = bytearray(iso_image(joliet=False))
+        records = b"".join(dir_record(name, 30, 5, directory=False) for name in (b"README.", b"NOTES.;1", b"A;B"))
+        image[20 * 2048 + 68 : 21 * 2048] = records.ljust(2048 - 68, bytes(1))
+        path = self.base / "dots.iso"
+        path.write_bytes(image)
+        self.assertEqual([e["name"] for e in list_iso(path)["entries"]], ["README", "NOTES", "A;B"])
 
     def test_primary_only_and_udf_only(self) -> None:
         path = self.base / "plain.iso"

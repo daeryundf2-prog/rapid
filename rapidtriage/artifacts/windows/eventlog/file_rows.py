@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
+from ..._coverage import damaged_start_text
 from ..._shared import file_hashes, read_prefix, regex_candidates
 from .binxml_decoder import EVTX_DECODED_BINXML_STATUS, EVTX_NATIVE_DECODER_VERSION
 from .constants import (
@@ -20,6 +21,7 @@ from .constants import (
     EVTX_RECORD_STATE_INACTIVE,
     EVTX_RECORD_STATE_SLACK,
     EVTX_RECORD_STATE_UNCHUNKED,
+    EVTX_RECORD_STATE_UNKNOWN,
     NATIVE_EVTX_BINXML_STATUS,
     NATIVE_EVTX_CAPABILITIES,
     NATIVE_EVTX_PARSE_SCOPE,
@@ -72,6 +74,7 @@ def build_eventlog_file_record(
                 "native_slack_recovered_record_count": int(stats.get(f"{EVTX_RECORD_STATE_SLACK}_record_count", 0)),
                 "native_inactive_chunk_record_count": int(stats.get(f"{EVTX_RECORD_STATE_INACTIVE}_record_count", 0)),
                 "native_unchunked_record_count": int(stats.get(f"{EVTX_RECORD_STATE_UNCHUNKED}_record_count", 0)),
+                "native_activity_unknown_record_count": int(stats.get(f"{EVTX_RECORD_STATE_UNKNOWN}_record_count", 0)),
                 "native_slack_duplicate_count": int(stats.get("slack_duplicate_count", 0)),
                 "stale_below_first_record_count": int(stats.get("stale_below_first_record_count", 0)),
                 "native_decoded_record_count": int(decoded_count or 0),
@@ -94,11 +97,16 @@ def build_eventlog_file_record(
                 ),
             }
         )
+    if stats.get("invalid_file_signature"):
+        extra["native_records_truncated"] = True
+        extra["native_parse_note_ko"] = "파일 헤더 서명이 올바르지 않습니다. 정해진 위치의 청크만 확인했으며 활성 여부는 알 수 없습니다."
     if not structure_rows:
         # Chunk/record-candidate rows were counted but not emitted
         # (``--eventlog-structure-rows`` restores them).
         extra["structure_rows_emitted"] = False
-    if native_record_count and decoded_count:
+    if stats.get("invalid_file_signature"):
+        parse_status = "invalid-file-signature"
+    elif native_record_count and decoded_count:
         chunk_walk = "partial-chunk-walk" if declared_range_short or missing_records or damaged_chunks else "complete-chunk-walk"
         parse_status = f"{chunk_walk}-decoded" if fully_decoded else f"{chunk_walk}-partial-decode"
     elif native_record_count:
@@ -170,6 +178,8 @@ def _declared_range_fields(stats: Mapping[str, int], declared_range_short: bool)
 
 def cut_log_text(path: Path, details: Mapping[str, object]) -> str:
     """What is missing from an event log that lacks a part its headers state."""
+    if "native_declared_chunk_count" not in details:
+        return f"{damaged_start_text(path)} {details['native_parse_note_ko']}"
     missing = [
         f"{name} {count:,}개" for name, key in (("없는 구역", "native_missing_declared_chunk_count"), ("일부만 남은 구역", "native_short_active_chunk_count"))
         if isinstance(count := details[key], int) and count

@@ -13,6 +13,7 @@ import { FALLBACK_CATALOG } from "../flags/fallbackCatalog";
 import { analysisCollection, analysisColumnsForKind, analysisFamily } from "./columns/analysis";
 import { makeRef, makeRow } from "./columns/common";
 import { catalogColumn, cellTsKind, familyColumnId, readKey } from "./columns/families";
+import { COLLECTIONS } from "./columns/index";
 import type { ColumnSpec } from "./types";
 
 const SOURCE = (value: string): ColumnFilter[] => [{ col: "f:source", op: ":", value }];
@@ -100,6 +101,16 @@ describe("#1 analysis grids take their catalogue family", () => {
     expect(column(columns, "in_use").format?.(mismatch)).toBe("아니요(삭제된 레코드)");
   });
 
+  it("the AXIOM-wrapped analysis collection keeps the family context (f:source)", () => {
+    const columns = COLLECTIONS.analysis.columnsFor?.(
+      { id: "analysis", kind: "ntfs-meta", analysisId: "a1" },
+      [],
+      { columnFilters: SOURCE("timestamp-mismatch") },
+    ) as ColumnSpec[];
+    expect(columns.map((c) => c.header)).toContain("$FN 접근");
+    expect(columns.map((c) => c.header)).not.toContain("USN 사유");
+  });
+
   it("$LogFile: LSN · 시각 추정 · 작업 · 대상 MFT · 파일 이름 후보", () => {
     const columns = analysisColumnsForKind("ntfs-meta", family("ntfs-logfile-transaction"));
     const shown = columns.filter((c) => c.presets.includes("analysis")).map((c) => c.id);
@@ -168,6 +179,14 @@ describe("#3 Prefetch volumes and run times", () => {
     const list = catalogCol("prefetch-file", "last_run_times");
     expect(list.format?.(row({ last_run_times: times }))).toBe(
       times.map((t) => formatGridTime(t, "Asia/Seoul")).join(", "),
+    );
+    // WHY: a slot without a readable timestamp is named: the next time is not the last run.
+    const damaged = {
+      last_run_times: ["", times[0], ""],
+      last_run_time_slot_status: ["unreadable", "decoded", "empty"],
+    };
+    expect(list.format?.(row(damaged))).toBe(
+      `(읽지 못한 실행 시각), ${formatGridTime(times[0] as string, "Asia/Seoul")}, (빈 칸)`,
     );
     const fam = family("prefetch-file");
     const runCols = fam.aux_columns.filter((c) => c.key.startsWith("run_time_"));

@@ -382,7 +382,7 @@ TOOL_PAYLOAD_MEMBERS = {
     "files": {
         "command", "core_accuracy_gates", "duplicate_content_manifest", "duplicate_detection_assessment",
         "file_exclusions", "file_signature_profile", "filters", "generated_at", "hash_cache_assessment",
-        "hash_cache_manifest", "known_good_suppression_profile", "plan_reason", "plan_status", "root", "rule_set",
+        "hash_cache_manifest", "incremental_delta", "known_good_suppression_profile", "plan_reason", "plan_status", "root", "rule_set",
         "scan_scope_root", "stage_reuse", "summary", "time_provenance",
     },
     "docs": {
@@ -446,6 +446,7 @@ class IndicatorPayloadHeadTests(unittest.TestCase):
             ("domain", "evil.example"): ["/artifacts/0/details/message"],
         }
         for build in ("fedcba98" * 8, "76543210" * 8, message):
+            row["details"]["chat_app_commercial_uplift_evidence"] = {"source_refs": [build]}
             payload = {
                 "command": "artifacts",
                 "stage_reuse": {"options": build, "evidence_identity": build},

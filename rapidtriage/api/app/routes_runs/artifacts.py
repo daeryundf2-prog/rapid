@@ -10,9 +10,16 @@ from ....core.jobs import RunJobStore
 from ..artifact_family import FamilySelection
 from ..artifact_filter import normalize_channel_filter, parse_field_filters
 from ..artifact_sort import StaleSortIndex
+from ..constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
+from ..evidence_times import (
+    EvidenceFileTimes,
+    file_time_change,
+    for_filters,
+    show_evidence_file_times,
+)
 from ..helpers import get_job, run_output_dir_or_none
 from ..list_view import parse_view
-from ..pagination import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
+from ..pagination import page_offset
 from ..query_filters import strict_query_filters
 from ..row_conditions import RowConditions
 from ..text_filter import parse_text_query_or_422
@@ -177,6 +184,7 @@ def register_artifact_routes(router: APIRouter, store: RunJobStore) -> None:
         without ``sort`` is ignored. ``locate=<record_index>`` adds
         ``sort.position`` (that record's 0-based position in the sorted order).
         """
+        offset = page_offset(offset, cursor)
         list_view = parse_view(view)
         job = get_job(store, run_id)
         wanted_kinds = {item.strip() for item in kind if item.strip()}
@@ -219,74 +227,83 @@ def register_artifact_routes(router: APIRouter, store: RunJobStore) -> None:
         flag_query = parse_flag_query(flag, flag_grade, sort_flags=flag_sort)
         if flag_sort and len(wanted_kinds) != 1:
             raise HTTPException(status_code=400, detail="특이사항 정렬(sort=flags)은 kind를 하나만 지정할 때 쓸 수 있습니다")
-        filters = ArtifactFilters(
-            path_contains=path_contains.strip() if path_contains and path_contains.strip() else None,
-            artifact_types=wanted_types,
-            channels=wanted_channels,
-            fields=fields,
-            conditions=conditions,
-            text_tokens=text_tokens,
-            flag_query=flag_query,
-        )
-        join = flags_join(run_output_dir_or_none(job))
-        sort_key, sort_order = (None, "asc") if flag_sort else artifact_sort_request(sort, order, wanted_kinds)
-        if filters.filtered and not sort_key and not flag_sort and len(wanted_kinds) != 1:
-            response = _artifacts_across_kinds(
-                store,
-                run_id,
-                outputs,
-                filters,
-                join,
-                kinds=list(dict.fromkeys(item.strip() for item in kind if item.strip())),
-                offset=offset,
-                limit=limit,
-                after=after,
+        file_times = EvidenceFileTimes.of_run(store, run_id)
+        # WHY: a filter that reads no time is answered without the recorded file times of the evidence, which cost a look-up per row.
+        compared = file_times if text_tokens or (conditions is not None and conditions.uses_time) else None
+        with file_time_change(compared) as change:
+            filters = ArtifactFilters(
+                path_contains=path_contains.strip() if path_contains and path_contains.strip() else None,
+                artifact_types=wanted_types,
+                channels=wanted_channels,
+                fields=fields,
+                conditions=conditions,
+                text_tokens=text_tokens,
+                flag_query=flag_query,
+                shown=for_filters(change) if compared else None,
+                shown_revision=compared.revision() if compared else "",
             )
-            _attach_artifact_flags(response, join)
-            if live is not None:
-                response["live"] = live
-            response["applied_filters"] = applied_filters
-            return _artifacts_list_view(response) if list_view else response
-        if sort_key and len(wanted_kinds) != 1:
-            if limit <= 0:
-                raise HTTPException(status_code=400, detail="여러 유형의 전체 정렬은 limit > 0 요청에서만 지원합니다")
-            try:
-                response = time_sorted_across_kinds(
+            join = flags_join(run_output_dir_or_none(job))
+            sort_key, sort_order = (None, "asc") if flag_sort else artifact_sort_request(sort, order, wanted_kinds)
+            if filters.filtered and not sort_key and not flag_sort and len(wanted_kinds) != 1:
+                response = _artifacts_across_kinds(
                     store,
                     run_id,
                     outputs,
                     filters,
                     join,
                     kinds=list(dict.fromkeys(item.strip() for item in kind if item.strip())),
-                    order=sort_order,
                     offset=offset,
                     limit=limit,
+                    after=after,
                 )
-            except StaleSortIndex as exc:
-                raise HTTPException(status_code=409, detail=str(exc)) from exc
+                _attach_artifact_flags(response, join)
+                show_evidence_file_times(response, file_times)
+                if live is not None:
+                    response["live"] = live
+                response["applied_filters"] = applied_filters
+                return _artifacts_list_view(response) if list_view else response
+            if sort_key and len(wanted_kinds) != 1:
+                if limit <= 0:
+                    raise HTTPException(status_code=400, detail="여러 유형의 전체 정렬은 limit > 0 요청에서만 지원합니다")
+                try:
+                    response = time_sorted_across_kinds(
+                        store,
+                        run_id,
+                        outputs,
+                        filters,
+                        join,
+                        kinds=list(dict.fromkeys(item.strip() for item in kind if item.strip())),
+                        order=sort_order,
+                        offset=offset,
+                        limit=limit,
+                    )
+                except StaleSortIndex as exc:
+                    raise HTTPException(status_code=409, detail=str(exc)) from exc
+                _attach_artifact_flags(response, join)
+                show_evidence_file_times(response, file_times)
+                if live is not None:
+                    response["live"] = live
+                response["applied_filters"] = applied_filters
+                return _artifacts_list_view(response) if list_view else response
+            artifacts = artifact_kind_pages(
+                store,
+                run_id,
+                outputs,
+                wanted_kinds,
+                filters,
+                join,
+                sort_key=sort_key,
+                sort_order=sort_order,
+                offset=offset,
+                limit=limit,
+                cursor=cursor,
+                locate=locate,
+            )
+            response: dict[str, object] = {"artifacts": artifacts, "applied_filters": applied_filters}
             _attach_artifact_flags(response, join)
+            show_evidence_file_times(response, file_times)
             if live is not None:
                 response["live"] = live
-            response["applied_filters"] = applied_filters
+            if sort_key:
+                response["sort_supported"] = _sort_supported(artifacts)
             return _artifacts_list_view(response) if list_view else response
-        artifacts = artifact_kind_pages(
-            store,
-            run_id,
-            outputs,
-            wanted_kinds,
-            filters,
-            join,
-            sort_key=sort_key,
-            sort_order=sort_order,
-            offset=offset,
-            limit=limit,
-            cursor=cursor,
-            locate=locate,
-        )
-        response: dict[str, object] = {"artifacts": artifacts, "applied_filters": applied_filters}
-        _attach_artifact_flags(response, join)
-        if live is not None:
-            response["live"] = live
-        if sort_key:
-            response["sort_supported"] = _sort_supported(artifacts)
-        return _artifacts_list_view(response) if list_view else response
