@@ -505,11 +505,13 @@ class TriageFlagsApiTests(unittest.TestCase):
         for _ in range(5):
             params = {"limit": 1, "flag_grade": "B", **({"after": after} if after else {})}
             page = self.get("/artifacts", **params)["cross_kind"]
+            self.assertEqual(page["matched"], 3)
             seen.extend(page["order"])
             after = page["next_after"]
             if not page["has_more"]:
                 break
         self.assertEqual(seen, [["eventlog", 1], ["eventlog", 3], ["windows-shellbags", 1]])
+        self.assertIsNone(self.get("/artifacts", limit=1, flag_grade="B", path_contains="e")["cross_kind"]["matched"])
         page = self.get("/artifacts", limit=10, flag_grade="A")["cross_kind"]
         self.assertEqual(page["order"], [["eventlog", 1]])
         self.assertEqual(page["matched"], 1)

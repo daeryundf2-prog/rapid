@@ -88,6 +88,7 @@ export type BriefingSeverity = "경고" | "주의" | "정보" | "정상";
 export interface BriefingRoute {
   collection: string;
   kind?: string;
+  category?: string;
   flags?: string[];
 }
 

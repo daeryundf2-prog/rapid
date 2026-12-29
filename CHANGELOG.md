@@ -19,7 +19,9 @@
   trace of presence and its time the time the file was modified. The visits of a Mac's browsers are one row each and are
   no longer counted as downloads. The clock time of the examined PC in 사용자 행위 is no longer converted as UTC.
 - Sorting a list by a column uses the value that the column shows, also when a row keeps it under another name, and says
-  when no row has one. The lines of the briefing open the rows they count.
+  when no row has one. The number over a list says `이상` while rows are left to read.
+- The lines of the briefing and the nodes of 특이사항 open the rows they count, also flagged files outside the analysis
+  candidates. A question of the case tree opens its list once its number is known.
 - A file of the Recycle Bin carries its old name, place and deletion time in the report. A note that was typed and not
   saved waits on its row when another row is opened.
 - The document list opens with the documents of people and folds those in the folders of Windows and programs under one

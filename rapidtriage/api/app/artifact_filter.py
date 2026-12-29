@@ -684,6 +684,12 @@ def filter_across_kinds(
     if not exhausted and last is None and resume is not None:
         next_after = after
     record_count = sum(payload_record_count(payload) for _kind, payload, _path in sources)
+    # WHY: evidence: the flag set names every flagged row, so their number is known before the last page is read.
+    counted = (
+        sum(recorded_for(kind, 0) for kind in kinds)
+        if recorded_for is not None and not (needle or wanted_types or wanted_channels or fields or row_filter)
+        else None
+    )
     return {
         "artifacts": {
             kind: {"artifacts": rows_by_kind[kind], "record_count": payload_record_count(payload)}
@@ -697,7 +703,7 @@ def filter_across_kinds(
             "returned": len(order),
             "order": order,
             "record_count": record_count,
-            "matched": matched if exhausted and not unreadable else None,
+            "matched": None if unreadable else matched if exhausted else counted,
             "has_more": has_more or not exhausted,
             "next_offset": base + len(order) if not exhausted else None,
             "next_after": next_after,

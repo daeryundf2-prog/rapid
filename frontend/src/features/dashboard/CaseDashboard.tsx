@@ -125,6 +125,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
                 runId,
                 collection: route.collection as CollectionId,
                 kind: route.kind,
+                category: route.category,
                 flags: route.flags,
               });
             }}

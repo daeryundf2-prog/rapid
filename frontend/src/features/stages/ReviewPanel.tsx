@@ -24,8 +24,10 @@ import { ReviewTagNodes } from "../review/ReviewTagNodes";
 import { type CaseTagState, useCaseTags } from "../review/tagStore";
 import { REVIEW_NODES, reviewCount } from "../tree/model";
 import {
+  FILE_LIST_LABEL,
   flagsPartialNotice,
   flagsUnavailableReason,
+  flagTarget,
   NO_FLAGS_REASON,
   treeFlagsSection,
 } from "../tree/model/flags";
@@ -93,6 +95,9 @@ export function ReviewPanel() {
   });
   const gradeA = flags?.byGrade.A ?? 0;
   const gradeB = gradeA + (flags?.byGrade.B ?? 0);
+  const files = (flags?.fileGrades ?? [])
+    .map(({ list, byGrade }) => ({ list, count: byGrade.A + byGrade.B }))
+    .filter(({ count }) => count > 0);
   return (
     <div className="stage-panel" data-testid="review-panel">
       <h2 id="review-status-title">판정</h2>
@@ -154,7 +159,7 @@ export function ReviewPanel() {
               {flagsPartialNotice(tree.data)}
             </p>
           ) : null}
-          {gradeB > 0 ? (
+          {gradeB > 0 || files.length ? (
             <ul aria-labelledby="review-flags-title" data-testid="review-flag-links">
               {gradeA > 0 ? (
                 <li>
@@ -167,6 +172,16 @@ export function ReviewPanel() {
                   <p className="stage-link-help">{FLAG_GRADE_HELP.A}</p>
                 </li>
               ) : null}
+              {files.map(({ list, count }) => (
+                <li key={list}>
+                  {link(
+                    `특이사항 B 이상 (${FILE_LIST_LABEL[list]})`,
+                    serializeRoute({ runId, ...flagTarget(list, { flagGrade: "B" }).target }),
+                    false,
+                    count,
+                  )}
+                </li>
+              ))}
               <li>
                 {link(
                   "특이사항 B 이상",

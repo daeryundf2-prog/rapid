@@ -215,6 +215,7 @@ export async function fetchCrossKindPage(
     });
     scanned += asNumber(cross.scanned) ?? 0;
     truncated = cross.truncated === true;
+    matched = asNumber(cross.matched);
     unreadable = asNumber(cross.unreadable_rows) ?? 0;
     undecided = timeUndecided(cross);
     const nextAfter = typeof cross.next_after === "string" && cross.next_after ? cross.next_after : null;
@@ -232,8 +233,7 @@ export async function fetchCrossKindPage(
   }
   return {
     rows,
-    // The filtered count once the scan reached the end; otherwise unknown (paging continues).
-    total: exhausted ? matched : null,
+    total: matched,
     offset,
     backend: "file",
     hasMore: !exhausted,
@@ -241,7 +241,7 @@ export async function fetchCrossKindPage(
     scanned: scanned || undefined,
     elapsedMs: Math.round(now() - started),
     meta: {
-      matched: exhausted ? matched : null,
+      matched,
       crossKind: true,
       ...(truncated ? { lastWindowTruncated: true } : {}),
     },
