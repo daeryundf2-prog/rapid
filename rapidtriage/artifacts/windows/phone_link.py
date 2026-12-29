@@ -335,7 +335,13 @@ class WindowsPhoneLinkProvider:
         with open_sqlite_snapshot(path) as connection:
             connection.execute("SELECT name FROM sqlite_master LIMIT 1").fetchall()
             names = [str(row[0]) for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").fetchall()]
-            names = names[:MAX_TABLES]
+            total_tables = len(names)
+            if total_tables > MAX_TABLES:
+                run.cap("table-count-cap")
+                known = (MESSAGE_TABLES | MMS_TABLES | MMS_PART_TABLES | CONVERSATION_TABLES | CONTACT_TABLES
+                         | PHONE_TABLES | EMAIL_TABLES | PHOTO_TABLES)
+                names.sort(key=lambda name: 0 if name.lower() in known else 1 if re.search("call|device", name, re.IGNORECASE) else 2)
+                names = names[:MAX_TABLES]
             tables = {name.lower(): name for name in names if re.fullmatch(r"[A-Za-z0-9_]+", name)}
             table_rows: dict[str, list[dict[str, object]]] = {}
 
@@ -409,7 +415,7 @@ class WindowsPhoneLinkProvider:
                 {
                     "status": "read",
                     "tables": names[:60],
-                    "table_count": len(names),
+                    "table_count": total_tables,
                     "tables_mapped": read_tables,
                     "rows_read": {tables[key]: len(value) for key, value in table_rows.items()},
                 }

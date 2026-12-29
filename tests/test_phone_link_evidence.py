@@ -60,3 +60,9 @@ class PhoneEvidenceTests(unittest.TestCase):
         self.assertTrue(row["message_text_truncated"])
         self.assertEqual(row["message_text_length"], 8003)
         self.assertTrue(self.run_data.capped)
+
+    def test_capacity(self):
+        rows = self.read("".join(f"CREATE TABLE a{i}(x);" for i in range(200)) + "CREATE TABLE sms(id,body);INSERT INTO sms VALUES(1,'ok');")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(self.run_data.databases[0]["table_count"], 201)
+        self.assertTrue(self.run_data.capped)
