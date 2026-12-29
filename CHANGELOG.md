@@ -3601,6 +3601,7 @@
 - HWP extraction retains readable text and reports incomplete record headers and payloads.
 - Duplicate HWPX section numbers preserve each physical ZIP entry once and raise a warning.
 - Run indexes without a case database include collected HWP preview hits with their original encryption status.
+- Spreadsheet search preserves repeated cell values in order and separates omissions when expansion exceeds the budget.
 
 ### Added
 

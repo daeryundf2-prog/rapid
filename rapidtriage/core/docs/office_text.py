@@ -77,6 +77,7 @@ def _extract_office_open_xml_text(
     max_total_bytes: int = MAX_ZIP_TEXT_TOTAL_BYTES,
     max_member_count: int = MAX_ZIP_TEXT_MEMBER_COUNT,
     include_layout: bool = False,
+    warnings: list[str] | None = None,
 ) -> tuple[str, bool]:
     """``(text, masked)``: the preview with part, cell and revision labels (``include_layout``) or the search text.
 
@@ -88,7 +89,7 @@ def _extract_office_open_xml_text(
     with collection_index.open_content(path) as stream, zipfile.ZipFile(stream) as archive:
         flat = _office_flat_text(archive, kind, **limits)
         try:
-            office: _OfficeText | None = _office_layout(archive, kind, include_layout=include_layout, **limits)
+            office: _OfficeText | None = _office_layout(archive, kind, include_layout=include_layout, warnings=warnings, **limits)
         except collection_index.ChangedDuringCollectionError:
             raise
         except Exception:
@@ -134,6 +135,7 @@ def _office_layout(
     max_total_bytes: int,
     max_member_count: int,
     main_parts_only: bool = False,
+    warnings: list[str] | None = None,
 ) -> _OfficeText:
     """The labelled preview and search text. ``main_parts_only`` reads, once each and labelled by part name, only
     the worksheets both main's flat extraction and the layout read, without the workbook index, so it charges the
@@ -166,6 +168,7 @@ def _office_layout(
         phonetics.extend(_xlsx_phonetics(strings))
     used_shared: set[int] = set()
     sections: list[str] = []
+    worksheets: list[list[_XlsxCell]] = []
     layouts: list[str] = []
     display: list[str] | None = []
     alone: list[str] = []
@@ -187,15 +190,9 @@ def _office_layout(
         rows, sheet_budget = _xlsx_rows(root, shared, used_shared, max_chars=remaining - charge, include_layout=include_layout)
         phonetics.extend(_xlsx_phonetics(root))
         cells = [cell for row in rows for cell in row]
-        values = [
-            value
-            for cell in cells
-            for value in ([cell.cached_formula] if cell.cached_formula else []) + ([] if cell.repeated else [cell.value.strip()])
-        ]
-        if cells if include_layout else values:
+        if cells:
+            worksheets.append(cells)
             remaining = sheet_budget
-        if values:
-            sections.append(" ".join(values))
         if cells and include_layout:
             lines = ("\t".join(f"{cell.address}: {cell.value}" if cell.address else cell.value for cell in row) for row in rows)
             layouts.append("\n".join([heading, *lines]))
@@ -219,6 +216,25 @@ def _office_layout(
         tails.append(" ".join(phonetics))
         layouts.append("\n".join(["발음 주석 (셀 값 아님)", *phonetics]))
         alone.extend(phonetics)
+    repeats = sum(len(cell.value) + 1 for cells in worksheets for cell in cells if cell.repeated)
+    compact = not include_layout and repeats > remaining
+    if compact and warnings is not None:
+        warnings.append("추출 한도 초과로 반복 참조 셀의 일부 본문이 생략됨")
+    for cells in worksheets:
+        values: list[str] = []
+        gap = False
+        for cell in cells:
+            if cell.cached_formula:
+                values.append(cell.cached_formula)
+            if compact and cell.repeated:
+                gap = True
+                continue
+            if gap and values:
+                values.append("…")
+            gap = False
+            values.append(cell.value.strip())
+        if values:
+            sections.append(" ".join(values))
     search = "\n\n".join([*sections, *tails])
     readings = [search, "\n\n".join(alone), "\n\n".join(nodes)]
     if display is not None:
@@ -349,7 +365,7 @@ class _XlsxCell(NamedTuple):
     cached_formula: str
     """The formula of a cell that also has a cached value (search text only)."""
     repeated: bool
-    """A shared string an earlier cell already referenced (left out of the search text)."""
+    """A shared string an earlier cell already referenced."""
 
 
 def _xlsx_rows(
