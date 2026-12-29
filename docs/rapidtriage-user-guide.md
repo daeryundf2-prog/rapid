@@ -720,7 +720,7 @@ rapidtriage report-numbers ./rapidtriage-case-report.md --case ./rapidtriage-rev
 
 The check compares the report’s counts and file sizes with the supplied records. Counts cover marked items, report items, hashed and skipped items, folder records and processing warnings. A mismatch prints the line, record path and recorded value and exits 1. A missing record, unreadable number or missing recorded size gives an `incomplete` verdict.
 
-For a file or document finding and each row of the hash list, Rapid uses the citation (`인용 번호`) to find the item. In a 0.2.1 hash list without citations, the displayed path and SHA-256 must identify exactly one manifest item. An ambiguous or missing match leaves the check `incomplete`. The check also reads earlier line formats. Sizes quoted from within records, such as a download or mail attachment size, fall outside this comparison.
+For a file or document finding and each row of the hash list, Rapid uses the citation (`인용 번호`) to find the item. In a 0.2.1 hash list without citations, the displayed path and SHA-256 identify the file; several manifest items of that file must state the same size. A missing or contradictory match leaves the check `incomplete`. The check also reads earlier line formats. Sizes quoted from within records, such as a download or mail attachment size, fall outside this comparison.
 
 Every other number in the prose (scope, conclusion, analyst notes) is listed as `typed` when no value of the given records shows as that number, for a person to check by hand; `recorded` only means some record value matches and can be a coincidence. Code spans (paths, hashes, IDs), dates and times, heading numbers, bare years and bare single digits are not listed. `--json` prints the full result.
 

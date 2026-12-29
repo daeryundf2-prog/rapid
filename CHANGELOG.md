@@ -11,7 +11,7 @@
 - Keep earlier ISO and UDF extraction trees separate when output names change.
 - Track NTFS output renames independently of the capped collision report.
 - Resume carving with equivalent legacy signature selections.
-- Validate uncited legacy appendix sizes by unique file path and SHA-256.
+- Validate uncited legacy appendix sizes by file path and SHA-256, also when several marks name one file.
 - Preserve encapsulated message bodies when carving consecutive mail.
 - Keep complete final Zone.Identifier lines at the read limit.
 - Keep evidence and acquisition-copy times distinct in filtered workbooks and collection caches.

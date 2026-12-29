@@ -10,7 +10,7 @@ Two kinds of numbers:
 * **Bound fields** are the count and size lines the report generator writes from
   the records: the rows ``| 보고서 포함 항목 수 | N건 |``, the size row of an item, tied to
   the manifest by the citation of the same table, and the size in a row of the file
-  hash list, tied by its citation or by a unique path and SHA-256 in an uncited legacy row.
+  hash list, tied by its citation or by the path and SHA-256 in an uncited legacy row.
   Reports made before that layout
   (``- 검토 항목 수: N``, ``- 크기: N바이트`` of evidence ``5.i``) are read too.
   A bound field whose number differs from its record is a mismatch: the verdict
@@ -224,11 +224,12 @@ def check_report_numbers(markdown: str, records: Mapping[str, object]) -> dict[s
 
 
 def _legacy_paths(records: Mapping[str, object]) -> dict[tuple[str, str], str | None]:
-    """Only a unique displayed path and digest identify an uncited 0.2.1 appendix row."""
+    """An item of the file that an uncited 0.2.1 appendix row names by displayed path and digest; ``None``: its items differ in size."""
     summary = records.get("run_summary")
     display = EvidenceDisplay.for_run(summary if isinstance(summary, Mapping) else {})
     items = _descend(records.get("manifest"), ("items",))
     paths: dict[tuple[str, str], str | None] = {}
+    sizes: dict[tuple[str, str], object] = {}
     for item in items if isinstance(items, list) else ():
         evidence = _descend(item, ("evidence",))
         digest = _descend(evidence, ("hashes", "sha256"))
@@ -236,7 +237,11 @@ def _legacy_paths(records: Mapping[str, object]) -> dict[tuple[str, str], str | 
             continue
         path = report_file_place(display, str(evidence["path"]), str(evidence.get("item_path") or ""))
         key = table_cell(path), str(digest).lower()
-        paths[key] = None if key in paths else item.get("bookmark_id")
+        # WHY: evidence: several marks can name one file, and one digest has one size, so any of them proves the row.
+        if sizes.setdefault(key, evidence.get("size")) != evidence.get("size"):
+            paths[key] = None
+        else:
+            paths.setdefault(key, item.get("bookmark_id"))
     return paths
 
 

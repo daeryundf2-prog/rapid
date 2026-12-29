@@ -33,7 +33,7 @@ def report(conclusion: str = "검토 결과는 아래와 같음.") -> str:
 
 
 class ReportNumberCheckTest(unittest.TestCase):
-    def test_uncited_legacy_size_needs_one_path_and_digest(self):
+    def test_uncited_legacy_size_needs_its_path_and_digest(self):
         digest = "a" * 64
         item = {"bookmark_id": "b", "evidence": {"path": "/e/memo.txt", "size": 25, "hashes": {"sha256": digest}}}
         row = f"| 2.1 | `/e/memo.txt`<br>25바이트<br>SHA-256 `{digest}` |"
@@ -43,6 +43,9 @@ class ReportNumberCheckTest(unittest.TestCase):
         for other in (row.replace("memo", "log"), row.replace(digest, "b" * 64)):
             self.assertEqual(check_report_numbers(other, records)["verdict"], "incomplete")
         records["manifest"]["items"].append({**item, "bookmark_id": "other"})
+        self.assertEqual(check_report_numbers(row, records)["verdict"], "passed")
+        self.assertEqual(check_report_numbers(row.replace("25바이트", "26바이트"), records)["verdict"], "failed")
+        records["manifest"]["items"].append({**item, "evidence": {**item["evidence"], "size": 26}})
         self.assertEqual(check_report_numbers(row, records)["verdict"], "incomplete")
 
     def test_generated_reports_pass_with_nothing_to_check_by_hand(self):
