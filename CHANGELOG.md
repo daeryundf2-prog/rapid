@@ -5,6 +5,7 @@
 ### Fixed
 
 - Registry exports keep repeated typed URLs and attach times only to unambiguous key and value pairs.
+- UserAssist reads partial user hives and recognisable binary Count records in exports of mounted hives.
 
 ## 0.2.2
 
