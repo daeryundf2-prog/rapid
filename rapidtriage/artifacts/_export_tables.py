@@ -5,7 +5,8 @@ from __future__ import annotations
 import csv
 import datetime as dt
 import zipfile
-from collections.abc import Iterable, Iterator, Mapping
+from collections import Counter, deque
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import closing
 from html.parser import HTMLParser
 from itertools import chain
@@ -40,12 +41,77 @@ def _table(rows: Iterator[list[str]]) -> tuple[list[str], Iterator[list[str]]]:
     return (above[0], chain(above[1:], rows)) if above else ([], rows)
 
 
-def csv_table(lines: Iterable[str]) -> tuple[list[str], Iterator[Mapping[str, object]]]:
-    header, rows = _table(csv.reader(lines))
+def csv_table(lines: Iterable[str], errors: list[str] | None = None) -> tuple[list[str], Iterator[Mapping[str, object]]]:
+    """The header and the rows under it. With ``errors``, a quote that never closes costs only its own record and is named there."""
+    header, rows = _table(csv.reader(lines) if errors is None else _csv_records(iter(lines), errors))
     return header, _records(header, rows)
 
 
-def _records(header: list[str], rows: Iterable[list[str]]) -> Iterator[Mapping[str, object]]:
+def _csv_records(handle: Iterator[str], errors: list[str]) -> Iterator[list[str]]:
+    """The records of a CSV file. A cell whose quote never closes ends before the next line that is a record of its own.
+
+    WHY: a lenient CSV reader puts every message after an unclosed quote into the cell of the sender before it, and a
+    strict one stops at the first quote an export left unescaped inside a text (``"he said "hi" to me"``), which loses
+    the rest of the evidence. The records such a quote does not cross are read as the lenient reader reads them.
+    """
+    pending: deque[str] = deque()
+    taken: list[str] = []
+    number = 1
+    widths: Counter[int] = Counter()
+
+    def lines() -> Iterator[str]:
+        while True:
+            line = pending.popleft() if pending else next(handle, None)
+            if line is None:
+                return
+            taken.append(line)
+            yield line
+
+    reader = csv.reader(lines(), strict=True)
+    while True:
+        try:
+            cells = next(reader, None)
+        except csv.Error as exc:
+            unclosed = str(exc) == "unexpected end of data"
+            pending.extendleft(reversed(taken))
+            taken.clear()
+            failure: csv.Error | None = None
+            try:
+                cells = next(csv.reader(lines()), [])
+            except csv.Error as lenient:
+                failure = lenient
+            # WHY: evidence: the title above a table is narrower than its records.
+            width = widths.most_common(1)[0][0] if widths else 0
+            end = next((index for index in range(1, len(taken)) if _is_whole_record(taken[index], width)), 0)
+            if end:
+                pending.extendleft(reversed(taken[end:]))
+                del taken[end:]
+                cells = next(csv.reader([*taken[:-1], taken[-1].rstrip("\r\n")]))
+                errors.append(f"csv: line {number}: a quoted cell never closes, line {number + end} is read as the next record")
+            elif failure:
+                raise csv.Error(f"line {number}: {failure}") from failure
+            elif unclosed:
+                errors.append(f"csv: line {number}: a quoted cell does not close before the end of the file")
+            reader = csv.reader(lines(), strict=True)
+        if cells is None:
+            return
+        if len(cells) > 1:
+            widths[len(cells)] += 1
+        number += len(taken)
+        taken.clear()
+        yield cells
+
+
+def _is_whole_record(line: str, width: int) -> bool:
+    if width < 2 or line.count('"') % 2:
+        return False
+    try:
+        return len(next(csv.reader([line], strict=True), [])) == width
+    except csv.Error:
+        return False
+
+
+def _records(header: list[str], rows: Iterable[Sequence[object]]) -> Iterator[Mapping[str, object]]:
     names, repeated = _distinct_headers(header)
     for cells in rows:
         if not cells:
@@ -55,8 +121,13 @@ def _records(header: list[str], rows: Iterable[list[str]]) -> Iterator[Mapping[s
         if len(cells) > len(names):
             row[CSV_EXTRA_FIELDS_KEY] = cells[len(names):]
         for name, columns in repeated:
-            row[name] = next((value for key in reversed(columns) if isinstance(value := row.get(key), str) and value.strip()), "")
+            row[name] = next((value for key in reversed(columns) if (value := row.get(key)) is not None and str(value).strip()), "")
         yield row
+
+
+def distinct_columns(row: Mapping[str, object]) -> Mapping[str, object]:
+    """``row`` with a column of its own for each of the names that read as one."""
+    return next(_records(list(row), [list(row.values())]))
 
 
 def _text(value: object) -> str:

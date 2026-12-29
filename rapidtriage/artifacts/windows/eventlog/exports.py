@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import csv
+import io
 import itertools
 import json
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import BinaryIO
 
 from ....core.evidence_json import evidence_json
+from ....core.hash_cache import hash_stream
 from ....core.json_safe import escape_lone_surrogates
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import (
@@ -310,9 +313,8 @@ def collect_json_like_events(
         yield event_record(path, artifact_type, details)
 
 
-def _encoding(path: Path) -> str:
-    with path.open("rb") as handle:
-        encoding, damage = export_text_reading(handle)
+def _encoding(handle: BinaryIO) -> str:
+    encoding, damage = export_text_reading(handle)
     return encoding if encoding and not damage and encoding != "utf-8" else "utf-8-sig"
 
 
@@ -324,9 +326,13 @@ def collect_csv_events(
 ) -> Iterable[ArtifactRecord]:
     """Rows of an exported CSV file; a read/decode error is recorded in ``stats``."""
     stats = stats if stats is not None else {}
-    source_hashes = file_hashes(path)
     try:
-        with path.open("r", encoding=_encoding(path), newline="") as handle:
+        with path.open("rb") as binary:
+            source_hashes = hash_stream(binary, ("sha256",))
+            binary.seek(0)
+            encoding = _encoding(binary)
+            binary.seek(0)
+            handle = io.TextIOWrapper(binary, encoding=encoding, newline="")
             header, reader = csv_table(handle)
             if header and not mapping_has_event_identity(dict.fromkeys(header)):
                 stats["skipped_without_event_identity"] = True
@@ -457,7 +463,8 @@ def iter_json_rows(path: Path, stats: dict[str, object]) -> Iterable[tuple[int |
                 elif not found:
                     stats["no_table_identity"] = True
             return
-        encoding = _encoding(path)
+        with path.open("rb") as binary:
+            encoding = _encoding(binary)
         if encoding == "utf-8-sig" and (error := utf8_error(path)):
             stats.update(error_type="UnicodeDecodeError", error=error)
             return

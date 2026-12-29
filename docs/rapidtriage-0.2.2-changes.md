@@ -944,3 +944,22 @@ output files or compare results of 0.2.1 with those of 0.2.2.
 - Case document lookup of ligature spellings reads only the documents that hold such a letter.
 - An index of an older form says that document modification times can be missing.
 - A page missing from a PDF is named in the reason shown with the document.
+
+- ZIP previews and searches select the listed member even when slash and backslash names coexist.
+- A mobile CSV message with an unclosed quote no longer swallows the messages after it: they are read as records of their
+  own, and the source row names the line. Quotes left unescaped inside a text do not end the import.
+- Contact exports retain unnamed rows with a phone number or email address.
+- Mobile records in JSON keep the values of all columns whose names read as one, as tables do: each has a column of its
+  own (`<name> column <number>`), and the last filled one counts.
+- ZIP source previews and searches read CP949 and Unicode text and report incomplete decoding.
+- Workbook search keeps readable sheets when other parts fail, reads every copy of a part that is in the file twice and
+  says that the original is unresolved. A workbook without any readable part has the status `error`.
+- ZIP downloads use the listed filename for CP949 members.
+- A listed ZIP member containing a double colon opens by its full name.
+- Blank file, media, URL and coordinate columns no longer change a contact into another record type.
+- Whitespace-only contact fields give way to other name, phone and mail fields.
+- A date-only Timestamp yields to a more precise Date or Time for the same mobile event.
+- Workbook previews and search metadata identify missing sheet targets and count unresolved shared string cells.
+- Excel cell previews restore carriage returns and literal escape sequences from exported workbooks.
+- HTML documents and mail keep words split by inline tags or comments containing greater-than signs.
+- HTML, DOCX and PDF reports preserve literal underscores in notes and excerpts while keeping form rows blank.

@@ -79,8 +79,12 @@ Fact = tuple[str, str]
 
 def fact_table(facts: Iterable[Fact], *, blanks: bool = False) -> list[str]:
     """A label and value sheet. ``blanks``: an empty value is a rule to fill in; otherwise its row is left out."""
-    table = [(name, value or BLANK) for name, value in facts if value or blanks]
-    return [*markdown_table(FACT_HEADER, table), ""] if table else []
+    rows = [(name, value) for name, value in facts if value or blanks]
+    if not rows:
+        return []
+    empty = ",".join(str(i) for i, (_, value) in enumerate(rows) if not value)
+    form = [f"<!-- rapid-blank-rows {empty} -->"] if empty else []
+    return [*form, *markdown_table(FACT_HEADER, ((name, value or BLANK) for name, value in rows)), ""]
 
 
 def table(header: Sequence[str], body: Sequence[Sequence[str]]) -> list[str]:

@@ -83,7 +83,7 @@ TEXT_EXTS = {
 HTML_EXTS = {"htm", "html"}
 OFFICE_OPEN_XML_EXTS = {"docx", "pptx", "xlsx"}
 OFFICE_SEARCH_TEXT_VERSION = "ordered-parts-and-cell-text-v6"
-OFFICE_SEARCH_TEXT_KINDS = ("cell", "docx", "xlsx", "pptx", "show", "hwp", "hwpx", "pdf")
+OFFICE_SEARCH_TEXT_KINDS = ("cell", "docx", "xlsx", "xlsm", "pptx", "show", "hwp", "hwpx", "pdf", "htm", "html", "eml", "mbox")
 # Hancom Office 2014+ .cell/.show are OOXML containers (older ones are OLE).
 HANCOM_OOXML_KINDS = {"cell": "xlsx", "show": "pptx"}
 NATIVE_BINARY_EXTRACTORS = {

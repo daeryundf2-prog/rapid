@@ -64,7 +64,7 @@ def load_rows(path: Path, *, hint: Path | None = None, stream: TextIO | None = N
             source = export_text(binary, path, encoding, damage, errors)
         with source as handle:
             if suffix in {".csv", ".html", ".htm"}:
-                records = csv_table(handle)[1] if suffix == ".csv" else html_rows(handle)
+                records = csv_table(handle, errors)[1] if suffix == ".csv" else html_rows(handle)
                 for row in records:
                     extra = row.get(CSV_EXTRA_FIELDS_KEY)
                     cells = [*row.values(), *extra] if isinstance(extra, list) else row.values()

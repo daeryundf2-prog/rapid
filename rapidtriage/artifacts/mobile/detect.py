@@ -14,11 +14,12 @@ from .constants import (
     CALL_KEYS,
     CHAT_APP_PROFILES,
     CHAT_KEYS,
+    CONTACT_EMAILS,
     CONTACT_FIELDS,
     CONTACT_IDENTIFIERS,
     CONTACT_MOBILE_KEYS,
     CONTACT_NAME_KEYS,
-    FILE_KEYS,
+    CONTACT_PHONES,
     HEALTH_KEYS,
     LOCATION_KEYS,
     MEDIA_KEYS,
@@ -30,7 +31,13 @@ from .constants import (
     TIMESTAMP_KEYS,
     VENDOR_HINTS,
 )
-from .helpers import is_whatsapp_jid, mobile_artifact_goal, normalize_keys
+from .helpers import (
+    is_email_address,
+    is_phone_number,
+    is_whatsapp_jid,
+    mobile_artifact_goal,
+    normalize_keys,
+)
 
 _HINT_WORD_RE = re.compile(r"[^0-9a-z]+")
 # WHY: the section of a structured export is part of a row's provenance when it says what the row is (see loaders).
@@ -112,19 +119,33 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
         or _hint_has(words, ("app", "application", "installed"))
     ):
         return "mobile-app"
+    in_contacts = _hint_has(words, ("contact", "addressbook"))
+    contact = bool(filled.intersection(CONTACT_NAME_KEYS)) and (
+        any(_may_be_phone_number(row[key]) for key in filled.intersection(CONTACT_MOBILE_KEYS) - {"cell"})
+        or (in_contacts and bool(filled.intersection(CONTACT_FIELDS)))
+    )
+    if in_contacts and not contact:
+        contact = any(is_phone_number(optional_text(row[key]).strip()) for key in keys.intersection(CONTACT_PHONES)) or any(
+            is_email_address(optional_text(row[key]).strip()) for key in keys.intersection(CONTACT_EMAILS)
+        )
+    # WHY: a blank auxiliary column is no evidence against a person with a name and an address. A phone or mail column alone
+    # can be the account of a media, location or browser export, whose partial record is known by its columns.
+    person = contact or (stated.intersection(CONTACT_NAME_KEYS) and stated.intersection(CONTACT_IDENTIFIERS))
+    named = stated if person or stated.intersection(CALL_KEYS) else filled
+    listed = stated if person else keys
     if keys.intersection(BROWSER_KEYS) and (
-        any(key in stated for key in ("url", "uri", "downloadurl"))
+        named.intersection({"url", "uri", "downloadurl"})
         or _hint_has(words, ("browser", "history", "safari", "chrome", "edge", "firefox"))
     ):
         return "mobile-browser"
     if keys.intersection(LOCATION_KEYS) and (
-        stated.intersection({"latitude", "longitude", "latitudee7", "longitudee7", "lat", "lon", "lng"})
+        named.intersection({"latitude", "longitude", "latitudee7", "longitudee7", "lat", "lon", "lng"})
         or _hint_has(words, ("location", "gps", "geofence", "map"))
     ):
         return "mobile-location"
     if keys.intersection(HEALTH_KEYS) and _hint_has(words, ("health", "fitness", "steps", "workout", "activity", "sleep")):
         return "mobile-health"
-    if filled.intersection({"mediapath", "mediafilename"}) and not filled.intersection({"calltype", "answered", "missed"}):
+    if named.intersection({"mediapath", "mediafilename"}) and not filled.intersection({"calltype", "answered", "missed"}):
         return "mobile-media"
     if stated.intersection(CALL_KEYS):
         return "mobile-call"
@@ -147,24 +168,13 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     if keys.intersection(ACCOUNT_KEYS) and _hint_has(words, ("account", "profile", "user", "owner", "identity")):
         return "mobile-account"
     if keys.intersection(MEDIA_KEYS) and (
-        any(key in keys for key in ("mediapath", "mediafilename", "attachment", "mime", "mimetype"))
+        listed.intersection({"mediapath", "mediafilename", "attachment", "mime", "mimetype"})
         or _hint_has(words, ("media", "photo", "image", "video", "camera", "dcim"))
     ):
         return "mobile-media"
-    if keys.intersection(FILE_KEYS) and any(key in keys for key in ("filepath", "path", "originalpath", "logicalpath", "filename")):
+    if listed.intersection({"filepath", "path", "originalpath", "logicalpath", "filename"}):
         return "mobile-file"
-    # WHY: format: this rule comes last, because calls, accounts and files also have columns such as Number and Mail or
-    # lie below Contacts. A column Cell alone can hold the number of a radio cell.
-    if filled.intersection(CONTACT_NAME_KEYS) and (
-        any(_may_be_phone_number(row[key]) for key in filled.intersection(CONTACT_MOBILE_KEYS) - {"cell"})
-        or (_hint_has(words, ("contact", "addressbook")) and filled.intersection(CONTACT_FIELDS))
-    ):
-        return "mobile-contact"
-    if keys.intersection(BROWSER_KEYS) and any(key in filled for key in ("url", "uri", "downloadurl")):
-        return "mobile-browser"
-    if keys.intersection(LOCATION_KEYS) and filled.intersection({"latitude", "longitude", "latitudee7", "longitudee7", "lat", "lon", "lng"}):
-        return "mobile-location"
-    return ""
+    return "mobile-contact" if contact else ""
 
 
 def mobile_decimal_location(value: object, *, limit: int = 180, e7: bool = False) -> float | None:

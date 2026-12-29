@@ -9,6 +9,7 @@ from .._shared import normalize_key, optional_text
 from .constants import (
     CONTACT_EMAILS,
     CONTACT_FIELDS,
+    CONTACT_KEYS,
     CONTACT_NAME_PARTS,
     CONTACT_NAMES,
     CONTACT_PHONES,
@@ -273,9 +274,10 @@ def person_name(row: Mapping[str, object], keys: tuple[str, ...]) -> str:
 
 
 def normalize_contact(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
-    email = optional_text(first_value(row, CONTACT_EMAILS))
-    phone = optional_text(first_value(row, CONTACT_PHONES))
-    name = person_name(row, CONTACT_NAMES)
+    fields = {key: optional_text(row[key]).strip() for key in row.keys() & CONTACT_KEYS}
+    email = optional_text(first_value(fields, CONTACT_EMAILS))
+    phone = optional_text(first_value(fields, CONTACT_PHONES))
+    name = person_name(fields, CONTACT_NAMES)
     return {
         "event_type": "contact",
         **times.row(row),

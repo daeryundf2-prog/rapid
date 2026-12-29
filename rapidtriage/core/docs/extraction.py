@@ -198,7 +198,12 @@ def _extract_document_text(path: Path, kind: str, *, max_input_bytes: int, depth
             warnings: list[str] = []
             text, _ = _extract_office_open_xml_text(path, effective, warnings=warnings)
             result = finalize_document_text(text, method=f"{effective}-xml", warnings=warnings)
-            return replace(result, reason=" · ".join(warnings)) if warnings and result.text else result
+            if warnings and result.text:
+                return replace(result, reason=" · ".join(warnings))
+            if warnings and effective == "xlsx" and result.status == "no-text":
+                # WHY: a workbook whose parts cannot be read is damaged evidence, not one without text.
+                return replace(result, status="error", reason=" · ".join(warnings))
+            return result
         text = extract_text(path, effective, max_input_bytes=max_input_bytes)
         return finalize_document_text(text, method=f"{effective}-xml")
     text = extract_text(path, kind, max_input_bytes=max_input_bytes)

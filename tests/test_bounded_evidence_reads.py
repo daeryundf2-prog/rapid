@@ -33,6 +33,14 @@ def peak_bytes(call: Callable[[], object]) -> int:
         tracemalloc.stop()
 
 
+def decodes(data: bytearray, encoding: str) -> bool:
+    try:
+        data.decode(encoding)
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
 def whole_file_rows(path: Path, stats: dict[str, object]) -> list[tuple[int | None, object]]:
     """The reader's contract: the rows and errors of parsing the file's whole text at once."""
     try:
@@ -139,6 +147,8 @@ class EventExportStreamTests(unittest.TestCase):
                 del data[rng.randrange(len(data)) :]
             if rng.random() < 0.3:
                 data[:0] = b"\xef\xbb\xbf"
+            if not decodes(data, "utf-8") and decodes(data, "cp949"):
+                continue  # Korean evidence in its own encoding, not an undecodable file.
             self.assert_same("events.jsonl", bytes(data))
             self.assert_same("events.json", bytes(data))
 

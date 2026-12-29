@@ -12,6 +12,7 @@ from pathlib import Path
 from ...core.evidence_json import evidence_json
 from ...core.stream_digest import update_digests
 from .._export_columns import export_fields
+from .._export_tables import distinct_columns
 from .._shared import (
     JSON_READ_ERRORS,
     LINE_APP_NAME_RE,
@@ -94,6 +95,9 @@ def _mobile_matrix_status(observed: bool) -> str:
 
 
 def normalize_keys(row: Mapping[str, object]) -> dict[str, object]:
+    # WHY: evidence: a record can hold two columns that read as one (``Time Stamp`` and ``timestamp``); both values stay.
+    if len({normalize_key(key) for key in row}) < len(row):
+        row = distinct_columns(row)
     return export_fields(row)
 
 

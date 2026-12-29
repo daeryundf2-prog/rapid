@@ -36,6 +36,9 @@ def find_zip_entry(
     matches = ((i, info) for i, info in enumerate(infos) if entry_name in entry_names(info))
     match = next(matches, None)
     if match is None and not exact_only:
+        # WHY: ZIP evidence can contain both spellings. Only an unmatched locator may use a path alias.
+        if "\\" in entry_name:
+            return find_zip_entry(archive, entry_name.replace("\\", "/"))
         lower = entry_name.lower()
         matches = ((i, info) for i, info in enumerate(infos) if any(name.lower() == lower for name in entry_names(info)))
         match = next(matches, None)

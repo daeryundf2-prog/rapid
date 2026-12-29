@@ -91,7 +91,15 @@ def _artifact_keys(row: sqlite3.Row) -> list[object]:
     named = [(locator or {}).get("output_name"), row["artifact_type"], data.get("path"), row["title"]]
     whole_row = data.get("indexed_row_sha256") or stable_payload_sha256(data)
     # WHY: imports of older versions stored only the varying evidence values of a row, not those its type shares.
-    return [[*named, whole_row], [*named, _without_engine_provenance({"details": details})], [*named, data.get("details")]]
+    keys = [[*named, whole_row], [*named, _without_engine_provenance({"details": details})], [*named, data.get("details")]]
+    if row["parser_name"] == "mobile-export":
+        hashes, index, raw = details.get("source_hashes"), details.get("source_index"), details.get("raw")
+        if isinstance(hashes, Mapping) and hashes.get("sha256") and isinstance(index, int) and isinstance(raw, Mapping) and raw:
+            # WHY: source record identity survives corrections to the interpreted timestamp or category of the same export row.
+            keys.append([named[0], "mobile-export", data.get("path"), hashes["sha256"], index, raw])
+            # WHY: a reader that finds more evidence rows in the same file moves the numbers of those after them.
+            keys.append([named[0], "mobile-export", data.get("path"), hashes["sha256"], raw])
+    return keys
 
 
 def _file_keys(row: sqlite3.Row) -> list[object]:
@@ -209,6 +217,10 @@ def follow_rows(
     if table == "artifact":
         types = "SELECT DISTINCT artifact_type FROM artifact WHERE id IN (SELECT value FROM json_each(?))"
         artifact_types = {str(row[0]) for row in connection.execute(types, (json.dumps(list(targets)),))}
+
+        contact_types = {"mobile-contact", "mobile-file", "mobile-media", "mobile-location", "mobile-browser"}
+        if artifact_types & contact_types:
+            artifact_types.update(contact_types)
 
     folders = {source: _folder_texts(connection, source) for source in (previous, current)}
     moved = folders[previous] != folders[current]

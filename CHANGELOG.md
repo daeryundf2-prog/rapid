@@ -43,6 +43,8 @@ the first resume of a 0.2.1 run hashes the evidence once more to prove that it i
 - Senders, recipients, counterparts and conversation titles are no longer mixed up. A message with several recipients
   keeps all of them, and texts typed beside a picture stay in the message.
 - KakaoTalk PC databases with split or renamed message tables are read, without a second copy of a message.
+- A quote that never closes in a phone export no longer swallows the messages after it. Empty columns no longer turn a
+  contact into a file, picture or web page, and contacts without a name stay.
 - Android and iOS backups that end early are partial, not complete.
 - Mail keeps the author apart from the agent that sent it. Impossible time zones stay as written. Mails attached in
   Base64 are searchable. HTML markup no longer hides or adds text.
@@ -58,6 +60,8 @@ the first resume of a 0.2.1 run hashes the evidence once more to prove that it i
 
 - Word, Excel, PowerPoint, HWPX and PDF: order of parts, repeated cells, headers and footers, moved text. A lost page or
   part is named with the document.
+- A workbook with damaged parts shows the sheets that can be read and names the others. Every copy of a part that is in
+  the file twice is searched.
 - A document is found by the time of the evidence. Near, regular expression and ß/ligature searches check the whole text.
 - Questions and answers are paired inside their own conversation, and short or repeated turns stay.
 - OCR and translation side files in CP949 and UTF-16 are read.
