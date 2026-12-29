@@ -10,6 +10,7 @@
 - Mobile tables use populated fields and source context to keep deleted texts, attachment-only messages, recorded calls and contacts in their own categories.
 - Calls use the stated remote number. Message names and numbers stay separate, and group membership alone no longer implies receipt.
 - Mobile mail and messages keep separate send and receipt times and preserve unknown zones. Split call dates and clocks now combine.
+- Desktop chat logs retain room-specific messages and cite matching pinned, starred and backup copies on the original row.
 
 ## 0.2.2
 

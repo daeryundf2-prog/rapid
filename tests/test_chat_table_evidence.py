@@ -63,3 +63,16 @@ class ChatTableTests(unittest.TestCase):
         row = self.read(f"""CREATE TABLE chat_logs(message,send_at,attachment);INSERT INTO chat_logs VALUES('a',1,'[{files}]');""")[0]
         self.assertEqual(row["attachment_total"], 51)
         self.assertTrue(row["attachments_truncated"])
+
+    def test_room_shards_and_auxiliary_copies(self):
+        schema = "CREATE TABLE {}(logId INTEGER PRIMARY KEY,chatId,authorId,sendAt,message,type,deleted_at);"
+        insert = "INSERT INTO {} VALUES({},'room','A',1700000000,'{}',1,NULL);"
+        tables = ("pinned_messages", "starred_messages", "bookmarks", "chatLogs_backup")
+        sql = "".join(schema.format(t) + insert.format(t, 1, "body") for t in tables)
+        sql += schema.format("room_messages") + insert.format("room_messages", 1, "body")
+        sql += schema.format("history") + insert.format("history", 2, "body")
+        sql += insert.format("pinned_messages", 3, "different") + insert.format("bookmarks", 2, "edited")
+        rows = self.read(sql)
+        self.assertEqual([(r["message_id"], r["message_text"]) for r in rows],
+                         [("1", "body"), ("2", "body"), ("3", "different"), ("2", "edited")])
+        self.assertEqual([s["source_table"] for s in rows[0]["copy_sources"]], list(tables))
