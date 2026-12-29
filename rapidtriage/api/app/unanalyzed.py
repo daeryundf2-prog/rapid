@@ -33,6 +33,7 @@ MISSING_KO: dict[str, str] = {
     "parser-error-sqlite-read-in-part": "온전한 원본 파일",
     "parser-error-unknown": "원인 분석",
     "parser-error": "파서 원인 분석",
+    "source-not-read": "SQLite 보기나 원본 보기에서 직접 확인",
     "output-unreadable": "산출물 파일 복구 또는 다시 처리",
 }
 

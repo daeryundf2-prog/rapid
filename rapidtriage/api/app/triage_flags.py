@@ -599,7 +599,7 @@ def kind_flag_counts(summary: Mapping[str, object] | None, kind: str, artifact_t
 def tree_flags_section(output_dir: Path | None) -> tuple[dict[str, object] | None, Mapping[str, object] | None]:
     """``/tree`` ``flags`` section and the summary it came from (``(None, None)`` when the run has no flag set).
 
-    ``{total, by_grade, by_rule: [{id, label, grade, status, count}], policy: [{id, label, count, note}],
+    ``{total, by_grade, by_rule: [{id, label, grade, status, count, rows}], policy: [{id, label, count, note}],
     not_evaluated: [{id, label, grade, reason, reason_ko}] | None, versions: {rule id: version}, catalog_version, source: {status, analysis_id, generated_at, …}}``;
     ``total``/``by_grade`` count rows by their strongest flag, ``by_rule`` rows per rule.
     """
@@ -620,6 +620,7 @@ def tree_flags_section(output_dir: Path | None) -> tuple[dict[str, object] | Non
                     "grade": spec.grade if spec else None,
                     "status": spec.status if spec else None,
                     "count": int(count or 0),
+                    "rows": dict((summary.get("by_rule_collection") or {}).get(str(rule_id)) or {}),
                 }
             )
     rules.sort(key=lambda item: (GRADE_RANK.get(str(item["grade"]), len(GRADES)), -int(item["count"]), str(item["id"])))

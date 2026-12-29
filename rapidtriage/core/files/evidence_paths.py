@@ -488,6 +488,7 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
                     actual, expected, mode, buffering, encoding, errors, newline,
                     source_path=self, on_changed=collection_index.note_changed,
                 )
+        collection_index.refuse_special_file(self)
         return super().open(mode, buffering, encoding, errors, newline)
 
     def stat(self, *, follow_symlinks: bool = True):  # type: ignore[override]
@@ -590,6 +591,7 @@ def guarded_evidence_root(root: Path) -> Path:
         def open(self, *args: object, **kwargs: object):  # type: ignore[override]
             if not self._inside():
                 raise FileNotFoundError(errno.ENOENT, "link leaves the evidence root", str(self))
+            collection_index.refuse_special_file(self)
             return super().open(*args, **kwargs)
 
         def exists(self, *args: object, **kwargs: object) -> bool:  # type: ignore[override]

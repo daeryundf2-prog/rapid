@@ -6,6 +6,7 @@ import { ViewSwitch } from "../../app/ViewSwitch";
 import { resetCommandRegistry } from "../../commands/registry";
 import { verdictFlowCommands } from "../../commands/review";
 import { CHOOSE_ROW_REASON, reviewScope, runVerdict, useVerdictPrefs } from "../../commands/verdict";
+import type { GridRow } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
 import { parseHash, serializeRoute } from "../../router";
 import { dispatchShortcut } from "../../shortcuts";
@@ -1124,6 +1125,21 @@ describe("ChatView", () => {
       return el;
     });
     expect(glyph.closest("[data-chat-index]")?.getAttribute("aria-label")).toContain("북마크");
+  });
+
+  it("draws a message on the side that the words of an export state", () => {
+    const outgoing = (direction: string) =>
+      groupConversations([
+        {
+          id: direction,
+          artifactType: "mobile-message",
+          fields: { details: { direction, message_text: "글", counterpart: "가" } },
+        } as unknown as GridRow,
+      ])[0]?.messages[0]?.outgoing;
+    expect(["송신", "보냄", "보낸문자", "Outbound", "Sent", "sentbox"].map(outgoing)).toEqual(
+      Array(6).fill(true),
+    );
+    expect(["받은 메시지", "Inbox", "unknown", "수신확인"].map(outgoing)).toEqual(Array(4).fill(false));
   });
 
   it("reads Teams / Slack desktop messenger rows as conversations (r2 M1)", async () => {

@@ -47,6 +47,7 @@ from .hive_rows import (
     incomplete_hive_text,
     registry_hive_completeness,
     registry_hive_coverage,
+    registry_value_words,
 )
 from .mounts import (
     RegistryCollectionContext,
@@ -161,6 +162,7 @@ def collect_registry_hive(
                     components,
                     key,
                     [str(value.name) or "(default)" for value in values],
+                    registry_value_words(hive, components, values),
                 )
         walk_errors = dict(hive.errors)
         semantic_counts: Counter[str] = Counter()

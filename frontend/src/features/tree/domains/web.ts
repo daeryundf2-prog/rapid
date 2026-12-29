@@ -14,8 +14,20 @@ export const WEB_DOMAIN: DomainDef = {
     },
     { id: "web-downloads", label: "다운로드", target: a("browser", ["browser-download"]) },
     {
+      id: "web-history-macos",
+      label: "방문 기록(macOS)",
+      target: a("macos-system", ["browser-history", "browser-visit"]),
+      typeLabels: { "browser-history": "방문 URL", "browser-visit": "방문 기록" },
+    },
+    {
       id: "web-downloads-macos",
       label: "다운로드(macOS)",
+      target: a("macos-system", ["browser-download", "macos-quarantine-event"]),
+      typeLabels: { "browser-download": "다운로드", "macos-quarantine-event": "받은 파일 기록(Quarantine)" },
+    },
+    {
+      id: "web-profiles-macos",
+      label: "브라우저 프로필 요약(macOS)",
       target: a("macos-system", ["macos-browser-history-downloads"]),
     },
     { id: "web-search", label: "검색어", target: a("browser", ["browser-search"]) },

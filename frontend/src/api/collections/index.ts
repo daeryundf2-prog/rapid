@@ -18,7 +18,9 @@ export {
   DOCS_MATCHED,
   DOCS_UNMATCHED,
   type DocsView,
+  docsCategory,
   docsRowsKey,
+  docsScope,
   docsViewQuery,
   fetchDocsPage,
 } from "./docs";

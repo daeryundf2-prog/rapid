@@ -31,6 +31,7 @@ def _flag(rule_id: str, grade: str) -> dict[str, object]:
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for briefing API tests")
 class RunBriefingTests(unittest.TestCase):
     def setUp(self) -> None:
+        self.rule_rows: dict[str, dict[str, int]] = {}
         triage_flags.clear_flags_index_cache()
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -82,6 +83,7 @@ class RunBriefingTests(unittest.TestCase):
                     "flagged_rows": len(lines),
                     "rows_by_best_grade": by_grade,
                     "by_rule": by_rule,
+                    **({"by_rule_collection": self.rule_rows} if self.rule_rows else {}),
                     "by_kind": {},
                     "by_kind_type": {},
                     "policy_sources": [],
@@ -123,10 +125,19 @@ class RunBriefingTests(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         self.assertEqual(lines[0]["severity"], "경고")
         self.assertIn("4건", lines[0]["text"])
-        self.assertEqual(lines[0]["route"], {"collection": "artifacts", "kind": "eventlog", "flags": [CLEARED]})
+        self.assertEqual(lines[0]["route"], {"collection": "artifacts", "flags": [CLEARED]})
         self.assertEqual(lines[1]["severity"], "주의")
         self.assertIn("2건", lines[1]["text"])
-        self.assertEqual(lines[1]["route"], {"collection": "artifacts", "kind": "eventlog", "flags": [SERVICE]})
+        self.assertEqual(lines[1]["route"], {"collection": "artifacts", "flags": [SERVICE]})
+
+    def test_a_line_opens_the_list_that_holds_its_rows(self) -> None:
+        run_id = self.write_run_summary()
+        self.rule_rows = {CLEARED: {"files": 1}, SERVICE: {"artifacts": 2, "analysis": 3}}
+        self.write_flag_set([{"kind": "files:inventory", "record_index": 0, "flags": [_flag(CLEARED, "A")]}, {"kind": "eventlog", "record_index": 1, "flags": [_flag(SERVICE, "B")]}])
+        lines = self.client.get(f"/api/runs/{run_id}/briefing").json()["lines"]
+        self.assertEqual([line["route"] for line in lines], [{"collection": "files", "flags": [CLEARED]}, {"collection": "artifacts", "flags": [SERVICE]}, None])
+        for line, ending in zip(lines, (" 1건", " 2건(아티팩트)", " 3건(추가 분석 결과)"), strict=True):
+            self.assertTrue(line["text"].endswith(ending), line["text"])
 
     def test_no_findings_and_no_problems_is_one_ok_line(self) -> None:
         run_id = self.write_run_summary()

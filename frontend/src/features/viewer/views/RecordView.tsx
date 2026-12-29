@@ -18,6 +18,7 @@ import { SourceNotices } from "./SourceNotices";
 function noContentReason(preview: SourcePreview): string | null {
   const extension = (preview.extension || "").toLowerCase();
   if (preview.size === 0) return REASONS.emptyFile;
+  if (preview.content_note) return preview.content_note;
   if (preview.preview_type === "binary" && preview.message) {
     return `내용을 읽지 못했습니다: ${preview.message}`;
   }

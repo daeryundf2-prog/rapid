@@ -4,6 +4,26 @@
 
 ### Added
 
+- The search reads the whole text of a document, headers, footers, notes and comments of Office files, and the text
+  of registry values. It finds dates and amounts of a workbook as they are shown, and one telephone number in every
+  usual way of writing it. A document is read by its content when its extension says something else.
+- 처리 문제 and the report name the 7z, RAR, EGG, ALZ, CAB and ZIPX files whose documents were not read.
+- Words with spaces between them must all be in a result; words with commas between them are alternatives.
+- Phone exports: a message says which way it went and who the other side is, from Android's own `type`, the folder or the
+  direction column, and unknown when none says so or two of them disagree. CSV files with Korean headings or in CP949, the `Parties` and `Entries`
+  columns of vendor reports, and tables named like `통화기록.csv` or `SMS.csv` without the file of a tool are read. No row is left out for the length of
+  an export, and rows of an unknown kind are told.
+- 처리 문제 and 분석 못 한 데이터 name the message, call and contact databases of phones and Macs that are not read; a run with
+  one of them is `일부 완료`. A report item of a call or contact carries the phone number and the mail address.
+- `실행` no longer counts ShimCache and Amcache rows, which show that a file was there; the report calls a ShimCache row a
+  trace of presence and its time the time the file was modified. The visits of a Mac's browsers are one row each and are
+  no longer counted as downloads. The clock time of the examined PC in 사용자 행위 is no longer converted as UTC.
+- Sorting a list by a column uses the value that the column shows, also when a row keeps it under another name, and says
+  when no row has one. The lines of the briefing open the rows they count.
+- A file of the Recycle Bin carries its old name, place and deletion time in the report. A note that was typed and not
+  saved waits on its row when another row is opened.
+- The document list opens with the documents of people and folds those in the folders of Windows and programs under one
+  line with their number. The search, the exports and the report hold both.
 - 증거 소스 has a button that processes another partition of the image as its own job.
 - `LICENSE` states that Rapid is not open source and that its copyright belongs to yohak2; the wheel and
   the Windows bundle carry it.

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-PARSER_VERSION = "mobile-export-v6"
+PARSER_VERSION = "mobile-export-v7"
 
 
 FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
@@ -10,9 +10,6 @@ FUNCTIONAL_EXPANSION_BATCH_ID = "commercial-uplift-051-055"
 
 
 MOBILE_EXPORT_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}
-
-
-MAX_ROWS_PER_SOURCE = 50_000
 
 
 MAX_IOS_BACKUP_FILES = 50_000

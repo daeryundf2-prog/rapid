@@ -313,7 +313,10 @@ describe("질문 카드", () => {
       ["download", "다운로드"],
     ]);
     const card = (id: string) => all.find((c) => c.id === id);
-    expect(card("exec")).toMatchObject({ count: 7, population: "프로그램을 실행한 기록" });
+    expect(card("exec")).toMatchObject({
+      count: 7,
+      population: "프로그램을 실행한 기록(ShimCache·Amcache 제외)",
+    });
     expect(card("exec")?.node.target).toMatchObject({ collection: "artifacts", kind: "windows-execution" });
     expect(card("photo")).toMatchObject({ count: 1, population: "찍은 위치가 남은 사진" });
     expect(card("hidden")).toMatchObject({

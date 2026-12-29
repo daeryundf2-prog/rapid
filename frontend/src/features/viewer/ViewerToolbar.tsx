@@ -13,6 +13,7 @@ import type { ViewerTarget } from "../../contracts/viewer";
 import { Icon, isIconName } from "../../icons";
 import { useRoute } from "../../state/hooks";
 import { rowKeyOf } from "../../state/slices/selection";
+import { useAppStore } from "../../state/store";
 import {
   applyNote,
   type ExpectedVersions,
@@ -20,7 +21,7 @@ import {
   ReviewConflictError,
   storeNotice,
 } from "../grid/reviewActions";
-import { getSessionNote, noteKey, setSessionNote } from "../grid/sessionNotes";
+import { getSessionNote, keepNoteDraft, noteDraft, noteKey, setSessionNote } from "../grid/sessionNotes";
 import { useJudgeCursor } from "../review/judgeCursor";
 import { useViewerRowContext, useViewerTarget } from "./adapter";
 import { VIEWER_COMMAND_IDS } from "./commands";
@@ -74,18 +75,29 @@ export function ViewerToolbar({ sourceCommands, ctx, onRun, rowsForSource }: Vie
   const reopening = useRef(false);
   // The open note form, with the mark version pinned when it opened (P1-1): a review-map reload
   // while the examiner types must not turn someone else's newer note into the expected one.
-  const [noteForm, setNoteForm] = useState<{ pin: ExpectedVersions; initial: string } | null>(null);
+  const [noteForm, setNoteForm] = useState<{
+    key: string;
+    pin: ExpectedVersions;
+    initial: string;
+    unsaved: boolean;
+  } | null>(null);
   const moreRef = useRef<HTMLSpanElement>(null);
   const key = target ? noteKey(target.runId, target.ref) : "";
   const noteReason = target ? markDisabledReason(target, "relevant") : "뷰어에 표시된 행이 없습니다.";
 
   const isPressed = (action: string) => hasVerdict(row, action);
 
-  // A different row closes the form and returns the menu to its first level.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: close on target change only
+  // WHY: provenance: another row closes the form, but a note typed on an evidence row waits there until it is saved or cancelled.
   useEffect(() => {
-    setNoteForm(null);
+    const draft = noteDraft(key);
+    setNoteForm(draft ? { key, pin: draft.pin, initial: draft.text, unsaved: true } : null);
     setStage("root");
+    return () => {
+      if (!noteDraft(key)) return;
+      useAppStore
+        .getState()
+        .showNotice("저장하지 않은 메모가 있습니다. 그 항목을 다시 열면 이어서 쓸 수 있습니다.");
+    };
   }, [key]);
 
   // MenuButton closes on every activation, so a level entry clicks the trigger again.
@@ -107,7 +119,12 @@ export function ViewerToolbar({ sourceCommands, ctx, onRun, rowsForSource }: Vie
     const current = noteRow();
     if (!target || !current) return;
     const note = getSessionNote(key) ?? (typeof current.fields.note === "string" ? current.fields.note : "");
-    setNoteForm({ pin: pinExpected(target.runId, [current]), initial: note });
+    setNoteForm({ key, pin: pinExpected(target.runId, [current]), initial: note, unsaved: false });
+  };
+
+  const closeNote = () => {
+    keepNoteDraft(key, null);
+    setNoteForm((form) => (form?.key === key ? null : form));
   };
 
   const saveNote = async (text: string) => {
@@ -115,7 +132,7 @@ export function ViewerToolbar({ sourceCommands, ctx, onRun, rowsForSource }: Vie
     if (!target || !current || !noteForm) return;
     const saved = (notice: string) => {
       setSessionNote(key, text.trim());
-      setNoteForm(null);
+      closeNote();
       announce(`메모를 저장했습니다.${notice}`);
       moreRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
     };
@@ -324,11 +341,19 @@ export function ViewerToolbar({ sourceCommands, ctx, onRun, rowsForSource }: Vie
           </MenuButton>
         </span>
       </div>
-      {noteForm && target ? (
+      {noteForm?.key === key && target ? (
         <NoteForm
+          key={key}
           initial={noteForm.initial}
+          unsaved={noteForm.unsaved}
+          onChange={(text) =>
+            keepNoteDraft(
+              key,
+              text !== noteForm.initial || noteForm.unsaved ? { pin: noteForm.pin, text } : null,
+            )
+          }
           onSave={(text) => void saveNote(text)}
-          onCancel={() => setNoteForm(null)}
+          onCancel={closeNote}
         />
       ) : null}
     </>

@@ -206,6 +206,7 @@ _STEP_CODES: Mapping[str, str] = {
     "docs:binary-rejected": "글자가 아닌 내용이 많은 문서는 본문을 검색 색인에 넣지 않았습니다.",
     "docs:too-large": "크기 상한을 넘은 문서는 본문을 추출하지 않았습니다.",
     "docs:zip-unreadable": "열지 못한 압축 파일 안의 문서는 확인하지 못했습니다.",
+    "docs:archive-closed": "7z, RAR, EGG, ALZ 압축 파일 안의 문서는 읽지 않았습니다.",
     "docs:zip-nested": "압축 파일 안에 다시 들어 있는 압축 파일은 열지 않았습니다.",
     "docs:msg-unreadable": "메일로 읽지 못한 MSG 파일은 찾은 문자열만 색인했습니다.",
     "docs:attachments": "본문을 색인하지 못한 메일 첨부가 있습니다.",

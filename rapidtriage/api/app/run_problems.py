@@ -82,6 +82,7 @@ WARNING_REASONS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
     ("row-truncated", "긴 값의 일부만 저장", re.compile(r"행 단위 절단")),
     ("preview-truncated", "화면용 미리보기만 줄임", re.compile(r"미리보기 절단")),
     ("records-not-read", "일부만 읽어 빠진 기록이 있음", re.compile(r"일부만 읽음|앞부분의 기록만 읽음")),
+    ("source-not-read", "내용을 읽지 않은 자료", re.compile(r"내용을 읽지 않은")),
     ("cap-truncated", "상한까지만 읽음", re.compile(r"상한/절단 적용|truncat", re.IGNORECASE)),
     ("size-cap", "크기 상한을 넘은 문서", re.compile(r"크기 상한 초과|too-large")),
     ("binary-rejected", "글자가 아닌 내용의 문서", re.compile(r"비인쇄 문자|binary-rejected")),

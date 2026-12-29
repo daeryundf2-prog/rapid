@@ -630,7 +630,7 @@ def _add_reading_notes(found: RunDisclosures, recorded: Mapping[str, object]) ->
         reasons, unknown = reasons_text(mapping(files.get("exclusion_reason_counts")))
         found.add_codes(unknown, "files")
         found.reading.append(
-            f"파일 {files['excluded_file_count']:,}개는 후보 목록에 넣지 않았습니다(사유: {reasons or '기록 없음'}, 종류: {kinds}). 전체 파일 목록에는 있습니다."
+            f"파일 {files['excluded_file_count']:,}개는 후보 목록에 넣지 않았습니다(사유: {reasons or '기록 없음'}, 종류: {kinds}). 탐색의 '후보 외 파일(인벤토리)'에서 볼 수 있습니다."
         )
 
 

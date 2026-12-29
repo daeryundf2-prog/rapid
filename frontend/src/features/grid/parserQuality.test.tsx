@@ -1,5 +1,5 @@
 // biome-ignore-all lint/a11y: tests drive a virtualized ARIA grid through its DOM roles
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GridRow } from "../../contracts/collection";
 import { timestampKindLabel } from "../../utils/timeKinds";
@@ -219,6 +219,36 @@ describe("docs collection (every document, 일치만 toggle)", () => {
     expect(calls.some((c) => c.url.includes("/docs") && !c.url.includes("all=1"))).toBe(true);
     expect(calls.every((c) => !c.url.includes("matched=1"))).toBe(true);
     expect(screen.getByTestId("docs-matched-toggle").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("folds the documents of Windows and programs with their count, and opens them", async () => {
+    const calls = installFetch({
+      "/docs": (url) =>
+        jsonResponse(
+          String(url).includes("software=0")
+            ? {
+                candidates: [],
+                matched: 0,
+                software_count: 3185,
+                pagination: { collection: "candidates", total: 0, filtered: true },
+              }
+            : { candidates: [], pagination: { collection: "candidates", total: 0 } },
+        ),
+    });
+    act(() => useGridLocalStore.getState().setRoute({ runId: "run-1", collection: { id: "docs" } }));
+    renderWithClient(<DataGrid />);
+    const fold = await screen.findByTestId("docs-fold");
+    expect(fold.textContent).toContain("Windows와 프로그램의 문서 3,185건은 접어 두었습니다");
+    const button = within(fold).getByRole("button", { name: "펼치기" });
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(button);
+    expect(useGridLocalStore.getState().route.collection).toEqual({ id: "docs", category: "whole" });
+    await waitFor(() =>
+      expect(calls.some((c) => c.url.includes("/docs") && !c.url.includes("software=0"))).toBe(true),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "접기" }));
+    expect(useGridLocalStore.getState().route.collection.id).toBe("docs");
+    expect(await screen.findByRole("button", { name: "펼치기" })).toBeTruthy();
   });
 
   it("requests all=1, plain results, or all=1&matched=0 per view", async () => {

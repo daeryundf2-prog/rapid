@@ -25,8 +25,25 @@ export const DOCS_MATCHED = "matched";
 /** Docs route value for the non-matching documents (`all=1&matched=0`). */
 export const DOCS_UNMATCHED = "unmatched";
 
+export const DOCS_WHOLE = "whole";
+export const DOCS_MATCHED_WHOLE = "matched-whole";
+
 /** Which `/docs` list is requested: every document, the keyword matches only, or the non-matches. */
 export type DocsView = "all" | "matched" | "unmatched";
+
+/** WHY: evidence: the count of the folded documents is always on the screen, so nothing is hidden without a word. */
+export function docsScope(category: string | undefined): { view: DocsView; software: boolean } {
+  const matched = category === DOCS_MATCHED || category === DOCS_MATCHED_WHOLE;
+  return {
+    view: matched ? "matched" : category === DOCS_UNMATCHED ? "unmatched" : "all",
+    software: category === DOCS_WHOLE || category === DOCS_MATCHED_WHOLE || category === DOCS_UNMATCHED,
+  };
+}
+
+export function docsCategory(matched: boolean, software: boolean): string | undefined {
+  if (software) return matched ? DOCS_MATCHED_WHOLE : DOCS_WHOLE;
+  return matched ? DOCS_MATCHED : undefined;
+}
 
 export function docsViewQuery(view: DocsView): string {
   if (view === "matched") return "";
@@ -46,11 +63,12 @@ export async function fetchDocsPage(
   view: DocsView = "all",
   textQuery?: string,
   kinds?: readonly string[],
+  software = true,
 ): Promise<RawPage> {
   const started = now();
   const extra = textAndValuesQuery(textQuery, "kind", kinds);
   const payload = await api<Record<string, unknown>>(
-    `/api/runs/${enc(runId)}/docs?offset=${offset}&limit=${limit}${docsViewQuery(view)}${extra}`,
+    `/api/runs/${enc(runId)}/docs?offset=${offset}&limit=${limit}${docsViewQuery(view)}${extra}${software ? "" : "&software=0"}`,
     { signal },
   );
   const pagination =
@@ -59,15 +77,17 @@ export async function fetchDocsPage(
       : {};
   const key = docsRowsKey(payload, pagination);
   const rows = asRows(payload[key]);
-  const serverFiltered = Boolean(extra) || pagination.filtered === true;
-  const total = serverFiltered
-    ? (asNumber(payload.matched) ?? asNumber(pagination.matched) ?? asNumber(pagination.total))
-    : ((view === "matched"
-        ? (asNumber(payload.matched_count) ?? asNumber(payload.matched) ?? asNumber(pagination.matched))
-        : null) ??
-      asNumber(pagination.total) ??
-      asNumber(payload.total) ??
-      asNumber(payload.record_count));
+  const folded = asNumber(payload.software_count);
+  const serverFiltered = Boolean(extra) || (pagination.filtered === true && folded === null);
+  const total =
+    serverFiltered || folded !== null
+      ? (asNumber(payload.matched) ?? asNumber(pagination.matched) ?? asNumber(pagination.total))
+      : ((view === "matched"
+          ? (asNumber(payload.matched_count) ?? asNumber(payload.matched) ?? asNumber(pagination.matched))
+          : null) ??
+        asNumber(pagination.total) ??
+        asNumber(payload.total) ??
+        asNumber(payload.record_count));
   const hasMore =
     pagination.has_more === true ||
     payload.has_more === true ||
@@ -82,6 +102,10 @@ export async function fetchDocsPage(
     truncated: pagination.truncated === true,
     hasMore,
     ...(scanned !== null ? { scanned } : {}),
-    meta: { docs_rows: key, ...(serverFiltered ? { matched: total } : {}) },
+    meta: {
+      docs_rows: key,
+      ...(serverFiltered ? { matched: total } : {}),
+      ...(folded !== null ? { docs_folded: folded } : {}),
+    },
   };
 }

@@ -2,9 +2,23 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from .._shared import normalize_key, optional_text
+from .columns import (
+    UNKNOWN,
+    PhoneTable,
+    call_direction,
+    contact_entries,
+    deleted_state,
+    in_one_line,
+    named_direction,
+    parties,
+    person_label,
+    side_of,
+    stated_direction,
+)
 from .constants import (
     CONTACT_EMAILS,
     CONTACT_FIELDS,
@@ -33,7 +47,6 @@ from .helpers import (
     first_value,
     ios_backup_file_risk_flags,
     media_risk_flags,
-    message_direction,
     mobile_export_blockers,
     mobile_health_review_profile,
     mobile_location_review_profile,
@@ -71,16 +84,24 @@ from .times import (
 
 
 def normalize_mobile_row(
-    artifact_type: str, row: Mapping[str, object], path: Path | None = None, times: ExportTimes | None = None
+    artifact_type: str,
+    row: Mapping[str, object],
+    path: Path | None = None,
+    times: ExportTimes | None = None,
+    table: PhoneTable | None = None,
 ) -> dict[str, object]:
     path = path or Path("")
     times = times or ExportTimes(path)
-    if artifact_type == "mobile-message":
-        return normalize_message(row, path, times)
+    known = table.read(row) if table else row
     normalize = _ROW_NORMALIZERS.get(artifact_type)
-    if normalize is None:
-        return {"event_type": "mobile-row", **times.row(row), "raw": dict(row)}
-    return normalize(row, times)
+    if artifact_type == "mobile-message":
+        details = normalize_message(known, path, times)
+    elif normalize is None:
+        details = {"event_type": "mobile-row", **times.row(known)}
+    else:
+        details = normalize(known, times)
+    # WHY: provenance: the record keeps the columns of the export, without the names that this reader adds.
+    return {**details, "raw": dict(row)}
 
 
 DISAPPEARING_TIMER_KEYS = ("expiresin", "expiretimer", "ephemeralduration", "disappearing", "disappearingtimer", "ttl")
@@ -91,6 +112,72 @@ DISAPPEARING_TIMER_KEYS = ("expiresin", "expiretimer", "ephemeralduration", "dis
 KAKAOTALK_EXPORT_COLUMNS = {"date", "user", "message"}
 
 
+_CONVERSATION_KEYS = ("conversationid", "conversationname", "chatid", "chatname", "chattitle", "threadid", "groupid", "groupname", "roomid", "roomname")
+
+
+@dataclass(frozen=True)
+class _MessageSides:
+    direction: str
+    sender: str = ""
+    recipient: str = ""
+    counterpart: str = ""
+    number: str = ""
+    basis: str = "explicit-export-fields"
+    written: str = ""
+    people: tuple[str, ...] = ()
+
+
+def _known_name(row: Mapping[str, object], keys: tuple[str, ...]) -> str:
+    name = optional_text(first_value(row, keys)).strip()
+    return "" if name.lower() in ("(unknown)", "unknown", "null", "알 수 없음") else name
+
+
+def _only_person(row: Mapping[str, object]) -> list[dict[str, str]]:
+    """The other side of a row that names one person by number and name columns.
+
+    WHY: evidence: beside a conversation, ``name`` can be the title of the chat room and ``phone`` the owner's own account."""
+    in_chat = any(row.get(key) not in (None, "") for key in _CONVERSATION_KEYS)
+    number = optional_text(first_value(row, ("address", "phonenumber") if in_chat else ("address", "phonenumber", "phone", "number"))).strip()
+    name = _known_name(row, ("contactname",) if in_chat else ("contactname", "displayname", "name"))
+    return [{"role": "", "number": number, "name": name}] if number or name else []
+
+
+def _message_sides(row: Mapping[str, object], sender: str, recipient: str) -> _MessageSides:
+    """Who wrote a message and who got it; ``sender`` and ``recipient`` are those that the export names itself.
+
+    WHY: evidence: an export that names only the other side does not say who wrote the message. Only ``From:`` and ``To:``, a
+    direction column, the folder or Android's own ``type`` do; without them the direction is unknown and nobody is the sender."""
+    if sender or recipient:
+        return _MessageSides(named_direction(row), sender, recipient)
+    people = parties(row) or _only_person(row)
+    if not people:
+        return _MessageSides(named_direction(row))
+    direction, written = stated_direction(row)
+    side = side_of(direction)
+    writers, readers = ([person for person in people if person["role"] == role] for role in ("from", "to"))
+    labels = tuple(map(person_label, people))
+    if writers or readers:
+        by_role = "" if writers and readers else "incoming" if writers else "outgoing"
+        if by_role and side and side != by_role:
+            direction, written, side = UNKNOWN, direction, ""
+        elif by_role and not side and not written:
+            direction, side = by_role, by_role
+        others = writers if side == "incoming" else readers if side == "outgoing" else []
+        return _MessageSides(
+            direction, in_one_line(map(person_label, writers)), in_one_line(map(person_label, readers)), in_one_line(map(person_label, others)),
+            in_one_line(person["number"] for person in others), "export-party-roles", written, labels,
+        )  # fmt: skip
+    counterpart, number = in_one_line(labels), in_one_line(person["number"] for person in people)
+    if not side or len(people) > 1:
+        return _MessageSides(direction, "", "", counterpart, number, "counterpart-only", written, labels)
+    writer, reader = (counterpart, "") if side == "incoming" else ("", counterpart)
+    return _MessageSides(direction, writer, reader, counterpart, number, "counterpart-and-direction", "", labels)
+
+
+def _deletion(row: Mapping[str, object]) -> str:
+    return deleted_state(first_value(row, ("deleted", "deletedstate", "isdeleted", "deletionstatus")))
+
+
 def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes | None = None) -> dict[str, object]:
     times = times or ExportTimes(path)
     text = optional_text(first_value(row, MESSAGE_TEXT_KEYS))
@@ -99,8 +186,10 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
     if not sender and set(row) == KAKAOTALK_EXPORT_COLUMNS:
         sender = optional_text(row["user"])
     recipient = optional_text(first_value(row, ("recipient", "to", "tophone", "destination")))
+    sides = _message_sides(row, sender, recipient)
+    sender, recipient = sides.sender, sides.recipient
     members, comma_open = split_participants(first_value(row, ("participants", "members", "contacts", "users")))
-    participants = unique_non_empty([sender, recipient, *members])
+    participants = unique_non_empty([*(sides.people or (sender, recipient)), *members])
     server_time = times.named("server_timestamp", first_value(row, SERVER_TIMESTAMP_KEYS))
     disappearing_timer = optional_text(first_value(row, DISAPPEARING_TIMER_KEYS))
     declared_service = optional_text(row.get("service")).strip()
@@ -114,7 +203,7 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
     app_version = optional_text(first_value(row, ("appversion", "version", "clientversion", "kakaotalkversion")))
     media_reference = optional_text(first_value(row, MEDIA_REFERENCE_KEYS))
     reaction = optional_text(first_value(row, REACTION_KEYS))
-    deleted_state = optional_text(first_value(row, ("deleted", "deletedstate", "isdeleted", "deletionstatus")))
+    deletion = _deletion(row)
     review_row = {
         "service": service,
         "row": row,
@@ -122,7 +211,7 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
         "text": text,
         "media_reference": media_reference,
         "reaction": reaction,
-        "deleted_state": deleted_state,
+        "deleted_state": deletion,
     }
     kakaotalk_profile = kakaotalk_message_review_profile(**review_row)
     whatsapp_profile = whatsapp_message_review_profile(**review_row)
@@ -142,13 +231,14 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
         "conversation_title": optional_text(first_value(row, ("conversationname", "chatname", "chattitle", "roomname", "groupname"))),
         "message_id": message_id,
         "message_id_sha256": sha256_text(message_id) if message_id else "",
-        "direction": message_direction(row),
-        "message_role_basis": "explicit-export-fields",
+        "direction": sides.direction,
+        **({"direction_written": sides.written} if sides.written else {}),
+        "message_role_basis": sides.basis,
         "timestamp_kind": "recorded-message-time",
         "sender": sender,
         "recipient": recipient,
-        # WHY: format of the Android SMS table: "address" is the other side, whichever way the source record went.
-        **({"counterpart": address} if (address := optional_text(row.get("address"))) and not (sender or recipient) else {}),
+        **({"counterpart": sides.counterpart} if sides.counterpart else {}),
+        **({"phone_number": sides.number} if sides.number else {}),
         "participants": participants,
         "participant_count": len(participants),
         **({"participants_status": "comma-in-name-or-between-people"} if comma_open else {}),
@@ -162,7 +252,7 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
         "reply_to_message_id": optional_text(first_value(row, ("replyto", "replytomessageid", "quotedmessageid", "parentmessageid"))),
         # WHY: an export may write a yes/no flag in this column; 1 is no timestamp one second after the epoch.
         **times.named("edited_at", "" if optional_text(edited).strip() in ("0", "1") else edited),
-        "deleted_state": deleted_state,
+        "deleted_state": deletion,
         "risk_flags": message_risk_flags(text, service),
         "validation_checks": {
             **row_validation_checks(row, required=("timestamp",), content_present=bool(text)),
@@ -212,17 +302,34 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
 
 
 def normalize_call(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
+    call_type, side = call_direction(row)
+    length = duration_fields(row, ("durationseconds", "duration", "callduration"))
+    if not any(length.values()) and (open_text := optional_text(row.get("통화시간")).strip()) and not row.get("time"):
+        # WHY: evidence: beside a date alone this column can hold the time of the call or its length.
+        length = {"duration_seconds": "", "duration_raw": open_text, "duration_status": "time-or-length-open"}
+    people = parties(row)
+    writers, readers = ([person for person in people if person["role"] == role] for role in ("from", "to"))
+    if not call_type and bool(writers) != bool(readers):
+        call_type = side = "incoming" if writers else "outgoing"
+    others = people if len(people) == 1 else writers if side == "incoming" else readers if side == "outgoing" else []
+    caller, callee = (optional_text(first_value(row, (key,))).strip() for key in ("sender", "recipient"))
     phone = optional_text(first_value(row, ("phone", "phonenumber", "number", "remote", "remotephone", "address")))
-    call_type = optional_text(first_value(row, ("calltype", "type", "direction", "status")))
+    phone = phone or in_one_line(person["number"] for person in others) or {"incoming": caller, "outgoing": callee}.get(side, "")
+    deletion = _deletion(row)
     return {
         "event_type": "call",
         **times.row(row),
-        "contact_name": optional_text(first_value(row, ("name", "contact", "contactname", "displayname"))),
+        "contact_name": optional_text(first_value(row, ("name", "contact", "contactname", "displayname")))
+        or in_one_line(person["name"] for person in others),
         "phone_number": phone,
+        **({"participants": list(map(person_label, people))} if len(people) > 1 else {}),
+        **({"caller": caller} if caller else {}),
+        **({"callee": callee} if callee else {}),
         "call_type": call_type,
-        **duration_fields(row, ("durationseconds", "duration", "callduration")),
-        "risk_flags": ["missed-call"] if "miss" in call_type.lower() else [],
-        "validation_checks": row_validation_checks(row, required=("timestamp", "phone", "phonenumber", "number")),
+        **length,
+        **({"deleted_state": deletion} if deletion else {}),
+        "risk_flags": ["missed-call"] if "miss" in call_type.lower() or "부재" in call_type else [],
+        "validation_checks": row_validation_checks(row, required=("timestamp", "phone", "phonenumber", "number", "parties", "party", "sender", "recipient")),
         "commercial_grade_blockers": mobile_export_blockers("vendor-call-export"),
         "raw": dict(row),
     }
@@ -233,8 +340,10 @@ _KATAKANA = re.compile("[\u30a0-\u30ff\uff66-\uff9f]+")
 
 
 def normalize_contact(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
-    email = optional_text(first_value(row, CONTACT_EMAILS))
-    phone = optional_text(first_value(row, CONTACT_PHONES))
+    entry_phones, entry_emails = contact_entries(row)
+    email = optional_text(first_value(row, CONTACT_EMAILS)) or entry_emails
+    phone = optional_text(first_value(row, CONTACT_PHONES)) or entry_phones
+    deletion = _deletion(row)
     name = optional_text(first_value(row, CONTACT_NAMES))
     if not name:
         parts = [part for keys in CONTACT_NAME_PARTS if (part := optional_text(first_value(row, keys)))]
@@ -249,8 +358,9 @@ def normalize_contact(row: Mapping[str, object], times: ExportTimes) -> dict[str
         "phone_number": phone,
         "email": email,
         "organization": optional_text(first_value(row, ("organization", "company"))),
+        **({"deleted_state": deletion} if deletion else {}),
         "risk_flags": ["contact-identity"] if phone or email else [],
-        "validation_checks": row_validation_checks(row, required=CONTACT_FIELDS),
+        "validation_checks": row_validation_checks(row, required=(*CONTACT_FIELDS, "entries")),
         "commercial_grade_blockers": mobile_export_blockers("vendor-contact-export"),
         "raw": dict(row),
     }

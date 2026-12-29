@@ -122,7 +122,7 @@ export const NO_FLAGS_REASON = "특이사항 분석 결과가 없습니다. 처�
 /** Korean label of a flag row source (`incomplete_sources` entry): kind node label, files, analysis. */
 export function flagSourceLabel(tree: RunTree | undefined, source: string): string {
   if (source === "files:candidates") return "파일 후보";
-  if (source === "files:inventory") return "전체 파일 목록";
+  if (source === "files:inventory") return "후보 외 파일 목록";
   if (source.startsWith("analysis:")) return `분석 결과(${source.slice("analysis:".length)})`;
   return mergedKindNode(tree, source)?.label ?? source;
 }

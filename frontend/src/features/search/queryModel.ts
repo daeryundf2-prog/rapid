@@ -17,6 +17,8 @@ export type SearchCombine = "any" | "all";
 export interface SearchSelection {
   readonly searches: readonly string[];
   readonly combine: SearchCombine;
+  /** WHY: evidence: `all` only because the words stand side by side, so a scan, which cannot do it, may show any of them. */
+  readonly implied?: true;
 }
 
 type SearchSpec = NonNullable<CollectionQuery["search"]>;
@@ -110,7 +112,39 @@ export function parseSearchInput(text: string): SearchSelection {
   if (tokens.some((token) => OPERATORS.has(token) || token.startsWith("-") || FIELD_CLAUSE.test(token))) {
     return { searches: [text.trim()], combine: "any" };
   }
-  return { searches: [...new Set(tokens)], combine: "any" };
+  const searches = [...new Set(tokens)];
+  const inner = searches.map(unwrapGroup);
+  if (searches.length > 1 && inner.every((search) => search !== null))
+    return { searches: [...new Set(inner)], combine: "all", implied: true };
+  return { searches, combine: "any" };
+}
+
+const TELEPHONE =
+  /(?<![\d+])(?:\+?82[\s.-]*\(?0?\)?|\(?0)\d{1,2}[)\s.-]*\d{3,4}[\s.-]\d{4}(?!\d)[^\s,]*|(?<![\d,.])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d,])[^\s,]*/g;
+
+/**
+ * WHY: provenance: only the search box writes `(a) (b)`, where every word must be in the row, so a saved search, a question or
+ * a link from before keeps its meaning. Words with commas between them stay alternatives, and a telephone number or an amount
+ * with its own spaces and commas is one word.
+ */
+export function typedQuery(text: string): string {
+  if (new RegExp(`^(?:${TELEPHONE.source})$`).test(text)) return /[\s,()]/.test(text) ? `"${text}"` : text;
+  const whole = topLevelTokens(text).some((token) => /["/([]/.test(token))
+    ? text
+    : text.replace(TELEPHONE, (found) => (/[\s,]/.test(found) ? `"${found}"` : found));
+  const tokens = topLevelTokens(whole);
+  const plain = tokens.every(
+    (token) =>
+      !OPERATORS.has(token) && !token.startsWith("-") && !FIELD_CLAUSE.test(token) && !/^[(/]/.test(token),
+  );
+  const listed = whole.replace(/"[^"]*"/g, "").includes(",");
+  return tokens.length > 1 && plain && !listed ? tokens.map((token) => `(${token})`).join(" ") : whole;
+}
+
+/** WHY: provenance: the field and the marked words show what was typed, not the groups that `typedQuery` writes. */
+export function shownQuery(text: string): string {
+  const { searches, implied } = parseSearchInput(text);
+  return implied ? searches.join(" ") : text;
 }
 
 /** The query text of a selection; `parseSearchInput` reads it back to the same selection. */
@@ -138,7 +172,7 @@ function asKeyword(search: string): string {
   return quoted?.[1] ?? search;
 }
 
-type RoutedSpec = SearchSpec & { readonly queries?: readonly string[] };
+type RoutedSpec = SearchSpec & { readonly queries?: readonly string[]; readonly implied?: true };
 
 const keywordQuery = (keyword: string) =>
   /\s/.test(keyword) ? `"${keyword.replace(/[\\"]/g, "\\$&")}"` : keyword;
@@ -163,6 +197,7 @@ export function searchSpecOf(selection: SearchSelection, options: SearchOptions)
     keywords,
     ...(written ? { queries: [...selection.searches] } : {}),
     combine: selection.combine,
+    ...(selection.implied ? { implied: true as const } : {}),
     mode: options.mode,
     ...(options.mode === "fuzzy" ? { fuzzyDistance: options.fuzzyDistance } : {}),
     sources: options.sources.length ? [...options.sources] : undefined,
@@ -186,10 +221,16 @@ function usesGrammar(query: string): boolean {
 }
 
 export function scanLimitation(spec: RoutedSpec): string | null {
-  const all = spec.combine === "all" && spec.keywords.length > 1;
+  const all = spec.combine === "all" && spec.keywords.length > 1 && !spec.implied;
   const hides = Boolean(spec.hideHashLists?.length);
   if (!all && !hides && (spec.mode === "regex" || !searchQueries(spec).some(usesGrammar))) return null;
   return `원본 스캔에서는 ${all ? "'모두 일치'를" : hides ? "해시 목록으로 숨기기를" : "검색 연산자와 필드 조건을"} 적용할 수 없습니다. 검색 색인을 만들고, 색인에 없는 검색 옵션은 끄세요.`;
+}
+
+/** WHY: evidence: a scan cannot ask for every word of a search, so it says that it shows more. */
+export function scanNote(spec: RoutedSpec): string | null {
+  if (!spec.implied || spec.keywords.length < 2) return null;
+  return "원본 스캔은 단어 중 하나라도 있는 항목을 모두 보여 줍니다. 모든 단어가 있는 항목만 보려면 검색 색인을 쓰거나 따옴표로 묶으세요.";
 }
 
 /** Scan-search sources the index can scope to (`in:`), by their index collection. */

@@ -496,14 +496,14 @@ def _failure_message(payload: Mapping[str, object]) -> str:
 
 def artifact_payload_progress_status(payload: Mapping[str, object], status: str) -> str:
     """``error`` for scheduler errors and isolated collector failures, ``partial`` for a
-    collection an unreadable path cut short after it had already found rows."""
+    collection an unreadable path cut short after it had already found rows, or that left a source of evidence unread."""
     if status == "error":
         return "error"
     summary = payload.get("summary")
     collection_status = summary.get("collection_status") if isinstance(summary, Mapping) else None
     if collection_status == "failed-isolated":
         return "error"
-    if collection_status == UNREADABLE_PARTIAL_STATUS:
+    if collection_status == UNREADABLE_PARTIAL_STATUS or (isinstance(summary, Mapping) and summary.get("not_read")):
         return "partial"
     return "completed"
 

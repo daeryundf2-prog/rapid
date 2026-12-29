@@ -15,6 +15,7 @@ from ..row_values import (
     FILE_HASH_FIELD,
     FILE_SUBJECT_TYPE_SUFFIXES,
     WHOLE_FILE_KINDS,
+    telephone_forms,
     unindexed_value_note,
 )
 from ..schema import TOKENIZER_TRIGRAM
@@ -290,7 +291,16 @@ class Compiler:
                 sql, sql_params = self._hash_clause([digest])
                 parts.append(sql)
                 params.extend(sql_params)
-            elif len(items) == 1:
+            telephone = telephone_forms(literal) if name == "kw" and digest is None else None
+            if telephone is not None:
+                endings, pattern = telephone
+                if not negated and self.mode == "set":
+                    self.ctx.text_terms.extend((name, ending) for ending in endings)
+                for ending in endings:
+                    sql, sql_params = self.text_check(ending, "sx_telephone({text}, ?)", [pattern])
+                    parts.append(sql)
+                    params.extend(sql_params)
+            elif digest is None and len(items) == 1:
                 self.add_driver(literal, negated, top)
             extra = ""
             extra_params: list[object] = []

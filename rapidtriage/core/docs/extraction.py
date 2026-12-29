@@ -32,6 +32,7 @@ from ..doc_text import (
     read_document_bytes,
 )
 from ..doc_text import finalize as finalize_document_text
+from ..doc_text.ole import OleError, open_ole
 from ..mail_decoding import iter_attachment_parts, part_bytes
 from ..memory_file import MemoryFile
 from ..pst.errors import PROBLEM_LABELS, OtherMsgError, PstError
@@ -160,6 +161,8 @@ def _extract_document_text(path: Path, kind: str, *, max_input_bytes: int, depth
             if kind in HANCOM_OOXML_KINDS:
                 legacy = extract_xls_text if kind == "cell" else extract_ppt_text
                 return _with_damage(path, legacy(path))
+            if not _names_encryption(path):
+                return DocumentText("", status="unsupported", method="ooxml", reason="확장자와 내용이 다른 파일")
             return finalize_document_text("", method="ooxml", encrypted=True, empty_reason="암호화된 Office 문서(OLE EncryptionInfo 컨테이너)")
         if head and not any(head):
             return DocumentText("", status="error", method="ooxml", reason=DAMAGED_START_NOTE)
@@ -170,6 +173,15 @@ def _extract_document_text(path: Path, kind: str, *, max_input_bytes: int, depth
         return finalize_document_text(text, method=f"{effective}-xml")
     text = extract_text(path, kind, max_input_bytes=max_input_bytes)
     return finalize_document_text(text, method=f"{kind}-text")
+
+
+def _names_encryption(path: Path) -> bool:
+    """Whether the compound file is an Office document with a password; a damaged one is taken for one, which is the usual case."""
+    try:
+        streams = open_ole(path).list_streams()
+    except OleError:
+        return True
+    return not streams or any("encrypt" in name.lower() or "dataspaces" in name.lower() for name in streams)
 
 
 def _with_damage(path: Path, result: DocumentText) -> DocumentText:

@@ -409,6 +409,8 @@ class SnapshotRun:
                 continue
             if types is not None and kind not in types:
                 continue
+            if kind == "registry-key-tree-node" and not details.get("value_words"):
+                continue  # WHY: evidence: a key without a text value has nothing of the file's content that could be mixed up
             markers = row_markers(self.kind, details)
             if kind == "phone-link-message":
                 digest = self.phone_message_digest(case, details)

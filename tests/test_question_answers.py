@@ -182,8 +182,10 @@ def test_an_answer_spans_the_collectors_that_hold_it(folder_run: Run) -> None:
 def test_every_document_format_of_the_file_list_is_in_the_document_list(tmp_path: Path) -> None:
     formats = CATEGORY_RULES["documents"]["extensions"]
     assert set(formats) <= LISTED_DOC_EXTS
-    for suffix in (".docx", ".docm", ".dotx", ".xlsb"):
+    for suffix in (".docx", ".docm", ".dotx"):
         (tmp_path / f"문서{suffix}").write_bytes(docx("영업 비밀"))
+    with zipfile.ZipFile(tmp_path / "문서.xlsb", "w") as archive:
+        archive.writestr("xl/workbook.bin", b"\x83\x01\x00")
     listed = {row["kind"]: row for row in run_docs_search(tmp_path, ["영업"])["candidates"]}
     assert {kind: row["text_status"] for kind, row in listed.items()} == {
         "docx": "ok", "docm": "ok", "dotx": "ok", "xlsb": "unsupported",

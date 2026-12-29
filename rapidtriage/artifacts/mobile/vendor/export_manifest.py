@@ -12,7 +12,6 @@ from ....core.report_grade import as_mapping
 from ..._shared import JSON_READ_ERRORS, optional_text
 from ..constants import (
     FUNCTIONAL_EXPANSION_BATCH_ID,
-    MAX_ROWS_PER_SOURCE,
     MOBILE_VENDOR_EXPORT_REPORT_GRADE_BLOCKERS,
     MOBILE_VENDOR_EXPORT_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     PARSER_VERSION,
@@ -255,7 +254,6 @@ def build_mobile_vendor_schema_mapper_manifest(
             "emitted_row_count": int(source_profile.get("emitted_row_count") or sum(detected_type_counts.values())),
             "unclassified_or_skipped_row_count": int(source_profile.get("unclassified_or_skipped_row_count") or 0),
             "truncated_by_row_cap": bool(source_profile.get("truncated_by_row_cap")),
-            "max_rows_per_source": MAX_ROWS_PER_SOURCE,
         },
         "schema_registry": {
             "profile_version": "mobile-vendor-schema-registry-v1",
@@ -449,7 +447,6 @@ def build_mobile_vendor_export_report_grade_validation_plan(
             "input_row_count": input_count,
             "emitted_row_count": emitted_count,
             "detected_type_counts": dict(detected_type_counts),
-            "max_rows_per_source": MAX_ROWS_PER_SOURCE,
         },
         {
             "id": "trusted-vendor-mobile-export-diff",
@@ -592,7 +589,6 @@ def build_mobile_vendor_import_manifest(
             ),
         },
         "large_data_controls": {
-            "max_rows_per_source": MAX_ROWS_PER_SOURCE,
             "row_cap_recorded": True,
             "raw_values_redacted_by_default": True,
             "text_values_hash_only_by_default": True,

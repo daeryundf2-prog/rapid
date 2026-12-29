@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
@@ -28,7 +29,13 @@ from ..pst.mailbox import MAILBOX_SUFFIXES, split_item_path
 from ..read_ahead import READERS, read_ahead
 from ..rules import RuleSet, annotate_docs_payload
 from ..textnorm import locate_normalized, normalize_nfc, normalize_search_text
-from .archive_members import ArchiveScan, ContainerDocuments, split_member_path
+from .archive_members import (
+    CLOSED_ARCHIVE_SUFFIXES,
+    ArchiveScan,
+    ContainerDocuments,
+    split_member_path,
+)
+from .content_kind import content_kind
 from .extraction import DOCUMENT_READ_ERRORS, extract_document_text
 from .formats import (
     LISTED_DOC_EXTS,
@@ -92,9 +99,25 @@ def _scan_candidates(
             if on_progress is not None and seen % PROVIDER_SCAN_REPORT_EVERY == 0:
                 on_progress(0, f"문서 후보 찾는 중 · 파일 {seen:,}개 확인 · 후보 {len(candidates):,}개")
             path = Path(dirpath) / name
-            suffix = path.suffix.lower()
-            if suffix not in LISTED_DOC_EXTS and suffix != ".zip":
+            if not collection_index.is_regular_file(path):
                 continue
+            suffix = path.suffix.lower()
+            if suffix == ".001" and path.with_suffix("").suffix.lower() in CLOSED_ARCHIVE_SUFFIXES:
+                suffix = path.with_suffix("").suffix.lower()
+            if suffix in CLOSED_ARCHIVE_SUFFIXES or _LATER_ARCHIVE_PART.fullmatch(suffix):
+                if suffix in CLOSED_ARCHIVE_SUFFIXES and guard.allows(path) and not is_recycle_record(path):
+                    archive_scan.note_closed(path, input_root.root_path)
+                continue
+            named = suffix.lstrip(".")
+            # WHY: evidence: a document under the name of a picture, or of no document at all, is a document.
+            kind = content_kind(path, named) if guard.allows(path) else named
+            if f".{kind}" in CLOSED_ARCHIVE_SUFFIXES:
+                archive_scan.note_closed(path, input_root.root_path)
+                continue
+            if suffix not in LISTED_DOC_EXTS and suffix != ".zip" and kind == named:
+                continue
+            if kind != named and f".{named}" not in LISTED_DOC_EXTS:
+                suffix = f".{kind}"
             change_reason = ""
             try:
                 if not guard.allows(path):
@@ -134,7 +157,7 @@ def _scan_candidates(
             candidates.append(
                 DocumentCandidate(
                     path=str(path),
-                    kind=suffix.lstrip("."),
+                    kind=kind,
                     size=stat.st_size,
                     modified_at=dt.datetime.fromtimestamp(stat.st_mtime, tz=dt.timezone.utc).isoformat(),
                     modified_at_origin=origin,
@@ -179,6 +202,8 @@ def keyword_noise_hint(haystack: str, keywords: Sequence[str]) -> str:
             return hint
     return ""
 
+
+_LATER_ARCHIVE_PART = re.compile(r"\.(?:r\d\d|z\d\d)")
 
 CandidateText = tuple[DocumentText, str, dict[str, object] | None]
 
@@ -333,7 +358,7 @@ def run_docs_search(
             "listing_contract": "candidates lists every document; matched=true rows are the keyword hits (results)",
             "size_caps": build_docs_size_cap_disclosure(candidates),
             "attachments": build_attachment_summary(candidates),
-            **({"archives": archive_scan.summary()} if archive_scan.archive_count else {}),
+            **({"archives": archive_scan.summary()} if archive_scan.archive_count or archive_scan.closed_count or archive_scan.closed_software_count else {}),
             **({"mailboxes": mailbox_scan.summary()} if mailbox_scan.mailbox_count else {}),
         },
         "manifest": build_manifest_summary(

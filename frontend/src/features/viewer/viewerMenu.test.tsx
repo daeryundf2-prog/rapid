@@ -6,7 +6,7 @@ import type { ReviewMapMark } from "../../api/caseDb";
 import { connectViewerToShell } from "../../app/viewerBridge";
 import { getCommand, registerCommands, resetCommandRegistry } from "../../commands/registry";
 import { reviewCommands } from "../../commands/review";
-import { resetAppStore } from "../../state/store";
+import { resetAppStore, useAppStore } from "../../state/store";
 import { makeRef, makeRow } from "../grid/columns/common";
 import { resetCaseDbHandles } from "../grid/reviewActions";
 import { NOTE_PANEL_COMMAND, TAG_MANAGER_COMMAND } from "../review/commands";
@@ -257,5 +257,40 @@ describe("viewer 메모 form (review P1-1)", () => {
     expect(JSON.parse(String(post?.init?.body)).targets).toEqual([
       { collection: "files", locator: "/candidates/7", expected_version: 1 },
     ]);
+  });
+
+  it("keeps what was typed when another row is opened, until it is saved or cancelled", async () => {
+    installFetch({
+      "source-preview": () => preview({ preview_type: "text", text: "hello" }),
+      "source-metadata": (url) => metadata(url.searchParams.get("path") || "", 64),
+      "source-hex-range": () => ({ offset: 0, rows: [], length_returned: 0, size: 64 }),
+    });
+    renderViewer();
+    const open = (pointer: string) =>
+      act(() => {
+        const at = target({ ref: makeRef("files", pointer) });
+        setViewerTarget(
+          at,
+          makeRow(at.ref, { title: "a.txt", sourcePath: "C:/evidence/a.txt" }, { pointer }),
+        );
+      });
+    const box = () => screen.queryByRole("textbox", { name: "메모" }) as HTMLTextAreaElement | null;
+    open("/candidates/7");
+    fireEvent.click(screen.getByRole("button", { name: "더보기" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /메모…/ }));
+    fireEvent.change(box() as HTMLTextAreaElement, { target: { value: "쓰던 메모" } });
+    open("/candidates/8");
+    expect(box()).toBeNull();
+    expect(useAppStore.getState().notice?.text).toContain("저장하지 않은 메모");
+    const leaving = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leaving);
+    expect(leaving.defaultPrevented).toBe(true);
+    open("/candidates/7");
+    expect(box()?.value).toBe("쓰던 메모");
+    expect(screen.getByText(/저장하지 않은 메모입니다/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "취소" }));
+    open("/candidates/8");
+    open("/candidates/7");
+    expect(box()).toBeNull();
   });
 });

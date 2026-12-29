@@ -156,7 +156,7 @@ def create_app(
     store = job_store or default_job_store()
     # Workspace case DB (cases, evidence, notes, processing snapshots); opened on first use.
     case_workspace = CaseWorkspace(store, Path(cases_db_path) if cases_db_path else None)
-    store.case_intake = lambda: case_workspace.intake
+    store.case_intake = case_workspace.reader
     # Identifies this app's analyses in the process-wide runner.
     analysis_owner = AnalysisOwner(auto_search_index=auto_search_index)
     run_waits = RunWaits()

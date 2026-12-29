@@ -49,6 +49,7 @@ from .textutil import fold, format_offset, nfc, parse_offset, path_key, target_p
 from .zone import daylight_zone_name
 
 BATCH_ROWS = 4000
+BATCH_CHARS = 64_000_000
 # Small artifact types (aggregates such as browser-history-downloads, jumplist
 # automatic destinations) keep up to the plan's 64 KB / 1,000 list items.
 SMALL_TYPE_TEXT_MAX_CHARS = 64 * 1024
@@ -83,6 +84,7 @@ class IndexWriter:
         self.doc_count = 0
         self.row_count = 0
         self.text_bytes = 0
+        self._waiting_chars = 0
         self.by_domain: Counter[str] = Counter()
 
     def add(self, doc: Doc) -> None:
@@ -170,10 +172,12 @@ class IndexWriter:
         self.doc_count += 1
         self.text_bytes += len(text.encode("utf-8", "surrogatepass"))
         self.by_domain[doc.domain] += 1
-        if len(self.docs) >= BATCH_ROWS:
+        self._waiting_chars += len(text)
+        if len(self.docs) >= BATCH_ROWS or self._waiting_chars >= BATCH_CHARS:
             self.flush()
 
     def flush(self) -> None:
+        self._waiting_chars = 0
         if self.docs:
             self.connection.executemany(DOC_INSERT, self.docs)
             self.docs.clear()

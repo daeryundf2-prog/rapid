@@ -1,11 +1,100 @@
 # Triage catalogue: execution (plan viewer-families-2026-10-15; research docs/research/forensic-field-catalog-*.md)
 families:
+# WHY: evidence: ShimCache lists files that Windows has checked, with the time the file was modified. Since Windows 10 it cannot
+# prove execution (Microsoft Incident Response, "Navigating DFIR Strategies"); on Windows 7 to 8.1 only exec_flag speaks for it.
+- id: shimcache
+  label: 프로그램 존재 흔적(실행 증거 아님)
+  types:
+  - shimcache-schema-entry
+  - shimcache-entry
+  core_columns:
+  - key: executable_path
+    semantic: path
+    label: 파일 경로
+    aliases:
+    - packaged_app
+    format: path
+  - key: timestamp
+    label: 파일 수정 시각(실행 시각 아님)
+    format: time
+    ts_kind: file-modified
+  - key: cache_order
+    label: 캐시 순서
+    format: number
+  - key: exec_flag
+    label: 실행 플래그(Windows 7~8.1에만 있음)
+  aux_columns:
+  - key: size_bytes
+    label: 파일 크기
+    format: bytes
+  - key: key_last_written_at
+    label: 키 마지막 기록
+    format: time
+  - key: control_set
+    label: 컨트롤 세트 (ControlSet)
+  - key: source_key
+    label: 키 경로
+    format: path
+  - key: cache_header_note_ko
+    label: 캐시 헤더 확인
+  rules: []
+# WHY: evidence: Amcache lists files that Windows has inventoried; its time is that of the registry key, not of a run.
+- id: amcache
+  label: 프로그램 존재 흔적(실행 증거 아님)
+  types: []
+  prefixes:
+  - amcache-
+  core_columns:
+  - key: executable_path
+    semantic: path
+    label: 파일 경로
+    aliases:
+    - driver_path
+    - shortcut_path
+    - path
+    format: path
+  - key: timestamp
+    label: Amcache 기록 시각(실행 시각 아님)
+    format: time
+    ts_kind: last-written
+  - key: program_name
+    label: 프로그램
+    aliases:
+    - driver_name
+    - device_model
+    - original_file_name
+    - name
+  - key: publisher
+    label: 게시자
+    aliases:
+    - driver_company
+    - manufacturer
+  aux_columns:
+  - key: product_name
+    label: 제품
+  - key: version
+    label: 버전
+    aliases:
+    - driver_version
+    - product_version
+  - key: sha1
+    semantic: hash
+    label: SHA-1(파일)
+    aliases:
+    - file_id
+    format: mono
+  - key: binary_type
+    label: 바이너리 유형
+  - key: size_bytes
+    label: 파일 크기
+    aliases:
+    - size
+    format: bytes
+  rules: []
 - id: execution
   label: 실행 흔적
   types: []
   prefixes:
-  - amcache-
-  - shimcache-
   - bam-
   - userassist-
   kinds:
@@ -731,7 +820,7 @@ rules:
   family: execution
   grade: B
   label_ko: 시스템 바이너리 이름 위장
-  rationale_ko: 'svchost.exe·lsass.exe 같은 시스템 파일 이름이 System32/SysWOW64 밖에서 실행: 마스커레이딩.'
+  rationale_ko: 'svchost.exe·lsass.exe 같은 시스템 파일 이름이 System32/SysWOW64 밖에 있거나 실행된 흔적: 마스커레이딩. ShimCache와 Amcache는 있었다는 기록이고 실행 증거가 아니다.'
   false_positive_ko: 동명 정상 복사본(백업·설치 매체).
   sources: *id001
   version: 2
@@ -740,8 +829,8 @@ rules:
 - id: execution.deleted_executable
   family: execution
   grade: B
-  label_ko: 삭제된 실행 파일의 실행 흔적
-  rationale_ko: 'Prefetch/Amcache/BAM에 남은 실행 파일이 같은 폴더의 다른 파일은 있는데 파일 목록에 없음: 실행 후 삭제(증거 인멸).'
+  label_ko: 삭제된 실행 파일의 흔적
+  rationale_ko: 'Prefetch/Amcache/BAM에 남은 실행 파일이 같은 폴더의 다른 파일은 있는데 파일 목록에 없음: 삭제 정황. Amcache는 파일이 있었다는 기록이고 실행 증거가 아니다.'
   false_positive_ko: 삭제된 설치기, 수집 범위 밖.
   sources: *id001
   version: 2

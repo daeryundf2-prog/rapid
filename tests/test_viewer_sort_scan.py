@@ -198,6 +198,9 @@ class ViewerSortScanParityTests(unittest.TestCase):
             raise unittest.SkipTest("build rapidcore_native for the native viewer sort comparisons")
 
     def setUp(self):
+        no_aliases = patch.object(artifact_sort, "_columns", lambda: ({}, frozenset()))
+        no_aliases.start()
+        self.addCleanup(no_aliases.stop)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.records = Path(temp.name) / "rows.jsonl"

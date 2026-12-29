@@ -44,6 +44,18 @@ describe("report draft", () => {
     ],
     ["mobile-call", { timestamp: now, phone_number: "test-A", duration_seconds: 0 }, "test-A", "0"],
     [
+      "mobile-contact",
+      { timestamp: now, contact_name: "test-A", phone_number: "010-0000-0000" },
+      "test-A",
+      "010-0000-0000",
+    ],
+    [
+      "mobile-message",
+      { timestamp: now, sender: "test-A", deleted_state: "live", message_text_preview: "글" },
+      "test-A",
+      "글",
+    ],
+    [
       "mobile-message",
       { timestamp: now, service: "SMS", sender: "synth-B", message_text_preview: "text-1" },
       "synth-B",

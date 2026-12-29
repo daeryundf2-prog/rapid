@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
 from ....core import collection_index
 from ....core.models import ArtifactRecord
-from ..constants import MAX_ROWS_PER_SOURCE
+from ..columns import phone_table
 from ..correlation import build_mobile_correlation_summary
 from ..detect import detect_artifact_type, detect_source_tool
 from ..gates import build_mobile_export_source_profile
@@ -29,7 +29,10 @@ from .records import PROVIDER_NAME, build_record
 from .snapshot import _ExportSnapshot
 
 
-def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: str = "") -> Iterable[ArtifactRecord]:
+def collect_mobile_export(
+    path: Path, *, hint: Path | None = None, source_tool: str = "", on_unknown_rows: Callable[[int, int], None] = lambda _unknown, _rows: None
+) -> Iterable[ArtifactRecord]:
+    """The rows of an export; ``on_unknown_rows`` is told how many of its rows could not be told to be anything."""
     hint_path = hint if hint is not None else Path(path.name)
     try:
         snapshot = _ExportSnapshot(path)
@@ -54,17 +57,16 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
     normalized_details: list[Mapping[str, object]] = []
     schema_matrix_cache: dict[object, tuple[dict[str, object], tuple[object, bytes] | None]] = {}
     times = ExportTimes(hint_path, rows)
+    table = phone_table(hint_path.name, rows) if source_format == "csv" else None
     for index, row in enumerate(rows):
-        if emitted >= MAX_ROWS_PER_SOURCE:
-            break
         normalized = normalize_keys(row)
-        artifact_type = detect_artifact_type(normalized, hint_path)
+        artifact_type = f"mobile-{table.kind}" if table else detect_artifact_type(normalized, hint_path)
         if not artifact_type:
             continue
         detected_types.add(artifact_type)
         detected_type_counts[artifact_type] = detected_type_counts.get(artifact_type, 0) + 1
         emitted += 1
-        details = normalize_mobile_row(artifact_type, normalized, hint_path, times)
+        details = normalize_mobile_row(artifact_type, normalized, hint_path, times, table)
         normalized_details.append(
             {
                 "artifact_type": artifact_type,
@@ -99,6 +101,8 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
                 "collection_status": "unreadable-partial",
             },
         )
+    if len(rows) > emitted:
+        on_unknown_rows(len(rows) - emitted, len(rows))
     if emitted:
         path = snapshot.citation()
         source_profile = build_mobile_export_source_profile(

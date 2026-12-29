@@ -29,7 +29,7 @@ from ..docs import (
 from ..evidence_text import stored_path
 from ..json_stream import iter_array_items
 from ..textnorm import normalize_nfc
-from .row_values import MAX_TIMES_PER_ROW, TEXT_MAX_CHARS, DocTime, doc_time
+from .row_values import DOCUMENT_TEXT_MAX_CHARS, MAX_TIMES_PER_ROW, DocTime, doc_time
 
 LOGGER = logging.getLogger("rapidtriage.core.search_index.build")
 
@@ -190,41 +190,54 @@ def unfiled_document_key(position: int, name: str) -> str:
     return f"{position}\0{normalize_nfc(name)}"
 
 
-def load_document_bodies(case_db: Path | None) -> dict[str, tuple[str, bool, bool]]:
-    """``normcase(path) -> (body, cut, legacy)`` from the run case DB ``indexed_document`` (read-only).
+class DocumentBodies:
+    """The text of each document in the run case DB, read when it is asked for: together they do not fit in memory."""
 
-    A document without a file record (an item of an Outlook mailbox) is under its :func:`unfiled_document_key`.
-
-    ``legacy`` marks an Office body stored without the current ``office_text_revision`` (flat text
-    without deleted-revision labels or unreferenced shared strings).
-    """
-    bodies: dict[str, tuple[str, bool, bool]] = {}
-    if case_db is None or not case_db.is_file():
-        return bodies
-    try:
-        connection = sqlite3.connect(f"{case_db.resolve().as_uri()}?mode=ro", uri=True)
-    except sqlite3.Error:
-        return bodies
-    try:
-        rows = connection.execute(
-            "SELECT f.path, f.normalized_path, d.title, d.id - (SELECT MIN(id) FROM indexed_document WHERE source_type = 'document'), substr(d.body, 1, ?), length(d.body) > ?, "
-            "d.field_name IN (?, ?, ?) AND s.value IS NOT ? "
-            "FROM indexed_document d LEFT JOIN file_record f ON f.id = d.file_record_id "
-            "LEFT JOIN schema_info s ON s.key = 'office_text_revision:' || d.evidence_source_id "
-            "WHERE d.source_type = 'document'",
-            (TEXT_MAX_CHARS, TEXT_MAX_CHARS, *OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION),
-        )
-        for path, path_key, title, position, body, cut, legacy in rows:
-            if body:
+    def __init__(self, case_db: Path | None) -> None:
+        self._connection: sqlite3.Connection | None = None
+        self._rows: dict[str, tuple[int, bool]] = {}
+        if case_db is None or not case_db.is_file():
+            return
+        try:
+            self._connection = sqlite3.connect(f"{case_db.resolve().as_uri()}?mode=ro", uri=True)
+            rows = self._connection.execute(
+                "SELECT f.path, f.normalized_path, d.title, d.id - (SELECT MIN(id) FROM indexed_document WHERE source_type = 'document'), d.id, "
+                "d.field_name IN (?, ?, ?) AND s.value IS NOT ? "
+                "FROM indexed_document d LEFT JOIN file_record f ON f.id = d.file_record_id "
+                "LEFT JOIN schema_info s ON s.key = 'office_text_revision:' || d.evidence_source_id "
+                "WHERE d.source_type = 'document' AND length(d.body) > 0",
+                (*OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION),
+            )
+            for path, path_key, title, position, row_id, legacy in rows:
                 key = os.path.normcase(stored_path(str(path), str(path_key))) if path else unfiled_document_key(position, title)
-                known = bodies.get(key)
-                if known is None or (known[2] and not legacy):
-                    bodies[key] = (str(body), bool(cut), bool(legacy))
-    except sqlite3.Error as exc:
-        LOGGER.warning("search index: document bodies unavailable from %s: %s", case_db, exc)
-    finally:
-        connection.close()
-    return bodies
+                known = self._rows.get(key)
+                if known is None or (known[1] and not legacy):
+                    self._rows[key] = (row_id, bool(legacy))
+        except sqlite3.Error as exc:
+            LOGGER.warning("search index: document bodies unavailable from %s: %s", case_db, exc)
+
+    def get(self, position: int, path: str) -> tuple[str, bool, bool] | None:
+        """``(body, cut, legacy)`` of the document at ``position`` of the docs output; one without a file record (an item of an
+        Outlook mailbox) is known by its :func:`unfiled_document_key`.
+
+        ``legacy`` marks an Office body stored without the current ``office_text_revision`` (flat text without deleted-revision
+        labels or unreferenced shared strings)."""
+        row = self._rows.get(os.path.normcase(path)) or self._rows.get(unfiled_document_key(position, Path(path).name))
+        if row is None or self._connection is None:
+            return None
+        try:
+            body, cut = self._connection.execute(
+                "SELECT substr(body, 1, ?), length(body) > ? FROM indexed_document WHERE id = ?",
+                (DOCUMENT_TEXT_MAX_CHARS, DOCUMENT_TEXT_MAX_CHARS, row[0]),
+            ).fetchone()
+        except sqlite3.Error as exc:
+            LOGGER.warning("search index: the text of document %s is unavailable: %s", row[0], exc)
+            return None
+        return str(body), bool(cut), row[1]
+
+    def close(self) -> None:
+        if self._connection is not None:
+            self._connection.close()
 
 
 def _legacy_empty_office_source(path: str, kind: str, status: object, summary: Mapping[str, object]) -> bool:
@@ -276,7 +289,7 @@ def extract_document_body(path: str, kind: str) -> tuple[str, bool] | None:
         if split_member_path(path) is None and (not source.is_file() or source.stat().st_size > DOC_BODY_MAX_FILE_BYTES):
             return None
         text = extract_text(source, kind, max_input_bytes=DOC_BODY_MAX_FILE_BYTES)
-        return text[:TEXT_MAX_CHARS], len(text) > TEXT_MAX_CHARS
+        return text[:DOCUMENT_TEXT_MAX_CHARS], len(text) > DOCUMENT_TEXT_MAX_CHARS
     except Exception:  # extraction failures never stop the build
         return None
 

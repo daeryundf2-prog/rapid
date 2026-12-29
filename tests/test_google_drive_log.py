@@ -205,7 +205,7 @@ class TimelineSummaryTests(unittest.TestCase):
             build_artifact_summary("cloud-sync-event", "sync_log.log", event), "Google Drive 삭제: C:\\Users\\kim\\Google Drive\\a.txt"
         )
         mail = {"subject": "견적", "from": "이영희", "to": "김철수"}
-        self.assertEqual(build_artifact_summary("email-message", "a.pst", mail), "메일 발송: 견적 · 이영희 → 김철수")
+        self.assertEqual(build_artifact_summary("email-message", "a.pst", mail), "메일: 견적 · 이영희 → 김철수")
         copy = build_artifact_summary("email-message", "Windows.edb", {**mail, "recovery_method": "search-index"})
         self.assertTrue(copy.endswith("(Windows 검색 색인 사본)"))
 

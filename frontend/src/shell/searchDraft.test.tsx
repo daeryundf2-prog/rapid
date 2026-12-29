@@ -95,6 +95,23 @@ it("keeps the same regex terms in the submitted draft, grid request and viewer h
   expect(result.current).toEqual(useSearchState.getState().keywords);
 });
 
+it("typed words must all be in a row, while the field and the marked words stay as typed", async () => {
+  open("a");
+  mount();
+  const input = screen.getByRole("searchbox") as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "급여대장  비자금" } });
+  fireEvent.submit(input.form as HTMLFormElement);
+  await waitFor(() => expect(input.value).toBe("급여대장 비자금"));
+  expect(gridRouteFromShell().search).toMatchObject({ keywords: ["급여대장", "비자금"], combine: "all" });
+  expect(renderHook(() => useHighlightTerms()).result.current).toEqual(["급여대장", "비자금"]);
+  // WHY: provenance: what is saved must find the same rows when it is opened again.
+  const saved = formatSearchQuery(useSearchState.getState().keywords);
+  open("a", saved);
+  expect(gridRouteFromShell().search).toMatchObject({ keywords: ["급여대장", "비자금"], combine: "all" });
+  open("a", "급여대장 비자금");
+  expect(gridRouteFromShell().search).toMatchObject({ keywords: ["급여대장", "비자금"], combine: "any" });
+});
+
 it("a question chosen over an older query is the query the field shows and the request sends", async () => {
   open("a", "older");
   const calls = mount();

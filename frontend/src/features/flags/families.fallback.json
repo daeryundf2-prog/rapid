@@ -1,5 +1,5 @@
 {
- "version": "d4065dcfc6f8b375",
+ "version": "0df0766432afb0ac",
  "families": [
   {
    "id": "sam-account",
@@ -5957,12 +5957,151 @@
    ]
   },
   {
+   "id": "shimcache",
+   "label": "프로그램 존재 흔적(실행 증거 아님)",
+   "types": [
+    "shimcache-schema-entry",
+    "shimcache-entry"
+   ],
+   "core_columns": [
+    {
+     "key": "executable_path",
+     "semantic": "path",
+     "label": "파일 경로",
+     "aliases": [
+      "packaged_app"
+     ],
+     "format": "path"
+    },
+    {
+     "key": "timestamp",
+     "label": "파일 수정 시각(실행 시각 아님)",
+     "format": "time",
+     "ts_kind": "file-modified"
+    },
+    {
+     "key": "cache_order",
+     "label": "캐시 순서",
+     "format": "number"
+    },
+    {
+     "key": "exec_flag",
+     "label": "실행 플래그(Windows 7~8.1에만 있음)"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "size_bytes",
+     "label": "파일 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "key_last_written_at",
+     "label": "키 마지막 기록",
+     "format": "time"
+    },
+    {
+     "key": "control_set",
+     "label": "컨트롤 세트 (ControlSet)"
+    },
+    {
+     "key": "source_key",
+     "label": "키 경로",
+     "format": "path"
+    },
+    {
+     "key": "cache_header_note_ko",
+     "label": "캐시 헤더 확인"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "amcache",
+   "label": "프로그램 존재 흔적(실행 증거 아님)",
+   "types": [],
+   "prefixes": [
+    "amcache-"
+   ],
+   "core_columns": [
+    {
+     "key": "executable_path",
+     "semantic": "path",
+     "label": "파일 경로",
+     "aliases": [
+      "driver_path",
+      "shortcut_path",
+      "path"
+     ],
+     "format": "path"
+    },
+    {
+     "key": "timestamp",
+     "label": "Amcache 기록 시각(실행 시각 아님)",
+     "format": "time",
+     "ts_kind": "last-written"
+    },
+    {
+     "key": "program_name",
+     "label": "프로그램",
+     "aliases": [
+      "driver_name",
+      "device_model",
+      "original_file_name",
+      "name"
+     ]
+    },
+    {
+     "key": "publisher",
+     "label": "게시자",
+     "aliases": [
+      "driver_company",
+      "manufacturer"
+     ]
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "product_name",
+     "label": "제품"
+    },
+    {
+     "key": "version",
+     "label": "버전",
+     "aliases": [
+      "driver_version",
+      "product_version"
+     ]
+    },
+    {
+     "key": "sha1",
+     "semantic": "hash",
+     "label": "SHA-1(파일)",
+     "aliases": [
+      "file_id"
+     ],
+     "format": "mono"
+    },
+    {
+     "key": "binary_type",
+     "label": "바이너리 유형"
+    },
+    {
+     "key": "size_bytes",
+     "label": "파일 크기",
+     "aliases": [
+      "size"
+     ],
+     "format": "bytes"
+    }
+   ],
+   "rules": []
+  },
+  {
    "id": "execution",
    "label": "실행 흔적",
    "types": [],
    "prefixes": [
-    "amcache-",
-    "shimcache-",
     "bam-",
     "userassist-"
    ],
@@ -9675,7 +9814,11 @@
       "in": "수신",
       "수신": "수신",
       "unknown": "불명",
-      "불명": "불명"
+      "불명": "불명",
+      "draft": "임시 보관",
+      "outbox": "발신 대기",
+      "queued": "발신 대기",
+      "failed": "발신 실패"
      }
     },
     {
@@ -10079,7 +10222,11 @@
       "in": "수신",
       "수신": "수신",
       "unknown": "불명",
-      "불명": "불명"
+      "불명": "불명",
+      "draft": "임시 보관",
+      "outbox": "발신 대기",
+      "queued": "발신 대기",
+      "failed": "발신 실패"
      }
     },
     {
@@ -10580,9 +10727,16 @@
      "semantic": "person",
      "label": "상대",
      "aliases": [
-      "phone_number",
       "counterpart"
      ]
+    },
+    {
+     "key": "phone_number",
+     "label": "전화번호"
+    },
+    {
+     "key": "email",
+     "label": "메일 주소"
     },
     {
      "key": "call_type",
@@ -10595,7 +10749,8 @@
      "key": "duration_seconds",
      "label": "통화 시간·본문",
      "aliases": [
-      "message_text_preview"
+      "message_text_preview",
+      "duration_raw"
      ]
     },
     {
@@ -10623,10 +10778,26 @@
     },
     {
      "key": "deleted_state",
-     "label": "삭제 여부"
+     "label": "삭제 여부",
+     "value_labels": {
+      "deleted": "삭제됨",
+      "live": "정상"
+     }
     }
    ],
    "aux_columns": [
+    {
+     "key": "caller",
+     "label": "발신번호"
+    },
+    {
+     "key": "callee",
+     "label": "수신번호"
+    },
+    {
+     "key": "participants",
+     "label": "통화한 사람"
+    },
     {
      "key": "installed_at",
      "label": "설치",
@@ -20881,7 +21052,7 @@
    "family": "execution",
    "grade": "B",
    "label_ko": "시스템 바이너리 이름 위장",
-   "rationale_ko": "svchost.exe·lsass.exe 같은 시스템 파일 이름이 System32/SysWOW64 밖에서 실행: 마스커레이딩.",
+   "rationale_ko": "svchost.exe·lsass.exe 같은 시스템 파일 이름이 System32/SysWOW64 밖에 있거나 실행된 흔적: 마스커레이딩. ShimCache와 Amcache는 있었다는 기록이고 실행 증거가 아니다.",
    "false_positive_ko": "동명 정상 복사본(백업·설치 매체).",
    "sources": [
     "https://www.sans.org/blog/digital-forensics-application-execution/",
@@ -20897,8 +21068,8 @@
    "id": "execution.deleted_executable",
    "family": "execution",
    "grade": "B",
-   "label_ko": "삭제된 실행 파일의 실행 흔적",
-   "rationale_ko": "Prefetch/Amcache/BAM에 남은 실행 파일이 같은 폴더의 다른 파일은 있는데 파일 목록에 없음: 실행 후 삭제(증거 인멸).",
+   "label_ko": "삭제된 실행 파일의 흔적",
+   "rationale_ko": "Prefetch/Amcache/BAM에 남은 실행 파일이 같은 폴더의 다른 파일은 있는데 파일 목록에 없음: 삭제 정황. Amcache는 파일이 있었다는 기록이고 실행 증거가 아니다.",
    "false_positive_ko": "삭제된 설치기, 수집 범위 밖.",
    "sources": [
     "https://www.sans.org/blog/digital-forensics-application-execution/",

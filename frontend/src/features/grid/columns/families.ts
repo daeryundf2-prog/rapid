@@ -98,6 +98,7 @@ export const TIMESTAMP_LABEL_KINDS: Readonly<Record<string, string>> = {
   last_opened: "last-opened",
   created: "created",
   modified: "modified",
+  file_last_modified: "file-modified",
   accessed: "accessed",
 };
 

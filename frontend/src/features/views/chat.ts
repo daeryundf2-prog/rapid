@@ -110,11 +110,18 @@ function attachmentsOf(sources: Rec[]): string[] {
   return out;
 }
 
+// WHY: evidence: the direction stands as the export wrote it; the words are those of artifacts/mobile/columns.py (side_of).
+const FILLER = "(?:\\s*(?:messages?|sms|mms|items?|문자|메시지|문자함|메시지함|함))?";
+const OUTGOING = new RegExp(
+  `^(?:outgoing|out|outbound|sent|send|sentbox|outbox|draft|drafts|failed|queued|발신|송신|보냄|보낸)${FILLER}$`,
+);
+const INCOMING = new RegExp(`^(?:incoming|in|inbound|received|receive|inbox|수신|받음|받은)${FILLER}$`);
+
 function isOutgoing(sources: Rec[]): boolean {
   for (const source of sources) {
     const direction = text(source.direction).toLowerCase();
-    if (["outgoing", "sent", "out", "send", "발신"].includes(direction)) return true;
-    if (["incoming", "received", "in", "receive", "수신"].includes(direction)) return false;
+    if (OUTGOING.test(direction)) return true;
+    if (INCOMING.test(direction)) return false;
     for (const key of ["is_from_me", "from_me", "outgoing"]) {
       const flag = source[key];
       if (flag === true || flag === 1 || flag === "1" || flag === "true") return true;
@@ -138,7 +145,9 @@ export function chatMessageFromRow(row: GridRow): ChatMessage {
     "room_id",
   ]);
   const title = firstText(sources, ["conversation_title", "conversation_name", "chat_name", "room_name"]);
-  const fallback = participants.length ? participants.join(", ") : baseName(row.sourcePath) || "대화";
+  const fallback =
+    text(details.counterpart) ||
+    (participants.length ? participants.join(", ") : baseName(row.sourcePath) || "대화");
   const conversationId = explicitId || title || fallback;
   const label = title || explicitId || fallback;
   const database = (row.artifactType ?? "").toLowerCase().startsWith("kakaotalk-")

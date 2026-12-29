@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { DOCS_MATCHED } from "../../api/collections";
+import { docsCategory, docsScope } from "../../api/collections";
 import { CommandButton } from "../../commands/CommandButton";
 import { useCommandState } from "../../commands/registry";
 import type { CollectionRef } from "../../contracts/collection";
@@ -87,12 +87,13 @@ export function GridEmptyFilters(props: {
       remove: () => patch({ status: undefined }, { replace: true }),
     });
   }
-  const docsMatched = scope.id === "docs" && scope.category === DOCS_MATCHED;
+  const docs = docsScope(scope.id === "docs" ? scope.category : undefined);
+  const docsMatched = docs.view === "matched";
   if (docsMatched) {
     actions.push({
       id: "docs-matched",
       label: "일치만",
-      remove: () => patch({ category: undefined }, { replace: true }),
+      remove: () => patch({ category: docsCategory(false, docs.software) }, { replace: true }),
     });
   }
   return (
@@ -125,7 +126,7 @@ export function GridEmptyFilters(props: {
             patch(
               {
                 ...(search ? { q: undefined } : {}),
-                ...(docsMatched ? { category: undefined } : {}),
+                ...(docsMatched ? { category: docsCategory(false, docs.software) } : {}),
                 ...(reviewStatus ? { status: undefined } : {}),
               },
               { replace: true },
