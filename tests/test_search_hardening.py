@@ -68,7 +68,8 @@ try:
     from fastapi.testclient import TestClient
 
     from rapidtriage.api.app import create_app
-    from rapidtriage.api.app.analyses import ANALYSIS_RUNNER
+    from rapidtriage.api.app import search_index_service as index_service
+    from rapidtriage.api.app.analyses import ANALYSIS_RUNNER, AnalysisContext
     from rapidtriage.api.app.routes_search_index import run_cancellable
     from rapidtriage.api.app.search_index_service import (
         AUTO_INDEX_ENV,
@@ -768,6 +769,57 @@ class HardeningApiTests(unittest.TestCase):
         self.assertTrue(status["corrupt_reason"])
         response = self.client.post(self.url("/search/query"), json={"q": "SanDisk"})
         self.assertEqual(response.status_code, 409)
+
+    def change_an_output(self) -> None:
+        path = next(iter(sorted(self.run_dir.glob("artifacts/*.json"))))
+        path.write_bytes(path.read_bytes() + b"\n")
+
+    def test_a_build_that_ends_between_the_two_reads_does_not_call_its_index_stale(self) -> None:
+        self.build()
+        self.change_an_output()
+        self.assertEqual(self.client.get(self.url("/search/index")).json()["status"], "stale")
+        go, ended = threading.Event(), threading.Event()
+        build, write_state, read_meta = build_module.build_search_index, AnalysisContext.write_state, index_service.read_index_meta
+
+        def build_when_told(*args, **options):
+            self.assertTrue(go.wait(60))
+            return build(*args, **options)
+
+        def tell_the_end(context, **options):
+            written = write_state(context, **options)
+            if options.get("terminal"):
+                ended.set()
+            return written
+
+        def read_while_the_build_ends(path):
+            meta = read_meta(path)
+            if not go.is_set():
+                go.set()
+                self.assertTrue(ended.wait(60))
+            return meta
+
+        with (
+            mock.patch.object(build_module, "build_search_index", build_when_told),
+            mock.patch.object(AnalysisContext, "write_state", tell_the_end),
+            mock.patch.object(index_service, "read_index_meta", read_while_the_build_ends),
+        ):
+            self.assertEqual(self.client.post(self.url("/search/index/build"), json={"mode": "full"}).status_code, 202)
+            during = self.client.get(self.url("/search/index")).json()
+            self.assertTrue(ended.is_set())
+        after = self.client.get(self.url("/search/index")).json()
+        self.assertEqual((during["status"], after["status"], after.get("stale_reasons")), ("building", "ready", None))
+
+    @unittest.skipUnless(os.name == "nt", "an open file blocks its replacement on Windows only")
+    def test_an_index_that_another_program_holds_open_stays_and_the_status_says_so(self) -> None:
+        self.build()
+        self.change_an_output()
+        with (self.run_dir / INDEX_FILE_NAME).open("rb"), mock.patch.object(build_module, "SWAP_WAIT_SECONDS", 0.2):
+            self.assertEqual(self.build()["status"], "failed")
+            held = self.client.get(self.url("/search/index")).json()
+            self.assertEqual(self.client.post(self.url("/search/query"), json={"q": "SanDisk"}).json()["page"]["total"], 1)
+        self.assertEqual((held["status"], bool(held["swap_error"]), len(held["stale_reasons"])), ("build-failed-swap", True, 1))
+        self.build()
+        self.assertEqual(self.client.get(self.url("/search/index")).json()["status"], "ready")
 
     def test_review_marks_past_the_limit_are_reported(self) -> None:
         self.build()

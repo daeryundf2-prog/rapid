@@ -70,6 +70,7 @@ class CutRowsTests(unittest.TestCase):
 
         state = self.build_index()
 
+        self.assertEqual((state["status"], state.get("swap_error"), state["last_build"]["status"]), ("stale", None, "completed"), state)
         self.assertIn(f"email {missing}행", " ".join(state["stale_reasons"]))
         cut = self.query()
         self.assertFalse(cut["page"]["total_exact"])
