@@ -9,9 +9,10 @@ from pathlib import Path
 from ...artifacts.media import (
     contains_hangul,
     language_hint_for_text,
-    ocr_quality_metrics,
     stem_shared_with_sibling,
 )
+from ...artifacts.media.text_sidecars import load_translation_sidecar as media_translation
+from ...artifacts.media.text_sidecars import read_sidecar
 from ..submission import compute_hashes
 
 OCR_SIDECAR_CANDIDATE_SUFFIXES = (
@@ -24,77 +25,41 @@ OCR_METADATA_SUFFIXES = (
     ".ocr.json",
     ".ocr.meta.json",
 )
-TRANSLATION_SIDECAR_SUFFIXES = (
-    ".translation.txt",
-    ".en.txt",
-)
 OCR_SIDECAR_MAX_CHARS = 20_000
-TRANSLATION_SIDECAR_MAX_CHARS = 20_000
 
 
-def load_ocr_sidecar_with_metadata(path: Path) -> dict[str, object]:
+def load_ocr_sidecar_with_metadata(path: Path, *, warnings: list[str] | None = None) -> dict[str, object]:
     for candidate in ocr_sidecar_candidates(path):
         if not candidate.is_file():
             continue
-        try:
-            raw = candidate.read_text(encoding="utf-8", errors="replace")
-            stat = candidate.stat()
-        except OSError:
+        read = read_sidecar(candidate, OCR_SIDECAR_MAX_CHARS, warnings)
+        if read is None:
             continue
-        text = raw[:OCR_SIDECAR_MAX_CHARS]
+        text, size, truncated = read
         metadata = load_ocr_metadata(path, candidate)
         return {
             "path": str(candidate.resolve()),
             "name": candidate.name,
-            "size": stat.st_size,
+            "size": size,
             "sha256": compute_hashes(candidate).get("sha256", ""),
             "text": text,
             "text_sha256": hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest(),
             "language_hint": language_hint_for_text(text),
             "contains_hangul": contains_hangul(text),
             "metadata": metadata,
-            "truncated": len(raw) > OCR_SIDECAR_MAX_CHARS,
+            "truncated": truncated,
         }
     return {}
 
 
-def load_translation_sidecar(path: Path) -> dict[str, object]:
-    candidates = [
-        path.with_name(f"{path.name}.translation.txt"),
-        path.with_name(f"{path.name}.en.txt"),
-    ]
-    stem_candidates = [
-        path.with_name(f"{path.stem}.translation.txt"),
-        path.with_name(f"{path.stem}.en.txt"),
-    ]
-    stem_candidates.extend(path.with_suffix(suffix) for suffix in TRANSLATION_SIDECAR_SUFFIXES)
-    # WHY: a stem-only translation beside two same-stem images is unattributable evidence (OCR rule).
-    if any(candidate.is_file() for candidate in stem_candidates) and not stem_shared_with_sibling(path):
-        candidates.extend(stem_candidates)
-    seen: set[Path] = set()
-    for candidate in candidates:
-        if candidate in seen or not candidate.is_file():
-            continue
-        seen.add(candidate)
-        try:
-            raw = candidate.read_text(encoding="utf-8", errors="replace")
-            stat = candidate.stat()
-        except OSError:
-            continue
-        text = raw[:TRANSLATION_SIDECAR_MAX_CHARS]
-        return {
-            "path": str(candidate.resolve()),
-            "name": candidate.name,
-            "size": stat.st_size,
-            "sha256": compute_hashes(candidate).get("sha256", ""),
-            "text": text,
-            "text_sha256": hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest(),
-            "source_language": "ko" if contains_hangul(path.name) else "unknown",
-            "target_language": "en",
-            "quality_metrics": ocr_quality_metrics(text),
-            "truncated": len(raw) > TRANSLATION_SIDECAR_MAX_CHARS,
-        }
-    return {}
+def load_translation_sidecar(path: Path, *, warnings: list[str] | None = None) -> dict[str, object]:
+    record = media_translation(path, warnings=warnings)
+    if not record:
+        return {}
+    for key in ("path", "size", "sha256"):
+        record[key] = record.pop("source_" + key)
+    record["name"] = Path(str(record["path"])).name
+    return record
 
 
 def ocr_sidecar_candidates(path: Path) -> list[Path]:

@@ -16,8 +16,9 @@ from .text_sidecars import contains_hangul, load_ocr_sidecar, load_translation_s
 
 
 def build_ocr_and_classifier_validation(path: Path) -> dict[str, object]:
-    sidecar = load_ocr_sidecar(path)
-    translation_sidecar = load_translation_sidecar(path)
+    warnings: list[str] = []
+    sidecar = load_ocr_sidecar(path, warnings=warnings)
+    translation_sidecar = load_translation_sidecar(path, warnings=warnings)
     filename_has_hangul = contains_hangul(path.name)
     language_hints = ["kor", "eng"] if filename_has_hangul or sidecar.get("contains_hangul") else ["eng"]
     translation_required = bool(filename_has_hangul or sidecar.get("contains_hangul"))
@@ -53,6 +54,8 @@ def build_ocr_and_classifier_validation(path: Path) -> dict[str, object]:
             translation_sidecar=translation_sidecar,
         ),
     }
+    if warnings:
+        payload["sidecar_warnings"] = warnings
     if sidecar:
         payload["ocr_sidecar"] = sidecar
     if translation_sidecar:

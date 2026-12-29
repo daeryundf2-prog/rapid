@@ -156,8 +156,9 @@ def build_ocr_queue_item(
 ) -> dict[str, object]:
     resolved = path.resolve()
     previous = previous_by_path.get(str(resolved), {})
-    sidecar = load_ocr_sidecar_with_metadata(resolved)
-    translation_sidecar = load_translation_sidecar(resolved)
+    warnings: list[str] = []
+    sidecar = load_ocr_sidecar_with_metadata(resolved, warnings=warnings)
+    translation_sidecar = load_translation_sidecar(resolved, warnings=warnings)
     previous_status = str(previous.get("status") or "")
     if sidecar:
         status = "sidecar-imported"
@@ -217,6 +218,8 @@ def build_ocr_queue_item(
         },
         "report_grade_assessment": ocr_queue_item_assessment(status=status, language_hint=language_hint),
     }
+    if warnings:
+        item["sidecar_warnings"] = warnings
     item_manifest = build_ocr_queue_item_manifest(item)
     item["ocr_queue_item_manifest"] = item_manifest
     item["ocr_queue_item_manifest_hash"] = item_manifest["manifest_hash"]

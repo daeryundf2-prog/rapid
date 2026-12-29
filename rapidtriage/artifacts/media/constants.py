@@ -9,7 +9,7 @@ from ...core.hash_cache import HASH_ALGORITHMS
 from ...core.no_content import EMPTY_FILE_STATUS
 
 PROVIDER_NAME = "media-image-artifacts"
-PARSER_VERSION = "media-image-v11"  # WHY: artifact rows changed in v6 (derived color_signature, rgb-mean-2x2), v7 (damaged GPS time, GPS without hemisphere), v8 (a damaged picture is a parser error) and v9 (a file of 0 bytes is empty, not damaged)
+PARSER_VERSION = "media-image-v12"  # WHY: artifact rows changed in v6 (derived color_signature, rgb-mean-2x2), v7 (damaged GPS time, GPS without hemisphere), v8 (a damaged picture is a parser error) and v9 (a file of 0 bytes is empty, not damaged)
 # WHY: media checkpoints must refresh WebP evidence decoded without Pillow.
 DERIVED_SEMANTICS_VERSION = "media-derived-v4"
 IMAGE_EXTENSIONS = {
