@@ -22,12 +22,30 @@ from ..helpers import (
 from ..validation_plans import seal_manifest, validation_slot_blockers
 
 
-def _message_actors(message: Mapping[str, object]) -> list[str]:
+def _sender_actor(message: Mapping[str, object]) -> str:
+    """``<service>:<account id>`` of the author, or "" when the export names only a display name."""
     sender_id = optional_text(message.get("sender_id"))
-    sender = optional_text(message.get("sender")) or sender_id
+    return f"{message.get('service')}:{sender_id}" if sender_id else ""
+
+
+def _message_actors(message: Mapping[str, object]) -> list[str]:
+    account = _sender_actor(message)
+    sender = optional_text(message.get("sender")) or optional_text(message.get("sender_id"))
     return unique_non_empty([
-        f"{message.get('service')}:{sender_id}" if sender_id and participant == sender else participant
+        account if account and participant == sender else participant
         for participant in message.get("participants", []) if isinstance(participant, str)
+    ])
+
+
+def _contact_identifiers(contact: Mapping[str, object]) -> list[str]:
+    raw = contact.get("raw")
+    # WHY: the Telegram Desktop export format writes 77 as "user_id" of a contact and "user77" as "from_id" of a message.
+    user_id = optional_text(raw.get("userid")).removeprefix("user") if isinstance(raw, Mapping) else ""
+    return unique_non_empty([
+        optional_text(contact.get("phone_number")),
+        optional_text(contact.get("email")),
+        optional_text(contact.get("contact_name")),
+        f"Telegram:user{user_id}" if user_id else "",
     ])
 
 
@@ -66,15 +84,11 @@ def build_unified_contact_call_sms_view(
         actor["first_seen_at"] = min(first, timestamp, key=timestamp_order) if first else timestamp
         actor["last_seen_at"] = max(last, timestamp, key=timestamp_order) if last else timestamp
 
+    accounts = {account for message in message_rows if (account := _sender_actor(message))}
     for contact in contact_rows:
-        identifiers = unique_non_empty(
-            [
-                optional_text(contact.get("phone_number")),
-                optional_text(contact.get("email")),
-                optional_text(contact.get("contact_name")),
-            ]
-        )
-        for identifier in identifiers:
+        for identifier in _contact_identifiers(contact):
+            if identifier.startswith("Telegram:user") and identifier not in accounts:
+                continue
             actor = actor_for(identifier)
             actor["contact_record_count"] = int(actor["contact_record_count"]) + 1
             if contact.get("contact_name"):
@@ -86,9 +100,12 @@ def build_unified_contact_call_sms_view(
             update_seen(actor, optional_text(contact.get("timestamp")))
 
     for message in message_rows:
+        account = _sender_actor(message)
         for participant in _message_actors(message):
             actor = actor_for(participant)
             actor["message_count"] = int(actor["message_count"]) + 1
+            if participant == account and message.get("sender"):
+                actor["contact_names"].add(optional_text(message.get("sender")))
             if is_email_address(participant):
                 actor["emails"].add(participant)
             elif is_phone_number(participant):
@@ -210,12 +227,7 @@ def build_mobile_actor_citation_manifest(
             1
             for row in contact_rows
             if actor_value
-            and actor_value
-            in {
-                optional_text(row.get("phone_number")),
-                optional_text(row.get("email")),
-                optional_text(row.get("contact_name")),
-            }
+            and actor_value in _contact_identifiers(row)
         )
         linked_call_count = sum(
             1

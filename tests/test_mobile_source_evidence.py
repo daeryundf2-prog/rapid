@@ -32,6 +32,60 @@ class MobileSourceTests(unittest.TestCase):
     def test_csv(self):
         row = mobile("contacts.csv", "Name,Phone,Phone\na,555,666\n")[0].details
         self.assertTrue({"555", "666"} <= set(row["raw"].values()))
+        for header, cells, field, value in (
+            ("Name,Phone,Phone", "a,,666", "phone_number", "666"), ("Name,Phone,Phone", "a,555,", "phone_number", "555"),
+            ("Name,E-mail,Email", "a,,a@example.test", "email", "a@example.test"),
+        ):
+            with self.subTest(cells=cells):
+                self.assertEqual(mobile("contacts.csv", f"{header}\n{cells}\n")[0].details[field], value)
+
+    def test_parts_of_a_record(self):
+        for name, row in (
+            ("WhatsApp/messages", dict(id=2, text="hi", author="a", quoted=dict(id=1, text="old", author="b"))),
+            ("contacts", dict(name="a", mobile="555", company=dict(name="b", number="666"))),
+            ("calls", dict(number="555", type="incoming", date=1700000000, line=dict(number="666", type="home"))),
+            ("WhatsApp/messages", dict(settings=dict(id=1, text="on"), messages=[dict(id=1, text="hi", sender="a")])),
+        ):
+            with self.subTest(name=name):
+                rows = [r for r in mobile(name + ".json", row) if "raw" in r.details]
+                self.assertEqual(len(rows), 1)
+                self.assertIn(rows[0].details.get("message_text", "hi"), ("hi",))
+
+    def test_wrapped_list(self):
+        row = {"record": dict(id=1, address="555", body="hi")}
+        for name, data in (("SMS.json", [row]), ("SMS.jsonl", json.dumps(row) + "\n")):
+            with self.subTest(name=name):
+                self.assertEqual(mobile(name, data)[0].details["message_text"], "hi")
+
+    def test_line_list(self):
+        self.assertEqual(mobile("messages.json", [dict(sender="a", text=["one", "two"])])[0].details["message_text"], '["one", "two"]')
+
+    def test_empty_call_cells(self):
+        row = dict(phone="555", duration="", date="2024-01-15")
+        self.assertEqual(mobile("calls.json", row)[0].artifact_type, "mobile-call")
+        self.assertEqual(mobile("export.json", row)[0].artifact_type, "mobile-call")
+        self.assertEqual(mobile("calls.json", dict(phone="", type="missed"))[0].artifact_type, "mobile-call")
+        self.assertEqual(mobile("export.json", dict(url="", title="page"))[0].artifact_type, "mobile-browser")
+
+    def test_service_fields(self):
+        for field, value, service in (
+            ("messenger", "KakaoTalk", "KakaoTalk"), ("source_app", "Telegram", "Telegram"), ("client", "Signal", "Signal"),
+            ("db_path", "/data/com.whatsapp/databases/msgstore.db", "WhatsApp"), ("key_remote_jid", "1555@s.whatsapp.net", "WhatsApp"),
+        ):
+            with self.subTest(field=field):
+                row = mobile("export.json", [{"id": 1, "body": "hi", field: value}])[0]
+                self.assertEqual((row.artifact_type, row.details["service"]), ("mobile-message", service))
+
+    def test_account_names(self):
+        rows = mobile("Telegram/result.json", {
+            "contacts": {"list": [dict(user_id=7, first_name="a", last_name="b", phone_number="555-0100")]},
+            "chats": {"list": [dict(type="personal_chat", name="a", id=1, messages=[
+                {"type": "message", "from": "nick", "from_id": "user7", "text": "hi"}])]},
+        })
+        view = next(r.details["unified_contact_call_sms_view"] for r in rows if "unified_contact_call_sms_view" in r.details)
+        actor = next(a for a in view if a["actor"] == "Telegram:user7")
+        self.assertIn("nick", actor["contact_names"])
+        self.assertEqual((actor["phones"], actor["message_count"], actor["contact_record_count"]), (["555-0100"], 1, 1))
 
     def test_wrapper(self):
         for name, row, kind in (
@@ -97,3 +151,11 @@ class MobileSourceTests(unittest.TestCase):
         time = "2024-01-15T12:00:00+09:00"
         row = mobile("WhatsApp/messages.json", {"sender": "a", "body": "hi", "timestamp": time[:10], "date": time})[0]
         self.assertEqual(row.details["timestamp"], time)
+        exact = "2024-01-15T03:00:00Z"
+        for fields, expected in (
+            ({"date": time[:10], "sent": exact}, "2024-01-15T03:00:00+00:00"),
+            ({"date": "2024-01-15 12:00", "sent": exact}, "2024-01-15T03:00:00+00:00"),
+            ({"timestamp": time[:10], "date": "1990-02-03T00:00:00Z"}, time[:10]),
+        ):
+            with self.subTest(fields=fields):
+                self.assertEqual(mobile("messages.json", [{"sender": "a", "body": "hi", **fields}])[0].details["timestamp"], expected)
