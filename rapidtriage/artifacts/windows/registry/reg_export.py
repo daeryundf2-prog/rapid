@@ -18,7 +18,12 @@ from ..registry_depth import (
 from .analyst_review import registry_analyst_review_profile
 from .citations import registry_record_source_viewer_locator
 from .constants import PARSER_VERSION, PROVIDER_NAME
-from .indicators import executable_hint, registry_risk_flags, suspicious_value_flags
+from .indicators import (
+    executable_hint,
+    registry_risk_flags,
+    run_command_value,
+    suspicious_value_flags,
+)
 from .user_activity import (
     build_normalized_user_activity_rows,
     classify_user_activity_key,
@@ -73,14 +78,13 @@ def _export_key_records(
     path: Path, key: str, values: dict[str, str], source_hashes: Mapping[str, str], oversized: int
 ) -> Iterable[ArtifactRecord]:
     """The key row and, for a user activity key, its activity row; dropped oversized values are counted."""
-    deleted = [name for name, literal in values.items() if literal.strip() == "-"]
-    active = {name: value for name, value in values.items() if value.strip() != "-"}
-    if key.startswith("-"):
-        active = {}
-    record = build_registry_record(path, key, active, source_hashes)
-    if deleted or key.startswith("-"):
-        record.details.update(deleted_value_names=deleted, key_deletion=key.startswith("-"))
-    records = [record, build_registry_user_activity_from_reg(path, key, active, source_hashes) if active or not deleted else None]
+    record = build_registry_record(path, key, values, source_hashes)
+    active = record.details["values"]
+    if record.artifact_type == "registry-run-key":
+        active = {item["value_name"]: active[item["value_name"]] for item in record.details["persistence_values"]}
+    records = [record]
+    if active and not record.details.get("run_metadata_only"):
+        records.append(build_registry_user_activity_from_reg(path, key, active, source_hashes))
     for record in records:
         if record is not None:
             if oversized:
@@ -95,6 +99,11 @@ def build_registry_record(
     source_hashes: Mapping[str, str] | None = None,
 ) -> ArtifactRecord:
     resolved_hashes = dict(source_hashes or file_hashes(path))
+    deleted = [name for name, literal in values.items() if literal.strip() == "-"]
+    if key.startswith("-"):
+        values = {}
+    elif deleted:
+        values = {name: raw for name, raw in values.items() if raw.strip() != "-"}
     # R5 L2: PuTTY/WinSCP password values of a .reg export are never copied.
     values = {name: SECRET_PLACEHOLDER if is_secret_value(key, name) else value for name, value in values.items()}
     lowered_key = key.lower()
@@ -102,11 +111,17 @@ def build_registry_record(
     if "usb" in lowered_key or "usbstor" in lowered_key:
         artifact_type = "registry-usb"
     activity = classify_user_activity_key(key)
-    if values and activity and activity["category"] == "persistence":
-        artifact_type = "registry-run-key"
-    persistence_values = registry_persistence_values(values) if artifact_type == "registry-run-key" else []
+    persistence_values = []
+    run = activity and activity["category"] == "persistence"
+    if run:
+        suffix = activity["matched_pattern"]
+        root = key.replace("/", "\\").rstrip("\\").casefold().endswith(suffix)
+        commands = {name: raw for name, raw in values.items() if run_command_value(suffix, root, name)}
+        if commands:
+            artifact_type = "registry-run-key"
+            persistence_values = registry_persistence_values(commands)
     usb_device = registry_usb_device(key, values) if artifact_type == "registry-usb" else {}
-    risk_flags = registry_risk_flags(key, values)
+    risk_flags = registry_risk_flags(key, values, run_key=bool(persistence_values))
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type=artifact_type,
@@ -137,6 +152,9 @@ def build_registry_record(
             "value_names": sorted(values),
             "values": dict(sorted(values.items())),
             "persistence_values": persistence_values,
+            **({"run_metadata_only": True} if run and not persistence_values else {}),
+            **({"deleted_value_names": deleted} if deleted else {}),
+            **({"key_deletion": True} if key.startswith("-") else {}),
             "usb_device": usb_device,
             "risk_flags": risk_flags,
             "risk_score": min(100, len(risk_flags) * 20 + (30 if persistence_values else 0)),

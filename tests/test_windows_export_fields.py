@@ -80,6 +80,22 @@ class ExportFieldsTests(unittest.TestCase):
             (["-"], ["-"]),
         )
 
+    def test_sections(self):
+        self.assertEqual(
+            self.commands(
+                f'[{CV}\\RunOnceEx]\n"Title"="Label"\n"Flags"=dword:00000001\n[{CV}\\RunOnceEx\\0001]\n@="Install"\n"1"="Setup.exe"\n"Depend"="lib.dll"'
+            ),
+            (["Setup.exe"], ["Setup.exe"]),
+        )
+
+    def test_unrelated_run(self):
+        self.assertEqual(
+            self.commands(
+                '[HKEY_CURRENT_USER\\Software\\Vendor\\CurrentVersion\\Run]\n"Lab"="viewer.exe"'
+            ),
+            ([], []),
+        )
+
     def srum(self, **values):
         (self.root / "srum.json").write_text(
             json.dumps([{"AppId": 7, "BytesSent": 0, **values}])

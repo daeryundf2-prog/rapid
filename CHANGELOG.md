@@ -3614,6 +3614,7 @@
 - Browser flags distinguish numeric zero and one from missing or invalid values.
 - Incomplete SNSS files retain decoded tabs and report the unread offset and reason.
 - Registry exports distinguish deletion directives from quoted hyphens and retain deletion metadata.
+- Registry exports use native Run locations and exclude RunOnceEx section metadata from commands.
 
 ### Added
 

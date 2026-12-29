@@ -9,7 +9,7 @@ from collections.abc import Mapping, Sequence
 
 from ....core.report_grade import as_mapping
 from ..._shared import parse_hex_bytes
-from .indicators import executable_hint, suspicious_value_flags
+from .indicators import RUN_KEY_SUFFIXES, executable_hint, suspicious_value_flags
 from .values import clean_reg_value, decode_registry_sz, extract_utf16le_strings
 
 USER_ACTIVITY_KEY_PATTERNS: tuple[tuple[str, str, str], ...] = (
@@ -45,7 +45,11 @@ ROT13_TRANS = str.maketrans(
 
 def _names_run_key(key: str, pattern: str) -> bool:
     # WHY: format: RunOnceEx keeps its commands one level down, in numbered sections.
-    return key.endswith(pattern) or (pattern.endswith("\\runonceex") and key.rpartition("\\")[0].endswith(pattern))
+    parent = key.rpartition("\\")[0]
+    location = parent if pattern.endswith("\\runonceex") and parent.endswith(pattern) else key
+    if not location.endswith(pattern):
+        return False
+    return location.endswith(tuple("\\software\\" + suffix.casefold() for suffix in RUN_KEY_SUFFIXES))
 
 
 def classify_user_activity_key(value: str) -> dict[str, str] | None:
