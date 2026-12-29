@@ -44,6 +44,11 @@ RECOVERY_PASSWORD = re.compile(r"(?<!\d)(\d{6}(?:-\d{6}){7})(?!\d)")
 # WHY: starting with a digit instead of the lookbehind lets the search skip to the next digit; over the text of the
 # evidence documents of a Windows 7 image that is three times as fast.
 RECOVERY_PASSWORD_LOOSE = re.compile(r"\d(?<!\d\d)\d{5}(?:[-\s‐-―−]?\d{6}){7}(?!\d)")
+# WHY: evidence: a document spreads one password over paragraphs, table cells or its header and body, and the preview names
+# those parts (``[머리글]``). Only the first group is consumed, so a six-digit number before a password does not hide it.
+_RECOVERY_PASSWORD_IN_PARTS = re.compile(
+    r"\d(?<!\d\d)\d{5}(?=((?:\s{0,4}(?:\[[가-힣 ]{2,8}\]\s{0,4})?[-‐-―−]?\s{0,4}(?:\[[가-힣 ]{2,8}\]\s{0,4})?\d{6}){7})(?!\d))"
+)
 RECOVERY_KEY_TEXT_SCAN_BYTES = 1024 * 1024
 IDENTIFIER = re.compile(rf"(?<![0-9A-Fa-f-])({GUID_TEXT})(?![0-9A-Fa-f-])")
 
@@ -68,11 +73,22 @@ def redact_recovery_key_text(file_name: str, text: str) -> str:
     too). A recognised key file name additionally masks any 8x6-digit hyphenated value
     even when its checksum fails.
     """
-    redacted = redact_recovery_passwords(text)
+    redacted = _redact_passwords_in_parts(redact_recovery_passwords(text))
     if redacted and is_recovery_key_text_name(file_name):
         # A recognised key file: every 8x6-digit group is masked, checksum or not.
         redacted = RECOVERY_PASSWORD.sub(lambda match: mask_recovery_password(match.group(1)), redacted)
     return redacted
+
+
+def _redact_passwords_in_parts(text: str) -> str:
+    pieces: list[str] = []
+    done = 0
+    for match in _RECOVERY_PASSWORD_IN_PARTS.finditer(text):
+        candidate = match.group(0) + match.group(1)
+        if match.start() >= done and recovery_password_candidate_valid(candidate):
+            pieces += [text[done : match.start()], mask_recovery_password("-".join(_recovery_groups(candidate)))]
+            done = match.end(1)
+    return "".join([*pieces, text[done:]]) if pieces else text
 
 
 def _recovery_groups(candidate: str) -> list[str]:

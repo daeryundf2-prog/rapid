@@ -104,13 +104,13 @@ def _scan_candidates(
                 suffix = path.with_suffix("").suffix.lower()
             if suffix in CLOSED_ARCHIVE_SUFFIXES or _LATER_ARCHIVE_PART.fullmatch(suffix):
                 if suffix in CLOSED_ARCHIVE_SUFFIXES and guard.allows(path) and not is_recycle_record(path):
-                    archive_scan.note_closed(path)
+                    archive_scan.note_closed(path, input_root.root_path)
                 continue
             named = suffix.lstrip(".")
             # WHY: evidence: a document under the name of a picture, or of no document at all, is a document.
             kind = content_kind(path, named) if guard.allows(path) else named
             if f".{kind}" in CLOSED_ARCHIVE_SUFFIXES:
-                archive_scan.note_closed(path)
+                archive_scan.note_closed(path, input_root.root_path)
                 continue
             if suffix not in LISTED_DOC_EXTS and suffix != ".zip" and kind == named:
                 continue
@@ -356,7 +356,7 @@ def run_docs_search(
             "listing_contract": "candidates lists every document; matched=true rows are the keyword hits (results)",
             "size_caps": build_docs_size_cap_disclosure(candidates),
             "attachments": build_attachment_summary(candidates),
-            **({"archives": archive_scan.summary()} if archive_scan.archive_count or archive_scan.closed_count else {}),
+            **({"archives": archive_scan.summary()} if archive_scan.archive_count or archive_scan.closed_count or archive_scan.closed_software_count else {}),
             **({"mailboxes": mailbox_scan.summary()} if mailbox_scan.mailbox_count else {}),
         },
         "manifest": build_manifest_summary(

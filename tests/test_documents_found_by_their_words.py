@@ -127,6 +127,30 @@ class TextTests(_Folder):
         path = docx(self.root / "b.docx", "본문낱말", footnotes=deep)
         self.assertIn("깊은낱말", extract_document_text(path, "docx").text)
 
+    def test_a_recovery_password_in_parts_is_masked(self) -> None:
+        groups = ["123453", "234564", "345675", "456786", "567897", "123464", "234575", "345686"]
+        lines = "".join(paragraph(f"{group}-") for group in groups[:7]) + paragraph(groups[7])
+        for number, path in enumerate((
+            docx(self.root / "a.docx", "본문", header1=lines),
+            docx(self.root / "b.docx", "-".join(groups[:4]) + "-", header1=paragraph("-".join(groups[4:]))),
+            docx(self.root / "c.docx", "260310", header1=paragraph(" - ".join(groups))),
+        )):
+            for text in (extract_document_text(path, "docx").text, str(build_source_preview("r", path)["text"])):
+                self.assertIn("XXXX86", text, number)
+                self.assertFalse([group for group in groups if group in text], number)
+        numbers = "\n".join(str(number) for number in range(260301, 260331))
+        self.assertIn("260310", extract_document_text(docx(self.root / "d.docx", numbers), "docx").text)
+
+    def test_installer_archives_are_counted_apart(self) -> None:
+        for name in ("Windows/SoftwareDistribution/a.cab", "Program Files (x86)/Google/chrome.7z", "ProgramData/Package/b.cab", "MSOCache/All Users/{9}-C/WordLR.cab", "Users/kim/AppData/Local/Temp/logs.CAB",
+                     "Users/kim/Documents/자료.7z", "Users/kim/Program Files/c.rar", "Windows/Temp/d.rar", "ProgramData/e.rar", "업무/f.cab"):
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"x")
+        archives = run_docs_search(self.root, [])["summary"]["archives"]
+        self.assertEqual((archives["closed_count"], archives["closed_software_count"]), (5, 5))
+        self.assertEqual({Path(name).name for name in archives["closed"]}, {"자료.7z", "c.rar", "d.rar", "e.rar", "f.cab"})
+
     def test_a_document_under_the_name_of_another_format_is_read(self) -> None:
         for name in ("a.xlsx", "a.pptx", "a.hwpx", "a.doc", "a.zip"):
             self.assertEqual(content_kind(docx(self.root / name, "글"), name[2:]), "docx", name)

@@ -35,6 +35,27 @@ ZIP_ENTRY_TIME_ORIGIN = "zip-entry-local-time"
 _MEMBER_PATH = re.compile(rf"(.+?\.zip){re.escape(ARCHIVED_SOURCE_SEPARATOR)}(.+)", re.IGNORECASE | re.DOTALL)
 CLOSED_ARCHIVE_SUFFIXES = frozenset({".7z", ".alz", ".cab", ".egg", ".rar", ".zipx"})
 _UNREADABLE_LISTED = 20
+_PROGRAM_FOLDERS = frozenset({
+    "windows", "program files", "program files (x86)", "programdata", "msocache", "config.msi", "recovery", "$windows.~bt", "$windows.~ws", "$winreagent",
+})  # fmt: skip
+
+
+def came_with_software(path: Path, root: Path) -> bool:
+    """Whether Windows or a program put the archive ``path`` of the evidence ``root`` where it is.
+
+    WHY: evidence: every PC holds hundreds of installer cabinets, which would hide the few archives of a person. What lies
+    in ``Windows\\Temp`` or loose in ``ProgramData`` is told all the same: that is where stolen files are packed."""
+    try:
+        folders = [part.casefold() for part in path.relative_to(root).parts[:-1]]
+    except ValueError:
+        return False
+    for place, folder in enumerate(folders[:4]):
+        if folder == "users":
+            return path.suffix.lower() == ".cab" and "appdata" in folders[place + 1 :]
+        if folder in _PROGRAM_FOLDERS:
+            inside = folders[place + 1 :]
+            return bool(inside) if folder == "programdata" else folder != "windows" or inside[:1] != ["temp"]
+    return False
 
 
 class EncryptedMemberError(ArchiveEntryError):
@@ -116,9 +137,13 @@ class ArchiveScan:
     unreadable_count: int = 0
     closed: list[str] = field(default_factory=list)
     closed_count: int = 0
+    closed_software_count: int = 0
 
-    def note_closed(self, path: Path) -> None:
-        """An archive of a format whose contents are not read."""
+    def note_closed(self, path: Path, root: Path) -> None:
+        """An archive of a format whose contents are not read; one that came with software is only counted."""
+        if came_with_software(path, root):
+            self.closed_software_count += 1
+            return
         self.closed_count += 1
         if len(self.closed) < _UNREADABLE_LISTED:
             self.closed.append(str(path))
@@ -160,5 +185,6 @@ class ArchiveScan:
             "unreadable_count": self.unreadable_count,
             "closed_count": self.closed_count,
             "closed": self.closed,
+            "closed_software_count": self.closed_software_count,
             "unreadable": self.unreadable,
         }

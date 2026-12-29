@@ -323,7 +323,7 @@ def _add_archive_and_attachment_warnings(row: dict[str, object], summary: Mappin
             names = ", ".join(re.split(r"[\\/]", str(name))[-1] for name in (archives.get("closed") or [])[:3])
             _add_step_warning(
                 row,
-                f"압축 파일 {closed:,}개(7z·RAR·EGG·ALZ)는 안의 문서를 읽지 않음: {names}{' 등' if closed > 3 else ''}. 압축을 푼 폴더를 증거로 추가해야 함",
+                f"압축 파일 {closed:,}개(7z·RAR·EGG·ALZ·CAB·ZIPX)는 안의 문서를 읽지 않음: {names}{' 등' if closed > 3 else ''}. 압축을 푼 폴더를 증거로 추가해야 함",
                 cap="docs:archive-closed",
             )
         nested = (archives.get("unread_member_kind_counts") or {}).get("archive")
