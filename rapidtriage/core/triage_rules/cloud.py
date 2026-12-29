@@ -18,6 +18,7 @@ from .base import (
     as_list,
     as_number,
     comparable,
+    count_not_compared,
     email_domain,
     evidence,
     is_day_only,
@@ -66,6 +67,13 @@ def actor(row: RowView) -> str:
     return row.text("actor", "account", "user", "user_id", "account_email").lower()
 
 
+def account_key(row: RowView, ctx: FlagContext, rule_id: str) -> tuple[str, str] | None:
+    if account := actor(row):
+        return row.text("client", "service").lower(), account
+    count_not_compared(ctx, rule_id, key="unknown_account_rows")
+    return None
+
+
 def item_key(row: RowView) -> str:
     return row.text("object_id", "item_path", "file_path", "file_name", "file_id").lower()
 
@@ -111,18 +119,18 @@ class BulkDownload(Rule):
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.items: dict[str, list[tuple[dt.datetime, RowRef]]] = defaultdict(list)
+        self.items: dict[tuple[str, str], list[tuple[dt.datetime, RowRef]]] = defaultdict(list)
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if _matches(operation(row), DOWNLOAD_OPERATIONS):
             moment = row.time("timestamp", "event_time")
-            if moment is not None:
-                self.items[actor(row)].append((moment, row.ref))
+            if moment is not None and (key := account_key(row, ctx, self.rule_id)):
+                self.items[key].append((moment, row.ref))
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         window = dt.timedelta(minutes=float(self.param("window_minutes", 10)))
-        for account, items in self.items.items():
+        for (_service, account), items in self.items.items():
             for group in window_groups(items, window, int(self.param("min_count", 100))):
                 for _moment, ref in group:
                     yield ref, RuleResult(evidence(account=account, burst_count=len(group), burst_start=group[0][0], burst_end=group[-1][0]))
@@ -168,7 +176,7 @@ class NewDeviceLogin(Rule):
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.logins: dict[str, list[tuple[dt.datetime, RowRef, str]]] = defaultdict(list)
+        self.logins: dict[tuple[str, str], list[tuple[dt.datetime, RowRef, str]]] = defaultdict(list)
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         op = operation(row)
@@ -176,13 +184,13 @@ class NewDeviceLogin(Rule):
             return None
         moment = row.time("timestamp", "event_time")
         origin = row.text("ip_address", "client_ip", "device", "user_agent")
-        if moment is not None and origin:
-            self.logins[actor(row)].append((moment, row.ref, origin))
+        if moment is not None and origin and (key := account_key(row, ctx, self.rule_id)):
+            self.logins[key].append((moment, row.ref, origin))
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         baseline = int(self.param("baseline_logins", 5))
-        for account, items in self.logins.items():
+        for (_service, account), items in self.logins.items():
             items.sort(key=lambda item: item[0])
             known = {origin for _moment, _ref, origin in items[:baseline]}
             for moment, ref, origin in items[baseline:]:
@@ -307,12 +315,13 @@ class BulkUpload(Rule):
         if not _matches(operation(row), UPLOAD_OPERATIONS) or row.flag("bulk_rule_eligible") is False:
             return None
         moment = row.time("timestamp", "event_time")
-        if moment is None or is_day_only(moment):
+        key = account_key(row, ctx, self.rule_id)
+        if key is None or moment is None or is_day_only(moment):
             return None
         size = row.number("size", "size_bytes") or 0.0
         size = size if math.isfinite(size) and size > 0 else 0.0
         item = item_key(row) or f"{row.ref[0]}#{row.ref[1]}"
-        self.items[(row.text("client", "service").lower(), actor(row), is_wall_clock(moment))].append((moment, row.ref, size, item, _log_only(row)))
+        self.items[(*key, is_wall_clock(moment))].append((moment, row.ref, size, item, _log_only(row)))
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:

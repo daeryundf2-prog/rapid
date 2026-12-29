@@ -18,6 +18,7 @@ from rapidtriage.core.report_items import included_items
 from rapidtriage.core.review_submission import review_mark_bookmarks, with_review_marks
 from rapidtriage.core.submission import build_submission_manifest
 from rapidtriage.core.timeline import run_timeline
+from rapidtriage.core.triage_rules.stage import limit_messages
 from tests.triage_cases import run_case
 from tests.triage_cases.cloud import audit
 
@@ -434,3 +435,24 @@ def test_rule_time_precision(tmp_path, details, condition, match):
     assert [
         bool(item.get("matched_rules")) for item in (payload["artifacts"][0], event)
     ] == [match, match]
+
+
+def flags(rule, rows):
+    found, _, summary = run_case({"rows": rows}, rule)
+    assert not summary["rule_errors"]
+    return {i for _, i in found}
+
+
+@pytest.mark.parametrize(("action", "threshold"), [("Upload", 50), ("Download", 100)])
+def test_unknown_actor(action, threshold):
+    rows = [
+        audit(f"File{action}ed", "2025-03-05T09:00:00Z", actor="", object_id=str(i))
+        for i in range(threshold)
+    ]
+    for i, row in enumerate(rows):
+        row["row"]["path"] = ("a" if i % 2 else "b") + "/audit.json"
+    rule = "cloud.bulk_" + action.lower()
+    found, _, summary = run_case({"rows": rows}, rule)
+    assert not found and not summary["rule_errors"]
+    assert summary["rule_limits"][rule]["unknown_account_rows"] == threshold
+    assert any(f"{threshold}행" in line for line in limit_messages(summary))
