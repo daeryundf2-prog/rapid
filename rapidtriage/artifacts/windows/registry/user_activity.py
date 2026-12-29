@@ -49,7 +49,8 @@ def _names_run_key(key: str, pattern: str) -> bool:
     location = parent if pattern.endswith("\\runonceex") and parent.endswith(pattern) else key
     if not location.endswith(pattern):
         return False
-    return location.endswith(tuple("\\software\\" + suffix.casefold() for suffix in RUN_KEY_SUFFIXES))
+    # WHY: evidence: a hive of another machine is exported under the name it was loaded with (HKLM\OFFLINE\Microsoft\Windows\...).
+    return location.endswith(tuple("\\" + suffix.casefold() for suffix in RUN_KEY_SUFFIXES))
 
 
 def classify_user_activity_key(value: str) -> dict[str, str] | None:
@@ -67,15 +68,16 @@ def classify_user_activity_key(value: str) -> dict[str, str] | None:
     return None
 
 
-def decode_user_activity_values(key: str, values: Mapping[str, str]) -> dict[str, object]:
+def decode_user_activity_values(key: str, values: Mapping[str, str], *, ansi: bool = False) -> dict[str, object]:
     decoded: dict[str, object] = {}
     lowered_key = key.lower()
-    ordered = bool({"recentdocs", "runmru", "opensavepidlmru", "lastvisitedpidlmru", "bagmru"} & set(lowered_key.split("\\")))
-    positions = export_mru_positions(lowered_key, values) if ordered or "typedurls" in lowered_key or "typedpaths" in lowered_key else {}
+    # WHY: evidence: the value names of a Run key are free text, so "MRUList" there is a command like any other.
+    commands = (classify_user_activity_key(key) or {}).get("category") == "persistence"
+    positions = {} if commands else export_mru_positions(lowered_key, values)
     for name, raw_value in sorted(values.items()):
-        if ordered and name.casefold() in MRU_LIST_NAMES:
+        if not commands and name.casefold() in MRU_LIST_NAMES:
             continue
-        cleaned = clean_reg_value(raw_value)
+        cleaned = clean_reg_value(raw_value, ansi=ansi)
         payload_bytes = reg_export_hex_to_bytes(cleaned)
         payload_strings = extract_utf16le_strings(payload_bytes)[:8] if payload_bytes else []
         item: dict[str, object] = {

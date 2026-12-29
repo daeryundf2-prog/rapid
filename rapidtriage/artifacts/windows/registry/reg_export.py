@@ -59,6 +59,13 @@ def collect_reg_export(
                 times = url_times.setdefault(key[:-4].casefold(), {})
                 for name, value in data.items():
                     times[name.casefold()] = registry_filetime_from_bytes(value)
+    ansi = next((line.strip() for line in lines if line.strip()), "") == "REGEDIT4"
+
+    def key_records() -> Iterable[ArtifactRecord]:
+        return _export_key_records(
+            path, current_key, values, source_hashes, oversized, url_times.get(current_key.casefold()), ansi=ansi
+        )
+
     current_key = ""
     values: dict[str, str] = {}
     oversized = 0
@@ -69,7 +76,7 @@ def collect_reg_export(
         key_match = REGISTRY_EXPORT_PATTERN.match(stripped)
         if key_match:
             if current_key:
-                yield from _export_key_records(path, current_key, values, source_hashes, oversized, url_times.get(current_key.casefold()))
+                yield from key_records()
             current_key = key_match.group("key")
             values, oversized = {}, 0
             continue
@@ -79,20 +86,21 @@ def collect_reg_export(
             name = "(default)" if raw_name == "@" else unescape_reg_string(raw_name[1:-1])
             values[name] = value_match.group("value")
     if current_key:
-        yield from _export_key_records(path, current_key, values, source_hashes, oversized, url_times.get(current_key.casefold()))
+        yield from key_records()
 
 
 def _export_key_records(
-    path: Path, key: str, values: dict[str, str], source_hashes: Mapping[str, str], oversized: int, times: Mapping[str, str] | None
+    path: Path, key: str, values: dict[str, str], source_hashes: Mapping[str, str], oversized: int, times: Mapping[str, str] | None,
+    *, ansi: bool,
 ) -> Iterable[ArtifactRecord]:
     """The key row and, for a user activity key, its activity row; dropped oversized values are counted."""
-    record = build_registry_record(path, key, values, source_hashes)
+    record = build_registry_record(path, key, values, source_hashes, ansi=ansi)
     active = record.details["values"]
     if record.artifact_type == "registry-run-key":
         active = {item["value_name"]: active[item["value_name"]] for item in record.details["persistence_values"]}
     records = [record]
-    if active and not record.details.get("run_metadata_only"):
-        records.append(build_registry_user_activity_from_reg(path, key, active, source_hashes, times=times))
+    if not record.details.get("run_metadata_only") and (active or not record.details.get("deleted_value_names")):
+        records.append(build_registry_user_activity_from_reg(path, key, active, source_hashes, times=times, ansi=ansi))
     for record in records:
         if record is not None:
             if oversized:
@@ -105,6 +113,8 @@ def build_registry_record(
     key: str,
     values: dict[str, str],
     source_hashes: Mapping[str, str] | None = None,
+    *,
+    ansi: bool = False,
 ) -> ArtifactRecord:
     resolved_hashes = dict(source_hashes or file_hashes(path))
     deleted = [name for name, literal in values.items() if literal.strip() == "-"]
@@ -127,7 +137,7 @@ def build_registry_record(
         commands = {name: raw for name, raw in values.items() if run_command_value(suffix, root, name)}
         if commands:
             artifact_type = "registry-run-key"
-            persistence_values = registry_persistence_values(commands)
+            persistence_values = registry_persistence_values(commands, ansi=ansi)
     usb_device = registry_usb_device(key, values) if artifact_type == "registry-usb" else {}
     risk_flags = registry_risk_flags(key, values, run_key=bool(persistence_values))
     return ArtifactRecord(
@@ -178,11 +188,12 @@ def build_registry_user_activity_from_reg(
     source_hashes: Mapping[str, str],
     *,
     times: Mapping[str, str] | None = None,
+    ansi: bool = False,
 ) -> ArtifactRecord | None:
     classification = classify_user_activity_key(key)
     if classification is None:
         return None
-    decoded_values = decode_user_activity_values(key, values)
+    decoded_values = decode_user_activity_values(key, values, ansi=ansi)
     if times:
         for name, item in decoded_values.items():
             if isinstance(item, dict) and (timestamp := times.get(name.casefold())):
@@ -247,10 +258,10 @@ def build_registry_user_activity_from_reg(
     )
 
 
-def registry_persistence_values(values: Mapping[str, str]) -> list[dict[str, object]]:
+def registry_persistence_values(values: Mapping[str, str], *, ansi: bool = False) -> list[dict[str, object]]:
     entries: list[dict[str, object]] = []
     for name, raw_value in sorted(values.items()):
-        command = clean_reg_value(raw_value)
+        command = clean_reg_value(raw_value, ansi=ansi)
         entries.append(
             {
                 "value_name": name,

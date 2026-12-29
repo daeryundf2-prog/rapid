@@ -7,6 +7,7 @@ from rapidtriage.artifacts.windows.execution.registry_export import (
     collect_execution_reg_exports,
 )
 from rapidtriage.artifacts.windows.execution.srum_export import collect_srum_imports
+from rapidtriage.artifacts.windows.os_account.reg_hints import parse_registry_hints
 from rapidtriage.artifacts.windows.registry.reg_export import collect_reg_export
 from rapidtriage.artifacts.windows.system.tasks import collect_task_scheduler
 from tests.test_amcache_row_fields import (
@@ -60,19 +61,18 @@ class ExportFieldsTests(unittest.TestCase):
         self.assertIn("task-user-writable-path", row["risk_flags"])
         self.assertNotIn("task-microsoft-path-user-payload", row["risk_flags"])
 
-    def registry(self, text, execution=False):
+    def registry(self, text, execution=False, ansi=False):
         path = self.root / "export.reg"
-        path.write_text(
-            "Windows Registry Editor Version 5.00\n\n" + text + "\n", encoding="utf-16"
-        )
+        header = "REGEDIT4" if ansi else "Windows Registry Editor Version 5.00"
+        path.write_text(f"{header}\n\n{text}\n", encoding="cp949" if ansi else "utf-16")
         return list(
             collect_execution_reg_exports(self.root)
             if execution
             else collect_reg_export(path)
         )
 
-    def commands(self, text):
-        rows = self.registry(text)
+    def commands(self, text, ansi=False):
+        rows = self.registry(text, ansi=ansi)
         return (
             [
                 item["command"]
@@ -108,6 +108,44 @@ class ExportFieldsTests(unittest.TestCase):
         self.assertEqual(
             self.commands(f'[{CV}\\Run]\n"Lab"=hex(2):{raw}'), ([command], [command])
         )
+        command = r"%TEMP%\한글.exe"
+        raw = (command + "\0").encode("cp949").hex(",")
+        self.assertEqual(
+            self.commands(f'[{CV}\\Run]\n"Lab"=hex(2):{raw}', ansi=True), ([command], [command])
+        )
+
+    def test_run_keys_of_other_hives(self):
+        for key in [
+            r"HKEY_LOCAL_MACHINE\OFFLINE\Microsoft\Windows\CurrentVersion\Run",
+            r"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run",
+            r"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnceEx\0001",
+        ]:
+            with self.subTest(key):
+                self.assertEqual(self.commands(f'[{key}]\n"a"="tool.exe"'), (["tool.exe"], ["tool.exe"]))
+
+    def test_key_without_values(self):
+        self.assertEqual(self.commands(f"[{IE}\\TypedURLs]"), ([], [f"{IE}\\TypedURLs"]))
+
+    def test_order_lists_of_every_history_key(self):
+        order = "00,00,00,00,ff,ff,ff,ff"
+        name = "report.txt\0".encode("utf-16le").hex(",")
+        for key in ["ComDlg32\\LastVisitedPidlMRULegacy", "RecentDocs\\.txt"]:
+            rows = self.registry(f'[{CV}\\Explorer\\{key}]\n"MRUListEx"=hex:{order}\n"0"=hex:{name}')
+            values = [
+                (item["display_value"], item["mru_position"])
+                for row in rows
+                for item in row.details.get("normalized_activity_rows", [])
+            ]
+            self.assertEqual(values, [("report.txt", 0)])
+
+    def test_deleted_accounts(self):
+        profiles = r"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList"
+        name = r"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName"
+        hints = parse_registry_hints(
+            f'[{profiles}\\S-1-5-21-1-2-3-1001]\n[-{profiles}\\S-1-5-21-1-2-3-1002]\n"X"="y"\n[{name}]\n"ComputerName"=-'
+        )
+        self.assertEqual(hints["profile_sids"], {"S-1-5-21-1-2-3-1001"})
+        self.assertEqual(hints["computer_names"], set())
 
     def test_url_time(self):
         rows = self.registry(

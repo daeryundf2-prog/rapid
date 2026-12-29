@@ -69,6 +69,9 @@ def parse_registry_hints(text: str) -> dict[str, object]:
             continue
         if line.startswith("[") and line.endswith("]"):
             current_key = line.strip("[]")
+            if current_key.startswith("-"):
+                current_key = ""  # WHY: .reg file format: "[-key]" deletes the key, so it names no account that the machine has.
+                continue
             if profile_key := PROFILE_LIST_KEY.search(current_key):
                 sid = canonical_sid(profile_key[1])
                 if sid:
@@ -84,7 +87,7 @@ def parse_registry_hints(text: str) -> dict[str, object]:
             register_structural_key_hint(hints, current_key)
             continue
         name, value = parse_reg_value(line, current_key, ansi=ansi)
-        if not name:
+        if not name or line.endswith("=-"):
             continue
         if reason := undecoded_value_reason(line.split("=", 1)[1].strip()):
             hints["undecoded_values"].append({"key": current_key, "value_name": name, "reason": reason})

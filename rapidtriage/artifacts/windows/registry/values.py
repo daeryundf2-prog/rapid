@@ -9,11 +9,14 @@ from ..registry_depth import decode_export_value, unescape_reg_string
 from .constants import MAX_HIVE_STRINGS
 
 
-def clean_reg_value(value: object) -> str:
-    """A ``.reg`` value literal as text: the content of a quoted string, any other literal as written."""
+def clean_reg_value(value: object, *, ansi: bool = False) -> str:
+    """A ``.reg`` value literal as text: the content of a string value, any other literal as written.
+
+    ``ansi``: string octets of a ``REGEDIT4`` file, which are in the ANSI code page instead of UTF-16LE.
+    """
     text = str(value or "").strip()
     if text.casefold().startswith(("hex(1):", "hex(2):")):
-        return str(decode_export_value(text))
+        return str(decode_export_value(text, ansi=ansi))
     if len(text) >= 2 and text.startswith('"') and text.endswith('"'):
         return unescape_reg_string(text[1:-1])
     return text
