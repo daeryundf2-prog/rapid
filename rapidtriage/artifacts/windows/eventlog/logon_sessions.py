@@ -54,7 +54,6 @@ _LOGON_SESSION_INPUT_KEYS = (
     "source_hashes",
     "timestamp",
     "event_created_at",
-    "timestamp_utc_basis",
     "timestamp_utc_ticks",
     "timestamp_status",
     "timestamp_100ns",
@@ -109,7 +108,7 @@ def build_logon_session_records(root: Path, records: Sequence[ArtifactRecord]) -
     (state, source file, offset) and never change status, end time or duration.
     """
     groups: dict[tuple[str, ...], tuple[list[_LogonSessionEntry], list[_LogonSessionEntry]]] = {}
-    counted: set[tuple[str, str, str, int, bool]] = set()
+    counted: set[tuple[str, str, str, int]] = set()
     for record in records:
         if record.artifact_type != "eventlog-event" or not isinstance(record.details, Mapping):
             continue
@@ -137,11 +136,8 @@ def build_logon_session_records(root: Path, records: Sequence[ArtifactRecord]) -
             key += "|" + domain
         # WHY: A record number orders one log even when some timestamps lack the offset of the others.
         mixed = len({entry[0].get("timestamp_status") for entry in events}) > 1
-        if mixed and len({entry[1] for entry in events}) == 1:
-            if all(int_text(entry[0]["record_id"]) is not None for entry in events):
-                events.sort(key=lambda entry: int_text(entry[0]["record_id"]))
-        else:
-            events.sort(key=logon_session_entry_order)
+        numbered = len({entry[1] for entry in events}) == 1 and all(int_text(entry[0]["record_id"]) is not None for entry in events)
+        events.sort(key=(lambda entry: int_text(entry[0]["record_id"])) if mixed and numbered else logon_session_entry_order)
         segments = split_logon_session_segments(events)
         candidates_by_segment = assign_logon_recovery_candidates(segments, sorted(candidates, key=logon_session_entry_order))
         if not segments:
@@ -240,16 +236,12 @@ def _account_buckets(
     return list(buckets.values())
 
 
-def _wall_clock(details: Mapping[str, object]) -> bool:
-    return details.get("timestamp_status") == ZONE_UNRECORDED or details.get("timestamp_utc_basis") == "iso-no-offset-assumed-utc"
-
-
-def _is_second_copy(details: Mapping[str, object], counted: set[tuple[str, str, str, int, bool]]) -> bool:
+def _is_second_copy(details: Mapping[str, object], counted: set[tuple[str, str, str, int]]) -> bool:
     """The record is already in a session: a saved copy of a log repeats its logon, which would open a session of its own."""
     record_id, ticks = str(details.get("record_id") or ""), event_order_ticks(details)
     if not record_id or ticks is None:
         return False
-    identity = (str(details.get("computer") or "").casefold(), str(details.get("channel") or "").casefold(), record_id, ticks, _wall_clock(details))
+    identity = (str(details.get("computer") or "").casefold(), str(details.get("channel") or "").casefold(), record_id, ticks)
     if identity in counted:
         return True
     counted.add(identity)
@@ -447,7 +439,7 @@ def logon_session_event_ref(details: Mapping[str, object]) -> dict[str, object]:
         "source_path": details.get("source_path") or "",
         "source_index": details.get("source_index") or 0,
         "timestamp_utc_ticks": event_order_ticks(details),
-        **({"timestamp_status": ZONE_UNRECORDED} if _wall_clock(details) else {}),
+        **({"timestamp_status": ZONE_UNRECORDED} if details.get("timestamp_status") == ZONE_UNRECORDED else {}),
         "timestamp_100ns": details.get("timestamp_100ns") or "",
         "evtx_record_state": details.get("evtx_record_state") or "",
         **({"evtx_record_offset": details["evtx_record_offset"]} if details.get("evtx_record_offset") is not None else {}),
@@ -456,8 +448,8 @@ def logon_session_event_ref(details: Mapping[str, object]) -> dict[str, object]:
 
 def logon_session_duration_seconds(start: Mapping[str, object], end: Mapping[str, object]) -> int | None:
     """Whole seconds between comparable instants or wall clocks of the same log."""
-    local = _wall_clock(start)
-    if local != _wall_clock(end) or (local and start.get("source_path") != end.get("source_path")):
+    local = start.get("timestamp_status") == ZONE_UNRECORDED
+    if local != (end.get("timestamp_status") == ZONE_UNRECORDED) or (local and start.get("source_path") != end.get("source_path")):
         return None
     start_ticks = start.get("timestamp_utc_ticks")
     end_ticks = end.get("timestamp_utc_ticks")

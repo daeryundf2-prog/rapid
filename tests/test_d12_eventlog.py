@@ -264,6 +264,23 @@ class UtcInstantOrderingTests(unittest.TestCase):
             self.assertEqual(session["duration_seconds"], seconds)
             self.assertEqual(session["events"][0]["timestamp_100ns"], f"2024-01-01T00:01:00.123456{digit}Z")
 
+    def test_export_without_a_zone_beside_one_with_it(self) -> None:
+        """EvtxECmd writes UTC without a zone: its rows repeat those of another export, and its times stay comparable."""
+        head = "EventID,RecordID,Computer,Channel,TargetLogonId,TargetUserName,TimeCreated\n"
+
+        def rows(first: str, last: str) -> str:
+            return f"{head}4624,1,PC,Security,0x12,sample,{first}\n4634,2,PC,Security,0x12,sample,{last}\n"
+
+        utc = rows("2024-01-01T00:01:00Z", "2024-01-01T00:02:00Z")
+        plain = rows("2024-01-01 00:01:00", "2024-01-01 00:02:00")
+        half = rows("2024-01-01T00:01:00Z", "2024-01-01T00:02:00")
+        for files in ((utc, plain), (half,)):
+            with tempfile.TemporaryDirectory() as tmp:
+                for number, text in enumerate(files):
+                    Path(tmp, f"events-{number}.csv").write_text(text, encoding="utf-8")
+                [session] = details_of(collect(Path(tmp)), "eventlog-logon-session")
+            self.assertEqual((session["event_ids"], session["duration_seconds"]), (["4624", "4634"], 60))
+
     def test_wall_clock_and_absolute_session_times(self) -> None:
         head = "EventID,RecordID,Channel,TargetLogonId,TargetUserName,TimeCreated,수준\n"
         for start, end, seconds in (

@@ -13,6 +13,7 @@
 - Event and SRUM exports join valid date and clock columns and keep clocks without a recorded zone local on the timeline.
 - Search rows borrowing the last visit time share the unique matching visit on the timeline and retain their row references.
 - Web logs include httpd directories, access_log, error_log, numeric rotations and gzip files. Partial reads are reported with the original file hash.
+- Event exports that repeat a log without a time zone no longer double its sessions or lose their length, SIDs in `%{...}` or with a name behind them are read, and a time with a space before its offset is valid ISO text.
 
 ## 0.2.2
 

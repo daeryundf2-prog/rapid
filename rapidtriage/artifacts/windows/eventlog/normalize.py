@@ -75,7 +75,7 @@ def details_from_mapping(
         if ticks is None:
             stamp, status = joined[1:] if joined else read_time(created)
         else:
-            stamp = created.strip().replace(" ", "T", 1)
+            stamp = created.strip().replace(" ", "T", 1).replace(" ", "")
             status = ZONE_UNRECORDED if basis == "iso-no-offset-assumed-utc" else ""
     message = str(lowered.get("message") or "") if localized else ""
     details = normalize_event_details(

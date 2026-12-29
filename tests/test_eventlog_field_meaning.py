@@ -162,6 +162,8 @@ class EventFieldMeaningTests(unittest.TestCase):
         self.assertEqual(exported(**fields, 시간="26:00:00")["timestamp_status"], "date-only")
         row = exported(**fields, 시간="14:30:00.1234567+09:00")
         self.assertEqual(row["timestamp_100ns"], "2024-01-01T05:30:00.1234567Z")
+        row = exported(**{"이벤트 ID": "4624", "날짜": "2024-01-01 14:30:00 +09:00"})
+        self.assertEqual(row["timestamp"], "2024-01-01T14:30:00+09:00")
 
     def test_missing_sids_are_not_account_identifiers(self) -> None:
         event = {"EventID": 4624, "Channel": "Security", "TargetUserName": "sample"}
@@ -170,6 +172,8 @@ class EventFieldMeaningTests(unittest.TestCase):
             self.assertEqual(exported(**event, UserSid=missing)["user_sid"], "")
             self.assertEqual(exported(**event, TargetUserSid=missing, TargetSid=valid)["user_sid"], valid)
             self.assertEqual(exported(**event, TargetUserSid=valid, UserSid=missing)["user_sid"], valid)
+        for written in (f"%{{{valid}}}", f"{valid} (LAB\\sample)"):
+            self.assertEqual(exported(**event, TargetUserSid=written)["user_sid"], valid)
 
     def test_exported_logon_and_logoff_are_one_session_of_the_target_account(self) -> None:
         subject = {"SubjectUserName": "PC1$", "SubjectUserSid": "S-1-5-18"}

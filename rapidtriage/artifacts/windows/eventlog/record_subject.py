@@ -34,10 +34,9 @@ def event_user_sid(pick: Callable[..., str], user_name: str, name_source: str, h
 
 
 def _account_sid(value: str) -> str:
-    sid = value.strip()
-    if sid.upper() == NULL_SID or not re.fullmatch(r"S-1-(?:[0-9]+|0x[0-9a-f]+)(?:-[0-9]+)+", sid, re.IGNORECASE):
-        return ""
-    return sid
+    # WHY: export format: the cell is the bare SID, "%{S-1-...}" as the record stores it, or the SID with its name in brackets.
+    match = re.fullmatch(r"\s*(?:%?\{)?(S-1-(?:[0-9]+|0x[0-9a-f]+)(?:-[0-9]+)+)\}?(?:\s*\(.*\))?\s*", value, re.IGNORECASE)
+    return "" if match is None or match[1].upper() == NULL_SID else match[1]
 
 
 def _first_sid(pick: Callable[..., str], names: tuple[str, ...]) -> str:
