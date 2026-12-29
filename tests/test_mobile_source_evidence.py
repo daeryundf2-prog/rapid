@@ -73,6 +73,11 @@ class MobileSourceTests(unittest.TestCase):
                 row = mobile(service + "/messages.json", {"id": 1, "sender": "a", "text": "hi", **fields})[0]
                 self.assertEqual(row.details["service"], service)
 
+    def test_photo(self):
+        row = mobile("Telegram/result.json", {"type": "personal_chat", "messages": [
+            {"type": "message", "from": "a", "text": "", "photo": "photos/a.jpg", "thumbnail": "thumb.jpg"}]})[0]
+        self.assertEqual(row.details["media_reference"], "photos/a.jpg")
+
     def test_entities(self):
         message = {"id": 1, "type": "message", "from": "a", "from_id": "user", "date_unixtime": "1700000000",
                    "text": ["Call ", {"type": "bold", "text": "now"}]}

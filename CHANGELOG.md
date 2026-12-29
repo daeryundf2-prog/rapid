@@ -3612,6 +3612,7 @@
 - Group and cite message authors by service and sender ID when available.
 - Prefer explicit call and contact filenames over conflicting parent folders.
 - Identify message services from declared application and source metadata before participant addresses.
+- Prefer the original photo path to its thumbnail in message exports.
 
 ### Added
 

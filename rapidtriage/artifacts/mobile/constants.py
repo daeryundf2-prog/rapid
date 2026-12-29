@@ -436,6 +436,7 @@ MEDIA_REFERENCE_KEYS = (
     "media",
     "mediafilename",
     "mediaurl",
+    "photo",
     "thumbnail",
 )
 
