@@ -9,8 +9,7 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._shared import normalize_key, parse_hex_bytes
-from ..._walk import iter_evidence_paths
-from ..common import build_forensic_review
+from ..common import build_forensic_review, registry_export_paths
 from ..registry.values import filetime_to_iso_ticks
 from ..registry_depth import decode_export_bytes
 from ..row_values import first_value
@@ -33,7 +32,6 @@ from .constants import (
     EXECUTION_NATIVE_CAPABILITIES,
     PARSER_VERSION,
     PROVIDER_NAME,
-    REGISTRY_EXPORT_EXT,
 )
 from .review import (
     execution_analyst_review_profile,
@@ -72,7 +70,7 @@ from .values import (
 
 
 def collect_execution_reg_exports(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, f"*{REGISTRY_EXPORT_EXT}"), key=lambda item: str(item).lower()):
+    for path in registry_export_paths(root):
         try:
             raw = path.read_bytes()
         except OSError:

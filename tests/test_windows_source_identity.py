@@ -1,0 +1,159 @@
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+
+from rapidtriage.artifacts.windows.execution.registry_export import (
+    collect_execution_reg_exports,
+)
+from rapidtriage.artifacts.windows.filesystem.recycle_bin import (
+    collect_recycle_bin_artifacts,
+)
+from rapidtriage.artifacts.windows.prefetch.provider import WindowsPrefetchProvider
+from rapidtriage.artifacts.windows.recent_files.provider import (
+    WindowsRecentFilesProvider,
+)
+from rapidtriage.artifacts.windows.registry.provider import WindowsRegistryProvider
+from tests.test_parser_quality_prefetch_lnk import (
+    TARGET_TIMES,
+    build_destlist_v3,
+    build_lnk,
+    build_scca,
+    link_info_local,
+    link_info_network,
+)
+from tests.test_srum_usage_rows import (
+    NETWORK_USAGE,
+    USAGE_COLUMNS,
+    collect,
+    id_map,
+    row_of,
+)
+from tests.windows_artifact_fixtures import build_minimal_ole_jumplist_streams
+
+
+def shortcut(suffix, base="C:\\Docs\\"):
+    block = (
+        link_info_network(base, suffix)
+        if base.startswith("\\\\")
+        else link_info_local(1, "", base, suffix)
+    )
+    return build_lnk(block, **TARGET_TIMES)
+
+
+def automatic(link, path):
+    entry = dict(
+        number=1,
+        host=b"PC",
+        path=path,
+        modified=TARGET_TIMES["modified"],
+        pin=-1,
+        access_count=1,
+    )
+    return build_minimal_ole_jumplist_streams(
+        [("DestList", build_destlist_v3([entry])), ("1", link)]
+    )
+
+
+def usage(*mapping):
+    columns = USAGE_COLUMNS + [("BytesSent", 15, 8), ("BytesRecvd", 15, 8)]
+    _, rows = collect(
+        [
+            id_map(*mapping),
+            (NETWORK_USAGE, columns, [row_of("<idiiqq", 1, 45292.75, 7, 9, 100, 50)]),
+        ]
+    )
+    return next(row for row in rows if row["table_name"] == NETWORK_USAGE)
+
+
+class SourceIdentityTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.recent = (
+            self.root / "Users/operator/AppData/Roaming/Microsoft/Windows/Recent"
+        )
+        self.profile = (
+            self.root / "Users/operator/AppData/Local/Google/Chrome/User Data/Default"
+        )
+
+    def recent_rows(self, kind):
+        return [
+            r.details
+            for r in WindowsRecentFilesProvider().collect(self.root)
+            if r.artifact_type == kind
+        ]
+
+    def test_registry_extensions(self):
+        data = r"""Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\Software\Microsoft\Internet Explorer\TypedURLs]
+"url1"="https://a.test"
+
+[HKEY_CURRENT_USER\Software\Microsoft\Internet Explorer\TypedURLsTime]
+"url1"=hex:00,c0,89,76,45,3c,da,01
+
+[HKEY_LOCAL_MACHINE\AMCACHE\Root\InventoryApplicationFile\file]
+"LowerCaseLongPath"="C:\\tool.exe"
+"""
+        for name in ("first.reg", "second.REG", "third.Reg"):
+            (self.root / name).write_text(data, encoding="utf-16")
+        self.assertEqual(
+            sum(
+                r.artifact_type == "registry-key"
+                for r in WindowsRegistryProvider().collect(self.root)
+            ),
+            9,
+        )
+        self.assertEqual(
+            sum(
+                r.artifact_type == "amcache-entry"
+                for r in collect_execution_reg_exports(self.root)
+            ),
+            3,
+        )
+
+    def recycle(
+        self,
+        raw,
+        ticks=133485408000000001,
+        ext="txt",
+        body="txt",
+        subdir="S-1-5-21-1-2-3-1001",
+    ):
+        folder = self.root / "$Recycle.Bin" / subdir
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"$I000009.{ext}").write_bytes(
+            struct.pack("<QQQI", 2, 4, ticks, len(raw) // 2) + raw
+        )
+        (folder / f"$R000009.{body}").write_bytes(b"data")
+        return next(
+            r.details
+            for r in collect_recycle_bin_artifacts(self.root)
+            if "original_path" in r.details
+        )
+
+    def prefetch(self, name, paths, first_length=None):
+        folder = self.root / "Windows/Prefetch"
+        folder.mkdir(parents=True)
+        data = bytearray(
+            build_scca(
+                executable=name,
+                paths=paths,
+                run_times=list(TARGET_TIMES.values())[:2],
+                run_count_c8=2,
+            )
+        )
+        struct.pack_into(
+            "<I",
+            data,
+            0x128 + 16,
+            first_length or len(paths[0].encode("utf-16le")) // 2,
+        )
+        (folder / "TOOL.EXE-6D6290C5.PF").write_bytes(data)
+        return next(
+            r.details
+            for r in WindowsPrefetchProvider().collect(self.root)
+            if r.artifact_type == "prefetch-file"
+        )
