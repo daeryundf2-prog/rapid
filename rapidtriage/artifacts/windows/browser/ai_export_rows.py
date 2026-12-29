@@ -15,7 +15,7 @@ from ....core.files.recorded_times import FileTime
 from ..._json_prefix import CUT_MARK, json_until_break
 from ..._shared import JSON_READ_ERRORS, normalize_key, stable_json_sha256
 from ..common import isoformat_from_timestamp
-from .ai_storage import role_to_direction, useful_conversation_text
+from .ai_storage import role_to_direction
 from .constants import MAX_AI_CONVERSATION_ROWS
 from .urls import detect_ai_service
 
@@ -240,7 +240,7 @@ def ai_export_prompt_answer_rows(
         ("user", "question", question, question_key),
         ("assistant", "answer", answer, answer_key),
     ):
-        if not useful_conversation_text(text):
+        if not text:
             continue
         rows.append(
             build_ai_export_row(
@@ -267,7 +267,7 @@ def ai_export_message_row(
     if not role:
         return None
     text, text_key = first_ai_export_text_with_key(value, ("content", "text", "message", "body", "parts"))
-    if not useful_conversation_text(text):
+    if not text:
         return None
     return build_ai_export_row(
         **source_fields,
@@ -364,7 +364,7 @@ def first_ai_export_text_with_key(value: Mapping[str, object], keys: Sequence[st
         if key not in value:
             continue
         text = normalize_ai_export_text(value[key])
-        if useful_conversation_text(text):
+        if text:
             return text, key
     return "", ""
 
