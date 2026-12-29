@@ -66,3 +66,12 @@ class SearchEvidenceTests(unittest.TestCase):
         from rapidtriage.core.search_index.engine import sx_word
 
         self.assertEqual([sx_word(text, "Sim") for text in ("xSim ſim", "ſim", "가Sim", "Sim", "sIM")], [0, 0, 0, 1, 1])
+
+    def test_long_first_alternative_precedes_shorter_later_hit(self):
+        import re
+
+        from rapidtriage.core.search_index.regex_guard import GuardedRegex
+
+        text = "제출 " + "접수" + "가" * 480 + "반려 재심완료"
+        for pattern in (r"접수.{480}반려|재심완료", r"접수.*반려|재심완료"):
+            self.assertEqual(GuardedRegex(re.compile(pattern)).search(text), (3, 487))

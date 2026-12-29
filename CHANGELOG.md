@@ -3621,6 +3621,7 @@
 - Proximity snippets and attachment citations start at the pair that passed the distance check.
 - Mail attachment attribution compares normalized headings and returns the original file name.
 - Word filters and highlights share ASCII letter matching with Unicode word boundaries.
+- Guarded regular expressions widen uncertain windows before citing a later alternative as the first match.
 
 ### Added
 

@@ -560,7 +560,9 @@ class GuardedRegex:
         while True:
             began = time.monotonic()
             found = self._first(text, limit, size, deadline)
-            if found is not None or size >= limit or self.longest + self.read_ahead <= _overlap(size):
+            if size >= limit or self.longest + self.read_ahead <= _overlap(size):
+                return found
+            if found is not None and (found[0] == 0 or found[0] + self.longest + self.read_ahead <= size - _overlap(size)):
                 return found
             now = time.monotonic()
             growth = math.sqrt(max(0.0, deadline - now) / max(now - began, 1e-6))
