@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ..audit import compute_sha256
@@ -201,23 +201,46 @@ def build_e01_intake_profile(
     return profile
 
 
-def image_part_signature(path: Path, source_state: str) -> dict[str, object]:
-    """Bind extraction to the run's evidence state or, outside a run, the part's actual bytes."""
-    stat = path.stat()
-    identity = {"evidence_state": source_state} if source_state else {"sha256": compute_sha256(path)}
-    return {"path": str(path), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns, **identity}
+SIGNED_BYTES_MAX = 32 << 30
+"""Hashed to tell a replaced image: about five minutes from a USB disk, and as much as :mod:`..evidence_state` reads."""
+
+
+def image_part_signatures(paths: Sequence[Path], source_state: str) -> list[dict[str, object]]:
+    """Bind extraction to the run's evidence state or, where there is none, to the bytes of every part.
+
+    A larger image, or a part with an unreadable place, is bound to the time of its last change."""
+    rows: list[dict[str, object]] = []
+    stats = []
+    for path in paths:
+        try:
+            stats.append(path.stat())
+        except OSError:
+            stats.append(None)
+    hashed = not source_state and sum(stat.st_size for stat in stats if stat) <= SIGNED_BYTES_MAX
+    for path, stat in zip(paths, stats, strict=True):
+        if stat is None:
+            rows.append({"path": str(path), "missing": True})
+            continue
+        row: dict[str, object] = {"path": str(path), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+        digest = _part_sha256(path) if hashed else ""
+        row |= {"evidence_state": source_state} if source_state else {"sha256": digest} if digest else {"ctime_ns": stat.st_ctime_ns}
+        rows.append(row)
+    return rows
+
+
+def _part_sha256(path: Path) -> str:
+    try:
+        return compute_sha256(path)
+    except OSError:
+        # WHY: evidence: one bad sector of the drive that holds the image must not keep the rest of it from being extracted.
+        return ""
 
 
 def e01_source_signature(path: Path, source_state: str = "") -> dict[str, object]:
     """Bind a checkpoint to every discovered source segment, not just the selected file, and to the state of the evidence
     (:mod:`..evidence_state`) when a run names it."""
     segments = discover_e01_segments(path)
-    rows: list[dict[str, object]] = []
-    for segment in segments:
-        try:
-            rows.append(image_part_signature(segment, source_state))
-        except FileNotFoundError:
-            rows.append({"path": str(segment), "missing": True})
+    rows = image_part_signatures(segments, source_state)
     if ewf_image_parts(segments, max_sections=QUICK_LOOK_SECTIONS).problem:
         # WHY: versions without this mark could put evidence bytes of an incomplete set in the wrong place; their copies are not reused.
         rows[0]["incomplete_set"] = True

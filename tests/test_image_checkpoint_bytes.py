@@ -40,6 +40,62 @@ class CheckpointTests(unittest.TestCase):
         manifest["truncated"] = True
         self.assertFalse(recovered_tree_matches(checkpoint, root))
 
+    def test_a_part_that_cannot_be_read_is_signed_by_its_change_time(self):
+        from unittest.mock import patch
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        part = root / "disk.001"
+        part.write_bytes(b"image")
+        with patch("rapidtriage.core.e01.segments.compute_sha256", side_effect=OSError(5, "Input/output error")):
+            signature = raw_image_source_signature([part])
+            self.assertEqual(signature, raw_image_source_signature([part]))
+        self.assertEqual(signature["parts"][0]["ctime_ns"], part.stat().st_ctime_ns)
+
+    def test_an_image_too_large_to_hash_is_signed_without_reading_it(self):
+        from unittest.mock import patch
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        part = root / "disk.001"
+        part.write_bytes(b"image")
+        with patch("rapidtriage.core.e01.segments.SIGNED_BYTES_MAX", 4), \
+                patch("rapidtriage.core.e01.segments.compute_sha256", side_effect=AssertionError("read")):
+            self.assertIn("ctime_ns", raw_image_source_signature([part])["parts"][0])
+            self.assertIn("ctime_ns", e01_source_signature(part)["segments"][0])
+
+    def test_a_blocked_copy_does_not_force_a_new_extraction(self):
+        from unittest.mock import patch
+
+        from rapidtriage.core.audit import compute_sha256
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name in ("blocked.exe", "copy.txt"):
+            (root / name).write_bytes(b"bytes")
+
+        def read(path):
+            if path.name == "blocked.exe":
+                raise PermissionError(13, "virus")
+            return compute_sha256(path)
+
+        for limits in ({}, {"max_files": 1}):
+            with self.subTest(limits), patch("rapidtriage.core.e01.recovered_root.compute_sha256", read):
+                manifest = build_recovered_root_manifest(root, **limits)
+                checkpoint = {"recovered_inventory_fingerprint": recovered_inventory_fingerprint(manifest), "recovered_root_manifest": manifest}
+                self.assertFalse(checkpoint["recovered_inventory_fingerprint"]["covers_all_file_bytes"])
+                if not limits:
+                    self.assertTrue(recovered_tree_matches(checkpoint, root))
+                    (root / "copy.txt").write_bytes(b"other")
+                    self.assertFalse(recovered_tree_matches(checkpoint, root))
+
+    def test_a_built_in_extraction_does_not_read_its_copies_again(self):
+        from unittest.mock import patch
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name in ("a", "b"):
+            (root / name).write_bytes(b"bytes")
+        manifest = build_recovered_root_manifest(root, max_files=1)
+        with patch("rapidtriage.core.e01.recovered_root.compute_sha256", side_effect=AssertionError("read")):
+            self.assertFalse(recovered_inventory_fingerprint(manifest, whole_tree=False)["covers_all_file_bytes"])
+
     def test_display_limits_do_not_limit_byte_verification(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for name in ("a", "b"):

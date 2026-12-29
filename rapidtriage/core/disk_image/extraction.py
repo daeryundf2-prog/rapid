@@ -50,7 +50,7 @@ from ..e01.gap_stage import (
 from ..e01.native_extraction import native_start_sector
 from ..e01.partitions import selected_partition_bytes
 from ..e01.recovered_root import recovered_tree_matches
-from ..e01.segments import image_part_signature
+from ..e01.segments import image_part_signatures
 from ..e01.stage_folder import (
     claim_extraction_folder,
     earlier_output,
@@ -243,7 +243,7 @@ class DiskImageExtractionResult:
 
 
 def raw_image_source_signature(image_paths: Sequence[Path], source_state: str = "") -> dict[str, object]:
-    parts = [image_part_signature(path, source_state) for path in image_paths]
+    parts = image_part_signatures(image_paths, source_state)
     checked = raw_image_parts(image_paths)
     if checked.problem or checked.doubt:
         # WHY: versions without this mark joined what was left of an incomplete set of evidence parts; their copies are not reused.
@@ -566,7 +566,7 @@ def extract_raw_image_to_directory(
                 },
                 "partition_table": native.partition_table,
                 "recovered_root_manifest": native.recovered_manifest,
-                "recovered_inventory_fingerprint": recovered_inventory_fingerprint(native.recovered_manifest),
+                "recovered_inventory_fingerprint": recovered_inventory_fingerprint(native.recovered_manifest, whole_tree=False),
                 "command_history": [native.history],
                 # WHY: evidence copies of an earlier Sleuth Kit run stay in the folder, so its tool stays unknown.
                 **({EARLIER_OUTPUT_PENDING: attempted} if attempted == TOOL_UNKNOWN else {}),

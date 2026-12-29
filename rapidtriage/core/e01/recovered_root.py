@@ -17,8 +17,11 @@ from ..read_ahead import read_ahead
 from .contract import DIRECT_IMAGE_HASH_LIMIT_BYTES
 
 
-def recovered_inventory_fingerprint(manifest: Mapping[str, object]) -> dict[str, object]:
-    """Fingerprint the current recovered-file inventory for checkpoint binding."""
+def recovered_inventory_fingerprint(manifest: Mapping[str, object], *, whole_tree: bool = True) -> dict[str, object]:
+    """Fingerprint the current recovered-file inventory for checkpoint binding.
+
+    ``whole_tree``: read the files past the limits of ``manifest`` too. Only a Sleuth Kit result is ever reused, so the built-in
+    readers do not read their copies once more for it."""
     files = manifest.get("files") if isinstance(manifest.get("files"), list) else []
     rows = []
     for entry in files:
@@ -32,28 +35,8 @@ def recovered_inventory_fingerprint(manifest: Mapping[str, object]) -> dict[str,
                 "hash_status": str(entry.get("hash_status") or ""),
             }
         )
-    if (manifest.get("truncated") or manifest.get("skipped_large_file_count")) and manifest.get("root"):
-        root = Path(str(manifest["root"]))
-        known = {row["relative_path"]: row["sha256"] for row in rows if row["sha256"]}
-        digest = hashlib.sha256()
-        count = 0
-        failures: list[OSError] = []
-        for path in _files_in_fixed_order(root, failures):
-            relative = str(path.relative_to(root))
-            try:
-                value = known.get(relative) or compute_sha256(path)
-            except OSError as exc:
-                failures.append(exc)
-                continue
-            digest.update(json.dumps([relative, value]).encode())
-            count += 1
-        return {
-            "profile_version": "recovered-inventory-fingerprint-v2",
-            "file_count": count + len(failures),
-            "unhashed_file_count": len(failures),
-            "covers_all_file_bytes": bool(count) and not failures,
-            "fingerprint_sha256": digest.hexdigest(),
-        }
+    if whole_tree and (manifest.get("truncated") or manifest.get("skipped_large_file_count")) and manifest.get("root"):
+        return _whole_tree_fingerprint(Path(str(manifest["root"])), {str(row["relative_path"]): str(row["sha256"]) for row in rows if row["sha256"]})
     canonical = json.dumps(sorted(rows, key=lambda row: row["relative_path"]), sort_keys=True)
     unhashed = sum(1 for row in rows if not row["sha256"])
     return {
@@ -65,16 +48,48 @@ def recovered_inventory_fingerprint(manifest: Mapping[str, object]) -> dict[str,
     }
 
 
+def _whole_tree_fingerprint(root: Path, known: Mapping[str, str]) -> dict[str, object]:
+    """Digest of every file below ``root``, also those past the limits of the manifest; ``known`` are the digests it has."""
+
+    def digest_of(path: Path) -> str:
+        try:
+            return known.get(str(path.relative_to(root))) or compute_sha256(path)
+        except OSError:
+            return ""
+
+    digest = hashlib.sha256()
+    count = unread = 0
+    failures: list[OSError] = []
+    for path, value in read_ahead(_files_in_fixed_order(root, failures), digest_of):
+        digest.update(json.dumps([str(path.relative_to(root)), value]).encode())
+        count += 1
+        unread += not value
+    return {
+        "profile_version": "recovered-inventory-fingerprint-v2",
+        "file_count": count,
+        "unhashed_file_count": unread,
+        "covers_all_file_bytes": bool(count) and not unread and not failures,
+        "fingerprint_sha256": digest.hexdigest(),
+    }
+
+
 def recovered_tree_matches(checkpoint: Mapping[str, object], root: Path) -> bool:
+    """Whether ``root`` still holds what the extraction recorded.
+
+    WHY: evidence: a file that a virus scanner blocks cannot be read at either time; it says nothing against the other copies."""
     expected = checkpoint.get("recovered_inventory_fingerprint")
-    if not isinstance(expected, Mapping) or not expected.get("covers_all_file_bytes") or not root.is_dir():
-        return False
     saved = checkpoint.get("recovered_root_manifest")
-    if expected.get("profile_version") == "recovered-inventory-fingerprint-v1" and isinstance(saved, Mapping):
-        if saved.get("truncated") or saved.get("skipped_large_file_count") or saved.get("error_count"):
-            return False
-    current = recovered_inventory_fingerprint(build_recovered_root_manifest(root, use_catalog=False))
-    return current["covers_all_file_bytes"] is True and current == expected
+    if not isinstance(expected, Mapping) or not isinstance(saved, Mapping) or not root.is_dir() or not any(root.iterdir()):
+        return False
+    if expected.get("profile_version") == "recovered-inventory-fingerprint-v1" and (
+        saved.get("truncated") or saved.get("skipped_large_file_count")
+    ):
+        return False
+    manifest = build_recovered_root_manifest(root)
+    current = recovered_inventory_fingerprint(manifest)
+    return all(current[key] == expected.get(key) for key in ("profile_version", "file_count", "fingerprint_sha256")) and int(
+        str(manifest["error_count"])
+    ) == int(str(saved.get("error_count") or 0))
 
 
 def _files_in_fixed_order(root: Path, failures: list[OSError]) -> Iterator[Path]:
@@ -116,11 +131,10 @@ def build_recovered_root_manifest(
     root: Path,
     *,
     max_files: int = 5000,
-    use_catalog: bool = True,
     max_hash_bytes: int = DIRECT_IMAGE_HASH_LIMIT_BYTES,
 ) -> dict[str, object]:
     entries: list[dict[str, object]] = []
-    cataloged = _catalog_digests(root) if use_catalog and lazy_requested() else {}
+    cataloged = _catalog_digests(root) if lazy_requested() else {}
     total_size = 0
     counts: Counter[str] = Counter()
 
