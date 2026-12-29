@@ -53,3 +53,17 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(
             (profile["parsed_row_count"], profile["unparsed_line_count"]), (0, 1)
         )
+
+    def test_path_decoding(self):
+        names = ["a+b.php", "a b.php", "a%20b.php", "a?b.php"]
+        log = "\n".join(
+            self.apache.replace("/b", "/" + target + "?q=x+y").replace(
+                "192.0.2.2", f"192.0.2.{i}"
+            )
+            for i, target in enumerate(
+                ("a+b.php", "a%20b.php", "a%2520b.php", "a%3Fb.php"), 2
+            )
+        )
+        hits = self.matches(log, names)
+        for i, name in enumerate(names, 2):
+            self.assertEqual(hits[name]["source_ips"], [f"192.0.2.{i}"])

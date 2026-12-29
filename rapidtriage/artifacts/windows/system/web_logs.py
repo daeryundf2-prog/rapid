@@ -7,7 +7,7 @@ import hashlib
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
-from urllib.parse import unquote_plus
+from urllib.parse import unquote, unquote_plus
 
 from ....core.audit import compute_sha256
 from ....core.evidence_json import evidence_json
@@ -480,15 +480,14 @@ def web_request_basename_sources(uri_samples: Sequence[object]) -> dict[str, dic
     sources: dict[str, dict[str, str]] = {}
     for value in uri_samples:
         uri = str(value)
-        decoded_uri = decode_url_for_triage(uri)
-        for source, candidate_uri in (("raw", uri), ("decoded", decoded_uri)):
-            basename = Path(candidate_uri.split("?", 1)[0]).name.lower()
-            if basename and basename not in sources:
-                sources[basename] = {
-                    "source": source,
-                    "uri": uri[:500],
-                    "decoded_uri": decoded_uri[:500],
-                }
+        path, decoded_uri = request_target(uri)
+        basename = path.rsplit("/", 1)[-1].lower()
+        if basename and basename not in sources:
+            sources[basename] = {
+                "source": "raw" if decoded_uri == uri else "decoded",
+                "uri": uri[:500],
+                "decoded_uri": decoded_uri[:500],
+            }
     return sources
 
 
@@ -510,9 +509,16 @@ def web_log_source_ip(row: Mapping[str, str]) -> str:
     return row.get("c-ip") or row.get("remote") or row.get("remote_addr") or row.get("client_ip") or row.get("source_ip") or ""
 
 
+def request_target(uri: str) -> tuple[str, str]:
+    """The decoded path for file matching and the same path with its original query."""
+    raw, separator, query = uri.partition("?")
+    path = unquote(raw)
+    return path, path + separator + query
+
+
 def script_uri_name(uri: str) -> str:
     """Lower-case name of the server-side script a request asks for, or ``""``."""
-    name = decode_url_for_triage(uri).split("?", 1)[0].rsplit("/", 1)[-1].lower()
+    name = request_target(uri)[0].rsplit("/", 1)[-1].lower()
     return name if name[name.rfind(".") :] in WEB_SOURCE_SUFFIXES else ""
 
 

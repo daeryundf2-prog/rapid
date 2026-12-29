@@ -35,11 +35,10 @@ from .web_logs import (
     WEB_LOG_FOLDERS,
     WEB_SOURCE_SUFFIXES,
     build_web_server_log_record,
-    decode_url_for_triage,
     extract_query_keys,
     is_web_server_log,
     normalize_web_log_time,
-    script_uri_name,
+    request_target,
     web_log_source_ip,
     web_request_risk_flags,
 )
@@ -520,11 +519,11 @@ class WebRequestIndex:
         self.groups: dict[str, dict[str, _RequestGroup]] = {}
 
     def add(self, log_path: Path, log_sha256: str, row: Mapping[str, str], uri: str, log_format: str) -> None:
-        name = script_uri_name(uri)
+        path, decoded_uri = request_target(uri)
+        uri_path = path.lower()
+        name = uri_path.rsplit("/", 1)[-1]
         if name not in self.script_names:
             return
-        decoded_uri = decode_url_for_triage(uri)
-        uri_path = decoded_uri.split("?", 1)[0].lower()
         group = self.groups.setdefault(name, {}).setdefault(uri_path, _RequestGroup())
         time_profile = normalize_web_log_time(row)
         normalized_time = time_profile["iso8601"]
