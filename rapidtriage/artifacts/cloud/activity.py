@@ -176,7 +176,9 @@ def normalize_cloud_iaas_audit(row: Mapping[str, object], *, source_path: str, o
     principal = optional_text(
         nested_value(row, ("userIdentity", "arn"))
         or nested_value(row, ("userIdentity", "principalId"))
+        or (provider == "aws-cloudtrail" and (nested_value(row, ("userIdentity", "userName")) or scalar_text(row, ("userName",))))
         or nested_value(row, ("protoPayload", "authenticationInfo", "principalEmail"))
+        or nested_value(row, ("protoPayload", "authenticationInfo", "principalSubject"))
         or scalar_text(row, ("caller",))
         or azure_account(row)
         or scalar_text(row, ("principal", "user", "actor"))
@@ -187,6 +189,8 @@ def normalize_cloud_iaas_audit(row: Mapping[str, object], *, source_path: str, o
         or nested_value(row, ("protoPayload", "requestMetadata", "callerIp"))
         or nested_value(row, ("httpRequest", "clientIpAddress"))
     )
+    if not ip_address and provider == "azure-activity-log" and operation.casefold() == "sign-in activity":
+        ip_address = optional_text(nested_value(row, ("properties", "ipAddress")))
     resource_id = optional_text(
         scalar_text(row, ("resourceId", "resourceName", "resource", "objectId"))
         or nested_value(row, ("protoPayload", "resourceName"))

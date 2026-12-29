@@ -202,3 +202,41 @@ class CollectionTests(unittest.TestCase):
         self.export_csv(dict(outer, ClientIP="192.0.2.1", ObjectId="/other"))
         (row,) = self.collect()
         self.assertEqual((row["ip_address"], row["object_id"]), ("192.0.2.1", "/other"))
+
+    def test_audit_identity_fallbacks(self):
+        aws = dict(
+            self.aws,
+            userIdentity={"userName": "u"},
+            requestParameters={"userName": "target"},
+        )
+        proto = dict(
+            self.gcp["protoPayload"],
+            authenticationInfo={"principalSubject": "user:u@example.test"},
+        )
+        self.put("a.json", json.dumps([aws, dict(self.gcp, protoPayload=proto)]))
+        self.export_csv(
+            {
+                "Event source": "s3.amazonaws.com",
+                "Event name": "GetObject",
+                "Event time": self.stamp,
+                "Source IP address": self.ip,
+                "User name": "u",
+                "AWS region": "us-east-1",
+            }
+        )
+        self.assertCountEqual(
+            [r["actor"] for r in self.collect()], ["u", "u", "user:u@example.test"]
+        )
+
+    def test_sign_in_address(self):
+        row = {
+            "operationName": "Sign-in activity",
+            "time": self.stamp,
+            "resourceId": "/t",
+            "properties": {"userPrincipalName": "u@example.test", "ipAddress": self.ip},
+        }
+        self.put(
+            "a.json",
+            json.dumps({"Records": [row, dict(row, operationName="Example.Write")]}),
+        )
+        self.assertEqual([r["ip_address"] for r in self.collect()], [self.ip, ""])

@@ -3610,6 +3610,7 @@
 - Cite the selected Safari visit or item and read SQLite columns regardless of ASCII case.
 - Read Safari quarantine downloads independently and keep file and origin URLs distinct.
 - Fill missing unified audit fields from AuditData while retaining outer values.
+- Retain cloud audit principal names, subject identifiers and sign-in addresses.
 
 ### Added
 
