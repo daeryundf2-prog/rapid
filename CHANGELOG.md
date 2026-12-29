@@ -3615,6 +3615,7 @@
 - Resuming extraction sets aside folders containing copies absent from their manifests.
 - ZIP carving consults the central directory for long member lists and streamed stored documents.
 - WAV carving follows padded chunks to the format record throughout the bounded window.
+- PNG carving skips embedded images inside chunks when locating the outer IEND.
 
 ### Added
 

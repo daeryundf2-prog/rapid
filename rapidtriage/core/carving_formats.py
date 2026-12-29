@@ -117,6 +117,26 @@ def walk_jpeg(window: bytes) -> Boundary:
     return (end + 2 if end >= 0 else len(window)), STATUS_BOUNDED_NO_FOOTER, "signature-footer"
 
 
+def walk_png(window: bytes) -> Boundary:
+    """Follow the outer chunk stream, including each four-byte CRC."""
+    position = 8
+    while position + 12 <= len(window):
+        size, kind = struct.unpack_from(">I4s", window, position)
+        end = position + 12 + size
+        if end > len(window) or not kind.isalpha():
+            break
+        if kind == b"IEND" and size == 0 and window[end - 4:end] == b"\xaeB\x60\x82":
+            return end, STATUS_FOOTER_VALIDATED, "png-chunks"
+        position = end
+    header_end = 16 + int.from_bytes(window[8:12], "big")
+    if zlib.crc32(window[12:header_end]) != int.from_bytes(window[header_end:header_end + 4], "big"):
+        # WHY: evidence with a damaged IHDR length can still carry a footer signature, but no reliable chunk layout.
+        footer = window.find(b"IEND\xaeB\x60\x82", 16, header_end + 4)
+        if footer >= 0:
+            return footer + 8, STATUS_FOOTER_VALIDATED, "signature-footer"
+    return len(window), STATUS_BOUNDED_NO_FOOTER, "png-chunks"
+
+
 def _gif_sub_blocks(window: bytes, position: int) -> int | None:
     """Offset after the block terminator, ``None`` past the window."""
     while position < len(window):
