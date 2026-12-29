@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ntpath
 import re
 from collections.abc import Iterator, Mapping
 
@@ -27,6 +28,7 @@ from .eventlog import target_user
 ADMIN_GROUP_SIDS = frozenset({"S-1-5-32-544"})
 ADMIN_GROUP_NAMES = frozenset({"administrators", "관리자", "domain admins", "enterprise admins"})
 TASK = select(types={"task-scheduler-task"})
+_PROFILE_DESKTOP = re.compile(r"(?:^|\\)(?:users|documents and settings)\\[^\\]+\\desktop\\")
 _MINUTE_REPETITION = re.compile(r"PT(\d+)M\b", re.IGNORECASE)
 # WHY: format of a task command line: an argument is a quoted string or a run without blanks or rundll32's entry-point comma.
 _ARGUMENT = re.compile(r'"[^"]*"|[^\s,"]+')
@@ -87,19 +89,22 @@ class TaskSuspicious(Rule):
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         uri = row.text("task_uri")
-        commands = _task_commands(row)
-        command = commands[0] if commands else ""
+        actions = _task_actions(row)
+        command = actions[0][0] if actions else ""
         reasons: list[str] = []
-        for candidate in commands:
-            found = suspicious_command(candidate, PERSISTENCE_MARKERS)
-            if _builtin_task(uri, candidate) and "http" not in candidate.lower() and _system_arguments(candidate):
+        for candidate, directory in actions:
+            markers = PERSISTENCE_MARKERS
+            if _PROFILE_DESKTOP.search(split_windows_path(candidate)[1]):
+                markers = (*markers, "\\desktop\\")
+            found = suspicious_command(candidate, markers)
+            if _builtin_task(uri, candidate) and "http" not in candidate.lower() and _system_arguments(candidate, directory):
                 # WHY: evidence of stock Windows 10/11 tasks (Autochk\Proxy, StartupAppTask): System32 rundll32 loading a
                 # DLL by bare name; a DLL in ProgramData, a user folder or a UNC share keeps the LOLBin reason.
                 found = [reason for reason in found if not reason.startswith("LOLBin")]
             if found:
                 command, reasons = candidate, found
                 break
-        builtin = all(_builtin_task(uri, candidate) for candidate in commands or [""])
+        builtin = all(_builtin_task(uri, candidate) for candidate, _ in actions or [("", "")])
         hidden = row.flag("hidden") is True
         minutes = [int(value) for value in _MINUTE_REPETITION.findall(_repetition_text(row.get("trigger_details", "trigger_types")))]
         minute_trigger = any(value <= int(self.param("max_repeat_minutes", 5)) for value in minutes)
@@ -119,21 +124,20 @@ class TaskSuspicious(Rule):
         return RuleResult(evidence(task=row.text("task_uri"), command=command, conditions=conditions))
 
 
-def _task_commands(row: RowView) -> list[str]:
-    """Command line of every action of a task (an action appended to a benign task is judged too); the summary
-    fields when the row lists no actions."""
-    commands = [
-        " ".join(part for part in (str(action.get("command") or ""), str(action.get("arguments") or "")) if part)
-        for action in as_list(row.get("actions"))
-        if isinstance(action, Mapping)
-    ]
-    commands = [command for command in commands if command]
-    if commands:
-        return commands
+def _task_actions(row: RowView) -> list[tuple[str, str]]:
+    """Command line and working directory of each action, falling back to the task summary."""
+    actions = []
+    for action in as_list(row.get("actions")):
+        if isinstance(action, Mapping):
+            command = " ".join(str(action[key]) for key in ("command", "arguments") if action.get(key))
+            if command:
+                actions.append((command, str(action.get("working_directory") or "")))
+    if actions:
+        return actions
     command = " ".join(
         part for part in (row.text("command", "executable_name"), row.text("arguments")) if part
     ) or row.text("command_line", "action_preview")
-    return [command] if command else []
+    return [(command, row.text("working_directory"))] if command else []
 
 
 def _repetition_text(value: object) -> str:
@@ -154,10 +158,16 @@ def _builtin_task(uri: str, command: str) -> bool:
     return not command or under_system_dir(command)
 
 
-def _system_arguments(command: str) -> bool:
-    """Every path among the program's arguments is under Windows / Program Files (a bare ``acproxy.dll`` is loaded from there)."""
-    arguments = [token.strip('"') for token in _ARGUMENT.findall(command)][1:]
-    return all(under_system_dir(token) for token in arguments if "\\" in token or "/" in token[1:])
+def _system_arguments(command: str, directory: str) -> bool:
+    """Only a system working directory can justify treating a bare filename as a system file."""
+    for argument in _ARGUMENT.findall(command)[1:]:
+        token = argument.strip('"')
+        if "\\" in token or "/" in token[1:]:
+            if not under_system_dir(ntpath.normpath(token)):
+                return False
+        elif directory and not token.startswith(("/", "-")) and not under_system_dir(ntpath.normpath(directory)):
+            return False
+    return True
 
 
 def _task_key(value: str) -> str:
