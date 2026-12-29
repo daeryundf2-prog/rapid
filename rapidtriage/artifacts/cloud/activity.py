@@ -100,7 +100,7 @@ def normalize_account(payload: Mapping[str, object], *, source_path: str) -> dic
 
 
 def normalize_cloud_audit(row: Mapping[str, object], *, source_path: str, order: DayMonthOrder | None = None) -> dict[str, object]:
-    operation = scalar_text(row, ("operation", "activity", "eventName", "action", "Operation", "operations"))
+    operation = scalar_text(row, ("operation", "activity", "eventName", "action", "operations", "activityDisplayName"))
     service = service_from_path(
         source_path,
         default="microsoft-365-audit" if "microsoft" in source_path.lower() or "m365" in source_path.lower() else "cloud-audit",
@@ -116,7 +116,7 @@ def normalize_cloud_audit(row: Mapping[str, object], *, source_path: str, order:
         "event_type": "audit",
         # WHY: the unified audit schema documents CreationTime as UTC and writes the timestamp without an offset.
         **cloud_time_fields(
-            first_value(row, ("creationTime", "createdDateTime", "time", "timestamp", "date", "creationDate")),
+            first_value(row, ("creationTime", "createdDateTime", "time", "timestamp", "date", "creationDate", "activityDateTime")),
             order,
             utc_by_format=unified_audit or bool(named_audit and audit_time and not first_value(row, ("createdDateTime", "time", "timestamp", "date"))),
         ),
@@ -124,7 +124,7 @@ def normalize_cloud_audit(row: Mapping[str, object], *, source_path: str, order:
         # WHY: format: the unified audit schema also has an "Actor" list of coded identities beside UserId.
         "actor": scalar_text(row, ("actor", "userId", "user", "userPrincipalName", "Actor", "userIds"))
         or normalize_cloud_actor(first_value(row, ("actor", "user", "initiatedBy"))),
-        "ip_address": scalar_text(row, ("ipAddress", "clientIP", "clientIp", "ClientIP")),
+        "ip_address": scalar_text(row, ("ipAddress", "clientIP")) or optional_text(nested_value(row, ("initiatedBy", "user", "ipAddress"))),
         "user_agent": scalar_text(row, ("userAgent", "UserAgent")),
         "object_id": scalar_text(row, ("objectId", "itemName", "target", "resource")),
         "risk_flags": cloud_audit_risk_flags(operation, row),

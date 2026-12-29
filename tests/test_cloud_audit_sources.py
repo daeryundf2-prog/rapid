@@ -170,3 +170,19 @@ class CollectionTests(unittest.TestCase):
             (report,) = self.collect()
         self.assertIn("a.json", report["reason_ko"])
         self.assertEqual(report["bytes_read"], 70000)
+
+    def test_directory_audit(self):
+        self.put("Export Summary 1.csv", "a,b\n1,2\n")
+        user = {"userPrincipalName": "u@example.test", "ipAddress": self.ip}
+        action = {"activityDateTime": self.stamp, "activityDisplayName": "Update user"}
+        self.put(
+            "Audit/directory.json",
+            json.dumps({"value": [dict(action, initiatedBy={"user": user})]}),
+        )
+        self.export_csv({**action, **user}, "Audit/directory.csv")
+        rows = self.collect()
+        self.assertEqual(
+            [(r["operation"], r["ip_address"], r["actor"]) for r in rows],
+            [("Update user", self.ip, "u@example.test")] * 2,
+        )
+        self.assertTrue(all(r["timestamp"] for r in rows))

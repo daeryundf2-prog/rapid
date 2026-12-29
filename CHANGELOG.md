@@ -3603,6 +3603,7 @@
 - Match request paths after one percent decode and preserve literal plus signs.
 - Report unfinished CSV quotes and retain short export rows without attributing shifted fields.
 - Probe long audit JSON records up to 8 MiB and retain each row’s schema and array position.
+- Keep directory audit actions, activity times and initiator addresses.
 
 ### Added
 
