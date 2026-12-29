@@ -303,7 +303,7 @@ def build_ioc_ti_report_grade_validation_plan(
             ready=enriched_count == 0 or matched_on_count >= enriched_count,
             evidence=f"enriched_indicator_count={enriched_count} matched_on_count={matched_on_count}",
             blocker_id="ioc-ti-match-mode-required",
-            operator_action="Record exact or URL-host-domain match mode for enriched indicators.",
+            operator_action="Record the match mode (exact, URL letter case, URL host domain or address range) for enriched indicators.",
         ),
         validation_slot(
             "ioc-ti-signed-feed-package",

@@ -203,16 +203,32 @@ def read_ti_text(path: Path) -> tuple[list[dict[str, object]], list[str]]:
     return rows, ignored
 
 
+def fold_feed_urls(enrichment: Mapping[tuple[str, str], Mapping[str, object]]) -> dict[str, tuple[str, str]]:
+    """The key of the first listed URL per lower-case spelling."""
+    folded: dict[str, tuple[str, str]] = {}
+    for key in enrichment:
+        if key[0] == "url":
+            folded.setdefault(key[1].lower(), key)
+    return folded
+
+
 def lookup_ti_enrichment(
     indicator: Mapping[str, object],
     enrichment: Mapping[tuple[str, str], Mapping[str, object]],
+    folded_urls: Mapping[str, tuple[str, str]] | None = None,
 ) -> Mapping[str, object] | None:
+    """The listing that matches ``indicator``. ``folded_urls`` is :func:`fold_feed_urls` of ``enrichment``."""
     indicator_type = str(indicator.get("type") or "")
     value = str(indicator.get("value") or "")
     if not enrichment:
         return None
     keys = [(indicator_type, normalize_feed_value(indicator_type, value), "exact")]
     if indicator_type == "url":
+        # WHY: evidence coverage: many published lists write every URL in lower case. A listing that differs from the
+        # evidence only in letter case is reported as that, never as an exact match.
+        folded = (fold_feed_urls(enrichment) if folded_urls is None else folded_urls).get(keys[0][1].lower())
+        if folded and keys[0][:2] not in enrichment:
+            keys.append((*folded, "url-letter-case"))
         host = urlparse(value).hostname
         if host:
             keys.append(("domain", normalize_feed_value("domain", host), "url-host-domain"))

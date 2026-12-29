@@ -35,7 +35,7 @@ from .scanner_hits import (
     collect_ioc_scanner_hits_from_payload,
     finalize_ioc_scanner_hits,
 )
-from .ti_feeds import load_ti_feeds, lookup_ti_enrichment
+from .ti_feeds import fold_feed_urls, load_ti_feeds, lookup_ti_enrichment
 from .ti_policy import (
     DEFAULT_MAX_SOURCES_PER_INDICATOR,
     IOC_TI_GAP_ID,
@@ -174,9 +174,10 @@ def build_indicator_summary(
         batch.flush()
 
     enrichment, ti_feed_sources = load_ti_feeds(ti_feeds or [])
+    folded_urls = fold_feed_urls(enrichment)
     indicators = []
     for record in accumulator.values():
-        indicator = finalize_indicator(record, rule_set=rule_set, enrichment=enrichment)
+        indicator = finalize_indicator(record, rule_set=rule_set, enrichment=enrichment, folded_urls=folded_urls)
         indicators.append(indicator)
     indicators.sort(key=lambda item: (SEVERITY_ORDER.get(str(item.get("severity")), 9), -int(item["count"]), str(item["type"]), str(item["value"])))
     total_before_cap = len(indicators)
@@ -406,6 +407,7 @@ def finalize_indicator(
     *,
     rule_set: RuleSet | None,
     enrichment: Mapping[tuple[str, str], Mapping[str, object]] | None = None,
+    folded_urls: Mapping[str, tuple[str, str]] | None = None,
 ) -> dict[str, object]:
     indicator = {
         "type": str(record.get("type", "")),
@@ -426,7 +428,7 @@ def finalize_indicator(
             {"rule_id": rule_id, "rule_set": rule_set.path if rule_set else "", "format": rule_set.format if rule_set else ""}
             for rule_id in matched_rules
         ]
-    enrichment_hit = lookup_ti_enrichment(indicator, enrichment or {})
+    enrichment_hit = lookup_ti_enrichment(indicator, enrichment or {}, folded_urls)
     if enrichment_hit:
         indicator["ti_enrichment"] = dict(enrichment_hit)
         indicator["risk_flags"] = sorted(set(indicator["risk_flags"]) | {"ti-enriched"})

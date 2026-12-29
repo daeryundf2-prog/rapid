@@ -428,7 +428,7 @@ def test_feed_url_case(tmp_path, stream):
         row["value"]: row.get("ti_enrichment", {}).get("matched_on")
         for row in data["indicators"]
         if row["type"] == "url"
-    } == dict(zip(values, [None, None, "exact"], strict=True))
+    } == dict(zip(values, ["url-letter-case", "url-letter-case", "exact"], strict=True))
 
 
 @pytest.mark.parametrize(
