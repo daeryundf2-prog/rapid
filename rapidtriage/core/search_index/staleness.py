@@ -155,16 +155,16 @@ def stale_reasons(meta: Mapping[str, object], summary: Mapping[str, object], out
     if meta.get("index_version") != INDEX_VERSION or meta.get("flatten_version") != FLATTEN_VERSION:
         reasons.append("예전 형식의 색인이라 긴 문서의 뒷부분 같은 일부 내용이 검색되지 않습니다. 색인을 다시 만드세요")
     if _requires_office_text_rebuild(meta, summary):
-        reasons.append("Office 문서 검색 텍스트 형식이 바뀌었습니다. 색인을 다시 만드세요")
+        reasons.append("Office·한글·PDF 문서의 검색 텍스트 형식이 바뀌었습니다. 색인을 다시 만드세요")
     missing_bodies = _skipped_count(meta, LEGACY_OFFICE_BODY_SKIP)
     if missing_bodies:
         reasons.append(
-            f"원본을 찾지 못한 Office 문서 {missing_bodies:,}개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다. 원본을 다시 연결한 뒤 색인을 다시 만드세요"
+            f"원본을 찾지 못한 Office·한글·PDF 문서 {missing_bodies:,}개는 이전 추출 방식의 본문으로 색인했습니다. 원본을 다시 연결한 뒤 색인을 다시 만드세요"
         )
     unextracted_bodies = _skipped_count(meta, LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP)
     if unextracted_bodies:
         reasons.append(
-            f"원본에서 다시 추출하지 못한 Office 문서 {unextracted_bodies:,}개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다(원본이 손상되었거나 처리 작업 뒤에 바뀌었을 수 있음)"
+            f"원본에서 다시 추출하지 못한 Office·한글·PDF 문서 {unextracted_bodies:,}개는 이전 추출 방식의 본문으로 색인했습니다(원본이 손상되었거나 처리 작업 뒤에 바뀌었을 수 있음)"
         )
     outside_documents = _skipped_count(meta, OUTSIDE_ROOTS_DOC_SKIP)
     if outside_documents:

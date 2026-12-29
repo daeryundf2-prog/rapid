@@ -172,7 +172,8 @@ def _index_documents(
         kind = str(row.get("kind") or "")
         status = row.get("text_status")
         preview = row.get("extraction_method") == "hwp5-prvtext" and bool(row.get("text_length"))
-        if loaded is None and (stored is not None or status == "ok" or preview or _legacy_empty_office_source(path, kind, status, summary)):
+        if loaded is None and (stored is not None or status == "ok" or preview
+                               or ("text_warnings" not in row and _legacy_empty_office_source(path, kind, status, summary))):
             admitted = source_allowed is None or source_allowed(path)
             if not admitted:
                 ctx.skipped[OUTSIDE_ROOTS_DOC_SKIP] += 1

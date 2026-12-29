@@ -202,8 +202,7 @@ class DocumentBodies:
     An older import of a document without a file record (an item of an Outlook mailbox) is under its
     :func:`imported_document_key`, and only when the docs output still holds the rows that import read.
 
-    ``legacy`` marks an Office body stored without the current ``office_text_revision`` (flat text
-    without deleted-revision labels or unreferenced shared strings).
+    ``legacy`` marks an Office, Hancom or PDF body stored without the current ``office_text_revision``.
     """
 
     def __init__(self, case_db: Path | None, summary: Mapping[str, object]) -> None:
@@ -259,6 +258,8 @@ class DocumentBodies:
 
 
 def _legacy_empty_office_source(path: str, kind: str, status: object, summary: Mapping[str, object]) -> bool:
+    """A document an older extraction found no text in. Rows of the current one hold ``text_warnings`` and are not asked:
+    reading every scanned PDF again would find nothing new."""
     if kind not in OFFICE_SEARCH_TEXT_KINDS or status != "no-text" or not path:
         return False
     source = summary.get("source")
