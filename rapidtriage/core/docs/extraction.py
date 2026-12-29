@@ -196,6 +196,9 @@ def _extract_document_text(path: Path, kind: str, *, max_input_bytes: int, depth
         result = finalize_document_text(text, method=f"{effective}-xml", warnings=warnings)
         if warnings:
             result.reason = "일부 미판독: " + "; ".join(warnings)
+            if not result.text and result.status == "no-text":
+                # WHY: a workbook whose parts cannot be read is damaged evidence, not one without text.
+                result.status = "error"
         return result
     text = extract_text(path, kind, max_input_bytes=max_input_bytes)
     return finalize_document_text(text, method=f"{kind}-text")

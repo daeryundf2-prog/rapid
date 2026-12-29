@@ -47,6 +47,13 @@ OFFICE_SECRET_NOTICE = "비밀값이 있어 추적 삭제·셀 위치를 구분�
 OFFICE_UNMASKED_SECRET_NOTICE = (
     "비밀값으로 보이는 값이 있어 추적 삭제·셀 위치를 구분해 표시하지 않습니다(삭제된 텍스트 포함). 그 값이 가려지지 않았을 수 있습니다"
 )
+# WHY: carved or partly recovered Office evidence often holds a ZIP member that only the labelled layout reads (the
+# XLSX workbook index, a worksheet part without the ``sheet`` prefix) and that cannot be read in some way: malformed
+# or DTD XML, an unknown encoding, a bad CRC or compressed stream, an unsupported compression method, an encryption
+# flag, or a damaged central directory that overstates its size or adds members past the count limit. The parts of a
+# workbook are read one by one and those that cannot be are named; where the layout as a whole fails, the document keeps
+# main's flat text. The extraction still fails on what the parts main reads cause by themselves (their size limits, the
+# preview's expansion guard; for DOCX and PPTX any damage in them) and on a file changing during collection.
 OFFICE_FLAT_TEXT_PARTS = {
     "docx": ("word/document.xml",),
     "pptx": ("ppt/slides/slide",),
@@ -63,30 +70,44 @@ class _OfficeText(NamedTuple):
 
 
 class _WorkbookParts:
-    """Track unavailable parts across the flat reading and the worksheet layout."""
+    """The parts of a workbook, every copy of a repeated name, and what of them could not be read."""
 
     def __init__(self, archive: zipfile.ZipFile) -> None:
         self.archive = archive
-        self.duplicates = {
-            info.filename for info in archive.infolist()
-            if archive.getinfo(info.filename) is not info and info.filename.startswith("xl/")
-        }
-        self.unreadable: set[str] = set()
+        self._copies: dict[str, dict[tuple[int, int], zipfile.ZipInfo]] = {}
+        for info in archive.infolist():
+            # WHY: a repeated part with the same bytes is no conflict in the evidence.
+            self._copies.setdefault(info.filename, {})[info.CRC, info.file_size] = info
+        self.unreadable: dict[int, str] = {}
+        """Name of each unreadable part, by its place in the archive."""
         self.invalid_cells = 0
-        self.warnings = [f"중복 부품, 원본 미확정: {name}" for name in sorted(self.duplicates)[:10]]
+        self.cell_warnings: list[str] = []
+        self.warnings = [
+            f"중복 부품 {len(self._copies[name])}개, 원본 미확정: {name}" for name in sorted(self._copies)
+            if len(self._copies[name]) > 1 and (name in (*XLSX_INDEX_PARTS, XLSX_SHARED_STRINGS) or re.fullmatch(r"xl/worksheets/[^/]+\.xml", name))
+        ]
 
-    def read(self, part: str | zipfile.ZipInfo) -> ET.Element | None:
-        name = part if isinstance(part, str) else part.filename
-        if isinstance(part, str) and (name in self.duplicates or name in self.unreadable):
+    def copies(self, name: str) -> list[zipfile.ZipInfo]:
+        """The different members named ``name`` in archive order; ZIP readers show the last one."""
+        return list(self._copies[name].values())
+
+    def read(self, part: zipfile.ZipInfo) -> ET.Element | None:
+        if part.header_offset in self.unreadable:
             return None
         try:
             return safe_xml_fromstring(self.archive.read(part))
         except (collection_index.ChangedDuringCollectionError, TextExtractionTooLarge):
             raise
         except Exception:
-            self.unreadable.add(name)
-            self.warnings.append(f"부품 미판독: {name}")
+            self.unreadable[part.header_offset] = part.filename
+            self.warnings.append(f"부품 미판독: {part.filename}")
             return None
+
+    def issues(self) -> list[str]:
+        """At most ten lines; the last one counts those left out."""
+        found = [f"공유 문자열 미판독 셀 {self.invalid_cells}개", *self.cell_warnings] if self.invalid_cells else []
+        found = [*self.warnings, *found]
+        return found if len(found) <= 10 else [*found[:9], f"그 밖에 {len(found) - 9}건"]
 
 
 def _extract_office_open_xml_text(
@@ -120,14 +141,12 @@ def _extract_office_open_xml_text(
             # it runs after the handler so the failed layout's parsed parts are freed first.
             _office_layout(archive, kind, book, include_layout=include_layout, main_parts_only=True, **limits)
             office = _OfficeText(flat, flat, [])
-        if book and book.invalid_cells:
-            book.warnings.insert(0, f"공유 문자열 미판독 셀 {book.invalid_cells}개")
-        if book and book.warnings:
-            issues = [redact_document_text(path, item[:500]) for item in book.warnings[:10]]
+        if book and (found := book.issues()):
+            issues = [redact_document_text(path, item[:500]) for item in found]
             if warnings is not None:
                 warnings.extend(issues)
-            if include_layout and office.readings:
-                office = office._replace(preview="\n".join([office.preview, *issues]))
+            if include_layout:
+                office = office._replace(preview="\n".join([*filter(None, [office.preview]), *issues]))
     readings = (flat, *office.readings)
     if not is_secret_store_path(path) and any(_reveals_secret(path, text) for text in readings):
         # WHY: run boundaries split or glue secret evidence differently in each reading order, so a document
@@ -175,8 +194,6 @@ def _office_layout(
     the worksheets both main's flat extraction and the layout read, without the workbook index, so it charges the
     preview's expansion guard no more than the intact layout does."""
     members = set(archive.namelist())
-    if book:
-        members.difference_update(book.duplicates)
     if kind == "xlsx" and main_parts_only:
         sheets = [(name, name) for name in sorted(members, key=_part_order) if re.fullmatch(r"xl/worksheets/sheet[^/]*\.xml", name)]
     elif book:
@@ -187,10 +204,11 @@ def _office_layout(
         part_pattern = r"word/document\.xml" if kind == "docx" else r"ppt/slides/slide[^/]*\.xml"
         sheets = [(name, name) for name in sorted(members, key=_part_order) if re.fullmatch(part_pattern, name)]
     # WHY: like main's extraction, the count and total limits cover the ZIP text parts; the workbook index is checked alone.
-    names = [part for _, part in sheets]
-    has_shared = kind == "xlsx" and XLSX_SHARED_STRINGS in members
-    if has_shared:
-        names.append(XLSX_SHARED_STRINGS)
+    names: list[str | zipfile.ZipInfo] = [part for _, part in sheets]
+    if book:
+        if XLSX_SHARED_STRINGS in members:
+            names.append(XLSX_SHARED_STRINGS)
+        names = [copy for name in names for copy in book.copies(str(name))]
     _check_zip_member_limits(
         archive, names, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
     )
@@ -198,9 +216,13 @@ def _office_layout(
         return _docx_text(safe_xml_fromstring(archive.read(sheets[0][1]))) if sheets else _OfficeText("", "", [])
     shared: list[tuple[str, ...]] = []
     phonetics: list[str] = []
-    if has_shared and book and (strings := book.read(XLSX_SHARED_STRINGS)) is not None:
-        shared = [_xlsx_nodes(item) for item in strings.findall("{*}si")]
-        phonetics.extend(_xlsx_phonetics(strings))
+    replaced: list[tuple[str, ...]] = []
+    if book and XLSX_SHARED_STRINGS in members:
+        for copy in book.copies(XLSX_SHARED_STRINGS):
+            if (strings := book.read(copy)) is not None:
+                replaced.extend(shared)
+                shared = [_xlsx_nodes(item) for item in strings.findall("{*}si")]
+                phonetics.extend(_xlsx_phonetics(strings))
     used_shared: set[int] = set()
     sections: list[str] = []
     layouts: list[str] = []
@@ -209,8 +231,8 @@ def _office_layout(
     nodes: list[str] = []
     remaining = display_budget = max_total_bytes or MAX_EXTRACT_TEXT_BYTES
     has_layout_evidence = False
-    for label, name in sheets:
-        root = book.read(name) if book else safe_xml_fromstring(archive.read(name))
+    for label, name, copy, note in _sheet_copies(book, sheets):
+        root = book.read(copy) if book and copy else safe_xml_fromstring(archive.read(name))
         if root is None:
             continue
         has_layout_evidence |= label != name or not name.startswith("xl/worksheets/sheet")
@@ -222,7 +244,7 @@ def _office_layout(
                 layouts.append(f"{name.rsplit('/', 1)[-1]}\n{body}")
             nodes.extend(run for runs in paragraphs for run in runs)
             continue
-        heading = name if label == name else f"{label} ({name})"
+        heading = (name if label == name else f"{label} ({name})") + note
         # WHY: search text carries no headings, so charging them would make the guard depend on the ZIP part order.
         charge = len(heading) + 2 if include_layout else 0
         assert book is not None
@@ -252,12 +274,14 @@ def _office_layout(
         nodes.extend(node for cell in cells if not cell.repeated for node in cell.nodes)
     # WHY: evidence from an unlisted sheet alone retains its flat reading when the workbook layout was lost.
     if book and not main_parts_only and not has_layout_evidence and any(
-        not name.startswith(OFFICE_FLAT_TEXT_PARTS["xlsx"]) for name in book.unreadable
+        not name.startswith(OFFICE_FLAT_TEXT_PARTS["xlsx"]) for name in book.unreadable.values()
     ):
         return None
     # WHY: Unreferenced shared strings can retain evidence of earlier edits or text
     # from unreadable sheets, so keep them searchable after the sheet contents.
     unused = [(text, runs) for index, runs in enumerate(shared) if index not in used_shared and (text := "".join(runs).strip())]
+    current = set(shared) if replaced else set()
+    unused.extend((text, runs) for runs in replaced if runs not in current and (text := "".join(runs).strip()))
     tails: list[str] = []
     if unused:
         tails.append(" ".join(text for text, _ in unused))
@@ -273,6 +297,16 @@ def _office_layout(
     if display is not None:
         readings.append("\n\n".join([*display, *tails]))
     return _OfficeText("\n\n".join(layouts) if layouts else search, search, readings)
+
+
+def _sheet_copies(
+    book: _WorkbookParts | None, sheets: list[tuple[str, str]],
+) -> Iterator[tuple[str, str, zipfile.ZipInfo | None, str]]:
+    """``(label, part, member, heading note)``: each sheet once, and once per copy where its part name repeats."""
+    for label, name in sheets:
+        copies = book.copies(name) if book else [None]
+        for number, copy in enumerate(copies, 1):
+            yield label, name, copy, f" [같은 이름의 부품 {number}/{len(copies)}, 원본 미확정]" if len(copies) > 1 else ""
 
 
 class _OfficeRun(NamedTuple):
@@ -436,9 +470,9 @@ def _xlsx_rows(
                         value = "".join(nodes)
                     else:
                         book.invalid_cells += 1
-                        if len(book.warnings) < 10:
+                        if len(book.cell_warnings) < 9:
                             address = cell.get("r", "?")
-                            book.warnings.append(f"{heading[:250]} {address[:40]}: 공유 문자열 참조 {value[:80]!r}")
+                            book.cell_warnings.append(f"{heading[:250]} {address[:40]}: 공유 문자열 참조 {value[:80]!r}")
                         value, nodes = "", ()
                 case "str":
                     value = _xlsx_string(value)
@@ -532,7 +566,7 @@ def _xlsx_listed_sheets(book: _WorkbookParts, members: set[str]) -> list[tuple[s
     for sheet in safe_xml_fromstring(archive.read(XLSX_WORKBOOK)).iterfind("./{*}sheets/{*}sheet"):
         rel_id = next((value for key, value in sheet.attrib.items() if key.startswith("{") and key.endswith("}id")), "")
         part = targets.get(rel_id, "")
-        if part and part not in members and part not in book.duplicates and len(book.warnings) < 10:
+        if part and part not in members:
             book.warnings.append(f"시트 부품 없음: {sheet.get('name', '')[:160]} ({part[:250]})")
         if part in members and part not in listed:
             sheets.append((sheet.get("name") or part, part))

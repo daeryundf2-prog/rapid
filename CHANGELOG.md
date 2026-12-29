@@ -3602,7 +3602,8 @@
 - Mobile exports keep the values of all columns with the same name (`duplicate_columns` of the row), use the first filled
   one, and count the rows whose values differ (`column_conflict_rows` of the source row).
 - ZIP source previews and searches read CP949 and Unicode text and report incomplete decoding.
-- Workbook search keeps readable sheets when other parts fail and identifies duplicate parts as unresolved.
+- Workbook search keeps readable sheets when other parts fail, reads every copy of a part that is in the file twice and
+  says that the original is unresolved. A workbook without any readable part has the status `error`.
 - ZIP downloads use the listed filename for CP949 members.
 - A listed ZIP member containing a double colon opens by its full name.
 - Blank file, media, URL and coordinate columns no longer change a contact into another record type.
