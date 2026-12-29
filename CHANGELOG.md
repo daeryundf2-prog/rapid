@@ -3599,6 +3599,7 @@
 - Mobile CSV imports keep complete records and report the starting line of an unterminated record.
 - Contact exports retain unnamed rows with a phone number or email address.
 - Mobile exports preserve duplicate column values and flag conflicting nonblank values in source coverage.
+- ZIP source previews and searches read CP949 and Unicode text and report incomplete decoding.
 
 ### Added
 

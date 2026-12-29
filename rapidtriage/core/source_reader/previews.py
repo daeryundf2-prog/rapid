@@ -7,6 +7,7 @@ import zipfile
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..doc_text import detect_and_decode_text
 from ..docs import SUPPORTED_DOC_EXTS, extract_text, redact_document_text
 from ..source_paths import is_relative_to
 from ..zip_members import ARCHIVED_SOURCE_SEPARATOR, SourceReadError, find_zip_entry
@@ -113,11 +114,21 @@ def build_archived_source_preview(
         },
     }
 
-    if whole and len(blob) <= max_chars and not is_probably_binary_bytes(blob):
-        text = blob.decode("utf-8", errors="replace")
+    text, codec = detect_and_decode_text(blob) if whole and len(blob) <= max_chars else ("", "")
+    wide = codec.startswith(("utf-16", "utf-32"))
+    if codec and not is_probably_binary_bytes(text[:4096].encode() if wide else blob):
+        damaged = wide and len(blob) % 2 != 0
+        if "\ufffd" in text:
+            try:
+                blob.decode(codec)
+            except UnicodeDecodeError:
+                damaged = True
         if masked:
             text = redact_document_text(Path(zip_entry_name(info)[0]), text)
         preview = text_preview_payload(text, max_chars=max_chars, strategy="bounded-zip-entry-text")
+        preview["encoding"] = codec
+        if damaged:
+            preview.update(truncated=True, decoding_damage=True, message="Damaged text encoding. Some characters could not be read.")
     else:
         preview = hex_preview_payload_from_bytes(blob, hex_bytes=hex_bytes, total_size=info.file_size)
     preview.update(entry_metadata)

@@ -117,7 +117,7 @@ def run_source_search(
             limit=limit,
             context=context,
         ) if searchable else []
-        sqlite_summary = {}
+        sqlite_summary = {"warning": preview["message"]} if preview.get("decoding_damage") else {}
         search_mode = "bounded-source-read-preview"
     normalized_limit = normalize_limit(limit, default=100, maximum=10_000)
     return {
@@ -443,11 +443,15 @@ def search_preview_text(
     shift = len(whole) - len(text)
     masked = redact_document_text(redaction_path, whole) if redaction_path is not None else whole
     matches: list[dict[str, object]] = []
+    line, line_start, previous = 1, 0, 0
     for offset, end, keyword in islice(first_hits(folded, keywords), normalized_limit):
         if stop is not None and offset >= stop:
             break
-        line = text.count("\n", 0, offset) + 1
-        line_start = text.rfind("\n", 0, offset) + 1
+        # WHY: hit offsets are ordered. Counting the evidence prefix for every match rescans long lines thousands of times.
+        if breaks := text.count("\n", previous, offset):
+            line += breaks
+            line_start = text.rfind("\n", previous, offset) + 1
+        previous = offset
         snippet = _snippet(whole, masked, offset + shift, end + shift, normalized_context, redaction_path)
         matches.append(
             {
