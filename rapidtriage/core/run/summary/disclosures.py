@@ -70,7 +70,6 @@ def not_indexed_document_status_counts(docs_payload: Mapping[str, object]) -> di
 
 _CHAT_EXPORT_NAME = re.compile(r"KakaoTalk(?:_|Chats).*\.(?:txt|csv)", re.IGNORECASE)
 UNREAD_SOURCE_LIMIT = 500
-UNREAD_DOCUMENT_LIMIT = 200
 
 
 def chat_export_count(docs_payload: Mapping[str, object]) -> int:
@@ -104,24 +103,21 @@ def _not_read_whole(document: Mapping[str, object]) -> bool:
     return status in ("error", "encrypted") or status == "ok" and any(note in reason for note in (CUT_SHORT_NOTE, UNREAD_PART_NOTE))
 
 
-def unread_documents(docs_payload: Mapping[str, object]) -> dict[str, object]:
-    """``{count, refused_count, files: [{path, reason}]}`` of the documents, mail attachments, ZIP files and Outlook mailboxes that did not
-    open or are damaged; at most :data:`UNREAD_DOCUMENT_LIMIT` are named.
+def unread_document_files(docs_payload: Mapping[str, object], *, limit: int = UNREAD_FILES_LISTED) -> dict[str, object]:
+    """``{count, refused_count, listed: [{path, reason}]}`` of the documents, mail attachments, ZIP files and Outlook mailboxes that did not
+    open or are damaged; at most ``limit`` are named.
 
     ``refused_count`` of them did not open at all: the file listing counts those too."""
     errors = {str(error.get("path")): error for error in _rows(docs_payload.get("extraction_errors"))}
     count = refused = 0
-    seen: set[str] = set()
-    files: list[dict[str, str]] = []
+    files: dict[str, dict[str, str]] = {}
 
     def add(path: object, reason: str) -> None:
         nonlocal count
-        if str(path) in seen:
-            return
-        seen.add(str(path))
-        count += 1
-        if len(files) < UNREAD_DOCUMENT_LIMIT:
-            files.append({"path": str(path), "reason": reason})
+        key = _place(path)
+        if key not in files:
+            count += 1
+            files[key] = {"path": str(path), "reason": reason}
 
     for item in _rows(docs_payload.get("candidates")):
         path = str(item.get("path"))
@@ -147,7 +143,7 @@ def unread_documents(docs_payload: Mapping[str, object]) -> dict[str, object]:
         count += max(0, int(held.get("unreadable_count") or 0) - len(listed))
         for row in _rows(held.get("damaged")):
             add(row.get("path"), "손상되어 일부만 읽음")
-    return {"count": count, "refused_count": refused, "files": files}
+    return {"count": count, "refused_count": refused, "listed": [files[key] for key in sorted(files)[:limit]]}
 
 
 def _rows(value: object) -> list[Mapping[str, object]]:
@@ -227,8 +223,7 @@ def build_run_disclosures(
                 ),
                 {},
             )
-    missing = unread_documents(docs_payload)
-    document_files = {"count": missing["count"], "listed": missing["files"], "refused_count": missing["refused_count"]}
+    document_files = unread_document_files(docs_payload)
     timezone = timeline_summary.get("timezone") if isinstance(timeline_summary.get("timezone"), Mapping) else {}
     return {
         "image_extraction_notes": [str(note) for note in image_extraction_notes],

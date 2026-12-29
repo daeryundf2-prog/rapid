@@ -585,8 +585,7 @@ def _add_unread_files(found: RunDisclosures, unread: Mapping[str, object], displ
     if not listed or not isinstance(count, int):
         return
     files = [(display.show(str(row.get("path") or "")), read_failure_text(str(row.get("reason") or ""))) for row in listed]
-    files.sort()
-    found.unread_files += files[:20]
+    found.unread_files += files
     found.unread_file_count += count
     # WHY: provenance: the collector of the mail in a ZIP or mailbox names the same file with the same loss.
     told = {finding.place for finding in found.affecting}

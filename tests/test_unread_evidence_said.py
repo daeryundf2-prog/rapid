@@ -36,7 +36,7 @@ from rapidtriage.core.models import ArtifactRecord
 from rapidtriage.core.report_disclosures import unread_files
 from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.run.plan import summary_outcome
-from rapidtriage.core.run.summary.disclosures import unread_documents
+from rapidtriage.core.run.summary.disclosures import unread_document_files
 from tests.test_journald import Packed, lz4_payload, make_journal
 from tests.unified_log_fixture import write_fixture
 from tests.windows_artifact_fixtures import build_evtx_with_checked_chunk
@@ -441,7 +441,9 @@ def test_a_refused_document_is_counted_once_however_many_there_are() -> None:
     names = [f"/e/{number:03}.docx" for number in range(300)]
     refused = {"candidates": [{"path": name, "text_status": "error"} for name in names], "extraction_errors": [{"path": name, "error_type": "PermissionError"} for name in names]}
     refused["candidates"].append({"path": "/e/bad.docx", "text_status": "error"})
-    recorded = {"files": {"exclusion_reason_counts": {"file-unreadable": 300}, "unread_paths": names[-200:]}, "documents": {"unread": unread_documents(refused)}}
+    legacy = unread_document_files(refused, limit=200)
+    legacy["files"] = legacy.pop("listed")
+    recorded = {"files": {"exclusion_reason_counts": {"file-unreadable": 300}, "unread_paths": names[-200:]}, "documents": {"unread": legacy}}
     assert unread_files(recorded)[0] == 301
     recorded["documents"]["unread"].pop("refused_count")
     assert unread_files({**recorded, "files": {"exclusion_reason_counts": {"file-unreadable": 200}, "unread_paths": names[:200]}})[0] == 301
