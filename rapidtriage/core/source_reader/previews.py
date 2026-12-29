@@ -66,7 +66,7 @@ def build_archived_source_preview(
     member's name would be (:func:`~rapidtriage.core.docs.redact_document_text`); else the member's own text."""
     try:
         with zipfile.ZipFile(archive_path) as archive:
-            entry_index, info = find_zip_entry(archive, entry_name.replace("\\", "/"))
+            entry_index, info = find_zip_entry(archive, entry_name)
             if info.is_dir():
                 raise SourceReadError(f"archive entry is a directory: {entry_name}")
             whole = info.file_size <= MAX_ARCHIVED_SOURCE_ENTRY_BYTES

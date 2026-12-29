@@ -46,12 +46,10 @@ def parse_archived_source_request(raw_path: str) -> dict[str, str] | None:
         return None
     archive_path, entry_name = text.split(ARCHIVED_SOURCE_SEPARATOR, 1)
     archive_path = archive_path.strip()
-    # WHY: stripping a ZIP member's spaces can point the preview at a different file.
-    entry_name = entry_name.replace("\\", "/")
     if not archive_path or not entry_name.strip():
         raise SourceReadError("archived source path must be formatted as archive.zip::entry/path.json")
     # ZIP names are POSIX paths whatever the host: "/etc/x" is absolute on Windows too.
-    checked_name = PurePosixPath(entry_name.strip())
+    checked_name = PurePosixPath(entry_name.strip().replace("\\", "/"))
     if checked_name.is_absolute() or ".." in checked_name.parts:
         raise SourceReadError("archive entry path must be relative and must not contain parent traversal")
     if Path(archive_path).suffix.lower() != ".zip":
