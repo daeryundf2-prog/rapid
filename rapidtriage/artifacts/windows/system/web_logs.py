@@ -340,12 +340,26 @@ def structured_request(payload: Mapping[str, object], **metadata: str) -> dict[s
         "uri": uri or request,
         "method": method,
         "status": status,
-        "time": first_log_value(payload, "time", "ts", "timestamp", "@timestamp", "time_iso8601", "datetime"),
+        "time": request_time(payload, json_log="json_log" in metadata),
         "remote": first_log_value(payload, "remote", "remote_addr", "client_ip", "source_ip", "src", "ip", "c_ip"),
         "user_agent": first_log_value(payload, "user_agent", "http_user_agent", "ua", "agent"),
         "referer": first_log_value(payload, "referer", "http_referer", "referrer"),
         **metadata,
     }
+
+
+def request_time(payload: Mapping[str, object], *, json_log: bool) -> str:
+    keys = (
+        ("time", "timestamp", "@timestamp", "time_iso8601", "datetime", "ts")
+        if json_log else ("time", "ts", "timestamp", "datetime", "time_iso8601", "@timestamp")
+    )
+    candidates = [str(payload[key]) for key in keys if payload.get(key) not in (None, "")]
+    if len(candidates) > 1:
+        for value in candidates:
+            profile = normalize_web_log_time({"time": value})
+            if profile["iso8601"] or profile.get("local_time"):
+                return value
+    return candidates[0] if candidates else ""
 
 
 def first_log_value(payload: Mapping[str, object], *keys: str) -> str:

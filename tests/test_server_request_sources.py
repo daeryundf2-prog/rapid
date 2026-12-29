@@ -78,6 +78,19 @@ class ServerLogTests(TemporaryRoot):
             (50, 2),
         )
 
+    def test_request_time_uses_a_readable_field_in_source_order(self):
+        lines = [
+            '{"path":"/a","timestamp":"2025-01-02T03:04:05Z","ts":1735787045}',
+            '{"path":"/b","time":"invalid","datetime":"2025-01-02T03:04:05Z"}',
+            '{"path":"/c","timestamp":"2025-01-02T03:04:05Z","ts":"2020-01-01T00:00:00Z"}',
+            'path=/d ts=unknown timestamp=2025-01-02T03:04:05Z',
+            '{"path":"/e","timestamp":"invalid","ts":1735787045}',
+        ]
+        result = parse_web_server_log_lines(lines)
+        self.assertEqual([s["normalized_time"] for s in result["timeline_samples"]], ["2025-01-02T03:04:05+00:00"] * 4)
+        self.assertEqual(result["time_parse_error_count"], 1)
+        self.assertEqual(result["row_samples"][-1]["time"], "invalid")
+
     def test_request_line(self):
         line = '{"time":"2025-01-02T01:00:00Z","request":"GET /a.php HTTP/1.1","status":200,"remote_addr":"192.0.2.1","remote_user":"u"}'
         profile = parse_web_server_log_lines([line, 'request="GET /a.php HTTP/1.1" status=200'])

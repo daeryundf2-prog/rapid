@@ -12,6 +12,7 @@
 - W3C logs keep requests that begin with a query or cookie containing an equals sign.
 - Shared macOS shell histories yield one command and warning per source line. Linux-only runs still read passwd homes.
 - Yearless logs mark relative years as estimates and distinguish sparse year boundaries from reordered entries.
+- Structured requests retain a readable timestamp when an earlier field or numeric ts cannot be interpreted.
 
 ## 0.2.2
 
