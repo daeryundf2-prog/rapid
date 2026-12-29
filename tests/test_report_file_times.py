@@ -40,7 +40,14 @@ RECORDS = {
         "details": {"source_format": "recycle-bin-i-file", "metadata_status": "unreadable", "deleted_at": "", "modified_at": COPIED},
     },
     "log file": {"artifact_type": "windows-bits-job-store", "path": "/e/a", "details": {"modified_at": COPIED, "timestamp": COPIED}},
+    "web storage": {"artifact_type": "browser-web-storage-entry", "path": "/e/a", "details": {"timestamp": COPIED, "timestamp_kind": "source-file-modified"}},
 }
+
+
+def test_snapshot_alone_does_not_establish_a_file_time(tmp_path: Path) -> None:
+    facts = _facts(_report(tmp_path, {"artifact_type": "browser-visit", "path": "/e/a", "details": {}}))
+    assert facts["기록 시각"].startswith("2026-12-28 04:20:13")
+    assert "분석한 사본의 수정 시각" not in facts
 
 
 @pytest.mark.parametrize("row", RECORDS.values(), ids=RECORDS)
@@ -147,3 +154,49 @@ def test_a_damaged_picture_shortcut_or_pdf_cited_as_a_file_says_so(tmp_path: Pat
     assert "가리키는 대상을 읽지 못했습니다" in notes["a.lnk"]
     assert "글자를 찾지 못했습니다" in notes["a.pdf"]
     assert notes["b.jpg"] == ""
+
+
+@pytest.mark.parametrize(("kind", "details", "label"), [
+    ("browser-visit", {"timestamp_kind": "visited", "url": "https://example.test"}, "방문 시각"),
+    ("mobile-message", {"message_text": "회의"}, "시각"),
+])
+def test_record_time_can_coincide_with_copy_time(tmp_path: Path, kind: str, details: dict, label: str) -> None:
+    row = {"artifact_type": kind, "path": "/e/a", "details": {**details, "timestamp": COPIED}}
+    facts = _facts(_report(tmp_path, row, modified_at_subject="acquisition-copy"))
+    assert any(label in key and value.startswith("2026-12-28 04:20:13") for key, value in facts.items())
+    assert "분석한 사본의 수정 시각" not in facts
+
+
+def test_zip_member_clocks_keep_their_local_time_in_a_mixed_list() -> None:
+    from rapidtriage.core.report_items import ReportItem, _fill_file_time
+    from rapidtriage.core.report_sections import summary_table
+
+    member = ReportItem(citation="", title="회의", place="")
+    row = {"modified_at": ORIGINAL, "modified_at_origin": "zip-entry-local-time"}
+    _fill_file_time(member, row, {"item_path": "a.zip::회의.txt", "modified_at": COPIED})
+    assert member.time_label == "ZIP 내부 파일 수정 시각"
+    known = ReportItem(citation="", title="자료", place="", time=COPIED)
+    table = "\n".join(summary_table([member, known], "2"))
+    assert "시각(한국 표준시)" not in table
+    assert "2026-11-20 07:07:06 (시간대 미확정)" in table
+    assert "2026-12-28 04:20:13 KST" in table
+
+
+@pytest.mark.parametrize("seconds", [25, "20", "0.5"])
+def test_call_number_and_length_keep_their_meaning(tmp_path: Path, seconds: object) -> None:
+    details = {"contact_name": "가", "phone_number": "01000000000", "call_type": "incoming", "duration_seconds": seconds}
+    facts = _facts(_report(tmp_path, {"artifact_type": "mobile-call", "details": details}))
+    assert facts["상대"] == "가"
+    assert facts["전화번호"] == details["phone_number"]
+    assert facts["통화 길이(초)"] == str(seconds)
+    assert facts["방향"] == "수신"
+
+
+def test_only_the_repeated_excerpt_is_omitted(tmp_path: Path) -> None:
+    details = {"message_text_preview": "회의", "message_text": "회의"}
+    row = {"artifact_type": "mobile-message", "details": details}
+    facts = _facts(_report(tmp_path, row))
+    assert facts["본문"] == "회의"
+    assert "본문 일부" not in facts
+    details["message_text"] = "회의 자료"
+    assert _facts(_report(tmp_path, row))["본문 일부"] == "회의 자료"

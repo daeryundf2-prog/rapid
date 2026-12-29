@@ -904,6 +904,57 @@ const CHAT_ROWS = [
 ];
 
 describe("chat model", () => {
+  it("keeps submillisecond order and breaks ties by input order", () => {
+    const times = [
+      "2024-05-01T01:02:03.000002Z",
+      "2024-05-01T10:02:03.000001+09:00",
+      "2024-05-01T01:02:03.000001Z",
+    ];
+    const rows = times.map((timestamp) =>
+      row({
+        rowKey: timestamp,
+        artifactType: "chat-message",
+        fields: { details: { conversation_title: "주간", timestamp } },
+      }),
+    );
+    const [room] = groupConversations(rows);
+    expect(room?.messages.map((m) => m.timestamp)).toEqual([times[1], times[2], times[0]]);
+    expect(room?.lastTimestamp).toBe(times[0]);
+  });
+
+  it("names the profile when the room and account labels coincide", () => {
+    const rows = ["가", "나"].map((user) =>
+      row({
+        rowKey: user,
+        artifactType: "chat-message",
+        fields: {
+          details: { conversation_title: "주간", app_id: "app", service: "업무", account_owner: "주", user },
+        },
+      }),
+    );
+    expect(groupConversations(rows).map((c) => c.label)).toEqual([
+      "주간: 업무 · 주 · 가",
+      "주간: 업무 · 주 · 나",
+    ]);
+  });
+
+  it("adds no profile that both rooms share", () => {
+    const rows = ["1", "2"].map((name) =>
+      row({
+        rowKey: name,
+        artifactType: "kakaotalk-message",
+        fields: {
+          details: {
+            conversation_title: "주간",
+            user: "가",
+            source_path: `C:/Users/가/AppData/Local/Kakao/${name}.edb`,
+          },
+        },
+      }),
+    );
+    expect(groupConversations(rows).map((c) => c.label)).toEqual(["주간: 가", "주간: 가"]);
+  });
+
   it("groups message rows into time-ordered conversations, newest conversation first", () => {
     const rows = CHAT_ROWS.map((raw, i) =>
       row({

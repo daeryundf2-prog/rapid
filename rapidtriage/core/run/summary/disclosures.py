@@ -72,13 +72,13 @@ _CHAT_EXPORT_NAME = re.compile(r"KakaoTalk(?:_|Chats).*\.(?:txt|csv)", re.IGNORE
 UNREAD_SOURCE_LIMIT = 500
 
 
-def chat_export_count(docs_payload: Mapping[str, object]) -> int:
-    """Documents named as KakaoTalk names the chats its user exports."""
-    candidates = docs_payload.get("candidates")
-    if not isinstance(candidates, list):
-        return 0
-    paths = (str(item.get("path") or "") for item in candidates if isinstance(item, Mapping))
-    return sum(_CHAT_EXPORT_NAME.fullmatch(normalize_nfc(re.split(r"[\\/]|::", path)[-1])) is not None for path in paths)
+def chat_exports(docs_payload: Mapping[str, object], artifact_payloads: Mapping[str, Mapping[str, object]]) -> dict[str, int]:
+    """How many documents are named as KakaoTalk names the chats its user exports, and of how many the messages were read."""
+    paths = (normalize_nfc(str(item.get("path") or "")) for item in _rows(docs_payload.get("candidates")))
+    exports = {path for path in paths if _CHAT_EXPORT_NAME.fullmatch(re.split(r"[\\/]|::", path)[-1])}
+    collected = artifact_payloads.get("mobile-export", {}).get("artifacts") if exports else None
+    read = {normalize_nfc(str(row.get("path") or "")) for row in _rows(collected) if row.get("artifact_type") == "mobile-message"}
+    return {"chat_export_count": len(exports), "chat_export_read_count": len(exports & read)}
 
 
 def unread_sources(artifact_payloads: Mapping[str, Mapping[str, object]]) -> dict[str, str]:
@@ -94,13 +94,13 @@ def unread_sources(artifact_payloads: Mapping[str, Mapping[str, object]]) -> dic
 UNREAD_FILES_LISTED = 20
 
 
-def _not_read_whole(document: Mapping[str, object]) -> bool:
-    if is_recycle_record(str(document.get("path") or "")):
-        return False
+def _document_issue(document: Mapping[str, object]) -> str:
     status, reason = document.get("text_status"), str(document.get("text_reason") or "")
-    if document.get("extraction_method") == UNREAD_OUTLOOK_FILE:
-        return True
-    return status in ("error", "encrypted") or status == "ok" and any(note in reason for note in (CUT_SHORT_NOTE, UNREAD_PART_NOTE))
+    if status == "encrypted":
+        return "encrypted"
+    if document.get("extraction_method") == UNREAD_OUTLOOK_FILE or status == "ok" and UNREAD_PART_NOTE in reason:
+        return "error"
+    return "possible" if status == "ok" and CUT_SHORT_NOTE in reason else ""
 
 
 def unread_document_files(docs_payload: Mapping[str, object], *, limit: int = UNREAD_FILES_LISTED) -> dict[str, object]:
@@ -112,12 +112,16 @@ def unread_document_files(docs_payload: Mapping[str, object], *, limit: int = UN
     count = refused = 0
     files: dict[str, dict[str, str]] = {}
 
-    def add(path: object, reason: str) -> None:
+    def add(path: object, reason: str, issue: str = "error") -> None:
         nonlocal count
         key = _place(path)
         if key not in files:
             count += 1
-            files[key] = {"path": str(path), "reason": reason}
+        elif issue != "error" or "issue" not in files[key]:
+            return
+        files[key] = {"path": str(path), "reason": reason}
+        if issue != "error":
+            files[key]["issue"] = issue
 
     for item in _rows(docs_payload.get("candidates")):
         path = str(item.get("path"))
@@ -127,8 +131,9 @@ def unread_document_files(docs_payload: Mapping[str, object], *, limit: int = UN
             error = errors.get(path) or {}
             add(path, str(item.get("text_reason") or _read_error_text(error)))
             refused += ARCHIVED_SOURCE_SEPARATOR not in path and _is_refusal(error)
-        elif _not_read_whole(item):
-            add(path, str(item.get("text_reason") or "메일로 읽지 못해 찾은 문자열만 색인함"))
+        elif issue := _document_issue(item):
+            fallback = "암호화된 문서" if issue == "encrypted" else "메일로 읽지 못해 찾은 문자열만 색인함"
+            add(path, str(item.get("text_reason") or fallback), issue)
         for attachment in _rows(item.get("attachments_not_indexed")):
             if attachment.get("status") == "error":
                 add(f"{path}::{attachment.get('name') or ''}", "메일 첨부를 읽지 못함")
@@ -143,7 +148,11 @@ def unread_document_files(docs_payload: Mapping[str, object], *, limit: int = UN
         count += max(0, int(held.get("unreadable_count") or 0) - len(listed))
         for row in _rows(held.get("damaged")):
             add(row.get("path"), "손상되어 일부만 읽음")
-    return {"count": count, "refused_count": refused, "listed": [files[key] for key in sorted(files)[:limit]]}
+    issues = Counter(row["issue"] for row in files.values() if "issue" in row)
+    return {
+        "count": count, "refused_count": refused, "listed": [files[key] for key in sorted(files)[:limit]],
+        "failure_count": count - issues.total(), "possible_count": issues["possible"],
+    }
 
 
 def _rows(value: object) -> list[Mapping[str, object]]:
@@ -264,7 +273,7 @@ def build_run_disclosures(
             # Why the documents without text were not indexed, by text_status (D26 #6).
             "not_indexed_status_counts": not_indexed_document_status_counts(docs_payload),
             # Text-extraction byte caps (core/docs.py build_docs_size_cap_disclosure).
-            "chat_export_count": chat_export_count(docs_payload),
+            **chat_exports(docs_payload, artifact_payloads),
             "attachments": dict(docs_summary.get("attachments") or {}),
             "archives": dict(docs_summary.get("archives") or {}),
             "mailboxes": dict(docs_summary.get("mailboxes") or {}),

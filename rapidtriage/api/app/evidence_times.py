@@ -27,6 +27,7 @@ from ...core.filetime import (
     with_labelled_offset,
 )
 from ...core.jobs import RunJobStore
+from ...core.mail_times import mail_times
 from ...core.triage_rules.engine import FILES_COLLECTIONS, FilesOutput
 from .index_cache import SingleFlightIndexCache
 
@@ -233,6 +234,16 @@ def _same_row(row: dict[str, object]) -> dict[str, object]:
     return row
 
 
+def with_mail_times(row: dict[str, object]) -> dict[str, object]:
+    """Project older mail clocks for display without rewriting the saved citation."""
+    details = row.get("details")
+    if isinstance(details, dict):
+        adjusted = mail_times(str(row.get("artifact_type")), details)
+        if adjusted is not details:
+            return {**row, "details": adjusted}
+    return row
+
+
 def show_evidence_file_times(response: Mapping[str, object], times: EvidenceFileTimes | None) -> None:
     """Put the recorded file times on the rows of every kind page of ``response``.
 
@@ -240,11 +251,16 @@ def show_evidence_file_times(response: Mapping[str, object], times: EvidenceFile
     pages = response.get("artifacts")
     if not isinstance(pages, dict):
         return
-    shown = [
-        page
-        for page in pages.values()
-        if isinstance(page, dict) and isinstance(page.get("artifacts"), list) and any(map(_has_file_time, page["artifacts"]))
-    ]
+    shown = []
+    for page in pages.values():
+        if not isinstance(page, dict) or not isinstance(page.get("artifacts"), list):
+            continue
+        records = page["artifacts"]
+        for index, row in enumerate(records):
+            if isinstance(row, dict) and row.get("artifact_type") in ("cloud-mail", "email-message"):
+                records[index] = with_mail_times(row)
+        if any(map(_has_file_time, records)):
+            shown.append(page)
     if not shown:
         return
     with file_time_change(times) as change:

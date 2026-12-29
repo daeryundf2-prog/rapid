@@ -481,8 +481,9 @@ def account_address(mailbox: str) -> str:
 
 
 def message_time(row: RowView) -> dt.datetime | None:
-    """Submit / delivery time of a normalised PST row, else the Date header."""
-    return row.time("submit_time", "delivery_time") or header_date(row) or row.time("date")
+    """Submit / delivery time of a normalised PST row, else the Date header, else the sending time an export states."""
+    stated = row.time("timestamp") if row.text("timestamp_kind") in ("sent", "recorded") else None
+    return row.time("submit_time", "delivery_time") or header_date(row) or row.time("date") or stated
 
 
 def mailbox_time(row: RowView, now: dt.datetime) -> dt.datetime | None:

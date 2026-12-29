@@ -109,6 +109,8 @@ def format_scan_scope_line(payload: Mapping[str, object]) -> str:
     )
     not_indexed = counts["not_indexed_status_counts"]
     reasons = counts_text(not_indexed, TEXT_STATUS_LABELS) if not_indexed else ""
+    unread = documents.get("unread_files")
+    possible = unread.get("possible_count") if isinstance(unread, Mapping) else 0
     return (
         f"스캔 파일: {summary.get('scanned_file_count', 0)}  "
         f"문서 후보: {counts['candidate_count']}  "
@@ -116,6 +118,7 @@ def format_scan_scope_line(payload: Mapping[str, object]) -> str:
         f"미색인: {counts['not_indexed_count']}{f' ({reasons})' if reasons else ''}  "
         f"키워드 일치: {summary.get('document_match_count', 0)}  "
         f"파일 후보: {summary.get('file_candidate_count', 0)}"
+        + (f"  본문 일부가 빠졌을 수 있음: {possible:,}건" if possible else "")
     )
 
 

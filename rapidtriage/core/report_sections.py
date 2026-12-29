@@ -53,7 +53,7 @@ from .report_text import (
     step_label,
     yes_no,
 )
-from .report_times import UNKNOWN_TIME, korean_date, short_time, time_cell
+from .report_times import UNKNOWN_TIME, instant, korean_date, short_time, time_cell
 from .submission import SKIP_REASON_LABELS
 from .unread_partitions import chosen_by_examiner, recorded_unread_partitions
 
@@ -98,13 +98,14 @@ def bullets(lines: Iterable[str]) -> list[str]:
 
 def summary_table(items: Sequence[ReportItem], number: str) -> list[str]:
     tagged = any(item.tags for item in items)
-    header = ["번호", "내용", "종류", "시각(한국 표준시)", "판정", *(["태그"] if tagged else [])]
+    mixed = any(item.time and instant(item.time, item.time_zone) is None for item in items)
+    header = ["번호", "내용", "종류", "시각" if mixed else "시각(한국 표준시)", "판정", *(["태그"] if tagged else [])]
     body = [
         [
             f"{number}.{index}",
             markdown_text(item.title) + (" (삭제됨)" if item.deleted else ""),
             item.kind,
-            markdown_text(short_time(item.time, item.time_zone)) + (" (사본)" if item.copy_time else ""),
+            markdown_text(short_time(item.time, item.time_zone, with_zone=mixed)) + (" (사본)" if item.copy_time else ""),
             markdown_text(item.status),
             *([markdown_text(", ".join(item.tags)) or "-"] if tagged else []),
         ]
@@ -150,7 +151,9 @@ def _item_facts(item: ReportItem, detail: str) -> list[Fact]:
         facts.append(("크기", size_text(item.size) if not item.hash_note else ""))
     facts.append(item.incomplete)
     if detail != "brief":
-        facts += [*item.details, ("본문 일부", item.excerpt)]
+        facts.extend(item.details)
+        if item.excerpt and ("본문", item.excerpt) not in item.details:
+            facts.append(("본문 일부", item.excerpt))
     facts += [("판정", markdown_text(f"{item.status}{f' ({reviewed})' if reviewed else ''}")), ("분석관 메모", item.note)]
     if detail != "brief":
         facts += [(f"검색 인용 {index}" if len(item.quotes) > 1 else "검색 인용", quote) for index, quote in enumerate(item.quotes, start=1)]
@@ -330,11 +333,10 @@ def side_notes(disclosures: RunDisclosures, run_audit: Mapping[str, object] | No
         reading.append(f"분석한 컴퓨터에 없던 보조 프로그램: {idle}. 이번 증거의 결과에는 영향이 없습니다.")
     if reading:
         lines += ["### 결과를 읽을 때 알아 둘 점", "", *bullets(reading)]
-    if disclosures.unread_files:
-        rest = disclosures.unread_file_count - len(disclosures.unread_files)
-        lines += ["### 읽지 못한 파일", "", *(f"- {markdown_code(place)}: {markdown_line(reason)}" for place, reason in disclosures.unread_files), ""]
-        if rest > 0:
-            lines += [f"그 밖에 {rest:,}개가 더 있습니다. 전체 목록은 처리 결과 폴더의 `rapidtriage-docs.json`에 있습니다.", ""]
+    if disclosures.unread_files or disclosures.unread_remainders:
+        lines += [f"### {disclosures.unread_heading}", "", *(f"- {markdown_code(place)}: {markdown_line(reason)}" for place, reason in disclosures.unread_files), ""]
+        for note in disclosures.unread_remainders:
+            lines += [note, ""]
     if disclosures.skipped_paths:
         lines += ["### 카빙에서 건너뛴 파일", "", *(f"- {markdown_code(path)}" for path in disclosures.skipped_paths), ""]
     if disclosures.partly_searched:

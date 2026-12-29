@@ -12,11 +12,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .case import TIMESTAMP_KEYS, source_row_time, source_row_zone
+from .docs.archive_members import ZIP_ENTRY_TIME_ORIGIN
 from .evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay, EvidencePath
 from .evidence_zone import field_time_zone
+from .file_times import timestamp_is_of_file
 from .files.recorded_times import is_copy_time
 from .image_thumbnail import report_picture
 from .indicators.ti_text import feed_notes, match_text
+from .mail_times import mail_times
 from .report_codes import REASON_TEXT, comparison_text, comparison_warning
 from .report_evidence import file_name, size_text
 from .report_markdown import LINE_BREAK, markdown_code, markdown_lines, markdown_text
@@ -60,8 +63,11 @@ _TIME_KINDS = {
     "mobile-bank": "거래 시각",
     "mobile-calendar": "시작 시각",
     "mobile-location": "위치 기록 시각",
+    "mailbox-item-created": "사서함 항목 생성 시각",
+    "recorded": "기록 시각",
     "sent": "보낸 시각",
     "received": "받은 시각",
+    "delivered": "배달 시각",
     "event": "발생 시각",
     "visited": "방문 시각",
     "run": "실행 시각",
@@ -70,6 +76,7 @@ _TIME_KINDS = {
     "accessed": "접근 시각",
     "last-written": "마지막 기록 시각",
 }
+_MAIL_TIME_SOURCES = {"date_header": "Date 헤더(발신 주장) 시각", "date": "보낸 시각(내보내기의 날짜 열)"}
 _HOST_FILE_TIME = ("host_timestamps.mtime", "대상 파일의 수정 시각")
 _FILE_TIMES = (("fs_created_at", "만든 시각"), ("fs_accessed_at", "마지막 접근 시각"), ("fs_changed_at", "파일 정보 변경 시각"))
 _INDICATOR_KINDS = {"url": "URL", "domain": "도메인", "ip": "IP 주소", "ipv4": "IP 주소", "ipv6": "IP 주소", "email": "이메일 주소"}
@@ -251,6 +258,8 @@ def _unread_note(row: Mapping[str, object], document: Mapping[str, object] | Non
         text = "바로 가기의 머리글이 깨졌거나 바로 가기가 아니어서 가리키는 대상을 읽지 못했습니다."
     elif status == "no-text" and mapping(document).get("kind") == "pdf":
         text = "본문에서 글자를 찾지 못했습니다. 스캔한 문서이거나 손상된 파일일 수 있습니다."
+    elif status == "cancelled":
+        text = REASON_TEXT[status]
     elif status not in ("ok", "no-text"):
         text = f"본문을 읽지 못했습니다(사유: {REASON_TEXT.get(status, status)})."
     else:
@@ -393,7 +402,8 @@ def _fill_file(item: ReportItem, row: Mapping[str, object], evidence: Mapping[st
 def _fill_file_time(item: ReportItem, row: Mapping[str, object], evidence: Mapping[str, object]) -> None:
     if evidence.get("item_path"):
         # WHY: the fresh stat belongs to the ZIP or mailbox; only the cited row dates the member.
-        item.time_label, item.time, item.time_zone = "기록 시각", source_row_time(row), source_row_zone(row)
+        item.time_label = "ZIP 내부 파일 수정 시각" if row.get("modified_at_origin") == ZIP_ENTRY_TIME_ORIGIN else "기록 시각"
+        item.time, item.time_zone = source_row_time(row), source_row_zone(row)
         return
     original = evidence.get("original_modified_at") or row.get("fs_modified_at")
     if original:
@@ -431,10 +441,13 @@ def _is_file_stat(fields: Mapping[str, object], name: str, value: object, eviden
     """Whether ``value`` of the field ``name`` is the modification time of the file the record was read from."""
     if name in _FILE_STAT_FIELDS:
         return True
-    if name not in ("modified_at", "timestamp") or "source_file_mtime" in fields:
+    if name == "timestamp":
+        # WHY: format: web storage keeps no time of an entry; its rows state that this is the time of the store file.
+        return timestamp_is_of_file(fields) or fields.get("timestamp_kind") == "source-file-modified"
+    if name != "modified_at" or fields.get(name) != value or "source_file_mtime" in fields:
         return False
     if fields.get("source_format") == "recycle-bin-i-file":
-        return value == fields.get("modified_at")
+        return True
     moment = instant(value, None)
     return moment is not None and moment == instant(evidence.get("modified_at"), None)
 
@@ -442,6 +455,7 @@ def _is_file_stat(fields: Mapping[str, object], name: str, value: object, eviden
 def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, display: EvidenceDisplay, subject: str, *, recorded_times: bool = False, legacy: Mapping[str, object] | None = None) -> None:
     """``recorded_times``: a file time in the row is the one the evidence records, unless the row says that it is the copy's."""
     fields = {**{key: value for key, value in row.items() if key not in ("details", "artifact_record")}, **mapping(row.get("details"))}
+    fields = mail_times(str(fields.get("artifact_type") or ""), fields)
     catalog = load_catalog()
     artifact_type = str(fields.get("artifact_type") or "")
     family_id = catalog.family_for(artifact_type, item.step.removeprefix("artifacts-"))
@@ -451,6 +465,17 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
     if title:
         item.title = _shortened(title, 120)
     columns = _columns(family, artifact_type)
+    if fields.get("artifact_type") == "mobile-call":
+        directions = next((
+            entry.get("value_labels") for group in catalog.families if group["id"] == "messenger"
+            for entry in rows(group.get("core_columns")) if entry["key"] == "direction"
+        ), {})
+        columns = [{**col, "value_labels": directions} if col["key"] == "call_type" else col for col in columns]
+    if family_id == "email" and fields.get("timestamp_kind") and fields.get("timestamp"):
+        label = _MAIL_TIME_SOURCES.get(str(fields.get("timestamp_source")), "시각")
+        columns[0] = {"key": "timestamp", "label": label, "format": "time", "ts_kind": fields["timestamp_kind"]}
+    if family_id == "email" and (fields.get("sent_at") or fields.get("timestamp_kind") in ("sent", "recorded")):
+        columns.append({"key": "delivery_time", "label": "배달 시각", "format": "time"})
     file_time = None
     for name, column, value in _present(fields, columns):
         if column.get("format") == "time":
@@ -483,7 +508,17 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
         else:
             shown = str(column["label"])
             cell = _value_cell(value, column, display, subject)
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if name == "attachment_count" and str(value).isdecimal():
+                if family_id == "email" and int(str(value)) == 0:
+                    continue
+                listed = fields.get("attachments")
+                if isinstance(listed, list) and 0 < len(listed) <= LIST_LIMIT and str(len(listed)) == str(value):
+                    if all(_value_cell(part, column, display, subject) for part in listed):
+                        continue
+                cell += "개"
+            if name == "duration_seconds" and fields.get("artifact_type") == "mobile-call":
+                shown = "통화 길이(초)"
+            elif isinstance(value, (int, float)) and not isinstance(value, bool):
                 cell += next((unit for suffix, unit in _UNITS if name.endswith(suffix)), "")
         if cell:
             item.details.append((markdown_text(shown), cell))
@@ -532,19 +567,19 @@ def _columns(family: Mapping[str, object] | None, artifact_type: str) -> list[Ma
     if family is None:
         return []
     extra = [column for column in rows(family.get("aux_columns")) if column.get("semantic") in _ALWAYS_SHOWN]
-    # WHY: the listed attachments name the files; the count alone would hide which evidence was attached.
-    listed = {str(column["key"]) for column in extra if column.get("semantic") == "attachment"}
-    core = [column for column in rows(family.get("core_columns")) if not listed.intersection(column.get("aliases") or ())]  # type: ignore[arg-type]
     if artifact_type.startswith("mobile-"):
         extra.extend(rows(family.get("report_columns")))
-    return [*core, *extra]
+    return [*rows(family.get("core_columns")), *extra]
 
 
 def _present(fields: Mapping[str, object], columns: Sequence[Mapping[str, object]]) -> Iterator[tuple[str, Mapping[str, object], object]]:
     """``(field, column, value)`` of every column the record has a value for; one field is shown once."""
     used: set[str] = set()
+    own = {str(column["key"]) for column in columns}
     for column in columns:
         for name in (str(column["key"]), *(str(alias) for alias in column.get("aliases") or ())):  # type: ignore[union-attr]
+            if name != column["key"] and name in own:
+                continue
             value = _field(fields, name)
             if value in (None, "", [], {}) or name in used or name in _EXCERPT_KEYS:
                 continue

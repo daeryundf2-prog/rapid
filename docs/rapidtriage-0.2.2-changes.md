@@ -4,6 +4,11 @@
 output files or compare results of 0.2.1 with those of 0.2.2.
 
 - New English aliases are considered after existing mobile row rules, and unknown units stay unassigned.
+- Mail lists and reports distinguish submission, delivery, mailbox item creation and times of unknown purpose.
+  Cloud mail keeps the selected field in `timestamp_source` and its meaning in `timestamp_kind`. Only an
+  actual message header is called Date and fills `date`; a date column of an export is a sending time by that column.
+  An Outlook mail with a delivery time alone leaves `sent_at` empty and has that time in `timestamp` with the kind
+  `delivered`. A decision on a timeline event that changes its kind this way waits for the examiner on `--resume`.
 - Cloud export roots recognize localized mail, message, file and account columns while keeping the original row.
 - File lists, search index exports and usage counters share localized table parsing and retain the recorded column names.
 - Event log tables recognize localized identities, times and provider fields in CSV, JSON, HTML and XLSX.
@@ -262,7 +267,7 @@ output files or compare results of 0.2.1 with those of 0.2.2.
 - A public IPv4 address after `@` is an indicator: the target of `ssh root@203.0.113.50`, `scp … admin@…:/tmp/`
   and of a URL with credentials was dropped as a version string (`ip:version-like`).
 - A `--rules` rule with a `date` condition matches an artifact row by the time the timeline takes from it
-  when the row has no modified, visit, start, end or `timestamp` time: a mail by its sent time, a Volatility
+  when the row has no modified, visit, start, end or `timestamp` time: a mail by its sent or received time, a Volatility
   process by its start. Before, these rows never matched a dated rule.
 - A URL with lower-case percent-encoding that begins with `d`, `s`, `u` or `x` (`%d0%bf` of Cyrillic and other
   UTF-8 text) or with the IIS `%uXXXX` encoding is an indicator, not a printf template (`url:format-template`).
@@ -1076,3 +1081,17 @@ output files or compare results of 0.2.1 with those of 0.2.2.
 - Take a row out of the report when it is excluded in either review store, and keep the tags of both stores.
 - Keep making case reports when the history folder also holds a loose file.
 - Keep mail whose body holds only returned headers (`text/rfc822-headers`) in one piece when carving.
+
+- Reports keep the time of an event even when the copy was modified at the same instant.
+- Mail lists, reports and timelines distinguish sending, delivery and mailbox item creation.
+- Reports keep copied and blind-copied recipients separate and show the count when attachment names are missing.
+- Encrypted documents and possible text omissions no longer count as file access failures.
+- Reports identify which unread paths were recorded before the list was cut off.
+- ZIP member times are labelled as local modification times and only converted times carry KST.
+- Chat titles include the user when the service and account still leave a tie.
+- Chat messages and the last message time retain submillisecond order.
+- Document search no longer claims a chat was never read as messages.
+- Call reports show the phone number alongside the name and state the duration in seconds.
+- A message excerpt is omitted when the report already shows the same body.
+- The command line and reports distinguish cancelled text extraction from a read error.
+- Folder access guidance no longer promises that a retry will succeed.

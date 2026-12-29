@@ -103,6 +103,9 @@ the first resume of a 0.2.1 run hashes the evidence once more to prove that it i
 
 - After a stopped re-run, an earlier run no longer opens rows of the new one. A folder that a job writes to cannot be
   imported.
+- Reports name each time for what it is: sent, delivered, created in the mailbox, or changed inside a ZIP. Calls show the
+  number beside the name and the length in seconds.
+- Encrypted documents and text that may be missing are no longer counted as files that did not open.
 - Exports stop when the run changes under them. File exports keep fractions of a second.
 - Duplicate evidence folders are refused in the intake. Saved conditions with long paths stay apart.
 

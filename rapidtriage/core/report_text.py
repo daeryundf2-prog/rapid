@@ -86,6 +86,7 @@ CATEGORY_LABELS = {
     "other": "기타",
 }
 TEXT_STATUS_LABELS = {
+    "cancelled": "작업 취소로 본문 추출 안 함",
     "ok": "본문 있음",
     "no-text": "본문 없음",
     "zero-byte": "크기가 0바이트(내용을 꺼내지 못한 사본 포함)",

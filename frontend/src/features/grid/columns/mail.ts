@@ -41,13 +41,32 @@ export function mailTimeZone(value: unknown): string | null {
   return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T[\d:.]+$/.test(value) ? "local-unknown" : null;
 }
 
-export function mailTimeMeaning(details: Record<string, unknown>, from: string): string {
-  if (from === "timestamp") return "내보내기에 적힌 시각";
-  if (details.submit_time) return "보낸 시각(제출)";
-  return details.delivery_time ? "배달 시각" : "Date 헤더(보낸 쪽이 적은 시각)";
+export function mailTimeKind(details: Record<string, unknown>, from: string): string {
+  if (from === "timestamp") {
+    if (typeof details.timestamp_kind === "string" && details.timestamp_kind) return details.timestamp_kind;
+    return "recorded";
+  }
+  if (from === "received_at") return "received";
+  if (from === "delivery_time") return "delivered";
+  if (from === "sent_at" && !details.submit_time && details.delivery_time === details.sent_at)
+    return "delivered";
+  return "sent";
 }
 
-export const MAIL_TIME_HINT = "보낸 시각입니다. 없으면 배달 시각, 둘 다 없으면 Date 헤더의 시각입니다";
+export function mailTimeMeaning(details: Record<string, unknown>, from: string): string {
+  const kind = mailTimeKind(details, from);
+  if (kind === "received") return "받은 시각";
+  if (kind === "delivered") return "배달 시각";
+  if (kind === "mailbox-item-created") return "사서함 항목 생성 시각";
+  if (kind !== "sent") return "기록 시각";
+  if (from === "timestamp" && details.timestamp_source === "date") return "보낸 시각(내보내기의 날짜 열)";
+  if (from === "timestamp" && details.timestamp_source !== "date_header") return "보낸 시각";
+  if (details.submit_time && (from === "submit_time" || details.submit_time === details.sent_at))
+    return "보낸 시각(제출)";
+  return "Date 헤더(보낸 쪽이 적은 시각)";
+}
+
+export const MAIL_TIME_HINT = "발송 시각이 없으면 배달 시각이나 사서함에 기록된 시각을 표시합니다.";
 
 /**
  * WHY: Outlook evidence also has a comma inside a Latin display name ("Kim, Chulsoo <kim@…>"): such

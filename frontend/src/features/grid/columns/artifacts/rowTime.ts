@@ -21,6 +21,7 @@ export const TIME_KEYS = [
   "created_at",
   "target_modified_at",
   "sent_at",
+  "received_at",
 ];
 
 /**

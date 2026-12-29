@@ -48,7 +48,7 @@ describe("a mail time without a zone", () => {
     expect(shown.citation).not.toContain("UTC");
     expect(shown.head).toBe(AS_WRITTEN);
     expect(shown.sheet.시간대).toBe("현지 시각(시간대 미상)");
-    if (type === "cloud-mail") expect(shown.sheet["내보내기에 적힌 시각"]).toContain(AS_WRITTEN);
+    if (type === "cloud-mail") expect(shown.sheet["기록된 시각"]).toContain(AS_WRITTEN);
     expect(shown.window).toMatchObject({ reason: UNZONED_TIME_REASON });
   });
 

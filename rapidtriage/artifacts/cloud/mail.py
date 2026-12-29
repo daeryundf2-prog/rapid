@@ -20,7 +20,10 @@ from .row_checks import cloud_blockers, cloud_text_risk_flags, cloud_validation_
 from .values import cloud_columns, cloud_time_fields, first_value, flag_value
 
 # WHY: format of a Microsoft Graph message: createdDateTime is when the mailbox item was made, which a migration sets anew.
-MAIL_TIME_KINDS = {"receivedDateTime": "received", "createdDateTime": "mailbox-item-created"}
+MAIL_TIME_KINDS = {
+    "sentDateTime": "sent", "date": "sent", "time": "recorded", "timestamp": "recorded",
+    "receivedDateTime": "received", "createdDateTime": "mailbox-item-created",
+}
 
 
 def mbox_message_row(raw: bytes) -> dict[str, object]:
@@ -128,24 +131,38 @@ def html_or_text_body(value: object) -> str:
     return strip_html(text) if optional_text(value.get("contentType")).lower() == "html" else text
 
 
+def _mail_time_role(row: Mapping[str, object], key: str) -> dict[str, str]:
+    # WHY: provenance: only a mailbox message (mbox) shows the Date header itself; a column of an export is the exporter's.
+    return {"timestamp_source": "date_header" if key == "date" and row.get("gmailThreadProfile") else key, "timestamp_kind": MAIL_TIME_KINDS[key]}
+
+
+def recorded_mail_time_role(raw: object, written: object) -> dict[str, str]:
+    """What the time ``written`` of a saved row is, by the column of its source row ``raw`` that holds it."""
+    row = cloud_columns(raw, "mail") if isinstance(raw, Mapping) else {}
+    key = next((key for key in MAIL_TIME_KINDS if optional_text(first_value(row, (key,))) == written), "")
+    return _mail_time_role(row, key) if key else {"timestamp_kind": "recorded"}
+
+
 def mail_time_fields(row: Mapping[str, object], order: DayMonthOrder | None = None) -> dict[str, str]:
     unread = None
-    for key in ("sentDateTime", "date", "time", "timestamp", "receivedDateTime", "createdDateTime"):
+    for key in MAIL_TIME_KINDS:
         value = first_value(row, (key,))
         if value:
             fields = cloud_time_fields(value, order)
             if "timestamp_status" in fields and "timestamp_timezone" not in fields:
-                unread = unread or {"timestamp_raw": optional_text(value), **fields, **({} if key in MAIL_TIME_KINDS else {"date": fields["timestamp"]})}
+                role = _mail_time_role(row, key)
+                unread = unread or {"timestamp_raw": optional_text(value), **fields, **role, **({"date": fields["timestamp"]} if role["timestamp_source"] == "date_header" else {})}
                 continue
-            if key in MAIL_TIME_KINDS:
-                fields["timestamp_kind"] = MAIL_TIME_KINDS[key]
-            elif fields["timestamp"]:
+            fields.update(_mail_time_role(row, key))
+            if fields["timestamp_source"] == "date_header" and fields["timestamp"]:
                 fields["date"] = fields["timestamp"]
                 if "timestamp_timezone" in fields:
                     fields["date_timezone"] = fields["timestamp_timezone"]
             received = cloud_time_fields(first_value(row, ("receivedDateTime",)), order)
             if received["timestamp"]:
                 fields["delivery_time"] = received["timestamp"]
+                if "timestamp_timezone" in received:
+                    fields["delivery_time_timezone"] = received["timestamp_timezone"]
             # WHY: The timestamp in the message can differ from the time in the export column.
             stated = {"date": unread["date"]} if unread and "date" in unread and "date" not in fields else {}
             return {"timestamp_raw": optional_text(value), **fields, **stated}
