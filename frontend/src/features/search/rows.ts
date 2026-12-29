@@ -220,13 +220,12 @@ async function scanPage(
   return { page: { ...page, rows, offset: query.offset }, warnings };
 }
 
-function isMissingIndex(error: unknown): error is ApiError {
-  // WHY: search/query also answers 404 / 409 for a missing hash set or an unfinished run; only NO_INDEX and CORRUPT_INDEX (rapidtriage/api/app/search_index_service.py) leave the artifacts to the scan.
-  return (
-    error instanceof ApiError &&
-    ((error.status === 404 && error.message.startsWith("검색 색인이 없습니다")) ||
-      (error.status === 409 && error.message.startsWith("검색 색인을 읽을 수 없습니다")))
-  );
+function indexFailure(error: unknown): "none" | "corrupt" | "stale" | null {
+  if (!(error instanceof ApiError)) return null;
+  if (error.status === 404 && error.message.startsWith("검색 색인이 없습니다")) return "none";
+  if (error.status !== 409) return null;
+  if (error.code === "INDEX_VERSION_MISMATCH") return "stale";
+  return error.message.startsWith("검색 색인을 읽을 수 없습니다") ? "corrupt" : null;
 }
 
 async function searchPage(
@@ -253,11 +252,10 @@ async function searchPage(
         return { page, backend: "index" };
       } catch (error) {
         // No usable index (none yet, or unreadable): the bounded scan still answers.
-        if (!isMissingIndex(error)) throw error;
-        if (first === "index") {
-          throw new Error(INDEX_CHANGED);
-        }
-        activity?.fallBack(search, error.status === 409 ? "corrupt" : "none");
+        const failure = indexFailure(error);
+        if (!failure || (failure === "stale" && scanLimitation(spec))) throw error;
+        if (first === "index") throw new Error(INDEX_CHANGED);
+        activity?.fallBack(search, failure);
       }
     }
     const { page, warnings } = await scanPage(runId, spec, query, signal);

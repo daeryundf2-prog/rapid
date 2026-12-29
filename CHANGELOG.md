@@ -13,6 +13,7 @@
 - Workbook headers describe the actual source of file times, including older and mixed runs.
 - Mail previews retain size, digest and export availability for attachments completed before a later body was cut.
 - Indexed timeline references keep their own time labels and recorded date precision after merging.
+- Fall back to source scanning for plain searches on incompatible indexes and keep index-only queries explicit.
 
 ## 0.2.2
 

@@ -57,7 +57,7 @@ class QueryRequest:
 
 def _check_index(meta: Mapping[str, object]) -> None:
     if meta.get("index_version") != INDEX_VERSION:
-        raise QueryError("검색 색인 형식이 오래되었습니다. 처리 단계에서 색인을 다시 만드세요", status=409)
+        raise QueryError("검색 색인 형식이 오래되었습니다. 처리 단계에서 색인을 다시 만드세요", status=409, code="INDEX_VERSION_MISMATCH")
 
 
 def _sql_error(exc: Exception) -> QueryError:

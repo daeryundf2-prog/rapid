@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
 type SearchBackend = "index" | "scan";
-type IndexFailure = "none" | "corrupt";
+type IndexFailure = "none" | "corrupt" | "stale";
 
 /**
  * What the search grid's first page is doing, for the status line above the grid. The page

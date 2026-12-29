@@ -30,11 +30,14 @@ export class ApiError extends Error {
   readonly status: number;
   readonly detail: unknown;
 
-  constructor(message: string, status: number, detail: unknown) {
+  readonly code?: string;
+
+  constructor(message: string, status: number, detail: unknown, code?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.detail = detail;
+    this.code = code;
   }
 }
 
@@ -153,7 +156,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   if (!response.ok) {
     const detail = await response.json().catch(() => ({ detail: response.statusText }));
     const raw = (detail as { detail?: unknown }).detail ?? detail;
-    throw new ApiError(errorMessageFromDetail(raw, response.status), response.status, raw);
+    throw new ApiError(errorMessageFromDetail(raw, response.status), response.status, raw, detail?.code);
   }
   const contentType = response.headers.get("content-type") || "";
   const hasJson = response.status !== 204 && contentType.includes("application/json");
@@ -174,7 +177,7 @@ export async function apiResponse(path: string, init: { signal?: AbortSignal } =
   if (!response.ok) {
     const detail = await response.json().catch(() => ({ detail: response.statusText }));
     const raw = (detail as { detail?: unknown }).detail ?? detail;
-    throw new ApiError(errorMessageFromDetail(raw, response.status), response.status, raw);
+    throw new ApiError(errorMessageFromDetail(raw, response.status), response.status, raw, detail?.code);
   }
   return response;
 }
