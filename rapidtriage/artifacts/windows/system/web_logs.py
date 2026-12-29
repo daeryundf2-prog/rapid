@@ -24,11 +24,6 @@ WEB_LOG_FORMATS = ("iis-w3c", "apache-nginx-combined", "json-lines", "key-value"
 SUSPICIOUS_LINE_TOKENS = ("cmd=", "powershell", "../", "eval", "base64", "upload")
 
 
-_USUAL_TIME_RE = re.compile(
-    r"\d{4}-\d{2}-\d{2} [0-2]\d:[0-5]\d:[0-5]\d(?:\.\d{1,6})?| (?:[0-3]\d/[A-Z][a-z]{2}/\d{4}:[0-2]\d:[0-5]\d:[0-5]\d [+-]\d{4})"
-)
-
-
 class _LogTally:
     """Counts over all rows of one log format, with samples of the first ones."""
 
@@ -56,8 +51,6 @@ class _LogTally:
         if len(self.row_samples) < 25:
             self.row_samples.append(row)
         risky = web_request_risk_flags(row, uri)
-        if len(self.timeline_samples) >= 50 and not risky and _USUAL_TIME_RE.fullmatch(f"{row.get('date') or ''} {row.get('time') or ''}"):
-            return  # WHY: After the sample limit no further request timestamp is displayed.
         time_profile = normalize_web_log_time(row)
         if time_profile["iso8601"] or time_profile.get("local_time"):
             if len(self.timeline_samples) < 50:

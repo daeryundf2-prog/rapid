@@ -67,3 +67,17 @@ class CollectionTests(unittest.TestCase):
         hits = self.matches(log, names)
         for i, name in enumerate(names, 2):
             self.assertEqual(hits[name]["source_ips"], [f"192.0.2.{i}"])
+
+    def test_timestamp_after_sample_limit(self):
+        profile = parse_web_server_log_lines(
+            [
+                self.header,
+                *([self.iis] * 50),
+                self.iis.replace("01:", "25:"),
+                self.iis.replace("01-02", "02-30"),
+            ]
+        )
+        self.assertEqual(
+            (profile["timeline_sample_count"], profile["time_parse_error_count"]),
+            (50, 2),
+        )
