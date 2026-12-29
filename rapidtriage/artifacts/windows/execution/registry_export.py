@@ -539,6 +539,8 @@ def parse_reg_value(line: str) -> tuple[str, str]:
         raw_name, raw_value = line.split("=", 1)
         name = raw_name.strip()
     value = raw_value.strip()
+    if value == "-":
+        return "", ""
     if value.startswith('"') and value.endswith('"'):
         # WHY: .reg format: string data is escaped like the value names above.
         value = re.sub(r'\\([\\"])', r"\1", value[1:-1])

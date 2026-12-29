@@ -73,10 +73,14 @@ def _export_key_records(
     path: Path, key: str, values: dict[str, str], source_hashes: Mapping[str, str], oversized: int
 ) -> Iterable[ArtifactRecord]:
     """The key row and, for a user activity key, its activity row; dropped oversized values are counted."""
-    records = [
-        build_registry_record(path, key, values, source_hashes),
-        build_registry_user_activity_from_reg(path, key, values, source_hashes),
-    ]
+    deleted = [name for name, literal in values.items() if literal.strip() == "-"]
+    active = {name: value for name, value in values.items() if value.strip() != "-"}
+    if key.startswith("-"):
+        active = {}
+    record = build_registry_record(path, key, active, source_hashes)
+    if deleted or key.startswith("-"):
+        record.details.update(deleted_value_names=deleted, key_deletion=key.startswith("-"))
+    records = [record, build_registry_user_activity_from_reg(path, key, active, source_hashes) if active or not deleted else None]
     for record in records:
         if record is not None:
             if oversized:
@@ -98,7 +102,7 @@ def build_registry_record(
     if "usb" in lowered_key or "usbstor" in lowered_key:
         artifact_type = "registry-usb"
     activity = classify_user_activity_key(key)
-    if activity and activity["category"] == "persistence":
+    if values and activity and activity["category"] == "persistence":
         artifact_type = "registry-run-key"
     persistence_values = registry_persistence_values(values) if artifact_type == "registry-run-key" else []
     usb_device = registry_usb_device(key, values) if artifact_type == "registry-usb" else {}

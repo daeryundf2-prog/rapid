@@ -49,6 +49,8 @@ def _names_run_key(key: str, pattern: str) -> bool:
 
 
 def classify_user_activity_key(value: str) -> dict[str, str] | None:
+    if value.startswith("-"):
+        return None
     lowered = value.lower()
     normalized = lowered.replace("/", "\\")
     for pattern, category, label in USER_ACTIVITY_KEY_PATTERNS:

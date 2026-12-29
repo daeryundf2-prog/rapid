@@ -72,6 +72,14 @@ class ExportFieldsTests(unittest.TestCase):
             ],
         )
 
+    def test_delete_directives(self):
+        self.assertEqual(
+            self.commands(
+                f'[{CV}\\Run]\n"Lab"=-\n"Text"="-"\n[-{CV}\\RunOnce]\n[{CV}\\Explorer\\TypedPaths]\n"url1"=-'
+            ),
+            (["-"], ["-"]),
+        )
+
     def srum(self, **values):
         (self.root / "srum.json").write_text(
             json.dumps([{"AppId": 7, "BytesSent": 0, **values}])
