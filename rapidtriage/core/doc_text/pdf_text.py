@@ -181,7 +181,7 @@ def _pdf_content_refs(doc: _PdfDocument, page: bytes) -> list[int]:
     """Object numbers of a page's content streams: one reference, an array, or a reference to an array."""
     contents = _pdf_dict_value(page, b"Contents") or b""
     array = doc.get(_pdf_ref(contents))
-    if array is not None and array.stream is None:
+    if array is not None and array.stream is None and array.dictionary.lstrip().startswith(b"["):
         contents = array.dictionary
     return [int(number) for number, _generation in _PDF_REF_RE.findall(contents)]
 
@@ -283,12 +283,20 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
     removed_with_text = 0
     image_only_pages = 0
     unread_streams: set[int] = set()
+    missing: set[int] = set()
     for page in pages:
         resources = doc.page_resources(page)
         fonts = {**global_fonts, **_pdf_font_map(doc, resources)}
-        streams = [obj for ref in _pdf_content_refs(doc, page.dictionary) if (obj := doc.get(ref)) is not None]
+        streams = []
+        refs = _pdf_content_refs(doc, page.dictionary)
+        for ref in refs:
+            obj = doc.get(ref)
+            if obj is None:
+                missing.add(ref)
+            else:
+                streams.append(obj)
         text = _draw_content(doc, streams, resources, fonts, default_font, unread_streams)
-        if not text.strip() and b"/XObject" in resources and unread_streams.isdisjoint(obj.number for obj in streams):
+        if not text.strip() and b"/XObject" in resources and unread_streams.isdisjoint(refs) and missing.isdisjoint(refs):
             image_only_pages += 1
         if text.strip() and id(page) in removed_pages:
             removed_with_text += 1
@@ -310,7 +318,8 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
         else ""
     )
     unread_note = (
-        f"페이지 내용 스트림 {len(unread_streams):,}개를 풀지 못함(손상 또는 미지원 필터): {UNREAD_PART_NOTE}"
+        f"페이지 내용 스트림 {len(unread_streams):,}개를 풀지 못함(유실·손상 또는 미지원 필터): {UNREAD_PART_NOTE} "
+        f"(객체 {', '.join(map(str, sorted(unread_streams)[:10]))})"
         if unread_streams
         else ""
     )
@@ -341,6 +350,11 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
         reason = reason or "텍스트 객체 없음 또는 ToUnicode 없는 CID 글꼴"
         reason = f"{reason} · {older_note}" if older_note else reason
     result = finalize(body, method="pdf-native", empty_reason=reason, warnings=warnings + notes)
+    if missing:
+        missing_note = f"페이지 내용 스트림 유실 (객체 {', '.join(map(str, sorted(missing)[:10]))}): {UNREAD_PART_NOTE}"
+        notes.append(missing_note)
+        if not result.text:
+            result = replace(result, reason=f"{result.reason} · {missing_note}")
     if notes and result.status == "ok":
         # WHY: what the PDF text leaves out travels with the document row (docs collection, search
         # index) so a search miss is not read as the text's absence.

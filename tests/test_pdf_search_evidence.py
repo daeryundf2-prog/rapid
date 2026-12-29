@@ -32,3 +32,11 @@ class EvidenceTests(unittest.TestCase):
 
         for name, text in (("eacute", "é"), ("Adieresis", "Ä"), ("bullet", "•"), ("thorn", "þ")):
             self.assertEqual(glyph_name_text(name), text)
+
+    def test_missing_stream_is_identified(self):
+        from tests.test_pdf_cid_fonts import extract
+        from tests.test_pdf_text_decoding import pdf, stream
+
+        result = extract(pdf({3: b"<< /Type /Page /Contents [4 0 R 8 0 R] >>", 4: stream(b"BT (READ) Tj ET")}))
+        self.assertEqual(result.text, "READ")
+        self.assertIn("객체 8", result.reason)

@@ -3627,6 +3627,7 @@
 - HWPX encryption markers apply to their named parts so plain sections remain searchable.
 - Word search and previews include each linked internal header once within document limits.
 - PDF glyph names use their WinAnsi Unicode equivalents independent of reassigned character codes.
+- PDF extraction identifies missing content stream references alongside unreadable streams.
 
 ### Added
 
