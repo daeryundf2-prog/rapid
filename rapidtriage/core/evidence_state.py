@@ -50,21 +50,27 @@ class EvidenceState(NamedTuple):
     digest: str
     """Empty when the evidence cannot be told apart from a changed one; ``reason`` (Korean) says why."""
     reason: str = ""
+    hashed: str = ""
+    """On a Mac, the digest that versions up to 0.2.1 made there of the same files, from their SHA-256."""
 
     @classmethod
     def recorded(cls, value: object) -> EvidenceState:
         """The state a run summary or an import receipt holds; versions before 2026-12-27 recorded none."""
         if isinstance(value, Mapping) and (value.get("digest") or value.get("reason")):
-            return cls(str(value.get("digest") or ""), str(value.get("reason") or ""))
+            return cls(str(value.get("digest") or ""), str(value.get("reason") or ""), str(value.get("hashed") or ""))
         return NO_STATE
 
     def of_part(self, kind: str, source: str, partition: int | None) -> EvidenceState:
         """The state of the evidence and of what a run read of it: two partitions of an image can hold files of the same names."""
-        part = json.dumps([self.digest, kind, os.path.normcase(os.path.realpath(source)), partition])
-        return EvidenceState(hashlib.sha256(part.encode("utf-8", "surrogatepass")).hexdigest()) if self.digest else self
+        place = [kind, os.path.normcase(os.path.realpath(source)), partition]
+
+        def part(digest: str) -> str:
+            return hashlib.sha256(json.dumps([digest, *place]).encode("utf-8", "surrogatepass")).hexdigest() if digest else ""
+
+        return EvidenceState(part(self.digest), hashed=part(self.hashed)) if self.digest else self
 
     def record(self) -> dict[str, str]:
-        return {"digest": self.digest, "reason": self.reason}
+        return {"digest": self.digest, "reason": self.reason, **({"hashed": self.hashed} if sys.platform == "darwin" else {})}
 
 
 NO_STATE = EvidenceState("", "이전 버전으로 처리해 증거의 상태가 기록되어 있지 않습니다")
@@ -85,14 +91,29 @@ def changed_since(summary: Mapping[str, object]) -> bool:
     recorded, source = summary.get("evidence_state"), summary.get("source")
     before = recorded.get("files") if isinstance(recorded, Mapping) else ""
     path = Path(str(source.get("source_path") or "")) if isinstance(source, Mapping) else Path()
-    if not before or not path.exists():
+    if not before or not path.exists() or _hashed_on_a_mac(recorded):
         return False
     now = evidence_state(path, hashed_bytes_max=0)
     return bool(now.digest) and now.digest != before
 
 
-def evidence_state(source: Path, *, hashed_bytes_max: int | None = None) -> EvidenceState:
-    """The state of the evidence ``source``, a folder or an image, now."""
+def _hashed_on_a_mac(recorded: object) -> bool:
+    """Whether a version up to 0.2.1 recorded this state on a Mac, where it read the SHA-256 of every file instead of change times."""
+    return sys.platform == "darwin" and isinstance(recorded, Mapping) and bool(recorded.get("digest")) and "hashed" not in recorded
+
+
+def comparable_state(state: EvidenceState, source: Path, earlier: Mapping[str, object]) -> EvidenceState:
+    """``state`` with the digest that the run ``earlier`` (its summary) would have made of these files, when it made another kind.
+
+    WHY: provenance: equal SHA-256 of all files prove the evidence of that run the same, so its decisions stay with their rows."""
+    recorded = earlier.get("evidence_state")
+    if not state.digest or not _hashed_on_a_mac(recorded) or recorded.get("files") == state.digest:  # type: ignore[union-attr]
+        return state
+    return state._replace(hashed=evidence_state(source, by_content=True).digest)
+
+
+def evidence_state(source: Path, *, hashed_bytes_max: int | None = None, by_content: bool = False) -> EvidenceState:
+    """The state of the evidence ``source``, a folder or an image, now; ``by_content`` leaves its change times out."""
     limit = HASHED_BYTES_MAX if hashed_bytes_max is None else hashed_bytes_max
     root = source.resolve()
     try:
@@ -104,7 +125,7 @@ def evidence_state(source: Path, *, hashed_bytes_max: int | None = None) -> Evid
             stage_tick("증거 파일의 상태 확인 중 · 파일", count)
             raise_if_stage_cancelled()
             size, change = _file_change(path)
-            if not change:
+            if by_content or not change:
                 hashed += size
                 if hashed > limit:
                     raise _Unknown(_TOO_LARGE)
@@ -250,4 +271,4 @@ def stable_state(before: EvidenceState, source: Path, now: Callable[[Path], Evid
     after = now(source)
     if not after.digest:
         return after
-    return before if after == before else EvidenceState("", CHANGED_DURING_RUN)
+    return before if after.digest == before.digest else EvidenceState("", CHANGED_DURING_RUN)

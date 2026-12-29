@@ -56,7 +56,7 @@ def why_not_same(before: EvidenceState, now: EvidenceState) -> str:
     for state in (now, before):
         if not state.digest:
             return state.reason
-    return EVIDENCE_CHANGED if before.digest != now.digest else ""
+    return EVIDENCE_CHANGED if before.digest not in (now.digest, now.hashed) else ""
 
 
 def why_not_same_runs(before: Mapping[str, object], now: Mapping[str, object], present_outputs_id: str) -> str:
