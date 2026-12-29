@@ -131,6 +131,41 @@ class VssOfAnImageTests(unittest.TestCase):
             self.assertEqual(entry[16:32], fx.guid_bytes(copy["store_identifier"]))
         return catalogs[0]
 
+    def test_volume_blocks_belong_only_to_the_recorded_tree(self) -> None:
+        import io
+
+        root = self.temp / "fs"
+        root.mkdir()
+        other = self.temp / "filesystem"
+        other.mkdir()
+        vss_volume.write_vss_volume_copy(root, lambda: io.BytesIO(vss_volume_bytes()))
+        self.assert_both_shadow_copies(root)
+        self.assertEqual(self.rows(other), ([], [], []))
+
+    def test_legacy_volume_copy_uses_the_stage_when_both_root_names_exist(self):
+        import io
+        import json
+
+        from rapidtriage.core.extraction_failures.stage_files import (
+            RAW_IMAGE_STAGE_STATUS_NAME,
+        )
+        from rapidtriage.core.vss_store import VSS_COPY_INDEX_NAME, vss_copy_folder
+
+        root = self.temp / "filesystem"
+        root.mkdir()
+        vss_volume.write_vss_volume_copy(root, lambda: io.BytesIO(vss_volume_bytes()))
+        index = vss_copy_folder(root) / VSS_COPY_INDEX_NAME
+        data = json.loads(index.read_text(encoding="utf-8"))
+        del data["extract_root"]
+        index.write_text(json.dumps(data), encoding="utf-8")
+        self.assert_both_shadow_copies(root)
+        other = self.temp / "fs"
+        other.mkdir()
+        checkpoint = {"recovered_root_manifest": {"root": str(root)}}
+        (self.temp / RAW_IMAGE_STAGE_STATUS_NAME).write_text(json.dumps(checkpoint), encoding="utf-8")
+        self.assert_both_shadow_copies(root)
+        self.assertEqual(self.rows(other), ([], [], []))
+
     def test_catalog_found_by_the_volume_header(self) -> None:
         volume = vss_volume_bytes()
         for engine in self.engines():

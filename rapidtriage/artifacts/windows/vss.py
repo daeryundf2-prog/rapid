@@ -54,7 +54,7 @@ from ...core.vss_store import (
 from .system_extras import analysis_ntfs_folders, make_record, sha256_of
 
 PARSER = "windows-vss"
-PARSER_VERSION = "vss-discovery-v1"
+PARSER_VERSION = "vss-discovery-v2"
 CATALOG_TYPE = "vss-store-catalog"
 SHADOW_COPY_TYPE = "vss-shadow-copy"
 SOURCE_FORMAT = "vss-metadata"

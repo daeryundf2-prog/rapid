@@ -614,6 +614,32 @@ def load_vss_volume_copy(root: Path) -> VssVolumeCopy | None:
         index = json.loads((folder / VSS_COPY_INDEX_NAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    if not isinstance(index, dict):
+        return None
+    if "extract_root" in index:
+        if index["extract_root"] != root.name:
+            return None
+    else:
+        from .extraction_failures.stage_files import (
+            E01_EXTRACT_DIR_NAME,
+            E01_LEGACY_EXTRACT_DIR_NAMES,
+            E01_STAGE_STATUS_NAME,
+            RAW_IMAGE_STAGE_STATUS_NAME,
+            _load_json,
+        )
+
+        names = (E01_EXTRACT_DIR_NAME, *E01_LEGACY_EXTRACT_DIR_NAMES)
+        owners = set()
+        for status in (E01_STAGE_STATUS_NAME, RAW_IMAGE_STAGE_STATUS_NAME):
+            checkpoint = _load_json(root.parent / status) or {}
+            manifest = checkpoint.get("recovered_root_manifest")
+            recorded = checkpoint.get("extract_dir") or (manifest.get("root") if isinstance(manifest, dict) else "")
+            if recorded:
+                owners.add(Path(str(recorded)).name)
+        if not owners:
+            owners = {name for name in names if (root.parent / name).is_dir()}
+        if owners != {root.name}:
+            return None
     return VssVolumeCopy(
         catalog_path=folder / CATALOG_COPY_NAME if index["catalog_read"] else None,
         catalog_volume_offset=index["catalog_volume_offset"],

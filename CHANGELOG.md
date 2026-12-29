@@ -3597,6 +3597,7 @@
   instead of cutting the JSON, which lost every field of the hit (kind, original path, attachments).
 - Standalone RAW and EWF recovery checks the bytes of every source part before reusing an extraction.
 - Recovery checkpoints verify files beyond the manifest limits and reject incomplete byte coverage.
+- VSS blocks follow their recorded extraction root when a stage moves and stay out of sibling folders.
 
 ### Added
 
