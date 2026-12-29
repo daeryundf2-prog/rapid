@@ -3607,6 +3607,7 @@
 - PDF resource names and references resolve hexadecimal escapes once for forms and fonts.
 - PDF page streams carry pending operands across boundaries even without a text operator.
 - Nested PDF graphics state saves and restores the selected font and size.
+- OCR metadata follows the same image ownership checks as the sidecar text.
 
 ### Added
 
