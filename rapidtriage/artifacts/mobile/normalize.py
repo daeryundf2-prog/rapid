@@ -175,7 +175,7 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
     extended_messenger_profile = extended_messenger_message_review_profile(**review_row)
     return {
         "event_type": "message",
-        **times.row(row),
+        **times.communication(row, mail=False),
         **(server_time if server_time["server_timestamp"] else {}),
         **({"disappearing_timer": disappearing_timer} if disappearing_timer else {}),
         "service": service,
@@ -189,7 +189,6 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
         "message_id_sha256": sha256_text(message_id) if message_id else "",
         "direction": direction,
         "message_role_basis": "explicit-export-fields",
-        "timestamp_kind": "recorded-message-time",
         **parties,
         **({"sender_id": sender_id} if sender_id else {}),
         # WHY: format of the Android SMS table: "address" is the other side, whichever way the source record went.
@@ -519,14 +518,13 @@ def normalize_ios_backup_file(row: Mapping[str, object], validation: Mapping[str
 def normalize_mail(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
     return {
         "event_type": "mail",
-        **times.row(row),
+        **times.communication(row, mail=True),
         "subject": optional_text(row.get("subject")),
         **_parties(row),
         "body": optional_text(row.get("messagetext")),
         "message_id": optional_text(row.get("messageid")),
         "attachment_name": optional_text(row.get("attachmentname")),
         **{key: row[key] for key in ("cc", "bcc") if key in row},
-        **times.named("received_at", row.get("receivedtime")),
     }
 
 

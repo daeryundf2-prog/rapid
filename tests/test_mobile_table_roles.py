@@ -69,3 +69,27 @@ class TableRoles(unittest.TestCase):
             self.assertEqual(person["value"], "010-0000-0001")
             self.assertEqual(person["semantics"], {role: 1})
             self.assertEqual("person_recipient" in person["semantics"], direction == "발신")
+
+    def test_independent_event_clocks(self):
+        from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
+
+        sent, received = "2025-04-17 09:30:00", "2025-04-19T11:03:00+09:00"
+        for name, fields in (
+            ("sms.csv", {"From": "A", "Body": "text", "Sent Time": sent, "Received Time": received}),
+            ("메일.csv", {"보낸 사람": "A", "제목": "title", "보낸 일시": sent, "받은 일시": received}),
+        ):
+            kind, d = parse(name, **fields)
+            self.assertEqual((d["timestamp"], d["timestamp_timezone"]), ("2025-04-17T09:30:00", "local-unknown"))
+            self.assertEqual(d["received_at"], received)
+            events = list(iter_artifact_detail_events(kind, d))
+            self.assertEqual([(e["timestamp_kind"], e["timestamp"]) for e in events],
+                             [("sent", d["timestamp"]), ("received", received)])
+        for field, expected in (("수신 일시", "received"), ("일시", "event")):
+            kind, d = parse("mail.csv", 제목="title", 발신자="A", **{field: received})
+            self.assertEqual([e["timestamp_kind"] for e in iter_artifact_detail_events(kind, d)], [expected])
+        _, d = parse("sms.csv", From="A", Body="text", Date=sent, Created=received)
+        self.assertEqual(d["timestamp"], "2025-04-17T09:30:00")
+
+    def test_split_call_time(self):
+        _, d = parse("calls.csv", **{"통화 날짜": "2025-04-17", "통화 시작 시각": "09:30:00", "통화 유형": "수신", "통화 시간(초)": "65"})
+        self.assertEqual((d["timestamp"], d["duration_seconds"]), ("2025-04-17T09:30:00", "65"))

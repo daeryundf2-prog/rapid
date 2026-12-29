@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from functools import lru_cache
 
 from ._shared import normalize_key, optional_text
-from ._written_time import read_time
+from ._written_time import is_clock_only, is_day_only, read_time
 
 COLUMNS = {
     "name": "Name|이름|성명|연락처 이름|연락처명|氏名|名前|連絡先名",
@@ -21,7 +21,7 @@ COLUMNS = {
     "timestamp": "Timestamp|Date Time|일시|날짜 및 시간|날짜와 시간|타임스탬프|日時|日付と時刻",
     "date": "Date|날짜|일자|日付",
     "time": "Time|시각|시간|時刻",
-    "calltime": "Call Time|통화 일시|통화 시각|통화 날짜|통화일자|통화 날짜 및 시간|통화 시작 시간|통화 시작 시각|통화 시작 일시|통화 개시 시각|통화 개시 시간|통화 개시 일시|通話日時|発着信日時",
+    "calltime": "Call Time|Call Date|Call Start Time|통화 일시|통화 시각|통화 날짜|통화일자|통화 날짜 및 시간|통화 시작 시간|통화 시작 시각|통화 시작 일시|통화 개시 시각|통화 개시 시간|통화 개시 일시|通話日時|発着信日時",
     "calltype": "Call Type|통화 유형|통화 타입|통화 종류|통화 구분|통화 상태|通話種別|通話タイプ|通話種類",
     "direction": "Direction|방향|수/발신|송/수신 구분|수/발신 여부|발/수신|발신/수신|수신/발신|송수신|수발신 구분|발신 구분|통화 방향|発着信|送受信|方向",
     "durationseconds": "Duration|Duration Seconds|Duration (s)|Duration (secs)|Call Duration (seconds)|통화 시간(초)|통화 시간(초 단위)|통화 시간(Seconds)|통화 시간(sec)|통화 시간(s)|통화 지속 시간(초)|지속 시간(초)|通話時間(秒)",
@@ -242,7 +242,7 @@ def export_fields(row: Mapping[str, object], family: str = "", *, english: bool 
     if ascii_only and not (
         family in {"bank", "calendar", "mail"}
         or (family == "contact" and fields.keys() & {"phone1value", "email1value"})
-        or (family == "call" and fields.keys() & {"durationsecs", "durations", "calldurationseconds", "callduration"})
+        or (family == "call" and fields.keys() & {"durationsecs", "durations", "calldurationseconds", "callduration", "calldate", "callstarttime"})
     ):
         return fields
     allowed = _ALLOWED.get(family, set())
@@ -260,6 +260,12 @@ def export_fields(row: Mapping[str, object], family: str = "", *, english: bool 
             field = "appname"
         if family == "call" and field == "starttime" and not keys & {"calltime", "timestamp", "date", "time"}:
             field = "calltime"
+        if family == "call" and field in {"calltime", "starttime"}:
+            text = optional_text(row[key]).strip()
+            if is_day_only(text):
+                field = "date"
+            elif is_clock_only(text):
+                field = "time"
         if not _written(row[key]):
             continue
         if exact_chat and field == "user":

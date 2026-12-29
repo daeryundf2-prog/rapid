@@ -13,7 +13,7 @@ from pathlib import Path
 from ...core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from .._shared import optional_text
 from .._written_time import DayMonthOrder, is_clock_only, is_day_only
-from .constants import TIMESTAMP_KEYS
+from .constants import CREATED_KEYS, RECEIVED_KEYS, SENT_KEYS
 from .helpers import csv_message_timestamp, first_value
 
 # WHY: export format: a Telegram file has the exact UTC timestamp beside the local one; a report may split date and clock.
@@ -117,21 +117,47 @@ class ExportTimes:
             return exact
         if joined:
             unread.insert(0, joined)
-        cells = _filled(row, (*TIMESTAMP_KEYS, "timestamptime", "timestampdate", *extra_keys))
-        # WHY: format: a clock alone is half of a timestamp; the date column beside it may hold the whole one.
-        return self._first_read([value for value in cells if not is_clock_only(optional_text(value).strip())] or cells[:1], unread)
+        for keys in (extra_keys, ("time", "date", "timestamptime", "timestampdate"), CREATED_KEYS, SENT_KEYS, RECEIVED_KEYS, ("starttime",)):
+            cells = _filled(row, keys)
+            found = self._first_read([value for value in cells if not is_clock_only(optional_text(value).strip())] or cells[:1], unread)
+            if found["timestamp"]:
+                return found
+        return {"timestamp": ""}
 
     def row(self, row: Mapping[str, object], extra_keys: tuple[str, ...] = ()) -> dict[str, str]:
         """The time of a row. An instant wins over a wall clock, and a time over a day: columns such as ``Date`` and ``Time``
         repeat an exact ``Timestamp`` in local time. A cell that is no time (a zero for "not set") gives way to the next one
         and stays in ``timestamp_unread_raw``."""
         unread: list[dict[str, str]] = []
-        found = self._row_time(row, extra_keys, unread)
+        return self._with_unread(self._row_time(row, extra_keys, unread), unread)
+
+    @staticmethod
+    def _with_unread(found: dict[str, str], unread: list[dict[str, str]]) -> dict[str, str]:
         if not found["timestamp"]:
             return unread[0] if unread else found
         if unread:
             found["timestamp_unread_raw"] = "; ".join(f"{cell['timestamp_raw']} ({cell['timestamp_status']})" for cell in unread)
         return found
+
+    def communication(self, row: Mapping[str, object], *, mail: bool) -> dict[str, str]:
+        """A delivery never supplies a missing send time. Preserve both clocks with their respective zones."""
+        unread: list[dict[str, str]] = []
+        sent = self._first_read(_filled(row, SENT_KEYS), unread)
+        received = self._first_read(_filled(row, RECEIVED_KEYS), unread)
+        if sent["timestamp"]:
+            primary, kind = sent, "sent"
+        else:
+            other = {key: value for key, value in row.items() if key not in SENT_KEYS + RECEIVED_KEYS}
+            primary = self._row_time(other, (), unread)
+            kind = "event" if mail else "recorded-message-time"
+            if not mail and not primary["timestamp"] and received["timestamp"]:
+                primary, kind = received, "received"
+        result = {**self._with_unread(primary, unread), "timestamp_kind": kind}
+        if received["timestamp"] and kind != "received":
+            result.update({key.replace("timestamp", "received_at", 1): value for key, value in received.items()})
+        elif mail:
+            result["received_at"] = ""
+        return result
 
     def named(self, name: str, value: object) -> dict[str, str]:
         """:meth:`cell` for another column: ``name``, and ``name_raw`` / ``name_timezone`` for what is open."""
