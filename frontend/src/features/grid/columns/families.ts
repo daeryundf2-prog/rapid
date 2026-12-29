@@ -47,7 +47,7 @@ import {
   strOrNull,
   TIME_MIN_WIDTH,
 } from "./common";
-import { isCopyTime, isCopyTimeField, recordsFileTimes, withFileTime } from "./fileTimes";
+import { fileTimeKey, isCopyTime, isCopyTimeField, recordsFileTimes, withFileTime } from "./fileTimes";
 import { folderName, MAIL_TIME_HINT, mailTimeMeaning, mailTimeZone, peopleText } from "./mail";
 import { shownPathCell } from "./PathCell";
 
@@ -450,8 +450,12 @@ function mailColumn(def: CatalogColumn): ColumnSpec {
 export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
   if (def.derive) return derivedCatalogColumn({ ...def, derive: def.derive }, aux);
   const column = plainColumn(def, aux);
-  if (!def.fileTime) return column;
-  return withFileTime(column, (row) => readColumn(detailsOf(row), def)?.from ?? null);
+  if (!def.fileTime && def.format !== "time") return column;
+  return withFileTime(column, (row) => {
+    const details = detailsOf(row);
+    const hit = readColumn(details, def);
+    return hit ? fileTimeKey(details, hit.from, def.fileTime) : null;
+  });
 }
 
 function plainColumn(def: CatalogColumn, aux: boolean): ColumnSpec {
@@ -714,9 +718,9 @@ function rowFacts(row: GridRow): { facts: SummaryEntry[]; time: SummaryEntry | n
     if (!value) continue;
     if (def.format === "time") {
       if (time) continue;
+      const key = fileTimeKey(details, hit.from, def.fileTime);
       const copied =
-        (def.fileTime && isCopyTimeField(details, hit.from)) ||
-        (isCopyTime(row) && strOrNull(hit.value) === row.timestamp);
+        (key && isCopyTimeField(details, key)) || (isCopyTime(row) && strOrNull(hit.value) === row.timestamp);
       const label = def.ts_kind ? tsKindLabel(def.ts_kind) : def.label;
       time = { label: copied ? COPY_TIME_LABEL : label, value, zone };
     } else if (facts.length < 3) facts.push({ label: def.label, value });

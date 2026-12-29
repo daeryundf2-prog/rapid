@@ -3,7 +3,7 @@ import type { GridRow } from "../../../contracts/collection";
 import { currentRun } from "../../../state/slices/runs";
 import { useAppStore } from "../../../state/store";
 import type { ColumnSpec } from "../types";
-import { cellTime, isRecord } from "./common";
+import { cellTime, isRecord, timestampIsOfFile } from "./common";
 
 export const COPY_TIME_TITLE = "취득 사본의 시각: 원본 시각 아님";
 export const COPY_TIME_MARK = "사본";
@@ -18,6 +18,13 @@ export const COPY_IN_EARLIER_RESULTS = "copy-unless-recorded";
  */
 export function recordsFileTimes(run: { file_times_recorded?: boolean } | null | undefined): boolean {
   return run?.file_times_recorded === true;
+}
+
+export function fileTimeKey(details: Record<string, unknown>, key: string, declared = false): string | null {
+  if (key === "source_file_mtime" || declared || details[`${key}_origin`]) return key;
+  if (key !== "timestamp" && (key !== "modified_at" || details.modified_at !== details.timestamp))
+    return null;
+  return timestampIsOfFile(details) ? "timestamp" : null;
 }
 
 export function isCopyTimeField(details: Record<string, unknown>, key: string): boolean {

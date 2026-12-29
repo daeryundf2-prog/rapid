@@ -3,7 +3,8 @@ import { flatValue } from "../../../utils/flatValue";
 import { parseInstant } from "../../../utils/time";
 import { artifactTypeLabel } from "../../filters/typeLabels";
 import { typeValueLabel } from "../../flags/catalog";
-import { detailTimeZone, isCopyFileTime } from "../../grid/columns/common";
+import { detailTimeZone } from "../../grid/columns/common";
+import { isCopyTimeField } from "../../grid/columns/fileTimes";
 import { sheetForRow } from "./catalog";
 import { isRecord, present } from "./fieldValues";
 import { fieldLabel } from "./keyLabels";
@@ -156,7 +157,7 @@ function coreEntry(
     return {
       key: hit,
       label:
-        hit === "source_file_mtime" && !isCopyFileTime(fields, hit)
+        hit === "source_file_mtime" && !isCopyTimeField(fields, hit)
           ? "파일 수정 시각(증거에 기록된 시각)"
           : def.label,
       raw: fields[hit],
@@ -241,7 +242,7 @@ export function recordLayout(row: GridRow | null): RecordLayout {
     const entry: SheetEntry = {
       key,
       label:
-        key === "source_file_mtime" && !isCopyFileTime(fields, key)
+        key === "source_file_mtime" && !isCopyTimeField(fields, key)
           ? "파일 수정 시각(증거에 기록된 시각)"
           : fieldLabel(key),
       raw,

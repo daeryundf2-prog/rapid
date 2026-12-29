@@ -8,7 +8,7 @@ import { flagCitation, isProvisional, rowFlags } from "../flags/flags";
 import { CSV_BOM, CSV_MAX_ROWS, csvCell, itemIdOf, parserVersionOf } from "../review/csv";
 import { isRecord, REVIEW_LABELS, rowSourceTicks, rowTimeZone, sha256Of } from "./columns/common";
 import { cellTsKind, readColumn, tsKindLabel } from "./columns/families";
-import { isCopyTime, isCopyTimeField } from "./columns/fileTimes";
+import { fileTimeKey, isCopyTime, isCopyTimeField } from "./columns/fileTimes";
 import type { ColumnSpec } from "./types";
 
 const unknown = "미확인";
@@ -276,7 +276,8 @@ function facts(d: Fields, family: CatalogFamily | undefined, keys: string, omitt
     .join(" · ");
 }
 function timeLabel(col: CatalogColumn, d: Fields, from: string | undefined) {
-  return col.fileTime && isCopyTimeField(d, from ?? col.key) ? `${col.label}(사본 기준)` : col.label;
+  const key = fileTimeKey(d, from ?? col.key, col.fileTime);
+  return key && isCopyTimeField(d, key) ? `${col.label}(사본 기준)` : col.label;
 }
 function sourceTime(row: GridRow, d: Fields, family: CatalogFamily | undefined, profile?: Profile) {
   const f = row.fields;
@@ -286,15 +287,18 @@ function sourceTime(row: GridRow, d: Fields, family: CatalogFamily | undefined, 
   const raw = scalar(reading?.value);
   const time = reading && raw ? preciseTimeOf(d, reading.from, raw) : profile ? "" : scalar(row.timestamp);
   // WHY: A generic “modified” label hides whether the timestamp belongs to the source or a copy.
-  const kind = col && reading && !col.fileTime ? cellTsKind(col, d, reading.from) : undefined;
+  const key = reading && fileTimeKey(d, reading.from, col?.fileTime);
+  const kind = col && reading && !key ? cellTsKind(col, d, reading.from) : undefined;
   const label = profile
     ? kind
       ? tsKindLabel(kind)
       : col
         ? timeLabel(col, d, reading?.from)
-        : profile.time === "timestamp"
-          ? "기록"
-          : profile.time
+        : key && isCopyTimeField(d, key)
+          ? "파일 수정(사본 기준)"
+          : profile.time === "timestamp"
+            ? "기록"
+            : profile.time
     : scalar(f.timeKinds) ||
       (f.timeKind === "file-mtime" ? "파일 사본 수정" : row.ref.collection === "files" ? "수정" : "기록");
   if (!time) return `${label}: ${unknown}`;

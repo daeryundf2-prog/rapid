@@ -59,19 +59,8 @@ const WALL_CLOCK_FIELDS: ReadonlySet<string> = new Set([
 /** WHY: `timezone_status` of a calendar row whose start / end text kept its local wall clock (artifacts/email_pst.py parse_ics_time). */
 const LOCAL_CALENDAR_STATUS: ReadonlySet<string> = new Set(["floating", "unconverted"]);
 
-/**
- * WHY: the server gives a file's modified time the value the evidence keeps for the file and says so; without that it is the time
- * of the file the collector read, which for a file taken out of an image can be the time of the analysis.
- */
-export function isCopyFileTime(details: Record<string, unknown>, key: string): boolean {
-  if (key === "source_file_mtime") return details.source_file_mtime_origin !== "evidence";
-  if (key !== "timestamp" && (key !== "modified_at" || details.modified_at !== details.timestamp))
-    return false;
-  return timestampIsOfFile(details) && details.timestamp_origin !== "evidence";
-}
-
 /** WHY: many artifact rows have no time of their own and say in `timestamp_source` that `timestamp` is their file's modified time (core/file_times.py). */
-function timestampIsOfFile(details: Record<string, unknown>): boolean {
+export function timestampIsOfFile(details: Record<string, unknown>): boolean {
   const source = str(details.timestamp_source);
   if (source) return /^(?!target_).*_modified_at$/.test(source) && !details.archive_entry_modified_at;
   return details.timestamp_label === "modified" && details.timestamp === details.modified_at;
