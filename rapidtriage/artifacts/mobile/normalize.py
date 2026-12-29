@@ -101,7 +101,6 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
         sender = optional_text(row["user"])
     recipient = optional_text(first_value(row, ("recipient", "to", "tophone", "destination")))
     members, comma_open = split_participants(first_value(row, ("participants", "members", "contacts", "users")))
-    participants = unique_non_empty([sender, recipient, *members])
     server_time = times.named("server_timestamp", first_value(row, SERVER_TIMESTAMP_KEYS))
     disappearing_timer = optional_text(first_value(row, DISAPPEARING_TIMER_KEYS))
     declared_service = optional_text(row.get("service")).strip()
@@ -110,6 +109,8 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
         service = detect_chat_service({"service": declared_service}, Path("")) or declared_service
     else:
         service = detect_chat_service(row, path) or optional_text(first_value(row, ("platform", "app", "appname", "application", "source")))
+    sender_id = optional_text(row.get("fromid")) if service == "Telegram" else ""
+    participants = unique_non_empty([sender or sender_id, recipient, *members])
     # WHY: Telegram Desktop export format (export_output_json.cpp, pushReplyToMsgId("message_id")): a service message
     # (pin_message, game_score, payment_sent, …) names the message it acts on in "message_id"; its own number is "id".
     service_message = row.get("type") == "service" and row.get("action") and row.get("id") not in (None, "")
@@ -152,6 +153,7 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
         "message_role_basis": "explicit-export-fields",
         "timestamp_kind": "recorded-message-time",
         "sender": sender,
+        **({"sender_id": sender_id} if sender_id else {}),
         "recipient": recipient,
         # WHY: format of the Android SMS table: "address" is the other side, whichever way the source record went.
         **({"counterpart": address} if (address := optional_text(row.get("address"))) and not (sender or recipient) else {}),

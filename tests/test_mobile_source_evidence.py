@@ -43,6 +43,20 @@ class MobileSourceTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(mobile(name + ".json", {"record": row})[0].artifact_type, "mobile-" + kind)
 
+    def test_senders(self):
+        data = {"type": "private_group", "name": "same", "messages": [
+            {"type": "message", "from": "same", "from_id": key, "text": key} for key in ("left", "right")
+        ]}
+        rows = mobile("Telegram/result.json", data)
+        view = next(r.details["unified_contact_call_sms_view"] for r in rows if "unified_contact_call_sms_view" in r.details)
+        self.assertEqual([r["message_count"] for r in view], [1, 1])
+        citations = next(r.details["mobile_actor_citation_manifest"] for r in rows if "mobile_actor_citation_manifest" in r.details)
+        self.assertEqual([entry["linked_message_count"] for entry in citations["actor_entries"]], [1, 1])
+        data["messages"] = [{"type": "message", "from_id": "left", "text": "hello"}]
+        message = mobile("Telegram/result.json", data)[0].details
+        self.assertTrue(message["telegram_message_review_profile"]["author_present"])
+        self.assertEqual(message["sender_id"], "left")
+
     def test_call_null(self):
         for key in ("duration", "call_type", "missed"):
             self.assertEqual(mobile("contacts.json", {"name": "a", "phone": "555", key: None})[0].artifact_type, "mobile-contact")

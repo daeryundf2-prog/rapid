@@ -191,7 +191,7 @@ def flatten_mapping(value: Mapping[str, object], *, prefix: str = "") -> dict[st
 
 
 MESSAGE_IDENTITY_KEYS = (
-    *MESSAGE_ID_KEYS, *sorted(CHAT_KEYS), "sender", "from", "fromphone", "author", "recipient", "to", "tophone",
+    *MESSAGE_ID_KEYS, *sorted(CHAT_KEYS), "sender", "from", "fromid", "fromphone", "author", "recipient", "to", "tophone",
     "address", "phone", "phonenumber", "number", "direction",
 )
 

@@ -22,6 +22,15 @@ from ..helpers import (
 from ..validation_plans import seal_manifest, validation_slot_blockers
 
 
+def _message_actors(message: Mapping[str, object]) -> list[str]:
+    sender_id = optional_text(message.get("sender_id"))
+    sender = optional_text(message.get("sender")) or sender_id
+    return unique_non_empty([
+        f"{message.get('service')}:{sender_id}" if sender_id and participant == sender else participant
+        for participant in message.get("participants", []) if isinstance(participant, str)
+    ])
+
+
 def build_unified_contact_call_sms_view(
     message_rows: list[Mapping[str, object]],
     contact_rows: list[Mapping[str, object]],
@@ -77,9 +86,7 @@ def build_unified_contact_call_sms_view(
             update_seen(actor, optional_text(contact.get("timestamp")))
 
     for message in message_rows:
-        for participant in message.get("participants", []):
-            if not isinstance(participant, str) or not participant:
-                continue
+        for participant in _message_actors(message):
             actor = actor_for(participant)
             actor["message_count"] = int(actor["message_count"]) + 1
             if is_email_address(participant):
@@ -197,7 +204,7 @@ def build_mobile_actor_citation_manifest(
             1
             for row in message_rows
             if actor_value
-            and actor_value in [participant for participant in row.get("participants", []) if isinstance(participant, str)]
+            and actor_value in _message_actors(row)
         )
         linked_contact_count = sum(
             1
