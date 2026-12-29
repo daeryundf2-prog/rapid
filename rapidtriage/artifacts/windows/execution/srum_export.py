@@ -150,7 +150,7 @@ def srum_export_counters(
 
 def srum_app_identity(lowered: Mapping[str, object]) -> str:
     """The first application column that names the program; a numeric SRUM id only when none does."""
-    values = [str(lowered[key]) for key in SRUM_APP_COLUMNS if lowered.get(key) not in (None, "")]
+    values = [str(lowered[key]) for key in SRUM_APP_COLUMNS if lowered.get(key) is not None and str(lowered[key]).strip()]
     return next((value for value in values if not value.strip().isdigit()), values[0] if values else "")
 
 
@@ -162,7 +162,8 @@ def build_srum_record(
     lowered = {normalize_key(key): value for key, value in row.items()}
     app_id = srum_app_identity(lowered)
     executable_path = app_id if looks_like_executable_path(app_id) else ""
-    user = str(first_value(lowered, "user", "username", "useraccount", "sid") or "")
+    user_sid = str(first_value(lowered, "usersid", "sid") or "")
+    user = str(first_value(lowered, "user", "username", "useraccount") or user_sid)
     timestamp = str(first_value(lowered, "timestamp", "eventtime", "starttime", "endtime", "time") or "").replace("Z", "+00:00")
     raw_counters, counter_source_columns, app_resource_counters = srum_export_counters(row, lowered)
     counter_presence = {name: counter_presence_state(value) for name, value in raw_counters.items()}
@@ -260,6 +261,7 @@ def build_srum_record(
         "app_id": app_id,
         "executable_path": executable_path,
         "user": user,
+        "user_sid": user_sid,
         "timestamp": timestamp,
         "timestamp_source": "srum_import_timestamp",
         "bytes_sent": bytes_sent,

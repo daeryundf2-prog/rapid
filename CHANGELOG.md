@@ -3619,6 +3619,7 @@
 - Typed URL timestamps join the matching exported user key and value name without creating extra addresses.
 - Amcache exports share native program identifiers, numbered values and partial hash scope notes.
 - Missing Amcache driver and device flags remain unknown.
+- SRUM exports preserve user SIDs alongside names and skip blank application aliases.
 
 ### Added
 

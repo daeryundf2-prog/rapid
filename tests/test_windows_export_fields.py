@@ -162,3 +162,16 @@ class ExportFieldsTests(unittest.TestCase):
             json.dumps([{"AppId": 7, "BytesSent": 0, **values}])
         )
         return next(collect_srum_imports(self.root))
+
+    def test_user_sid(self):
+        self.assertEqual(self.srum(UserSid="S-1-5-18").details["user"], "S-1-5-18")
+        row = self.srum(UserSid="S-1-5-18", UserName="operator")
+        self.assertEqual(
+            (row.details["user"], row.details["user_sid"]), ("operator", "S-1-5-18")
+        )
+
+    def test_app_name(self):
+        self.assertEqual(
+            self.srum(ExeInfo="  ", ApplicationName="Report.exe").details["app_id"],
+            "Report.exe",
+        )
