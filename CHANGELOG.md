@@ -3607,6 +3607,7 @@
 - Carry the declared CRON_TZ through each crontab until it changes.
 - Read dependency actions and numeric RPM names and preserve unversioned removal names.
 - Preserve empty launchd arguments in their original positions.
+- Cite the selected Safari visit or item and read SQLite columns regardless of ASCII case.
 
 ### Added
 
