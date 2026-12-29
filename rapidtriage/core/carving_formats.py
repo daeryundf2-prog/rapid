@@ -957,6 +957,7 @@ _EML_USUAL_START = (b"Return-Path: ", b"Received: from ", b"Delivered-To: ")
 _EML_NEXT_MESSAGE = re.compile(rb"\n\r?\n(?=Return-Path:|Received: from|Delivered-To:)")
 _EML_HEADER_START = re.compile(b"^" + EML_START.pattern, re.IGNORECASE | re.MULTILINE)
 _MBOX_FROM_LINE = re.compile(rb"\nFrom \S+ +(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) +\d{1,2} \d\d:\d\d:\d\d")
+_ENCAPSULATED_MESSAGE = re.compile(rb"(?im)^content-type:[ \t]*(?:\r?\n[ \t]+)?(?:message/rfc822|text/rfc822-headers)(?=[; \t\r\n]|$)")
 _MIME_BOUNDARY = re.compile(rb"(?im)^content-type:[^\n]*multipart/[^\n]*(?:\n[ \t][^\n]*)*?boundary=\"?([^\"\r\n;]+)")
 
 
@@ -1007,11 +1008,18 @@ def walk_eml(window: bytes) -> Boundary | str:
     body_start = parsed[1] if not isinstance(parsed, str) else 0
     ends = [index for index in (window.find(b"\x00", body_start),) if index >= 0]
     search_from = body_start
-    boundary = _MIME_BOUNDARY.search(window[:body_start]) if body_start else None
+    header = window[:body_start]
+    while _ENCAPSULATED_MESSAGE.search(header):
+        inner = _eml_header_names(window[search_from : search_from + EML_HEADER_MAX])
+        if isinstance(inner, str) or not inner[0]:
+            break
+        header = window[search_from : search_from + inner[1]]
+        search_from += inner[1]
+    boundary = _MIME_BOUNDARY.search(header)
     if boundary is not None:
         # Multipart (DSN reports carry a message/rfc822 part with its own Received/Return-Path
         # headers): separators count only after the closing boundary.
-        closing = window.find(b"--" + boundary.group(1).strip() + b"--", body_start)
+        closing = window.find(b"--" + boundary.group(1).strip() + b"--", search_from)
         if closing >= 0:
             search_from = closing
     following = _EML_NEXT_MESSAGE.search(window, search_from)

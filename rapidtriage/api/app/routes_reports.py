@@ -177,6 +177,34 @@ def _build_reviewer_bundle(
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+def _keep_report(report: Path, manifest: Path, *, manifest_only: bool = False) -> Path | None:
+    """Preserve a report with the manifest identified by its receipt, even across a separate download."""
+    history = report.with_name(CASE_REPORT_HISTORY_DIR)
+    receipt = audit_path_for(report)
+    files = [receipt, report.with_name(REVIEW_RECORDS_NAME), *case_report_export_paths(report).values()]
+    try:
+        audit = receipt.read_bytes()
+        inputs = json.loads(audit)["provenance"]["input_files"]
+        digest, = (row["sha256"] for row in inputs if row["label"] == "submission-manifest")
+        if manifest.is_file() and hashlib.sha256(manifest.read_bytes()).hexdigest() == digest:
+            files.append(manifest)
+            outputs = json.loads(audit_path_for(manifest).read_bytes())["integrity"]["generated_outputs"]
+            if [row["sha256"] for row in outputs] == [digest]:
+                files.append(audit_path_for(manifest))
+        elif manifest_only:
+            return None
+        elif history.is_dir():
+            previous = max((folder for folder in history.iterdir() if folder.is_dir()), default=None)
+            if previous and (previous / receipt.name).read_bytes() == audit and hashlib.sha256(
+                (previous / manifest.name).read_bytes()
+            ).hexdigest() == digest:
+                return previous
+    except (FileNotFoundError, KeyError, TypeError, ValueError):
+        if manifest_only and manifest not in files:
+            return None
+    return keep_previous_version(files, history)
+
+
 def _publish_report(store, run_id, request, draft, report_path: Path, actor: str):
     """Stage all files of a generation under the deliverable lock, including both audit receipts."""
     exports = case_report_export_paths(report_path)
@@ -198,7 +226,7 @@ def _publish_report(store, run_id, request, draft, report_path: Path, actor: str
             for row in audit["provenance"]["input_files"] + audit["integrity"]["generated_outputs"]:
                 row["path"] = names.get(row["path"], row["path"])
             write_json_file(receipt, audit)
-        previous = keep_previous_version(targets, report_path.with_name(CASE_REPORT_HISTORY_DIR))
+        previous = _keep_report(report_path, manifest)
     return {key: str(path) for key, path in exports.items()}, previous
 
 
@@ -360,6 +388,7 @@ def _write_submission_manifest(
         stored = _stored_submission_manifest(manifest_path, manifest)
         if stored is not None:
             return manifest_path, *stored
+        _keep_report(default_case_report_path(store, run_id), manifest_path, manifest_only=True)
         write_json_file(manifest_path, manifest)
         write_submission_audit(store, run_id, manifest_path, include_all=include_all, max_items=max_items)
         return manifest_path, manifest, manifest_path.read_bytes()

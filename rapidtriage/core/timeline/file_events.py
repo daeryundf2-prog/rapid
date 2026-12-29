@@ -12,6 +12,7 @@ from ..filetime import (
     event_timestamp_utc_ticks,
     is_date_only,
 )
+from ..models import document_positions
 from ..provider_progress import stage_tick
 from .builder import STAGE_CHECK_EVENTS
 from .stats import TimelineStats
@@ -228,19 +229,15 @@ def extract_docs_events(
 ) -> list[dict[str, object]]:
     """Keyword hits placed at the document's filesystem modified time (when known)."""
     events: list[dict[str, object]] = []
-    candidates_by_path = {
-        str(candidate.get("path")): candidate
-        for candidate in payload.get("candidates", [])
-        if isinstance(candidate, dict) and candidate.get("path")
-    }
-    for result in payload.get("results", []):
-        if not isinstance(result, dict):
-            continue
+    candidates = [row for row in payload.get("candidates", []) if isinstance(row, dict)]
+    results = [row for row in payload.get("results", []) if isinstance(row, dict)]
+    positions, _ = document_positions(candidates, results)
+    for result, index in zip(results, positions, strict=True):
         path = str(result.get("path", ""))
         recorded = (file_times or {}).get(path)
         if recorded is None:
             continue
-        candidate = candidates_by_path.get(path, {})
+        candidate = candidates[index] if index is not None else {}
         matched_keywords = [str(keyword) for keyword in result.get("matched_keywords", [])]
         kind = str(result.get("kind", candidate.get("kind", "")))
         timestamp, zone, precision = _document_time(recorded)

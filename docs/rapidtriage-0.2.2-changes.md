@@ -372,8 +372,9 @@ output files or compare results of 0.2.1 with those of 0.2.2.
 - A verdict stays with its row when only the version of a parser changed. It was lost for rows without a name of their own,
   such as SRUM and Windows Search candidates, and for nearly every row of cloud exports.
 - The number check of a report (`report-numbers`) no longer passes what it did not compare. It reads the
-  sizes of the hash list, the number of folder items and values with a space before the unit; a size
-  without its citation, or of an item without a recorded size, is `incomplete`. Large whole numbers are
+  sizes of the hash list, the number of folder items and values with a space before the unit. A missing
+  recorded size or unresolved citation gives `incomplete`. A legacy hash row without a citation can be
+  checked when the manifest items with its displayed path and SHA-256 state one size. Large whole numbers are
   compared exactly, and the size of a document in a ZIP is not compared with that of the ZIP. Rows of the
   hash list name their citation.
 - A report says how many bookmarks it was made from instead of calling all of them reviewed, and calls the
@@ -538,8 +539,9 @@ output files or compare results of 0.2.1 with those of 0.2.2.
   `review.reviewed_at` and review history time, not the report's generation time; a repeated
   `GET /api/runs/{id}/submission-manifest` now reuses the first manifest and its audit record.
 - A row decided both in `rapidtriage-case.json` (the fallback while the case DB was unavailable) and on the review board
-  is one item that follows the later decision: excluding it on the board takes it out of the report, and marking it
-  again no longer cites it twice.
+  appears once. The verdict and its author follow the last verdict change. Report inclusion and the note each
+  follow their own last edit; a tag stays until it is taken off. Excluding the row takes it out of the report.
+  Changing inclusion alone preserves the verdict and its reasons.
 - Run validation package: the review section counts the case-DB marks of the review board with the case-JSON bookmarks
   (a board-only run read 0 items and "case review file has not been created"), and `bookmark_ids` lists the bookmark
   ids instead of empty strings.
@@ -1055,3 +1057,22 @@ output files or compare results of 0.2.1 with those of 0.2.2.
   and the recording; media rows who sent them.
 - Bookmark lists of a chat database that number their own entries add no second message.
 - Mobile classification keeps English call clocks and service-qualified contacts while preserving header probes for known export schemas.
+
+- Verify literal double-colon filenames against their own reviewed hashes.
+- Link repeated archive document hits to the reviewed candidate in both directions.
+- Reuse legacy document indexes without treating candidate positions as evidence changes.
+- Keep the cited manifest and audit with the archived report across separate downloads.
+- Restore recorded calendar days and retain their kind and zone in CASE exports and review links.
+- Keep earlier ISO and UDF extraction trees separate when output names change.
+- Track NTFS output renames independently of the capped collision report.
+- Resume carving with equivalent legacy signature selections.
+- Validate uncited legacy appendix sizes by file path and SHA-256, also when several marks name one file.
+- Preserve encapsulated message bodies when carving consecutive mail.
+- Keep complete final Zone.Identifier lines at the read limit.
+- Keep evidence and acquisition-copy times distinct in filtered workbooks and collection caches.
+- Merge report selection, verdict attribution, notes and tags by their own edit histories.
+- Validate WAV headers beyond small extraction limits while keeping truncated copies bounded.
+- Show an evidence row once in the case search and the CASE export after a run of an older version is resumed; rows whose values a new reader changed stay visible.
+- Take a row out of the report when it is excluded in either review store, and keep the tags of both stores.
+- Keep making case reports when the history folder also holds a loose file.
+- Keep mail whose body holds only returned headers (`text/rfc822-headers`) in one piece when carving.

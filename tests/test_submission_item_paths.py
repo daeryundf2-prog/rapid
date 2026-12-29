@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import os
 import re
 import tempfile
 import unittest
@@ -44,6 +45,24 @@ class HeldItemTests(unittest.TestCase):
             "reference": {"command": "artifacts", "file": str(source), "pointer": "/artifacts/0"},
         }
         return build_submission_manifest({"bookmarks": [bookmark]}, allowed_roots=[self.root])
+
+    @unittest.skipIf(os.name == "nt", "colons denote streams on Windows")
+    def test_literal_separator_keeps_the_reviewed_file_digest(self) -> None:
+        file = self.root / "memo::draft.txt"
+        source = self.root / "rapidtriage-files.json"
+        prefix = self.root / "memo"
+        current = hashlib.sha256(b"bbb").hexdigest()
+        file.write_bytes(b"bbb")
+        rows = [{"path": str(file), "size": 3}, {"path": str(prefix), "sha256": current}]
+        source.write_text(json.dumps({"command": "files", "candidates": rows}), encoding="utf-8")
+        bookmark = {
+            "snapshot": {"path": str(file), "hash": hashlib.sha256(b"aaa").hexdigest()},
+            "review": {"include_in_report": True},
+            "reference": {"command": "files", "file": str(source), "pointer": "/candidates/0"},
+        }
+        prefix.write_bytes(b"bbb")
+        manifest = build_submission_manifest({"bookmarks": [bookmark]}, allowed_roots=[self.root])
+        self.assertEqual(manifest["items"][0]["reference"]["file_verification"]["status"], "changed")
 
     def test_a_mail_of_a_mailbox_carries_the_hash_of_the_mailbox(self) -> None:
         mailbox = self.root / "kim.pst"

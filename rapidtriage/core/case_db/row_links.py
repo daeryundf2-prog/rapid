@@ -148,6 +148,8 @@ def _rows(connection: sqlite3.Connection, table: str, source_id: int, artifact_t
         params.extend(sorted(artifact_types))  # type: ignore[arg-type]
     elif table in ("indexed_document", "event"):
         columns = "r.*, COALESCE(f.path, '') AS file_path, COALESCE(f.normalized_path, '') AS file_key"
+        if table == "event":
+            columns += ", f.created_at, f.modified_at, f.accessed_at, f.changed_at"
         join = " LEFT JOIN file_record f ON f.id = r.file_record_id"
     return connection.execute(f"SELECT {columns} FROM {table} r{join} WHERE {where} ORDER BY r.id", params)
 

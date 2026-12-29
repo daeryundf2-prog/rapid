@@ -175,7 +175,7 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
         quotes=quotes,
         tags=tuple(str(tag) for tag in entry.get("tags") or () if tag),  # type: ignore[union-attr]
         hashes=mapping(evidence.get("hashes")) or {"sha256": entry.get("sha256") or ""},
-        file_place=_place(located if item_path and display.locate(stored) is None else display.locate(stored), stored),
+        file_place=report_file_place(display, stored, item_path),
         step=_step_of(command, reference),
     )
     if command in ("files", "docs"):
@@ -302,6 +302,12 @@ def _step_of(command: str, reference: Mapping[str, object]) -> str:
     name = file_name(reference.get("file"))
     prefix = "rapidtriage-artifacts-"
     return f"artifacts-{name.removeprefix(prefix).removesuffix('.json')}" if name.startswith(prefix) else command
+
+
+def report_file_place(display: EvidenceDisplay, stored: str, item_path: str) -> str:
+    """The displayed path of the file whose hashes the appendix gives."""
+    located = display.locate(stored)
+    return _place(display.locate(item_path) if item_path and located is None else located, stored)
 
 
 def _place(located: EvidencePath | None, stored: str) -> str:

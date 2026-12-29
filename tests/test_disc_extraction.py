@@ -44,6 +44,26 @@ class DiscCase(unittest.TestCase):
         self.out = Path(tempfile.mkdtemp(dir=self.base))
         return e01_native.extract_e01_native(source, [source], self.out / "fs", system_dir=self.out / "_system", raw=True)
 
+    def test_old_disc_tree_is_preserved_outside_the_new_listing(self) -> None:
+        disc = IsoDisc("DISC")
+        disc.session({"photos;original": {"photo.jpg": MEMO}})
+        image, stage = self.base / "disk.iso", self.base / "stage"
+        image.write_bytes(disc.image())
+        options = {"source_state": hashlib.sha256(image.read_bytes()).hexdigest(), "tool_resolver": no_tools}
+        first = extract_raw_image_to_directory(image, stage, **options)
+        checkpoint = stage / "rapidtriage-raw-image-stage-status.json"
+        data = json.loads(checkpoint.read_text(encoding="utf-8"))
+        del data["recovered_root_manifest"]["fat_extraction"]["disc_path_version"]
+        checkpoint.write_text(json.dumps(data), encoding="utf-8")
+        (first.extract_dir / "photos;original").rename(first.extract_dir / "photos")
+        second = extract_raw_image_to_directory(image, stage, **options)
+        self.assertEqual((second.extract_dir / "photos;original/photo.jpg").read_bytes(), MEMO)
+        self.assertFalse((second.extract_dir / "photos").exists())
+        self.assertEqual((self.base / "stage-previous-1/filesystem/photos/photo.jpg").read_bytes(), MEMO)
+        self.assertIn("stage-previous-1", " ".join(second.warnings))
+        extract_raw_image_to_directory(image, stage, **options)
+        self.assertFalse((self.base / "stage-previous-2").exists())
+
     def files(self) -> dict[str, bytes]:
         tree = self.out / "fs"
         return {path.relative_to(tree).as_posix(): path.read_bytes() for path in tree.rglob("*") if path.is_file()}

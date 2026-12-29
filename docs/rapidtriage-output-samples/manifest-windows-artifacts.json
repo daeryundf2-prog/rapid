@@ -15064,7 +15064,7 @@
           "supported": true,
           "details": {
             "parser": "windows-ads-stream-inventory",
-            "parser_version": "windows-filesystem-v23",
+            "parser_version": "windows-filesystem-v24",
             "coverage_status": "ads-export-file-inventory",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/Downloads/report.zip.Zone.Identifier",
@@ -15073,6 +15073,7 @@
               "sha256": "5714e0b56ffd9122261cdc9bc8b1ac5362198030d7a391d443052630f0f1ae3a"
             },
             "source_size": 119,
+            "scan_truncated": false,
             "modified_at": "2024-03-05T06:18:19+00:00",
             "modified_at_origin": "acquisition-copy",
             "host_file_name": "report.zip",

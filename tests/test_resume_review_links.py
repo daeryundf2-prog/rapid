@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+import zipfile
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from unittest import mock
@@ -16,8 +17,9 @@ from rapidtriage.core.case_db import CaseDatabase, run_search_rows
 from rapidtriage.core.case_db.audit_trail.audit_chain import build_audit_integrity_chain
 from rapidtriage.core.case_db.earlier_decisions import EVIDENCE_CHANGED
 from rapidtriage.core.case_db.helpers import SHARED_DETAILS_KEY
-from rapidtriage.core.case_db.run_locator import RunLocatorIndex
+from rapidtriage.core.case_db.run_locator import RunLocatorIndex, RunOutputRows
 from rapidtriage.core.case_db.schema import encode_artifact_data
+from rapidtriage.core.docs import run_docs_search
 from rapidtriage.core.evidence_state import (
     CHANGED_DURING_RUN,
     NO_STATE,
@@ -77,6 +79,50 @@ class ResumeReviewLinkTests(unittest.TestCase):
         record = build_run_case_db(self.output_dir, self.outputs, root="C:/", input_fingerprint="same", **options)
         self.assertEqual(record["status"], "completed", record.get("error"))
         return record
+
+    def test_same_named_members_are_marked_by_candidate_position(self) -> None:
+        with zipfile.ZipFile(self.output_dir / "archive.zip", "w") as archive:
+            archive.writestr("memo.txt", "spring")
+            with self.assertWarns(UserWarning):
+                archive.writestr("memo.txt", "autumn")
+        docs = self.output_dir / "docs.json"
+        self.outputs["docs"] = str(docs)
+        payload = run_docs_search(self.output_dir, ["autumn"], manifest={})
+        docs.write_text(json.dumps(payload), encoding="utf-8")
+        self.persist()
+        target = self.mark("docs", "/results/0")
+        self.assertEqual(target, ("indexed_document", "2"))
+        with self.database.connect() as connection:
+            index = RunLocatorIndex(connection, self.case_id, self.outputs)
+            self.assertEqual(index.locate(*target)["locator"], "/candidates/1")
+            self.assertNotIn("results_locator", index.locate("indexed_document", "1"))
+            del payload["results"][0]["candidate_index"]
+            for both in (False, True):
+                payload["candidates"][0]["matched"] = both
+                docs.write_text(json.dumps(payload), encoding="utf-8")
+                self.assertEqual(RunOutputRows(self.outputs).exists("docs", "/results/0"), not both)
+
+    def test_legacy_document_positions_do_not_duplicate_the_import(self) -> None:
+        docs = self.output_dir / "docs.json"
+        self.outputs["docs"] = str(docs)
+        rows = [{"path": item["path"], "kind": "txt"} for item in self.files]
+        docs.write_text(json.dumps({"command": "docs", "candidates": rows}), encoding="utf-8")
+        self.persist()
+        target = self.mark("docs", "/candidates/0")
+        with self.database.connect() as connection:
+            connection.execute("UPDATE indexed_document SET candidate_locator = NULL")
+        self.assertTrue(self.persist()["reused"])
+        with self.database.connect() as connection:
+            index = RunLocatorIndex(connection, self.case_id, self.outputs)
+            self.assertEqual(index.resolve("docs", "/candidates/0"), target)
+        docs.write_text(json.dumps({"command": "docs", "candidates": rows[::-1]}), encoding="utf-8")
+        self.persist()
+        with self.database.connect() as connection:
+            index = RunLocatorIndex(connection, self.case_id, self.outputs)
+            self.assertEqual(index.resolve("docs", "/candidates/3"), target)
+        with self.database.connect() as connection:
+            count = connection.execute("SELECT COUNT(*) FROM superseded_row WHERE target_type='indexed_document'").fetchone()[0]
+            self.assertEqual(count, len(rows))
 
     def make_old_import(self) -> None:
         """The case DB as a version before import revisions wrote it."""

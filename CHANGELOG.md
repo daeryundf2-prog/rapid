@@ -70,6 +70,7 @@ the first resume of a 0.2.1 run hashes the evidence once more to prove that it i
 - A set of image parts is read up to its first real gap, and parts of another acquisition are named and left out.
 - Discs with ISO 9660 or UDF, EGG, ZIP with repeated names, Office, WAV, PNG and mail carving are read more completely
   and say what is missing.
+- Carving that an older version began can be resumed.
 - An interrupted extraction is reused only when its files prove complete.
 
 ### Search, documents and AI transcripts
@@ -89,6 +90,9 @@ the first resume of a 0.2.1 run hashes the evidence once more to prove that it i
 ### Report, review and rules
 
 - Marks carry the reviewer and the time of the verdict, not of the last edit.
+- A row marked in two places appears once in the report. Excluding it in either place takes it out, and tags of both stay.
+- After a run of an older version is resumed, a row appears once in the search and the CASE export. Rows whose values a
+  new reader corrected show both readings.
 - Files and comparisons are checked again before a report. A changed file is reported, not left out. An indicator found
   in several files stays in the report.
 - Upload, download and login rules count per account, or per source folder when no account is recorded, and say so.

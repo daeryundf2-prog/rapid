@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field, is_dataclass
 
 from .evidence_text import flagged
@@ -134,6 +135,25 @@ class FileCandidate:
         if not self.fs_timezone:
             del row["fs_timezone"]
         return flagged(row, self.path)
+
+
+def document_positions(
+    candidates: Iterable[Mapping[str, object]], hits: Iterable[Mapping[str, object]],
+) -> tuple[list[int | None], list[str]]:
+    """Link each hit to its listed document, leaving ambiguous legacy hits unassigned."""
+    paths: list[str] = []
+    unique: dict[str, int | None] = {}
+    for i, row in enumerate(candidates):
+        name = str(row.get("path") or "")
+        paths.append(name)
+        if name and row.get("matched") is not False:
+            unique[name] = None if name in unique else i
+    results = []
+    for row in hits:
+        name = str(row.get("path") or "")
+        index = row.get("candidate_index", unique.get(name))
+        results.append(index if name and type(index) is int and 0 <= index < len(paths) and paths[index] == name else None)
+    return results, paths
 
 
 @dataclass

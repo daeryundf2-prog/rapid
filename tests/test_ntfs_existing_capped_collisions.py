@@ -18,6 +18,18 @@ def _capped_report() -> list[dict[str, object]]:
 
 
 class CappedCollisionReportTests(unittest.TestCase):
+    def test_literal_tagged_name_is_not_a_rename(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            (root / "report.txt").write_bytes(b"first")
+            (root / "report~mft24.txt").write_bytes(b"second")
+            mapping = {(26, "a?.txt"): "a_~mft26.txt"}
+            existing = _ExistingFiles(lambda _row: None, _capped_report(), root, mapping)
+            parent = _Place("", "")
+            self.assertEqual(existing._below(parent, 24, "report.txt").output, "report.txt")
+            self.assertEqual(existing._below(parent, 25, "report~mft24.txt").output, "report~mft24.txt")
+            self.assertEqual(existing._below(parent, 26, "a?.txt").output, "a_~mft26.txt")
+
     def test_record_renamed_after_the_report_cap_gets_its_tagged_path(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

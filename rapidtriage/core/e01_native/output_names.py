@@ -119,6 +119,7 @@ class _OutputNames:
         self._paths: dict[str, _OutputEntry] = {}
         self._live: dict[tuple[int, int], _OutputEntry] = {}
         self.indexed_deleted: dict[int, list[str]] = {}
+        self.renamed: dict[tuple[int, str], str] = {}
         self.report: list[dict[str, object]] = []
         self.uninitialized: list[dict[str, object]] = []
         # The deleted-record sweep folder; its records have no source directory.
@@ -143,6 +144,8 @@ class _OutputNames:
         entry.path, entry.identity = path, identity
         if attempt:
             self.stats["name_collision_renames"] = self.stats.get("name_collision_renames", 0) + 1
+            if self.tag == "mft" and entry.segment is not None and entry.source_path is not None:
+                self.renamed[entry.segment, entry.source_path] = path.relative_to(self.root.path).as_posix()
             self._record(entry, kind, "renamed", path)
         return True
 

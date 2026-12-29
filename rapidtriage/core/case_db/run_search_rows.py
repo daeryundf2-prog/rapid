@@ -141,7 +141,7 @@ def index_run_rows(connection: sqlite3.Connection, evidence_source_id: int, outp
 
     def event_rows() -> Iterator[tuple[int, str]]:
         stored = connection.execute(
-            "SELECT id, timestamp, event_type, target FROM event WHERE evidence_source_id = ? ORDER BY id", (evidence_source_id,)
+            "SELECT id, timestamp, event_type, target, file_record_id FROM event WHERE evidence_source_id = ? ORDER BY id", (evidence_source_id,)
         )
         chunk: list[tuple[int, Mapping[str, object]]] = []
 
@@ -158,8 +158,8 @@ def index_run_rows(connection: sqlite3.Connection, evidence_source_id: int, outp
             record = stored.fetchone()
             imported = tuple(plain_text(value) for value in (str(row.get("event_type") or ""), str(row.get("path") or "")))
             # WHY: Earlier imports sorted a recorded date by midnight without evidence of the time.
-            times = (plain_text(recorded_event_timestamp(row)), plain_text(timestamp))
-            if record is None or record[1] not in times or tuple(record)[2:] != imported:
+            times = (plain_text(recorded_event_timestamp(row, connection, record[4] if record else None)), plain_text(timestamp))
+            if record is None or record[1] not in times or tuple(record)[2:4] != imported:
                 raise _changed("timeline")
             chunk.append((int(record[0]), row))
             if len(chunk) == EVENT_CHUNK_ROWS:

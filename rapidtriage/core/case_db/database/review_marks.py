@@ -209,6 +209,8 @@ def _write_review_mark(
         "source_citation_package_hash": package_hash,
         "updated_at": timestamp,
     }
+    if not previous_review and requested.get("include_in_report") is False:
+        current_review["report_flag_set"] = True
     if carry_origin:
         current_review["carried_from"] = asdict(carry_origin)
     insert_review_history(

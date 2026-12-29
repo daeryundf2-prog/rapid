@@ -1022,6 +1022,18 @@ class RapidTriageDocsTests(unittest.TestCase):
         candidate.matched_keywords.clear()
         self.assertEqual(row["matched_keywords"], ["계약", "서류"])
 
+    def test_same_named_members_do_not_share_rule_text(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            with zipfile.ZipFile(root / "items.zip", "w") as archive:
+                archive.writestr("memo.txt", "match " + "a" * 900)
+                with self.assertWarns(UserWarning):
+                    archive.writestr("memo.txt", "match " + "b" * 900 + " autumn")
+            rules = root / "rules.json"
+            rules.write_text(json.dumps({"rules": [{"id": "season", "keywords": ["autumn"]}]}))
+            payload = run_docs_search(root, ["match"], rule_set=load_rule_set(rules), manifest={})
+            self.assertEqual([row.get("matched_rules", []) for row in payload["results"]], [[], ["season"]])
+
     def test_only_the_texts_a_rule_reads_are_kept(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir) / "evidence"

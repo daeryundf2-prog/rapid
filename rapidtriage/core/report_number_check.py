@@ -10,7 +10,8 @@ Two kinds of numbers:
 * **Bound fields** are the count and size lines the report generator writes from
   the records: the rows ``| 보고서 포함 항목 수 | N건 |``, the size row of an item, tied to
   the manifest by the citation of the same table, and the size in a row of the file
-  hash list, tied by the citation in that row. Reports made before that layout
+  hash list, tied by its citation or by the path and SHA-256 in an uncited legacy row.
+  Reports made before that layout
   (``- 검토 항목 수: N``, ``- 크기: N바이트`` of evidence ``5.i``) are read too.
   A bound field whose number differs from its record is a mismatch: the verdict
   is ``failed``. A bound field that cannot be compared (its record was not given,
@@ -38,8 +39,10 @@ import re
 from collections.abc import Iterator, Mapping
 from decimal import Decimal, InvalidOperation
 
+from .evidence_display import EvidenceDisplay
 from .report_evidence import size_text
-from .report_markdown import LINE_BREAK
+from .report_items import report_file_place
+from .report_markdown import LINE_BREAK, table_cell
 
 # WHY: the report labels are the ones report_sections.py writes from these source records; the list form is in delivered reports.
 BOUND_FIELDS: dict[str, tuple[str, tuple[str, ...]]] = {
@@ -120,6 +123,7 @@ def check_report_numbers(markdown: str, records: Mapping[str, object]) -> dict[s
     bound: list[dict[str, object]] = result["bound"]  # type: ignore[assignment]
     # WHY: the report format breaks lines only at CR, LF and CRLF (case_report.py), so U+2028 in an evidence name is no new line.
     lines = [line.rstrip("\n") for line in io.StringIO(markdown, newline=None)]
+    legacy_paths: dict[tuple[str, str], str | None] | None = None
     bound_lines: set[int] = set()
     evidence_index: int | None = None
     in_item = False
@@ -151,7 +155,16 @@ def check_report_numbers(markdown: str, records: Mapping[str, object]) -> dict[s
             size_part = next((part.strip() for part in parts if _SIZE.fullmatch(part.strip())), None)
             cited = _HASH_ROW_CITATION.search(hash_row["cell"])
             if size_part:
-                bound.append(_item_size_entry(number, size_part, cited["citation"] if cited else None, records))
+                item_id = cited["citation"] if cited else None
+                if not cited and not any(part.strip().startswith("인용 번호") for part in parts):
+                    if legacy_paths is None:
+                        legacy_paths = _legacy_paths(records)
+                    cell = hash_row["cell"].strip()
+                    digest = re.search(r"<br>SHA-256 `([a-fA-F0-9]{64})`(?=<br>|$)", cell)
+                    if digest:
+                        path = cell.partition(LINE_BREAK)[0]
+                        item_id = legacy_paths.get((path, digest[1].lower()))
+                bound.append(_item_size_entry(number, size_part, item_id, records))
             continue
         if citation and open_size is not None:
             if _states_file_size(_cited_item(records, citation["citation"])[1]):
@@ -208,6 +221,28 @@ def check_report_numbers(markdown: str, records: Mapping[str, object]) -> dict[s
     elif result["problems"]:
         result["verdict"] = "incomplete"
     return result
+
+
+def _legacy_paths(records: Mapping[str, object]) -> dict[tuple[str, str], str | None]:
+    """An item of the file that an uncited 0.2.1 appendix row names by displayed path and digest; ``None``: its items differ in size."""
+    summary = records.get("run_summary")
+    display = EvidenceDisplay.for_run(summary if isinstance(summary, Mapping) else {})
+    items = _descend(records.get("manifest"), ("items",))
+    paths: dict[tuple[str, str], str | None] = {}
+    sizes: dict[tuple[str, str], object] = {}
+    for item in items if isinstance(items, list) else ():
+        evidence = _descend(item, ("evidence",))
+        digest = _descend(evidence, ("hashes", "sha256"))
+        if not isinstance(evidence, Mapping) or not evidence.get("path") or not digest:
+            continue
+        path = report_file_place(display, str(evidence["path"]), str(evidence.get("item_path") or ""))
+        key = table_cell(path), str(digest).lower()
+        # WHY: evidence: several marks can name one file, and one digest has one size, so any of them proves the row.
+        if sizes.setdefault(key, evidence.get("size")) != evidence.get("size"):
+            paths[key] = None
+        else:
+            paths.setdefault(key, item.get("bookmark_id"))
+    return paths
 
 
 def _item_size_entry(line: int, text: str, citation: str | None, records: Mapping[str, object]) -> dict[str, object]:

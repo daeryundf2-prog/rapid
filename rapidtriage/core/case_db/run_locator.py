@@ -41,6 +41,7 @@ from ..analysis_state import STATE_FILE_NAME, read_analysis_state
 from ..artifact_profiles import iter_artifact_output_row_views
 from ..evidence_text import stored_path
 from ..json_stream import JsonStreamError, iter_array_items
+from ..models import document_positions
 from ..zip_members import ARCHIVED_SOURCE_SEPARATOR
 from .constants import ANALYSIS_ID_RE, ANALYSIS_ROW_TARGET
 from .database.run_rows import file_record_times, recorded_candidate_hashes
@@ -145,6 +146,10 @@ def _output_path(outputs: Mapping[str, object], name: str) -> Path | None:
     return Path(str(raw)).expanduser() if raw else None
 
 
+def _document_rows(path: Path | None) -> tuple[list[int | None], list[str]]:
+    return document_positions(_stream_rows(path, "candidates"), _stream_rows(path, "results"))
+
+
 class RunOutputRows:
     """Whether run-output locators name rows the case-DB import keeps -- without a case DB.
 
@@ -160,7 +165,7 @@ class RunOutputRows:
         self._counts: dict[str, int] = {}
         self._analysis_counts: dict[str, int] = {}
         self._flags: dict[str, bytearray] = {}
-        self._docs: tuple[list[str], set[str]] | None = None
+        self._docs: tuple[list[int | None], list[str]] | None = None
 
     def _items(self, name: str, member: str) -> Iterator[object]:
         path = _output_path(self.outputs, name)
@@ -208,18 +213,13 @@ class RunOutputRows:
             )
         if collection == "docs":
             if self._docs is None:
-                docs_path = _output_path(self.outputs, "docs")
-                results = [str(row.get("path") or "") for row in _stream_rows(docs_path, "results")]
-                candidates = [str(row.get("path") or "") for row in _stream_rows(docs_path, "candidates")]
-                self._counts["docs/candidates"] = len(candidates)
-                self._docs = (results, set(candidates))
-            results, candidate_paths = self._docs
+                self._docs = _document_rows(_output_path(self.outputs, "docs"))
+            results, candidates = self._docs
             ordinal = _ordinal(locator, "/candidates/")
             if ordinal is not None:
-                return ordinal < self._counts["docs/candidates"]
+                return ordinal < len(candidates)
             index = _ordinal(locator, "/results/")
-            path = results[index] if index is not None and index < len(results) else ""
-            return bool(path) and path in candidate_paths
+            return index is not None and index < len(results) and results[index] is not None
         if collection == "indicators":
             for member in ("indicators", "ioc_scanner_hits"):
                 index = _ordinal(locator, f"/{member}/")
@@ -303,8 +303,7 @@ class RunLocatorIndex:
         self.links = RowLinks(connection)
         self._first: dict[str, int | None] = {}
         self._analysis_counts: dict[str, int] = {}
-        self._docs_results: list[str] | None = None
-        self._docs_candidates: list[str] | None = None
+        self._docs: tuple[list[int | None], list[str]] | None = None
         self._file_candidate_count: int | None = None
 
     def of_import(self, source_id: int) -> RunLocatorIndex:
@@ -335,12 +334,10 @@ class RunLocatorIndex:
             is not None
         )
 
-    def _docs_lists(self) -> tuple[list[str], list[str]]:
-        if self._docs_results is None or self._docs_candidates is None:
-            docs = _output_path(self.outputs, "docs")
-            self._docs_results = [str(row.get("path") or "") for row in _stream_rows(docs, "results")]
-            self._docs_candidates = [str(row.get("path") or "") for row in _stream_rows(docs, "candidates")]
-        return self._docs_results, self._docs_candidates
+    def _docs_lists(self) -> tuple[list[int | None], list[str]]:
+        if self._docs is None:
+            self._docs = _document_rows(_output_path(self.outputs, "docs"))
+        return self._docs
 
     def _inventory_path(self, index: int) -> str:
         """Path of files ``inventory[index]`` (streamed, stops at the row)."""
@@ -487,12 +484,9 @@ class RunLocatorIndex:
             ordinal = _ordinal(locator, "/candidates/")
             if ordinal is None:
                 index = _ordinal(locator, "/results/")
-                if index is None:
+                ordinal = results[index] if index is not None and index < len(results) else None
+                if ordinal is None:
                     return None
-                path = results[index] if index < len(results) else ""
-                if not path or path not in candidates:
-                    return None
-                ordinal = candidates.index(path)
             elif ordinal >= len(candidates):
                 return None
             first = self._first_id("indexed_document", " AND source_type = 'document'")
@@ -574,8 +568,8 @@ class RunLocatorIndex:
             if not path:
                 return None
             location = {"collection": "docs", "kind": "", "locator": f"/candidates/{ordinal}"}
-            if path in results:
-                location["results_locator"] = f"/results/{results.index(path)}"
+            if ordinal in results:
+                location["results_locator"] = f"/results/{results.index(ordinal)}"
             return location
         if target_type == "artifact":
             row = self.connection.execute(

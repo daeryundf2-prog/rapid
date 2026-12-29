@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ..e01_extract_engine import E01_CATALOG_FILE_NAME
 from ..e01_lazy import PLAN_FILE_NAME, SERVER_LOG_NAME, STATS_FILE_NAME, stop_lazy_tree
+from ..e01_native.fat_extraction import DISC_FILESYSTEMS, DISC_PATH_VERSION
 from ..extraction_failures import (
     ADS_MAP_NAME,
     LONG_PATH_MAP_NAME,
@@ -117,6 +118,10 @@ def claim_extraction_folder(
         found = ""
     if found:
         raise E01ExtractionError(_refusal(found, extract_dir))
+    manifest = checkpoint.get("recovered_root_manifest")
+    facts = manifest.get("fat_extraction") if isinstance(manifest, Mapping) else None
+    if isinstance(facts, Mapping) and str(facts.get("filesystem")).lower() in DISC_FILESYSTEMS and facts.get("disc_path_version") != DISC_PATH_VERSION:
+        stale_reason = stale_reason or "광디스크 파일의 추출 경로 규칙이 달라져"
     if earlier == current and not stale_reason:
         return []
     reason = stale_reason or (

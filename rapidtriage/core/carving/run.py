@@ -18,7 +18,7 @@ from .checkpoint import (
     CARVE_RESUME_AUDIT,
     _append_progress,
     _audit_resume_refusal,
-    _config_fingerprint,
+    _config_fingerprints,
     _load_checkpoint,
     _write_checkpoint,
 )
@@ -93,7 +93,7 @@ def run_bounded_carving(
 
     allowed_extensions = normalize_extensions(extensions)
     signatures = _select_signatures(kinds)
-    fingerprint = _config_fingerprint(
+    fingerprints = _config_fingerprints(
         extract=extract,
         max_scan_bytes=max_scan_bytes,
         max_carve_bytes=max_carve_bytes,
@@ -121,7 +121,7 @@ def run_bounded_carving(
     )
     progress = _prior_progress(
         output_dir,
-        fingerprint,
+        fingerprints,
         source_root,
         inventory,
         max_scan_bytes=max_scan_bytes,
@@ -142,7 +142,7 @@ def run_bounded_carving(
 
     def save_progress(*, complete: bool = False) -> None:
         _write_checkpoint(
-            checkpoint_path, fingerprint, root=source_root, inventory=inventory,
+            checkpoint_path, fingerprints[0], root=source_root, inventory=inventory,
             scanned_hashes=progress.scanned_hashes, completed_sources=progress.completed_sources,
             entries=progress.entries, skipped=list(progress.failed.values()), scanned_files=progress.scanned_files,
             scanned_bytes=progress.scanned_bytes, complete=complete, generation=generation,
@@ -201,7 +201,7 @@ def run_bounded_carving(
             "max_carve_bytes": max_carve_bytes,
             "max_candidates": max_candidates,
             "extensions": sorted(allowed_extensions),
-            "signature_kinds": [signature.kind for signature in signatures],
+            "signature_kinds": list(dict.fromkeys(signature.kind for signature in signatures)),
             "scan_chunk_bytes": SCAN_CHUNK_BYTES,
             "scan_overlap_bytes": SCAN_OVERLAP_BYTES,
         },
@@ -253,7 +253,7 @@ def _restart_facts(progress: _Progress, inventory: SourceInventory, source_root:
 
 def _prior_progress(
     output_dir: Path,
-    fingerprint: str,
+    fingerprints: tuple[str, ...],
     source_root: Path,
     inventory: SourceInventory,
     *,
@@ -273,7 +273,7 @@ def _prior_progress(
     try:
         if checkpoint_path.is_file():
             state = _load_checkpoint(
-                checkpoint_path, fingerprint, source_root, inventory, max_scan_bytes=max_scan_bytes,
+                checkpoint_path, fingerprints, source_root, inventory, max_scan_bytes=max_scan_bytes,
                 extensions=extensions, max_candidates=max_candidates, extract=extract,
             )
             return _progress_from_checkpoint(state, source_root, resume=resume)

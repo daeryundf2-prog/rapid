@@ -204,6 +204,7 @@ pub struct OutputNames {
     /// Directories handed out, in walk order (the root first).
     pub dirs: Vec<PathBuf>,
     pub report: Vec<Collision>,
+    pub additional_renames: Vec<(u64, String, String)>,
     pub uninitialized: Vec<UninitializedTail>,
 }
 
@@ -230,6 +231,7 @@ impl OutputNames {
             live: HashMap::new(),
             dirs: Vec::new(),
             report: Vec::new(),
+            additional_renames: Vec::new(),
             uninitialized: Vec::new(),
         };
         if reserve_deleted_dir {
@@ -324,9 +326,6 @@ impl OutputNames {
     }
 
     fn record(&mut self, id: usize, kind: &'static str, status: &'static str, path: Option<&Path>) {
-        if self.report.len() >= REPORT_LIMIT {
-            return;
-        }
         let root = self.entries[ROOT].path.clone().unwrap_or_default();
         let output_path = path.map(|path| {
             path.strip_prefix(&root)
@@ -337,6 +336,14 @@ impl OutputNames {
                 .join("/")
         });
         let entry = &self.entries[id];
+        if self.report.len() >= REPORT_LIMIT {
+            if let (Some(number), Some(source), Some(output)) =
+                (entry.segment, &entry.source_path, output_path)
+            {
+                self.additional_renames.push((number, source.clone(), output));
+            }
+            return;
+        }
         self.report.push(Collision {
             status,
             kind,

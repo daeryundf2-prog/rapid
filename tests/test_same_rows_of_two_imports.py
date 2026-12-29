@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from rapidtriage.core.case_db import CaseDatabase
+from rapidtriage.core.case_export import build_case_uco_document
 from rapidtriage.core.cross_case import correlate_case_databases
 from rapidtriage.core.rules import load_rule_set
 from rapidtriage.core.run import run_triage_mode
@@ -153,6 +154,40 @@ class SameRowsOfTwoImportsTests(unittest.TestCase):
             self.run_with()
         self.assertEqual(self.imports(), 2)
         self.assert_nothing_is_missing()
+
+    def test_a_new_reader_shows_an_unchanged_row_once_and_a_changed_one_twice(self) -> None:
+        self.run_with()
+        path = self.output / "rapidtriage-case.db"
+        before = self.shown("memo", "site3.example", "site4.example")
+
+        def next_version(connection: sqlite3.Connection, _previous: int, current: int) -> bool:
+            rows = connection.execute(
+                "SELECT id, data_json FROM artifact WHERE evidence_source_id = ? AND artifact_type LIKE 'email%' AND data_json <> ''", (current,)
+            ).fetchall()
+            self.assertEqual(len(rows), 2)
+            for row_id, text in rows:
+                data = json.loads(text)
+                data.update(indexed_row_sha256="0" * 64, new_field="added")
+                connection.execute("UPDATE artifact SET parser_version = 'next', data_json = ? WHERE id = ?", (json.dumps(data), row_id))
+            connection.execute("UPDATE file_record SET size_bytes = size_bytes + 1 WHERE evidence_source_id = ? AND path LIKE '%memo0.txt'", (current,))
+            return False
+
+        with mock.patch("rapidtriage.core.run.persist._same_indexed_rows", side_effect=next_version):
+            self.run_with()
+        with closing(sqlite3.connect(path)) as connection:
+            hidden = dict(connection.execute("SELECT target_type, COUNT(*) FROM superseded_row GROUP BY 1"))
+            held = {
+                table: connection.execute(f"SELECT COUNT(*) FROM {table} WHERE evidence_source_id = 1").fetchone()[0] for table in hidden
+            }
+        self.assertEqual({table: held[table] - count for table, count in hidden.items() if held[table] != count}, {"file_record": 1})
+        self.assertEqual(len(self.shown("memo", "site3.example", "site4.example")), len(before) + 1)
+        database = CaseDatabase(path)
+        with database.connect() as connection:
+            document = build_case_uco_document(connection, database.list_cases()[0].case_id)
+        files = [node for node in document["@graph"] if "uco-observable:File" in node.get("@type", ())]
+        self.assertEqual(len(files), held["file_record"] + 1)
+        left_out = document["rapidtriage:exportSummary"]["same_rows_of_earlier_imports"]
+        self.assertEqual([left_out[table] for table in ("file_record", "artifact", "event")], [hidden[table] for table in ("file_record", "artifact", "event")])
 
     def test_the_answer_says_how_many_rows_are_left_out(self) -> None:
         self.run_with()

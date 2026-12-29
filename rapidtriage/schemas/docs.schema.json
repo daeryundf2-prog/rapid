@@ -362,6 +362,7 @@
         ],
         "properties": {
           "name_invalid_unicode": { "const": true },
+          "candidate_index": { "type": "integer", "minimum": 0 },
           "noise_hint": {
             "type": "string",
             "$comment": "Set only when every matched keyword lies inside a known noise token, such as shell-class-info"

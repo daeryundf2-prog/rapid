@@ -170,8 +170,9 @@ def _build_candidate_entry(
         if isinstance(early, str) and not formats.prefix_dependent(early):
             return None if formats.is_silent(early) else _rejected_entry(path, offset, signature, early, deletion_state)
     handle.seek(offset)
-    window = handle.read(window_size)
-    if len(window) != window_size:
+    walk_size = min(max(window_size, signature.minimum_walk_bytes), file_size - offset)
+    window = handle.read(walk_size)
+    if len(window) != walk_size:
         raise OSError(f"short read in candidate window: {path}")
     boundary = _safe_call(signature.walker, window) if signature.walker is not None else None
     if isinstance(boundary, str):
@@ -179,10 +180,12 @@ def _build_candidate_entry(
     claim_end: int | None = None
     if boundary is not None:
         length, status, boundary_method = boundary[:3]
+        if length > window_size:
+            length, status = window_size, STATUS_LENGTH_FIELD_TRUNCATED
         carved, end_offset = window[: max(0, length)], max(0, length)
         if len(boundary) > 3:
             claim_end = offset + int(boundary[3])  # type: ignore[misc]
-        elif status == STATUS_LENGTH_FIELD_TRUNCATED and length >= len(window):
+        elif status == STATUS_LENGTH_FIELD_TRUNCATED and length >= window_size:
             claim_end = offset  # a declared length past the window verifies nothing: claim nothing
     else:
         carved, end_offset, status, boundary_method = carve_candidate(

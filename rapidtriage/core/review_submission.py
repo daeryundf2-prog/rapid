@@ -35,7 +35,12 @@ from .case_db.reading import reading_table
 from .case_db.review import load_review_target_match
 from .case_db.review_conflict import ACTIVE_MARK_SQL
 from .case_db.review_tools import target_hashes
-from .case_db.review_verdict import report_flag_at_sql, verdict_select_sql
+from .case_db.review_verdict import (
+    mark_tag_edits,
+    review_field_times_sql,
+    tag_edits,
+    verdict_select_sql,
+)
 from .case_db.run_locator import RunLocatorIndex, location_source
 from .moved_run import evidence_locator
 from .submission import bookmarks_here
@@ -67,7 +72,7 @@ def review_mark_bookmarks(
             return []
         rows = connection.execute(
             "SELECT citation_id, target_type, target_id, status, tags_json, note, include_in_report, "
-            f"reviewer, created_at, updated_at, {verdict_select_sql(connection)}, {report_flag_at_sql(connection)} "
+            f"reviewer, created_at, updated_at, {verdict_select_sql(connection)}, {review_field_times_sql(connection)} "
             f"FROM review_mark WHERE case_id = ? AND {ACTIVE_MARK_SQL} ORDER BY id",
             (case_id,),
         ).fetchall()
@@ -84,12 +89,13 @@ def review_mark_bookmarks(
                 tags = normalize_tags(json.loads(str(row[4] or "[]")))
             except json.JSONDecodeError:
                 tags = []
-            status_by, status_at, flag_at = (str(value or "") for value in row[10:13])
+            status_by, status_at, flag_at, note_at = (str(value or "") for value in row[10:14])
+            tags_added, tags_removed = mark_tag_edits(connection, case_id, target_type, target_id)
             updated_at = str(row[9] or "")
             if not status_at and str(row[3] or "unreviewed") != "unreviewed":
                 # WHY: provenance: a mark older than the review history names only its last edit.
                 status_by, status_at = str(row[7] or ""), updated_at
-            if row[6] and not (status_at or flag_at):
+            if row[6] and not flag_at:
                 flag_at = updated_at
             if row[8] == updated_at and _moment(status_at) > _moment(updated_at):
                 status_at = updated_at
@@ -113,6 +119,9 @@ def review_mark_bookmarks(
                 "status_by": status_by,
                 "status_at": mark["status_at"],
                 "report_flag_at": flag_at,
+                "note_at": note_at or (updated_at if row[5] else ""),
+                "tags_added": {tag: tags_added.get(tag) or updated_at for tag in tags},
+                "tags_removed": {tag: at for tag, at in tags_removed.items() if tag not in tags},
             }
             listed = waiting.get((target_type, target_id))
             location = index.locate(target_type, target_id) if listed is None else None
@@ -146,8 +155,7 @@ def with_review_marks(case_payload: Mapping[str, object], marks: list[dict[str, 
     """``case_payload`` plus the case-DB mark bookmarks, with the summary recounted.
 
     A case-JSON bookmark and a mark on the same output row are one decision:
-    the later of the two stays, so the row is cited once and follows the
-    examiner's last verdict (a mark wins a tie)."""
+    each field follows its own last edit (a mark wins a tie), and a tag of either stays until one takes it off."""
     existing = case_payload.get("bookmarks")
     # WHY: a verdict saved to rapidtriage-case.json while the case DB was unavailable and a later
     # board mark on the same evidence row would otherwise reach the report twice, or keep a row the
@@ -160,8 +168,8 @@ def with_review_marks(case_payload: Mapping[str, object], marks: list[dict[str, 
         mark = mark_by_row.get(key) if key is not None else None
         if mark is None:
             kept.append(bookmark)
-        elif _decided_at(bookmark) > _decided_at(mark):
-            kept.append(bookmark)
+        else:
+            kept.append(_merged_bookmark(bookmark, mark))
             superseded.add(id(mark))
     bookmarks = [*kept, *(mark for mark in marks if id(mark) not in superseded)]
     return {**case_payload, "bookmarks": bookmarks, "summary": build_case_summary(bookmarks)}
@@ -180,24 +188,60 @@ def _row_key(bookmark: Mapping[str, object]) -> tuple[str, str, str] | None:
     return Path(file).name, pointer, digest
 
 
-def _decided_at(bookmark: Mapping[str, object]) -> dt.datetime:
-    reference = bookmark.get("reference") or {}
-    db = reference.get("case_db") if isinstance(reference, Mapping) else None
-    if isinstance(db, Mapping) and "report_flag_at" in db:
-        decision = max(_moment(db.get("status_at")), _moment(db.get("report_flag_at")))
-        return min(decision, _moment(bookmark["updated_at"])) if bookmark.get("updated_at") else decision
-    history = bookmark.get("review_history")
-    if isinstance(history, list) and history:
-        for entry in reversed(history):
-            if not isinstance(entry, Mapping):
-                continue
-            fields = entry.get("changed_fields") or []
-            if "review.status" in fields or "review.include_in_report" in fields:
-                return _moment(entry.get("at"))
-            if "review" in fields and (entry.get("status") != "unreviewed" or entry.get("include_in_report")):
-                return _moment(entry.get("at"))
-        return _moment(None)
-    return _moment(bookmark.get("updated_at"))
+def _merged_bookmark(bookmark: Mapping[str, object], mark: dict[str, object]) -> dict[str, object]:
+    """A change of one review field never takes the other store's defaults for deliberate edits."""
+    db = mark["reference"]["case_db"]
+    changed: dict[str, object] = {}
+    tag_states: list[tuple[object, list[str], list[str]]] = []
+    actor = ""
+    for entry in bookmark.get("review_history") or ():
+        if not isinstance(entry, Mapping):
+            continue
+        fields = entry.get("changed_fields") or ()
+        if "reference" in fields:
+            changed.clear()
+            tag_states.clear()
+            actor = ""
+            fields = ("review", "note")
+        created = "review" in fields
+        if "review.status" in fields or (created and entry.get("status") not in (None, "unreviewed")):
+            changed["status"] = entry.get("at")
+            actor = str(entry.get("actor") or "")
+        if "review.include_in_report" in fields or (created and entry.get("include_in_report")):
+            changed["report_flag"] = entry.get("at")
+        if "note" in fields and (not created or entry.get("note")):
+            changed["note"] = entry.get("at")
+        tag_states.append((entry.get("at"), normalize_tags(entry.get("tags")), normalize_tags(entry.get("removed_tags"))))
+    if not bookmark.get("review_history"):
+        review = bookmark.get("review") or {}
+        tag_states.append((bookmark.get("updated_at"), normalize_tags(bookmark.get("tags")), []))
+        changed = {key: bookmark.get("updated_at") for key, value in (
+            ("status", review.get("status") != "unreviewed"), ("report_flag", review.get("include_in_report")),
+            ("note", bookmark.get("note")),
+        ) if value}
+
+    times = {field: db.get(f"{field}_at") for field in ("status", "report_flag", "note")}
+    if mark.get("updated_at"):
+        times = {field: min(str(at or ""), str(mark["updated_at"]), key=_moment) for field, at in times.items()}
+    # WHY: verdict: excluding a row takes it out of the report without a word about the flag of the other store.
+    for store, edits in ((bookmark, changed), (mark, times)):
+        if (store.get("review") or {}).get("status") == "excluded":
+            edits["report_flag"] = max(str(edits.get("report_flag") or ""), str(edits.get("status") or ""), key=_moment)
+
+    def latest(field: str) -> Mapping[str, object]:
+        return bookmark if _moment(changed.get(field)) > _moment(times[field]) else mark
+
+    verdict = latest("status")
+    flag = latest("report_flag").get("review") or {}
+    review = {**verdict["review"], "include_in_report": bool(flag.get("include_in_report"))}
+    added, removed = tag_edits(tag_states)
+    tags = [tag for tag in mark["tags"] if _moment(removed.get(tag)) <= _moment(db["tags_added"].get(tag))]
+    tags += [tag for tag in normalize_tags(bookmark.get("tags")) if tag not in tags and _moment(db["tags_removed"].get(tag)) <= _moment(added.get(tag))]
+    result = {**verdict, "review": review, "tags": tags, "note": latest("note").get("note") or ""}
+    if verdict is bookmark:
+        origin = {**db, "status_by": actor, "status_at": changed["status"], "status_source": "case-json"}
+        result["reference"] = {**bookmark["reference"], "case_db": origin}
+    return result
 
 
 def _moment(raw: object) -> dt.datetime:

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ....core.audit import audit_path_for, staged_files, write_audit_record
 from ....core.evidence_display import EvidenceDisplay
+from ....core.files.recorded_times import is_copy_time
 from ....core.jobs import RunJob, RunJobStore
 from ....core.report_evidence import evidence_timezone, file_name, source_parts
 from ....core.report_run_record import (
@@ -19,6 +20,7 @@ from ....core.report_run_record import (
     rows,
 )
 from ..evidence_times import (
+    EVIDENCE_ORIGIN,
     TIMESTAMP_ORIGIN_KEY,
     EvidenceFileTimes,
     RowChange,
@@ -84,7 +86,7 @@ def _export_rows(
         raise MissingRecordsError(records, positions, recorded)
 
 
-def _with_file_times(rows: Iterable[dict[str, object]], change: RowChange) -> Iterator[dict[str, object]]:
+def _with_file_times(rows: Iterable[dict[str, object]], change: RowChange, *, recorded_times: bool) -> Iterator[dict[str, object]]:
     """``rows`` with the file time the console shows, and where it comes from in words beside it."""
     for row in rows:
         details = row.get("details")
@@ -93,8 +95,13 @@ def _with_file_times(rows: Iterable[dict[str, object]], change: RowChange) -> It
             yield row
             continue
         shown = change(row)
-        origin = COPY_TIME_TEXT if shown is row else EVIDENCE_TIME_TEXT
-        yield {**shown, "details": {**shown["details"], **dict.fromkeys(origins.values(), origin)}}  # type: ignore[dict-item]
+        fields = shown["details"]
+        labels = {
+            key: EVIDENCE_TIME_TEXT if fields.get(key) == EVIDENCE_ORIGIN or (recorded_times and not is_copy_time(fields, name))
+            else COPY_TIME_TEXT
+            for name, key in origins.items()
+        }
+        yield {**shown, "details": {**fields, **labels}}
 
 
 def _display_time(row: Mapping[str, object], zone: dt.tzinfo) -> str | None:
@@ -201,7 +208,7 @@ def _write_workbook(
             except PermissionError:
                 unread.append(f"{kind}: 처리 작업 결과 폴더 밖의 행 파일이라 읽지 않음")
                 continue
-            for row_count, row in enumerate(_with_file_times(_export_rows(path, head, records, note_invalid), change), start=1):
+            for row_count, row in enumerate(_with_file_times(_export_rows(path, head, records, note_invalid), change, recorded_times=job.file_times_recorded), start=1):
                 details = row.get("details")
                 if isinstance(details, Mapping):
                     detail_rows.update(details.keys())
@@ -223,7 +230,7 @@ def _write_workbook(
             continue
         type_id = str(head.get("kind") or kind)
         header_pairs = with_evidence_paths(infer_header_pairs(dict.fromkeys(fields), detail_rows, recorded_times=recorded_times), extracted=bool(display.stage))
-        shown_rows = _with_file_times(_export_rows(path, head, records), change)
+        shown_rows = _with_file_times(_export_rows(path, head, records), change, recorded_times=job.file_times_recorded)
         if display_zone is not None:
             header_pairs.insert(0, ("_display_time", f"표시 시각 ({tz})"))
             shown_rows = ({**row, "_display_time": _display_time(row, display_zone)} for row in shown_rows)

@@ -134,7 +134,7 @@ def _ads_stream_record(
     validation_guidance: str,
 ) -> ArtifactRecord:
     detected = detect_file_signature(blob)
-    zone_fields = parse_ads_zone_identifier_fields(blob) if stream_name.lower() == "zone.identifier" else {}
+    zone_fields = parse_ads_zone_identifier_fields(blob, truncated=source_size > len(blob)) if stream_name.lower() == "zone.identifier" else {}
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="ads-stream-candidate",
@@ -149,6 +149,7 @@ def _ads_stream_record(
             "source_format": source_format,
             "source_hashes": source_hashes,
             "source_size": source_size,
+            "scan_truncated": source_size > len(blob),
             **modified.fields("modified_at"),
             "host_file_name": host_path.name,
             "host_file_path_candidate": str(host_path.resolve()),
@@ -200,9 +201,9 @@ ZONE_IDENTIFIER_ZONE_NAMES = {
 }
 
 
-def parse_zone_identifier(blob: bytes) -> dict[str, object]:
+def parse_zone_identifier(blob: bytes, *, truncated: bool = False) -> dict[str, object]:
     """Parse a ``Zone.Identifier`` stream (``[ZoneTransfer]`` INI) into typed fields."""
-    fields = parse_ads_zone_identifier_fields(blob)
+    fields = parse_ads_zone_identifier_fields(blob, truncated=truncated)
     zone_id = fields.get("ZoneId", "").strip()
     return {
         "zone_id": zone_id,
@@ -278,7 +279,7 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             "commercial_grade_ready": False,
         }
         if stream_name.lower() == "zone.identifier":
-            zone = parse_zone_identifier(blob)
+            zone = parse_zone_identifier(blob, truncated=bool(common["scan_truncated"]))
             details = {
                 **common,
                 "parser": "windows-zone-identifier",
@@ -479,11 +480,11 @@ def parse_ads_export_name(name: str) -> dict[str, str] | None:
     return {"host_name": parts[0], "stream_name": stream_name, "stream_type": stream_type}
 
 
-def parse_ads_zone_identifier_fields(blob: bytes) -> dict[str, str]:
+def parse_ads_zone_identifier_fields(blob: bytes, *, truncated: bool = False) -> dict[str, str]:
     from ..system.zone_identifier import zone_fields_from_text
 
     text = decode_ads_text(blob)
-    if len(blob) >= ADS_PREFIX_SCAN_LIMIT and not text.endswith(("\r", "\n")):
+    if truncated and not text.endswith(("\r", "\n")):
         text = text[:max(text.rfind("\r"), text.rfind("\n")) + 1]
     return zone_fields_from_text(text)
 
