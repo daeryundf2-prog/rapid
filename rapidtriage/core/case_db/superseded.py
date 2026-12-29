@@ -19,6 +19,11 @@ from .helpers import SHARED_DETAILS_KEY, stable_payload_sha256
 from .run_attribution import replaced_stopped_imports
 from .schema import artifact_data_select_sql, artifact_row_data_json, list_tables
 
+# WHY: evidence identity comes from the linked file or the stored path. An output position changes on reorder and older indexes lack it.
+DOCUMENT_PATH_SQL = (
+    "CASE WHEN file_record_id IS NULL THEN CASE WHEN json_valid(candidate_locator) "
+    "THEN json_extract(candidate_locator, '$[1]') ELSE candidate_locator END END AS candidate_locator"
+)
 SUPERSEDED_TABLE = "superseded_row"
 _Row = TypeVar("_Row", bound=Mapping[str, object] | sqlite3.Row)
 _FILE_PATH = "COALESCE(f.normalized_path, '') AS linked_file"
@@ -149,6 +154,8 @@ def record_superseded_rows(connection: sqlite3.Connection, case_id: str, current
 def _row_digests(connection: sqlite3.Connection, table: str, source_id: int) -> Iterator[tuple[int, str]]:
     names = [str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})")]
     columns = [f"r.{name}" for name in names if name not in _IMPORT_COLUMNS and not (table == "artifact" and name == "created_at")]
+    if "candidate_locator" in names:
+        columns[columns.index("r.candidate_locator")] = DOCUMENT_PATH_SQL
     join = ""
     if "file_record_id" in names:
         columns.append(_FILE_PATH)

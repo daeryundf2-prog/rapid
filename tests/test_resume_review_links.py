@@ -102,6 +102,28 @@ class ResumeReviewLinkTests(unittest.TestCase):
                 docs.write_text(json.dumps(payload), encoding="utf-8")
                 self.assertEqual(RunOutputRows(self.outputs).exists("docs", "/results/0"), not both)
 
+    def test_legacy_document_positions_do_not_duplicate_the_import(self) -> None:
+        docs = self.output_dir / "docs.json"
+        self.outputs["docs"] = str(docs)
+        rows = [{"path": item["path"], "kind": "txt"} for item in self.files]
+        docs.write_text(json.dumps({"command": "docs", "candidates": rows}), encoding="utf-8")
+        self.persist()
+        target = self.mark("docs", "/candidates/0")
+        with self.database.connect() as connection:
+            connection.execute("UPDATE indexed_document SET candidate_locator = NULL")
+        self.assertTrue(self.persist()["reused"])
+        with self.database.connect() as connection:
+            index = RunLocatorIndex(connection, self.case_id, self.outputs)
+            self.assertEqual(index.resolve("docs", "/candidates/0"), target)
+        docs.write_text(json.dumps({"command": "docs", "candidates": rows[::-1]}), encoding="utf-8")
+        self.persist()
+        with self.database.connect() as connection:
+            index = RunLocatorIndex(connection, self.case_id, self.outputs)
+            self.assertEqual(index.resolve("docs", "/candidates/3"), target)
+        with self.database.connect() as connection:
+            count = connection.execute("SELECT COUNT(*) FROM superseded_row WHERE target_type='indexed_document'").fetchone()[0]
+            self.assertEqual(count, len(rows))
+
     def make_old_import(self) -> None:
         """The case DB as a version before import revisions wrote it."""
         with self.database.connect() as connection:
