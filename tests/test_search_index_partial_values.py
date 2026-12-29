@@ -23,6 +23,18 @@ class PartialValueTests(unittest.TestCase):
         meta = index_meta(index)
         return lambda q: run_query(index, meta, QueryRequest(q=q), budget=Budget(15))["rows"]
 
+    def test_drive_queries_keep_namespace_paths_but_not_another_drive(self):
+        root = self.run_dir()
+        output = root / "files.json"
+        paths = [prefix + r"\부서\문서.txt" for prefix in (r"\??\C:", r"\\?\C:", r"\\.\C:", "C:", "", r"\\?\D:", r"C:\임시")]
+        output.write_text(json.dumps({"candidates": [{"path": path, "name": "문서.txt"} for path in paths]}))
+        query = self.query_rows(root, {"files": output})
+        for term in (r"path:C:\부서", r"under:C:\부서", r"path:\\?\C:\부서", r"under:\??\C:\부서"):
+            self.assertEqual({row["path"] for row in query(term)}, set(paths[:5]), term)
+
+        for term in ("path:C:", "under:C:", r"path:C:\*"):
+            self.assertEqual({row["path"] for row in query(term)}, set(paths) - {paths[5]}, term)
+
     def test_large_size_stays_with_its_file_without_losing_neighbors(self):
         root = self.run_dir()
         output = root / "files.json"

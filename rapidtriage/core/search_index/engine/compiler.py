@@ -18,7 +18,15 @@ from ..row_values import (
     unindexed_value_note,
 )
 from ..schema import TOKENIZER_TRIGRAM
-from ..textutil import HASH_LENGTHS, Zone, fold, nfc, normalize_hash, path_key
+from ..textutil import (
+    HASH_LENGTHS,
+    WINDOWS_PREFIXES,
+    Zone,
+    fold,
+    nfc,
+    normalize_hash,
+    path_key,
+)
 from ..zone import offset_sql
 from .values import (
     _bool,
@@ -639,43 +647,44 @@ class Compiler:
             parts.append(sql)
         return " OR ".join(parts), []
 
-    def _path_patterns(self, raw: str) -> list[str]:
-        """The folded path without its drive letter (evidence paths start at the volume root), then as typed when it had one."""
+    def _path_patterns(self, raw: str, *, under: bool) -> tuple[str, str]:
+        """The volume-relative pattern and the optional drive that constrains absolute paths."""
         text = path_key(nfc(raw))
-        if len(text) >= 2 and text[1] == ":" and text[0].isalpha():
-            return [text[2:], text]
-        return [text]
+        if text.startswith(WINDOWS_PREFIXES) and re.match(r"[a-z]:($|/)", text[4:]):
+            text = text[4:]
+        if under:
+            text = text.replace("*", "").replace("?", "")
+        drive = text[:2] if len(text) >= 2 and text[1] == ":" and text[0].isalpha() else ""
+        root = text[len(drive):]
+        if under:
+            root = root if root.startswith("/") else "/" + root
+            root = root.rstrip("/") + "/*"
+        elif "*" not in root and "?" not in root:
+            root = root + "*" if drive else "*" + root + "*"
+        return drive, glob_escape(root)
 
     def field_path(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
         clauses: list[str] = []
         params: list[object] = []
         for item in _items(value):
-            patterns = self._path_patterns(_scalar(item, "path"))
-            for pattern in patterns:
-                if not pattern:
-                    if len(patterns) == 1:
-                        continue
-                    # WHY: a bare drive (path:C:) means everything on that volume, like under:C:; evidence paths start at the volume root.
-                    pattern = "/"
-                if "*" not in pattern and "?" not in pattern:
-                    # WHY: the drive-free alternative of C:/logs must start at the volume root of the evidence. A leading wildcard
-                    # also admits D:/logs.
-                    pattern = f"{pattern}*" if len(patterns) > 1 else f"*{pattern}*"
+            drive, pattern = self._path_patterns(_scalar(item, term.field), under=term.field == "under")
+            if not drive:
                 clauses.append("d.path_fold GLOB ? OR d.path2_fold GLOB ?")
-                params.extend([glob_escape(pattern)] * 2)
+                params.extend([pattern] * 2)
+                continue
+            relative = "/" + pattern if pattern.startswith(("*", "?")) else pattern
+            prefixes = ",".join("?" for _ in WINDOWS_PREFIXES)
+            clauses.append(
+                f"(d.path_fold GLOB ? AND (substr(d.path_fold,1,4) NOT IN ({prefixes}) "
+                "OR substr(d.path_fold,5,3) NOT GLOB '[a-z]:/')) OR d.path2_fold GLOB ?"
+            )
+            params.extend([relative, *WINDOWS_PREFIXES, relative])
+            for prefix in ("", *WINDOWS_PREFIXES):
+                clauses.append("d.path_fold GLOB ?")
+                params.append(prefix.replace("?", "[?]") + drive + pattern)
         return " OR ".join(clauses), params
 
-    def field_under(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
-        clauses: list[str] = []
-        params: list[object] = []
-        for item in _items(value):
-            root, *typed = self._path_patterns(_scalar(item, "under").replace("*", "").replace("?", ""))
-            if not root.startswith("/"):
-                root = "/" + root
-            for prefix in (root, *typed):
-                clauses.append("d.path_fold GLOB ? OR d.path2_fold GLOB ?")
-                params.extend([glob_escape(prefix.rstrip("/") + "/") + "*"] * 2)
-        return " OR ".join(clauses), params
+    field_under = field_path
 
     def field_ext(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
         names = [fold(_scalar(item, "ext")).lstrip(".") for item in _items(value)]
