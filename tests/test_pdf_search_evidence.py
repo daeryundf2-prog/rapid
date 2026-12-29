@@ -40,3 +40,15 @@ class EvidenceTests(unittest.TestCase):
         result = extract(pdf({3: b"<< /Type /Page /Contents [4 0 R 8 0 R] >>", 4: stream(b"BT (READ) Tj ET")}))
         self.assertEqual(result.text, "READ")
         self.assertIn("객체 8", result.reason)
+
+    def test_missing_child_does_not_reorder_surviving_pages(self):
+        from tests.test_pdf_cid_fonts import extract
+        from tests.test_pdf_text_decoding import pdf, stream
+
+        result = extract(pdf({
+            1: b"<< /Type /Catalog /Pages 2 0 R >>", 2: b"<< /Type /Pages /Kids [4 0 R 9 0 R 3 0 R] >>",
+            3: b"<< /Type /Page /Contents 5 0 R >>", 4: b"<< /Type /Page /Contents 6 0 R >>",
+            5: stream(b"BT (END) Tj ET"), 6: stream(b"BT (START) Tj ET"),
+        }))
+        self.assertEqual(result.text.splitlines(), ["START", "END"])
+        self.assertIn("참조 9", " ".join(result.warnings))

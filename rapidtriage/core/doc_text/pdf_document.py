@@ -265,6 +265,7 @@ class _PdfDocument:
         self._positions: dict[int, int] = {}
         self.superseded: list[_PdfObject] = []
         self.warnings: list[str] = []
+        self.missing_pages: set[int] = set()
         self.security: _PdfSecurity | None = None
         self.security_reason = ""
         self.fonts: dict[int, _PdfFont] = {}
@@ -422,7 +423,7 @@ class _PdfDocument:
     def _listed_pages(self) -> list[_PdfObject]:
         """Pages in the current page tree (7.7.3), in Kids order.
 
-        Empty when the tree cannot be followed to every one of its kids."""
+        Missing children are reported without reordering surviving siblings."""
         pending = [self._page_tree_root()]
         listed: set[int | None] = set()
         kept: list[_PdfObject] = []
@@ -433,7 +434,12 @@ class _PdfDocument:
             listed.add(number)
             node = self.get(number)
             if node is None:
-                return []
+                note = f"PDF 페이지 트리 참조 {number} 유실: 해당 본문은 검색되지 않음"
+                if number is not None:
+                    self.missing_pages.add(number)
+                    if note not in self.warnings and len(self.warnings) < 5:
+                        self.warnings.append(note)
+                continue
             if _PDF_PAGE_RE.search(node.dictionary):
                 kept.append(node)
                 continue
@@ -442,6 +448,8 @@ class _PdfDocument:
 
     def removed_pages(self) -> list[_PdfObject]:
         kept = self._listed_pages()
+        if self.missing_pages:
+            return []
         current = {id(page) for page in kept}
         return [page for page in self.pages() if id(page) not in current] if kept else []
 
