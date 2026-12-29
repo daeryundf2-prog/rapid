@@ -111,24 +111,32 @@ class TimeRegression(Rule):
         undecided = conflicts = 0
         for rows in self.rows.values():
             last: dict[bool, tuple[int, dt.datetime]] = {}
-            before: tuple[int, dt.datetime] | None = None
+            before: list[tuple[int, dt.datetime]] = []
             ordered = sorted((item for item in rows if not is_day_only(item[1])), key=itemgetter(0))
             for number, copies in groupby(ordered, key=itemgetter(0)):
                 group = list(copies)
-                _, moment, _ = group[0]
-                if any(not comparable(moment, other) or moment != other for _, other, _ in group):
-                    conflicts += 1
-                    continue
-                compared = [last[kind]] if (kind := is_wall_clock(moment)) in last else []
-                if before is not None and not comparable(moment, before[1]):
-                    compared.append(before)
-                    undecided += least_gap(moment, before[1]) == 0
-                for prev_id, prev_time in compared:
-                    if least_gap(moment, prev_time) < -tolerance:
-                        for _, _, ref in group:
-                            yield ref, RuleResult(evidence(message_id=number, time=moment, previous_id=prev_id, previous_time=prev_time))
-                        break
-                before = last[kind] = (number, moment)
+                earlier = []
+                unordered = False
+                for _, moment, _ in group:
+                    compared = [last[kind]] if (kind := is_wall_clock(moment)) in last else []
+                    for message in before:
+                        if not comparable(moment, message[1]):
+                            compared.append(message)
+                            unordered |= least_gap(moment, message[1]) == 0
+                    earlier.append(next((message for message in compared if least_gap(moment, message[1]) < -tolerance), None))
+                undecided += unordered
+                # WHY: evidence: copies of one message may record different times: it is out of order only when each of them is.
+                if all(earlier):
+                    for (_, moment, ref), (prev_id, prev_time) in zip(group, earlier, strict=True):
+                        yield ref, RuleResult(evidence(message_id=number, time=moment, previous_id=prev_id, previous_time=prev_time))
+                else:
+                    first = group[0][1]
+                    conflicts += any(not comparable(first, other) or abs(other - first).total_seconds() > tolerance for _, other, _ in group)
+                before = []
+                for kind in (False, True):
+                    if times := [moment for _, moment, _ in group if is_wall_clock(moment) is kind]:
+                        last[kind] = (number, min(times))
+                        before.append(last[kind])
         if undecided:
             count_not_compared(ctx, self.rule_id, key=ZONE_UNDETERMINED, count=undecided)
         if conflicts:

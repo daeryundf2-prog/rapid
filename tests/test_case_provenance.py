@@ -612,6 +612,13 @@ def test_equal_message_ids():
         assert any("사본" in line and "1건" in line for line in limit_messages(summary))
 
 
+def test_copies_that_all_precede_the_earlier_message():
+    rows = [sms("2025-03-05T19:00:00Z", message_id=1)] + [
+        sms(f"2025-03-05T09:00:0{second}Z", message_id=2) for second in (0, 1)
+    ]
+    assert flags("messenger.time_regression", rows) == {1, 2}
+
+
 def test_contact_country_code():
     rows = [contact("+1 202 555 0101")] + [
         record("mobile-message", sender="+44 20 2555 0101") for _ in range(5)
