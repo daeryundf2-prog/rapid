@@ -3619,6 +3619,7 @@
 - Preserve zero as chat text and include it in the body digest.
 - Report the full attachment count and omissions in chat previews.
 - Require call event columns outside known history tables.
+- Assemble multimedia message parts in stable sequence order.
 
 ### Added
 

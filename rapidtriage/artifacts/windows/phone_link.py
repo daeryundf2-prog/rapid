@@ -443,7 +443,12 @@ class WindowsPhoneLinkProvider:
     @staticmethod
     def _mms_parts(rows) -> dict[int, dict[str, list[str]]]:
         parts: dict[int, dict[str, list[str]]] = {}
-        for index, row in rows:
+
+        def sequence(item):
+            value = _int(item[1].get("seq"))
+            return (0, value) if value is not None and value >= 0 else (1, 0)
+
+        for index, row in sorted(rows, key=sequence):
             bucket = parts.setdefault(index, {"text": [], "files": []})
             content_type = _text(row.get("content_type") or row.get("ct"))
             _tk, text = _pick(row, ("text", "body", "content"))

@@ -49,3 +49,8 @@ class PhoneEvidenceTests(unittest.TestCase):
 
     def test_calls(self):
         self.assertFalse(self.read("CREATE TABLE call_blocklist(number);INSERT INTO call_blocklist VALUES('555');"))
+
+    def test_order(self):
+        row = self.read("CREATE TABLE mms(id,msg_box);INSERT INTO mms VALUES(1,1);CREATE TABLE part(mid,seq,text,ct);"
+                        "INSERT INTO part VALUES(1,2,'second','text/plain'),(1,1,'first','text/plain');")[0]
+        self.assertEqual(row["message_text"], "first second")
