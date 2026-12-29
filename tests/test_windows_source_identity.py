@@ -241,3 +241,12 @@ class SourceIdentityTests(unittest.TestCase):
             ],
             path,
         )
+
+    def test_shortcut_spaces(self):
+        self.recent.mkdir(parents=True)
+        for name, base in [("local", "C:\\Docs\\"), ("net", r"\\srv\share")]:
+            (self.recent / f"{name}.lnk").write_bytes(shortcut(" file.docx", base))
+        self.assertEqual(
+            {r["target_path"] for r in self.recent_rows("recent-shortcut")},
+            {r"C:\Docs\ file.docx", r"\\srv\share\ file.docx"},
+        )

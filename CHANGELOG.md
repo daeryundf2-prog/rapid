@@ -3603,6 +3603,7 @@
 - SRUM usage retains counters and conflicting live identities without assigning a single owner.
 - Recycle Bin payload matching avoids expanded letters and reports ambiguous names.
 - Prefetch executable names retain spaces before path matching.
+- Shell Link paths retain spaces in Unicode and ANSI components.
 
 ### Added
 
