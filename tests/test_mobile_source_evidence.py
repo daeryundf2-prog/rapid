@@ -57,6 +57,11 @@ class MobileSourceTests(unittest.TestCase):
         self.assertTrue(message["telegram_message_review_profile"]["author_present"])
         self.assertEqual(message["sender_id"], "left")
 
+    def test_path(self):
+        row = mobile("contacts/calls.json", {"type": "missed", "phone": "555", "date": 1700000000000})[0]
+        self.assertEqual(row.artifact_type, "mobile-call")
+        self.assertIn("missed-call", row.details["risk_flags"])
+
     def test_call_null(self):
         for key in ("duration", "call_type", "missed"):
             self.assertEqual(mobile("contacts.json", {"name": "a", "phone": "555", key: None})[0].artifact_type, "mobile-contact")

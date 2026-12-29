@@ -112,7 +112,8 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     if filled.intersection(CALL_KEYS):
         return "mobile-call"
     # WHY: A contact export can be nested inside the account or call evidence.
-    listed_contacts = _hint_has(words, ("contact",))
+    filename = _hint_words(Path(path.name))
+    listed_contacts = _hint_has(filename if _hint_has(filename, ("contact", "call")) else words, ("contact",))
     if not listed_contacts and _hint_has(words, ("call",)) and filled.intersection({"phone", "phonenumber", "number"}) and "type" in filled:
         return "mobile-call"
     if not listed_contacts and _hint_has(words, ("account", "profile", "owner", "identity")) and filled.intersection({"accountid", "userid", "profileid"}):

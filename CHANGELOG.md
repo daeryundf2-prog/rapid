@@ -3610,6 +3610,7 @@
 - Preserve duplicate mobile CSV cells under distinct column positions before normalization.
 - Carry export context into nested records and flatten formatted message text once.
 - Group and cite message authors by service and sender ID when available.
+- Prefer explicit call and contact filenames over conflicting parent folders.
 
 ### Added
 
