@@ -28,7 +28,8 @@ from .eventlog import target_user
 ADMIN_GROUP_SIDS = frozenset({"S-1-5-32-544"})
 ADMIN_GROUP_NAMES = frozenset({"administrators", "관리자", "domain admins", "enterprise admins"})
 TASK = select(types={"task-scheduler-task"})
-_PROFILE_DESKTOP = re.compile(r"(?:^|\\)(?:users|documents and settings)\\[^\\]+\\desktop\\")
+# WHY: artifact paths: OneDrive holds the desktop below the profile, and a moved one lies in the root of another drive.
+_PROFILE_DESKTOP = re.compile(r"(?:^|\\)(?:users|documents and settings)\\(?:[^\\]+\\)+desktop\\|^(?:%onedrive\w*%\\)?desktop\\")
 _MINUTE_REPETITION = re.compile(r"PT(\d+)M\b", re.IGNORECASE)
 # WHY: format of a task command line: an argument is a quoted string or a run without blanks or rundll32's entry-point comma.
 _ARGUMENT = re.compile(r'"[^"]*"|[^\s,"]+')

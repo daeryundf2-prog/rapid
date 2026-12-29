@@ -122,8 +122,11 @@ class AccountRuleTests(unittest.TestCase):
             task(uri, actions=[system]),
             task(uri, **profile),
             task(uri, **{**profile, "arguments": r"C:\Windows\System32\note.vbs"}),
+            task(r"\Demo", r"C:\Users\sample\OneDrive\Desktop\demo.exe"),
+            task(r"\Demo", r"%OneDrive%\Desktop\demo.exe"),
+            task(r"\Demo", r"D:\Desktop\demo.exe"),
         ]
-        self.assertEqual(hits(rows, "accounts.task_suspicious"), {0, 1, 3, 5})
+        self.assertEqual(hits(rows, "accounts.task_suspicious"), {0, 1, 3, 5, 7, 8, 9})
 
     def test_stock_windows_tasks_are_not_flagged(self) -> None:
         rows = [
