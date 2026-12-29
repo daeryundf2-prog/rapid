@@ -17,6 +17,7 @@
 - Web logs with a date in the rotated name, `ssl_access_log` and logs packed twice are read, a `.gz` that holds plain text is read as text, and one that holds neither is reported.
 - A repeated typed URL with the same time keeps it.
 - Scheduled tasks also flag programs on a desktop in OneDrive or on another drive.
+- The review mark of a web log stays when a resumed run finds more logs beside it.
 
 ## 0.2.2
 

@@ -169,6 +169,12 @@ class RereadRowTests(unittest.TestCase):
     def test_a_corrected_evidence_value_is_not_followed(self) -> None:
         self.assertEqual(follow([entry("a.exe", 0, process_id=4)], [entry("a.exe", 0, process_id=856)]), {})
 
+    def test_the_row_of_a_web_log_keeps_its_mark_when_its_shared_values_move(self) -> None:
+        """An import stores the values that all rows of a type share apart from them, so a second log takes them out of the first row."""
+        shared = {"parser": "p", "source_format": "web-server-log"}
+        old, new = {"timestamp": "2024-01-01T00:00:00+00:00", "line_count_sampled": 3}, {"line_count_sampled": 3}
+        self.assertEqual(follow([{**old, **shared}], [{**old, **new}], kind="web-server-log"), {0: 0})
+
     def test_a_file_with_too_many_rows_is_reported_not_searched(self) -> None:
         old, new = [entry("a.exe", 0), entry("bb.exe", 1)], [entry("a.exe", 0, x=1), entry("bb.exe", 1, x=1)]
         with mock.patch.object(row_links, "REREAD_GROUP_ROWS_MAX", 1):
