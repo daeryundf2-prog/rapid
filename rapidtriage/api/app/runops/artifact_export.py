@@ -19,6 +19,7 @@ from ....core.report_run_record import (
     rows,
 )
 from ..evidence_times import (
+    TIMESTAMP_ORIGIN_KEY,
     EvidenceFileTimes,
     RowChange,
     file_time_change,
@@ -94,6 +95,15 @@ def _with_file_times(rows: Iterable[dict[str, object]], change: RowChange) -> It
         shown = change(row)
         origin = COPY_TIME_TEXT if shown is row else EVIDENCE_TIME_TEXT
         yield {**shown, "details": {**shown["details"], **dict.fromkeys(origins.values(), origin)}}  # type: ignore[dict-item]
+
+
+def _display_time(row: Mapping[str, object], zone: dt.tzinfo) -> str | None:
+    """The time the console's list shows for ``row``, in ``zone``; a time of the copy says so, as it is none of the evidence."""
+    shown = artifact_display_time(row, zone)
+    details = row.get("details")
+    if shown and isinstance(details, Mapping) and details.get("timestamp") and details.get(TIMESTAMP_ORIGIN_KEY) == COPY_TIME_TEXT:
+        return f"{shown} (사본의 시각)"
+    return shown
 
 
 def build_run_artifact_export(
@@ -216,7 +226,7 @@ def _write_workbook(
         shown_rows = _with_file_times(_export_rows(path, head, records), change)
         if display_zone is not None:
             header_pairs.insert(0, ("_display_time", f"표시 시각 ({tz})"))
-            shown_rows = ({**row, "_display_time": artifact_display_time(row, display_zone)} for row in shown_rows)
+            shown_rows = ({**row, "_display_time": _display_time(row, display_zone)} for row in shown_rows)
         rows = rows_with_evidence_paths(rows_with_detail_columns(shown_rows, header_pairs), display)
         type_sources.append(ArtifactTypeSource(type_id, rows, row_count, header_pairs))
         total_rows += row_count

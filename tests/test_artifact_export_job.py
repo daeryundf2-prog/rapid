@@ -415,8 +415,13 @@ def test_legacy_workbook_labels_actual_file_times_and_keeps_the_display_zone(tmp
     listing.write_text(json.dumps({"candidates": [{"path": "item.zip", "fs_modified_at": "2022-01-01T01:02:03Z"}]}))
     details = {"source_file_mtime": "2026-01-01T00:00:00Z"}
     row = {"path": "item.zip", "artifact_type": "archive-file-inventory", "details": details}
+    listed = [
+        {**details, "timestamp": "2022-01-01T10:02:03", "timestamp_timezone": "+0900"},
+        {**details, "timestamp": "2022-01-01"},
+        {**details, "timestamp": "2026-01-01T00:00:00Z", "timestamp_source": "file_modified_at"},
+    ]
     output = tmp_path / "documents.json"
-    output.write_text(json.dumps({"artifacts": [row]}))
+    output.write_text(json.dumps({"artifacts": [row, *({**row, "path": "other.zip", "details": item} for item in listed)]}))
     summary = {
         "output_dir": str(tmp_path),
         "outputs": {"files": str(listing), "artifacts_generic-documents": str(output)},
@@ -428,10 +433,12 @@ def test_legacy_workbook_labels_actual_file_times_and_keeps_the_display_zone(tmp
     result = build_run_artifact_export(store, job.run_id, generated_by=None, tz="Asia/Seoul")
     book = load_workbook(result["output"], read_only=True)
     try:
-        _, header, values = book.worksheets[1].values
-        cells = dict(zip(header, values, strict=True))
-        assert cells["파일 수정"] == "2022-01-01T01:02:03Z"
+        _, header, *sheet = book.worksheets[1].values
+        cells, *others = [dict(zip(header, values, strict=True)) for values in sheet]
+        assert cells["파일 수정(일부는 사본 기준)"] == "2022-01-01T01:02:03Z"
         assert cells["source_file_copy_mtime"] == details["source_file_mtime"]
-        assert cells["표시 시각 (Asia/Seoul)"] == "2022-01-01T10:02:03+09:00"
+        assert [item["표시 시각 (Asia/Seoul)"] for item in (cells, *others)] == [
+            None, "2022-01-01T10:02:03+09:00", "2022-01-01 (날짜만 기록됨)", "2026-01-01T09:00:00+09:00 (사본의 시각)",
+        ]
     finally:
         book.close()

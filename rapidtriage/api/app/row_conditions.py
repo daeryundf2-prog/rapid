@@ -362,10 +362,6 @@ def artifact_display_time(row: Mapping[str, object], tz: dt.tzinfo) -> str | Non
     """The filtered time in the selected display zone, beside the original workbook fields."""
     raw, moment, wall = _row_time(row, "artifacts", None)
     if moment is None:
-        details = _details(row)
-        raw = details.get("source_file_mtime")
-        moment, wall = _zoned_reading(raw, details.get("source_file_mtime_timezone"))
-    if moment is None:
         return None
     if is_date_only(raw):
         return f"{raw} (날짜만 기록됨)"

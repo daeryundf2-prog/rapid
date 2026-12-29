@@ -16,6 +16,7 @@
 - Fall back to source scanning for plain searches on incompatible indexes and keep index-only queries explicit.
 - Avoid building the Unicode case expansion table on the first search for uncased document text.
 - Keep counts of a dated search exact unless a record without a certain time could change them.
+- The display time of the workbook follows the console list and marks a time of the copy.
 
 ## 0.2.2
 
