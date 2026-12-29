@@ -126,8 +126,16 @@ def test_evidence_rule_is_distinct_from_a_form_blank(tmp_path: Path) -> None:
 
 
 def test_standalone_excerpt_table_keeps_underscores() -> None:
+    from rapidtriage.core.report_document import meta_line
     from rapidtriage.core.report_sections import fact_table
 
     value = "_" * 24
-    lines = fact_table([("본문 일부", markdown_text(value)), ("분석관 메모", markdown_text(value))])
+    lines = [meta_line(title="T", case_number="", report_id=""), ""] + fact_table([("본문 일부", markdown_text(value)), ("분석관 메모", markdown_text(value))])
     assert render_report_html("\n".join(lines)).count(value) == 2
+
+
+def test_blank_rows_of_a_report_written_before_they_were_named_stay_blank() -> None:
+    from rapidtriage.core.report_document import BLANK
+
+    old = f'<!-- rapid-report {{"title": "T"}} -->\n\n| 항목 | 내용 |\n| --- | --- |\n| 감정인 | {BLANK} |\n'
+    assert '<td class="blank"></td>' in render_report_html(old)

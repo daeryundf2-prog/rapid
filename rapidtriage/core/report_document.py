@@ -79,9 +79,11 @@ class ReportDocument:
 
 
 def meta_line(*, title: str, case_number: str, report_id: str) -> str:
-    """The first line of a report file: header and footer data, invisible in rendered Markdown."""
+    """The first line of a report file: header and footer data, invisible in rendered Markdown.
+
+    ``blank_rows`` says that the report names its blank form rows; one written before that has them as rules only."""
     fields = {"title": title, "case_number": case_number, "report_id": report_id}
-    payload = json.dumps({name: visible_direction(value) for name, value in fields.items()}, ensure_ascii=False)
+    payload = json.dumps({**{name: visible_direction(value) for name, value in fields.items()}, "blank_rows": True}, ensure_ascii=False)
     # WHY: the HTML specification ends a comment at ``--``, which a title taken from the case may hold.
     return f"<!-- rapid-report {payload.replace('--', '-' + chr(92) + 'u002d')} -->"
 
@@ -113,14 +115,14 @@ def read_report(markdown: str) -> ReportDocument:
         data = _IMAGE_DATA.fullmatch(line.strip())
         if data:
             pictures[data["name"]] = _decode(data["data"])
-    blocks = _blocks(lines, pictures, standalone=not meta)
+    blocks = _blocks(lines, pictures, blanks_named=bool(meta.get("blank_rows")))
     title = str(meta.get("title") or "") or next(
         (plain_text(block.text) for block in blocks if isinstance(block, Heading) and block.level == 1), DEFAULT_TITLE
     )
     return ReportDocument(title, str(meta.get("case_number") or ""), str(meta.get("report_id") or ""), tuple(blocks))
 
 
-def _blocks(lines: list[str | MarkdownTable], pictures: Mapping[str, bytes], *, standalone: bool) -> list[Block]:
+def _blocks(lines: list[str | MarkdownTable], pictures: Mapping[str, bytes], *, blanks_named: bool) -> list[Block]:
     blocks: list[Block] = []
     fenced = False
     blank_rows: set[str] = set()
@@ -128,13 +130,8 @@ def _blocks(lines: list[str | MarkdownTable], pictures: Mapping[str, bytes], *, 
         if isinstance(line, MarkdownTable):
             rows = line.rows
             if line.header == FACT_HEADER:
-                # WHY: older standalone form templates in the report format use the Markdown rule itself for an empty field.
-                legacy = standalone and not blocks and not blank_rows and all(
-                    label in {"사건번호", "사건명", "감정인", "분석관", "감정 기관", "소속 기관", "의뢰인", "작성일", "보고서 번호", "감정일", "감정인 서명"}
-                    for label, _ in rows
-                )
                 rows = tuple(
-                    (label, "" if value == BLANK and (str(i) in blank_rows or legacy) else value)
+                    (label, "" if value == BLANK and (str(i) in blank_rows or not blanks_named) else value)
                     for i, (label, value) in enumerate(rows)
                 )
             blocks.append(Table(line.header, rows))
