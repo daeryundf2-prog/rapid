@@ -17,6 +17,7 @@ from rapidtriage.core.e01 import (
     build_e01_partition_browser_contract,
 )
 from rapidtriage.core.evidence import discover_snapshot_candidates, identify_evidence
+from tests.ewf_writer import write_e01
 
 
 class RapidTriageEvidenceAdapterTests(unittest.TestCase):
@@ -37,11 +38,17 @@ class RapidTriageEvidenceAdapterTests(unittest.TestCase):
             image_path = Path(tmp_dir) / "case.E01"
             image_path.write_bytes(b"EVF\t\r\n\xff\x00")
 
-            result = identify_evidence(image_path).to_dict()
-
             from rapidtriage.core.e01_native import native_e01_available
 
             native_decode = native_e01_available()
+            # WHY: the EWF signature alone is a cut segment. Only the native engine may attempt the remaining evidence.
+            cut = identify_evidence(image_path).to_dict()
+            self.assertFalse(cut["segment_set_profile"]["contiguous"])
+            self.assertEqual(cut["supported"], native_decode)
+            self.assertEqual(cut["can_extract"], native_decode)
+            write_e01(image_path, bytes(512))
+            result = identify_evidence(image_path).to_dict()
+            self.assertTrue(result["segment_set_profile"]["contiguous"])
             self.assertEqual(result["adapter"], "ewf")
             self.assertEqual(result["detected_format"], "e01")
             self.assertIn("ewfmount", result["required_tools"])
