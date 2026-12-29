@@ -26,6 +26,11 @@ class UnifiedFormatTests(TemporaryRoot):
         self.assertEqual(self.render(b"name=%.3s", items)["message"], "name=서")
         self.assertEqual(self.render(b"name=%.4s", items)["message_status"], "rendered-truncated")
 
+    def test_negative_precision(self):
+        count = pack("<BBi", 16, 4, -1)
+        items = bytes([34, 2]) + count + pack("<BBHH", 34, 4, 0, 7) + "서울".encode() + b"\0"
+        self.assertEqual(self.render(b"name=%.*s", items)["message"], "name=서울")
+
     def test_integer_formats(self):
         for template, n, expected in [
             (b"%#x", 0, "0"),

@@ -3632,6 +3632,7 @@
 - IIS writes a blank in a path as `+`; such a request is linked to its file again. A VPN login method is no web request, and dated and per-site access logs are read.
 - Time checks of long web logs are as fast as before.
 - A firewall log section without `#Time Format` no longer takes the one of the section before it.
+- A negative precision in a unified log message no longer empties the text.
 
 ### Added
 
