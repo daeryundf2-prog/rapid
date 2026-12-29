@@ -3601,6 +3601,7 @@
 - Separate wall clocks from instants and exclude day-only records from upload windows.
 - Exclude date-only observations from UTC normalization and clock ranges.
 - Distinguish messages and downloads by source row or input position in timelines.
+- Recheck both comparison inputs and label historical findings when evidence changes or cannot be verified.
 
 ### Added
 

@@ -10,6 +10,7 @@ from rapidtriage.core.case_db.time_analysis import (
     build_clock_skew_analysis,
     build_timezone_validation,
 )
+from rapidtriage.core.compare import compare_paths
 from rapidtriage.core.docs import run_docs_search
 from rapidtriage.core.files import run_files_scan
 from rapidtriage.core.report_items import included_items
@@ -182,6 +183,33 @@ def test_archive_replacement(tmp_path):
     manifest = build_submission_manifest(case, allowed_roots=[tmp_path])
     assert len(manifest["items"]) == 2
     assert all(item.file_warning for item in included_items(manifest, {}))
+
+
+def test_comparison_rechecked(tmp_path):
+    left, right = tmp_path / "A.txt", tmp_path / "B.txt"
+    for path in (left, right):
+        path.write_text("same")
+    case = selected(tmp_path, compare_paths(left, right), "/results/0")
+    right.write_text("else")
+    manifest = build_submission_manifest(case, allowed_roots=[tmp_path])
+    (item,) = included_items(manifest, {})
+    assert "변경" in item.file_warning
+    from rapidtriage.core.report_sections import reviewed_pivots
+
+    assert "비교 당시" in "\n".join(reviewed_pivots(manifest))
+    assert "오른쪽" in item.file_warning
+    left.write_text("new content")
+    manifest = build_submission_manifest(case, allowed_roots=[tmp_path])
+    check = manifest["items"][0]["reference"]["comparison_verification"]
+    assert [check[side]["status"] for side in ("left", "right")] == [
+        "changed",
+        "changed",
+    ]
+    manifest = build_submission_manifest(case, allowed_roots=[left])
+    assert (
+        manifest["items"][0]["reference"]["comparison_verification"]["right"]["status"]
+        == "unknown"
+    )
 
 
 @pytest.mark.parametrize(

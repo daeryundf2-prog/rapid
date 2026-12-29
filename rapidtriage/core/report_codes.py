@@ -444,6 +444,19 @@ _COMPARISONS = (
 )
 
 
+def comparison_warning(reference: Mapping[str, object]) -> str:
+    checks = reference.get("comparison_verification")
+    if reference.get("command") != "compare":
+        return ""
+    states = []
+    for side, label in (("left", "왼쪽"), ("right", "오른쪽")):
+        check = checks.get(side) if isinstance(checks, Mapping) else None
+        status = check.get("status") if isinstance(check, Mapping) else None
+        if status != "matched":
+            states.append(label + (" 파일 변경 감지" if status == "changed" else " 파일 재확인 불가"))
+    return "비교 당시의 결과입니다. " + ", ".join(states) + "." if states else ""
+
+
 def comparison_text(summary: object) -> str:
     """The recorded summary of a file comparison in Korean; any other summary as it is."""
     text = str(summary or "")

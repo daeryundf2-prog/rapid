@@ -17,7 +17,7 @@ from .evidence_zone import field_time_zone
 from .files.recorded_times import is_copy_time
 from .image_thumbnail import report_picture
 from .indicators.ti_text import feed_notes, match_text
-from .report_codes import REASON_TEXT, comparison_text
+from .report_codes import REASON_TEXT, comparison_text, comparison_warning
 from .report_evidence import file_name, size_text
 from .report_markdown import LINE_BREAK, markdown_code, markdown_lines, markdown_text
 from .report_run_record import mapping, rows
@@ -194,12 +194,15 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
         _fill_record(item, row, command, display, subject, recorded_times=recorded_times, legacy=None if recorded_times or item_path else evidence)
         item.hash_note = _holder_note(str(evidence.get("item_path") or ""), stored, display)
         if command == "compare":
-            item.kind, item.hash_note = "파일 비교", ""
+            item.kind, item.hash_note = "파일 비교", "왼쪽 파일의 현재 해시"
+            item.file_warning = comparison_warning(reference)
         if evidence.get("entry_type") == "folder":
             item.hash_note = _FOLDER_HASH
             _mark_folder_copy_time(item, row)
         recorded = comparison_text(event_text(entry.get("summary")))
-        if not item.details and recorded and recorded != item.title:
+        if command == "compare" and recorded:
+            item.details.append(("비교 당시 결과", markdown_text(recorded)))
+        elif not item.details and recorded and recorded != item.title:
             item.details.append(("내용", markdown_text(_shortened(recorded, VALUE_LIMIT))))
     _mark_incomplete_copy(item, evidence, row if command in ("files", "docs") else {}, record=command not in ("files", "docs") or bool(item_path))
     if located and located.recovered and not item.deleted:

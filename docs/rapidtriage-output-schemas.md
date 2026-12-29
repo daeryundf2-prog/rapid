@@ -393,6 +393,7 @@ Both `case-db-report` and `case-export-uco` reject output or receipt paths that 
 ### `submission-manifest`
 
 - For an indicator the manifest uses the first available source file, including a file identified by an output row. An indicator can have multiple sources.
+- For comparisons, `reference.comparison_verification.left` and `.right` compare the recorded sizes and digests with current files inside the allowed roots. A changed or unverified side limits the finding to the comparison date.
 - A direct file or document carries `reference.file_verification`. Its `status` is `matched`, `changed` or `unknown`. A different modification time alone does not establish different content. The report retains the verdict and shows the earlier and current digests when available. Case import separately omits conflicting live hashes and text when they disagree with the scan.
 - Schema: `rapidtriage/schemas/submission-manifest.schema.json`
 - Top-level keys:

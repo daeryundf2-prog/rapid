@@ -162,6 +162,18 @@ def build_submission_manifest(
         if not folder and lost_row is None and (not item_path or ARCHIVED_SOURCE_SEPARATOR in item_path) and reference_payload.get("command") in ("files", "docs"):
             reference_payload["file_verification"] = _file_verification(reference_payload, snapshot_payload, facts, source_cache)
 
+        if reference_payload.get("command") == "compare":
+            row = cited_row(reference_payload, source_cache) or {}
+            checks = {}
+            for side in ("left", "right"):
+                prior = row.get(side)
+                if not isinstance(prior, Mapping):
+                    checks[side] = {"status": "unknown"}
+                    continue
+                current = _comparison_facts(locate(str(prior.get("path") or "")), allowed, source_path, facts)
+                checks[side] = _check_file(prior, current)
+            reference_payload["comparison_verification"] = checks
+
         items.append(
             {
                 "bookmark_id": str(bookmark.get("bookmark_id") or ""),
@@ -299,8 +311,6 @@ def _file_verification(
     ``changed``: another size or digest. ``unknown``: no digest was recorded, or the digest is that of the review and the
     file was written to between the run and the review. ``modified_differs`` says whether the modification time is another
     one than the run recorded (absent when it recorded none, or the run was moved)."""
-    from .case_db.database.run_rows import recorded_candidate_hashes
-
     row = cited_row(reference, cache) or {}
     path = row.get("path")
     if not path or path not in (snapshot.get("path"), reference.get("recorded_path")):
@@ -311,14 +321,40 @@ def _file_verification(
     original = row
     if row and not member and reference.get("command") == "docs":
         original = _file_row_beside(reference, str(path), cache) or row
-    recorded = recorded_candidate_hashes(original)
     saved = "" if member else str(snapshot.get("hash") or "").strip().lower()
+    return _check_file({**original, "size": row.get("size", original.get("size"))}, facts, saved, moved=bool(reference.get("recorded_path")))
+
+
+def _comparison_facts(
+    path: str, allowed: Sequence[Path], submitted: Path, facts: Mapping[str, object]
+) -> Mapping[str, object]:
+    """Read a comparison input only within the same evidence roots as the submitted file."""
+    if not path or (names_remote_or_device(path) and not any(lexically_within(path, str(root)) for root in allowed)):
+        return {}
+    try:
+        source = Path(path).expanduser().resolve()
+        if source == submitted:
+            return facts
+        if not any(source.is_relative_to(root) for root in allowed) or not source.is_file():
+            return {}
+        current = _file_facts(source, {}, {})
+        return current if isinstance(current, Mapping) else {}
+    except (OSError, RuntimeError, ValueError):
+        return {}
+
+
+def _check_file(
+    original: Mapping[str, object], facts: Mapping[str, object], saved: str = "", *, moved: bool = False
+) -> dict[str, object]:
+    from .case_db.database.run_rows import recorded_candidate_hashes
+
+    recorded = recorded_candidate_hashes(original)
     fresh = facts.get("hashes") if isinstance(facts.get("hashes"), Mapping) else {}
-    size = row.get("size", original.get("size"))
+    size = original.get("size")
     resized = isinstance(size, int) and isinstance(facts.get("size"), int) and size != facts["size"]
     comparison: dict[str, object] = {"recorded_size": size, "status": "changed" if resized else "unknown"}
     # WHY: evidence: copying a finished run to another place can give every file a new time.
-    if original.get("source_file_mtime") and not reference.get("recorded_path"):
+    if original.get("source_file_mtime") and not moved:
         comparison["modified_differs"] = original["source_file_mtime"] != facts.get("modified_at")
     for algorithm, length in (("sha256", 64), ("sha1", 40), ("md5", 32)):
         prior = (recorded.get(algorithm) or saved).lower()
