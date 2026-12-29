@@ -67,11 +67,23 @@ class IsoVolume(DiscVolume):
             raise NativeImageError("ISO 9660 볼륨 정보를 읽지 못해 파일을 추출할 수 없습니다(이미지가 잘렸거나 디스크가 손상됨)")
         self.volume_name, self._root, self._joliet = self._sessions[-1]
 
+    def _readable_blocks(self) -> Iterator[tuple[int, bytes]]:
+        """The disc in large pieces; a piece that cannot be read, sector by sector."""
+        for offset in range(0, self._size, COPY_BYTES):
+            length = min(COPY_BYTES, self._size - offset)
+            data = self._try_read(offset, length)
+            if isinstance(data, bytes):
+                yield offset, data
+                continue
+            for place in range(offset, offset + length, SECTOR):
+                sector = self._try_read(place, min(SECTOR, self._size - place))
+                if isinstance(sector, bytes):
+                    yield place, sector
+
     def _find_sessions(self) -> Iterator[tuple[int, tuple[str, DiscNode, bool]]]:
         """Each session with the block of its first descriptor."""
-        for offset in range(0, self._size, COPY_BYTES):
-            data = self._try_read(offset, min(COPY_BYTES, self._size - offset))
-            position = data.find(_PRIMARY) if isinstance(data, bytes) else -1
+        for offset, data in self._readable_blocks():
+            position = data.find(_PRIMARY)
             while position >= 0:
                 if position % SECTOR == 0 and position + SECTOR <= len(data):
                     number = (offset + position) // SECTOR

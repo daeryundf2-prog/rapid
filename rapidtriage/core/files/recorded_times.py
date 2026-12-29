@@ -164,7 +164,7 @@ _loading = threading.Lock()
 @lru_cache(maxsize=2)
 def _load(root: Path, _written: _Versions) -> ExtractionRecords:
     records = ExtractionRecords(root)
-    records.existing.close()
+    records.close()
     return records
 
 

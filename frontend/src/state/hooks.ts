@@ -56,7 +56,7 @@ export function useRuns() {
 export function useRunWithoutResults(runId: string | null): boolean {
   return useAppStore((s) => {
     const run = runId ? s.runs.find((item) => item.run_id === runId) : undefined;
-    return normalizeRunStatus(run?.status) === "failed" && !run?.outputs;
+    return ["failed", "interrupted"].includes(normalizeRunStatus(run?.status)) && !run?.outputs;
   });
 }
 

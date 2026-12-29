@@ -332,7 +332,7 @@ class UnreadPartitionTests(unittest.TestCase):
         path = self.base / "out-disk.dd" / "_disk_image" / "rapidtriage-raw-image-stage-status.json"
         stage = json.loads(path.read_text(encoding="utf-8"))
         for row in stage["partition_table"]:
-            row.pop("filesystem_recognized"), row.pop("filesystem_verified", None)
+            row.pop("filesystem_recognized", None), row.pop("filesystem_verified", None)
         path.write_text(json.dumps(stage), encoding="utf-8")
         seen = self.seen(self.run_image(disk, resume=True))
         self.assertEqual((seen["outcome"], len(seen["unanalyzed"])), ("partial", 1))  # type: ignore[arg-type]

@@ -31,7 +31,7 @@ def test_encryption_and_possible_loss_are_not_open_failures():
     run = summary(encrypted, preview, possible, {"path": "손상.pdf", "text_status": "error"}, encrypted_count=2)
     groups = {g["reason_id"]: g for g in build_unanalyzed_summary([], run_summary=run)["groups"]}
     assert groups["doc-encrypted"]["count"] == 2
-    assert groups["path-unreadable"]["detail_ko"] == ["손상.pdf"]
+    assert groups["file-not-read"]["detail_ko"] == ["손상.pdf"]
     assert read_in_part(run)
 
 

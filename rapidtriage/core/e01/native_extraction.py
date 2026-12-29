@@ -32,6 +32,7 @@ from ..e01_native import (
 )
 from ..e01_native.media import failure_cause, with_parts_problem
 from ..e01_native.partitions import select_native_partition
+from ..failures import incomplete_image_error
 from .checkpoint import (
     NATIVE_PARTITION_TOOL,
     build_e01_resume_status,
@@ -104,8 +105,8 @@ def _extract_e01_native_fallback(
     except Exception as exc:
         set_checkpoint_stage(checkpoint_payload, "native-filesystem-recovery", {"status": "failed", "error": str(exc)})
         write_e01_stage_checkpoint(checkpoint_path, checkpoint_payload)
-        reason = with_parts_problem(exc, parts.problem or parts.doubt)
-        raise E01ExtractionError(f"native E01 extraction failed: {reason}") from failure_cause(exc, parts.problem)
+        error = E01ExtractionError(f"native E01 extraction failed: {with_parts_problem(exc, parts.problem or parts.doubt)}")
+        raise incomplete_image_error(error, parts.problem) from failure_cause(exc, parts.problem)
 
     partition_table = _enrich_native_partitions(list(result.get("partition_table") or []))
     selected_start_sector = int(result.get("selected_start_sector") or 0)
@@ -243,7 +244,7 @@ def native_recovered_manifest(
         # Records whose output name another record already took: tagged name (or none), source
         # path and MFT segment/sequence of each (first 1,000; stats count all).
         "native_output_name_collisions": list(result.get("output_name_collisions") or []),
-        **({"container_damage": result["container_damage"]} if result.get("container_damage") else {}),
+        **{key: result[key] for key in ("container_damage", "image_read_errors") if result.get(key)},
         "native_uninitialized_tails": list(result.get("uninitialized_tails") or []),
         **({"fat_extraction": dict(fat_extraction)} if isinstance(fat_extraction, Mapping) else {}),
         **({"deleted_files": deleted_files} if deleted_files else {}),

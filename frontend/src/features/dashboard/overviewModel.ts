@@ -160,21 +160,17 @@ export function todoItems(input: TodoInput): TodoItem[] {
   return items;
 }
 
-/**
- * The empty 먼저 할 일 sentence, naming only what was really checked: a hash still running, no
- * hashable evidence or an unfinished run (no indicator or report counts) is said as such.
- */
+/** WHY: evidence: the empty 먼저 할 일 sentence names only what was really checked; an unfinished run is no "nothing to do". */
 export function todoNoneSentence(seal: Seal | null, completed: boolean): string {
+  if (!completed)
+    return "처리를 끝까지 하지 못했습니다. ‘이어서 실행’으로 끝낸 뒤 할 일을 확인하세요. 그 전에는 찾는 자료가 증거에 없다고 판단하지 마세요.";
   let hash: string;
   if (!seal) hash = "케이스에 연결되지 않아 확인할 증거 해시가 없습니다";
   else if (seal.kind === "na") hash = "해시할 증거가 없습니다";
   else if (seal.kind === "hashing") hash = "해시를 검증하는 중입니다 (끝나면 다시 확인합니다)";
   else if (seal.kind === "computed") hash = "해시는 계산만 됐습니다 (비교할 기대값 없음)";
   else hash = "해시는 마지막 검증 때 기대값과 일치했습니다";
-  const checked = completed
-    ? "처리 문제, 지표 후보, 보고서 포함을 확인했습니다"
-    : "처리 문제를 확인했습니다 (끝까지 처리되지 않아 지표 후보와 보고서 포함은 세지 않았습니다)";
-  return `지금 먼저 할 일이 없습니다. ${hash}. ${checked}.`;
+  return `지금 먼저 할 일이 없습니다. ${hash}. 처리 문제, 지표 후보, 보고서 포함을 확인했습니다.`;
 }
 
 // --- 사건 숫자 ----------------------------------------------------------------

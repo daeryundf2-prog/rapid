@@ -112,7 +112,7 @@ describe("timestampKindLabel", () => {
   });
 
   it("labels numbered run slots and keeps unknown kinds", () => {
-    expect(timestampKindLabel("run-3")).toBe("실행 3회차");
+    expect(timestampKindLabel("run-3")).toBe("최근 3번째 실행");
     expect(timestampKindLabel("not-a-kind")).toBe("not-a-kind");
     expect(timestampKindLabel("")).toBe("");
   });

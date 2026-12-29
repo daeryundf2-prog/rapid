@@ -288,7 +288,11 @@ def describe_source_integrity(path: Path, *, max_hash_bytes: int = DIRECT_IMAGE_
     if (stored := stored_acquisition_hashes(resolved)) is not None:
         payload["stored_acquisition_hashes"] = stored
     if stat_result.st_size <= max_hash_bytes:
-        payload["sha256"] = compute_sha256(resolved)
+        try:
+            payload["sha256"] = compute_sha256(resolved)
+        except OSError as exc:
+            # WHY: evidence: a bad spot of the drive under the image costs its hash, not the files that were read from the rest.
+            return {**payload, "sha256": None, "hash_status": "unreadable-source", "error": str(exc)}
         segment_profile = build_e01_segment_set_profile(resolved) if is_e01_path(resolved) else {}
         # WHY: this digest covers the bytes of one file; "computed" reads downstream (intake profile, validation
         # plan) as the full source hash, which a split EWF set only has once every segment file is hashed.

@@ -245,7 +245,7 @@ export function PopoutApp() {
       applying = true;
       try {
         forgetRun(queryClient, runId);
-        useAppStore.setState({ runs: [] });
+        useAppStore.setState((s) => ({ runs: s.runs.filter((run) => run.run_id !== runId) }));
         lastTargetKey = viewerTargetKeyOf(getViewerTarget());
         setTitle(popoutTitle(getViewerTarget(), getViewerRow()));
         setLocator(getViewerTarget()?.ref.locator ?? "");

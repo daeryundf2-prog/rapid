@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -20,7 +21,7 @@ from ....core.case_report import (
     build_case_report_markdown,
     case_report_export_paths,
 )
-from ....core.jobs import RunJobStore
+from ....core.jobs import RunJob, RunJobStore
 from ....core.moved_run import evidence_locator
 from ....core.report_run_record import load_run_audit
 from ....core.review_carryover import not_carried_by_replay
@@ -33,8 +34,10 @@ from ....core.source_handling import acquisition_records
 from ....core.submission import (
     bookmarks_here,
     build_submission_manifest,
+    case_identity,
     missing_submission_message,
 )
+from ..case_workspace import SNAPSHOT_FILE_NAME
 from ..dashboard import apply_case_notes_to_report_metadata
 from ..finished_runs import get_finished_job
 from ..helpers import (
@@ -103,6 +106,7 @@ def build_run_submission_manifest(
     include_all: bool,
     max_items: int,
     case_payload: Mapping[str, object] | None = None,
+    case: LinkedCase | None = None,
 ) -> dict[str, object]:
     job = get_finished_job(store, run_id)
     try:
@@ -112,6 +116,7 @@ def build_run_submission_manifest(
             include_all=include_all,
             max_items=max_items,
             locate=evidence_locator(job.summary),
+            case=case_identity(case.details, case.evidence) if case else None,
         )
     except OSError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -136,25 +141,57 @@ class LinkedCase:
     acquisitions: Sequence[Mapping[str, object]] = ()
 
 
-def linked_case(intake: CaseIntake, run_id: str, summary: Mapping[str, object]) -> LinkedCase:
+def recorded_case(output_dir: Path) -> LinkedCase:
+    """The case as the result folder records it: the only record of it on another computer."""
+    try:
+        snapshot = json.loads((output_dir / SNAPSHOT_FILE_NAME).read_text(encoding="utf-8"))
+        case, evidence = snapshot["case"], snapshot["evidence"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return LinkedCase()
+    if not isinstance(case, Mapping) or not isinstance(evidence, Mapping):
+        return LinkedCase()
+    return LinkedCase(_case_details(case), evidence)
+
+
+def case_of_run(store: RunJobStore, run_id: str, job: RunJob) -> LinkedCase:
+    """The case a run belongs to now, as the report and the manifest name it; without the case list, as the result recorded it."""
+    try:
+        listed = _listed_case(store.case_intake(), run_id) if store.case_intake is not None else None  # type: ignore[arg-type]
+    except (sqlite3.Error, OSError, CaseDatabaseUnreadableError):
+        # WHY: evidence: an export of the records does without the list of cases, which another program can hold or damage.
+        listed = None
+    return listed or recorded_case(served_run_output_dir(job))
+
+
+def _case_details(case: Mapping[str, object]) -> dict[str, object]:
+    details = {
+        "case_number": case.get("case_number"),
+        "case_name": case.get("name"),
+        "investigator": case.get("examiner"),
+        "requester": case.get("requester"),
+        "organization": case.get("organization"),
+    }
+    return {key: value for key, value in details.items() if value}
+
+
+def linked_case(intake: CaseIntake, run_id: str, summary: Mapping[str, object], output_dir: Path | None = None) -> LinkedCase:
     try:
         acquisitions = acquisition_records(*canonical_run_case(summary, run_id))
     except CaseDatabaseUnreadableError as exc:
         raise unreadable_case_database(exc) from exc
+    listed = _listed_case(intake, run_id) or (recorded_case(output_dir) if output_dir else LinkedCase())
+    return replace(listed, acquisitions=acquisitions)
+
+
+def _listed_case(intake: CaseIntake, run_id: str) -> LinkedCase | None:
+    """The case and the evidence of a run in the list of cases; ``None`` for a run that belongs to no case."""
     snapshot = intake.get_snapshot(run_id)
     if snapshot is None:
-        return LinkedCase(acquisitions=acquisitions)
+        return None
     case_id, citation = str(snapshot["case_id"]), str(snapshot["evidence_citation_id"] or "")
     case = intake.get_case(case_id)
-    details = {
-        "case_number": case["case_number"],
-        "case_name": case["name"],
-        "investigator": case["examiner"],
-        "requester": case["requester"],
-        "organization": case["organization"],
-    }
     evidence = intake.get_evidence(case_id, citation) if citation else None
-    return LinkedCase({key: value for key, value in details.items() if value}, evidence, acquisitions)
+    return LinkedCase(_case_details(case), evidence)
 
 
 def build_run_case_report(
@@ -169,7 +206,7 @@ def build_run_case_report(
     candidate cannot be carried: a report never leaves a marked item out.
     Empty request fields are filled from the linked case, then from the dashboard case notes."""
     job = get_finished_job(store, run_id)
-    linked = linked_case(intake, run_id, job.summary)
+    linked = linked_case(intake, run_id, job.summary, served_run_output_dir(job))
     case_path = default_case_path(store, run_id)
     case_payload = load_run_review_payload(store, run_id)
     manifest = build_run_submission_manifest(
@@ -178,6 +215,7 @@ def build_run_case_report(
         include_all=request.include_all,
         max_items=request.max_items,
         case_payload=case_payload,
+        case=linked,
     )
     missing = missing_submission_message(manifest)
     if missing:

@@ -2348,6 +2348,18 @@
       "api": [],
       "context": "features/stages/ReviewReportStage.tsx#ReportPage"
     },
+    "ReportRunCheck.link.처리 문제 보기": {
+      "label": "처리 문제 보기",
+      "kind": "action",
+      "selector": {
+        "role": "link",
+        "name": "처리 문제 보기"
+      },
+      "route": "/v2/#/case/{runId}/report/outputs",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ReviewReportStage.tsx#ReportRunCheck"
+    },
     "ReportStrip.region.보고서 초안": {
       "label": "보고서 초안",
       "kind": "panel",
@@ -5324,6 +5336,17 @@
       "api": [],
       "context": "features/filters/CommitInput.tsx#CommitInput"
     },
+    "connection-lost": {
+      "label": "connection-lost",
+      "kind": "panel",
+      "selector": {
+        "testId": "connection-lost"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "shell/ConnectionLost.tsx#ConnectionLost"
+    },
     "console.checkbox.selected": {
       "label": "{value} 선택",
       "kind": "action",
@@ -5928,6 +5951,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/viewer/views/meta/EntryList.tsx#EntryList"
+    },
+    "evidence-card.button.on-process": {
+      "label": "파티션 {number} 처리",
+      "kind": "action",
+      "selector": {
+        "testId": "evidence-card.button.on-process"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/cards.tsx#EvidenceCard"
     },
     "evidence-fields.button.set-browsing": {
       "label": "setBrowsing",
@@ -9032,6 +9066,28 @@
       "kind": "panel",
       "selector": {
         "testId": "report-check-left-out"
+      },
+      "route": "/v2/#/case/{runId}/report/outputs",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ReviewReportStage.tsx#ReportPage"
+    },
+    "report-check-run": {
+      "label": "report-check-run",
+      "kind": "panel",
+      "selector": {
+        "testId": "report-check-run"
+      },
+      "route": "/v2/#/case/{runId}/report/outputs",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ReviewReportStage.tsx#ReportRunCheck"
+    },
+    "report-check-unjudged": {
+      "label": "report-check-unjudged",
+      "kind": "panel",
+      "selector": {
+        "testId": "report-check-unjudged"
       },
       "route": "/v2/#/case/{runId}/report/outputs",
       "shortcut": null,

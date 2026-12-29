@@ -64,6 +64,7 @@ export interface RunListItem {
   transition_log_profile?: { head_hash?: string };
   /** The run this one retries (이어서 실행 / 처음부터 다시), when it is a retry. */
   retry_of_run_id?: string | null;
+  superseded_by?: string | null;
   direct_read?: DirectReadStats | null;
   plan_outcome?: string | null;
   /** WHY: schema: true when `source.file_times` of the summary says that the rows hold the file times of the evidence. */

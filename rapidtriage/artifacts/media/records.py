@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
@@ -288,11 +289,22 @@ def _stored_tiff_size(structure: Mapping[str, object], details: Mapping[str, obj
     return {"width": width, "height": height, "dimension_source": "tiff-tags"}
 
 
+def _is_markup(path: Path) -> bool:
+    """WHY: format: a web server answers for a missing picture with a page, and the browser saves that under the picture's name."""
+    with path.open("rb") as handle:
+        head = handle.read(512)
+    if head[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        head = head[2:].replace(b"\0", b"")
+    return re.match(rb"</?[A-Za-z!?]", head.lstrip(b"\xef\xbb\xbf \t\r\n")) is not None
+
+
 def _damaged_picture_fields(path: Path, details: Mapping[str, object], *, broken_header: bool) -> dict[str, object]:
     """What names a picture that cannot be shown in the notes of the step; nothing for the copy of a deleted one.
 
     WHY: format: a placeholder of a few bytes and the ``._`` file that macOS writes beside a file (AppleDouble) are no pictures."""
     if (int(str(details["source_size"])) < _SMALLEST_PICTURE_BYTES and not broken_header) or path.name.startswith("._") or is_deleted_copy(path):
+        return {}
+    if details.get("decode_status") == "content-not-image" and _is_markup(path):
         return {}
     text = (
         "사진 이름의 파일인데 내용이 사진이 아닙니다. 앞부분이 손상되었거나 다른 종류의 파일일 수 있습니다."

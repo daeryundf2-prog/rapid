@@ -5,6 +5,13 @@ command: "submission-manifest"
 generated_at: string
 case_id: string
 title: string
+case?: {
+case_number?: string
+case_name?: string
+evidence_number?: string
+evidence_name?: string
+[k: string]: unknown | undefined
+}
 hash_algorithms: ("md5" | "sha1" | "sha256")[]
 hash_verification: {
 scope: string

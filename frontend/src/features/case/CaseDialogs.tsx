@@ -426,11 +426,13 @@ export function AddEvidenceDialog({
 export function AddRunDialog({
   caseId,
   evidenceCitationId,
+  initial,
   onClose,
   onNotice,
 }: {
   caseId: string;
   evidenceCitationId?: string;
+  initial?: Partial<RunForm>;
   onClose: () => void;
   onNotice?: (message: string) => void;
 }) {
@@ -438,8 +440,8 @@ export function AddRunDialog({
   const id = useId();
   const detail = useCaseDetail(caseId);
   const [picked, setEvidenceId] = useState(evidenceCitationId ?? "");
-  const [form, setForm] = useState<RunForm>(DEFAULT_RUN_FORM);
-  const [advanced, setAdvanced] = useState(false);
+  const [form, setForm] = useState<RunForm>({ ...DEFAULT_RUN_FORM, ...initial });
+  const [advanced, setAdvanced] = useState(Boolean(initial?.partitionSector));
   const allEvidence = [...(detail.data?.evidence ?? [])].sort((a, b) =>
     koCompare(a.evidence_number, b.evidence_number),
   );

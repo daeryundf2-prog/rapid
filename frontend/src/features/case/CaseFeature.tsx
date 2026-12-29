@@ -44,7 +44,7 @@ export function CaseFeature({ runId }: { runId: string | null }) {
 
   return (
     <>
-      {open === "run" && <RunDialog onClose={close} onNotice={setNotice} />}
+      {open === "run" && <RunDialog initial={target.form} onClose={close} onNotice={setNotice} />}
       {open === "import" && <ImportDialog onClose={close} onNotice={setNotice} />}
       {open === "picker" && <CasePicker currentRunId={runId} onClose={close} />}
       {open === "report" && (
@@ -67,6 +67,7 @@ export function CaseFeature({ runId }: { runId: string | null }) {
         <AddRunDialog
           caseId={target.caseId}
           evidenceCitationId={target.evidenceCitationId}
+          initial={target.form}
           onClose={close}
           onNotice={setNotice}
         />

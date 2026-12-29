@@ -38,6 +38,7 @@ from .fat_volume import (
     INVALID_ENTRY,
     OUT_OF_VOLUME,
     SKIP_REASONS,
+    UNREAD_LISTS,
     UNREADABLE,
     ClusterMap,
     FatEntryError,
@@ -72,6 +73,7 @@ FAT_REPORT_LIMIT = 1000
 _MAX_DEPTH = 64
 _FAT_COUNTERS = (
     *SKIP_REASONS,
+    UNREAD_LISTS,
     "deleted_recorded_files",
     "deleted_partial_files",
     "deleted_gap_files",
@@ -173,6 +175,7 @@ class _FatWalk:
     def _skip(self, reason: str, source_path: str, node: FatNode | None = None) -> None:
         self.stats["errors"] += 1
         self.stats[reason] += 1
+        self.stats[UNREAD_LISTS] += reason == UNREADABLE and (node is None or node.is_dir)
         row = self._record("skipped", node, source_path, reason=reason, deleted=node is not None and node.deleted)
         if len(self.skipped) < FAT_REPORT_LIMIT:
             self.skipped.append(row)

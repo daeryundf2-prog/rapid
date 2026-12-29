@@ -65,7 +65,12 @@ from ..e01_native import ExtractProgress, RawMediaHandle, partition_gap_facts
 from ..e01_native.vss_volume import image_volume, write_vss_volume_copy
 from ..extraction_failures import StreamRunner
 from ..extraction_failures.stage_files import RAW_IMAGE_STAGE_STATUS_NAME
-from ..failures import missing_tools_error
+from ..failures import (
+    ENCRYPTED_VOLUME,
+    image_error,
+    incomplete_image_error,
+    missing_tools_error,
+)
 from ..image_parts import raw_image_parts
 from ..vsc import build_vsc_image_workflow_handoff
 from .contract import (
@@ -77,8 +82,10 @@ from .contract import (
 )
 from .native_extraction import (
     damaged_start,
+    encrypted_start,
     is_disc_image_path,
     is_readable_disc,
+    name_encrypted_volumes,
     native_raw_filesystems,
     raw_image_problem,
     raw_image_refusal,
@@ -402,11 +409,14 @@ def extract_raw_image_to_directory(
     image_parts = raw_image_parts(discover_split_image_parts(source_path))
     image_paths, readable = image_parts.found, image_parts.readable
     if refusal := raw_image_refusal(image_parts):
-        raise DiskImageExtractionError(refusal)
+        raise incomplete_image_error(DiskImageExtractionError(refusal), image_parts.problem)
     parts_problem = " ".join(filter(None, (media_note, raw_image_problem(image_parts))))
     if missing and not native_raw_filesystems(readable):
+        if encrypted := encrypted_start(image_paths, partition_start_sector):
+            raise image_error(DiskImageExtractionError(encrypted), ENCRYPTED_VOLUME)
         if parts_problem:
-            raise DiskImageExtractionError(f"{parts_problem} 읽을 수 있는 앞부분에는 내장 판독기로 읽을 수 있는 파티션이 없습니다.")
+            error = DiskImageExtractionError(f"{parts_problem} 읽을 수 있는 앞부분에는 내장 판독기로 읽을 수 있는 파티션이 없습니다.")
+            raise incomplete_image_error(error, image_parts.problem)
         joined = ", ".join(missing)
         error = DiskImageExtractionError(
             f"Raw/split image direct input requires external tools: {joined}. "
@@ -608,6 +618,7 @@ def extract_raw_image_to_directory(
     )
     if resume_ready and earlier_sector == (start_sector or 0):
         return resume()
+    name_encrypted_volumes(readable, partition_table)
     # WHY: evidence copies of the built-in readers, or of an unknown tool, are moved aside before Sleuth Kit writes into the
     # same folder, after the partition check; the checkpoint names the tool until they are gone, so a retry still finds them.
     start(start_sector, sleuth_kit_inputs, earlier)
@@ -640,8 +651,11 @@ def extract_raw_image_to_directory(
             mmls_detail = _command_failure_detail(mmls_result)
             detail = f"{detail}; mmls failed before whole-image fallback: {mmls_detail}".strip("; ")
         failure = f"tsk_recover failed for raw/split image: {detail}"
+        if encrypted := encrypted_start(image_paths, start_sector):
+            raise image_error(DiskImageExtractionError(f"{encrypted} ({failure})"), ENCRYPTED_VOLUME)
         if parts_problem:
-            raise DiskImageExtractionError(f"{parts_problem} 이 상태로는 파일 목록을 읽지 못했습니다({failure}).")
+            error = DiskImageExtractionError(f"{parts_problem} 이 상태로는 파일 목록을 읽지 못했습니다({failure}).")
+            raise incomplete_image_error(error, image_parts.problem)
         raise DiskImageExtractionError(failure) from damaged_start(image_paths, start_sector)
     volume_offset = (start_sector or 0) * sector_size
     write_vss_volume_copy(extract_dir, lambda: image_volume(image_paths[0], volume_offset))

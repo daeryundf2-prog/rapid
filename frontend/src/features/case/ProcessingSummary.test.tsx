@@ -43,12 +43,16 @@ it("shows processing counts and only the file types present, never a rule or sea
   expect(useAppStore.getState().route).toMatchObject({ runId: "r1", collection: "artifacts" });
 });
 
-it("reads the whole image as the scope", async () => {
+it.each([
+  [{ partition_start_sector: 2048 }, "처리한 파티션 전체"],
+  [{ type: "folder" }, "입력한 증거 전체"],
+])("names the scope of a run without a narrower one: %o", async (source, scope) => {
   mockFetch({
     "GET /api/runs/r3/summary": {
       generated_at: "2026-12-27T17:39:00Z",
       root: "C:/out/_e01/fs",
       scan_scope_root: "C:/out/_e01/fs",
+      source,
       summary: {
         scanned_file_count: 10,
         file_candidate_count: 2,
@@ -57,7 +61,7 @@ it("reads the whole image as the scope", async () => {
     },
   });
   renderWithQuery(<ProcessingSummary runId="r3" name="Synthetic" later="다시 처리하다 멈춤" />);
-  await waitFor(() => expect(screen.getByTestId("summary-processed").textContent).toContain("이미지 전체"));
+  await waitFor(() => expect(screen.getByTestId("summary-processed").textContent).toContain(scope));
   expect(screen.getByTestId("processing-summary").textContent).toContain(
     "다시 처리하다 멈춤 · 마지막으로 끝난 처리 2026-",
   );

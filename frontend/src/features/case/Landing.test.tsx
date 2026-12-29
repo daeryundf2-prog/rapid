@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { authToken, clearAuthToken } from "../../api/client";
 import type { RunWithProgress } from "../../api/runsProgress";
@@ -45,6 +45,26 @@ describe("landing card (visual-polish S10)", () => {
     expect(links).toHaveLength(LANDING_RECENT_COUNT);
     expect(links[0]?.textContent).toContain(`case${LANDING_RECENT_COUNT + 1}`);
     expect(links[0]?.getAttribute("href")).toBe(`#/case/run-${LANDING_RECENT_COUNT + 1}aaaaaaa/intake`);
+  });
+
+  it("the summary of the newest run says 처리 완료 only when nothing is left undone", async () => {
+    mockFetch({ "GET /api/runs/r1/summary": { generated_at: "2026-12-28T00:00:00Z", summary: {} } });
+    const show = (plan_outcome: string) =>
+      act(() =>
+        useAppStore.setState({
+          runs: [
+            { run_id: "r1", status: "completed", plan_outcome, created_at: "2026-12-28T00:00:00Z" },
+          ] as unknown as RunWithProgress[],
+        }),
+      );
+    renderWithQuery(<Landing />);
+    show("partial");
+    await waitFor(() =>
+      expect(screen.getByTestId("processing-summary").textContent).toContain("일부 완료 ·"),
+    );
+    expect(screen.getByTestId("processing-summary").textContent).not.toContain("처리 완료");
+    show("complete");
+    expect(screen.getByTestId("processing-summary").textContent).toContain("처리 완료 2026-");
   });
 
   it("start actions: 케이스 만들기 first, the quick run labelled 케이스 없이 바로 처리 (E1)", () => {

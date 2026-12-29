@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetAppStore, useAppStore } from "../../state/store";
+import { useCaseDialogs } from "../case/dialogs";
 import { mockFetch, type RecordedCall, renderWithQuery } from "../case/testUtils";
 import { CaseDashboard } from "./CaseDashboard";
 import { KEYWORD_COUNT_LIMIT } from "./cards";
@@ -108,6 +109,7 @@ function routes(overrides: Record<string, unknown> = {}) {
             byte_offset: 0,
             selected: false,
             recommended: false,
+            readable: true,
           },
           {
             number: 2,
@@ -221,6 +223,16 @@ describe("CaseDashboard (접수)", () => {
     expect(window.location.hash).toBe("#/case/r1/explore/search?q=invoice");
     fireEvent.click(within(keywords).getByRole("button", { name: "계좌 검색 열기" }));
     expect(window.location.hash).toBe("#/case/r1/explore/search?q=bank");
+  });
+
+  it("starts another job for a partition that the run left out", async () => {
+    await renderDashboard();
+    const evidence = within(card("증거 소스"));
+    expect(evidence.queryByRole("button", { name: "파티션 2 처리" })).toBeNull();
+    fireEvent.click(evidence.getByRole("button", { name: "파티션 1 처리" }));
+    const dialog = useCaseDialogs.getState();
+    expect(dialog.open).toBe("run");
+    expect(dialog.target.form).toEqual({ root: "D:/ev/case1.E01", mode: "fraud", partitionSector: "63" });
   });
 
   it("saves the case notes through PUT /case-notes", async () => {

@@ -18,6 +18,7 @@ from ...core.app_data_coverage import scan_unclaimed_app_data
 from ...core.evidence_display import EvidenceDisplay
 from ...core.moved_run import evidence_locator
 from ...core.report_disclosures import stopped_tasks, unread_files
+from ...core.report_run_record import mapping, rows
 from ...core.report_text import step_label
 from ...core.task_labels import TASK_LABELS
 from ...core.unread_partitions import partition_label, recorded_unread_partitions
@@ -70,16 +71,6 @@ def _image_files_left_out(summary: Mapping[str, object] | None) -> int:
     return count if isinstance(count, int) else 0
 
 
-def _unread_paths(summary: Mapping[str, object] | None) -> tuple[int, list[str]]:
-    """How many folders, files and documents of the evidence did not open or are damaged, and which (a bounded list)."""
-    disclosures = summary.get("disclosures") if isinstance(summary, Mapping) else None
-    if summary is None or not isinstance(disclosures, Mapping):
-        return 0, []
-    count, named = unread_files(disclosures)
-    display = EvidenceDisplay.for_run(summary)
-    return count, [display.show(path) for path in named]
-
-
 def _unclaimed_app_data_counts(summary: Mapping[str, object] | None) -> dict[str, int]:
     """``{app folder: unclaimed store count}`` (N11); ``{}`` on a missing/unreadable root."""
     if not isinstance(summary, Mapping):
@@ -93,6 +84,31 @@ def _unclaimed_app_data_counts(summary: Mapping[str, object] | None) -> dict[str
     except OSError:
         # WHY: a request-time scan must never fail the problems endpoint on evidence it cannot read.
         return {}
+
+
+def _not_opened(summary: Mapping[str, object] | None) -> list[dict[str, Any]]:
+    """The folders, files and parts of the image that no step could read, as the run disclosed them, and which they are."""
+    recorded = mapping((summary or {}).get("disclosures"))
+    if not recorded:
+        return []
+    unopened = mapping(recorded.get("unopened_folders"))
+    folders = int(str(unopened.get("count") or 0))
+    unread, named = unread_files(recorded)
+    in_folders = [str(row["path"]) for row in rows(unopened.get("listed")) if row.get("path")]
+    display = EvidenceDisplay.for_run(summary or {})
+    damage = [str(note) for note in recorded.get("image_damage_notes") or ()]  # type: ignore[union-attr]
+    found = (
+        ("folder-not-opened", "열지 못한 폴더", folders, "읽을 권한", [display.show(path) for path in in_folders]),
+        ("file-not-read", "읽지 못한 파일", max(unread - folders, 0), "‘처리 문제’에 적힌 이유 해소",
+         [display.show(path) for path in named if path not in in_folders]),
+        ("image-damaged", "이미지의 손상된 부분", len(damage), "온전한 이미지", damage),
+    )
+    return [
+        {"reason_id": reason, "label_ko": name, "count": count, "missing_ko": missing,
+         **({"detail_ko": details[:APP_DATA_DETAIL_LIMIT]} if details else {})}
+        for reason, name, count, missing, details in found
+        if count
+    ]
 
 
 def build_unanalyzed_summary(
@@ -159,17 +175,6 @@ def build_unanalyzed_summary(
                 "missing_ko": "출력 드라이브의 공간 확보나 파일 수 상한 조정 뒤 다시 처리",
             }
         )
-    unread, unread_paths = _unread_paths(run_summary)
-    if unread:
-        items.append(
-            {
-                "reason_id": "path-unreadable",
-                "label_ko": "읽지 못한 폴더·파일",
-                "count": unread,
-                "missing_ko": "읽기 권한이나 원본 매체 확인 뒤 다시 처리",
-                "detail_ko": unread_paths[:APP_DATA_DETAIL_LIMIT],
-            }
-        )
     recorded = (run_summary or {}).get("disclosures") or {}
     documents = recorded.get("documents") if isinstance(recorded, Mapping) else None
     limits = documents.get("unread_files") if isinstance(documents, Mapping) else None
@@ -189,10 +194,11 @@ def build_unanalyzed_summary(
                 "reason_id": "partition-not-processed",
                 "label_ko": "처리하지 않은 파티션",
                 "count": len(partitions),
-                "missing_ko": "시작 섹터를 적어 한 번 더 처리",
+                "missing_ko": "증거 소스의 [이 파티션 처리], 버튼이 없으면 다른 도구로 내보낸 폴더",
                 "detail_ko": [partition_label(row) for row in partitions],
             }
         )
+    items += _not_opened(run_summary)
     encrypted = _documents_encrypted_count(run_summary)
     if encrypted:
         items.append(

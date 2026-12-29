@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 
 from ..ai_agent_kinds import AI_AGENT_LABELS
 from .constants import (
@@ -17,7 +16,6 @@ __all__ = [
     "RUN_PROFILES",
     "RunModeError",
     "RunProfile",
-    "resolve_scan_root",
 ]
 
 
@@ -32,7 +30,6 @@ class RunProfile:
     file_scan_path_contains: tuple[str, ...] = ()
     # WHY: ``file_scan_path_contains`` names recycle folders; the copies of deleted evidence files are not below one.
     file_scan_keeps_deleted: bool = False
-    scan_root_parts: tuple[str, ...] = ()
     preferred_locations: tuple[str, ...] = ()
     artifacts_kinds: tuple[str, ...] = ()
     # Parser-quality r2: every scanned file (category "other" included) gets
@@ -62,7 +59,6 @@ RUN_PROFILES: dict[str, RunProfile] = {
             "images",
             "videos",
         ),
-        scan_root_parts=("Users",),
         preferred_locations=("downloads", "desktop", "documents"),
         artifacts_kinds=(
             *GENERAL_FORENSIC_ARTIFACT_KINDS,
@@ -156,12 +152,3 @@ class RunModeError(ValueError):
 
 class OutputFolderRefused(RunModeError):
     """The run may not use its output folder; nothing was written into it."""
-
-
-def resolve_scan_root(root: Path, profile: RunProfile) -> Path:
-    if not profile.scan_root_parts:
-        return root
-    candidate = root.joinpath(*profile.scan_root_parts)
-    if candidate.exists():
-        return candidate
-    return root

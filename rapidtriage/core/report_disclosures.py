@@ -688,7 +688,7 @@ def _add_reading_notes(found: RunDisclosures, recorded: Mapping[str, object], di
         found.add(re.sub(r"\s*목록은 \S+에 있습니다\.", "", str(note)), "image-extract")
     found.reading.extend(str(note) for note in recorded.get("image_reading_notes") or ())  # type: ignore[union-attr]
     if recorded.get("acquisition_copy_note"):
-        found.reading.append("이미지나 폴더에서 추출한 사본을 분석했습니다. 사본에 남은 생성·접근 시각은 복사한 시각일 수 있어 타임라인에 쓰지 않았습니다.")
+        found.reading.append("입력한 자료의 생성·접근 시각은 자료를 복사하거나 추출한 시각일 수 있어 타임라인에 쓰지 않았습니다.")
     if recorded.get("atime_note"):
         found.reading.append("파일의 마지막 접근 시각은 분석 중 파일을 읽으면서 바뀔 수 있으므로 사용자 행위의 근거로 쓰면 안 됩니다.")
     registry = mapping(recorded.get("registry_context"))

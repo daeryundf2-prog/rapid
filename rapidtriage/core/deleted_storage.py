@@ -14,6 +14,7 @@ from .extraction_failures.deleted_listing import (
     CONTENT_REUSED,
     CONTENT_UNKNOWN,
     PATH_COMPLETE,
+    DeletedRows,
     deleted_log_path,
     is_extraction_root,
     load_deleted_listing,
@@ -38,15 +39,19 @@ class RecycledFile(NamedTuple):
 
 
 class _Listing(NamedTuple):
-    reused: Mapping[str, str]
-    in_place: Mapping[str, int]
+    rows: DeletedRows
+    any_in_place: bool
     recycled: Mapping[str, RecycledFile]
 
 
 def storage_reuse(path: Path) -> str:
     """``start`` when other files use the first cluster of the deleted file ``path`` was recovered from, ``part`` when only a later one, else ``""``."""
     listing, key = _listing_of(path)
-    return listing.reused.get(key, "") if listing else ""
+    line = listing.rows.get(key) if listing else None
+    row = json.loads(line) if line is not None else {"content": ""}
+    if row["content"] not in (CONTENT_REUSED, CONTENT_PARTLY_REUSED):
+        return ""
+    return "start" if row["content"] == CONTENT_REUSED or row.get("start_reused") else "part"
 
 
 def deleted_record_of(path: Path) -> int | None:
@@ -55,13 +60,16 @@ def deleted_record_of(path: Path) -> int | None:
     WHY: a folder index of the evidence can still list a deleted file, which is then extracted there and in the deleted-file
     folder; Sleuth Kit writes every deleted file to its old path."""
     listing, key = _listing_of(path)
-    return listing.in_place.get(key) if listing else None
+    if listing is None or key.startswith(f"{DELETED_SWEEP_DIR}/"):
+        return None
+    line = listing.rows.get(key)
+    return int(json.loads(line)["record"]) if line is not None else None
 
 
 def holds_only_deleted_files(folder: Path) -> bool:
     """Whether every file below ``folder`` is a copy of a deleted record; false for a folder without files."""
     listing, _key = _listing_of(folder / "x")
-    if listing is None or not listing.in_place:
+    if listing is None or not listing.any_in_place:
         return False
     found = False
     for base, _folders, names in os.walk(folder):
@@ -106,16 +114,13 @@ def _listing_of(path: Path) -> tuple[_Listing | None, str]:
 
 @lru_cache(maxsize=2)
 def _load(root: Path, _version: tuple[int, int]) -> _Listing:
-    reused: dict[str, str] = {}
-    in_place: dict[str, int] = {}
+    rows, any_in_place = load_deleted_listing(root).rows, False
+    rows.close()
     recycled: dict[str, RecycledFile] = {}
-    for key, line in load_deleted_listing(root).rows.items():
+    for key, line in rows.entries():
         row = json.loads(line)
-        if row["content"] in (CONTENT_REUSED, CONTENT_PARTLY_REUSED):
-            reused[key] = "start" if row["content"] == CONTENT_REUSED or row.get("start_reused") else "part"
-        if not key.startswith(f"{DELETED_SWEEP_DIR}/"):
-            in_place[key] = int(row["record"])
+        any_in_place = any_in_place or not key.startswith(f"{DELETED_SWEEP_DIR}/")
         parts = tuple(str(row.get("source_path") or "").split("/"))
         if row.get("written", True) and any(map(_is_bin_name, parts)):
             recycled[key] = RecycledFile(str(row["output_path"]), parts, str(row["content"]), int(row["record"]), row.get("path_state") == PATH_COMPLETE)
-    return _Listing(reused, in_place, recycled)
+    return _Listing(rows, any_in_place, recycled)

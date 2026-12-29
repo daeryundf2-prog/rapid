@@ -19,6 +19,7 @@ from ....core.report_run_record import (
     mapping,
     rows,
 )
+from ....core.submission import case_identity
 from ..evidence_times import (
     EVIDENCE_ORIGIN,
     TIMESTAMP_ORIGIN_KEY,
@@ -30,6 +31,7 @@ from ..evidence_times import (
 )
 from ..finished_runs import get_finished_job
 from ..row_conditions import artifact_display_time, parse_tz
+from .submission import case_of_run
 
 EVIDENCE_TIME_TEXT = "증거에 기록된 시각"
 COPY_TIME_TEXT = "사본의 시각(증거에 기록된 시각인지 알 수 없음)"
@@ -241,14 +243,16 @@ def _write_workbook(
         total_rows += row_count
 
     generated_at = dt.datetime.now(dt.timezone.utc).isoformat()
+    recorded = case_of_run(store, run_id, job)
+    case = case_identity(recorded.details, recorded.evidence)
     cover = build_cover_fields(
         run_id=run_id,
-        case_id=str(job.summary.get("case_id") or run_id),
+        case_id=" ".join(filter(None, (case.get("case_number"), case.get("case_name")))) or str(job.summary.get("case_id") or run_id),
         generated_at=generated_at,
         generated_by=generated_by,
         total_rows=total_rows,
         time_zone_label=f"표시 시각: {tz}, 원본 시각은 별도 열" if tz else f"행마다 다를 수 있음, 증거의 시간대: {evidence_timezone(job.summary) or '증거에서 확인되지 않음'}",
-        evidence_name=display.evidence,
+        evidence_name=" ".join(filter(None, (case.get("evidence_number"), case.get("evidence_name")))) or display.evidence,
         evidence_integrity_state=_integrity_state(job.summary, load_run_audit(output_dir)),
     )
     cover["읽지 못한 산출물"] = "; ".join(unread) or "없음"

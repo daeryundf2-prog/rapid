@@ -13,17 +13,19 @@ import { buildRunBody, DEFAULT_RUN_FORM, firstRunFormError, type RunForm, valida
 import { OUTPUT_BLOCKED_REASON, useOutputCheck } from "./useOutputCheck";
 
 export function RunDialog({
+  initial,
   onClose,
   onNotice,
 }: {
+  initial?: Partial<RunForm>;
   onClose: () => void;
   onNotice?: (message: string) => void;
 }) {
   const queryClient = useQueryClient();
   const formId = useId();
-  const [form, setForm] = useState<RunForm>(DEFAULT_RUN_FORM);
+  const [form, setForm] = useState<RunForm>({ ...DEFAULT_RUN_FORM, ...initial });
   const [browsing, setBrowsing] = useState(false);
-  const [advanced, setAdvanced] = useState(false);
+  const [advanced, setAdvanced] = useState(Boolean(initial?.partitionSector));
   const set = <K extends keyof RunForm>(key: K, value: RunForm[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
 

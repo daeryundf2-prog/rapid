@@ -105,7 +105,7 @@ def test_a_refused_event_log_folder_and_recycle_index_are_named(tmp_path: Path) 
     assert "폴더 1개를 열지 못했습니다" in report
     assert "휴지통 기록($I) 2건은 지운 시각을 읽지 못해" in report
     assert "사유 없음" not in report and "남은 행" not in report
-    unread = next(group for group in problems["unanalyzed"]["groups"] if group["reason_id"] == "path-unreadable")
+    unread = next(group for group in problems["unanalyzed"]["groups"] if group["reason_id"] == "folder-not-opened")
     assert unread["count"] == 1 and unread["detail_ko"][0].endswith("프로젝트")
     refused = {item["message"] for group in problems["groups"] if group["reason_id"].startswith("parser-error") for item in group["items"]}
     assert any("Security.evtx" in message for message in refused)
@@ -326,7 +326,7 @@ def test_a_refused_file_makes_the_run_partial_everywhere_and_is_named(name: str,
         locked.chmod(0o600)
     _said(tmp_path / "out", name, capsys)
     unanalyzed = _problems(tmp_path / "out")["unanalyzed"]["groups"]
-    [group] = [group for group in unanalyzed if group["reason_id"] == "path-unreadable"]
+    [group] = [group for group in unanalyzed if group["reason_id"] == "file-not-read"]
     assert group["count"] == 1 and group["detail_ko"][0].endswith(name)
 
 

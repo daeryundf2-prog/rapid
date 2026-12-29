@@ -56,8 +56,9 @@ class ExtractionRecords:
         key = normalize_relative_key(relative)
         if key in self.fat_rows:
             return fat_listing_times(json.loads(self.fat_rows[key]))
-        if key in self.deleted.rows:
-            return logged_times(self.deleted_row(self.deleted.rows[key]))
+        deleted_line = self.deleted.rows.get(key)
+        if deleted_line is not None:
+            return logged_times(self.deleted_row(deleted_line))
         existing = None if key.startswith(f"{DELETED_SWEEP_DIR}/") else self.existing.find(relative)
         if existing is not None:
             return logged_times(existing)
@@ -87,7 +88,12 @@ class ExtractionRecords:
             if candidate.is_deleted:
                 candidate.recovery["mft_ref_candidates"] = list(self.deleted.ambiguous[key])
 
-    def deleted_row(self, line: str) -> dict[str, Any]:
+    def close(self) -> None:
+        """Let go of the log files, which Windows cannot replace while they are open; a later look-up opens them again."""
+        self.deleted.rows.close()
+        self.existing.close()
+
+    def deleted_row(self, line: bytes) -> dict[str, Any]:
         """The log row of a deleted file, with the times and zone an ``fls`` extraction read from the volume itself."""
         row = json.loads(line)
         # WHY: a record another file uses now has that file's times, not those of the deleted evidence file.

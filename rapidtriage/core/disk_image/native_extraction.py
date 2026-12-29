@@ -32,7 +32,14 @@ from ..e01_native import (
 )
 from ..e01_native.extraction import check_start
 from ..e01_native.media import failure_cause, with_parts_problem
-from ..e01_native.partitions import cut_media_note, select_native_partition
+from ..e01_native.partitions import (
+    ENCRYPTED_GUESSES,
+    cut_media_note,
+    encryption_note,
+    partition_at,
+    select_native_partition,
+)
+from ..failures import incomplete_image_error
 from ..image_parts import ImageParts, raw_image_parts
 from .contract import DiskImageExtractionError
 
@@ -64,6 +71,33 @@ def native_raw_filesystems(image_paths: Sequence[Path]) -> list[str]:
         return []
     found = [str(row["filesystem_guess"]) for row in partitions if row.get("filesystem_verified")]
     return [name for name in found if name in WALKED_FILESYSTEMS or ntfs_engine_choice()[0] is not None]
+
+
+def encrypted_start(image_paths: Sequence[Path], requested_sector: int | None) -> str:
+    """Why no file system of the image can be read, in Korean, when the volume to read is encrypted; ``""`` otherwise."""
+    try:
+        with contextlib.closing(e01_native.RawMediaHandle(*raw_image_parts(image_paths).readable)) as handle:
+            partitions, _sector_size = native_partition_table(handle)
+            identify_partition_filesystems(handle, partitions)
+            start = select_native_partition(partitions, preferred_start_sector=requested_sector)
+    except (OSError, ValueError):
+        return ""
+    row = partition_at(partitions, start or 0) or {}
+    name = ENCRYPTED_GUESSES.get(str(row.get("filesystem_guess")))
+    return encryption_note(start, name) if name else ""
+
+
+def name_encrypted_volumes(image_paths: Sequence[Path], partitions: Sequence[dict[str, object]]) -> None:
+    """WHY: evidence: the type in an ``mmls`` table calls an encrypted partition NTFS; its first sector says what it is."""
+    found = [dict(row) for row in partitions]
+    try:
+        with contextlib.closing(e01_native.RawMediaHandle(*image_paths)) as handle:
+            identify_partition_filesystems(handle, found)
+    except (OSError, ValueError):
+        return
+    for row, looked_at in zip(partitions, found, strict=True):
+        if looked_at.get("filesystem_guess") in ENCRYPTED_GUESSES:
+            row["filesystem_guess"] = looked_at["filesystem_guess"]
 
 
 def damaged_start(image_paths: Sequence[Path], requested_sector: int | None) -> e01_native.DamagedImageError | None:
@@ -141,7 +175,8 @@ def recover_raw_image(
         )
     except Exception as exc:
         reason = with_parts_problem(exc, parts_problem or parts_doubt)
-        raise DiskImageExtractionError(f"내장 판독기로 RAW 이미지를 추출하지 못했습니다: {reason}") from failure_cause(exc, parts_problem)
+        error = DiskImageExtractionError(f"내장 판독기로 RAW 이미지를 추출하지 못했습니다: {reason}")
+        raise incomplete_image_error(error, parts_problem) from failure_cause(exc, parts_problem)
     rows = _enrich_native_partitions(list(result["partition_table"]))
     start_sector = int(result["selected_start_sector"])
     partitions = mark_selected_partition(

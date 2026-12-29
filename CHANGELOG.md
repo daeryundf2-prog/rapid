@@ -12,14 +12,18 @@ the first resume of a 0.2.1 run hashes the evidence once more to prove that it i
 - A date without a time in a filter, a search or an address is the day of the time zone on the screen, and that zone is
   written beside it. On a Korean screen it was 09:00 to 08:59 of the next day. Dates in conditions saved by an earlier
   version keep their meaning.
-- A run that met evidence it could not open or found damaged is `일부 완료`, not `완료`, and the console, the report and
-  처리 문제 name the file and the reason.
+- A run that met evidence it could not open or found damaged, or evidence without any file, is `일부 완료`, not `완료`, and
+  the console, the report and 처리 문제 name the file and the reason. A run whose drive is pulled fails and says so.
+- `전체 처리` lists the files and documents of the whole evidence, not only those below `Users`.
 - Lists, rules and reports use the file times that the evidence keeps. Where only the time of the copy is known, it is
   marked as such, sorted last and not compared with other times.
 - A resume reads changed evidence in full instead of merging parts of two states.
 
 ### Added
 
+- 증거 소스 has a button that processes another partition of the image as its own job.
+- The report page shows the processing state and the items without a verdict before the export. The console says when it
+  lost the connection to the program.
 - Phone, messenger, call, contact, mail, calendar, bank, file list and event log exports with Korean or Japanese
   headings are read, from CSV, JSON, XLSX and HTML in UTF-8, UTF-16 and CP949, also below title rows. Korean times,
   durations, 발신/수신/부재중 and phone numbers are understood. A heading with two meanings is not guessed; the original
@@ -68,6 +72,10 @@ the first resume of a 0.2.1 run hashes the evidence once more to prove that it i
 
 ### Images, recovery and archives
 
+- An image with a part that cannot be read gives the files of the rest and says how many places and files are missing.
+- A run that fails says whether the image is cut, encrypted (BitLocker, LUKS), of an unknown file system or no image at
+  all, also where Sleuth Kit is installed.
+- A run over many files needs less memory.
 - A set of image parts is read up to its first real gap, and parts of another acquisition are named and left out.
 - Discs with ISO 9660 or UDF, EGG, ZIP with repeated names, Office, WAV, PNG and mail carving are read more completely
   and say what is missing.
@@ -104,6 +112,11 @@ the first resume of a 0.2.1 run hashes the evidence once more to prove that it i
 
 - After a stopped re-run, an earlier run no longer opens rows of the new one. A folder that a job writes to cannot be
   imported.
+- An item without a verdict is no longer called reviewed, a deleted file without content says so, and Korean time is
+  claimed only for times whose zone is known. A report with the same content keeps its number.
+- Manifests, lists and results opened on another computer carry the case and evidence numbers. `rapidtriage verify`
+  calls a report on its own unverifiable, not failed.
+- 이어서 실행 of a job that a later job replaced is refused.
 - Reports name each time for what it is: sent, delivered, created in the mailbox, or changed inside a ZIP. Calls show the
   number beside the name and the length in seconds.
 - Encrypted documents and text that may be missing are no longer counted as files that did not open.

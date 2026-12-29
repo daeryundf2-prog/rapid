@@ -174,7 +174,7 @@ describe("#3 Prefetch volumes and run times", () => {
     expect(text).not.toContain('{"');
   });
 
-  it("the run-time list is shown in the display timezone; 실행 1회차…8회차 columns", () => {
+  it("the run-time list is shown in the display timezone; 최근 1번째 실행…8회차 columns", () => {
     const times = ["2024-03-01T10:00:00Z", "2024-02-01T10:00:00Z"];
     const list = catalogCol("prefetch-file", "last_run_times");
     expect(list.format?.(row({ last_run_times: times }))).toBe(
@@ -190,13 +190,13 @@ describe("#3 Prefetch volumes and run times", () => {
     );
     const fam = family("prefetch-file");
     const runCols = fam.aux_columns.filter((c) => c.key.startsWith("run_time_"));
-    expect(runCols.map((c) => c.label)).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `실행 ${n}회차`));
+    expect(runCols.map((c) => c.label)).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `최근 ${n}번째 실행`));
     expect(runCols.map((c) => c.ts_kind)).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `run-${n}`));
     // Older rows without run_time_N: the list index alias reads the slot.
     const second = catalogCol("prefetch-file", "run_time_2");
     const older = row({ last_run_times: times });
     expect(second.format?.(older)).toBe(formatGridTime(times[1] as string, "Asia/Seoul"));
-    expect(second.tooltip?.(older)).toContain("실행 2회차(run-2)");
+    expect(second.tooltip?.(older)).toContain("최근 2번째 실행(run-2)");
     expect(readKey({ last_run_times: times }, "last_run_times.1")).toBe(times[1]);
     expect(readKey({ last_run_times: times }, "last_run_times.7")).toBeUndefined();
   });

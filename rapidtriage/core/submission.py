@@ -64,6 +64,18 @@ def _source_mode(path: Path) -> int:
         return 0
 
 
+def case_identity(details: Mapping[str, object] | None, evidence: Mapping[str, object] | None) -> dict[str, str]:
+    """Which case and evidence a file that leaves the tool is about, as the examiner registered them."""
+    details, evidence = details or {}, evidence or {}
+    named = {
+        "case_number": details.get("case_number"),
+        "case_name": details.get("case_name"),
+        "evidence_number": evidence.get("evidence_number"),
+        "evidence_name": evidence.get("display_name"),
+    }
+    return {key: str(value) for key, value in named.items() if value}
+
+
 def build_submission_manifest(
     case_payload: Mapping[str, object],
     *,
@@ -71,6 +83,7 @@ def build_submission_manifest(
     include_all: bool = False,
     max_items: int = REPORT_MAX_ITEMS,
     locate: Callable[[str], str] = str,
+    case: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     """Fresh hashes of the file behind every report candidate.
 
@@ -200,6 +213,7 @@ def build_submission_manifest(
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "case_id": str(case_payload.get("case_id") or ""),
         "title": str(case_payload.get("title") or ""),
+        "case": dict(case or {}),
         "hash_algorithms": list(HASH_ALGORITHMS),
         "hash_verification": {
             "scope": "submission-manifest",

@@ -9,6 +9,7 @@ import { StageRail } from "../features/stages/StageRail";
 import { stageHasPanel, stageHasViewer, stageOf } from "../router";
 import { useAppStore } from "../state/store";
 import { CommandPalette } from "./CommandPalette";
+import { ConnectionLost } from "./ConnectionLost";
 import { HelpOverlay } from "./HelpOverlay";
 import { DRAWER_QUERY, TREE_DRAWER_QUERY, useMediaQuery } from "./layoutQueries";
 import { GridPane, NarrowPanes, TreeAndGrid, WidePanes } from "./panes";
@@ -56,6 +57,7 @@ export function Layout() {
     >
       <SkipLink target={MAIN_ID} />
       <TopBar />
+      <ConnectionLost />
       <div className="shell-body">
         <StageRail />
         <div className="shell-panes">

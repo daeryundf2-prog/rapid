@@ -29,6 +29,7 @@ extraction_method_counts?: {
 }
 indexed_with_text_count?: number
 encrypted_count?: number
+not_opened_count?: number
 zero_text_count?: number
 zero_text_reason_counts?: {
 [k: string]: unknown | undefined
@@ -131,6 +132,7 @@ path: string
 kind: string
 size: number
 reason: string
+read_reason?: string
 error_type: string
 message: string
 recoverable: boolean

@@ -1110,3 +1110,26 @@ output files or compare results of 0.2.1 with those of 0.2.2.
 - Short rows with verified column positions help resolve ambiguous dates without using shifted account values.
 - CSV header detection keeps complete rows read before an oversized cell or line and reports the limit.
 - Resuming a case keeps the cached output of readers that only import shared helpers from the updated collectors.
+
+- 증거 소스 has a button that processes another partition of the image as its own job.
+- A run over many files needs less memory: with 100,000 files, one process and the native engines the peak was 0.76 GB instead of 1.07 GB.
+- An image with a part that cannot be read gives the files of the rest, and the run ends as `일부 완료` with the number
+  of places and files. It ends with the reason when nothing of the image can be read any more, or not the places that
+  describe its disk and file system.
+- `전체 처리` lists the files and documents of the whole evidence, not only those below `Users`. A case processed before needs a new run.
+- A run whose evidence disappears while it is read (a drive that was pulled) fails with that reason. A run with documents that could not
+  be opened, or with evidence that holds no file, is `일부 완료`. 분석 못 한 데이터 counts unread files, unopened folders and damaged parts.
+- 이어서 실행 of a job that went on as a later job is refused; it wrote over the later results and verdicts.
+- The case report names each time by the event it is of (다운로드 완료, 대상 접근, the n-th last run of Prefetch), says that a deleted file has
+  no content when none was recovered, and no longer calls an item without a verdict reviewed or prints how often an indicator is in the outputs.
+  It claims Korean time only for times whose zone is known, reads the date of a mail header, and has one number for one content.
+- A result opened on another computer, the submission manifest and the exported lists carry the case and evidence numbers.
+- `rapidtriage verify` calls a report or workbook on its own unverifiable instead of failed.
+- An empty file or another file named `.E01` is refused as no image. The console says when it lost the connection to the program.
+- The report page shows the processing state and the items without a verdict before the export.
+- A run that fails for a missing or cut part of an image, an encrypted partition (BitLocker, LUKS) or a file system that Rapid
+  does not read says which of them it is, in the console too. An image of a BitLocker volume is no longer called cut, and the
+  report no longer calls an encrypted partition NTFS.
+- The first page no longer calls the files of one partition those of the whole image.
+- The summary on the first page says 일부 완료 for a run that left steps undone. The 처리 문제 of an open page are read again when a
+  later run in the folder starts or stops. The separate viewer window keeps what it knows of its run when another one is imported.
