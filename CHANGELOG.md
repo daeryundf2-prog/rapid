@@ -11,6 +11,7 @@
 - Missing account SIDs in event headers or payloads no longer split a logon from its logoff.
 - Logons and logoffs with mixed time bases follow log record order. Durations use only comparable clocks.
 - Event and SRUM exports join valid date and clock columns and keep clocks without a recorded zone local on the timeline.
+- Search rows borrowing the last visit time share the unique matching visit on the timeline and retain their row references.
 
 ## 0.2.2
 
