@@ -3613,6 +3613,7 @@
 - Identify cloud objects by case-sensitive source ID before file paths and scoped names.
 - Evaluate deletion flags independently of journal origin in message triage.
 - Compare strictly increasing message IDs and disclose conflicting copy timestamps.
+- Compare full normalized phone numbers within each mobile export.
 
 ### Added
 

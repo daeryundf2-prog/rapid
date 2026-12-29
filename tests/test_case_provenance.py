@@ -276,6 +276,7 @@ from rapidtriage.core.case_db.review import load_review_target_match
 from rapidtriage.core.rules import annotate_artifacts_payload, parse_rule_set
 from tests.test_case_document_identity import _documents
 from tests.triage_cases.messenger import sms
+from tests.triage_cases.mobile import contact, record
 
 
 def test_document_only_paths(tmp_path):
@@ -514,3 +515,10 @@ def test_equal_message_ids():
         assert not found and not summary["rule_errors"]
         assert summary["rule_limits"][rule]["conflicting_message_ids"] == 1
         assert any("사본" in line and "1건" in line for line in limit_messages(summary))
+
+
+def test_contact_country_code():
+    rows = [contact("+1 202 555 0101")] + [
+        record("mobile-message", sender="+44 20 2555 0101") for _ in range(5)
+    ]
+    assert flags("mobile.call_to_unsaved_number", rows) == set(range(1, 6))

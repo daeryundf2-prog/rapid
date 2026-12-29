@@ -36,10 +36,10 @@ _WORD = re.compile(r"[a-z]+")
 
 
 def phone_key(value: str) -> str:
-    digits = re.sub(r"\D", "", value)
-    if digits.startswith("82") and len(digits) > 9:
-        digits = "0" + digits[2:]
-    return digits[-10:] if len(digits) >= 7 else ""
+    from ..shared_contacts import phone_value
+
+    key = phone_value(value, as_written=True) or re.sub(r"\D", "", value)
+    return key if len(key.lstrip("+")) >= 7 else ""
 
 
 def export_of(row: RowView) -> str:
