@@ -83,6 +83,8 @@ def run_stage_reuse_bindings(
         if rule_set is not None
         else None
     )
+    if rule_set and any(rule.date_on or rule.date_before or rule.date_after for rule in rule_set.rules):
+        rules = f"date-v2:{rules}"
     options_by_kind = {str(kind): dict(value) for kind, value in (collector_options or {}).items()}
     media_options = options_by_kind.get("media-image", {})
     if media_options.get("media_hash_profile") == "full":

@@ -10,6 +10,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
+from ..filetime import (
+    FILETIME_TICKS_PER_SECOND,
+    datetime_to_filetime,
+    event_timestamp_utc_ticks,
+    is_date_only,
+    precise_time_value,
+)
 from ..provider_progress import raise_if_stage_cancelled
 from ..stream_digest import update_digests
 from ..textnorm import normalize_search_term
@@ -61,6 +68,9 @@ def match_urls(needles: Sequence[str], urls: Sequence[str], texts: Sequence[str]
     return matched
 
 
+_DAY_LAST_TICK = 86_400 * FILETIME_TICKS_PER_SECOND - 1
+
+
 def matches_timestamp(timestamp: str | None, rule: Rule) -> bool:
     if not any((rule.date_after, rule.date_before, rule.date_on)):
         return True
@@ -69,19 +79,31 @@ def matches_timestamp(timestamp: str | None, rule: Rule) -> bool:
     parsed = parse_timestamp(timestamp)
     if parsed is None:
         return False
+    start = _time_ticks(timestamp, parsed)
+    end = start + _DAY_LAST_TICK if is_date_only(timestamp) else start
     if rule.date_after:
-        after_value = parse_timestamp(rule.date_after)
-        if after_value is None or parsed < after_value:
+        after = parse_timestamp(rule.date_after)
+        if after is None or start < _time_ticks(rule.date_after, after):
             return False
     if rule.date_before:
-        before_value = parse_timestamp(rule.date_before)
-        if before_value is None or parsed > before_value:
+        before = parse_timestamp(rule.date_before)
+        if before is None:
+            return False
+        upper = _time_ticks(rule.date_before, before)
+        if is_date_only(rule.date_before):
+            upper += _DAY_LAST_TICK
+        if end > upper:
             return False
     if rule.date_on:
         on_value = parse_timestamp(rule.date_on)
         if on_value is None or parsed.date() != on_value.date():
             return False
     return True
+
+
+def _time_ticks(value: str, parsed: dt.datetime) -> int:
+    ticks = event_timestamp_utc_ticks(value)[0]
+    return ticks if ticks is not None else datetime_to_filetime(parsed)
 
 
 def parse_timestamp(value: str | None) -> dt.datetime | None:
@@ -223,9 +245,12 @@ def _zoned_instant(details: Mapping[str, object], key: str, field: TimelineField
     else:
         declared = details.get(f"{key}_timezone")
         timezone = declared.strip() if isinstance(declared, str) and declared.strip() else "UTC"
+    value = precise_time_value(details, key, value)
     normalized = normalize_event_time(value, stats=None, event_type="", field_path=key, timezone=timezone)
     # WHY: a mail Date without a zone (sent_at_timezone local-unknown) is any instant within -12:00..+14:00 of its
     # digits; read as UTC, a dated rule would match or miss it by up to 14 hours and report that as certain.
+    if normalized is not None and is_date_only(value):
+        return normalized[0][:10]
     if normalized is None or normalized[1] != "UTC":
         return None
     return normalized[0]

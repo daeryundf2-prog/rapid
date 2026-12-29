@@ -3606,6 +3606,7 @@
 - Cite individual document paths from stored candidate locators in document-only cases.
 - Search combined Unicode folds and disclose bounded scans for short or capped variants.
 - Preserve calendar dates and day precision across file and document events.
+- Match rules using known time zones, whole recorded days and exact 100 ns bounds.
 
 ### Added
 
