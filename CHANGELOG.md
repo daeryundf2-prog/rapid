@@ -1091,8 +1091,9 @@
 
 ### Fixed
 
-- A raw image with a part that cannot be read gives the files of the rest, and the run ends as `일부 완료` with the
-  number of places and files. It ends with the reason only when no part of the image can be read any more.
+- An image with a part that cannot be read gives the files of the rest, and the run ends as `일부 완료` with the number
+  of places and files. It ends with the reason when nothing of the image can be read any more, or not the places that
+  describe its disk and file system.
 - `전체 처리` lists the files and documents of the whole evidence, not only those below `Users`. A case processed before needs a new run.
 - A run whose evidence disappears while it is read (a drive that was pulled) fails with that reason. A run with documents that could not
   be opened, or with evidence that holds no file, is `일부 완료`. 분석 못 한 데이터 counts unread files, unopened folders and damaged parts.

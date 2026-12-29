@@ -150,10 +150,12 @@ def recorded_case(output_dir: Path) -> LinkedCase:
 
 def case_of_run(store: RunJobStore, run_id: str, job: RunJob) -> LinkedCase:
     """The case a run belongs to now, as the report and the manifest name it; without the case list, as the result recorded it."""
-    folder = served_run_output_dir(job)
-    if store.case_intake is None:
-        return recorded_case(folder)
-    return linked_case(store.case_intake(), run_id, job.summary or {}, folder)
+    try:
+        listed = _listed_case(store.case_intake(), run_id) if store.case_intake is not None else None  # type: ignore[arg-type]
+    except (sqlite3.Error, OSError, CaseDatabaseUnreadableError):
+        # WHY: evidence: an export of the records does without the list of cases, which another program can hold or damage.
+        listed = None
+    return listed or recorded_case(served_run_output_dir(job))
 
 
 def _case_details(case: Mapping[str, object]) -> dict[str, object]:
@@ -172,13 +174,19 @@ def linked_case(intake: CaseIntake, run_id: str, summary: Mapping[str, object], 
         acquisitions = acquisition_records(*canonical_run_case(summary, run_id))
     except CaseDatabaseUnreadableError as exc:
         raise unreadable_case_database(exc) from exc
+    listed = _listed_case(intake, run_id) or (recorded_case(output_dir) if output_dir else LinkedCase())
+    return replace(listed, acquisitions=acquisitions)
+
+
+def _listed_case(intake: CaseIntake, run_id: str) -> LinkedCase | None:
+    """The case and the evidence of a run in the list of cases; ``None`` for a run that belongs to no case."""
     snapshot = intake.get_snapshot(run_id)
     if snapshot is None:
-        return replace(recorded_case(output_dir), acquisitions=acquisitions) if output_dir else LinkedCase(acquisitions=acquisitions)
+        return None
     case_id, citation = str(snapshot["case_id"]), str(snapshot["evidence_citation_id"] or "")
     case = intake.get_case(case_id)
     evidence = intake.get_evidence(case_id, citation) if citation else None
-    return LinkedCase(_case_details(case), evidence, acquisitions)
+    return LinkedCase(_case_details(case), evidence)
 
 
 def build_run_case_report(

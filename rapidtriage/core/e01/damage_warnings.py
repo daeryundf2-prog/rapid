@@ -81,16 +81,20 @@ def read_error_notes(report: Mapping[str, object]) -> list[str]:
     """What the examiner is told of a raw image file that could not be read in some places."""
     if not report:
         return []
-    files = report.get("affected_file_count")
-    lost = (
-        f"그 자리에 걸친 파일이나 항목 {files:,}개는 결과에 없거나 일부만 있습니다."
-        if isinstance(files, int) and files
-        else "추출한 파일 가운데 그 자리에 걸친 것은 찾지 못했습니다."
-        if files == 0
-        else "그 자리에 어떤 파일이 있었는지는 확인하지 못했습니다."
-    )
+    files, lists = report.get("lost_file_count"), report.get("lost_list_count")
+    lost = []
+    if files is None or lists is None:
+        lost.append("그 자리에 어떤 파일이 있었는지는 확인하지 못했습니다.")
+    else:
+        if files:
+            lost.append(f"그 자리에 걸친 파일 {files:,}개는 결과에 없거나 일부만 있습니다.")
+        if lists:
+            lost.append("그 자리에 폴더의 파일 목록이나 파일 표도 있어, 거기에 적힌 파일이 결과에 더 빠졌습니다. 그 수는 알 수 없습니다.")
+        if not files and not lists:
+            lost.append("추출한 파일 가운데 그 자리에 걸친 것은 찾지 못했습니다.")
+    most = "최대 " if report.get("byte_count_is_at_most") else ""
     return [
-        f"이미지 파일의 {report['count']:,}곳(모두 {report['byte_count']:,}바이트)을 읽지 못했습니다. {lost} "
+        f"이미지 파일의 {report['count']:,}곳({most}{report['byte_count']:,}바이트)을 읽지 못했습니다. {' '.join(lost)} "
         "이미지가 있는 드라이브를 점검하고, 다른 사본이 있으면 그것으로 다시 처리하세요."
     ]
 

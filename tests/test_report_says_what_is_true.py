@@ -53,6 +53,7 @@ class TimeNameTests(_Folder):
     def test_a_date_at_the_end_of_the_calendar_stays_as_it_was_written(self) -> None:
         written = "Fri, 31 Dec 9999 23:59:59 -0900"
         self.assertEqual(short_time(written), written)
+        self.assertEqual(short_time("Sat, 01 Jan 0001 10:00:00 +0900"), "Sat, 01 Jan 0001 10:00:00 +0900")
 
     def test_a_download_says_when_it_ended(self) -> None:
         shown = report(self.event(event_type="artifact-browser-download-ended", timestamp_kind="ended"))
@@ -98,7 +99,7 @@ class ClaimTests(_Folder):
     def test_other_evidence_has_another_number(self) -> None:
         numbers = {facts(report(summary={**SUMMARY, "root": root, "source": {"path": root}}))["보고서 번호"] for root in ("D:\\a", "D:\\b")}
         self.assertEqual(len(numbers), 2)
-        self.assertNotIn("000000000000", report())
+        self.assertIn("D-000000000000 비자금.txt", report(item("D-000000000000 비자금.txt", "")))
 
     def test_the_pdf_shows_a_name_that_macos_wrote_in_single_letters(self) -> None:
         self.assertIn("한글.txt", ReadPdf(render_report_pdf(f"- {unicodedata.normalize('NFD', '한글')}.txt\n")).text)

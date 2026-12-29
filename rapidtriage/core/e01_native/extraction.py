@@ -37,7 +37,7 @@ from .fat_extraction import (
     extract_fat_partition,
     open_fat_volume,
 )
-from .fat_volume import UNREADABLE
+from .fat_volume import UNREAD_LISTS, UNREADABLE
 from .limits import (
     ExtractSpaceGuard,
     native_extract_file_limit,
@@ -84,6 +84,8 @@ NATIVE_MOUNT_STRATEGY = "python-native-ewf"
 FAT_READER_TOOL = "rapid-fat(python)"
 DISC_READER_TOOL = "rapid-disc(python)"
 _READ_ERROR_ROWS = 1000
+FIRST_USER_RECORD = 24
+"""NTFS keeps the MFT records before it for its own files."""
 
 
 def _new_extract_stats(mft_records: int, guard: ExtractSpaceGuard) -> dict[str, int]:
@@ -311,28 +313,39 @@ def _damage_fields(
     return {"container_damage": report}
 
 
-def _read_error_fields(handle: Any, byte_offset: int, affected: Callable[[list[tuple[int, int]]], int | None]) -> dict[str, object]:
-    """``image_read_errors``: the parts of a raw image that could not be read and how many files they cost; nothing when there are none."""
+def _read_error_fields(handle: Any, lost: Callable[[list[tuple[int, int]]], tuple[int, int] | None]) -> dict[str, object]:
+    """``image_read_errors``: the parts of the image that could not be read and what they cost; nothing when there are none.
+
+    ``lost``: how many files and how many lists of files (folders, tables) lie on them, None when that cannot be told."""
     require_present(handle)
-    unread = merged_ranges(getattr(handle, "unread", ()))
+    failures = getattr(handle, "failures", None)
+    unread = merged_ranges(failures.ranges) if failures is not None else []
     if not unread:
         return {}
+    files, lists = lost(unread) or (None, None)
     return {
         "image_read_errors": {
             "count": len(unread),
             "byte_count": sector_total(unread),
+            "byte_count_is_at_most": failures.at_most,
             "ranges": [{"offset": offset, "length": length} for offset, length in unread[:_READ_ERROR_ROWS]],
-            "affected_file_count": affected([(offset - byte_offset, length) for offset, length in unread]),
+            "lost_file_count": files,
+            "lost_list_count": lists,
         }
     }
 
 
-def _files_on(volume: NtfsMetadataStreams, ranges: list[tuple[int, int]]) -> int | None:
+def _lost_of_ntfs(volume: NtfsMetadataStreams, byte_offset: int, unread: list[tuple[int, int]]) -> tuple[int, int] | None:
     try:
-        return files_with_data_on(volume, ranges)[1]
+        rows, total = files_with_data_on(volume, [(offset - byte_offset, length) for offset, length in unread])
     except (NativeImageError, OSError, ValueError):
         # WHY: evidence: the list of files itself lies on the unreadable part, so what it costs cannot be counted.
         return None
+    if total > len(rows):
+        return None
+    files = {row["mft_segment"] for row in rows if str(row["stream"]).startswith("$DATA") and int(str(row["mft_segment"])) >= FIRST_USER_RECORD}
+    lists = [row for row in rows if not str(row["stream"]).startswith("$DATA") or row["mft_segment"] == 0]
+    return len(files), len(lists)
 
 
 def extract_e01_native(
@@ -388,7 +401,7 @@ def extract_e01_native(
             )
             return {
                 **image_facts,
-                **_read_error_fields(handle, byte_offset, lambda _ranges: stats[UNREADABLE]),
+                **_read_error_fields(handle, lambda _unread: (stats[UNREADABLE] - stats[UNREAD_LISTS], stats[UNREAD_LISTS])),
                 **_damage_fields(handle, None, byte_offset, partition_size, damaged),
                 "stats": stats,
                 "materialization": {"mode": "full", "reason": "only NTFS is served from the image"},
@@ -468,7 +481,7 @@ def extract_e01_native(
             write_vss_volume_copy(extract_dir, lambda: contextlib.nullcontext(reader))
         named_streams = recover_named_streams(volume, extract_dir.parent)
         damage_fields = _damage_fields(handle, volume, byte_offset, partition_size)
-        read_errors = _read_error_fields(handle, byte_offset, lambda ranges: _files_on(volume, ranges))
+        read_errors = _read_error_fields(handle, lambda unread: _lost_of_ntfs(volume, byte_offset, unread))
         if lazy:
             # WHY: the on-demand tree lists and reads the evidence with the Rust engine, whatever was requested.
             extract_engine = {**extract_engine, "active": "rust"}

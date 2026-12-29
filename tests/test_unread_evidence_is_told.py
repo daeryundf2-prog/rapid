@@ -17,8 +17,14 @@ from rapidtriage.core import audit
 from rapidtriage.core.case import load_source_payload
 from rapidtriage.core.docs import document_search
 from rapidtriage.core.e01 import segments
+from rapidtriage.core.e01.damage_warnings import read_error_notes
 from rapidtriage.core.e01_native import extraction
-from rapidtriage.core.e01_native.media import NativeImageError, RawMediaHandle
+from rapidtriage.core.e01_native.media import (
+    EwfMediaHandle,
+    NativeImageError,
+    RawMediaHandle,
+    ReadFailures,
+)
 from rapidtriage.core.e01_native.partitions import default_native_partition
 from rapidtriage.core.failures import DRIVE_MISSING, explain_failure
 from rapidtriage.core.run import run_triage_mode, stages
@@ -104,8 +110,8 @@ class UnreadEvidenceTests(unittest.TestCase):
 class _Failing:
     """An open image of which every read that touches ``bad`` fails."""
 
-    def __init__(self, path: Path, bad: range) -> None:
-        self._file, self._bad = path.open("rb"), bad
+    def __init__(self, path: Path, bad: range, buffering: int = -1) -> None:
+        self._file, self._bad = path.open("rb", buffering), bad
 
     def seek(self, offset: int) -> int:
         return self._file.seek(offset)
@@ -121,6 +127,12 @@ class _Failing:
 
     def close(self) -> None:
         self._file.close()
+
+    def __enter__(self) -> _Failing:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
 
 
 class UnreadImageTests(unittest.TestCase):
@@ -142,7 +154,7 @@ class UnreadImageTests(unittest.TestCase):
         """The extraction when the image fails to be read at ``opened[n]`` the n-th time it is opened, the last one from then on."""
         ranges = iter(opened)
         last = opened[-1]
-        with patch.object(RawMediaHandle, "_open", lambda _self, part: _Failing(part, next(ranges, last))), patch.dict(os.environ, {"RAPIDTRIAGE_E01_EXTRACT_READER": "python"}):
+        with patch.object(RawMediaHandle, "_open", lambda _self, part, buffering=-1: _Failing(part, next(ranges, last), buffering)), patch.dict(os.environ, {"RAPIDTRIAGE_E01_EXTRACT_READER": "python"}):
             return extraction.extract_e01_native(self.image, [self.image], self.base / "fs", raw=True)
 
     def test_a_bad_spot_costs_the_files_on_it(self) -> None:
@@ -150,8 +162,8 @@ class UnreadImageTests(unittest.TestCase):
         found = self.extract(range(at, at + 100))
         self.assertEqual(found["stats"]["files"], 39)
         errors = found["image_read_errors"]
-        self.assertEqual((errors["count"], errors["affected_file_count"]), (1, 1))
-        self.assertLessEqual(errors["byte_count"], 8192)
+        self.assertEqual((errors["count"], errors["lost_file_count"], errors["lost_list_count"]), (1, 1, 0))
+        self.assertLessEqual(errors["byte_count"], 1024)
 
     def test_a_bad_spot_of_an_ntfs_image_costs_the_files_on_it(self) -> None:
         build_disk_image(self.image, bulk_files=60, bulk_dirs=2, seed=3)
@@ -159,9 +171,88 @@ class UnreadImageTests(unittest.TestCase):
         shutil.rmtree(self.base / "fs")
         at = self.image.stat().st_size // 2
         found = self.extract(range(at, at + 100))
-        lost = found["image_read_errors"]["affected_file_count"]
-        self.assertGreaterEqual(found["stats"]["files"], whole - lost)
+        self.assertGreaterEqual(found["stats"]["files"], whole - found["image_read_errors"]["lost_file_count"])
         self.assertEqual(found["image_read_errors"]["count"], 1)
+
+    def test_the_files_of_an_unreadable_folder_are_not_given_a_number(self) -> None:
+        volume = FatBuilder(16, 6000)
+        folder = volume.mkdir(volume.root, "secret")
+        for number in range(20):
+            volume.add(folder, f"n{number}.txt", b"inside" * 90)
+        volume.add(volume.root, "whole.txt", b"beside" * 90)
+        self.image.write_bytes(volume.image())
+        at = self.image.read_bytes().index("n0.tx".encode("utf-16-le"))
+        found = self.extract(range(at, at + 100))
+        self.assertEqual(found["image_read_errors"]["lost_list_count"], 1)
+        [note] = read_error_notes(found["image_read_errors"])
+        self.assertIn("그 수는 알 수 없습니다", note)
+        self.assertNotIn("걸친 파일 1개", note)
+
+    def test_one_unreadable_part_of_a_split_image_costs_only_what_is_on_it(self) -> None:
+        self.fat_image()
+        data = self.image.read_bytes()
+        first, second = self.base / "s.001", self.base / "s.002"
+        first.write_bytes(data[: len(data) // 8])
+        second.write_bytes(data[len(data) // 8 :])
+
+        def opened(_self: object, part: Path, buffering: int = -1) -> object:
+            return _Failing(part, range(10**9) if part == second else range(0), buffering)
+
+        with patch.object(RawMediaHandle, "_open", opened):
+            handle = RawMediaHandle(first, second)
+            handle.seek(len(data) // 2)
+            with self.assertRaises(OSError):
+                handle.read(4096)
+            handle.close()
+        self.assertIsNone(handle.failures.gone)
+        self.assertEqual(sum(length for _offset, length in handle.failures.ranges), 4096)
+
+    def test_a_block_that_is_known_to_be_bad_is_not_looked_for_again(self) -> None:
+        asked: list[int] = []
+
+        def read_at(offset: int, length: int) -> bytes:
+            asked.append(offset)
+            if offset < 70_100 < offset + length:
+                raise OSError(5, "cannot be read")
+            return b"x"
+
+        failures = ReadFailures(read_at, 10**6, smallest=512)
+        failures.note(65_536, 65_536, OSError(5, "cannot be read"))
+        self.assertEqual(failures.ranges, [(70_100 // 512 * 512, 512)])
+        asked.clear()
+        failures.note(69_632, 8192, OSError(5, "cannot be read"))
+        self.assertEqual(asked, [])
+        self.assertFalse(failures.at_most)
+
+    def test_an_e01_that_cannot_be_read_everywhere_is_told_too(self) -> None:
+        class Library:
+            position = 0
+
+            def seek(self, offset: int) -> None:
+                self.position = offset
+
+            def tell(self) -> int:
+                return self.position
+
+            def read(self, size: int) -> bytes:
+                if self.position < 100_000 < self.position + size:
+                    raise OSError("libewf cannot read the segment file")
+                return b"x" * size
+
+            def get_media_size(self) -> int:
+                return 10**6
+
+            def get_chunk_size(self) -> int:
+                return 32_768
+
+            def get_bytes_per_sector(self) -> int:
+                return 512
+
+        handle = EwfMediaHandle(Library(), [self.image])
+        handle.seek(65_536)
+        with self.assertRaises(OSError):
+            handle.read(65_536)
+        self.assertEqual(handle.failures.ranges, [(98_304, 32_768)])
 
     def test_a_drive_that_comes_back_costs_nothing(self) -> None:
         self.fat_image()
@@ -177,10 +268,10 @@ class UnreadImageTests(unittest.TestCase):
 
     def test_the_run_is_partial_and_says_what_is_missing(self) -> None:
         at = self.fat_image() + 6000
-        with patch.object(RawMediaHandle, "_open", lambda _self, part: _Failing(part, range(at, at + 100))), patch.object(segments, "compute_sha256", side_effect=OSError(5, "cannot be read")):
+        with patch.object(RawMediaHandle, "_open", lambda _self, part, buffering=-1: _Failing(part, range(at, at + 100), buffering)), patch.object(segments, "compute_sha256", side_effect=OSError(5, "cannot be read")):
             summary = run_triage_mode(self.image, mode="seizure", output_dir=self.base / "out", memory_residue=False)
         self.assertEqual(summary["plan"]["outcome"], "partial")
-        self.assertIn("항목 1개는 결과에 없거나", json.dumps(summary["disclosures"], ensure_ascii=False))
+        self.assertIn("파일 1개는 결과에 없거나", json.dumps(summary["disclosures"], ensure_ascii=False))
         self.assertEqual(summary["source"]["source_integrity"][0]["hash_status"], "unreadable-source")
 
     def test_an_input_that_cannot_be_read_to_its_end_is_recorded_without_a_hash(self) -> None:

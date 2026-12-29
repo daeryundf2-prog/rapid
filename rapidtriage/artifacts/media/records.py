@@ -283,7 +283,10 @@ def _stored_tiff_size(structure: Mapping[str, object], details: Mapping[str, obj
 def _is_markup(path: Path) -> bool:
     """WHY: format: a web server answers for a missing picture with a page, and the browser saves that under the picture's name."""
     with path.open("rb") as handle:
-        return re.match(rb"<[A-Za-z!?]", handle.read(256).lstrip(b"\xef\xbb\xbf \t\r\n")) is not None
+        head = handle.read(512)
+    if head[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        head = head[2:].replace(b"\0", b"")
+    return re.match(rb"</?[A-Za-z!?]", head.lstrip(b"\xef\xbb\xbf \t\r\n")) is not None
 
 
 def _damaged_picture_fields(path: Path, details: Mapping[str, object]) -> dict[str, object]:

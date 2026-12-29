@@ -29,6 +29,8 @@ CROSS_LINKED = "fat_cross_linked"
 BROKEN_CHAIN = "fat_broken_chains"
 OUT_OF_VOLUME = "fat_out_of_volume"
 UNREADABLE = "fat_unreadable"
+UNREAD_LISTS = "fat_unread_lists"
+"""How many of the unreadable items were folders or entries of one, whose files are missing without being counted."""
 INVALID_ENTRY = "fat_invalid_entries"
 SKIP_REASONS = (CHAIN_LOOP, CROSS_LINKED, BROKEN_CHAIN, OUT_OF_VOLUME, UNREADABLE, INVALID_ENTRY)
 """Why one entry was skipped; each value is also its counter in the extraction stats."""

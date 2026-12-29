@@ -21,6 +21,7 @@ from ...core.collector_errors import (
     REASON_LABELS_KO,
     REASON_LOCKED,
     REASON_PERMISSION,
+    UNREAD_REASONS,
     without_exception,
 )
 from ...core.evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay
@@ -365,10 +366,18 @@ def group_problems(items: list[dict[str, Any]], *, limit: int) -> list[dict[str,
     )
 
 
-def _not_told_as_unread(items: list[dict[str, Any]], summary: Mapping[str, object]) -> list[dict[str, Any]]:
+def _not_told_as_unread(store: RunJobStore, run_id: str, items: list[dict[str, Any]], summary: Mapping[str, object]) -> list[dict[str, Any]]:
     """WHY: evidence: a document that could not be opened is one loss, counted among the unread files and not again as an error of a parser."""
     documents = mapping(mapping(mapping(summary.get("disclosures")).get("documents")).get("unread_files"))
-    told = {os.path.normcase(str(row.get("path"))) for row in _rows(documents.get("listed"))}
+    listed = _rows(documents.get("listed"))
+    if int(documents.get("count") or 0) > len(listed):
+        # WHY: evidence: the summary names the first files only, and the output of the document step all of them.
+        try:
+            errors = read_output_key(get_output_path(store, run_id, "docs"), "extraction_errors")
+        except HTTPException:
+            errors = None
+        listed = [row for row in _rows(errors) if row.get("read_reason") in UNREAD_REASONS] or listed
+    told = {os.path.normcase(str(row.get("path"))) for row in listed}
     return [item for item in items if not item.get("path") or os.path.normcase(str(item["path"])) not in told]
 
 
@@ -392,7 +401,7 @@ def build_run_problems(store: RunJobStore, run_id: str, *, reason_id: str | None
         "limit": limit,
         "groups": groups,
         "unanalyzed": build_unanalyzed_summary(
-            group_problems([*_not_told_as_unread(every, job.summary or {}), *partial_items(job.summary or {})], limit=0),
+            group_problems([*_not_told_as_unread(store, run_id, every, job.summary or {}), *partial_items(job.summary or {})], limit=0),
             run_summary=_readable_summary(job),
         ),
     }

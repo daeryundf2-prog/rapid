@@ -136,11 +136,6 @@ def build_case_report_markdown(
     return report.markdown()
 
 
-_REPORT_NUMBER = "R-000000000000"
-_REPORT_DAY = "D-000000000000"
-"""They stand for the number and the day of a report until its text is written."""
-
-
 class _CaseReport:
     def __init__(
         self,
@@ -176,25 +171,25 @@ class _CaseReport:
         self.pictures: list[bytes] = []
 
     def markdown(self) -> str:
-        text = self._written()
         # WHY: provenance: the files of a report in several formats share one number, and any other content has another; the day it is written is no content.
-        number = f"R-{hashlib.sha256(text.encode('utf-8')).hexdigest()[:12].upper()}"
-        return text.replace(_REPORT_NUMBER, number).replace(_REPORT_DAY, korean_date(self.manifest.get("generated_at")))
+        number = f"R-{hashlib.sha256(self._written('', '').encode('utf-8')).hexdigest()[:12].upper()}"
+        return self._written(number, korean_date(self.manifest.get("generated_at")))
 
-    def _written(self) -> str:
+    def _written(self, number: str, day: str) -> str:
+        self.pictures = []
         chapters, appendices = self._chapters(), self._appendices()
         title = self._given("title") or (_own_name(self.case.get("title"))) or DEFAULT_TITLE
         case_number = self._case_number()
-        lines = [meta_line(title="감정서" if self.template == EXPERT_TEMPLATE else title, case_number=case_number, report_id=_REPORT_NUMBER), ""]
+        lines = [meta_line(title="감정서" if self.template == EXPERT_TEMPLATE else title, case_number=case_number, report_id=number), ""]
         lines += [f"# {'감 정 서' if self.template == EXPERT_TEMPLATE else markdown_line(title)}", ""]
-        lines += fact_table(self._cover(title, case_number), blanks=True)
+        lines += fact_table(self._cover(title, case_number, number, day), blanks=True)
         if self.template == EXPERT_TEMPLATE:
             lines += ["> 감정인이 검토하고 서명하기 전의 초안이며, 그 전에는 감정서로서 효력이 없습니다.", ""]
-        for number, (heading, body) in enumerate(chapters, start=1):
-            lines += [f"## {number}. {heading}", "", *body]
-        for number, (heading, body) in enumerate(appendices, start=1):
-            lines += [f"## 부록 {number}. {heading}", "", *body]
-        lines += [image_data_line(number, picture) for number, picture in enumerate(self.pictures, start=1)]
+        for place, (heading, body) in enumerate(chapters, start=1):
+            lines += [f"## {place}. {heading}", "", *body]
+        for place, (heading, body) in enumerate(appendices, start=1):
+            lines += [f"## 부록 {place}. {heading}", "", *body]
+        lines += [image_data_line(place, picture) for place, picture in enumerate(self.pictures, start=1)]
         return "\n".join(lines).rstrip("\n") + "\n"
 
     def _given(self, key: str) -> str:
@@ -208,7 +203,7 @@ class _CaseReport:
         reviewers = dict.fromkeys(_own_name(item.reviewer) for item in self.items if item.reviewer)
         return _own_name(self._given("investigator")) or ", ".join(name for name in reviewers if name)
 
-    def _cover(self, title: str, case_number: str) -> list[Fact]:
+    def _cover(self, title: str, case_number: str, number: str, day: str) -> list[Fact]:
         expert = self.template == EXPERT_TEMPLATE
         scope = self._given("scope")
         name = title if title != DEFAULT_TITLE else self._given("case_name")
@@ -218,8 +213,8 @@ class _CaseReport:
             ("감정인" if expert else "분석관", markdown_text(self._examiner())),
             ("감정 기관" if expert else "소속 기관", markdown_text(self._given("organization"))),
             ("의뢰인", markdown_text(self._given("requester"))),
-            ("작성일", _REPORT_DAY),
-            ("보고서 번호", _REPORT_NUMBER),
+            ("작성일", day),
+            ("보고서 번호", number),
             *([("의뢰 내용", markdown_lines(scope))] if scope and not expert else []),
         ]
 

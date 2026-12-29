@@ -24,6 +24,9 @@ _MAIL_DATE = re.compile(r"(?:[A-Z][a-z]{2}, *)?\d{1,2} [A-Z][a-z]{2} \d{4} \d{2}
 def _mail_instant(text: str) -> dt.datetime | None:
     try:
         moment = parsedate_to_datetime(text)
+        if f" {moment.year:04} " not in text:
+            # WHY: format: the parser moves a year before 1900 into the present, and the header does not say that.
+            return None
         return moment.astimezone(dt.timezone.utc) if moment.tzinfo else None
     except (ValueError, OverflowError):
         # WHY: evidence: the sender writes this date, and one at the end of the calendar has no time in another zone.

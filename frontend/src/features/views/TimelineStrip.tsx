@@ -5,7 +5,7 @@
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { type KeyboardEvent, useId, useMemo, useRef, useState } from "react";
-import { announce } from "../../a11y";
+import { announce, DisabledReason } from "../../a11y";
 import { runCommand } from "../../commands/registry";
 import { KEY_MAP } from "../../contracts/command";
 import { Icon } from "../../icons";
@@ -154,6 +154,9 @@ export function TimelineStrip({ runId }: { runId: string }) {
   // display zone, the zone named ("2026-10-18 00:00 ~ 10-26 23:59 KST").
   const spanFrom = range?.fromMs ?? first?.startMs ?? null;
   const spanTo = range?.toMs ?? (last ? last.endMs - 1 : null);
+  const wholeSpan = range
+    ? undefined
+    : "지금 전체 기간을 보고 있습니다. 막대를 골라 기간을 좁힌 뒤에 쓸 수 있습니다.";
   return (
     <section
       className="tl-strip"
@@ -190,43 +193,43 @@ export function TimelineStrip({ runId }: { runId: string }) {
           <Icon name={folded ? "chevron-down" : "chevron-up"} />
         </button>
         <span className="tl-strip-actions">
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="이전 구간"
-            title={`이전 구간 (${keyLabel(KEY_MAP.timelinePrev)})`}
-            disabled={!range}
-            onClick={() => void runCommand("timeline.prev")}
-          >
-            <Icon name="chevron-left" />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="다음 구간"
-            title={`다음 구간 (${keyLabel(KEY_MAP.timelineNext)})`}
-            disabled={!range}
-            onClick={() => void runCommand("timeline.next")}
-          >
-            <Icon name="chevron-right" />
-          </button>
-          <button
-            type="button"
-            className="button"
-            title={`범위 넓히기 (${keyLabel(KEY_MAP.timelineZoomOut)})`}
-            disabled={!range}
-            onClick={() => void runCommand("timeline.zoom-out")}
-          >
-            넓히기
-          </button>
-          <button
-            type="button"
-            className="button"
-            disabled={!range}
-            onClick={() => applyRange(null, "전체 기간을 봅니다")}
-          >
-            전체
-          </button>
+          <DisabledReason reason={wholeSpan}>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="이전 구간"
+              title={wholeSpan ? undefined : `이전 구간 (${keyLabel(KEY_MAP.timelinePrev)})`}
+              onClick={() => void runCommand("timeline.prev")}
+            >
+              <Icon name="chevron-left" />
+            </button>
+          </DisabledReason>
+          <DisabledReason reason={wholeSpan}>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="다음 구간"
+              title={wholeSpan ? undefined : `다음 구간 (${keyLabel(KEY_MAP.timelineNext)})`}
+              onClick={() => void runCommand("timeline.next")}
+            >
+              <Icon name="chevron-right" />
+            </button>
+          </DisabledReason>
+          <DisabledReason reason={wholeSpan}>
+            <button
+              type="button"
+              className="button"
+              title={wholeSpan ? undefined : `범위 넓히기 (${keyLabel(KEY_MAP.timelineZoomOut)})`}
+              onClick={() => void runCommand("timeline.zoom-out")}
+            >
+              넓히기
+            </button>
+          </DisabledReason>
+          <DisabledReason reason={wholeSpan}>
+            <button type="button" className="button" onClick={() => applyRange(null, "전체 기간을 봅니다")}>
+              전체
+            </button>
+          </DisabledReason>
           <TimelineJump tz={tz} />
         </span>
       </div>

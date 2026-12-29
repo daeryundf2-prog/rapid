@@ -222,7 +222,7 @@ def _image_source_record(
         "command_history_count": len(image_result.command_history),
         "source_integrity": image_result.source_integrity,
         "extraction_left_out": files_left_out(image_result),
-        "damage_notes": container_damage_notes(_container_damage(image_result)),
+        "damage_notes": [*container_damage_notes(_container_damage(image_result)), *read_error_notes(_read_errors(image_result))],
         "extraction_notes": [
             *unchecked_damage_notes(_container_damage(image_result)),
             *((image_result.recovered_root_manifest or {}).get("extraction_notes_ko") or ()),
