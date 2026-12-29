@@ -106,3 +106,16 @@ def test_date_only_timestamp_yields_to_same_event_instant(tmp_path: Path, column
     message, _, _ = collect_mobile_export(path)
     assert message.details["timestamp"] == "2025-02-01T10:00:00+00:00"
     assert message.details["raw"]["timestamp"] == "2025-02-01"
+
+
+@pytest.mark.parametrize("column,value,expected", [
+    ("Time", "10:00:00", "2025-02-01T10:00:00"),
+    ("Date", "2025-01-31T23:30:00Z", "2025-01-31T23:30:00+00:00"),
+    ("Date", "2025-02-07 11:00", "2025-02-01"),
+    ("Time", "1", "2025-02-01"),
+])
+def test_date_only_timestamp_takes_only_a_clock_of_the_same_event(tmp_path: Path, column: str, value: str, expected: str) -> None:
+    path = tmp_path / "sms.csv"
+    path.write_text(f"Sender,Text,Timestamp,{column}\nA,MINT,2025-02-01,{value}\n", encoding="utf-8")
+    message, _, _ = collect_mobile_export(path)
+    assert message.details["timestamp"] == expected

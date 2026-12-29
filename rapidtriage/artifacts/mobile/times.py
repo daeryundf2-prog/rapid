@@ -6,6 +6,7 @@ A time with a written offset is an instant. A time without one stays the wall cl
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
@@ -100,13 +101,30 @@ class ExportTimes:
         if exact["timestamp"]:
             if _has_clock(exact):
                 return exact
-            alternatives = _filled(row, ("date", "time", "timestampdate", "timestamptime"))
-            return self._first_read([exact["timestamp_raw"], *alternatives], unread)
+            return self._clock_of_day(row, exact)
         if joined:
             unread.insert(0, joined)
         cells = _filled(row, (*TIMESTAMP_KEYS, "timestamptime", "timestampdate", *extra_keys))
         # WHY: format: a clock alone is half of a timestamp; the date column beside it may hold the whole one.
         return self._first_read([value for value in cells if not is_clock_only(optional_text(value).strip())] or cells[:1], unread)
+
+    def _clock_of_day(self, row: Mapping[str, object], day: dict[str, str]) -> dict[str, str]:
+        """``day`` with the clock another column of the row gives the same event, else ``day``."""
+        best = day
+        for value in _filled(row, ("date", "time", "timestampdate", "timestamptime")):
+            text = optional_text(value).strip()
+            fields = self.cell(f"{day['timestamp']} {text}" if is_clock_only(text) else text)
+            if not _has_clock(fields):
+                continue
+            # WHY: a UTC timestamp can lie one day beside the local date; one further away tells of another event.
+            apart = dt.date.fromisoformat(fields["timestamp"][:10]) - dt.date.fromisoformat(day["timestamp"])
+            if abs(apart.days) > 1:
+                continue
+            if _is_instant(fields):
+                return fields
+            if best is day:
+                best = fields
+        return best
 
     def row(self, row: Mapping[str, object], extra_keys: tuple[str, ...] = ()) -> dict[str, str]:
         """The time of a row. An instant wins over a wall clock, and a time over a day: columns such as ``Date`` and ``Time``
