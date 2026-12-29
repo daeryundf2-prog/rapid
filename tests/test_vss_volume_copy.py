@@ -161,10 +161,12 @@ class VssOfAnImageTests(unittest.TestCase):
         self.assert_both_shadow_copies(root)
         other = self.temp / "fs"
         other.mkdir()
-        checkpoint = {"recovered_root_manifest": {"root": str(root)}}
-        (self.temp / RAW_IMAGE_STAGE_STATUS_NAME).write_text(json.dumps(checkpoint), encoding="utf-8")
-        self.assert_both_shadow_copies(root)
-        self.assertEqual(self.rows(other), ([], [], []))
+        for recorded in (str(root), "C:\\cases\\run\\_raw\\filesystem", "/mnt/cases/run/_raw/filesystem"):
+            with self.subTest(recorded):
+                checkpoint = {"recovered_root_manifest": {"root": recorded}}
+                (self.temp / RAW_IMAGE_STAGE_STATUS_NAME).write_text(json.dumps(checkpoint), encoding="utf-8")
+                self.assert_both_shadow_copies(root)
+                self.assertEqual(self.rows(other), ([], [], []))
 
     def test_catalog_found_by_the_volume_header(self) -> None:
         volume = vss_volume_bytes()
