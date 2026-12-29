@@ -165,6 +165,24 @@ class RunDeliverableTests(DeliverableCase):
             build_run_artifact_export(self.store, self.run_id, generated_by=None)
         self.assertEqual(self.files(self.output), before)
 
+    def test_manifest_download_keeps_the_report_with_its_original_inputs(self) -> None:
+        client = TestClient(create_app(self.store, auth_token=TOKEN), headers={"X-RapidTriage-Token": TOKEN})
+        self.addCleanup(client.close)
+        url = f"/api/runs/{self.run_id}"
+        mark = {"source": "files", "pointer": "/candidates/0", "include_in_report": True}
+        self.assertEqual(client.post(f"{url}/bookmarks", json=mark).status_code, 200)
+        report = Path(client.post(f"{url}/case-report", json={}).json()["report_path"])
+        manifest = self.output / "rapidtriage-submission-manifest.json"
+        expected = manifest.read_bytes()
+        receipt = audit_path_for(manifest).read_bytes()
+        client.post(f"{url}/bookmarks", json={**mark, "pointer": "/candidates/1"})
+        self.assertEqual(client.get(f"{url}/submission-manifest").status_code, 200)
+        self.assertNotEqual(manifest.read_bytes(), expected)
+        previous = Path(client.post(f"{url}/case-report", json={}).json()["previous_version"])
+        self.assertEqual((previous / manifest.name).read_bytes(), expected)
+        self.assertEqual((previous / audit_path_for(manifest).name).read_bytes(), receipt)
+        self.assertTrue((previous / report.name).is_file())
+
     def test_a_submission_manifest_is_written_again_only_when_it_changed(self) -> None:
         client = TestClient(create_app(self.store, auth_token=TOKEN), headers={"X-RapidTriage-Token": TOKEN})
         self.addCleanup(client.close)
