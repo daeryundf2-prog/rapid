@@ -11,7 +11,7 @@ from typing import BinaryIO, TextIO
 from ...core.evidence_json import evidence_json
 from .._export_rows import DAMAGED_TEXT_ERRORS, export_text_reading
 from .._json_prefix import CUT_MARK, json_until_break
-from .._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS
+from .._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS, normalize_key
 from .constants import CHAT_KEYS, MESSAGE_ID_KEYS
 from .detect import (
     ACCOUNT_SECTION,
@@ -62,7 +62,21 @@ def load_rows(path: Path, *, hint: Path | None = None, stream: TextIO | None = N
             source = export_text(binary, path, encoding, damage, errors)
         with source as handle:
             if suffix == ".csv":
-                for row in csv.DictReader(handle, restkey=CSV_EXTRA_FIELDS_KEY):
+                reader = csv.DictReader(handle, restkey=CSV_EXTRA_FIELDS_KEY)
+                headers = list(reader.fieldnames or [])
+                reserved = {normalize_key(name) for name in headers}
+                seen = set()
+                for index, name in enumerate(headers):
+                    key = normalize_key(name)
+                    if key in seen or name == CSV_EXTRA_FIELDS_KEY:
+                        alias = f"{key}column{index + 1}"
+                        while alias in reserved:
+                            alias += "x"
+                        headers[index] = alias
+                        reserved.add(alias)
+                    seen.add(key)
+                reader.fieldnames = headers
+                for row in reader:
                     extra = row.get(CSV_EXTRA_FIELDS_KEY)
                     cells = [*row.values(), *extra] if isinstance(extra, list) else row.values()
                     if any(cell.strip() for cell in cells if isinstance(cell, str)):

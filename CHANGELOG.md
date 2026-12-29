@@ -3607,6 +3607,7 @@
 - Preserve impossible numeric mail zones as written and leave the wall clock unzoned.
 - Decode transferred message attachments for summaries while hashing the stored bytes.
 - Use populated mobile fields for classification while retaining zero, false and partial messages.
+- Preserve duplicate mobile CSV cells under distinct column positions before normalization.
 
 ### Added
 

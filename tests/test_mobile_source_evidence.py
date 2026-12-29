@@ -29,6 +29,10 @@ class MobileSourceTests(unittest.TestCase):
                 self.assertEqual(mobile("contacts.json", {"name": "a", field: "555" if field == "number" else "a@example.test"})[0].artifact_type,
                                  "mobile-contact")
 
+    def test_csv(self):
+        row = mobile("contacts.csv", "Name,Phone,Phone\na,555,666\n")[0].details
+        self.assertTrue({"555", "666"} <= set(row["raw"].values()))
+
     def test_call_null(self):
         for key in ("duration", "call_type", "missed"):
             self.assertEqual(mobile("contacts.json", {"name": "a", "phone": "555", key: None})[0].artifact_type, "mobile-contact")
