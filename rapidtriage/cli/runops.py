@@ -352,8 +352,10 @@ def _restore_collector_options(args: argparse.Namespace, parser: argparse.Argume
                 f"--replay-audit: media-image media_hash_profile {media_options['media_hash_profile']} "
                 f"differs from the recorded media_hash_profile {args.media_hash_profile}"
             )
+    # WHY: provenance: the run sets this option from the plan, and the replay makes the same plan again.
+    from_plan = {"linux-system"} if (collector_options.get("linux-system") or {}).keys() == {"macos_system"} else set()
     unsupported = sorted(
-        kind for kind, value in collector_options.items() if value and kind not in ("eventlog", "media-image")
+        kind for kind, value in collector_options.items() if value and kind not in {"eventlog", "media-image", *from_plan}
     )
     if unsupported:
         parser.error(f"--replay-audit: cannot restore collector options for {', '.join(unsupported)}")

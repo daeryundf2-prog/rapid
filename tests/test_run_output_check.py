@@ -43,6 +43,9 @@ def tree(root: Path) -> list[str]:
 
 class OutputCheckCase(unittest.TestCase):
     def setUp(self) -> None:
+        reserve = mock.patch.dict(os.environ, {"RAPIDTRIAGE_NATIVE_MIN_FREE_GB": "20"})
+        reserve.start()
+        self.addCleanup(reserve.stop)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name).resolve()
