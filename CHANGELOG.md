@@ -10,6 +10,7 @@
 - Restore recorded calendar days and retain their kind and zone in CASE exports and review links.
 - Keep earlier ISO and UDF extraction trees separate when output names change.
 - Track NTFS output renames independently of the capped collision report.
+- Resume carving with equivalent legacy signature selections.
 
 ## 0.2.2
 
