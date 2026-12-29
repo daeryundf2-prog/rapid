@@ -15,6 +15,7 @@ import { type ExportContext, getExportContext, postTagBatch, requireCsvExport } 
 import { NO_RUN_REASON } from "../../commands/reasons";
 import type { GridRow } from "../../contracts/collection";
 import type { Command } from "../../contracts/command";
+import { useEvidenceViews } from "../../state/evidenceView";
 import { useAppStore } from "../../state/store";
 import type { GridCommandHost } from "../grid/gridCommands";
 import { shownSelectedRows } from "../grid/gridCommands/host";
@@ -224,6 +225,10 @@ export async function exportSelectionCsv(host: GridCommandHost): Promise<string>
   if (!runId) throw new Error(NO_CASE);
   const rows = shownSelectedRows(host);
   const hidden = host.getSelectedRows().length - rows.length;
+  const initial = useAppStore.getState().route.runId;
+  const view = useEvidenceViews.getState()[runId];
+  const columns = [...(host.getExportColumns?.() ?? [])];
+  const selected = (host.getSelectedCount?.() ?? rows.length + hidden) - hidden;
   await requireCsvExport(runId);
   let context: ExportContext | null = null;
   try {
@@ -231,7 +236,9 @@ export async function exportSelectionCsv(host: GridCommandHost): Promise<string>
   } catch {
     context = null; // 사건/증거 번호 cells say "없음"
   }
-  const columns = [...(host.getExportColumns?.() ?? [])];
+  const active = useAppStore.getState().route.runId;
+  if (active !== initial || (active && active !== runId) || view !== useEvidenceViews.getState()[runId])
+    throw new Error("처리 작업이나 증거 경로가 변경되어 CSV를 만들지 않았습니다. 행을 다시 확인하세요.");
   if (host.collection.id === "review")
     columns.push({ id: "run", header: "처리 ID", width: 120, presets: [], value: () => runId });
   const csv = buildSelectionCsv(rows, columns, context);
@@ -241,7 +248,7 @@ export async function exportSelectionCsv(host: GridCommandHost): Promise<string>
     rows.length,
   );
   downloadCsv(name, csv);
-  return csvExportNotice(rows.length, (host.getSelectedCount?.() ?? rows.length + hidden) - hidden, name);
+  return csvExportNotice(rows.length, selected, name);
 }
 
 export function buildReviewToolGridCommands(hostRef: { current: GridCommandHost }): Command[] {

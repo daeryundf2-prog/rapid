@@ -26,6 +26,7 @@ import {
   CSV_COMMAND,
   csvExportNotice,
   csvReason,
+  exportSelectionCsv,
   NO_PROPAGATE_ROW,
   NO_TAGS_TO_PROPAGATE,
   ONLY_SYSTEM_TAGS,
@@ -567,6 +568,20 @@ describe("media blur, CSV notice, tag nodes", () => {
       "선택한 3행이 아직 불러오지 않은 페이지에 있습니다. 스크롤해 불러온 뒤 내보내세요.",
     );
     expect(CSV_COMMAND).toBe("grid.exportSelectionCsv");
+  });
+
+  it("does not label a pending selection with another run's evidence", async () => {
+    mockFetch({
+      "GET /api/runs/r1/export-permission": {},
+      "GET /api/runs/r1/export-context": { case_number: "A", evidence_number: "EA" },
+    });
+    useAppStore.getState().navigate({ runId: "r1", collection: "files" });
+    const host = gridHost([
+      makeRow(makeRef("files", "/candidates/0"), { sourcePath: "C:/src/a.pdf", title: "a" }),
+    ]);
+    const pending = exportSelectionCsv(host);
+    useAppStore.getState().navigate({ runId: "r2", collection: "files" });
+    await expect(pending).rejects.toThrow("증거 경로가 변경");
   });
 
   it("leaves selected rows the filter hides out of the CSV and the tag propagation", () => {

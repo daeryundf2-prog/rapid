@@ -3595,6 +3595,7 @@
   its body's `Invoice` and its subject instead of the attachment that held `invoice`.
 - A search index row whose fields pass 16K characters (an mbox listing thousands of attachments) drops whole fields
   instead of cutting the JSON, which lost every field of the hit (kind, original path, attachments).
+- Selection CSV stops if the active run or its evidence paths change during export.
 
 ### Added
 
