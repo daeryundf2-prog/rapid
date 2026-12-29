@@ -6,6 +6,7 @@
 
 - Mobile contact IDs are matched to message authors and cited only within the identified service.
 - HTML exports keep cells aligned across row spans and omitted closing tags.
+- Spreadsheet dates combine with separate clocks without overwriting an explicit midnight.
 
 ## 0.2.2
 

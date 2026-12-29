@@ -59,7 +59,13 @@ def _records(header: list[str], rows: Iterable[list[str]]) -> Iterator[Mapping[s
         yield row
 
 
-def _text(value: object) -> str:
+def _text(cell) -> str:
+    value = cell.value
+    if isinstance(value, dt.datetime) and value.time() == dt.time():
+        from openpyxl.styles.numbers import is_datetime
+
+        if is_datetime(cell.number_format.lower()) == "date":
+            return value.date().isoformat()
     if isinstance(value, dt.timedelta):
         seconds = value.total_seconds()
         return str(int(seconds)) if seconds.is_integer() else str(seconds)
@@ -77,7 +83,7 @@ def worksheet_rows(stream: BinaryIO, errors: list[str]) -> Iterator[Mapping[str,
         with closing(load_workbook(stream, read_only=True, data_only=True, keep_links=False)) as book:
             for sheet in book.worksheets:
                 sheet.reset_dimensions()
-                header, rows = _table([_text(value) for value in cells] for cells in sheet.values)
+                header, rows = _table([_text(cell) for cell in cells] for cells in sheet.iter_rows())
                 yield from _records(header, rows)
     except Exception as exc:
         errors.append(f"xlsx: {type(exc).__name__}: {exc}")

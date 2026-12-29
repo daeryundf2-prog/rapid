@@ -135,3 +135,22 @@ class ExportTableTests(unittest.TestCase):
             {"Date": "2025-04-17", "From": "B", "To": "A", "Body": "two", "Service": "SMS"},
             {"From": "C", "Body": "three"},
         ])
+
+    def test_date_format_distinguishes_a_day_from_an_explicit_midnight(self):
+        import datetime as dt
+
+        from openpyxl import Workbook
+
+        for header in ("날짜 시각 발신자 내용", "Date Time From Body"):
+            path = self.root / "sms.xlsx"
+            book = Workbook()
+            book.active.append(header.split())
+            for value in (dt.date(2025, 4, 17), dt.datetime(2025, 4, 17), dt.datetime(2025, 4, 17, 8)):
+                book.active.append([value, dt.time(9, 30), "A", "one, two\nthree"])
+            book.save(path)
+            book.close()
+            rows = [r.details for r in collect_mobile_export(path) if r.artifact_type == "mobile-message"]
+            self.assertEqual([d["timestamp"] for d in rows], [
+                "2025-04-17T09:30:00", "2025-04-17T00:00:00", "2025-04-17T08:00:00",
+            ])
+            self.assertEqual(rows[0]["message_text"], "one, two\nthree")
