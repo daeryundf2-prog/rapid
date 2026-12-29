@@ -431,7 +431,8 @@ def usn_rename_pair_preview(
     unmatched_old: list[Mapping[str, object]] = []
     used_new_indexes: set[int] = set()
     for old_record in old_records:
-        old_frn, old_sequence = _file_reference(old_record)
+        old_frn, _ = _file_reference(old_record)
+        identity = old_record.get("file_reference_number")
         old_parent = usn_record_number_from_record(old_record, "parent_file_reference_number_decoded", "parent_file_reference_number")
         old_usn = int(old_record.get("usn") or 0)
         best_index = -1
@@ -439,8 +440,7 @@ def usn_rename_pair_preview(
         for index, new_record in enumerate(new_records):
             if index in used_new_indexes:
                 continue
-            new_frn, new_sequence = _file_reference(new_record)
-            if old_frn is not None and new_frn is not None and (old_frn, old_sequence) != (new_frn, new_sequence):
+            if identity in (None, "") or identity != new_record.get("file_reference_number"):
                 continue
             new_usn = int(new_record.get("usn") or 0)
             if old_usn and new_usn and new_usn < old_usn:

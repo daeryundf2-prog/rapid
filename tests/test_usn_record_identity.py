@@ -1,0 +1,24 @@
+"""The file ID on disk determines which rename records may be paired."""
+
+import unittest
+
+from rapidtriage.artifacts.windows.filesystem.usn_records import parse_usn_record_at
+from rapidtriage.artifacts.windows.filesystem.usn_replay import usn_rename_pair_preview
+from tests.ntfs_synthetic import ticks, usn_v3
+
+
+class RenameTests(unittest.TestCase):
+    def pairs(self, *changes):
+        records = []
+        data = b""
+        for i, (name, reason, reference) in enumerate(changes, 1):
+            offset = len(data)
+            data += usn_v3(name, reason, reference, 5, i, ticks(i))
+            records.append(parse_usn_record_at(data, offset))
+        return [(p["old_name"], p["new_name"]) for p in usn_rename_pair_preview(records)["pairs"]]
+
+    def test_all_bits_of_the_file_id_must_match(self):
+        wide = 2**64 + 42
+        for other in (42, 2**65 + 42, wide + 1):
+            self.assertEqual(self.pairs(("a", 4096, wide), ("b", 8192, other)), [])
+        self.assertEqual(self.pairs(("a", 4096, wide), ("b", 8192, wide)), [("a", "b")])

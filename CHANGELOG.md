@@ -3598,6 +3598,7 @@
 - Standalone RAW and EWF recovery checks the bytes of every source part before reusing an extraction.
 - Recovery checkpoints verify files beyond the manifest limits and reject incomplete byte coverage.
 - VSS blocks follow their recorded extraction root when a stage moves and stay out of sibling folders.
+- USN rename pairing compares the full file ID, including all 128 bits in version 3.
 
 ### Added
 
