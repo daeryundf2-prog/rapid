@@ -755,7 +755,7 @@ class RemoteModeRequiresRootsTests(unittest.TestCase):
             contextlib.redirect_stdout(io.StringIO()),
             contextlib.redirect_stderr(io.StringIO()),
         ):
-            self.assertEqual(run_web_server(host, 8899, **kwargs), 0)
+            self.assertEqual(run_web_server(host, 0, **kwargs), 0)
         return captured["host"]
 
     def test_every_non_loopback_bind_without_roots_refuses_to_start(self) -> None:
