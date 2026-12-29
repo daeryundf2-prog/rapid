@@ -190,7 +190,7 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
         item.details += [("대조한 위협 정보 목록", markdown_text(note)) for note in feed_notes(output.get("ti_feed_sources"))]
         item.hash_note = f"이 지표가 나온 파일 {markdown_code(display.name(stored) or file_name(stored))}의 해시"
     else:
-        _fill_record(item, row, command, display, subject, recorded_times=recorded_times)
+        _fill_record(item, row, command, display, subject, recorded_times=recorded_times, legacy=None if recorded_times or item_path else evidence)
         item.hash_note = _holder_note(str(evidence.get("item_path") or ""), stored, display)
         if command == "compare":
             item.kind, item.hash_note = "파일 비교", ""
@@ -208,7 +208,9 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
         item.time = source_row_time(row) or snapshot["timestamp"]
         item.time_label, item.time_zone = "기록 시각", source_row_zone(row) or snapshot.get("time_zone")
         details = mapping(row.get("details"))
-        if any(details[key] == item.time and is_copy_time(details, key) for key in TIMESTAMP_KEYS if key in details):
+        if not recorded_times and command == "artifacts" and not item_path and _is_file_stat(details, "modified_at", item.time, evidence):
+            _fill_file_time(item, {}, {**evidence, "modified_at": item.time})
+        elif any(details[key] == item.time and is_copy_time(details, key) for key in TIMESTAMP_KEYS if key in details):
             _mark_copy_time(item)
     if command in ("files", "docs") or not item_path:
         document = document_row_beside(reference, subject, cache) if command == "files" else row
@@ -402,7 +404,22 @@ def record_heading(row: Mapping[str, object], kind: str) -> tuple[str, str]:
     return item.title, str(item.time) if own_time else ""
 
 
-def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, display: EvidenceDisplay, subject: str, *, recorded_times: bool = False) -> None:
+_FILE_STAT_FIELDS = frozenset({"source_file_mtime", "source_file_modified_at", "source_modified_at", "host_timestamps.mtime"})
+
+
+def _is_file_stat(fields: Mapping[str, object], name: str, value: object, evidence: Mapping[str, object]) -> bool:
+    """Whether ``value`` of the field ``name`` is the modification time of the file the record was read from."""
+    if name in _FILE_STAT_FIELDS:
+        return True
+    if name not in ("modified_at", "timestamp") or "source_file_mtime" in fields:
+        return False
+    if fields.get("source_format") == "recycle-bin-i-file":
+        return value == fields.get("modified_at")
+    moment = instant(value, None)
+    return moment is not None and moment == instant(evidence.get("modified_at"), None)
+
+
+def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, display: EvidenceDisplay, subject: str, *, recorded_times: bool = False, legacy: Mapping[str, object] | None = None) -> None:
     """``recorded_times``: a file time in the row is the one the evidence records, unless the row says that it is the copy's."""
     fields = {**{key: value for key, value in row.items() if key not in ("details", "artifact_record")}, **mapping(row.get("details"))}
     catalog = load_catalog()
@@ -413,6 +430,7 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
     if title:
         item.title = _shortened(title, 120)
     columns = _columns(family)
+    file_time = None
     for name, column, value in _present(fields, columns):
         if column.get("format") == "time":
             shown, zone = _time_label(column, name, family), _zone_of(row, name)
@@ -421,6 +439,9 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
                 shown = shown.replace("(사본 기준)", "").replace("(사본 기준, ", "(")
             if value == row.get("timestamp"):
                 value = source_row_time(row)  # WHY: the timeline orders a recorded day at its midnight, which is no time of the evidence.
+            if legacy and time_lines(value) and _is_file_stat(fields, name, value, legacy):
+                file_time = file_time or value
+                continue
             if not item.time and time_lines(value) and not isinstance(value, list):
                 item.time, item.time_label, item.time_zone = value, shown, zone
                 if is_copy_time(fields, name):
@@ -450,9 +471,15 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
     for note in (fields.get("message_incomplete_note_ko"), fields.get("incomplete_note_ko")):
         if note:
             item.details.append(("확인할 점", markdown_text(note)))
-    if not item.time:
-        path, shown = _HOST_FILE_TIME
-        item.time, item.time_label = _field(fields, path), shown
+    host_time = _field(fields, _HOST_FILE_TIME[0])
+    if legacy and (file_time or host_time):
+        dated = ReportItem(citation="", title="", place="") if item.time else item
+        _fill_file_time(dated, {}, {**legacy, "modified_at": file_time or host_time})
+        if dated is not item:
+            note = f"{LINE_BREAK}{markdown_text(dated.time_note)}" if dated.time_note else ""
+            item.details.append((markdown_text(dated.time_label), f"{time_cell(dated.time, dated.time_zone)}{note}"))
+    elif not item.time:
+        item.time, item.time_label = host_time, _HOST_FILE_TIME[1]
     if command == "timeline" and fields.get("summary"):
         item.details.insert(0, ("내용", markdown_text(_shortened(event_text(fields["summary"]), VALUE_LIMIT))))
     item.excerpt = _excerpt(fields)
