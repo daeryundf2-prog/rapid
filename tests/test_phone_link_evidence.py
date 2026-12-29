@@ -40,3 +40,9 @@ class PhoneEvidenceTests(unittest.TestCase):
                          "INSERT INTO phonenumber VALUES(2,'555'),(5,'666'),(3,'777');")
         self.assertEqual([r["phones"] for r in rows], [["555"], ["666"]])
         self.assertIn("777", str(self.run_data.databases[0]["unlinked_contact_values"]))
+
+    def test_incoming(self):
+        rows = self.read("CREATE TABLE conversation(id,display_name);INSERT INTO conversation VALUES(1,'group');"
+                         "CREATE TABLE sms(id,type,body,to_address,address,thread_id);"
+                         "INSERT INTO sms VALUES(1,1,'a','self',NULL,NULL),(2,1,'b','self','peer',NULL),(3,1,'c',NULL,NULL,1);")
+        self.assertEqual([(r["sender"], r["counterpart"]) for r in rows], [("", ""), ("peer", "peer"), ("", "")])

@@ -423,17 +423,18 @@ class WindowsPhoneLinkProvider:
         return rows
 
     @staticmethod
-    def _thread_names(rows_of, tables: Mapping[str, str]) -> dict[str, str]:
-        """Thread id → recipients text of the conversation tables."""
-        threads: dict[str, str] = {}
+    def _thread_names(rows_of, tables: Mapping[str, str]) -> dict[str, tuple[str, str]]:
+        """Thread id → participant list and display title."""
+        threads: dict[str, tuple[str, str]] = {}
         for lowered in tables:
             if lowered not in CONVERSATION_TABLES:
                 continue
             for row in rows_of(lowered):
                 _tk, thread = _pick(row, THREAD_ALIASES + ("id", "_id"))
-                _rk, recipients = _pick(row, TO_ALIASES + ("display_name", "name"))
-                if thread is not None and recipients is not None:
-                    threads[str(thread)] = _text(recipients)
+                _rk, recipients = _pick(row, TO_ALIASES)
+                _, title = _pick(row, ("display_name", "name"))
+                if thread is not None:
+                    threads[str(thread)] = _text(recipients), _text(title)
         return threads
 
     @staticmethod
@@ -464,7 +465,7 @@ class WindowsPhoneLinkProvider:
 
     # -- row mappers -------------------------------------------------------------------------
 
-    def _messages(self, run: _DeviceRun, path: Path, table: str, rows: list[dict[str, object]], threads: Mapping[str, str],
+    def _messages(self, run: _DeviceRun, path: Path, table: str, rows: list[dict[str, object]], threads: Mapping[str, tuple[str, str]],
                   parts: Mapping[int, Mapping[str, list[str]]], *, mms: bool) -> None:
         for index, row in enumerate(rows):
             _id_key, message_id = _pick(row, ID_ALIASES)
@@ -482,13 +483,14 @@ class WindowsPhoneLinkProvider:
             _fk, sender = _pick(row, FROM_ALIASES)
             _rk, recipients = _pick(row, TO_ALIASES)
             _ak, address = _pick(row, ("address",))
-            counterpart = _text(recipients) or (threads.get(str(thread), "") if thread is not None else "") or _text(address) or _text(sender)
-            # WHY: An outgoing Phone Link artifact can name the recipient in from_address. A single participant resolves the ambiguity.
+            participants, title = threads.get(str(thread), ("", "")) if thread is not None else ("", "")
             author = _text(sender)
+            counterpart = _text(recipients) or _text(address) or participants or author
             if direction == "outgoing":
                 author = ""
-            elif direction == "incoming" and not author:
-                author = _text(address) or ("" if re.search(r"[,;|\n]", counterpart) else counterpart)
+            elif direction == "incoming":
+                counterpart = author or _text(address) or participants
+                author = author or _text(address) or ("" if re.search(r"[,;|\n]", participants) else participants)
             _sk, status = _pick(row, STATUS_ALIASES)
             _rd, read = _pick(row, READ_ALIASES)
             details = {
@@ -497,10 +499,10 @@ class WindowsPhoneLinkProvider:
                 "message_kind": "mms" if mms else "sms",
                 "message_id": _text(message_id, 120),
                 "thread_id": _text(thread, 120),
-                "conversation_title": threads.get(str(thread), "") if thread is not None else "",
+                "conversation_title": title or participants,
                 "counterpart": counterpart,
                 "sender": author,
-                "recipient": counterpart if direction == "outgoing" else "",
+                "recipient": counterpart if direction == "outgoing" else _text(recipients),
                 "direction": direction,
                 "direction_ko": direction_ko,
                 "direction_code": code,
