@@ -14,6 +14,7 @@
 - Mail previews retain size, digest and export availability for attachments completed before a later body was cut.
 - Indexed timeline references keep their own time labels and recorded date precision after merging.
 - Fall back to source scanning for plain searches on incompatible indexes and keep index-only queries explicit.
+- Avoid building the Unicode case expansion table on the first search for uncased document text.
 
 ## 0.2.2
 

@@ -79,12 +79,20 @@ def _expanding_letters() -> dict[str, tuple[str, ...]]:
     }
 
 
+def _expansions(folded: str, *, distinct_letters: bool) -> list[tuple[str, tuple[str, ...]]]:
+    """Every multi-character case fold contains a cased letter."""
+    if not any(map(str.islower, folded)):
+        return []
+    table = _expanding_letters() if distinct_letters else _expanding_characters()
+    return [(fold, letters) for fold, letters in table.items() if fold in folded]
+
+
 def index_spellings(term: str) -> list[str]:
     """``term`` as typed, then the other spellings of the same letters: SQLite's tokenizers fold case one character
     at a time, so "strasse" does not find "Straße" by itself."""
     folded = normalize_search_term(term.strip())
     forms = list(dict.fromkeys([term, folded]))
-    expansions = [(fold, letters) for fold, letters in _expanding_letters().items() if fold in folded]
+    expansions = _expansions(folded, distinct_letters=True)
     for form in forms:
         for fold, letters in expansions:
             start = form.find(fold)
@@ -108,10 +116,12 @@ def _scan_characters(term: str) -> tuple[str, ...]:
 
     WHY: a scan folds the whole text of each document. A term of 3 or more characters is in the index as it is typed, so
     only a document with a letter such as ß is left to read."""
+    if len(normalize_nfc(term.strip())) < 3:
+        return ()
     folded = normalize_search_term(term.strip())
-    chars = tuple(char for fold, found in _expanding_characters().items() if fold in folded for char in found)
+    chars = tuple(char for _, found in _expansions(folded, distinct_letters=False) for char in found)
     # WHY: text format: a letter with accents may be stored in parts, which a search for the whole character misses.
-    return chars if len(normalize_nfc(term.strip())) >= 3 and all(unicodedata.is_normalized("NFD", char) for char in chars) else ()
+    return chars if all(unicodedata.is_normalized("NFD", char) for char in chars) else ()
 
 
 def document_substring_scan_capped(connection: sqlite3.Connection, case_id: str, keywords: list[str]) -> bool:
