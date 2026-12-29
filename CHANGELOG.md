@@ -4,6 +4,7 @@
 
 ### Fixed
 - Reports keep the time of an event even when the copy was modified at the same instant.
+- Mail lists, reports and timelines distinguish sending, delivery and mailbox item creation.
 
 ## 0.2.2
 

@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from ..files.recorded_times import is_copy_time
 from ..filetime import event_timestamp_utc_ticks, precise_time_value
+from ..mail_times import mail_times
 from .context import (
     TIMESTAMP_LIKE_KEY_RE,
     collect_scalar_context,
@@ -113,6 +114,7 @@ def iter_artifact_detail_events(
         if event is not None:
             yield event
         return
+    details = mail_times(artifact_type, details)
     if details.get("timestamp") and details.get("timestamp_status") in UNREAD_TIMESTAMP_STATUSES:
         # WHY: the export reader found no certain timestamp in this cell; its text must not be read again by looser formats.
         if stats is not None:

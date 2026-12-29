@@ -106,6 +106,7 @@ TIME_KEYS: tuple[str, ...] = (
     "created_at",
     "target_modified_at",
     "sent_at",
+    "received_at",
 )
 SORT_ORDERS = frozenset({"asc", "desc"})
 SORT_CACHE_MAX_ENTRIES = 8

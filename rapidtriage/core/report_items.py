@@ -14,10 +14,11 @@ from pathlib import Path
 from .case import TIMESTAMP_KEYS, source_row_time, source_row_zone
 from .evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay, EvidencePath
 from .evidence_zone import field_time_zone
-from .files.recorded_times import is_copy_time
 from .file_times import timestamp_is_of_file
+from .files.recorded_times import is_copy_time
 from .image_thumbnail import report_picture
 from .indicators.ti_text import feed_notes, match_text
+from .mail_times import mail_times
 from .report_codes import REASON_TEXT, comparison_text, comparison_warning
 from .report_evidence import file_name, size_text
 from .report_markdown import LINE_BREAK, markdown_code, markdown_lines, markdown_text
@@ -57,6 +58,8 @@ _ALWAYS_SHOWN = frozenset({"attachment", "person", "person_sender", "person_reci
 _BARE_TIME = "시각"
 _RUN_SLOTS = {"unreadable": "(읽지 못한 실행 시각)", "empty": "(빈 칸)"}
 _TIME_KINDS = {
+    "mailbox-item-created": "사서함 항목 생성 시각",
+    "recorded": "기록 시각",
     "sent": "보낸 시각",
     "received": "받은 시각",
     "event": "발생 시각",
@@ -435,6 +438,7 @@ def _is_file_stat(fields: Mapping[str, object], name: str, value: object, eviden
 def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, display: EvidenceDisplay, subject: str, *, recorded_times: bool = False, legacy: Mapping[str, object] | None = None) -> None:
     """``recorded_times``: a file time in the row is the one the evidence records, unless the row says that it is the copy's."""
     fields = {**{key: value for key, value in row.items() if key not in ("details", "artifact_record")}, **mapping(row.get("details"))}
+    fields = mail_times(str(fields.get("artifact_type") or ""), fields)
     catalog = load_catalog()
     family_id = catalog.family_for(str(fields.get("artifact_type") or ""), item.step.removeprefix("artifacts-"))
     family = next((entry for entry in catalog.families if entry["id"] == family_id), None)
@@ -443,6 +447,10 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
     if title:
         item.title = _shortened(title, 120)
     columns = _columns(family)
+    if family_id == "email" and fields.get("timestamp_kind") and fields.get("timestamp"):
+        columns[0] = {"key": "timestamp", "label": "시각", "format": "time", "ts_kind": fields["timestamp_kind"]}
+    if family_id == "email" and fields.get("delivery_time") and (fields.get("sent_at") or fields.get("timestamp_kind") == "sent"):
+        columns.append({"key": "delivery_time", "label": "배달 시각", "format": "time"})
     file_time = None
     for name, column, value in _present(fields, columns):
         if column.get("format") == "time":

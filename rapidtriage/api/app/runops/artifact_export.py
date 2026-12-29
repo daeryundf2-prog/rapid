@@ -24,6 +24,7 @@ from ..evidence_times import (
     RowChange,
     file_time_change,
     file_time_origins,
+    with_mail_times,
 )
 from ..finished_runs import get_finished_job
 from ..row_conditions import artifact_display_time, parse_tz
@@ -87,6 +88,7 @@ def _export_rows(
 def _with_file_times(rows: Iterable[dict[str, object]], change: RowChange) -> Iterator[dict[str, object]]:
     """``rows`` with the file time the console shows, and where it comes from in words beside it."""
     for row in rows:
+        row = with_mail_times(row)
         details = row.get("details")
         origins = file_time_origins(details) if isinstance(details, dict) else {}
         if not origins:

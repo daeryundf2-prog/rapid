@@ -4,6 +4,9 @@
 output files or compare results of 0.2.1 with those of 0.2.2.
 
 - New English aliases are considered after existing mobile row rules, and unknown units stay unassigned.
+- Mail lists and reports distinguish submission, delivery, mailbox item creation and times of unknown purpose.
+  Cloud mail keeps the selected field in `timestamp_source` and its meaning in `timestamp_kind`. Only an
+  actual message header is called Date. Outlook delivery alone sets `received_at` and leaves `sent_at` empty.
 - Cloud export roots recognize localized mail, message, file and account columns while keeping the original row.
 - File lists, search index exports and usage counters share localized table parsing and retain the recorded column names.
 - Event log tables recognize localized identities, times and provider fields in CSV, JSON, HTML and XLSX.
@@ -262,7 +265,7 @@ output files or compare results of 0.2.1 with those of 0.2.2.
 - A public IPv4 address after `@` is an indicator: the target of `ssh root@203.0.113.50`, `scp … admin@…:/tmp/`
   and of a URL with credentials was dropped as a version string (`ip:version-like`).
 - A `--rules` rule with a `date` condition matches an artifact row by the time the timeline takes from it
-  when the row has no modified, visit, start, end or `timestamp` time: a mail by its sent time, a Volatility
+  when the row has no modified, visit, start, end or `timestamp` time: a mail by its sent or received time, a Volatility
   process by its start. Before, these rows never matched a dated rule.
 - A URL with lower-case percent-encoding that begins with `d`, `s`, `u` or `x` (`%d0%bf` of Cyrillic and other
   UTF-8 text) or with the IIS `%uXXXX` encoding is an indicator, not a printf template (`url:format-template`).

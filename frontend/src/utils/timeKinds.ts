@@ -137,6 +137,8 @@ export const TIMESTAMP_KIND_LABELS: Readonly<Record<string, string>> = {
   // time: the row's time is the store file's mtime.
   "source-file-modified": "원본 파일 수정",
   // Messenger / e-mail (R2 communication).
+  "mailbox-item-created": "사서함 항목 생성",
+  recorded: "기록",
   sent: "발신",
   received: "수신",
   message: "메시지",

@@ -15,3 +15,56 @@ class MailEventTests(unittest.TestCase):
             payload = {"artifacts": [{"path": "demo", "artifact_type": "cloud-mail", "details": details}]}
             event, = extract_artifact_events(payload, Path("demo"))
             self.assertIn(verb, event["summary"])
+
+
+def test_legacy_mail_projection_keeps_the_original_citation():
+    from rapidtriage.api.app.evidence_times import show_evidence_file_times
+
+    sent = "2024-05-01T01:02:03Z"
+    source = {"timestamp": sent, "date": sent, "timestamp_raw": sent, "raw": {"sentDateTime": sent}}
+    page = {"artifacts": [{"artifact_type": "cloud-mail", "details": source}]}
+    show_evidence_file_times({"artifacts": {"cloud-export": page}}, None)
+    assert page["artifacts"][0]["details"]["timestamp_kind"] == "sent"
+    assert "timestamp_kind" not in source
+
+
+def test_submit_time_with_an_offset_is_not_lost_on_delivery(tmp_path: Path) -> None:
+    from rapidtriage.artifacts.email_pst.pffexport import pffexport_message
+    from rapidtriage.artifacts.email_pst.records import message_records
+
+    headers = "Submit time: 2024-05-01T10:02:03+09:00\nDelivery time: 2024-05-01 13:05:06.250+0900\n"
+    (tmp_path / "OutlookHeaders.txt").write_text(headers, encoding="utf-8")
+    message = pffexport_message(tmp_path, folder="Inbox", deleted="live")
+    details = message_records(message, base={"source_path": "mail"})[0].details
+    assert details["sent_at"] == "2024-05-01T01:02:03Z"
+    assert details["received_at"] == "2024-05-01T04:05:06.250000Z"
+
+
+def test_export_columns_keep_their_clock_role(tmp_path: Path) -> None:
+    from rapidtriage.artifacts.email_pst.pffexport import pffexport_message
+    from rapidtriage.artifacts.email_pst.records import message_records
+    from tests.test_report_file_times import _facts, _report
+
+    sent, arrived = "2024-05-01T01:02:03Z", "2024-05-01T04:05:06Z"
+    for key, role, label in (
+        ("createdDateTime", "mailbox-item-created", "사서함 항목 생성 시각"),
+        ("receivedDateTime", "received", "받은 시각"),
+        ("sentDateTime", "sent", "보낸 시각"),
+        ("보낸시간", "sent", "보낸 시각"),
+        ("time", "recorded", "기록 시각"),
+    ):
+        details = normalize_cloud_mail({key: sent, "subject": "회의"}, source_path="mail.json")
+        row = {"artifact_type": "cloud-mail", "details": details}
+        assert details["timestamp_kind"] == role
+        assert _facts(_report(tmp_path, row))[label].startswith("2024-05-01 10:02:03")
+    (tmp_path / "OutlookHeaders.txt").write_text(f"Subject: 회의\nDelivery time: {arrived}\n", encoding="utf-8")
+    message = pffexport_message(tmp_path, folder="Inbox", deleted="live")
+    details = message_records(message, base={"source_path": "mail"})[0].details
+    assert not details["sent_at"] and details["received_at"] == arrived
+    legacy = {key: value for key, value in details.items() if key != "received_at"}
+    legacy["sent_at"] = arrived
+    for saved in (details, legacy):
+        row = {"artifact_type": "email-message", "details": saved}
+        assert _facts(_report(tmp_path, row))["배달 시각"].startswith("2024-05-01 13:05:06")
+        event, = extract_artifact_events({"artifacts": [row]}, Path("mail"))
+        assert event["timestamp_kind"] == "received"

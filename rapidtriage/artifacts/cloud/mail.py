@@ -135,17 +135,20 @@ def mail_time_fields(row: Mapping[str, object], order: DayMonthOrder | None = No
         if value:
             fields = cloud_time_fields(value, order)
             if "timestamp_status" in fields and "timestamp_timezone" not in fields:
-                unread = unread or {"timestamp_raw": optional_text(value), **fields, **({} if key in MAIL_TIME_KINDS else {"date": fields["timestamp"]})}
+                unread = unread or {"timestamp_raw": optional_text(value), **fields, **({"date": fields["timestamp"]} if key == "date" and row.get("gmailThreadProfile") else {})}
                 continue
-            if key in MAIL_TIME_KINDS:
-                fields["timestamp_kind"] = MAIL_TIME_KINDS[key]
-            elif fields["timestamp"]:
+            header = key == "date" and bool(row.get("gmailThreadProfile"))
+            fields["timestamp_source"] = "date_header" if header else key
+            fields["timestamp_kind"] = MAIL_TIME_KINDS.get(key, "sent" if header or key == "sentDateTime" else "recorded")
+            if header and fields["timestamp"]:
                 fields["date"] = fields["timestamp"]
                 if "timestamp_timezone" in fields:
                     fields["date_timezone"] = fields["timestamp_timezone"]
             received = cloud_time_fields(first_value(row, ("receivedDateTime",)), order)
             if received["timestamp"]:
                 fields["delivery_time"] = received["timestamp"]
+                if "timestamp_timezone" in received:
+                    fields["delivery_time_timezone"] = received["timestamp_timezone"]
             # WHY: The timestamp in the message can differ from the time in the export column.
             stated = {"date": unread["date"]} if unread and "date" in unread and "date" not in fields else {}
             return {"timestamp_raw": optional_text(value), **fields, **stated}

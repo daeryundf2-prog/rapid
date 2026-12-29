@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { GridRow } from "../../../contracts/collection";
 import { useAppStore } from "../../../state/store";
-import { setCatalog } from "../../flags/catalog";
+import { familyById, setCatalog } from "../../flags/catalog";
 import { FALLBACK_CATALOG } from "../../flags/fallbackCatalog";
 import { artifactColumnsForKind } from "./artifacts";
+import { cellTsKind, readColumn } from "./families";
 import { COLLECTIONS } from "./index";
 import { addressList, peopleText } from "./mail";
 
@@ -68,6 +69,28 @@ describe("메일 목록의 열", () => {
       "park@example.test",
       "참조(CC): park@example.test",
     ]);
+  });
+
+  it("uses the clock selected by the mail reader for both the chip and tooltip", () => {
+    const time = familyById("email")?.core_columns[0];
+    if (!time) throw new Error("email time");
+    const sent = "2024-05-01T01:02:03Z";
+    const delivery = "2024-05-01T04:05:06Z";
+    for (const [details, value, kind, label] of [
+      [{ delivery_time: delivery }, delivery, "received", "배달 시각"],
+      [
+        { timestamp: delivery, timestamp_kind: "mailbox-item-created" },
+        delivery,
+        "mailbox-item-created",
+        "사서함 항목 생성",
+      ],
+      [{ timestamp: sent, timestamp_kind: "sent", delivery_time: delivery }, sent, "sent", "보낸 시각"],
+    ] as const) {
+      const hit = readColumn(details, time);
+      expect(hit?.value).toBe(value);
+      expect(cellTsKind(time, details, hit?.from ?? "")).toBe(kind);
+      expect(column("시각").tooltip?.(mail(details))).toContain(label);
+    }
   });
 
   it("says which time it shows and converts no time without a zone", () => {

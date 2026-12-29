@@ -6,9 +6,9 @@ import re
 import subprocess
 from collections.abc import Callable
 
-PARSER_VERSION = "email-pst-normalizer-v5"
-NATIVE_PARSER_VERSION = "email-pst-native-v8"
-MSG_PARSER_VERSION = "email-msg-native-v5"
+PARSER_VERSION = "email-pst-normalizer-v6"
+NATIVE_PARSER_VERSION = "email-pst-native-v9"
+MSG_PARSER_VERSION = "email-msg-native-v6"
 ICS_PARSER_VERSION = "ics-vevent-v2"
 PROVIDER_NAME = "email-artifacts"
 ICS_MAX_BYTES = 32 * 1024 * 1024
@@ -157,7 +157,9 @@ CommandRunner = Callable[..., subprocess.CompletedProcess[str]]
 TOOL_TIME_FORMATS = (
     "%b %d, %Y %H:%M:%S.%f",
     "%b %d, %Y %H:%M:%S",
-    "%Y-%m-%d %H:%M:%S.%f",
-    "%Y-%m-%d %H:%M:%S",
-    "%Y-%m-%dT%H:%M:%S",
+) + tuple(
+    f"%Y-%m-%d{separator}%H:%M:%S{fraction}{zone}"
+    for separator in (" ", "T")
+    for fraction in ("", ".%f")
+    for zone in ("", "%z")
 )

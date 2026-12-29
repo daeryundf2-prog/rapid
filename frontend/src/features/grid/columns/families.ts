@@ -48,7 +48,7 @@ import {
   TIME_MIN_WIDTH,
 } from "./common";
 import { fileTimeKey, isCopyTime, isCopyTimeField, recordsFileTimes, withFileTime } from "./fileTimes";
-import { folderName, MAIL_TIME_HINT, mailTimeMeaning, mailTimeZone, peopleText } from "./mail";
+import { folderName, MAIL_TIME_HINT, mailTimeKind, mailTimeMeaning, mailTimeZone, peopleText } from "./mail";
 import { shownPathCell } from "./PathCell";
 
 const TS_KIND_LABELS: Record<string, string> = {
@@ -122,6 +122,7 @@ export function cellTsKind(
   from: string,
 ): string | undefined {
   if (def.format !== "time") return undefined;
+  if (def.key === "sent_at") return mailTimeKind(details, from);
   if (from === "timestamp" || def.key === "timestamp") {
     const own = rowTimestampKind(details);
     if (own) return own;
@@ -168,6 +169,9 @@ export function readColumn(
   details: Record<string, unknown>,
   def: Pick<CatalogColumn, "key" | "aliases">,
 ): { value: unknown; from: string } | null {
+  if (def.key === "sent_at" && def.aliases?.includes("timestamp") && present(details.timestamp)) {
+    return { value: details.timestamp, from: "timestamp" };
+  }
   for (const key of [def.key, ...(def.aliases ?? [])]) {
     const value = readKey(details, key);
     if (present(value)) return { value, from: key };
