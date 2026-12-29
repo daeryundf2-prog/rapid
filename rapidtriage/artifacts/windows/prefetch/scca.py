@@ -388,18 +388,21 @@ def decode_file_metrics(
         name_chars = read_u32(blob, base + name_field + 4)
         issue = ""
         end = name_offset + name_chars * 2
+        path = ""
         if not name_chars or name_offset % 2 or end > len(filename_section):
             issue = "invalid-name-range"
         else:
-            try:
-                path = filename_section[name_offset:end].decode("utf-16le")
-                if "\x00" in path:
-                    issue = "embedded-nul"
-            except UnicodeDecodeError:
+            raw = filename_section[name_offset:end]
+            path = raw.decode("utf-16le", errors="replace")
+            if "\x00" in path:
+                issue = "embedded-nul"
+            elif path.encode("utf-16le") != raw:
                 issue = "invalid-utf16"
         if issue:
             errors.append({"index": index, "source_offset": filename_offset + name_offset, "name_units": name_chars, "issue": issue})
-            continue
+            # WHY: evidence: NTFS allows a lone surrogate in a name, so that file was still loaded; U+FFFD marks the unit.
+            if issue != "invalid-utf16":
+                continue
         entry: dict[str, object] = {
             "index": index,
             "path": path,

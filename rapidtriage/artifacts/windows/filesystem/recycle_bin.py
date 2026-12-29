@@ -587,12 +587,15 @@ def parse_recycle_bin_i_file(path: Path) -> dict[str, object]:
         if len(blob) < 28 + name_len * 2:
             return {**header, "metadata_issue": f"v2-path-truncated-{len(blob) - 28}-of-{name_len * 2}-bytes"}
         raw = blob[28 : 28 + name_len * 2]
-    try:
-        original_path, _, tail = raw.decode("utf-16le").partition("\x00")
-    except UnicodeDecodeError:
-        return {**header, "metadata_issue": "invalid-path-utf16", "original_path_raw_hex": raw.hex()}
+    text = raw.decode("utf-16le", errors="replace")
+    original_path, _, tail = text.partition("\x00")
+    issue = "" if raw.startswith(original_path.encode("utf-16le")) else "invalid-path-utf16"
     if version == 2 and tail.strip("\x00"):
-        return {**header, "metadata_issue": "embedded-path-nul", "original_path_raw_hex": raw.hex()}
+        issue = "embedded-path-nul"
+        original_path = text.rstrip("\x00").replace("\x00", "\ufffd")
+    if issue:
+        # WHY: evidence: the readable part still names the deleted file; U+FFFD marks what is lost and keeps it from being another name.
+        return {**header, "original_path": original_path, "metadata_issue": issue, "original_path_raw_hex": raw.hex()}
     if not original_path.strip():
         return {**header, "metadata_issue": "original-path-empty"}
     if deleted_filetime and not header["deleted_at"]:

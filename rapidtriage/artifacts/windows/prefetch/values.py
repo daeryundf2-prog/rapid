@@ -39,6 +39,9 @@ def prefetch_executable_entry(name: str, paths: Sequence[object]) -> str:
     if not wanted:
         return ""
     full = prefetch_header_full(name)
+    if full:
+        # WHY: format: the 29 units can end inside a surrogate pair, whose first half decodes to U+FFFD.
+        wanted = wanted.removesuffix("\ufffd")
     prefixed: list[str] = []
     for value in paths:
         text = str(value or "")

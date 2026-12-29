@@ -296,7 +296,17 @@ class SourceIdentityTests(unittest.TestCase):
             row = self.recycle(data)
             self.assertEqual(row["metadata_status"], "partial")
             self.assertEqual(row["original_path_raw_hex"], data.hex())
-            self.assertFalse(row["original_path"])
+            self.assertEqual(row["original_path"], "C:\\a\ufffdb.txt")
+
+    def test_bytes_behind_a_fixed_path(self):
+        path = "C:\\a.txt\0".encode("utf-16le")
+        folder = self.root / "$Recycle.Bin/S-1-5-21-1-2-3-1001"
+        folder.mkdir(parents=True)
+        (folder / "$I000009.txt").write_bytes(
+            struct.pack("<QQQ", 1, 4, 133485408000000001) + path + b"\x00\xd8" * ((520 - len(path)) // 2)
+        )
+        (row,) = [r.details for r in collect_recycle_bin_artifacts(self.root)]
+        self.assertEqual((row["original_path"], row["metadata_status"]), (r"C:\a.txt", "parsed"))
 
     def test_broken_deletion_time(self):
         row = self.recycle("C:\\a.txt\0".encode("utf-16le"), 2**64 - 1)
@@ -317,6 +327,20 @@ class SourceIdentityTests(unittest.TestCase):
         row = self.prefetch(name, [path, r"C:\other.dll"])
         self.assertTrue(row["header_executable_name_may_be_truncated"])
         self.assertEqual(row["executable_reference_path"], path)
+
+    def test_prefetch_header_ends_inside_a_pair(self):
+        path = "C:\\Lab\\" + "A" * 28 + "💻.EXE"
+        row = self.prefetch(path[7:], [path, r"C:\other.dll"])
+        self.assertEqual(row["executable_reference_path"], path)
+
+    def test_prefetch_lone_surrogate(self):
+        paths = ["C:\\Lab\\a_.dll", r"C:\Lab\b.dll"]
+        folder = self.root / "Windows/Prefetch"
+        folder.mkdir(parents=True)
+        blob = build_scca(executable="TOOL.EXE", paths=paths, run_times=[], run_count_c8=2)
+        (folder / "TOOL.EXE-6D6290C5.pf").write_bytes(blob.replace(b"a\0_\0", b"a\0\x3d\xd8"))
+        row = next(r.details for r in WindowsPrefetchProvider().collect(self.root) if r.artifact_type == "prefetch-file")
+        self.assertEqual(row["referenced_paths"], ["C:\\Lab\\a\ufffd.dll", paths[1]])
 
     def test_prefetch_boundary(self):
         paths = [r"C:\LAB\a.dll", r"C:\LAB\b.dll"]
