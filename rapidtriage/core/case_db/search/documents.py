@@ -74,7 +74,7 @@ def index_spellings(term: str) -> list[str]:
     """``term`` as typed, then the other spellings of the same letters: SQLite's tokenizers fold case one character
     at a time, so "strasse" does not find "Straße" by itself."""
     folded = normalize_search_term(term.strip())
-    # WHY: the document indexes match both cases of a letter, so one of them is enough.
+    # WHY: the SQLite document indexes match both cases of a letter, so one of them is enough.
     expansions = [
         (fold, tuple({letter.lower(): letter for letter in reversed(letters)}.values()))
         for fold, letters in _expanding_letters().items() if fold in folded
@@ -146,7 +146,7 @@ def _document_substring_matches(
         needle = normalize_search_term(term.strip())
         if not needle:
             continue
-        # WHY: the index found every document that spells a longer term letter by letter; only one that holds a letter
+        # WHY: the SQLite index found every document that spells a longer term letter by letter; only one that holds a letter
         # folding to several can still match, and looking for that letter is far cheaper than folding every body.
         letters = [letter for fold, found in _expanding_letters().items() if fold in needle for letter in found] if len(needle) >= 3 else []
         holds_letter = f"({' OR '.join('instr(body, ?) > 0 OR instr(title, ?) > 0' for _ in letters)}) AND " if letters else ""

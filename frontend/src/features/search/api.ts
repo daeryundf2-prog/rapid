@@ -109,7 +109,7 @@ export interface SearchIndexPage {
   readonly confirmedTotal: number | null;
   readonly elapsedMs: number;
   readonly truncated: boolean;
-  /** The index cannot settle the time condition of every row: the end of the listing is no exact count. */
+  /** WHY: indexed timestamps cannot settle the time condition of every row; the end of the listing is no exact count. */
   readonly timesUncertain: boolean;
   /** Server notes on the query and the index (short terms scan, a stale index, cut rows). */
   readonly warnings: readonly string[];

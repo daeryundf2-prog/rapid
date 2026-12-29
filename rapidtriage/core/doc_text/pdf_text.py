@@ -112,7 +112,7 @@ def _pdf_content_tokens(contents: Iterable[bytes | None]) -> Iterator[bytes]:
                 yield match.group(0)
             position = _after_last_operator(content)
             if position:
-                yield b"n"  # the drawing's own operators consumed the operands before them
+                yield b"n"  # WHY: PDF operators of the drawing consumed the operands before them.
         while match := _PDF_TOKEN_RE.search(content, position):
             token = match.group(0)
             position = match.end()

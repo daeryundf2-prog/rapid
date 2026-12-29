@@ -379,7 +379,7 @@ class Compiler:
             self.ctx.time_range = (low, high)
         clauses = ["d.ts IS NOT NULL"]
         params: list[object] = []
-        # WHY: a record in a millisecond the bound splits can lie on either side: a search keeps it, and so does its exclusion.
+        # WHY: an evidence record in a millisecond the bound splits can lie on either side: a search keeps it, and so does its exclusion.
         if low is not None:
             clauses.append("d.ts >= ?")
             params.append(low + (negated and low_split))

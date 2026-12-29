@@ -201,7 +201,7 @@ def ai_export_node_rows(
     if isinstance(message, Mapping):
         message_context = ai_export_context_for(message, context)
         if message_context["timestamp"] is None and not _is_container(value):
-            # WHY: line-based exports record the time of a message on the object that wraps it.
+            # WHY: line-based export formats record the timestamp of a message on the object that wraps it.
             message_context["timestamp"] = context.get("timestamp")
         messages.insert(0, (message, message_context, join_json_pointer(json_pointer, "message")))
     for node, node_context, pointer in messages:
@@ -238,7 +238,7 @@ def ai_export_children(value: Mapping[str, object], json_pointer: str) -> Iterat
     has_role = bool(normalize_ai_export_role(value))
     for key, child in value.items():
         if isinstance(child, Mapping) and (key == "message" or (has_role and key in MESSAGE_TEXT_KEYS)) and normalize_ai_export_role(child):
-            continue  # WHY: the row of this object already holds the text of the nested message.
+            continue  # WHY: the evidence row of this object already holds the text of the nested message.
         if key not in CONVERSATION_CHILD_KEYS and isinstance(child, (Mapping, list)):
             yield join_json_pointer(json_pointer, key), child
 
@@ -262,7 +262,7 @@ def ai_export_context_for(value: Mapping[str, object], context: Mapping[str, obj
             updated["conversation_id"] = str(value[key])
             break
     titles = ("conversation_title", "conversationTitle", "thread_title", "threadTitle")
-    # WHY: the name of a message is its author; an object around the conversation can hold the title.
+    # WHY: export schemas name the author of a message in "name"; an object around the conversation can hold the title.
     if container or ("message" not in value and not normalize_ai_export_role(value)):
         titles = ("title", "name", *titles)
     for key in titles:
@@ -319,7 +319,7 @@ def ai_export_prompt_answer_rows(
     context: Mapping[str, object],
     source_json_pointer: str,
 ) -> list[dict[str, object]]:
-    # WHY: token usage objects hold numbers under the same names, and input/output/query name any program's fields.
+    # WHY: export formats count tokens under the same names, and input/output/query name any program's fields.
     value = {
         key: item for key, item in value.items()
         if not isinstance(item, (int, float))

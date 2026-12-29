@@ -30,6 +30,6 @@ class EvidenceTests(unittest.TestCase):
         connection.execute("CREATE TABLE indexed_document (id INTEGER PRIMARY KEY, case_id, citation_id, field_name, title, body)")
         for body in ("ßd", "ẞD", "Ssd", "없음"):
             connection.execute("INSERT INTO indexed_document (case_id, citation_id, field_name, title, body) VALUES ('A', '', 'txt', '', ?)", (body,))
-        # The index finds a term of three letters as typed; the scan adds the letters that fold to several.
+        # WHY: the SQLite index finds a term of three letters as typed; the scan adds the letters that fold to several.
         found = _document_substring_matches(connection, "A", ["ssd"], ["ssd"], 0)
         self.assertEqual([row["preview"] for row in found], ["ßd", "ẞD"])
