@@ -432,7 +432,8 @@ def _is_file_stat(fields: Mapping[str, object], name: str, value: object, eviden
     if name in _FILE_STAT_FIELDS:
         return True
     if name == "timestamp":
-        return timestamp_is_of_file(fields)
+        # WHY: format: web storage keeps no time of an entry; its rows state that this is the time of the store file.
+        return timestamp_is_of_file(fields) or fields.get("timestamp_kind") == "source-file-modified"
     if name != "modified_at" or fields.get(name) != value or "source_file_mtime" in fields:
         return False
     if fields.get("source_format") == "recycle-bin-i-file":

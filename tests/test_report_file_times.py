@@ -40,6 +40,7 @@ RECORDS = {
         "details": {"source_format": "recycle-bin-i-file", "metadata_status": "unreadable", "deleted_at": "", "modified_at": COPIED},
     },
     "log file": {"artifact_type": "windows-bits-job-store", "path": "/e/a", "details": {"modified_at": COPIED, "timestamp": COPIED}},
+    "web storage": {"artifact_type": "browser-web-storage-entry", "path": "/e/a", "details": {"timestamp": COPIED, "timestamp_kind": "source-file-modified"}},
 }
 
 
