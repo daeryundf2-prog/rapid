@@ -113,6 +113,18 @@ describe("column filter predicates (plan analysis-workbench-p1 U-P1-4)", () => {
     ).toHaveLength(1);
   });
 
+  it.each([
+    ["America/New_York", "2025-11-02", "01:59", ["05:59", "06:15", "06:59"]],
+    ["Europe/Berlin", "2025-10-26", "02:30", ["00:30", "01:15", "01:30"]],
+  ] as const)("matches just the repeated minute in %s", (zone, day, minute, times) => {
+    const rows = times.map((at, i) => row(i, 1, `${day}T${at}:10Z`, "/file"));
+    const bound = `${day} ${minute}`;
+    const filter = { col: "timestamp", op: ":" as const, value: `${bound}..${bound}` };
+    expect(applyColumnFilters(rows, [filter], resolve, zone)).toEqual([rows[0], rows[2]]);
+    const mixed = { ...filter, value: `${day}T${times[1]}Z..${bound}` };
+    expect(applyColumnFilters(rows, [mixed], resolve, zone)).toEqual([rows[1], rows[2]]);
+  });
+
   it("a malformed bound never hides rows (the input marks it invalid instead)", () => {
     expect(matchesColumnFilter(sizeCol, rows[0] as GridRow, { col: "size", op: ">", value: "abc" })).toBe(
       true,

@@ -3602,6 +3602,7 @@
 - Matched documents retain extraction status and unindexed attachment warnings without changing result citations or previews.
 - Extension filters match canonically equivalent Unicode names while leaving original file paths untouched.
 - Case intake rejects duplicate folders and never reuses another draft’s evidence citation on conflict.
+- Column filters include both occurrences of a repeated local minute and exclude intervening clock readings.
 
 ### Added
 

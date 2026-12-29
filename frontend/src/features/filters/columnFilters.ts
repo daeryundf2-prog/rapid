@@ -19,7 +19,6 @@ import {
   type TimezoneChoice,
   tzOffsetMinutes,
   wallClockOf,
-  wallClockToMs,
 } from "../../utils/time";
 import { displayText } from "../grid/gridUtils";
 import type { ColumnSpec } from "../grid/types";
@@ -40,6 +39,8 @@ export interface TimeBounds {
   from: number | null;
   to: number | null;
   valid: boolean;
+  localFrom: boolean;
+  localTo: boolean;
 }
 
 function boundTexts(value: string): [string, string] {
@@ -47,51 +48,16 @@ function boundTexts(value: string): [string, string] {
   return [from.trim(), to.trim()];
 }
 
-/** WHY: a bound without a UTC offset is a clock in `tz`, the zone the column header names; `to` covers the whole day, minute or second it writes. */
-export function timeBounds(value: string, tz: TimezoneChoice = "utc"): TimeBounds {
-  const bound = (text: string, covered: number): number | null => {
-    if (!text) return null;
-    const read = parseInstant(text)?.getTime() ?? Number.NaN;
-    if (Number.isNaN(read)) return read;
-    if (tz === "utc" || !NAIVE.test(text)) return read + covered - 1;
-    const digits = new Date(read + covered);
-    const ms = wallClockToMs(
-      tz,
-      digits.getUTCFullYear(),
-      digits.getUTCMonth() + 1,
-      digits.getUTCDate(),
-      digits.getUTCHours(),
-      digits.getUTCMinutes(),
-      digits.getUTCSeconds(),
-    );
-    // WHY: a clock a daylight-saving change skips names no evidence instant; the UTC offset in force there places it.
-    const start = ms ?? Math.floor(digits.getTime() / 1000) * 1000 - tzOffsetMinutes(tz, digits) * 60_000;
-    return start + digits.getUTCMilliseconds() - 1;
-  };
-  const [rawFrom, rawTo] = boundTexts(value);
-  const from = bound(rawFrom, 1);
-  const to = bound(rawTo, boundUnitMs(rawTo));
-  const valid = !Number.isNaN(from ?? 0) && !Number.isNaN(to ?? 0) && (from !== null || to !== null);
-  return { from: valid ? from : null, to: valid ? to : null, valid };
+/** WHY: Timestamp bounds without offsets compare calendar digits, including both occurrences of a repeated minute. */
+export function timeBounds(value: string): TimeBounds {
+  const [start, end] = boundTexts(value);
+  const from = start ? (parseInstant(start)?.getTime() ?? Number.NaN) : null;
+  const to = end ? (parseInstant(end)?.getTime() ?? Number.NaN) + boundUnitMs(end) - 1 : null;
+  const valid = !Number.isNaN(from) && !Number.isNaN(to) && (from !== null || to !== null);
+  return { from, to, valid, localFrom: NAIVE.test(start), localTo: NAIVE.test(end) };
 }
 
-const boundsOf = new WeakMap<ColumnFilter, Map<TimezoneChoice, TimeBounds>>();
-
-function zonedBounds(filter: ColumnFilter, tz: TimezoneChoice): TimeBounds {
-  const known = boundsOf.get(filter) ?? new Map<TimezoneChoice, TimeBounds>();
-  boundsOf.set(filter, known);
-  let bounds = known.get(tz);
-  if (!bounds) {
-    bounds = timeBounds(filter.value, tz);
-    known.set(tz, bounds);
-  }
-  return bounds;
-}
-
-/** WHY: a wall clock of undetermined zone, or a recorded day, is shown as written, so its digits meet the digits of a bound; a bound that names a UTC offset is an instant and decides nothing about them. */
-function digitsMeet(filter: ColumnFilter): boolean {
-  return boundTexts(filter.value).every((text) => !text || NAIVE.test(text));
-}
+const boundsOf = new WeakMap<ColumnFilter, TimeBounds>();
 
 export function isValidBound(kind: ColumnFilterKind, op: ColumnFilter["op"], value: string): boolean {
   const v = value.trim();
@@ -125,14 +91,22 @@ export function matchesColumnFilter(
   if (kind === "time" && filter.op === ":" && filter.value.includes("..")) {
     const raw = spec.value(row);
     const written = dateOnlyOf(raw) !== null || wallClockOf(raw, spec.sourceZone?.(row)) !== null;
-    const bounds = zonedBounds(filter, written ? "utc" : tz);
+    let bounds = boundsOf.get(filter);
+    if (!bounds) {
+      bounds = timeBounds(filter.value);
+      boundsOf.set(filter, bounds);
+    }
     if (!bounds.valid) return true;
-    if (written && !digitsMeet(filter)) return false;
-    const at = parseInstant(typeof raw === "number" || typeof raw === "string" ? raw : null)?.getTime();
-    if (at === undefined) return false;
-    if (bounds.from !== null && at < bounds.from) return false;
-    if (bounds.to !== null && at > bounds.to) return false;
-    return true;
+    const { from, to, localFrom, localTo } = bounds;
+    if (written && ((from !== null && !localFrom) || (to !== null && !localTo))) return false;
+    const date = parseInstant(typeof raw === "number" || typeof raw === "string" ? raw : null);
+    if (!date) return false;
+    const at = date.getTime();
+    const clock =
+      written || tz === "utc" || !(localFrom || localTo) ? at : at + tzOffsetMinutes(tz, date) * 60_000;
+    return (
+      (from === null || (localFrom ? clock : at) >= from) && (to === null || (localTo ? clock : at) <= to)
+    );
   }
   const needle = filter.value.toLowerCase();
   if (!needle) return true;
