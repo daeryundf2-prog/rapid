@@ -135,11 +135,11 @@ def build_registry_record(
         suffix = activity["matched_pattern"]
         root = key.replace("/", "\\").rstrip("\\").casefold().endswith(suffix)
         commands = {name: raw for name, raw in values.items() if run_command_value(suffix, root, name)}
-        if commands:
+        if commands or not (values or deleted):
             artifact_type = "registry-run-key"
             persistence_values = registry_persistence_values(commands, ansi=ansi)
     usb_device = registry_usb_device(key, values) if artifact_type == "registry-usb" else {}
-    risk_flags = registry_risk_flags(key, values, run_key=bool(persistence_values))
+    risk_flags = registry_risk_flags(key, values, run_key=artifact_type == "registry-run-key")
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type=artifact_type,
@@ -170,7 +170,7 @@ def build_registry_record(
             "value_names": sorted(values),
             "values": dict(sorted(values.items())),
             "persistence_values": persistence_values,
-            **({"run_metadata_only": True} if run and not persistence_values else {}),
+            **({"run_metadata_only": True} if run and artifact_type != "registry-run-key" else {}),
             **({"deleted_value_names": deleted} if deleted else {}),
             **({"key_deletion": True} if key.startswith("-") else {}),
             "usb_device": usb_device,
