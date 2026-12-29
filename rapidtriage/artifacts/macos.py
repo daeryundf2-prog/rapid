@@ -890,7 +890,7 @@ def parse_launch_agent_plist(data: bytes) -> tuple[dict[str, object], str]:
 
 def list_strings(value: object) -> list[str]:
     if isinstance(value, list):
-        return [text for item in value if item and (text := plist_text(item))]
+        return [text for item in value if (text := plist_text(item)) or isinstance(item, str)]
     return [text] if (text := plist_text(value)) else []
 
 

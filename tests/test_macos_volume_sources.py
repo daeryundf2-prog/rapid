@@ -45,3 +45,13 @@ class CollectionTests(unittest.TestCase):
         self.put("System/Library/test", "")
         (row,) = self.collect()
         self.assertEqual(row["owner"], "system")
+
+    def test_empty_argument(self):
+        args = ["/bin/echo", "", "test"]
+        self.put(
+            "Users/u/Library/LaunchAgents/a.plist",
+            plistlib.dumps(dict(Label="demo", ProgramArguments=args)),
+        )
+        self.assertEqual(
+            [r["program_arguments"] for r in self.collect() if "owner" in r], [args]
+        )

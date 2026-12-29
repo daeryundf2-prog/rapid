@@ -3606,6 +3606,7 @@
 - Keep directory audit actions, activity times and initiator addresses.
 - Carry the declared CRON_TZ through each crontab until it changes.
 - Read dependency actions and numeric RPM names and preserve unversioned removal names.
+- Preserve empty launchd arguments in their original positions.
 
 ### Added
 
