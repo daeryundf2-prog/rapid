@@ -252,7 +252,7 @@ class _CaseReport:
             return ["보고서에 넣기로 표시한 항목이 없습니다.", "", *skipped_items(self.manifest)]
         count = mapping(self.case.get("summary")).get("bookmark_count")
         chosen = f"북마크하거나 판정을 남긴 {count:,}건 가운데 " if isinstance(count, int) and count > len(self.items) else ""
-        intro = f"{chosen or '보고서에 넣기로 한 항목은 '}{len(self.items):,}건{'을 보고서에 담았습니다' if chosen else '입니다'}. 시각은 한국 표준시(KST)로 적고 UTC를 함께 적었습니다."
+        intro = f"{chosen or '보고서에 넣기로 한 항목은 '}{len(self.items):,}건{'을 보고서에 담았습니다' if chosen else '입니다'}. 시간대가 확인된 시각은 한국 표준시(KST)와 UTC로, 나머지는 기록 그대로 적었습니다."
         detail = {"executive-summary": "brief", "technical-appendix": "technical"}.get(self.template, "full")
         blocks, pictures = item_blocks(self.items, number, detail=detail)
         self.pictures += pictures

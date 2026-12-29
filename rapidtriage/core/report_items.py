@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .case import TIMESTAMP_KEYS, source_row_time, source_row_zone
+from .docs.archive_members import ZIP_ENTRY_TIME_ORIGIN
 from .evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay, EvidencePath
 from .evidence_zone import field_time_zone
 from .file_times import timestamp_is_of_file
@@ -387,7 +388,8 @@ def _fill_file(item: ReportItem, row: Mapping[str, object], evidence: Mapping[st
 def _fill_file_time(item: ReportItem, row: Mapping[str, object], evidence: Mapping[str, object]) -> None:
     if evidence.get("item_path"):
         # WHY: the fresh stat belongs to the ZIP or mailbox; only the cited row dates the member.
-        item.time_label, item.time, item.time_zone = "기록 시각", source_row_time(row), source_row_zone(row)
+        item.time_label = "ZIP 내부 파일 수정 시각" if row.get("modified_at_origin") == ZIP_ENTRY_TIME_ORIGIN else "기록 시각"
+        item.time, item.time_zone = source_row_time(row), source_row_zone(row)
         return
     original = evidence.get("original_modified_at") or row.get("fs_modified_at")
     if original:

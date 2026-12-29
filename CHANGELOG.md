@@ -8,6 +8,7 @@
 - Reports keep copied and blind-copied recipients separate and show the count when attachment names are missing.
 - Encrypted documents and possible text omissions no longer count as file access failures.
 - Reports identify which unread paths were recorded before the list was cut off.
+- ZIP member times are labelled as local modification times and only converted times carry KST.
 
 ## 0.2.2
 

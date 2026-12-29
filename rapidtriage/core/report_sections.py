@@ -53,7 +53,7 @@ from .report_text import (
     step_label,
     yes_no,
 )
-from .report_times import UNKNOWN_TIME, korean_date, short_time, time_cell
+from .report_times import UNKNOWN_TIME, instant, korean_date, short_time, time_cell
 from .submission import SKIP_REASON_LABELS
 from .unread_partitions import chosen_by_examiner, recorded_unread_partitions
 
@@ -98,13 +98,14 @@ def bullets(lines: Iterable[str]) -> list[str]:
 
 def summary_table(items: Sequence[ReportItem], number: str) -> list[str]:
     tagged = any(item.tags for item in items)
-    header = ["번호", "내용", "종류", "시각(한국 표준시)", "판정", *(["태그"] if tagged else [])]
+    mixed = any(item.time and instant(item.time, item.time_zone) is None for item in items)
+    header = ["번호", "내용", "종류", "시각" if mixed else "시각(한국 표준시)", "판정", *(["태그"] if tagged else [])]
     body = [
         [
             f"{number}.{index}",
             markdown_text(item.title) + (" (삭제됨)" if item.deleted else ""),
             item.kind,
-            markdown_text(short_time(item.time, item.time_zone)) + (" (사본)" if item.copy_time else ""),
+            markdown_text(short_time(item.time, item.time_zone, with_zone=mixed)) + (" (사본)" if item.copy_time else ""),
             markdown_text(item.status),
             *([markdown_text(", ".join(item.tags)) or "-"] if tagged else []),
         ]

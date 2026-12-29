@@ -164,3 +164,18 @@ def test_record_time_can_coincide_with_copy_time(tmp_path: Path, kind: str, deta
     facts = _facts(_report(tmp_path, row, modified_at_subject="acquisition-copy"))
     assert any(label in key and value.startswith("2026-12-28 04:20:13") for key, value in facts.items())
     assert "분석한 사본의 수정 시각" not in facts
+
+
+def test_zip_member_clocks_keep_their_local_time_in_a_mixed_list() -> None:
+    from rapidtriage.core.report_items import ReportItem, _fill_file_time
+    from rapidtriage.core.report_sections import summary_table
+
+    member = ReportItem(citation="", title="회의", place="")
+    row = {"modified_at": ORIGINAL, "modified_at_origin": "zip-entry-local-time"}
+    _fill_file_time(member, row, {"item_path": "a.zip::회의.txt", "modified_at": COPIED})
+    assert member.time_label == "ZIP 내부 파일 수정 시각"
+    known = ReportItem(citation="", title="자료", place="", time=COPIED)
+    table = "\n".join(summary_table([member, known], "2"))
+    assert "시각(한국 표준시)" not in table
+    assert "2026-11-20 07:07:06 (시간대 미확정)" in table
+    assert "2026-12-28 04:20:13 KST" in table
