@@ -3607,6 +3607,7 @@
 - EWF acquisition errors and container hashes stop at the terminal segment and flag trailing files.
 - A lone EWF part that expects a continuation no longer counts as a full preflight hash.
 - VSS store fields respect both the declared information size and the block boundary.
+- VSS headers from the same volume retain different catalog locations.
 
 ### Added
 

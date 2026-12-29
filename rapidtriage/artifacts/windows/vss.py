@@ -157,7 +157,7 @@ def _is_boot_file(path: Path) -> bool:
 def _volume_key(header: dict[str, object]) -> str:
     """Identity of the volume a VSS volume header describes (empty when it was not decoded)."""
     identifier = str(header.get("vss_volume_identifier") or "")
-    return f"volume:{identifier}" if identifier else ""
+    return f"volume:{identifier}:{header.get('vss_catalog_offset')}" if identifier else ""
 
 
 def _header_only_rows(boot_files: list[Path], seen: set[str], provider: str) -> Iterable[ArtifactRecord]:

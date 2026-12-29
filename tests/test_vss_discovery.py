@@ -458,6 +458,15 @@ class BootOnlyVolumeTests(unittest.TestCase):
         self.assertEqual(details["catalog_parse_status"], "vss-enabled-no-catalog")
         self.assertNotIn("vss-catalog-not-collected", details["risk_flags"])
 
+    def test_same_volume_with_different_catalog_locations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for folder, offset in (("A", 0), ("B", 65536)):
+                root = Path(tmp) / folder
+                root.mkdir()
+                (root / "$Boot").write_bytes(fx.boot_file_with_vss_header(catalog_offset=offset))
+            rows = by_type(rows_of(Path(tmp)), CATALOG_TYPE)
+            self.assertEqual([row.details["vss_catalog_offset"] for row in rows], [0, 65536])
+
     def test_boot_without_a_vss_volume_header_writes_no_row(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "fs"
