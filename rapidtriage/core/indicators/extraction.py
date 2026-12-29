@@ -219,7 +219,13 @@ def collect_indicators_from_text(
     field_key = pointer_field_key(pointer)
     if ":" in text and has_ip_context_key(field_key):
         try:
-            address = ipaddress.IPv6Address(text.strip().removeprefix("[").removesuffix("]"))
+            literal = text.strip()
+            if literal.startswith("["):
+                bracketed = re.fullmatch(r"\[([^\]]+)\](?::([0-9]{1,5}))?", literal)
+                if not bracketed or (bracketed[2] and int(bracketed[2]) > 65535):
+                    raise ValueError
+                literal = bracketed[1]
+            address = ipaddress.IPv6Address(literal)
         except ValueError:
             pass
         else:

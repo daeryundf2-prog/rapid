@@ -378,6 +378,19 @@ def test_feed_url_case(tmp_path, stream):
 
 
 @pytest.mark.parametrize(
+    ("key", "address"),
+    [
+        ("ipv6", "2001:db8::a"),
+        ("remote_address", "[2001:db8::a]:443"),
+        ("client_ip", "[2001:db8::a]:443"),
+    ],
+)
+def test_address_field(tmp_path, key, address):
+    rows = indicators(tmp_path, [{"details": {key: address}}])["indicators"]
+    assert [(row["type"], row["value"]) for row in rows] == [("ip", "2001:db8::a")]
+
+
+@pytest.mark.parametrize(
     ("details", "condition", "match"),
     [
         (
