@@ -19,7 +19,7 @@ from ._shared import hashed_source_or_refusal
 from .nskeyedarchiver import ArchiveError, cocoa_time, decode_archive
 
 ARTIFACT_TYPE = "macos-login-item"
-PARSER_VERSION = "macos-login-items-v1"
+PARSER_VERSION = "macos-login-items-v2"
 SYSTEM_STORE = ("private", "var", "db", "com.apple.backgroundtaskmanagement")
 USER_AGENT_STORE = ("Library", "Application Support", "com.apple.backgroundtaskmanagementagent", "backgrounditems.btm")
 USER_LOGIN_ITEMS = ("Library", "Preferences", "com.apple.loginitems.plist")
@@ -51,9 +51,9 @@ def bit_names(value: object, names: Mapping[int, str]) -> list[str]:
     return [name for bit, name in names.items() if value & bit] + ([f"unknown:0x{rest:x}"] if rest else [])
 
 
-def collect_user_login_items(home: Path, provider: str) -> Iterator[ArtifactRecord]:
-    yield from _file_records(home.joinpath(*USER_AGENT_STORE), provider, home.name, "backgrounditems", _agent_items)
-    yield from _file_records(home.joinpath(*USER_LOGIN_ITEMS), provider, home.name, "loginitems-plist", _session_items)
+def collect_user_login_items(home: Path, provider: str, *, user: str) -> Iterator[ArtifactRecord]:
+    yield from _file_records(home.joinpath(*USER_AGENT_STORE), provider, user, "backgrounditems", _agent_items)
+    yield from _file_records(home.joinpath(*USER_LOGIN_ITEMS), provider, user, "loginitems-plist", _session_items)
 
 
 def collect_background_items(root: Path, provider: str) -> Iterator[ArtifactRecord]:

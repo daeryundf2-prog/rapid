@@ -22,6 +22,20 @@ class MacVolumeTests(TemporaryRoot):
         self.assertEqual(row["fsevents_status"], "parsed")
         self.assertEqual(row["fsevents_records"][0]["event_id"], 12)
 
+    def test_login_items_beside_system_files(self):
+        self.write("private/etc/hosts", "")
+        self.write(
+            "Library/Preferences/com.apple.loginitems.plist",
+            plistlib.dumps({"SessionItems": {"CustomListItems": [{"Name": "Calendar"}]}}),
+        )
+        profile, item = self.collect()
+        self.assertEqual((profile["user_name"], item["user"], item["item_name"]), ("", "", "Calendar"))
+
+    def test_mixed_background_store_is_examined(self):
+        self.write("Library/Extensions/.keep", "")
+        self.write("Library/Application Support/com.apple.backgroundtaskmanagementagent/backgrounditems.btm", b"broken")
+        self.assertIn("login-items-unreadable", [row.get("reason") for row in self.collect()])
+
     def test_launch_agent_owner(self):
         self.write(
             "Library/LaunchAgents/a.plist",

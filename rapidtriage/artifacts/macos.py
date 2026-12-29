@@ -36,7 +36,12 @@ from .macos_history import (
     collect_shell_histories,
     root_home,
 )
-from .macos_login_items import collect_background_items, collect_user_login_items
+from .macos_login_items import (
+    USER_AGENT_STORE,
+    USER_LOGIN_ITEMS,
+    collect_background_items,
+    collect_user_login_items,
+)
 from .windows.browser import (
     build_browser_artifacts,
     build_browser_storage_only_artifacts,
@@ -52,7 +57,7 @@ from .windows.browser.row_records import (
 )
 from .windows.common import open_sqlite_snapshot
 
-PARSER_VERSION = "macos-system-v7"
+PARSER_VERSION = "macos-system-v8"
 NATIVE_SCAN_LIMIT = 8 * 1024 * 1024
 MACOS_EPOCH = dt.datetime(2001, 1, 1, tzinfo=dt.timezone.utc)
 # WHY: evidence completeness: only the Shared folder is no home; a kept Guest home shows what the guest account did.
@@ -80,6 +85,8 @@ SYSTEM_FOLDERS = (
     ("Library", "Preferences", "SystemConfiguration"),
 )
 HOME_FILES = (
+    USER_AGENT_STORE,
+    USER_LOGIN_ITEMS,
     SAFARI_HISTORY,
     QUARANTINE_DB,
     FIREFOX_PROFILE_ROOT,
@@ -232,7 +239,8 @@ def macos_home_candidates(root: Path, *, extracted_home: bool = True) -> list[Pa
 
 def collect_macos_home(user_root: Path, *, shared_library: bool = False) -> Iterable[ArtifactRecord]:
     """Rows of one home; ``shared_library`` when its ``Library`` is that of the system too, whose rows own TCC and launchd."""
-    yield user_profile_record(user_root)
+    user = "" if shared_library else user_root.name
+    yield user_profile_record(user_root, user)
     user_tcc = user_root.joinpath(*USER_TCC_DB)
     for collector, collect in (
         ("browsers", lambda: collect_macos_browsers(user_root)),
@@ -240,7 +248,7 @@ def collect_macos_home(user_root: Path, *, shared_library: bool = False) -> Iter
         ("tcc", lambda: collect_tcc_permissions(user_tcc, owner=user_root.name, scope="user")),
         ("launch-agents", lambda: collect_launch_agents(user_root)),
         ("shell-history", lambda: collect_shell_histories(user_root, MacOsSystemArtifactsProvider.name)),
-        ("login-items", lambda: collect_user_login_items(user_root, MacOsSystemArtifactsProvider.name)),
+        ("login-items", lambda: collect_user_login_items(user_root, MacOsSystemArtifactsProvider.name, user=user)),
     ):
         if shared_library and collector in {"tcc", "launch-agents"}:
             continue
@@ -253,13 +261,13 @@ def collect_macos_home(user_root: Path, *, shared_library: bool = False) -> Iter
         )
 
 
-def user_profile_record(user_root: Path) -> ArtifactRecord:
+def user_profile_record(user_root: Path, user: str) -> ArtifactRecord:
     details = {
         "parser": "macos-user-profile",
         "parser_version": PARSER_VERSION,
         "coverage_status": "inventory",
         "reportability": "triage",
-        "user_name": user_root.name,
+        "user_name": user,
         "home_path": str(user_root.resolve()),
         "source_path": str(user_root.resolve()),
         **folder_modified(user_root).fields("modified_at"),
