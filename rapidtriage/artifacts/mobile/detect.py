@@ -13,10 +13,12 @@ from .constants import (
     CALL_KEYS,
     CHAT_APP_PROFILES,
     CHAT_KEYS,
+    CONTACT_EMAILS,
     CONTACT_FIELDS,
     CONTACT_IDENTIFIERS,
     CONTACT_MOBILE_KEYS,
     CONTACT_NAME_KEYS,
+    CONTACT_PHONES,
     FILE_KEYS,
     HEALTH_KEYS,
     LOCATION_KEYS,
@@ -28,7 +30,7 @@ from .constants import (
     SCREEN_TIME_KEYS,
     VENDOR_HINTS,
 )
-from .helpers import is_whatsapp_jid, mobile_artifact_goal
+from .helpers import is_email_address, is_phone_number, is_whatsapp_jid, mobile_artifact_goal
 
 _HINT_WORD_RE = re.compile(r"[^0-9a-z]+")
 # WHY: the section of a structured export is part of a row's provenance when it says what the row is (see loaders).
@@ -130,6 +132,11 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
         return "mobile-file"
     # WHY: format: this rule comes last, because calls, accounts and files also have columns such as Number and Mail or
     # lie below Contacts. A column Cell alone can hold the number of a radio cell.
+    if _hint_has(words, ("contact", "addressbook")) and (
+        any(is_phone_number(optional_text(row[key]).strip()) for key in keys.intersection(CONTACT_PHONES))
+        or any(is_email_address(optional_text(row[key]).strip()) for key in keys.intersection(CONTACT_EMAILS))
+    ):
+        return "mobile-contact"
     if filled.intersection(CONTACT_NAME_KEYS) and (
         any(_may_be_phone_number(row[key]) for key in filled.intersection(CONTACT_MOBILE_KEYS) - {"cell"})
         or (_hint_has(words, ("contact", "addressbook")) and filled.intersection(CONTACT_FIELDS))
