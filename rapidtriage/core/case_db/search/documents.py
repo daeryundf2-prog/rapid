@@ -61,20 +61,24 @@ MAX_INDEX_SPELLINGS = 32
 
 @functools.cache
 def _expanding_letters() -> dict[str, tuple[str, ...]]:
-    """Case folds of several characters and the letters that have them ("ss": ß), by their first character."""
-    found: dict[str, dict[str, str]] = {}
+    """Case folds of several characters and the letters that have them ("ss": ß and ẞ)."""
+    found: dict[str, list[str]] = {}
     for char in map(chr, range(sys.maxunicode + 1)):
         folded = char.casefold()
         if len(folded) > 1:
-            found.setdefault(folded, {}).setdefault(char.lower(), char)
-    return {folded: tuple(letters.values()) for folded, letters in found.items()}
+            found.setdefault(folded, []).append(char)
+    return {folded: tuple(letters) for folded, letters in found.items()}
 
 
 def index_spellings(term: str) -> list[str]:
     """``term`` as typed, then the other spellings of the same letters: SQLite's tokenizers fold case one character
     at a time, so "strasse" does not find "Straße" by itself."""
     folded = normalize_search_term(term.strip())
-    expansions = [(fold, letters) for fold, letters in _expanding_letters().items() if fold in folded]
+    # WHY: the document indexes match both cases of a letter, so one of them is enough.
+    expansions = [
+        (fold, tuple({letter.lower(): letter for letter in reversed(letters)}.values()))
+        for fold, letters in _expanding_letters().items() if fold in folded
+    ]
     forms = [folded]
     seen = {folded}
     for form in forms:
@@ -142,6 +146,10 @@ def _document_substring_matches(
         needle = normalize_search_term(term.strip())
         if not needle:
             continue
+        # WHY: the index found every document that spells a longer term letter by letter; only one that holds a letter
+        # folding to several can still match, and looking for that letter is far cheaper than folding every body.
+        letters = [letter for fold, found in _expanding_letters().items() if fold in needle for letter in found] if len(needle) >= 3 else []
+        holds_letter = f"({' OR '.join('instr(body, ?) > 0 OR instr(title, ?) > 0' for _ in letters)}) AND " if letters else ""
         rows = connection.execute(
             f"""
             SELECT id, citation_id, field_name, title,
@@ -153,11 +161,11 @@ def _document_substring_matches(
                 ORDER BY id
                 LIMIT ?
             )
-            WHERE instr(case_search_text(body), ?) > 0 OR instr(case_search_text(title), ?) > 0
+            WHERE {holds_letter}(instr(case_search_text(body), ?) > 0 OR instr(case_search_text(title), ?) > 0)
             ORDER BY id
             LIMIT ?
             """,
-            (needle, case_id, *filter_params, budget, needle, needle, limit or -1),
+            (needle, case_id, *filter_params, budget, *(letter for letter in letters for _ in range(2)), needle, needle, limit or -1),
         ).fetchall()
         for row in rows:
             target_id = str(row["id"])

@@ -16,3 +16,20 @@ class EvidenceTests(unittest.TestCase):
 
         self.assertTrue(_needs_scan(index_spellings("ffi")))
         self.assertFalse(_needs_scan(index_spellings("office")))
+
+    def test_scan_finds_both_cases_of_a_letter_that_folds_to_several(self):
+        import sqlite3
+
+        from rapidtriage.core.case_db.search.documents import (
+            _document_substring_matches,
+        )
+
+        connection = sqlite3.connect(":memory:")
+        self.addCleanup(connection.close)
+        connection.row_factory = sqlite3.Row
+        connection.execute("CREATE TABLE indexed_document (id INTEGER PRIMARY KEY, case_id, citation_id, field_name, title, body)")
+        for body in ("ßd", "ẞD", "Ssd", "없음"):
+            connection.execute("INSERT INTO indexed_document (case_id, citation_id, field_name, title, body) VALUES ('A', '', 'txt', '', ?)", (body,))
+        # The index finds a term of three letters as typed; the scan adds the letters that fold to several.
+        found = _document_substring_matches(connection, "A", ["ssd"], ["ssd"], 0)
+        self.assertEqual([row["preview"] for row in found], ["ßd", "ẞD"])
