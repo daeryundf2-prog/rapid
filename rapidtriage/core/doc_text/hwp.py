@@ -198,6 +198,7 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
             return DocumentText("", status="error", method="hwpx-zip", reason=f"ZIP 아님: {exc}")
         names = archive.namelist()
         warnings: list[str] = []
+        encrypted: set[str] = set()
         if "META-INF/manifest.xml" in names:
             try:
                 manifest = read_zip_member(archive, "META-INF/manifest.xml", max_member_bytes)
@@ -212,10 +213,14 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
                 except (ET.ParseError, ValueError, LookupError) as exc:
                     warnings.append(f"META-INF/manifest.xml: {type(exc).__name__}")
                 else:
-                    if any(node.tag.split("}")[-1] == "encryption-data" for node in entries.iter()):
-                        return finalize("", method="hwpx-zip", encrypted=True, empty_reason="암호화된 HWPX(manifest encryption-data)")
+                    for entry in entries.iterfind(".//{*}file-entry"):
+                        if entry.find("{*}encryption-data") is not None:
+                            path_value = next((v for k, v in entry.attrib.items() if k.rsplit("}", 1)[-1] == "full-path"), "")
+                            encrypted.add(posixpath.normpath(path_value).lstrip("/"))
+                    if not encrypted and entries.find(".//{*}encryption-data") is not None:
+                        encrypted.add("")
         numbered = [(int(match[1]), info) for info in archive.infolist()
-                    if (match := re.fullmatch(r"contents/section([0-9]+)\.xml", info.filename, re.I))]
+                    if (match := re.fullmatch(r"contents/section([0-9]+)\.xml", info.filename, re.IGNORECASE))]
         numbered.sort(key=lambda item: item[0])
         sections = [info for _, info in numbered]
         if len({number for number, _ in numbered}) < len(sections):
@@ -245,8 +250,14 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
         texts: list[str] = []
         deletions: list[str] = []
         damaged: list[Exception] = []
+        locked = {info.filename for info in sections if info.filename in encrypted or encrypted.intersection({"", "."})}
+        if locked and all(info.filename in locked for info in sections):
+            return finalize("", method="hwpx-zip", encrypted=True, empty_reason="암호화된 HWPX(manifest encryption-data)")
         for info in sections:
             name = info.filename
+            if name in locked:
+                warnings.append(f"{name}: 암호화된 구역")
+                continue
             if info.file_size > max_member_bytes:
                 damaged.append(ValueError("section too large"))
                 warnings.append(f"{name}: too large")
@@ -274,7 +285,7 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
                 if line:
                     texts.append(line)
         method = "hwpx-section-xml"
-        if not texts and not deletions and (not sections or len(damaged) == len(sections)) and "Preview/PrvText.txt" in names:
+        if not texts and not deletions and (not sections or len(damaged) == len(sections)) and "Preview/PrvText.txt" in names and "Preview/PrvText.txt" not in encrypted:
             try:
                 preview = read_zip_member(archive, "Preview/PrvText.txt", max_member_bytes)
             except collection_index.ChangedDuringCollectionError:
@@ -290,6 +301,8 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
         raise damaged[0]
     result = finalize("\n".join([*texts, *deletions]), method=method, warnings=warnings)
     notes: list[str] = []
+    if locked:
+        notes.append(f"암호화된 구역 {len(locked)}개는 검색되지 않음")
     if damaged:
         notes.append(f"손상되어 읽지 못한 구역 {len(damaged)}개(전체 {len(sections)}개): 그 본문은 검색되지 않음")
     if deletions:

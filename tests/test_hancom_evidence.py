@@ -65,3 +65,11 @@ class EvidenceTests(unittest.TestCase):
                                          '<item id="b" href="Contents/section0.xml"/></manifest>'
                                          '<spine><itemref idref="a"/><itemref idref="b"/></spine></package>')
         self.assertEqual(hwpx(parts).text.splitlines(), ["앞", "뒤"])
+
+    def test_encrypted_picture_leaves_plain_sections_readable(self):
+        from tests.test_office_binary_text_decoding import SECTION, hwpx
+
+        self.assertEqual(hwpx({
+            "Contents/section0.xml": SECTION % "<hp:p><hp:t>평문</hp:t></hp:p>",
+            "META-INF/manifest.xml": '<manifest><file-entry full-path="BinData/a.jpg"><encryption-data/></file-entry></manifest>',
+        }).text, "평문")
