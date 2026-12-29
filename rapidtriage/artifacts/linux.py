@@ -302,9 +302,9 @@ def collect_linux_homes(root: Path, collect_home: Callable[[Path, str], Iterable
     home_root = root / "home"
     provider = LinuxSystemArtifactsProvider.name
     # WHY: evidence identity: a home that is an absolute link names a folder of the evidence, not of this machine.
-    accounts: dict[Path, set[str]] = {}
-    for user, home in passwd_homes(root):
-        accounts.setdefault(home, set()).add(user)
+    accounts: dict[Path, dict[str, bool]] = {}
+    for user, home, login in passwd_homes(root):
+        accounts.setdefault(home, {})[user] = login
     names: dict[Path, str] = {}
 
     def listed(entries: Iterable[Path]) -> list[Path]:
@@ -316,7 +316,10 @@ def collect_linux_homes(root: Path, collect_home: Callable[[Path, str], Iterable
         return homes
 
     def collect(home: Path) -> Iterable[ArtifactRecord]:
-        users = sorted(accounts.get(home, {names[home]}))
+        known = accounts.get(home, {names[home]: True})
+        # WHY: evidence identity: Red Hat gives the home /root to root and to operator, whose shell is nologin; an account
+        # that cannot log in leaves no doubt about whose home it is.
+        users = sorted(user for user, login in known.items() if login) or sorted(known)
         if len(users) == 1:
             yield from collect_home(home, users[0])
             return
@@ -337,20 +340,22 @@ def passwd_entries(root: Path) -> list[list[str]]:
     """The fields of every ``/etc/passwd`` line; an unreadable passwd gives none here, the account inventory reports it."""
     passwd = in_root(root, root / "etc" / "passwd")
     try:
-        text = passwd.read_bytes()[:MAX_TEXT_BYTES].decode("utf-8", errors="replace") if passwd is not None else ""
+        text = passwd.read_bytes()[:MAX_TEXT_BYTES].decode("utf-8-sig", errors="replace") if passwd is not None else ""
     except OSError:
         return []
     return [parts for line in text.splitlines() if len(parts := line.split(":")) >= 7 and not line.startswith("#")]
 
 
-def passwd_homes(root: Path) -> list[tuple[str, Path]]:
-    """``(user, home)`` of every ``/etc/passwd`` line whose home is a folder of the evidence, links followed inside it."""
+def passwd_homes(root: Path) -> list[tuple[str, Path, bool]]:
+    """``(user, home, whether the account can log in)`` of every ``/etc/passwd`` line whose home is a folder of the evidence.
+
+    Links are followed inside the evidence."""
     homes = []
     for parts in passwd_entries(root):
         if parts[5].startswith("/"):
             home = in_root(root, root.joinpath(*Path(parts[5]).parts[1:]))
             if home is not None and home.is_dir():
-                homes.append((parts[0], home))
+                homes.append((parts[0], home, is_login_shell(parts[6]) if parts[6] else True))
     return homes
 
 

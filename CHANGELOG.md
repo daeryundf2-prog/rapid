@@ -3619,6 +3619,7 @@
 - Keep the active firewall time format with each sampled entry.
 - Exclude unknown address markers from request source counts.
 - Respect integer zero and precision rules in unified log messages.
+- The commands of `/root` keep the user root when a service account without a login shell, such as operator, has the same home.
 
 ### Added
 
