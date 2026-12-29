@@ -32,6 +32,7 @@ from tests.test_srum_usage_rows import (
     USAGE_COLUMNS,
     collect,
     id_map,
+    id_map_row,
     row_of,
 )
 from tests.windows_artifact_fixtures import build_minimal_ole_jumplist_streams
@@ -165,6 +166,24 @@ class SourceIdentityTests(unittest.TestCase):
             if r.artifact_type == "browser-cookie"
         ]
         self.assertEqual(len({r.path for r in rows}), 2)
+
+    def test_srum_conflicts(self):
+        mappings = [
+            id_map_row(0, 7, s.encode("utf-16le")) for s in ("Report.exe", "Edit.exe")
+        ]
+        mappings.extend(
+            id_map_row(3, 9, bytes.fromhex("0101000000000005" + rid + "000000"))
+            for rid in ("12", "13")
+        )
+        for order in [mappings, mappings[::-1]]:
+            row = usage(*order)
+            self.assertEqual((row["app_identity"], row["user_sid"]), ("", ""))
+            self.assertEqual(row["bytes_total"], 150)
+            self.assertEqual(row["app_id_candidates"], ["Edit.exe", "Report.exe"])
+            self.assertEqual(row["user_id_candidates"], ["S-1-5-18", "S-1-5-19"])
+            self.assertEqual(
+                (row["app_id_status"], row["user_id_status"]), ("conflict", "conflict")
+            )
 
     def recycle(
         self,

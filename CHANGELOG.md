@@ -3600,6 +3600,7 @@
 - Recent folders recognize Jump List extensions regardless of case.
 - Conflicting shortcut and DestList paths stay visible and timed activity follows the DestList path.
 - Chromium profiles read both cookie databases independently.
+- SRUM usage retains counters and conflicting live identities without assigning a single owner.
 
 ### Added
 
