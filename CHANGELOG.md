@@ -3599,6 +3599,7 @@
 - Recovery checkpoints verify files beyond the manifest limits and reject incomplete byte coverage.
 - VSS blocks follow their recorded extraction root when a stage moves and stay out of sibling folders.
 - USN rename pairing compares the full file ID, including all 128 bits in version 3.
+- A single delivered file cannot satisfy two distinct paths in the same audit record.
 
 ### Added
 

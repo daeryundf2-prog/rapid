@@ -57,3 +57,18 @@ class CheckpointTests(unittest.TestCase):
             self.assertEqual(before["file_count"], 2)
             (root / name).write_bytes(b"edited")
             self.assertNotEqual(before, fingerprint())
+
+    def test_identical_twins_need_two_paths_in_one_receipt(self):
+        from rapidtriage.core.audit import write_audit_record
+        from rapidtriage.core.deliverable_verify import verify_deliverable
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        first, second = root / "sub/a.txt", root / "a.txt"
+        first.parent.mkdir()
+        for path in (first, second):
+            path.write_bytes(b"file")
+        audit = root / "r.audit.json"
+        write_audit_record(audit, command="extract", output_files=[("first", first), ("second", second)])
+        self.assertEqual(verify_deliverable(audit)["verdict"], "passed")
+        first.rename(root / "away")
+        self.assertNotEqual(verify_deliverable(audit)["verdict"], "passed")
