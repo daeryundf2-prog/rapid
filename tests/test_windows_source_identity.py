@@ -266,3 +266,10 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertFalse(row["deleted_at"])
         self.assertEqual(row["deleted_at_filetime"], 2**64 - 1)
         self.assertEqual(row["original_path"], r"C:\a.txt")
+
+    def test_prefetch_utf16_units(self):
+        name = "A" * 27 + "💻.EXE"
+        path = "C:\\Lab\\" + name
+        row = self.prefetch(name, [path, r"C:\other.dll"])
+        self.assertTrue(row["header_executable_name_may_be_truncated"])
+        self.assertEqual(row["executable_reference_path"], path)

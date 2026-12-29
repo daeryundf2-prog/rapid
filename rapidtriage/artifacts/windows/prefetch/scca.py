@@ -21,7 +21,6 @@ from .constants import (
     PARSER_VERSION,
     PREFETCH_FILE_INFORMATION_END,
     PREFETCH_FILE_METRICS_ENTRY_SIZE,
-    PREFETCH_HEADER_NAME_CHARS,
     PREFETCH_HEADER_SIZE,
     PREFETCH_SECTION_ENTRY_SIZE_HINTS,
     PREFETCH_SECTION_FIELD_OFFSETS,
@@ -32,7 +31,11 @@ from .constants import (
 )
 from .mam import MAM_RUN_BUDGET, MamRunBudget, decompress_mam_prefetch
 from .review import prefetch_validation_checks
-from .values import extract_utf16le_strings, prefetch_executable_entry
+from .values import (
+    extract_utf16le_strings,
+    prefetch_executable_entry,
+    prefetch_header_full,
+)
 
 
 def prefetch_header_hints(path: Path, budget: MamRunBudget = MAM_RUN_BUDGET) -> dict[str, object]:
@@ -438,7 +441,7 @@ def decode_scca_structure(blob: bytes, version: int) -> dict[str, object]:
     header_name = _header_name(blob)
     result: dict[str, object] = {
         "header_executable_name": header_name,
-        "header_executable_name_may_be_truncated": len(header_name) >= PREFETCH_HEADER_NAME_CHARS,
+        "header_executable_name_may_be_truncated": prefetch_header_full(header_name),
         "header_prefetch_hash": f"{read_u32(blob, 0x4C):08X}" if len(blob) >= 0x50 else "",
         "run_count": None,
         "run_count_offset": None,

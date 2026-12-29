@@ -24,16 +24,21 @@ def executable_hint(name: str) -> str:
     return stem.rsplit("-", 1)[0]
 
 
+def prefetch_header_full(name: str) -> bool:
+    return len(name.encode("utf-16le", errors="surrogatepass")) >= 2 * PREFETCH_HEADER_NAME_CHARS
+
+
 def prefetch_executable_entry(name: str, paths: Sequence[object]) -> str:
     """The executable's own path among a Prefetch file's referenced paths (``""`` when absent).
 
-    An exact file-name match wins. The SCCA header keeps 29 characters, so a longer name is a
+    An exact file-name match wins. The SCCA header keeps 29 UTF-16 code units, so a longer name is a
     prefix match: among prefix candidates an ``.exe``/``.com``/``.scr`` file is preferred, then
     the first one in load order.
     """
     wanted = str(name or "").lower()
     if not wanted:
         return ""
+    full = prefetch_header_full(name)
     prefixed: list[str] = []
     for value in paths:
         text = str(value or "")
@@ -42,7 +47,7 @@ def prefetch_executable_entry(name: str, paths: Sequence[object]) -> str:
         candidate = text.replace("/", "\\").rsplit("\\", 1)[-1].lower()
         if candidate == wanted:
             return text
-        if len(wanted) >= PREFETCH_HEADER_NAME_CHARS and candidate.startswith(wanted):
+        if full and candidate.startswith(wanted):
             prefixed.append(text)
     preferred = [text for text in prefixed if text.lower().endswith(EXECUTABLE_SUFFIXES)]
     return (preferred or prefixed or [""])[0]

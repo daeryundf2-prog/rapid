@@ -3622,6 +3622,7 @@
 - SRUM exports preserve user SIDs alongside names and skip blank application aliases.
 - SRUM rows with empty counters use the available column family and disclose ambiguous schemas.
 - Recycle Bin metadata reports invalid paths and deletion times as partial and preserves raw values.
+- Prefetch header and reference comparisons count UTF-16 units, including supplementary characters.
 
 ### Added
 
