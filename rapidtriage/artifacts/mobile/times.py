@@ -6,6 +6,7 @@ A time with a written offset is an instant. A time without one stays the wall cl
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
@@ -17,7 +18,7 @@ from .helpers import csv_message_timestamp, first_value
 
 # WHY: export format: a Telegram file has the exact UTC timestamp beside the local one; a report may split date and clock.
 EXACT_KEYS = ("dateunixtime", "timestampunixtime")
-WHOLE_KEYS = ("timestamp", "datetime", "date")
+WHOLE_KEYS = ("timestamp", "datetime")
 SPLIT_KEYS = (("timestampdate", "timestamptime"), ("date", "time"), ("startdate", "starttime"))
 VISIT_KEYS = ("lastvisited", "visittime")
 INSTALL_KEYS = ("installed", "installedtime", "installdate")
@@ -35,6 +36,10 @@ def _is_instant(fields: Mapping[str, str]) -> bool:
 
 def _has_clock(fields: Mapping[str, str]) -> bool:
     return len(fields["timestamp"]) > 10
+
+
+def _day(fields: Mapping[str, str]) -> dt.date:
+    return dt.date.fromisoformat(fields["timestamp"][:10])
 
 
 def _filled(row: Mapping[str, object], keys: Iterable[str]) -> list[object]:
@@ -86,14 +91,25 @@ class ExportTimes:
                 if not best["timestamp"] or (_has_clock(fields) and not _has_clock(best)):
                     best = fields
                 continue
-            if not best["timestamp"] and "timestamp_raw" in fields and fields not in unread:
+            if "timestamp_raw" in fields and fields not in unread:
                 unread.append(fields)
         return best
+
+    def _finer_date(self, row: Mapping[str, object], found: dict[str, str]) -> dict[str, str]:
+        """The ``date`` cell when it states the moment of ``found`` with a zone or clock that ``found`` lacks."""
+        date = self.cell(row.get("date"))
+        finer = _is_instant(date) or (_has_clock(date) and not _has_clock(found))
+        # WHY: time zone format: the same moment has another day in another zone, but never one further than the next.
+        return date if finer and abs(_day(date) - _day(found)).days <= 1 else found
 
     def _row_time(self, row: Mapping[str, object], extra_keys: tuple[str, ...], unread: list[dict[str, str]]) -> dict[str, str]:
         exact = self._first_read(_filled(row, (*EXACT_KEYS, *WHOLE_KEYS)), unread)
         if _is_instant(exact):
             return exact
+        if exact["timestamp"]:
+            exact = self._finer_date(row, exact)
+            if _is_instant(exact):
+                return exact
         joined = self._joined(row)
         if joined and (_is_instant(joined) or (joined["timestamp"] and not _has_clock(exact))):
             return joined
