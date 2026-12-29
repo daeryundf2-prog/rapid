@@ -189,7 +189,9 @@ def normalize_cloud_iaas_audit(row: Mapping[str, object], *, source_path: str, o
         or nested_value(row, ("protoPayload", "requestMetadata", "callerIp"))
         or nested_value(row, ("httpRequest", "clientIpAddress"))
     )
-    if not ip_address and provider == "azure-activity-log" and operation.casefold() == "sign-in activity":
+    if not ip_address and provider == "azure-activity-log" and (
+        operation.casefold() == "sign-in activity" or scalar_text(row, ("category",)).casefold().endswith("signinlogs")
+    ):
         ip_address = optional_text(nested_value(row, ("properties", "ipAddress")))
     resource_id = optional_text(
         scalar_text(row, ("resourceId", "resourceName", "resource", "objectId"))

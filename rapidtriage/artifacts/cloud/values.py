@@ -271,7 +271,7 @@ def cloud_time_fields(value: object, order: DayMonthOrder | None = None, *, utc_
     if not text:
         return {"timestamp": raw, "timestamp_status": status}
     # WHY: evidence time: ISO validation through datetime keeps only microseconds. The source may distinguish events within one.
-    if fraction := re.search(r"[Tt ]\d\d:?\d\d:?\d\d[.,](\d{7,})(?:Z|[+-]\d\d(?::?\d\d)?)?$", raw):
+    if fraction := re.search(r"[Tt ]\d\d:?\d\d:?\d\d[.,](\d{7,})(?:Z| ?[+-]\d\d(?::?\d\d)?)?$", raw):
         text = re.sub(r"(?<=T\d\d:\d\d:\d\d)(?:\.\d+)?", "." + fraction[1], text, count=1)
     if not status:
         return {"timestamp": text}

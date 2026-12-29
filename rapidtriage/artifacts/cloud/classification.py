@@ -34,6 +34,7 @@ CLOUD_FILE_STATE_KEYS = {"id", "size", "modifiedtime", "createdtime", "lastmodif
 CLOUD_AUDIT_OPERATION_KEYS = {"operation", "operations", "activity", "action", "activitydisplayname"}
 CLOUD_AUDIT_TIME_KEYS = {"creationtime", "creationdate", "time", "timestamp", "createddatetime", "activitydatetime"}
 CLOUD_AUDIT_ACTOR_KEYS = {"userid", "userids", "actor", "user", "userprincipalname", "initiatedby", "ipaddress", "clientip"}
+IAAS_AUDIT_KEYS = {"eventsource", "eventname", "eventtime", "eventtimestamp", "operationname", "protopayload", "useridentity"}
 M365_UAL_DETAIL_KEYS = {
     "auditdata",
     "recordtype",
@@ -108,15 +109,17 @@ def detect_export_type(source_hint: str | Path, payload: object, *, family: str 
                for item in locations[:5] if isinstance(item, Mapping)):
             return "google-location"
     rows = extract_list_or_single_rows(payload)
-    for row in rows:
-        if isinstance(row, Mapping) and (kind := detect_row_export_type(hint, row, family=family)):
-            return kind
+    # WHY: evidence completeness: generic keys such as "subject" in one later row do not say what the whole file is.
+    if (first := next((row for row in rows if row and isinstance(row, Mapping)), None)) is None:
+        return ""
+    if kind := detect_row_export_type(hint, first, family=family):
+        return kind
     if not content:
         if family == "google" and is_takeout_activity_rows(rows, words):
             return "google-activity"
         if family and isinstance(payload, Mapping) and is_cloud_account_payload(payload):
             return "cloud-account"
-    return ""
+    return next((kind for row in rows if isinstance(row, Mapping) and (kind := detect_row_export_type(hint, row))), "")
 
 
 def is_takeout_activity_rows(rows: Sequence[object], words: set[str]) -> bool:
@@ -131,6 +134,17 @@ def is_takeout_activity_rows(rows: Sequence[object], words: set[str]) -> bool:
         if "activity" in words and keys & {"time", "timestamp"} and "title" in keys:
             return True
     return False
+
+
+def has_audit_name(row: Mapping[str, object]) -> bool:
+    """Whether a row that a cut left unfinished holds a member name that only audit records use."""
+    return any(normalize_key(key) in IAAS_AUDIT_KEYS | {"creationtime", "auditdata", "additionaleventdata"} for key in row)
+
+
+def has_audit_field(row: Mapping[str, object]) -> bool:
+    """Whether a row without the full schema of its audit file still holds a time, an action or an account."""
+    known = CLOUD_AUDIT_OPERATION_KEYS | CLOUD_AUDIT_TIME_KEYS | CLOUD_AUDIT_ACTOR_KEYS | IAAS_AUDIT_KEYS
+    return any(normalize_key(key) in known for key in row)
 
 
 def is_cloud_account_payload(payload: Mapping[str, object]) -> bool:

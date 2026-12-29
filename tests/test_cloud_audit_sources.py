@@ -220,3 +220,37 @@ class CloudAuditTests(TemporaryRoot):
             [r["timestamp"] for r in self.collect()],
             [t.replace("Z", "+00:00") for t in times],
         )
+
+    def test_short_rows_that_line_up(self):
+        self.write("a.csv", self.header + self.good + "2025-01-02T01:00:00,FileAccessed,v,[2001:db8::1]:443\n")
+        row = self.collect()[1]
+        self.assertEqual((row["actor"], row["ip_address"]), ("v", "[2001:db8::1]:443"))
+        self.assertEqual(row["csv_missing_columns"], ["ObjectId"])
+
+    def test_stray_csv_quotes(self):
+        stray = self.good.replace("FileAccessed", '"File"Accessed')
+        joined = self.good.replace(",u,", ',"x,') + self.good.replace(",u,", ',"y",')
+        self.write("a.csv", self.header + stray + joined + self.good.replace(",u,", ",z,"))
+        rows = self.collect()
+        self.assertEqual([r.get("actor", "") for r in rows], ["u", "", "z"])
+        self.assertIn('"y"', str(rows[1]["raw"]))
+
+    def test_carriage_return_csv(self):
+        self.write("a.csv", "").write_bytes((self.header + self.good).replace("\n", "\r").encode())
+        self.assertEqual([r["actor"] for r in self.collect()], ["u"])
+
+    def test_sparse_audit_row(self):
+        self.write("a.json", json.dumps([self.aws, {"eventName": "X", "eventTime": self.stamp}]))
+        self.assertEqual([r.get("operation") for r in self.collect()], ["GetObject", "X"])
+
+    def test_schema_behind_long_member(self):
+        proto = {"methodName": "m.get", "request": "a" * 70000, "serviceName": "s"}
+        self.write("a.json", json.dumps([{"protoPayload": proto, "timestamp": self.stamp}]))
+        self.assertEqual([r["operation"] for r in self.collect()], ["m.get"])
+
+    def test_activity_with_mail_keys(self):
+        from rapidtriage.artifacts.cloud.classification import detect_export_type
+
+        row = {"header": "Search", "title": "a", "time": self.stamp}
+        rows = [row, dict(row, messageId="1", subject="s")]
+        self.assertEqual(detect_export_type("google-takeout/My Activity/a.json", rows, family="google"), "google-activity")

@@ -50,6 +50,8 @@ from .classification import (
     detect_row_export_type,
     extract_google_location_rows,
     extract_list_or_single_rows,
+    has_audit_field,
+    has_audit_name,
     in_provider_content_folder,
     whole_cloud_records,
 )
@@ -727,7 +729,9 @@ def collect_cloud_json_payload(
                 if detected in AUDIT_TYPES:
                     artifact_type = detect_row_export_type(source_path, row, family=family)
                     if artifact_type not in AUDIT_TYPES:
-                        raise ValueError("감사 형식을 확인할 수 없습니다")
+                        if not has_audit_field(row):
+                            raise ValueError("감사 형식을 확인할 수 없습니다")
+                        artifact_type = detected
                 details = normalize_scoped_row(artifact_type, row, source_path=source_path, scope=scope, order=order)
             if archive_context:
                 details = with_cloud_archive_context(details, archive_context=archive_context, row_index=index)
@@ -772,17 +776,24 @@ def collect_cloud_json(
         for limit in (JSON_HEAD_BYTES, AUDIT_HEAD_LIMIT):
             head = json_export_head(path, limit)
             for row in extract_list_or_single_rows(head):
-                if isinstance(row, Mapping) and (detected := detect_row_export_type(hint, row)):
+                if not isinstance(row, Mapping):
+                    continue
+                # WHY: format: a long member may stand before the ones that complete the schema of a cut row.
+                if (detected := detect_row_export_type(hint, row)) or (CUT_MARK in row and has_audit_name(row)):
                     break
             else:
                 return
             if CUT_MARK not in row or path.stat().st_size <= limit:
                 break
         else:
+            if not detected:
+                return
             yield truncated_source_record(
                 PROVIDER_NAME, path, f"{hint}의 감사 행이 {limit:,}바이트 안에 끝나지 않아 형식 판별을 중단했습니다.",
                 bytes_read=limit, rows_read=0,
             )
+            return
+        if not detected:
             return
         scope = self_describing_cloud_scope(path, detected, row, hint)
         source_path = hint

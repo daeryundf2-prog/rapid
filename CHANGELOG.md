@@ -3626,6 +3626,8 @@
 - A volume with only its Spotlight folder is listed too, and an FSEvents log without one readable event is reported.
 - A stray quote in one CSV row no longer ends the reading of the file; rows that it joined are reported. A row that lacks only its last cells is read when an address or `AuditData` confirms its columns, and names the missing ones.
 - CSV exports with carriage returns as line ends are found again.
+- An audit row that lacks part of its schema is kept, and one later row cannot turn a Takeout activity file into mail.
+- An audit file whose first row names its schema only after a long value is found, and sign-in rows are known by their category too.
 
 ### Added
 
