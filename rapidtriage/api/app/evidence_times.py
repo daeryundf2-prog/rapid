@@ -23,6 +23,7 @@ from ...core.case_db.run_locator import canonical_run_case
 from ...core.extraction_failures import has_wall_clock
 from ...core.file_times import TimesByPath, timestamp_is_of_file
 from ...core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
+from ...core.jobs import RunJobStore
 from ...core.triage_rules.engine import FILES_COLLECTIONS, FilesOutput
 from .index_cache import SingleFlightIndexCache
 
@@ -96,8 +97,9 @@ class EvidenceFileTimes:
     files: Path
 
     @classmethod
-    def of_run(cls, summary: Mapping[str, object] | None, run_id: str) -> EvidenceFileTimes | None:
+    def of_run(cls, store: RunJobStore, run_id: str) -> EvidenceFileTimes | None:
         """``None`` for a run that did not record where its file times come from."""
+        summary = store.get(run_id).summary
         disclosures = summary.get("disclosures") if summary else None
         outputs = summary.get("outputs") if summary else None
         # WHY: provenance: runs before this record stored the time of the copy as the file's time, in the listing and in
@@ -106,7 +108,12 @@ class EvidenceFileTimes:
             return None
         if not summary or not isinstance(outputs, Mapping) or not outputs.get("files"):
             return None
-        return cls(summary, run_id, Path(str(outputs["files"])).expanduser())
+        try:
+            files = store.output_path(run_id, "files")
+        except OSError as exc:
+            LOGGER.warning("recorded file times of run %s unavailable: %s", run_id, exc)
+            return None
+        return cls(summary, run_id, files)
 
     def revision(self) -> str:
         """Changes when files are added, so that an order made before them is not kept."""

@@ -228,3 +228,29 @@ def test_tree_of_the_finished_run_names_the_replaced_outputs(tmp_path):
     kinds = [kind for node in tree["nodes"] if node["id"] == "artifacts" for group in node["children"] for kind in group["children"]]
     assert [(kind["kind"], kind["state"]) for kind in kinds] == [("x", "failed")]
     assert "다시 시작했다가 멈춘 처리" in kinds[0]["reason"]
+
+
+def test_a_failed_rerun_cannot_supply_file_times_to_earlier_artifacts(tmp_path):
+    from rapidtriage.api.app.evidence_times import EvidenceFileTimes, file_time_change
+
+    state = tmp_path / "state" / "runs.json"
+    listing = tmp_path / "files.json"
+    path = "history.txt"
+    original = "2021-02-01T03:04:05Z"
+
+    def write(timestamp):
+        listing.write_text(json.dumps({"candidates": [{"path": path, "fs_modified_at": timestamp}]}))
+
+    write(original)
+    summary = dict(output_dir=str(tmp_path), outputs={"files": str(listing)}, disclosures={"time_origin": "acquisition-copy"})
+    store = RunJobStore(state_path=state)
+    with patch("rapidtriage.core.jobs.store.execute_run_request", return_value=summary):
+        job = store.submit(RunRequest(str(tmp_path), "fraud", str(tmp_path)))
+        store.completion_future(job.run_id).result(timeout=5)
+    row = {"path": path, "details": {"timestamp": original, "timestamp_source": "history_file_modified_at"}}
+    with file_time_change(EvidenceFileTimes.of_run(store, job.run_id)) as change:
+        assert change(row)["details"]["timestamp_origin"] == "evidence"
+    _stopped_run(store, tmp_path, during=lambda: write("2025-06-01T07:08:09Z"))
+    for current in (store, RunJobStore(state_path=state)):
+        with file_time_change(EvidenceFileTimes.of_run(current, job.run_id)) as change:
+            assert change(row) is row

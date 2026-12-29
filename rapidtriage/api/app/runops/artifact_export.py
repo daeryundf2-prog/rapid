@@ -104,7 +104,7 @@ def build_run_artifact_export(
 ) -> dict[str, object]:
     """The workbook of :func:`_write_workbook`, whose file times are those the console's lists show."""
     job = get_finished_job(store, run_id)
-    with file_time_change(EvidenceFileTimes.of_run(job.summary, run_id)) as change:
+    with file_time_change(EvidenceFileTimes.of_run(store, run_id)) as change:
         return _write_workbook(store, job, generated_by=generated_by, progress=progress, change=change)
 
 
