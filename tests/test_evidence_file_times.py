@@ -20,6 +20,7 @@ from rapidtriage.api.app.evidence_times import EvidenceFileTimes
 from rapidtriage.api.app.runops.artifact_export import (
     COPY_TIME_TEXT,
     EVIDENCE_TIME_TEXT,
+    _with_file_times,
     build_run_artifact_export,
 )
 from rapidtriage.artifacts.generic.constants import ARCHIVE_SUFFIXES
@@ -196,6 +197,27 @@ def test_the_rows_of_an_earlier_import_of_the_folder_are_not_shown_as_times_of_t
     shown = _shown(output)
     assert shown["listed.zip"]["source_file_mtime"] == RECORDED
     assert shown["bare.zip"]["source_file_mtime_origin"] == "acquisition-copy"
+
+
+def test_image_and_copy_at_the_same_path_have_distinct_cached_times(tmp_path: Path) -> None:
+    from PIL import Image
+
+    from rapidtriage.core.artifacts.collection import run_artifact_collection
+
+    Image.new("RGB", (1, 1)).save(tmp_path / "picture.png")
+    for kind, expected in (("mounted-image", EVIDENCE_TIME_TEXT), ("folder", COPY_TIME_TEXT)):
+        result = run_artifact_collection(tmp_path, kind="media-image", input_kind=kind)
+        (row,) = _with_file_times(result["artifacts"], lambda row: row, recorded_times=True)
+        assert row["details"]["source_file_mtime_origin"] == expected
+
+
+def test_filtered_file_retains_the_collectors_time_origin() -> None:
+    picture = _photo("/e/filtered.png")
+    copy = _photo("/copy/filtered.png")
+    copy["details"]["source_file_mtime_origin"] = "acquisition-copy"
+    for recorded, expected in ((True, EVIDENCE_TIME_TEXT), (False, COPY_TIME_TEXT)):
+        rows = _with_file_times([picture, copy], lambda row: row, recorded_times=recorded)
+        assert [row["details"]["source_file_mtime_origin"] for row in rows] == [expected, COPY_TIME_TEXT]
 
 
 def test_the_workbook_holds_the_file_times_of_the_list_and_says_where_they_come_from(tmp_path: Path) -> None:

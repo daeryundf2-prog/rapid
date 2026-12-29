@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.ai_agent_kinds import AI_AGENT_LABELS
+from ..core.collection_scope import evidence_kind
 from ..core.collector_errors import (
     REASON_PARTLY_READ,
     classify_collector_error,
@@ -88,8 +89,8 @@ PLUGIN_DIRS_ENV = "RAPIDTRIAGE_PLUGIN_DIRS"
 # The cache is cleared at the start of every run so a long-lived server
 # process never serves stale results for a root that changed on disk.
 _COLLECT_CACHE_MAX_ENTRIES = 256
-_collect_cache: dict[tuple[str, str], list[object]] = {}
-_collect_failures: dict[tuple[str, str], Exception] = {}
+_collect_cache: dict[tuple[str, str, str], list[object]] = {}
+_collect_failures: dict[tuple[str, str, str], Exception] = {}
 _collect_cache_lock = threading.Lock()
 # WHY: names the evidence rows a collector gave before an error stopped it, carried on the exception.
 PARTIAL_ROWS_ATTR = "rapidtriage_partial_rows"
@@ -229,13 +230,13 @@ def _rows_past_refused_files(provider: object, root_path: Path, watch: ReadWatch
 
 
 def collect_cached(provider: object, root_path: Path) -> list[object]:
-    """Return ``provider.collect(root_path)`` cached by (kind, root)."""
+    """Return ``provider.collect(root_path)`` cached by collector, root and evidence kind."""
     kind = str(getattr(provider, "collector_kind", "") or "").strip().lower()
     # Providers configured with non-default collector options (e.g. the
     # eventlog ``structure_rows``/``record_detail`` switches) expose an
     # ``options_key`` so differently-shaped collections never share a slot.
     options_key = str(getattr(provider, "options_key", "") or "")
-    key = (f"{kind}|{options_key}" if options_key else kind, str(root_path))
+    key = (f"{kind}|{options_key}" if options_key else kind, str(root_path), evidence_kind.get())
     with _collect_cache_lock:
         cached = _collect_cache.get(key)
         failure = _collect_failures.get(key)
