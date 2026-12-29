@@ -238,6 +238,20 @@ class ResumeReviewLinkTests(unittest.TestCase):
         self.assertEqual(self.persist()["review_marks"], {"linked": 2, "not_linked": []})
         self.assertEqual([self.row_of(target) for target in targets], self.visits[::-1])
 
+    def test_mobile_marks_follow_rows_moved_by_messages_found_before_them(self) -> None:
+        def message(index: int, text: str) -> dict[str, object]:
+            return {"artifact_type": "mobile-message", "path": "sms.csv", "details": {
+                "parser": "mobile-export", "source_hashes": {"sha256": "ab" * 32}, "source_index": index,
+                "raw": {"text": text, "sender": "A"}, "message_text": text,
+            }}
+
+        self.visits = [message(0, "MINT"), message(1, "TAIL")]
+        self.persist()
+        target = self.mark("artifacts", "/artifacts/1", "browser")
+        self.visits = [message(0, "MINT"), message(1, "FOUND"), message(2, "TAIL")]
+        self.assertEqual(self.persist()["review_marks"], {"linked": 1, "not_linked": []})
+        self.assertEqual(self.row_of(target), self.visits[2])
+
     def prefetch_rows(self, *names: str) -> list[dict[str, object]]:
         with tempfile.TemporaryDirectory() as folder:
             directory = Path(folder, "Windows/Prefetch")
