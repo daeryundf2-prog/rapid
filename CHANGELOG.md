@@ -6,6 +6,7 @@
 
 ### Added
 
+- File lists, search index exports and usage counters share localized table parsing and retain the recorded column names.
 - Event log tables recognize localized identities, times and provider fields in CSV, JSON, HTML and XLSX.
 - Mobile imports read XLSX worksheets and HTML tables and skip title and blank lines before a table header.
 - Korean call durations, directions and outcomes are interpreted and domestic mobile numbers carry a separate international form.

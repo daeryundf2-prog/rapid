@@ -107,10 +107,13 @@ _FIELDS = {
     "event": "eventid eventrecordid provider channel level computer taskcategory user timecreated messagetext",
     "app": "appname packagename version",
     "location": "latitude longitude location",
+    "search": "filename filepath filesize title subject messagetext modified deleted url",
     "srum": "appname bytesreceived bytessent user",
 }
 _ALLOWED = {kind: set(f"{fields} {_TIME}".split()) for kind, fields in _FIELDS.items()}
+_ALLOWED["ntfs"] = _ALLOWED["file"]
 _TARGET = {
+    "ntfs": {"filepath": "path"},
     "call": {"calltime": "timestamp", "direction": "calltype"},
     "message": {"phone": "address", "remotephone": "address"},
     "browser": {"subject": "title"},
@@ -118,6 +121,7 @@ _TARGET = {
     "bank": {"transactiontime": "timestamp"},
     "event": {"messagetext": "message"},
     "srum": {"appname": "app"},
+    "search": {"messagetext": "content", "subject": "title"},
 }
 
 
@@ -186,7 +190,7 @@ def export_fields(row: Mapping[str, object], family: str = "") -> dict[str, obje
         return ExportFields(row, "", fields) if not ascii_only else fields
     pending: dict[str, list[object]] = {}
     for key, field in pairs:
-        if family == "file" and field == "name" and "filename" not in keys:
+        if family in {"file", "search", "ntfs"} and field == "name" and "filename" not in keys and keys & {"filepath", "filesize", "parentpath"}:
             field = "filename"
         if field in allowed:
             target = targets.get(field, field)
