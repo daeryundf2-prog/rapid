@@ -178,11 +178,10 @@ def _write_workbook(
             if invalid == 1:
                 first_invalid = line
 
-        records = None
         try:
             head = read_artifact_output_head(path)
             try:
-                resolve_records_path(head, path)
+                records = resolve_records_path(head, path)
             except PermissionError:
                 unread.append(f"{kind}: 처리 작업 결과 폴더 밖의 행 파일이라 읽지 않음")
                 continue
