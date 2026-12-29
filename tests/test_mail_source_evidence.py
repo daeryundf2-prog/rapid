@@ -7,6 +7,7 @@ from pathlib import Path
 
 from rapidtriage.artifacts.email import EmailArtifactsProvider
 from rapidtriage.artifacts.email_pst import collect_outlook_container
+from rapidtriage.core.docs import extract_document_text
 from tests.pst_builder import PLAIN, STRING, PstBuilder, mail
 
 
@@ -49,6 +50,34 @@ class MailSourceTests(unittest.TestCase):
         row = self.pst({(0x0C1F, STRING): "/O=EX/CN=A", (0x0C1E, STRING): "EX", (0x5D01, STRING): "a@example.test",
                         (0x007D, STRING): "From: writer <b@example.test>\r\nSender: agent <a@example.test>\r\n"})
         self.assertEqual((row["sender_smtp_address"], row["sender_x500_address"], row["address_type"]), ("b@example.test", "", "SMTP"))
+
+    def test_exchange_without_smtp(self):
+        props = {(0x0C1F, STRING): "/O=EX/CN=A", (0x0C1E, STRING): "EX"}
+        row = self.pst({**props, (0x007D, STRING): "From: agent <a@example.test>\r\n"})
+        self.assertEqual((row["sender_smtp_address"], row["sender_x500_address"]), ("a@example.test", "/O=EX/CN=A"))
+        row = self.pst({**props, (0x007D, STRING): "From: writer <b@example.test>\r\nSender: agent <a@example.test>\r\n"})
+        self.assertEqual((row["sender_smtp_address"], row["sender_x500_address"]), ("b@example.test", ""))
+
+    def test_no_address(self):
+        for address in ("b\ud55c@[@>", "a(b)@example.test"):
+            with self.subTest(address=address):
+                self.assertIn("b", self.pst({(0x0C1F, STRING): address})["from"])
+
+    def test_named_encoding(self):
+        inner = b"From: b@example.test\r\nSubject: inner\r\n\r\ninner body"
+        for encoding, payload, body in (
+            ("base64", inner, "inner body"), ("quoted-printable", inner.replace(b" body", b"=20body"), "inner body"),
+            ("base64", base64.b64encode(inner)[:-3], "inner bo"),
+        ):
+            with self.subTest(payload=payload):
+                path = self.root / "file.eml"
+                path.write_bytes(
+                    b"Content-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\n\r\nouter\r\n--x\r\nContent-Type: message/rfc822\r\n"
+                    b"Content-Disposition: attachment; filename=mail.eml\r\nContent-Transfer-Encoding: "
+                    + encoding.encode() + b"\r\n\r\n" + payload + b"\r\n--x--\r\n")
+                mail_part = self.messages()[0]["attachments"][0]["enclosed_message"]
+                self.assertEqual((mail_part["subject"], mail_part["body_preview"]), ("inner", body))
+                self.assertIn("Subject: inner", extract_document_text(path, "eml").text)
 
     def test_zone(self):
         for zone in ("+0960", "-0075", "+1260 (X)"):
@@ -95,11 +124,18 @@ class MailSourceTests(unittest.TestCase):
         from tests.pst_builder import BINARY
 
         self.assertEqual(self.pst({(0x1013, BINARY): b'<p>A<a title="5 > 1">B</a>C</p>'})["body_preview"], "ABC")
+        self.assertEqual(self.pst({(0x1013, BINARY): b'<a title=it\'s>one</a> don\'t'})["body_preview"], "one don't")
+        (self.root / "mail.pst").unlink()
+        path = self.root / "file.eml"
+        path.write_bytes(b'Content-Type: text/html\n\n<p>A <a title="5 > 1">B</a></p>')
+        self.assertEqual(self.messages()[-1]["body_preview"], "A B")
+        self.assertEqual(extract_document_text(path, "eml").text.strip(), "A B")
 
     def test_rtf(self):
         from tests.pst_builder import BINARY, compress_rtf
 
         self.assertEqual(self.pst({(0x1009, BINARY): compress_rtf(rb'{\rtf1\ansi\uc1 A\u123\{BC}')})["body_preview"], "A{BC")
+        self.assertEqual(self.pst({(0x1009, BINARY): compress_rtf(rb'{\rtf1\ansi A\u44608\par B}')})["body_preview"], "A\uae40 B")
 
     def test_whitespace(self):
         for body in ("a\r\nb", "a  b", "a b", "x" * 4001):
