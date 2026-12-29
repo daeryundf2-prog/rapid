@@ -35,22 +35,25 @@ _WORD_START_RE = re.compile(r"(?<!\w)\w")
 
 
 def sx_near(text: object, left: object, right: object, distance: object, cased: object = 0, *, max_hits: int | None = 1000) -> int:
-    """Both phrases occur within ``distance`` words of each other (without case unless ``cased``)."""
+    """Direct callers can bound occurrences. Indexed queries scan the whole row."""
     if not isinstance(text, str) or not isinstance(left, str) or not isinstance(right, str):
         return 0
     form = nfc if cased else fold
-    folded = form(text)
-    a, b = form(left), form(right)
+    return int(near_positions(form(text), form(left), form(right), int(distance or 0), max_hits) is not None)
+
+
+def near_positions(folded: str, a: str, b: str, distance: int, max_hits: int | None = None) -> tuple[int, int] | None:
+    """Offsets of a qualifying pair in the same comparison text used by SQL."""
     first_a, first_b = folded.find(a), folded.find(b)
     if first_a < 0 or first_b < 0:
-        return 0
+        return None
 
     first_word = _WORD_START_RE.search(folded)
     if first_word is None:
-        return 0
+        return None
     limit = int(distance or 0)
     if limit < 0:
-        return 0
+        return None
 
     def remaining_hits(needle: str, index: int) -> Iterator[int]:
         count = 1
@@ -83,11 +86,11 @@ def sx_near(text: object, left: object, right: object, distance: object, cased: 
             remaining -= 1
             pos = start.end()
         else:
-            return 1
+            return lo, hi
         if following is None:
-            return 0
+            return None
         lo, hi, earlier, later = hi, following, later, earlier
-    return 1
+    return lo, hi
 
 
 def sx_data(text: object, data_lines: object, name: object, value: object, prefix: object) -> int:

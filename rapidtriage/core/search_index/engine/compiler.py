@@ -128,6 +128,7 @@ class CompileContext:
     uses_time: bool = False
     """Any time condition, also inside NOT and OR, where there is no single ``time_range``."""
     text_terms: list[tuple[str, str]] = field(default_factory=list)  # (field, literal)
+    near_terms: list[tuple[str, str, int]] = field(default_factory=list)
     regex_jobs: list[RegexJob] = field(default_factory=list)
     drivers: list[Driver] = field(default_factory=list)
     attached: dict[str, str] = field(default_factory=dict)
@@ -272,6 +273,7 @@ class Compiler:
             self.warn_letter_case(left + right)
             if not negated and self.mode == "set":
                 self.ctx.text_terms.extend([("near", left), ("near", right)])
+                self.ctx.near_terms.append((left, right, distance))
             self.add_driver(left, negated, top)
             extra = "sx_near({text}, ?, ?, ?, ?)"
             params: list[object] = [left, right, distance, int(self.ctx.options.case_sensitive)]

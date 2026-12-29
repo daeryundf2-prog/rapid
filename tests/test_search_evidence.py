@@ -45,3 +45,11 @@ class SearchEvidenceTests(unittest.TestCase):
         result = run.query("time:[2025-05-28T00:00:00.0000005Z .. 2025-05-28T00:00:01Z]")
         self.assertFalse(result["page"]["total_exact"])
         self.assertIn("밀리초", " ".join(result["query"]["parsed"]["warnings"]))
+
+    def test_near_span_uses_the_matching_pair(self):
+        from rapidtriage.core.search_index.engine.rows import build_snippet
+
+        text = "담당 " + "검토 ß " * 100 + "담당 확정"
+        _, _, first = build_snippet(text, [("near", "담당"), ("near", "확정")], [], highlight=True,
+                                    case_sensitive=False, near_terms=[("담당", "확정", 1)])
+        self.assertEqual(first, text.rindex("담당"))

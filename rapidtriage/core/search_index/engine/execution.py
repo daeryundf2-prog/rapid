@@ -461,6 +461,7 @@ def _page_payload(
                 row,
                 tz=ctx.tz,
                 terms=ctx.text_terms,
+                near_terms=ctx.near_terms,
                 regexes=regexes,
                 highlight=request.highlight,
                 ts_kinds=kinds.get(rid) if request.collapse else None,

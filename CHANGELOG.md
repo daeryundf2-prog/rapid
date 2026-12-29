@@ -3618,6 +3618,7 @@
 - Case document lookup checks the trigram length of every spelling including ligatures.
 - Case substring previews use original text positions after length-changing Unicode folds.
 - Time filters finer than the millisecond index disclose boundary uncertainty and mark counts approximate.
+- Proximity snippets and attachment citations start at the pair that passed the distance check.
 
 ### Added
 
