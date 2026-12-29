@@ -18,6 +18,7 @@ from unittest import mock
 
 from rapidtriage.api.app.run_problems import summary_problem_items
 from rapidtriage.core.deliverable_verify import verify_deliverable
+from rapidtriage.core.files import candidates
 from rapidtriage.core.hash_cache import reset_hash_cache
 from rapidtriage.core.merged_results import (
     MERGE_MANIFEST_NAME,
@@ -91,6 +92,21 @@ class ResumeChangedEvidenceTests(unittest.TestCase):
         self.base = Path(temp.name).resolve()
         self.evidence, self.output = self.base / "evidence", self.base / "out"
         self.options: dict[str, object] = {}
+        # WHY: reading the synthetic evidence on APFS advances atime between the two runs being compared.
+        # Model a noatime mount and still compare every recorded time, including those of changed files.
+        access_times: dict[tuple[int, ...], str | None] = {}
+        stat_time = candidates._stat_time_iso
+
+        def mounted_time(entry: os.stat_result, field: str) -> str | None:
+            value = stat_time(entry, field)
+            if field != "st_atime":
+                return value
+            key = (entry.st_dev, entry.st_ino, entry.st_mtime_ns, entry.st_size)
+            return access_times.setdefault(key, value)
+
+        mount = mock.patch.object(candidates, "_stat_time_iso", mounted_time)
+        mount.start()
+        self.addCleanup(mount.stop)
 
     def run_mode(self, source: Path | None = None, **options: object) -> dict[str, object]:
         # WHY: provenance: the digest cache and its counts belong to one process; each run of an examiner starts a new one.
