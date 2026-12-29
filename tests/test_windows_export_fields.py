@@ -175,3 +175,11 @@ class ExportFieldsTests(unittest.TestCase):
             self.srum(ExeInfo="  ", ApplicationName="Report.exe").details["app_id"],
             "Report.exe",
         )
+
+    def test_network_schema(self):
+        row = self.srum(BytesSent="", BytesRecvd="", UserName="LAB")
+        self.assertEqual(row.artifact_type, "srum-network-usage")
+        self.assertEqual(row.details["bytes_sent"], "")
+        self.assertFalse(row.details["validation_checks"]["has_network_counters"])
+        mixed = self.srum(BytesSent="", CpuTime="")
+        self.assertEqual(mixed.details["srum_table_family"], "unknown")

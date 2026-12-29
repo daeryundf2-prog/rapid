@@ -179,8 +179,17 @@ def build_srum_record(
     has_resource_counters = bool(app_resource_counters) or any(
         counter_presence[name] != "absent" for name in ("cpu_time", "energy_usage")
     )
-    artifact_type = "srum-network-usage" if has_network_counters else "srum-app-resource-usage"
-    table_family = "network-usage" if has_network_counters else "app-resource"
+    network = has_network_counters
+    resource = has_resource_counters
+    if not network and not resource:
+        network = not lowered.keys().isdisjoint((*SRUM_BYTES_SENT_COLUMNS, *SRUM_BYTES_RECEIVED_COLUMNS))
+        resource = not lowered.keys().isdisjoint((*SRUM_CPU_COLUMNS, *SRUM_ENERGY_COLUMNS, *SRUM_APP_RESOURCE_COUNTERS))
+    if network and (not resource or has_network_counters):
+        artifact_type, table_family = "srum-network-usage", "network-usage"
+    elif resource and not network:
+        artifact_type, table_family = "srum-app-resource-usage", "app-resource"
+    else:
+        artifact_type, table_family = "srum-unknown-usage", "unknown"
     execution_caveat = srum_execution_caveat("source-tool-export")
     risk_flags = [f"suspicious-app:{term}" for term in SUSPICIOUS_COMMAND_TERMS if term.split()[0] in app_id.lower()]
     validation_checks = {
@@ -276,7 +285,7 @@ def build_srum_record(
         "srum_app_resource_counters": app_resource_counters,
         "srum_table_family": table_family,
         "srum_usage_evidence": srum_usage_evidence(
-            artifact_type=artifact_type,
+            table_family=table_family,
             app_id=app_id,
             user=user,
             timestamp=timestamp,
