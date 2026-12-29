@@ -45,6 +45,12 @@ class _DateParsing:
 
     @classmethod
     def parse(cls, value, kwds):  # type: ignore[no-untyped-def]
+        if isinstance(value, str) and _without_impossible_zone(value) != value:
+            kwds["datetime"] = parse_mail_date(value)
+            kwds["decoded"] = " ".join(value.split())
+            kwds["parse_tree"] = cls.value_parser(kwds["decoded"])
+            kwds["defects"].append(errors.InvalidDateDefect("Invalid numeric time zone"))
+            return
         try:
             super().parse(value, kwds)
         except OverflowError:

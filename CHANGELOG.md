@@ -3604,6 +3604,7 @@
 - Read the first trusted CSV field consistently with or without a UTF-8 BOM.
 - Validate compressed mailbox lengths against envelope boundaries during the sequential digest pass.
 - Keep author and submitting agent addresses separate when reading stored mail.
+- Preserve impossible numeric mail zones as written and leave the wall clock unzoned.
 
 ### Added
 

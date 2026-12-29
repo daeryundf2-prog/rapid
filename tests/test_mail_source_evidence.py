@@ -48,3 +48,14 @@ class MailSourceTests(unittest.TestCase):
         row = self.pst({(0x0C1F, STRING): "/O=EX/CN=A", (0x0C1E, STRING): "EX", (0x5D01, STRING): "a@example.test",
                         (0x007D, STRING): "From: writer <b@example.test>\r\nSender: agent <a@example.test>\r\n"})
         self.assertEqual((row["sender_smtp_address"], row["sender_x500_address"], row["address_type"]), ("b@example.test", "", "SMTP"))
+
+    def test_zone(self):
+        for zone in ("+0960", "-0075", "+1260 (X)"):
+            date = "Mon, 15 Jan 2024 12:30:00 " + zone
+            with self.subTest(zone=zone):
+                (self.root / "file.eml").write_text("Subject: item\nDate: " + date + "\n\ntext")
+                row = self.messages()[0]
+                self.assertEqual((row["date"], row["sent_at"]), (date, "2024-01-15T12:30:00"))
+            with self.subTest(pst=zone):
+                row = self.pst({(0x007D, STRING): "Date: " + date + "\r\n"})
+                self.assertTrue(row["sent_at"].startswith("2026-01-05T00:30:00"))
