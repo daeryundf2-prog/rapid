@@ -205,6 +205,37 @@ def test_report_flag_keeps_the_other_stores_verdict_and_reasons(tmp_path, db_dec
     assert not cleared.note and not cleared.tags
 
 
+@pytest.mark.parametrize("db_first", [True, False])
+def test_excluding_a_row_in_the_other_store_takes_it_out_of_the_report(tmp_path, monkeypatch, db_first):
+    (tmp_path / "note.txt").write_text("text")
+    files = run_files_scan(tmp_path)
+    db, outputs = imported(tmp_path, files=files)
+    clock = iter(f"2026-01-01T00:00:0{second}+00:00" for second in range(9))
+    monkeypatch.setattr("rapidtriage.core.case.now_iso", lambda: next(clock))
+    monkeypatch.setattr("rapidtriage.core.case_db.database.review_marks.now_iso", lambda: next(clock))
+    case = {}
+
+    def judge(on_board, status, include, tag):
+        if on_board:
+            db.mark_review(case_id="A", target_type="file_record", target_id="1", status=status, include_in_report=include, add_tags=[tag])
+        else:
+            upsert_bookmark(
+                case, source_path=tmp_path / "rapidtriage-files.json", source_payload=files, source_pointer="/candidates/0", bookmark_id=None,
+                tags=[tag], remove_tags=[], note=None, review_status=status, include_in_report=include,
+            )
+
+    judge(db_first, "relevant", True, "first")
+    judge(not db_first, None, None, "second")
+    marks = review_mark_bookmarks(tmp_path / "case.db", "A", outputs, output_dir=tmp_path)
+    (row,) = with_review_marks(case, marks)["bookmarks"]
+    assert row["review"]["include_in_report"] and sorted(row["tags"]) == ["first", "second"]
+
+    judge(not db_first, "excluded", None, "second")
+    marks = review_mark_bookmarks(tmp_path / "case.db", "A", outputs, output_dir=tmp_path)
+    (row,) = with_review_marks(case, marks)["bookmarks"]
+    assert (row["review"]["status"], row["review"]["include_in_report"]) == ("excluded", False)
+
+
 def test_mark_without_verdict_history(tmp_path):
     (tmp_path / "note.txt").write_text("test")
     db, outputs = imported(tmp_path, files=run_files_scan(tmp_path))

@@ -566,6 +566,8 @@ def _update_bookmark(
                 actor=actor,
             )
         )
+        if removed:
+            review_history[-1]["removed_tags"] = sorted(removed)
     existing.clear()
     existing["bookmark_id"] = bookmark_id
     existing["created_at"] = created_at
