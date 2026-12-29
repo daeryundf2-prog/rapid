@@ -92,3 +92,8 @@ class MobileSourceTests(unittest.TestCase):
         for data in (message, [message], {"record": message}):
             rows = mobile("Telegram/result.json", data)
             self.assertEqual([r.details["message_text"] for r in rows if r.artifact_type == "mobile-message"], ["Call now"])
+
+    def test_time(self):
+        time = "2024-01-15T12:00:00+09:00"
+        row = mobile("WhatsApp/messages.json", {"sender": "a", "body": "hi", "timestamp": time[:10], "date": time})[0]
+        self.assertEqual(row.details["timestamp"], time)

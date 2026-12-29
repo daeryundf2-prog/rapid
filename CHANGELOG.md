@@ -3614,6 +3614,7 @@
 - Identify message services from declared application and source metadata before participant addresses.
 - Prefer the original photo path to its thumbnail in message exports.
 - Count a known SMS counterpart once without inferring a sender or recipient.
+- Compare equivalent date and timestamp columns before accepting a less precise mobile time.
 
 ### Added
 

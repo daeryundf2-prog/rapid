@@ -17,7 +17,7 @@ from .helpers import csv_message_timestamp, first_value
 
 # WHY: export format: a Telegram file has the exact UTC timestamp beside the local one; a report may split date and clock.
 EXACT_KEYS = ("dateunixtime", "timestampunixtime")
-WHOLE_KEYS = ("timestamp", "datetime")
+WHOLE_KEYS = ("timestamp", "datetime", "date")
 SPLIT_KEYS = (("timestampdate", "timestamptime"), ("date", "time"), ("startdate", "starttime"))
 VISIT_KEYS = ("lastvisited", "visittime")
 INSTALL_KEYS = ("installed", "installedtime", "installdate")
@@ -86,7 +86,7 @@ class ExportTimes:
                 if not best["timestamp"] or (_has_clock(fields) and not _has_clock(best)):
                     best = fields
                 continue
-            if "timestamp_raw" in fields and fields not in unread:
+            if not best["timestamp"] and "timestamp_raw" in fields and fields not in unread:
                 unread.append(fields)
         return best
 
