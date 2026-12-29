@@ -11,6 +11,7 @@ from ..email.values import strip_html
 from .classification import service_from_path
 from .row_checks import cloud_blockers, cloud_text_risk_flags, cloud_validation_checks
 from .values import (
+    cloud_columns,
     cloud_time_fields,
     first_value,
     flag_value,
@@ -271,6 +272,8 @@ def collaboration_message_review_profile(
 
 
 def normalize_cloud_message(row: Mapping[str, object], *, source_path: str, order: DayMonthOrder | None = None) -> dict[str, object]:
+    source_row = row
+    row = cloud_columns(row, "message")
     text = normalize_cloud_message_text(first_value(row, ("messageText", "messagetext", "body", "bodyContent", "content", "text")))
     service = service_from_path(source_path, default="microsoft-teams" if "teams" in source_path.lower() else "cloud-message")
     is_microsoft_teams = service == "microsoft-teams"
@@ -363,5 +366,5 @@ def normalize_cloud_message(row: Mapping[str, object], *, source_path: str, orde
         "validation_checks": validation_checks,
         "commercial_grade_blockers": cloud_blockers("cloud-message"),
         **archive_fields,
-        "raw": dict(row),
+        "raw": dict(source_row),
     }

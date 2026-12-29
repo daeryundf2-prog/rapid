@@ -22,6 +22,7 @@ from .._coverage import (
     truncated_source_record,
     unreadable_path_record,
 )
+from .._export_tables import TABLE_SUFFIXES
 from .._mbox import MESSAGE_PARSE_ERRORS, MboxReader
 from .._shared import (
     SNAPSHOT_HASH_ALGORITHMS,
@@ -372,7 +373,7 @@ def _csv_disclosures(
         yield failed_source_record(
             PROVIDER_NAME,
             path,
-            f"{label_ko} 항목은 {rows.read:,}행까지 읽고 멈췄습니다({rows.error}). 그 뒤의 행은 원본 CSV에서 직접 확인하세요.",
+            f"{label_ko} 항목은 {rows.read:,}행까지 읽고 멈췄습니다({rows.error}). 그 뒤의 행은 원본 {rows.suffix[1:].upper()}에서 직접 확인하세요.",
             rows_read=rows.read,
             source_encoding=rows.encoding,
             **fields,
@@ -384,7 +385,7 @@ def _csv_disclosures(
             PROVIDER_NAME,
             path,
             f"{label_ko} 항목의 {rows.total:,}행 중 상한인 {rows.read:,}행까지만 읽었습니다. "
-            "CSV를 나누어 다시 분석하세요.",
+            f"{rows.suffix[1:].upper()}를 나누어 다시 분석하세요.",
             rows_read=rows.read,
             rows_total=rows.total,
             source_encoding=rows.encoding,
@@ -511,8 +512,9 @@ def with_cloud_row_context(
         return with_cloud_archive_context(details, archive_context=row_context, row_index=row_index)
     detail_payload = dict(details)
     context = dict(row_context)
-    if "csv_row_index" in context:
-        context["csv_row_index"] = row_index
+    if "csv_row_index" not in context:
+        return {**detail_payload, **context, "table_row_index": row_index}
+    context["csv_row_index"] = row_index
     detail_payload.update(context)
     checks = dict(detail_payload.get("validation_checks") or {})
     checks.update(
@@ -586,11 +588,15 @@ def collect_cloud_tabular_rows(
     if first is None:
         return True
     detected = detect_row_export_type(source_path.lower(), first, family=scope.family if scope else "")
-    if detected not in ROW_NORMALIZERS:
+    if detected not in ROW_NORMALIZERS and rows.suffix == ".csv":
         return False
     failures = RowFailures()
     order = DayMonthOrder(rows.reread)
     for index, row in enumerate(chain((first,), remaining)):
+        if rows.suffix in TABLE_SUFFIXES:
+            detected = detect_row_export_type(source_path.lower(), row, family=scope.family if scope else "")
+            if detected not in ROW_NORMALIZERS:
+                continue
         try:
             details = normalize_scoped_row(detected, row, source_path=source_path, scope=scope, order=order)
             details = with_cloud_row_context(details, row_context=row_context, row_index=index)
@@ -736,7 +742,10 @@ def collect_cloud_csv(
     scope: CloudExportScope | None = None,
     walk_root: Path | None = None,
 ) -> Iterable[ArtifactRecord]:
+    suffix = path.suffix.lower()
     if scope is None:
+        if suffix in TABLE_SUFFIXES:
+            return
         first = first_csv_row(path)
         if not first:
             return
@@ -753,7 +762,7 @@ def collect_cloud_csv(
         yield with_cloud_scope(source, scope, walk_root)
         return
     with source:
-        rows = CsvExportRows(source.open, limit=CLOUD_ROW_LIMIT)
+        rows = CsvExportRows(source.open, limit=CLOUD_ROW_LIMIT, suffix=suffix)
         recognized = yield from _scoped(
             collect_cloud_tabular_rows(
                 path,
@@ -761,7 +770,7 @@ def collect_cloud_csv(
                 source_hashes=source.hashes,
                 source_path=source_path,
                 source_index_base=0,
-                row_context={"source_format": "csv", "csv_row_index": 0},
+                row_context={"source_format": suffix[1:]} if suffix in TABLE_SUFFIXES else {"source_format": "csv", "csv_row_index": 0},
                 scope=scope,
             ),
             scope,

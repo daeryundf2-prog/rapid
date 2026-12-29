@@ -9,6 +9,7 @@ from .._written_time import DayMonthOrder
 from .classification import service_from_path
 from .row_checks import cloud_blockers, cloud_file_risk_flags, cloud_validation_checks
 from .values import (
+    cloud_columns,
     cloud_time_fields,
     first_value,
     flag_value,
@@ -137,6 +138,8 @@ def m365_file_state_review_profile(row: Mapping[str, object], order: DayMonthOrd
 
 
 def normalize_cloud_file(row: Mapping[str, object], *, source_path: str, order: DayMonthOrder | None = None) -> dict[str, object]:
+    source_row = row
+    row = cloud_columns(row, "file")
     name = optional_text(first_value(row, ("name", "fileName", "filename", "title", "displayName")))
     url = optional_text(first_value(row, ("url", "webUrl", "downloadUrl", "alternateLink")))
     service = service_from_path(source_path, default="cloud-files")
@@ -186,5 +189,5 @@ def normalize_cloud_file(row: Mapping[str, object], *, source_path: str, order: 
         "validation_checks": validation_checks,
         "commercial_grade_blockers": cloud_blockers("cloud-file"),
         **m365_file_fields,
-        "raw": dict(row),
+        "raw": dict(source_row),
     }

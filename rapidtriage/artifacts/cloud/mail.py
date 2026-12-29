@@ -17,7 +17,7 @@ from ..email.message_parts import (
 from ..email.values import strip_html
 from .classification import service_from_path
 from .row_checks import cloud_blockers, cloud_text_risk_flags, cloud_validation_checks
-from .values import cloud_time_fields, first_value, flag_value
+from .values import cloud_columns, cloud_time_fields, first_value, flag_value
 
 # WHY: format of a Microsoft Graph message: createdDateTime is when the mailbox item was made, which a migration sets anew.
 MAIL_TIME_KINDS = {"receivedDateTime": "received", "createdDateTime": "mailbox-item-created"}
@@ -171,6 +171,8 @@ def mail_attachment_fields(row: Mapping[str, object]) -> dict[str, object]:
 
 
 def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str, order: DayMonthOrder | None = None) -> dict[str, object]:
+    source_row = row
+    row = cloud_columns(row, "mail")
     subject = optional_text(first_value(row, ("subject", "Subject", "title")))
     body = ""
     for key in ("body", "snippet", "text", "plainText", "bodyPreview"):
@@ -242,5 +244,5 @@ def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str, order: 
         "validation_checks": validation_checks,
         "commercial_grade_blockers": cloud_blockers("cloud-mail"),
         **archive_fields,
-        "raw": dict(row),
+        "raw": dict(source_row),
     }

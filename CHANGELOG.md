@@ -6,6 +6,7 @@
 
 ### Added
 
+- Cloud export roots recognize localized mail, message, file and account columns while keeping the original row.
 - File lists, search index exports and usage counters share localized table parsing and retain the recorded column names.
 - Event log tables recognize localized identities, times and provider fields in CSV, JSON, HTML and XLSX.
 - Mobile imports read XLSX worksheets and HTML tables and skip title and blank lines before a table header.
