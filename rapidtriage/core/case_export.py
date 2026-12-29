@@ -17,7 +17,12 @@ from .. import __version__
 from .audit import compute_sha256
 from .case_db.base import CaseDatabaseError, normalize_identifier
 from .case_db.given_case_id import stored_case_id
-from .case_db.helpers import count_rows, event_time_for_review, parse_json_object
+from .case_db.helpers import (
+    count_rows,
+    event_time_for_review,
+    legacy_date_event,
+    parse_json_object,
+)
 from .case_db.schema import artifact_row_data_json, get_schema_version
 from .docs import write_result
 from .evidence_text import flagged, stored_path
@@ -172,7 +177,7 @@ def _artifact_node(row: Mapping[str, object]) -> dict[str, object]:
     return node
 
 
-def _event_node(row: Mapping[str, object]) -> dict[str, object]:
+def _event_node(row: Mapping[str, object], file: Mapping[str, object] | None = None) -> dict[str, object]:
     node: dict[str, object] = {
         "@id": _node_id("event", str(row["citation_id"]), row["id"]),
         "@type": ["uco-core:UcoObject", "uco-action:Action"],
@@ -184,23 +189,24 @@ def _event_node(row: Mapping[str, object]) -> dict[str, object]:
         "rapidtriage:eventType": str(row["event_type"]),
         "rapidtriage:eventSource": str(row["source"] or ""),
     }
-    recorded = event_time_for_review(row)
+    recorded = event_time_for_review(row, file)
     timestamp = _iso_literal(recorded)
     if is_date_only(recorded):
         node["rapidtriage:startDate"] = {"@type": "xsd:date", "@value": recorded[:10]}
         node["rapidtriage:timePrecision"] = "date"
     elif timestamp:
         node["uco-action:startTime"] = timestamp
-        # The time's zone basis travels with it: a wall clock of undetermined zone
-        # (local-unknown) is written as recorded and must not be read as UTC.
-        zone = str(row.get("timezone") or "")
-        if zone:
-            node["rapidtriage:timezone"] = zone
-            node["rapidtriage:timeZoneStatus"] = (
-                "wall-clock-zone-undetermined" if zone in LOCAL_TIMEZONE_LABELS else "utc-instant"
-            )
-        if row.get("timestamp_kind"):
-            node["rapidtriage:timestampKind"] = str(row["timestamp_kind"])
+        if legacy_date_event(row):
+            node["rapidtriage:timePrecision"] = "date"
+    zone = str(row.get("timezone") or "")
+    if zone:
+        node["rapidtriage:timezone"] = zone
+        node["rapidtriage:timeZoneStatus"] = (
+            "wall-clock-zone-undetermined" if zone in LOCAL_TIMEZONE_LABELS else
+            "date-only" if node.get("rapidtriage:timePrecision") == "date" else "utc-instant"
+        )
+    if row.get("timestamp_kind"):
+        node["rapidtriage:timestampKind"] = str(row["timestamp_kind"])
     if row["actor"]:
         node["uco-action:actor"] = {"uco-core:name": str(row["actor"])}
     if row["confidence"] is not None:
@@ -532,7 +538,8 @@ def build_case_uco_document(
 
     file_nodes = [_file_record_node(row) for row in rows["file_record"]]
     artifact_nodes = [_artifact_node(row) for row in rows["artifact"]]
-    event_nodes = [_event_node(row) for row in rows["event"]]
+    files = {row["id"]: row for row in rows["file_record"]}
+    event_nodes = [_event_node(row, files.get(row["file_record_id"])) for row in rows["event"]]
     citations = {
         (table, str(row["id"])): str(row["citation_id"])
         for table in ("evidence_source", "file_record", "artifact", "event")

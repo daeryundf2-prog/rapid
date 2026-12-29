@@ -749,15 +749,30 @@ def matched_keywords(text: str, keywords: Iterable[str]) -> list[str]:
     return [keyword for keyword in keywords if normalize_search_term(keyword) in haystack]
 
 
-def event_time_for_review(row: Mapping[str, object]) -> str:
-    """Recover calendar precision for event rows from before date-only import."""
-    from ..filetime import is_date_only
+def legacy_date_event(row: Mapping[str, object]) -> bool:
     from ..timeline.times import DATE_ONLY_NOTE
 
-    recorded = str(row["timestamp"] or "")
     description = str(row["description"] or "")
-    legacy_day = (
+    return (
         row["source"] == "files" and f"파일 {row['timestamp_kind']}{DATE_ONLY_NOTE}:" in description
         or row["source"] == "artifacts" and description.endswith(DATE_ONLY_NOTE)
     )
-    return recorded[:10] if legacy_day and is_date_only(recorded[:10]) else recorded
+
+
+def recorded_day(timestamp: str, kind: object, file: Mapping[str, object] | sqlite3.Row | None) -> str:
+    """Recover the source day, keeping an unresolved offset timestamp intact."""
+    from ..filetime import is_date_only
+
+    field = {"created": "created_at", "modified": "modified_at", "accessed": "accessed_at", "mft-changed": "changed_at"}.get(str(kind))
+    if field and file is not None and field in file.keys() and is_date_only(file[field]):
+        return str(file[field])
+    # WHY: UTC sort timestamps in legacy events may fall on another day. Only an unshifted midnight encodes the recorded date directly.
+    return timestamp[:10] if timestamp[11:19] == "00:00:00" and is_date_only(timestamp[:10]) else timestamp
+
+
+def event_time_for_review(row: Mapping[str, object], file: Mapping[str, object] | None = None) -> str:
+    """Recover calendar precision for event rows from before date-only import."""
+    recorded = str(row["timestamp"] or "")
+    if not legacy_date_event(row):
+        return recorded
+    return recorded_day(recorded, row["timestamp_kind"], (file or row) if row["source"] == "files" else None)

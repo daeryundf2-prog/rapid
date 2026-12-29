@@ -96,3 +96,36 @@ def test_date_only_events_and_letter_case_names_keep_the_whole_row_index(tmp_pat
             for index, word in ((event_row_index(source), "password_last_changed_on"), (file_row_index(source), "documents")):
                 assert connection.execute(f"SELECT count(*) FROM {index} WHERE {index} MATCH ?", (f'"{word}"',)).fetchone()[0] == 1
         assert db.rebuild_search_indexes("A")["status"] == "rebuilt"
+
+
+@pytest.mark.parametrize("zone", ["UTC", "local-unknown"])
+def test_old_sort_instant_does_not_change_the_recorded_day(tmp_path, zone):
+    from rapidtriage.core.case_export import build_case_uco_document
+
+    timestamp = "2024-02-29T15:00:00+00:00"
+    event = {
+        "timestamp": timestamp, "event_type": "file-accessed", "path": "memo.txt", "source": "files",
+        "timestamp_kind": "accessed", "timezone": zone, "summary": "파일 accessed (날짜만 기록됨): memo.txt",
+        "details": {"time_precision": "date"},
+    }
+    files = {"candidates": [{"path": "memo.txt", "time_origin": "listing", "fs_accessed_at": "2024-03-01"}]}
+    outputs = {}
+    for name, payload in (("files", files), ("timeline", {"events": [event]})):
+        output = tmp_path / f"{name}.json"
+        output.write_text(json.dumps({"command": name, **payload}), encoding="utf-8")
+        outputs[name] = str(output)
+    db = CaseDatabase(tmp_path / "case.db")
+    db.import_run_output({"root": str(tmp_path), "outputs": outputs}, case_id="A")
+    with db.connect() as connection:
+        assert connection.execute("SELECT timestamp FROM event").fetchone()[0] == "2024-03-01"
+        connection.execute("UPDATE event SET timestamp = ?", (timestamp,))
+        node = next(n for n in build_case_uco_document(connection, "A")["@graph"] if "rapidtriage:eventId" in n)
+        assert node["rapidtriage:startDate"]["@value"] == "2024-03-01"
+        assert node["rapidtriage:timezone"] == zone
+        assert node["rapidtriage:timestampKind"] == "accessed"
+        assert node["rapidtriage:timeZoneStatus"] != "utc-instant"
+        connection.execute("UPDATE event SET file_record_id = NULL")
+        node = next(n for n in build_case_uco_document(connection, "A")["@graph"] if "rapidtriage:eventId" in n)
+        assert "rapidtriage:startDate" not in node
+        assert node["rapidtriage:timePrecision"] == "date"
+        assert node["uco-action:startTime"]["@value"] == timestamp

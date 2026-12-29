@@ -972,9 +972,6 @@ class RunImports:
             for row in rows:
                 if not isinstance(row, Mapping):
                     continue
-                timestamp = recorded_event_timestamp(row)
-                if not timestamp:
-                    continue
                 details = row.get("details") if isinstance(row.get("details"), Mapping) else {}
                 source_record = details.get("source_record") if isinstance(details.get("source_record"), Mapping) else {}
                 artifact_id = None
@@ -986,6 +983,9 @@ class RunImports:
                 file_record_id = self._file_id_for(event_path) or self._file_id_for(
                     str(details.get("target_path") or details.get("source_path") or "")
                 )
+                timestamp = recorded_event_timestamp(row, connection, file_record_id)
+                if not timestamp:
+                    continue
                 cursor = connection.execute(
                     """
                     INSERT INTO event (
