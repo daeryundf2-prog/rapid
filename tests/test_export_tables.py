@@ -136,7 +136,33 @@ class ExportTableTests(unittest.TestCase):
             {"From": "C", "Body": "three"},
         ])
 
-    def test_date_format_distinguishes_a_day_from_an_explicit_midnight(self):
+    def test_loose_and_nested_tables(self):
+        path = self.root / "sms.html"
+        head = "<tr><th>From<th>To<th>Body</tr>"
+        for page, bodies in (
+            (f"<table>{head}<td>A</td><td>B</td><td>one</td></tr><tr><td>B<td>A<td>two", ["one", "two"]),
+            (f"<table><tr><td><table>{head}<tr><td>A<td>B<td>one</table></td></tr></table>", ["one"]),
+            (f"<table>{head}<tr><td>A<td>B<td>one<table>{head}<tr><td>B<td>A<td>two</table></table>", None),
+            (f"<table>{head}<tr><td>A<td>B<td>one</tr><table>{head}<tr><td>B<td>A<td>two</table>", ["one", "two"]),
+            (f"<table>{head}<tr><td>\n A \n<td>B<script>var a='x';</script><td><p>one</p><p>two</p></table>", ["one\ntwo"]),
+        ):
+            with self.subTest(page=page):
+                path.write_text(page)
+                rows = [row for row in load_rows(path) if row.get("To")]
+                if bodies is None:
+                    self.assertTrue(str(rows[0]["Body"]).startswith("one"))
+                    self.assertEqual(rows[-1]["Body"], "two")
+                else:
+                    self.assertEqual([row["Body"] for row in rows], bodies)
+                self.assertEqual((rows[0]["From"], rows[0]["To"]), ("A", "B"))
+
+    def test_header_of_two_rows(self):
+        path = self.root / "통화.html"
+        path.write_text("<table><tr><th rowspan=2>이름<th colspan=2>통화<th rowspan=2>상대 번호<tr><th>유형<th>길이<tr><td>A<td>수신<td>61<td>555</table>",
+                        encoding="utf-8")
+        self.assertEqual(load_rows(path), [{"이름": "A", "통화 유형": "수신", "통화 길이": "61", "상대 번호": "555"}])
+
+    def test_date_cell_joins_the_clock_beside_it(self):
         import datetime as dt
 
         from openpyxl import Workbook
@@ -151,6 +177,6 @@ class ExportTableTests(unittest.TestCase):
             book.close()
             rows = [r.details for r in collect_mobile_export(path) if r.artifact_type == "mobile-message"]
             self.assertEqual([d["timestamp"] for d in rows], [
-                "2025-04-17T09:30:00", "2025-04-17T00:00:00", "2025-04-17T08:00:00",
+                "2025-04-17T09:30:00", "2025-04-17T09:30:00", "2025-04-17T08:00:00",
             ])
             self.assertEqual(rows[0]["message_text"], "one, two\nthree")

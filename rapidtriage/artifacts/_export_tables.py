@@ -89,11 +89,12 @@ def worksheet_rows(stream: BinaryIO, errors: list[str]) -> Iterator[Mapping[str,
         errors.append(f"xlsx: {type(exc).__name__}: {exc}")
 
 
-class _Tables(HTMLParser):
+class _Table:
+    """One table while it is read: its rows, the open row and cell, and the cells that reach into later rows."""
+
     def __init__(self) -> None:
-        super().__init__()
-        self.tables: list[list[list[str]]] = []
-        self.depth = 0
+        self.rows: list[list[str]] = []
+        self.groups: list[tuple[int, list[str]]] = []
         self.row: list[str] | None = None
         self.cell: list[str] | None = None
         self.span = self.height = 1
@@ -115,52 +116,128 @@ class _Tables(HTMLParser):
             if remaining != 1:
                 self.carried[index] = remaining - 1, text
 
+    def open_row(self) -> None:
+        self.close_row()
+        self.row = []
+        self.rows.append(self.row)
+        self.groups.append((1, []))
+
+    def open_cell(self, attributes: Mapping[str, str | None]) -> None:
+        self.close_cell()
+        if self.row is None:
+            # WHY: format: the HTML specification (13.2.6.4.13) opens a row for a cell that stands outside one.
+            self.open_row()
+        self.cell = []
+        width = attributes.get("colspan") or "1"
+        height = attributes.get("rowspan") or "1"
+        self.span = max(1, int(width)) if width.isdecimal() and len(width) <= 3 else 1
+        self.height = int(height) if height.isdecimal() and len(height) <= 5 else 1
+
+    def close_cell(self) -> None:
+        if self.cell is not None and self.row is not None:
+            self._carry()
+            text = "".join(self.cell).strip()
+            deepest, labels = self.groups[-1]
+            labels.extend([""] * (len(self.row) - len(labels)) + [text] * self.span)
+            self.groups[-1] = max(deepest, self.height), labels
+            for offset in range(self.span):
+                value = text if not offset else ""
+                if self.height != 1:
+                    self.carried[len(self.row)] = self.height - 1, value
+                self.row.append(value)
+        self.cell = None
+
+    def close_row(self) -> None:
+        self.close_cell()
+        self._carry(finish=True)
+        self.row = None
+
+    def close_section(self) -> None:
+        self.close_row()
+        self.carried.clear()
+
+    def finished(self) -> list[list[str]]:
+        """The rows, with a header that spans several rows as one: its lowest labels, each with its group where that names a column."""
+        self.close_section()
+        for index, (depth, labels) in enumerate(self.groups[:_TITLE_ROWS]):
+            below = self.rows[index + 1 : index + depth]
+            if depth == 1 and header_like(self.rows[index]):
+                break
+            if depth == 1 or not below or not header_like([*self.rows[index], *chain.from_iterable(below)]):
+                continue
+            header = list(self.rows[index])
+            for cells in below:
+                for place, label in enumerate(cells):
+                    group = labels[place].strip() if place < len(labels) else ""
+                    if not label.strip() or label.strip() == group:
+                        continue
+                    header.extend([""] * (place + 1 - len(header)))
+                    header[place] = f"{group} {label.strip()}" if column(f"{group} {label}") else label
+            return [*self.rows[:index], header, *self.rows[index + depth :]]
+        return self.rows
+
+
+class _Tables(HTMLParser):
+    """The tables of a page. One inside a cell of another is read by itself and is also text of that cell."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.tables: list[_Table] = []
+        self.open: list[_Table] = []
+        self.unshown = 0
+
+    def _break(self, separator: str = "\n") -> None:
+        for table in self.open:
+            if table.cell and not table.cell[-1].endswith("\n"):
+                table.cell.append(separator)
+
     def handle_starttag(self, tag, attrs):
+        if tag in {"script", "style"}:
+            self.unshown = 1
         if tag == "table":
-            self.depth += 1
-            if self.depth == 1:
-                self.tables.append([])
-                self.carried.clear()
-        if self.depth != 1:
+            if self.open and self.open[-1].cell is None:
+                self.open.pop().close_section()
+            self.open.append(_Table())
+            self.tables.append(self.open[-1])
+        if not self.open:
             return
+        table = self.open[-1]
         if tag == "tr":
-            self.handle_endtag("tr")
-            self.row = []
-            self.tables[-1].append(self.row)
-        elif tag in {"th", "td"} and self.row is not None:
-            self.handle_endtag("td")
-            self.cell = []
-            attributes = dict(attrs)
-            width = attributes.get("colspan") or "1"
-            height = attributes.get("rowspan") or "1"
-            self.span = max(1, int(width)) if width.isdecimal() and len(width) <= 3 else 1
-            self.height = int(height) if height.isdecimal() and len(height) <= 5 else 1
-        elif tag == "br" and self.cell is not None:
-            self.cell.append("\n")
+            table.open_row()
+        elif tag in {"th", "td"}:
+            table.open_cell(dict(attrs))
+        elif tag in {"tbody", "thead", "tfoot"}:
+            table.close_section()
+        if tag == "br":
+            for outer in self.open:
+                if outer.cell is not None:
+                    outer.cell.append("\n")
+        elif tag in {"p", "div", "li", "tr"}:
+            self._break()
+        elif tag in {"td", "th"}:
+            self._break(" ")
 
     def handle_data(self, data):
-        if self.depth == 1 and self.cell is not None:
-            self.cell.append(data)
+        for table in () if self.unshown else self.open:
+            if table.cell is not None:
+                table.cell.append(data)
 
     def handle_endtag(self, tag):
-        if self.depth == 1 and tag in {"td", "th", "tr", "table"}:
-            if self.cell is not None and self.row is not None:
-                self._carry()
-                text = "".join(self.cell)
-                for offset in range(self.span):
-                    value = text if not offset else ""
-                    if self.height != 1:
-                        self.carried[len(self.row)] = self.height - 1, value
-                    self.row.append(value)
-            self.cell = None
-            if tag in {"tr", "table"}:
-                self._carry(finish=True)
-                self.row = None
-        if self.depth == 1 and tag in {"tbody", "thead", "tfoot"}:
-            self.handle_endtag("tr")
-            self.carried.clear()
-        if tag == "table" and self.depth:
-            self.depth -= 1
+        if tag in {"script", "style"}:
+            self.unshown = 0
+        if not self.open:
+            return
+        if tag in {"p", "div", "li"}:
+            self._break()
+        table = self.open[-1]
+        if tag in {"td", "th"}:
+            table.close_cell()
+        elif tag == "tr":
+            table.close_row()
+        elif tag in {"tbody", "thead", "tfoot"}:
+            table.close_section()
+        elif tag == "table":
+            self.open.pop().close_section()
 
 
 def html_rows(handle: TextIO) -> Iterator[Mapping[str, object]]:
@@ -169,7 +246,7 @@ def html_rows(handle: TextIO) -> Iterator[Mapping[str, object]]:
         parser.feed(block)
     parser.close()
     for table in parser.tables:
-        header, rows = _table(iter(table))
+        header, rows = _table(iter(table.finished()))
         yield from _records(header, rows)
 
 
