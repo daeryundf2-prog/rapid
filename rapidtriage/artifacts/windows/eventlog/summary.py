@@ -28,7 +28,6 @@ from .values import (
     is_active_event_record,
 )
 
-
 # WHY: export format: these say how much of the time the export wrote, not that the time is impossible.
 _WRITTEN_STATUSES = (ZONE_UNRECORDED, ZONE_UNRESOLVED, DATE_ONLY_STATUS)
 
