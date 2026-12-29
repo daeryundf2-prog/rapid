@@ -60,3 +60,12 @@ def test_contact_fallbacks_trim_candidates_without_changing_raw(tmp_path: Path) 
     assert contact.details["email"] == "x@example.invalid"
     assert contact.details["raw"]["firstname"] == " 가 "
     assert contact.details["raw"]["phone"] == " "
+
+
+@pytest.mark.parametrize("column", ["Date", "Time", "Timestamp-Date"])
+def test_date_only_timestamp_yields_to_same_event_instant(tmp_path: Path, column: str) -> None:
+    path = tmp_path / "sms.csv"
+    path.write_text(f"Sender,Text,{column},Timestamp\nA,MINT,2025-02-01T10:00:00Z,2025-02-01\n", encoding="utf-8")
+    message, _, _ = collect_mobile_export(path)
+    assert message.details["timestamp"] == "2025-02-01T10:00:00+00:00"
+    assert message.details["raw"]["timestamp"] == "2025-02-01"

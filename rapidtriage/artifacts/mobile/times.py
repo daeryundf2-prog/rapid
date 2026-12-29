@@ -98,7 +98,10 @@ class ExportTimes:
         if joined and (_is_instant(joined) or (joined["timestamp"] and not _has_clock(exact))):
             return joined
         if exact["timestamp"]:
-            return exact
+            if _has_clock(exact):
+                return exact
+            alternatives = _filled(row, ("date", "time", "timestampdate", "timestamptime"))
+            return self._first_read([exact["timestamp_raw"], *alternatives], unread)
         if joined:
             unread.insert(0, joined)
         cells = _filled(row, (*TIMESTAMP_KEYS, "timestamptime", "timestampdate", *extra_keys))

@@ -3605,6 +3605,7 @@
 - A listed ZIP member containing a double colon opens by its full name.
 - Blank file, media, URL and coordinate columns no longer change a contact into another record type.
 - Whitespace-only contact fields give way to other name, phone and mail fields.
+- A date-only Timestamp yields to a more precise Date or Time for the same mobile event.
 
 ### Added
 

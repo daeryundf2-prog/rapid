@@ -220,6 +220,24 @@ class ResumeReviewLinkTests(unittest.TestCase):
         self.assertEqual(self.persist()["review_marks"], {"linked": 1, "not_linked": []})
         self.assertEqual(self.row_of(target), self.visits[1])
 
+    def test_mobile_marks_follow_the_same_export_rows_after_time_and_category_corrections(self) -> None:
+        source = {"parser": "mobile-export", "source_hashes": {"sha256": "ab" * 32}}
+        self.visits = [
+            {"artifact_type": "mobile-message", "path": "sms.csv", "details": {
+                **source, "source_index": 0, "raw": {"text": "MINT", "sender": "A"}, "timestamp": "2025-02-01",
+            }},
+            {"artifact_type": "mobile-file", "path": "contacts.csv", "details": {
+                **source, "source_index": 1, "raw": {"mobile": "123456", "filename": ""},
+            }},
+        ]
+        self.persist()
+        targets = [self.mark("artifacts", f"/artifacts/{n}", "browser") for n in (0, 1)]
+        self.visits[0]["details"]["timestamp"] = "2025-02-01T10:00:00+00:00"
+        self.visits[1]["artifact_type"] = "mobile-contact"
+        self.visits.reverse()
+        self.assertEqual(self.persist()["review_marks"], {"linked": 2, "not_linked": []})
+        self.assertEqual([self.row_of(target) for target in targets], self.visits[::-1])
+
     def prefetch_rows(self, *names: str) -> list[dict[str, object]]:
         with tempfile.TemporaryDirectory() as folder:
             directory = Path(folder, "Windows/Prefetch")
