@@ -90,6 +90,8 @@ from .values import (
 
 AUDIT_HEAD_LIMIT = 8 * 1024 * 1024
 AUDIT_TYPES = {"cloud-audit", "cloud-iaas-audit"}
+# WHY: format: every audit schema read here names one of these members.
+AUDIT_MEMBER_NAME = re.compile(rb'"(?:event[ _-]?source|operation[ _-]?name|proto[ _-]?payload|creation[ _-]?(?:time|date))"', re.IGNORECASE)
 ZIP_ENCRYPTED_FLAG = 0x1
 ZIP_STREAM_BUFFER_BYTES = 64 * 1024
 
@@ -134,6 +136,7 @@ def collect_cloud_archive(
 ) -> Iterable[ArtifactRecord]:
     """Inventory a provider archive or a stored ZIP whose own audit records identify it."""
     archive_scope: CloudExportScope | None = None
+    names: list[str] | None = None
     try:
         with zipfile.ZipFile(path) as archive:
             names = [info.filename for info in archive.infolist() if not info.is_dir()]
@@ -145,6 +148,8 @@ def collect_cloud_archive(
         if scope is None:
             return
         if in_provider_content_folder(scope.hint_for(path)):
+            if names is not None and not any(name.lower().endswith((".json", ".csv")) for name in names):
+                return
             # WHY: evidence identity: a stored ZIP has no provider of its own until an audit member proves one.
             archive_scope = CloudExportScope(path, "", "audit", "audit:record-schema")
         else:
@@ -784,6 +789,24 @@ def collect_cloud_json_payload(
     return count
 
 
+def _audit_row(hint: str, head: object) -> tuple[Mapping[str, object] | None, str]:
+    """The first row of ``head`` with an audit schema and its type, or without a type a row that the cut left undecided."""
+    for index, row in enumerate(extract_list_or_single_rows(head)):
+        if not isinstance(row, Mapping):
+            continue
+        detected = detect_row_export_type(hint, row)
+        # WHY: format: a long member may stand before the ones that complete the schema of a cut row.
+        if detected or (CUT_MARK in row and (index == 0 or has_audit_name(row))):
+            return row, detected
+    return None, ""
+
+
+def _names_audit_member(path: Path) -> bool:
+    """Whether the part of a JSON file that may be parsed names an audit member at all; most large files do not."""
+    with path.open("rb") as handle:
+        return AUDIT_MEMBER_NAME.search(handle.read(AUDIT_HEAD_LIMIT).replace(b"\0", b"")) is not None
+
+
 def collect_cloud_json(
     path: Path,
     *,
@@ -794,22 +817,21 @@ def collect_cloud_json(
     if scope is None:
         # WHY: outside an export root only self-describing audit-log schemas count, told from the head.
         hint = _relative_hint(path, walk_root)
-        for limit in (JSON_HEAD_BYTES, AUDIT_HEAD_LIMIT):
+        size = path.stat().st_size
+        limit = JSON_HEAD_BYTES
+        while True:
             head = json_export_head(path, limit)
-            for index, row in enumerate(extract_list_or_single_rows(head)):
-                if not isinstance(row, Mapping):
-                    continue
-                # WHY: format: a long member may stand before the ones that complete the schema of a cut row.
-                if (detected := detect_row_export_type(hint, row)) or (CUT_MARK in row and (index == 0 or has_audit_name(row))):
-                    break
-            else:
+            row, detected = _audit_row(hint, head)
+            if row is None:
                 return
-            if CUT_MARK not in row or path.stat().st_size <= limit:
+            cut = CUT_MARK in row and size > limit
+            if not cut or limit == AUDIT_HEAD_LIMIT or not (detected or _names_audit_member(path)):
                 break
-        else:
+            limit = AUDIT_HEAD_LIMIT
+        if cut and size > AUDIT_HEAD_LIMIT and (detected or (isinstance(head, Mapping) and "Records" in head)):
             yield truncated_source_record(
-                PROVIDER_NAME, path, f"{hint}의 감사 행이 {limit:,}바이트 안에 끝나지 않아 형식 판별을 중단했습니다.",
-                bytes_read=limit, rows_read=0,
+                PROVIDER_NAME, path, f"{hint}의 첫 행이 {AUDIT_HEAD_LIMIT:,}바이트 안에 끝나지 않아 감사 기록인지 판별하지 못했습니다.",
+                bytes_read=AUDIT_HEAD_LIMIT, rows_read=0,
             )
             return
         if not detected:

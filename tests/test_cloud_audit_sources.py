@@ -120,9 +120,22 @@ class CloudAuditTests(TemporaryRoot):
                 self.assertEqual([row["source_index"] for row in rows], [0, 1])
                 self.assertEqual(rows[0]["actor"], rows[1]["actor"])
                 with patch("rapidtriage.artifacts.cloud.collection.AUDIT_HEAD_LIMIT", 70000):
-                    (notice,) = self.collect()
-                self.assertEqual(notice["bytes_read"], 70000)
-                self.assertIn("a.json", notice["reason_ko"])
+                    notices = self.collect()
+                if isinstance(payload, dict):
+                    self.assertEqual([notice["bytes_read"] for notice in notices], [70000])
+                    self.assertIn("a.json", notices[0]["reason_ko"])
+                else:
+                    self.assertEqual(notices, [])
+
+    def test_large_other_json_is_no_unread_audit(self):
+        from unittest.mock import patch
+
+        text = "x" * 90000
+        for payload in ({"cache": text, "v": 1}, [{"name": text}], {"items": [{"blob": text}]}, {"a": text, "query": "operationName"}):
+            self.write("a.json", json.dumps(payload))
+            for limit in (70000, 8 * 1024 * 1024):
+                with patch("rapidtriage.artifacts.cloud.collection.AUDIT_HEAD_LIMIT", limit):
+                    self.assertEqual(self.collect(), [])
 
     def test_mixed_audits(self):
         for payload in (
