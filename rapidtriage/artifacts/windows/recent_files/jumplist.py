@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from ....core.appid import appid_candidates, appid_folder_matches
 from ..._shared import file_hashes
@@ -225,10 +225,13 @@ def jump_list_metadata(
         **destlist_metadata,
         "note": "OLE Jump List streams are traversed when recoverable; DestList rows are exposed as metadata candidates and embedded Shell Link/path extraction is provided for triage search.",
     }
+    entries = jumplist_entry_payloads(artifact_type, destlist_entries_all, destinations)
+    if any(entry.get("destlist_path_conflict") for entry in entries):
+        details["destlist_entry_coverage"] = "path-conflict"
     details["jumplist_analyst_review_profile"] = jumplist_analyst_review_profile(details)
     details["jumplist_destlist_depth_manifest"] = jumplist_destlist_depth_manifest(details)
     details["jumplist_destlist_depth_manifest_hash"] = details["jumplist_destlist_depth_manifest"]["manifest_sha256"]
-    details["_jumplist_entries"] = jumplist_entry_payloads(artifact_type, destlist_entries_all, destinations)
+    details["_jumplist_entries"] = entries
     return details
 
 
@@ -314,6 +317,10 @@ def jumplist_entry_payloads(
             joined.add(index)
             destination = destinations[index]
             payload.update({target: destination.get(source) for source, target in JUMPLIST_ENTRY_LNK_FIELDS})
+            recorded = PureWindowsPath(str(payload.get("destlist_path") or ""))
+            linked = PureWindowsPath(str(payload.get("target_path") or ""))
+            if recorded.is_absolute() and linked.is_absolute() and recorded != linked:
+                payload["destlist_path_conflict"] = True
         payload["timestamp"] = str(entry.get("last_modified_at") or "")
         # The DestList FILETIME to the tick (row time sort, timeline order).
         payload["timestamp_100ns"] = str(entry.get("last_modified_at_100ns") or "")

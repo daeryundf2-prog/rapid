@@ -14,6 +14,7 @@ from rapidtriage.artifacts.windows.recent_files.provider import (
     WindowsRecentFilesProvider,
 )
 from rapidtriage.artifacts.windows.registry.provider import WindowsRegistryProvider
+from rapidtriage.core.user_activity import classify_row
 from tests.test_parser_quality_prefetch_lnk import (
     TARGET_TIMES,
     build_destlist_v3,
@@ -126,6 +127,20 @@ class SourceIdentityTests(unittest.TestCase):
             for n, case in enumerate([ext, ext.lower(), ext.upper()]):
                 (directory / f"{n:016x}.{case}").write_bytes(content)
         self.assertEqual(len(self.recent_rows("jumplist-entry")), 6)
+
+    def test_conflicting_jump_paths(self):
+        folder = self.recent / "AutomaticDestinations"
+        folder.mkdir(parents=True)
+        dest = r"C:\Archive\b.txt"
+        (folder / "abcdef0123456789.automaticDestinations-ms").write_bytes(
+            automatic(shortcut("a.txt"), dest)
+        )
+        (entry,) = self.recent_rows("jumplist-entry")
+        action = classify_row("jumplist-entry", "recent-files", {"details": entry})
+        self.assertEqual(action.target, dest)
+        self.assertTrue(entry["destlist_path_conflict"])
+        self.assertEqual(entry["target_path"], r"C:\Docs\a.txt")
+        self.assertTrue(action.time)
 
     def recycle(
         self,

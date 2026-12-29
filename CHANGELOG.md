@@ -3598,6 +3598,7 @@
 - Logon sessions keep account domains, SIDs and logon IDs distinct and isolate recovered events.
 - Windows registry export readers discover every capitalization of .reg.
 - Recent folders recognize Jump List extensions regardless of case.
+- Conflicting shortcut and DestList paths stay visible and timed activity follows the DestList path.
 
 ### Added
 
