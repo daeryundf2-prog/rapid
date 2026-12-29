@@ -86,3 +86,7 @@ class MailSourceTests(unittest.TestCase):
     def test_same(self):
         row = self.pst({(0x0042, STRING): "alternate", (0x0065, STRING): "a@example.test"})
         self.assertNotIn("sent_by", row)
+
+    def test_quoted(self):
+        row = self.pst({(0x0C1A, STRING): "group, unit", (0x0C1F, STRING): '"unit a"@example.test'})
+        self.assertEqual(row["from"], '"group, unit" <"unit a"@example.test>')

@@ -7,6 +7,7 @@ import re
 import uuid
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from email.errors import HeaderParseError
 from email.headerregistry import Address
 from functools import cached_property
 from typing import Protocol
@@ -68,7 +69,10 @@ def display_address(name: str, address: str) -> str:
     local, separator, domain = address.rpartition("@")
     if separator and local and domain:
         try:
-            return str(Address(display_name=name, username=local, domain=domain))
+            try:
+                return str(Address(display_name=name, addr_spec=address))
+            except (HeaderParseError, ValueError):
+                return str(Address(display_name=name, username=local, domain=domain))
         except ValueError:
             pass
     return f"{name} <{address}>"
