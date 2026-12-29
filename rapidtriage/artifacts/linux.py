@@ -37,7 +37,7 @@ from .linux_packages import apt_transactions, rpm_events
 from .linux_units import Unit, home_units, in_root, system_units, timer_details
 from .windows.system_extras.ssh import KEY_LINE_FIELD, b64_blob, parse_public_key_line
 
-PARSER_VERSION = "linux-system-v6"
+PARSER_VERSION = "linux-system-v7"
 SKIP_USERS = {"daemon", "nobody", "sync", "shutdown", "halt", "mail", "news", "uucp", "operator", "games"}
 MAX_TEXT_BYTES = 16 * 1024 * 1024
 MAX_LOG_LINES = 100_000
@@ -302,6 +302,9 @@ def collect_linux_homes(root: Path, collect_home: Callable[[Path, str], Iterable
     home_root = root / "home"
     provider = LinuxSystemArtifactsProvider.name
     # WHY: evidence identity: a home that is an absolute link names a folder of the evidence, not of this machine.
+    accounts: dict[Path, set[str]] = {}
+    for user, home in passwd_homes(root):
+        accounts.setdefault(home, set()).add(user)
     names: dict[Path, str] = {}
 
     def listed(entries: Iterable[Path]) -> list[Path]:
@@ -312,19 +315,22 @@ def collect_linux_homes(root: Path, collect_home: Callable[[Path, str], Iterable
                 homes.append(home)
         return homes
 
+    def collect(home: Path) -> Iterable[ArtifactRecord]:
+        users = sorted(accounts.get(home, {names[home]}))
+        if len(users) == 1:
+            yield from collect_home(home, users[0])
+            return
+        for record in collect_home(home, ""):
+            record.details["user_candidates"] = users
+            yield record
+
     yield from collect_homes(
         provider,
         home_root,
         lambda: listed(sorted(home_root.iterdir(), key=lambda item: item.name.lower()) if home_root.is_dir() else ()),
-        lambda home: collect_home(home, names[home]),
+        collect,
     )
-    yield from collect_homes(provider, root, lambda: listed((root / "root",)), lambda home: collect_home(home, names[home]))
-    # WHY: evidence completeness: a service account (www-data in /var/www, postgres in /var/lib/postgresql) keeps its
-    # shell history, SSH keys and user units in the home passwd(5) names.
-    for user, home in passwd_homes(root):
-        if home not in names:
-            names[home] = user
-            yield from collect_homes(provider, root, lambda home=home: (home,), lambda found, user=user: collect_home(found, user))
+    yield from collect_homes(provider, root, lambda: listed((root / "root", *accounts)), collect)
 
 
 def passwd_entries(root: Path) -> list[list[str]]:
