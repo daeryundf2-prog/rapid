@@ -1,5 +1,5 @@
 {
- "version": "c2ba29258980327d",
+ "version": "f23cc0623cdf7a61",
  "families": [
   {
    "id": "sam-account",
@@ -702,7 +702,7 @@
     },
     {
      "key": "source_file_mtime",
-     "label": "파일 수정",
+     "label": "파일 수정(사본 기준)",
      "format": "time",
      "ts_kind": "modified"
     },
@@ -809,7 +809,7 @@
     },
     {
      "key": "source_file_mtime",
-     "label": "파일 수정",
+     "label": "파일 수정(사본 기준)",
      "format": "time",
      "ts_kind": "modified"
     },
@@ -1050,7 +1050,7 @@
     },
     {
      "key": "source_file_mtime",
-     "label": "파일 수정",
+     "label": "파일 수정(사본 기준)",
      "format": "time",
      "ts_kind": "modified"
     },
@@ -13472,7 +13472,7 @@
     },
     {
      "key": "source_file_mtime",
-     "label": "파일 수정",
+     "label": "파일 수정(사본 기준)",
      "format": "time",
      "ts_kind": "modified"
     },
@@ -13553,7 +13553,7 @@
     },
     {
      "key": "source_file_mtime",
-     "label": "파일 수정",
+     "label": "파일 수정(사본 기준)",
      "format": "time",
      "ts_kind": "modified"
     },
@@ -14883,7 +14883,7 @@
     },
     {
      "key": "source_file_mtime",
-     "label": "파일 수정",
+     "label": "파일 수정(사본 기준)",
      "format": "time",
      "ts_kind": "modified"
     },
@@ -16832,7 +16832,7 @@
     },
     {
      "key": "source_file_mtime",
-     "label": "파일 수정",
+     "label": "파일 수정(사본 기준)",
      "format": "time",
      "ts_kind": "modified"
     }
@@ -17184,7 +17184,7 @@
     },
     {
      "key": "source_file_mtime",
-     "label": "파일 수정",
+     "label": "파일 수정(사본 기준)",
      "format": "time",
      "ts_kind": "modified"
     },

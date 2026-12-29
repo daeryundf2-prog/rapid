@@ -255,7 +255,7 @@ families:
   - key: kdf
     label: 키 유도(KDF)
   - key: source_file_mtime
-    label: 파일 수정
+    label: 파일 수정(사본 기준)
     format: time
     ts_kind: modified
   - key: secret_values_stored

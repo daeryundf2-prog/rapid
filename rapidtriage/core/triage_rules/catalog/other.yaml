@@ -741,7 +741,7 @@ families:
   - key: wallpaper_style
     label: 배경 맞춤(WallpaperStyle)
   - key: source_file_mtime
-    label: 파일 수정
+    label: 파일 수정(사본 기준)
     format: time
     ts_kind: modified
   - key: key_path
@@ -790,7 +790,7 @@ families:
     label: 보관소 GUID
     format: mono
   - key: source_file_mtime
-    label: 파일 수정
+    label: 파일 수정(사본 기준)
     format: time
     ts_kind: modified
   - key: contents_stored
