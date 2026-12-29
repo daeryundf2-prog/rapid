@@ -441,7 +441,8 @@ class R3CarvingReviewTests(unittest.TestCase):
         header = b"Return-Path: <x@example.test>\r\nFrom: x@example.test\r\nSubject: enclosed\r\nMessage-ID: <x@y.test>\r\n"
         wrapper = header + b"Content-Type: message/rfc822\r\n\r\n"
         inner = header.lower() + b"\r\nBody\r\n"
-        for forwarded in (wrapper + inner, wrapper * 2 + inner):
+        returned = wrapper.replace(b"message/rfc822", b"text/rfc822-headers")
+        for forwarded in (wrapper + inner, wrapper * 2 + inner, returned + inner):
             hits = accepted(carve(forwarded + inner + b"\0", ("eml",)))
             self.assertEqual([(hit["offset"], hit["size"]) for hit in hits], [(0, len(forwarded)), (len(forwarded), len(inner))])
 

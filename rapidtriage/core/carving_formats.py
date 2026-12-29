@@ -957,7 +957,7 @@ _EML_USUAL_START = (b"Return-Path: ", b"Received: from ", b"Delivered-To: ")
 _EML_NEXT_MESSAGE = re.compile(rb"\n\r?\n(?=Return-Path:|Received: from|Delivered-To:)")
 _EML_HEADER_START = re.compile(b"^" + EML_START.pattern, re.IGNORECASE | re.MULTILINE)
 _MBOX_FROM_LINE = re.compile(rb"\nFrom \S+ +(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) +\d{1,2} \d\d:\d\d:\d\d")
-_ENCAPSULATED_MESSAGE = re.compile(rb"(?im)^content-type:[ \t]*(?:\r?\n[ \t]+)?message/rfc822(?=[; \t\r\n]|$)")
+_ENCAPSULATED_MESSAGE = re.compile(rb"(?im)^content-type:[ \t]*(?:\r?\n[ \t]+)?(?:message/rfc822|text/rfc822-headers)(?=[; \t\r\n]|$)")
 _MIME_BOUNDARY = re.compile(rb"(?im)^content-type:[^\n]*multipart/[^\n]*(?:\n[ \t][^\n]*)*?boundary=\"?([^\"\r\n;]+)")
 
 

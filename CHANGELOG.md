@@ -20,6 +20,7 @@
 - Show an evidence row once in the case search and the CASE export after a run of an older version is resumed; rows whose values a new reader changed stay visible.
 - Take a row out of the report when it is excluded in either review store, and keep the tags of both stores.
 - Keep making case reports when the history folder also holds a loose file.
+- Keep mail whose body holds only returned headers (`text/rfc822-headers`) in one piece when carving.
 
 ## 0.2.2
 
