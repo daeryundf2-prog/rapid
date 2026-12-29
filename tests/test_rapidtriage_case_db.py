@@ -8,6 +8,7 @@ import sqlite3
 import tempfile
 import unittest
 import zipfile
+from functools import cache
 from pathlib import Path
 from unittest import mock
 
@@ -67,7 +68,27 @@ REQUIRED_TABLES = {
 }
 
 
+def _sample_hashes(root: Path) -> dict[Path, bytes]:
+    return {path.relative_to(root): hashlib.sha256(path.read_bytes()).digest() for path in root.rglob("*") if path.is_file()}
+
+
+@cache
+def _sample_run() -> tuple[Path, dict[Path, bytes]]:
+    temp = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(temp.cleanup)
+    unittest.addModuleCleanup(_sample_run.cache_clear)
+    root = Path(temp.name) / "sample"
+    payload = run_sample_workflow(root, overwrite=True, read_only=True)
+    return Path(payload["run"]["output_dir"]), _sample_hashes(root)
+
+
 class RapidTriageCaseDatabaseTests(unittest.TestCase):
+    def sample_output(self) -> Path:
+        # WHY: all imports must see identical evidence bytes, including the files referenced by the run.
+        output, hashes = _sample_run()
+        self.addCleanup(lambda: self.assertEqual(_sample_hashes(output.parent), hashes))
+        return output
+
     def test_parser_exposes_case_db_subcommand(self) -> None:
         parser = build_parser()
         commands = parser._subparsers._group_actions[0].choices
@@ -407,12 +428,11 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
     def test_import_run_output_populates_case_db_tables(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            sample_payload = run_sample_workflow(root / "sample", overwrite=True, read_only=True)
             db_path = root / "case.db"
             database = open_case_database(db_path)
 
             import_payload = database.import_run_output(
-                Path(sample_payload["run"]["output_dir"]),
+                self.sample_output(),
                 case_id="CASE-IMPORT-001",
                 case_name="Imported sample",
             )
@@ -1042,7 +1062,6 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
     def test_cli_case_db_import_run_outputs_counts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            sample_payload = run_sample_workflow(root / "sample", overwrite=True, read_only=True)
             db_path = root / "case.db"
             stdout = io.StringIO()
 
@@ -1052,7 +1071,7 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
                         "case-db",
                         str(db_path),
                         "--import-run",
-                        str(sample_payload["run"]["output_dir"]),
+                        str(self.sample_output()),
                         "--case-id",
                         "CASE-CLI-IMPORT",
                         "--name",
@@ -1274,9 +1293,8 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
     def test_search_case_finds_documents_files_artifacts_and_timeline(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            sample_payload = run_sample_workflow(root / "sample", overwrite=True, read_only=True)
             database = open_case_database(root / "case.db")
-            database.import_run_output(Path(sample_payload["run"]["output_dir"]), case_id="CASE-SEARCH-001")
+            database.import_run_output(self.sample_output(), case_id="CASE-SEARCH-001")
 
             payload = database.search_case(
                 case_id="CASE-SEARCH-001",
@@ -1433,11 +1451,10 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
     def test_cli_case_search_outputs_json_and_can_write_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            sample_payload = run_sample_workflow(root / "sample", overwrite=True, read_only=True)
             db_path = root / "case.db"
             output_path = root / "case-search.json"
             database = open_case_database(db_path)
-            database.import_run_output(Path(sample_payload["run"]["output_dir"]), case_id="CASE-CLI-SEARCH")
+            database.import_run_output(self.sample_output(), case_id="CASE-CLI-SEARCH")
             stdout = io.StringIO()
 
             with contextlib.redirect_stdout(stdout):
@@ -1464,9 +1481,8 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
     def test_review_marks_attach_to_search_results_and_can_filter_by_source_and_verification(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            sample_payload = run_sample_workflow(root / "sample", overwrite=True, read_only=True)
             database = open_case_database(root / "case.db")
-            database.import_run_output(Path(sample_payload["run"]["output_dir"]), case_id="CASE-REVIEW-SEARCH")
+            database.import_run_output(self.sample_output(), case_id="CASE-REVIEW-SEARCH")
 
             unfiltered = database.search_case(
                 case_id="CASE-REVIEW-SEARCH",
@@ -1609,10 +1625,9 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
     def test_cli_case_review_marks_result_for_filtered_case_search(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            sample_payload = run_sample_workflow(root / "sample", overwrite=True, read_only=True)
             db_path = root / "case.db"
             database = open_case_database(db_path)
-            database.import_run_output(Path(sample_payload["run"]["output_dir"]), case_id="CASE-CLI-REVIEW")
+            database.import_run_output(self.sample_output(), case_id="CASE-CLI-REVIEW")
             search_payload = database.search_case(case_id="CASE-CLI-REVIEW", keywords=["password"], sources=["documents"])
             target = search_payload["matches"][0]
             review_stdout = io.StringIO()
@@ -1771,9 +1786,8 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
     def test_saved_searches_and_batch_review_support_repeated_case_work(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            sample_payload = run_sample_workflow(root / "sample", overwrite=True, read_only=True)
             database = open_case_database(root / "case.db")
-            database.import_run_output(Path(sample_payload["run"]["output_dir"]), case_id="CASE-75")
+            database.import_run_output(self.sample_output(), case_id="CASE-75")
 
             search_payload = database.search_case(
                 case_id="CASE-75",
