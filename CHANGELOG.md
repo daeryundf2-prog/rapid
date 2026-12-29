@@ -3600,6 +3600,7 @@
 - VSS blocks follow their recorded extraction root when a stage moves and stay out of sibling folders.
 - USN rename pairing compares the full file ID, including all 128 bits in version 3.
 - A single delivered file cannot satisfy two distinct paths in the same audit record.
+- Office carving reads the XML encoding of content types and reports unreadable declarations.
 
 ### Added
 

@@ -576,9 +576,19 @@ def _classify_names(names: list[str], contents: dict[str, bytes | None]) -> tupl
             return app_guess, "ooxml-missing-content-types", app_guess
         return "zip", None, None
     content_types = contents.get("[Content_Types].xml")
-    if content_types is None:
+    data = content_types or b""
+    declaration = re.match(rb"""\s*<\?xml\s+[^?]*?encoding\s*=\s*['"]([\w.-]+)['"]""", data, re.IGNORECASE)
+    encoding = declaration[1].decode("ascii") if declaration else "utf-8"
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        encoding = "utf-16"
+    elif data.startswith((b"<\0", b"\0<")):
+        encoding = "utf-16-le" if data[0] else "utf-16-be"
+    try:
+        lowered = data.decode(encoding).lower()
+    except (LookupError, UnicodeError, ValueError):
+        lowered = ""
+    if not lowered:
         return app_guess or "docx", "ooxml-content-types-unreadable", app_guess or "docx"
-    lowered = content_types.decode("utf-8", "replace").lower()
     declared = next((kind for kind, markers in OOXML_MAIN_TYPES if any(marker in lowered for marker in markers)), None)
     if declared is None:
         return "zip", None, None  # another OPC package (xps, vsdx, nupkg ...)
