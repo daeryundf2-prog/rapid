@@ -122,7 +122,8 @@ def _pdf_content_tokens(contents: Iterable[bytes | None]) -> Iterator[bytes]:
 def _pdf_content_text(contents: Iterable[bytes | None], fonts: Mapping[bytes, _PdfFont], default_font: _PdfFont,
                       draw: Callable[[bytes], str] | None = None) -> str:
     layout = _TextLayout()
-    font: object = default_font
+    font = default_font
+    saved: list[tuple[_PdfFont, float]] = []
     operands: list[bytes] = []
     for token in _pdf_content_tokens(contents):
         first = token[:1]
@@ -133,7 +134,11 @@ def _pdf_content_text(contents: Iterable[bytes | None], fonts: Mapping[bytes, _P
             continue
         operator = token
         numbers = [_pdf_number(item) for item in operands]
-        if operator == b"BT":
+        if operator == b"q":
+            saved.append((font, layout.font_size))
+        elif operator == b"Q" and saved:
+            font, layout.font_size = saved.pop()
+        elif operator == b"BT":
             layout.begin_text()
         elif operator == b"Do" and draw and operands:
             form = draw(_pdf_name(operands[-1].lstrip(b"/")))

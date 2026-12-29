@@ -13,3 +13,16 @@ class EvidenceTests(unittest.TestCase):
         from rapidtriage.core.doc_text.pdf_text import _pdf_content_text
 
         self.assertEqual(_pdf_content_text([b"/Se#61l ", b"Do"], {}, None, lambda key: key.decode()).strip(), "Seal")
+
+    def test_nested_graphics_state(self):
+        from rapidtriage.core.doc_text.pdf_text import _pdf_content_text
+
+        class Font:
+            def __init__(self, label):
+                self.label = label
+
+            def decode(self, value):
+                return self.label
+
+        content = b"/A 10 Tf q /B 11 Tf q /C 14 Tf (x) Tj Q (x) Tj Q (x) Tj"
+        self.assertEqual(_pdf_content_text([content], {k.encode(): Font(k) for k in "ABC"}, None), "CBA")
