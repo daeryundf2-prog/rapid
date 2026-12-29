@@ -8,6 +8,7 @@
 - Reuse legacy document indexes without treating candidate positions as evidence changes.
 - Keep the cited manifest and audit with the archived report across separate downloads.
 - Restore recorded calendar days and retain their kind and zone in CASE exports and review links.
+- Keep earlier ISO and UDF extraction trees separate when output names change.
 
 ## 0.2.2
 

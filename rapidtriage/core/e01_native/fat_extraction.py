@@ -64,6 +64,7 @@ from .output_names import (
 from .udf_volume import UdfVolume
 
 FAT_FILESYSTEMS = frozenset({"fat12", "fat16", "fat32", "exfat"})
+DISC_PATH_VERSION = 2
 DISC_FILESYSTEMS = frozenset({"udf", "iso9660"})
 WALKED_FILESYSTEMS = FAT_FILESYSTEMS | DISC_FILESYSTEMS
 """Read by ``extract_fat_partition``; NTFS has engines of its own."""
@@ -476,6 +477,7 @@ def extract_fat_partition(
     facts: dict[str, object] = {
         "profile_version": "fat-extraction-v1",
         "filesystem": volume.filesystem,
+        **({"disc_path_version": DISC_PATH_VERSION} if isinstance(volume, DiscVolume) else {}),
         "bitlocker_to_go": volume.bitlocker_to_go,
         "volume_label": volume.volume_name,
         **(
