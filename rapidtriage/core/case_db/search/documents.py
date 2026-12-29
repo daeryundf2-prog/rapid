@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import sqlite3
 import sys
+import unicodedata
 from collections.abc import Mapping
 
 from ...textnorm import normalize_nfc, normalize_search_term, normalize_search_text
@@ -55,14 +56,22 @@ MAX_INDEX_SPELLINGS = 32
 
 
 @functools.cache
-def _expanding_letters() -> dict[str, tuple[str, ...]]:
-    """Case folds of several characters and the letters that have them ("ss": ß), by their first character."""
-    found: dict[str, dict[str, str]] = {}
+def _expanding_characters() -> dict[str, tuple[str, ...]]:
+    """Case folds of several characters and the characters that have them ("ss": ß, ẞ)."""
+    found: dict[str, list[str]] = {}
     for char in map(chr, range(sys.maxunicode + 1)):
         folded = char.casefold()
         if len(folded) > 1:
-            found.setdefault(folded, {}).setdefault(char.lower(), char)
-    return {folded: tuple(letters.values()) for folded, letters in found.items()}
+            found.setdefault(folded, []).append(char)
+    return {folded: tuple(chars) for folded, chars in found.items()}
+
+
+@functools.cache
+def _expanding_letters() -> dict[str, tuple[str, ...]]:
+    """:func:`_expanding_characters` with one character per letter: the index folds the case of a single one itself."""
+    return {
+        folded: tuple({char.lower(): char for char in reversed(chars)}.values())[::-1] for folded, chars in _expanding_characters().items()
+    }
 
 
 def index_spellings(term: str) -> list[str]:
@@ -87,6 +96,17 @@ def index_spellings(term: str) -> list[str]:
 
 def _needs_scan(variants: list[str], trigram: bool) -> bool:
     return len(variants) >= MAX_INDEX_SPELLINGS or (trigram and any(len(normalize_nfc(form.strip())) < 3 for form in variants))
+
+
+def _scan_characters(term: str) -> tuple[str, ...]:
+    """Characters of which a document must hold one to match a spelling of ``term`` that the index did not look up; empty: any document can.
+
+    WHY: a scan folds the whole text of each document. A term of 3 or more characters is in the index as it is typed, so
+    only a document with a letter such as ß is left to read."""
+    folded = normalize_search_term(term.strip())
+    chars = tuple(char for fold, found in _expanding_characters().items() if fold in folded for char in found)
+    # WHY: text format: a letter with accents may be stored in parts, which a search for the whole character misses.
+    return chars if len(normalize_nfc(term.strip())) >= 3 and all(unicodedata.is_normalized("NFD", char) for char in chars) else ()
 
 
 def document_substring_scan_capped(connection: sqlite3.Connection, case_id: str, keywords: list[str]) -> bool:
@@ -123,10 +143,13 @@ def _document_substring_matches(
     seen: set[str] = set()
     # WHY: Existing SQLite FTS tables hold the original text. The fallback folds both operands after NFC normalization.
     connection.create_function("case_search_text", 1, normalize_search_text, deterministic=True)
+    trigram = document_trigram_available(connection)
     for term in terms:
         needle = normalize_search_term(term.strip())
         if not needle:
             continue
+        chars = _scan_characters(term) if trigram else ()
+        holds = "".join(f"{' OR ' if index else ''}instr(body, ?) OR instr(title, ?)" for index in range(len(chars))) or "1"
         rows = connection.execute(
             f"""
             SELECT id, citation_id, field_name, title,
@@ -138,11 +161,11 @@ def _document_substring_matches(
                 ORDER BY id
                 LIMIT ?
             )
-            WHERE instr(case_search_text(body), ?) > 0 OR instr(case_search_text(title), ?) > 0
+            WHERE ({holds}) AND (instr(case_search_text(body), ?) > 0 OR instr(case_search_text(title), ?) > 0)
             ORDER BY id
             LIMIT ?
             """,
-            (needle, case_id, *filter_params, budget, needle, needle, limit or -1),
+            (needle, case_id, *filter_params, budget, *(char for char in chars for _ in range(2)), needle, needle, limit or -1),
         ).fetchall()
         for row in rows:
             target_id = str(row["id"])
