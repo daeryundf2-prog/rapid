@@ -5,6 +5,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ...core.report_grade import as_list, as_mapping
+from .._export_columns import ExportFields
 from .._shared import normalize_key, optional_text
 from .constants import (
     ACCOUNT_KEYS,
@@ -65,6 +66,8 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
 
     if row.get(normalize_key(EXPORT_SECTION_KEY)) == ACCOUNT_SECTION:
         return "mobile-account"
+    if isinstance(row, ExportFields) and row.family:
+        return "" if row.family == "event" else f"mobile-{row.family}"
     words = _hint_words(path)
     keys = set(row)
     # WHY: format: a JSON log names every field of its schema on every line; a null party, conversation or URL is no evidence
@@ -210,7 +213,7 @@ def detect_chat_service(row: Mapping[str, object], path: Path) -> str:
         return service
     return _service_in(" ".join(
         value for key, item in row.items()
-        if (value := optional_text(item)) and (
+        if key.isascii() and (value := optional_text(item)) and (
             is_whatsapp_jid(value)
             or not (key in _NOT_SERVICE_KEYS or key in MEDIA_REFERENCE_KEYS or key.startswith(_FOREIGN_KEY_STARTS))
         )

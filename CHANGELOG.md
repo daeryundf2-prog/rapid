@@ -6,6 +6,8 @@
 
 ### Added
 
+- Mobile exports recognize Korean and Japanese columns in context and keep the source row, including unknown headings.
+
 - `LICENSE` states that Rapid is not open source and that its copyright belongs to yohak2; the wheel and
   the Windows bundle carry it.
 - The third-party notice also lists the Rust crates and C++ libraries compiled into Python packages, the PDF character maps

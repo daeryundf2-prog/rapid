@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ...core.evidence_json import evidence_json
 from ...core.stream_digest import update_digests
+from .._export_columns import export_fields
 from .._shared import (
     JSON_READ_ERRORS,
     LINE_APP_NAME_RE,
@@ -93,11 +94,7 @@ def _mobile_matrix_status(observed: bool) -> str:
 
 
 def normalize_keys(row: Mapping[str, object]) -> dict[str, object]:
-    normalized: dict[str, object] = {}
-    for key, value in row.items():
-        canonical = normalize_key(key)
-        normalized[canonical] = value
-    return normalized
+    return export_fields(row)
 
 
 def classify_kakaotalk_export_attachment(media_reference: str, attachment_name: str, message_type: str) -> str:

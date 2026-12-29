@@ -4,6 +4,7 @@ import re
 from collections.abc import Mapping
 from pathlib import Path, PureWindowsPath
 
+from .._export_columns import ExportFields
 from .._shared import normalize_key, optional_text
 from .constants import (
     CONTACT_EMAILS,
@@ -77,11 +78,14 @@ def normalize_mobile_row(
     path = path or Path("")
     times = times or ExportTimes(path)
     if artifact_type == "mobile-message":
-        return normalize_message(row, path, times)
-    normalize = _ROW_NORMALIZERS.get(artifact_type)
-    if normalize is None:
-        return {"event_type": "mobile-row", **times.row(row), "raw": dict(row)}
-    return normalize(row, times)
+        details = normalize_message(row, path, times)
+    elif normalize := _ROW_NORMALIZERS.get(artifact_type):
+        details = normalize(row, times)
+    else:
+        details = {"event_type": "mobile-row", **times.row(row), "raw": dict(row)}
+    if isinstance(row, ExportFields):
+        details["raw"] = dict(row.source)
+    return details
 
 
 DISAPPEARING_TIMER_KEYS = ("expiresin", "expiretimer", "ephemeralduration", "disappearing", "disappearingtimer", "ttl")
@@ -229,6 +233,7 @@ def normalize_call(row: Mapping[str, object], times: ExportTimes) -> dict[str, o
         "contact_name": optional_text(first_value(row, ("name", "contact", "contactname", "displayname"))),
         "phone_number": phone,
         "call_type": call_type,
+        **{key: row[key] for key in ("sender", "recipient") if key in row and isinstance(row, ExportFields)},
         **duration_fields(row, ("durationseconds", "duration", "callduration")),
         "risk_flags": ["missed-call"] if "miss" in call_type.lower() else [],
         "validation_checks": row_validation_checks(row, required=("timestamp", "phone", "phonenumber", "number")),
@@ -474,7 +479,46 @@ def normalize_ios_backup_file(row: Mapping[str, object], validation: Mapping[str
     }
 
 
+def normalize_mail(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
+    return {
+        "event_type": "mail",
+        **times.row(row),
+        "subject": optional_text(row.get("subject")),
+        "sender": optional_text(row.get("sender")),
+        "recipient": optional_text(row.get("recipient")),
+        "body": optional_text(row.get("messagetext")),
+        "message_id": optional_text(row.get("messageid")),
+        "attachment_name": optional_text(row.get("attachmentname")),
+        **{key: row[key] for key in ("cc", "bcc") if key in row},
+        **times.named("received_at", row.get("receivedtime")),
+    }
+
+
+def normalize_calendar(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
+    start = times.row({key: row[key] for key in ("startdate", "starttime") if key in row}, ("startdate",))
+    end = times.row({"date": row.get("enddate"), "time": row.get("endtime")})
+    return {
+        "event_type": "calendar",
+        **start,
+        "start_time": start["timestamp"],
+        "end_time": end["timestamp"],
+        **{key: optional_text(row.get(key)) for key in ("title", "location", "description")},
+    }
+
+
+def normalize_bank(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
+    return {
+        "event_type": "bank",
+        **times.row(row),
+        "account_number": optional_text(row.get("accountnumber")),
+        **{key: row[key] for key in ("bank", "holder", "deposit", "withdrawal", "balance", "amount") if key in row},
+    }
+
+
 _ROW_NORMALIZERS = {
+    "mobile-mail": normalize_mail,
+    "mobile-calendar": normalize_calendar,
+    "mobile-bank": normalize_bank,
     "mobile-call": normalize_call,
     "mobile-app": normalize_app,
     "mobile-contact": normalize_contact,
