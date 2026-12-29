@@ -249,8 +249,11 @@ def describe_source_integrity(path: Path, *, max_hash_bytes: int = DIRECT_IMAGE_
     if (stored := stored_acquisition_hashes(resolved)) is not None:
         payload["stored_acquisition_hashes"] = stored
     if stat_result.st_size <= max_hash_bytes:
-        payload["sha256"] = compute_sha256(resolved)
-        payload["hash_status"] = "computed"
+        try:
+            payload.update(sha256=compute_sha256(resolved), hash_status="computed")
+        except OSError as exc:
+            # WHY: evidence: a bad spot of the drive under the image costs its hash, not the files that were read from the rest.
+            payload.update(sha256=None, hash_status="unreadable-source", error=str(exc))
     else:
         payload["sha256"] = None
         payload["hash_status"] = "deferred-large-source"

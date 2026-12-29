@@ -194,7 +194,8 @@ def _hash_facts(
         return [("SHA-256", _NO_IMAGE_HASH), *_inventory_facts(run_audit)]
     integrity = mapping(run_summary.get("source")).get("source_integrity")
     recorded = rows(integrity if isinstance(integrity, list) else [integrity])
-    put_off = {str(item.get("path") or "").casefold(): item.get("hash_status") for item in recorded}
+    audited = rows(mapping(run_audit.get("provenance")).get("input_files")) if run_audit else []
+    put_off = {str(item.get("path") or "").casefold(): item["hash_status"] for item in (*recorded, *audited) if item.get("hash_status")}
     facts = []
     for path, _size, digest in parts or [("", None, "")]:
         # WHY: EWF: an E01 has a digest of its file and another of the disk in it, so a digest row names the file.

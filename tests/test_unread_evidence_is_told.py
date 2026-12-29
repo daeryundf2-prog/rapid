@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
-from typing import BinaryIO
 from unittest.mock import patch
 
 from rapidtriage.api.app import case_workspace
 from rapidtriage.api.app.dashboard import _normalize_partitions
 from rapidtriage.api.app.unanalyzed import build_unanalyzed_summary
+from rapidtriage.core import audit
 from rapidtriage.core.case import load_source_payload
 from rapidtriage.core.docs import document_search
+from rapidtriage.core.e01 import segments
 from rapidtriage.core.e01_native import extraction
 from rapidtriage.core.e01_native.media import NativeImageError, RawMediaHandle
 from rapidtriage.core.e01_native.partitions import default_native_partition
@@ -22,6 +24,7 @@ from rapidtriage.core.failures import DRIVE_MISSING, explain_failure
 from rapidtriage.core.run import run_triage_mode, stages
 from rapidtriage.core.run.steps import collect_cap_disclosures
 from tests.fat_volume_gen import FatBuilder
+from tests.ntfs_volume_gen import build_disk_image
 
 
 class UnreadEvidenceTests(unittest.TestCase):
@@ -99,18 +102,22 @@ class UnreadEvidenceTests(unittest.TestCase):
 
 
 class _Failing:
-    """An open image whose drive goes away: every read past ``after`` fails."""
+    """An open image of which every read that touches ``bad`` fails."""
 
-    def __init__(self, file: BinaryIO, after: int) -> None:
-        self._file, self._after = file, after
+    def __init__(self, path: Path, bad: range) -> None:
+        self._file, self._bad = path.open("rb"), bad
 
     def seek(self, offset: int) -> int:
         return self._file.seek(offset)
 
     def read(self, size: int) -> bytes:
-        if self._file.tell() + size > self._after:
-            raise OSError(5, "device is gone")
+        start = self._file.tell()
+        if start < self._bad.stop and start + size > self._bad.start:
+            raise OSError(5, "cannot be read")
         return self._file.read(size)
+
+    def fileno(self) -> int:
+        return self._file.fileno()
 
     def close(self) -> None:
         self._file.close()
@@ -121,33 +128,75 @@ class UnreadImageTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.base = Path(folder.name)
+        self.image = self.base / "a.dd"
 
-    def test_a_raw_image_that_stops_being_readable_ends_the_extraction(self) -> None:
+    def fat_image(self) -> int:
+        """Forty files; the offset of the content of the one that begins with ``M``."""
         volume = FatBuilder(16, 6000)
         for number in range(40):
-            volume.add(volume.root, f"m{number}.txt", bytes([65 + number % 26]) * 20_000)
-        image = self.base / "a.dd"
-        image.write_bytes(volume.image())
+            volume.add(volume.root, f"m{number}.txt", (f"{number:05}" * 4000).encode())
+        self.image.write_bytes(volume.image())
+        return self.image.read_bytes().index(b"00020" * 100)
 
-        def opened(*parts: Path) -> RawMediaHandle:
-            handle = RawMediaHandle(*parts)
-            handle._files[0] = _Failing(handle._files[0], 400_000)
-            return handle
+    def extract(self, *opened: range) -> dict[str, object]:
+        """The extraction when the image fails to be read at ``opened[n]`` the n-th time it is opened, the last one from then on."""
+        ranges = iter(opened)
+        last = opened[-1]
+        with patch.object(RawMediaHandle, "_open", lambda _self, part: _Failing(part, next(ranges, last))), patch.dict(os.environ, {"RAPIDTRIAGE_E01_EXTRACT_READER": "python"}):
+            return extraction.extract_e01_native(self.image, [self.image], self.base / "fs", raw=True)
 
-        def extract(name: str) -> dict[str, object]:
-            (self.base / name).mkdir()
-            return extraction.extract_e01_native(image, [image], self.base / name / "fs", raw=True)["stats"]
+    def test_a_bad_spot_costs_the_files_on_it(self) -> None:
+        at = self.fat_image() + 6000
+        found = self.extract(range(at, at + 100))
+        self.assertEqual(found["stats"]["files"], 39)
+        errors = found["image_read_errors"]
+        self.assertEqual((errors["count"], errors["affected_file_count"]), (1, 1))
+        self.assertLessEqual(errors["byte_count"], 8192)
 
-        self.assertEqual(extract("whole")["files"], 40)
-        with patch.object(extraction, "RawMediaHandle", opened), self.assertRaises(NativeImageError) as raised:
-            extract("cut")
+    def test_a_bad_spot_of_an_ntfs_image_costs_the_files_on_it(self) -> None:
+        build_disk_image(self.image, bulk_files=60, bulk_dirs=2, seed=3)
+        whole = self.extract(range(0))["stats"]["files"]
+        shutil.rmtree(self.base / "fs")
+        at = self.image.stat().st_size // 2
+        found = self.extract(range(at, at + 100))
+        lost = found["image_read_errors"]["affected_file_count"]
+        self.assertGreaterEqual(found["stats"]["files"], whole - lost)
+        self.assertEqual(found["image_read_errors"]["count"], 1)
+
+    def test_a_drive_that_comes_back_costs_nothing(self) -> None:
+        self.fat_image()
+        found = self.extract(range(200_000, 10**9), range(0))
+        self.assertEqual(found["stats"]["files"], 40)
+        self.assertNotIn("image_read_errors", found)
+
+    def test_an_image_that_can_no_longer_be_read_ends_the_extraction(self) -> None:
+        self.fat_image()
+        with self.assertRaises(NativeImageError) as raised:
+            self.extract(range(200_000, 10**9), range(10**9))
         self.assertIn("드라이브의 연결", str(raised.exception))
 
-    def test_a_readable_partition_is_taken_before_a_larger_encrypted_one(self) -> None:
+    def test_the_run_is_partial_and_says_what_is_missing(self) -> None:
+        at = self.fat_image() + 6000
+        with patch.object(RawMediaHandle, "_open", lambda _self, part: _Failing(part, range(at, at + 100))), patch.object(segments, "compute_sha256", side_effect=OSError(5, "cannot be read")):
+            summary = run_triage_mode(self.image, mode="seizure", output_dir=self.base / "out", memory_residue=False)
+        self.assertEqual(summary["plan"]["outcome"], "partial")
+        self.assertIn("항목 1개는 결과에 없거나", json.dumps(summary["disclosures"], ensure_ascii=False))
+        self.assertEqual(summary["source"]["source_integrity"][0]["hash_status"], "unreadable-source")
+
+    def test_an_input_that_cannot_be_read_to_its_end_is_recorded_without_a_hash(self) -> None:
+        self.image.write_bytes(b"x")
+        with patch.object(audit, "update_digests", side_effect=OSError(5, "cannot be read")):
+            [row] = audit.describe_files([("image-source", self.image)], evidence=True)
+            with self.assertRaises(OSError):
+                audit.describe_files([("report", self.image)])
+        self.assertIsNone(row["sha256"])
+
+    def test_a_readable_partition_is_taken_before_a_larger_one_of_an_encrypted_type(self) -> None:
         readable = {"start_sector": 2048, "sector_count": 100, "filesystem_guess": "fat16", "filesystem_verified": True}
         locked = {"start_sector": 4096, "sector_count": 900, "filesystem_guess": "luks"}
         self.assertEqual(default_native_partition([readable, locked]), 2048)
         self.assertEqual(default_native_partition([locked]), 4096)
+        self.assertEqual(default_native_partition([readable, {**locked, "description": "Basic data partition"}]), 4096)
 
     def test_an_image_that_cannot_be_opened_is_not_called_another_file(self) -> None:
         image = self.base / "a.E01"

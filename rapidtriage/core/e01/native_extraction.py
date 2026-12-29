@@ -244,7 +244,7 @@ def native_recovered_manifest(
         # Records whose output name another record already took: tagged name (or none), source
         # path and MFT segment/sequence of each (first 1,000; stats count all).
         "native_output_name_collisions": list(result.get("output_name_collisions") or []),
-        **({"container_damage": result["container_damage"]} if result.get("container_damage") else {}),
+        **{key: result[key] for key in ("container_damage", "image_read_errors") if result.get(key)},
         "native_uninitialized_tails": list(result.get("uninitialized_tails") or []),
         **({"fat_extraction": dict(fat_extraction)} if isinstance(fat_extraction, Mapping) else {}),
         **({"deleted_files": deleted_files} if deleted_files else {}),

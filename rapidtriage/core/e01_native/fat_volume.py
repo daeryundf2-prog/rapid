@@ -22,7 +22,7 @@ from dataclasses import dataclass, replace
 from typing import Any, NamedTuple
 
 from .damaged_files import lost_cause
-from .media import NativeImageError, require_whole_read
+from .media import NativeImageError, require_present
 
 CHAIN_LOOP = "fat_chain_loops"
 CROSS_LINKED = "fat_cross_linked"
@@ -299,7 +299,7 @@ class FatFamilyVolume:
             self._handle.seek(self._base + offset)
             data = self._handle.read(length)
         except OSError as exc:
-            require_whole_read(self._handle)
+            require_present(self._handle)
             raise FatEntryError(UNREADABLE) from exc
         if len(data) != length:
             raise FatEntryError(UNREADABLE)

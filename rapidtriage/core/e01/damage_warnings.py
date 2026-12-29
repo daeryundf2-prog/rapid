@@ -77,6 +77,24 @@ def container_damage_notes(report: Mapping[str, object]) -> list[str]:
     return notes
 
 
+def read_error_notes(report: Mapping[str, object]) -> list[str]:
+    """What the examiner is told of a raw image file that could not be read in some places."""
+    if not report:
+        return []
+    files = report.get("affected_file_count")
+    lost = (
+        f"그 자리에 걸친 파일이나 항목 {files:,}개는 결과에 없거나 일부만 있습니다."
+        if isinstance(files, int) and files
+        else "추출한 파일 가운데 그 자리에 걸친 것은 찾지 못했습니다."
+        if files == 0
+        else "그 자리에 어떤 파일이 있었는지는 확인하지 못했습니다."
+    )
+    return [
+        f"이미지 파일의 {report['count']:,}곳(모두 {report['byte_count']:,}바이트)을 읽지 못했습니다. {lost} "
+        "이미지가 있는 드라이브를 점검하고, 다른 사본이 있으면 그것으로 다시 처리하세요."
+    ]
+
+
 def unchecked_damage_notes(report: Mapping[str, object]) -> list[str]:
     """What of the image was not checked for damage; no sign that a part of the evidence is missing."""
     notes = []

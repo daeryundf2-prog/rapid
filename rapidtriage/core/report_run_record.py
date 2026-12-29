@@ -33,6 +33,7 @@ ENGINE_NAMES = {"rust": "Rust", "python": "Python", "mixed": "Rust·Python 혼�
 HASH_STATUS_TEXT = {
     "deferred-large-source": "파일이 커서 처리할 때 계산하지 않았습니다.",
     "unavailable": "계산하지 못했습니다.",
+    "unreadable-source": "이미지 파일의 일부를 읽지 못해 계산하지 못했습니다.",
 }
 
 

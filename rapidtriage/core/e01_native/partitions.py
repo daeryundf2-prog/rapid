@@ -478,10 +478,14 @@ def volume_bytes(boot: bytes) -> int:
 
 
 def _is_supported_partition(row: Mapping[str, Any]) -> bool:
-    if row.get("filesystem_verified") and row.get("filesystem_guess") in WALKED_FILESYSTEMS:
-        return True
     if row.get("filesystem_guess") in ENCRYPTED_GUESSES:
         # WHY: evidence: taken only to say that it is encrypted, when it is the largest one or the examiner names it.
+        return True
+    return _has_supported_type(row)
+
+
+def _has_supported_type(row: Mapping[str, Any]) -> bool:
+    if row.get("filesystem_verified") and row.get("filesystem_guess") in WALKED_FILESYSTEMS:
         return True
     description = str(row.get("description") or "").lower()
     if any(token in description for token in SWAP_DESCRIPTIONS):
@@ -506,8 +510,9 @@ def default_native_partition(partitions: Sequence[Mapping[str, Any]]) -> int | N
     if not supported:
         return None
 
-    # WHY: evidence: an encrypted partition is chosen only to say so, never in place of one whose files can be read.
-    supported = [row for row in supported if row.get("filesystem_guess") not in ENCRYPTED_GUESSES] or supported
+    # WHY: evidence: a partition of a type that only encryption uses is chosen to say so when there is no other. One of a Windows type
+    # is the Windows volume of the disk, and the small partitions beside it are no answer to its place.
+    supported = [row for row in supported if _has_supported_type(row)] or supported
 
     def size(row: Mapping[str, Any]) -> int:
         return int(row.get("sector_count") or 0)

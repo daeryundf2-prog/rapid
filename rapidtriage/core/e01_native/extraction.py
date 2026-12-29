@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -21,16 +21,23 @@ from ..e01_lazy import (
     prepare_catalog_tree,
     project_catalog_tree,
 )
+from ..ewf_chunks import merged_ranges, sector_total
 from ..extraction_failures.deleted_listing import deleted_log_path
 from ..extraction_failures.existing_listing import existing_log_path
 from ..failures import ENCRYPTED_VOLUME, UNSUPPORTED_FILESYSTEM, image_error
-from .damaged_files import DamagedContent, container_damage_report, lost_cause
+from .damaged_files import (
+    DamagedContent,
+    container_damage_report,
+    files_with_data_on,
+    lost_cause,
+)
 from .fat_extraction import (
     DISC_FILESYSTEMS,
     WALKED_FILESYSTEMS,
     extract_fat_partition,
     open_fat_volume,
 )
+from .fat_volume import UNREADABLE
 from .limits import (
     ExtractSpaceGuard,
     native_extract_file_limit,
@@ -47,7 +54,7 @@ from .media import (
     open_ewf_segments,
     reference_engine_problem,
     require_ntfs_engine,
-    require_whole_read,
+    require_present,
 )
 from .ntfs_existing import extract_usn_journal, write_ntfs_file_logs
 from .ntfs_named_streams import recover_named_streams
@@ -76,6 +83,7 @@ from .vss_volume import write_vss_volume_copy
 NATIVE_MOUNT_STRATEGY = "python-native-ewf"
 FAT_READER_TOOL = "rapid-fat(python)"
 DISC_READER_TOOL = "rapid-disc(python)"
+_READ_ERROR_ROWS = 1000
 
 
 def _new_extract_stats(mft_records: int, guard: ExtractSpaceGuard) -> dict[str, int]:
@@ -303,6 +311,30 @@ def _damage_fields(
     return {"container_damage": report}
 
 
+def _read_error_fields(handle: Any, byte_offset: int, affected: Callable[[list[tuple[int, int]]], int | None]) -> dict[str, object]:
+    """``image_read_errors``: the parts of a raw image that could not be read and how many files they cost; nothing when there are none."""
+    require_present(handle)
+    unread = merged_ranges(getattr(handle, "unread", ()))
+    if not unread:
+        return {}
+    return {
+        "image_read_errors": {
+            "count": len(unread),
+            "byte_count": sector_total(unread),
+            "ranges": [{"offset": offset, "length": length} for offset, length in unread[:_READ_ERROR_ROWS]],
+            "affected_file_count": affected([(offset - byte_offset, length) for offset, length in unread]),
+        }
+    }
+
+
+def _files_on(volume: NtfsMetadataStreams, ranges: list[tuple[int, int]]) -> int | None:
+    try:
+        return files_with_data_on(volume, ranges)[1]
+    except (NativeImageError, OSError, ValueError):
+        # WHY: evidence: the list of files itself lies on the unreadable part, so what it costs cannot be counted.
+        return None
+
+
 def extract_e01_native(
     source_path: Path,
     segments: list[Path],
@@ -354,9 +386,9 @@ def extract_e01_native(
                 system_dir=system_dir,
                 damaged=damaged,
             )
-            require_whole_read(handle)
             return {
                 **image_facts,
+                **_read_error_fields(handle, byte_offset, lambda _ranges: stats[UNREADABLE]),
                 **_damage_fields(handle, None, byte_offset, partition_size, damaged),
                 "stats": stats,
                 "materialization": {"mode": "full", "reason": "only NTFS is served from the image"},
@@ -436,7 +468,7 @@ def extract_e01_native(
             write_vss_volume_copy(extract_dir, lambda: contextlib.nullcontext(reader))
         named_streams = recover_named_streams(volume, extract_dir.parent)
         damage_fields = _damage_fields(handle, volume, byte_offset, partition_size)
-        require_whole_read(handle)
+        read_errors = _read_error_fields(handle, byte_offset, lambda ranges: _files_on(volume, ranges))
         if lazy:
             # WHY: the on-demand tree lists and reads the evidence with the Rust engine, whatever was requested.
             extract_engine = {**extract_engine, "active": "rust"}
@@ -448,6 +480,7 @@ def extract_e01_native(
             **engine_fields,
             **image_facts,
             **damage_fields,
+            **read_errors,
             "stats": stats,
             # Records written under another name than their own (or not at all) because the name
             # was taken: source path and MFT identity per entry (first 1,000; stats count all).

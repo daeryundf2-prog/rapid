@@ -14,6 +14,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 
 from .approved_inputs import FileIdentity, input_record, open_approved
@@ -183,25 +184,33 @@ def _describe_resolved(resolved: Path, label: str) -> dict[str, object]:
     }
 
 
-def _describe_present(record: tuple[str, Path]) -> dict[str, object] | None:
+def _describe_present(record: tuple[str, Path], evidence: bool) -> dict[str, object] | None:
     label, resolved = record
     try:
         return _describe_resolved(resolved, label)
-    except OSError:
+    except OSError as exc:
         if not resolved.is_file():
             return None
-        raise
+        if not evidence:
+            raise
+        # WHY: evidence: a file with a bad spot has no hash, and the record of the run says so instead of ending without one.
+        stat_result = resolved.stat()
+        modified = dt.datetime.fromtimestamp(stat_result.st_mtime, tz=dt.timezone.utc).isoformat()
+        return {"label": label, "path": str(resolved), "sha256": None, "hash_status": "unreadable-source", "error": str(exc),
+                "size": stat_result.st_size, "modified_at": modified}
 
 
-def describe_files(records: Sequence[tuple[str, Path]]) -> list[dict[str, object]]:
-    """The input records of the files among ``records``, in order; paths that name no file are left out."""
+def describe_files(records: Sequence[tuple[str, Path]], *, evidence: bool = False) -> list[dict[str, object]]:
+    """The input records of the files among ``records``, in order; paths that name no file are left out.
+
+    ``evidence``: a file that cannot be read to its end is recorded without a hash instead of raising."""
     if not records:
         return []
     with ThreadPoolExecutor(
         max_workers=min(AUDIT_HASH_WORKERS, len(records)), thread_name_prefix="rapidtriage-audit-hash"
     ) as pool:
         resolved = pool.map(lambda record: (record[0], record[1].expanduser().resolve()), records)
-        return [row for row in pool.map(_describe_present, dict.fromkeys(resolved)) if row is not None]
+        return [row for row in pool.map(partial(_describe_present, evidence=evidence), dict.fromkeys(resolved)) if row is not None]
 
 
 REPLACE_ATTEMPTS = 20
@@ -426,7 +435,7 @@ def write_audit_record(
                 if input_root is not None
                 else None
             ),
-            "input_files": list(input_records) + describe_files(input_files or []),
+            "input_files": list(input_records) + describe_files(input_files or [], evidence=True),
             "notes": list(notes or []),
         },
         "integrity": {
