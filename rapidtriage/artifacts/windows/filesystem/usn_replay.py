@@ -422,6 +422,8 @@ def usn_rename_pair_preview(
     new_records: list[Mapping[str, object]] = []
     for record in records:
         flags = set(str(item) for item in record.get("reason_flags") or [])
+        if {"RENAME_OLD_NAME", "RENAME_NEW_NAME"} <= flags:
+            continue
         if "RENAME_OLD_NAME" in flags:
             old_records.append(record)
         if "RENAME_NEW_NAME" in flags:
@@ -435,12 +437,15 @@ def usn_rename_pair_preview(
         identity = old_record.get("file_reference_number")
         old_parent = usn_record_number_from_record(old_record, "parent_file_reference_number_decoded", "parent_file_reference_number")
         old_usn = int(old_record.get("usn") or 0)
+        cursor = old_record.get("record_cursor", old_record.get("record_offset"))
         best_index = -1
         best_new: Mapping[str, object] | None = None
         for index, new_record in enumerate(new_records):
             if index in used_new_indexes:
                 continue
             if identity in (None, "") or identity != new_record.get("file_reference_number"):
+                continue
+            if cursor not in (None, "") and cursor == new_record.get("record_cursor", new_record.get("record_offset")):
                 continue
             new_usn = int(new_record.get("usn") or 0)
             if old_usn and new_usn and new_usn < old_usn:

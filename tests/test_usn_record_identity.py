@@ -22,3 +22,6 @@ class RenameTests(unittest.TestCase):
         for other in (42, 2**65 + 42, wide + 1):
             self.assertEqual(self.pairs(("a", 4096, wide), ("b", 8192, other)), [])
         self.assertEqual(self.pairs(("a", 4096, wide), ("b", 8192, wide)), [("a", "b")])
+
+    def test_cumulative_close_is_not_a_rename(self):
+        self.assertEqual(self.pairs(("a", 4096, 42), ("b", 8192, 42), ("b", 0x80003000, 42)), [("a", "b")])
