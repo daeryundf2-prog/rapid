@@ -8,6 +8,8 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from PIL import Image
+
 from rapidtriage.core import mediascan_engine, run
 from rapidtriage.core.native_engines import package_source_identity
 from tests.test_d16_run import run_cli
@@ -19,7 +21,8 @@ class MediaReplayBuildTests(unittest.TestCase):
             root = Path(temporary)
             source = root / "source"
             source.mkdir()
-            (source / "frame.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+            # WHY: a JPEG with no frame is unreadable evidence and must be retried instead of reusing the earlier build.
+            Image.new("RGB", (4, 3)).save(source / "frame.jpg")
             output = root / "original"
             audit = output / "rapidtriage-run-audit.json"
             profile = replace(run.RUN_PROFILES["fraud"], artifacts_kinds=("media-image",))
