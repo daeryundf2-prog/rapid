@@ -11,6 +11,7 @@ from ....core.models import ArtifactRecord
 from .form_values import BROWSER_MASKED_PREVIEW, browser_pii_value
 from .row_records import BrowserRowContext, browser_row_record
 from .values import (
+    browser_flag,
     browser_int,
     chromium_time_to_iso,
     column_or_null,
@@ -81,7 +82,7 @@ def chromium_login_reader(context: BrowserRowContext):
                         "date_password_modified": webkit_micros_to_iso(row["date_password_modified"]),
                         "date_synced": webkit_micros_to_iso(row["date_synced"]),
                         "times_used": browser_int(row["times_used"]) or 0,
-                        "blacklisted_by_user": bool(row["blacklisted_by_user"]),
+                        "blacklisted_by_user": browser_flag(row["blacklisted_by_user"]),
                         "scheme": browser_int(row["scheme"]),
                         "password_type": browser_int(row["password_type"]),
                         "password_stored": bool(row["password_length"] or 0),
@@ -173,7 +174,7 @@ def edge_autofill_rows(context: BrowserRowContext, connection: sqlite3.Connectio
                     "use_count": browser_int(row["count"]) or 0,
                     "date_created": created_at,
                     "date_last_used": unix_seconds_to_iso(row["date_last_used"]),
-                    "browser_masked_flag": bool(row["is_masked"]),
+                    "browser_masked_flag": browser_flag(row["is_masked"]),
                 },
             )
         )

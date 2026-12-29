@@ -27,8 +27,8 @@ from .row_records import (
 )
 from .values import (
     browser_int,
+    chromium_time_to_iso,
     chromium_transition_profile,
-    first_existing,
     webkit_micros_to_iso,
 )
 
@@ -159,8 +159,8 @@ def snss_parse_navigation(payload: bytes) -> dict[str, object] | None:
     return {"tab_id": tab_id, "navigation_index": index, "url": url, "title": title, "timestamp": timestamp}
 
 
-def snss_navigations(data: bytes) -> tuple[dict[tuple[int, int, str], dict[str, object]], int]:
-    """Last navigation per (tab, index, URL) of an SNSS file, and the number of commands read."""
+def snss_navigations(data: bytes) -> tuple[dict[tuple[int, int, str], dict[str, object]], int, dict[str, object]]:
+    """Last navigation per position and URL, completed command count and any unread tail."""
     navigations: dict[tuple[int, int, str], dict[str, object]] = {}
     offset = 8
     command_count = 0
@@ -180,7 +180,11 @@ def snss_navigations(data: bytes) -> tuple[dict[tuple[int, int, str], dict[str, 
         navigation["command_id"] = command_id
         key = (int(navigation["tab_id"]), int(navigation["navigation_index"]), str(navigation["url"]))
         navigations[key] = navigation
-    return navigations, command_count
+    issue: dict[str, object] = {}
+    if offset != len(data):
+        reason = "truncated-header" if len(data) < 8 else "truncated-size" if offset + 2 > len(data) else "zero-length" if not size else "truncated-command"
+        issue = {"snss_parse_status": "partial", "snss_unread_offset": min(offset, len(data)), "snss_issue": reason}
+    return navigations, command_count, issue
 
 
 def chromium_session_rows(context: BrowserRowContext, profile_dir: Path, errors: list[ArtifactRecord]) -> list[ArtifactRecord]:
@@ -207,7 +211,11 @@ def chromium_session_rows(context: BrowserRowContext, profile_dir: Path, errors:
         name = path.name
         kind = name.split("_", 1)[0] if "_" in name else name
         file_created = webkit_micros_to_iso(name.rsplit("_", 1)[1]) if "_" in name else None
-        navigations, command_count = snss_navigations(data)
+        navigations, command_count, issue = snss_navigations(data)
+        if issue and not navigations:
+            error = browser_parse_error_record(context, source, reason="SNSS 명령을 끝까지 읽지 못함")
+            error.details.update(issue)
+            errors.append(error)
         for (tab_id, index, url), navigation in navigations.items():
             records.append(
                 browser_row_record(
@@ -229,7 +237,11 @@ def chromium_session_rows(context: BrowserRowContext, profile_dir: Path, errors:
                         "transition_core": navigation.get("transition_core", ""),
                         "command_id": navigation.get("command_id"),
                         "snss_command_count": command_count,
-                        "parse_note": "SNSS 탐색 항목(마지막 갱신 기준 중복 제거)",
+                        **issue,
+                        "parse_note": (
+                            f"SNSS 일부 판독, 바이트 {issue['snss_unread_offset']}에서 중단 ({issue['snss_issue']})"
+                            if issue else "SNSS 탐색 항목(마지막 갱신 기준 중복 제거)"
+                        ),
                     },
                 )
             )
@@ -464,9 +476,10 @@ def chromium_local_state_rows(
             if not isinstance(entry, Mapping):
                 continue
             row_context = BrowserRowContext(provider=provider, user=user, browser=browser, profile=str(profile_dir_name))
-            active = webkit_micros_to_iso(entry.get("active_time")) if isinstance(entry.get("active_time"), (int, str)) else None
-            if active is None and isinstance(entry.get("active_time"), float):
-                active = isoformat_from_timestamp(entry["active_time"])
+            value = entry.get("active_time")
+            if isinstance(value, float) and value.is_integer():
+                value = int(value)
+            active = isoformat_from_timestamp(value) if isinstance(value, float) else chromium_time_to_iso(value)
             records.append(
                 browser_row_record(
                     row_context,
@@ -498,10 +511,9 @@ def collect_chromium_profile_rows(
     history = profile_dir / "History"
     if history.is_file():
         records.extend(browser_sqlite_rows(context, history, errors, chromium_history_row_reader(context)))
-    cookies = first_existing([profile_dir / "Network" / "Cookies", profile_dir / "Cookies"])
-    if cookies is not None:
-        records.extend(browser_sqlite_rows(context, cookies, errors, chromium_cookie_reader(context)))
     for name, reader in (
+        ("Network/Cookies", chromium_cookie_reader),
+        ("Cookies", chromium_cookie_reader),
         ("Login Data", chromium_login_reader),
         ("Login Data For Account", chromium_login_reader),
         ("Web Data", chromium_web_data_reader),

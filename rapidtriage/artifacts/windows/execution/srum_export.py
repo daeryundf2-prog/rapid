@@ -150,7 +150,7 @@ def srum_export_counters(
 
 def srum_app_identity(lowered: Mapping[str, object]) -> str:
     """The first application column that names the program; a numeric SRUM id only when none does."""
-    values = [str(lowered[key]) for key in SRUM_APP_COLUMNS if lowered.get(key) not in (None, "")]
+    values = [str(lowered[key]) for key in SRUM_APP_COLUMNS if lowered.get(key) is not None and str(lowered[key]).strip()]
     return next((value for value in values if not value.strip().isdigit()), values[0] if values else "")
 
 
@@ -162,7 +162,10 @@ def build_srum_record(
     lowered = {normalize_key(key): value for key, value in row.items()}
     app_id = srum_app_identity(lowered)
     executable_path = app_id if looks_like_executable_path(app_id) else ""
-    user = str(first_value(lowered, "user", "username", "useraccount", "sid") or "")
+    user_sid = str(first_value(lowered, "usersid", "sid") or "")
+    user = next(
+        (name for key in ("user", "username", "useraccount") if (name := str(lowered.get(key) or "")).strip()), user_sid
+    )
     timestamp = str(first_value(lowered, "timestamp", "eventtime", "starttime", "endtime", "time") or "").replace("Z", "+00:00")
     raw_counters, counter_source_columns, app_resource_counters = srum_export_counters(row, lowered)
     counter_presence = {name: counter_presence_state(value) for name, value in raw_counters.items()}
@@ -178,8 +181,18 @@ def build_srum_record(
     has_resource_counters = bool(app_resource_counters) or any(
         counter_presence[name] != "absent" for name in ("cpu_time", "energy_usage")
     )
-    artifact_type = "srum-network-usage" if has_network_counters else "srum-app-resource-usage"
-    table_family = "network-usage" if has_network_counters else "app-resource"
+    network = has_network_counters
+    resource = has_resource_counters
+    if not network and not resource:
+        network = not lowered.keys().isdisjoint((*SRUM_BYTES_SENT_COLUMNS, *SRUM_BYTES_RECEIVED_COLUMNS))
+        resource = not lowered.keys().isdisjoint((*SRUM_CPU_COLUMNS, *SRUM_ENERGY_COLUMNS, *SRUM_APP_RESOURCE_COUNTERS))
+    if network and (not resource or has_network_counters):
+        artifact_type, table_family = "srum-network-usage", "network-usage"
+    elif resource and not network:
+        artifact_type, table_family = "srum-app-resource-usage", "app-resource"
+    else:
+        # WHY: evidence: without a value in either family the table stays unknown; the row type keeps it in the tree and the timeline.
+        artifact_type, table_family = "srum-app-resource-usage", "unknown"
     execution_caveat = srum_execution_caveat("source-tool-export")
     risk_flags = [f"suspicious-app:{term}" for term in SUSPICIOUS_COMMAND_TERMS if term.split()[0] in app_id.lower()]
     validation_checks = {
@@ -260,6 +273,7 @@ def build_srum_record(
         "app_id": app_id,
         "executable_path": executable_path,
         "user": user,
+        "user_sid": user_sid,
         "timestamp": timestamp,
         "timestamp_source": "srum_import_timestamp",
         "bytes_sent": bytes_sent,
@@ -274,7 +288,7 @@ def build_srum_record(
         "srum_app_resource_counters": app_resource_counters,
         "srum_table_family": table_family,
         "srum_usage_evidence": srum_usage_evidence(
-            artifact_type=artifact_type,
+            table_family=table_family,
             app_id=app_id,
             user=user,
             timestamp=timestamp,

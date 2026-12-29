@@ -69,7 +69,7 @@ class BrowserVisitParityTests(unittest.TestCase):
                 "url",
                 "visit_time",
                 browser.chromium_history_row_reader,
-                "c009a0eced755cc07ab6f028a4f00a8bbb91d03e7797f9aa0579c20b59906bfd",
+                "58d34c0f3d9de02d558a310040903fcc2d1b8f66ac75c16ef46c4e6191914f39",
             ),
             (
                 "firefox",
@@ -78,7 +78,7 @@ class BrowserVisitParityTests(unittest.TestCase):
                 "place_id",
                 "visit_date",
                 browser.firefox_places_reader,
-                "bbb7ee6b6e4d78538211656dcf1faf5e989c4231769dcb2a178070f8e24f0f99",
+                "88a2c94ce382c361c39747cbe305c85300edeb840b4c306939b5b2c225f2ce97",
             ),
         ):
             with (
@@ -116,6 +116,7 @@ class BrowserVisitParityTests(unittest.TestCase):
                 )
                 rows = reader(context)(db, Path("store"))
                 self.assertEqual(len(rows), 11)
+                self.assertTrue(all(r.details["hidden"] is None for r in rows if r.artifact_type == "browser-history"))
                 by_visit = [
                     r.details for r in rows if r.artifact_type == "browser-visit"
                 ]
@@ -140,8 +141,8 @@ class BrowserOddUrlParityTests(unittest.TestCase):
         domains = [domain for _, domain in ODD_URL_DOMAINS]
         count = len(urls)
         expected_hashes = {  # captured from the unoptimized readers
-            "chromium": "a8042f077eeceef4987ec669e89ab6527bb683a5e8cfdc1ef2a2e251ada049fa",
-            "firefox": "8d23230b5cf0f41ee519096f872250cc6a468032249aba9a20ef6270accec914",
+            "chromium": "2e4019e799b7c952f9881b07656278464e7adfd296ed6b2271e6f0d6c780a168",
+            "firefox": "cf25d95a6b893fa0939bf65290cf93ef7a0e127625a48d962ef0f9aa93413ce0",
         }
         for family, url_table, visit_table, url_id, stamp, reader in READERS:
             with self.subTest(browser=family), closing(sqlite3.connect(":memory:")) as db:
@@ -167,6 +168,7 @@ class BrowserOddUrlParityTests(unittest.TestCase):
                 details = {kind: [r.details for r in rows if r.artifact_type == kind] for kind in ("browser-history", "browser-visit", "browser-search")}
                 self.assertEqual([row["domain"] for row in details["browser-history"]], domains)
                 self.assertEqual(len(details["browser-visit"]), 2 * count)
+                self.assertTrue(all(row["hidden"] is None for row in details["browser-history"]))
                 for visit in details["browser-visit"]:
                     self.assertEqual(visit["domain"], domains[visit["url_id"] - 1])
                     referrer = visit["from_visit"]

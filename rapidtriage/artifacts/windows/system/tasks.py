@@ -18,10 +18,6 @@ from .review import (
     system_review_fields,
 )
 from .values import (
-    all_text,
-    find_children,
-    first_element,
-    first_text,
     parse_bool_text,
     preview_text,
     source_details,
@@ -76,6 +72,11 @@ TASK_LOLBINS = {
 }
 
 
+def _task_text(root: ET.Element, field: str) -> str:
+    namespace, _, _ = root.tag.rpartition("}")
+    return root.findtext(field, default="", namespaces={"": namespace[1:]} if namespace else None).strip()
+
+
 def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
     tasks_root = root.joinpath(*TASKS_ROOT)
     if not tasks_root.is_dir():
@@ -108,11 +109,10 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
         arguments = str(primary_action.get("arguments") or "")
         working_directory = str(primary_action.get("working_directory") or "")
         normalized_action = normalized_task_action(command, arguments, working_directory)
-        uri = first_text(xml_root, "URI") or path_uri
-        triggers = [local_name(child.tag) for child in find_children(xml_root, "Triggers")]
+        uri = _task_text(xml_root, "RegistrationInfo/URI") or path_uri
         trigger_details = task_trigger_details(xml_root)
         principal_details = task_principal_details(xml_root)
-        settings = {local_name(child.tag): (child.text or "").strip() for child in find_children(xml_root, "Settings")}
+        settings = {local_name(child.tag): (child.text or "").strip() for child in xml_root.findall("./{*}Settings/*")}
         # WHY: task schema: Actions/@Context names the principal the task runs as ([MS-TSCH] 2.5.8); a UserId in Triggers is only
         # the user whose logon or session change starts it.
         context = action_details[0]["context"] if action_details else ""
@@ -155,7 +155,7 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
                 "normalized_action": normalized_action,
                 "actions": action_details,
                 "action_count": len(action_details),
-                "author": first_text(xml_root, "Author"),
+                "author": _task_text(xml_root, "RegistrationInfo/Author"),
                 "user_id": principal.get("user_id", ""),
                 "run_level": principal.get("run_level", ""),
                 "logon_type": principal.get("logon_type", ""),
@@ -164,10 +164,10 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
                 # WHY: schema defaults of Settings: Enabled is true and Hidden is false ([MS-TSCH] 2.5.6).
                 "enabled": parse_bool_text(settings.get("Enabled") or "true"),
                 "hidden": parse_bool_text(settings.get("Hidden") or "false"),
-                "trigger_types": triggers,
+                "trigger_types": [item["trigger_type"] for item in trigger_details],
                 "trigger_details": trigger_details,
                 "trigger_count": len(trigger_details),
-                "start_boundaries": all_text(xml_root, "StartBoundary"),
+                "start_boundaries": temporal_profile["start_boundaries"],
                 "task_temporal_profile": temporal_profile,
                 "coverage_status": "task-xml-normalized",
                 "evidence_strength": "persistence-configuration",
@@ -228,6 +228,10 @@ def damaged_task_record(path: Path, exc: Exception, uri: str) -> ArtifactRecord:
     )
 
 
+def _windows_task_uri(uri: str) -> bool:
+    return (uri.casefold() + "\\").startswith("\\microsoft\\windows\\")
+
+
 def task_scheduler_risk_flags(command: str, arguments: str, working_directory: str, uri: str) -> list[str]:
     haystack = " ".join((command, arguments, working_directory, uri)).lower()
     flags: list[str] = []
@@ -241,35 +245,36 @@ def task_scheduler_risk_flags(command: str, arguments: str, working_directory: s
         flags.append(f"task-lolbin:{normalized_command}")
     if any(term in haystack for term in TASK_USER_WRITABLE_PATH_TERMS):
         flags.append("task-user-writable-path")
-    if uri.lower().startswith(r"\microsoft\windows") and "task-user-writable-path" in flags:
+    if _windows_task_uri(uri) and "task-user-writable-path" in flags:
         flags.append("task-microsoft-path-user-payload")
     return unique_preserve_order(flags)
 
 
 def task_action_details(root: ET.Element) -> list[dict[str, object]]:
-    actions_element = first_element(root, "Actions")
+    actions_element = root.find("./{*}Actions")
     if actions_element is None:
         return []
     context = actions_element.attrib.get("Context", "")
     actions: list[dict[str, object]] = []
     for action in list(actions_element):
         action_type = local_name(action.tag)
-        command = first_text(action, "Command")
-        arguments = first_text(action, "Arguments")
-        working_directory = first_text(action, "WorkingDirectory")
+        command, arguments, working_directory = (
+            (_task_text(action, "Command"), _task_text(action, "Arguments"), _task_text(action, "WorkingDirectory"))
+            if action_type == "Exec" else ("", "", "")
+        )
         actions.append(
             {
                 "action_type": action_type,
                 "context": context,
                 **normalized_task_action(command, arguments, working_directory),
-                "class_id": first_text(action, "ClassId"),
+                "class_id": _task_text(action, "ClassId"),
             }
         )
     return actions
 
 
 def task_trigger_details(root: ET.Element) -> list[dict[str, object]]:
-    triggers_element = first_element(root, "Triggers")
+    triggers_element = root.find("./{*}Triggers")
     if triggers_element is None:
         return []
     details: list[dict[str, object]] = []
@@ -277,21 +282,21 @@ def task_trigger_details(root: ET.Element) -> list[dict[str, object]]:
         details.append(
             {
                 "trigger_type": local_name(trigger.tag),
-                "user_id": first_text(trigger, "UserId"),
+                "user_id": _task_text(trigger, "UserId"),
                 # WHY: the schema default of a trigger's Enabled is true ([MS-TSCH] 2.5.3).
-                "enabled": parse_bool_text(first_text(trigger, "Enabled") or "true"),
-                "start_boundary": first_text(trigger, "StartBoundary"),
-                "end_boundary": first_text(trigger, "EndBoundary"),
-                "subscription": first_text(trigger, "Subscription"),
-                "delay": first_text(trigger, "Delay"),
-                "repetition_interval": first_text(trigger, "Interval"),
+                "enabled": parse_bool_text(_task_text(trigger, "Enabled") or "true"),
+                "start_boundary": _task_text(trigger, "StartBoundary"),
+                "end_boundary": _task_text(trigger, "EndBoundary"),
+                "subscription": _task_text(trigger, "Subscription"),
+                "delay": _task_text(trigger, "Delay"),
+                "repetition_interval": _task_text(trigger, "Repetition/Interval"),
             }
         )
     return details
 
 
 def task_principal_details(root: ET.Element) -> list[dict[str, str]]:
-    principals_element = first_element(root, "Principals")
+    principals_element = root.find("./{*}Principals")
     if principals_element is None:
         return []
     principals: list[dict[str, str]] = []
@@ -299,10 +304,10 @@ def task_principal_details(root: ET.Element) -> list[dict[str, str]]:
         principals.append(
             {
                 "id": principal.attrib.get("id", ""),
-                "user_id": first_text(principal, "UserId"),
-                "group_id": first_text(principal, "GroupId"),
-                "run_level": first_text(principal, "RunLevel"),
-                "logon_type": first_text(principal, "LogonType"),
+                "user_id": _task_text(principal, "UserId"),
+                "group_id": _task_text(principal, "GroupId"),
+                "run_level": _task_text(principal, "RunLevel"),
+                "logon_type": _task_text(principal, "LogonType"),
             }
         )
     return principals
@@ -313,7 +318,7 @@ def task_temporal_profile(
     task_file_modified: FileTime,
     trigger_details: Sequence[Mapping[str, object]],
 ) -> dict[str, object]:
-    registration_date = first_text(root, "Date")
+    registration_date = _task_text(root, "RegistrationInfo/Date")
     start_boundaries = [str(item.get("start_boundary") or "") for item in trigger_details if item.get("start_boundary")]
     end_boundaries = [str(item.get("end_boundary") or "") for item in trigger_details if item.get("end_boundary")]
     enabled_values = [item.get("enabled") for item in trigger_details if item.get("enabled") is not None]
@@ -379,7 +384,7 @@ def task_scheduler_validation_checks(
             or temporal_profile.get("start_boundaries")
             or temporal_profile.get("file_modified_at")
         ),
-        "microsoft_namespace": uri.lower().startswith(r"\microsoft\windows"),
+        "microsoft_namespace": _windows_task_uri(uri),
         "command_uses_lolbin": any(flag.startswith("task-lolbin:") for flag in risk_flags),
         "references_user_writable_path": any(term in haystack for term in TASK_USER_WRITABLE_PATH_TERMS),
         "taskcache_registry_validated": False,

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from ....core.appid import appid_candidates, appid_folder_matches
 from ..._shared import file_hashes
@@ -224,10 +225,13 @@ def jump_list_metadata(
         **destlist_metadata,
         "note": "OLE Jump List streams are traversed when recoverable; DestList rows are exposed as metadata candidates and embedded Shell Link/path extraction is provided for triage search.",
     }
+    entries = jumplist_entry_payloads(artifact_type, destlist_entries_all, destinations)
+    if any(entry.get("destlist_path_conflict") for entry in entries):
+        details["destlist_entry_coverage"] = "path-conflict"
     details["jumplist_analyst_review_profile"] = jumplist_analyst_review_profile(details)
     details["jumplist_destlist_depth_manifest"] = jumplist_destlist_depth_manifest(details)
     details["jumplist_destlist_depth_manifest_hash"] = details["jumplist_destlist_depth_manifest"]["manifest_sha256"]
-    details["_jumplist_entries"] = jumplist_entry_payloads(artifact_type, destlist_entries_all, destinations)
+    details["_jumplist_entries"] = entries
     return details
 
 
@@ -263,6 +267,7 @@ JUMPLIST_ENTRY_DESTLIST_FIELDS = (
 )
 JUMPLIST_ENTRY_LNK_FIELDS = (
     ("target_path", "target_path"),
+    ("target_is_directory", "target_is_directory"),
     ("target_created_at", "target_created_at"),
     ("target_accessed_at", "target_accessed_at"),
     ("target_modified_at", "target_modified_at"),
@@ -289,6 +294,37 @@ JUMPLIST_ENTRY_LNK_FIELDS = (
 )
 
 
+def _names_another_file(recorded: str, linked: str) -> bool:
+    """Whether two absolute paths cannot be spellings of one file.
+
+    WHY: evidence: one file is written ``Z:\\a.txt`` through a mapped drive and ``\\\\server\\share\\a.txt`` in the link, with a
+    ``\\\\?\\`` prefix, or with an 8.3 name; none of these sets the shortcut and the DestList entry apart.
+    """
+    first, second = (
+        PureWindowsPath(re.sub(r"\A\\\\\?\\(UNC\\)?", lambda match: "\\\\" if match[1] else "", text, flags=re.IGNORECASE))
+        for text in (recorded, linked)
+    )
+    if not (first.is_absolute() and second.is_absolute()):
+        return False
+    left, right = first.parts[1:], second.parts[1:]
+    if first.drive.startswith("\\\\") == second.drive.startswith("\\\\"):
+        if first.drive.lower() != second.drive.lower() or len(left) != len(right):
+            return True
+    else:
+        mapped, shared = (right, left) if first.drive.startswith("\\\\") else (left, right)
+        if len(mapped) > len(shared):
+            return True
+        left, right = mapped, shared[len(shared) - len(mapped) :]
+    return any(
+        one != other and not _short_name_of(one, other) and not _short_name_of(other, one)
+        for one, other in zip((part.lower() for part in left), (part.lower() for part in right))
+    )
+
+
+def _short_name_of(short: str, name: str) -> bool:
+    return bool(re.fullmatch(r"[^~.]{1,6}~\d+(?:\.[^.]{0,3})?", short)) and name.startswith(short[0])
+
+
 def jumplist_entry_payloads(
     artifact_type: str,
     destlist_entries: Sequence[Mapping[str, object]],
@@ -313,6 +349,8 @@ def jumplist_entry_payloads(
             joined.add(index)
             destination = destinations[index]
             payload.update({target: destination.get(source) for source, target in JUMPLIST_ENTRY_LNK_FIELDS})
+            if _names_another_file(str(payload.get("destlist_path") or ""), str(payload.get("target_path") or "")):
+                payload["destlist_path_conflict"] = True
         payload["timestamp"] = str(entry.get("last_modified_at") or "")
         # The DestList FILETIME to the tick (row time sort, timeline order).
         payload["timestamp_100ns"] = str(entry.get("last_modified_at_100ns") or "")
@@ -384,7 +422,9 @@ def append_lnk_destinations(
             "lnk_offset": offset,
             "lnk_size": length,
             "target_path": target_path,
+            "target_is_directory": metadata.get("target_is_directory"),
             "embedded_paths": embedded_paths,
+            **({"lnk_incomplete": True, "link_info": metadata["link_info"]} if metadata.get("lnk_incomplete") else {}),
             "target_created_at": metadata.get("target_created_at", ""),
             "target_accessed_at": metadata.get("target_accessed_at", ""),
             "target_modified_at": metadata.get("target_modified_at", ""),

@@ -15,7 +15,7 @@ from ..._shared import (
     stable_json_sha256_lossy,
     unreadable_source_record,
 )
-from ..._walk import iter_evidence_paths
+from ..common import registry_export_paths
 from ..registry_depth import (
     DepthStats,
     export_depth_records,
@@ -86,7 +86,7 @@ class WindowsRegistryProvider:
         key_tree_counts: Counter[str] = Counter()
         export_depth: list[dict[str, object]] = []
         one_shot: list[ArtifactRecord] = []
-        for path in sorted(iter_evidence_paths(root, "*.reg"), key=lambda item: str(item).lower()):
+        for path in registry_export_paths(root):
             if not path.is_file():
                 continue
             snapshot = read_export_snapshot(path, self.name)

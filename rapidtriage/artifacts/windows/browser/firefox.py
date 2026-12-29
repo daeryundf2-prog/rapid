@@ -25,6 +25,7 @@ from .row_records import (
 )
 from .urls import extract_query_hint, normalize_host, safe_parse_url, search_term
 from .values import (
+    browser_flag,
     browser_int,
     row_number,
     select_columns,
@@ -202,8 +203,8 @@ def firefox_places_reader(context: BrowserRowContext):
                         **numbers,
                         # WHY: Places schema: ``typed`` is 1 once the address was typed, however often.
                         "typed_count": None,
-                        "url_typed": None if typed is None else bool(typed),
-                        "hidden": bool(row["hidden"]),
+                        "url_typed": None if (count := browser_int(typed)) is None else count > 0,
+                        "hidden": browser_flag(row["hidden"]),
                         **unread,
                     },
                 )
@@ -309,6 +310,7 @@ def firefox_download(
         "tab_referrer_url": "",
         "site_url": "",
         "url_chain": [],
+        "url_chain_indices": [],
         "mime_type": "",
         "original_mime_type": "",
         "opened": None,
@@ -401,7 +403,8 @@ def extract_firefox_downloads(
         annotated_at = unix_micros_to_iso(anchor["dateAdded"])
         # WHY: the TRANSITION_DOWNLOAD visit carries the download start timestamp (the annotation date is the fallback);
         # a place's last_visit_date also moves with every later ordinary visit.
-        end_ms = browser_int(payload.get("endTime"))
+        ended_at = unix_millis_to_iso(payload.get("endTime"))
+        end_ms = browser_int(payload.get("endTime")) if ended_at else None
         candidates = [date for date in started.get(place_id, []) if end_ms is None or date // 1000 <= end_ms]
         # WHY: Firefox replaces download annotations for each URL. The last preceding start owns the timestamp.
         started_at = unix_micros_to_iso(max(candidates)) if candidates else None
@@ -420,12 +423,12 @@ def extract_firefox_downloads(
                     "received_bytes": file_size,
                     "state": state,
                     "state_name": FIREFOX_DOWNLOAD_STATES.get(state, "") if payload.get("state") is not None else "",
-                    "ended_at": unix_millis_to_iso(payload.get("endTime")),
+                    "ended_at": ended_at,
                     "url_chain": [url] if url else [],
-                    "file_name": target_path.replace("/", "\\").rsplit("\\", 1)[-1] or title,
+                    "file_name": target_path.replace("/", "\\").rsplit("\\", 1)[-1],
                     "page_title": title,
                     "destination_file_uri": str(destination["content"] or "") if destination is not None else "",
-                    "deleted": bool(payload.get("deleted")) if "deleted" in payload else None,
+                    "deleted": browser_flag(payload.get("deleted")),
                     "place_id": place_id,
                     "url_resolved": place_id in places,
                     "metadata_present": meta_row is not None,

@@ -58,7 +58,12 @@ class WindowsRecentFilesProvider:
 
     def _collect_user(self, user_root: Path) -> Iterable[ArtifactRecord]:
         recent_root = user_root.joinpath(*RECENT_ROOT)
-        yield from self._isolated(recent_root, lambda: self._collect_recent_folder(user_root, recent_root))
+        for artifact_type, suffix, extra_parts in RECENT_PATTERNS:
+            scan_root = recent_root.joinpath(*extra_parts)
+            yield from self._isolated(
+                scan_root,
+                lambda folder=scan_root, kind=artifact_type, end=suffix: self._collect_recent_folder(user_root, folder, kind, end),
+            )
         # Shortcuts outside Recent (Desktop, Start Menu, SendTo, Quick
         # Launch, WinX ...) are the same Shell Link format, scoped with a
         # ``location`` label so they are not mistaken for recent-file use.
@@ -67,16 +72,12 @@ class WindowsRecentFilesProvider:
             artifact_type = "recent-shortcut" if location == "office-recent" else "shell-shortcut"
             yield from self._records_for(candidate, artifact_type, user_root, location)
 
-    def _collect_recent_folder(self, user_root: Path, recent_root: Path) -> Iterable[ArtifactRecord]:
-        if not recent_root.is_dir():
+    def _collect_recent_folder(self, user_root: Path, folder: Path, artifact_type: str, suffix: str) -> Iterable[ArtifactRecord]:
+        if not folder.is_dir():
             return
-        for artifact_type, pattern, extra_parts in RECENT_PATTERNS:
-            scan_root = recent_root.joinpath(*extra_parts)
-            if not scan_root.is_dir():
-                continue
-            for candidate in sorted(scan_root.glob(pattern), key=lambda item: item.name.lower()):
-                if candidate.is_file():
-                    yield from self._records_for(candidate, artifact_type, user_root, "recent")
+        for candidate in sorted(folder.iterdir(), key=lambda item: item.name.lower()):
+            if candidate.name.lower().endswith(suffix) and candidate.is_file():
+                yield from self._records_for(candidate, artifact_type, user_root, "recent")
 
     def _collect_all_users_start_menu(self, start_menu: Path) -> Iterable[ArtifactRecord]:
         if not start_menu.is_dir():

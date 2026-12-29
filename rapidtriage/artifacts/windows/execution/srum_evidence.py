@@ -86,7 +86,7 @@ def srum_row_evidence(candidate: Mapping[str, object]) -> dict[str, object]:
 
 def srum_usage_evidence(
     *,
-    artifact_type: str,
+    table_family: str,
     app_id: str,
     user: str,
     timestamp: str,
@@ -99,7 +99,7 @@ def srum_usage_evidence(
     counter_presence: Mapping[str, str],
 ) -> dict[str, object]:
     return {
-        "table_family": "network-usage" if artifact_type == "srum-network-usage" else "app-resource",
+        "table_family": table_family,
         "app_id": app_id,
         "user": user,
         "timestamp": timestamp,

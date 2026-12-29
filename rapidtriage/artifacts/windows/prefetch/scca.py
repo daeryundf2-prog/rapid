@@ -21,7 +21,6 @@ from .constants import (
     PARSER_VERSION,
     PREFETCH_FILE_INFORMATION_END,
     PREFETCH_FILE_METRICS_ENTRY_SIZE,
-    PREFETCH_HEADER_NAME_CHARS,
     PREFETCH_HEADER_SIZE,
     PREFETCH_SECTION_ENTRY_SIZE_HINTS,
     PREFETCH_SECTION_FIELD_OFFSETS,
@@ -32,7 +31,11 @@ from .constants import (
 )
 from .mam import MAM_RUN_BUDGET, MamRunBudget, decompress_mam_prefetch
 from .review import prefetch_validation_checks
-from .values import extract_utf16le_strings, prefetch_executable_entry
+from .values import (
+    extract_utf16le_strings,
+    prefetch_executable_entry,
+    prefetch_header_full,
+)
 
 
 def prefetch_header_hints(path: Path, budget: MamRunBudget = MAM_RUN_BUDGET) -> dict[str, object]:
@@ -174,6 +177,8 @@ def prefetch_blob_hints(blob: bytes, budget: MamRunBudget = MAM_RUN_BUDGET) -> d
     hints["referenced_path_source"] = decoded["referenced_path_source"]
     hints["file_metrics_count"] = decoded["file_metrics_count"]
     hints["file_metrics_decoded_count"] = decoded["file_metrics_decoded_count"]
+    if decoded.get("file_metric_errors"):
+        hints["file_metric_errors"] = decoded["file_metric_errors"]
     hints["trace_chain_count"] = decoded["trace_chain_count"]
     hints["trace_chain_status"] = decoded["trace_chain_status"]
     hints["referenced_files"] = prefetch_referenced_files(decoded["file_metrics"])
@@ -287,7 +292,7 @@ def prefetch_partial_fields(blob: bytes, version: int) -> dict[str, object]:
 
 
 def _header_name(blob: bytes) -> str:
-    return blob[0x10:0x4C].decode("utf-16le", errors="replace").split("\x00", 1)[0].strip()
+    return blob[0x10:0x4C].decode("utf-16le", errors="replace").split("\x00", 1)[0]
 
 
 def decode_run_times(filetimes: Sequence[int]) -> tuple[list[str], list[str]]:
@@ -362,7 +367,8 @@ def decode_run_count(
 
 
 def decode_file_metrics(
-    blob: bytes, version: int, metrics_offset: int, metrics_count: int, filename_offset: int, filename_section: bytes
+    blob: bytes, version: int, metrics_offset: int, metrics_count: int, filename_offset: int, filename_section: bytes,
+    errors: list[dict[str, object]],
 ) -> list[dict[str, object]]:
     """File-metrics entries in load order; each names its string inside the filename section."""
     entry_size = PREFETCH_FILE_METRICS_ENTRY_SIZE.get(version, 0)
@@ -380,11 +386,26 @@ def decode_file_metrics(
         base = metrics_offset + index * entry_size
         name_offset = read_u32(blob, base + name_field)
         name_chars = read_u32(blob, base + name_field + 4)
-        if not name_chars or name_offset + name_chars * 2 > len(filename_section):
-            continue
+        issue = ""
+        end = name_offset + name_chars * 2
+        path = ""
+        if not name_chars or name_offset % 2 or end > len(filename_section):
+            issue = "invalid-name-range"
+        else:
+            raw = filename_section[name_offset:end]
+            path = raw.decode("utf-16le", errors="replace")
+            if "\x00" in path:
+                issue = "embedded-nul"
+            elif path.encode("utf-16le") != raw:
+                issue = "invalid-utf16"
+        if issue:
+            errors.append({"index": index, "source_offset": filename_offset + name_offset, "name_units": name_chars, "issue": issue})
+            # WHY: evidence: NTFS allows a lone surrogate in a name, so that file was still loaded; U+FFFD marks the unit.
+            if issue != "invalid-utf16":
+                continue
         entry: dict[str, object] = {
             "index": index,
-            "path": filename_section[name_offset : name_offset + name_chars * 2].decode("utf-16le", errors="replace"),
+            "path": path,
             "flags": read_u32(blob, base + name_field + 8),
             "trace_chain_start": read_u32(blob, base),
             "trace_chain_count": read_u32(blob, base + 4),
@@ -438,7 +459,7 @@ def decode_scca_structure(blob: bytes, version: int) -> dict[str, object]:
     header_name = _header_name(blob)
     result: dict[str, object] = {
         "header_executable_name": header_name,
-        "header_executable_name_may_be_truncated": len(header_name) >= PREFETCH_HEADER_NAME_CHARS,
+        "header_executable_name_may_be_truncated": prefetch_header_full(header_name),
         "header_prefetch_hash": f"{read_u32(blob, 0x4C):08X}" if len(blob) >= 0x50 else "",
         "run_count": None,
         "run_count_offset": None,
@@ -478,7 +499,10 @@ def decode_scca_structure(blob: bytes, version: int) -> dict[str, object]:
     filename_section = b""
     if filename_offset and filename_size and filename_offset + filename_size <= len(blob):
         filename_section = blob[filename_offset : filename_offset + filename_size]
-    metrics = decode_file_metrics(blob, version, metrics_offset, metrics_count, filename_offset, filename_section)
+    errors: list[dict[str, object]] = []
+    metrics = decode_file_metrics(blob, version, metrics_offset, metrics_count, filename_offset, filename_section, errors)
+    if errors:
+        result["file_metric_errors"] = errors
     if metrics:
         result["file_metrics"] = metrics
         result["file_metrics_decoded_count"] = len(metrics)

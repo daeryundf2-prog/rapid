@@ -3595,6 +3595,47 @@
   its body's `Invoice` and its subject instead of the attachment that held `invoice`.
 - A search index row whose fields pass 16K characters (an mbox listing thousands of attachments) drops whole fields
   instead of cutting the JSON, which lost every field of the hit (kind, original path, attachments).
+- Logon sessions keep account domains, SIDs and logon IDs distinct and isolate recovered events.
+- Windows registry export readers discover every capitalization of .reg.
+- Recent folders recognize Jump List extensions regardless of case.
+- Conflicting shortcut and DestList paths stay visible and timed activity follows the DestList path.
+- Chromium profiles read both cookie databases independently.
+- SRUM usage retains counters and conflicting live identities without assigning a single owner.
+- Recycle Bin payload matching avoids expanded letters and reports ambiguous names.
+- Prefetch executable names retain spaces before path matching.
+- Shell Link paths retain spaces in Unicode and ANSI components.
+- Forwarded Security events retain their provider GUID for logon correlation.
+- Sessions with only privilege or reconnect events no longer imply a logoff.
+- Scheduled tasks read registration and execution fields only from their schema locations.
+- Chromium profile activity uses the timestamp range for Unix seconds and WebKit microseconds.
+- Firefox downloads keep the page title separate from a missing filename.
+- Firefox downloads with an unset end time retain their observed start.
+- Chromium downloads survive unreadable URL chains and identify origins by a unique index zero.
+- Browser flags distinguish numeric zero and one from missing or invalid values.
+- Incomplete SNSS files retain decoded tabs and report the unread offset and reason.
+- Registry exports distinguish deletion directives from quoted hyphens and retain deletion metadata.
+- Registry exports use native Run locations and exclude RunOnceEx section metadata from commands.
+- Exported registry strings and expandable strings decode for activity and persistence while retaining their literals.
+- Typed URL timestamps join the matching exported user key and value name without creating extra addresses.
+- Amcache exports share native program identifiers, numbered values and partial hash scope notes.
+- Missing Amcache driver and device flags remain unknown.
+- SRUM exports preserve user SIDs alongside names and skip blank application aliases.
+- SRUM rows with empty counters use the available column family and disclose ambiguous schemas.
+- Recycle Bin metadata reports invalid paths and deletion times as partial and preserves raw values.
+- Prefetch header and reference comparisons count UTF-16 units, including supplementary characters.
+- Prefetch reports damaged filename metrics by index and keeps independently readable references.
+- Shell Links append a same-named child when the base ends in a separator.
+- Shell Links disclose invalid UTF-16 path bytes and withhold damaged target candidates.
+- Jump List activity recognizes the folder attribute of matching Shell Links.
+- Scheduled task namespace checks match the complete Windows directory name.
+- Registry activity reserves MRU order values only in keys that use those lists.
+- Recycle Bin indexes outside SID folders no longer use the bin name as an account hint.
+- A logon and its logoff of one SID stay one session when the records write the domain differently, and Event Viewer exports with the provider's display name keep their sessions.
+- A `.reg` export of a loaded hive or of the 32-bit view keeps its autorun commands, `REGEDIT4` strings decode in the ANSI code page, a history key without values keeps its row, and deletion lines name no account.
+- Jump List entries written through a mapped drive, a `\\?\` prefix or an 8.3 name are not marked as conflicting, one unreadable Jump List folder leaves the other one read, and a shortcut path with a damaged letter shows it as U+FFFD instead of losing the path.
+- A deleted file or a loaded file with a lone surrogate in its name keeps its path, with U+FFFD for the unit, and a Prefetch header that ends inside a surrogate pair still finds its program.
+- SRUM rows without a value keep their row type, a repeated SRUM identity in another letter case is no conflict, and a blank user name gives way to the SID.
+- A cookie database without `has_expires` tells session cookies by their expiry, a repeated first download address stays the origin, and KakaoTalk key lookup reads `.REG` exports too.
 
 ### Added
 

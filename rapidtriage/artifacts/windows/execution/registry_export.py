@@ -9,8 +9,7 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._shared import normalize_key, parse_hex_bytes
-from ..._walk import iter_evidence_paths
-from ..common import build_forensic_review
+from ..common import build_forensic_review, registry_export_paths
 from ..registry.values import filetime_to_iso_ticks
 from ..registry_depth import decode_export_bytes
 from ..row_values import first_value
@@ -21,7 +20,7 @@ from .amcache_evidence import (
     amcache_schema_profile,
     amcache_schema_version_profile,
 )
-from .amcache_rows import amcache_file_id_sha1
+from .amcache_rows import amcache_schema_row_fields
 from .bam_dam_evidence import (
     bam_dam_decode_profile,
     bam_dam_entry_evidence,
@@ -33,7 +32,6 @@ from .constants import (
     EXECUTION_NATIVE_CAPABILITIES,
     PARSER_VERSION,
     PROVIDER_NAME,
-    REGISTRY_EXPORT_EXT,
 )
 from .review import (
     execution_analyst_review_profile,
@@ -72,7 +70,7 @@ from .values import (
 
 
 def collect_execution_reg_exports(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, f"*{REGISTRY_EXPORT_EXT}"), key=lambda item: str(item).lower()):
+    for path in registry_export_paths(root):
         try:
             raw = path.read_bytes()
         except OSError:
@@ -314,6 +312,8 @@ def build_execution_registry_record(
         timestamp, timestamp_source = extract_execution_timestamp(decoded_values)
     user_sid = user_sid_from_key(key)
     identity = {name: execution_fields.get(name, "") for name in ("program_name", "publisher", "sha1")}
+    if artifact_type == "amcache-entry":
+        identity.update({name: execution_fields[name] for name in ("program_id", "version", "sha1_note", "size_bytes")})
     metadata = execution_artifact_metadata(artifact_type)
     risk_flags = execution_risk_flags(artifact_type, executable_path, decoded_values)
     validation_checks = execution_validation_checks(artifact_type, executable_path, timestamp, decoded_values)
@@ -491,17 +491,29 @@ def execution_artifact_metadata(artifact_type: str) -> dict[str, object]:
 def extract_execution_fields(artifact_type: str, key: str, values: Mapping[str, str]) -> dict[str, object]:
     lowered = {normalize_key(name): value for name, value in values.items()}
     if artifact_type == "amcache-entry":
-        # WHY: format: a Root\\File row of Windows 7/8 numbers its values: 15 is the full path, 101 the FileId.
-        legacy_path, legacy_sha1 = (("15",), ("101",)) if "\\root\\file\\" in key.lower() else ((), ())
+        parts = key.split("\\")
+        section = next((parts[i + 1] for i, part in enumerate(parts[:-1]) if part.casefold() == "root"), "")
+        sections = ("File", "Programs", "InventoryApplicationFile")
+        section = next((name for name in sections if name.casefold() == section.casefold()), section)
+        fields = amcache_schema_row_fields({
+            "section": section,
+            "key_name": "" if parts[-2:-1] and parts[-2].casefold() == "root" else parts[-1],
+            "values": {
+                **lowered,
+                "FileId": first_value(lowered, "fileid", "sha1"),
+                "Size": lowered.get("size"),
+                "Name": first_value(lowered, "name", "programname", "filename"),
+                "Publisher": first_value(lowered, "publisher", "companyname", "company"),
+                "LowerCaseLongPath": first_value(lowered, "lowercaselongpath", "path", "fullpath", "filepath", "filename"),
+                "Version": first_value(lowered, "productversion", "version"),
+                "ProgramId": lowered.get("programid"),
+            },
+        })
         return {
-            "executable_path": str(
-                first_value(lowered, "lowercaselongpath", "path", "fullpath", "filepath", "filename", *legacy_path) or ""
-            ),
-            "program_name": str(first_value(lowered, "name", "programname", "filename") or display_name_for_execution_key(key)),
-            "publisher": str(first_value(lowered, "publisher", "companyname", "company") or ""),
-            "sha1": amcache_file_id_sha1(str(first_value(lowered, "fileid", "sha1", *legacy_sha1) or "")),
+            **fields,
+            "program_name": fields["program_name"] or display_name_for_execution_key(key),
             "file_description": str(first_value(lowered, "filedescription", "description") or ""),
-            "product_name": str(first_value(lowered, "productname", "product") or ""),
+            "product_name": fields["product_name"] or str(first_value(lowered, "productname", "product") or ""),
         }
     if artifact_type == "shimcache-entry":
         return {
@@ -541,6 +553,8 @@ def parse_reg_value(line: str) -> tuple[str, str]:
         raw_name, raw_value = line.split("=", 1)
         name = raw_name.strip()
     value = raw_value.strip()
+    if value == "-":
+        return "", ""
     if value.startswith('"') and value.endswith('"'):
         # WHY: .reg format: string data is escaped like the value names above.
         value = re.sub(r'\\([\\"])', r"\1", value[1:-1])

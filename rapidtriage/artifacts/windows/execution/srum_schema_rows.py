@@ -132,8 +132,8 @@ def build_srum_schema_row_record(
     table_name = str(entry.get("table_name") or "")
     record_offset = int(entry.get("record_file_offset") or 0)
     identity = srum_schema_row_identities(row, entry.get("id_map"))
-    app_identity = identity["app_identity"]
-    user_sid = identity["user_sid"]
+    app_identity = str(identity["app_identity"])
+    user_sid = str(identity["user_sid"])
     timestamp = srum_timestamp_utc(row.get("TimeStamp") or row.get("Timestamp"))
     # A record whose structure could not be decoded is still emitted at its
     # offset (counted, never dropped) but carries no decoded values; a row of
@@ -345,7 +345,7 @@ def srum_schema_row_identity(row: Mapping[str, object]) -> str:
     return next((part for part in text.split("!") if part.strip()), text.strip())
 
 
-def srum_schema_row_identities(row: Mapping[str, object], id_map: object) -> dict[str, str]:
+def srum_schema_row_identities(row: Mapping[str, object], id_map: object) -> dict[str, object]:
     """Application and user of a row: from its own IdBlob, or through the AppId/UserId numbers of a usage row.
 
     ``app_id_status``/``user_id_status`` say what the number led to; an unresolved number is never the identity.
@@ -361,7 +361,18 @@ def srum_schema_row_identities(row: Mapping[str, object], id_map: object) -> dic
         app = None
     if user and user.get("deleted"):
         user = None
-    identities = {
+    candidates: dict[str, list[str]] = {}
+    for column, entry in (("AppId", app), ("UserId", user)):
+        texts: dict[str, Mapping[str, object]] = {}
+        for item in (entry or {}).get("candidates", ()):
+            texts.setdefault((srum_id_blob_text(item) or srum_schema_row_user_sid(item)).casefold(), item)
+        if len(texts) > 1:
+            candidates[column] = sorted(srum_id_blob_text(item) or srum_schema_row_user_sid(item) for item in texts.values())
+        elif texts and column == "AppId":
+            app = next(iter(texts.values()))
+        elif texts:
+            user = next(iter(texts.values()))
+    identities: dict[str, object] = {
         "app_identity": srum_schema_row_identity(app or {}),
         "app_id_text": srum_id_blob_text(app or {}),
         "user_sid": srum_schema_row_user_sid(user or {}),
@@ -371,9 +382,12 @@ def srum_schema_row_identities(row: Mapping[str, object], id_map: object) -> dic
             status = "not-present"
         elif entry is None:
             status = "not-in-id-map"
+        elif column in candidates:
+            status = "conflict"
+            identities["app_id_candidates" if column == "AppId" else "user_id_candidates"] = candidates[column]
         else:
             status = "resolved" if value else "id-map-entry-without-value"
-            if "\ufffd" in value:
+            if "\ufffd" in str(value):
                 status = "damaged-id-map-entry"
         identities["app_id_status" if column == "AppId" else "user_id_status"] = status
     return identities

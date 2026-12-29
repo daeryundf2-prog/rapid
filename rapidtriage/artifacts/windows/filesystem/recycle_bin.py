@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import stat
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
@@ -28,7 +29,7 @@ from ....core.extraction_failures import (
     normalize_relative_key,
 )
 from ....core.files.recorded_times import file_modified
-from ....core.filetime import filetime_to_iso_7
+from ....core.filetime import filetime_to_iso, filetime_to_iso_7
 from ....core.models import ArtifactRecord
 from ....core.recovery import CANDIDATE_KIND_DELETED_ENTRY, build_recovery_record
 from ..._coverage import (
@@ -40,7 +41,6 @@ from ..._walk import iter_evidence_paths
 from ..evidence_presence import EvidenceTree, Presence
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .source_files import file_hashes, read_prefix
-from .values import filetime_to_iso
 
 # WHY: evidence: Windows names the bin of a removable or second volume "$RECYCLE.BIN", and a glob tells upper from lower case
 # on every system but Windows.
@@ -83,6 +83,11 @@ class _Index(NamedTuple):
         return self.path.parent.name != DELETED_SWEEP_DIR
 
 
+def _bin_name(name: str) -> str:
+    # WHY: NTFS names match by code unit, so expanding one letter into several can attach another file's contents.
+    return "".join(upper if len(upper := char.upper()) == 1 else char for char in name)
+
+
 class _Siblings(NamedTuple):
     """What could be listed of a folder: its entries by case-folded name, each list in name order."""
 
@@ -115,7 +120,7 @@ class _DeletedFiles:
             self._origins[key] = (sid, "/".join(file.parts) if outside or in_folder else "")
             if in_folder and not outside:
                 # WHY: A second in-place copy can have the same NTFS record and original path.
-                self._members.setdefault(name.casefold(), {}).setdefault((file.record, file.parts), (sid, file))
+                self._members.setdefault(_bin_name(name), {}).setdefault((file.record, file.parts), (sid, file))
 
     def origin(self, path: Path) -> tuple[str, str]:
         """SID and any logged source path ruling out a direct entry in this bin."""
@@ -126,7 +131,7 @@ class _DeletedFiles:
         """The recovered ``$R`` file, or the recovered files of the ``$R`` folder, that belongs to ``index`` and to no other ``$I``.
 
         WHY: two users, or two deletions of one user, can have used one name; the SID in the evidence tells the users apart."""
-        name = f"$R{index.name[2:]}".casefold()
+        name = _bin_name(f"$R{index.name[2:]}")
         bodies = []
         for path in self._siblings.get(name, []):
             sid, conflict = self.origin(path)
@@ -180,7 +185,9 @@ def _index_files(root: Path) -> Iterator[_Index]:
             record = None if bin_only else deleted_record_of(path)
             if record is not None:
                 also_in_the_bin.add((folder.parent, record))
-            yield _Index(path, path.name, path.parent.name, folder.parent, record)
+            owner = path.parent.name if path.parent != folder else ""
+            sid = owner if re.fullmatch(r"S-1-[0-9]+-[0-9]+(?:-[a-zA-Z0-9]+)*", owner, re.IGNORECASE) else ""
+            yield _Index(path, path.name, sid, folder.parent, record)
     if bin_only:
         return
     for folder in sorted(path for path in iter_evidence_paths(root, DELETED_SWEEP_DIR) if path.is_dir()):
@@ -212,7 +219,7 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
             index = index._replace(sid=sid, conflicting_path=conflict)
         indexes.append(index)
         if not index.conflicting_path:
-            owners.setdefault((index.volume, index.name.casefold()), Counter())[index.sid] += 1
+            owners.setdefault((index.volume, _bin_name(index.name)), Counter())[index.sid] += 1
 
     for index in indexes:
         metadata_path = index.path
@@ -245,8 +252,8 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
             listed = listed and siblings.complete
             payload = recycle_bin_payload_for(index.name, siblings.by_name)
         # WHY: Sleuth Kit writes the deleted files of a folder of the evidence to their old place, which makes the folder again.
-        if volume and not index.conflicting_path and (payload.path is None or payload.kind == "directory" and holds_only_deleted_files(payload.path)):
-            payload = volume.deleted.payload_for(index, owners[index.volume, index.name.casefold()])
+        if volume and not index.conflicting_path and not payload.candidates and (payload.path is None or payload.kind == "directory" and holds_only_deleted_files(payload.path)):
+            payload = volume.deleted.payload_for(index, owners[index.volume, _bin_name(index.name)])
         paired_payload, payload_kind = payload.path, payload.kind
         copy_failure = volume.incomplete_copy(paired_payload) if volume and paired_payload else None
         body_status = (
@@ -286,12 +293,14 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
                 **file_modified(metadata_path, stat_result).fields("modified_at"),
                 "recycle_id": index.name[2:],
                 "sid_hint": index.sid,
+                **({"sid_hint_status": "non-numeric-suffix"} if index.sid and not index.sid[2:].replace("-", "").isdigit() else {}),
                 "index_file_state": "deleted" if index.deleted else "unknown" if bin_only else "live",
                 **({"index_mft_record": index.record, "observed_index_copy": observed_copy} if observed_copy is not None else {}),
                 **({"conflicting_index_path": index.conflicting_path} if index.conflicting_path else {}),
                 **({} if presence is None else {"original_path_in_evidence": presence.state, "presence_note_ko": presence.note_ko}),
                 **({"original_path_kind": "folder" if presence.is_folder else "file"} if presence is not None and presence.state else {}),
                 "original_path": parsed["original_path"],
+                **({"original_path_raw_hex": parsed["original_path_raw_hex"]} if "original_path_raw_hex" in parsed else {}),
                 "deleted_at": parsed["deleted_at"],
                 # ``deleted_at`` stops at microseconds; the 7-digit text
                 # and the raw ticks keep 100 ns for timelines and sorting.
@@ -432,7 +441,7 @@ def recycle_bin_sibling_index(directory: Path) -> _Siblings:
     index: dict[str, list[Path]] = {}
     for entry in sorted(entries, key=lambda item: item.name):
         name = entry.name.partition("-")[2] if swept else entry.name
-        index.setdefault(name.casefold(), []).append(entry)
+        index.setdefault(_bin_name(name), []).append(entry)
     return _Siblings(index, complete)
 
 
@@ -448,9 +457,13 @@ def recycle_bin_payload_for(index_name: str, siblings: Mapping[str, list[Path]])
     folder's ``$R`` is a directory.
     """
     expected = f"$R{index_name[2:]}"
-    candidates = siblings.get(expected.casefold(), [])
-    ordered = sorted(candidates, key=lambda item: item.name != expected)
-    return next((_Payload(item, kind) for item in ordered if (kind := _payload_kind(item))), _Payload())
+    candidates = siblings.get(_bin_name(expected), [])
+    matches = [item for item in candidates if item.name == expected] or candidates
+    if len(matches) > 1:
+        return _Payload(candidates=tuple(matches))
+    if matches and (kind := _payload_kind(matches[0])):
+        return _Payload(matches[0], kind)
+    return _Payload()
 
 
 def _payload_kind(path: Path) -> str:
@@ -555,7 +568,7 @@ def parse_recycle_bin_i_file(path: Path) -> dict[str, object]:
     header: dict[str, object] = {
         "format_version": version,
         "deleted_file_size": int.from_bytes(blob[8:16], "little", signed=False),
-        "deleted_at": filetime_to_iso(deleted_filetime),
+        "deleted_at": filetime_to_iso(deleted_filetime) or "",
         "deleted_at_100ns": filetime_to_iso_7(deleted_filetime) or "",
         "deleted_at_filetime": deleted_filetime,
         "original_path": "",
@@ -574,7 +587,17 @@ def parse_recycle_bin_i_file(path: Path) -> dict[str, object]:
         if len(blob) < 28 + name_len * 2:
             return {**header, "metadata_issue": f"v2-path-truncated-{len(blob) - 28}-of-{name_len * 2}-bytes"}
         raw = blob[28 : 28 + name_len * 2]
-    original_path = raw.decode("utf-16le", errors="replace").split("\x00", 1)[0]
+    text = raw.decode("utf-16le", errors="replace")
+    original_path, _, tail = text.partition("\x00")
+    issue = "" if raw.startswith(original_path.encode("utf-16le")) else "invalid-path-utf16"
+    if version == 2 and tail.strip("\x00"):
+        issue = "embedded-path-nul"
+        original_path = text.rstrip("\x00").replace("\x00", "\ufffd")
+    if issue:
+        # WHY: evidence: the readable part still names the deleted file; U+FFFD marks what is lost and keeps it from being another name.
+        return {**header, "original_path": original_path, "metadata_issue": issue, "original_path_raw_hex": raw.hex()}
     if not original_path.strip():
         return {**header, "metadata_issue": "original-path-empty"}
+    if deleted_filetime and not header["deleted_at"]:
+        return {**header, "original_path": original_path, "metadata_issue": "invalid-deletion-filetime"}
     return {**header, "original_path": original_path, "metadata_status": "parsed", "metadata_issue": ""}

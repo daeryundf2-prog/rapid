@@ -5732,7 +5732,7 @@ def extract_deviceinfo_from_native_hive(path: Path) -> dict[str, str]:
 
 def find_user_id_candidates_from_root(root: Path) -> list[dict[str, object]]:
     candidates: list[dict[str, object]] = []
-    for reg_path in sorted(root.rglob("*.reg"), key=lambda item: str(item).lower()):
+    for reg_path in sorted(root.rglob("*.[rR][eE][gG]"), key=lambda item: str(item).lower()):
         candidates.extend(extract_user_id_candidates_from_reg_export(reg_path))
         if len(candidates) >= 20:
             return dedupe_user_id_candidates(candidates)
@@ -5745,7 +5745,7 @@ def find_user_id_candidates_from_root(root: Path) -> list[dict[str, object]]:
 
 def find_stored_pragma_candidates_from_root(root: Path) -> list[dict[str, object]]:
     candidates: list[dict[str, object]] = []
-    for reg_path in sorted(root.rglob("*.reg"), key=lambda item: str(item).lower()):
+    for reg_path in sorted(root.rglob("*.[rR][eE][gG]"), key=lambda item: str(item).lower()):
         candidates.extend(extract_stored_pragma_candidates_from_reg_export(reg_path))
         if len(candidates) >= 20:
             return dedupe_stored_pragma_candidates(candidates)

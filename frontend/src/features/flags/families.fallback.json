@@ -1,5 +1,5 @@
 {
- "version": "f23cc0623cdf7a61",
+ "version": "4209df44b917493a",
  "families": [
   {
    "id": "sam-account",
@@ -5841,6 +5841,7 @@
       "closed": "로그온과 로그오프 확인",
       "open-or-not-observed": "로그오프 기록 없음(진행 중이거나 기록이 빠짐)",
       "logoff-without-observed-logon": "로그온 기록 없이 로그오프만 있음",
+      "supplementary-events-only": "로그온과 로그오프 기록 없이 권한 부여나 재접속 기록만 있음",
       "recovery-candidates-only": "복구한 후보 기록만 있음",
       "activity-unknown-records-only": "활성 여부를 확인하지 못한 기록만 있음"
      }

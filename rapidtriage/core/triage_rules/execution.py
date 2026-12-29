@@ -8,6 +8,7 @@ from collections import defaultdict
 from collections.abc import Iterator
 
 from ...artifacts.windows.prefetch import prefetch_executable_entry
+from ...artifacts.windows.prefetch.constants import PREFETCH_HEADER_NAME_CHARS
 from .base import (
     PERSISTENCE_MARKERS,
     FlagContext,
@@ -29,8 +30,6 @@ from .base import (
 )
 from .registry import removable_letters, removable_or_network, squirrel_autostart
 
-# WHY: the Prefetch header format holds 30 UTF-16 units: 29 characters of the executable's name and the terminator.
-PREFETCH_NAME_LENGTH = 29
 PREFETCH = select(types={"prefetch-file"}, kinds={"windows-prefetch"})
 # WHY: artifact types of a hive (``*-schema-*``) and of a .reg export (``*-entry``) -> the source they belong to.
 TRACE_SOURCES = {
@@ -85,7 +84,7 @@ def prefetch_executable_path(row: RowView) -> str:
 
     Uses ``executable_reference_path`` (picked by the parser from *every* decoded path, before
     the 1,000-entry inline cap), then the decoded file-metrics entries (``referenced_files[].path``)
-    and the inline ``referenced_paths`` list (rows of older parser versions). A 29-character
+    and the inline ``referenced_paths`` list (rows of older parser versions). A 29-UTF-16-unit
     header name is a prefix match; an ``.exe``/``.com``/``.scr`` candidate is preferred.
     """
     name = row.text("executable_hint", "header_executable_name", "filename_executable_hint").lower()
@@ -277,7 +276,8 @@ class CrossMismatch(PresenceRule):
             return  # no Prefetch/Amcache at all (e.g. disabled on servers): nothing to compare
         for (_source, _hive, path), (ref, facts, _backup) in self.found.items():
             name = base_name(path)
-            if name not in self.seen and name[:PREFETCH_NAME_LENGTH] not in self.seen:
+            header = name.encode("utf-16le", errors="surrogatepass")[: 2 * PREFETCH_HEADER_NAME_CHARS].decode("utf-16le", errors="replace")
+            if name not in self.seen and header not in self.seen:
                 yield ref, RuleResult(facts, note="ShimCache에만 있음(Prefetch/Amcache 없음)")
 
 

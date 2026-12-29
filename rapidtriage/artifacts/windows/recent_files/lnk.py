@@ -86,7 +86,8 @@ def resolve_lnk_target_path(
     # WHY: format: an ID list that starts at a drive is the absolute path; RELATIVE_PATH only means something from the link's
     # own folder and stays in ``relative_path``. The suffix of a LinkInfo whose base path is lost is only a part of the path.
     candidates = [(link_info_path, link_info_source), (id_list_path, "link-target-id-list"), (relative_path, "string-data:relative-path")]
-    if link_info.get("full_path_source") == "common-path-suffix-only":
+    # WHY: evidence: undecodable units of a path show as U+FFFD, so a complete path of another structure names the target first.
+    if link_info.get("full_path_source") == "common-path-suffix-only" or link_info.get("parse_status") == "invalid-path-utf16":
         candidates[:2] = reversed(candidates[:2])
     target_path, source = next(((path, source) for path, source in candidates if path), ("", ""))
     # WHY: The MS-SHLLINK specification (§§2.1.1, 2.5.4) identifies the stored target.
@@ -165,6 +166,7 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
     )
     return {
         "lnk_parse_status": "parsed",
+        **({"lnk_incomplete": True} if "path_raw_hex" in link_info or any("path_raw_hex" in block for block in extra_data_blocks) else {}),
         "lnk_header_size": read_u32(data, 0),
         "link_flags": link_flags,
         "link_flag_names": link_flag_names,
@@ -385,9 +387,10 @@ def parse_lnk_extra_data(data: bytes, offset: int) -> tuple[list[dict[str, objec
             block_summary["special_folder_idlist_offset"] = read_u32(block_data, 12)
         elif signature in (0xA0000001, 0xA0000007, 0xA0000006) and block_size >= 0x314:
             ansi_value = read_c_string(block_data, 8, "lnk-ansi")
-            unicode_value = read_c_string(block_data, 268, "utf-16le")
+            unicode_value = read_c_string(block_data, 268, "utf-16le", damaged=block_summary)
             key = {0xA0000001: "environment_target", 0xA0000007: "icon_environment_target", 0xA0000006: "darwin_data"}[signature]
-            block_summary[key] = unicode_value or ansi_value
+            if "path_raw_hex" not in block_summary:
+                block_summary[key] = unicode_value or ansi_value
         blocks.append(block_summary)
         offset += block_size
     return blocks, tracker_data
