@@ -3626,6 +3626,7 @@
 - HWPX sections follow the package spine with numeric fallback for unlisted parts.
 - HWPX encryption markers apply to their named parts so plain sections remain searchable.
 - Word search and previews include each linked internal header once within document limits.
+- PDF glyph names use their WinAnsi Unicode equivalents independent of reassigned character codes.
 
 ### Added
 

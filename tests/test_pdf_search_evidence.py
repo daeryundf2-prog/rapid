@@ -26,3 +26,9 @@ class EvidenceTests(unittest.TestCase):
 
         content = b"/A 10 Tf q /B 11 Tf q /C 14 Tf (x) Tj Q (x) Tj Q (x) Tj"
         self.assertEqual(_pdf_content_text([content], {k.encode(): Font(k) for k in "ABC"}, None), "CBA")
+
+    def test_differences_names_do_not_depend_on_code_position(self):
+        from rapidtriage.core.pdf_cid import glyph_name_text
+
+        for name, text in (("eacute", "é"), ("Adieresis", "Ä"), ("bullet", "•"), ("thorn", "þ")):
+            self.assertEqual(glyph_name_text(name), text)

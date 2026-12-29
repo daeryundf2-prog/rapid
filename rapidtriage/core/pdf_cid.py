@@ -209,7 +209,24 @@ _ASCII_GLYPH_NAMES = (
     "braceleft", "bar", "braceright", "asciitilde",
 )  # fmt: skip
 _NAME_TEXT: dict[str, str] = {name: chr(0x20 + index) for index, name in enumerate(_ASCII_GLYPH_NAMES)}
-_NAME_TEXT.update({"quoteright": "\u2019", "quoteleft": "\u2018"})
+# WHY: PDF 32000-1 Annex D assigns WinAnsiEncoding names to codes 0x80–0xFF.
+_WINANSI_GLYPH_NAMES = (
+    "Euro", "quotesinglbase", "florin", "quotedblbase", "ellipsis", "dagger", "daggerdbl", "circumflex",
+    "perthousand", "Scaron", "guilsinglleft", "OE", "Zcaron", "quoteleft", "quoteright", "quotedblleft",
+    "quotedblright", "bullet", "endash", "emdash", "tilde", "trademark", "scaron", "guilsinglright", "oe",
+    "zcaron", "Ydieresis", "nbspace", "exclamdown", "cent", "sterling", "currency", "yen", "brokenbar", "section",
+    "dieresis", "copyright", "ordfeminine", "guillemotleft", "logicalnot", "sfthyphen", "registered", "macron",
+    "degree", "plusminus", "twosuperior", "threesuperior", "acute", "mu", "paragraph", "periodcentered",
+    "cedilla", "onesuperior", "ordmasculine", "guillemotright", "onequarter", "onehalf", "threequarters",
+    "questiondown", "Agrave", "Aacute", "Acircumflex", "Atilde", "Adieresis", "Aring", "AE", "Ccedilla", "Egrave",
+    "Eacute", "Ecircumflex", "Edieresis", "Igrave", "Iacute", "Icircumflex", "Idieresis", "Eth", "Ntilde",
+    "Ograve", "Oacute", "Ocircumflex", "Otilde", "Odieresis", "multiply", "Oslash", "Ugrave", "Uacute",
+    "Ucircumflex", "Udieresis", "Yacute", "Thorn", "germandbls", "agrave", "aacute", "acircumflex", "atilde",
+    "adieresis", "aring", "ae", "ccedilla", "egrave", "eacute", "ecircumflex", "edieresis", "igrave", "iacute",
+    "icircumflex", "idieresis", "eth", "ntilde", "ograve", "oacute", "ocircumflex", "otilde", "odieresis",
+    "divide", "oslash", "ugrave", "uacute", "ucircumflex", "udieresis", "yacute", "thorn", "ydieresis",
+)
+_NAME_TEXT.update(zip(_WINANSI_GLYPH_NAMES, bytes(range(128, 256)).decode("cp1252", errors="ignore"), strict=True))
 # WHY: TrueType ``post`` format names 3-97 follow the Macintosh standard order (space .. asciitilde).
 _MAC_GLYPH_NAMES = {3 + index: name for index, name in enumerate(_ASCII_GLYPH_NAMES)}
 # WHY: CFF standard strings 1-95 are StandardEncoding 0x20-0x7E by specification (quoteright/quoteleft at 0x27/0x60).

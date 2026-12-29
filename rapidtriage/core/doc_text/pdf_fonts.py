@@ -9,24 +9,6 @@ from .. import pdf_cid
 from .pdf_document import _PdfDocument
 from .pdf_syntax import _pdf_dict_value, _pdf_name, _pdf_ref, _pdf_string_at
 
-# WHY: PDF 32000-1 Annex D assigns WinAnsiEncoding names to codes 0x80–0xFF.
-_WINANSI_GLYPH_NAMES = frozenset((
-    "Euro", "quotesinglbase", "florin", "quotedblbase", "ellipsis", "dagger", "daggerdbl", "circumflex",
-    "perthousand", "Scaron", "guilsinglleft", "OE", "Zcaron", "quoteleft", "quoteright", "quotedblleft",
-    "quotedblright", "bullet", "endash", "emdash", "tilde", "trademark", "scaron", "guilsinglright", "oe",
-    "zcaron", "Ydieresis", "nbspace", "exclamdown", "cent", "sterling", "currency", "yen", "brokenbar", "section",
-    "dieresis", "copyright", "ordfeminine", "guillemotleft", "logicalnot", "sfthyphen", "registered", "macron",
-    "degree", "plusminus", "twosuperior", "threesuperior", "acute", "mu", "paragraph", "periodcentered",
-    "cedilla", "onesuperior", "ordmasculine", "guillemotright", "onequarter", "onehalf", "threequarters",
-    "questiondown", "Agrave", "Aacute", "Acircumflex", "Atilde", "Adieresis", "Aring", "AE", "Ccedilla", "Egrave",
-    "Eacute", "Ecircumflex", "Edieresis", "Igrave", "Iacute", "Icircumflex", "Idieresis", "Eth", "Ntilde",
-    "Ograve", "Oacute", "Ocircumflex", "Otilde", "Odieresis", "multiply", "Oslash", "Ugrave", "Uacute",
-    "Ucircumflex", "Udieresis", "Yacute", "Thorn", "germandbls", "agrave", "aacute", "acircumflex", "atilde",
-    "adieresis", "aring", "ae", "ccedilla", "egrave", "eacute", "ecircumflex", "edieresis", "igrave", "iacute",
-    "icircumflex", "idieresis", "eth", "ntilde", "ograve", "oacute", "ocircumflex", "otilde", "odieresis",
-    "divide", "oslash", "ugrave", "uacute", "ucircumflex", "udieresis", "yacute", "thorn", "ydieresis",
-))
-
 
 class _PdfFont:
     def __init__(self, doc: _PdfDocument, dictionary: bytes) -> None:
@@ -86,7 +68,7 @@ class _PdfFont:
                         if not text and code not in self.cmap:
                             # WHY: PDF font producers often put names such as eacute and bullet at the character code.
                             text = bytes([code]).decode(self.codec, errors="replace")
-                            if name != ".notdef" and name not in _WINANSI_GLYPH_NAMES:
+                            if name != ".notdef":
                                 unread.append(name[:80])
                         self.cmap.setdefault(code, text or "\ufffd")
                         code += 1
