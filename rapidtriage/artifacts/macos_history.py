@@ -20,9 +20,9 @@ from .linux import (
     SHELL_HISTORY_NAMES,
     command_risk_flags,
     command_risk_score,
+    cron_entries,
     hashed_text_lines,
     line_locator,
-    parse_cron_line,
     shell_history_rows,
 )
 from .linux_units import in_root
@@ -138,10 +138,7 @@ def collect_crontabs(root: Path, provider: str) -> Iterator[ArtifactRecord]:
         if path.is_symlink() or not path.is_file():
             continue
         hashes, lines = yield from hashed_text_lines(path, provider=provider)
-        for index, line in enumerate(lines):
-            parsed = parse_cron_line(line, has_user_field=has_user_field)
-            if not parsed:
-                continue
+        for index, parsed in cron_entries(lines, has_user_field=has_user_field):
             # WHY: evidence completeness: the folders anyone can write on macOS (/Users/Shared, /private/tmp) are the
             # ones the LaunchAgent rule names, not the Linux ones (/home, /dev/shm).
             flags = ["scheduled-command", *command_risk_flags(str(parsed["command"]), MACOS_CHANGEABLE_DIRS)]

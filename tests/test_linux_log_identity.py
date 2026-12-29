@@ -43,3 +43,14 @@ class CollectionTests(unittest.TestCase):
             [r["command"] for r in rows], [": 60; echo ready", "echo ready"]
         )
         self.assertEqual({r["timestamp"] for r in rows}, {"2023-11-14T22:13:20+00:00"})
+
+    def test_cron_zones(self):
+        self.put(
+            "etc/cron.d/archive",
+            'CRON_TZ=Asia/Seoul\n0 8 * * * u /bin/date\nCRON_TZ = "UTC"\n@daily u id',
+        )
+        self.put("etc/cron.d/other", "@weekly u id")
+        self.assertEqual(
+            {r["schedule"]: r.get("cron_tz") for r in self.rows("linux-cron-entry")},
+            {"0 8 * * *": "Asia/Seoul", "@daily": "UTC", "@weekly": None},
+        )

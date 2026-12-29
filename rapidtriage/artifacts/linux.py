@@ -1003,10 +1003,7 @@ def collect_cron(root: Path) -> Iterable[ArtifactRecord]:
 
 def collect_cron_file(path: Path, *, owner: str, has_user_field: bool) -> Iterable[ArtifactRecord]:
     source_hashes, lines = yield from hashed_text_lines(path)
-    for index, line in enumerate(lines):
-        parsed = parse_cron_line(line, has_user_field=has_user_field)
-        if not parsed:
-            continue
+    for index, parsed in cron_entries(lines, has_user_field=has_user_field):
         command = str(parsed.get("command") or "")
         flags = ["scheduled-command", *command_risk_flags(command)]
         yield source_record(
@@ -1084,6 +1081,20 @@ def collect_at_job(path: Path, users: Mapping[str, str]) -> Iterable[ArtifactRec
             },
             artifact_type="linux-cron-entry",
         )
+
+
+def cron_entries(lines: Iterable[str], *, has_user_field: bool) -> Iterable[tuple[int, dict[str, object]]]:
+    zone = None
+    for index, line in enumerate(lines):
+        if declaration := re.fullmatch(r"\s*CRON_TZ\s*=\s*(.*?)\s*", line):
+            zone = declaration[1]
+            if len(zone) >= 2 and zone[0] in ("'", '"') and zone[-1] == zone[0]:
+                zone = zone[1:-1]
+            continue
+        if job := parse_cron_line(line, has_user_field=has_user_field):
+            if zone is not None:
+                job["cron_tz"] = zone
+            yield index, job
 
 
 def parse_cron_line(line: str, *, has_user_field: bool) -> dict[str, object]:
