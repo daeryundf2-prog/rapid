@@ -30,6 +30,8 @@ _LOGON_SESSION_INPUT_KEYS = (
     "provider_name",
     "logon_id",
     "user_name_source",
+    "user_sid",
+    "subject_domain_name",
     "event_category",
     "record_id",
     "channel",
@@ -97,8 +99,7 @@ def build_logon_session_records(root: Path, records: Sequence[ArtifactRecord]) -
     recoveries of the same key are listed as ``recovery_candidate_events``
     (state, source file, offset) and never change status, end time or duration.
     """
-    groups: dict[str, tuple[str, list[_LogonSessionEntry], list[_LogonSessionEntry]]] = {}
-    display_keys: dict[str, str] = {}
+    groups: dict[tuple[str, ...], tuple[list[_LogonSessionEntry], list[_LogonSessionEntry]]] = {}
     counted: set[tuple[str, str, str, int]] = set()
     for record in records:
         if record.artifact_type != "eventlog-event" or not isinstance(record.details, Mapping):
@@ -106,14 +107,12 @@ def build_logon_session_records(root: Path, records: Sequence[ArtifactRecord]) -
         details = record.details
         if not is_logon_session_event(details):
             continue
-        key, key_basis = logon_session_key_and_basis(details)
-        original, _basis = logon_session_key_and_basis(details, canonical=False)
-        key = display_keys.setdefault(key, original)
-        if not key:
+        key_basis, *parts = logon_session_key_and_basis(details)
+        if not any(parts):
             continue
         if is_active_event_record(details) and _is_second_copy(details, counted):
             continue
-        _, events, candidates = groups.setdefault(key, (key_basis, [], []))
+        events, candidates = groups.setdefault((key_basis, *parts), ([], []))
         source_hashes = details.get("source_hashes")
         entry = (
             logon_session_event_ref(details),
@@ -144,28 +143,56 @@ def build_logon_session_records(root: Path, records: Sequence[ArtifactRecord]) -
                 )
             )
 
-    for key, (key_basis, events, candidates) in groups.items():
-        # WHY: An event without a domain belongs to a user only if the evidence identifies a single domain.
-        buckets: dict[str, tuple[list[_LogonSessionEntry], list[_LogonSessionEntry]]] = {}
-        spellings = {str(entry[0]["target_domain_name"]).casefold() for entry in (*events, *candidates)}
-        for index, entries in enumerate((events, candidates)):
-            for entry in entries:
-                domain = _account_domain(str(entry[0]["target_domain_name"]).casefold(), spellings)
-                buckets.setdefault(domain, ([], []))[index].append(entry)
-        if len(buckets.keys() - {""}) <= 1:
-            add_sessions(key, key_basis, events, candidates, "")
-        else:
-            for domain, (active, recovered) in buckets.items():
-                add_sessions(key, key_basis, active, recovered, domain)
+    for events, candidates in groups.values():
+        primary = (events or candidates)[0][0]
+        key_basis, *parts = logon_session_key_and_basis(primary, canonical=False)
+        key = "|".join(part for part in parts if part)
+        buckets = _account_buckets(events, candidates)
+        for (domain, sid), (active, recovered) in buckets.items():
+            suffix = "|".join(filter(None, (domain, sid))) if len(buckets) > 1 else ""
+            add_sessions(key, key_basis, active, recovered, suffix)
     return session_records
 
 
-def _account_domain(name: str, spellings: set[str]) -> str:
-    """One name per domain: a Kerberos logon records the DNS name (``CORP.LOCAL``), its logoff the NetBIOS name (``CORP``)."""
-    if name in {"-", "microsoftaccount"}:
-        return ""
-    labels = name.split(".")
-    return next((label for label in labels if label in spellings), labels[0])
+def _account_buckets(events: list[_LogonSessionEntry], candidates: list[_LogonSessionEntry]):
+    # WHY: Recovery evidence must never change which live records can time a session.
+    buckets: dict[tuple[str, str], tuple[list[_LogonSessionEntry], list[_LogonSessionEntry]]] = {}
+    for index, entries in enumerate((events, candidates)):
+        if not entries:
+            continue
+        identities = []
+        for ref, _, _ in entries:
+            domain = str(ref["target_domain_name"]).casefold()
+            identities.append(("" if domain in {"-", "microsoftaccount"} else domain, str(ref["user_sid"]).casefold()))
+        known = set(buckets) | set(identities)
+        dns: dict[str, set[str]] = {}
+        for domain, _ in known:
+            if "." in domain:
+                dns.setdefault(domain.partition(".")[0], set()).add(domain)
+
+        aliases = {short: next(iter(names)) for short, names in dns.items() if len(names) == 1}
+        domains = {aliases.get(d, d) for d, _ in known if d}
+        by_sid: dict[str, set[str]] = {}
+        for domain, sid in known:
+            if domain and sid:
+                by_sid.setdefault(sid, set()).add(aliases.get(domain, domain))
+
+        resolved: dict[tuple[str, str], str] = {}
+        by_domain: dict[str, set[str]] = {}
+        for domain, sid in known:
+            possible = by_sid.get(sid, domains)
+            name = aliases.get(domain, domain) or (next(iter(possible)) if len(possible) == 1 else "")
+            resolved[domain, sid] = name
+            if sid:
+                by_domain.setdefault(name, set()).add(sid)
+        live = {(resolved[d, sid], sid): (d, sid) for d, sid in buckets}
+        for entry, (domain, sid) in zip(entries, identities):
+            domain = resolved[domain, sid]
+            sids = by_domain.get(domain, set())
+            sid = sid or (next(iter(sids)) if len(sids) == 1 else "")
+            identity = live.get((domain, sid), (domain, sid))
+            buckets.setdefault(identity, ([], []))[index].append(entry)
+    return buckets
 
 
 def _is_second_copy(details: Mapping[str, object], counted: set[tuple[str, str, str, int]]) -> bool:
@@ -330,7 +357,7 @@ def build_logon_session_record(
     )
 
 
-def logon_session_key_and_basis(details: Mapping[str, object], *, canonical: bool = True) -> tuple[str, str]:
+def logon_session_key_and_basis(details: Mapping[str, object], *, canonical: bool = True) -> tuple[str, ...]:
     data = mapping_field(details, "data")
     logon_id = str(details.get("logon_id") or "") or first_data_text(data, "TargetLogonId", "LogonId", "SubjectLogonId")
     computer = str(details.get("computer") or "")
@@ -340,18 +367,8 @@ def logon_session_key_and_basis(details: Mapping[str, object], *, canonical: boo
         logon_id = hex(int(logon_id, 16))
     user = str(details.get("user_name") or details.get("target_user_name") or details.get("subject_user_name") or "")
     if logon_id:
-        return "|".join(item for item in (computer, user.casefold(), logon_id.lower()) if item), "user-and-logon-id"
-    key = "|".join(
-        item
-        for item in (
-            computer,
-            user.casefold(),
-            str(details.get("source_ip") or ""),
-            str(details.get("logon_type") or ""),
-        )
-        if item
-    )
-    return key, "fallback-pivots"
+        return "user-and-logon-id", computer, user.casefold(), logon_id.lower()
+    return "fallback-pivots", computer, user.casefold(), str(details.get("source_ip") or ""), str(details.get("logon_type") or "")
 
 
 def logon_session_event_ref(details: Mapping[str, object]) -> dict[str, object]:
@@ -364,7 +381,11 @@ def logon_session_event_ref(details: Mapping[str, object]) -> dict[str, object]:
         "channel": details.get("channel") or "",
         "computer": details.get("computer") or "",
         "user_name": details.get("user_name") or details.get("target_user_name") or details.get("subject_user_name") or "",
-        "target_domain_name": str(details.get("target_domain_name") or first_data_text(data, "TargetDomainName") or ""),
+        "target_domain_name": (
+            details.get("subject_domain_name") if details.get("user_name_source") == "SubjectUserName"
+            else details.get("target_domain_name") or first_data_text(data, "TargetDomainName")
+        ) or "",
+        "user_sid": details.get("user_sid") or "",
         "logon_type": details.get("logon_type") or "",
         "logon_id": str(details.get("logon_id") or "") or first_data_text(data, "TargetLogonId", "LogonId", "SubjectLogonId"),
         "source_ip": details.get("source_ip") or "",

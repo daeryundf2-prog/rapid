@@ -296,6 +296,7 @@ def _event_pivot_fields(
         "subject_user_name": identity["subject_user_name"],
         "target_user_name": identity["target_user_name"],
         "target_domain_name": pick("TargetDomainName", "AccountDomain"),
+        **({"subject_domain_name": pick("SubjectDomainName")} if account_source == "SubjectUserName" else {}),
         "logon_type": pick("LogonType"),
         "logon_id": identity["logon_id"],
         "source_ip": identity["source_ip"] or pick("IpAddress", "SourceAddress", "SourceIp", "SourceNetworkAddress"),
