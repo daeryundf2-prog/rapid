@@ -12,6 +12,7 @@ from ..filetime import (
     datetime_to_filetime,
     event_timestamp_utc_ticks,
     filetime_to_iso_7,
+    is_date_only,
 )
 from ..validation_state import move_unrecorded_slots
 from .constants import (
@@ -375,9 +376,11 @@ def build_timezone_validation(
                         "timestamp": timestamp,
                         "timezone": timezone,
                         "normalized_utc": _utc_instant(zoned, normalized)[1] if normalized and not wall_clock else "",
-                        "timestamp_parse_status": "parsed" if normalized else "unparsed",
+                        "timestamp_parse_status": "date-only" if is_date_only(timestamp) else "parsed" if normalized else "unparsed",
                         "parser_assumption": (
-                            "wall-clock-zone-undetermined-not-converted"
+                            "date-only-no-instant"
+                            if is_date_only(timestamp)
+                            else "wall-clock-zone-undetermined-not-converted"
                             if wall_clock
                             else "source-timezone-preserved"
                             if timezone
@@ -826,7 +829,7 @@ def _utc_instant(timestamp: str, parsed: dt.datetime) -> tuple[int, str]:
 
 def parse_event_timestamp(value: str) -> dt.datetime | None:
     text = value.strip()
-    if not text:
+    if not text or is_date_only(text):
         return None
     try:
         parsed = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))

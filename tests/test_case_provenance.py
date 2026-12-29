@@ -6,11 +6,16 @@ import pytest
 from rapidtriage.core.case import upsert_bookmark
 from rapidtriage.core.case_db import CaseDatabase
 from rapidtriage.core.case_db.run_locator import RunLocatorIndex
+from rapidtriage.core.case_db.time_analysis import (
+    build_clock_skew_analysis,
+    build_timezone_validation,
+)
 from rapidtriage.core.docs import run_docs_search
 from rapidtriage.core.files import run_files_scan
 from rapidtriage.core.report_items import included_items
 from rapidtriage.core.review_submission import review_mark_bookmarks, with_review_marks
 from rapidtriage.core.submission import build_submission_manifest
+from rapidtriage.core.timeline import run_timeline
 from tests.triage_cases import run_case
 from tests.triage_cases.cloud import audit
 
@@ -111,6 +116,33 @@ def test_edit_does_not_move_decision(tmp_path, monkeypatch, exclude):
     else:
         (item,) = included_items(manifest, {})
         assert (item.reviewer, item.reviewed_at) == ("role-a", start)
+
+
+def test_date_is_not_a_clock_sample(tmp_path):
+    rows = [
+        {
+            "artifact_type": "linux-user-profile",
+            "details": {"password_last_changed_on": "2025-03-05"},
+        },
+        {
+            "artifact_type": "email-message",
+            "details": {"sent_at": "2025-03-05T15:00:00Z"},
+        },
+    ]
+    path = save(tmp_path / "rows", {"command": "artifacts", "artifacts": rows})
+    db, _ = imported(
+        tmp_path, timeline=run_timeline(root=tmp_path, artifacts_inputs=[path])
+    )
+    with db.connect() as conn:
+        samples = build_timezone_validation(conn, "A")["samples"]
+        (date,) = [row for row in samples if row["timestamp"] == "2025-03-05"]
+        assert not date["normalized_utc"]
+        clock = build_clock_skew_analysis(conn, "A")["summary"]
+        assert (
+            clock["earliest_timestamp"]
+            == clock["latest_timestamp"]
+            == "2025-03-05T15:00:00+00:00"
+        )
 
 
 def test_archive_replacement(tmp_path):

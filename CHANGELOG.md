@@ -3599,6 +3599,7 @@
 - Use verdict provenance and decision history when merging review marks for submission.
 - Check archived documents against the recorded container size and digests.
 - Separate wall clocks from instants and exclude day-only records from upload windows.
+- Exclude date-only observations from UTC normalization and clock ranges.
 
 ### Added
 
