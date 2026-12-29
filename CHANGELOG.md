@@ -3620,6 +3620,7 @@
 - Time filters finer than the millisecond index disclose boundary uncertainty and mark counts approximate.
 - Proximity snippets and attachment citations start at the pair that passed the distance check.
 - Mail attachment attribution compares normalized headings and returns the original file name.
+- Word filters and highlights share ASCII letter matching with Unicode word boundaries.
 
 ### Added
 

@@ -18,17 +18,22 @@ from ..textutil import EPOCH, fold, nfc
 
 
 @functools.lru_cache(maxsize=256)
-def _word_regex(term: str, cased: bool = False) -> re.Pattern[str]:
-    # WHY: Seeking the first literal skips unrelated offsets. Check the boundary
-    # before the rest of the term, even when the first character is a newline.
-    left = r"(?<!\w.)" if term else r"(?<!\w)"
-    return re.compile(re.escape(term[:1]) + left + re.escape(term[1:]) + r"(?!\w)", re.DOTALL | (0 if cased else re.IGNORECASE))
+def literal_regex(field_name: str, literal: str, cased: bool) -> re.Pattern[str]:
+    """Occurrences of ``literal`` the SQL predicate accepts: exact when ``cased``, else folding A-Z only.
+
+    WHY: SQL matches case-sensitive search with ``instr`` and otherwise folds only ASCII letters
+    (``LIKE``, ``lower``), so a Unicode ``IGNORECASE`` match can sit on text the row did not match on.
+    """
+    pieces = [f"[{char}{char.swapcase()}]" if not cased and char.isascii() and char.isalpha() else re.escape(char) for char in literal]
+    if field_name != "word":
+        return re.compile("".join(pieces))
+    return re.compile("".join(pieces[:1]) + r"(?<!\w.)" + "".join(pieces[1:]) + r"(?!\w)", re.DOTALL)
 
 
 def sx_word(text: object, term: object, cased: object = 0) -> int:
     if not isinstance(text, str) or not isinstance(term, str):
         return 0
-    return 1 if _word_regex(nfc(term), bool(cased)).search(text) else 0
+    return 1 if literal_regex("word", nfc(term), bool(cased)).search(text) else 0
 
 
 _WORD_START_RE = re.compile(r"(?<!\w)\w")

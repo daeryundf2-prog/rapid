@@ -61,3 +61,8 @@ class SearchEvidenceTests(unittest.TestCase):
 
         name = unicodedata.normalize("NFD", "보고.txt")
         self.assertEqual(attachment_at("[첨부: 보고.txt]\n본문", 15, [name]), name)
+
+    def test_word_uses_ascii_case_and_unicode_boundaries(self):
+        from rapidtriage.core.search_index.engine import sx_word
+
+        self.assertEqual([sx_word(text, "Sim") for text in ("xSim ſim", "ſim", "가Sim", "Sim", "sIM")], [0, 0, 0, 1, 1])

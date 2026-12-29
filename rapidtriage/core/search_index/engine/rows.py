@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
-import functools
 import json
-import re
 import sqlite3
 from collections.abc import Sequence
 
@@ -15,7 +13,7 @@ from ...textnorm import FoldedText
 from ..regex_guard import GuardedRegex
 from ..row_values import ORIGINAL_PATH_FIELD
 from ..textutil import fold, ms_to_iso, nfc
-from .sql_functions import near_positions
+from .sql_functions import literal_regex, near_positions
 
 SNIPPET_BEFORE = 80
 SNIPPET_AFTER = 200
@@ -27,20 +25,6 @@ _LINE_ENDS = str.maketrans("\n\x1e", "  ")
 # ---------------------------------------------------------------------------
 # snippets
 # ---------------------------------------------------------------------------
-
-
-@functools.lru_cache(maxsize=256)
-def _snippet_regex(field_name: str, literal: str, cased: bool) -> re.Pattern[str]:
-    """Occurrences of ``literal`` the SQL predicate accepts: exact when ``cased``, else folding A-Z only.
-
-    WHY: SQL matches case-sensitive search with ``instr`` and otherwise folds only ASCII letters
-    (``LIKE``, ``lower``), so a Unicode ``IGNORECASE`` match can sit on text the row did not match on.
-    """
-    pieces = [f"[{char}{char.swapcase()}]" if not cased and char.isascii() and char.isalpha() else re.escape(char) for char in literal]
-    if field_name != "word":
-        return re.compile("".join(pieces))
-    # WHY: the sx_word SQLite function checks this boundary; ``sql_functions._word_regex`` seeks the first character, then looks behind it.
-    return re.compile("".join(pieces[:1]) + r"(?<!\w.)" + "".join(pieces[1:]) + r"(?!\w)", re.DOTALL)
 
 
 def build_snippet(
@@ -74,7 +58,7 @@ def build_snippet(
     for field_name, literal in terms:
         if field_name == "near" and near_terms:
             continue
-        pattern = _snippet_regex(field_name, literal, case_sensitive)
+        pattern = literal_regex(field_name, literal, case_sensitive)
         found = pattern.search(text)
         if found is not None:
             matched.append({"term": literal, "field": field_name})
@@ -94,7 +78,7 @@ def build_snippet(
     marks: list[list[int]] = []
     if highlight:
         for field_name, literal in terms:
-            pattern = _snippet_regex(field_name, literal, case_sensitive)
+            pattern = literal_regex(field_name, literal, case_sensitive)
             for found in pattern.finditer(window):
                 if found.end() > found.start():
                     marks.append([found.start(), found.end()])
