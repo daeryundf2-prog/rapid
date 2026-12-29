@@ -1,0 +1,55 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from rapidtriage.artifacts.windows.system.web_logs import parse_web_server_log_lines
+from rapidtriage.artifacts.windows.system.webshell import (
+    collect_webshell_and_server_log_artifacts,
+)
+
+
+class CollectionTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def put(self, name, data):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+        return path
+
+    header = "#Fields: date time c-ip cs-method cs-uri-stem sc-status"
+    iis = "2025-01-02 01:00:00.123 192.0.2.1 GET /a 200"
+    apache = '192.0.2.2 - u [02/Jan/2025:10:00:01 +0900] "POST /b HTTP/1.1" 201 10'
+
+    def matches(self, log, names, path="nginx/access.log"):
+        self.put(path, log)
+        for name in names:
+            self.put("wwwroot/" + name, "<html/>")
+        return {
+            Path(r.path).name: r.details["webshell_log_correlation"]
+            for r in collect_webshell_and_server_log_artifacts(self.root)
+            if "webshell_log_correlation" in r.details
+        }
+
+    def test_switch_format(self):
+        profile = parse_web_server_log_lines(
+            [self.header, self.iis, self.apache, self.iis]
+        )
+        self.assertEqual(profile["format"], "mixed")
+        self.assertEqual(profile["method_counts"], {"POST": 1, "GET": 2})
+        row = profile["timeline_samples"][1]
+        self.assertEqual(
+            (row["source_ip"], row["uri"], row["normalized_time"]),
+            ("192.0.2.2", "/b", "2025-01-02T01:00:01+00:00"),
+        )
+
+    def test_missing_column(self):
+        profile = parse_web_server_log_lines(
+            [self.header, self.iis.replace("192.0.2.1 ", "")]
+        )
+        self.assertEqual(
+            (profile["parsed_row_count"], profile["unparsed_line_count"]), (0, 1)
+        )

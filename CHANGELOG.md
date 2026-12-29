@@ -3598,6 +3598,7 @@
 - Linux home records use the unique passwd account and list candidates for shared homes.
 - Only zsh histories consume extended command timestamps.
 - Read standalone FSEvents and distinguish system volumes from extracted homes.
+- Check W3C column counts and recognize format changes in access logs.
 
 ### Added
 

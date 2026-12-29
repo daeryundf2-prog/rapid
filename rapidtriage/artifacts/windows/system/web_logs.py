@@ -129,18 +129,16 @@ def parse_web_server_log_lines(
 
 
 def parse_web_log_line(line: str, fields: Sequence[str]) -> tuple[dict[str, str] | None, str]:
-    if fields:
-        values = line.split()
-        return {field: values[index] if index < len(values) else "" for index, field in enumerate(fields)}, "iis-w3c"
-    for log_format, parse in (
-        ("json-lines", parse_json_web_log_line),
-        ("apache-nginx-combined", parse_apache_combined_line),
-        ("key-value", parse_key_value_web_log_line),
-    ):
-        row = parse(line)
-        if row:
-            return row, log_format
-    return None, ""
+    if line.lstrip().startswith("{"):
+        return parse_json_web_log_line(line), "json-lines"
+    if " [" in line and (row := parse_apache_combined_line(line)):
+        return row, "apache-nginx-combined"
+    if not fields or re.match(r"\s*[\w@.-]+=", line):
+        return parse_key_value_web_log_line(line), "key-value"
+    values = line.split()
+    if len(values) != len(fields):
+        return None, ""
+    return dict(zip(fields, values, strict=True)), "iis-w3c"
 
 
 # WHY: format: the fields up to the time stand between single blanks, so a match starts where a token does; the part from
