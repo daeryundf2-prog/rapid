@@ -3618,6 +3618,7 @@
 - Read numbered access log rotations in server log folders.
 - Keep the active firewall time format with each sampled entry.
 - Exclude unknown address markers from request source counts.
+- Respect integer zero and precision rules in unified log messages.
 
 ### Added
 

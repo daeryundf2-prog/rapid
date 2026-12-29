@@ -237,6 +237,8 @@ def _render(template, args):
             continue
         if any(word.startswith('mask') for word in words):
             raise NotImplementedError('format-annotation')
+        if precision and conv in 'diuoxX':
+            flags = flags.replace('0', '')
         text, known = _argument(kind, bytes(value) if kind != 'count' else b'', conv, modifier or '', types,
                                 f"%{flags}{width or ''}{precision or ''}")
         if isinstance(text, bytes):
@@ -280,6 +282,13 @@ def _argument(kind, value, conv, modifier, types, layout):
         return hex(number), not types
     if conv == 'o' and '#' in layout:
         raise NotImplementedError('format-conversion')
+    if number == 0:
+        if conv in 'xX':
+            layout = layout.replace('#', '')
+        prefix, dot, digits = layout.partition('.')
+        if dot and not int(digits or 0):
+            sign = ('+' if '+' in prefix else ' ' if ' ' in prefix else '') if conv in 'di' else ''
+            return (prefix + 's') % sign, not types
     return (layout + conv) % number, not types
 
 
