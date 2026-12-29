@@ -3612,6 +3612,7 @@
 - Fill missing unified audit fields from AuditData while retaining outer values.
 - Retain cloud audit principal names, subject identifiers and sign-in addresses.
 - Count invalid request timestamps beyond the timeline sample limit.
+- Preserve submicrosecond ISO fractions in cloud export timestamps.
 
 ### Added
 

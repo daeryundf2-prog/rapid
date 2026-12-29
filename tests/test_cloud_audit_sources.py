@@ -1,27 +1,14 @@
 import csv
 import json
-import tempfile
-import unittest
-from pathlib import Path
 from typing import ClassVar
 
 from rapidtriage.artifacts.cloud.provider import CloudExportProvider
 from rapidtriage.core.artifacts import run_artifact_collection
 from rapidtriage.core.timeline import run_timeline
+from tests.test_export_row_readers import TemporaryRoot
 
 
-class CollectionTests(unittest.TestCase):
-    def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
-
-    def put(self, name, data):
-        path = self.root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data.encode() if isinstance(data, str) else data)
-        return path
-
+class CloudAuditTests(TemporaryRoot):
     stamp = "2025-01-02T10:00:00.123+09:00"
     ip = "192.0.2.9"
     aws: ClassVar[dict] = {
@@ -60,33 +47,37 @@ class CollectionTests(unittest.TestCase):
         return [r.details for r in CloudExportProvider().collect(self.root)]
 
     def export_csv(self, row, name="audit.csv"):
-        with self.put(name, "").open("w", newline="") as stream:
+        with self.write(name, "").open("w", newline="") as stream:
             writer = csv.DictWriter(stream, fieldnames=list(row))
             writer.writeheader()
             writer.writerow(row)
 
     def test_audit_timeline(self):
-        self.put("a.json", json.dumps({"Records": [self.aws]}))
-        self.put("g.json", json.dumps([self.gcp]))
-        self.put("z.json", json.dumps([self.azure]))
+        self.write("a.json", json.dumps({"Records": [self.aws]}))
+        self.write("g.json", json.dumps([self.gcp]))
+        self.write("z.json", json.dumps([self.azure]))
         self.export_csv(self.audit)
-        data = run_artifact_collection(
-            self.root, kind="cloud-export", records_path=self.root / "rows.jsonl"
-        )
-        manifest = self.put("manifest.json", json.dumps(data))
+        data = run_artifact_collection(self.root, kind="cloud-export", records_path=self.root / "rows.jsonl")
+        manifest = self.write("manifest.json", json.dumps(data))
         timeline = run_timeline(root=self.root, artifacts_inputs=[manifest])
         self.assertEqual(len(timeline["events"]), 4)
+
+    def test_wall_clock_time_zone(self):
+        from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
+
+        self.write("a.json", json.dumps([dict(self.aws, eventTime="2025-01-02T01:00:00")]))
+        (row,) = self.collect()
+        (event,) = iter_artifact_detail_events("cloud-iaas-audit", row)
+        self.assertEqual(event["timezone"], "local-unknown")
+        self.assertEqual(event["timestamp"], "2025-01-02T01:00:00")
 
     header = "CreationTime,Operation,UserId,ClientIP,ObjectId\n"
     good = "2025-01-01T01:00:00,FileAccessed,u,192.0.2.1,/a\n"
 
     def test_unfinished_csv_quote(self):
-        self.put(
+        self.write(
             "a.csv",
-            self.header
-            + self.good
-            + '2025-01-02T01:00:00,FileAccessed,"x,192.0.2.1,/b\n'
-            + self.good,
+            self.header + self.good + '2025-01-02T01:00:00,FileAccessed,"x,192.0.2.1,/b\n' + self.good,
         )
         rows = self.collect()
         self.assertEqual([r["actor"] for r in rows if "actor" in r], ["u"])
@@ -94,7 +85,7 @@ class CollectionTests(unittest.TestCase):
         self.assertIn("unexpected end", str(rows[-1]))
 
     def test_short_csv_row(self):
-        self.put(
+        self.write(
             "a.csv",
             self.header
             + self.good
@@ -103,9 +94,7 @@ class CollectionTests(unittest.TestCase):
             + self.good.replace(",u,", ",,"),
         )
         rows = self.collect()
-        self.assertEqual(
-            [r.get("actor", "") for r in rows], ["u", "", "line\nbreak", ""]
-        )
+        self.assertEqual([r.get("actor", "") for r in rows], ["u", "", "line\nbreak", ""])
         self.assertFalse(rows[1].get("ip_address"))
         self.assertEqual(rows[1]["csv_row_index"], 1)
         self.assertEqual(rows[1]["raw"]["UserId"], "192.0.2.2")
@@ -113,13 +102,11 @@ class CollectionTests(unittest.TestCase):
 
     def test_long_audit_head(self):
         first = dict(self.aws, requestParameters={"note": "a" * 66000})
-        self.put(
+        self.write(
             "a.json",
             json.dumps({"Records": [first, dict(self.aws, eventName="ListBuckets")]}),
         )
-        self.assertEqual(
-            [r["operation"] for r in self.collect()], ["GetObject", "ListBuckets"]
-        )
+        self.assertEqual([r["operation"] for r in self.collect()], ["GetObject", "ListBuckets"])
 
     def test_mixed_audits(self):
         for payload in (
@@ -128,30 +115,21 @@ class CollectionTests(unittest.TestCase):
             {"Records": [{}, self.aws]},
         ):
             with self.subTest(first=type(payload)):
-                self.put("a.json", json.dumps(payload))
+                self.write("a.json", json.dumps(payload))
                 rows = self.collect()
                 events = {r["operation"]: r for r in rows if r.get("operation")}
                 self.assertEqual(events["GetObject"]["actor"], "arn:test:user/u")
                 if isinstance(payload, list):
-                    self.assertEqual(
-                        events["FileAccessed"]["timestamp"], "2025-01-02T01:00:00+00:00"
-                    )
+                    self.assertEqual(events["FileAccessed"]["timestamp"], "2025-01-02T01:00:00+00:00")
                     self.assertEqual(events["FileAccessed"]["actor"], "u@example.test")
                 else:
                     self.assertEqual(rows[-1]["failed_row_indexes"], [0])
-                self.assertTrue(
-                    all(
-                        r["timestamp"] and r["ip_address"] == self.ip
-                        for r in events.values()
-                    )
-                )
+                self.assertTrue(all(r["timestamp"] and r["ip_address"] == self.ip for r in events.values()))
 
     def test_audit_array_position(self):
-        self.put(
+        self.write(
             "a.json",
-            json.dumps(
-                {"Records": [self.aws, None, dict(self.aws, eventName="ListBuckets")]}
-            ),
+            json.dumps({"Records": [self.aws, None, dict(self.aws, eventName="ListBuckets")]}),
         )
         rows = self.collect()
         self.assertEqual(rows[1]["source_index"], 2)
@@ -160,11 +138,9 @@ class CollectionTests(unittest.TestCase):
     def test_audit_head_limit(self):
         from unittest.mock import patch
 
-        self.put(
+        self.write(
             "a.json",
-            json.dumps(
-                {"Records": [dict(self.aws, requestParameters={"note": "a" * 71000})]}
-            ),
+            json.dumps({"Records": [dict(self.aws, requestParameters={"note": "a" * 71000})]}),
         )
         with patch("rapidtriage.artifacts.cloud.collection.AUDIT_HEAD_LIMIT", 70000):
             (report,) = self.collect()
@@ -172,10 +148,10 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(report["bytes_read"], 70000)
 
     def test_directory_audit(self):
-        self.put("Export Summary 1.csv", "a,b\n1,2\n")
+        self.write("Export Summary 1.csv", "a,b\n1,2\n")
         user = {"userPrincipalName": "u@example.test", "ipAddress": self.ip}
         action = {"activityDateTime": self.stamp, "activityDisplayName": "Update user"}
-        self.put(
+        self.write(
             "Audit/directory.json",
             json.dumps({"value": [dict(action, initiatedBy={"user": user})]}),
         )
@@ -196,9 +172,7 @@ class CollectionTests(unittest.TestCase):
         )
         self.export_csv(outer)
         (row,) = self.collect()
-        self.assertEqual(
-            (row["ip_address"], row["object_id"], row["actor"]), (self.ip, "/demo", "u")
-        )
+        self.assertEqual((row["ip_address"], row["object_id"], row["actor"]), (self.ip, "/demo", "u"))
         self.export_csv(dict(outer, ClientIP="192.0.2.1", ObjectId="/other"))
         (row,) = self.collect()
         self.assertEqual((row["ip_address"], row["object_id"]), ("192.0.2.1", "/other"))
@@ -213,7 +187,7 @@ class CollectionTests(unittest.TestCase):
             self.gcp["protoPayload"],
             authenticationInfo={"principalSubject": "user:u@example.test"},
         )
-        self.put("a.json", json.dumps([aws, dict(self.gcp, protoPayload=proto)]))
+        self.write("a.json", json.dumps([aws, dict(self.gcp, protoPayload=proto)]))
         self.export_csv(
             {
                 "Event source": "s3.amazonaws.com",
@@ -224,9 +198,7 @@ class CollectionTests(unittest.TestCase):
                 "AWS region": "us-east-1",
             }
         )
-        self.assertCountEqual(
-            [r["actor"] for r in self.collect()], ["u", "u", "user:u@example.test"]
-        )
+        self.assertCountEqual([r["actor"] for r in self.collect()], ["u", "u", "user:u@example.test"])
 
     def test_sign_in_address(self):
         row = {
@@ -235,8 +207,16 @@ class CollectionTests(unittest.TestCase):
             "resourceId": "/t",
             "properties": {"userPrincipalName": "u@example.test", "ipAddress": self.ip},
         }
-        self.put(
+        self.write(
             "a.json",
             json.dumps({"Records": [row, dict(row, operationName="Example.Write")]}),
         )
         self.assertEqual([r["ip_address"] for r in self.collect()], [self.ip, ""])
+
+    def test_fractional_time(self):
+        times = ["2025-01-02T01:00:00.123456700Z", "2025-01-02T01:00:00.123456800Z"]
+        self.write("a.json", json.dumps([dict(self.gcp, timestamp=t) for t in times]))
+        self.assertEqual(
+            [r["timestamp"] for r in self.collect()],
+            [t.replace("Z", "+00:00") for t in times],
+        )

@@ -7,6 +7,7 @@ import csv
 import io
 import itertools
 import json
+import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from functools import lru_cache
@@ -236,6 +237,9 @@ def cloud_time_fields(value: object, order: DayMonthOrder | None = None, *, utc_
     text, status = order.read(raw) if order else read_time(raw)
     if not text:
         return {"timestamp": raw, "timestamp_status": status}
+    # WHY: evidence time: ISO validation through datetime keeps only microseconds. The source may distinguish events within one.
+    if fraction := re.search(r"[Tt ]\d\d:?\d\d:?\d\d[.,](\d{7,})(?:Z|[+-]\d\d(?::?\d\d)?)?$", raw):
+        text = re.sub(r"(?<=T\d\d:\d\d:\d\d)(?:\.\d+)?", "." + fraction[1], text, count=1)
     if not status:
         return {"timestamp": text}
     if utc_by_format and status == ZONE_UNRECORDED:
