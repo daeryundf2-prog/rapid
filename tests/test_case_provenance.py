@@ -456,3 +456,43 @@ def test_unknown_actor(action, threshold):
     assert not found and not summary["rule_errors"]
     assert summary["rule_limits"][rule]["unknown_account_rows"] == threshold
     assert any(f"{threshold}행" in line for line in limit_messages(summary))
+
+
+def test_name_only_upload_disclosed():
+    rows = [audit("FileUploaded", "2025-03-05T09:00:00Z", file_name="report.pdf")]
+    _, _, summary = run_case({"rows": rows}, "cloud.bulk_upload")
+    assert summary["rule_limits"]["cloud.bulk_upload"]["name_only_rows"] == 1
+    assert any("파일명" in line and "1행" in line for line in limit_messages(summary))
+
+
+def test_distinct_upload_ids():
+    rows = [
+        audit(
+            "FileUploaded",
+            "2025-03-05T09:00:00Z",
+            file_name="report.pdf",
+            file_id=key,
+            size=300_000_000,
+        )
+        for key in "AB"
+    ]
+    assert flags("cloud.bulk_upload", rows) == {0, 1}
+
+
+@pytest.mark.parametrize("key", ["file_id", "object_id"])
+def test_distinct_delete_ids(key):
+    rows = [
+        audit(
+            "FileDownloaded",
+            "2025-03-05T09:00:00Z",
+            file_name="report.pdf",
+            **{key: "refA"},
+        ),
+        audit(
+            "FileDeleted",
+            "2025-03-05T09:05:00Z",
+            file_name="report.pdf",
+            **{key: "refa"},
+        ),
+    ]
+    assert not flags("cloud.delete_after_share", rows)

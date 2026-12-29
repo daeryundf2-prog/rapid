@@ -74,8 +74,15 @@ def account_key(row: RowView, ctx: FlagContext, rule_id: str) -> tuple[str, str]
     return None
 
 
-def item_key(row: RowView) -> str:
-    return row.text("object_id", "item_path", "file_path", "file_name", "file_id").lower()
+def item_key(row: RowView) -> tuple[str, ...]:
+    service = row.text("client", "service").lower()
+    if identifier := row.text("object_id", "file_id", "item_id"):
+        return service, "id", identifier
+    if path := row.text("item_path", "file_path"):
+        return service, "path", path
+    if name := row.text("file_name"):
+        return service, "name", actor(row), row.path(), name
+    return ()
 
 
 def _matches(op: str, names: tuple[str, ...]) -> bool:
@@ -165,7 +172,7 @@ class ExternalShare(Rule):
             return None
         if not anyone and _internal_share(row, op, shared):
             return None
-        return RuleResult(evidence(operation=op, item=item_key(row), shared_with=shared, account=actor(row)))
+        return RuleResult(evidence(operation=op, item=row.text("object_id", "file_id", "item_id", "item_path", "file_path", "file_name"), shared_with=shared, account=actor(row)))
 
 
 @register("cloud.new_device_login")
@@ -207,8 +214,8 @@ class DeleteAfterShare(Rule):
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.touched: dict[str, list[dt.datetime]] = defaultdict(list)
-        self.deletes: list[tuple[dt.datetime, RowRef, str]] = []
+        self.touched: dict[tuple[str, ...], list[dt.datetime]] = defaultdict(list)
+        self.deletes: list[tuple[dt.datetime, RowRef, tuple[str, ...]]] = []
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         op, item, moment = operation(row), item_key(row), row.time("timestamp", "event_time")
@@ -225,7 +232,10 @@ class DeleteAfterShare(Rule):
         for moment, ref, item in self.deletes:
             before = [at for at in self.touched.get(item, ()) if comparable(at, moment) and moment - window <= at <= moment]
             if before:
-                yield ref, RuleResult(evidence(item=item, shared_or_downloaded_at=max(before), deleted_at=moment))
+                yield ref, RuleResult(
+                    evidence(item=item[-1], item_basis=item[1], shared_or_downloaded_at=max(before), deleted_at=moment),
+                    note="같은 계정과 원본에서 파일명만 일치해 동일 개체인지 확인해야 합니다." if item[1] == "name" else None,
+                )
 
 
 @register("cloud.taken_vs_creation_gap")
@@ -309,7 +319,7 @@ class BulkUpload(Rule):
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.items: dict[tuple[str, str, bool], list[tuple[dt.datetime, RowRef, float, str, bool]]] = defaultdict(list)
+        self.items: dict[tuple[str, str, bool], list[tuple[dt.datetime, RowRef, float, tuple[str, ...], bool]]] = defaultdict(list)
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if not _matches(operation(row), UPLOAD_OPERATIONS) or row.flag("bulk_rule_eligible") is False:
@@ -320,7 +330,9 @@ class BulkUpload(Rule):
             return None
         size = row.number("size", "size_bytes") or 0.0
         size = size if math.isfinite(size) and size > 0 else 0.0
-        item = item_key(row) or f"{row.ref[0]}#{row.ref[1]}"
+        item = item_key(row) or ("", "row", *map(str, row.ref))
+        if item[1] == "name":
+            count_not_compared(ctx, self.rule_id, key="name_only_rows")
         self.items[(*key, is_wall_clock(moment))].append((moment, row.ref, size, item, _log_only(row)))
         return None
 
@@ -331,7 +343,7 @@ class BulkUpload(Rule):
         for (client, account, _wall_clock), raw in self.items.items():
             items = sorted(raw, key=lambda item: (item[0], item[1]))
             # WHY: Only the largest artifact sizes contribute to the sum.
-            in_window: dict[str, deque[int]] = defaultdict(deque)
+            in_window: dict[tuple[str, ...], deque[int]] = defaultdict(deque)
             left, total, structured, flagged_upto = 0, 0.0, 0, -1
             for right, (moment, _ref, size, item, log_only) in enumerate(items):
                 sizes = in_window[item]

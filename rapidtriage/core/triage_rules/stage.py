@@ -146,6 +146,7 @@ def limit_messages(summary: Mapping[str, object]) -> list[str]:
     if isinstance(limits, Mapping) and limits:
         for key, unit, text in (
             ("unknown_account_rows", "행", "계정을 확인할 수 없어 계정별 집계에서 제외한 기록"),
+            ("name_only_rows", "행", "같은 계정과 원본에서 파일명만으로 집계해 개체 구분이 불확실한 기록"),
             ("rows_not_fully_compared", "행", "비교 대상이 많아 일부만 비교한 규칙"),
             (NO_FILE_TIME, "건", "증거에 기록된 파일 수정 시각이 없어 비교하지 못한 규칙(사본의 시각은 쓰지 않음)"),
             (LISTING_CUT, "건", "파일 목록을 행 수 상한까지만 읽어 증거의 파일 수정 시각을 확인하지 못한 규칙"),
