@@ -38,6 +38,15 @@ def mft_cache_entry_sequence(entry: Mapping[str, object]) -> int | None:
     return int(value) if isinstance(value, int) or str(value).isdigit() else None
 
 
+def _parent_problem(parent: Mapping[str, object] | None) -> str:
+    if not parent:
+        return ""
+    chain = mapping_items(parent, "chain")
+    if chain and chain[0].get("directory") is False:
+        return "parent-not-a-directory"
+    return str(parent["status"]) if parent.get("status") in ("partial-cycle-detected", "partial-parent-not-a-directory") else ""
+
+
 def _sequence_mismatch(expected: int | None, actual: int | None, entry: Mapping[str, object] | None) -> bool:
     chain = mapping_items(entry, "chain") if isinstance(entry, Mapping) else []
     in_use = chain[0].get("in_use") if chain else None
@@ -106,7 +115,10 @@ def usn_bounded_mft_path_correlation(
     # A historical path through the parent is only valid when the parent slot
     # still holds the same generation; otherwise the current path is a later
     # directory's path and is kept only as ``current_mft_path`` observation.
-    if (
+    if problem := _parent_problem(parent):
+        unresolved_reasons.append(problem)
+        status = f"unresolved-{problem}"
+    elif (
         isinstance(current, Mapping)
         and current.get("path")
         and current_is_record_state
@@ -191,7 +203,9 @@ def usn_parent_name_path_candidate(
     status = (
         "unresolved-parent-sequence-mismatch" if parent_sequence_mismatch else "no-parent-frn-path-cache-match"
     )
-    if parent_path and file_name:
+    if problem := _parent_problem(parent):
+        status = f"unresolved-{problem}"
+    elif parent_path and file_name:
         path_candidate = f"{parent_path.rstrip(chr(92))}\\{file_name}"
         status = "parent-cache-plus-usn-name"
     elif parent_path:

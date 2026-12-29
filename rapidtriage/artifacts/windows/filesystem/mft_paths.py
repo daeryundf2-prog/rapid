@@ -146,7 +146,7 @@ def resolve_mft_bounded_path(record_number: int, nodes: Mapping[int, Mapping[str
             status = "partial-file-name-unreadable"
             warnings.append(f"file-name-unreadable:{current}")
             break
-        if parent_number == current:
+        if parent_number == current == 5:
             break
         parent_node = nodes.get(parent_number)
         if not parent_node:
@@ -187,6 +187,7 @@ def resolve_mft_bounded_path(record_number: int, nodes: Mapping[int, Mapping[str
                 "record_number": item.get("record_number", ""),
                 "sequence_number": item.get("sequence_number", ""),
                 "in_use": item.get("in_use"),
+                "directory": item.get("directory"),
                 "name": item.get("name", ""),
                 "namespace": item.get("namespace", ""),
                 "parent_record_number": item.get("parent_record_number", ""),

@@ -41,3 +41,18 @@ class JournalTests(unittest.TestCase):
             (root / "$J").write_bytes(data)
             records = WindowsFilesystemProvider().collect(root)
             self.assertEqual([r.details["time_stomping_suspected"] for r in records if r.artifact_type == "mft-record"], [None] * 3)
+
+    def test_only_directories_leading_to_the_root_can_supply_a_parent_path(self):
+        from rapidtriage.artifacts.windows.filesystem.mft_paths import resolve_mft_bounded_path
+        from rapidtriage.artifacts.windows.filesystem.usn_paths import usn_bounded_mft_path_correlation, usn_parent_name_path_candidate
+
+        for directory, parent in ((False, 5), (True, 32), (True, 5)):
+            nodes = {
+                5: {"record_number": 5, "name": ".", "directory": True, "parent_record_number": 5},
+                32: {"record_number": 32, "name": "alpha", "directory": directory, "parent_record_number": parent},
+            }
+            cache = {32: resolve_mft_bounded_path(32, nodes)}
+            row = {"file_name": "gone.txt", "parent_file_reference_number": 32}
+            expected = r"\alpha\gone.txt" if directory and parent == 5 else ""
+            for correlate in (usn_bounded_mft_path_correlation, usn_parent_name_path_candidate):
+                self.assertEqual(correlate(row, cache)["path_candidate"], expected)
