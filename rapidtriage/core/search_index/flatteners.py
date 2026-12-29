@@ -390,6 +390,11 @@ def flatten_doc(ctx: BuildContext, index: int, row: Mapping[str, object], body: 
     doc = Doc(collection="docs", locator=f"/candidates/{index}", domain="media", artifact_type=f"document-{row.get('kind') or 'file'}", path=raw_path)
     doc.in_archive = int(split_member_path(raw_path) is not None)
     doc.title = document_title(row)
+    origin = row.get("modified_at_origin")
+    if origin in ("filesystem", "listing", "zip-entry-local-time", "outlook-item-time"):
+        modified = doc_time(row.get("modified_at"), str(row.get("fs_timezone") or "local-unknown"), "modified")
+        if modified is not None:
+            doc.times.append(modified)
     doc.size = _int_or_none(row.get("size"))
     doc.text_cap = DOCUMENT_TEXT_MAX_CHARS
     if body_cut:

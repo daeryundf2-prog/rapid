@@ -1,0 +1,21 @@
+import unittest
+from pathlib import Path
+
+from rapidtriage.core.search_index.flatteners import flatten_doc
+from rapidtriage.core.search_index.row_values import BuildContext, doc_time
+
+
+class SearchEvidenceTests(unittest.TestCase):
+    def test_modified_time_requires_evidence_origin(self):
+        ctx = BuildContext(Path(), [], lambda *_: "", {})
+        row = dict(path="sample.txt", modified_at="2025-05-28T09:00:00+09:00")
+        for origin in ("acquisition-copy", "", "filesystem", "listing"):
+            doc = flatten_doc(ctx, 0, dict(row, modified_at_origin=origin), "결재완료")
+            self.assertEqual(doc.times, [doc_time("2025-05-28T00:00:00Z", "", "modified")] if origin in ("listing", "filesystem") else [])
+
+    def test_offset_only_applies_to_naive_timestamps(self):
+        value = "2025-05-28T09:00:00"
+        expected = doc_time(value + "+09:00", "", "modified")
+        self.assertEqual(doc_time(value, "+09:00", "modified"), expected)
+        self.assertEqual(doc_time(value + "+09:00", "-07:00", "modified"), expected)
+        self.assertEqual(doc_time(value, "+09:60", "modified").wall, value)
