@@ -89,7 +89,7 @@ def rpm_events(lines: Sequence[str]) -> Iterator[tuple[int, dict[str, object]]]:
         action = RPM_ACTIONS.get(match["action"]) if match else None
         if match is None or action is None:
             continue
-        name, version, architecture = split_nevra(match["package"], removal=action == "remove")
+        name, version, architecture = split_nevra(match["package"], bare=action in {"remove", "replaced"})
         yield index, {
             "timestamp": _utc(match["iso"], match["offset"]) if match["iso"] else "",
             "timestamp_timezone": "UTC" if match["iso"] else "local-unknown",
@@ -110,8 +110,10 @@ def _utc(stamp: str, offset: str) -> str:
         return ""
 
 
-def split_nevra(text: str, *, removal: bool = False) -> tuple[str, str, str]:
-    """``name-[epoch:]version-release.arch``; YUM writes the epoch first: ``epoch:name-version-release.arch``."""
+def split_nevra(text: str, *, bare: bool = False) -> tuple[str, str, str]:
+    """``name-[epoch:]version-release.arch``; YUM writes the epoch first: ``epoch:name-version-release.arch``.
+
+    ``bare``: YUM writes only the name of a package that it erased or that another one replaced."""
     body, _, architecture = text.rpartition(".")
     if architecture not in RPM_ARCHITECTURES:
         body, architecture = text, ""
@@ -120,8 +122,9 @@ def split_nevra(text: str, *, removal: bool = False) -> tuple[str, str, str]:
         epoch, body = match[0], body[match.end() :]
     parts = body.rsplit("-", 2)
     if len(parts) != 3:
-        return epoch + body, "", architecture
+        return body, "", architecture
     name, version, release = parts
-    if removal and not (architecture or epoch or ":" in version or (version[:1].isdigit() and release[:1].isdigit())):
+    versioned = (version[:1].isdigit() and release[:1].isdigit()) or name == "gpg-pubkey"
+    if bare and not (architecture or epoch or ":" in version or versioned):
         return body, "", ""
     return name, f"{epoch}{version}-{release}", architecture

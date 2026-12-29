@@ -52,3 +52,32 @@ class LinuxLogTests(TemporaryRoot):
                 ("install", "389-ds-base", "1:1.3-1.el7"),
             ],
         )
+
+    def test_home_shared_with_service_account(self):
+        self.write("root/.bash_history", "id")
+        self.write(
+            "etc/passwd",
+            "root:x:0:0:root:/root:/bin/bash\noperator:x:11:0:operator:/root:/sbin/nologin\n",
+        )
+        (row,) = self.rows("linux-shell-history")
+        self.assertEqual(row["user"], "root")
+        self.assertNotIn("user_candidates", row)
+
+    def test_zsh_lines_in_a_bash_file(self):
+        self.write("home/u/.bash_history", "ls\n: 1700000000:0;whoami")
+        self.assertCountEqual(
+            [(r["command"], r["timestamp"]) for r in self.rows("linux-shell-history")],
+            [("ls", ""), ("whoami", "2023-11-14T22:13:20+00:00")],
+        )
+
+    def test_rpm_names_without_version(self):
+        self.write(
+            "var/log/yum.log",
+            "Jan 01 00:01:00 Erased: 1:nmap-ncat\n"
+            "Jan 01 00:01:01 Obsoleted: python-requests-oauthlib\n"
+            "Jan 01 00:01:02 Erased: gpg-pubkey-fd431d51-4ae0493b",
+        )
+        self.assertEqual(
+            [(r["package"], r["version"]) for r in self.rows("linux-package-event")],
+            [("nmap-ncat", ""), ("python-requests-oauthlib", ""), ("gpg-pubkey", "fd431d51-4ae0493b")],
+        )

@@ -3620,6 +3620,8 @@
 - Exclude unknown address markers from request source counts.
 - Respect integer zero and precision rules in unified log messages.
 - The commands of `/root` keep the user root when a service account without a login shell, such as operator, has the same home.
+- Commands that zsh wrote into another history file keep their time, and a package that YUM names without a version keeps its name.
+- A quoted `CRON_TZ` name counts as the declaration of the time zone.
 
 ### Added
 

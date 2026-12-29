@@ -424,13 +424,16 @@ def history_commands(lines: list[str], *, joined: bool) -> Iterable[tuple[int, s
         if match := HISTORY_TIME_LINE.match(line):
             stamp, stamp_index = isoformat_from_unix(match[1]), first
             continue
-        command, timestamp = parse_shell_history_line(line) if joined else (line.strip(), "")
+        # WHY: format: a zsh told to write into another file (HISTFILE) leaves its whole ": <epoch>:<seconds>;" there.
+        extended = joined or ZSH_EXTENDED_LINE.match(line)
+        command, timestamp = parse_shell_history_line(line) if extended else (line.strip(), "")
         if command:
             yield first, command, timestamp or stamp, stamp_index
         stamp = ""
 
 
 HISTORY_TIME_LINE = re.compile(r"^#(\d{9,11})$")
+ZSH_EXTENDED_LINE = re.compile(r": [0-9]{9,11}:[0-9]+;")
 
 
 def parse_shell_history_line(line: str) -> tuple[str, str]:
@@ -1091,8 +1094,8 @@ def collect_at_job(path: Path, users: Mapping[str, str]) -> Iterable[ArtifactRec
 def cron_entries(lines: Iterable[str], *, has_user_field: bool) -> Iterable[tuple[int, dict[str, object]]]:
     zone = None
     for index, line in enumerate(lines):
-        if declaration := re.fullmatch(r"\s*CRON_TZ\s*=\s*(.*?)\s*", line):
-            zone = declaration[1]
+        if declaration := re.fullmatch(r"\s*([\"']?)CRON_TZ\1\s*=\s*(.*?)\s*", line):
+            zone = declaration[2]
             if len(zone) >= 2 and zone[0] in ("'", '"') and zone[-1] == zone[0]:
                 zone = zone[1:-1]
             continue
