@@ -13,6 +13,7 @@ from rapidtriage.core.case_db.time_analysis import (
 from rapidtriage.core.compare import compare_paths
 from rapidtriage.core.docs import run_docs_search
 from rapidtriage.core.files import run_files_scan
+from rapidtriage.core.indicators import build_indicator_summary
 from rapidtriage.core.report_items import included_items
 from rapidtriage.core.review_submission import review_mark_bookmarks, with_review_marks
 from rapidtriage.core.submission import build_submission_manifest
@@ -212,6 +213,28 @@ def test_comparison_rechecked(tmp_path):
     )
 
 
+@pytest.mark.parametrize("limit", [1, 2])
+def test_multiple_sources(tmp_path, limit):
+    rows = []
+    for name in ("one.txt", "two.txt"):
+        path = tmp_path / name
+        path.write_text("https://demo.example/q")
+        rows.append(
+            {
+                "path": str(path),
+                "details": {"path": str(path), "body": path.read_text()},
+            }
+        )
+    out = save(tmp_path / "rows.json", {"command": "artifacts", "artifacts": rows})
+    payload = build_indicator_summary(
+        {"outputs": {"artifacts_mobile": str(out)}}, max_sources_per_indicator=limit
+    )
+    case = selected(tmp_path, payload, "/indicators/0")
+    manifest = build_submission_manifest(case, allowed_roots=[tmp_path])
+    assert not manifest["items"]
+    assert manifest["skipped"][0]["reason"] == "multiple-indicator-sources"
+
+
 @pytest.mark.parametrize(
     "times", [("2025-02-01",) * 50, ("2025-02-01T09:00Z", "2025-02-01T09:10")]
 )
@@ -245,3 +268,31 @@ def test_distinct_downloads(tmp_path):
         {"command": "artifacts", "kind": "browser", "artifacts": rows},
     )
     assert len(run_timeline(root=tmp_path, artifacts_inputs=[path])["events"]) == 2
+
+
+def indicators(root, rows, **options):
+    path = save(root / "out.json", {"command": "artifacts", "artifacts": rows})
+    return build_indicator_summary(
+        {"outputs": {"artifacts_mobile": str(path)}}, **options
+    )
+
+
+@pytest.mark.parametrize("field", ["", "path", "source_path"])
+def test_nested_indicator_source(tmp_path, field):
+    path = tmp_path / "note.txt"
+    path.write_text("https://demo.example/q")
+    details = {"body": path.read_text()}
+    if field:
+        details[field] = str(path)
+    payload = indicators(
+        tmp_path,
+        [{"artifact_type": "mobile-message", "path": str(path), "details": details}],
+    )
+    case = selected(tmp_path, payload, "/indicators/0")
+    assert case["bookmarks"][0]["snapshot"]["path"] == str(path)
+    assert (
+        build_submission_manifest(case, allowed_roots=[tmp_path])["summary"][
+            "hashed_item_count"
+        ]
+        == 1
+    )

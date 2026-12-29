@@ -279,6 +279,23 @@ def schema_failure_message(command: str, path: Path, detail: str) -> str:
     )
 
 
+def indicator_source_path(source: Mapping[str, object]) -> str | None:
+    return find_first_string(source, ("path", "source_path"))
+
+
+def incomplete_indicator_sources(row: Mapping[str, object], payload: Mapping[str, object]) -> bool:
+    if "sources_truncated" in row:
+        return bool(row["sources_truncated"])
+    summary = payload.get("summary")
+    sources = row.get("sources")
+    count = row.get("count")
+    return bool(
+        isinstance(summary, Mapping) and summary.get("sources_truncated_indicator_count")
+        and isinstance(sources, list) and isinstance(count, int) and count > len(sources)
+        and len(sources) == summary.get("max_sources_per_indicator")
+    )
+
+
 def upsert_bookmark(
     payload: dict[str, object],
     *,
@@ -312,6 +329,10 @@ def upsert_bookmark(
     source_command = str(source_payload.get("command") or "unknown")
     now = now_iso()
     extracted_path = find_first_string(item, PATH_KEYS)
+    if source_command == "indicators" and isinstance(item.get("sources"), list):
+        paths = {indicator_source_path(source) for source in item["sources"] if isinstance(source, Mapping)}
+        if len(paths) == 1 and not incomplete_indicator_sources(item, source_payload):
+            extracted_path = paths.pop()
     source_hash = find_first_string(item, HASH_KEYS)
     source_timestamp = find_first_string(item, TIMESTAMP_KEYS)
     artifact_key = find_artifact_key(item)

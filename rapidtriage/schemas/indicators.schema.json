@@ -388,6 +388,7 @@
               "type": "string"
             }
           },
+          "sources_truncated": { "type": "boolean" },
           "sources": {
             "type": "array",
             "items": {
@@ -507,6 +508,7 @@
               "type": "string"
             }
           },
+          "sources_truncated": { "type": "boolean" },
           "sources": {
             "type": "array",
             "items": {

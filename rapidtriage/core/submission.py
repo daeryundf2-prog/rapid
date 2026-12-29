@@ -106,8 +106,12 @@ def build_submission_manifest(
         withheld = verify_reference_row(reference_payload, source_cache)
         raw_path = snapshot_payload.get("path")
         holder_reference: Mapping[str, object] | None = None
-        if not raw_path and isinstance(reference, Mapping) and reference.get("command") == "indicators":
-            raw_path, holder_reference = _indicator_file(reference, source_cache, locate)
+        if not withheld and reference_payload.get("command") == "indicators":
+            cited_path, holder_reference = _indicator_file(reference_payload, source_cache, locate)
+            raw_path = cited_path or raw_path
+            if holder_reference is None:
+                skipped.append(build_skip(bookmark, reason="multiple-indicator-sources"))
+                continue
         if not isinstance(raw_path, str) or not raw_path:
             skipped.append(build_skip(bookmark, reason=withheld or "no-source-path"))
             continue
@@ -272,13 +276,18 @@ def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[
 
 
 def _indicator_file(
-    reference: Mapping[str, object], cache: dict[str, object], locate: Callable[[str], str]
-) -> tuple[str | None, Mapping[str, object]]:
-    """``(path, reference of its row)`` of the first place of the cited indicator that is still there, else of its first place.
+    reference: dict[str, object], cache: dict[str, object], locate: Callable[[str], str]
+) -> tuple[str | None, Mapping[str, object] | None]:
+    """A unique evidence file or a withheld ambiguous citation, including older pointer-only outputs."""
+    from .case import incomplete_indicator_sources, indicator_source_path
 
-    An indicator row has no file of its own: its ``sources`` name files, or only the output rows that do."""
-    sources = (cited_row(reference, cache) or {}).get("sources")
-    first: tuple[str | None, Mapping[str, object]] = (None, reference)
+    indicator = cited_row(reference, cache) or {}
+    payload = load_reference_document(str(reference.get("file") or ""), cache) or {}
+    if incomplete_indicator_sources(indicator, payload):
+        return None, None
+    sources = indicator.get("sources")
+    paths: dict[str, Mapping[str, object]] = {}
+    indirect = False
     for item in sources if isinstance(sources, list) else ():
         if not isinstance(item, Mapping):
             continue
@@ -287,20 +296,20 @@ def _indicator_file(
         folder = Path(str(reference.get("file"))).parent
         output = next((path for path in (folder / "artifacts" / name, folder / name) if name and path.is_file()), None)
         source = {"file": str(output or ""), "pointer": "/".join(str(item.get("pointer") or "").split("/")[:3])}
-        row = {} if item.get("source_path") or item.get("path") else cited_row(source, cache) or {}
-        details = row.get("details")
-        path = next((
-            value for value in (item.get("source_path"), item.get("path"), row.get("path"), details.get("source_path") if isinstance(details, Mapping) else None)
-            if isinstance(value, str) and value
-        ), None)
-        if path is None:
-            continue
-        found = locate(path)
-        if not names_remote_or_device(found) and (Path(found).is_file() or Path(holding_file(found, source, cache, locate)).is_file()):
-            return path, source
-        if first[0] is None:
-            first = path, source
-    return first
+        path = indicator_source_path(item)
+        if not path:
+            indirect = True
+            path = indicator_source_path(cited_row(source, cache) or {})
+        if path:
+            paths.setdefault(path, source)
+    if len(paths) > 1 and indirect and "sources_truncated" not in indicator:
+        available = {path: source for path, source in paths.items() if not names_remote_or_device(locate(path)) and Path(locate(path)).is_file()}
+        if len(available) == 1:
+            reference["unavailable_indicator_sources"] = len(paths) - 1
+            paths = available
+    if len(paths) > 1:
+        return None, None
+    return next(iter(paths.items()), (None, reference))
 
 
 def _file_verification(
@@ -701,6 +710,7 @@ def build_skip(bookmark: Mapping[str, object], *, reason: str, path: Path | None
 
 SKIP_REASON_LABELS = {
     "max-items": "최대 항목 수 초과",
+    "multiple-indicator-sources": "지표의 출처가 여러 곳이거나 목록이 생략됨. 원본 항목을 직접 선택하세요.",
     "no-source-path": "원본 파일 경로가 없음",
     "outside-allowed-roots": "허용된 증거 루트 밖",
     "missing-or-not-file": "원본이 파일이 아니거나 없음",

@@ -187,6 +187,8 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
             item.details.append(("크기", size_text(row.get("size")) or "문서 크기 기록 없음"))
     elif command == "indicators":
         _fill_indicator(item, row, entry)
+        if reference.get("unavailable_indicator_sources"):
+            item.file_warning = "여러 출처 중 현재 확인할 수 있는 파일 하나만 해시했습니다."
         output = load_reference_document(str(reference.get("file") or ""), cache) or {}
         item.details += [("대조한 위협 정보 목록", markdown_text(note)) for note in feed_notes(output.get("ti_feed_sources"))]
         item.hash_note = f"이 지표가 나온 파일 {markdown_code(display.name(stored) or file_name(stored))}의 해시"
