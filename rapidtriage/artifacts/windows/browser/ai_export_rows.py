@@ -149,6 +149,14 @@ def ai_export_node_rows(
     for node, node_context, pointer in messages:
         row = ai_export_message_row(node, source_fields=source_fields, context=node_context, source_json_pointer=pointer)
         if row:
+            node_id = value.get("id") or node.get("id")
+            if "/mapping/" in json_pointer:
+                node_id = node_id or json_pointer.rsplit("/", 1)[-1].replace("~1", "/").replace("~0", "~")
+            if node_id is not None:
+                row["node_id"] = str(node_id)
+            parent = value.get("parent", node.get("parent"))
+            if parent not in (None, ""):
+                row["parent_id"] = str(parent)
             rows.append(row)
     return rows
 

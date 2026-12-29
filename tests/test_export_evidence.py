@@ -26,3 +26,10 @@ class EvidenceTests(unittest.TestCase):
         rows = self.read([{"messages": [{"role": role, "content": "확인합니다"}]} for role in ("user", "assistant")])
         self.assertEqual(rows["transcript_pairs"], [])
         self.assertEqual((rows["orphan_question_count"], rows["orphan_answer_count"]), (1, 1))
+
+    def test_reply_parent_precedes_storage_order(self):
+        mapping = {key: {"parent": parent, "message": {"role": "assistant" if parent else "user", "content": key}}
+                   for key, parent in [("qa", None), ("qb", None), ("aa", "qa"), ("ab", "qb"), ("ac", "missing")]}
+        rows = self.read({"mapping": mapping})
+        self.assertEqual([(p["question"], p["answer"]) for p in rows["transcript_pairs"]], [("qa", "aa"), ("qb", "ab")])
+        self.assertEqual(rows["orphan_answer_count"], 1)
