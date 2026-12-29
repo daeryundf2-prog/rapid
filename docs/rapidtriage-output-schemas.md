@@ -392,7 +392,7 @@ Both `case-db-report` and `case-export-uco` reject output or receipt paths that 
 
 ### `submission-manifest`
 
-- Indicator submission requires a unique source file. Omitted citations or multiple files produce `multiple-indicator-sources`. Older pointer-based records with only one remaining file disclose the unavailable sources in `reference.unavailable_indicator_sources`.
+- When an indicator has several source files, or its citation list was cut, `reference.indicator_sources` gives `listed_file_count` and `truncated`. The manifest hashes one available file and the report says that it is one of them.
 - For comparisons, `reference.comparison_verification.left` and `.right` compare the recorded sizes and digests with current files inside the allowed roots. A changed or unverified side limits the finding to the comparison date.
 - For archive members the file check and hash describe the container. Both the selected-evidence list and court exhibit index carry `item_path` alongside the container `path`.
 - A direct file or document carries `reference.file_verification`. Its `status` is `matched`, `changed` or `unknown`. A different modification time alone does not establish different content. The report retains the verdict and shows the earlier and current digests when available. Case import separately omits conflicting live hashes and text when they disagree with the scan.
@@ -815,7 +815,7 @@ Current Linux parser rows include user inventory, shell history commands, SSH au
   - `valid_range.max_basis` is `run-start + 1 day`; `min` is 1980. Up to 2026-12-26 it could be the newest modification time of the evidence.
   - A row's `source_file_mtime` is the time the file list gives the file. The run summary's `source.file_times` names this version; without it these are times of the extracted copy. `source.image_parts_missing` is `true` when parts of the image are missing or damaged. Beside a file time: `<field>_timezone` `local-unknown` (the medium records no zone), `<field>_origin` `acquisition-copy` (the time is that of the copied evidence folder, no event) and `<field>_status` (why it is empty).
 - **indicators.json.**
-  - Indicator citations inherit the nearest source path. `sources_truncated` records omitted citations per indicator. A truncated list or distinct source files require selecting the original evidence for submission.
+  - Indicator citations inherit the nearest source path. `sources_truncated` records omitted citations per indicator. A submission names several or omitted sources beside the file it hashes.
   - A conditional rule requires one source row satisfying its conditions, even when the display limit omits that citation.
   - Evidence string arrays retain element pointers. A redirect copied into `source_url` counts once. Fields longer than `summary.max_scalar_length` are not scanned; one that holds a URL, IP address or hash increments `summary.rejected_token_counts["field:too-long"]` and sets `summary.complete` to false.
   - Missing and unreadable JSON outputs appear in `summary.output_errors` with the output name, path and reason. They set `summary.complete` to false. Successfully scanned outputs remain in `summary.scanned_outputs`.

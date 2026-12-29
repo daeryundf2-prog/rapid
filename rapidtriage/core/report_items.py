@@ -189,11 +189,13 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
             item.details.append(("크기", size_text(row.get("size")) or "문서 크기 기록 없음"))
     elif command == "indicators":
         _fill_indicator(item, row, entry)
-        if reference.get("unavailable_indicator_sources"):
-            item.file_warning = "여러 출처 중 현재 확인할 수 있는 파일 하나만 해시했습니다."
         output = load_reference_document(str(reference.get("file") or ""), cache) or {}
         item.details += [("대조한 위협 정보 목록", markdown_text(note)) for note in feed_notes(output.get("ti_feed_sources"))]
-        item.hash_note = f"이 지표가 나온 파일 {markdown_code(display.name(stored) or file_name(stored))}의 해시"
+        places = mapping(reference.get("indicator_sources"))
+        item.hash_note = f"이 지표가 나온 파일 {'중 하나인 ' if places else ''}{markdown_code(display.name(stored) or file_name(stored))}의 해시"
+        if places:
+            more = "출처 목록이 상한에서 잘려 다른 파일이 더 있을 수 있습니다." if places.get("truncated") else "나머지는 지표 결과의 출처 목록에 있습니다."
+            item.details.append(("지표의 출처", f"확인된 파일은 {places.get('listed_file_count')}개이며 이 항목에는 하나만 실었습니다. {more}"))
     else:
         _fill_record(item, row, command, display, subject, recorded_times=recorded_times, legacy=None if recorded_times or item_path else evidence)
         item.hash_note = _holder_note(str(evidence.get("item_path") or ""), stored, display)

@@ -238,8 +238,24 @@ def test_multiple_sources(tmp_path, limit):
     )
     case = selected(tmp_path, payload, "/indicators/0")
     manifest = build_submission_manifest(case, allowed_roots=[tmp_path])
-    assert not manifest["items"]
-    assert manifest["skipped"][0]["reason"] == "multiple-indicator-sources"
+    (item,) = manifest["items"]
+    assert not manifest["skipped"]
+    assert item["reference"]["indicator_sources"] == {
+        "listed_file_count": limit,
+        "truncated": limit == 1,
+    }
+    (shown,) = included_items(manifest, {})
+    assert any(name == "지표의 출처" for name, _ in shown.details)
+
+
+def test_indicator_path_told_by_the_record(tmp_path):
+    source = tmp_path / "Security.evtx"
+    source.write_text("evidence")
+    details = {"process": {"path": "C:/Users/Public/a.exe", "url": "https://demo.example/q"}}
+    payload = indicators(tmp_path, [{"path": str(source), "details": details}])
+    case = selected(tmp_path, payload, "/indicators/0")
+    (item,) = build_submission_manifest(case, allowed_roots=[tmp_path])["items"]
+    assert item["evidence"]["name"] == source.name
 
 
 @pytest.mark.parametrize(

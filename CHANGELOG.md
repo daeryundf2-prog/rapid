@@ -3602,7 +3602,7 @@
 - Exclude date-only observations from UTC normalization and clock ranges.
 - Distinguish messages and downloads by source row or input position in timelines.
 - Recheck both comparison inputs and label historical findings when evidence changes or cannot be verified.
-- Preserve indicator source paths and withhold ambiguous or truncated citations.
+- Preserve indicator source paths and say in the report when the hashed file is one of several sources.
 - Cite individual document paths from stored candidate locators in document-only cases.
 - Search combined Unicode folds and disclose bounded scans for short or capped variants.
 - Preserve calendar dates and day precision across file and document events.
