@@ -1,8 +1,12 @@
+import sqlite3
 import struct
 import tempfile
 import unittest
 from pathlib import Path
 
+from rapidtriage.artifacts.windows.browser.provider import (
+    WindowsBrowserArtifactsProvider,
+)
 from rapidtriage.artifacts.windows.execution.registry_export import (
     collect_execution_reg_exports,
 )
@@ -141,6 +145,26 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertTrue(entry["destlist_path_conflict"])
         self.assertEqual(entry["target_path"], r"C:\Docs\a.txt")
         self.assertTrue(action.time)
+
+    def test_cookie_stores(self):
+        (self.profile / "Network").mkdir(parents=True)
+        for folder, host in [
+            (self.profile, "old.test"),
+            (self.profile / "Network", "new.test"),
+        ]:
+            db = sqlite3.connect(folder / "Cookies")
+            db.execute("CREATE TABLE cookies(name,host_key,creation_utc)")
+            db.execute(
+                "INSERT INTO cookies VALUES ('flag',?,13344473600000000)", (host,)
+            )
+            db.commit()
+            db.close()
+        rows = [
+            r
+            for r in WindowsBrowserArtifactsProvider().collect(self.root)
+            if r.artifact_type == "browser-cookie"
+        ]
+        self.assertEqual(len({r.path for r in rows}), 2)
 
     def recycle(
         self,
