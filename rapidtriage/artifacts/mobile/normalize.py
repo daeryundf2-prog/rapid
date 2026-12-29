@@ -560,6 +560,7 @@ def normalize_calendar(row: Mapping[str, object], times: ExportTimes) -> dict[st
         **start,
         "start_time": start["timestamp"],
         "end_time": end["timestamp"],
+        **{f"{name}_timezone": cell["timestamp_timezone"] for name, cell in (("start_time", start), ("end_time", end)) if "timestamp_timezone" in cell},
         **{key: optional_text(row.get(key)) for key in ("title", "location", "description")},
         **{key: optional_text(row[key]) for key in ("organizer", "attendees") if row.get(key)},
     }

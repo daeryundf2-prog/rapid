@@ -130,6 +130,11 @@ class TableRoles(unittest.TestCase):
         _, d = parse("문자.csv", 발신자="A", 내용="text", 날짜="2025-04-17 00:00:00", 시간="09:30")
         self.assertEqual(d["timestamp"], "2025-04-17T09:30:00")
 
+    def test_calendar_times_name_their_zone(self):
+        _, d = parse("일정.csv", 제목="topic", **{"시작 일시": "2025-04-17T09:30:00+09:00", "종료 일시": "2025-04-17 10:30:00"})
+        self.assertNotIn("start_time_timezone", d)
+        self.assertEqual(d["end_time_timezone"], "local-unknown")
+
     def test_other_side(self):
         _, d = parse("calls.csv", From="555", To="666", Direction="Outgoing", Duration="6")
         self.assertEqual(d["phone_number"], "666")
