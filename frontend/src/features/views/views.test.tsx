@@ -904,6 +904,22 @@ const CHAT_ROWS = [
 ];
 
 describe("chat model", () => {
+  it("names the profile when the room and account labels coincide", () => {
+    const rows = ["가", "나"].map((user) =>
+      row({
+        rowKey: user,
+        artifactType: "chat-message",
+        fields: {
+          details: { conversation_title: "주간", app_id: "app", service: "업무", account_owner: "주", user },
+        },
+      }),
+    );
+    expect(groupConversations(rows).map((c) => c.label)).toEqual([
+      "주간: 업무 · 주 · 가",
+      "주간: 업무 · 주 · 나",
+    ]);
+  });
+
   it("groups message rows into time-ordered conversations, newest conversation first", () => {
     const rows = CHAT_ROWS.map((raw, i) =>
       row({

@@ -9,6 +9,7 @@
 - Encrypted documents and possible text omissions no longer count as file access failures.
 - Reports identify which unread paths were recorded before the list was cut off.
 - ZIP member times are labelled as local modification times and only converted times carry KST.
+- Chat titles include the user when the service and account still leave a tie.
 
 ## 0.2.2
 
