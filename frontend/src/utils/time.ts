@@ -684,6 +684,26 @@ export function startOfDayMs(ms: number, tz: TimezoneChoice): number {
   return inside;
 }
 
+/** Start of the next local date after a day boundary, accounting for the clock change. */
+export function nextDayStartMs(at: number, tz: TimezoneChoice): number {
+  const next = startOfDayMs(at + 26 * 3_600_000, tz);
+  return next > at ? next : startOfDayMs(at + 48 * 3_600_000, tz);
+}
+
+/** The first and the last minute of a date in the display zone as filter bounds; null when `value` is no date alone. */
+export function dayBounds(
+  value: string | undefined,
+  tz: TimezoneChoice,
+): { from: string; to: string } | null {
+  const day = dateOnlyOf(value);
+  if (!day) return null;
+  const [y, mo, d] = day.split("-").map(Number) as [number, number, number];
+  const noon = wallClockToMs(tz, y, mo, d, 12);
+  if (noon === null) return null;
+  const start = startOfDayMs(noon, tz);
+  return { from: minuteBound(start), to: minuteBound(nextDayStartMs(start, tz) - 1) };
+}
+
 /** `YYYY-MM-DDTHH:mm` of a bound in the display zone (the value of `<input type="datetime-local">`). */
 export function toZonedInput(value: string | undefined, tz: TimezoneChoice): string {
   if (!value) return "";

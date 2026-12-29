@@ -46,12 +46,12 @@ export function resetSearchCursors(): void {
 /** One index page and the server's notes on the query. */
 async function cursorPage(
   runId: string,
-  { q, hideHashLists }: IndexPlan,
+  { q, hideHashLists, tz }: IndexPlan,
   query: SearchPageQuery,
   signal: AbortSignal | undefined,
 ): Promise<{ readonly page: RawPage; readonly warnings: readonly string[] }> {
   const indexRequestedAt = Date.now();
-  const key = JSON.stringify([runId, q, hideHashLists ?? []]);
+  const key = JSON.stringify([runId, q, hideHashLists ?? [], tz ?? ""]);
   // WHY: only a first page restarts the search; until then a refused cursor offset stays refused.
   const trail = cursors.get(key) ?? { build: undefined, offsets: new Map<number, string>() };
   if (!cursors.has(key)) cursors.set(key, trail);
@@ -68,7 +68,7 @@ async function cursorPage(
   while (position < query.offset) {
     const skipped = await querySearchIndex(
       runId,
-      { q, limit: Math.min(INDEX_LIMIT, query.offset - position), cursor, hideHashLists },
+      { q, limit: Math.min(INDEX_LIMIT, query.offset - position), cursor, hideHashLists, tz },
       signal,
     );
     if (!skipped.nextCursor || skipped.rows.length === 0) {
@@ -95,7 +95,7 @@ async function cursorPage(
     cursor = skipped.nextCursor;
     known.set(position, cursor);
   }
-  const page = await querySearchIndex(runId, { q, limit: query.limit, cursor, hideHashLists }, signal);
+  const page = await querySearchIndex(runId, { q, limit: query.limit, cursor, hideHashLists, tz }, signal);
   if (query.offset === 0) {
     // WHY: a refetched first page of the same build keeps the offset cursors; the pages below would walk up again.
     if (page.indexBuild === undefined || page.indexBuild !== trail.build) known.clear();

@@ -20,7 +20,7 @@ from ..schema import (
 )
 from ..staleness import CUT_ROW_NAMES
 from ..textutil import parse_offset
-from ..zone import index_zone
+from ..zone import index_zone, named_zone
 from .budget import Budget, Interrupted
 from .compiler import (
     CompileContext,
@@ -179,9 +179,10 @@ class SearchIndex:
     def tz(self, override: str | None) -> dt.tzinfo:
         if override:
             offset = parse_offset(override)
-            if offset is None:
-                raise QueryError("options.tz는 +09:00 같은 UTC 오프셋이어야 합니다")
-            return dt.timezone(offset)
+            zone = dt.timezone(offset) if offset is not None else named_zone(override)
+            if zone is None:
+                raise QueryError("options.tz는 +09:00 같은 UTC 오프셋이나 Asia/Seoul 같은 시간대 이름이어야 합니다")
+            return zone
         return index_zone(self.meta)
 
     def reference_ms(self, override: str | None, tz: dt.tzinfo) -> int | None:

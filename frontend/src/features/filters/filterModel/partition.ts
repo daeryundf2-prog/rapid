@@ -31,6 +31,7 @@ import {
   type RecordFieldFilters,
 } from "../../../contracts/collection";
 import { storedText } from "../../../state/evidenceView";
+import { zoneName } from "../../../utils/time";
 import type { Grade } from "../../flags/catalog";
 import { FAMILY_FILTER_COLUMN } from "../../views/artifactFamilyRows";
 import {
@@ -346,6 +347,7 @@ export function applyFiltersToQuery(
     const range = orderedRange(filters.from, filters.to);
     next.timeRange = { from: range.from, to: range.to };
   }
+  if (next.search) next.search = { ...next.search, tz: zoneName(tz) };
   if (filters.statuses.length) next.reviewStatus = filters.statuses;
   if (filters.tags.length) next.tags = filters.tags;
   if (plan.server.artifactTypes) next.artifactTypes = plan.server.artifactTypes;

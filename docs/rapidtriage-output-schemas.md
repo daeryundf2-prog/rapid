@@ -887,6 +887,7 @@ What a collector could not read, or read only in part, is stated in the output. 
 - `triage-flags` summary `incident_window.zone_undetermined_times`: times of unknown zone that some UTC offsets put inside the incident window; no flag rests on them. The run tree gives the number as `flags.zone_undetermined_times`.
 - A parse gap increments `coverage.sources[kind].unread` and sets `coverage.complete` to false even if the scan reached the final ordinal. Subsequent records retain their original ordinals.
 - Case bookmarks: `snapshot.time_zone` is what the source row says about the zone of a time without an offset (`UTC`, `local-unknown`); it is absent when the row says nothing.
+- `POST /search/query` and `/search/count`: `options.tz` (`+09:00` or an IANA name such as `Asia/Seoul`) is the zone in which dates and hours without an offset are read; without it that is the zone of the evidence, else UTC. `from`/`to` of the row lists read a date in `tz`, else as a UTC day. The console sends its display zone.
 - `timeline-export --end` covers the unit it is written to: a date the whole UTC day, `HH:MM` the whole minute.
 - `timeline-export` summary: `matched_event_count`, `omitted_by_limit_count`, `unreadable_event_count`, `zone_undetermined_event_count`. A time bound that cannot be read, or a negative limit, is an error.
 - Case DB time analysis: assumption `wall-clock-zone-undetermined-not-converted` (`normalized_utc` is empty) or `timestamp-offset-applied`; `summary.warning_count` counts all clock warnings, `exported_warning_count` the listed ones.

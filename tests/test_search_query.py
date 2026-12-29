@@ -494,7 +494,14 @@ class QueryEngineTests(unittest.TestCase):
         # In UTC the 00:00 KST logon is 15:00 (not after hours) and two early-morning UTC times are.
         self.assertEqual(self.total("afterhours:true", options=SearchOptions(tz="+00:00")), 2)  # 00:10Z, 01:00Z
         with self.assertRaises(QueryError):
-            self.run_q("x", options=SearchOptions(tz="Asia/Seoul"))
+            self.run_q("x", options=SearchOptions(tz="Mars/Olympus"))
+        for day in ("2025-05-28", "2025-05-29"):
+            # A date is the day of the zone the caller shows, by name or by offset, not a UTC day.
+            named, offset, utc = (self.total(f"time:{day}", options=SearchOptions(tz=tz)) for tz in ("Asia/Seoul", "+09:00", "UTC"))
+            self.assertEqual(named, offset)
+            bounds = f"time:[{dt.date.fromisoformat(day) - dt.timedelta(days=1)}T15:00Z .. {day}T14:59Z]"
+            self.assertEqual(named, self.total(bounds, options=SearchOptions(tz="UTC")))
+            self.assertEqual(utc, self.total(f"time:[{day}T00:00Z .. {day}T23:59Z]"))
 
     def test_around_validates_locators(self) -> None:
         for q in ("around:(artifacts:eventlog/artifacts/../x, 5m)", "around:(/etc/passwd, 5m)", "around:(artifacts:eventlog/artifacts/999, 5m)", "around:(/artifacts/0, 5m)"):

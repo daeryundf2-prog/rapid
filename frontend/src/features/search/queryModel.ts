@@ -185,6 +185,13 @@ function usesGrammar(query: string): boolean {
   );
 }
 
+const CLOCK_FIELD = /(?:^|[\s(,+-])(?:time|around|afterhours):/i;
+
+/** Whether the answer depends on the zone in which dates and hours are read. */
+export function readsClock(query: string): boolean {
+  return CLOCK_FIELD.test(query.replace(/"[^"]*"/g, '""'));
+}
+
 export function scanLimitation(spec: RoutedSpec): string | null {
   const all = spec.combine === "all" && spec.keywords.length > 1;
   const hides = Boolean(spec.hideHashLists?.length);
@@ -202,7 +209,12 @@ const INDEX_COLLECTIONS: Readonly<Record<string, string>> = {
 
 /** Where a search runs: the run's index, or the bounded scan when an option only the scan has is on. */
 export type SearchPlan =
-  | { readonly kind: "index"; readonly q: string; readonly hideHashLists?: readonly string[] }
+  | {
+      readonly kind: "index";
+      readonly q: string;
+      readonly hideHashLists?: readonly string[];
+      readonly tz?: string;
+    }
   | { readonly kind: "scan"; readonly reason: string };
 
 export function searchPlan(spec: RoutedSpec, extensions: readonly string[] = []): SearchPlan {
@@ -238,5 +250,6 @@ export function searchPlan(spec: RoutedSpec, extensions: readonly string[] = [])
     kind: "index",
     q: scope.length ? `(${q}) AND ${scope.join(" AND ")}` : q,
     ...(spec.hideHashLists?.length ? { hideHashLists: spec.hideHashLists } : {}),
+    ...(spec.tz && readsClock(q) ? { tz: spec.tz } : {}),
   };
 }

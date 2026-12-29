@@ -75,6 +75,7 @@ export function FilterPopoverBody({ tagListId }: { tagListId: string }) {
             caption="종료"
             data-testid="filter-popover-body.input.patch-2"
             label="종료 시각"
+            end
             value={end}
             timezone={timezone}
             min={filters.from}

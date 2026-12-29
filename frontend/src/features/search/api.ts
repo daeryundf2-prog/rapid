@@ -87,8 +87,12 @@ export async function buildSearchIndex(runId: string): Promise<AnalysisState | n
 }
 
 /** WHY: the search body's schema (SearchOptionsBody) takes the hidden lists as `options.hide_hashsets`. */
-function hideOptions(hideHashLists: readonly string[] | undefined) {
-  return hideHashLists?.length ? { options: { hide_hashsets: hideHashLists } } : {};
+function searchOptions(hideHashLists: readonly string[] | undefined, tz: string | undefined) {
+  const options = {
+    ...(hideHashLists?.length ? { hide_hashsets: hideHashLists } : {}),
+    ...(tz ? { tz } : {}),
+  };
+  return Object.keys(options).length ? { options } : {};
 }
 
 function indexBuild(payload: unknown): string | undefined {
@@ -125,6 +129,7 @@ export async function querySearchIndex(
     readonly limit: number;
     readonly cursor?: string;
     readonly hideHashLists?: readonly string[];
+    readonly tz?: string;
   },
   signal?: AbortSignal,
 ): Promise<SearchIndexPage> {
@@ -132,7 +137,7 @@ export async function querySearchIndex(
     `/api/runs/${enc(runId)}/search/query`,
     {
       q: request.q,
-      ...hideOptions(request.hideHashLists),
+      ...searchOptions(request.hideHashLists, request.tz),
       aggregates: false,
       page: { limit: request.limit, ...(request.cursor ? { cursor: request.cursor } : {}) },
     },
@@ -175,11 +180,12 @@ export async function countSearch(
   runId: string,
   q: string,
   hideHashLists: readonly string[],
+  tz?: string,
   signal?: AbortSignal,
 ): Promise<SearchCount> {
   const raw = await queryApi<unknown>(
     `/api/runs/${enc(runId)}/search/count`,
-    { terms: [{ q }], ...hideOptions(hideHashLists) },
+    { terms: [{ q }], ...searchOptions(hideHashLists, tz) },
     signal,
   );
   const items = isRecord(raw) && Array.isArray(raw.items) ? raw.items : [];

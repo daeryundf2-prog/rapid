@@ -12,8 +12,10 @@
 
 import { create } from "zustand";
 import type { Route } from "../../router";
+import { displayTimezone } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
 import { emit, type FilterKind, filterApplied } from "../../telemetry/telemetry";
+import { dateOnlyOf, dayBounds } from "../../utils/time";
 import {
   EMPTY_FILTERS,
   type FilterState,
@@ -141,6 +143,17 @@ export function setTimeRange(from: string | undefined, to: string | undefined): 
 
 let lastRoute: Route | null = null;
 useAppStore.subscribe((state) => {
+  const { from, to } = state.route;
+  if (dateOnlyOf(from) || dateOnlyOf(to)) {
+    const tz = displayTimezone(state);
+    const first = tz && dayBounds(from, tz);
+    const last = tz && dayBounds(to, tz);
+    if (first || last) {
+      // WHY: evidence: the examiner's date is the day of the zone on the screen; as instants it keeps that meaning in every list and export.
+      state.patchRoute({ from: first ? first.from : from, to: last ? last.to : to }, { replace: true });
+      return;
+    }
+  }
   if (state.route === lastRoute) return;
   lastRoute = state.route;
   const next = filtersFromRoute(state.route);

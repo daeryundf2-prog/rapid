@@ -8,6 +8,7 @@ import type { RunTree, TreeNode } from "../../api/runs";
 import type { CollectionId, GridRow } from "../../contracts/collection";
 import {
   formatTimestamp,
+  nextDayStartMs,
   startOfDayMs,
   type TimezoneChoice,
   tzOffsetMinutes,
@@ -67,11 +68,6 @@ export interface TimeBucket {
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
 
-/** Start of the next local date after a day boundary, accounting for the clock change. */
-export function nextDayStartMs(at: number, tz: TimezoneChoice): number {
-  const next = startOfDayMs(at + 26 * HOUR, tz);
-  return next > at ? next : startOfDayMs(at + 48 * HOUR, tz);
-}
 /** Hour bars up to three days of span, day bars up to ~13 months; wider spans keep the server buckets. */
 export const HOUR_SPAN_LIMIT = 3 * DAY;
 export const DAY_SPAN_LIMIT = 400 * DAY;

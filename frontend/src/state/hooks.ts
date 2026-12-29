@@ -79,6 +79,12 @@ export function runEvidenceTimezone(run: unknown): string | null {
   return typeof zone === "string" && zone && isValidTimezone(zone) ? zone : null;
 }
 
+/** The display timezone outside React; null while the run that names the evidence zone is not loaded. */
+export function displayTimezone(state: AppState): string | null {
+  const run = currentRun(state);
+  return state.route.tz ?? state.timezone ?? runEvidenceTimezone(run) ?? (run ? "local" : null);
+}
+
 /** Global display timezone for every time column / viewer field (X4). */
 export function useTimezone(): TimezoneApi {
   const choice = useAppStore((s) => s.route.tz ?? s.timezone);

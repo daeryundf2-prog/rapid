@@ -14,7 +14,7 @@ class _Body(BaseModel):
 
 
 class SearchOptionsBody(_Body):
-    tz: str | None = Field(default=None, max_length=16)
+    tz: str | None = Field(default=None, max_length=64)
     reference_ts: str | None = Field(default=None, max_length=64)
     case_sensitive: bool = False
     whole_word: bool = False

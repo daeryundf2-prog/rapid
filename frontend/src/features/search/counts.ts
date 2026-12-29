@@ -8,8 +8,10 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import type { RawPage } from "../../api/collections";
 import type { CollectionQuery } from "../../contracts/collection";
+import { useTimezone } from "../../state/hooks";
+import { zoneName } from "../../utils/time";
 import { countSearch, getSearchIndexStatus, type SearchCount, type SearchIndexStatus } from "./api";
-import { searchPlan } from "./queryModel";
+import { readsClock, searchPlan } from "./queryModel";
 
 /** Counts running at once: the server gives a run four query slots and the grid's pages need theirs. */
 const MAX_COUNTS = 2;
@@ -58,11 +60,16 @@ function useCountableRun(runId: string | null): string | null {
   return answers ? runId : null;
 }
 
-function countQuery(runId: string | null, q: string | null, hideHashLists: readonly string[]) {
+function countQuery(
+  runId: string | null,
+  q: string | null,
+  hideHashLists: readonly string[],
+  tz: string | undefined,
+) {
   return {
-    queryKey: [SEARCH_COUNT_KEY, runId, q ?? "", hideHashLists] as const,
+    queryKey: [SEARCH_COUNT_KEY, runId, q ?? "", hideHashLists, tz ?? ""] as const,
     queryFn: ({ signal }: { signal: AbortSignal }) =>
-      limited(() => countSearch(runId ?? "", q ?? "", hideHashLists, signal)),
+      limited(() => countSearch(runId ?? "", q ?? "", hideHashLists, tz, signal)),
     enabled: runId !== null && q !== null && q !== "",
     staleTime: 60_000,
     // A run without an index answers 404; asking again changes nothing.
@@ -83,8 +90,11 @@ export function useSearchCounts(
   hideHashLists: readonly string[],
 ): SearchCountState[] {
   const countable = useCountableRun(runId);
+  const { timezone } = useTimezone();
   return useQueries({
-    queries: queries.map((q) => countQuery(countable, q, hideHashLists)),
+    queries: queries.map((q) =>
+      countQuery(countable, q, hideHashLists, readsClock(q) ? zoneName(timezone) : undefined),
+    ),
     combine: (results) => results.map((r) => ({ result: r.data, counting: r.isFetching })),
   });
 }
@@ -100,8 +110,8 @@ export function useSearchTotal(
   const countable = useCountableRun(plan?.kind === "index" ? runId : null);
   const counted = useQuery(
     plan?.kind === "index"
-      ? countQuery(countable, plan.q, plan.hideHashLists ?? NOTHING_HIDDEN)
-      : countQuery(null, null, NOTHING_HIDDEN),
+      ? countQuery(countable, plan.q, plan.hideHashLists ?? NOTHING_HIDDEN, plan.tz)
+      : countQuery(null, null, NOTHING_HIDDEN, undefined),
   );
   const requested = useRef<RawPage | undefined>(undefined);
   const current =

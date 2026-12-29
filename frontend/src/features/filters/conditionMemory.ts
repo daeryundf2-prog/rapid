@@ -5,6 +5,7 @@
  */
 
 import { hasRecordFields, RECORD_FIELD_KEYS, type RecordFieldFilters } from "../../contracts/collection";
+import { dateOnlyOf } from "../../utils/time";
 import { normalizeContent, normalizeHours, normalizeWeekdays, parseGeo } from "./conditionValues";
 import { EMPTY_FILTERS, type FilterState, filtersEqual } from "./filterModel";
 
@@ -67,6 +68,13 @@ function stringList<T extends string = string>(value: unknown): T[] {
 
 const STATUSES: ReadonlySet<string> = new Set(["relevant", "needs-review", "excluded", "include-in-report"]);
 
+/** WHY: evidence: earlier versions searched a stored date as a UTC day, so it stays that day; a new range is stored as instants. */
+function storedRange(from: string | undefined, to: string | undefined): TimeRange {
+  const first = dateOnlyOf(from) ? `${from}T00:00Z` : from;
+  const last = dateOnlyOf(to) ? `${to}T23:59Z` : to;
+  return { ...(first ? { from: first } : {}), ...(last ? { to: last } : {}) };
+}
+
 /**
  * A stored condition set rebuilt field by field on top of EMPTY_FILTERS: a hand-edited or older
  * entry can never hand the panel a non-array (`.includes` on undefined) or an unknown status.
@@ -98,8 +106,7 @@ export function normalizeFilters(raw: unknown): FilterState {
   const family = stringList(src.family).slice(0, 512);
   return {
     ...EMPTY_FILTERS,
-    ...(text(src.from) ? { from: text(src.from) } : {}),
-    ...(text(src.to) ? { to: text(src.to) } : {}),
+    ...storedRange(text(src.from), text(src.to)),
     statuses: stringList<FilterState["statuses"][number]>(src.statuses).filter((s) => STATUSES.has(s)),
     types: stringList(src.types),
     tags: stringList(src.tags),
@@ -157,7 +164,9 @@ function savedList(value: unknown): SavedCondition[] {
 }
 
 export function recentRanges(): TimeRange[] {
-  return (read(RECENT_RANGES_KEY, isRangeList) ?? []).slice(0, RECENT_RANGES_MAX);
+  return (read(RECENT_RANGES_KEY, isRangeList) ?? [])
+    .slice(0, RECENT_RANGES_MAX)
+    .map((range) => storedRange(range.from, range.to));
 }
 
 /** Remember an applied range (most recent first, no duplicates, at most three). */
