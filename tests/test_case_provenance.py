@@ -165,6 +165,17 @@ def test_mark_without_verdict_history(tmp_path):
     assert item.reviewer == "role-a" and item.reviewed_at == marks[0]["updated_at"]
 
 
+def test_day_outside_the_clock_range_still_warns(tmp_path):
+    rows = [{"artifact_type": "linux-user-profile", "details": {"password_last_changed_on": day}} for day in ("2025-03-04", "2025-03-05")]
+    path = save(tmp_path / "rows", {"command": "artifacts", "artifacts": rows})
+    db, _ = imported(tmp_path, timeline=run_timeline(root=tmp_path, artifacts_inputs=[path]))
+    with db.connect() as conn:
+        conn.execute("UPDATE event SET timestamp = '1970-01-02' WHERE timestamp = '2025-03-04'")
+        clock = build_clock_skew_analysis(conn, "A")
+    assert [warning["type"] for warning in clock["warnings"]] == ["timestamp-before-1980"]
+    assert not clock["summary"]["earliest_timestamp"]
+
+
 def test_date_is_not_a_clock_sample(tmp_path):
     rows = [
         {
