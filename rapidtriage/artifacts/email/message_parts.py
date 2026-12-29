@@ -71,8 +71,8 @@ def message_body_summary(message: EmailMessage) -> tuple[str, str, bool]:
         if isinstance(text, str):
             parts.append(strip_html(text) if part.get_content_type() == "text/html" else text)
     body = "\n".join(item.strip() for item in parts if item.strip())
-    preview = " ".join(body.split())[:4000]
-    return preview, sha256_text(body) if body else "", len(body) > len(preview)
+    normalized = " ".join(body.split())
+    return normalized[:4000], sha256_text(body) if body else "", len(normalized) > 4000
 
 
 def unknown_body_charsets(message: EmailMessage) -> dict[str, list[str]]:

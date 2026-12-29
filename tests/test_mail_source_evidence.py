@@ -100,3 +100,8 @@ class MailSourceTests(unittest.TestCase):
         from tests.pst_builder import BINARY, compress_rtf
 
         self.assertEqual(self.pst({(0x1009, BINARY): compress_rtf(rb'{\rtf1\ansi\uc1 A\u123\{BC}')})["body_preview"], "A{BC")
+
+    def test_whitespace(self):
+        for body in ("a\r\nb", "a  b", "a b", "x" * 4001):
+            (self.root / "item.eml").write_text("Subject: x\n\n" + body)
+            self.assertEqual(self.messages()[0]["body_truncated"], len(" ".join(body.split())) > 4000)

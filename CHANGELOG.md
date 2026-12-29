@@ -3629,6 +3629,7 @@
 - Parse stored mailbox syntax before quoting display names.
 - Keep quoted angle brackets inside HTML attributes when extracting stored mail text.
 - Consume escaped RTF fallback characters without dropping subsequent text.
+- Report mail preview truncation only when normalized text exceeds the limit.
 
 ### Added
 
