@@ -34,6 +34,18 @@ def test_unescaped_quotes_inside_a_text_do_not_end_the_import(tmp_path: Path, ce
     assert source["coverage_status"] == "vendor-export-import"
 
 
+@pytest.mark.parametrize("name,kind,text", [
+    ("files.json", "mobile-file", '[{"path": null, "sha256": "aa", "size": 1}, {"path": "", "sha256": "bb", "size": 2}]'),
+    ("export.csv", "mobile-media", "Media Path,Phone,Size\n,010-1234-5678,1\n/a.jpg,010-1234-5678,1\n"),
+    ("export.csv", "mobile-location", "Latitude,Longitude,Email\n,,a@b.invalid\n37,127,a@b.invalid\n"),
+    ("export.json", "mobile-media", '[{"mimetype": null, "width": 10}, {"mime": "", "height": 3}]'),
+])
+def test_rows_with_an_empty_path_or_type_stay_in_the_import(tmp_path: Path, name: str, kind: str, text: str) -> None:
+    path = tmp_path / name
+    path.write_text(text, encoding="utf-8")
+    assert [record.artifact_type for record in collect_mobile_export(path)][:2] == [kind, kind]
+
+
 def test_repeated_columns_of_another_table_are_no_read_error(tmp_path: Path) -> None:
     path = tmp_path / "settings.csv"
     path.write_text("Key,Value,Value\na,1,2\n", encoding="utf-8")

@@ -108,22 +108,25 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
         contact = any(is_phone_number(optional_text(row[key]).strip()) for key in keys.intersection(CONTACT_PHONES)) or any(
             is_email_address(optional_text(row[key]).strip()) for key in keys.intersection(CONTACT_EMAILS)
         )
-    # WHY: a blank auxiliary column is no evidence against a contact. Other exports can still identify a partial record by schema.
-    competing = contact or keys.intersection(CONTACT_IDENTIFIERS)
-    populated = {key for key in filled if optional_text(row[key]).strip()} if competing else filled
+    # WHY: a blank auxiliary column is no evidence against a person with a name and an address. A phone or mail column alone
+    # can be the account of a media, location or browser export, whose partial record is known by its columns.
+    populated = {key for key in filled if optional_text(row[key]).strip()}
+    person = contact or (populated.intersection(CONTACT_NAME_KEYS) and populated.intersection(CONTACT_IDENTIFIERS))
+    named = populated if person else filled
+    listed = populated if person else keys
     if keys.intersection(BROWSER_KEYS) and (
-        populated.intersection({"url", "uri", "downloadurl"})
+        named.intersection({"url", "uri", "downloadurl"})
         or _hint_has(words, ("browser", "history", "safari", "chrome", "edge", "firefox"))
     ):
         return "mobile-browser"
     if keys.intersection(LOCATION_KEYS) and (
-        populated.intersection({"latitude", "longitude", "latitudee7", "longitudee7", "lat", "lon", "lng"})
+        named.intersection({"latitude", "longitude", "latitudee7", "longitudee7", "lat", "lon", "lng"})
         or _hint_has(words, ("location", "gps", "geofence", "map"))
     ):
         return "mobile-location"
     if keys.intersection(HEALTH_KEYS) and _hint_has(words, ("health", "fitness", "steps", "workout", "activity", "sleep")):
         return "mobile-health"
-    if populated.intersection({"mediapath", "mediafilename"}) and not filled.intersection({"calltype", "answered", "missed"}):
+    if named.intersection({"mediapath", "mediafilename"}) and not filled.intersection({"calltype", "answered", "missed"}):
         return "mobile-media"
     if keys.intersection(CALL_KEYS):
         return "mobile-call"
@@ -139,14 +142,13 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     if keys.intersection(ACCOUNT_KEYS) and _hint_has(words, ("account", "profile", "user", "owner", "identity")):
         return "mobile-account"
     if keys.intersection(MEDIA_KEYS) and (
-        populated.intersection({"mediapath", "mediafilename", "attachment", "mime", "mimetype"})
+        listed.intersection({"mediapath", "mediafilename", "attachment", "mime", "mimetype"})
         or _hint_has(words, ("media", "photo", "image", "video", "camera", "dcim"))
     ):
         return "mobile-media"
-    if populated.intersection({"filepath", "path", "originalpath", "logicalpath", "filename"}):
+    if listed.intersection({"filepath", "path", "originalpath", "logicalpath", "filename"}):
         return "mobile-file"
     return "mobile-contact" if contact else ""
-
 
 
 def mobile_decimal_location(value: object, *, limit: int = 180, e7: bool = False) -> float | None:
