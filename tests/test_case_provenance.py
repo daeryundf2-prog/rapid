@@ -271,6 +271,7 @@ def test_distinct_downloads(tmp_path):
 
 
 from rapidtriage.core.case_db.review import load_review_target_match
+from tests.test_case_document_identity import _documents
 
 
 def test_document_only_paths(tmp_path):
@@ -287,6 +288,17 @@ def test_document_only_paths(tmp_path):
                 conn, "A", target_type="indexed_document", target_id=str(i)
             )
             assert match["path"] == match["metadata"]["source_path"] == row["path"]
+
+
+@pytest.mark.parametrize(
+    ("word", "term"),
+    [("Großmaß", "GROSSMASS"), ("Weißstraße", "WEISSSTRASSE"), ("Hauptstraße", "sse")],
+)
+def test_folded_substrings(tmp_path, word, term):
+    db = _documents(tmp_path, word)
+    assert db.search_case(case_id="A", sources=["documents"], keywords=[term])[
+        "matches"
+    ]
 
 
 def indicators(root, rows, **options):

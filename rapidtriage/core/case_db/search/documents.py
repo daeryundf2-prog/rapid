@@ -28,12 +28,13 @@ def search_indexed_documents(
     trigram = document_trigram_available(connection)
     table = DOCUMENT_TRIGRAM_TABLE if trigram else "indexed_document_fts"
     # WHY: SQLite trigram indexes cannot match terms shorter than three characters.
-    indexed_terms = [keyword for keyword in keywords if not trigram or len(normalize_nfc(keyword.strip())) >= 3]
-    scan_terms = [keyword for keyword in keywords if keyword not in indexed_terms] if trigram else []
+    forms = {term: index_spellings(term) for term in keywords}
+    indexed_terms = [form for variants in forms.values() for form in variants if not trigram or len(normalize_nfc(form.strip())) >= 3]
+    scan_terms = [term for term, variants in forms.items() if _needs_scan(variants, trigram)]
     results: list[dict[str, object]] = []
     seen: set[str] = set()
     if indexed_terms:
-        for row in _document_rows(connection, case_id, table, build_fts_query([form for term in indexed_terms for form in index_spellings(term)]), limit, row_filter):
+        for row in _document_rows(connection, case_id, table, build_fts_query(indexed_terms), limit, row_filter):
             if row["target_id"] not in seen:
                 seen.add(str(row["target_id"]))
                 results.append(_document_match(connection, row, keywords))
@@ -68,22 +69,30 @@ def index_spellings(term: str) -> list[str]:
     """``term`` as typed, then the other spellings of the same letters: SQLite's tokenizers fold case one character
     at a time, so "strasse" does not find "Straße" by itself."""
     folded = normalize_search_term(term.strip())
+    forms = list(dict.fromkeys([term, folded]))
     expansions = [(fold, letters) for fold, letters in _expanding_letters().items() if fold in folded]
-    forms = [folded] if expansions or len(folded) != len(normalize_nfc(term.strip())) else []
-    for fold, letters in expansions:
-        for form in list(forms):
-            parts = form.split(fold)
-            for letter in letters:
-                forms += [letter.join(parts)] if len(parts) == 2 else [
-                    fold.join([*parts[:cut - 1], letter.join(parts[cut - 1:cut + 1]), *parts[cut + 1:]]) for cut in range(1, len(parts))
-                ]
-        forms = forms[:MAX_INDEX_SPELLINGS]
-    return list(dict.fromkeys([term, *forms]))
+    for form in forms:
+        for fold, letters in expansions:
+            start = form.find(fold)
+            while start >= 0:
+                for letter in letters:
+                    variant = form[:start] + letter + form[start + len(fold):]
+                    if variant not in forms:
+                        forms.append(variant)
+                        if len(forms) == MAX_INDEX_SPELLINGS:
+                            return forms
+                start = form.find(fold, start + 1)
+    return forms
+
+
+def _needs_scan(variants: list[str], trigram: bool) -> bool:
+    return len(variants) >= MAX_INDEX_SPELLINGS or (trigram and any(len(normalize_nfc(form.strip())) < 3 for form in variants))
 
 
 def document_substring_scan_capped(connection: sqlite3.Connection, case_id: str, keywords: list[str]) -> bool:
-    """Whether a 1-2 character keyword is looked up in fewer documents than the case holds."""
-    if not document_trigram_available(connection) or all(len(normalize_nfc(keyword.strip())) >= 3 for keyword in keywords):
+    """Whether the folded substring fallback can reach only part of this case."""
+    trigram = document_trigram_available(connection)
+    if not any(_needs_scan(index_spellings(term), trigram) for term in keywords):
         return False
     row = connection.execute(
         "SELECT 1 FROM indexed_document WHERE case_id = ? LIMIT 1 OFFSET ?", (case_id, DOCUMENT_SUBSTRING_SCAN_BUDGET)
@@ -107,7 +116,7 @@ def _document_substring_matches(
     ).fetchone()[0]
     capped = int(total or 0) > budget
     note = (
-        f"1~2글자 검색어는 문서 본문 부분 문자열 검사(최대 {budget}건)로 찾았습니다"
+        f"짧거나 표기가 많은 검색어는 문서 본문 부분 문자열 검사(최대 {budget}건)로 찾았습니다"
         + (f": 전체 {total}건 중 {budget}건만 검사해 일부 누락될 수 있습니다." if capped else ".")
     )
     matches: list[dict[str, object]] = []
