@@ -3617,6 +3617,7 @@
 - Registry exports use native Run locations and exclude RunOnceEx section metadata from commands.
 - Exported registry strings and expandable strings decode for activity and persistence while retaining their literals.
 - Typed URL timestamps join the matching exported user key and value name without creating extra addresses.
+- Amcache exports share native program identifiers, numbered values and partial hash scope notes.
 
 ### Added
 

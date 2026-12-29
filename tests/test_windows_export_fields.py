@@ -111,6 +111,26 @@ class ExportFieldsTests(unittest.TestCase):
             ([], []),
         )
 
+    def test_program(self):
+        (row,) = self.registry(
+            f'[{AM}\\Programs\\abc]\n"0"="Tool"\n"1"="1.0"\n"2"="Publisher"', True
+        )
+        self.assertEqual(
+            [
+                row.details.get(k)
+                for k in ["program_name", "publisher", "version", "program_id"]
+            ],
+            ["Tool", "Publisher", "1.0", "abc"],
+        )
+
+    def test_hash_scope(self):
+        raw = (31457281).to_bytes(8, "little").hex(",")
+        (row,) = self.registry(
+            f'[{AM}\\InventoryApplicationFile\\file]\n"FileId"="0000{"a" * 40}"\n"Size"=hex(b):{raw}',
+            True,
+        )
+        self.assertIn("31,457,280", row.details.get("sha1_note", ""))
+
     def srum(self, **values):
         (self.root / "srum.json").write_text(
             json.dumps([{"AppId": 7, "BytesSent": 0, **values}])
