@@ -56,3 +56,12 @@ class EvidenceTests(unittest.TestCase):
         result = hwpx(parts)
         self.assertEqual(result.text, "본문")
         self.assertIn("1개(전체 2개)", result.reason)
+
+    def test_spine_precedes_section_number(self):
+        from tests.test_office_binary_text_decoding import SECTION, hwpx
+
+        parts = {f"Contents/section{i}.xml": SECTION % f"<hp:p><hp:t>{text}</hp:t></hp:p>" for i, text in enumerate(["뒤", "앞"])}
+        parts["Contents/content.hpf"] = ('<package><manifest><item id="a" href="section1.xml"/>'
+                                         '<item id="b" href="Contents/section0.xml"/></manifest>'
+                                         '<spine><itemref idref="a"/><itemref idref="b"/></spine></package>')
+        self.assertEqual(hwpx(parts).text.splitlines(), ["앞", "뒤"])

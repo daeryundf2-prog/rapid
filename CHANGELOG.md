@@ -3623,6 +3623,7 @@
 - Word filters and highlights share ASCII letter matching with Unicode word boundaries.
 - Guarded regular expressions widen uncertain windows before citing a later alternative as the first match.
 - Unreadable HWPX section XML counts toward partial coverage and a surviving preview is identified separately.
+- HWPX sections follow the package spine with numeric fallback for unlisted parts.
 
 ### Added
 

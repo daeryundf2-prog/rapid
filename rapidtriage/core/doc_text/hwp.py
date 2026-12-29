@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import posixpath
 import re
 import struct
 import zipfile
@@ -219,6 +220,28 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
         sections = [info for _, info in numbered]
         if len({number for number, _ in numbered}) < len(sections):
             warnings.append("중복 구역 번호: ZIP 항목별로 한 번씩 읽음")
+        if "Contents/content.hpf" in names:
+            try:
+                package = safe_xml_fromstring(read_zip_member(archive, "Contents/content.hpf", max_member_bytes))
+            except collection_index.ChangedDuringCollectionError:
+                raise
+            except (*ZIP_MEMBER_ERRORS, LookupError, ET.ParseError) as exc:
+                warnings.append(f"Contents/content.hpf: {type(exc).__name__}")
+            else:
+                paths = {info.filename for info in sections}
+                items: dict[str, str] = {}
+                for item in package.iterfind(".//{*}manifest/{*}item"):
+                    href = posixpath.normpath(item.get("href", "")).lstrip("/")
+                    items[item.get("id", "")] = href if href in paths else posixpath.normpath("Contents/" + href)
+                order: dict[str, int] = {}
+                for ref in package.iterfind(".//{*}spine/{*}itemref"):
+                    target = items.get(ref.get("idref", ""), "")
+                    if target in paths:
+                        order.setdefault(target, len(order))
+                if order:
+                    sections.sort(key=lambda info: order.get(info.filename, len(order)))
+                if paths - order.keys():
+                    warnings.append("구역 순서 일부 미확인: 목록 밖 구역은 번호순으로 실음")
         texts: list[str] = []
         deletions: list[str] = []
         damaged: list[Exception] = []
