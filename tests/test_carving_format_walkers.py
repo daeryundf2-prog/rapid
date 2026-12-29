@@ -135,6 +135,15 @@ class WavWalkTests(unittest.TestCase):
         cut = data[:4] + struct.pack("<I", 4 + len(chunk)) + data[8:]
         self.assertEqual(formats.walk_wav(cut), "wav-riff-size-before-fmt-end")
 
+    def test_long_padding_before_format_chunk(self):
+        from tests.test_carving_boundaries import carve
+
+        for size in (982, 4096, 65536):
+            plain = fx.wav()
+            chunk = b"JUNK" + struct.pack("<I", size) + bytes(size)
+            data = b"RIFF" + struct.pack("<I", len(plain) + size) + plain[8:12] + chunk + plain[12:]
+            self.assertEqual(carve(data, "wav"), [(0, len(data), "length-field")])
+
     def test_fmt_fields(self) -> None:
         def wav(audio_format: int, channels: int, rate: int, byte_rate: int, align: int, bits: int) -> bytes:
             fmt = struct.pack("<HHIIHH", audio_format, channels, rate, byte_rate, align, bits)

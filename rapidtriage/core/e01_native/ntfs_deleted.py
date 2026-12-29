@@ -15,6 +15,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import BinaryIO, NamedTuple
 
+from ..audit import compute_sha256
 from ..extraction_failures.deleted_listing import (
     CONTENT_EMPTY,
     CONTENT_FREE,
@@ -32,7 +33,7 @@ from ..extraction_failures.deleted_listing import (
 from ..extraction_failures.stage_files import DELETED_SWEEP_DIR, extended_length_path
 from ..filetime import FILETIME_UNIX_OFFSET_TICKS, unix_ns_to_iso
 from ..ntfs_unalloc import NtfsUnallocError
-from ..ntfs_volume import apply_fixups, ntfs_name
+from ..ntfs_volume import apply_fixups, ntfs_name, previous_mft_sequence
 from .media import NativeImageError
 from .ntfs_streams import (
     _DOS_NAMESPACE,
@@ -80,7 +81,7 @@ class _Folder(NamedTuple):
 
 def _was_freed_from(sequence: int, reference: int) -> bool:
     """Whether a freed record with ``sequence`` is the one ``reference`` named; 0 is never a sequence number."""
-    return sequence in (reference, reference + 1 if reference < 0xFFFF else 1)
+    return reference in (sequence, previous_mft_sequence(sequence))
 
 
 def _reference(raw: bytes, offset: int) -> tuple[int, int]:
@@ -316,9 +317,12 @@ class DeletedFiles:
             "start_reused": start_reused,
         }
 
-    def rows(self) -> Iterator[dict[str, object]]:
+    def rows(
+        self, indexed_deleted: dict[int, list[str]] | None = None,
+        renamed: dict[tuple[int, str], str] | None = None,
+    ) -> Iterator[dict[str, object]]:
         """A row per deleted file, then one more for each that a stale folder index still leads to."""
-        indexed: dict[tuple[int, str], dict[str, object]] = {}
+        indexed: dict[tuple[int, str], list[dict[str, object]]] = {}
         for number, raw in self._records():
             if raw[0x16] & (_IN_USE | _DIRECTORY):
                 self._on_existing(number, raw)
@@ -346,11 +350,36 @@ class DeletedFiles:
             }
             self._count(row)
             yield row
-            if names and state == PATH_COMPLETE and (listed := self._listed_as_existing(path, content, attributes)):
-                indexed[(names[0].parent, names[0].text.casefold())] = {**row, "output_path": listed, "still_indexed": True}
+            if indexed_deleted is not None:
+                for output in indexed_deleted.get(number, ()):
+                    yield {**row, "output_path": output, "still_indexed": True}
+            elif renamed and (output := renamed.get((number, path))):
+                yield {**row, "output_path": output, "still_indexed": True}
+            elif names and state == PATH_COMPLETE and (listed := self._listed_as_existing(path, content, attributes)):
+                indexed.setdefault((names[0].parent, names[0].text.casefold()), []).append({**row, "output_path": listed, "still_indexed": True})
         if indexed:
             existing = self._existing_names(set(indexed))
-            yield from (row for key, row in indexed.items() if key not in existing)
+            for key, candidates in indexed.items():
+                if key in existing:
+                    continue
+                matching = [item for item in candidates if self._same_copy(item)] if len(candidates) > 1 else candidates
+                if len(matching) == 1:
+                    yield matching[0]
+                else:
+                    self.counts["ambiguous-index"] += 1
+                    records = [item["record"] for item in matching or candidates]
+                    yield {"output_path": candidates[0]["output_path"], "ambiguous_index": True, "records": records}
+
+    def _same_copy(self, row: dict[str, object]) -> bool:
+        number = row["record"]
+        leaf = self._written.get(number) if isinstance(number, int) else None
+        if not leaf:
+            return False
+        try:
+            copy = self._extract_dir / str(row["output_path"])
+            return compute_sha256(copy) == compute_sha256(self._extract_dir / DELETED_SWEEP_DIR / leaf)
+        except OSError:
+            return False
 
     def _count(self, row: dict[str, object]) -> None:
         self.counts["listed"] += 1
@@ -395,6 +424,8 @@ def deleted_file_notes(facts: dict[str, object]) -> list[str]:
         return int(counts.get(key, 0))
 
     text = f"MFT에 기록이 남은 삭제 파일은 {number('listed'):,}개이고 이 가운데 {number('recovered'):,}개를 추출했습니다."
+    if number("ambiguous-index"):
+        text += f" 폴더에 남은 사본 {number('ambiguous-index'):,}개는 삭제 기록을 특정할 수 없습니다."
     reused, partly = number(f"content-{CONTENT_REUSED}"), number(f"content-{CONTENT_PARTLY_REUSED}")
     if reused or partly:
         text += (

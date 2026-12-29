@@ -45,10 +45,13 @@ CONTENT_UNKNOWN = "unknown"
 
 @dataclass(frozen=True)
 class DeletedListing:
-    """``rows``: the log line of each deleted file by ``normalize_relative_key`` of its path below the root."""
+    """``rows``: the log line of each deleted file by ``normalize_relative_key`` of its path below the root.
+
+    ``ambiguous``: likewise the record numbers of the deleted files one of which the copy at a path is."""
 
     source: str = ""
     rows: Mapping[str, str] = field(default_factory=dict)
+    ambiguous: Mapping[str, tuple[int, ...]] = field(default_factory=dict)
 
     @property
     def covers_volume(self) -> bool:
@@ -96,8 +99,16 @@ def load_deleted_listing(root: Path) -> DeletedListing:
         if header.get("log") != DELETED_FILE_LOG_VERSION:
             return DeletedListing()
         # WHY: a parsed row takes about three times the memory of its JSONL line, and a volume can hold a million.
-        rows = {normalize_relative_key(json.loads(line)["output_path"]): line for line in lines}
-    return DeletedListing(str(header["source"]), rows)
+        rows = {}
+        ambiguous = {}
+        for line in lines:
+            row = json.loads(line)
+            key = normalize_relative_key(row["output_path"])
+            if row.get("ambiguous_index"):
+                ambiguous[key] = tuple(row["records"])
+            else:
+                rows[key] = line
+    return DeletedListing(str(header["source"]), rows, ambiguous)
 
 
 def scan_deleted_folder(root: Path) -> Iterator[tuple[int, str]]:

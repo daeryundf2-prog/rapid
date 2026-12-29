@@ -461,11 +461,15 @@ def _read_audit(check: _Verification, name: str, prefix: str, payload: Mapping[s
     provenance = mapping(payload.get("provenance"))
     is_run = payload.get("command") == "run"
     output_dir = str(mapping(provenance.get("options")).get("output_dir") or "") if is_run else ""
+    assigned: dict[str, str] = {}
     for item in rows(mapping(payload["integrity"]).get("generated_outputs")):
         recorded = str(item.get("path") or "")
         found = _inside(recorded, output_dir) if is_run else _tail_beside(check.files, prefix, recorded)
         if found is None:
             check.add(recorded, "unverified", f"{name}에 기록됐지만 전달물의 어느 파일인지 정할 수 없음(산출물 폴더 밖 경로)")
+            continue
+        if assigned.setdefault(found, recorded) != recorded:
+            check.add(recorded, "unverified", f"{name}의 서로 다른 기록 경로가 같은 사본에 대응합니다: {found}")
             continue
         check.expect(
             prefix + found, {"sha256": item.get("sha256")}, item.get("size"),

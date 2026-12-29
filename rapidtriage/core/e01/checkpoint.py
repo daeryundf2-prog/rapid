@@ -8,10 +8,7 @@ from pathlib import Path
 
 from ..extraction_failures import E01_EXTRACT_DIR_NAME, E01_LEGACY_EXTRACT_DIR_NAMES
 from .contract import E01_STAGE_CHECKPOINT_VERSION, TSK_RECOVER_SCOPE_FLAGS
-from .recovered_root import (
-    build_recovered_root_manifest,
-    recovered_inventory_fingerprint,
-)
+from .recovered_root import recovered_tree_matches
 
 NATIVE_PARTITION_TOOL = "native-mbr-gpt"
 # WHY: which tool wrote the evidence copies of a folder, as its stage record states it.
@@ -138,15 +135,7 @@ def e01_checkpoint_resume_ready(
     tool_inputs = checkpoint.get("tool_inputs")
     if not isinstance(tool_inputs, Mapping) or not tsk_recover_tool_inputs_match(tool_inputs):
         return False
-    expected_fingerprint = checkpoint.get("recovered_inventory_fingerprint")
-    if not isinstance(expected_fingerprint, Mapping):
-        return False
-    if not extract_dir.is_dir():
-        return False
-    if not any(extract_dir.iterdir()):
-        return False
-    current_fingerprint = recovered_inventory_fingerprint(build_recovered_root_manifest(extract_dir))
-    return current_fingerprint.get("fingerprint_sha256") == expected_fingerprint.get("fingerprint_sha256")
+    return recovered_tree_matches(checkpoint, extract_dir)
 
 
 def build_e01_resume_status(

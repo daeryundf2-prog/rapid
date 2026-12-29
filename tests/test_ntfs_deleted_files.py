@@ -19,6 +19,7 @@ from rapidtriage.core.extraction_failures import (
 )
 from rapidtriage.core.extraction_failures.deleted_listing import deleted_log_path
 from rapidtriage.core.files import run_files_scan
+from rapidtriage.core.files.deleted_rows import deleted_positions
 from rapidtriage.core.filetime import unix_ns_to_iso
 from rapidtriage.core.timeline.file_events import iter_file_events
 from tests import ntfs_volume_gen as gen
@@ -87,6 +88,66 @@ class NativeDeletedFileTests(unittest.TestCase):
     def row(self, key: str) -> dict[str, object]:
         folder = f"_deleted_mft/{self.record[key]}-"
         return next(row for row in self.rows if row["relative_path"].startswith(folder))
+
+    def test_indexed_deleted_versions_keep_the_record_read_even_when_renamed(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        builder = gen.VolumeBuilder(seed=3)
+        folder = builder.makedirs("Users", "u", "Documents")
+        expected = {}
+        for name in ("versions.txt", "shared.txt"):
+            first, second = [builder.add_file(folder, name, data, deleted=True) for data in (b"aaa", b"bbb")]
+            a, b = builder.entries[first], builder.entries[second]
+            a.sequence = b.sequence = 2
+            b.times = (b.times[0], a.times[1], *b.times[2:])
+            builder.stale_index.append((first, gen.Link(folder, name)))
+            expected[name] = first
+        builder.add_file(folder, "shared.txt", b"ccc")
+        source = root / "disk.raw"
+        gen.build_disk_image(source, bulk_files=2, bulk_dirs=2, builder=builder)
+        tree = extract_raw_image_to_directory(source, root / "stage", tool_resolver=no_tools).extract_dir
+        result = run_files_scan(tree, inventory_all_files=True)
+        indexed = {
+            row["recovery"]["mft_ref"] for row in result["inventory"] + result["candidates"]
+            if row["relative_path"].startswith("Users/u/") and row["is_deleted"] and (tree / row["relative_path"]).read_bytes() == b"aaa"
+        }
+        self.assertEqual(indexed, set(expected.values()))
+
+    def test_without_a_walk_reference_only_unique_matching_bytes_identify_a_record(self):
+        from unittest.mock import patch
+
+        from rapidtriage.core.e01_native import extraction
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        builder = gen.VolumeBuilder(seed=3)
+        folder = builder.makedirs("Users", "u", "Documents")
+        expected = {}
+        for name, other in (("different.txt", b"bbb"), ("identical.txt", b"aaa")):
+            first, second = [builder.add_file(folder, name, data, deleted=True) for data in (b"aaa", other)]
+            a, b = builder.entries[first], builder.entries[second]
+            a.sequence = b.sequence = 2
+            b.times = (b.times[0], a.times[1], *b.times[2:])
+            builder.stale_index.append((first, gen.Link(folder, name)))
+            expected[name] = first if other != b"aaa" else None
+        source = root / "disk.raw"
+        gen.build_disk_image(source, bulk_files=2, bulk_dirs=2, builder=builder)
+        write = extraction.write_ntfs_file_logs
+
+        def without_reference(*args, **kwargs):
+            kwargs["indexed_deleted"] = None
+            return write(*args, **kwargs)
+
+        with patch.object(extraction, "write_ntfs_file_logs", without_reference):
+            tree = extract_raw_image_to_directory(source, root / "stage", tool_resolver=no_tools).extract_dir
+        result = run_files_scan(tree, inventory_all_files=True)
+        found = {r["name"]: r for r in result["inventory"] + result["candidates"] if r["relative_path"].startswith("Users/u/")}
+        for name, number in expected.items():
+            self.assertEqual(found[name].get("recovery", {}).get("mft_ref"), number)
+            self.assertIs(found[name]["is_deleted"], True)
+        both = found["identical.txt"]["recovery"]["mft_ref_candidates"]
+        self.assertEqual(len(both), 2)
+        # WHY: evidence: the copy in the folder is one of the two files recovered from the MFT, not a third deleted file.
+        copies = [r for r in result["inventory"] + result["candidates"] if r["name"].endswith("identical.txt")]
+        self.assertEqual({len(copies), len(deleted_positions({"rows": copies})["rows"])}, {3, 2})
 
     def test_every_file_is_listed_as_deleted_or_existing(self) -> None:
         deleted = {row["relative_path"] for row in self.rows if row["is_deleted"] is True}

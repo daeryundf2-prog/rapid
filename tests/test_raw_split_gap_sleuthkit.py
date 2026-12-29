@@ -28,6 +28,14 @@ def _sleuth_kit_runner(commands: list[list[str]]):
 
 
 class SleuthKitSplitGapTests(unittest.TestCase):
+    def test_explicit_duplicate_parts_do_not_restore_offsets_after_a_gap(self) -> None:
+        from rapidtriage.core.image_parts import raw_image_parts
+
+        for numbers in (("001", "01", "003"), ("001", "01", "002", "003")):
+            parts = raw_image_parts([Path(f"disk.{suffix}") for suffix in numbers])
+            self.assertTrue(parts.problem)
+            self.assertEqual(parts.readable, ())
+
     def test_parts_after_a_missing_part_are_left_out_and_named(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
@@ -58,7 +66,7 @@ class SleuthKitSplitGapTests(unittest.TestCase):
         for command in sleuth_kit:
             parts = [Path(argument).name for argument in command if Path(argument).suffix in (".001", ".002", ".004")]
             self.assertEqual(parts, ["disk.001", "disk.002"])
-        self.assertTrue(any("disk.004" in warning and "left out" in warning for warning in result.warnings))
+        self.assertTrue(any("읽지 않은 조각: disk.004" in warning for warning in result.warnings))
 
     def test_a_recovery_recorded_across_the_gap_is_set_aside_not_resumed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

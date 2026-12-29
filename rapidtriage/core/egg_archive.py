@@ -33,6 +33,8 @@ import zlib
 from collections.abc import Callable
 from pathlib import Path
 
+from .filetime import filetime_to_iso_7
+
 EGG_SIGNATURE = 0x41474745  # b"EGGA"
 EGG_FILE = 0x0A8590E3
 EGG_FILENAME = 0x0A8591AC
@@ -59,8 +61,7 @@ MAX_ARCHIVE_DECOMPRESSED_BYTES = 512 * 1024 * 1024
 MAX_HASH_MEMBERS = 200
 MAX_RATIO = 1000
 MAX_NAME_BYTES = 4096
-FILETIME_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
-PARSER_VERSION = "egg-alz-listing-v1"
+PARSER_VERSION = "egg-alz-listing-v2"
 
 
 class ArchiveFormatError(ValueError):
@@ -68,12 +69,8 @@ class ArchiveFormatError(ValueError):
 
 
 def _filetime(value: int) -> str | None:
-    if value <= 0:
-        return None
-    try:
-        return (FILETIME_EPOCH + dt.timedelta(microseconds=value // 10)).isoformat().replace("+00:00", "Z")
-    except OverflowError:
-        return None
+    text = filetime_to_iso_7(value)
+    return text.replace(".0000000Z", "Z") if text else None
 
 
 def _dos_time(value: int) -> str | None:
@@ -237,6 +234,9 @@ def list_egg(path: Path, *, extract: bool = True, check_cancel: Callable[[], Non
                     break
                 entry, hashed = _egg_file(reader, archive, extract=extract, hashed=hashed)
                 entries.append(entry)
+                if entry["extract_note"] == "size-mismatch":
+                    notes.append(f"size-mismatch:{entry['name']}")
+                    status = "egg-partial"
         except ArchiveFormatError as exc:
             status = "egg-partial"
             notes.append(f"corrupt: {exc}"[:200])
@@ -259,6 +259,9 @@ def _egg_file(reader: _Reader, archive: dict[str, object], *, extract: bool, has
         flag, data = _extra(reader)
         if signature == EGG_FILENAME:
             name_encrypted = bool(flag & 0x08)
+            required = (2 if flag & 0x10 else 0) + (4 if flag & 0x20 else 0)
+            if len(data) < required:
+                raise ArchiveFormatError("EGG 파일 이름에 필요한 언어 또는 상위 경로 정보가 잘렸습니다")
             position = 0
             locale = None
             if flag & 0x10:
@@ -280,6 +283,7 @@ def _egg_file(reader: _Reader, archive: dict[str, object], *, extract: bool, has
         elif signature == EGG_ENCRYPT and data:
             encryption = EGG_ENCRYPTION.get(data[0], f"unknown-{data[0]}")
     compressed = 0
+    block_bytes = 0
     crc_ok: bool | None = None
     digest = None
     methods: list[str] = []
@@ -300,6 +304,7 @@ def _egg_file(reader: _Reader, archive: dict[str, object], *, extract: bool, has
         if reader.u32() != EGG_END:
             raise ArchiveFormatError("블록 헤더 끝 표시가 없습니다")
         compressed += block_compressed
+        block_bytes += block_size
         if method not in methods:
             methods.append(method)
         if can_extract and method in ("store", "deflate", "bzip2", "lzma"):
@@ -323,12 +328,19 @@ def _egg_file(reader: _Reader, archive: dict[str, object], *, extract: bool, has
             except (ValueError, OSError, EOFError, zlib.error, lzma.LZMAError) as exc:
                 can_extract, extract_note = False, f"decompress-failed:{exc}"[:120]
                 continue
+            if len(out) != block_size:
+                can_extract, extract_note = False, "size-mismatch"
+                continue
             crc_ok = (zlib.crc32(out) & 0xFFFFFFFF) == block_crc and (crc_ok is not False)
             collected.extend(out)
         else:
             if can_extract and method not in ("store", "deflate", "bzip2", "lzma"):
                 can_extract, extract_note = False, f"list-only-method:{method}"
             reader.skip(block_compressed)
+    if block_bytes != uncompressed and not archive.get("solid") and not archive.get("split"):
+        can_extract, extract_note = False, "size-mismatch"
+    if not can_extract and crc_ok is True:
+        crc_ok = None
     if can_extract and len(collected) == uncompressed and crc_ok is not None:
         digest = hashlib.sha256(bytes(collected)).hexdigest()
         hashed += 1

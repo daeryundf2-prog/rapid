@@ -215,6 +215,7 @@ def write_vss_volume_copy(extract_dir: Path, open_volume: Callable[[], AbstractC
     if found.catalog:
         (folder / CATALOG_COPY_NAME).write_bytes(found.catalog)
     index = {
+        "extract_root": extract_dir.name,
         "catalog_read": bool(found.catalog),
         "catalog_volume_offset": found.catalog_offset,
         "stores": stores,

@@ -49,6 +49,16 @@ def _buffer_matches(buffer: bytes, base: int, signatures: Sequence[CarvingSignat
     """
     matches: list[tuple[int, int, int]] = []
     for index, signature in enumerate(signatures):
+        if not isinstance(signature.start, bytes):
+            # WHY: a search with a case-blind pattern takes 30 times as long, over every byte of the evidence.
+            lowered = buffer.lower()
+            for literal in signature.literals:
+                pos = lowered.find(literal)
+                while pos >= 0:
+                    if signature.start.match(buffer, pos) and base + pos >= signature.anchor:
+                        matches.append((base + pos - signature.anchor, int(signature.fallback), index))
+                    pos = lowered.find(literal, pos + 1)
+            continue
         start_at = 0
         while True:
             pos = buffer.find(signature.start, start_at)
@@ -316,6 +326,7 @@ def carve_candidate(
     if signature.end is None:
         return data[offset:max_end], max_end, STATUS_BOUNDED_HEADER, "header-only-bounded"
 
+    assert isinstance(signature.start, bytes)
     end_at = data.find(signature.end, offset + len(signature.start), max_end)
     if end_at < 0:
         return data[offset:max_end], max_end, STATUS_BOUNDED_NO_FOOTER, "signature-footer"

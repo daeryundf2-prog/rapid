@@ -35,6 +35,16 @@ class SplitEwfHashScopeTests(unittest.TestCase):
         slots = {slot["id"]: slot["status"] for slot in plan["evidence_slots"]}
         self.assertEqual(slots["full-source-hash"], "pending-e01-hash-run")
 
+    def test_a_next_descriptor_requires_another_segment(self):
+        from tests.ewf_writer import ewf_segments
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "case.E01"
+            path.write_bytes(ewf_segments(b"A" * 65536, chunks_per_segment=1)[0])
+            facts = build_e01_intake_profile(path)["hash_feasibility"]
+            self.assertEqual(facts["preflight_hash_status"], "computed-selected-segment-only")
+            self.assertFalse(facts["full_hash_feasible_in_preflight"])
+
     def test_single_segment_image_keeps_the_computed_hash(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             only = Path(tmp_dir) / "case.E01"

@@ -49,6 +49,8 @@ from ..e01.gap_stage import (
 )
 from ..e01.native_extraction import native_start_sector
 from ..e01.partitions import selected_partition_bytes
+from ..e01.recovered_root import recovered_tree_matches
+from ..e01.segments import image_part_signatures
 from ..e01.stage_folder import (
     claim_extraction_folder,
     earlier_output,
@@ -241,14 +243,7 @@ class DiskImageExtractionResult:
 
 
 def raw_image_source_signature(image_paths: Sequence[Path], source_state: str = "") -> dict[str, object]:
-    """Path, size and time of the image files, and the state of the evidence (:mod:`..evidence_state`) when a run names it."""
-    parts: list[dict[str, object]] = [
-        {
-            "path": str(path), "size": path.stat().st_size, "mtime_ns": path.stat().st_mtime_ns,
-            **({"evidence_state": source_state} if source_state else {}),
-        }
-        for path in image_paths
-    ]
+    parts = image_part_signatures(image_paths, source_state)
     checked = raw_image_parts(image_paths)
     if checked.problem or checked.doubt:
         # WHY: versions without this mark joined what was left of an incomplete set of evidence parts; their copies are not reused.
@@ -282,6 +277,7 @@ def claim_raw_extraction_folder(
     former_path: Path | None = None,
     image_paths: Sequence[Path] = (),
     source_state: str = "",
+    signature: Mapping[str, object] | None = None,
 ) -> list[str]:
     """:func:`claim_extraction_folder` for the image that ``signed_paths`` identify.
 
@@ -297,7 +293,7 @@ def claim_raw_extraction_folder(
             stage,
             stage / "filesystem",
             checkpoint,
-            raw_image_source_signature(signed_paths, source_state),
+            signature or raw_image_source_signature(signed_paths, source_state),
             other_partition=partition_start_sector is not None and partition_start_sector != (recorded or 0),
             former_path=former_path,
             stale_reason=stale_reason,
@@ -321,15 +317,7 @@ def raw_image_checkpoint_resume_ready(
     tool_inputs = checkpoint.get("tool_inputs")
     if not isinstance(tool_inputs, Mapping) or not tsk_recover_tool_inputs_match(tool_inputs):
         return False
-    expected_fingerprint = checkpoint.get("recovered_inventory_fingerprint")
-    if not isinstance(expected_fingerprint, Mapping):
-        return False
-    if not extract_dir.is_dir():
-        return False
-    if not any(extract_dir.iterdir()):
-        return False
-    current_fingerprint = recovered_inventory_fingerprint(build_recovered_root_manifest(extract_dir))
-    return current_fingerprint.get("fingerprint_sha256") == expected_fingerprint.get("fingerprint_sha256")
+    return recovered_tree_matches(checkpoint, extract_dir)
 
 
 def _command_failure_detail(result: subprocess.CompletedProcess[str]) -> str:
@@ -434,7 +422,10 @@ def extract_raw_image_to_directory(
     split_part_warnings = tuple(split_set_profile["warnings"])
     stage = stage_dir.expanduser().resolve()
     signed = tuple(signed_paths or image_paths)
-    set_aside = claim_raw_extraction_folder(stage, signed, partition_start_sector=partition_start_sector, source_state=source_state, image_paths=image_paths)
+    source_signature = raw_image_source_signature(signed, source_state)
+    set_aside = claim_raw_extraction_folder(
+        stage, signed, partition_start_sector=partition_start_sector, signature=source_signature, image_paths=image_paths
+    )
     if set_aside:
         result = extract_raw_image_to_directory(
             image_path, stage_dir, runner=runner, stream_runner=stream_runner, tool_resolver=tool_resolver,
@@ -447,7 +438,6 @@ def extract_raw_image_to_directory(
     extract_dir.mkdir(parents=True, exist_ok=True)
 
     checkpoint_path = stage / RAW_IMAGE_STAGE_STATUS_NAME
-    source_signature = raw_image_source_signature(signed, source_state)
     checkpoint = load_e01_stage_checkpoint(checkpoint_path)
     earlier_sector = int(str(checkpoint.get("partition_start_sector") or 0)) if holds_extracted_files(stage, extract_dir) else None
     resume_ready = raw_image_checkpoint_resume_ready(
@@ -576,7 +566,7 @@ def extract_raw_image_to_directory(
                 },
                 "partition_table": native.partition_table,
                 "recovered_root_manifest": native.recovered_manifest,
-                "recovered_inventory_fingerprint": recovered_inventory_fingerprint(native.recovered_manifest),
+                "recovered_inventory_fingerprint": recovered_inventory_fingerprint(native.recovered_manifest, whole_tree=False),
                 "command_history": [native.history],
                 # WHY: evidence copies of an earlier Sleuth Kit run stay in the folder, so its tool stays unknown.
                 **({EARLIER_OUTPUT_PENDING: attempted} if attempted == TOOL_UNKNOWN else {}),

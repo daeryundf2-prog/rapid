@@ -422,6 +422,10 @@ def usn_rename_pair_preview(
     new_records: list[Mapping[str, object]] = []
     for record in records:
         flags = set(str(item) for item in record.get("reason_flags") or [])
+        # WHY: Record format: reasons add up until the file is closed, so after a first rename the old name of a second one carries
+        # both flags; the record of the close sums them up and is no rename.
+        if {"RENAME_OLD_NAME", "RENAME_NEW_NAME", "CLOSE"} <= flags:
+            continue
         if "RENAME_OLD_NAME" in flags:
             old_records.append(record)
         if "RENAME_NEW_NAME" in flags:
@@ -431,16 +435,16 @@ def usn_rename_pair_preview(
     unmatched_old: list[Mapping[str, object]] = []
     used_new_indexes: set[int] = set()
     for old_record in old_records:
-        old_frn, old_sequence = _file_reference(old_record)
+        old_frn, _ = _file_reference(old_record)
+        identity = old_record.get("file_reference_number")
         old_parent = usn_record_number_from_record(old_record, "parent_file_reference_number_decoded", "parent_file_reference_number")
         old_usn = int(old_record.get("usn") or 0)
         best_index = -1
         best_new: Mapping[str, object] | None = None
         for index, new_record in enumerate(new_records):
-            if index in used_new_indexes:
+            if index in used_new_indexes or new_record is old_record:
                 continue
-            new_frn, new_sequence = _file_reference(new_record)
-            if old_frn is not None and new_frn is not None and (old_frn, old_sequence) != (new_frn, new_sequence):
+            if identity in (None, "") or identity != new_record.get("file_reference_number"):
                 continue
             new_usn = int(new_record.get("usn") or 0)
             if old_usn and new_usn and new_usn < old_usn:
@@ -487,9 +491,12 @@ def usn_rename_pair_preview(
             }
         )
 
-    unmatched_new = [
-        record for index, record in enumerate(new_records) if index not in used_new_indexes
-    ]
+    # WHY: Record format: a record with both flags is one side of a rename or the other, and is not missing on the side it is not on.
+    paired_new = {id(new_records[index]) for index in used_new_indexes}
+    unpaired_old = {id(record) for record in unmatched_old}
+    paired_old = {id(record) for record in old_records} - unpaired_old
+    unmatched_old = [record for record in unmatched_old if id(record) not in paired_new]
+    unmatched_new = [record for record in new_records if id(record) not in paired_new | paired_old | unpaired_old]
     return {
         "profile_version": "usn-rename-pair-preview-v1",
         "rename_old_count": len(old_records),

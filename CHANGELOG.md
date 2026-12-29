@@ -3737,6 +3737,33 @@
   the rows of the unfinished one.
 - When a re-run stops after it replaced some results, the earlier run no longer opens those files, also after a restart:
   a citation could show the row of another document. Results that were not replaced still open.
+- Standalone RAW and EWF recovery checks the bytes of every source part before reusing an extraction; an image over 32 GB is identified by its change time.
+- Sleuth Kit recovery checkpoints verify files beyond the manifest limits and reject incomplete byte coverage.
+- VSS blocks follow their recorded extraction root when a stage moves and stay out of sibling folders.
+- USN rename pairing compares the full file ID, including all 128 bits in version 3.
+- A single delivered file cannot satisfy two distinct paths in the same audit record.
+- Office carving reads UTF-16 content types and reports unreadable ones.
+- ISO listings and extracted discs remove only numeric file versions from names; listings also retain the original identifiers.
+- Deleted NTFS copies keep their source record and times across duplicate names and output renames.
+- Explicit RAW part lists stop before ambiguous offsets and name the omitted parts.
+- A file of an earlier acquisition behind the last segment of a complete EWF image is named and left out of reading, acquisition errors and container hashes.
+- A lone EWF part that expects a continuation no longer counts as a full preflight hash.
+- VSS store fields respect both the declared information size and the block boundary.
+- VSS headers from the same volume retain different catalog locations.
+- USN rename candidates require distinct records, exclude the summary written at close and pair a second rename made before the close.
+- MFT timestamp checks stay inconclusive when the journal has no readable records.
+- NTFS path reconstruction rejects file parents and treats non-root self references as cycles in USN and MFT rows.
+- USN timeline events preserve the original 100 ns FILETIME ticks.
+- Resuming extraction sets aside folders containing copies absent from their manifests.
+- ZIP carving consults the central directory for long member lists and streamed stored documents.
+- WAV carving follows padded chunks to the format record throughout the bounded window.
+- PNG carving skips embedded images inside chunks when locating the outer IEND.
+- Mail carving recognizes mixed-case headers with optional whitespace even immediately after an empty body.
+- Document collection reads duplicate ZIP member names by verified ordinal while name-only reads remain ambiguous.
+- Malformed EGG filename metadata leaves preceding entries and their hashes in a partial listing.
+- EGG entry CRC success requires full block coverage and matching file and block lengths.
+- Deleted NTFS references and journal lookups follow the sequence wrap from 65535 to 1.
+- EGG listings preserve 100 ns modification times while keeping whole-second timestamps compact.
 
 ### Added
 
