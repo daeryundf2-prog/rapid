@@ -68,3 +68,18 @@ def test_export_columns_keep_their_clock_role(tmp_path: Path) -> None:
         assert _facts(_report(tmp_path, row))["배달 시각"].startswith("2024-05-01 13:05:06")
         event, = extract_artifact_events({"artifacts": [row]}, Path("mail"))
         assert event["timestamp_kind"] == "received"
+
+
+def test_addresses_and_attachments_keep_their_own_labels(tmp_path: Path) -> None:
+    from tests.test_report_file_times import _facts, _report
+
+    for copied in ({"bcc": "가"}, {"cc": "나", "bcc": "가"}):
+        details = normalize_cloud_mail({"subject": "회의", "attachments": [{"name": "안내.pdf"}], **copied}, source_path="mail.json")
+        row = {"artifact_type": "cloud-mail", "details": details}
+        facts = _facts(_report(tmp_path, row))
+        assert "받는 사람" not in facts
+        assert facts["숨은 참조 (BCC)"] == "가"
+        assert facts.get("참조 (CC)") == copied.get("cc")
+        assert facts["첨부"] == "1개"
+        details["attachments"] = [{"name": "안내.pdf"}]
+        assert "안내.pdf" in _facts(_report(tmp_path, row))["첨부 파일"]
