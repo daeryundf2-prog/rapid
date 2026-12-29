@@ -96,3 +96,20 @@ def test_date_only_events_and_letter_case_names_keep_the_whole_row_index(tmp_pat
             for index, word in ((event_row_index(source), "password_last_changed_on"), (file_row_index(source), "documents")):
                 assert connection.execute(f"SELECT count(*) FROM {index} WHERE {index} MATCH ?", (f'"{word}"',)).fetchone()[0] == 1
         assert db.rebuild_search_indexes("A")["status"] == "rebuilt"
+
+
+def test_uncased_document_terms_do_not_build_the_unicode_case_table(tmp_path, monkeypatch):
+    from rapidtriage.core.case_db.search import documents
+
+    db = _documents(tmp_path, "근로계약서 검토완료", "운송 명세")
+    for name in ("_expanding_characters", "_expanding_letters"):
+        monkeypatch.setattr(documents, name, lambda: pytest.fail("unexpected case table"))
+    with db.connect() as connection:
+        for term in ("계약", "검토완료"):
+            assert len(documents.search_indexed_documents(connection, "A", [term], 100)) == 1
+
+
+def test_mixed_casefold_scripts_keep_expanding_letters():
+    from rapidtriage.core.case_db.search.documents import index_spellings
+
+    assert "Ꭰß" in index_spellings("ᎠSS")

@@ -31,7 +31,7 @@ from .compiler import (
 )
 from .sql_functions import register_functions
 from .values import ascii_lower, resolve_time
-from .wall_clocks import undecided_count_sql
+from .wall_clocks import undecided_sql
 
 # The aggregate pass materialises at most this many matching rows (memory guard).
 TOTAL_CAP = 1_000_000
@@ -55,6 +55,11 @@ class Prepared:
     row_params: list[object] = field(default_factory=list)
     reach_where: str = ""
     reach_params: list[object] = field(default_factory=list)
+    open_where: str = ""
+    """Rows the search returns or only the unknown zone or hour of their time keeps out; ``sure_where``: those it returns."""
+    open_params: list[object] = field(default_factory=list)
+    sure_where: str = ""
+    sure_params: list[object] = field(default_factory=list)
     regex_spans: dict[str, dict[int, tuple[int, int]]] = field(default_factory=dict)
     regex_unchecked: int = 0
     regex_long_rows: int = 0
@@ -104,29 +109,53 @@ class SearchIndex:
     def __exit__(self, *_exc: object) -> None:
         self.close()
 
-    def warn_undecided_times(self, ctx: CompileContext) -> None:
-        """Name the indexed times whose unknown zone decides about the asked range (whatever else is asked).
+    def warn_undecided_times(self, prepared: Prepared, *, collapse: bool) -> bool:
+        """Name the indexed times whose unknown zone or hour decides about the asked range (whatever else is asked), and
+        return whether one of them could add a result (a group with ``collapse``) to this search.
 
-        Called with the result at hand: the count has its own short budget and takes nothing from the search."""
+        Called with the result at hand: both looks have a short budget of their own and take nothing from the search."""
+        ctx = prepared.ctx
         if not ctx.undecided_windows or self.budget.cancelled:
-            return
-        search, self.budget = self.budget, Budget(UNDECIDED_COUNT_SECONDS, self.budget.cancel_event)
+            return False
+        undecided, params = undecided_sql(ctx.undecided_windows)
         try:
-            sql, params = undecided_count_sql(ctx.undecided_windows, UNDECIDED_COUNT_MAX + 1)
-            count = int(self.connection.execute(sql, params).fetchone()[0])
-        except sqlite3.OperationalError:
-            if not self.budget.expired():
-                raise
+            count = self._briefly(f"SELECT COUNT(*) FROM (SELECT 1 FROM search_doc WHERE {undecided} LIMIT ?)", [*params, UNDECIDED_COUNT_MAX + 1])
+        except Interrupted:
             ctx.warn("시간대를 알 수 없는 현지 시각과 날짜만 있는 기록이 이 시간 범위 안인지 판정할 수 없어 결과에서 빠졌을 수 있습니다(많아서 세지 못함)")
-            return
-        finally:
-            self.budget = search
-        if count:
+            count = None
+        if count == 0:
+            return False
+        if count is not None:
             number = f"{count:,}건은" if count <= UNDECIDED_COUNT_MAX else f"{UNDECIDED_COUNT_MAX:,}건 이상은"
             ctx.warn(
                 f"시간대를 알 수 없는 현지 시각과 날짜만 있는 기록 {number} 이 시간 범위 안인지 판정할 수 없어 결과에서 빠집니다"
                 "(다른 검색 조건은 따지지 않은 수)"
             )
+        settled = "d.group_id = u.group_id" if collapse else "d.doc_id = u.doc_id"
+        try:
+            return bool(
+                self._briefly(
+                    f"SELECT EXISTS (SELECT 1 FROM (SELECT d.doc_id, d.group_id FROM (SELECT doc_id FROM search_doc WHERE {undecided}) w "
+                    f"CROSS JOIN search_doc d ON d.doc_id = w.doc_id WHERE {prepared.open_where}) u "
+                    f"WHERE NOT EXISTS (SELECT 1 FROM search_doc d WHERE {settled} AND ({prepared.sure_where})))",
+                    [*params, *prepared.open_params, *prepared.sure_params],
+                )
+            )
+        except Interrupted:
+            return True
+
+    def _briefly(self, sql: str, params: list[object]) -> int:
+        """The number ``sql`` selects; :class:`Interrupted` when it takes longer than ``UNDECIDED_COUNT_SECONDS``."""
+        search = self.budget
+        self.budget = Budget(UNDECIDED_COUNT_SECONDS, search.cancel_event)
+        try:
+            return int(self.connection.execute(sql, params).fetchone()[0])
+        except sqlite3.OperationalError as exc:
+            if self.budget.expired():
+                raise Interrupted(self.budget.reason or "") from exc
+            raise
+        finally:
+            self.budget = search
 
     def grace(self) -> None:
         """After a budget cut: a short grace budget to page/aggregate what was found (not after a disconnect)."""
@@ -235,12 +264,16 @@ class SearchIndex:
             prepared.reach_where, prepared.reach_params = Compiler(ctx, mode="reach").compile(parsed.root)
             if hidden is not None:
                 prepared.reach_where = f"({prepared.reach_where}) AND NOT ({hidden})"
-        if row_mode and not ctx.regex_jobs:
-            row_compiler = Compiler(ctx, mode="row")
+        if (row_mode and not ctx.regex_jobs) or ctx.undecided_windows:
+            row_compiler = Compiler(ctx, mode="row", regex_tables=compiler.regex_tables)
             row_where, row_params = row_compiler.compile(parsed.root)
-            if hidden is not None:
-                row_where = f"({row_where}) AND NOT ({row_compiler.hidden_clause(hide)})"
-            prepared.row_where, prepared.row_params = row_where, row_params
+            shown = "" if hidden is None else f" AND NOT ({row_compiler.hidden_clause(hide)})"
+            if row_mode and not ctx.regex_jobs:
+                prepared.row_where, prepared.row_params = f"({row_where}){shown}", row_params
+            if ctx.undecided_windows:
+                prepared.sure_where, prepared.sure_params = f"({row_where}){shown}", row_params
+                open_where, prepared.open_params = Compiler(ctx, mode="row", undecided=True, regex_tables=compiler.regex_tables).compile(parsed.root)
+                prepared.open_where = f"({open_where}){shown}"
         return prepared
 
     def run_regex_jobs(self, prepared: Prepared) -> None:

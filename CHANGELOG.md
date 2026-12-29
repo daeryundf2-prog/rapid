@@ -75,6 +75,10 @@ the first resume of a 0.2.1 run hashes the evidence once more to prove that it i
 - A workbook with damaged parts shows the sheets that can be read and names the others. Every copy of a part that is in
   the file twice is searched.
 - A document is found by the time of the evidence. Near, regular expression and ß/ligature searches check the whole text.
+- A record that has only a date, or a clock without a zone, is not counted as a hit of a range that it may lie outside
+  of. Search, lists and the timeline export name such records instead.
+- Searches by drive or folder find Windows paths written with a prefix such as `\\?\`. An old index is no longer an
+  error for plain searches: the source is scanned.
 - Questions and answers are paired inside their own conversation, and short or repeated turns stay.
 - OCR and translation side files in CP949 and UTF-16 are read.
 

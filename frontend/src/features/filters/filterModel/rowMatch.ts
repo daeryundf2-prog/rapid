@@ -1,11 +1,12 @@
 import type { GridRow } from "../../../contracts/collection";
 import { shownPath } from "../../../state/evidenceView";
-import { dateOnlyOf, parseInstant } from "../../../utils/time";
+import { dateOnlyOf, parseInstant, withSourceOffset } from "../../../utils/time";
 import { rowMatchesFlagFilter } from "../../flags/flags";
 import {
   documentTimeUnknown,
   rowMatchesConditions,
   rowWallClock,
+  rowZoneLabel,
   timeWindow,
   wallClockInWindow,
 } from "../rowConditions";
@@ -40,11 +41,10 @@ export function rowMatchesFilters(row: GridRow, filters: FilterState, tz = "utc"
   const window = timeWindow(filters.from, filters.to);
   const { from, until } = window;
   if ((from !== null || until !== null) && !documentTimeUnknown(row)) {
-    const at = parseInstant(row.timestamp)?.getTime() ?? null;
-    if (at === null) return false;
-    if (rowWallClock(row)) {
-      if (!wallClockInWindow(at, dateOnlyOf(row.timestamp) !== null, window)) return false;
-    } else if ((from !== null && at < from) || (until !== null && at >= until)) return false;
+    const day = dateOnlyOf(row.timestamp);
+    const text = day ? `${day}T00:00:00` : row.timestamp;
+    const at = parseInstant(withSourceOffset(text, rowZoneLabel(row)))?.getTime();
+    if (at === undefined || !wallClockInWindow(at, !!day, window, !!rowWallClock(row))) return false;
   }
   if (filters.statuses.length) {
     const ok = filters.statuses.some((s) =>

@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 import tempfile
 import tracemalloc
+import unicodedata
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -56,6 +57,32 @@ class SourceSearchWindowTests(unittest.TestCase):
                 self.assertEqual(payload["truncated"], bool(token) or len(payload["matches"]) >= limit)
                 if token is None:
                     return hits, summaries
+
+    def test_equivalent_terms_share_one_resume_position(self) -> None:
+        for codec in ("utf-8", "utf-16", "cp949"):
+            text = "결재기록 Blue 결재 BLUE " + "본문 " * 50
+            path = self.write("note.txt", text.encode(codec))
+            words = ["결재", unicodedata.normalize("NFD", "결재"), "결재기록", "Blue", "BLUE"]
+            token = None
+            hits = []
+            while True:
+                page = build_source_search(path, words, max_plain_text_bytes=60, limit=1, file_resume_token=token)
+                hits.extend((item["keyword"], item["offset"]) for item in page["matches"])
+                token = page["summary"].get("file_resume_token")
+                if not token:
+                    break
+            self.assertEqual([word for word, _ in hits], ["결재", "결재기록", "blue", "결재", "blue"])
+            self.assertEqual(len(set(hits)), 5)
+
+    def test_equivalence_follows_the_text_or_byte_matcher(self) -> None:
+        terms = ["Straße", "STRASSE"]
+        path = self.write("text.txt", "Straße offen\n".encode() * 20)
+        for cap in (60, 2000):
+            hits = build_source_search(path, terms, max_plain_text_bytes=cap)["matches"]
+            self.assertEqual([hit["offset"] for hit in hits].count(0), 1)
+        binary = self.write("data.bin", b"\0" * 100 + "straße strasse".encode())
+        hits = build_source_search(binary, terms)["matches"]
+        self.assertEqual([hit["offset"] for hit in hits], [100, 108])
 
     def test_hits_are_byte_offsets_of_the_source_at_every_window_border(self) -> None:
         text = "\n".join(f"{index} 가나 Invoice송금내역ABC 똠방 {'나' * (index % 7)}" for index in range(12)) + "\n송금내역"

@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping
 from hashlib import blake2b
 
+from ..filetime import event_is_date
 from ..provider_progress import stage_cancelled
 from .field_map import EVENTLOG_TYPES
 from .spool import EventSpool
@@ -65,7 +66,7 @@ class TimelineBuilder:
             return
         details = event.get("details")
         basis = _time_basis(event.get("timezone"))
-        if isinstance(details, Mapping) and details.get("time_precision") == "date":
+        if event_is_date(event):
             basis += " date"
         key = _event_key(str(record_key), basis, _instant_key(event.get("timestamp")))
         existing = self.spool.find(key)

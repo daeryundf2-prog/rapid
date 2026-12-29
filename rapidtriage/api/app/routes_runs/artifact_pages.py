@@ -41,7 +41,7 @@ from ..artifact_sort_merged import (
     merged_states,
 )
 from ..evidence_times import EvidenceFileTimes, RowChange
-from ..helpers import get_job, get_output_path, run_not_finished_message
+from ..helpers import get_output_path, run_not_finished_message
 from ..jsonl_records import jsonl_records_path, payload_profiles
 from ..list_view import project_artifact_row, project_page
 from ..pagination import decode_pagination_cursor, paginate_artifact_output
@@ -309,7 +309,7 @@ def _sorted_kind_page(
         artifact_types=filters.artifact_types,
         channels=filters.channels,
         allowed_records=allowed_records,
-        file_times=EvidenceFileTimes.of_run(get_job(store, run_id).summary, run_id),
+        file_times=EvidenceFileTimes.of_run(store, run_id),
     )
     pagination = page.get("pagination")
     if undecided and isinstance(pagination, dict):
@@ -534,7 +534,7 @@ def time_sorted_across_kinds(
     ``building`` pages have no rows; an ``unsupported`` sort answers in record order with the reason."""
     sources, missing = _kind_sources(store, run_id, outputs, kinds)
     try:
-        state, indexes = merged_states(run_id, sources, EvidenceFileTimes.of_run(get_job(store, run_id).summary, run_id))
+        state, indexes = merged_states(run_id, sources, EvidenceFileTimes.of_run(store, run_id))
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc))
     allowed: list[set[int] | None] = [None] * len(sources)

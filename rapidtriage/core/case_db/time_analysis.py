@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import re
 import sqlite3
 from collections.abc import Mapping, Sequence
 
@@ -13,6 +12,7 @@ from ..filetime import (
     event_timestamp_utc_ticks,
     filetime_to_iso_7,
     is_date_only,
+    with_labelled_offset,
 )
 from ..validation_state import move_unrecorded_slots
 from .constants import (
@@ -37,8 +37,6 @@ from .trusted_diffs import (
     timezone_validation_core_accuracy_gates,
 )
 from .validation_plans import blocked_slot, external_slot, ready_slot
-
-_OFFSET_LABEL = re.compile(r"[+-]\d{2}:?\d{2}")
 
 
 def attach_timezone_sample_row_hash(sample: Mapping[str, object]) -> dict[str, object]:
@@ -812,12 +810,6 @@ def build_clock_skew_analysis(
 def is_wall_clock(timestamp: str, timezone: str) -> bool:
     """A time without an offset whose zone the evidence does not establish: it has no UTC instant."""
     return timezone in LOCAL_TIMEZONE_LABELS and event_timestamp_utc_ticks(timestamp)[1] != "iso-offset"
-
-
-def with_labelled_offset(timestamp: str, timezone: str) -> str:
-    """``timestamp`` with the offset its ``timezone`` label states (``+09:00``), when the text has none."""
-    named = _OFFSET_LABEL.fullmatch(timezone) and event_timestamp_utc_ticks(timestamp)[1] == "iso-no-offset-assumed-utc"
-    return f"{timestamp.strip()}{timezone}" if named else timestamp
 
 
 def _utc_instant(timestamp: str, parsed: dt.datetime) -> tuple[int, str]:

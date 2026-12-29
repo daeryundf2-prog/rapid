@@ -16,7 +16,6 @@ from ....core.source_reader import SourceReadError
 from ....core.source_reader import (
     build_archived_source_preview as build_archived_source_read_preview,
 )
-from ....core.textnorm import normalize_nfc
 from ..constants import (
     HEX_PREVIEW_MAX_BYTES,
     MAX_SOURCE_SEARCH_ARCHIVE_TEXT_CHARS,
@@ -37,6 +36,7 @@ from .text_scan import (
     search_large_byte_window_file,
     search_plain_text_file,
     search_text_content,
+    source_terms,
     text_encoding_diagnostics,
 )
 
@@ -114,7 +114,7 @@ def build_source_search(
     sqlite_resume_token: str | None = None,
     file_resume_token: str | None = None,
 ) -> dict[str, object]:
-    normalized = [normalize_nfc(item.strip()).lower() for item in keywords if item.strip()]
+    normalized = source_terms(keywords)
     if not normalized:
         raise HTTPException(status_code=400, detail="at least one keyword is required")
 
@@ -179,6 +179,7 @@ def build_source_search(
             message = f"Text extraction failed: {exc}"
     elif stat.st_size <= max_plain_text_bytes and is_probably_binary(source_path):
         try:
+            normalized = source_terms(keywords, binary=True)
             matches, truncated = search_binary_file(source_path, normalized, limit=limit, context=context)
             message = "Binary/hex byte search completed."
         except OSError as exc:
@@ -249,7 +250,7 @@ def build_archived_source_search(
 ) -> dict[str, object]:
     if sqlite_resume_token or file_resume_token:
         raise HTTPException(status_code=400, detail="resume tokens are not supported for ZIP entry source-search")
-    normalized = [normalize_nfc(item.strip()).lower() for item in keywords if item.strip()]
+    normalized = source_terms(keywords)
     if not normalized:
         raise HTTPException(status_code=400, detail="at least one keyword is required")
     try:

@@ -70,6 +70,7 @@ from ...core.filetime import (
     UNDECLARED_WALL_CLOCK_TIMEZONE,
     bound_unit,
     clock_in_window,
+    event_is_date,
     is_date_only,
     precise_time_value,
 )
@@ -350,11 +351,26 @@ def _zoned_reading(value: object, zone: object) -> tuple[dt.datetime | None, boo
 def records_day_only(row: Mapping[str, object], collection: str) -> bool:
     """The row's time (:func:`row_reading`) is a recorded day without a time of day."""
     if collection == "timeline":
-        return _details(row).get("time_precision") == "date"
+        return event_is_date(row)
     if collection == "files":
-        return is_date_only(row.get("fs_modified_at"))
+        return is_date_only(row.get("fs_modified_at") or row.get("modified_at"))
     details = _details(row)
     return is_date_only(next((details[key] for key in TIME_KEYS if parse_moment(details.get(key)) is not None), None))
+
+
+def artifact_display_time(row: Mapping[str, object], tz: dt.tzinfo) -> str | None:
+    """The filtered time in the selected display zone, beside the original workbook fields."""
+    raw, moment, wall = _row_time(row, "artifacts", None)
+    if moment is None:
+        return None
+    if is_date_only(raw):
+        return f"{raw} (날짜만 기록됨)"
+    if wall:
+        return f"{raw} (현지 시각·시간대 미확정)"
+    try:
+        return _iso_100ns(moment.astimezone(tz), _tenth_microsecond(raw))
+    except (OverflowError, ValueError):
+        return str(raw)
 
 
 def artifact_sort_time(row: Mapping[str, object]) -> str | None:
@@ -396,11 +412,11 @@ def _row_time(
                 value = ntfs_time(row) if ntfs_time is not None else None
             return value, (parse_moment(value) if _scalar(value) else None), False
         value = row.get("modified_at")
-        return value, (parse_moment(value) if _scalar(value) else None), False
+        return value, *_zoned_reading(value, row.get("fs_timezone"))
     value = row.get("timestamp")
     if not _scalar(value):
         return None, None, False
-    return value, parse_moment(value), _wall_clock(value, row.get("timezone") or _details(row).get("timestamp_timezone"))
+    return value, *_zoned_reading(value, row.get("timezone") or _details(row).get("timestamp_timezone"))
 
 
 def _partial_status(value: object) -> bool:
@@ -774,14 +790,14 @@ class RowConditions:
         if day_only and self.clock:
             unbounded = replace(self, weekdays=None, hours=None, offhours=False)
             return self._day_matches(moment) and unbounded.matches_moment(moment, wall_clock, day_only=True)
-        if wall_clock:
+        if wall_clock or day_only:
             # WHY: the written timestamp fields of an undetermined wall clock are its clock.
             if self.clock and not self._clock_matches(moment, dt.timezone.utc):
                 return False
             last = self.time_until
             if last is not None and not self.until_tenth:
                 last -= dt.timedelta(microseconds=1)
-            return clock_in_window(moment, self.time_from, last, day_only=day_only)
+            return clock_in_window(moment, self.time_from, last, day_only=day_only, known_zone=not wall_clock)
         try:
             if self.time_from is not None and moment < self.time_from:
                 return False
@@ -802,9 +818,8 @@ class RowConditions:
             return False
         if self.uses_time:
             value, moment, wall_clock = _row_time(row, collection, ntfs_time)
-            midnight = (self.clock or wall_clock) and moment is not None and moment.time() == dt.time.min
             in_time = self.matches_moment(
-                moment, wall_clock, day_only=midnight and records_day_only(row, collection), value=value
+                moment, wall_clock, day_only=records_day_only(row, collection), value=value
             )
             if in_time is False:
                 return False

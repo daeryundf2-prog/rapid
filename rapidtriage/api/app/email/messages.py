@@ -20,7 +20,7 @@ from ....artifacts.email import (
     message_body_parts,
     unknown_body_charsets,
 )
-from ....artifacts.email.message_parts import attachment_limit_fields, attachment_parts
+from ....artifacts.email.message_parts import attachment_limit_fields
 from ....core.docs import redact_document_text
 from ....core.mail_decoding import parse_mail, parse_mail_date, part_text
 from ..constants import (
@@ -46,12 +46,9 @@ class EmailSource(NamedTuple):
     truncated: bool = False
 
 
-def cut_attachment_index(source: EmailSource) -> int:
-    """The number of the attachment the read limit may have cut short; 0 when the message was read whole.
-
-    WHY: only bytes at the end of ``raw`` are missing, and a top-down walk lists parts in their byte order
-    (RFC 2046 5.1.1), so only the last attachment (an enclosed message holds its own parts) can be short."""
-    return sum(1 for _ in attachment_parts(source.message)) if source.truncated else 0
+def attachment_cut(source: EmailSource, part: email.message.EmailMessage, provenance: Mapping[str, object]) -> bool:
+    """A bounded read cuts a single-file message or a MIME part that never reached its delimiter."""
+    return source.truncated and (part is source.message or bool(provenance.get("incomplete")))
 
 
 def read_bounded_email_bytes(source_path: Path, *, max_bytes: int | None = None) -> tuple[bytes, dict[str, object]]:
@@ -165,17 +162,16 @@ def body_share_links(body: str) -> list[dict[str, str]]:
 def summarize_email_message(source: EmailSource, index: int, *, source_path: Path) -> dict[str, object]:
     """Attachments are numbered exactly like the collector row (``attachment_payloads``), so attachment
     ``index`` k here, in the collector row and in the source-email-attachment export are the same bytes.
-    The attachment the read limit cut short (:func:`cut_attachment_index`) is ``truncated``: it has no size or
+    The attachment the read limit cut short (:func:`attachment_cut`) is ``truncated``: it has no size or
     hash here, as hash_basis ``truncated-preview`` says; the attachment export reads it whole.
     Subject and body are masked as the file's text is (:func:`~rapidtriage.core.docs.redact_document_text`),
     before the body preview is cut."""
     message = source.message
     attachments = []
-    cut_index = cut_attachment_index(source)
     for attachment_index, (part, payload, provenance) in enumerate(
         attachment_payloads(message, raw=source.raw, raw_offset=source.raw_offset), start=1
     ):
-        cut = attachment_index == cut_index
+        cut = attachment_cut(source, part, provenance)
         enclosed = enclosed_files(
             part_attachment(part, payload),
             attachment_index,

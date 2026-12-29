@@ -10,7 +10,7 @@ import time
 import weakref
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import (
     FileResponse,
     Response,
@@ -76,6 +76,7 @@ from .previews import (
     write_json_file,
 )
 from .report_download import verified_case_report_response
+from .row_conditions import parse_tz
 from .runops import (
     build_run_case_report,
     build_run_submission_manifest,
@@ -255,8 +256,12 @@ def case_report_file(store: RunJobStore, run_id: str, format_name: str, workspac
         return verified_case_report_response(export_paths, normalized, media_types[normalized])
 
 
-def start_artifact_export(store: RunJobStore, run_id: str, owner: object | None) -> dict[str, object]:
+def start_artifact_export(store: RunJobStore, run_id: str, owner: object | None, tz: str | None = None) -> dict[str, object]:
     """Queue the artifact export, keeping the workbook it replaces as a version."""
+    try:
+        options = {"tz": parse_tz(tz)[1]} if tz else {}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     generated_by = recorded_actor()
     with run_deliverable_lock(run_id):
         scope = run_scope(store, run_id)
@@ -269,7 +274,7 @@ def start_artifact_export(store: RunJobStore, run_id: str, owner: object | None)
             [output_path, manifest_path, audit_path_for(output_path)],
             output_path.with_name(ARTIFACT_EXPORT_HISTORY_DIR),
         )
-        state = ANALYSIS_RUNNER.submit(scope, ARTIFACT_EXPORT_KIND, {}, owner=owner, requested_by=generated_by)
+        state = ANALYSIS_RUNNER.submit(scope, ARTIFACT_EXPORT_KIND, options, owner=owner, requested_by=generated_by)
     return {**public_state(state), "previous_version": str(previous) if previous else None}
 
 
@@ -506,14 +511,14 @@ def _register_artifact_export_routes(router: APIRouter, store: RunJobStore, owne
     """The background artifact export."""
 
     @router.post("/api/runs/{run_id}/artifact-export", status_code=202)
-    def create_artifact_export(run_id: str) -> dict[str, object]:
+    def create_artifact_export(run_id: str, tz: str | None = Body(None, embed=True)) -> dict[str, object]:
         """전체 아티팩트 내보내기를 백그라운드 작업으로 시작합니다(워크북 1부 + 해시 매니페스트 CSV, core/artifact_export.py).
 
         # WHY: a ~1M-row workbook took minutes to stream and blocked the request (N18 evidence:
         # the manual QA run that reported it); this now runs like the existing search-index job
         # (analysis_kinds.ARTIFACT_EXPORT_KIND) and returns at once with a pollable status.
         """
-        return start_artifact_export(store, run_id, owner)
+        return start_artifact_export(store, run_id, owner, tz)
 
 
     @router.get("/api/runs/{run_id}/artifact-export/status")

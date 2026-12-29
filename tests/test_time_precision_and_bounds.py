@@ -55,6 +55,20 @@ class RowTimeTests(unittest.TestCase):
         self.assertIsNone(inside(row("2024-05-30T09:00:00", "local-unknown"), minute, minute, "artifacts"))
         self.assertIsNone(inside(row("2024-05-30T09:00:00", "+24:00"), minute, minute, "artifacts"))
 
+    def test_timeline_filter_histogram_and_workbook_share_the_offset(self) -> None:
+        from rapidtriage.api.app.row_conditions import artifact_display_time, parse_tz
+        from rapidtriage.core.timeline import event_utc_ticks
+
+        minute = "2025-05-26T00:00Z"
+        stamp = "2025-05-26T09:00:00.1234567"
+        row = {**event(stamp), "timezone": "+09:00"}
+        assert inside(row, minute, minute)
+        assert event_utc_ticks(row) == event_utc_ticks(event("2025-05-26T00:00:00.1234567Z"))
+        chart = build_timeline_histogram({"events": [row]}, grid_scope=True)
+        assert chart["buckets"][0]["start"].startswith("2025-05-26T00:00")
+        artifact = {"details": {"timestamp": stamp, "timestamp_timezone": "+09:00"}}
+        assert artifact_display_time(artifact, parse_tz("UTC")[0]) == "2025-05-26T00:00:00.1234567+00:00"
+
     def test_clock_time_that_the_zone_skipped_is_refused(self) -> None:
         zone = "America/New_York"
         for name, bounds in (("from", ("2024-03-10T02:15", None)), ("to", (None, "2024-03-10T02:30"))):

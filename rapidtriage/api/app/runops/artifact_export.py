@@ -19,12 +19,14 @@ from ....core.report_run_record import (
     rows,
 )
 from ..evidence_times import (
+    TIMESTAMP_ORIGIN_KEY,
     EvidenceFileTimes,
     RowChange,
     file_time_change,
     file_time_origins,
 )
 from ..finished_runs import get_finished_job
+from ..row_conditions import artifact_display_time, parse_tz
 
 EVIDENCE_TIME_TEXT = "증거에 기록된 시각"
 COPY_TIME_TEXT = "사본의 시각(증거에 기록된 시각인지 알 수 없음)"
@@ -95,17 +97,27 @@ def _with_file_times(rows: Iterable[dict[str, object]], change: RowChange) -> It
         yield {**shown, "details": {**shown["details"], **dict.fromkeys(origins.values(), origin)}}  # type: ignore[dict-item]
 
 
+def _display_time(row: Mapping[str, object], zone: dt.tzinfo) -> str | None:
+    """The time the console's list shows for ``row``, in ``zone``; a time of the copy says so, as it is none of the evidence."""
+    shown = artifact_display_time(row, zone)
+    details = row.get("details")
+    if shown and isinstance(details, Mapping) and details.get("timestamp") and details.get(TIMESTAMP_ORIGIN_KEY) == COPY_TIME_TEXT:
+        return f"{shown} (사본의 시각)"
+    return shown
+
+
 def build_run_artifact_export(
     store: RunJobStore,
     run_id: str,
     *,
     generated_by: str | None,
     progress: Callable[[int], None] | None = None,
+    tz: str | None = None,
 ) -> dict[str, object]:
     """The workbook of :func:`_write_workbook`, whose file times are those the console's lists show."""
     job = get_finished_job(store, run_id)
-    with file_time_change(EvidenceFileTimes.of_run(job.summary, run_id)) as change:
-        return _write_workbook(store, job, generated_by=generated_by, progress=progress, change=change)
+    with file_time_change(EvidenceFileTimes.of_run(store, run_id)) as change:
+        return _write_workbook(store, job, generated_by=generated_by, progress=progress, change=change, tz=tz)
 
 
 def _write_workbook(
@@ -115,6 +127,7 @@ def _write_workbook(
     generated_by: str | None,
     progress: Callable[[int], None] | None,
     change: RowChange,
+    tz: str | None,
 ) -> dict[str, object]:
     """Export every artifact of the run into one workbook + hash manifest (core/artifact_export.py).
 
@@ -144,6 +157,7 @@ def _write_workbook(
     from ....core.run_summary_file import OUTPUTS_LEFT_OUT
     from ..helpers import default_artifact_export_path, served_run_output_dir
 
+    display_zone = parse_tz(tz)[0] if tz else None
     run_id = job.run_id
     display = EvidenceDisplay.for_run(job.summary)
     outputs = job.summary.get("outputs")
@@ -172,6 +186,8 @@ def _write_workbook(
         head: Mapping[str, object] = {}
         row_count = invalid = first_invalid = 0
 
+        recorded_times = job.file_times_recorded
+
         def note_invalid(line: int) -> None:
             nonlocal invalid, first_invalid
             invalid += 1
@@ -190,6 +206,7 @@ def _write_workbook(
                 if isinstance(details, Mapping):
                     detail_rows.update(details.keys())
                     if details.get("source_file_mtime_origin") == EVIDENCE_TIME_TEXT:
+                        recorded_times = True
                         detail_rows["source_file_mtime_origin"] -= 1
                     row = {key: None for key in row if key != "details"}
                 fields.update(row)
@@ -205,8 +222,11 @@ def _write_workbook(
         if not row_count:
             continue
         type_id = str(head.get("kind") or kind)
-        header_pairs = with_evidence_paths(infer_header_pairs(dict.fromkeys(fields), detail_rows, recorded_times=job.file_times_recorded), extracted=bool(display.stage))
+        header_pairs = with_evidence_paths(infer_header_pairs(dict.fromkeys(fields), detail_rows, recorded_times=recorded_times), extracted=bool(display.stage))
         shown_rows = _with_file_times(_export_rows(path, head, records), change)
+        if display_zone is not None:
+            header_pairs.insert(0, ("_display_time", f"표시 시각 ({tz})"))
+            shown_rows = ({**row, "_display_time": _display_time(row, display_zone)} for row in shown_rows)
         rows = rows_with_evidence_paths(rows_with_detail_columns(shown_rows, header_pairs), display)
         type_sources.append(ArtifactTypeSource(type_id, rows, row_count, header_pairs))
         total_rows += row_count
@@ -218,7 +238,7 @@ def _write_workbook(
         generated_at=generated_at,
         generated_by=generated_by,
         total_rows=total_rows,
-        time_zone_label=f"행마다 다를 수 있음, 증거의 시간대: {evidence_timezone(job.summary) or '증거에서 확인되지 않음'}",
+        time_zone_label=f"표시 시각: {tz}, 원본 시각은 별도 열" if tz else f"행마다 다를 수 있음, 증거의 시간대: {evidence_timezone(job.summary) or '증거에서 확인되지 않음'}",
         evidence_name=display.evidence,
         evidence_integrity_state=_integrity_state(job.summary, load_run_audit(output_dir)),
     )

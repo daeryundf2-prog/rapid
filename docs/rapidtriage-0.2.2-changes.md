@@ -1018,3 +1018,19 @@ output files or compare results of 0.2.1 with those of 0.2.2.
 - Scheduled tasks also flag programs on a desktop in OneDrive or on another drive.
 - The review mark of a web log stays when a resumed run finds more logs beside it.
 - UserAssist exports of a mounted hive keep their row when no value can be decoded.
+
+- Artifact lists and workbooks keep the original row when a failed rerun replaced its file listing.
+- Recorded dates keep their original day and offset. Search, filters and timeline exports separate partial overlaps from confirmed matches.
+- The grid, CSV, filters and timeline honor separately recorded UTC offsets. Excel includes the selected display time alongside the source fields.
+- File-derived timestamps retain the recorded file zone in history rows and exports.
+- Drive and folder searches recognize Windows namespace prefixes in existing indexes and keep the drive letter.
+- Ordinary searches include iOS backup folders without treating the manifest hash or stored file identifier as a content hash.
+- Source searches count equivalent case and Unicode spellings once, including across page boundaries.
+- Workbook headers describe the actual source of file times, including older and mixed runs.
+- Mail previews retain size, digest and export availability for attachments completed before a later body was cut.
+- Indexed timeline references keep their own time labels and recorded date precision after merging.
+- Fall back to source scanning for plain searches on incompatible indexes and keep index-only queries explicit.
+- Avoid building the Unicode case expansion table on the first search for uncased document text.
+- Keep counts of a dated search exact unless a record without a certain time could change them.
+- The display time of the workbook follows the console list and marks a time of the copy.
+- The server sorts a timeline clock by the offset recorded beside it, as the console does.

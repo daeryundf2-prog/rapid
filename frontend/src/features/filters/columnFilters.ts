@@ -19,6 +19,7 @@ import {
   type TimezoneChoice,
   tzOffsetMinutes,
   wallClockOf,
+  withSourceOffset,
 } from "../../utils/time";
 import { displayText } from "../grid/gridUtils";
 import type { ColumnSpec } from "../grid/types";
@@ -100,7 +101,12 @@ export function matchesColumnFilter(
     if (!bounds.valid) return true;
     const { from, to, localFrom, localTo } = bounds;
     if (written && ((from !== null && !localFrom) || (to !== null && !localTo))) return false;
-    const date = parseInstant(typeof raw === "number" || typeof raw === "string" ? raw : null);
+    const date = parseInstant(
+      withSourceOffset(
+        typeof raw === "number" || typeof raw === "string" ? raw : null,
+        spec.sourceZone?.(row),
+      ),
+    );
     if (!date) return false;
     const past = (bound: number, local: boolean): number => {
       const gap = date.getTime() - bound;
@@ -108,7 +114,10 @@ export function matchesColumnFilter(
       if (written || !local || tz === "utc" || Math.abs(gap) > DAY_MS) return gap;
       return gap + tzOffsetMinutes(tz, date) * 60_000;
     };
-    return (from === null || past(from, localFrom) >= 0) && (to === null || past(to, localTo) <= 0);
+    return (
+      (from === null || past(from, localFrom) >= 0) &&
+      (to === null || past(to, localTo) + (dateOnlyOf(raw) ? DAY_MS - 1 : 0) <= 0)
+    );
   }
   const needle = filter.value.toLowerCase();
   if (!needle) return true;

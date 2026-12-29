@@ -17,6 +17,8 @@ from ....core.docs import redact_document_text
 from ....core.textnorm import (
     FoldedText,
     first_hits,
+    normalize_nfc,
+    normalize_search_term,
 )
 from ..constants import SOURCE_TEXT_MAX_BYTES, SOURCE_TEXT_REDACTION_MARGIN_BYTES
 from ..helpers import optional_int_for_api
@@ -29,6 +31,16 @@ _CHARACTER_BREAK = re.compile(rb"[\x00-\x40]")
 _REPLACED = re.compile("\ufffd")
 _LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 MASKED_HIT_SNIPPET = "(가린 비밀 값과 겹치는 일치입니다. 내용은 이 위치의 헥스에서 확인하세요)"
+
+
+def source_terms(keywords: Sequence[str], *, binary: bool = False) -> list[str]:
+    """One resume position per distinct normalized term, in input order."""
+    terms: dict[str, str] = {}
+    for item in keywords:
+        term = normalize_nfc(item.strip()).lower()
+        if term:
+            terms.setdefault(term if binary else normalize_search_term(term), term)
+    return list(terms.values())
 
 
 def search_text_content(text: str, keywords: Sequence[str], *, limit: int, context: int) -> list[dict[str, object]]:
@@ -281,7 +293,7 @@ def search_large_byte_window_file(
     start_offset = min(max(encoding.start, resume_offset), file_size)
     start_offset -= (start_offset - encoding.start) % encoding.unit
     scan_stop = min(file_size, start_offset + max(4, int(max_scan_bytes)))
-    terms = [keyword for keyword in keywords if keyword]
+    terms = source_terms(keywords)
     # WHY: A search can stop inside overlapping hits. Each term resumes at its first unread byte.
     resume_ends = (resume_state or {}).get("term_ends")
     ends = [start_offset] * len(terms)

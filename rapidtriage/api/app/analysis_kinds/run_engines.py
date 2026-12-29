@@ -130,7 +130,7 @@ def run_search_index(ctx: AnalysisContext) -> None:
 
 
 class ArtifactExportOptions(_Options):
-    pass
+    tz: str | None = None
 
 
 def run_artifact_export_kind(ctx: AnalysisContext) -> None:
@@ -150,9 +150,11 @@ def run_artifact_export_kind(ctx: AnalysisContext) -> None:
         if total_rows > done:
             ctx.advance(total_rows - done)
 
+    options: ArtifactExportOptions = ctx.options
     result = build_run_artifact_export(
         ctx.scope.store,
         ctx.scope.run_id,
+        tz=options.tz,
         generated_by=ctx.state.get("requested_by") if isinstance(ctx.state.get("requested_by"), str) else None,
         progress=progress,
     )

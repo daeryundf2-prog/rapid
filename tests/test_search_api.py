@@ -125,6 +125,7 @@ class SearchApiTests(unittest.TestCase):
         for query in ("review:relevant", "급여대장"):
             response = self.client.post(self.url("/search/query"), json={"q": query})
             self.assertEqual(response.status_code, 409, response.text)
+            self.assertEqual(response.json()["code"], "INDEX_VERSION_MISMATCH")
             self.assertEqual(response.json()["detail"], "검색 색인 형식이 오래되었습니다. 처리 단계에서 색인을 다시 만드세요")
 
     def test_no_index_and_build_lifecycle(self) -> None:

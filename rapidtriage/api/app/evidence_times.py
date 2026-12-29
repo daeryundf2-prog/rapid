@@ -20,9 +20,13 @@ from ...core.case_db.database.run_rows import file_record_times
 from ...core.case_db.helpers import normalize_path_for_db
 from ...core.case_db.run_attribution import import_of_present_outputs
 from ...core.case_db.run_locator import canonical_run_case
-from ...core.extraction_failures import has_wall_clock
 from ...core.file_times import TimesByPath, timestamp_is_of_file
-from ...core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
+from ...core.filetime import (
+    UNDECLARED_WALL_CLOCK_TIMEZONE,
+    is_undetermined_time,
+    with_labelled_offset,
+)
+from ...core.jobs import RunJobStore
 from ...core.triage_rules.engine import FILES_COLLECTIONS, FilesOutput
 from .index_cache import SingleFlightIndexCache
 
@@ -37,22 +41,25 @@ EVIDENCE_ORIGIN = "evidence"
 RowChange = Callable[[dict[str, object]], dict[str, object]]
 
 _UNREAD = (sqlite3.Error, OSError, ValueError)
-_LISTED_TIMES: SingleFlightIndexCache[TimesByPath[str]] = SingleFlightIndexCache(2)
+ListedTime = tuple[str, str]
+_LISTED_TIMES: SingleFlightIndexCache[TimesByPath[ListedTime]] = SingleFlightIndexCache(2)
 
 
-def _listed_times(files: Path) -> TimesByPath[str]:
+def _listed_times(files: Path) -> TimesByPath[ListedTime]:
     """The times of the evidence in the run's file listing, for a run whose case database does not hold them."""
     status = files.stat()
 
-    def read() -> TimesByPath[str]:
+    def read() -> TimesByPath[ListedTime]:
         listing = FilesOutput(None, files)
         if listing.load_error:
             raise ValueError(listing.load_error)
-        times: TimesByPath[str] = TimesByPath()
+        times: TimesByPath[ListedTime] = TimesByPath()
         for collection in FILES_COLLECTIONS:
             for _index, row in listing.rows(collection):
                 if isinstance(row, Mapping) and row.get("path"):
-                    times.add(str(row["path"]), file_record_times(row)["modified_at"])
+                    modified = file_record_times(row)["modified_at"]
+                    zone = str(row.get("fs_timezone") or "").strip()
+                    times.add(str(row["path"]), (modified, zone) if modified else None)
         return times
 
     return _LISTED_TIMES.get_or_build((str(files), status.st_mtime_ns, status.st_size), read)
@@ -96,8 +103,9 @@ class EvidenceFileTimes:
     files: Path
 
     @classmethod
-    def of_run(cls, summary: Mapping[str, object] | None, run_id: str) -> EvidenceFileTimes | None:
+    def of_run(cls, store: RunJobStore, run_id: str) -> EvidenceFileTimes | None:
         """``None`` for a run that did not record where its file times come from."""
+        summary = store.get(run_id).summary
         disclosures = summary.get("disclosures") if summary else None
         outputs = summary.get("outputs") if summary else None
         # WHY: provenance: runs before this record stored the time of the copy as the file's time, in the listing and in
@@ -106,7 +114,12 @@ class EvidenceFileTimes:
             return None
         if not summary or not isinstance(outputs, Mapping) or not outputs.get("files"):
             return None
-        return cls(summary, run_id, Path(str(outputs["files"])).expanduser())
+        try:
+            files = store.output_path(run_id, "files")
+        except OSError as exc:
+            LOGGER.warning("recorded file times of run %s unavailable: %s", run_id, exc)
+            return None
+        return cls(summary, run_id, files)
 
     def revision(self) -> str:
         """Changes when files are added, so that an order made before them is not kept."""
@@ -136,14 +149,27 @@ class EvidenceFileTimes:
     def rows(self) -> Iterator[RowChange]:
         """A function giving a row its file time of the evidence; rows without one come back as they are."""
         with self._stored() as stored:
-            times = stored if stored is not None else _listed_times(self.files)
-            known: dict[str, str] = {}
+            listing = _listed_times(self.files) if stored is None else None
+            known: dict[str, ListedTime] = {}
 
-            def recorded(path: str) -> str:
+            def recorded(path: str) -> ListedTime:
+                nonlocal listing
                 # WHY: the pictures inside one ZIP are neighbouring rows of the same file, so the last answer is enough.
                 if path not in known:
                     known.clear()
-                    known[path] = times.of_row(path) or ""
+                    modified = stored.of_row(path) if stored else None
+                    zone = ""
+                    if stored is None or (modified and is_undetermined_time(modified, UNDECLARED_WALL_CLOCK_TIMEZONE)):
+                        if listing is None:
+                            try:
+                                listing = _listed_times(self.files)
+                            except _UNREAD as exc:
+                                LOGGER.warning("file time zones of run %s not read: %s", self.run_id, exc)
+                                listing = TimesByPath()
+                        listed = listing.of_row(path)
+                        if listed and (stored is None or listed[0] == modified):
+                            modified, zone = listed
+                    known[path] = (modified or "", zone)
                 return known[path]
 
             def change(row: dict[str, object]) -> dict[str, object]:
@@ -152,16 +178,17 @@ class EvidenceFileTimes:
                 if not origins or not isinstance(details, dict):
                     return row
                 path = str(details.get("source_path") or row.get("path") or "")
-                modified = recorded(path) if path else ""
+                modified, zone = recorded(path) if path else ("", "")
                 if not modified:
                     return row
+                modified = with_labelled_offset(modified, zone)
                 copied = details[next(iter(origins))]
                 times: dict[str, object] = {COPY_TIME_KEY: copied, **dict.fromkeys(origins.values(), EVIDENCE_ORIGIN)}
                 fields = [*origins, "modified_at"] if "timestamp" in origins and details.get("modified_at") == copied else [*origins]
                 for field in fields:
                     times[field] = modified
-                    if has_wall_clock({"modified_at": modified}):
-                        times[f"{field}_timezone"] = UNDECLARED_WALL_CLOCK_TIMEZONE
+                    if is_undetermined_time(modified, UNDECLARED_WALL_CLOCK_TIMEZONE):
+                        times[f"{field}_timezone"] = zone or UNDECLARED_WALL_CLOCK_TIMEZONE
                 return {**row, "details": {**details, **times}}
 
             yield change

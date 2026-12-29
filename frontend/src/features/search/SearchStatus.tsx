@@ -148,7 +148,7 @@ export function SearchStatus({ runId }: { runId: string }) {
   const notice = scanReason
     ? null
     : refused
-      ? indexNotice(indexFailure, null)
+      ? indexNotice(indexFailure, indexFailure === "stale" ? "이전 형식이라 원본을 스캔합니다" : null)
       : index
         ? indexNotice(index.state, index.reason)
         : null;

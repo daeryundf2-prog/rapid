@@ -18,7 +18,15 @@ from ..row_values import (
     unindexed_value_note,
 )
 from ..schema import TOKENIZER_TRIGRAM
-from ..textutil import HASH_LENGTHS, Zone, fold, nfc, normalize_hash, path_key
+from ..textutil import (
+    HASH_LENGTHS,
+    WINDOWS_PREFIXES,
+    Zone,
+    fold,
+    nfc,
+    normalize_hash,
+    path_key,
+)
 from ..zone import offset_sql
 from .values import (
     _bool,
@@ -168,12 +176,18 @@ class Compiler:
     """``mode="set"`` for the whole index, ``mode="row"`` for checking known candidates.
 
     ``mode="reach"`` takes every text condition as undecided: the rows it keeps are those a text search could still
-    return if the part of their text that was cut at a cap held what is asked."""
+    return if the part of their text that was cut at a cap held what is asked.
 
-    def __init__(self, ctx: CompileContext, *, mode: str = "set") -> None:
+    ``undecided``: rows only the unknown zone or hour of their time decides about are let through as well.
+    ``regex_tables``: those another compiler of the same query filled, the only way to check a regex in row mode."""
+
+    def __init__(
+        self, ctx: CompileContext, *, mode: str = "set", undecided: bool = False, regex_tables: dict[int, str] | None = None
+    ) -> None:
         self.ctx = ctx
         self.mode = mode
-        self._regex_tables: dict[int, str] = {}
+        self.undecided = undecided
+        self.regex_tables: dict[int, str] = {} if regex_tables is None else regex_tables
 
     def compile(self, node: Node, *, negated: bool = False, top: bool = True) -> tuple[str, list[object]]:
         if isinstance(node, Term):
@@ -231,13 +245,13 @@ class Compiler:
 
     def regex_term(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
         key = id(term)
-        table = self._regex_tables.get(key)
+        table = self.regex_tables.get(key)
         if table is None:
             flags = value.flags if value.kind == "regex" else ""
             info = validate_regex(value.text, value.pos or term.pos, flags)
             self.ctx.temp_tables += 1
             table = f"rx_{self.ctx.temp_tables}"
-            self._regex_tables[key] = table
+            self.regex_tables[key] = table
             literal = info.literal if len(info.literal) >= 3 else ""
             if not literal:
                 self.ctx.warn("정규식에 3자 이상 고정 문자열이 없어 전체 본문을 훑습니다(느릴 수 있음)")
@@ -255,7 +269,7 @@ class Compiler:
         if self.ctx.options.whole_word and name == "kw":
             name = "word"
         if name == "re" or value.kind == "regex":
-            if self.mode == "row":
+            if self.mode == "row" and id(term) not in self.regex_tables:
                 raise QueryError("정규식은 행 검사 모드에서 쓸 수 없습니다")  # callers never compile regexes in row mode
             return self.regex_term(term, value, negated)
         if name == "near":
@@ -401,7 +415,7 @@ class Compiler:
         if self.mode == "set":
             self.ctx.undecided_windows.extend(window for window in asked if window not in self.ctx.undecided_windows)
         # WHY: NOT turns the clause around, and an undecided timestamp belongs to neither side.
-        walls, wall_params = inside_sql("d.ts_wall", asked, undecided=negated)
+        walls, wall_params = inside_sql("d.ts_wall", asked, undecided=negated != self.undecided)
         return f"(({instants}) OR {walls})", [*params, *wall_params]
 
     def field_around(self, term: Term, value: Value, negated: bool, top: bool) -> tuple[str, list[object]]:
@@ -639,43 +653,44 @@ class Compiler:
             parts.append(sql)
         return " OR ".join(parts), []
 
-    def _path_patterns(self, raw: str) -> list[str]:
-        """The folded path without its drive letter (evidence paths start at the volume root), then as typed when it had one."""
+    def _path_patterns(self, raw: str, *, under: bool) -> tuple[str, str]:
+        """The volume-relative pattern and the optional drive that constrains absolute paths."""
         text = path_key(nfc(raw))
-        if len(text) >= 2 and text[1] == ":" and text[0].isalpha():
-            return [text[2:], text]
-        return [text]
+        if text.startswith(WINDOWS_PREFIXES) and re.match(r"[a-z]:($|/)", text[4:]):
+            text = text[4:]
+        if under:
+            text = text.replace("*", "").replace("?", "")
+        drive = text[:2] if len(text) >= 2 and text[1] == ":" and text[0].isalpha() else ""
+        root = text[len(drive):]
+        if under:
+            root = root if root.startswith("/") else "/" + root
+            root = root.rstrip("/") + "/*"
+        elif "*" not in root and "?" not in root:
+            root = root + "*" if drive else "*" + root + "*"
+        return drive, glob_escape(root)
 
     def field_path(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
         clauses: list[str] = []
         params: list[object] = []
         for item in _items(value):
-            patterns = self._path_patterns(_scalar(item, "path"))
-            for pattern in patterns:
-                if not pattern:
-                    if len(patterns) == 1:
-                        continue
-                    # WHY: a bare drive (path:C:) means everything on that volume, like under:C:; evidence paths start at the volume root.
-                    pattern = "/"
-                if "*" not in pattern and "?" not in pattern:
-                    # WHY: the drive-free alternative of C:/logs must start at the volume root of the evidence. A leading wildcard
-                    # also admits D:/logs.
-                    pattern = f"{pattern}*" if len(patterns) > 1 else f"*{pattern}*"
+            drive, pattern = self._path_patterns(_scalar(item, term.field), under=term.field == "under")
+            if not drive:
                 clauses.append("d.path_fold GLOB ? OR d.path2_fold GLOB ?")
-                params.extend([glob_escape(pattern)] * 2)
+                params.extend([pattern] * 2)
+                continue
+            relative = "/" + pattern if pattern.startswith(("*", "?")) else pattern
+            prefixes = ",".join("?" for _ in WINDOWS_PREFIXES)
+            clauses.append(
+                f"(d.path_fold GLOB ? AND (substr(d.path_fold,1,4) NOT IN ({prefixes}) "
+                "OR substr(d.path_fold,5,3) NOT GLOB '[a-z]:/')) OR d.path2_fold GLOB ?"
+            )
+            params.extend([relative, *WINDOWS_PREFIXES, relative])
+            for prefix in ("", *WINDOWS_PREFIXES):
+                clauses.append("d.path_fold GLOB ?")
+                params.append(prefix.replace("?", "[?]") + drive + pattern)
         return " OR ".join(clauses), params
 
-    def field_under(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
-        clauses: list[str] = []
-        params: list[object] = []
-        for item in _items(value):
-            root, *typed = self._path_patterns(_scalar(item, "under").replace("*", "").replace("?", ""))
-            if not root.startswith("/"):
-                root = "/" + root
-            for prefix in (root, *typed):
-                clauses.append("d.path_fold GLOB ? OR d.path2_fold GLOB ?")
-                params.extend([glob_escape(prefix.rstrip("/") + "/") + "*"] * 2)
-        return " OR ".join(clauses), params
+    field_under = field_path
 
     def field_ext(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
         names = [fold(_scalar(item, "ext")).lstrip(".") for item in _items(value)]

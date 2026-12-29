@@ -227,7 +227,7 @@ def register_artifact_routes(router: APIRouter, store: RunJobStore) -> None:
         flag_query = parse_flag_query(flag, flag_grade, sort_flags=flag_sort)
         if flag_sort and len(wanted_kinds) != 1:
             raise HTTPException(status_code=400, detail="특이사항 정렬(sort=flags)은 kind를 하나만 지정할 때 쓸 수 있습니다")
-        file_times = EvidenceFileTimes.of_run(job.summary, run_id)
+        file_times = EvidenceFileTimes.of_run(store, run_id)
         # WHY: a filter that reads no time is answered without the recorded file times of the evidence, which cost a look-up per row.
         compared = file_times if text_tokens or (conditions is not None and conditions.uses_time) else None
         with file_time_change(compared) as change:

@@ -57,7 +57,7 @@ ISO_LIKE_RE = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}([.,]\d+)?)?\s
 LONG_HEX_RE = re.compile(r"^(0x)?[0-9a-fA-F]{24,}$")
 EMPTY_VALUES = frozenset({"", "-", "0", "none", "null", "n/a", "{00000000-0000-0000-0000-000000000000}"})
 
-HASH_DETAIL_KEYS = ("md5", "sha1", "sha256", "media_sha256", "file_sha1", "file_sha256", "file_md5", "file_id", "sha1_candidates")
+HASH_DETAIL_KEYS = ("md5", "sha1", "sha256", "media_sha256", "file_sha1", "file_sha256", "file_md5", "sha1_candidates")
 FILE_HASH_FIELD = "file_hash"
 # Kinds/types whose ``source_hashes`` describe the row's own subject file.
 FILE_SUBJECT_KINDS = frozenset({"media-image", "synthetic-media", "generic-documents", "windows-filesystem", "android-apk", "email"})
@@ -66,7 +66,8 @@ FILE_SUBJECT_TYPE_SUFFIXES = ("-file", "-hive", "-database")
 WHOLE_FILE_KINDS = frozenset({"android-apk", "generic-documents", "media-image", "synthetic-media"})
 CONTAINER_KINDS = frozenset({"eventlog", "windows-registry", "windows-shellbags"})
 # WHY: an iOS backup row is a file the Manifest.db lists; the digests of the row's source are those of the Manifest.db.
-CONTAINER_TYPES = frozenset({"prefetch-reference", "ios-backup-file"})
+CONTAINER_PATH_TYPES = frozenset({"prefetch-reference"})
+CONTAINER_TYPES = CONTAINER_PATH_TYPES | {"ios-backup-file"}
 
 ACTOR_KEYS = ("target_user_name", "user_name", "username", "user", "account_name", "subject_user_name", "owner")
 SID_KEYS = ("target_user_sid", "user_sid", "sid", "subject_user_sid")
@@ -120,14 +121,32 @@ class DocTime(NamedTuple):
     wall: str = ""
 
 
+def indexed_day(text: str) -> tuple[str, str] | None:
+    """Decode the index's date and optional offset, including the UTC marker on existing rows."""
+    if len(text) > 16:
+        return None
+    day = text[:10] if text[4:5] == "-" else text[:8]
+    if not is_date_only(day):
+        return None
+    suffix = text[len(day):]
+    if suffix and iso_offset_seconds(suffix) is None:
+        return None
+    return dt.date.fromisoformat(day).isoformat(), ("UTC" if suffix == "Z" else suffix)
+
+
 def doc_time(value: object, zone: str | None, label: str, labels: tuple[str, ...] = (), *, day_only: bool = False) -> DocTime | None:
     """The indexed time of ``value``; offset-free text in an undetermined ``zone`` and a day without a
     time of day stay as written: a time condition holds only where every zone puts them inside (``sx_wall``)."""
     if day_only or is_date_only(value):
-        day = str(value).strip()[:10]
-        if zone == "UTC" or str(value).endswith(("Z", "+00:00")):
+        text = str(value).strip()
+        day = text[:10]
+        if len(day) == 8 and is_date_only(day):
+            day = dt.date.fromisoformat(day).isoformat()
+        explicit = re.search(r"(Z|[+-]\d{2}:?\d{2})$", text[10:])
+        offset = explicit[1] if explicit else zone
+        if offset in ("UTC", "Z", "+00:00", "-00:00"):
             return DocTime(None, label, labels, day + "Z")
-        return DocTime(None, label, labels, day)
+        return DocTime(None, label, labels, day + (offset if offset and iso_offset_seconds(offset) is not None else ""))
     if zone and zone.startswith(("+", "-")) and is_undetermined_time(value, "local-unknown"):
         if iso_offset_seconds(zone) is None:
             return DocTime(None, label, labels, str(value).strip())

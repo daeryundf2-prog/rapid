@@ -18,6 +18,7 @@ from ..filetime import (
     is_date_only,
     iso_offset_seconds,
     parse_iso_utc,
+    with_labelled_offset,
 )
 from .stats import TimelineStats
 
@@ -118,7 +119,7 @@ def normalize_event_time(
     if tz_label.strip().startswith(("+", "-")):
         source_timezone = tz_label
         # WHY: parse_event_timestamp already converted an explicit offset.
-        offset = 0 if has_offset or not text or is_date_only(text) else iso_offset_seconds(tz_label.strip())
+        offset = 0 if has_offset or not text else iso_offset_seconds(tz_label.strip())
         local = offset is None
         tz_label = UNDECLARED_WALL_CLOCK_TIMEZONE if local else "UTC"
         if offset:
@@ -153,6 +154,9 @@ def normalize_event_time(
             if len(stats.out_of_range_samples) < 20:
                 stats.out_of_range_samples.append({"event_type": event_type, "field": field_path, "value": str(value)})
             return None
+    if is_date_only(text) and source_timezone and not local:
+        zone = dt.timezone(dt.timedelta(seconds=offset_seconds))
+        return parsed.astimezone(zone).isoformat(), source_timezone, source_timezone
     # UTC text already carries the original fraction, including its seventh digit.
     if not local and text and _is_utc_iso_text(text) and not source_timezone:
         return (text.replace("Z", "+00:00") if text.endswith("Z") else text), tz_label, source_timezone
@@ -204,7 +208,13 @@ def event_utc_ticks(event: Mapping[str, object]) -> int | None:
     stored = details.get("timestamp_utc_ticks") if isinstance(details, Mapping) else None
     if isinstance(stored, (str, int)) and not isinstance(stored, bool) and str(stored).isdigit():
         return int(stored)
-    return _text_ticks(event.get("timestamp"))
+    value = event.get("timestamp")
+    if isinstance(value, str):
+        zone = str(event.get("timezone") or "")
+        if is_date_only(value) and zone.startswith(("+", "-")):
+            value = dt.date.fromisoformat(value.strip()).isoformat() + "T00:00:00"
+        value = with_labelled_offset(value, zone)
+    return _text_ticks(value)
 
 
 def event_sort_key(event: Mapping[str, object]) -> tuple[int, int, str, str, str]:

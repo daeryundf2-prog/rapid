@@ -23,6 +23,18 @@ class PartialValueTests(unittest.TestCase):
         meta = index_meta(index)
         return lambda q: run_query(index, meta, QueryRequest(q=q), budget=Budget(15))["rows"]
 
+    def test_drive_queries_keep_namespace_paths_but_not_another_drive(self):
+        root = self.run_dir()
+        output = root / "files.json"
+        paths = [prefix + r"\부서\문서.txt" for prefix in (r"\??\C:", r"\\?\C:", r"\\.\C:", "C:", "", r"\\?\D:", r"C:\임시")]
+        output.write_text(json.dumps({"candidates": [{"path": path, "name": "문서.txt"} for path in paths]}))
+        query = self.query_rows(root, {"files": output})
+        for term in (r"path:C:\부서", r"under:C:\부서", r"path:\\?\C:\부서", r"under:\??\C:\부서"):
+            self.assertEqual({row["path"] for row in query(term)}, set(paths[:5]), term)
+
+        for term in ("path:C:", "under:C:", r"path:C:\*"):
+            self.assertEqual({row["path"] for row in query(term)}, set(paths) - {paths[5]}, term)
+
     def test_large_size_stays_with_its_file_without_losing_neighbors(self):
         root = self.run_dir()
         output = root / "files.json"
@@ -131,6 +143,14 @@ class PartialValueTests(unittest.TestCase):
             with self.subTest(regex=regex):
                 self.assertEqual(len(query(regex)), count)
         self.assertEqual([len(query(f"data.TargetUserName:{name}")) for name in ("kim", "ki*", "lee")], [1, 1, 0])
+
+    def test_ios_backup_path_is_searchable_with_the_member_name(self):
+        root = self.run_dir()
+        listed = {"artifact_type": "ios-backup-file", "path": "/ev/보관함/Manifest.db",
+                  "details": {"domain": "HomeDomain", "relative_path": "Library/발주서.xlsx", "file_id": "a1" * 20}}
+        query = self.query_rows(root, {"artifacts_mobile-export": write_kind(root, "mobile-export", [listed])})
+        for text in ("보관함", "path:보관함", "발주서", "보관함 AND 발주서"):
+            self.assertEqual([hit["path"] for hit in query(text)], [listed["path"]])
 
     def test_ios_file_id_is_an_identifier_and_no_hash(self):
         root = self.run_dir()
