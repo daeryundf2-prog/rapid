@@ -49,3 +49,12 @@ class TextEncodingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KoreanEncodingTests(unittest.TestCase):
+    def test_bomless_korean_both_byte_orders(self):
+        from rapidtriage.core.doc_text.decoding import detect_and_decode_text
+
+        text = "문서 담당에게 인수 서류와 정산 내역을 전달했습니다"
+        for encoding in ("utf-16-le", "utf-16-be", "utf-8", "cp949"):
+            self.assertEqual(detect_and_decode_text(text.encode(encoding)), (text, encoding))
