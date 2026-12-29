@@ -73,7 +73,12 @@ from .build_inputs import (
     source_signature,
     summary_sha256,
 )
-from .flatteners import DOCUMENT_TIME_ORIGINS, flatten_doc, flatten_file, flatten_indicator
+from .flatteners import (
+    DOCUMENT_TIME_ORIGINS,
+    flatten_doc,
+    flatten_file,
+    flatten_indicator,
+)
 from .row_values import BuildContext, _evidence_roots, target_path, ts_family
 from .schema import (
     BUILDING_SUFFIX,

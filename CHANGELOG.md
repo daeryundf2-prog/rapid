@@ -3643,6 +3643,7 @@
 - Documents copied out of an image take the modification time of the file list in the search index.
 - Regular expression search keeps every row known to match and looks for the first match of the listed rows only.
 - Case document lookup of ligature spellings reads only the documents that hold such a letter.
+- An index of an older form says that document modification times can be missing.
 
 ### Added
 
