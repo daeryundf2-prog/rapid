@@ -33,7 +33,8 @@ function useNow(active: boolean): number {
 function RunProgress({ run }: { run: RunWithProgress }) {
   const onProcess = useRoute().route.collection === "process";
   const active = isRunActive(run);
-  const now = useNow(active);
+  const lost = useRuns().runsStatus === "error";
+  const now = useNow(active && !lost);
   const started = run.created_at ? Date.parse(run.created_at) : Number.NaN;
   const errors = run.progress?.error_count ?? 0;
   const planCounts = run.progress?.plan_counts;

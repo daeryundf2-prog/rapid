@@ -8,7 +8,12 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from .. import collection_index
-from ..collector_errors import failed_read_reason, is_recycle_record
+from ..collector_errors import (
+    UNREAD_REASONS,
+    classify_collector_error,
+    failed_read_reason,
+    is_recycle_record,
+)
 from ..doc_text import DocumentText
 from ..files import file_time_origin_for_input_kind, is_tool_output_dir
 from ..input_root import InputRoot, resolve_input_root
@@ -341,6 +346,8 @@ def run_docs_search(
         payload["summary"]["extraction_error_count"] = len(extraction_errors)
         payload["summary"]["skipped_document_count"] = len(extraction_errors)
         payload["extraction_errors"] = extraction_errors
+        if not_opened := sum(row.get("read_reason") in UNREAD_REASONS for row in extraction_errors):
+            payload["summary"]["not_opened_count"] = not_opened
     if unread_count:
         payload["summary"]["unread_document_count"] = unread_count
     if listing_cancelled:
@@ -396,6 +403,7 @@ def document_extraction_error(
         "size": candidate.size,
         "reason": reason,
         "error_type": type(exc).__name__,
+        "read_reason": classify_collector_error(exc),
         "message": str(exc),
         "recoverable": recoverable,
         "effect": "document-skipped-search-continues",

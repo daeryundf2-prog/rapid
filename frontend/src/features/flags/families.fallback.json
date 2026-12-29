@@ -1,5 +1,5 @@
 {
- "version": "d064b81738f3fa6f",
+ "version": "d4065dcfc6f8b375",
  "families": [
   {
    "id": "sam-account",
@@ -6259,7 +6259,7 @@
    "aux_columns": [
     {
      "key": "run_time_1",
-     "label": "실행 1회차",
+     "label": "최근 1번째 실행",
      "aliases": [
       "last_run_times.0"
      ],
@@ -6268,7 +6268,7 @@
     },
     {
      "key": "run_time_2",
-     "label": "실행 2회차",
+     "label": "최근 2번째 실행",
      "aliases": [
       "last_run_times.1"
      ],
@@ -6277,7 +6277,7 @@
     },
     {
      "key": "run_time_3",
-     "label": "실행 3회차",
+     "label": "최근 3번째 실행",
      "aliases": [
       "last_run_times.2"
      ],
@@ -6286,7 +6286,7 @@
     },
     {
      "key": "run_time_4",
-     "label": "실행 4회차",
+     "label": "최근 4번째 실행",
      "aliases": [
       "last_run_times.3"
      ],
@@ -6295,7 +6295,7 @@
     },
     {
      "key": "run_time_5",
-     "label": "실행 5회차",
+     "label": "최근 5번째 실행",
      "aliases": [
       "last_run_times.4"
      ],
@@ -6304,7 +6304,7 @@
     },
     {
      "key": "run_time_6",
-     "label": "실행 6회차",
+     "label": "최근 6번째 실행",
      "aliases": [
       "last_run_times.5"
      ],
@@ -6313,7 +6313,7 @@
     },
     {
      "key": "run_time_7",
-     "label": "실행 7회차",
+     "label": "최근 7번째 실행",
      "aliases": [
       "last_run_times.6"
      ],
@@ -6322,7 +6322,7 @@
     },
     {
      "key": "run_time_8",
-     "label": "실행 8회차",
+     "label": "최근 8번째 실행",
      "aliases": [
       "last_run_times.7"
      ],

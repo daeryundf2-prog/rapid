@@ -350,6 +350,7 @@ class ReusedProducerBuildTests(unittest.TestCase):
             with registry_build(base, "replacement") as (replacement, cls.b), signature_build(base, "replacement") as (stats, cls.ntfs_b):
                 run_fixture(source, work, *OPTIONS, "--resume")
                 cls.resumed_signature = signature_output(work, sample)
+                cls.statistics_calls_on_resume = signature_calls(stats)
                 run_fixture(source, work, *OPTIONS, "--resume")
                 cls.reused_signature = signature_output(work, sample)
                 cls.statistics_calls_on_reuse = signature_calls(stats)
@@ -372,11 +373,15 @@ class ReusedProducerBuildTests(unittest.TestCase):
 
     def test_signature_bytes_follow_the_observed_histogram_and_text_backends(self):
         self.assertNotEqual(self.ntfs_a, self.ntfs_b)
-        self.assertEqual(self.fresh_calls, (1, 1))
-        self.assertEqual(self.interrupted_calls, (2, 2))
-        self.assertEqual(self.statistics_calls_on_reuse, (0, 0))
-        self.assertEqual(self.replay_a_calls, (1, 1))
-        self.assertEqual(self.replay_b_calls, (1, 1))
+        # WHY: evidence: the collector and the file list each read the sample: the file list covers what lies beside ``Users`` too.
+        self.assertEqual(self.fresh_calls, (2, 2))
+        # WHY: provenance: the interrupted run ends before its file list, which the resumed run then makes; the next one reads nothing again.
+        self.assertEqual(self.interrupted_calls, (3, 3))
+        self.assertEqual(self.statistics_calls_on_resume, (1, 1))
+        self.assertEqual(self.statistics_calls_on_reuse, (1, 1))
+        self.assertEqual(self.replay_a_calls, (2, 2))
+        # WHY: provenance: on top of the one of the resumed run, which had the same build.
+        self.assertEqual(self.replay_b_calls, (3, 3))
         for observed, reused in (
             (self.fresh_signature, False), (self.resumed_signature, True), (self.reused_signature, True),
             (self.signature_a, False), (self.signature_b, False),

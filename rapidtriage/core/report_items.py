@@ -33,6 +33,7 @@ from .submission import (
     UNHASHED_READ_ERROR,
     cited_row,
 )
+from .timeline.time_kinds import time_kind_label
 from .triage_rules.catalog import load_catalog
 from .zip_members import ARCHIVED_SOURCE_SEPARATOR
 
@@ -91,12 +92,15 @@ class ReportItem:
     copy_time: bool = False
     state: str = ""
     deleted: bool = False
+    name_only: bool = False
+    """A deleted file of which no content was recovered: only its record is there."""
     recovered_record: bool = False
     size: object = None
     details: list[tuple[str, str]] = field(default_factory=list)
     excerpt: str = ""
     picture: bytes | None = None
     status: str = ""
+    judged: bool = False
     reviewer: str = ""
     reviewed_at: str = ""
     note: str = ""
@@ -143,12 +147,14 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
     subject = str(evidence.get("item_path") or stored)
     located = display.locate(subject)
     note, quotes = _note_parts(str(entry.get("note") or ""))
+    judged = review.get("status") not in (None, "", "unreviewed")
     item = ReportItem(
         citation=str(entry.get("bookmark_id") or ""),
         title=located.name if located else str(evidence.get("name") or file_name(subject)),
         place=_place(located, subject),
         size=evidence.get("size"),
-        status=label(REVIEW_LABELS, review.get("status") or "unreviewed"),
+        status=label(REVIEW_LABELS, review["status"]) if judged else "판정 기록 없음",
+        judged=judged,
         reviewer=str(mapping(reference.get("case_db")).get("reviewer") or ""),
         reviewed_at=str(review.get("reviewed_at") or ""),
         note=markdown_lines(note),
@@ -177,12 +183,14 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
         recorded = comparison_text(event_text(entry.get("summary")))
         if not item.details and recorded and recorded != item.title:
             item.details.append(("내용", markdown_text(_shortened(recorded, VALUE_LIMIT))))
+    item.name_only = evidence.get("unhashed_reason") == UNHASHED_NOT_RECOVERED
     if located and located.recovered and not item.deleted:
         item.deleted = True
-        item.state = "삭제된 파일에서 복구한 사본 안의 기록"
+        item.state = "삭제된 파일의 기록이며 내용은 복구하지 못함" if item.name_only else "삭제된 파일에서 복구한 사본 안의 기록"
     if not item.time and snapshot.get("timestamp"):
         item.time = source_row_time(row) or snapshot["timestamp"]
-        item.time_label, item.time_zone = "기록 시각", source_row_zone(row) or snapshot.get("time_zone")
+        item.time_label = (_event_time_label(row) if command == "timeline" else "") or "기록 시각"
+        item.time_zone = source_row_zone(row) or snapshot.get("time_zone")
         details = mapping(row.get("details"))
         if any(details[key] == item.time and is_copy_time(details, key) for key in TIMESTAMP_KEYS if key in details):
             _mark_copy_time(item)
@@ -321,8 +329,6 @@ def _fill_indicator(item: ReportItem, row: Mapping[str, object], entry: Mapping[
     kind = str(row.get("type") or "")
     item.kind = markdown_text(f"지표 후보({_INDICATOR_KINDS.get(kind, kind.upper() or '종류 기록 없음')})")
     item.title = str(row.get("value") or event_text(entry.get("summary")))
-    if isinstance(row.get("count"), int):
-        item.details.append(("나온 횟수", f"{row['count']:,}회"))
 
 
 def record_heading(row: Mapping[str, object], kind: str) -> tuple[str, str]:
@@ -344,7 +350,14 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
     if title:
         item.title = _shortened(title, 120)
     columns = _columns(family)
+    if command == "timeline" and (named := _event_time_label(row)):
+        # WHY: timestamp: an event is one time of its record; the record's first time column can be another one.
+        item.time, item.time_label, item.time_zone = source_row_time(row), named, _zone_of(row, "timestamp")
+        if is_copy_time(fields, "timestamp"):
+            _mark_copy_time(item)
     for name, column, value in _present(fields, columns):
+        if command == "timeline" and item.time and name == "timestamp":
+            continue
         if column.get("format") == "time":
             shown, zone = _time_label(column, name, family), _zone_of(row, name)
             if recorded_times and not is_copy_time(fields, name):
@@ -382,6 +395,19 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
     if command == "timeline" and fields.get("summary"):
         item.details.insert(0, ("내용", markdown_text(_shortened(event_text(fields["summary"]), VALUE_LIMIT))))
     item.excerpt = _excerpt(fields)
+
+
+_DOWNLOAD_KINDS = {"started": "download-start", "start": "download-start", "ended": "download-end", "end": "download-end"}
+
+
+def _event_time_label(row: Mapping[str, object]) -> str:
+    """What the time of a timeline event is of, by the kinds the event records."""
+    kinds = row.get("labels") or [row.get("timestamp_kind")]
+    if "download" in str(row.get("event_type") or ""):
+        kinds = [_DOWNLOAD_KINDS.get(str(kind), kind) for kind in kinds]  # type: ignore[union-attr]
+    named = list(dict.fromkeys(filter(None, (time_kind_label(str(kind or "")) for kind in kinds))))  # type: ignore[union-attr]
+    shown = ", ".join(named)
+    return shown if not shown or _BARE_TIME in shown else f"{shown} {_BARE_TIME}"
 
 
 def _original_path_state(fields: Mapping[str, object], kind: str) -> str:

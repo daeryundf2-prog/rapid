@@ -154,6 +154,7 @@ def evidence_facts(
     facts = [
         *([("증거 번호", markdown_text(intake["evidence_number"]))] if intake.get("evidence_number") else []),
         ("증거 이름", markdown_code(name) if name else UNKNOWN),
+        *([("등록한 이름", markdown_text(intake["display_name"]))] if intake.get("display_name") not in (None, "", name) else []),
         ("종류", markdown_text(SOURCE_KIND_LABELS.get(kind) or kind or UNKNOWN) + (f", 파일 {files}개로 나뉨" if files > 1 else "")),
     ]
     if size_text(size):
@@ -193,7 +194,8 @@ def _hash_facts(
         return [("SHA-256", _NO_IMAGE_HASH), *_inventory_facts(run_audit)]
     integrity = mapping(run_summary.get("source")).get("source_integrity")
     recorded = rows(integrity if isinstance(integrity, list) else [integrity])
-    put_off = {str(item.get("path") or "").casefold(): item.get("hash_status") for item in recorded}
+    audited = rows(mapping(run_audit.get("provenance")).get("input_files")) if run_audit else []
+    put_off = {str(item.get("path") or "").casefold(): item["hash_status"] for item in (*recorded, *audited) if item.get("hash_status")}
     facts = []
     for path, _size, digest in parts or [("", None, "")]:
         # WHY: EWF: an E01 has a digest of its file and another of the disk in it, so a digest row names the file.

@@ -41,6 +41,7 @@ from .evidence_paths import (
     guarded_evidence_root,
     iter_evidence_files,
     iter_evidence_paths,
+    release_evidence_listings,
     sorted_evidence_files,
 )
 from .known_good import (
@@ -154,6 +155,7 @@ __all__ = [
     "python_near_duplicate_pairs",
     "register_run_output_dir",
     "register_tool_output_dir",
+    "release_evidence_listings",
     "restore_output_dir_registrations",
     "run_files_scan",
     "scan_file_candidates",

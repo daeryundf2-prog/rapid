@@ -34,6 +34,7 @@ from ...core.case_db.intake import (
 from ...core.disk_image import RAW_IMAGE_SUFFIXES, is_raw_image_path
 from ...core.e01 import is_e01_path
 from ...core.e01_hash import run_e01_streaming_hash
+from ...core.e01_native.media import starts_as_ewf
 from ...core.evidence import discover_raw_parts_for_guidance, identify_evidence
 from ...core.jobs import RunJob, RunJobStore, RunRequest
 from ...core.local_paths import configured_root_entries, path_within
@@ -231,6 +232,8 @@ def run_readiness(path: Path) -> tuple[bool, str]:
             return True, ""
         if not path.exists():
             return False, f"증거 경로가 없습니다: {path}"
+        if is_e01_path(path) and not starts_as_ewf(path):
+            return False, "파일 내용이 E01 이미지가 아닙니다(비어 있거나 다른 형식의 파일). 이미지의 첫 조각(.E01)을 다시 고르세요"
         result = identify_evidence(path).to_dict()
     except OSError as exc:
         return False, f"증거를 읽을 수 없습니다: {exc}"

@@ -6,7 +6,13 @@
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useId, useState } from "react";
 import { announce } from "../../a11y";
-import { type CaseNotes, type EvidenceSource, getKeywordHitCount, saveCaseNotes } from "../../api/dashboard";
+import {
+  type CaseNotes,
+  type EvidencePartition,
+  type EvidenceSource,
+  getKeywordHitCount,
+  saveCaseNotes,
+} from "../../api/dashboard";
 import type { CanonicalCounts, RunWarning } from "../../api/runs";
 import { ToneChip } from "../../components/ToneChip";
 import { Icon } from "../../icons";
@@ -103,8 +109,10 @@ export function EvidenceCard({
   source,
   counts,
   onOpenFiles,
+  onProcess,
 }: {
   source: EvidenceSource;
+  onProcess: (partition: EvidencePartition) => void;
   counts: CanonicalCounts | undefined;
   onOpenFiles: () => void;
 }) {
@@ -150,6 +158,15 @@ export function EvidenceCard({
                   {partition.selected ? (
                     <button type="button" className="button ghost" onClick={onOpenFiles}>
                       선택됨 · 파일 보기
+                    </button>
+                  ) : partition.readable && partition.start_sector !== null ? (
+                    <button
+                      type="button"
+                      className="button ghost"
+                      aria-label={`파티션 ${partition.number} 처리`}
+                      onClick={() => onProcess(partition)}
+                    >
+                      이 파티션 처리
                     </button>
                   ) : (
                     <span className="dash-note">{partition.recommended ? "권장" : "—"}</span>

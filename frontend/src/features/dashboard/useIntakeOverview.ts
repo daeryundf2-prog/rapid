@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { getReviewMap } from "../../api/caseDb";
+import { shownRunStatus } from "../../api/runs";
 import { isRunActive } from "../../state/slices/runs";
 import { useRunCaseLink } from "../case/caseLink";
 import { runSeal } from "../case/integrity";
@@ -17,7 +18,7 @@ export function useIntakeOverview(runId: string) {
   const { detail, completed, summary, saved, dashboard } = data;
   const snapshot = useRunCaseLink(runId);
   const runFinished = Boolean(detail.data) && !isRunActive(detail.data);
-  const intake = useCaseIntakeData(runId, snapshot.data, runFinished);
+  const intake = useCaseIntakeData(runId, snapshot.data, runFinished, shownRunStatus(detail.data ?? {}));
   const caseDetail = intake.detail.data;
   // The raw marks (not the locator map): marks without a run-output locator still count. A
   // truncated map makes the mark-based to-dos bounds (todoItems says so).

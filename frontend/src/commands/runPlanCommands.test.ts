@@ -112,6 +112,16 @@ describe("run plan commands", () => {
     expect(calls).toHaveLength(0);
   });
 
+  it("a stopped run that went on as another run is not resumed again", async () => {
+    setRun({ status: "cancelled", superseded_by: "r2" });
+    const runs = useAppStore.getState().runs;
+    useAppStore.setState({ runs: [...runs, { run_id: "r2", status: "completed" }] as never });
+    const result = await runCommand("run.resume");
+    expect(result.ok).toBe(false);
+    expect(String((result as { reason?: string }).reason)).toContain("r2");
+    expect(calls).toHaveLength(0);
+  });
+
   it("모두 취소 posts cancel_all; 마치기 needs a queued task and posts finish", async () => {
     setRun({ progress: { plan_counts: { tasks: 5, completed: 3, running: 2 } } });
     expect(await runCommand("run.plan.finish")).toEqual({ ok: false, reason: "대기 중인 항목이 없습니다" });

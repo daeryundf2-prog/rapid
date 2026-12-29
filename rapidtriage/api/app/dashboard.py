@@ -27,6 +27,7 @@ from fastapi import HTTPException
 from ...core.audit import REPLACE_ATTEMPTS, REPLACE_RETRY_SECONDS, write_text_atomic
 from ...core.bundle import recorded_archive_sha256
 from ...core.case_report import case_report_export_paths
+from ...core.e01_native.partitions import READABLE_FILESYSTEMS, RECOGNIZED_KEY
 from ...core.jobs import RunJob, RunJobStore, read_output_json
 from ...core.run.profiles import RUN_PROFILES
 from ...core.triage_rules import load_catalog
@@ -200,6 +201,7 @@ def _normalize_partitions(payload: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "selected": bool(row.get("selected_for_recovery"))
                 or (selected_sector is not None and start == selected_sector),
                 "recommended": bool(row.get("recommended_for_recovery")),
+                "readable": row.get("filesystem_guess") in READABLE_FILESYSTEMS and bool(row.get(RECOGNIZED_KEY, True)),
             }
         )
     return partitions

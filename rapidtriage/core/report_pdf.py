@@ -9,8 +9,10 @@ area, and wrapping never drops a character: the wrapped lines join back to the t
 
 from __future__ import annotations
 
+import re
+import unicodedata
 import zlib
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import NamedTuple
@@ -73,10 +75,6 @@ RULE_DARK = (0.60, 0.64, 0.68)
 HEADER_FILL = (0.933, 0.945, 0.953)
 
 FALLBACK_WIDTH = 1000
-GLYPH_NOTE = (
-    "이 보고서에는 PDF 글꼴에 없을 수 있는 문자가 있습니다. "
-    "빈칸이나 네모로 보이면 같은 내용의 HTML 또는 DOCX 파일에서 확인하십시오."
-)
 
 Color = tuple[float, float, float]
 
@@ -129,7 +127,7 @@ class Bookmark:
 
 
 def render_report_pdf(markdown: str) -> bytes:
-    report = read_report(markdown)
+    report = read_report(_with_named_characters(markdown))
     layout = lay_out(report)
     return _write_pdf(report, layout.pages, layout.bookmarks)
 
@@ -138,8 +136,6 @@ def lay_out(report: ReportDocument) -> _Layout:
     """The report placed on A4 pages, header and footer included."""
     layout = _Layout()
     blocks = [*report.blocks]
-    if not all(_drawable(text) for text in _texts(blocks)):
-        blocks.append(Paragraph(GLYPH_NOTE, "hint"))
     for index, block in enumerate(blocks):
         layout.place(block, blocks[index + 1 : index + 4])
     layout.finish(report)
@@ -428,22 +424,23 @@ def _wrap_cell(cell: str, width: float, *, bold: bool = False) -> list[str]:
     return wrap_pdf_text(plain_text(cell), size=TABLE_SIZE, width=width - 2 * CELL_PADDING_X, bold=bold)
 
 
-def _texts(blocks: Iterable[Block]) -> Iterator[str]:
-    for block in blocks:
-        if isinstance(block, Table):
-            for row in (block.header, *block.rows):
-                yield from row
-        elif not isinstance(block, Image):
-            yield block.text
+_LETTERS_OF_HANGUL = re.compile(r"[\u1100-\u11ff]+")
 
 
-def _drawable(text: str) -> bool:
-    glyphs = _font(False).glyphs
-    rest = "".join(char for char in plain_text(text) if ord(char) not in glyphs and char != "\n")
-    if not rest:
+def _with_named_characters(text: str) -> str:
+    """``text`` with ``[U+1F4F7]`` for each character that the fonts of the PDF cannot show."""
+    # WHY: format: macOS writes Korean file names in single letters, which the fonts lack; put together they are the same name.
+    text = _LETTERS_OF_HANGUL.sub(lambda match: unicodedata.normalize("NFC", match[0]), text)
+    # WHY: evidence: a file name with a blank where its emoji was reads as another name.
+    return re.sub(r"[^\n\x20-\x7e\uac00-\ud7a3]", lambda match: match[0] if _drawable(match[0]) else f"[U+{ord(match[0]):04X}]", text)
+
+
+@lru_cache(maxsize=1 << 12)
+def _drawable(char: str) -> bool:
+    if ord(char) in _font(False).glyphs or not plain_text(char):
         return True
     try:
-        rest.encode("cp949")
+        char.encode("cp949")
     except UnicodeEncodeError:
         return False
     return True

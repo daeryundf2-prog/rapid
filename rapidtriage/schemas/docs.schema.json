@@ -91,6 +91,9 @@
         "encrypted_count": {
           "type": "integer"
         },
+        "not_opened_count": {
+          "type": "integer"
+        },
         "zero_text_count": {
           "type": "integer"
         },
@@ -439,6 +442,9 @@
             "type": "integer"
           },
           "reason": {
+            "type": "string"
+          },
+          "read_reason": {
             "type": "string"
           },
           "error_type": {

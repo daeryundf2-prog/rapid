@@ -19,6 +19,15 @@
     "generated_at": { "type": "string", "format": "date-time" },
     "case_id": { "type": "string" },
     "title": { "type": "string" },
+    "case": {
+      "type": "object",
+      "properties": {
+        "case_number": { "type": "string" },
+        "case_name": { "type": "string" },
+        "evidence_number": { "type": "string" },
+        "evidence_name": { "type": "string" }
+      }
+    },
     "hash_algorithms": {
       "type": "array",
       "items": { "enum": ["md5", "sha1", "sha256"] }

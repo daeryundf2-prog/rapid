@@ -9,6 +9,7 @@ summary turns it into a step warning). ``reason_ko`` says why and what to do nex
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 
@@ -124,6 +125,29 @@ def failed_source_record(provider: str, path: Path, reason_ko: str, **details: o
 def is_deleted_copy(path: Path) -> bool:
     """Whether ``path`` holds what was recovered of a deleted file."""
     return DELETED_SWEEP_DIR in path.parts or deleted_record_of(path) is not None
+
+
+_COMPONENT_STORE = "winsxs"
+_BLANK_LOGS = re.compile(r"edbtmp\.log|edbres.*\.(?:log|jrs)|etwrt.*\.etl", re.IGNORECASE)
+
+
+def is_filler(path: Path) -> bool:
+    """WHY: format: files of a sound PC that are not of the format their name says and hold no record: the component store keeps
+    the files of updates compressed (``DCS``, ``DCD``, ``DCH``, ``DCM`` and the byte 1), log files made ahead of their use hold
+    zeros only, and Dropbox keeps a token in ``unlink.db``. Calling them damaged would leave the result of each PC incomplete."""
+    try:
+        if path.name.lower() == "unlink.db" and any(part.lower() == "dropbox" for part in path.parts):
+            return True
+        if any(part.lower() == _COMPONENT_STORE for part in path.parts):
+            with path.open("rb") as handle:
+                head = handle.read(4)
+            return head[:2] == b"DC" and head[2:3] in (b"S", b"D", b"H", b"M") and head[3:] == b"\x01"
+        if _BLANK_LOGS.fullmatch(path.name) is None:
+            return False
+        with path.open("rb") as handle:
+            return not any(any(block) for block in iter(lambda: handle.read(1 << 20), b""))
+    except OSError:
+        return False
 
 
 def cut_source_rows(provider: str, path: Path, reason_ko: str, **details: object) -> Iterator[ArtifactRecord]:

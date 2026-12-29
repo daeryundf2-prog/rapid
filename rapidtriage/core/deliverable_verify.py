@@ -61,6 +61,7 @@ SCOPE_NOTE = (
     "파일·기록이 함께 바뀌지 않았는지는 증명하지 않습니다. 전달자에게 따로 받은 SHA-256과도 비교하십시오."
 )
 _SHA256 = re.compile(r"[0-9a-fA-F]{64}")
+_WITHOUT_RECORDS = frozenset({".pdf", ".docx", ".xlsx", ".html", ".md", ".csv", ".txt"})
 _AUDIT_NAME = re.compile(r"\.audit\.[^./]+$")
 # WHY: only these folders hold the run's own records; the same file names elsewhere may be extracted evidence.
 _RECORD_FOLDER = re.compile(r"(?:rapidtriage-[a-z-]+-history/[^/]+)?(?:(?:^|/)rapidtriage-reviewer-bundle)?")
@@ -227,7 +228,10 @@ def verify_deliverable(target: Path) -> dict[str, object]:
             kind, check = _verify_folder(target)
         elif target.is_file():
             with target.open("rb") as handle:
-                if handle.read(2) == b"PK":
+                starts = handle.read(2)
+                if target.suffix.lower() in _WITHOUT_RECORDS and not _AUDIT_NAME.search(target.name):
+                    kind, check = _file_without_records(target, handle)
+                elif starts == b"PK":
                     kind = "bundle-zip"
                     result["archive_sha256"], check = _verify_zip(target, handle)
                 else:
@@ -237,6 +241,18 @@ def verify_deliverable(target: Path) -> dict[str, object]:
     except (DeliverableError, OSError) as exc:
         return {**result, "kind": "unknown", **_verdict([VerifyItem(target.name, "unreadable", str(exc))], [])}
     return {**result, "kind": kind, **_verdict(check.items, check.notes)}
+
+
+def _file_without_records(target: Path, handle: BinaryIO) -> tuple[str, _Verification]:
+    """A report or workbook on its own: genuine or not, nothing in it says what its hash was."""
+    check = _Verification(FolderFiles(target.parent, listed=False))
+    handle.seek(0)
+    check.add(
+        target.name, "unverified",
+        f"이 형식의 파일에는 비교할 해시 기록이 들어 있지 않습니다. 이상이 있다는 뜻이 아닙니다. 지금 SHA-256은 {_hash_stream(handle, {'sha256'})['sha256']}이며, "
+        "전달자에게 받은 값과 비교하거나 이 파일이 든 번들 ZIP 또는 폴더를 지정하십시오",
+    )
+    return "file", check
 
 
 def _verdict(items: Sequence[VerifyItem], notes: Sequence[str]) -> dict[str, object]:
@@ -340,6 +356,9 @@ def _verify_record(target: Path) -> tuple[str, _Verification]:
     if payload is None:
         return "record", check
     if not _read_record(check, target.name, payload):
+        if payload.get("command") in ("submission-manifest", "validation"):
+            with target.open("rb") as handle:
+                return _file_without_records(target, handle)
         raise DeliverableError(
             "해시 목록이 없는 JSON입니다. 감사 기록(*.audit.json, rapidtriage-run-audit.json), 번들 매니페스트 또는 해시 체인 파일을 지정하십시오"
         )

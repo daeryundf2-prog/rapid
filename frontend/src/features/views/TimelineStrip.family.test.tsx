@@ -51,4 +51,15 @@ describe("TimelineStrip", () => {
     await waitFor(() => expect(screen.getByTestId("timeline-strip").textContent).toContain("3건"));
     expect(screen.getByTestId("timeline-strip").textContent).not.toContain("모든 계열");
   });
+
+  it("says why the buttons that move a range cannot be used on the whole span", async () => {
+    renderWithClient(<TimelineStrip runId="r1" />);
+    await screen.findByTestId("timeline-strip");
+    for (const name of ["이전 구간", "다음 구간", "넓히기", "전체"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      const reason = document.getElementById(button.getAttribute("aria-describedby") ?? "");
+      expect(reason?.textContent).toContain("기간을 좁힌 뒤에");
+    }
+  });
 });

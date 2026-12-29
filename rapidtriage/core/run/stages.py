@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import datetime as dt
+import errno
 import itertools
 import json
+import os
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
@@ -21,7 +23,7 @@ from ..docs import (
 )
 from ..evidence_state import EvidenceState, stable_state
 from ..extract import build_disabled_extract_payload, run_extract
-from ..files import run_files_scan
+from ..files import release_evidence_listings, run_files_scan
 from ..indicators import build_indicator_summary
 from ..input_root import InputRoot, derive_child_input_root
 from ..json_stream import RowSpool, StoredArray
@@ -44,7 +46,7 @@ from .input_preparation import ImageExtraction, image_metadata_output
 from .input_proof import InputProof, prove_run_input
 from .parser_isolation import build_parser_crash_isolation_ledger
 from .persist import DocumentTextSpool, build_run_case_db, skipped_case_db_record
-from .plan import REASON_OPTION_OFF, REASON_SOURCE_NOT_READ
+from .plan import REASON_NO_FILES, REASON_OPTION_OFF, REASON_SOURCE_NOT_READ
 from .planned_out import (
     cancelled_stage_names,
     mark_inputs_partial,
@@ -56,7 +58,7 @@ from .planned_out import (
     planned_out_step,
     planned_out_timeline_payload,
 )
-from .profiles import RUN_PROFILES, RunModeError, resolve_scan_root
+from .profiles import RUN_PROFILES, RunModeError
 from .report_stage import StageResults, run_report_stage
 from .stage_reuse import (
     artifact_records_path,
@@ -104,13 +106,12 @@ def _run_triage_stages(
     )
     progress.begin_stage("fingerprint")
     run_started_at = dt.datetime.now(dt.timezone.utc)
-    scan_root = resolve_scan_root(input_root.root_path, options.profile)
-    scan_input_root = derive_child_input_root(input_root, scan_root)
+    scan_input_root = derive_child_input_root(input_root, input_root.root_path)
     if image_result is not None:
         write_result(image_result.to_dict(), image_metadata_output(image_result, paths.output_dir).path)
     proof = prove_run_input(
         input_root,
-        scan_root=scan_root,
+        scan_root=input_root.root_path,
         options=options,
         state=state,
         stage_reuse_blocked=stage_reuse_blocked,
@@ -122,14 +123,19 @@ def _run_triage_stages(
     bindings = _stage_bindings(input_root, options, proof)
 
     artifacts = _run_artifacts_stage(input_root, options, state, proof, bindings)
+    _require_evidence(input_root)
     # Stage outputs (manifest .. indicators) are reused only after a run whose
     # plan finished without cancels/skips (they are built from all providers).
     reuse = StageReuse(proof.resume and not stage_reuse_blocked, bindings)
     manifest_payload = _run_manifest_stage(input_root, options, state, artifacts, reuse)
+    release_evidence_listings()
     docs_payload = _run_docs_stage(scan_input_root, options, state, manifest_payload, reuse)
+    _require_evidence(input_root)
     with RowSpool(paths.inventory_spool) as inventory_spool:
         files_payload = _run_files_stage(scan_input_root, options, state, reuse, inventory_spool)
+        _require_evidence(input_root)
         carve_payload, carve_step = _run_carve_stage(scan_input_root, options, state) if options.carve else (None, None)
+        _require_evidence(input_root)
 
         write_result(docs_payload, paths.docs)
         write_result(files_payload, paths.files)
@@ -139,6 +145,7 @@ def _run_triage_stages(
                 files_payload[member] = StoredArray(paths.files, member, len(files_payload[member]))
 
     docs_extract_payload, files_extract_payload = _run_extract_stage(options, state, docs_payload, files_payload, reuse)
+    _require_evidence(input_root)
     timeline_payload, partial_kinds = _run_timeline_stage(
         input_root, options, state, artifacts, docs_payload, files_payload, reuse,
         run_started_at=run_started_at,
@@ -350,6 +357,14 @@ def _run_manifest_stage(
     return payload
 
 
+def _require_evidence(input_root: InputRoot) -> None:
+    """WHY: evidence: every read of a drive that was pulled fails like that of a missing file, and the result would pass as empty evidence."""
+    try:
+        os.stat(input_root.root_path)
+    except OSError as exc:
+        raise OSError(errno.ENODEV, f"처리하는 동안 증거에 접근할 수 없게 되었습니다: {exc}") from exc
+
+
 def _run_docs_stage(
     scan_input_root: InputRoot,
     options: RunOptions,
@@ -408,6 +423,8 @@ def _run_docs_stage(
             producer=lambda: state.run_cancellable("docs", produce, _read_document_count),
         )
         planned = _plan_status(payload)
+    if planned is None and payload["summary"].get("not_opened_count"):  # type: ignore[attr-defined]
+        planned = "partial", REASON_SOURCE_NOT_READ
     if reused:
         state.reused_outputs.add("docs")
     else:
@@ -416,7 +433,10 @@ def _run_docs_stage(
     state.checkpoint("docs", paths.docs, reused=reused, planned=planned)
     payload["manifest"] = manifest_summary
     payload["scan_scope_root"] = str(scan_input_root.root_path)
-    state.finish_cancellable("docs", payload, _read_document_count(payload))
+    if planned == ("partial", REASON_SOURCE_NOT_READ):
+        state.finish("docs", {"status": planned[0], "reason": planned[1], "artifact_count": _read_document_count(payload)})
+    else:
+        state.finish_cancellable("docs", payload, _read_document_count(payload))
     return payload
 
 
@@ -483,6 +503,8 @@ def _run_files_stage(
     planned = _plan_status(payload)
     if planned is None and (payload["summary"].get("unopened_folders") or {}).get("count"):  # type: ignore[attr-defined]
         planned = "partial", REASON_SOURCE_NOT_READ
+    if planned is None and not _listed_file_count(payload):
+        planned = "partial", REASON_NO_FILES
     if reused:
         state.reused_outputs.add("files")
     state.checkpoint(
@@ -512,6 +534,7 @@ def _run_carve_stage(
         # WHY: provenance: a resumed run reads changed evidence from the start, so its carving starts over too and says so.
         payload = run_bounded_carving(scan_input_root, paths.carve.parent, resume=options.resume, restart_changed=True)
     except CarvingError as exc:
+        _require_evidence(scan_input_root)
         raise RunModeError(f"carve stage failed: {exc}") from exc
     partial = payload["status"] == "partial"
     reason = "카빙 중 입출력 오류" if partial else None

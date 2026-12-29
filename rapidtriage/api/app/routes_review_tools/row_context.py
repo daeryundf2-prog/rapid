@@ -12,9 +12,11 @@ from ....core.case_db.helpers import normalize_path_for_db
 from ....core.case_db.run_locator import RunLocatorIndex, canonical_run_case
 from ....core.evidence_text import stored_path
 from ....core.jobs import RunJobStore
+from ....core.submission import case_identity
 from ..evidence_response import EvidencePath
 from ..finished_runs import get_finished_job
 from ..helpers import get_output_path, run_output_dir_or_none
+from ..runops.submission import case_of_run
 from ..tree import read_output_key
 
 RELATED_MEDIA_PATH_LIMIT = 20
@@ -74,13 +76,16 @@ def read_export_context(store: RunJobStore, run_id: str) -> dict[str, object]:
     """Case and evidence numbers from the run's case DB, when it exists."""
     job = get_finished_job(store, run_id)
     database_path, case_id = canonical_run_case(job.summary, run_id)
+    # WHY: provenance: the result's own database numbers its evidence itself; the examiner's numbers are in the record of the case.
+    linked = case_of_run(store, run_id, job)
+    registered = case_identity(linked.details, linked.evidence)
     payload: dict[str, object] = {
         "command": "run.export-context",
         "run_id": run_id,
         "case_id": case_id,
-        "case_number": None,
-        "evidence_number": None,
-        "evidence_name": None,
+        "case_number": registered.get("case_number"),
+        "evidence_number": registered.get("evidence_number"),
+        "evidence_name": registered.get("evidence_name"),
     }
     if not database_path.is_file():
         return payload
@@ -91,7 +96,7 @@ def read_export_context(store: RunJobStore, run_id: str) -> dict[str, object]:
             case_columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(case_record)")}
             if "case_number" in case_columns:
                 row = connection.execute("SELECT case_number FROM case_record WHERE case_id = ?", (case_id,)).fetchone()
-                payload["case_number"] = (str(row[0]) if row is not None and row[0] else None)
+                payload["case_number"] = str(row[0]) if row is not None and row[0] else payload["case_number"]
             evidence_columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(evidence_source)")}
             # Prefer the examiner-entered evidence number (case intake); fall back to the
             # citation id for run-imported DBs where that column is empty.
@@ -104,7 +109,7 @@ def read_export_context(store: RunJobStore, run_id: str) -> dict[str, object]:
                 f"SELECT {number} AS number, display_name FROM evidence_source WHERE case_id = ? ORDER BY id DESC LIMIT 1",
                 (case_id,),
             ).fetchone()
-            if row is not None:
+            if row is not None and not payload["evidence_number"]:
                 payload["evidence_number"] = str(row["number"] or "") or None
                 payload["evidence_name"] = str(row["display_name"] or "") or None
         finally:

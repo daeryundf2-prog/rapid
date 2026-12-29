@@ -87,6 +87,17 @@ _SIGNATURES = (
     ("lvm", 512, b"LABELONE"),
 )
 """Name, place and bytes of the volumes that no built-in reader reads."""
+READABLE_FILESYSTEMS = WALKED_FILESYSTEMS | {"ntfs"}
+ENCRYPTED_GUESSES = {"bitlocker": "BitLocker", "luks": "LUKS"}
+
+
+def encrypted_volume(boot: bytes) -> str:
+    """``BitLocker`` or ``LUKS`` by the first sector of a volume whose contents are encrypted; empty for anything else."""
+    return "BitLocker" if boot[3:11] == b"-FVE-FS-" else "LUKS" if boot[:6] == b"LUKS\xba\xbe" else ""
+
+
+def encryption_note(start_sector: object, name: str) -> str:
+    return f"시작 섹터 {start_sector}의 파티션은 {name}로 암호화되어 있어 파일을 읽지 못했습니다. 잠금을 풀어 마운트하거나 내보낸 폴더를 처리하세요."
 
 
 def _boot_sector_filesystem(boot: bytes) -> str:
@@ -381,7 +392,7 @@ def _volume_filesystem(sector0: bytes) -> str:
         return "exFAT"
     if sector0[0x52:0x5A] == b"FAT32   " or sector0[0x36:0x3E] in (b"FAT12   ", b"FAT16   ", b"FAT     "):
         return "FAT"
-    return fat_family_filesystem(sector0).upper()
+    return fat_family_filesystem(sector0).upper() or encrypted_volume(sector0)
 
 
 def native_partition_table(handle: Any) -> tuple[list[dict[str, object]], int]:
@@ -456,7 +467,7 @@ def cut_media_note(handle: Any) -> str:
 
 def volume_bytes(boot: bytes) -> int:
     """Size of the volume that an NTFS, exFAT or FAT boot sector states; 0 for another sector."""
-    if len(boot) < 512 or not _volume_filesystem(boot):
+    if len(boot) < 512 or encrypted_volume(boot) or not _volume_filesystem(boot):
         return 0
     if boot[3:11] == b"EXFAT   ":
         return struct.unpack_from("<Q", boot, 72)[0] << boot[108] if boot[108] <= 12 else 0
@@ -467,6 +478,13 @@ def volume_bytes(boot: bytes) -> int:
 
 
 def _is_supported_partition(row: Mapping[str, Any]) -> bool:
+    if row.get("filesystem_guess") in ENCRYPTED_GUESSES:
+        # WHY: evidence: taken only to say that it is encrypted, when it is the largest one or the examiner names it.
+        return True
+    return _has_supported_type(row)
+
+
+def _has_supported_type(row: Mapping[str, Any]) -> bool:
     if row.get("filesystem_verified") and row.get("filesystem_guess") in WALKED_FILESYSTEMS:
         return True
     description = str(row.get("description") or "").lower()
@@ -491,6 +509,10 @@ def default_native_partition(partitions: Sequence[Mapping[str, Any]]) -> int | N
     supported = [row for row in partitions if _is_supported_partition(row)]
     if not supported:
         return None
+
+    # WHY: evidence: a partition of a type that only encryption uses is chosen to say so when there is no other. One of a Windows type
+    # is the Windows volume of the disk, and the small partitions beside it are no answer to its place.
+    supported = [row for row in supported if _has_supported_type(row)] or supported
 
     def size(row: Mapping[str, Any]) -> int:
         return int(row.get("sector_count") or 0)

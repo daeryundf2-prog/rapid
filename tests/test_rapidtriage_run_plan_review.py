@@ -165,6 +165,10 @@ class OutputDirGuardTests(unittest.TestCase):
         self.assertIn("같은 출력 폴더", str(caught.exception))
         with self.assertRaises(RunOutputDirBusy):
             self.store.submit(RunRequest(root=str(self.base), mode="hacking", output_dir=str(self.out) + os.sep))
+        self.store.get(first.run_id).status = "completed"
+        with self.assertRaisesRegex(ValueError, first.run_id[:8]):
+            self.store.retry("old", resume=True)
+        self.store.get(first.run_id).status = "queued"
         # Another folder is fine.
         other = self.store.submit(RunRequest(root=str(self.base), mode="hacking", output_dir=str(self.base / "other")))
         self.assertEqual(other.status, "queued")

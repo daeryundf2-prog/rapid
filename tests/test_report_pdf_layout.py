@@ -108,10 +108,6 @@ class ReportPdfLayoutTests(unittest.TestCase):
         pdf = ReadPdf(render_report_pdf("# 보고서\n\n## 1. 분석 대상\n\n가\n\n## 2. 확인한 내용\n\n### 2.1 메모.txt\n\n나\n"))
         self.assertEqual(pdf.bookmarks, ["1. 분석 대상", "2. 확인한 내용", "2.1 메모.txt"])
 
-    def test_a_character_no_bundled_font_draws_is_announced(self) -> None:
-        self.assertIn("HTML 또는 DOCX", ReadPdf(render_report_pdf("- 파일명: `🙂.txt`\n")).text)
-        self.assertNotIn("HTML 또는 DOCX", ReadPdf(render_report_pdf("- 파일명: `메모.txt`\n")).text)
-
 
 if __name__ == "__main__":
     unittest.main()

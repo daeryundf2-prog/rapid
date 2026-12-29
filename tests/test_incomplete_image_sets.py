@@ -18,6 +18,7 @@ from rapidtriage.api.app.helpers import _approved_image_blocker
 from rapidtriage.api.app.run_problems import summary_problem_items
 from rapidtriage.core.approved_inputs import approve_path
 from rapidtriage.core.archive_image import extract_archive_image_to_directory
+from rapidtriage.core.case_report import build_case_report_markdown
 from rapidtriage.core.disk_image import (
     extract_raw_image_to_directory,
 )
@@ -31,6 +32,12 @@ from rapidtriage.core.e01_native import (
 )
 from rapidtriage.core.e01_native.media import image_parts, later_part_refusal
 from rapidtriage.core.evidence import identify_evidence
+from rapidtriage.core.failures import (
+    ENCRYPTED_VOLUME,
+    INCOMPLETE_IMAGE,
+    UNSUPPORTED_FILESYSTEM,
+    explain_failure,
+)
 from rapidtriage.core.image_parts import (
     ewf_image_parts,
     ewf_segment_number,
@@ -430,6 +437,53 @@ class EwfSetTests(SetCase):
         media_hash = run_e01_streaming_hash(source_path=source, output_dir=self.base / "hash")["media"]
         self.assertEqual((media_hash["available"], media_hash["digests"]), (False, {}))
         self.assertIn("disk.E02", media_hash["reason"])
+
+
+class StatedCauseTests(SetCase):
+    def cause(self, source: Path) -> str:
+        with self.assertRaises(RunModeError) as raised:
+            run_triage_mode(source, mode="fraud", output_dir=self.base / "out")
+        return explain_failure(raised.exception)["code"]
+
+    def needs_reader(self, image: str) -> None:
+        if image.endswith(".E01") and not native_e01_available():
+            self.skipTest("needs pyewf and an NTFS engine")
+
+    def test_a_run_that_fails_for_a_missing_or_cut_part_says_so(self) -> None:
+        media = stamped(4 * CHUNK // SECTOR)
+        (whole,), (part, _missing) = ewf_segments(media, chunks_per_segment=4), ewf_segments(media, chunks_per_segment=2)
+        for name, data in (("whole", whole), ("cut", whole[: len(whole) * 2 // 3]), ("part", part)):
+            (self.base / f"{name}.E01").write_bytes(data)
+        self.write(stamped(450)).rename(self.base / "other.001")
+        (self.base / "other.003").write_bytes(stamped(100))
+        for name, code in (
+            ("cut.E01", INCOMPLETE_IMAGE), ("part.E01", INCOMPLETE_IMAGE), ("other.001", INCOMPLETE_IMAGE), ("whole.E01", UNSUPPORTED_FILESYSTEM),
+        ):
+            with self.subTest(name), mock.patch("shutil.which", return_value=None):
+                self.needs_reader(name)
+                self.assertEqual(self.cause(self.base / name), code)
+
+    def test_an_encrypted_volume_is_named_and_not_called_cut_or_ntfs(self) -> None:
+        fat = FatBuilder(16, 5000)
+        fat.add(fat.root, "memo.txt", b"synthetic")
+        readable = fat.image()
+        # WHY: format: such a boot sector ends like a partition table, with other bytes where the partitions would be.
+        for name, start in (("BitLocker", b"\xeb\x58\x90-FVE-FS-"), ("LUKS", b"LUKS\xba\xbe")):
+            volume = bytearray(random.Random(3).randbytes(len(readable) * 2))
+            volume[: len(start)], volume[510:512] = start, b"\x55\xaa"
+            table = bytearray(2048 * SECTOR)
+            for slot, (first, data) in enumerate(((2048, readable), (2048 + len(readable) // SECTOR, volume))):
+                table[446 + 16 * slot : 462 + 16 * slot] = struct.pack("<4xB3xII", 7, first, len(data) // SECTOR)
+            table[510:512] = b"\x55\xaa"
+            disk = bytes(table) + readable + bytes(volume)
+            for image, data in (("volume.dd", bytes(volume)), ("disk.dd", disk), ("disk.E01", ewf_segments(disk + bytes(-len(disk) % CHUNK), chunks_per_segment=4096)[0])):
+                with self.subTest(name, image=image), mock.patch("shutil.which", return_value=None):
+                    self.needs_reader(image)
+                    (self.base / image).write_bytes(data)
+                    self.assertEqual(self.cause(self.base / image), ENCRYPTED_VOLUME)
+            with mock.patch("shutil.which", return_value=None):
+                summary = run_triage_mode(self.base / "disk.dd", mode="fraud", output_dir=self.base / f"out-{name}", e01_partition_start_sector=2048)
+            self.assertIn(f"{name}(암호화)", build_case_report_markdown(run_summary=summary, case_payload={}, submission_manifest={}))
 
 
 class EwfNameTests(unittest.TestCase):

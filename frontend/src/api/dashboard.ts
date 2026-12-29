@@ -13,6 +13,7 @@ export interface EvidencePartition {
   /** Partition the run recovered files from. */
   selected: boolean;
   recommended: boolean;
+  readable?: boolean;
 }
 
 export interface EvidenceSource {

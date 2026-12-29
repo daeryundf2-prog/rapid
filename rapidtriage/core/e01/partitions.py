@@ -131,7 +131,7 @@ def unextracted_partitions_note(partitions: Sequence[Mapping[str, object]]) -> s
         return ""
     return (
         f"이 이미지에는 추출하지 않은 파티션이 {len(left_out):,}개 있습니다: {'; '.join(left_out)}. "
-        "필요하면 시작 섹터를 지정해(--e01-partition-start-sector) 따로 실행하십시오."
+        "필요하면 접수 화면의 ‘증거 소스’에서 그 파티션의 [이 파티션 처리]를 누르세요(명령줄은 --e01-partition-start-sector)."
     )
 
 

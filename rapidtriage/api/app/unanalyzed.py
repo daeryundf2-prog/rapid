@@ -17,6 +17,7 @@ from typing import Any
 from ...core.app_data_coverage import scan_unclaimed_app_data
 from ...core.moved_run import evidence_locator
 from ...core.report_disclosures import stopped_tasks
+from ...core.report_run_record import mapping
 from ...core.report_text import step_label
 from ...core.task_labels import TASK_LABELS
 from ...core.unread_partitions import partition_label, recorded_unread_partitions
@@ -81,6 +82,25 @@ def _unclaimed_app_data_counts(summary: Mapping[str, object] | None) -> dict[str
     except OSError:
         # WHY: a request-time scan must never fail the problems endpoint on evidence it cannot read.
         return {}
+
+
+def _not_opened(summary: Mapping[str, object] | None) -> list[dict[str, Any]]:
+    """The files, folders and parts of the image that no step could read, as the run disclosed them."""
+    recorded = mapping((summary or {}).get("disclosures"))
+    folders = mapping(recorded.get("unopened_folders"))
+    documents = mapping(mapping(recorded.get("documents")).get("unread_files"))
+    passing = mapping(recorded.get("unread_in_passing"))
+    damage = [str(note) for note in recorded.get("image_damage_notes") or ()]  # type: ignore[union-attr]
+    found = (
+        ("folder-not-opened", "열지 못한 폴더", int(folders.get("count") or 0), "읽을 권한", ()),
+        ("file-not-read", "읽지 못한 파일", int(documents.get("count") or 0) + int(passing.get("count") or 0), "‘처리 문제’에 적힌 이유 해소", ()),
+        ("image-damaged", "이미지의 손상된 부분", len(damage), "온전한 이미지", damage),
+    )
+    return [
+        {"reason_id": reason, "label_ko": name, "count": count, "missing_ko": missing, **({"detail_ko": list(details)} if details else {})}
+        for reason, name, count, missing, details in found
+        if count
+    ]
 
 
 def build_unanalyzed_summary(
@@ -154,10 +174,11 @@ def build_unanalyzed_summary(
                 "reason_id": "partition-not-processed",
                 "label_ko": "처리하지 않은 파티션",
                 "count": len(partitions),
-                "missing_ko": "시작 섹터를 적어 한 번 더 처리",
+                "missing_ko": "증거 소스의 [이 파티션 처리], 버튼이 없으면 다른 도구로 내보낸 폴더",
                 "detail_ko": [partition_label(row) for row in partitions],
             }
         )
+    items += _not_opened(run_summary)
     encrypted = _documents_encrypted_count(run_summary)
     if encrypted:
         items.append(

@@ -699,7 +699,8 @@
     width: 100%;
   }
 
-  .tl-strip-actions > :is(.button, .icon-btn) {
+  .tl-strip-actions > :is(.button, .icon-btn),
+  .tl-strip-actions > .disabled-reason > :is(.button, .icon-btn) {
     flex: none;
     height: 40px;
   }

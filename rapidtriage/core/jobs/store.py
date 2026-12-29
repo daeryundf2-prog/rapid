@@ -78,6 +78,7 @@ from .statuses import (
     RETRY_NOT_ALLOWED_MESSAGE,
     RETRYABLE_RUN_STATUSES,
     SHUTDOWN_INTERRUPTED_MESSAGE,
+    SUPERSEDED_MESSAGE,
     TARGETS_REQUIRED_MESSAGE,
 )
 from .steps import append_job_transition, now_iso, update_step
@@ -155,6 +156,8 @@ class RunJobStore:
         # name -> hook(store, job) called after a run is written ``completed`` (best effort).
         self._completion_hooks: dict[str, Callable[[RunJobStore, RunJob], None]] = {}
         self._state_notices: list[str] = []
+        self.case_intake: Callable[[], object] | None = None
+        """Opens the case list of the server that holds this store; ``None`` for a store without one."""
         self._state_read_only = False
         self._load_state()
 
@@ -769,6 +772,9 @@ class RunJobStore:
                 busy = self._busy_output_dir_job_locked(output_dir) if output_dir is not None else None
                 if busy:
                     raise RunOutputDirBusy(busy)
+                if previous.superseded_by in self._jobs:
+                    # WHY: verdict: the folder holds the results and verdicts of the newer run; resuming the old one would write over them.
+                    raise ValueError(SUPERSEDED_MESSAGE.format(str(previous.superseded_by)[:8]))
             else:
                 request = replace(request, resume=False, output_dir=fresh_retry_output_dir(previous))
             next_attempt = int(previous.retry_attempt or 0) + 1

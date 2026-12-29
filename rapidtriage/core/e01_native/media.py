@@ -9,7 +9,7 @@ import importlib.metadata
 import io
 import itertools
 import os
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -206,7 +206,7 @@ class EwfSectorReader(io.RawIOBase):
 
 
 class EwfMediaHandle:
-    """An open pyewf handle that notes in ``damage`` the chunks libewf replaced with zeros."""
+    """An open pyewf handle that notes in ``damage`` the chunks libewf replaced with zeros, and in ``failures`` what it could not read."""
 
     parts_problem = ""
     parts_doubt = ""
@@ -219,13 +219,22 @@ class EwfMediaHandle:
             media_size=int(handle.get_media_size()),
             sector_size=ewf_sector_size(handle),
         )
+        self.failures = ReadFailures(self._read_at, int(handle.get_media_size()), smallest=int(handle.get_chunk_size()))
+
+    def _read_at(self, position: int, length: int) -> bytes:
+        self._handle.seek(position)
+        return self._handle.read(length)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._handle, name)
 
     def read(self, size: int) -> bytes:
         position = self._handle.tell()
-        data = self._handle.read(size)
+        try:
+            data = self._handle.read(size)
+        except OSError as exc:
+            self.failures.note(position, size, exc)
+            raise
         self.damage.note(position, data)
         return data
 
@@ -242,6 +251,58 @@ def open_ewf_segments(segments: Sequence[Path]) -> Any:
     return EwfMediaHandle(handle, segments)
 
 
+_NARROWING_READS = 64
+
+
+class ReadFailures:
+    """Which parts of an image could not be read, and whether any part of it still can.
+
+    WHY: evidence: a bad spot on the drive of the image costs the files there; a drive that is gone costs all of them, and the
+    readers pass over a file they cannot read."""
+
+    def __init__(self, read_at: Callable[[int, int], object], size: int, *, smallest: int) -> None:
+        self._read_at, self._size, self._smallest = read_at, size, smallest
+        self.ranges: list[tuple[int, int]] = []
+        """Offset and length of each."""
+        self.at_most = False
+        """Whether ``ranges`` also hold readable bytes, because the bad ones among them were too many to tell apart."""
+        self.gone: OSError | None = None
+        """Why no part of the image can be read any more."""
+        self._bad: set[int] = set()
+
+    def explain(self, offset: int, length: int) -> bool:
+        """Whether a failed read touches a block that is already known to be bad."""
+        first, last = offset // self._smallest, (offset + length - 1) // self._smallest
+        return any(block in self._bad for block in range(first, last + 1))
+
+    def note(self, offset: int, length: int, reason: OSError) -> None:
+        if self.gone is not None or self.explain(offset, length):
+            return
+        if not any(self._reads(place, 512) for place in (0, self._size // 2, max(0, self._size - 512))):
+            self.gone = reason
+            return
+        pending, tries = [(offset, length)], 0
+        while pending:
+            start, size = pending.pop()
+            tries += 1
+            if size <= self._smallest:
+                self._bad.add(start // self._smallest)
+            elif tries <= _NARROWING_READS:
+                # WHY: evidence: a read of megabytes that fails for one block would blame every file in it.
+                half = max(size // 2 // self._smallest, 1) * self._smallest
+                pending += [part for part in ((start, half), (start + half, size - half)) if part[1] and not self._reads(*part)]
+                continue
+            else:
+                self.at_most = True
+            self.ranges.append((start, size))
+
+    def _reads(self, offset: int, length: int) -> bool:
+        try:
+            return bool(self._read_at(offset, length))
+        except OSError:
+            return False
+
+
 class RawMediaHandle:
     """pyewf-handle-shaped view of a raw/dd image (stdlib), its split parts read as one stream.
 
@@ -256,10 +317,13 @@ class RawMediaHandle:
         self._files: list[BinaryIO] = []
         self._ends: list[int] = []
         self._position = 0
+        self._parts = parts
+        self._reopened: set[int] = set()
         try:
             for part in parts:
-                self._files.append(Path(part).open("rb"))
+                self._files.append(self._open(part))
                 self._ends.append(self.get_media_size() + os.fstat(self._files[-1].fileno()).st_size)
+            self.failures = ReadFailures(self._read_at, self.get_media_size(), smallest=512)
             head = self.read(4096 + 8)
         except BaseException:
             self.close()
@@ -267,6 +331,10 @@ class RawMediaHandle:
         self._position = 0
         if head[512:520] != GPT_SIGNATURE and head[4096:4104] == GPT_SIGNATURE:
             self.bytes_per_sector = 4096
+
+    @staticmethod
+    def _open(part: Path, buffering: int = -1) -> BinaryIO:
+        return Path(part).open("rb", buffering=buffering)
 
     def get_media_size(self) -> int:
         return self._ends[-1] if self._ends else 0
@@ -284,14 +352,45 @@ class RawMediaHandle:
         while left > 0:
             index = bisect.bisect_right(self._ends, self._position)
             file, start = self._files[index], self._ends[index - 1] if index else 0
-            file.seek(self._position - start)
-            piece = file.read(min(left, self._ends[index] - self._position))
+            wanted = min(left, self._ends[index] - self._position)
+            try:
+                file.seek(self._position - start)
+                piece = file.read(wanted)
+            except OSError as exc:
+                piece = self._read_again(index, self._position - start, wanted, exc)
             if not piece:
                 break
             pieces.append(piece)
             self._position += len(piece)
             left -= len(piece)
         return pieces[0] if len(pieces) == 1 else b"".join(pieces)
+
+    def _read_again(self, index: int, offset: int, length: int, failed: OSError) -> bytes:
+        """The part from a newly opened file. WHY: Windows never lets a file be read again that was open while its drive was away."""
+        if self.failures.gone is not None or (index in self._reopened and self.failures.explain(self._position, length)):
+            raise failed
+        try:
+            # WHY: evidence: a buffer reads the sectors beside those that are asked for, and one bad sector would cost its neighbours.
+            opened = self._open(self._parts[index], buffering=0)
+            self._files[index].close()
+            self._files[index] = opened
+            self._reopened.add(index)
+            opened.seek(offset)
+            return opened.read(length)
+        except OSError as exc:
+            self.failures.note(self._position, length, exc)
+            raise
+
+    def _read_at(self, position: int, length: int) -> bytes:
+        """Bytes of one part, without moving the handle; the other parts of a split image are opened anew."""
+        index = bisect.bisect_right(self._ends, position)
+        place = position - (self._ends[index - 1] if index else 0)
+        if index in self._reopened:
+            self._files[index].seek(place)
+            return self._files[index].read(length)
+        with self._open(self._parts[index], buffering=0) as file:
+            file.seek(place)
+            return file.read(length)
 
     def close(self) -> None:
         for file in self._files:
@@ -313,10 +412,25 @@ GPT_SIGNATURE = b"EFI PART"
 
 def is_ewf_file(path: Path) -> bool:
     try:
-        with Path(path).open("rb") as handle:
-            return handle.read(8) in (EWF_SIGNATURE, EWF2_SIGNATURE)
+        return starts_as_ewf(path)
     except OSError:
         return False
+
+
+def starts_as_ewf(path: Path) -> bool:
+    """:func:`is_ewf_file`, but a file that cannot be read raises instead of being called something else."""
+    with Path(path).open("rb") as handle:
+        return handle.read(8) in (EWF_SIGNATURE, EWF2_SIGNATURE)
+
+
+def require_present(handle: object) -> None:
+    """Raise when the image can no longer be read at all.
+
+    WHY: evidence: the readers pass over a file they cannot read, so a drive that went away would leave a small result that looks whole."""
+    failures = getattr(handle, "failures", None)
+    gone = failures.gone if failures is not None else None
+    if gone is not None:
+        raise NativeImageError(f"이미지를 더 읽을 수 없어 처리를 멈췄습니다({gone}). 이미지가 있는 드라이브의 연결을 확인하고 다시 처리하세요.") from gone
 
 
 def with_parts_problem(exc: Exception, problem: str) -> str:
