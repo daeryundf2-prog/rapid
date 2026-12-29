@@ -177,6 +177,8 @@ def prefetch_blob_hints(blob: bytes, budget: MamRunBudget = MAM_RUN_BUDGET) -> d
     hints["referenced_path_source"] = decoded["referenced_path_source"]
     hints["file_metrics_count"] = decoded["file_metrics_count"]
     hints["file_metrics_decoded_count"] = decoded["file_metrics_decoded_count"]
+    if decoded.get("file_metric_errors"):
+        hints["file_metric_errors"] = decoded["file_metric_errors"]
     hints["trace_chain_count"] = decoded["trace_chain_count"]
     hints["trace_chain_status"] = decoded["trace_chain_status"]
     hints["referenced_files"] = prefetch_referenced_files(decoded["file_metrics"])
@@ -365,7 +367,8 @@ def decode_run_count(
 
 
 def decode_file_metrics(
-    blob: bytes, version: int, metrics_offset: int, metrics_count: int, filename_offset: int, filename_section: bytes
+    blob: bytes, version: int, metrics_offset: int, metrics_count: int, filename_offset: int, filename_section: bytes,
+    errors: list[dict[str, object]],
 ) -> list[dict[str, object]]:
     """File-metrics entries in load order; each names its string inside the filename section."""
     entry_size = PREFETCH_FILE_METRICS_ENTRY_SIZE.get(version, 0)
@@ -383,11 +386,23 @@ def decode_file_metrics(
         base = metrics_offset + index * entry_size
         name_offset = read_u32(blob, base + name_field)
         name_chars = read_u32(blob, base + name_field + 4)
-        if not name_chars or name_offset + name_chars * 2 > len(filename_section):
+        issue = ""
+        end = name_offset + name_chars * 2
+        if not name_chars or name_offset % 2 or end > len(filename_section):
+            issue = "invalid-name-range"
+        else:
+            try:
+                path = filename_section[name_offset:end].decode("utf-16le")
+                if "\x00" in path:
+                    issue = "embedded-nul"
+            except UnicodeDecodeError:
+                issue = "invalid-utf16"
+        if issue:
+            errors.append({"index": index, "source_offset": filename_offset + name_offset, "name_units": name_chars, "issue": issue})
             continue
         entry: dict[str, object] = {
             "index": index,
-            "path": filename_section[name_offset : name_offset + name_chars * 2].decode("utf-16le", errors="replace"),
+            "path": path,
             "flags": read_u32(blob, base + name_field + 8),
             "trace_chain_start": read_u32(blob, base),
             "trace_chain_count": read_u32(blob, base + 4),
@@ -481,7 +496,10 @@ def decode_scca_structure(blob: bytes, version: int) -> dict[str, object]:
     filename_section = b""
     if filename_offset and filename_size and filename_offset + filename_size <= len(blob):
         filename_section = blob[filename_offset : filename_offset + filename_size]
-    metrics = decode_file_metrics(blob, version, metrics_offset, metrics_count, filename_offset, filename_section)
+    errors: list[dict[str, object]] = []
+    metrics = decode_file_metrics(blob, version, metrics_offset, metrics_count, filename_offset, filename_section, errors)
+    if errors:
+        result["file_metric_errors"] = errors
     if metrics:
         result["file_metrics"] = metrics
         result["file_metrics_decoded_count"] = len(metrics)

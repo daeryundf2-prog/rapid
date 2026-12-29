@@ -273,3 +273,10 @@ class SourceIdentityTests(unittest.TestCase):
         row = self.prefetch(name, [path, r"C:\other.dll"])
         self.assertTrue(row["header_executable_name_may_be_truncated"])
         self.assertEqual(row["executable_reference_path"], path)
+
+    def test_prefetch_boundary(self):
+        paths = [r"C:\LAB\a.dll", r"C:\LAB\b.dll"]
+        row = self.prefetch("TOOL.EXE", paths, 20)
+        self.assertEqual(row["file_metrics_decoded_count"], 1)
+        self.assertEqual(row["referenced_paths"], paths[1:])
+        self.assertEqual(row["file_metric_errors"][0]["index"], 0)
