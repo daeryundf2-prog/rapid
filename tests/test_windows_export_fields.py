@@ -1,0 +1,79 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from rapidtriage.artifacts.windows.execution.registry_export import (
+    collect_execution_reg_exports,
+)
+from rapidtriage.artifacts.windows.execution.srum_export import collect_srum_imports
+from rapidtriage.artifacts.windows.registry.reg_export import collect_reg_export
+from rapidtriage.artifacts.windows.system.tasks import collect_task_scheduler
+
+CV = r"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion"
+IE = r"HKEY_CURRENT_USER\Software\Microsoft\Internet Explorer"
+AM = r"HKEY_LOCAL_MACHINE\AMCACHE\Root"
+
+
+class ExportFieldsTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def task(self, xml):
+        path = self.root / "Windows/System32/Tasks/X"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            f'<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">{xml}</Task>'
+        )
+        return next(collect_task_scheduler(self.root)).details
+
+    def test_task_data(self):
+        row = self.task(
+            r'<Data><doc xmlns="urn:lab"><Author>other</Author><Date>2020-01-01</Date><URI>\Archive</URI></doc></Data><Actions><Exec><Command>tool.exe</Command></Exec></Actions>'
+        )
+        self.assertEqual(
+            (
+                row["author"],
+                row["task_uri"],
+                row["task_temporal_profile"]["registration_date"],
+            ),
+            ("", r"\X", ""),
+        )
+        row = self.task(
+            "<Actions><ComHandler><Data><Command>helper.exe</Command></Data></ComHandler></Actions>"
+        )
+        self.assertFalse(row["command"])
+
+    def registry(self, text, execution=False):
+        path = self.root / "export.reg"
+        path.write_text(
+            "Windows Registry Editor Version 5.00\n\n" + text + "\n", encoding="utf-16"
+        )
+        return list(
+            collect_execution_reg_exports(self.root)
+            if execution
+            else collect_reg_export(path)
+        )
+
+    def commands(self, text):
+        rows = self.registry(text)
+        return (
+            [
+                item["command"]
+                for r in rows
+                for item in r.details.get("persistence_values", [])
+            ],
+            [
+                item["display_value"]
+                for r in rows
+                for item in r.details.get("normalized_activity_rows", [])
+            ],
+        )
+
+    def srum(self, **values):
+        (self.root / "srum.json").write_text(
+            json.dumps([{"AppId": 7, "BytesSent": 0, **values}])
+        )
+        return next(collect_srum_imports(self.root))

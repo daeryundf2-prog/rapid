@@ -3606,6 +3606,7 @@
 - Shell Link paths retain spaces in Unicode and ANSI components.
 - Forwarded Security events retain their provider GUID for logon correlation.
 - Sessions with only privilege or reconnect events no longer imply a logoff.
+- Scheduled tasks read registration and execution fields only from their schema locations.
 
 ### Added
 
