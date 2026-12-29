@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
@@ -99,18 +100,22 @@ def _scan_candidates(
                 on_progress(0, f"문서 후보 찾는 중 · 파일 {seen:,}개 확인 · 후보 {len(candidates):,}개")
             path = Path(dirpath) / name
             suffix = path.suffix.lower()
-            kind = suffix.lstrip(".")
-            if suffix not in LISTED_DOC_EXTS and suffix != ".zip":
-                # WHY: evidence: a document under the name of a picture, or of no document at all, is a document.
-                if suffix in CLOSED_ARCHIVE_SUFFIXES and guard.allows(path):
-                    if not is_recycle_record(path):
-                        archive_scan.note_closed(path)
-                    continue
-                if not guard.allows(path) or (kind := content_kind(path, kind)) == suffix.lstrip("."):
-                    continue
+            if suffix == ".001" and path.with_suffix("").suffix.lower() in CLOSED_ARCHIVE_SUFFIXES:
+                suffix = path.with_suffix("").suffix.lower()
+            if suffix in CLOSED_ARCHIVE_SUFFIXES or _LATER_ARCHIVE_PART.fullmatch(suffix):
+                if suffix in CLOSED_ARCHIVE_SUFFIXES and guard.allows(path) and not is_recycle_record(path):
+                    archive_scan.note_closed(path)
+                continue
+            named = suffix.lstrip(".")
+            # WHY: evidence: a document under the name of a picture, or of no document at all, is a document.
+            kind = content_kind(path, named) if guard.allows(path) else named
+            if f".{kind}" in CLOSED_ARCHIVE_SUFFIXES:
+                archive_scan.note_closed(path)
+                continue
+            if suffix not in LISTED_DOC_EXTS and suffix != ".zip" and kind == named:
+                continue
+            if kind != named and f".{named}" not in LISTED_DOC_EXTS:
                 suffix = f".{kind}"
-            elif suffix != ".zip" and guard.allows(path):
-                kind = content_kind(path, kind)
             change_reason = ""
             try:
                 if not guard.allows(path):
@@ -195,6 +200,8 @@ def keyword_noise_hint(haystack: str, keywords: Sequence[str]) -> str:
             return hint
     return ""
 
+
+_LATER_ARCHIVE_PART = re.compile(r"\.(?:r\d\d|z\d\d)")
 
 CandidateText = tuple[DocumentText, str, dict[str, object] | None]
 

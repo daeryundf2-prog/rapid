@@ -83,8 +83,34 @@ def printable_ratio(text: str) -> float:
 def decode_text_bytes(data: bytes) -> str:
     """Decode a plain-text file: BOM (UTF-8/16/32), BOM-less UTF-16 (NUL in
     every other byte: WER/setup logs), strict UTF-8, strict CP949 (Korean
-    ANSI), else the one of both that needs fewer U+FFFD replacements (not counted as binary)."""
-    return detect_and_decode_text(data)[0]
+    ANSI), else line by line in the one of both that fits, with U+FFFD for the rest (not counted as binary)."""
+    text, codec = detect_and_decode_text(data)
+    if _REPLACEMENT_CHAR not in text or codec not in ("utf-8", "cp949"):
+        return text
+    # WHY: evidence: logs go on in another encoding, and recovered text holds foreign bytes; a line is read as what it is.
+    return "\n".join(_korean_line(line) for line in data.split(b"\n"))
+
+
+_HANGUL = re.compile("[가-힣]")
+
+
+def _korean_line(line: bytes) -> str:
+    for codec in ("utf-8", "cp949"):
+        try:
+            return line.decode(codec)
+        except UnicodeDecodeError:
+            continue
+    return _less_damaged(line)[0]
+
+
+def _less_damaged(data: bytes, *, final: bool = True) -> tuple[str, str]:
+    """``data``, which neither UTF-8 nor CP949 reads whole, in the one it was written in."""
+    text = decode_text_with(data, "utf-8", final=final)
+    # WHY: format: three bytes that follow the rule of UTF-8 and give a Korean syllable are no accident in CP949 or random bytes.
+    if _HANGUL.search(text):
+        return text, "utf-8"
+    korean = decode_text_with(data, "cp949", final=final)
+    return (korean, "cp949") if korean.count(_REPLACEMENT_CHAR) < text.count(_REPLACEMENT_CHAR) else (text, "utf-8")
 
 
 def detect_and_decode_text(data: bytes, *, final: bool = True) -> tuple[str, str]:
@@ -115,9 +141,7 @@ def detect_and_decode_text(data: bytes, *, final: bool = True) -> tuple[str, str
             return codecs.getincrementaldecoder(codec)().decode(data, final), codec
         except UnicodeDecodeError:
             continue
-    # WHY: evidence: recovered Korean text often holds a few foreign bytes; the codec that loses fewer characters is the file's own.
-    readings = [(decode_text_with(data, codec, final=final), codec) for codec in ("utf-8", "cp949")]
-    return min(readings, key=lambda reading: reading[0].count(_REPLACEMENT_CHAR))
+    return _less_damaged(data, final=final)
 
 
 def decode_text_with(data: bytes, codec: str, *, final: bool = True) -> str:

@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import json
+import re
 import struct
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.api.app.runops.source_preview import build_source_preview
+from rapidtriage.artifacts.windows.registry.hive import NativeRegistryHive
+from rapidtriage.artifacts.windows.registry.hive_rows import registry_value_words
 from rapidtriage.core.docs import extract_document_text, run_docs_search
+from rapidtriage.core.docs.cell_formats import CellFormats, _format_of
 from rapidtriage.core.docs.content_kind import content_kind
+from rapidtriage.core.docs.formats import TextExtractionTooLarge
 from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.search_index.build import build_search_index, index_meta
 from rapidtriage.core.search_index.engine import (
@@ -19,7 +25,7 @@ from rapidtriage.core.search_index.engine import (
     QueryRequest,
     run_query,
 )
-from rapidtriage.core.search_index.row_values import phone_forms
+from rapidtriage.core.search_index.row_values import telephone_forms
 from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
 from tests.registry_depth_fixtures import REG_SZ, HiveWriter, Key, sz
 from tests.test_parser_quality_apps_docsmem import build_cfb
@@ -35,7 +41,7 @@ def paragraph(text: str) -> str:
 
 def office(path: Path, parts: dict[str, str]) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(path, "w") as archive:
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("[Content_Types].xml", TYPES)
         for name, text in parts.items():
             archive.writestr(name, text)
@@ -75,7 +81,9 @@ class TextTests(_Folder):
         path = docx(self.root / "a.docx", "본문", header1=paragraph("머리말낱말"), footer1=paragraph("꼬리말낱말"),
                     footnotes=paragraph("각주낱말"), comments=f"<w:comment>{paragraph('메모낱말')}</w:comment>")
         text = extract_document_text(path, "docx").text
-        for word in ("본문", "[머리글]", "머리말낱말", "꼬리말낱말", "각주낱말", "메모낱말"):
+        self.assertIn("[머리글]", str(build_source_preview("r", path)["text"]))
+        self.assertNotIn("머리글", text)
+        for word in ("본문", "머리말낱말", "꼬리말낱말", "각주낱말", "메모낱말"):
             self.assertIn(word, text)
         note = '<p:notes xmlns:p="p" xmlns:a="a"><a:p><a:r><a:t>노트낱말</a:t></a:r></a:p></p:notes>'
         slides = office(self.root / "a.pptx", {"ppt/slides/slide1.xml": note.replace("노트", "본문"), "ppt/notesSlides/notesSlide1.xml": note})
@@ -93,9 +101,41 @@ class TextTests(_Folder):
                   '<cellXfs><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="3"/><xf numFmtId="176"/></cellXfs></styleSheet>')
         path = office(self.root / "a.xlsx", {"xl/worksheets/sheet1.xml": f"<worksheet {S}><sheetData><row>{cells}</row></sheetData></worksheet>", "xl/styles.xml": styles})
         text = extract_document_text(path, "xlsx").text
-        for shown in ("2026-03-10 [46091]", "50,000,000 [50000000]", "2026-03-11 12:00:00 [46092.5]"):
-            self.assertIn(shown, text)
-        self.assertTrue(text.rstrip().endswith("46091"))
+        self.assertIn("46091 50000000 46092.5 46091", text)
+        self.assertIn("2026-03-10 50,000,000 2026-03-11 12:00:00 46091", text)
+        preview = str(build_source_preview("r", path)["text"])
+        self.assertIn("B1: 50,000,000 [50000000]", preview)
+
+    def test_a_number_is_shown_as_its_format_says(self) -> None:
+        for code, value, shown in (
+            ("[h]:mm", "8.75", "210:00:00"), ("h:mm", "1.5", "12:00:00"), ("mm:ss", "0.5", "12:00:00"), ("[Magenta]#,##0", "45000", "45,000"),
+            ("#,##0", "1234567.89", "1,234,568"), ("#,##0,", "50000000", "50,000"), ("0%", "0.25", "25%"), ("0.0#%", "0.12345", "12.35%"),
+            ('#,##0"원"', "-1500.5", "-1,501"), ("yyyy-mm-dd", "46091", "2026-03-10"), ("General", "46091", ""), ("0.00", "3", ""),
+            ('[$-F800]dddd, mmmm dd', "46091", "2026-03-10"), ("#,##0", "nan", ""), ("#,##0", "1e300", ""),
+        ):
+            known = _format_of(code)
+            self.assertEqual(CellFormats({"0": known} if known else {}).shown(value, None), shown, code)
+        self.assertEqual(CellFormats({"0": _format_of("yyyy-mm-dd")}, since_1904=True).shown("0", None), "1904-01-01")
+
+    def test_a_hostile_file_does_not_unpack_without_end(self) -> None:
+        big = paragraph("가" * 3_000_000)
+        path = docx(self.root / "a.docx", "본문낱말", **{f"header{number}": big for number in range(1, 9)})
+        text = extract_document_text(path, "docx").text
+        self.assertIn("본문낱말", text)
+        self.assertLess(len(text), 2_100_000)
+        deep = "<w:p>" * 20_000 + "<w:r><w:t>깊은낱말</w:t></w:r>" + "</w:p>" * 20_000
+        path = docx(self.root / "b.docx", "본문낱말", footnotes=deep)
+        self.assertIn("깊은낱말", extract_document_text(path, "docx").text)
+
+    def test_a_document_under_the_name_of_another_format_is_read(self) -> None:
+        for name in ("a.xlsx", "a.pptx", "a.hwpx", "a.doc", "a.zip"):
+            self.assertEqual(content_kind(docx(self.root / name, "글"), name[2:]), "docx", name)
+        (self.root / "b.docx").write_text("그냥 글입니다", encoding="utf-8")
+        (self.root / "c.xls").write_bytes("<html><table><tr><td>표</td></tr></table></html>".encode("utf-16"))
+        (self.root / "d.txt").write_text("%PDF 파일 여는 방법", encoding="utf-8")
+        (self.root / "e.txt").write_text("%PDF-1.7 이라고 적힌 파일", encoding="utf-8")
+        kinds = {path.name: content_kind(path, path.suffix[1:]) for path in self.root.iterdir() if path.name[0] in "bcde"}
+        self.assertEqual(kinds, {"b.docx": "txt", "c.xls": "html", "d.txt": "txt", "e.txt": "txt"})
 
     def test_korean_text_with_a_few_foreign_bytes_stays_korean(self) -> None:
         path = self.root / "a.txt"
@@ -103,7 +143,9 @@ class TextTests(_Folder):
         text = extract_document_text(path, "txt").text
         self.assertIn("부처꽃", text)
         self.assertIn("상사화", text)
-        path.write_bytes("유니코드 부처꽃 ".encode() * 20 + b"\xff")
+        path.write_bytes("유니코드 상사화\n".encode() * 20 + "이어진 상사화\n".encode("cp949") * 20)
+        self.assertEqual(extract_document_text(path, "txt").text.count("상사화"), 40)
+        path.write_bytes("유니코드 부처꽃 ".encode() + bytes(range(128, 256)))
         self.assertIn("부처꽃", extract_document_text(path, "txt").text)
 
 
@@ -133,6 +175,8 @@ class PreviewTests(_Folder):
         cut.write_bytes(cut.read_bytes()[:-40])
         self.assertIn("손상", str(build_source_preview("r", cut)["content_note"]))
         self.assertNotIn("content_note", build_source_preview("r", docx(self.root / "c.docx", "본문")))
+        with patch("rapidtriage.api.app.runops.source_preview.extract_redacted_text", side_effect=TextExtractionTooLarge("too large")):
+            self.assertIn("파일이 커서", str(build_source_preview("r", docx(self.root / "d.docx", "본문"))["content_note"]))
 
 
 class SearchTests(_Folder):
@@ -164,10 +208,38 @@ class SearchTests(_Folder):
         (config / "SOFTWARE").write_bytes(HiveWriter().build(root))
         self.assertEqual(self.search("11.0.9600.17691", '"ProxyPassword=가려야하는값"'), [1, 0])
 
-    def test_the_forms_of_a_number(self) -> None:
-        self.assertIn("2-345-6789", phone_forms("02-345-6789"))
+    def test_another_number_is_not_taken_for_the_one_that_is_looked_for(self) -> None:
+        for name, text in (("가", "032-345-6789"), ("나", "01023456789"), ("다", "20250310"), ("라", "02) 345-6789"), ("마", "+82 2 345 6789")):
+            (self.root / f"{name}.txt").write_text(f"번호 {text} 끝", encoding="utf-8")
+        self.assertEqual(self.search("02-345-6789", "2025-0310", "032-345-6789"), [2, 0, 1])
+
+    def test_the_ways_of_writing_a_number(self) -> None:
+        def found(typed: str, text: str) -> bool:
+            forms = telephone_forms(typed)
+            assert forms is not None
+            return any(ending in text for ending in forms[0]) and re.search(forms[1], text) is not None
+
+        for text in ("(010) 2345-6789", "010-23456789", "1023456789", "82-10-2345-6789", "+82 (0)10-2345-6789입니다", "010.2345.6789"):
+            self.assertTrue(found("01023456789", text), text)
+        self.assertTrue(found("(010) 2345-6789", "01023456789"))
+        self.assertTrue(found("2345-6789", "01023456789"))
+        self.assertTrue(found("15881234", "1588-1234"))
+        for text in ("3010-2345-6789", "010-2345-67891", "11023456789"):
+            self.assertFalse(found("01023456789", text), text)
         for other in ("20260310", "50000000", "홍길동", "2026-03-10", "192.168.0.1"):
-            self.assertEqual(phone_forms(other), [other])
+            self.assertIsNone(telephone_forms(other), other)
+
+    def test_a_password_in_the_registry_stays_out_of_the_words(self) -> None:
+        root = Key("ROOT")
+        secrets = {"비밀번호": "가려야함", "PIN": "가려야함", "AccessKey": "가려야함", "WPAPSK": "가려야함", "Conn": "Server=a;Password=가려야함",
+                   "Cmd": "net use z: \\\\a\\b 가려야함 /user:admin", "Url": "ftp://bob:가려야함@host"}
+        for name, text in {**secrets, "Author": "저자", "Tabbed": "한\t글"}.items():
+            root.path("Vendor").value(name, REG_SZ, sz(text))
+        root.path("Vendor\\Passwords").value("a", REG_SZ, sz("가려야함"))
+        root.path("Vendor").value("Many", 7, "첫째\0둘째\0\0".encode("utf-16-le"))
+        hive = NativeRegistryHive.from_bytes(HiveWriter().build(root))
+        words = [word for components, key in hive.iter_keys() for word in registry_value_words(hive, components, hive.values(key))]
+        self.assertEqual(sorted(words), ["Author=저자", "Many=첫째 둘째", "Tabbed=한 글"])
 
 
 if __name__ == "__main__":

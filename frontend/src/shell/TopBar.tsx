@@ -8,6 +8,7 @@ import { useCommandState } from "../commands/registry";
 import { SearchOptionsButton } from "../features/case/SearchOptionsPopover";
 import { formatSearchQuery, parseSearchQuery, useSearchState } from "../features/case/searchState";
 import { useHashListNames, usesHashList } from "../features/search/hashLists";
+import { typedQuery } from "../features/search/queryModel";
 import { Icon } from "../icons";
 import { keyLabel } from "../shortcuts";
 import { useRoute } from "../state/hooks";
@@ -51,7 +52,7 @@ function GlobalSearch() {
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
-    const q = value.trim();
+    const q = mode === "exact" ? typedQuery(value.trim()) : value.trim();
     if (!route.runId) {
       showNotice(`전체 검색: ${NO_RUN_REASON}`);
       announce(`전체 검색: ${NO_RUN_REASON}`);

@@ -3,8 +3,8 @@
  *
  * The routed `q` is the one source of truth for what the search grid shows. It is read as a list
  * of searches (the chips) plus how they combine; the server stays the only interpreter of each
- * search's own grammar. Every plain word is its own search: words with spaces between them
- * must all be in a row, words with commas between them are a list of which one is enough. A text that uses the grammar (an operator, a
+ * search's own grammar. Every plain word is its own search and one of them
+ * is enough; `(a) (b)`, which the search box writes for typed words (`typedQuery`), needs them all. A text that uses the grammar (an operator, a
  * `field:` clause) is one search, read by the server as written.
  */
 
@@ -103,10 +103,6 @@ function groupedSelection(tokens: readonly string[]): SearchSelection | null {
   return { searches: [...new Set(searches)], combine: operator === "AND" ? "all" : "any" };
 }
 
-function hasTopLevelComma(text: string): boolean {
-  return text.replace(/"[^"]*"|\([^)]*\)|\[[^\]]*\]|\/(?:\\.|[^/\\])+\//g, "").includes(",");
-}
-
 /** The searches a query text stands for. A text that uses the grammar stays one search. */
 export function parseSearchInput(text: string): SearchSelection {
   const tokens = topLevelTokens(text);
@@ -117,8 +113,33 @@ export function parseSearchInput(text: string): SearchSelection {
     return { searches: [text.trim()], combine: "any" };
   }
   const searches = [...new Set(tokens)];
-  if (searches.length > 1 && !hasTopLevelComma(text)) return { searches, combine: "all", implied: true };
+  const inner = searches.map(unwrapGroup);
+  if (searches.length > 1 && inner.every((search) => search !== null))
+    return { searches: [...new Set(inner)], combine: "all", implied: true };
   return { searches, combine: "any" };
+}
+
+const TELEPHONE =
+  /(?<![\d+])(?:\+?82[\s.-]*\(?0?\)?|\(?0)\d{1,2}[)\s.-]*\d{3,4}[\s.-]\d{4}(?!\d)[^\s,]*|(?<![\d,.])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d,])[^\s,]*/g;
+
+/**
+ * The query text of what an analyst types: words with spaces between them must all be in a row, written `(a) (b)`; words
+ * with commas between them stay alternatives. A telephone number or an amount with its own spaces and commas is one word.
+ *
+ * WHY: provenance: only the search box writes this form, so a saved search, a question or a link from before keeps its meaning.
+ */
+export function typedQuery(text: string): string {
+  if (new RegExp(`^(?:${TELEPHONE.source})$`).test(text)) return /[\s,()]/.test(text) ? `"${text}"` : text;
+  const whole = topLevelTokens(text).some((token) => /["/([]/.test(token))
+    ? text
+    : text.replace(TELEPHONE, (found) => (/[\s,]/.test(found) ? `"${found}"` : found));
+  const tokens = topLevelTokens(whole);
+  const plain = tokens.every(
+    (token) =>
+      !OPERATORS.has(token) && !token.startsWith("-") && !FIELD_CLAUSE.test(token) && !/^[(/]/.test(token),
+  );
+  const listed = whole.replace(/"[^"]*"/g, "").includes(",");
+  return tokens.length > 1 && plain && !listed ? tokens.map((token) => `(${token})`).join(" ") : whole;
 }
 
 /** The query text of a selection; `parseSearchInput` reads it back to the same selection. */

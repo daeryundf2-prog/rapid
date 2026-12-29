@@ -33,7 +33,7 @@ ARCHIVED_DOC_EXTS = SUPPORTED_DOC_EXTS - {
 }
 ZIP_ENTRY_TIME_ORIGIN = "zip-entry-local-time"
 _MEMBER_PATH = re.compile(rf"(.+?\.zip){re.escape(ARCHIVED_SOURCE_SEPARATOR)}(.+)", re.IGNORECASE | re.DOTALL)
-CLOSED_ARCHIVE_SUFFIXES = frozenset({".7z", ".alz", ".egg", ".rar"})
+CLOSED_ARCHIVE_SUFFIXES = frozenset({".7z", ".alz", ".cab", ".egg", ".rar", ".zipx"})
 _UNREADABLE_LISTED = 20
 
 

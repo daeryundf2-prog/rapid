@@ -20,6 +20,7 @@ import time
 from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import HTTPException
 
@@ -370,9 +371,12 @@ class CaseWorkspace:
 
         WHY: evidence: another program can hold the list for minutes, and an export of the records does without it."""
 
+        # WHY: format: SQLite takes no server name in the address, so a network path stands behind an empty one.
+        address = f"file://{'' if self.path().as_posix().startswith('/') else '/'}{quote(self.path().as_posix())}?mode=ro"
+
         @contextmanager
         def connect() -> Iterator[sqlite3.Connection]:
-            with closing(sqlite3.connect(f"{self.path().as_uri()}?mode=ro", uri=True, timeout=_READER_WAIT_SECONDS)) as connection:
+            with closing(sqlite3.connect(address, uri=True, timeout=_READER_WAIT_SECONDS)) as connection:
                 connection.row_factory = sqlite3.Row
                 yield connection
 

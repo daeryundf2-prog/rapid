@@ -99,10 +99,10 @@ def _extract_office_open_xml_text(
             # it runs after the handler so the failed layout's parsed parts are freed first.
             _office_layout(archive, kind, include_layout=include_layout, main_parts_only=True, **limits)
             office = _OfficeText(flat, flat, [])
-        side = _side_text(archive, kind, **limits)
+        side, side_words = _side_text(archive, kind, **limits)
     if side:
-        flat = f"{flat} {side}".strip()
-        office = _OfficeText(f"{office.preview}\n\n{side}".strip(), f"{office.search}\n\n{side}".strip(), [*office.readings, side])
+        flat = f"{flat} {side_words}".strip()
+        office = _OfficeText(f"{office.preview}\n\n{side}".strip(), f"{office.search}\n\n{side_words}".strip(), [*office.readings, side_words])
     readings = (flat, *office.readings)
     if not is_secret_store_path(path) and any(_reveals_secret(path, text) for text in readings):
         # WHY: run boundaries split or glue secret evidence differently in each reading order, so a document
@@ -126,40 +126,78 @@ _SIDE_PARTS = {
 }
 
 
-def _side_text(archive: zipfile.ZipFile, kind: str, *, max_member_bytes: int, max_total_bytes: int, max_member_count: int) -> str:
-    """What stands beside the body: headers, notes and comments, each under its Korean name.
+_SIDE_PART_BYTES = 16 * 1024**2
+_SIDE_TEXT_CHARS = 2_000_000
+_SIDE_CUT_NOTE = "머리글, 각주, 메모가 아주 많아 앞부분만 읽었습니다."
 
-    WHY: evidence: such a part that cannot be read costs only itself; the body has been read by then."""
-    sections: list[str] = []
+
+def _side_text(archive: zipfile.ZipFile, kind: str, *, max_member_bytes: int, max_total_bytes: int, max_member_count: int) -> tuple[str, str]:
+    """What stands beside the body, as it is shown under Korean names and as it is searched: headers, notes and comments.
+
+    WHY: evidence: such a part that cannot be read costs only itself; the body has been read by then. All of them share one
+    limit, because a small file can hold parts that unpack to gigabytes."""
+    shown: list[str] = []
+    searched: list[str] = []
+    left, room = min(_SIDE_PART_BYTES, max_total_bytes or _SIDE_PART_BYTES), _SIDE_TEXT_CHARS
+    cut = False
     members = sorted(set(archive.namelist()), key=_part_order)
     for pattern, label in _SIDE_PARTS[kind]:
-        found: list[str] = []
+        found: dict[str, None] = {}
         for name in members:
             if not re.fullmatch(pattern, name):
                 continue
+            size = archive.getinfo(name).file_size
+            if size > left or room <= 0:
+                cut = True
+                continue
+            left -= size
             try:
                 _check_zip_member_limits(archive, [name], max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count)
-                found += _part_paragraphs(safe_xml_fromstring(archive.read(name)))
+                lines = _part_lines(safe_xml_fromstring(archive.read(name)))
             except collection_index.ChangedDuringCollectionError:
                 raise
             except Exception:
                 continue
-        if lines := list(dict.fromkeys(found)):
-            sections.append("\n".join((f"[{label}]", *lines)))
-    return "\n\n".join(sections)
+            for line in lines:
+                if line not in found and room > 0:
+                    found[line[:room]] = None
+                    room -= len(line)
+        if found:
+            shown.append("\n".join((f"[{label}]", *found)))
+            searched.append("\n".join(found))
+    if cut or room <= 0:
+        shown.append(_SIDE_CUT_NOTE)
+    return "\n\n".join(shown), "\n\n".join(searched)
 
 
-def _part_paragraphs(root: ET.Element) -> list[str]:
-    """One line for each paragraph or comment that has text."""
-    paragraphs = root.findall(".//{*}p") or root.findall(".//{*}comment") or root.findall(".//{*}threadedComment")
-    if not paragraphs:
-        return [" ".join(_element_texts(root))] if _element_texts(root) else []
-    lines = ("".join(run.text for run in _office_runs(paragraph)) or "".join(_element_texts(paragraph)) for paragraph in paragraphs)
-    return [line.strip() for line in lines if line.strip()]
+def _part_lines(root: ET.Element) -> list[str]:
+    """The text of each paragraph or comment, in one pass: a hostile file nests them thousands deep."""
+    lines: list[str] = []
+    line: list[str] = []
 
+    def end() -> None:
+        if text := "".join(line).strip():
+            lines.append(text)
+        line.clear()
 
-def _element_texts(root: ET.Element) -> list[str]:
-    return [node.text for node in root.iter() if node.text and node.text.strip()]
+    stack: list[tuple[ET.Element, bool]] = [(root, False)]
+    while stack:
+        node, done = stack.pop()
+        tag = node.tag.rsplit("}", 1)[-1] if isinstance(node.tag, str) else ""
+        block = tag in ("p", "comment", "threadedComment", "cm")
+        if block:
+            end()
+        if done:
+            continue
+        if tag in ("t", "delText", "text") and node.text:
+            line.append(node.text)
+        elif tag in ("tab", "br", "cr"):
+            line.append(" ")
+        if block:
+            stack.append((node, True))
+        stack.extend((child, False) for child in reversed(node))
+    end()
+    return lines
 
 
 def _reveals_secret(path: Path, text: str) -> bool:
@@ -250,8 +288,12 @@ def _office_layout(
             remaining = sheet_budget
         if values:
             sections.append(" ".join(values))
+        # WHY: evidence: a row is searched as it is stored and as the program shows it, each with the cells beside it.
+        as_shown = [" ".join((cell.shown or cell.value).strip() for cell in row) for row in rows if any(cell.shown for cell in row)]
+        if as_shown:
+            sections.append("\n".join(as_shown))
         if cells and include_layout:
-            lines = ("\t".join(f"{cell.address}: {cell.value}" if cell.address else cell.value for cell in row) for row in rows)
+            lines = ("\t".join(f"{cell.address}: {_with_shown(cell)}" if cell.address else _with_shown(cell) for cell in row) for row in rows)
             layouts.append("\n".join([heading, *lines]))
         if display is not None and cells:
             display_budget -= sum(len(cell.value) + 1 for cell in cells)
@@ -398,6 +440,12 @@ class _XlsxCell(NamedTuple):
     """The formula of a cell that also has a cached value (search text only)."""
     repeated: bool
     """A shared string an earlier cell already referenced (left out of the search text)."""
+    shown: str = ""
+    """What the program shows for a stored number: a day, a time or an amount; empty when it shows the number itself."""
+
+
+def _with_shown(cell: _XlsxCell) -> str:
+    return f"{cell.shown} [{cell.value}]" if cell.shown else cell.value
 
 
 def _xlsx_rows(
@@ -411,6 +459,7 @@ def _xlsx_rows(
             value = cell.findtext("{*}v") or ""
             nodes: tuple[str, ...] = (value,)
             repeated = False
+            shown = ""
             match cell.get("t"):
                 case "s":
                     if not re.fullmatch(r"[0-9]{1,12}", value):
@@ -426,7 +475,7 @@ def _xlsx_rows(
                     nodes = _xlsx_nodes(cell.find("{*}is"))
                     value = "".join(nodes)
                 case None | "n":
-                    value = formats.shown(value, cell.get("s"))
+                    shown = formats.shown(value, cell.get("s"))
             formula = cell.findtext("{*}f") or ""
             cached_formula = formula.strip() if value else ""
             if not value and formula:
@@ -434,6 +483,7 @@ def _xlsx_rows(
             if not value:
                 continue
             address = cell.get("r")
+            max_chars -= len(shown) + 3 if shown else 0
             if include_layout:
                 max_chars -= len(value) + (len(address) + 2 if address else 0) + 1
             else:
@@ -441,7 +491,7 @@ def _xlsx_rows(
                 max_chars -= (0 if repeated else len(value) + 1) + (len(cached_formula) + 1 if cached_formula else 0)
             if max_chars < 0:
                 raise TextExtractionTooLarge("spreadsheet text exceeds extraction size limit")
-            cells.append(_XlsxCell(address, value, nodes, cached_formula, repeated))
+            cells.append(_XlsxCell(address, value, nodes, cached_formula, repeated, shown))
         if cells:
             rows.append(cells)
     return rows, max_chars

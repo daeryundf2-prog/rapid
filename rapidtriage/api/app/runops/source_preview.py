@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import mimetypes
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -16,6 +18,7 @@ from ....core.archive_entry import (
     source_size,
 )
 from ....core.doc_text import decode_text_with, detect_and_decode_text
+from ....core.doc_text.ole import OleError
 from ....core.docs import (
     SUPPORTED_DOC_EXTS,
     extract_document_text,
@@ -23,6 +26,7 @@ from ....core.docs import (
     redact_document_text,
 )
 from ....core.docs.content_kind import content_kind
+from ....core.docs.formats import TextExtractionTooLarge
 from ....core.evidence_text import quote_path as quote
 from ....core.files.recorded_times import file_modified
 from ....core.hash_cache import compute_hashes_fresh, hash_cache_assessment
@@ -207,6 +211,7 @@ def _add_msg_preview(payload: dict[str, object], run_id: str, source: SourceFile
 
 ENCRYPTED_DOCUMENT_NOTE = "암호가 걸린 문서라 본문을 읽지 못했습니다."
 DISTRIBUTED_DOCUMENT_NOTE = "배포용이거나 암호가 걸린 문서라 본문을 읽지 못했습니다. 파일에 저장된 미리보기 글자만 보여 줍니다."
+LARGE_DOCUMENT_NOTE = "파일이 커서 여기서는 본문을 보여 주지 않습니다. 원본 받기로 내려받아 확인하세요."
 DAMAGED_DOCUMENT_NOTE = "파일이 잘렸거나 손상되어 본문을 읽지 못했습니다."
 
 
@@ -216,8 +221,12 @@ def _content_note(source_path: Path, suffix: str, text: str) -> str:
         return ""
     try:
         read = extract_document_text(source_path, suffix.lstrip("."))
-    except Exception:
+    except TextExtractionTooLarge:
+        return LARGE_DOCUMENT_NOTE
+    except (zipfile.BadZipFile, ET.ParseError, EOFError, OleError):
         return DAMAGED_DOCUMENT_NOTE
+    except Exception:
+        return ""
     if read.encrypted:
         return DISTRIBUTED_DOCUMENT_NOTE if text else ENCRYPTED_DOCUMENT_NOTE
     return ""
@@ -300,7 +309,7 @@ def build_source_preview(run_id: str, source_path: Path, *, max_chars: int = 200
             )
         except Exception as exc:
             payload["message"] = f"Text extraction failed: {exc}"
-            payload["content_note"] = _content_note(source_path, suffix, text) or DAMAGED_DOCUMENT_NOTE
+            payload["content_note"] = LARGE_DOCUMENT_NOTE if isinstance(exc, TextExtractionTooLarge) else _content_note(source_path, suffix, text)
             return payload
         if note := _content_note(source_path, suffix, text):
             payload["content_note"] = note
