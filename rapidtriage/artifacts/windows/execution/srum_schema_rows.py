@@ -361,6 +361,17 @@ def srum_schema_row_identities(row: Mapping[str, object], id_map: object) -> dic
         app = None
     if user and user.get("deleted"):
         user = None
+    candidates: dict[str, list[str]] = {}
+    for column, entry in (("AppId", app), ("UserId", user)):
+        texts: dict[str, Mapping[str, object]] = {}
+        for item in (entry or {}).get("candidates", ()):
+            texts.setdefault((srum_id_blob_text(item) or srum_schema_row_user_sid(item)).casefold(), item)
+        if len(texts) > 1:
+            candidates[column] = sorted(srum_id_blob_text(item) or srum_schema_row_user_sid(item) for item in texts.values())
+        elif texts and column == "AppId":
+            app = next(iter(texts.values()))
+        elif texts:
+            user = next(iter(texts.values()))
     identities: dict[str, object] = {
         "app_identity": srum_schema_row_identity(app or {}),
         "app_id_text": srum_id_blob_text(app or {}),
@@ -371,10 +382,9 @@ def srum_schema_row_identities(row: Mapping[str, object], id_map: object) -> dic
             status = "not-present"
         elif entry is None:
             status = "not-in-id-map"
-        elif entry.get("candidates"):
+        elif column in candidates:
             status = "conflict"
-            key = "app_id_candidates" if column == "AppId" else "user_id_candidates"
-            identities[key] = sorted({srum_id_blob_text(item) or srum_schema_row_user_sid(item) for item in entry["candidates"]})
+            identities["app_id_candidates" if column == "AppId" else "user_id_candidates"] = candidates[column]
         else:
             status = "resolved" if value else "id-map-entry-without-value"
             if "\ufffd" in str(value):

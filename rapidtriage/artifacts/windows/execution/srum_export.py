@@ -163,7 +163,9 @@ def build_srum_record(
     app_id = srum_app_identity(lowered)
     executable_path = app_id if looks_like_executable_path(app_id) else ""
     user_sid = str(first_value(lowered, "usersid", "sid") or "")
-    user = str(first_value(lowered, "user", "username", "useraccount") or user_sid)
+    user = next(
+        (name for key in ("user", "username", "useraccount") if (name := str(lowered.get(key) or "")).strip()), user_sid
+    )
     timestamp = str(first_value(lowered, "timestamp", "eventtime", "starttime", "endtime", "time") or "").replace("Z", "+00:00")
     raw_counters, counter_source_columns, app_resource_counters = srum_export_counters(row, lowered)
     counter_presence = {name: counter_presence_state(value) for name, value in raw_counters.items()}
@@ -189,7 +191,8 @@ def build_srum_record(
     elif resource and not network:
         artifact_type, table_family = "srum-app-resource-usage", "app-resource"
     else:
-        artifact_type, table_family = "srum-unknown-usage", "unknown"
+        # WHY: evidence: without a value in either family the table stays unknown; the row type keeps it in the tree and the timeline.
+        artifact_type, table_family = "srum-app-resource-usage", "unknown"
     execution_caveat = srum_execution_caveat("source-tool-export")
     risk_flags = [f"suspicious-app:{term}" for term in SUSPICIOUS_COMMAND_TERMS if term.split()[0] in app_id.lower()]
     validation_checks = {

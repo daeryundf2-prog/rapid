@@ -223,6 +223,8 @@ class SourceIdentityTests(unittest.TestCase):
             self.assertEqual(
                 (row["app_id_status"], row["user_id_status"]), ("conflict", "conflict")
             )
+        row = usage(*(id_map_row(0, 7, s.encode("utf-16le")) for s in ("Edit.exe", "EDIT.EXE")))
+        self.assertEqual((row["app_identity"], row["app_id_status"]), ("Edit.exe", "resolved"))
 
     def recycle(
         self,

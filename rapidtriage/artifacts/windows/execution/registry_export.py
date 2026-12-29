@@ -497,7 +497,7 @@ def extract_execution_fields(artifact_type: str, key: str, values: Mapping[str, 
         section = next((name for name in sections if name.casefold() == section.casefold()), section)
         fields = amcache_schema_row_fields({
             "section": section,
-            "key_name": parts[-1],
+            "key_name": "" if parts[-2:-1] and parts[-2].casefold() == "root" else parts[-1],
             "values": {
                 **lowered,
                 "FileId": first_value(lowered, "fileid", "sha1"),

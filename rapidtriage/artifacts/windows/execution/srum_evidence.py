@@ -367,7 +367,6 @@ def srum_ese_validation_profile(
             "usable_outputs": [
                 "srum-network-usage",
                 "srum-app-resource-usage",
-                "srum-unknown-usage",
                 "srum-database-file",
                 "srum-database-pivot",
                 "srum-table-candidate",

@@ -180,6 +180,8 @@ class ExportFieldsTests(unittest.TestCase):
             ],
             ["Tool", "Publisher", "1.0", "abc"],
         )
+        (row,) = self.registry(f"[{AM}\\Programs]", True)
+        self.assertEqual(row.details["program_id"], "")
 
     def test_hash_scope(self):
         raw = (31457281).to_bytes(8, "little").hex(",")
@@ -220,6 +222,7 @@ class ExportFieldsTests(unittest.TestCase):
         self.assertEqual(
             (row.details["user"], row.details["user_sid"]), ("operator", "S-1-5-18")
         )
+        self.assertEqual(self.srum(UserSid="S-1-5-18", UserName=" ").details["user"], "S-1-5-18")
 
     def test_app_name(self):
         self.assertEqual(
@@ -234,3 +237,4 @@ class ExportFieldsTests(unittest.TestCase):
         self.assertFalse(row.details["validation_checks"]["has_network_counters"])
         mixed = self.srum(BytesSent="", CpuTime="")
         self.assertEqual(mixed.details["srum_table_family"], "unknown")
+        self.assertEqual(mixed.artifact_type, "srum-app-resource-usage")
