@@ -7,6 +7,7 @@
 - Registry exports keep repeated typed URLs and attach times only to unambiguous key and value pairs.
 - UserAssist reads partial user hives and recognisable binary Count records in exports of mounted hives.
 - Scheduled tasks flag programs on personal desktops and check each action’s working directory before exempting relative scripts.
+- Localized event log exports retain the seventh fractional digit of ISO times for ordering and session lengths.
 
 ## 0.2.2
 

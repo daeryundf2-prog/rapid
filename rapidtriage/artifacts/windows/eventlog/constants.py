@@ -7,7 +7,7 @@ import re
 from ..._export_tables import TABLE_SUFFIXES
 
 EVENT_LOG_ROOT = ("Windows", "System32", "winevt", "Logs")
-PARSER_VERSION = "eventlog-normalized-v32"
+PARSER_VERSION = "eventlog-normalized-v33"
 PROVIDER_NAME = "windows-eventlog"
 EVENT_EXPORT_SUFFIXES = {".xml", ".json", ".jsonl", ".ndjson", ".csv"} | TABLE_SUFFIXES
 ETL_SUFFIXES = {".etl"}

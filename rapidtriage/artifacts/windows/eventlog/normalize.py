@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ....core.filetime import event_timestamp_utc_ticks
 from ..._export_columns import ExportFields, export_fields
-from ..._written_time import read_time
+from ..._written_time import ZONE_UNRECORDED, read_time
 from .constants import EVTX_NATIVE_PARSER, PARSER_VERSION
 from .messages import render_event_message
 from .provider_identity import (
@@ -65,7 +65,14 @@ def details_from_mapping(
     payload_fields = exported_payload_fields(lowered)
     created = str(first_value(lowered, "timestamp", "timecreated", "eventcreatedat", "datetime", "date") or "")
     localized = isinstance(lowered, ExportFields) and bool(lowered.family)
-    stamp, status = read_time(created) if localized else ("", "")
+    stamp, status = "", ""
+    if localized:
+        # WHY: ISO timestamps already carry all seven FILETIME digits. Calendar conversion loses the last one.
+        ticks, basis = event_timestamp_utc_ticks(created)
+        if ticks is None:
+            stamp, status = read_time(created)
+        elif basis == "iso-no-offset-assumed-utc":
+            stamp, status = created, ZONE_UNRECORDED
     message = str(lowered.get("message") or "") if localized else ""
     details = normalize_event_details(
         parser=parser,
