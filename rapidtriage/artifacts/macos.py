@@ -36,7 +36,12 @@ from .macos_history import (
     collect_shell_histories,
     root_home,
 )
-from .macos_login_items import collect_background_items, collect_user_login_items
+from .macos_login_items import (
+    USER_AGENT_STORE,
+    USER_LOGIN_ITEMS,
+    collect_background_items,
+    collect_user_login_items,
+)
 from .windows.browser import (
     build_browser_artifacts,
     build_browser_storage_only_artifacts,
@@ -79,6 +84,7 @@ SYSTEM_FOLDERS = (
     ("Library", "Extensions"),
     ("Library", "Preferences", "SystemConfiguration"),
 )
+LOGIN_STORES = (USER_AGENT_STORE, USER_LOGIN_ITEMS)
 HOME_FILES = (
     SAFARI_HISTORY,
     QUARANTINE_DB,
@@ -141,6 +147,7 @@ HIGH_VALUE_TCC_SERVICES = {
 class MacOsSystemArtifactsProvider:
     name = "macos-system-artifacts"
     collector_kind = "macos-system"
+    collection_version = "macos-system-v8"
     description = "macOS user, browser, quarantine, TCC privacy permission, and LaunchAgent triage artifacts"
     target_platform = "macos"
 
@@ -157,7 +164,7 @@ class MacOsSystemArtifactsProvider:
             # WHY: only the evidence root can be an extracted home; the folder name of a collection is no user.
             alone = volume == root and not (volume / "Users").is_dir()
             system = not alone or has_any(volume, SYSTEM_FOLDERS)
-            yield from self.collect_volume(volume, extracted_home=alone and (not system or has_any(volume, HOME_FILES)), system=system)
+            yield from self.collect_volume(volume, extracted_home=alone and (not system or has_any(volume, (*HOME_FILES, *LOGIN_STORES))), system=system)
         if volumes or any(has_any(volume, ((".fseventsd",), (".Spotlight-V100",))) for volume in roots):
             yield from isolated_system_rows(root, "native-inventory", lambda: collect_macos_native_inventory(root))
         if volumes:
@@ -181,7 +188,7 @@ class MacOsSystemArtifactsProvider:
         for collector, collect in (
             ("shell-history", lambda: (row for home in root_home(volume) for row in collect_shell_histories(home, self.name))),
             ("install-history", lambda: collect_install_history(volume, self.name)),
-            ("cron", lambda: collect_crontabs(volume, self.name)),
+            ("cron", lambda: collect_crontabs(volume, self.name, system=owns_system_cron(volume))),
             ("login-items", lambda: collect_background_items(volume, self.name)),
         ):
             yield from isolated_system_rows(volume, collector, collect)
@@ -201,6 +208,21 @@ def isolated_system_rows(
 
 def has_any(root: Path, places: Iterable[tuple[str, ...]]) -> bool:
     return any(root.joinpath(*parts).exists() for parts in places)
+
+
+def macos_history_files(root: Path) -> set[Path]:
+    """History sources shared with the Linux passwd walk, excluding macOS-only session files."""
+    try:
+        if not looks_like_macos_evidence(root):
+            return set()
+        homes = [*macos_home_candidates(root, extracted_home=False), *root_home(root)]
+        return {path.resolve() for home in homes for name in SHELL_HISTORY_NAMES if (path := home / name).is_file()}
+    except OSError:
+        return set()
+
+
+def owns_system_cron(root: Path) -> bool:
+    return has_any(root, SYSTEM_FOLDERS) and looks_like_macos_evidence(root)
 
 
 def looks_like_macos_evidence(root: Path) -> bool:
@@ -228,7 +250,9 @@ def macos_home_candidates(root: Path, *, extracted_home: bool = True) -> list[Pa
 
 def collect_macos_home(user_root: Path, *, shared_library: bool = False) -> Iterable[ArtifactRecord]:
     """Rows of one home; ``shared_library`` when its ``Library`` is that of the system too, whose rows own TCC and launchd."""
-    yield user_profile_record(user_root)
+    # WHY: evidence identity: login stores alone, beside files of the system, do not show that the folder is named after a user.
+    user = user_root.name if not shared_library or has_any(user_root, HOME_FILES) else ""
+    yield user_profile_record(user_root, user)
     user_tcc = user_root.joinpath(*USER_TCC_DB)
     for collector, collect in (
         ("browsers", lambda: collect_macos_browsers(user_root)),
@@ -236,7 +260,7 @@ def collect_macos_home(user_root: Path, *, shared_library: bool = False) -> Iter
         ("tcc", lambda: collect_tcc_permissions(user_tcc, owner=user_root.name, scope="user")),
         ("launch-agents", lambda: collect_launch_agents(user_root)),
         ("shell-history", lambda: collect_shell_histories(user_root, MacOsSystemArtifactsProvider.name)),
-        ("login-items", lambda: collect_user_login_items(user_root, MacOsSystemArtifactsProvider.name)),
+        ("login-items", lambda: collect_user_login_items(user_root, MacOsSystemArtifactsProvider.name, user=user)),
     ):
         if shared_library and collector in {"tcc", "launch-agents"}:
             continue
@@ -249,13 +273,13 @@ def collect_macos_home(user_root: Path, *, shared_library: bool = False) -> Iter
         )
 
 
-def user_profile_record(user_root: Path) -> ArtifactRecord:
+def user_profile_record(user_root: Path, user: str) -> ArtifactRecord:
     details = {
         "parser": "macos-user-profile",
         "parser_version": PARSER_VERSION,
         "coverage_status": "inventory",
         "reportability": "triage",
-        "user_name": user_root.name,
+        "user_name": user,
         "home_path": str(user_root.resolve()),
         "source_path": str(user_root.resolve()),
         **folder_modified(user_root).fields("modified_at"),

@@ -120,7 +120,7 @@ def collect_install_history(root: Path, provider: str) -> Iterator[ArtifactRecor
         )
 
 
-def collect_crontabs(root: Path, provider: str) -> Iterator[ArtifactRecord]:
+def collect_crontabs(root: Path, provider: str, *, system: bool) -> Iterator[ArtifactRecord]:
     """One ``macos-cron-entry`` row per job of the users' crontabs and of ``/etc/crontab``."""
     seen: set[Path] = set()
     tables: list[tuple[Path, bool]] = []
@@ -129,7 +129,7 @@ def collect_crontabs(root: Path, provider: str) -> Iterator[ArtifactRecord]:
         if folder is not None and folder.is_dir() and folder not in seen:
             seen.add(folder)
             tables += [(path, False) for path in sorted(folder.iterdir(), key=lambda item: item.name) if not path.name.startswith(".")]
-    for parts in SYSTEM_CRONTABS:
+    for parts in SYSTEM_CRONTABS if system else ():
         path = in_root(root, root.joinpath(*parts))
         if path is not None and path not in seen:
             seen.add(path)

@@ -31,6 +31,7 @@ from .zone_identifier import collect_zone_identifier_ads
 
 class WindowsSystemArtifactsProvider:
     collector_kind = "windows-system"
+    collection_version = "windows-system-v34"
     name = PROVIDER_NAME
     description = "Windows Task Scheduler, Defender, Firewall, WER, and Zone.Identifier artifacts"
     target_platform = "windows"

@@ -48,7 +48,8 @@ the first resume of a 0.2.1 run hashes the evidence once more to prove that it i
 - Web logs with rotated names, packed with gzip (the first 16 MiB unpacked), with quoted browser names or with cut lines
   are read, and requests are linked to files with spaces.
 - Cloud audits are on the timeline with sign-in addresses. A row whose columns cannot be told apart is reported with its
-  original text, and rows after a broken quote stay.
+  original text, and rows after a broken quote stay. Audit logs with a long first record are found (up to 8 MiB).
+- Pending `at` jobs name every account that shares the user number.
 
 ### Phone, messenger and mail
 

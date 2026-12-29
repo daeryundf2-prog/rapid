@@ -22,9 +22,12 @@ export function systemLogSummary(type: string, details: Details, name: string): 
   if (type === "linux-cron-entry" || type === "macos-cron-entry") {
     // `owner` is the crontab file name (/etc/cron.d/backup → "backup"); `user` is the run-as field
     // of /etc/crontab and /etc/cron.d/*. Only spool crontabs (no user field) are named after the user.
+    // WHY: format: an at job file is named after a job number, not a user; its header gives the UID it runs under.
+    const uid = str(details.uid);
+    const runner = str(details.user) || (uid ? `UID ${uid}` : str(details.owner));
     return {
       title: clip(str(details.command) || name),
-      detail: [str(details.user) || str(details.owner), str(details.schedule)].filter(Boolean).join(" · "),
+      detail: [runner, str(details.schedule)].filter(Boolean).join(" · "),
     };
   }
   if (type === "linux-systemd-service") {

@@ -1,5 +1,6 @@
 import csv
 import json
+import zipfile
 from typing import ClassVar
 
 from rapidtriage.artifacts.cloud.provider import CloudExportProvider
@@ -108,6 +109,34 @@ class CloudAuditTests(TemporaryRoot):
         )
         self.assertEqual([r["operation"] for r in self.collect()], ["GetObject", "ListBuckets"])
 
+    def test_cut_before_first_audit_field(self):
+        from unittest.mock import patch
+
+        for event in (self.aws, self.gcp):
+            first = {"metadata": {"text": "x" * 71000}, **event}
+            for payload in ({"Records": [first, event]}, [first, event]):
+                self.write("a.json", json.dumps(payload))
+                rows = self.collect()
+                self.assertEqual([row["source_index"] for row in rows], [0, 1])
+                self.assertEqual(rows[0]["actor"], rows[1]["actor"])
+                with patch("rapidtriage.artifacts.cloud.collection.AUDIT_HEAD_LIMIT", 70000):
+                    notices = self.collect()
+                if isinstance(payload, dict):
+                    self.assertEqual([notice["bytes_read"] for notice in notices], [70000])
+                    self.assertIn("a.json", notices[0]["reason_ko"])
+                else:
+                    self.assertEqual(notices, [])
+
+    def test_large_other_json_is_no_unread_audit(self):
+        from unittest.mock import patch
+
+        text = "x" * 90000
+        for payload in ({"cache": text, "v": 1}, [{"name": text}], {"items": [{"blob": text}]}, {"a": text, "query": "operationName"}):
+            self.write("a.json", json.dumps(payload))
+            for limit in (70000, 8 * 1024 * 1024):
+                with patch("rapidtriage.artifacts.cloud.collection.AUDIT_HEAD_LIMIT", limit):
+                    self.assertEqual(self.collect(), [])
+
     def test_mixed_audits(self):
         for payload in (
             [self.audit, self.aws],
@@ -146,6 +175,18 @@ class CloudAuditTests(TemporaryRoot):
             (report,) = self.collect()
         self.assertIn("a.json", report["reason_ko"])
         self.assertEqual(report["bytes_read"], 70000)
+
+    def test_stored_archive_requires_its_own_audit_schema(self):
+        self.write("Takeout/archive_browser.html", "<html/>")
+        path = self.write("Takeout/Drive/store.zip", b"")
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("products.csv", "id,name,size\n1,Widget,9")
+            archive.writestr("audit.csv", self.header + self.good)
+            archive.writestr("events.json", json.dumps({"Records": [self.aws]}))
+        rows = list(CloudExportProvider().collect(self.root))
+        self.assertEqual([r.artifact_type for r in rows], ["cloud-export-archive", "cloud-audit", "cloud-iaas-audit"])
+        self.assertEqual([r.details["cloud_export_provider_family"] for r in rows[1:]], ["microsoft-365", "iaas-cloud"])
+        self.assertEqual([r.details["archive_entry_name"] for r in rows[1:]], ["audit.csv", "events.json"])
 
     def test_directory_audit(self):
         self.write("Export Summary 1.csv", "a,b\n1,2\n")
@@ -226,6 +267,38 @@ class CloudAuditTests(TemporaryRoot):
         row = self.collect()[1]
         self.assertEqual((row["actor"], row["ip_address"]), ("v", "[2001:db8::1]:443"))
         self.assertEqual(row["csv_missing_columns"], ["ObjectId"])
+
+    def test_short_row_uses_the_position_of_the_object_url(self):
+        self.write(
+            "audit.csv",
+            "CreationTime,Operation,ClientIP,UserId,ObjectId,Notes\n"
+            "2025-02-03T04:05:06Z,FileDownloaded,192.0.2.4,u@example.test,https://example.test/report.pdf\n"
+            "2025-02-03T04:07:06Z,FileDeleted,192.0.2.4,u@example.test,https://example.test/report.pdf\n"
+            "2025-02-03T04:08:06Z,FileDeleted,192.0.2.4,https://example.test/report.pdf,https://example.test/next\n"
+            "2025-02-03T04:09:06Z,FileDeleted,192.0.2.4,u@example.test,free text\n",
+        )
+        first, second, shifted, uncertain = self.collect()
+        for row in (first, second):
+            self.assertEqual((row["actor"], row["csv_missing_columns"]), ("u@example.test", ["Notes"]))
+        for row in (shifted, uncertain):
+            self.assertEqual(row["failed_row_count"], 1)
+            self.assertIn("UserId", row["raw"])
+            self.assertNotIn("actor", row)
+
+    def test_only_aligned_short_rows_resolve_date_order(self):
+        from rapidtriage.core.timeline import extract_artifact_events
+
+        first = "03/04/2025 04:05:06,FileDownloaded,u@example.test,192.0.2.4,https://example.test/a\n"
+        shifted = "04/23/2025 04:06:06,FileDeleted,192.0.2.4,https://example.test/a\n"
+        last = "23/04/2025 04:07:06,FileDeleted,u@example.test,192.0.2.4\n"
+        self.write("audit.csv", self.header + first + shifted)
+        self.assertEqual(self.collect()[0]["timestamp_status"], "day-month-order-unrecorded")
+        self.write("audit.csv", self.header + first + shifted + last)
+        rows = [row.to_dict() for row in CloudExportProvider().collect(self.root)]
+        self.assertEqual(rows[1]["details"]["failed_row_count"], 1)
+        self.assertEqual(rows[2]["details"]["csv_missing_columns"], ["ObjectId"])
+        events = extract_artifact_events({"kind": "cloud-export", "artifacts": rows}, self.root / "rows.json")
+        self.assertEqual([e["timestamp"][:10] for e in events], ["2025-04-03", "2025-04-23"])
 
     def test_stray_csv_quotes(self):
         stray = self.good.replace("FileAccessed", '"File"Accessed')

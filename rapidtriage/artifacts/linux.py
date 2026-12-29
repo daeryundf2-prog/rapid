@@ -110,11 +110,21 @@ def suspicious_command_tokens(command: str) -> list[str]:
     return [token.strip() for token in SUSPICIOUS_COMMAND_TOKENS if re.search(rf"(?<![\w.-]){re.escape(token)}", lowered)]
 
 
+@dataclass(eq=False)
 class LinuxSystemArtifactsProvider:
+    macos_system: bool = True
     name = "linux-system-artifacts"
     collector_kind = "linux-system"
+    collection_version = "linux-system-v8"
     description = "Linux user, shell history, SSH, auth log, cron, and systemd triage artifacts"
     target_platform = "linux"
+
+    def with_options(self, *, macos_system: bool = True) -> LinuxSystemArtifactsProvider:
+        return LinuxSystemArtifactsProvider(macos_system=macos_system)
+
+    @property
+    def options_key(self) -> str:
+        return "shared" if self.macos_system else "standalone"
 
     def supported(self) -> bool:
         return True
@@ -124,6 +134,8 @@ class LinuxSystemArtifactsProvider:
             yield from self.collect_volume(volume)
 
     def collect_volume(self, root: Path) -> Iterable[ArtifactRecord]:
+        from .macos import macos_history_files
+
         yield from collect_login_accounting(root)
         if not looks_like_linux_evidence(root):
             return
@@ -132,7 +144,8 @@ class LinuxSystemArtifactsProvider:
         )
         # WHY: format rule (systemd.unit(5), user unit search path): a home's timer can start a unit of /usr/lib/systemd/user.
         user_services = user_scope_services(root)
-        yield from collect_linux_homes(root, lambda home, user: collect_home_artifacts(root, home, user, user_services))
+        histories = macos_history_files(root) if self.macos_system else set()
+        yield from collect_linux_homes(root, lambda home, user: collect_home_artifacts(root, home, user, user_services, histories))
         for collector in (
             collect_auth_logs,
             collect_auditd_logs,
@@ -146,7 +159,7 @@ class LinuxSystemArtifactsProvider:
             yield from isolated_rows(
                 self.name,
                 root,
-                lambda collector=collector: collector(root),
+                lambda collector=collector: collector(root, macos_system=self.macos_system) if collector is collect_cron else collector(root),
                 subject_ko=f"Linux 항목({collector.__name__})을",
                 collector=collector.__name__,
             )
@@ -360,10 +373,10 @@ def passwd_homes(root: Path) -> list[tuple[str, Path, bool]]:
 
 
 def collect_home_artifacts(
-    root: Path, user_root: Path, user: str, user_services: Mapping[str, dict[str, object]]
+    root: Path, user_root: Path, user: str, user_services: Mapping[str, dict[str, object]], macos_files: set[Path]
 ) -> Iterable[ArtifactRecord]:
     provider = LinuxSystemArtifactsProvider.name
-    yield from isolated_rows(provider, user_root, lambda: collect_shell_history(user_root, user), subject_ko="셸 명령 기록을")
+    yield from isolated_rows(provider, user_root, lambda: collect_shell_history(user_root, user, macos_files), subject_ko="셸 명령 기록을")
     yield from isolated_rows(provider, user_root / ".ssh", lambda: collect_ssh_artifacts(user_root, user), subject_ko="SSH 파일을")
     yield from isolated_rows(
         provider,
@@ -373,10 +386,11 @@ def collect_home_artifacts(
     )
 
 
-def collect_shell_history(user_root: Path, user: str) -> Iterable[ArtifactRecord]:
+def collect_shell_history(user_root: Path, user: str, macos_files: set[Path]) -> Iterable[ArtifactRecord]:
     for name in SHELL_HISTORY_NAMES:
         path = user_root / name
-        if not path.is_file():
+        # WHY: evidence identity: both providers read every line through shell_history_rows, so one file has one reader.
+        if not path.is_file() or (macos_files and path.resolve() in macos_files):
             continue
         source_hashes, rows = yield from shell_history_rows(path, name, user)
         for row in rows:
@@ -535,7 +549,7 @@ def collect_auth_logs(root: Path) -> Iterable[ArtifactRecord]:
             if not parsed:
                 continue
             if not parsed["timestamp"]:
-                parsed["years_before_last_line"] = years_left[index]
+                parsed.update(years_before_last_line=years_left[index], relative_year_basis="estimated-from-log-order")
             flags = auth_log_risk_flags(parsed)
             yield source_record(
                 "linux-auth-log",
@@ -694,7 +708,7 @@ def collect_package_transactions(root: Path) -> Iterable[ArtifactRecord]:
             years_left = years_before_last_line(log.lines)
             for index, row in read(log.lines):
                 if not row["timestamp"]:
-                    row["years_before_last_line"] = years_left[index]
+                    row.update(years_before_last_line=years_left[index], relative_year_basis="estimated-from-log-order")
                 yield source_record(
                     parser, path, log.hashes, {**line_locator(log.first_index + index), **row}, artifact_type="linux-package-event"
                 )
@@ -824,17 +838,19 @@ def years_before_last_line(lines: list[str]) -> list[int]:
     years, later = 0, ""
     for index in range(len(lines) - 1, -1, -1):
         if lines[index][:3] in MONTHS:
-            day = f"{lines[index][:3]} {lines[index][4:6].strip().lstrip('0')}"
-            if later == "Dec 31" and day == "Jan 1":
-                # WHY: evidence order: a line of Dec 31 written late, after lines of Jan 1, is of the old year; the
-                # Jan 1 line before it is of the new one, so it is no second year change. It can be -1: the line is of
-                # the year after the last line's.
-                left[index] = years - 1
-                continue
+            stamp = lines[index][:15]
+            if later.startswith("Dec 31 ") and stamp[:6] in {"Jan  1", "Jan 01"}:
+                # WHY: evidence order: a short delay across midnight or the same December stamp on both sides
+                # supports a late write. Sparse logs can otherwise span a full year between these dates.
+                repeated = index > 0 and lines[index - 1][:15] == later
+                near_midnight = "23:55:00" <= later[7:] <= "23:59:59" and "00:00:00" <= stamp[7:] < "00:05:00"
+                if repeated or near_midnight:
+                    left[index] = years - 1
+                    continue
             # WHY: evidence order: lines of neighbouring months can change places without a new year.
-            if later and MONTHS.index(day[:3]) - MONTHS.index(later[:3]) > 1:
+            if later and MONTHS.index(stamp[:3]) - MONTHS.index(later[:3]) > 1:
                 years += 1
-            later = day
+            later = stamp
         left[index] = years
     return left
 
@@ -989,21 +1005,20 @@ def auth_log_risk_score(flags: list[str]) -> int:
     return min(sum(weights.get(flag, 5) for flag in flags), 100)
 
 
-def collect_cron(root: Path) -> Iterable[ArtifactRecord]:
+def collect_cron(root: Path, *, macos_system: bool = True) -> Iterable[ArtifactRecord]:
     # WHY: format rule (at(1)): the at spools below /var/spool/cron hold job scripts and their output, not crontabs.
     at_spools = [root.joinpath(*parts) for parts in (*AT_SPOOLS, *AT_OUTPUT_SPOOLS)]
     # WHY: evidence identity: the /etc/crontab of a macOS volume is a macos-cron-entry of the macOS collector; read here
     # too, each job of it was two rows and met the autorun rule twice. Imported late: macos imports this module.
-    from .macos import looks_like_macos_evidence
+    from .macos import owns_system_cron
 
-    macos_volume = looks_like_macos_evidence(root)
     for relative_parts in CRON_PATHS:
         path = root.joinpath(*relative_parts)
         files = [path] if path.is_file() else sorted_evidence_files(path) if path.is_dir() else []
         for cron_file in files:
             if any(cron_file.is_relative_to(spool) for spool in at_spools):
                 continue
-            if relative_parts == ("etc", "crontab") and macos_volume:
+            if relative_parts == ("etc", "crontab") and macos_system and owns_system_cron(root):
                 continue
             # WHY: format rule (crontab(5)): only the system tables under /etc name the user to run as.
             yield from collect_cron_file(cron_file, owner=cron_file.name, has_user_field=relative_parts[0] == "etc")
@@ -1031,7 +1046,10 @@ def collect_cron_file(path: Path, *, owner: str, has_user_field: bool) -> Iterab
 
 def collect_at_jobs(root: Path) -> Iterable[ArtifactRecord]:
     """Pending at(1) jobs: one ``linux-cron-entry`` row per command of the job, with its run time and user."""
-    users = {fields[2]: fields[0] for fields in passwd_entries(root)}
+    users: dict[str, set[str]] = {}
+    for fields in passwd_entries(root):
+        if fields[0] and fields[2].isdecimal():
+            users.setdefault(fields[2].lstrip("0") or "0", set()).add(fields[0])
     for parts in AT_SPOOLS:
         spool = root.joinpath(*parts)
         if not spool.is_dir():
@@ -1043,10 +1061,11 @@ def collect_at_jobs(root: Path) -> Iterable[ArtifactRecord]:
             yield from collect_at_job(path, users)
 
 
-def collect_at_job(path: Path, users: Mapping[str, str]) -> Iterable[ArtifactRecord]:
+def collect_at_job(path: Path, users: Mapping[str, set[str]]) -> Iterable[ArtifactRecord]:
     source_hashes, lines = yield from hashed_text_lines(path)
     owner = next((match for line in lines[:8] if (match := AT_OWNER.fullmatch(line.strip()))), None)
     uid, gid = (owner["uid"], owner["gid"]) if owner else ("", "")
+    candidates = sorted(users.get(uid.lstrip("0") or "0", ())) if owner else []
     name = AT_JOB_NAME.fullmatch(path.name)
     run_at = isoformat_from_unix(str(int(name["minutes"], 16) * 60)) if name else ""
     # WHY: format of the script atd writes: a preamble (umask, exported environment) ends with
@@ -1075,8 +1094,9 @@ def collect_at_job(path: Path, users: Mapping[str, str]) -> Iterable[ArtifactRec
             {
                 **line_locator(index),
                 "scheduler": "at",
-                "owner": users.get(uid, ""),
-                "user": users.get(uid, ""),
+                "owner": path.name,
+                "user": candidates[0] if len(candidates) == 1 else "",
+                **({"user_candidates": candidates} if len(candidates) > 1 else {}),
                 "uid": uid,
                 "gid": gid,
                 "at_queue": name["queue"] if name else "",

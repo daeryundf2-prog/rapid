@@ -30,6 +30,7 @@ from .scope import cloud_path_excluded, cloud_scope_for_path, detect_cloud_expor
 
 class CloudExportProvider:
     collector_kind = "cloud-export"
+    collection_version = "cloud-export-v10"
     name = PROVIDER_NAME
     description = "Cloud account export normalization for Google Takeout-style activity/location and account JSON"
     target_platform = "cloud"

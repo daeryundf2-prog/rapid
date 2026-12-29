@@ -186,6 +186,11 @@ def run_triage_mode(
         memory_residue=memory_residue,
         actor=actor,
     )
+    if "linux-system" in profile.artifacts_kinds:
+        macos_task = find_task(plan, "macos-system")
+        linux_options = dict(collector_options.get("linux-system", {}))
+        linux_options["macos_system"] = bool(macos_task and macos_task.get("status") != "skipped")
+        collector_options = {**collector_options, "linux-system": linux_options}
     if (find_task(plan, MEMORY_RESIDUE_TASK) or {}).get("status") == "skipped":
         # WHY: both checkpoint keys and the manifest fallback must honor the planned evidence providers.
         # The disabled memory provider cannot be entered through the catch-all registry pass.

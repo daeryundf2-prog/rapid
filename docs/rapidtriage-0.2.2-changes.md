@@ -1095,3 +1095,18 @@ output files or compare results of 0.2.1 with those of 0.2.2.
 - A message excerpt is omitted when the report already shows the same body.
 - The command line and reports distinguish cancelled text extraction from a read error.
 - Folder access guidance no longer promises that a retry will succeed.
+
+- Audit logs with a large field before the first identifying keys are checked up to 8 MiB and disclose an unresolved cut.
+- Stored ZIP files retain audit records identified by their own schemas without treating ordinary files as export metadata.
+- A Library folder alone no longer moves Linux system jobs and their writable-path warnings to macOS.
+- Login lists and background items survive mixed system and home copies even when the account is unknown.
+- Pending at jobs keep their actual file name, numeric UID and all candidate accounts when a UID is shared.
+- W3C logs keep requests that begin with a query or cookie containing an equals sign.
+- Shared macOS shell histories yield one command and warning per source line. Linux-only runs still read passwd homes.
+- Yearless logs mark relative years as estimates and distinguish sparse year boundaries from reordered entries.
+- Structured requests retain a readable timestamp when an earlier field or numeric ts cannot be interpreted.
+- Abbreviated WebDAV requests retain their method, target and time without a protocol or status field.
+- Audit rows with missing trailing cells retain accounts when the object URL confirms the column positions.
+- Short rows with verified column positions help resolve ambiguous dates without using shifted account values.
+- CSV header detection keeps complete rows read before an oversized cell or line and reports the limit.
+- Resuming a case keeps the cached output of readers that only import shared helpers from the updated collectors.

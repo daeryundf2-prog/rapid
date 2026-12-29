@@ -32,6 +32,20 @@ class ServerLogTests(TemporaryRoot):
             ("192.0.2.2", "/b", "2025-01-02T01:00:01+00:00"),
         )
 
+    def test_w3c_first_column_with_equals(self):
+        for field, value, uri in (("cs-uri-query", "page=1", "/a?page=1"), ("cs(Cookie)", "lang=ko", "/a")):
+            header = self.header.replace("date", field + " date")
+            profile = parse_web_server_log_lines([header, value + " " + self.iis])
+            self.assertEqual(profile["format"], "iis-w3c")
+            (sample,) = profile["timeline_samples"]
+            self.assertEqual((sample["uri"], sample["source_ip"]), (uri, "192.0.2.1"))
+            self.assertEqual(sample["normalized_time"], "2025-01-02T01:00:00.123000+00:00")
+
+    def test_key_value_after_w3c_header(self):
+        line = "timestamp=2025-01-02T03:04:05Z src=192.0.2.4 method=GET path=/x status=200 ua=demo"
+        profile = parse_web_server_log_lines([self.header, self.iis, line])
+        self.assertEqual((profile["format"], profile["uri_samples"]), ("mixed", ["/a", "/x"]))
+
     def test_brackets_in_w3c_values(self):
         line = self.iis.replace("192.0.2.1", "[2001:db8::1]")
         self.assertEqual(parse_web_server_log_lines([self.header, line])["parsed_row_count"], 1)
@@ -64,12 +78,44 @@ class ServerLogTests(TemporaryRoot):
             (50, 2),
         )
 
+    def test_request_time_uses_a_readable_field_in_source_order(self):
+        lines = [
+            '{"path":"/a","timestamp":"2025-01-02T03:04:05Z","ts":1735787045}',
+            '{"path":"/b","time":"invalid","datetime":"2025-01-02T03:04:05Z"}',
+            '{"path":"/c","timestamp":"2025-01-02T03:04:05Z","ts":"2020-01-01T00:00:00Z"}',
+            'path=/d ts=unknown timestamp=2025-01-02T03:04:05Z',
+            '{"path":"/e","timestamp":"invalid","ts":1735787045}',
+        ]
+        result = parse_web_server_log_lines(lines)
+        self.assertEqual([s["normalized_time"] for s in result["timeline_samples"]], ["2025-01-02T03:04:05+00:00"] * 4)
+        self.assertEqual(result["time_parse_error_count"], 1)
+        self.assertEqual(result["row_samples"][-1]["time"], "invalid")
+
     def test_request_line(self):
         line = '{"time":"2025-01-02T01:00:00Z","request":"GET /a.php HTTP/1.1","status":200,"remote_addr":"192.0.2.1","remote_user":"u"}'
         profile = parse_web_server_log_lines([line, 'request="GET /a.php HTTP/1.1" status=200'])
         self.assertEqual(profile["method_counts"], {"GET": 2})
         self.assertEqual(profile["uri_samples"], ["/a.php"] * 2)
         self.assertEqual(self.matches(line, ["a.php"])["a.php"]["matched_request_count"], 1)
+
+    def test_webdav_without_protocol_or_status(self):
+        result = parse_web_server_log_lines([
+            '{"timestamp":"2025-01-02T03:04:05Z","request":"REPORT /cal"}',
+            '{"timestamp":"2025-01-02T03:04:05Z","method":"MKCOL"}',
+            '{"timestamp":"2025-01-02T03:04:05Z","method":"PROPPATCH"}',
+            'timestamp=2025-01-02T03:04:05Z method=LOCK',
+        ])
+        self.assertEqual(result["method_counts"], {"REPORT": 1, "MKCOL": 1, "PROPPATCH": 1, "LOCK": 1})
+        self.assertEqual(result["uri_samples"], ["/cal"])
+        self.assertEqual(result["timeline_sample_count"], 4)
+
+    def test_words_that_are_method_names_are_no_requests(self):
+        result = parse_web_server_log_lines([
+            '{"timestamp":"2025-01-02T03:04:05Z","request":"update finished"}',
+            '{"timestamp":"2025-01-02T03:04:05Z","request":"SEARCH done"}',
+            '{"timestamp":"2025-01-02T03:04:05Z","method":"merge"}',
+        ])
+        self.assertEqual(result["parsed_row_count"], 0)
 
     def test_non_http(self):
         lines = [
