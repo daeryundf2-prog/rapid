@@ -118,6 +118,29 @@ def test_edit_does_not_move_decision(tmp_path, monkeypatch, exclude):
         assert (item.reviewer, item.reviewed_at) == ("role-a", start)
 
 
+def test_messages_across_inputs(tmp_path):
+    inputs = []
+    for key in ("first", "second"):
+        row = {
+            "artifact_type": "mobile-message",
+            "path": "chat.db",
+            "details": {
+                "source_table": "messages",
+                "source_row_id": key,
+                "message_id": key,
+                "message_timestamp": "2025-03-05T00:00:00Z",
+                "body": key,
+            },
+        }
+        inputs.append(
+            save(
+                tmp_path / key,
+                {"command": "artifacts", "kind": "mobile", "artifacts": [row]},
+            )
+        )
+    assert len(run_timeline(root=tmp_path, artifacts_inputs=inputs)["events"]) == 2
+
+
 def test_date_is_not_a_clock_sample(tmp_path):
     rows = [
         {
@@ -172,3 +195,25 @@ def test_upload_requires_comparable_times(times):
     hits, _, summary = run_case({"rows": rows}, "cloud.bulk_upload")
     assert not summary["rule_errors"]
     assert not hits
+
+
+def test_distinct_downloads(tmp_path):
+    rows = [
+        {
+            "artifact_type": "browser-download",
+            "path": "History",
+            "details": {
+                "source_table": "downloads",
+                "source_row_id": key,
+                "target_path": "C:/Downloads/invoice.pdf",
+                "started_at": "2025-03-05T00:00:00Z",
+                "source_url": f"https://{key}.example/invoice.pdf",
+            },
+        }
+        for key in ("first", "second")
+    ]
+    path = save(
+        tmp_path / "rows",
+        {"command": "artifacts", "kind": "browser", "artifacts": rows},
+    )
+    assert len(run_timeline(root=tmp_path, artifacts_inputs=[path])["events"]) == 2

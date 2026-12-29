@@ -134,7 +134,7 @@ def run_stage_reuse_bindings(
             "files": files,
             "docs-extract": {**doc_search, "extract": dict(extract)},
             "files-extract": {**files, "extract": dict(extract)},
-            "timeline": downstream,
+            "timeline": {**downstream, "timeline_revision": 2},
             "indicators": downstream,
         }
     )
