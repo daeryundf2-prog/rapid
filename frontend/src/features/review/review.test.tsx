@@ -584,6 +584,36 @@ describe("media blur, CSV notice, tag nodes", () => {
     await expect(pending).rejects.toThrow("증거 경로가 변경");
   });
 
+  it("exports with evidence names that arrive only after the export began", async () => {
+    mockFetch({
+      "GET /api/runs/r3/evidence-paths": {
+        evidence: "자료A",
+        roots: ["C:/src"],
+        extracted: true,
+        recovered: {},
+        final: true,
+      },
+      "GET /api/runs/r3/export-permission": {},
+      "GET /api/runs/r3/export-context": { case_number: "A", evidence_number: "EA" },
+    });
+    useAppStore.getState().navigate({ runId: "r3", collection: "files" });
+    const written: Blob[] = [];
+    vi.stubGlobal("URL", {
+      createObjectURL: (blob: Blob) => {
+        written.push(blob);
+        return "blob:x";
+      },
+      revokeObjectURL: () => {},
+    });
+    const row = makeRow(makeRef("files", "/candidates/0"), { sourcePath: "C:/src/a.pdf", title: "a" });
+    try {
+      await expect(exportSelectionCsv({ ...gridHost([row]), runId: "r3" })).resolves.toContain("1행");
+      await expect(written[0]?.text()).resolves.toContain("자료A › /a.pdf");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("leaves selected rows the filter hides out of the CSV and the tag propagation", () => {
     const [shown, hidden] = [0, 1].map((n) =>
       makeRow(makeRef("files", `/candidates/${n}`), { title: `f${n}` }),

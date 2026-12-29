@@ -15,7 +15,7 @@ import { type ExportContext, getExportContext, postTagBatch, requireCsvExport } 
 import { NO_RUN_REASON } from "../../commands/reasons";
 import type { GridRow } from "../../contracts/collection";
 import type { Command } from "../../contracts/command";
-import { useEvidenceViews } from "../../state/evidenceView";
+import { loadEvidenceView, useEvidenceViews } from "../../state/evidenceView";
 import { useAppStore } from "../../state/store";
 import type { GridCommandHost } from "../grid/gridCommands";
 import { shownSelectedRows } from "../grid/gridCommands/host";
@@ -227,9 +227,11 @@ export async function exportSelectionCsv(host: GridCommandHost): Promise<string>
   const rows = shownSelectedRows(host);
   const hidden = host.getSelectedRows().length - rows.length;
   const initial = useAppStore.getState().route.runId;
-  const view = useEvidenceViews.getState()[runId];
   const columns = [...(host.getExportColumns?.() ?? [])];
   const selected = (host.getSelectedCount?.() ?? rows.length + hidden) - hidden;
+  // WHY: provenance: names that arrive during the export are not a change of the evidence paths.
+  await loadEvidenceView(runId);
+  const view = useEvidenceViews.getState()[runId];
   await requireCsvExport(runId);
   let context: ExportContext | null = null;
   try {
