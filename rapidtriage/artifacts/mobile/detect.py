@@ -5,7 +5,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ...core.report_grade import as_list, as_mapping
-from .._export_columns import ExportFields
+from .._export_columns import ExportFields, export_fields
 from .._shared import normalize_key, optional_text
 from .constants import (
     ACCOUNT_KEYS,
@@ -30,7 +30,7 @@ from .constants import (
     TIMESTAMP_KEYS,
     VENDOR_HINTS,
 )
-from .helpers import is_whatsapp_jid, mobile_artifact_goal
+from .helpers import is_whatsapp_jid, mobile_artifact_goal, normalize_keys
 
 _HINT_WORD_RE = re.compile(r"[^0-9a-z]+")
 # WHY: the section of a structured export is part of a row's provenance when it says what the row is (see loaders).
@@ -55,6 +55,16 @@ def _hint_has(words: set[str], tokens: Iterable[str]) -> bool:
 def _may_be_phone_number(value: object) -> bool:
     text = optional_text(value)
     return not text or sum(char.isdigit() for char in text) >= 3
+
+
+def classify_export(row: Mapping[str, object], hint: Path) -> tuple[str, dict[str, object]]:
+    fields = normalize_keys(row)
+    kind = detect_artifact_type(fields, hint)
+    if not kind and not isinstance(fields, ExportFields):
+        # WHY: an established English schema decides row identity before any additional export spellings.
+        fields = export_fields(row, english=True)
+        kind = detect_artifact_type(fields, hint)
+    return kind, fields
 
 
 def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:

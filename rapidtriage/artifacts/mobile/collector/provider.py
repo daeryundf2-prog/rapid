@@ -33,7 +33,7 @@ from .records import PROVIDER_NAME
 class MobileExportProvider:
     collector_kind = "mobile-export"
     name = PROVIDER_NAME
-    description = "Cellebrite/XRY/GrayKey/AXIOM-style mobile export CSV/JSON normalization"
+    description = "Mobile export CSV, JSON, XLSX and HTML table normalization"
     target_platform = "mobile"
 
     def supported(self) -> bool:

@@ -10,17 +10,15 @@ from typing import BinaryIO, TextIO
 
 from ...core.evidence_json import evidence_json
 from .._export_rows import DAMAGED_TEXT_ERRORS, export_text_reading
-from .._json_prefix import CUT_MARK, json_until_break
 from .._export_tables import csv_table, html_rows, worksheet_rows
+from .._json_prefix import CUT_MARK, json_until_break
 from .._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS
 from .constants import CHAT_KEYS, MESSAGE_ID_KEYS
 from .detect import (
     ACCOUNT_SECTION,
     EXPORT_SECTION_KEY,
+    classify_export,
     detect_artifact_type,
-)
-from .helpers import (
-    normalize_keys,
 )
 
 # WHY: the export format of Telegram Desktop (export_output_json.cpp, TypeString) gives a single exported chat one of these types.
@@ -208,8 +206,7 @@ MESSAGE_IDENTITY_KEYS = (
 
 
 def looks_like_row(value: Mapping[str, object], hint: Path = Path()) -> bool:
-    normalized = normalize_keys(value)
-    artifact_type = detect_artifact_type(normalized, hint)
+    artifact_type, normalized = classify_export(value, hint)
     # WHY: Settings and chat artifacts can both have text and dates. Only messages identify a party or conversation.
     if artifact_type == "mobile-message" and not detect_artifact_type(normalized, Path()):
         return any(normalized.get(key) not in (None, "") for key in MESSAGE_IDENTITY_KEYS)

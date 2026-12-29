@@ -10,6 +10,29 @@ from pathlib import Path
 
 from rapidtriage.artifacts.mobile import collect_mobile_export
 from rapidtriage.artifacts.mobile.loaders import load_rows
+from tests.test_export_columns import KOREAN
+
+MATRIX_FORMATS = ("csv", "json", "html", "xlsx")
+
+
+def write_table(path, row):
+    if path.suffix == ".xlsx":
+        from openpyxl import Workbook
+
+        book = Workbook()
+        book.active.append(["목록"])
+        book.active.append(list(row))
+        book.active.append(list(row.values()))
+        book.save(path)
+        book.close()
+    elif path.suffix == ".json":
+        path.write_text(json.dumps([row], ensure_ascii=False), encoding="utf-16")
+    elif path.suffix == ".html":
+        labels = "".join(f"<th>{key}</th>" for key in row)
+        cells = "".join(f"<td>{value}</td>" for value in row.values())
+        path.write_text(f"<table><tr>{labels}</tr><tr>{cells}</tr></table>", encoding="utf-8-sig")
+    else:
+        path.write_text("목록\n\n" + ",".join(row) + "\n" + ",".join(row.values()), encoding="cp949")
 
 
 class ExportTableTests(unittest.TestCase):
@@ -17,6 +40,18 @@ class ExportTableTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
+
+    def test_file_matrix(self):
+        for index, (family, headings, values, field, expected) in enumerate(KOREAN):
+            suffix = MATRIX_FORMATS[index % len(MATRIX_FORMATS)]
+            with self.subTest(headings=headings, suffix=suffix):
+                row = dict(zip(headings.split("|"), values.split("|"), strict=True))
+                path = self.root / f"table.{suffix}"
+                write_table(path, row)
+                record, source, _ = collect_mobile_export(path)
+                self.assertEqual((record.artifact_type, record.details[field]), ("mobile-" + family, expected))
+                self.assertEqual(record.details["raw"], row)
+                self.assertEqual(source.details["row_count"], 1)
 
     def test_text_files(self):
         row = {"보낸 사람": "A", "보낸 시각": "2026. 12. 29. 오후 1:20", "내용": "T", "추가 (확인)": "?"}

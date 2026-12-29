@@ -71,10 +71,9 @@ from .times import (
     ExportTimes,
 )
 
-
 _CALL_TYPES = {
     "발신": "outgoing", "수신": "incoming", "부재중": "missed", "거절": "rejected",
-    "수신거절": "rejected", "부재중전화": "missed", "받은전화": "incoming", "건전화": "outgoing",
+    "발신전화": "outgoing", "수신전화": "incoming", "수신거절": "rejected", "부재중전화": "missed", "받은전화": "incoming", "건전화": "outgoing",
 }
 _DIRECTIONS = {"발신": "outgoing", "수신": "incoming", "송신": "outgoing", "보낸": "outgoing", "받은": "incoming"}
 
@@ -245,6 +244,7 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
 def normalize_call(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
     phone = optional_text(first_value(row, ("phone", "phonenumber", "number", "remote", "remotephone", "address")))
     call_type = optional_text(first_value(row, ("calltype", "type", "direction", "status")))
+    direction = message_direction(row).strip() if isinstance(row, ExportFields) and row.get("direction") else ""
     if isinstance(row, ExportFields):
         call_type = _CALL_TYPES.get("".join(call_type.split()), call_type)
     return {
@@ -253,6 +253,7 @@ def normalize_call(row: Mapping[str, object], times: ExportTimes) -> dict[str, o
         "contact_name": optional_text(first_value(row, ("name", "contact", "contactname", "displayname"))),
         "phone_number": phone,
         "call_type": call_type,
+        **({"direction": _DIRECTIONS.get(direction, direction)} if direction else {}),
         **{key: row[key] for key in ("sender", "recipient") if key in row and isinstance(row, ExportFields)},
         **duration_fields(row, ("durationseconds", "duration", "callduration")),
         "risk_flags": ["missed-call"] if "miss" in call_type.lower() else [],

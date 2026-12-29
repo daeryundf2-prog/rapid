@@ -5,8 +5,7 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-from rapidtriage.artifacts.mobile.detect import detect_artifact_type
-from rapidtriage.artifacts.mobile.helpers import normalize_keys
+from rapidtriage.artifacts.mobile.detect import classify_export
 from rapidtriage.artifacts.mobile.normalize import normalize_mobile_row
 
 KOREAN = [
@@ -82,8 +81,7 @@ AMBIGUOUS = [
 
 
 def parse(row):
-    keys = normalize_keys(row)
-    kind = detect_artifact_type(keys, Path("table.csv"))
+    kind, keys = classify_export(row, Path("table.csv"))
     return kind, normalize_mobile_row(kind, keys)
 
 
@@ -130,6 +128,36 @@ class ExportColumnTests(unittest.TestCase):
             self.assertEqual(details["counterpart"], phone)
         self.assertNotIn("phone_number_e164", parse({"전화번호": "8210"})[1])
         self.assertEqual(parse({"통화 시간": "3분 추정"})[1]["duration_seconds"], "")
+
+    def test_no_assignment_in_known_tables(self):
+        for headings in AMBIGUOUS:
+            with self.subTest(headings):
+                row = {"파일명": "file.txt", "파일 크기(바이트)": "1", **dict.fromkeys(headings.split("|"), "123")}
+                kind, details = parse(row)
+                self.assertEqual(kind, "mobile-file")
+                self.assertEqual(details["file_name"], "file.txt")
+                self.assertEqual(details["size"], "1")
+                self.assertNotIn("phone_number", details)
+                self.assertNotIn("contact_name", details)
+                self.assertEqual(details["raw"], row)
+
+    def test_english_first(self):
+        row = {"Name": "A", "Phone": "T", "Phone 1 - Value": "B"}
+        kind, details = parse(row)
+        self.assertEqual((kind, details["phone_number"]), ("mobile-contact", "T"))
+        self.assertEqual(details["raw"], {"name": "A", "phone": "T", "phone1value": "B"})
+        self.assertEqual(parse({"Name": "A", "Mobile": "yes"})[0], "")
+        self.assertEqual(parse({"Name": "A", "Phone 1 - Value": "T"})[1]["phone_number"], "T")
+        self.assertEqual(parse({"Subject": "S", "Start Date": "2026-12-29"})[1]["title"], "S")
+
+    def test_qualified_sender_and_call_status(self):
+        _, details = parse({"날짜": "2026-12-29", "사용자": "A", "메시지": "T"})
+        self.assertEqual(details["sender"], "A")
+        self.assertEqual(parse({"사용자": "A", "메시지": "T"})[0], "")
+        _, details = parse({"통화 유형": "부재중", "수/발신": "수신", "통화시간(ms)": "200"})
+        self.assertEqual((details["call_type"], details["direction"]), ("missed", "incoming"))
+        self.assertEqual(details["duration_seconds"], "")
+        self.assertEqual(details["raw"]["통화시간(ms)"], "200")
 
     def test_japanese_and_mixed(self):
         for row, field, expected in (

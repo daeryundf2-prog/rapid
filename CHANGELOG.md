@@ -6,6 +6,7 @@
 
 ### Added
 
+- New English aliases are considered after existing mobile row rules, and unknown units stay unassigned.
 - Cloud export roots recognize localized mail, message, file and account columns while keeping the original row.
 - File lists, search index exports and usage counters share localized table parsing and retain the recorded column names.
 - Event log tables recognize localized identities, times and provider fields in CSV, JSON, HTML and XLSX.

@@ -11,23 +11,23 @@ from ._shared import normalize_key
 COLUMNS = {
     "name": "Name|이름|성명|연락처 이름|연락처명|氏名|名前|連絡先名",
     "displayname": "Display Name|표시 이름|표시명|表示名",
-    "phone": "Mobile|Mobile Phone|Phone|Phone Number|Phone 1 - Value|전화번호|전화|휴대폰|휴대전화|휴대폰 번호|휴대전화 번호|핸드폰 번호|이동 전화|모바일 번호|電話番号|携帯電話|携帯電話番号",
-    "email": "Email|E-mail Address|Email 1 - Value|이메일|전자 메일|이메일 주소|전자 메일 주소|메일 주소|メールアドレス|電子メール",
+    "phone": "Mobile Number|Cell Phone|Mobile|Mobile Phone|Phone|Phone Number|Phone 1 - Value|전화번호|전화번호 1 - 값|전화|휴대폰|휴대폰 번호(기본)|휴대전화|휴대폰 번호|휴대전화 번호|핸드폰 번호|이동 전화|모바일 번호|電話番号|携帯電話|携帯電話番号",
+    "email": "Email|E-mail Address|Email 1 - Value|이메일|전자 메일|이메일 주소|이메일 1 - 값|전자 메일 주소|메일 주소|メールアドレス|電子メール",
     "organization": "Organization|Organization Name|소속|조직|직장|회사|조직명|会社名|組織",
     "timestamp": "Timestamp|Date Time|일시|날짜 및 시간|날짜와 시간|타임스탬프|日時|日付と時刻",
     "date": "Date|날짜|일자|日付",
     "time": "Time|시각|시간|時刻",
-    "calltime": "Call Time|통화 일시|통화 시각|통화 날짜 및 시간|통화 시작 시간|通話日時|発着信日時",
-    "calltype": "Call Type|통화 유형|통화 종류|통화 구분|통화 상태|通話種別|通話タイプ|通話種類",
-    "direction": "Direction|방향|수/발신|발/수신|발신/수신|수신/발신|송수신|수발신 구분|발신 구분|통화 방향|発着信|送受信|方向",
-    "durationseconds": "Duration|Duration Seconds|Duration (s)|Duration (secs)|Call Duration (seconds)|통화 시간(초)|통화 시간(sec)|통화 시간(s)|통화 지속 시간(초)|지속 시간(초)|通話時間(秒)",
+    "calltime": "Call Time|통화 일시|통화 시각|통화 날짜|통화일자|통화 날짜 및 시간|통화 시작 시간|通話日時|発着信日時",
+    "calltype": "Call Type|통화 유형|통화 타입|통화 종류|통화 구분|통화 상태|通話種別|通話タイプ|通話種類",
+    "direction": "Direction|방향|수/발신|송/수신 구분|수/발신 여부|발/수신|발신/수신|수신/발신|송수신|수발신 구분|발신 구분|통화 방향|発着信|送受信|方向",
+    "durationseconds": "Duration|Duration Seconds|Duration (s)|Duration (secs)|Call Duration (seconds)|통화 시간(초)|통화 시간(초 단위)|통화 시간(Seconds)|통화 시간(sec)|통화 시간(s)|통화 지속 시간(초)|지속 시간(초)|通話時間(秒)",
     "callduration": "Call Duration|통화 시간|통화 길이|통화 지속 시간|通話時間",
     "remotephone": "Remote Phone|상대방 번호|상대 번호|상대방 전화번호|相手の電話番号|相手番号",
     "sender": "Sender|From|보낸 사람|보낸 이|보낸이 이름|보내는 사람|발신자|발신인|발신 번호|송신자|송신인|보낸 번호|差出人|送信者|送信元|発信者",
-    "recipient": "Recipient|To|받은 사람|받는 사람|받는 이|수신자|수신인|수신 번호|받은 번호|宛先|受信者|送信先",
-    "senttime": "Sent Time|Sent Date Time|보낸 시각|보낸 일시|보낸 시간|발신 일시|발송 일시|전송 일시|전송 시각|送信日時|送信時刻",
-    "receivedtime": "Received Time|Received Date Time|받은 시각|받은 일시|받은 시간|수신 시각|수신 일시|수신 시간|受信日時|受信時刻",
-    "messagetext": "Message Text|Message|Body|Content|Text|내용|메시지|메세지|문자 내용|메시지 내용|대화 내용|본문|メッセージ|本文|内容",
+    "recipient": "Recipient|To|받은 사람|받는 사람|받는 이|수신자|수신인|받은 이|수신 번호|받은 번호|宛先|受信者|送信先",
+    "senttime": "Sent Time|Sent Date Time|보낸 시각|보낸 날짜|보낸 일시|보낸 시간|발신 일시|발송 일시|전송 일시|전송 시각|送信日時|送信時刻",
+    "receivedtime": "Received Time|Received Date Time|받은 시각|받은 일시|받은 시간|수신 시각|수신 일시|수신 시간|수신 날짜|受信日時|受信時刻",
+    "messagetext": "Message Text|Message|Body|Content|Text|내용|메시지|메세지|문자 내용|메시지 내용|메세지 내용|대화 내용|본문|メッセージ|本文|内容",
     "messageid": "Message ID|메시지 ID|문자 ID|メッセージID",
     "conversationid": "Conversation ID|Chat ID|대화 ID|채팅 ID|대화방 ID|채팅방 ID|チャットID",
     "chatname": "Chat Name|대화방 이름|채팅방 이름|대화방명|채팅방명|チャット名",
@@ -41,15 +41,16 @@ COLUMNS = {
     "startdate": "Start Date|시작 날짜|시작 일자|開始日",
     "enddate": "End Date|종료 날짜|종료 일자|終了日",
     "location": "Location|장소|일정 장소|場所",
+    "description": "Description|설명|説明",
     "title": "Title|일정 제목|일정명|페이지 제목|페이지명|タイトル|予定名",
     "url": "URL|방문 URL|웹 주소|웹 페이지 주소|방문 주소|ページURL",
     "browser": "Browser|브라우저|ブラウザ",
     "visitcount": "Visit Count|방문 횟수|방문 수|訪問回数|アクセス回数",
-    "lastvisited": "Last Visited|Last Visit Time|마지막 방문 일시|최근 방문 시간|마지막 방문 시간|방문 일시|방문 시각|방문 시간|最終訪問日時|訪問日時",
+    "lastvisited": "Last Visited|Last Visit Time|마지막 방문|마지막 방문 시각|마지막 방문 일시|최근 방문 시간|마지막 방문 시간|방문 일시|방문 시각|방문 시간|最終訪問日時|訪問日時",
     "filename": "File Name|파일 이름|파일명|ファイル名",
-    "filepath": "File Path|Path|파일 경로|전체 경로|경로|ファイルパス|パス",
+    "filepath": "File Path|Path|파일 경로|파일 전체 경로|전체 경로|경로|ファイルパス|パス",
     "fileid": "File ID|파일 ID|ファイルID",
-    "filesize": "File Size|Size|Size (Bytes)|크기|파일 크기|파일 크기(바이트)|크기(바이트)|크기(Bytes)|크기(B)|サイズ|ファイルサイズ|サイズ(バイト)",
+    "filesize": "File Size|Size|Size (Bytes)|크기|파일 크기|파일 크기(바이트)|파일 크기(Bytes)|파일 크기(B)|크기(바이트)|크기(Bytes)|크기(B)|サイズ|ファイルサイズ|サイズ(バイト)",
     "mimetype": "MIME Type|MIME 유형|MIME 형식|MIMEタイプ",
     "created": "Created|생성 일시|만든 날짜|생성 시간|作成日時",
     "modified": "Modified|수정 일시|수정한 날짜|수정 시간|更新日時",
@@ -58,12 +59,12 @@ COLUMNS = {
     "parentpath": "Parent Path|상위 경로|상위 폴더 경로|親パス",
     "accountid": "Account ID|계정 ID|사용자 ID|アカウントID",
     "accountname": "Account Name|계정 이름|계정명|アカウント名",
-    "accountnumber": "Account Number|계좌 번호|口座番号",
+    "accountnumber": "Account Number|계좌 번호|계좌 No|口座番号",
     "bank": "Bank|은행|은행명|금융 기관|銀行名",
     "holder": "Account Holder|예금주|계좌주|口座名義",
     "transactiontime": "Transaction Date|거래 일시|거래 일자|거래일|取引日時",
-    "deposit": "Deposit|입금액|입금 금액|입금액(원)|入金額",
-    "withdrawal": "Withdrawal|출금액|출금 금액|출금액(원)|出金額",
+    "deposit": "Deposit|입금액|입금 금액|입금 금액(원)|입금액(원)|入金額",
+    "withdrawal": "Withdrawal|출금액|출금 금액|출금 금액(원)|출금액(원)|出金額",
     "balance": "Balance|잔액|거래 후 잔액|잔액(원)|残高",
     "amount": "Amount|거래 금액|거래 금액(원)|取引金額",
     "eventid": "Event ID|이벤트 ID|이벤트 식별자|イベントID",
@@ -87,7 +88,8 @@ COLUMNS = {
 
 
 def _spelling(text: str) -> str:
-    return normalize_key(unicodedata.normalize("NFKC", text))
+    label = unicodedata.normalize("NFKC", text).lower()
+    return "".join(char for char in label if not char.isspace() and char not in "-_./()[]")
 
 
 _LOOKUP = {_spelling(label): field for field, labels in COLUMNS.items() for label in labels.split("|")}
@@ -98,13 +100,13 @@ _FIELDS = {
     "call": "name displayname phone remotephone direction calltype calltime callduration durationseconds sender recipient",
     "message": f"{_PARTIES} direction chatname conversationid phone remotephone service appname deleted",
     "mail": f"{_PARTIES} subject cc bcc",
-    "calendar": "title subject startdate enddate starttime endtime location messagetext",
+    "calendar": "title subject startdate enddate starttime endtime location messagetext description",
     "file": "filename filepath fileid filesize mimetype modified deleted recordnumber parentpath",
     "media": "filename filepath filesize mimetype mediapath",
     "browser": "url title subject lastvisited visitcount browser",
     "account": "accountid accountname service phone email",
     "bank": "accountnumber bank holder transactiontime deposit withdrawal balance amount",
-    "event": "eventid eventrecordid provider channel level computer taskcategory user timecreated messagetext",
+    "event": "eventid eventrecordid provider channel level computer taskcategory user timecreated messagetext description",
     "app": "appname packagename version",
     "location": "latitude longitude location",
     "search": "filename filepath filesize title subject messagetext modified deleted url",
@@ -114,12 +116,12 @@ _ALLOWED = {kind: set(f"{fields} {_TIME}".split()) for kind, fields in _FIELDS.i
 _ALLOWED["ntfs"] = _ALLOWED["file"]
 _TARGET = {
     "ntfs": {"filepath": "path"},
-    "call": {"calltime": "timestamp", "direction": "calltype"},
+    "call": {"calltime": "timestamp"},
     "message": {"phone": "address", "remotephone": "address"},
     "browser": {"subject": "title"},
     "calendar": {"subject": "title", "messagetext": "description"},
     "bank": {"transactiontime": "timestamp"},
-    "event": {"messagetext": "message"},
+    "event": {"messagetext": "message", "description": "message"},
     "srum": {"appname": "app"},
     "search": {"messagetext": "content", "subject": "title"},
 }
@@ -145,6 +147,8 @@ def _family(keys: set[str]) -> str:
         return "call"
     if keys & {"sender", "recipient"} and "subject" in keys and not keys & {"conversationid", "chatname"}:
         return "mail"
+    if keys == {"date", "user", "messagetext"}:
+        return "message"
     if "messagetext" in keys and keys & {"sender", "recipient", "direction", "conversationid", "chatname", "remotephone", "phone"}:
         return "message"
     if "mediapath" in keys:
@@ -166,9 +170,6 @@ def _family(keys: set[str]) -> str:
     return ""
 
 
-_EXTRA_ENGLISH = {"accountnumber", "transactiondate", "phone1value", "email1value", "durationsecs", "durations", "calldurationseconds"}
-
-
 class ExportFields(dict[str, object]):
     def __init__(self, row: Mapping[str, object], family: str, fields: dict[str, object]) -> None:
         super().__init__(fields)
@@ -176,22 +177,31 @@ class ExportFields(dict[str, object]):
         self.family = family
 
 
-def export_fields(row: Mapping[str, object], family: str = "") -> dict[str, object]:
+def export_fields(row: Mapping[str, object], family: str = "", *, english: bool = False) -> dict[str, object]:
     fields = {normalize_key(key): value for key, value in row.items()}
     ascii_only = all(key.isascii() for key in row)
-    if ascii_only and (family or not fields.keys() & _EXTRA_ENGLISH):
+    if ascii_only and not english:
         return fields
     pairs = [(key, column(key)) for key in row]
     keys = {field for _, field in pairs if field}
     family = family or _family(keys)
+    if ascii_only and not (
+        family in {"bank", "calendar", "mail"}
+        or (family == "contact" and fields.keys() & {"phone1value", "email1value"})
+        or (family == "call" and fields.keys() & {"durationsecs", "durations", "calldurationseconds", "callduration"})
+    ):
+        return fields
     allowed = _ALLOWED.get(family, set())
     targets = _TARGET.get(family, {})
     if not family or not any(field in allowed and (ascii_only or not key.isascii()) for key, field in pairs):
         return ExportFields(row, "", fields) if not ascii_only else fields
     pending: dict[str, list[object]] = {}
+    exact_chat = family == "message" and len(row) == 3 and keys == {"date", "user", "messagetext"}
     for key, field in pairs:
         if family in {"file", "search", "ntfs"} and field == "name" and "filename" not in keys and keys & {"filepath", "filesize", "parentpath"}:
             field = "filename"
+        if exact_chat and field == "user":
+            field = "sender"
         if field in allowed:
             target = targets.get(field, field)
             pending.setdefault(target, []).append(row[key])

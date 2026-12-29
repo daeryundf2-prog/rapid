@@ -7,7 +7,8 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._export_columns import column as export_column, export_fields
+from ..._export_columns import column as export_column
+from ..._export_columns import export_fields
 from ..._export_rows import ExportRows
 from ..._places import EvidencePlaces
 from ..._shared import (

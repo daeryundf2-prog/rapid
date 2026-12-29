@@ -10,8 +10,8 @@ from ....core.models import ArtifactRecord
 from ....core.unread_evidence import note_damaged_start
 from ..._coverage import unread_page_rows
 from ..._export_columns import export_fields
-from ..._export_tables import TABLE_SUFFIXES
 from ..._export_rows import ExportRows
+from ..._export_tables import TABLE_SUFFIXES
 from ..._shared import SNAPSHOT_MEMORY_LIMIT, hashed_source_or_refusal, mapping_field
 from ..._walk import iter_evidence_paths
 from ..system import build_activity_style_row_records

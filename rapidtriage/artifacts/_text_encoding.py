@@ -14,6 +14,10 @@ REPLACED_UTF8 = "utf-8-replace"
 
 
 def unmarked_utf16(head: bytes) -> str:
+    if len(head) >= 2 and head[0] in b"[{<" and head[1] == 0:
+        return "utf-16-le"
+    if len(head) >= 2 and head[0] == 0 and head[1] in b"[{<":
+        return "utf-16-be"
     if b"\x00" in head:
         # WHY: a Korean header may contain no ASCII until the first delimiter and row boundary.
         for encoding in ("utf-16-le", "utf-16-be"):

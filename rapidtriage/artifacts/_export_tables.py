@@ -25,10 +25,10 @@ def _header(rows: Iterator[list[str]]) -> list[str]:
 def _table(rows: Iterator[list[str]]) -> tuple[list[str], Iterator[list[str]]]:
     first = _header(rows)
     filled = [cell for cell in first if cell.strip()]
-    if len(filled) == 1 and not column(filled[0]):
+    if len(filled) == 1:
         # WHY: only a recognizable header after the title distinguishes it from a one-column evidence table.
         second = _header(rows)
-        if header_like(second) or (len(second) == 1 and column(second[0])):
+        if header_like(second) or (not column(filled[0]) and len(second) == 1 and column(second[0])):
             return second, rows
         if second:
             return first, chain((second,), rows)

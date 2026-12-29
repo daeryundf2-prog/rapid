@@ -2,8 +2,14 @@ import io
 import unittest
 from pathlib import Path
 
-from rapidtriage.artifacts.windows.execution.srum_export import build_srum_record, srum_export_row_has_required_columns
-from rapidtriage.artifacts.windows.filesystem.imports import _import_rows, build_filesystem_record
+from rapidtriage.artifacts.windows.execution.srum_export import (
+    build_srum_record,
+    srum_export_row_has_required_columns,
+)
+from rapidtriage.artifacts.windows.filesystem.imports import (
+    _import_rows,
+    build_filesystem_record,
+)
 from rapidtriage.artifacts.windows.search_index.exports import build_search_index_entry
 
 
