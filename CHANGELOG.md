@@ -3608,6 +3608,7 @@
 - Read dependency actions and numeric RPM names and preserve unversioned removal names.
 - Preserve empty launchd arguments in their original positions.
 - Cite the selected Safari visit or item and read SQLite columns regardless of ASCII case.
+- Read Safari quarantine downloads independently and keep file and origin URLs distinct.
 
 ### Added
 

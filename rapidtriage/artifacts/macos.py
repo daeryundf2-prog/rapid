@@ -297,16 +297,16 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
             yield from unreadable_history_records(user_root, "firefox", profile_dir.name, places_path, errors)
 
     safari_path = user_root.joinpath(*SAFARI_HISTORY)
-    if safari_path.is_file():
-        errors = []
-        database_copy = DatabaseCopy()
-        history_rows = extract_safari_history(safari_path, errors=errors, database_copy=database_copy)
-        download_rows = extract_safari_download_rows_from_quarantine(user_root.joinpath(*QUARANTINE_DB))
-        if history_rows or download_rows:
-            yield from browser_records(
-                user_root, "safari", "Default", safari_path, database_copy, history_rows, download_rows
-            )
-        yield from unreadable_history_records(user_root, "safari", "Default", safari_path, errors)
+    quarantine = user_root.joinpath(*QUARANTINE_DB)
+    errors = []
+    history_copy = DatabaseCopy()
+    history_rows = extract_safari_history(safari_path, errors=errors, database_copy=history_copy) if safari_path.is_file() else []
+    download_copy = DatabaseCopy()
+    download_rows = extract_safari_download_rows_from_quarantine(quarantine, database_copy=download_copy)
+    if history_rows or download_rows:
+        path, snapshot = (safari_path, history_copy) if history_rows else (quarantine, download_copy)
+        yield from browser_records(user_root, "safari", "Default", path, snapshot, history_rows, download_rows)
+    yield from unreadable_history_records(user_root, "safari", "Default", safari_path, errors)
 
 
 def unreadable_history_records(
@@ -420,10 +420,10 @@ def extract_safari_history(
         return []
 
 
-def extract_safari_download_rows_from_quarantine(path: Path) -> list[dict[str, object]]:
+def extract_safari_download_rows_from_quarantine(path: Path, *, database_copy: DatabaseCopy | None = None) -> list[dict[str, object]]:
     if not path.is_file():
         return []
-    database_copy = DatabaseCopy()
+    database_copy = database_copy or DatabaseCopy()
     quarantine_rows = extract_quarantine_rows(path, database_copy=database_copy)
     source_hashes = copied_sha256(database_copy)
     rows: list[dict[str, object]] = []
@@ -437,7 +437,7 @@ def extract_safari_download_rows_from_quarantine(path: Path) -> list[dict[str, o
             {
                 "started_at": row.get("timestamp") or "",
                 "ended_at": "",
-                "source_url": data_url or origin_url,
+                "source_url": data_url,
                 "tab_url": origin_url,
                 "target_path": "",
                 "total_bytes": 0,
@@ -466,7 +466,7 @@ def is_safari_quarantine_download(*, agent_name: str, data_url: str, origin_url:
     lowered_agent = agent_name.lower()
     if "safari" not in lowered_agent:
         return False
-    return bool(data_url.startswith(("http://", "https://")) or origin_url.startswith(("http://", "https://")))
+    return any(url.lower().startswith(("http://", "https://")) for url in (data_url, origin_url))
 
 
 def collect_quarantine_events(user_root: Path) -> Iterable[ArtifactRecord]:

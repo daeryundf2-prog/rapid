@@ -2,63 +2,46 @@ import gzip
 import plistlib
 import sqlite3
 import struct
-import tempfile
-import unittest
-from pathlib import Path
 
 from rapidtriage.artifacts.macos import MacOsSystemArtifactsProvider
+from tests.test_export_row_readers import TemporaryRoot
 
 
-class CollectionTests(unittest.TestCase):
-    def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
-
-    def put(self, name, data):
-        path = self.root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data.encode() if isinstance(data, str) else data)
-        return path
-
+class MacVolumeTests(TemporaryRoot):
     def collect(self):
         return [r.details for r in MacOsSystemArtifactsProvider().collect(self.root)]
 
     def test_native_only_volume(self):
         body = "Users/u/문서.txt".encode() + b"\0" + struct.pack("<QIQ", 12, 1, 43)
-        self.put(
+        self.write(
             ".fseventsd/000000000000000c",
             gzip.compress(struct.pack("<4s4xI", b"2SLD", 12 + len(body)) + body),
         )
-        self.put("etc/crontab", "0 8 * * * u date")
+        self.write("etc/crontab", "0 8 * * * u date")
         (row,) = self.collect()
         self.assertEqual(row["fsevents_status"], "parsed")
         self.assertEqual(row["fsevents_records"][0]["event_id"], 12)
 
     def test_launch_agent_owner(self):
-        self.put(
+        self.write(
             "Library/LaunchAgents/a.plist",
             plistlib.dumps(dict(Label="demo", Program="/bin/date", RunAtLoad=True)),
         )
-        self.assertEqual(
-            [r["owner"] for r in self.collect() if "owner" in r], [self.root.name]
-        )
-        self.put("System/Library/test", "")
+        self.assertEqual([r["owner"] for r in self.collect() if "owner" in r], [self.root.name])
+        self.write("System/Library/test", "")
         (row,) = self.collect()
         self.assertEqual(row["owner"], "system")
 
     def test_empty_argument(self):
         args = ["/bin/echo", "", "test"]
-        self.put(
+        self.write(
             "Users/u/Library/LaunchAgents/a.plist",
             plistlib.dumps(dict(Label="demo", ProgramArguments=args)),
         )
-        self.assertEqual(
-            [r["program_arguments"] for r in self.collect() if "owner" in r], [args]
-        )
+        self.assertEqual([r["program_arguments"] for r in self.collect() if "owner" in r], [args])
 
     def history(self, count="visit_count", title="title"):
-        path = self.put("Users/u/Library/Safari/History.db", "")
+        path = self.write("Users/u/Library/Safari/History.db", "")
         with sqlite3.connect(path) as db:
             db.executescript(f"""
                 CREATE TABLE history_items(id INTEGER PRIMARY KEY,url TEXT,{count} INTEGER);
@@ -75,9 +58,7 @@ class CollectionTests(unittest.TestCase):
         self.history()
         history = [
             c["source_viewer_locator"]
-            for c in self.summary()["browser_history_download_citation_manifest"][
-                "history_citations"
-            ]
+            for c in self.summary()["browser_history_download_citation_manifest"]["history_citations"]
         ]
         self.assertEqual(
             [(r["source_table"], r["source_row_id"]) for r in history],
@@ -88,3 +69,34 @@ class CollectionTests(unittest.TestCase):
         self.history("Visit_Count", "Title")
         row = self.summary()["history"][0]
         self.assertEqual((row["visit_count"], row["title"]), (12, "문서"))
+
+    def quarantine(self, data, origin):
+        path = self.write(
+            "Users/u/Library/Preferences/com.apple.LaunchServices.QuarantineEventsV2",
+            "",
+        )
+        with sqlite3.connect(path) as db:
+            db.execute(
+                "CREATE TABLE LSQuarantineEvent(LSQuarantineTimeStamp,LSQuarantineAgentName,"
+                "LSQuarantineDataURLString,LSQuarantineOriginURLString,LSQuarantineSenderName)"
+            )
+            db.execute(
+                "INSERT INTO LSQuarantineEvent VALUES(700000000.5,'Safari',?,?,'')",
+                (data, origin),
+            )
+        db.close()
+        return path
+
+    def test_quarantine_without_history(self):
+        path = self.quarantine("https://a.test/a", "https://a.test")
+        row = self.summary()
+        self.assertEqual((row["download_count"], row["source_path"]), (1, str(path.resolve())))
+
+    def test_download_urls(self):
+        self.history()
+        for data in ("HTTPS://a.test/a", None):
+            with self.subTest(data=data):
+                origin = "HTTPS://a.test" if data else "https://a.test"
+                self.quarantine(data, origin)
+                (download,) = self.summary()["downloads"]
+                self.assertEqual((download["source_url"], download["tab_url"]), (data or "", origin))
