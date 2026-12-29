@@ -4,22 +4,16 @@ from collections.abc import Mapping
 
 
 def mail_times(kind: str, fields: Mapping[str, object]) -> Mapping[str, object]:
-    if kind == "email-message" and (delivery := fields.get("delivery_time")) and not fields.get("received_at"):
-        # WHY: format: older Outlook exports copied delivery into both date and sent_at when submission was absent.
-        sent = fields.get("submit_time") or fields.get("sent_at")
-        if not fields.get("submit_time") and sent == delivery and fields.get("date", delivery) == delivery:
-            sent = ""
-        return {**fields, "sent_at": sent, "received_at": delivery}
+    """``fields`` of a mail row; a row without a sending time, or one saved before rows named the kind of their time, says what its time is."""
+    if kind == "email-message":
+        delivery = fields.get("delivery_time")
+        # WHY: format: Outlook rows repeat the delivery time in date and sent_at when nothing says when the mail was sent.
+        if not delivery or fields.get("submit_time") or fields.get("timestamp") or not delivery == fields.get("sent_at") == fields.get("date", delivery):
+            return fields
+        zone = fields.get("delivery_time_timezone")
+        return {**fields, "sent_at": "", "timestamp": delivery, "timestamp_kind": "delivered", **({"timestamp_timezone": zone} if zone else {})}
     if kind == "cloud-mail" and fields.get("timestamp") and not fields.get("timestamp_kind"):
-        raw = fields.get("raw")
-        source = fields.get("timestamp_raw")
-        role = "recorded"
-        if isinstance(raw, Mapping) and source:
-            from ..artifacts.cloud.mail import mail_time_fields
-            from ..artifacts.cloud.values import cloud_columns
+        from ..artifacts.cloud.mail import recorded_mail_time_role
 
-            chosen = mail_time_fields(cloud_columns(raw, "mail"))
-            if chosen.get("timestamp_raw") == source:
-                return {**fields, "timestamp_kind": chosen.get("timestamp_kind", role), "timestamp_source": chosen.get("timestamp_source", "")}
-        return {**fields, "timestamp_kind": role}
+        return {**fields, **recorded_mail_time_role(fields.get("raw"), fields.get("timestamp_raw") or fields["timestamp"])}
     return fields

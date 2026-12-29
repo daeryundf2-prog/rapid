@@ -141,6 +141,7 @@ export const TIMESTAMP_KIND_LABELS: Readonly<Record<string, string>> = {
   recorded: "기록",
   sent: "발신",
   received: "수신",
+  delivered: "배달",
   message: "메시지",
   call: "통화",
   located: "위치 기록",

@@ -6,7 +6,9 @@ output files or compare results of 0.2.1 with those of 0.2.2.
 - New English aliases are considered after existing mobile row rules, and unknown units stay unassigned.
 - Mail lists and reports distinguish submission, delivery, mailbox item creation and times of unknown purpose.
   Cloud mail keeps the selected field in `timestamp_source` and its meaning in `timestamp_kind`. Only an
-  actual message header is called Date. Outlook delivery alone sets `received_at` and leaves `sent_at` empty.
+  actual message header is called Date and fills `date`; a date column of an export is a sending time by that column.
+  An Outlook mail with a delivery time alone leaves `sent_at` empty and has that time in `timestamp` with the kind
+  `delivered`. A decision on a timeline event that changes its kind this way waits for the examiner on `--resume`.
 - Cloud export roots recognize localized mail, message, file and account columns while keeping the original row.
 - File lists, search index exports and usage counters share localized table parsing and retain the recorded column names.
 - Event log tables recognize localized identities, times and provider fields in CSV, JSON, HTML and XLSX.

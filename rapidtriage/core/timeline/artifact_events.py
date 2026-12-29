@@ -314,7 +314,7 @@ def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapp
     if artifact_type in {"email-message", "cloud-mail"}:
         people = " → ".join(str(item) for item in (context.get("from"), context.get("to")) if item)
         copy = " (Windows 검색 색인 사본)" if context.get("recovery_method") == "search-index" else ""
-        action = {"sent": "메일 발송", "received": "메일 수신", "mailbox-item-created": "사서함 항목 생성"}.get(str(timestamp_kind), "메일")
+        action = {"sent": "메일 발송", "received": "메일 수신", "delivered": "메일 배달", "mailbox-item-created": "사서함 항목 생성"}.get(str(timestamp_kind), "메일")
         return f"{action}: {' · '.join(item for item in (str(context.get('subject') or '(제목 없음)'), people) if item)}{copy}"
     if artifact_type == "cloud-sync-event" and context.get("operation_label"):
         what = context.get("item_path") or context.get("account") or ""

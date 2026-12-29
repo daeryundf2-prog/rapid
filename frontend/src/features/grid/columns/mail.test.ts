@@ -77,7 +77,20 @@ describe("메일 목록의 열", () => {
     const sent = "2024-05-01T01:02:03Z";
     const delivery = "2024-05-01T04:05:06Z";
     for (const [details, value, kind, label] of [
-      [{ delivery_time: delivery }, delivery, "received", "배달 시각"],
+      [
+        { sent_at: "", delivery_time: delivery, timestamp: delivery, timestamp_kind: "delivered" },
+        delivery,
+        "delivered",
+        "배달 시각",
+      ],
+      [{ delivery_time: delivery }, delivery, "delivered", "배달 시각"],
+      [{ timestamp: delivery, timestamp_kind: "received" }, delivery, "received", "받은 시각"],
+      [
+        { timestamp: sent, timestamp_kind: "sent", timestamp_source: "date" },
+        sent,
+        "sent",
+        "내보내기의 날짜 열",
+      ],
       [
         { timestamp: delivery, timestamp_kind: "mailbox-item-created" },
         delivery,

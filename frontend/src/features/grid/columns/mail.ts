@@ -46,19 +46,23 @@ export function mailTimeKind(details: Record<string, unknown>, from: string): st
     if (typeof details.timestamp_kind === "string" && details.timestamp_kind) return details.timestamp_kind;
     return "recorded";
   }
-  if (from === "delivery_time" || from === "received_at") return "received";
+  if (from === "received_at") return "received";
+  if (from === "delivery_time") return "delivered";
   if (from === "sent_at" && !details.submit_time && details.delivery_time === details.sent_at)
-    return "received";
+    return "delivered";
   return "sent";
 }
 
 export function mailTimeMeaning(details: Record<string, unknown>, from: string): string {
   const kind = mailTimeKind(details, from);
-  if (kind === "received") return "배달 시각";
+  if (kind === "received") return "받은 시각";
+  if (kind === "delivered") return "배달 시각";
   if (kind === "mailbox-item-created") return "사서함 항목 생성 시각";
   if (kind !== "sent") return "기록 시각";
+  if (from === "timestamp" && details.timestamp_source === "date") return "보낸 시각(내보내기의 날짜 열)";
   if (from === "timestamp" && details.timestamp_source !== "date_header") return "보낸 시각";
-  if (details.submit_time) return "보낸 시각(제출)";
+  if (details.submit_time && (from === "submit_time" || details.submit_time === details.sent_at))
+    return "보낸 시각(제출)";
   return "Date 헤더(보낸 쪽이 적은 시각)";
 }
 

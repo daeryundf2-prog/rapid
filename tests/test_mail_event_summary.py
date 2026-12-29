@@ -5,6 +5,8 @@ from pathlib import Path
 
 from rapidtriage.artifacts.cloud.mail import normalize_cloud_mail
 from rapidtriage.core.timeline.artifact_events import extract_artifact_events
+from rapidtriage.core.triage_rules.base import RowView
+from rapidtriage.core.triage_rules.email import message_time
 
 
 class MailEventTests(unittest.TestCase):
@@ -37,7 +39,8 @@ def test_submit_time_with_an_offset_is_not_lost_on_delivery(tmp_path: Path) -> N
     message = pffexport_message(tmp_path, folder="Inbox", deleted="live")
     details = message_records(message, base={"source_path": "mail"})[0].details
     assert details["sent_at"] == "2024-05-01T01:02:03Z"
-    assert details["received_at"] == "2024-05-01T04:05:06.250000Z"
+    assert details["delivery_time"] == "2024-05-01T04:05:06.250000Z"
+    assert len(extract_artifact_events({"artifacts": [{"artifact_type": "email-message", "details": details}]}, Path("mail"))) == 1
 
 
 def test_export_columns_keep_their_clock_role(tmp_path: Path) -> None:
@@ -51,23 +54,27 @@ def test_export_columns_keep_their_clock_role(tmp_path: Path) -> None:
         ("receivedDateTime", "received", "받은 시각"),
         ("sentDateTime", "sent", "보낸 시각"),
         ("보낸시간", "sent", "보낸 시각"),
+        ("Date", "sent", "보낸 시각(내보내기의 날짜 열)"),
         ("time", "recorded", "기록 시각"),
     ):
         details = normalize_cloud_mail({key: sent, "subject": "회의"}, source_path="mail.json")
         row = {"artifact_type": "cloud-mail", "details": details}
         assert details["timestamp_kind"] == role
         assert _facts(_report(tmp_path, row))[label].startswith("2024-05-01 10:02:03")
+        if role != "mailbox-item-created":
+            view = RowView(kind="cloud-export", collection="artifacts", source_kind="cloud-export", index=0, row=row)
+            assert message_time(view) is not None
     (tmp_path / "OutlookHeaders.txt").write_text(f"Subject: 회의\nDelivery time: {arrived}\n", encoding="utf-8")
     message = pffexport_message(tmp_path, folder="Inbox", deleted="live")
     details = message_records(message, base={"source_path": "mail"})[0].details
-    assert not details["sent_at"] and details["received_at"] == arrived
-    legacy = {key: value for key, value in details.items() if key != "received_at"}
+    assert not details["sent_at"] and details["timestamp"] == arrived
+    legacy = {key: value for key, value in details.items() if not key.startswith("timestamp")}
     legacy["sent_at"] = arrived
     for saved in (details, legacy):
         row = {"artifact_type": "email-message", "details": saved}
         assert _facts(_report(tmp_path, row))["배달 시각"].startswith("2024-05-01 13:05:06")
         event, = extract_artifact_events({"artifacts": [row]}, Path("mail"))
-        assert event["timestamp_kind"] == "received"
+        assert event["summary"].startswith("메일 배달")
 
 
 def test_addresses_and_attachments_keep_their_own_labels(tmp_path: Path) -> None:

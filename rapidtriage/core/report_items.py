@@ -63,6 +63,7 @@ _TIME_KINDS = {
     "recorded": "기록 시각",
     "sent": "보낸 시각",
     "received": "받은 시각",
+    "delivered": "배달 시각",
     "event": "발생 시각",
     "visited": "방문 시각",
     "run": "실행 시각",
@@ -71,6 +72,7 @@ _TIME_KINDS = {
     "accessed": "접근 시각",
     "last-written": "마지막 기록 시각",
 }
+_MAIL_TIME_SOURCES = {"date_header": "Date 헤더(발신 주장) 시각", "date": "보낸 시각(내보내기의 날짜 열)"}
 _HOST_FILE_TIME = ("host_timestamps.mtime", "대상 파일의 수정 시각")
 _FILE_TIMES = (("fs_created_at", "만든 시각"), ("fs_accessed_at", "마지막 접근 시각"), ("fs_changed_at", "파일 정보 변경 시각"))
 _INDICATOR_KINDS = {"url": "URL", "domain": "도메인", "ip": "IP 주소", "ipv4": "IP 주소", "ipv6": "IP 주소", "email": "이메일 주소"}
@@ -459,8 +461,9 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
         ), {})
         columns = [{**col, "value_labels": directions} if col["key"] == "call_type" else col for col in columns]
     if family_id == "email" and fields.get("timestamp_kind") and fields.get("timestamp"):
-        columns[0] = {"key": "timestamp", "label": "시각", "format": "time", "ts_kind": fields["timestamp_kind"]}
-    if family_id == "email" and fields.get("delivery_time") and (fields.get("sent_at") or fields.get("timestamp_kind") == "sent"):
+        label = _MAIL_TIME_SOURCES.get(str(fields.get("timestamp_source")), "시각")
+        columns[0] = {"key": "timestamp", "label": label, "format": "time", "ts_kind": fields["timestamp_kind"]}
+    if family_id == "email" and (fields.get("sent_at") or fields.get("timestamp_kind") in ("sent", "recorded")):
         columns.append({"key": "delivery_time", "label": "배달 시각", "format": "time"})
     file_time = None
     for name, column, value in _present(fields, columns):
@@ -492,6 +495,8 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
             shown = str(column["label"])
             cell = _value_cell(value, column, display, subject)
             if name == "attachment_count" and str(value).isdecimal():
+                if family_id == "email" and int(str(value)) == 0:
+                    continue
                 listed = fields.get("attachments")
                 if isinstance(listed, list) and 0 < len(listed) <= LIST_LIMIT and str(len(listed)) == str(value):
                     if all(_value_cell(part, column, display, subject) for part in listed):
