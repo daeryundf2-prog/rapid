@@ -11,6 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from PIL import Image
+
 from rapidtriage.cli import build_parser, main
 from rapidtriage.core.artifacts import SUPPORTED_ARTIFACT_KINDS
 from rapidtriage.core.docs import MANIFEST_COLLECT_MAX_WORKERS
@@ -46,8 +48,11 @@ from rapidtriage.core.run_workflow import (
 )
 from rapidtriage.core.silent_failure import build_silent_failure_report
 from tests.test_d12_registry import small_hive
+from tests.test_parser_quality_prefetch_lnk import destlist_v3_entry
 from tests.windows_artifact_fixtures import (
     build_evtx_with_checked_chunk,
+    build_minimal_lnk,
+    build_minimal_ole_jumplist_streams,
     build_windows_artifact_fixture,
 )
 
@@ -141,8 +146,13 @@ def build_undamaged_run_fixture(root: Path) -> None:
             path.write_bytes(build_evtx_with_checked_chunk(300, moment, ["Microsoft-Windows-PowerShell", "WIN-FIXTURE"]))
         elif path.name.endswith(".customDestinations-ms"):
             path.write_bytes(b"\x02\x00\x00\x00" + path.read_bytes() + b"\xab\xfb\xbf\xba")
-        elif path.suffix == ".jpg":
-            path.write_bytes(path.read_bytes()[:40])
+        elif path.name.endswith(".automaticDestinations-ms"):
+            target = r"C:\Users\alice\Documents\Incident Notes.docx"
+            entry = destlist_v3_entry(number=1, host=b"ALICEPC", path=target, modified=moment, pin=-1, access_count=3)
+            header = b"\x03\0\0\0\x01".ljust(32, b"\0")
+            path.write_bytes(build_minimal_ole_jumplist_streams([("DestList", header + entry), ("1", build_minimal_lnk(target, moment))]))
+        elif path.suffix in {".jpg", ".png"}:
+            Image.new("RGB", (4, 3)).save(path)
 
 
 class RapidTriageRunTests(unittest.TestCase):
