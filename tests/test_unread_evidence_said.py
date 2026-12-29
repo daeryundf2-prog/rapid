@@ -101,7 +101,7 @@ def test_a_refused_event_log_folder_and_recycle_index_are_named(tmp_path: Path) 
     for name in ("Security.evtx", "old.evt", "$IAAAAA2.txt", "$IAAAAA3.txt", "프로젝트"):
         assert name in report
     assert "전부 완료" not in report and "이상 없음" not in report
-    assert "폴더 1개를 읽지 못했습니다" in report
+    assert "폴더 1개를 열지 못했습니다" in report
     assert "휴지통 기록($I) 2건은 지운 시각을 읽지 못해" in report
     assert "사유 없음" not in report and "남은 행" not in report
     unread = next(group for group in problems["unanalyzed"]["groups"] if group["reason_id"] == "path-unreadable")
@@ -125,7 +125,8 @@ def test_a_run_whose_only_loss_is_a_folder_is_not_called_complete(tmp_path: Path
     finally:
         locked.chmod(0o700)
     assert "전부 완료" not in report and "이상 없음" not in report
-    assert "읽지 못한 폴더나 파일이 있어 결과가 일부만 있습니다" in report
+    assert "일부 완료. ‘파일 인벤토리’ 단계를 끝까지 처리하지 못해 파일 목록이 없거나 일부만 있습니다." in report
+    assert "프로젝트 (열 권한이 없음)" in report
 
 
 def test_a_zeroed_event_log_is_damaged_not_shortened(tmp_path: Path) -> None:
@@ -138,8 +139,9 @@ def test_a_zeroed_event_log_is_damaged_not_shortened(tmp_path: Path) -> None:
     job = RunJobStore().import_completed_run(tmp_path / "out")
     shown = job.to_dict()
     assert (shown["status"], shown["plan_outcome"]) == ("completed", "partial")
-    assert shown["failure"]["cause"] == "모든 단계를 실행했지만 읽지 못한 폴더나 파일이 있어 결과가 일부만 있습니다."
-    assert "이벤트 로그를 끝까지 읽지 못했습니다" in report
+    assert shown["failure"]["cause"] == "‘이벤트 로그’ 단계를 끝까지 처리하지 못해 이 단계의 흔적이 일부만 있습니다."
+    assert "Security.evtx 이벤트 로그가 잘렸거나 일부가 손상되어 읽지 못한 기록이 있을 수 있습니다." in report
+    assert "없는 구역 1개" in report
     assert "긴 값의 일부만 저장" not in report
     assert "전부 완료" not in report
     assert "이상 없음" not in report
@@ -289,7 +291,7 @@ def _said(output: Path, name: str, capsys: pytest.CaptureFixture[str]) -> None:
     assert [item for group in problems["groups"] for item in group["items"] if name in item["message"] and item["level"] in ("error", "warning")]
     report = (output / "rapidtriage-run-report.md").read_text(encoding="utf-8")
     assert "| 처리 결과 | 일부 완료." in report
-    assert name in report.split("### 읽지 못한 폴더와 파일", 1)[1].split("###", 1)[0]
+    assert name in report.split("### 읽지 못한 파일", 1)[1].split("###", 1)[0]
     capsys.readouterr()
     assert main(["run-plan", str(output)]) == 0
     assert "결과 일부 완료" in capsys.readouterr().out
@@ -337,7 +339,7 @@ def test_files_that_were_read_leave_the_run_complete(tmp_path: Path, capsys: pyt
     assert main(["run", str(root), "--mode", "seizure", "--output-dir", str(output)]) == 0
     assert "일부" not in capsys.readouterr().out
     assert RunJobStore().import_completed_run(output).plan_outcome == "complete"
-    assert "| 처리 결과 | 전부 완료 |" in (output / "rapidtriage-run-report.md").read_text(encoding="utf-8")
+    assert "| 처리 결과 | 전부 완료. 결과에 영향을 주는 한계는 제2장에 있습니다. |" in (output / "rapidtriage-run-report.md").read_text(encoding="utf-8")
 
 
 # WHY: the header of an AppleDouble file, format version 2, with no entry: what macOS writes beside a file on exFAT.
@@ -369,7 +371,7 @@ def test_empty_files_and_macos_companions_are_listed_and_are_no_damage(tmp_path:
     summary, report = _run(root, output)
 
     assert RunJobStore().import_completed_run(output).plan_outcome == "complete"
-    assert "| 처리 결과 | 전부 완료 |" in report
+    assert "| 처리 결과 | 전부 완료. 결과에 영향을 주는 한계는 제2장에 있습니다. |" in report
     problems = json.dumps(_problems(output), ensure_ascii=False)
     assert "손상됐" not in problems and "열지 못" not in problems and "._x" not in problems
     files = Path(summary["outputs"]["files"]).read_text(encoding="utf-8")
@@ -463,7 +465,7 @@ def test_the_run_command_says_partial_for_evidence_it_could_not_read(tmp_path: P
     assert main(["run", str(root), "--mode", "seizure", "--output-dir", str(output)]) == 0
     said = capsys.readouterr().out
     assert "처리 결과: 일부 완료" in said
-    assert "읽지 못한 폴더나 파일이 있어" in said
+    assert "‘이벤트 로그’ 단계를 끝까지 처리하지 못해 이 단계의 흔적이 일부만 있습니다." in said
 
 
 def test_a_run_recorded_before_unread_documents_were_named_is_partial_too() -> None:

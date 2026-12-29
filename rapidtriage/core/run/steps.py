@@ -654,6 +654,9 @@ def unread_files_message(payload: Mapping[str, object]) -> str:
     if not isinstance(counts, Mapping):
         return ""
     folders, files = int(counts.get("directory-unreadable") or 0), int(counts.get("stat-error") or 0)
+    named = summary.get("unopened_folders") if isinstance(summary, Mapping) else None
+    if isinstance(named, Mapping) and named.get("listed") and named.get("count") == folders:
+        folders = 0
     unread = [text for count, text in ((folders, f"폴더 {folders:,}개"), (files, f"파일 정보 {files:,}개")) if count]
     unopened = int(counts.get("file-unreadable") or 0)
     said = f"파일 {unopened:,}개를 열지 못했습니다. 이름은 목록에 있지만 내용은 검색하거나 분석하지 못했습니다." if unopened else ""

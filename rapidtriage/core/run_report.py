@@ -38,7 +38,7 @@ from .report_text import (
 )
 from .report_times import short_time, time_cell
 from .run.later_run import CHECK_LABEL, OUTCOME_LABEL
-from .run.plan import incomplete_run_failure, settled_run_plan
+from .run.plan import incomplete_run_failure, summary_outcome
 from .timeline import ActivityCounts
 
 DOCUMENT_LIMIT = 10
@@ -130,8 +130,7 @@ def build_run_report(
 
 def run_outcome(summary: Mapping[str, object], disclosures: RunDisclosures) -> str:
     """Whether every stage ran to its end and what the results lack all the same; otherwise which one did not."""
-    plan = settled_run_plan(summary)
-    outcome = str(plan.get("outcome") or "") if plan else ""
+    outcome = summary_outcome(summary)
     if not outcome:
         return ""
     text = PLAN_OUTCOME_TEXT.get(outcome, outcome)

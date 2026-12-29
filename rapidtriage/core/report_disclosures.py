@@ -183,6 +183,14 @@ def collect_disclosures(run_summary: Mapping[str, object], *, for_report: bool =
     documents = mapping(mapping(recorded.get("documents")).get("unread_files"))
     _add_unread_files(found, documents, display, step="docs", listed_in=" 전체 목록은 처리 결과 폴더의 rapidtriage-docs.json에 있습니다.")
     _add_unread_files(found, mapping(recorded.get("unread_in_passing")), display)
+    named_places = {place for place, _ in found.unread_files}
+    explained = {item.place for item in found.affecting}
+    for path, reason in mapping(recorded.get("unread_sources")).items():
+        place = display.show(str(path))
+        if place not in named_places:
+            found.unread_files.append((place, "해당 단계의 읽기 오류 참조" if place in explained else str(reason)))
+            named_places.add(place)
+            found.unread_file_count += 1
     for text in unopened_folder_lines(recorded, display):
         found.add(text, "files", missing=True)
     _add_timeline(found, mapping(recorded.get("timeline_excluded")))
@@ -577,7 +585,8 @@ def _add_unread_files(found: RunDisclosures, unread: Mapping[str, object], displ
     if not listed or not isinstance(count, int):
         return
     files = [(display.show(str(row.get("path") or "")), read_failure_text(str(row.get("reason") or ""))) for row in listed]
-    found.unread_files += files
+    files.sort()
+    found.unread_files += files[:20]
     found.unread_file_count += count
     # WHY: provenance: the collector of the mail in a ZIP or mailbox names the same file with the same loss.
     told = {finding.place for finding in found.affecting}
