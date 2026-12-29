@@ -11,6 +11,8 @@ from rapidtriage.core.files import run_files_scan
 from rapidtriage.core.report_items import included_items
 from rapidtriage.core.review_submission import review_mark_bookmarks, with_review_marks
 from rapidtriage.core.submission import build_submission_manifest
+from tests.triage_cases import run_case
+from tests.triage_cases.cloud import audit
 
 
 def save(path, payload):
@@ -125,3 +127,16 @@ def test_archive_replacement(tmp_path):
     manifest = build_submission_manifest(case, allowed_roots=[tmp_path])
     assert len(manifest["items"]) == 2
     assert all(item.file_warning for item in included_items(manifest, {}))
+
+
+@pytest.mark.parametrize(
+    "times", [("2025-02-01",) * 50, ("2025-02-01T09:00Z", "2025-02-01T09:10")]
+)
+def test_upload_requires_comparable_times(times):
+    rows = [
+        audit("FileUploaded", at, object_id=str(i), size=300_000_000)
+        for i, at in enumerate(times)
+    ]
+    hits, _, summary = run_case({"rows": rows}, "cloud.bulk_upload")
+    assert not summary["rule_errors"]
+    assert not hits

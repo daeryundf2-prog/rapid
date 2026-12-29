@@ -3598,6 +3598,7 @@
 - Resolve inventory and archive review citations by exact path before unique folded matches.
 - Use verdict provenance and decision history when merging review marks for submission.
 - Check archived documents against the recorded container size and digests.
+- Separate wall clocks from instants and exclude day-only records from upload windows.
 
 ### Added
 

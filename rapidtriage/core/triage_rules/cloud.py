@@ -20,6 +20,8 @@ from .base import (
     comparable,
     email_domain,
     evidence,
+    is_day_only,
+    is_wall_clock,
     org_domain,
     parse_time,
     register,
@@ -299,25 +301,25 @@ class BulkUpload(Rule):
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.items: dict[tuple[str, str], list[tuple[dt.datetime, RowRef, float, str, bool]]] = defaultdict(list)
+        self.items: dict[tuple[str, str, bool], list[tuple[dt.datetime, RowRef, float, str, bool]]] = defaultdict(list)
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if not _matches(operation(row), UPLOAD_OPERATIONS) or row.flag("bulk_rule_eligible") is False:
             return None
         moment = row.time("timestamp", "event_time")
-        if moment is None:
+        if moment is None or is_day_only(moment):
             return None
         size = row.number("size", "size_bytes") or 0.0
         size = size if math.isfinite(size) and size > 0 else 0.0
         item = item_key(row) or f"{row.ref[0]}#{row.ref[1]}"
-        self.items[(row.text("client", "service").lower(), actor(row))].append((moment, row.ref, size, item, _log_only(row)))
+        self.items[(row.text("client", "service").lower(), actor(row), is_wall_clock(moment))].append((moment, row.ref, size, item, _log_only(row)))
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         window = dt.timedelta(minutes=float(self.param("window_minutes", 60)))
         min_count = max(int(self.param("min_count", 50)), 2)
         min_bytes = float(self.param("min_bytes", 500_000_000))
-        for (client, account), raw in self.items.items():
+        for (client, account, _wall_clock), raw in self.items.items():
             items = sorted(raw, key=lambda item: (item[0], item[1]))
             # WHY: Only the largest artifact sizes contribute to the sum.
             in_window: dict[str, deque[int]] = defaultdict(deque)
