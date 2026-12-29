@@ -495,7 +495,7 @@ def _zip_walk(probe: bytes, limit: int = ZIP_MEMBER_LIMIT) -> tuple[list[str], d
         names.append(name)
         if name in ("[Content_Types].xml", "mimetype"):
             available = probe[data_start : data_start + (compressed or ZIP_INFLATE_LIMIT)]
-            contents[name] = _inflate(available, method, uncompressed)
+            contents[name] = None if flags & 8 and method == 0 and not compressed else _inflate(available, method, uncompressed)
         if flags & 0x08 and compressed == 0:
             # Sizes live in a data descriptor after the data: resync on the next header.
             following = [
@@ -532,6 +532,8 @@ def classify_zip(probe: bytes) -> tuple[str, str | None, str | None]:
 
 def _classify_zip(probe: bytes) -> tuple[str, str | None, str | None]:
     names, contents, complete, last_end, _cd = _zip_walk(probe)
+    if len(names) >= ZIP_MEMBER_LIMIT or any(value is None for value in contents.values()):
+        return classify_zip_window(probe) or ("unknown", None, None)
     if (
         not complete
         and len(probe) >= ZIP_CONTAINER_PROBE
@@ -632,25 +634,27 @@ def _zip_eocd(window: bytes) -> tuple[int, int, int] | None:
     return None
 
 
-def _central_directory(window: bytes, cd_offset: int, end: int) -> list[tuple[str, int]]:
-    """``(name, local header offset)`` of the central directory entries in ``[cd_offset, end)``."""
-    entries: list[tuple[str, int]] = []
+def _central_directory(window: bytes, cd_offset: int, end: int) -> list[tuple[str, int, int]]:
+    """``(name, local header offset, uncompressed size)`` of the central directory entries in ``[cd_offset, end)``."""
+    entries: list[tuple[str, int, int]] = []
     position = cd_offset
     while position + 46 <= end and window[position : position + 4] == b"PK\x01\x02" and len(entries) < 65_536:
         flags = struct.unpack_from("<H", window, position + 8)[0]
         name_length, extra_length, comment_length = struct.unpack_from("<HHH", window, position + 28)
         local = struct.unpack_from("<I", window, position + 42)[0]
         name = window[position + 46 : position + 46 + name_length].decode("utf-8" if flags & 0x800 else "cp437", "replace")
-        entries.append((name, local))
+        entries.append((name, local, struct.unpack_from("<I", window, position + 24)[0]))
         position += 46 + name_length + extra_length + comment_length
     return entries
 
 
-def _local_content(window: bytes, offset: int) -> bytes | None:
+def _local_content(window: bytes, offset: int, size: int) -> bytes | None:
     if window[offset : offset + 4] != b"PK\x03\x04" or offset + 30 > len(window):
         return None
-    _flags, method = struct.unpack_from("<HH", window, offset + 6)
+    flags, method = struct.unpack_from("<HH", window, offset + 6)
     compressed, uncompressed, name_length, extra_length = _local_sizes(window, offset)
+    if flags & 8 and not compressed and method == 0:
+        compressed = uncompressed = size
     start = offset + 30 + name_length + extra_length
     return _inflate(window[start : start + (compressed or ZIP_INFLATE_LIMIT)], method, uncompressed)
 
@@ -662,8 +666,8 @@ def classify_zip_window(window: bytes) -> tuple[str, str | None, str | None] | N
         return None
     position, cd_offset, _comment = eocd
     entries = _central_directory(window, cd_offset, position)
-    names = [name for name, _local in entries]
-    contents = {name: _local_content(window, local) for name, local in entries if name in ("[Content_Types].xml", "mimetype")}
+    names = [name for name, _local, _size in entries]
+    contents = {name: _local_content(window, local, size) for name, local, size in entries if name in ("[Content_Types].xml", "mimetype")}
     return _classify_names(names, contents)
 
 
@@ -694,7 +698,7 @@ def _starts_archive(window: bytes, cd_offset: int, end: int) -> bool:
         return True
     first_names, _contents, _complete, _end, _cd = _zip_walk(window[: 64 * KIB], 1)
     # WHY: ZIP format (APPNOTE 4.3.12, 4.4.16): the entries have no fixed order, only each local header offset counts.
-    return any(local == 0 and (not first_names or first_names[0] == name) for name, local in entries)
+    return any(local == 0 and (not first_names or first_names[0] == name) for name, local, _size in entries)
 
 
 def walk_zip_container(kind: str):
@@ -709,7 +713,7 @@ def walk_zip_container(kind: str):
         if classify_zip(window[:ZIP_CONTAINER_PROBE])[0] == "unknown":
             classified = classify_zip_window(window)
             if classified is None:
-                return "no-structure:zip-unclassified-without-central-directory"
+                return "no-structure:zip-central-directory-beyond-window"
             subtype, rejection, reporter = classified
             if subtype != kind:
                 return f"other-subtype:{subtype}"

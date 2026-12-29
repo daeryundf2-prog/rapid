@@ -21,3 +21,18 @@ class OfficeTests(unittest.TestCase):
                         archive.writestr(name, data)
             data = out.getvalue()
             self.assertEqual(carve(data, kind), [(0, len(data), "footer-validated")])
+
+    def test_large_directory_and_streamed_stored_members(self):
+        class Stream(io.BytesIO):
+            def seek(self, *args):
+                raise io.UnsupportedOperation
+
+        for out in (io.BytesIO(), Stream()):
+            with zipfile.ZipFile(io.BytesIO(ooxml("xlsx"))) as source, zipfile.ZipFile(out, "w") as archive:
+                if not isinstance(out, Stream):
+                    for i in range(260):
+                        archive.writestr(f"xl/worksheets/sheet{i}.xml", b"<sheet/>")
+                for name in source.namelist():
+                    archive.writestr(name, source.read(name))
+            data = out.getvalue()
+            self.assertEqual(carve(data, "xlsx"), [(0, len(data), "footer-validated")])
