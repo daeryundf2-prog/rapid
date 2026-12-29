@@ -5,13 +5,39 @@ import pytest
 from rapidtriage.artifacts.mobile.collector.exports import collect_mobile_export
 
 
-def test_unterminated_csv_keeps_only_complete_records_and_reports_start_line(tmp_path: Path) -> None:
-    path = tmp_path / "sms.csv"
-    path.write_text('Sender,Text\nA,"MINT\ncomplete"\n\nB,"half\nC,TAIL\n', encoding="utf-8")
-    message, source, _ = collect_mobile_export(path)
-    assert message.details["message_text"] == "MINT\ncomplete"
-    assert source.details["coverage_status"] == "partial"
-    assert "line 5" in source.details["source_read_errors"][0]
+def messages(path: Path, text: str) -> tuple[list[tuple[str, str]], dict[str, object]]:
+    path.write_text(text, encoding="utf-8")
+    records = list(collect_mobile_export(path))
+    source = next(record.details for record in records if record.artifact_type == "mobile-export-source")
+    return [(r.details["sender"], r.details["message_text"]) for r in records if r.artifact_type == "mobile-message"], source
+
+
+def test_unclosed_quote_keeps_later_messages_with_their_senders(tmp_path: Path) -> None:
+    rows = 'Sender,Text,Seen\nA,"MINT\ncomplete",1\n\nB,"half,2\nC,TAIL,3\nD,"x, y",4\nE,END,5\n'
+    found, source = messages(tmp_path / "sms.csv", rows)
+    assert found == [("A", "MINT\ncomplete"), ("B", "half,2"), ("C", "TAIL"), ("D", "x, y"), ("E", "END")]
+    assert source["coverage_status"] == "partial"
+    assert "line 5" in source["source_read_errors"][0]
+
+
+def test_last_message_cut_inside_its_quotes_stays_with_its_lines(tmp_path: Path) -> None:
+    found, source = messages(tmp_path / "sms.csv", 'Sender,Text,Seen\nA,MINT,1\nB,"half\nmore words')
+    assert found == [("A", "MINT"), ("B", "half\nmore words")]
+    assert "line 3" in source["source_read_errors"][0]
+
+
+@pytest.mark.parametrize("cell", ['"he said "hi" to me"', '"first\nsecond "part", and more"', '"MINT" ', '"say \\"hi\\" now"'])
+def test_unescaped_quotes_inside_a_text_do_not_end_the_import(tmp_path: Path, cell: str) -> None:
+    found, source = messages(tmp_path / "sms.csv", f"Sender,Text,Seen\nA,{cell},1\nB,TAIL,2\n")
+    assert [sender for sender, _ in found] == ["A", "B"]
+    assert found[1] == ("B", "TAIL")
+    assert source["coverage_status"] == "vendor-export-import"
+
+
+def test_repeated_columns_of_another_table_are_no_read_error(tmp_path: Path) -> None:
+    path = tmp_path / "settings.csv"
+    path.write_text("Key,Value,Value\na,1,2\n", encoding="utf-8")
+    assert list(collect_mobile_export(path)) == []
 
 
 @pytest.mark.parametrize("data", ["Mobile,Mail\n123456,a@example.invalid", "Mobile\n123456", "Mail\na@example.invalid"])
@@ -33,13 +59,12 @@ def test_duplicate_columns_preserve_each_value_and_report_conflict(tmp_path: Pat
     message, source, _ = collect_mobile_export(path)
     assert message.details["message_text"] == "MINT"
     assert message.details["timestamp"] == "2025-01-01T01:01:01+00:00"
-    columns = message.details["raw"]["duplicatecolumns"]
+    columns = message.details["raw"]["duplicate_columns"]
     assert [item["column"] for item in columns] == [2, 3, 4, 5]
     assert [item["header"] for item in columns] == ["Text", "Text", "Timestamp", "Time Stamp"]
     assert [item["value"] for item in columns] == [*text.split(","), "2025-01-01T01:01:01Z", ""]
-    assert (source.details["coverage_status"] == "partial") == ("TAIL" in text)
-    if "TAIL" in text:
-        assert "conflicting columns" in source.details["source_read_errors"][0]
+    assert source.details["coverage_status"] == "vendor-export-import"
+    assert source.details.get("column_conflict_rows") == ({"text": 1} if "TAIL" in text else None)
 
 
 @pytest.mark.parametrize("extra", ["Filename", "URL", "Latitude,Longitude", "Path", "URI", "Media Path"])

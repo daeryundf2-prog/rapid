@@ -74,6 +74,9 @@ def _gap_item_numbers(gap_ids: Sequence[str]) -> list[int]:
     return numbers
 
 
+DUPLICATE_COLUMNS_KEY = "duplicate_columns"
+
+
 def _matrix_item_numbers(rows: Sequence[Mapping[str, object]], fallback: Sequence[int]) -> list[int]:
     numbers = set(fallback)
     for row in rows:
@@ -92,35 +95,35 @@ def _mobile_matrix_status(observed: bool) -> str:
     return "supported-not-observed"
 
 
-def normalize_keys(
-    row: Mapping[str, object] | Iterable[tuple[str, object]], *, errors: list[str] | None = None, location: str = "",
-) -> dict[str, object]:
+def normalize_keys(row: Mapping[str, object] | Iterable[tuple[str, object]]) -> dict[str, object]:
+    """The row by normalized column name. Of columns with one name the first filled one counts; ``DUPLICATE_COLUMNS_KEY``
+    lists every value of a name that has any."""
     fields = list(row.items() if isinstance(row, Mapping) else row)
     normalized: dict[str, object] = {}
     repeated: set[str] = set()
     for key, value in fields:
-        canonical = normalize_key(key)
+        canonical = key if key == DUPLICATE_COLUMNS_KEY else normalize_key(key)
         if canonical in normalized:
             repeated.add(canonical)
             if optional_text(normalized[canonical]).strip() or not optional_text(value).strip():
                 continue
         normalized[canonical] = value
+    repeated = {key for key in repeated if optional_text(normalized[key]).strip()}
     if repeated:
-        columns = []
-        conflicts = set()
-        for index, (key, value) in enumerate(fields, 1):
-            canonical = normalize_key(key)
-            if canonical in repeated:
-                columns.append({"column": index, "header": key, "value": value})
-                if optional_text(value).strip() and value != normalized[canonical]:
-                    conflicts.add(canonical)
-        label = "duplicatecolumns"
-        while label in normalized:
-            label += "x"
-        normalized[label] = columns
-        if errors is not None and conflicts:
-            errors.append(f"{location}: conflicting columns ({', '.join(sorted(conflicts))}), first nonblank value shown")
+        normalized[DUPLICATE_COLUMNS_KEY] = [
+            {"column": index, "header": key, "value": value}
+            for index, (key, value) in enumerate(fields, 1) if normalize_key(key) in repeated
+        ]
     return normalized
+
+
+def conflicting_columns(row: Mapping[str, object]) -> set[str]:
+    """Names of a normalized row under which its export wrote different values. Columns without a name are no pair."""
+    columns = row.get(DUPLICATE_COLUMNS_KEY)
+    return {
+        name for column in (columns if isinstance(columns, list) else ())
+        if (name := normalize_key(column["header"])) and optional_text(column["value"]).strip() and column["value"] != row.get(name)
+    }
 
 
 def classify_kakaotalk_export_attachment(media_reference: str, attachment_name: str, message_type: str) -> str:

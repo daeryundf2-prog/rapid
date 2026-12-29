@@ -3,7 +3,8 @@ from __future__ import annotations
 import csv
 import io
 import json
-from collections.abc import Iterable, Mapping
+from collections import deque
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import nullcontext
 from pathlib import Path
 from typing import BinaryIO, TextIO
@@ -62,15 +63,10 @@ def load_rows(path: Path, *, hint: Path | None = None, stream: TextIO | None = N
             source = export_text(binary, path, encoding, damage, errors)
         with source as handle:
             if suffix == ".csv":
-                reader = csv.reader(handle, strict=True)
-                start = 1
-                headers = next(reader, [])
+                records = _csv_records(handle, errors)
+                headers = next(records, [])
                 duplicates = len({normalize_key(key) for key in headers}) != len(headers)
-                while True:
-                    start = reader.line_num + 1
-                    cells = next(reader, None)
-                    if cells is None:
-                        break
+                for cells in records:
                     if not any(cell.strip() for cell in cells):
                         continue
                     fields: list[tuple[str, object]] = [
@@ -80,7 +76,7 @@ def load_rows(path: Path, *, hint: Path | None = None, stream: TextIO | None = N
                     if extra:
                         fields.append((CSV_EXTRA_FIELDS_KEY, cells[len(headers):]))
                     if duplicates or extra and CSV_EXTRA_FIELDS_KEY in headers:
-                        rows.append(normalize_keys(fields, errors=errors, location=f"csv: line {start}"))
+                        rows.append(normalize_keys(fields))
                     else:
                         rows.append(dict(fields))
                 return rows
@@ -106,11 +102,72 @@ def load_rows(path: Path, *, hint: Path | None = None, stream: TextIO | None = N
             raise
         return []
     except csv.Error as exc:
-        errors.append(f"csv: line {start}: {exc}")
+        errors.append(f"csv: {exc}")
         return rows
     except RecursionError:
         errors.append("json: nested too deeply")
         return []
+
+
+def _csv_records(handle: TextIO, errors: list[str]) -> Iterator[list[str]]:
+    """The records of a CSV file. A cell whose quote never closes ends before the next line that is a record of its own.
+
+    WHY: a lenient CSV reader puts every message after an unclosed quote into the cell of the sender before it, and a
+    strict one stops at the first quote an export left unescaped inside a text (``"he said "hi" to me"``), which loses
+    the rest of the evidence. The records such a quote does not cross are read as the lenient reader reads them.
+    """
+    pending: deque[str] = deque()
+    taken: list[str] = []
+    number = 1
+    width = 0
+
+    def lines() -> Iterator[str]:
+        while True:
+            line = pending.popleft() if pending else next(handle, None)
+            if line is None:
+                return
+            taken.append(line)
+            yield line
+
+    reader = csv.reader(lines(), strict=True)
+    while True:
+        try:
+            cells = next(reader, None)
+        except csv.Error as exc:
+            unclosed = str(exc) == "unexpected end of data"
+            pending.extendleft(reversed(taken))
+            taken.clear()
+            failure: csv.Error | None = None
+            try:
+                cells = next(csv.reader(lines()), [])
+            except csv.Error as lenient:
+                failure = lenient
+            end = next((index for index in range(1, len(taken)) if _is_whole_record(taken[index], width)), 0)
+            if end:
+                pending.extendleft(reversed(taken[end:]))
+                del taken[end:]
+                cells = next(csv.reader([*taken[:-1], taken[-1].rstrip("\r\n")]))
+                errors.append(f"csv: line {number}: a quoted cell never closes, line {number + end} is read as the next record")
+            elif failure:
+                raise csv.Error(f"line {number}: {failure}") from failure
+            elif unclosed:
+                errors.append(f"csv: line {number}: a quoted cell does not close before the end of the file")
+            reader = csv.reader(lines(), strict=True)
+        if cells is None:
+            return
+        width = width or len(cells)
+        number += len(taken)
+        taken.clear()
+        yield cells
+
+
+def _is_whole_record(line: str, width: int) -> bool:
+    if width < 2 or line.count('"') % 2:
+        return False
+    try:
+        return len(next(csv.reader([line], strict=True), [])) == width
+    except csv.Error:
+        return False
 
 
 def extract_mapping_rows(value: object, hint: Path = Path()) -> Iterable[Mapping[str, object]]:

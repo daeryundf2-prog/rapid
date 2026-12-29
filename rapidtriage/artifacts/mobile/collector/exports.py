@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from ..correlation import build_mobile_correlation_summary
 from ..detect import detect_artifact_type, detect_source_tool
 from ..gates import build_mobile_export_source_profile
 from ..helpers import (
+    conflicting_columns,
     mobile_export_blockers,
     normalize_keys,
     source_format_for,
@@ -55,17 +57,19 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
     schema_matrix_cache: dict[object, tuple[dict[str, object], tuple[object, bytes] | None]] = {}
     times = ExportTimes(hint_path, rows)
     rows_after_cap = 0
+    column_conflicts: Counter[str] = Counter()
     for index, row in enumerate(rows):
         if emitted >= MAX_ROWS_PER_SOURCE:
             rows_after_cap = len(rows) - index
             break
-        normalized = normalize_keys(row, errors=snapshot.read_errors, location=f"record {index + 1}")
+        normalized = normalize_keys(row)
         artifact_type = detect_artifact_type(normalized, hint_path)
         if not artifact_type:
             continue
         detected_types.add(artifact_type)
         detected_type_counts[artifact_type] = detected_type_counts.get(artifact_type, 0) + 1
         emitted += 1
+        column_conflicts.update(conflicting_columns(normalized))
         details = normalize_mobile_row(artifact_type, normalized, hint_path, times)
         normalized_details.append(
             {
@@ -151,6 +155,8 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
                 # WHY: rows left after the per-source cap are evidence this artifact set does not cover.
                 "coverage_status": "partial" if snapshot.read_errors or rows_after_cap else "vendor-export-import",
                 **({"source_read_errors": snapshot.read_errors} if snapshot.read_errors else {}),
+                # WHY: every value is kept in its evidence row, so different values under one name leave the coverage whole.
+                **({"column_conflict_rows": dict(sorted(column_conflicts.items()))} if column_conflicts else {}),
                 "commercial_grade_ready": False,
                 "mobile_export_source_profile": source_profile,
                 "mobile_vendor_schema_mapper_manifest": mapper_manifest,

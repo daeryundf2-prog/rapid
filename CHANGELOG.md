@@ -3596,9 +3596,11 @@
 - A search index row whose fields pass 16K characters (an mbox listing thousands of attachments) drops whole fields
   instead of cutting the JSON, which lost every field of the hit (kind, original path, attachments).
 - ZIP previews and searches select the listed member even when slash and backslash names coexist.
-- Mobile CSV imports keep complete records and report the starting line of an unterminated record.
+- A mobile CSV message with an unclosed quote no longer swallows the messages after it: they are read as records of their
+  own, and the source row names the line. Quotes left unescaped inside a text do not end the import.
 - Contact exports retain unnamed rows with a phone number or email address.
-- Mobile exports preserve duplicate column values and flag conflicting nonblank values in source coverage.
+- Mobile exports keep the values of all columns with the same name (`duplicate_columns` of the row), use the first filled
+  one, and count the rows whose values differ (`column_conflict_rows` of the source row).
 - ZIP source previews and searches read CP949 and Unicode text and report incomplete decoding.
 - Workbook search keeps readable sheets when other parts fail and identifies duplicate parts as unresolved.
 - ZIP downloads use the listed filename for CP949 members.

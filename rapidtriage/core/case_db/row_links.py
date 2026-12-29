@@ -96,6 +96,8 @@ def _artifact_keys(row: sqlite3.Row) -> list[object]:
         if isinstance(hashes, Mapping) and hashes.get("sha256") and isinstance(index, int) and isinstance(raw, Mapping) and raw:
             # WHY: source record identity survives corrections to the interpreted timestamp or category of the same export row.
             keys.append([named[0], "mobile-export", data.get("path"), hashes["sha256"], index, raw])
+            # WHY: a reader that finds more evidence rows in the same file moves the numbers of those after them.
+            keys.append([named[0], "mobile-export", data.get("path"), hashes["sha256"], raw])
     return keys
 
 
