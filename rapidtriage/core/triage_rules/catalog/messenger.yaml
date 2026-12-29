@@ -76,6 +76,9 @@ families:
     aliases:
     - status
     width: 90
+  report_columns:
+  - {key: received_at, label: 받은 시각, format: time}
+  - {key: counterpart, label: 상대 번호}
   aux_columns:
   - key: sender_phone
     label: 발신 번호

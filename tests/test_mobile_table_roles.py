@@ -58,7 +58,13 @@ class TableRoles(unittest.TestCase):
             self.assertEqual((d.get("sender_phone", ""), d.get("recipient_phone", "")), (phone, phone))
 
     def test_membership_does_not_establish_receipt(self):
-        from rapidtriage.core.derived.engine import DerivedCollector, collect_row, family_plans, load_catalog, load_url_classes
+        from rapidtriage.core.derived.engine import (
+            DerivedCollector,
+            collect_row,
+            family_plans,
+            load_catalog,
+            load_url_classes,
+        )
 
         plan = family_plans(load_catalog())["messenger"]
         for direction, role in (("수신", "person_sender"), ("발신", "person_recipient"), ("", "person")):
@@ -93,3 +99,33 @@ class TableRoles(unittest.TestCase):
     def test_split_call_time(self):
         _, d = parse("calls.csv", **{"통화 날짜": "2025-04-17", "통화 시작 시각": "09:30:00", "통화 유형": "수신", "통화 시간(초)": "65"})
         self.assertEqual((d["timestamp"], d["duration_seconds"]), ("2025-04-17T09:30:00", "65"))
+
+    def test_report_fields_by_type(self):
+        from rapidtriage.core.report_items import (
+            EvidenceDisplay,
+            ReportItem,
+            _fill_record,
+        )
+
+        time = "2025-04-17T09:30:00+09:00"
+        for name, cells, label, expected in (
+            ("sms.csv", {"발신자": "src", "발신 번호": "555", "수신자": "dst", "내용": "text", "보낸 일시": time},
+             "보낸 시각", ["src", "555", "dst", "text"]),
+            ("calls.csv", {"Name": "src", "Phone": "555", "Type": "incoming", "Duration": "60", "Date": time},
+             "통화 시각", ["src", "555", "60"]),
+            ("contacts.csv", {"Name": "src", "Phone": "555", "Email": "a@example.org"}, "", ["src", "555", "a@example.org"]),
+            ("media.csv", {"Media Path": "dir/clip.jpg", "Timestamp": time}, "기록 시각", ["clip.jpg"]),
+            ("mail.csv", {"보낸 사람": "src", "받는 사람": "dst", "제목": "topic", "본문": "body", "수신 일시": time},
+             "받은 시각", ["src", "dst", "topic", "body"]),
+            ("bank.csv", {"계좌번호": "001", "예금주": "holder", "입금액": "200", "출금액": "100", "거래금액": "0", "거래일시": time},
+             "거래 시각", ["001", "holder", "입금액", "200", "출금액", "100", "거래 금액"]),
+            ("calendar.csv", {"제목": "topic", "시작 일시": time, "장소": "place", "설명": "info"}, "시작 시각", ["topic", "place", "info"]),
+        ):
+            with self.subTest(name=name):
+                kind, details = parse(name, **cells)
+                item = ReportItem(citation="", title="", place="", step="artifacts-mobile-export")
+                _fill_record(item, {"artifact_type": kind, "details": details}, "artifacts", EvidenceDisplay.for_run({}), "")
+                if label:
+                    self.assertEqual(item.time_label, label)
+                for value in expected:
+                    self.assertIn(value, str((item.title, item.details, item.excerpt)))

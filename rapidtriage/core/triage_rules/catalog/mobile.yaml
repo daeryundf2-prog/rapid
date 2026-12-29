@@ -66,6 +66,39 @@ families:
     format: path
   - key: deleted_state
     label: 삭제 여부
+  report_columns:
+  - {key: phone_number, label: 전화번호}
+  - {key: email, label: 이메일}
+  - {key: organization, label: 소속}
+  - {key: sender, label: 보낸 사람}
+  - {key: sender_phone, label: 발신 번호}
+  - {key: recipient, label: 받는 사람}
+  - {key: recipient_phone, label: 수신 번호}
+  - {key: cc, label: 참조}
+  - {key: bcc, label: 숨은 참조}
+  - {key: body, label: 본문}
+  - {key: attachment_name, label: 첨부}
+  - {key: received_at, label: 받은 시각, format: time}
+  - {key: bank, label: 은행}
+  - {key: holder, label: 예금주}
+  - {key: account_number, label: 계좌번호}
+  - {key: deposit, label: 입금액}
+  - {key: withdrawal, label: 출금액}
+  - {key: amount, label: 거래 금액}
+  - {key: balance, label: 잔액}
+  - {key: end_time, label: 종료 시각, format: time}
+  - {key: location, label: 장소}
+  - {key: description, label: 설명}
+  - {key: location_label, label: 위치}
+  - {key: account_name, label: 계정 이름}
+  - {key: account_identifier, label: 계정 식별자}
+  - {key: file_name, label: 파일 이름}
+  - {key: file_path, label: 파일 경로, format: path}
+  - {key: metric_type, label: 측정 항목}
+  - {key: metric_value, label: 측정값}
+  - {key: unit, label: 단위}
+  - {key: screen_event, label: 사용 기록}
+  - {key: installed_at, label: 설치 시각, format: time}
   aux_columns:
   - key: installed_at
     label: 설치

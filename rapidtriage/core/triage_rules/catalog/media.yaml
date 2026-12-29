@@ -65,6 +65,12 @@ families:
     label: 형식
     aliases:
     - source_format
+  report_columns:
+  - {key: timestamp, label: 기록 시각, format: time}
+  - {key: media_path, label: 미디어 경로, format: path}
+  - {key: file_name, label: 파일 이름}
+  - {key: mime_type, label: 미디어 형식}
+  - {key: duration, label: 재생 시간}
   aux_columns:
   - key: perceptual_hash
     semantic: hash

@@ -56,6 +56,10 @@ _ALWAYS_SHOWN = frozenset({"attachment", "person", "person_sender", "person_reci
 _BARE_TIME = "시각"
 _RUN_SLOTS = {"unreadable": "(읽지 못한 실행 시각)", "empty": "(빈 칸)"}
 _TIME_KINDS = {
+    "mobile-call": "통화 시각",
+    "mobile-bank": "거래 시각",
+    "mobile-calendar": "시작 시각",
+    "mobile-location": "위치 기록 시각",
     "sent": "보낸 시각",
     "received": "받은 시각",
     "event": "발생 시각",
@@ -433,17 +437,21 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
     """``recorded_times``: a file time in the row is the one the evidence records, unless the row says that it is the copy's."""
     fields = {**{key: value for key, value in row.items() if key not in ("details", "artifact_record")}, **mapping(row.get("details"))}
     catalog = load_catalog()
-    family_id = catalog.family_for(str(fields.get("artifact_type") or ""), item.step.removeprefix("artifacts-"))
+    artifact_type = str(fields.get("artifact_type") or "")
+    family_id = catalog.family_for(artifact_type, item.step.removeprefix("artifacts-"))
     family = next((entry for entry in catalog.families if entry["id"] == family_id), None)
     item.kind = markdown_text(family["label"]) if family else ("타임라인 사건" if command == "timeline" else "수집한 기록")
     title = next((str(fields[key]) for key in _TITLE_KEYS if isinstance(fields.get(key), str) and fields[key].strip()), "")
     if title:
         item.title = _shortened(title, 120)
-    columns = _columns(family)
+    columns = _columns(family, artifact_type)
     file_time = None
     for name, column, value in _present(fields, columns):
         if column.get("format") == "time":
             shown, zone = _time_label(column, name, family), _zone_of(row, name)
+            if name == "timestamp" and artifact_type.startswith("mobile-"):
+                kind = str(fields.get("timestamp_kind") or artifact_type)
+                shown = _TIME_KINDS.get(kind, "기록 시각" if artifact_type in {"mobile-message", "mobile-mail"} else shown)
             if recorded_times and not is_copy_time(fields, name):
                 # WHY: timestamp: the heading of a list stands for rows of folders and images; this one row has the time the evidence records.
                 shown = shown.replace("(사본 기준)", "").replace("(사본 기준, ", "(")
@@ -514,13 +522,15 @@ def _zone_of(row: Mapping[str, object], name: str) -> object:
     return field_time_zone(str(row.get("artifact_type") or ""), details, name) or (stated if isinstance(stated, str) else None)
 
 
-def _columns(family: Mapping[str, object] | None) -> list[Mapping[str, object]]:
+def _columns(family: Mapping[str, object] | None, artifact_type: str) -> list[Mapping[str, object]]:
     if family is None:
         return []
     extra = [column for column in rows(family.get("aux_columns")) if column.get("semantic") in _ALWAYS_SHOWN]
     # WHY: the listed attachments name the files; the count alone would hide which evidence was attached.
     listed = {str(column["key"]) for column in extra if column.get("semantic") == "attachment"}
     core = [column for column in rows(family.get("core_columns")) if not listed.intersection(column.get("aliases") or ())]  # type: ignore[arg-type]
+    if artifact_type.startswith("mobile-"):
+        extra.extend(rows(family.get("report_columns")))
     return [*core, *extra]
 
 
