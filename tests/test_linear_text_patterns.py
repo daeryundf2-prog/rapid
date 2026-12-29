@@ -35,7 +35,8 @@ def test_transaction_logs_of_a_browser_database_are_no_web_logs() -> None:
 def old_strip_markup(text: str) -> str:
     text = re.sub(r"<script\b.*?</script>", " ", text, flags=re.IGNORECASE | re.DOTALL)
     text = re.sub(r"<style\b.*?</style>", " ", text, flags=re.IGNORECASE | re.DOTALL)
-    text = re.sub(r"<(?=[A-Za-z/!?])[^>]+>", " ", text)
+    quoted = r"""=\s*(?:"[^"<]*"|'[^'<]*')"""
+    text = re.sub(rf"<(?=[A-Za-z/!?])(?:(?:{quoted}|(?!{quoted})[^>])*>|[^>]*>)", " ", text)
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -156,6 +157,7 @@ class OnePassTests(unittest.TestCase):
             ("unclosed style", lambda: _strip_markup("<style" * 50_000)),
             ("unclosed script", lambda: _strip_markup("<script>" * 40_000)),
             ("unclosed tag", lambda: _strip_markup("<a " * 100_000)),
+            ("tags that end inside a quote", lambda: _strip_markup('<a x="y>" ' * 10_000)),
             ("pdf objects without an end", lambda: list(pdf_objects(b"1 0 obj " * 40_000))),
             ("pdf digits", lambda: list(pdf_objects(b"0" * 300_000))),
             ("blank ini lines", lambda: secret_policy.redact_secret_store_text(Path("a.ini"), blank_ini)),
