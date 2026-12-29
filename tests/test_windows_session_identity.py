@@ -10,6 +10,7 @@ from rapidtriage.artifacts.windows.eventlog.logon_sessions import (
 from rapidtriage.artifacts.windows.eventlog.provider_identity import (
     PROVIDER_SECURITY_AUDITING,
 )
+from tests.test_reread_rows import follow
 
 
 def sessions(*events, forwarded=False, recovered=False, user="operator", computer="PC", provider=""):
@@ -92,6 +93,24 @@ class SessionIdentityTests(unittest.TestCase):
             [(r["duration_seconds"], r["recovery_candidate_count"]) for r in rows],
             [(60, 1)],
         )
+
+    def test_marks_of_an_earlier_reading_stay(self):
+        """The rows that the version before this one gave: no SID, no account domain, the short domain in the key."""
+        new = sessions(START, (4672, "A", A, "0x41"), END, (4624, "lab.test", B, "0x41"))
+        self.assertEqual([row["session_key"] for row in new], ["PC|operator|0x41|a", "PC|operator|0x41|lab"])
+        old = [
+            {
+                **row,
+                "parser_version": "eventlog-normalized-v30",
+                "events": [
+                    {name: value for name, value in event.items() if name not in {"user_sid", "account_domain_name"}}
+                    for event in row["events"]
+                ],
+            }
+            for row in new
+        ]
+        self.assertEqual(old[0]["events"][1]["target_domain_name"], "")
+        self.assertEqual(follow(old, new, kind="eventlog-logon-session"), {0: 0, 1: 1})
 
     def test_id_and_type_are_separate(self):
         self.assertEqual(len(sessions((4624, "A", A, "3"), (4634, "A", A, ""))), 2)

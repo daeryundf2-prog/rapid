@@ -155,20 +155,28 @@ def build_logon_session_records(root: Path, records: Sequence[ArtifactRecord]) -
         key_basis, *parts = logon_session_key_and_basis(primary, canonical=False)
         key = "|".join(part for part in parts if part)
         buckets = _account_buckets(events, candidates)
-        for active, recovered in buckets:
-            suffix = _account_label(active or recovered) if len(buckets) > 1 else ""
-            add_sessions(key, key_basis, active, recovered, suffix)
+        labels = _account_labels(buckets) if len(buckets) > 1 else [""]
+        for (active, recovered), label in zip(buckets, labels):
+            add_sessions(key, key_basis, active, recovered, label)
     return session_records
 
 
 def _entry_identity(entry: _LogonSessionEntry) -> tuple[str, str]:
-    domain = str(entry[0]["target_domain_name"]).casefold()
+    domain = str(entry[0]["account_domain_name"]).casefold()
     return "" if domain in {"-", "microsoftaccount"} else domain, str(entry[0]["user_sid"]).casefold()
 
 
-def _account_label(entries: list[_LogonSessionEntry]) -> str:
-    identities = [_entry_identity(entry) for entry in entries]
-    return "|".join(filter(None, (next((part[side] for part in identities if part[side]), "") for side in (0, 1))))
+def _account_labels(buckets: list[tuple[list[_LogonSessionEntry], list[_LogonSessionEntry]]]) -> list[str]:
+    """What tells the accounts of one session key apart: the short domain name, and the SID where that is not enough."""
+    accounts = []
+    for active, recovered in buckets:
+        identities = [_entry_identity(entry) for entry in active or recovered]
+        accounts.append(tuple(next((part[side] for part in identities if part[side]), "") for side in (0, 1)))
+    spellings = {domain for domain, _ in accounts}
+    short = [next((label for label in domain.split(".") if label in spellings), domain.partition(".")[0]) for domain, _ in accounts]
+    return [
+        name if short.count(name) == 1 else "|".join(filter(None, account)) for name, account in zip(short, accounts)
+    ]
 
 
 def _account_names(known: set[tuple[str, str]]) -> dict[tuple[str, str], str]:
@@ -349,7 +357,7 @@ def build_logon_session_record(
             "logon_id": first_nonempty(event.get("logon_id") for event in identity_events),
             "session_status": session_status,
             "user_name": user_name,
-            "target_domain_name": first_nonempty(event.get("target_domain_name") for event in identity_events),
+            "target_domain_name": first_nonempty(event.get("account_domain_name") for event in identity_events),
             "logon_type": logon_type,
             "source_ip": source_ip,
             "workstation_name": first_nonempty(event.get("workstation_name") for event in identity_events),
@@ -405,6 +413,7 @@ def logon_session_key_and_basis(details: Mapping[str, object], *, canonical: boo
 
 def logon_session_event_ref(details: Mapping[str, object]) -> dict[str, object]:
     data = mapping_field(details, "data")
+    target_domain = str(details.get("target_domain_name") or first_data_text(data, "TargetDomainName") or "")
     return {
         "timestamp": details.get("timestamp") or details.get("event_created_at") or "",
         "event_id": details.get("event_id") or "",
@@ -413,10 +422,10 @@ def logon_session_event_ref(details: Mapping[str, object]) -> dict[str, object]:
         "channel": details.get("channel") or "",
         "computer": details.get("computer") or "",
         "user_name": details.get("user_name") or details.get("target_user_name") or details.get("subject_user_name") or "",
-        "target_domain_name": (
-            details.get("subject_domain_name") if details.get("user_name_source") == "SubjectUserName"
-            else details.get("target_domain_name") or first_data_text(data, "TargetDomainName")
-        ) or "",
+        "target_domain_name": target_domain,
+        "account_domain_name": (
+            str(details.get("subject_domain_name") or "") if details.get("user_name_source") == "SubjectUserName" else target_domain
+        ),
         "user_sid": details.get("user_sid") or "",
         "logon_type": details.get("logon_type") or "",
         "logon_id": str(details.get("logon_id") or "") or first_data_text(data, "TargetLogonId", "LogonId", "SubjectLogonId"),
