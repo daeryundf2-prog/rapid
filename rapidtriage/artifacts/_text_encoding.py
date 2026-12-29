@@ -19,7 +19,7 @@ def unmarked_utf16(head: bytes) -> str:
     if len(head) >= 2 and head[0] == 0 and head[1] in b"[{<":
         return "utf-16-be"
     if b"\x00" in head:
-        # WHY: a Korean header may contain no ASCII until the first delimiter and row boundary.
+        # WHY: the first ASCII bytes in a Korean export may be the delimiter and the row boundary, which reveal the encoding.
         for encoding in ("utf-16-le", "utf-16-be"):
             sample = head.decode(encoding, "ignore")
             if any(c in sample for c in "\r\n") and any(c in sample for c in ",<{["):
