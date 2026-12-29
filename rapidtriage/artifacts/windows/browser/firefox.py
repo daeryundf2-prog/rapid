@@ -422,7 +422,7 @@ def extract_firefox_downloads(
                     "state_name": FIREFOX_DOWNLOAD_STATES.get(state, "") if payload.get("state") is not None else "",
                     "ended_at": unix_millis_to_iso(payload.get("endTime")),
                     "url_chain": [url] if url else [],
-                    "file_name": target_path.replace("/", "\\").rsplit("\\", 1)[-1] or title,
+                    "file_name": target_path.replace("/", "\\").rsplit("\\", 1)[-1],
                     "page_title": title,
                     "destination_file_uri": str(destination["content"] or "") if destination is not None else "",
                     "deleted": bool(payload.get("deleted")) if "deleted" in payload else None,

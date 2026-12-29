@@ -103,3 +103,12 @@ class BrowserFieldsTests(unittest.TestCase):
             self.assertEqual(
                 self.account(value)["timestamp"], "2023-11-14T22:13:20+00:00"
             )
+
+    def test_title(self):
+        for dest in ["", "file:///C:/Lab/"]:
+            row = next(
+                r.details
+                for r in places(1700000002000, dest)
+                if r.artifact_type == "browser-download"
+            )
+            self.assertEqual((row["file_name"], row["page_title"]), ("", "Portal"))
