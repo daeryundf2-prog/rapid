@@ -143,10 +143,26 @@ def build_sqlite_wal_preview(
 def annotate_transactions(database: Path, wal: Path, info: dict, schema: dict) -> dict:
     """Apply each committed schema to its entire transaction, including frames before page one."""
     frames = info.get("frames", [])
-    if not any(frame["page_number"] == 1 for frame in frames):
-        annotate_wal_records_with_schema(info, schema)
+    if not frames:
         return schema
     page_size = info["header"]["page_size"]
+    checkpointed = False
+    if frames[0]["page_number"] != 1:
+        with database.open("rb") as main, wal.open("rb") as source:
+            first = main.read(page_size)
+            salts = b"".join(info["header"][key].to_bytes(4, "big") for key in ("salt1", "salt2"))
+            stride = SQLITE_WAL_FRAME_HEADER_SIZE + page_size
+            for index in range(info["estimated_frame_count"]):
+                source.seek(SQLITE_WAL_HEADER_SIZE + index * stride)
+                header = source.read(SQLITE_WAL_FRAME_HEADER_SIZE)
+                if header[8:16] != salts:
+                    break
+                if int.from_bytes(header[:4], "big") == 1 and source.read(page_size) == first:
+                    checkpointed = True
+                    break
+    if not any(frame["page_number"] == 1 for frame in frames) and not checkpointed:
+        annotate_wal_records_with_schema(info, schema)
+        return schema
     pending = []
     applied = 0
     with tempfile.TemporaryDirectory() as directory:
@@ -176,16 +192,21 @@ def annotate_transactions(database: Path, wal: Path, info: dict, schema: dict) -
                                 target.truncate(row["commit_db_size_pages"] * page_size)
                     applied = frame["frame_index"]
                     schema = sqlite_schema_profile(snapshot)
+                    checkpointed = False
                     schema["database_path"] = str(database)
                 except OSError as exc:
                     applied = 0
                     schema = {"status": "snapshot-unavailable", "error": str(exc)}
-            annotate_wal_records_with_schema({"frames": pending}, schema)
+            if checkpointed:
+                for row in pending:
+                    row["page_profile"]["schema_mapping"] = {"status": "historical-schema-unknown"}
+            else:
+                annotate_wal_records_with_schema({"frames": pending}, schema)
             pending = []
         if any(row["page_number"] == 1 for row in pending):
             for row in pending:
                 row["page_profile"]["schema_mapping"] = {"status": "unconfirmed-transaction"}
-        else:
+        elif not checkpointed:
             annotate_wal_records_with_schema({"frames": pending}, schema)
     return schema
 

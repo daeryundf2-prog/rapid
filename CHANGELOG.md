@@ -3598,6 +3598,7 @@
 - Phone messages and contacts follow declared keys and retain ambiguous references separately.
 - Read partitioned chat logs and exclude auxiliary tables without message identity.
 - Separate incoming senders from recipients and conversation titles.
+- Withhold historical WAL mappings before a checkpointed schema can be verified.
 
 ### Added
 
