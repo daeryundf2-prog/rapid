@@ -555,7 +555,8 @@ class RunLocatorIndex:
                 if ARCHIVED_SOURCE_SEPARATOR in path:
                     index = self._path_match(path, enumerate(self._docs_lists()[1]))
                     return {"collection": "docs", "kind": "", "locator": f"/candidates/{index}"} if index is not None else None
-                if self.outputs.get("files"):
+                files = _output_path(self.outputs, "files")
+                if files is not None and files.is_file():
                     return None
             return {"collection": "files", "kind": "", "locator": f"/candidates/{ordinal}"}
         if target_type == "event":
