@@ -171,7 +171,7 @@ def record_superseded_rows(connection: sqlite3.Connection, case_id: str, current
 
 # WHY: provenance: these values name the reader, or a place or digest in the output of a run; a new version changes them while the evidence row stays.
 _READER_FIELDS = frozenset({
-    "parser_version", "parser_manifest_hashes", "artifact_id", "indexed_row_sha256", "pointer", "source_row_hashes",
+    "parser_version", "parser_manifest_hashes", "artifact_id", "indexed_row_sha256", "ioc_scanner_row_hash", "pointer", "source_row_hashes",
     "source_rows_head_hash", "manifest_hash", "manifest_sha256", "value_fold",
 })
 _GROUP_FIELDS = ("normalized_path", "artifact_type", "event_type", "source_type", "title", "target")
