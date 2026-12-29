@@ -11,6 +11,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from functools import lru_cache
+from itertools import zip_longest
 from pathlib import Path
 from typing import BinaryIO
 
@@ -92,8 +93,40 @@ class CsvExportRows:
 def _csv_rows(handle: BinaryIO, encoding: str) -> Iterator[Mapping[str, object]]:
     codec, errors = codec_and_errors(encoding)
     text = io.TextIOWrapper(handle, encoding=codec, errors=errors, newline="")
-    for row in csv.DictReader(_csv_lines(text), restkey=CSV_EXTRA_FIELDS_KEY, strict=True):
-        yield {str(key): value for key, value in row.items()}
+    record: list[str] = []
+    ended = False
+
+    def lines() -> Iterator[str]:
+        nonlocal ended
+        for line in _csv_lines(text):
+            record.append(line)
+            yield line
+        ended = True
+
+    reader = csv.reader(lines())
+    header = next(reader, [])
+    record.clear()
+    for values in reader:
+        # WHY: evidence completeness: the reader asks for a line after the last one only inside a quote that never closes.
+        if ended:
+            raise csv.Error(f"unexpected end of data: a quote opened in line {reader.line_num - len(record) + 1:,} never closes")
+        if values:
+            row: dict[str, object] = dict(zip_longest(header, values[: len(header)]))
+            if len(values) > len(header):
+                row[CSV_EXTRA_FIELDS_KEY] = values[len(header) :]
+            if len(record) > 1 and _quotes_misplaced(record):
+                row = {**dict.fromkeys(header), CSV_EXTRA_FIELDS_KEY: ["".join(record)]}
+            yield row
+        record.clear()
+
+
+def _quotes_misplaced(record: list[str]) -> bool:
+    """Whether a stray quote, not a quoted line break, may have joined the lines of ``record``."""
+    try:
+        next(csv.reader(record, strict=True), None)
+    except csv.Error:
+        return True
+    return False
 
 
 def _csv_lines(text: io.TextIOWrapper) -> Iterator[str]:
@@ -111,7 +144,7 @@ def csv_header(path: Path) -> Mapping[str, object] | None:
         with path.open("rb") as handle:
             head = handle.read(CSV_HEAD_BYTES)
         codec, _errors = codec_and_errors(encoding)
-        fields = next(csv.reader(io.StringIO(head.decode(codec, "ignore")), strict=True), ())
+        fields = next(csv.reader(io.StringIO(head.decode(codec, "ignore"), newline="")), ())
         return dict.fromkeys(fields)
     except (OSError, UnicodeError, csv.Error):
         return None

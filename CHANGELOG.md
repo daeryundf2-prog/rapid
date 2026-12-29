@@ -3624,6 +3624,8 @@
 - A quoted `CRON_TZ` name counts as the declaration of the time zone.
 - Safari history, downloads and shell history of a macOS copy without `Users` stay when system folders lie beside them, and a partial copy of the system Library names the system as owner.
 - A volume with only its Spotlight folder is listed too, and an FSEvents log without one readable event is reported.
+- A stray quote in one CSV row no longer ends the reading of the file; rows that it joined are reported. A row that lacks only its last cells is read when an address or `AuditData` confirms its columns, and names the missing ones.
+- CSV exports with carriage returns as line ends are found again.
 
 ### Added
 

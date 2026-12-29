@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import io
+import ipaddress
+import re
 import zipfile
 from collections import Counter
 from collections.abc import Generator, Iterable, Mapping
@@ -24,12 +26,14 @@ from .._coverage import (
 from .._json_prefix import CUT_MARK
 from .._mbox import MESSAGE_PARSE_ERRORS, MboxReader
 from .._shared import (
+    CSV_EXTRA_FIELDS_KEY,
     SNAPSHOT_HASH_ALGORITHMS,
     SNAPSHOT_MEMORY_LIMIT,
     hashed_source_or_refusal,
+    normalize_key,
 )
 from .._text_encoding import REPLACED_UTF8
-from .._written_time import DayMonthOrder
+from .._written_time import UNPARSED, DayMonthOrder, read_time
 from ..email.message_parts import INCOMPLETE_MESSAGE
 from .activity import (
     normalize_account,
@@ -40,6 +44,8 @@ from .activity import (
 )
 from .archive import cloud_archive_row_context, normalize_cloud_archive
 from .classification import (
+    CLOUD_AUDIT_ACTOR_KEYS,
+    CLOUD_AUDIT_TIME_KEYS,
     detect_export_type,
     detect_row_export_type,
     extract_google_location_rows,
@@ -578,6 +584,53 @@ class RowFailures:
             )
 
 
+CSV_TIME_COLUMNS = CLOUD_AUDIT_TIME_KEYS | {"eventtime", "eventtimestamp", "date"}
+CSV_ADDRESS_COLUMNS = {"ipaddress", "clientip", "clientipaddress", "sourceipaddress", "calleripaddress"}
+CSV_IDENTITY_COLUMNS = (CLOUD_AUDIT_ACTOR_KEYS | {"username", "caller", "principal"}) - CSV_ADDRESS_COLUMNS
+
+
+def short_row_aligned(row: Mapping[str, object], *, audit: bool) -> bool:
+    """Whether only the end of a short CSV row is missing, as spreadsheet programs leave out empty cells there.
+
+    A cell lost before the end moves the later ones, so a time, address or account must hold what its column says, and
+    the accounts of an audit row must stand before an address or ``AuditData`` that does."""
+    anchor, last_identity = -1, -1
+    for index, (column, value) in enumerate(row.items()):
+        if not isinstance(value, str) or not value.strip():
+            continue
+        key, text = normalize_key(column), value.strip()
+        address = is_address(text)
+        if key in CSV_ADDRESS_COLUMNS or key == "auditdata":
+            if not (address if key != "auditdata" else text.startswith("{")):
+                return False
+            anchor = index
+        elif key in CSV_TIME_COLUMNS:
+            if not read_time(text)[0] and read_time(text)[1] == UNPARSED:
+                return False
+        elif key in CSV_IDENTITY_COLUMNS:
+            if address:
+                return False
+            last_identity = index
+    if all(value is None for column, value in row.items() if column != CSV_EXTRA_FIELDS_KEY):
+        return False
+    return not audit or anchor > last_identity
+
+
+def is_address(text: str) -> bool:
+    """An IPv4 or IPv6 address, with or without the port that Microsoft 365 writes behind it, or the AWS service that
+    CloudTrail names in its place."""
+    if text == "AWS Internal" or text.endswith(".amazonaws.com"):
+        return True
+    host = re.sub(r"^\[([^\]]+)\](?::\d+)?$", r"\1", text)
+    if host.count(":") == 1:
+        host = host.partition(":")[0]
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
 def collect_cloud_tabular_rows(
     path: Path,
     rows: CsvExportRows,
@@ -599,10 +652,11 @@ def collect_cloud_tabular_rows(
     failures = RowFailures()
     order = DayMonthOrder(lambda: (row for row in rows.reread() if None not in row.values()))
     for index, row in enumerate(chain((first,), remaining)):
-        if None in row.values():
+        missing = [key for key, value in row.items() if value is None]
+        if missing and not short_row_aligned(row, audit=detected in AUDIT_TYPES):
             yield failed_source_record(
                 PROVIDER_NAME, path,
-                f"{source_path} CSV의 {index + 1:,}번째 데이터 행은 열이 부족해 값의 위치를 확정할 수 없습니다.",
+                f"{source_path} CSV의 {index + 1:,}번째 데이터 행은 열이 부족하거나 따옴표가 어긋나 값의 위치를 확정할 수 없습니다.",
                 source_index=source_index_base + index, source_hashes=dict(source_hashes), source_encoding=rows.encoding,
                 failed_row_count=1, raw=dict(row), **with_cloud_row_context({}, row_context=row_context, row_index=index),
             )
@@ -610,6 +664,8 @@ def collect_cloud_tabular_rows(
         try:
             details = normalize_scoped_row(detected, row, source_path=source_path, scope=scope, order=order)
             details = with_cloud_row_context(details, row_context=row_context, row_index=index)
+            if missing:
+                details["csv_missing_columns"] = missing
             record = build_record(
                 path,
                 artifact_type=detected,
