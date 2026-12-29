@@ -27,6 +27,7 @@ from .row_records import (
 )
 from .values import (
     browser_int,
+    chromium_time_to_iso,
     chromium_transition_profile,
     webkit_micros_to_iso,
 )
@@ -463,9 +464,10 @@ def chromium_local_state_rows(
             if not isinstance(entry, Mapping):
                 continue
             row_context = BrowserRowContext(provider=provider, user=user, browser=browser, profile=str(profile_dir_name))
-            active = webkit_micros_to_iso(entry.get("active_time")) if isinstance(entry.get("active_time"), (int, str)) else None
-            if active is None and isinstance(entry.get("active_time"), float):
-                active = isoformat_from_timestamp(entry["active_time"])
+            value = entry.get("active_time")
+            if isinstance(value, float) and value.is_integer():
+                value = int(value)
+            active = isoformat_from_timestamp(value) if isinstance(value, float) else chromium_time_to_iso(value)
             records.append(
                 browser_row_record(
                     row_context,

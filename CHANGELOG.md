@@ -3607,6 +3607,7 @@
 - Forwarded Security events retain their provider GUID for logon correlation.
 - Sessions with only privilege or reconnect events no longer imply a logoff.
 - Scheduled tasks read registration and execution fields only from their schema locations.
+- Chromium profile activity uses the timestamp range for Unix seconds and WebKit microseconds.
 
 ### Added
 

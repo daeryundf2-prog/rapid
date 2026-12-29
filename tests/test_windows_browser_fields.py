@@ -1,0 +1,105 @@
+import json
+import sqlite3
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+from rapidtriage.artifacts.windows.browser.chromium_history import (
+    chromium_history_row_reader,
+)
+from rapidtriage.artifacts.windows.browser.chromium_profile import (
+    chromium_local_state_rows,
+)
+from rapidtriage.artifacts.windows.browser.cookies import chromium_cookie_reader
+from rapidtriage.artifacts.windows.browser.firefox import firefox_places_reader
+from tests.test_browser_profile_decoding import CONTEXT
+
+
+def read(reader, sql):
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.row_factory = sqlite3.Row
+        db.executescript(sql)
+        return reader(CONTEXT)(db, Path("synthetic.sqlite"))
+
+
+def places(end=0, dest="", title="Portal", hidden=0):
+    return read(
+        firefox_places_reader,
+        f"""
+        CREATE TABLE moz_places(id,url,title,hidden);
+        INSERT INTO moz_places VALUES(7,'https://a.test','{title}',{hidden});
+        CREATE TABLE moz_historyvisits(id,place_id,visit_date,visit_type);
+        INSERT INTO moz_historyvisits VALUES(1,7,1700000001000000,7);
+        CREATE TABLE moz_anno_attributes(id,name);
+        INSERT INTO moz_anno_attributes VALUES(1,'downloads/metaData'),(2,'downloads/destinationFileURI');
+        CREATE TABLE moz_annos(id,place_id,anno_attribute_id,content);
+        INSERT INTO moz_annos VALUES(1,7,1,'{{"state":0,"endTime":{end}}}');
+        {f"INSERT INTO moz_annos VALUES(2,7,2,'{dest}');" if dest else ""}
+    """,
+    )
+
+
+def history(
+    column="chain_index",
+    chain="(1,0,'https://a.test'),(1,1,'https://b.test'),(2,1,'https://b.test')",
+    path="file",
+    hidden=0,
+):
+    return read(
+        chromium_history_row_reader,
+        f"""
+        CREATE TABLE urls(id,url,hidden);
+        INSERT INTO urls VALUES(1,'https://a.test',{hidden});
+        CREATE TABLE downloads(id,target_path,start_time);
+        INSERT INTO downloads VALUES(1,'a/{path}',13344473600000000),(2,'b/{path}',13344473600000000);
+        CREATE TABLE downloads_url_chains(id,{column},url);
+        INSERT INTO downloads_url_chains VALUES {chain};
+    """,
+    )
+
+
+def cookies(value, host="a.test"):
+    return read(
+        chromium_cookie_reader,
+        f"""
+        CREATE TABLE cookies(name,host_key,is_secure,is_httponly,is_persistent,has_expires);
+        INSERT INTO cookies VALUES('flag','{host}',{value},{value},{value},{value});
+    """,
+    )[0].details
+
+
+class BrowserFieldsTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def account(self, value, **details):
+        (self.root / "Local State").write_text(
+            json.dumps(
+                {
+                    "profile": {
+                        "info_cache": {"Default": {"active_time": value, **details}}
+                    }
+                }
+            )
+        )
+        return chromium_local_state_rows(
+            provider="browser",
+            user="operator",
+            browser="chrome",
+            user_data_root=self.root,
+        )[0].details
+
+    def test_account_time(self):
+        for value in (
+            1700000000,
+            1700000000.0,
+            "1700000000",
+            13344473600000000,
+            "13344473600000000",
+        ):
+            self.assertEqual(
+                self.account(value)["timestamp"], "2023-11-14T22:13:20+00:00"
+            )
