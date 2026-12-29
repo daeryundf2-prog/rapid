@@ -129,21 +129,27 @@ function columnName(filters: FilterState): string {
     .slice(0, 80);
 }
 
+function uniqueName(base: string, saved: SavedCondition[]): string {
+  const taken = new Set(saved.map((entry) => entry.name));
+  let name = base;
+  for (let n = 2; taken.has(name); n++) name = `${base} (${n})`;
+  return name;
+}
+
 function savedList(value: unknown): SavedCondition[] {
   if (!Array.isArray(value)) return [];
   const out: SavedCondition[] = [];
-  const names = new Set<string>();
   for (const entry of value) {
     if (!isRecordValue(entry) || typeof entry.name !== "string") continue;
     const filters = normalizeFilters(entry.filters);
     // WHY: The older profile format stored column conditions with an empty chip label.
-    const name = entry.name || columnName(filters);
-    if (!name || names.has(name)) continue;
-    names.add(name);
+    const base = entry.name || columnName(filters);
+    const scope = typeof entry.columnScope === "string" ? entry.columnScope : undefined;
+    if (!base || out.some((s) => s.columnScope === scope && filtersEqual(s.filters, filters))) continue;
     out.push({
-      name,
+      name: uniqueName(base, out),
       filters,
-      ...(typeof entry.columnScope === "string" ? { columnScope: entry.columnScope } : {}),
+      ...(scope ? { columnScope: scope } : {}),
       savedAt: typeof entry.savedAt === "string" ? entry.savedAt : "",
     });
   }
@@ -183,12 +189,8 @@ export function saveCondition(name: string, filters: FilterState, columnScope?: 
   const rest = savedConditions().filter(
     (s) => s.columnScope !== columnScope || !filtersEqual(s.filters, filters),
   );
-  const taken = new Set(rest.map((s) => s.name));
-  const base = name || columnName(filters);
-  let unique = base;
-  for (let n = 2; taken.has(unique); n++) unique = `${base} (${n})`;
   const entry: SavedCondition = {
-    name: unique,
+    name: uniqueName(name || columnName(filters), rest),
     ...(columnScope ? { columnScope } : {}),
     filters: normalizeFilters(filters),
     savedAt: new Date().toISOString(),

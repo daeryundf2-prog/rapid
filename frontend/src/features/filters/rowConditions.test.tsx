@@ -491,6 +491,32 @@ it("keeps exact record filters when saving and reading a condition set", () => {
   });
 });
 
+it("retains distinct legacy paths and scopes when their short labels collide", () => {
+  const prefix = `C:/${"긴 폴더/".repeat(20)}`;
+  const legacy = (suffix: string, columnScope = "files") => ({
+    name: "",
+    columnScope,
+    filters: { columns: [{ col: "path", op: ":", value: prefix + suffix }] },
+  });
+  localStorage.setItem(
+    "rapidtriage.v2.conditions.saved",
+    JSON.stringify([legacy("수신"), legacy("발신"), legacy("수신"), legacy("수신", "docs")]),
+  );
+  const saved = savedConditions();
+  expect(new Set(saved.map((s) => s.name)).size).toBe(3);
+  saveCondition("추가", f({ path: "/other" }));
+  expect(savedConditions().slice(1)).toEqual(saved);
+});
+
+it("keeps literal commas distinct from list boundaries in saved filters", () => {
+  saveCondition("one", f({ tags: ["서울,부산"] }));
+  saveCondition("two", f({ tags: ["서울", "부산"] }));
+  expect(savedConditions().map((s) => s.filters.tags)).toEqual([["서울", "부산"], ["서울,부산"]]);
+  expect(filtersEqual(f({ fields: { service: ["a,b"] } }), f({ fields: { service: ["a", "b"] } }))).toBe(
+    false,
+  );
+});
+
 it("recovers column-only sets written with an empty legacy name", () => {
   const columns = [{ col: "path", op: ":", value: "logs" }];
   localStorage.setItem(

@@ -3604,6 +3604,7 @@
 - Case intake rejects duplicate folders and never reuses another draft’s evidence citation on conflict.
 - Column filters include both occurrences of a repeated local minute and exclude intervening clock readings.
 - Time ranges label both ends across a change in UTC offset.
+- Saved conditions keep distinct long paths, column scopes and list values that contain commas.
 
 ### Added
 
