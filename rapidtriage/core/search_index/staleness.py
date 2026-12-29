@@ -155,7 +155,7 @@ def stale_reasons(meta: Mapping[str, object], summary: Mapping[str, object], out
     if meta.get("index_version") != INDEX_VERSION or meta.get("flatten_version") != FLATTEN_VERSION:
         reasons.append("예전 형식의 색인이라 긴 문서의 뒷부분 같은 일부 내용이 검색되지 않습니다. 색인을 다시 만드세요")
     if _requires_office_text_rebuild(meta, summary):
-        reasons.append("Office 문서 검색 텍스트 형식이 바뀌었습니다. 색인을 다시 만드세요")
+        reasons.append("문서·메일 검색 텍스트 형식이 바뀌었습니다. 색인을 다시 만드세요")
     missing_bodies = _skipped_count(meta, LEGACY_OFFICE_BODY_SKIP)
     if missing_bodies:
         reasons.append(
