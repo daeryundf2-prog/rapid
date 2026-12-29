@@ -161,9 +161,7 @@ def collector_disclosure(collector: object, coverage: CoverageNotes) -> dict[str
 
 
 def _provider_header(collector: object) -> dict[str, object]:
-    version = getattr(collector, "collection_version", None)
     return {
-        **({"collection_version": version} if version else {}),
         "name": str(collector.name),  # type: ignore[attr-defined]
         "description": str(collector.description),  # type: ignore[attr-defined]
         "target_platform": str(collector.target_platform),  # type: ignore[attr-defined]
