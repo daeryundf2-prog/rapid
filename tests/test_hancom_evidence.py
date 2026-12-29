@@ -45,3 +45,14 @@ class EvidenceTests(unittest.TestCase):
             result = extract_hwpx_text(path)
             self.assertEqual(result.text.splitlines(), ["첫째", "둘째"])
             self.assertIn("중복", result.warnings[0])
+
+    def test_damaged_section_retains_partial_text_or_preview(self):
+        from tests.test_office_binary_text_decoding import SECTION, hwpx
+
+        parts = {"Contents/section1.xml": "<broken>", "Preview/PrvText.txt": "대신"}
+        preview = hwpx(parts)
+        self.assertEqual((preview.text, preview.method), ("대신", "hwpx-prvtext"))
+        parts["Contents/section0.xml"] = SECTION % "<hp:p><hp:t>본문</hp:t></hp:p>"
+        result = hwpx(parts)
+        self.assertEqual(result.text, "본문")
+        self.assertIn("1개(전체 2개)", result.reason)

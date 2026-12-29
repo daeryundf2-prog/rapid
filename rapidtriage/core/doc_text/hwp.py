@@ -225,6 +225,7 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
         for info in sections:
             name = info.filename
             if info.file_size > max_member_bytes:
+                damaged.append(ValueError("section too large"))
                 warnings.append(f"{name}: too large")
                 continue
             try:
@@ -238,6 +239,7 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
             try:
                 root = safe_xml_fromstring(xml_data)
             except (ET.ParseError, ValueError, LookupError) as exc:
+                damaged.append(exc)
                 warnings.append(f"{name}: {type(exc).__name__}")
                 continue
             deleted_paragraphs: set[ET.Element] = set()
@@ -248,7 +250,8 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
                 deletions.extend(removed)
                 if line:
                     texts.append(line)
-        if not sections and "Preview/PrvText.txt" in names:
+        method = "hwpx-section-xml"
+        if not texts and not deletions and (not sections or len(damaged) == len(sections)) and "Preview/PrvText.txt" in names:
             try:
                 preview = read_zip_member(archive, "Preview/PrvText.txt", max_member_bytes)
             except collection_index.ChangedDuringCollectionError:
@@ -257,11 +260,12 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
                 warnings.append(f"Preview/PrvText.txt: {type(exc).__name__}")
                 damaged.append(exc)
             else:
-                texts.append(preview.decode("utf-8", errors="ignore"))
+                method = "hwpx-prvtext"
+                texts.append(preview.decode("utf-8-sig", errors="replace"))
                 warnings.append("본문 대신 Preview/PrvText.txt 사용")
     if damaged and not texts and not deletions:
         raise damaged[0]
-    result = finalize("\n".join([*texts, *deletions]), method="hwpx-section-xml", warnings=warnings)
+    result = finalize("\n".join([*texts, *deletions]), method=method, warnings=warnings)
     notes: list[str] = []
     if damaged:
         notes.append(f"손상되어 읽지 못한 구역 {len(damaged)}개(전체 {len(sections)}개): 그 본문은 검색되지 않음")

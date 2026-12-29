@@ -87,10 +87,10 @@ class DocumentCandidate:
             "text_length": self.text_length,
             "encrypted": self.encrypted,
             "text_reason": self.text_reason,
-            **({"text_warnings": self.text_warnings.copy()} if self.text_warnings else {}),
             "matched": self.matched,
             "matched_keywords": self.matched_keywords.copy(),
             "modified_at_origin": self.modified_at_origin,
+            "text_warnings": self.text_warnings.copy(),
             **(attachments if self.attachments else {}),
             **({"title": self.title, "item_kind": self.item_kind} if self.item_kind else {}),
         }
