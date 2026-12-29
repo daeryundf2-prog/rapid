@@ -4,6 +4,17 @@ Local quality infrastructure that complements the test suite and static
 analysis gates. All commands assume an environment with the `test` extra
 installed (`python -m pip install -e ".[web,test]"`).
 
+## Running both test frameworks
+
+`python scripts/run-tests.py` runs unittest in one process by default.
+Use `python scripts/run-tests.py --jobs 4` to assign whole unittest modules to
+up to four worker processes. Each worker discovers the suite and has its own
+temporary directory, run list and log directories. Module and class fixtures
+stay together. The runner reports failures in discovery order. Output written
+by the tests themselves can interleave. The remaining pytest functions still
+run once, after unittest. A failed worker, failed test or missing function
+makes the command exit with status 1. Use `--list` to check collection only.
+
 ## Test coverage
 
 `coverage` is included in the `test` extra and configured in

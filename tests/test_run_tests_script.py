@@ -48,6 +48,26 @@ class RunTestsScriptTests(unittest.TestCase):
         self.assertIn("skipped 1: needs a licence", out)
         self.assertEqual(code, 0, out)
 
+        worker = """import os, tempfile, unittest
+from pathlib import Path
+class Local(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.calls = 0
+    def test_first(self):
+        type(self).calls += 1
+        root = Path(tempfile.gettempdir())
+        self.assertEqual(root.name, str(os.getpid()))
+        self.assertEqual(Path(os.environ["RAPIDTRIAGE_STATE_PATH"]).parent, root)
+    def test_second(self):
+        self.assertEqual(self.calls, 1)
+"""
+        code, out = self.run_script("--jobs", "2", test_unit=UNITTEST + worker)
+        self.assertEqual(code, 0, out)
+        self.assertIn("Ran 5 tests", out)
+        self.assertIn("skipped 1: needs a drive", out)
+        self.assertEqual(self.run_script("--jobs", "0", test_unit=UNITTEST)[0], 2)
+
     def test_a_test_that_no_runner_knows_fails_the_run(self) -> None:
         for options in ((), ("--list",)):
             code, out = self.run_script(*options, test_plain=PYTEST, helpers="class Lost:\n    def test_lost(self): pass\n")
@@ -82,6 +102,10 @@ class W(unittest.TestCase):
                 self.assertEqual(code, 1, out)
 
     def test_a_failure_of_either_kind_fails_the_run(self) -> None:
+        code, out = self.run_script("--jobs", "2", test_unit=UNITTEST.replace("def test_shared(self): pass", "def test_shared(self): assert 0"))
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: test_shared", out)
+        self.assertIn("skipped 1: needs a drive", out)
         for name, text in (("test_unit", UNITTEST.replace("def test_shared(self): pass", "def test_shared(self): assert 0")),
                            ("test_plain", PYTEST.replace("assert value", "assert value == 1")), ("test_gone", "import no_such_module\n")):
             with self.subTest(name):
