@@ -81,9 +81,11 @@ class ExtractionRecords:
             mark_unlisted_deleted_file(candidate)
         elif (existing := self.existing.find(relative)) is not None:
             apply_existing_file(candidate, existing)
-        elif self.deleted.covers_volume and key not in self.deleted.ambiguous:
-            candidate.is_deleted = False
+        elif self.deleted.covers_volume:
+            candidate.is_deleted = key in self.deleted.ambiguous
             sync_deletion_state(candidate)
+            if candidate.is_deleted:
+                candidate.recovery["mft_ref_candidates"] = list(self.deleted.ambiguous[key])
 
     def deleted_row(self, line: str) -> dict[str, Any]:
         """The log row of a deleted file, with the times and zone an ``fls`` extraction read from the volume itself."""

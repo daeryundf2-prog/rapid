@@ -41,6 +41,8 @@ def deleted_positions(
                 if entry is None:
                     continue
                 record = entry if record is None else record
+            if record is None and (candidates := recovery.get("mft_ref_candidates")):
+                record = candidates[0]  # type: ignore[index]
             record = _entry_number(record)
             if str(row.get("relative_path") or "").startswith(f"{DELETED_SWEEP_DIR}/"):
                 recovered.add(record)

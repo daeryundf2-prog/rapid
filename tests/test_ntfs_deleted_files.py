@@ -19,6 +19,7 @@ from rapidtriage.core.extraction_failures import (
 )
 from rapidtriage.core.extraction_failures.deleted_listing import deleted_log_path
 from rapidtriage.core.files import run_files_scan
+from rapidtriage.core.files.deleted_rows import deleted_positions
 from rapidtriage.core.filetime import unix_ns_to_iso
 from rapidtriage.core.timeline.file_events import iter_file_events
 from tests import ntfs_volume_gen as gen
@@ -141,7 +142,12 @@ class NativeDeletedFileTests(unittest.TestCase):
         found = {r["name"]: r for r in result["inventory"] + result["candidates"] if r["relative_path"].startswith("Users/u/")}
         for name, number in expected.items():
             self.assertEqual(found[name].get("recovery", {}).get("mft_ref"), number)
-            self.assertIs(found[name]["is_deleted"], True if number else None)
+            self.assertIs(found[name]["is_deleted"], True)
+        both = found["identical.txt"]["recovery"]["mft_ref_candidates"]
+        self.assertEqual(len(both), 2)
+        # The copy in the folder is one of the two files recovered from the MFT, not a third deleted file.
+        copies = [r for r in result["inventory"] + result["candidates"] if r["name"].endswith("identical.txt")]
+        self.assertEqual({len(copies), len(deleted_positions({"rows": copies})["rows"])}, {3, 2})
 
     def test_every_file_is_listed_as_deleted_or_existing(self) -> None:
         deleted = {row["relative_path"] for row in self.rows if row["is_deleted"] is True}

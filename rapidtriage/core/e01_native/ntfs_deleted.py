@@ -362,14 +362,13 @@ class DeletedFiles:
             for key, candidates in indexed.items():
                 if key in existing:
                     continue
-                listed = candidates[0]
-                if len(candidates) > 1:
-                    candidates = [item for item in candidates if self._same_copy(item)]
-                if len(candidates) == 1:
-                    yield candidates[0]
+                matching = [item for item in candidates if self._same_copy(item)] if len(candidates) > 1 else candidates
+                if len(matching) == 1:
+                    yield matching[0]
                 else:
                     self.counts["ambiguous-index"] += 1
-                    yield {"output_path": listed["output_path"], "ambiguous_index": True}
+                    records = [item["record"] for item in matching or candidates]
+                    yield {"output_path": candidates[0]["output_path"], "ambiguous_index": True, "records": records}
 
     def _same_copy(self, row: dict[str, object]) -> bool:
         number = row["record"]
