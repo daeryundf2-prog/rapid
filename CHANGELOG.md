@@ -11,6 +11,7 @@
 - Ordinary searches include iOS backup folders without treating the manifest hash or stored file identifier as a content hash.
 - Source searches count equivalent case and Unicode spellings once, including across page boundaries.
 - Workbook headers describe the actual source of file times, including older and mixed runs.
+- Mail previews retain size, digest and export availability for attachments completed before a later body was cut.
 
 ## 0.2.2
 

@@ -21,7 +21,7 @@ from ..viewer_core import viewer_workflow_reportability_decision
 from .attachment_file import SOURCE_READ_ERRORS, file_attachment
 from .messages import (
     TRUNCATED_HASH_BASIS,
-    cut_attachment_index,
+    attachment_cut,
     read_email_messages_with_diagnostics,
 )
 from .report_grade import (
@@ -105,7 +105,7 @@ def build_email_attachment_package(
     size: int | None
     if stored is not None:
         hashes, size = {"sha256": str(stored["sha256"])}, int(str(stored["size"]))
-    elif attachment_index == cut_attachment_index(source):
+    elif attachment_cut(source, part, provenance):
         # WHY: the parse above stops at EMAIL_PREVIEW_MESSAGE_MAX_BYTES; a hash of the cut part matches no copy of the file.
         hashes, size, payload = _whole_attachment(source_path, suffix, message_index, attachment_index)
         facts = _stored_facts(source_path, attachment_index) if size is None else None

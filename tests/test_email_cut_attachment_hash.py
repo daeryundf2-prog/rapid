@@ -40,6 +40,25 @@ def large_mail() -> bytes:
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is not installed")
 class CutAttachmentHashTests(unittest.TestCase):
+    def test_an_attachment_before_a_cut_body_keeps_its_own_size_and_hash(self) -> None:
+        from unittest.mock import patch
+
+        message = EmailMessage(policy=policy.SMTP)
+        message.set_content("note")
+        message.add_attachment(b"abc", maintype="application", subtype="octet-stream", filename="memo.txt")
+        trailing = EmailMessage(policy=policy.SMTP)
+        trailing.set_content("trailing text " * 200)
+        message.attach(trailing)
+        raw = message.as_bytes()
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "rapidtriage.api.app.email.messages.EMAIL_PREVIEW_MESSAGE_MAX_BYTES", raw.index(b"trailing") + 80
+        ):
+            source = Path(tmp) / "tail.eml"
+            source.write_bytes(raw)
+            [row] = build_email_preview(source, ".eml")["email"]["messages"][0]["attachments"]
+            self.assertEqual((row["size"], row["sha256"], row["exportable"]), (3, hashlib.sha256(b"abc").hexdigest(), True))
+            self.assertNotIn("truncated", row)
+
     def test_cut_attachment_is_hashed_whole_and_viewer_row_is_marked(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "big.eml"
