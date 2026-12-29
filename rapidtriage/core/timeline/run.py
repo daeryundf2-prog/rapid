@@ -63,7 +63,7 @@ def run_timeline(
     stats = TimelineStats(now=reference_time, reference_basis="run-start")
     store = EventSpool() if spool is None else spool
     builder = TimelineBuilder(stats, store)
-    file_times: dict[str, str] = {}
+    file_times: dict[str, tuple[str, bool]] = {}
     deleted_files: dict[str, str] = {}
     mft_records = ListedMftRecords()
     file_time_origin = ""

@@ -63,7 +63,7 @@ def extract_file_events(
     input_path: Path,
     *,
     stats: TimelineStats | None = None,
-    file_times: dict[str, str] | None = None,
+    file_times: dict[str, tuple[str, bool]] | None = None,
     deleted_files: dict[str, str] | None = None,
 ) -> list[dict[str, object]]:
     return list(iter_file_events(payload, input_path, stats=stats, file_times=file_times, deleted_files=deleted_files))
@@ -74,7 +74,7 @@ def iter_file_events(
     input_path: Path,
     *,
     stats: TimelineStats | None = None,
-    file_times: dict[str, str] | None = None,
+    file_times: dict[str, tuple[str, bool]] | None = None,
     deleted_files: dict[str, str] | None = None,
     mft_records: ListedMftRecords | None = None,
 ) -> Iterator[dict[str, object]]:
@@ -131,7 +131,7 @@ def iter_file_events(
             # WHY: FAT stores the day of the last access only; midnight here is not a recorded time.
             date_only = is_date_only(raw)
             if file_times is not None and field in {"fs_modified_at", "modified_at"}:
-                file_times[path] = timestamp[:10] if date_only else timestamp
+                file_times[path] = (timestamp, date_only)
             listed.append(timestamp)
             yield {
                 "timestamp": timestamp,
@@ -174,18 +174,17 @@ def _document_deletion(path: str, deleted_files: Mapping[str, str] | None) -> di
     return {} if original is None else {"is_deleted": True, **({"original_path": original} if original else {})}
 
 
-def _document_time(value: str) -> tuple[str, str, dict[str, str]]:
-    """Carry a recorded day through the timeline's midnight sort key."""
-    if is_date_only(value):
-        return f"{value}T00:00:00+00:00", "UTC", {"time_precision": "date"}
-    return value, "UTC" if _has_explicit_offset(value) else UNDECLARED_WALL_CLOCK_TIMEZONE, {}
+def _document_time(recorded: tuple[str, bool]) -> tuple[str, str, dict[str, str]]:
+    """``(time, zone, precision)`` of a document from what ``iter_file_events`` put in ``file_times``: only a wall clock has no offset there."""
+    timestamp, date_only = recorded
+    return timestamp, "UTC" if _has_explicit_offset(timestamp) else UNDECLARED_WALL_CLOCK_TIMEZONE, {"time_precision": "date"} if date_only else {}
 
 
 def extract_document_candidate_events(
     candidates: Sequence[object],
     input_path: Path,
     *,
-    file_times: Mapping[str, str] | None = None,
+    file_times: Mapping[str, tuple[str, bool]] | None = None,
     deleted_files: Mapping[str, str] | None = None,
 ) -> list[dict[str, object]]:
     """Document candidates have no evidence time of their own; only a known
@@ -193,11 +192,11 @@ def extract_document_candidate_events(
     events: list[dict[str, object]] = []
     for candidate in candidates:
         path = str(getattr(candidate, "path", "") or "")
-        timestamp = (file_times or {}).get(path)
-        if not path or not timestamp:
+        recorded = (file_times or {}).get(path)
+        if not path or recorded is None:
             continue
         deleted = _document_deletion(path, deleted_files)
-        timestamp, zone, precision = _document_time(timestamp)
+        timestamp, zone, precision = _document_time(recorded)
         events.append(
             {
                 "timestamp": timestamp,
@@ -224,7 +223,7 @@ def extract_docs_events(
     payload: Mapping[str, object],
     input_path: Path,
     *,
-    file_times: Mapping[str, str] | None = None,
+    file_times: Mapping[str, tuple[str, bool]] | None = None,
     deleted_files: Mapping[str, str] | None = None,
 ) -> list[dict[str, object]]:
     """Keyword hits placed at the document's filesystem modified time (when known)."""
@@ -238,13 +237,13 @@ def extract_docs_events(
         if not isinstance(result, dict):
             continue
         path = str(result.get("path", ""))
-        timestamp = (file_times or {}).get(path)
-        if timestamp is None:
+        recorded = (file_times or {}).get(path)
+        if recorded is None:
             continue
         candidate = candidates_by_path.get(path, {})
         matched_keywords = [str(keyword) for keyword in result.get("matched_keywords", [])]
         kind = str(result.get("kind", candidate.get("kind", "")))
-        timestamp, zone, precision = _document_time(timestamp)
+        timestamp, zone, precision = _document_time(recorded)
         events.append(
             {
                 "timestamp": timestamp,
