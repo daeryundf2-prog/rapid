@@ -280,3 +280,9 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertEqual(row["file_metrics_decoded_count"], 1)
         self.assertEqual(row["referenced_paths"], paths[1:])
         self.assertEqual(row["file_metric_errors"][0]["index"], 0)
+
+    def test_parent_name(self):
+        self.recent.mkdir(parents=True)
+        (self.recent / "a.lnk").write_bytes(shortcut("Docs"))
+        (row,) = self.recent_rows("recent-shortcut")
+        self.assertEqual(row["target_path"], r"C:\Docs\Docs")

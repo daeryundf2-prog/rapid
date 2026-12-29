@@ -3624,6 +3624,7 @@
 - Recycle Bin metadata reports invalid paths and deletion times as partial and preserves raw values.
 - Prefetch header and reference comparisons count UTF-16 units, including supplementary characters.
 - Prefetch reports damaged filename metrics by index and keeps independently readable references.
+- Shell Links append a same-named child when the base ends in a separator.
 
 ### Added
 
