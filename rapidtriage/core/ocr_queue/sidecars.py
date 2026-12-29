@@ -11,7 +11,9 @@ from ...artifacts.media import (
     language_hint_for_text,
     stem_shared_with_sibling,
 )
-from ...artifacts.media.text_sidecars import load_translation_sidecar as media_translation
+from ...artifacts.media.text_sidecars import (
+    load_translation_sidecar as media_translation,
+)
 from ...artifacts.media.text_sidecars import read_sidecar
 from ..submission import compute_hashes
 
@@ -52,8 +54,8 @@ def load_ocr_sidecar_with_metadata(path: Path, *, warnings: list[str] | None = N
     return {}
 
 
-def load_translation_sidecar(path: Path, *, warnings: list[str] | None = None) -> dict[str, object]:
-    record = media_translation(path, warnings=warnings)
+def load_translation_sidecar(path: Path, *, source_language: str = "unknown", warnings: list[str] | None = None) -> dict[str, object]:
+    record = media_translation(path, source_language=source_language, warnings=warnings)
     if not record:
         return {}
     for key in ("path", "size", "sha256"):

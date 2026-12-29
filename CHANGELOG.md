@@ -3634,6 +3634,7 @@
 - Repeated export text uses distinct JSON pointers without assigning the first occurrence to every citation.
 - OCR metadata accepts JSON byte-order marks and isolates invalid metadata to its own candidate.
 - OCR queue and image review decode sidecars consistently, flag unreadable or empty text and try remaining candidates.
+- Translation language hints use the associated OCR and only an explicit English suffix sets the target.
 
 ### Added
 

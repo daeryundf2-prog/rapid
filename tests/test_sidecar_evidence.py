@@ -33,7 +33,9 @@ class EvidenceTests(unittest.TestCase):
         import tempfile
         from pathlib import Path
 
-        from rapidtriage.artifacts.media.image_review import build_ocr_and_classifier_validation
+        from rapidtriage.artifacts.media.image_review import (
+            build_ocr_and_classifier_validation,
+        )
         from rapidtriage.core.ocr_queue.queue import build_ocr_queue_item
 
         with tempfile.TemporaryDirectory() as d:
@@ -49,4 +51,6 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(review["ocr_sidecar"]["language_hint"], "ko")
             for item in (queue, review):
                 self.assertEqual(item["translation_sidecar"]["text"], "Pending")
+                self.assertEqual(item["translation_sidecar"]["source_language"], "ko")
+                self.assertEqual(item["translation_sidecar"]["target_language"], "en")
                 self.assertEqual(len(item["sidecar_warnings"]), 2)

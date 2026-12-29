@@ -163,7 +163,7 @@ def translation_sidecar_candidates(path: Path) -> Iterator[Path]:
     yield path.with_name(f"{path.stem}.en.txt")
 
 
-def load_translation_sidecar(path: Path, *, warnings: list[str] | None = None) -> dict[str, object]:
+def load_translation_sidecar(path: Path, *, source_language: str = "unknown", warnings: list[str] | None = None) -> dict[str, object]:
     """Translation text kept next to ``path``; a stem-only sidecar only while no other image shares the stem."""
     candidates = [path.with_name(f"{path.name}.translation.txt"), path.with_name(f"{path.name}.en.txt")]
     stem_candidates = [path.with_name(f"{path.stem}.translation.txt"), path.with_name(f"{path.stem}.en.txt")]
@@ -185,8 +185,8 @@ def load_translation_sidecar(path: Path, *, warnings: list[str] | None = None) -
             "text": text,
             "text_sha256": hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest(),
             "character_count": len(text),
-            "source_language": "ko" if contains_hangul(path.name) else "unknown",
-            "target_language": "en",
+            "source_language": source_language,
+            "target_language": "en" if candidate.name.endswith(".en.txt") else "unknown",
             "quality_metrics": ocr_quality_metrics(text),
             "truncated": truncated,
         }

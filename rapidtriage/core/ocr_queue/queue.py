@@ -158,7 +158,6 @@ def build_ocr_queue_item(
     previous = previous_by_path.get(str(resolved), {})
     warnings: list[str] = []
     sidecar = load_ocr_sidecar_with_metadata(resolved, warnings=warnings)
-    translation_sidecar = load_translation_sidecar(resolved, warnings=warnings)
     previous_status = str(previous.get("status") or "")
     if sidecar:
         status = "sidecar-imported"
@@ -169,6 +168,7 @@ def build_ocr_queue_item(
     text = str(sidecar.get("text") or "")
     metadata = sidecar.get("metadata") if isinstance(sidecar.get("metadata"), Mapping) else {}
     language_hint = str(metadata.get("language") or sidecar.get("language_hint") or language_hint_for_path_or_text(resolved, text))
+    translation_sidecar = load_translation_sidecar(resolved, source_language=language_hint if sidecar else "unknown", warnings=warnings)
     confidence = optional_float(metadata.get("confidence"))
     quality_metrics = ocr_quality_metrics(text) if text else {}
     recommended_languages = recommended_ocr_languages(language_hint)
