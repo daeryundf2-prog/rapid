@@ -120,7 +120,7 @@ def collect_rows(provider: object, root_path: Path) -> Iterator[object]:
                         row.details = {k: v for k, v in row.details.items() if k not in ("collection_status", "reason_ko")} | {"parser_error": False}
                         yield row
                         continue
-                    if row.details.get("error_type") in {"lnk-invalid-content", "jumplist-not-read", "prefetch-invalid-content"} and (
+                    if row.details.get("error_type") in {"lnk-invalid-content", "prefetch-invalid-content"} and (
                         row.details.get("prefetch_parse_status") != "size-exceeded" and not is_deleted_copy(place)
                     ):
                         row.details.update(collection_status="unreadable-partial", reason_ko=damaged_start_text(place))
