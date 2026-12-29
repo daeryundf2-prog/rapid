@@ -13,6 +13,7 @@
 - Resume carving with equivalent legacy signature selections.
 - Validate uncited legacy appendix sizes by unique file path and SHA-256.
 - Preserve encapsulated message bodies when carving consecutive mail.
+- Keep complete final Zone.Identifier lines at the read limit.
 
 ## 0.2.2
 

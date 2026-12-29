@@ -318,6 +318,14 @@ class GapRecoveryTests(unittest.TestCase):
             self.assertEqual(calls, [["icat", "-o", "0", "case.E01", "64-128-5"]])
             self.assertTrue((stage / "ads" / "64-128-5.bin").is_file())
 
+    def test_last_zone_line_depends_on_actual_truncation(self) -> None:
+        prefix = b"[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl=https://example.org/"
+        last = b"\r\nHostUrl=https://example.org/document.pdf"
+        blob = prefix + b"a" * (65536 - len(prefix) - len(last)) + last
+        self.assertEqual(parse_zone_identifier(blob)["host_url"], "https://example.org/document.pdf")
+        self.assertEqual(parse_zone_identifier(blob, truncated=True)["host_url"], "")
+        self.assertEqual(parse_zone_identifier(blob + b"\n", truncated=True)["host_url"], "https://example.org/document.pdf")
+
     def test_zone_identifier_parser(self) -> None:
         parsed = parse_zone_identifier(ZONE_BLOB)
         self.assertEqual(parsed["zone_id"], "3")
