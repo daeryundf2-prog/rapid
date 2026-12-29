@@ -157,7 +157,7 @@ def _pick_time(row: Mapping[str, object], aliases: Sequence[str]) -> tuple[str, 
     return *_pick(row, aliases), "", ""
 
 
-def _text(value: object, limit: int = 512) -> str:
+def _text(value: object, limit: int | None = 512) -> str:
     if value is None or isinstance(value, (bytes, bytearray)):
         return ""
     return str(value).strip()[:limit]
@@ -453,7 +453,7 @@ class WindowsPhoneLinkProvider:
             content_type = _text(row.get("content_type") or row.get("ct"))
             _tk, text = _pick(row, ("text", "body", "content"))
             if text is not None and (not content_type or content_type.lower().startswith("text/")):
-                bucket["text"].append(_text(text, MAX_TEXT_CHARS))
+                bucket["text"].append(_text(text, None))
             elif not content_type.lower().startswith("application/smil"):
                 _nk, file_name = _pick(row, ("name", "file_name", "filename", "cl", "fn"))
                 if _text(file_name) or (content_type and not content_type.lower().startswith("text/")):
@@ -479,9 +479,12 @@ class WindowsPhoneLinkProvider:
             _id_key, message_id = _pick(row, ID_ALIASES)
             body_key, body = _pick(row, BODY_ALIASES)
             part = parts.get(index)
-            text = _text(body, MAX_TEXT_CHARS)
+            text = _text(body, None)
             if part and part.get("text"):
-                text = " ".join([text, *part["text"]]).strip()[:MAX_TEXT_CHARS]
+                text = " ".join([text, *part["text"]]).strip()
+            truncated = len(text) > MAX_TEXT_CHARS
+            if truncated:
+                run.cap("message-text-cap")
             attachments = list(part.get("files", [])) if part else []
             time_key, time_value, iso, encoding = _pick_time(row, TIME_ALIASES)
             type_key, type_value = _pick(row, TYPE_ALIASES)
@@ -515,7 +518,9 @@ class WindowsPhoneLinkProvider:
                 "direction_ko": direction_ko,
                 "direction_code": code,
                 "direction_source": f"column:{type_key} (Android Telephony.Sms 상수)" if type_key else "",
-                "message_text": text,
+                "message_text": text[:MAX_TEXT_CHARS],
+                "message_text_length": len(text),
+                "message_text_truncated": truncated,
                 "message_text_preview": text[:500],
                 "body_column": body_key,
                 "attachments": attachments,
@@ -528,7 +533,7 @@ class WindowsPhoneLinkProvider:
                 "timestamp_encoding": encoding,
                 "timestamp_raw": _text(time_value, 60),
                 "deleted_state": "live",
-                "coverage_status": "mapped",
+                "coverage_status": "partial" if truncated else "mapped",
                 "raw_fields": _raw_sample(row),
             }
             if not self._add(run, "phone-link-message", path, details):

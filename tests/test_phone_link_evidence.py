@@ -54,3 +54,9 @@ class PhoneEvidenceTests(unittest.TestCase):
         row = self.read("CREATE TABLE mms(id,msg_box);INSERT INTO mms VALUES(1,1);CREATE TABLE part(mid,seq,text,ct);"
                         "INSERT INTO part VALUES(1,2,'second','text/plain'),(1,1,'first','text/plain');")[0]
         self.assertEqual(row["message_text"], "first second")
+
+    def test_length(self):
+        row = self.read(f"CREATE TABLE sms(id,body);INSERT INTO sms VALUES(1,'{'a' * 8000}end');")[0]
+        self.assertTrue(row["message_text_truncated"])
+        self.assertEqual(row["message_text_length"], 8003)
+        self.assertTrue(self.run_data.capped)
