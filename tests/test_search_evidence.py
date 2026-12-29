@@ -106,3 +106,26 @@ class SearchEvidenceTests(unittest.TestCase):
         text = "제출 " + "접수" + "가" * 480 + "반려 재심완료"
         for pattern in (r"접수.{480}반려|재심완료", r"접수.*반려|재심완료"):
             self.assertEqual(GuardedRegex(re.compile(pattern)).search(text), (3, 487))
+
+    def test_known_match_survives_the_time_limit_of_its_row(self):
+        import re
+
+        from rapidtriage.core.search_index.regex_guard import GuardedRegex
+
+        text = "가" * 100 + "승인 취소" + "나" * 400
+        matcher = GuardedRegex(re.compile(r"승인.*취소"), row_seconds=0)
+        self.assertEqual(matcher.search(text), (100, 105))
+        self.assertEqual(matcher.search(text, earliest=False), (100, 105))
+
+    def test_regex_citation_names_the_first_match_of_a_listed_row(self):
+        from tests.test_search_redo import OutputTests
+
+        run = OutputTests()
+        run.setUp()
+        self.addCleanup(run.doCleanups)
+        path = run.run / "long.txt"
+        path.write_text("머리 접수" + "가" * 480 + "반려 " + "나" * 300 + " 재심완료", encoding="utf-8")
+        run.save("docs", candidates=[{"path": str(path), "kind": "txt", "text_status": "ok"}])
+        run.build()
+        row, = run.query("re:/접수.{480}반려|재심완료/")["rows"]
+        self.assertIn("접수", row["snippet"]["text"])

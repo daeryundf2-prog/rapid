@@ -270,13 +270,13 @@ class SearchIndex:
                         if checked % REGEX_CHECK_ROWS == 0:
                             self.budget.check()
                         try:
-                            span = job.matcher.search(str(text or ""))
+                            span = job.matcher.search(str(text or ""), earliest=False)
                         except RowTimeout:
                             prepared.regex_unchecked += 1
                             continue
                         except RowTruncated as exc:
                             try:
-                                span = job.matcher.search_whole(str(text), min(self.budget.deadline, time.monotonic() + LONG_ROW_SECONDS))
+                                span = job.matcher.search_whole(str(text), min(self.budget.deadline, time.monotonic() + LONG_ROW_SECONDS), earliest=False)
                             except RowTimeout:
                                 prepared.regex_long_rows += 1
                                 prepared.regex_row_cap = exc.limit
