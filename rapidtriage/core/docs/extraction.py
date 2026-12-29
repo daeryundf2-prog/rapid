@@ -7,6 +7,7 @@ import mimetypes
 import struct
 import zipfile
 import zlib
+from contextlib import suppress
 from dataclasses import replace
 from email.message import EmailMessage
 from pathlib import Path
@@ -36,7 +37,12 @@ from ..doc_text import (
 )
 from ..doc_text import finalize as finalize_document_text
 from ..doc_text.pdf_text import PDF_HEADER_MISSING
-from ..mail_decoding import is_enclosed_message, iter_attachment_parts, part_bytes
+from ..mail_decoding import (
+    enclosed_mail_bytes,
+    is_enclosed_message,
+    iter_attachment_parts,
+    part_bytes,
+)
 from ..memory_file import MemoryFile
 from ..no_content import (
     APPLEDOUBLE_MAGIC,
@@ -307,6 +313,8 @@ def _extract_attachment(
         if depth >= MAX_ATTACHED_MAIL_DEPTH:
             return DocumentText("", status="unsupported", reason="첨부 메일 중첩 한도 초과"), "eml", 0, []
         data = part.get_payload(0).as_bytes()
+        with suppress(ValueError):
+            data = enclosed_mail_bytes(part, data)
         return _extract_file_bytes(mail, name or "message.eml", ".eml", data, max_input_bytes=max_input_bytes, depth=depth)
     if part.is_multipart():
         return DocumentText("", status="no-text", reason="다중 부분 첨부"), kind, 0, []

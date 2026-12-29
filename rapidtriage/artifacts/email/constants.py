@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 PROVIDER_NAME = "email-artifacts"
-PARSER_VERSION = "email-artifacts-v10"
+PARSER_VERSION = "email-artifacts-v11"
 FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
 EMAIL_SUFFIXES = {".eml", ".emlx", ".mbox", ".msg", ".oft", ".pst", ".ost"}
 MAX_MBOX_MESSAGES = 200_000

@@ -59,7 +59,7 @@ from ...core.models import ArtifactRecord
 
 ADB_MAGIC = b"ANDROID BACKUP\n"
 PARSER = "android-adb-backup"
-PARSER_VERSION = "android-adb-backup-v3"
+PARSER_VERSION = "android-adb-backup-v4"
 MAX_HEADER_BYTES = 4096
 MAX_MEMBERS = 50_000
 MAX_TOTAL_BYTES = 8 * 1024 * 1024 * 1024
@@ -719,6 +719,13 @@ def collect_adb_backup(
                             # WHY: AOSP PerformAdbBackupTask.finalizeBackup ends the tar with two 512-byte zero blocks.
                             if not isinstance(end, tarfile.EOFHeaderError):
                                 status, error = "partial", f"tar-end-marker-missing: {end}"[:300]
+                            elif archive.fileobj.read(tarfile.BLOCKSIZE) != bytes(tarfile.BLOCKSIZE):
+                                status, error = "partial", "tar-second-end-block-missing"
+                            elif stream.decoder is not None:
+                                while not stream.decoder.eof and stream.read(INFLATE_STEP):
+                                    pass
+                                if not stream.decoder.eof:
+                                    status, error = "partial", "compressed-stream-end-missing"
                 except (tarfile.TarError, zlib.error, EOFError, OSError, ValueError, OverflowError) as exc:
                     status, error = "partial", f"{type(exc).__name__}: {exc}"[:300]
     except (AdbBackupError, OSError) as exc:

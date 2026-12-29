@@ -7,8 +7,8 @@ import subprocess
 from collections.abc import Callable
 
 PARSER_VERSION = "email-pst-normalizer-v4"
-NATIVE_PARSER_VERSION = "email-pst-native-v7"
-MSG_PARSER_VERSION = "email-msg-native-v4"
+NATIVE_PARSER_VERSION = "email-pst-native-v8"
+MSG_PARSER_VERSION = "email-msg-native-v5"
 ICS_PARSER_VERSION = "ics-vevent-v2"
 PROVIDER_NAME = "email-artifacts"
 ICS_MAX_BYTES = 32 * 1024 * 1024

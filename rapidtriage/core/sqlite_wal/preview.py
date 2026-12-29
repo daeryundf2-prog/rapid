@@ -140,13 +140,55 @@ def build_sqlite_wal_preview(
     return payload
 
 
+def _checkpointed_schema(database: Path, wal: Path, header: dict) -> str:
+    """What the database's schema says of the frames before the first page 1 of ``wal``.
+
+    ``""``: no page 1 of this WAL is in the database, so its schema is the older one. ``"same"``: one is, and it was
+    written because the database grew. ``"unknown"``: one is, and it can be the first page 1 of another schema.
+
+    WHY: file format: a new schema has a new cookie on page 1, and page 1 also holds the size of the database and its
+    freelist. The page before the first page 1 of the WAL is gone, so only that page's reason to be there tells.
+    """
+    page_size = header["page_size"]
+    salts = b"".join(header[key].to_bytes(4, "big") for key in ("salt1", "salt2"))
+    first = b""
+    grew = False
+    committed_size = 0
+    checkpointed = False
+    with database.open("rb") as main, wal.open("rb") as source:
+        stored = main.read(page_size)
+        source.seek(SQLITE_WAL_HEADER_SIZE)
+        while len(head := source.read(SQLITE_WAL_FRAME_HEADER_SIZE)) == SQLITE_WAL_FRAME_HEADER_SIZE and head[8:16] == salts:
+            if int.from_bytes(head[:4], "big") != 1:
+                source.seek(page_size, 1)
+            else:
+                page = source.read(page_size)
+                if not first:
+                    first = page
+                    grew = not any(page[32:40]) and int.from_bytes(page[28:32], "big") > committed_size
+                if page == stored:
+                    checkpointed = True
+                    break
+            if not first:
+                committed_size = int.from_bytes(head[4:8], "big") or committed_size
+    if not checkpointed:
+        return ""
+    return "same" if grew and stored[40:44] == first[40:44] else "unknown"
+
+
 def annotate_transactions(database: Path, wal: Path, info: dict, schema: dict) -> dict:
     """Apply each committed schema to its entire transaction, including frames before page one."""
     frames = info.get("frames", [])
-    if not any(frame["page_number"] == 1 for frame in frames):
-        annotate_wal_records_with_schema(info, schema)
+    if not frames:
         return schema
     page_size = info["header"]["page_size"]
+    basis = _checkpointed_schema(database, wal, info["header"]) if frames[0]["page_number"] != 1 else ""
+    checkpointed = basis == "unknown"
+    if basis:
+        info["earlier_frames_schema"] = basis
+    if not any(frame["page_number"] == 1 for frame in frames) and not checkpointed:
+        annotate_wal_records_with_schema(info, schema)
+        return schema
     pending = []
     applied = 0
     with tempfile.TemporaryDirectory() as directory:
@@ -176,16 +218,21 @@ def annotate_transactions(database: Path, wal: Path, info: dict, schema: dict) -
                                 target.truncate(row["commit_db_size_pages"] * page_size)
                     applied = frame["frame_index"]
                     schema = sqlite_schema_profile(snapshot)
+                    checkpointed = False
                     schema["database_path"] = str(database)
                 except OSError as exc:
                     applied = 0
                     schema = {"status": "snapshot-unavailable", "error": str(exc)}
-            annotate_wal_records_with_schema({"frames": pending}, schema)
+            if checkpointed:
+                for row in pending:
+                    row["page_profile"]["schema_mapping"] = {"status": "historical-schema-unknown"}
+            else:
+                annotate_wal_records_with_schema({"frames": pending}, schema)
             pending = []
         if any(row["page_number"] == 1 for row in pending):
             for row in pending:
                 row["page_profile"]["schema_mapping"] = {"status": "unconfirmed-transaction"}
-        else:
+        elif not checkpointed:
             annotate_wal_records_with_schema({"frames": pending}, schema)
     return schema
 

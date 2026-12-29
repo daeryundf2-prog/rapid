@@ -3636,6 +3636,59 @@
 - A deleted file or a loaded file with a lone surrogate in its name keeps its path, with U+FFFD for the unit, and a Prefetch header that ends inside a surrogate pair still finds its program.
 - SRUM rows without a value keep their row type, a repeated SRUM identity in another letter case is no conflict, and a blank user name gives way to the SID.
 - A cookie database without `has_expires` tells session cookies by their expiry, a repeated first download address stays the origin, and KakaoTalk key lookup reads `.REG` exports too.
+- Phone messages and contacts follow declared keys and retain ambiguous references separately.
+- Read partitioned chat logs and exclude auxiliary tables without message identity.
+- Separate incoming senders from recipients and conversation titles.
+- Withhold historical WAL mappings before a checkpointed schema can be verified.
+- Keep null primary keys when SQLite stores the key in a separate index.
+- Distinguish declared columns from hidden row numbers and require independent content in WAL comparisons.
+- Read the first trusted CSV field consistently with or without a UTF-8 BOM.
+- Validate compressed mailbox lengths against envelope boundaries during the sequential digest pass.
+- Keep author and submitting agent addresses separate when reading stored mail.
+- Preserve impossible numeric mail zones as written and leave the wall clock unzoned.
+- Decode transferred message attachments for summaries while hashing the stored bytes.
+- Use populated mobile fields for classification while retaining zero, false and partial messages.
+- Preserve duplicate mobile CSV cells under distinct column positions before normalization.
+- Carry export context into nested records and flatten formatted message text once.
+- Group and cite message authors by service and sender ID when available.
+- Prefer explicit call and contact filenames over conflicting parent folders.
+- Identify message services from declared application and source metadata before participant addresses.
+- Prefer the original photo path to its thumbnail in message exports.
+- Count a known SMS counterpart once without inferring a sender or recipient.
+- Compare equivalent date and timestamp columns before accepting a less precise mobile time.
+- Read chat rows by an unshadowed SQLite row number or order by primary key when unavailable.
+- Preserve zero as chat text and include it in the body digest.
+- Report the full attachment count and omissions in chat previews.
+- Require call event columns outside known history tables.
+- Assemble multimedia message parts in stable sequence order.
+- Measure complete message text before applying the preview cap and report truncation.
+- Count all device tables and prioritize supported tables when the inspection cap is reached.
+- Keep named files and contact cards separate from the multimedia message body.
+- Map backup manifest columns by ASCII case-insensitive name.
+- Require both tar end blocks and a complete compressed stream before marking a backup complete.
+- Compare stored mailbox addresses before attributing a separate submitting agent.
+- Parse stored mailbox syntax before quoting display names.
+- Keep quoted angle brackets inside HTML attributes when extracting stored mail text.
+- Consume escaped RTF fallback characters without dropping subsequent text.
+- Report mail preview truncation only when normalized text exceeds the limit.
+- Phone Link text messages with pictures keep the words typed on a slide whose part has a file name (`text_0.txt`); the
+  text of attached files and contact cards is listed under `attachment_texts`.
+- Phone Link parts, numbers and mail addresses follow the id column that both tables share; contacts stored twice both
+  keep their numbers, and a sent group message keeps every recipient of its conversation.
+- KakaoTalk PC databases whose messages are only in a renamed or backup table are read again; room lists and notices
+  add no second copy of a message.
+- A repeated column of a phone export takes its last filled cell, and every cell stays under its column number.
+- A quoted message, company or phone line inside an exported record is no record of its own; a wrapped record in a list or a
+  JSONL file is read.
+- Calls with an empty duration stay calls, and the chat app is again read from any column that is no text, name or file.
+- A phone export with a day in `Date` and the exact time in `Sent` keeps the exact time.
+- Telegram accounts show their display names and the phone number of the contact with the same account id.
+- SQLite write-ahead log rows from before a checkpoint keep their table when the log only shows the database growing.
+- Outlook mail without a stored internet address keeps the Exchange address of its author.
+- Attribute values with `>` are left out of the text of EML files and of the search text too, and a lone quote inside a tag no
+  longer hides the text behind it.
+- Mails attached in Base64 or quoted-printable form are searchable and list their attachments in the mail view; those that
+  only name the encoding are read as stored.
 
 ### Added
 

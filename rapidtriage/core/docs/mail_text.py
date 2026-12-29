@@ -12,6 +12,7 @@ from pathlib import Path
 from ...artifacts._mbox import MboxReader
 from .. import collection_index
 from ..doc_text import decode_text_bytes, read_document_bytes
+from ..html_tags import TAG_REST
 from ..mail_decoding import (
     is_enclosed_message,
     parse_mail,
@@ -178,13 +179,16 @@ _INLINE_TAG = re.compile(
 )
 
 
+# WHY: the HTML specification (13.2.5.6, tag open state) starts a tag only at a letter, "/", "!" or "?"; any other "<" is text.
+_TAG = re.compile(r"<(?=[A-Za-z/!?])" + TAG_REST)
+
+
 def _strip_markup(text: str, *, html_inline: bool = False) -> str:
     text = _without_elements(text, *_SCRIPT)
     text = _without_elements(text, *_STYLE)
-    # WHY: the HTML specification (13.2.5.6, tag open state) starts a tag only at a letter, "/", "!" or "?"; any other "<" is text.
     last = text.rfind(">") + 1
     def separator(tag: re.Match[str]) -> str:
         return "" if html_inline and _INLINE_TAG.match(tag.group()) else " "
 
-    text = re.sub(r"<(?=[A-Za-z/!?])[^>]+>", separator, text[:last]) + text[last:]
+    text = _TAG.sub(separator, text[:last]) + text[last:]
     return re.sub(r"\s+", " ", html.unescape(text)).strip()

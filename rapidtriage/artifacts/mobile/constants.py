@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-PARSER_VERSION = "mobile-export-v13"
+PARSER_VERSION = "mobile-export-v14"
 
 
 FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
@@ -436,6 +436,7 @@ MEDIA_REFERENCE_KEYS = (
     "media",
     "mediafilename",
     "mediaurl",
+    "photo",
     "thumbnail",
 )
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import plistlib
 import re
+from array import array
 from collections.abc import Iterable, Mapping
 from datetime import datetime
 from pathlib import Path
@@ -222,11 +223,11 @@ def collect_msg(path: Path) -> Iterable[ArtifactRecord]:
 
 
 def mbox_rows(
-    path: Path, source_hashes: dict[str, str], handle: BinaryIO, *, extra_details: Mapping[str, object] | None = None
+    path: Path, source_hashes: dict[str, str], handle: BinaryIO, *, extra_details: Mapping[str, object] | None = None, ends: array | None = None
 ) -> Iterable[ArtifactRecord]:
     """The rows of every message of an mbox stream, then the row of the mailbox itself."""
     extra_details = dict(extra_details or {})
-    reader = MboxReader(handle, message_limit=MAX_MBOX_MESSAGES)
+    reader = MboxReader(handle, message_limit=MAX_MBOX_MESSAGES, ends=ends)
     last: ArtifactRecord | None = None
     whole_headers = True
     for index, message in enumerate(reader):

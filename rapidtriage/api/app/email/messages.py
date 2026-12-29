@@ -177,7 +177,7 @@ def summarize_email_message(source: EmailSource, index: int, *, source_path: Pat
     ):
         cut = attachment_index == cut_index
         enclosed = enclosed_files(
-            part_attachment(part.get_filename() or "", part.get_content_type(), payload),
+            part_attachment(part, payload),
             attachment_index,
             message_limit=EMAIL_PREVIEW_MESSAGE_MAX_BYTES,
         )

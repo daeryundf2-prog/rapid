@@ -590,7 +590,8 @@ class AdbBackupTests(_Temp):
         payload = tar_bytes([("apps/com.example.a/f/1", b"hello"), ("apps/com.example.b/f/2", b"hello")])
         for name, data, status, count in (
             ("whole", payload, "completed", 2),
-            ("one zero block", payload[: 2048 + 512], "completed", 2),
+            ("one zero block", payload[: 2048 + 512], "partial", 2),
+            ("one zero block before another member", payload[:1024] + bytes(512) + payload[1024:], "partial", 1),
             ("member border", payload[:1024], "partial", 1),
             ("inside a header", payload[: 1024 + 100], "partial", 1),
             ("damaged header", payload[:1024] + b"\xff" * 512 + payload[1536:], "partial", 1),
@@ -601,6 +602,8 @@ class AdbBackupTests(_Temp):
                     self.assertEqual((summary.details["status"], summary.details["coverage_status"], len(members)),
                                      (status, "parsed" if status == "completed" else status, count))
                     self.assertEqual(bool(summary.details["status_reason"]), status == "partial")
+                    if name.startswith("one zero block"):
+                        self.assertEqual(summary.details["status_reason"], "tar-second-end-block-missing")
 
 
 if __name__ == "__main__":

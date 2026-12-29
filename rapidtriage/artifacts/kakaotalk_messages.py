@@ -63,11 +63,12 @@ from ..core.kakaotalk import (
     scan_pk_candidates_from_file,
 )
 from ..core.models import ArtifactRecord
+from ..core.source_reader.sqlite_tables import sqlite_table_rowid_name
 from ..core.submission import compute_hashes
 from ._shared import JSON_READ_ERRORS, read_numbers
 from ._walk import iter_evidence_paths
 
-PARSER_VERSION = "kakaotalk-windows-messages-v4"
+PARSER_VERSION = "kakaotalk-windows-messages-v5"
 PROVIDER_NAME = "kakaotalk-windows-correlation"
 SQLITE_HEADER = b"SQLite format 3\x00"
 PAGE_SIZE = 4096
@@ -124,6 +125,7 @@ REASON_TEXTS = {
     "row-budget": "메시지 행 상한 도달",
 }
 TABLE_HINTS = ("chatlogs", "chat_logs", "chatlog", "messages", "message")
+REPEATING_TABLE = re.compile(r"bak|backup|copy|draft|search|fts|room|notice")
 COLUMN_HINTS: dict[str, tuple[str, ...]] = {
     "id": ("logid", "log_id", "msgid", "msg_id", "id", "_id"),
     "chat": ("chatid", "chat_id", "roomid", "room_id"),
@@ -456,15 +458,33 @@ def pick_column(columns: Sequence[str], role: str) -> str:
 
 
 def message_tables(connection: sqlite3.Connection):
+    """``(table, columns, certain)`` of each table that can hold chat text, the chat logs first; no columns when they are unreadable.
+
+    ``certain`` is false for a table that neither has the name of a chat log or of one of its parts nor names message,
+    chat and author, and for a copy, draft, room or notice table: it repeats text of the chat log when there is one.
+    """
     tables = [str(row[0]) for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
     ranked = sorted(
         tables,
         key=lambda name: next((index for index, hint in enumerate(TABLE_HINTS) if hint == name.lower()), len(TABLE_HINTS)),
     )
+    others = []
     for table in ranked:
-        columns = [str(row[1]) for row in connection.execute(f"PRAGMA table_info({quote(table)})")]
-        if pick_column(columns, "text") and (pick_column(columns, "time") or pick_column(columns, "author")):
-            yield table, columns
+        try:
+            columns = [str(row[1]) for row in connection.execute(f"PRAGMA table_info({quote(table)})")]
+        except sqlite3.DatabaseError:
+            yield table, [], True
+            continue
+        if not pick_column(columns, "text") or not (pick_column(columns, "time") or pick_column(columns, "author")):
+            continue
+        name = table.lower()
+        known = any(re.fullmatch(rf"{hint}(?:[_-]?\d+)*", name) for hint in TABLE_HINTS)
+        identified = all(pick_column(columns, role) for role in ("id", "chat", "author", "time"))
+        if known or (identified and not REPEATING_TABLE.search(name)):
+            yield table, columns, True
+        else:
+            others.append((table, columns, False))
+    yield from others
 
 
 def quote(identifier: str) -> str:
@@ -501,23 +521,40 @@ def read_chat_messages(sqlite_path: Path, *, remaining_rows: int) -> tuple[list[
     connection = sqlite3.connect(f"{sqlite_path.resolve().as_uri()}?mode=ro&immutable=1", uri=True)
     try:
         messages: list[dict[str, object]] = []
-        for table, columns in message_tables(connection):
-            if messages and table.lower() not in TABLE_HINTS:
-                break  # WHY: Other tables repeat chat text and timestamps for notices, drafts and search.
-            mapping = {role: pick_column(columns, role) for role in COLUMN_HINTS}
-            selected = ["rowid", *dict.fromkeys(column for column in mapping.values() if column)]
-            order = mapping["time"] or "rowid"
-            fields = ", ".join(quote(c) for c in selected)
-            sql = f"SELECT {fields} FROM {quote(table)} ORDER BY {quote(order)}, rowid LIMIT ?"
-            for values in connection.execute(sql, (max(remaining_rows - len(messages), 0) + 1,)):
-                if len(messages) >= remaining_rows:
-                    return messages, True
-                record = dict(zip(selected, values))
-                fields_by_role = {role: record.get(column) for role, column in mapping.items() if column}
-                if mapping["deleted"].lower() in {"deletedat", "deleted_at"} and epoch_to_iso(fields_by_role.get("deleted")):
-                    fields_by_role["deleted"] = True
-                messages.append({"table": table, **fields_by_role, "rowid": record["rowid"]})
-        return messages, False
+        damage: sqlite3.DatabaseError | None = None
+        unread = False
+        for table, columns, certain in message_tables(connection):
+            if messages and not certain:
+                break
+            if not columns:
+                unread = True
+                continue
+            try:
+                mapping = {role: pick_column(columns, role) for role in COLUMN_HINTS}
+                selected = list(dict.fromkeys(column for column in mapping.values() if column))
+                rowid = sqlite_table_rowid_name(connection, table)
+                order = [mapping["time"]] if mapping["time"] else []
+                if rowid:
+                    order.append(rowid)
+                else:
+                    info = connection.execute(f"PRAGMA table_info({quote(table)})")
+                    order.extend(name for _, name in sorted((col[5], col[1]) for col in info if col[5]))
+                fields = ", ".join(quote(c) for c in selected)
+                ordering = " ORDER BY " + ", ".join(quote(c) for c in order) if order else ""
+                sql = f"SELECT {rowid or 'NULL'}, {fields} FROM {quote(table)}{ordering} LIMIT ?"
+                for values in connection.execute(sql, (max(remaining_rows - len(messages), 0) + 1,)):
+                    if len(messages) >= remaining_rows:
+                        return messages, True
+                    record = dict(zip(selected, values[1:], strict=True))
+                    fields_by_role = {role: record.get(column) for role, column in mapping.items() if column}
+                    if mapping["deleted"].lower() in {"deletedat", "deleted_at"} and epoch_to_iso(fields_by_role.get("deleted")):
+                        fields_by_role["deleted"] = True
+                    messages.append({"table": table, **fields_by_role, "rowid": values[0]})
+            except sqlite3.DatabaseError as exc:
+                damage = exc
+        if damage is not None and not messages:
+            raise damage
+        return messages, unread or damage is not None
     finally:
         connection.close()
 
@@ -546,7 +583,7 @@ def message_attachments(raw: object, message_type: int) -> list[dict[str, object
                     "basenames": kakao_attachment_basenames(item)[:10],
                 }
             )
-    return out[:50]
+    return out
 
 
 def deleted_state(message: Mapping[str, object], message_type: int | None) -> str:
@@ -714,7 +751,7 @@ def message_details(
     numbers, unread = read_numbers(message_type=message.get("type"))
     message_type = numbers["message_type"]
     text_raw = message.get("text")
-    text = text_raw.decode("utf-8", errors="replace") if isinstance(text_raw, bytes) else str(text_raw or "")
+    text = text_raw.decode("utf-8", errors="replace") if isinstance(text_raw, bytes) else str(text_raw if text_raw is not None else "")
     author = str(message.get("author") if message.get("author") is not None else "")
     chat_match = CHATLOG_PATTERN.match(result.path.name)
     stored_id = message.get("chat")
@@ -722,7 +759,9 @@ def message_details(
     inferred = not chat_id and chat_match is not None
     if not chat_id and chat_match:
         chat_id = chat_match.group("chat_id")
-    attachments = message_attachments(message.get("attachment"), message_type or 0)
+    items = message_attachments(message.get("attachment"), message_type or 0)
+    attachments = items[:50]
+    message_id = message.get("id") if message.get("id") is not None else message.get("rowid")
     direction = ""
     if user_hash and author:
         direction = "발신" if sha256_text(author) == user_hash else "수신"
@@ -734,7 +773,7 @@ def message_details(
         "direction": direction,
         "timestamp": epoch_to_iso(message.get("time")),
         "timestamp_raw": str(message["time"]) if message.get("time") is not None else "",
-        "message_id": str(message.get("id") if message.get("id") is not None else message.get("rowid")),
+        "message_id": str(message_id) if message_id is not None else "",
         "message_type": message_type,
         "message_text": text[:MESSAGE_TEXT_LIMIT],
         "message_text_preview": " ".join(text.split())[:PREVIEW_LIMIT],
@@ -742,6 +781,8 @@ def message_details(
         "message_text_sha256": sha256_text(text) if text else "",
         "attachment_name": ", ".join(str(item.get("name") or "") for item in attachments if item.get("name"))[:500],
         "attachments": attachments,
+        "attachment_total": len(items),
+        "attachments_truncated": len(attachments) < len(items),
         "deleted_state": deleted_state(message, message_type),
         "source_table": str(message.get("table") or ""),
         "source_rowid": message.get("rowid"),

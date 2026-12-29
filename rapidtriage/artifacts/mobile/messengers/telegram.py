@@ -30,7 +30,7 @@ def telegram_message_review_profile(
         return {}
     account_id = optional_text(first_value(row, ("accountid", "userid", "user_id", "ownerid", "profileid")))
     dialog_id = optional_text(first_value(row, ("dialogid", "chatid", "conversationid", "peerid", "channelid", "threadid")))
-    author = optional_text(first_value(row, ("author", "sender", "from", "username")))
+    author = optional_text(first_value(row, ("fromid", "author", "sender", "from", "username")))
     attachment_name = optional_text(first_value(row, ("attachment", "attachmentname", "filename", "mediafilename")))
     edit_state = optional_text(first_value(row, ("edited", "editedat", "updated", "editdate")))
     secret_state = optional_text(first_value(row, ("secretchat", "issecret", "ttl", "selfdestruct", "ephemeral")))

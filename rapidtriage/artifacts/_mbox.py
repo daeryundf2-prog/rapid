@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import re
 import zipfile
-from collections.abc import Iterator
+from array import array
+from bisect import bisect_left
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import BinaryIO
 
@@ -28,10 +30,38 @@ def mbox_separator(line: bytes) -> bool:
     )
 
 
+def mbox_body_ends(stream: BinaryIO, consume: Callable[[bytes], object]) -> array:
+    """Offsets accepted by the length check, recorded during a forward pass over a compressed member."""
+    ends = array("Q")
+    offset = 0
+    tail = b""
+    while True:
+        line = stream.readline(_LINE_READ_BYTES)
+        if not line or (line.startswith(b"From ") and (not offset or tail.endswith(b"\n")) and mbox_separator(line)):
+            candidates = [offset]
+            cursor = len(tail)
+            for _ in range(3):
+                if not cursor or tail[cursor - 1] != 10:
+                    break
+                cursor -= 1
+                candidates.append(offset - len(tail) + cursor)
+                if cursor and tail[cursor - 1] == 13:
+                    cursor -= 1
+                    candidates.append(offset - len(tail) + cursor)
+            ends.extend(reversed(candidates))
+        if not line:
+            break
+        consume(line)
+        tail = line[-6:] if len(line) > 5 else (tail + line)[-6:]
+        offset += len(line)
+    return ends
+
+
 class MboxBoundaries:
     """Recognize mboxcl lengths only when the byte count ends at a message boundary."""
 
-    def __init__(self, stream: BinaryIO, *, read_limit: int | None = None) -> None:
+    def __init__(self, stream: BinaryIO, *, read_limit: int | None = None, ends: array | None = None) -> None:
+        self.ends = ends
         self.stream = stream
         self.read_limit = read_limit
         self.body_end = 0
@@ -59,7 +89,17 @@ class MboxBoundaries:
     def _valid_boundary(self, end: int) -> bool:
         stream = self.stream
         # WHY: a ZIP member seeks back by inflating it again from its start, once per message.
-        if isinstance(stream, zipfile.ZipExtFile) or not stream.seekable() or (self.read_limit is not None and end > self.read_limit):
+        if self.read_limit is not None and end > self.read_limit:
+            return False
+        if self.ends is None and isinstance(getattr(stream, "raw", stream), zipfile.ZipExtFile) and stream.seekable():
+            position = stream.tell()
+            stream.seek(0)
+            self.ends = mbox_body_ends(stream, lambda _: None)
+            stream.seek(position)
+        if self.ends is not None:
+            index = bisect_left(self.ends, end)
+            return index < len(self.ends) and self.ends[index] == end
+        if not stream.seekable():
             return False
         position = stream.tell()
         try:
@@ -97,9 +137,11 @@ class MboxReader:
     """
 
     def __init__(
-        self, handle: BinaryIO, *, message_limit: int | None, skip: int = 0, max_bytes: int | None = None
+        self, handle: BinaryIO, *, message_limit: int | None, skip: int = 0, max_bytes: int | None = None,
+        ends: array | None = None,
     ) -> None:
         self._handle = handle
+        self._ends = ends
         self._limit = message_limit
         self._skip = skip
         self._max_bytes = MBOX_MESSAGE_MAX_BYTES if max_bytes is None else max_bytes
@@ -109,7 +151,7 @@ class MboxReader:
     def __iter__(self) -> Iterator[MboxMessage]:
         kept = bytearray()
         size = start = offset = 0
-        boundaries = MboxBoundaries(self._handle)
+        boundaries = MboxBoundaries(self._handle, ends=self._ends)
         line_start = True
         for line in iter(lambda: self._handle.readline(_LINE_READ_BYTES), b""):
             if line_start and boundaries.separator(line, offset):

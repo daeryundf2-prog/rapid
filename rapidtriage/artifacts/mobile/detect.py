@@ -26,6 +26,7 @@ from .constants import (
     MESSAGE_TEXT_KEYS,
     MOBILE_REPORT_GRADE_BLOCKERS,
     SCREEN_TIME_KEYS,
+    TIMESTAMP_KEYS,
     VENDOR_HINTS,
 )
 from .helpers import is_whatsapp_jid, mobile_artifact_goal
@@ -69,16 +70,21 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     # WHY: format: a JSON log names every field of its schema on every line; a null party, conversation or URL is no evidence
     # of a message or page. In a CSV row None is a cell that a short line lacks.
     filled = keys if path.suffix.lower() == ".csv" else {key for key, value in row.items() if value is not None}
-    chat_context = filled.intersection(CHAT_KEYS) or _hint_has(words, ("sms", "message", "chat", "conversation", "imessage", "whatsapp"))
+    # WHY: format: a table export writes an empty cell for what a record does not have, so an empty URL is no visit.
+    stated = {key for key, value in row.items() if value is not None and (not isinstance(value, str) or value.strip())}
+    parties = filled if stated.intersection(MESSAGE_KEYS) else stated
+    chat_context = parties.intersection(CHAT_KEYS) or _hint_has(words, ("sms", "message", "chat", "conversation", "imessage", "whatsapp"))
     if chat_context and (
         (row.get("type") == "service" and row.get("action") and row.get("id") not in (None, ""))
         or (any(row.get(key) for key in MEDIA_REFERENCE_KEYS) and filled.intersection({"sender", "from", "fromphone", "author"}))
     ):
         return "mobile-message"
     if keys.intersection(MESSAGE_KEYS) and (
-        filled.intersection({"sender", "from", "fromphone", "recipient", "to", "tophone", "direction"})
+        parties.intersection({"sender", "from", "fromphone", "recipient", "to", "tophone", "direction"})
         or chat_context
         or detect_chat_service(row, path)
+        # WHY: evidence: the path of a chat app's file marks a chat record, but not the app that the record was sent in.
+        or any(_service_in(optional_text(row.get(key))) for key in filled.intersection(MEDIA_REFERENCE_KEYS))
     ):
         return "mobile-message"
     # Screen-time classification runs before the generic app branch.
@@ -94,12 +100,12 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     ):
         return "mobile-app"
     if keys.intersection(BROWSER_KEYS) and (
-        any(key in filled for key in ("url", "uri", "downloadurl"))
+        any(key in stated for key in ("url", "uri", "downloadurl"))
         or _hint_has(words, ("browser", "history", "safari", "chrome", "edge", "firefox"))
     ):
         return "mobile-browser"
     if keys.intersection(LOCATION_KEYS) and (
-        filled.intersection({"latitude", "longitude", "latitudee7", "longitudee7", "lat", "lon", "lng"})
+        stated.intersection({"latitude", "longitude", "latitudee7", "longitudee7", "lat", "lon", "lng"})
         or _hint_has(words, ("location", "gps", "geofence", "map"))
     ):
         return "mobile-location"
@@ -107,10 +113,16 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
         return "mobile-health"
     if filled.intersection({"mediapath", "mediafilename"}) and not filled.intersection({"calltype", "answered", "missed"}):
         return "mobile-media"
-    if keys.intersection(CALL_KEYS):
+    if stated.intersection(CALL_KEYS):
         return "mobile-call"
     # WHY: A contact export can be nested inside the account or call evidence.
-    listed_contacts = _hint_has(words, ("contact",))
+    filename = _hint_words(Path(path.name))
+    listed_contacts = _hint_has(filename if _hint_has(filename, ("contact", "call")) else words, ("contact",))
+    # WHY: format: a call log leaves the duration of a call without an answer empty; only a contact list has empty call columns.
+    if keys.intersection(CALL_KEYS) and not listed_contacts and (
+        _hint_has(words, ("call",)) or stated.intersection(TIMESTAMP_KEYS) or not stated.intersection(CONTACT_NAME_KEYS)
+    ):
+        return "mobile-call"
     if not listed_contacts and _hint_has(words, ("call",)) and filled.intersection({"phone", "phonenumber", "number"}) and "type" in filled:
         return "mobile-call"
     if not listed_contacts and _hint_has(words, ("account", "profile", "owner", "identity")) and filled.intersection({"accountid", "userid", "profileid"}):
@@ -135,6 +147,10 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
         or (_hint_has(words, ("contact", "addressbook")) and filled.intersection(CONTACT_FIELDS))
     ):
         return "mobile-contact"
+    if keys.intersection(BROWSER_KEYS) and any(key in filled for key in ("url", "uri", "downloadurl")):
+        return "mobile-browser"
+    if keys.intersection(LOCATION_KEYS) and filled.intersection({"latitude", "longitude", "latitudee7", "longitudee7", "lat", "lon", "lng"}):
+        return "mobile-location"
     return ""
 
 
@@ -167,6 +183,7 @@ def _chat_alias_patterns() -> list[tuple[str, re.Pattern[str]]]:
 
 
 _CHAT_ALIAS_PATTERNS = _chat_alias_patterns()
+_SERVICE_FIELDS = ("service", "platform", "app", "appname", "application", "package", "packagename", "bundleid", "bundleidentifier")
 # WHY: a text message about WhatsApp, or a login code whose sender is "Telegram", is no evidence of that app: what people
 # wrote and the names of people and conversations never name the service a record belongs to.
 _NOT_SERVICE_KEYS = frozenset({
@@ -176,19 +193,28 @@ _NOT_SERVICE_KEYS = frozenset({
     "destination", "participants", "members", "contacts", "users", "contact", "contactname", "displayname", "fullname", "name",
     "username",
 })  # fmt: skip
+# WHY: evidence: people send files saved from one app, and forward messages of one app, in another.
+_FOREIGN_KEY_STARTS = ("attachment", "forward", "media", "thumbnail")
+
+
+def _service_in(text: str) -> str:
+    lowered = text.lower()
+    return next((service for service, pattern in _CHAT_ALIAS_PATTERNS if pattern.search(lowered)), "")
 
 
 def detect_chat_service(row: Mapping[str, object], path: Path) -> str:
-    haystack_parts = [str(path).lower()]
-    for key, value in row.items():
-        if value in (None, "") or (key in _NOT_SERVICE_KEYS and not is_whatsapp_jid(optional_text(value))):
-            continue
-        haystack_parts.append(optional_text(value).lower())
-    haystack = " ".join(haystack_parts)
-    for service, pattern in _CHAT_ALIAS_PATTERNS:
-        if pattern.search(haystack):
-            return service
-    return ""
+    """The chat app that the row's application fields name, else its path, else any field that is no text, name or file."""
+    declared = " ".join(value for key in _SERVICE_FIELDS if (value := optional_text(row.get(key))))
+    service = (_service_in(declared) if declared else "") or _service_in(str(path))
+    if service:
+        return service
+    return _service_in(" ".join(
+        value for key, item in row.items()
+        if (value := optional_text(item)) and (
+            is_whatsapp_jid(value)
+            or not (key in _NOT_SERVICE_KEYS or key in MEDIA_REFERENCE_KEYS or key.startswith(_FOREIGN_KEY_STARTS))
+        )
+    ))
 
 
 def service_family(service: str) -> str:
