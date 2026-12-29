@@ -17,6 +17,7 @@
 - Avoid building the Unicode case expansion table on the first search for uncased document text.
 - Keep counts of a dated search exact unless a record without a certain time could change them.
 - The display time of the workbook follows the console list and marks a time of the copy.
+- The server sorts a timeline clock by the offset recorded beside it, as the console does.
 
 ## 0.2.2
 

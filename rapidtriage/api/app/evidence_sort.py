@@ -15,7 +15,7 @@ Order, ascending (``desc`` is its reverse, ties still in record order):
 
 1. events with a time, by group: 0 = an instant (UTC FILETIME ticks: the event's
    ``details.timestamp_utc_ticks`` when it is the same instant to the microsecond, else the
-   text's own ticks; text without an offset reads as UTC), 1 = a wall clock of undetermined
+   text's own ticks; text without an offset takes that of a numeric ``timezone``, else reads as UTC), 1 = a wall clock of undetermined
    zone (``timezone`` in ``LOCAL_TIMEZONE_LABELS`` and no offset in the text), 2 = text that is
    no ISO date-time; within a group by ticks, then by the text (UTF-16 code units);
 2. events without a time (``timestamp`` missing, ``null`` or blank) last; in ``desc`` first.
@@ -33,7 +33,11 @@ from collections.abc import Iterable, Mapping
 from datetime import datetime
 from decimal import Decimal
 
-from ...core.filetime import LOCAL_TIMEZONE_LABELS, filetime_ticks_at_offset
+from ...core.filetime import (
+    LOCAL_TIMEZONE_LABELS,
+    filetime_ticks_at_offset,
+    with_labelled_offset,
+)
 
 # ECMAScript WhiteSpace + LineTerminator: what String.prototype.trim() strips and ``\s`` matches.
 JS_SPACE = "\t\n\x0b\x0c\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
@@ -165,7 +169,7 @@ def timeline_sort_key(row: object) -> tuple[object, ...]:
         return _UNTIMED
     zone = js_text(raw.get("timezone"))
     details = raw.get("details") if isinstance(raw.get("details"), Mapping) else {}
-    reading = utc_ticks_of(text)
+    reading = utc_ticks_of(with_labelled_offset(text, zone))
     # The timeline's offset-free wall-clock labels (core.timeline keeps them apart from UTC
     # instants; frontend utils/time.ts WALL_CLOCK_ZONES is the same set).
     if reading is not None and zone in LOCAL_TIMEZONE_LABELS and not reading[1]:

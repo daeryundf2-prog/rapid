@@ -85,3 +85,11 @@ def test_an_undecided_day_opens_only_the_counts_it_could_change(tmp_path: Path) 
         count = run_count(db, meta, [{"q": query}], options, offset=0, budget=Budget(15))["items"][0]
         assert (page["total"], page["total_exact"], listed["times_uncertain"]) == (total, exact, not exact), query
         assert (count["count"], count["count_exact"]) == (total, exact), query
+
+
+def test_timeline_sort_reads_a_clock_in_the_offset_beside_it() -> None:
+    from rapidtriage.api.app.evidence_sort import timeline_sort_key
+
+    instant = timeline_sort_key({"timestamp": "2025-01-02T00:00:00Z", "timezone": "UTC"})
+    labelled = timeline_sort_key({"timestamp": "2025-01-02T09:00:00", "timezone": "+09:00"})
+    assert labelled[:3] == instant[:3]
