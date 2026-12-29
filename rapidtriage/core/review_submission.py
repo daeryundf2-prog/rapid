@@ -35,7 +35,7 @@ from .case_db.reading import reading_table
 from .case_db.review import load_review_target_match
 from .case_db.review_conflict import ACTIVE_MARK_SQL
 from .case_db.review_tools import target_hashes
-from .case_db.review_verdict import REPORT_FLAG_AT_SQL, verdict_select_sql
+from .case_db.review_verdict import report_flag_at_sql, verdict_select_sql
 from .case_db.run_locator import RunLocatorIndex, location_source
 from .moved_run import evidence_locator
 from .submission import bookmarks_here
@@ -67,7 +67,7 @@ def review_mark_bookmarks(
             return []
         rows = connection.execute(
             "SELECT citation_id, target_type, target_id, status, tags_json, note, include_in_report, "
-            f"reviewer, created_at, updated_at, {verdict_select_sql(connection)}, {REPORT_FLAG_AT_SQL} "
+            f"reviewer, created_at, updated_at, {verdict_select_sql(connection)}, {report_flag_at_sql(connection)} "
             f"FROM review_mark WHERE case_id = ? AND {ACTIVE_MARK_SQL} ORDER BY id",
             (case_id,),
         ).fetchall()
@@ -84,8 +84,13 @@ def review_mark_bookmarks(
                 tags = normalize_tags(json.loads(str(row[4] or "[]")))
             except json.JSONDecodeError:
                 tags = []
-            status_at = str(row[11] or "")
+            status_by, status_at, flag_at = (str(value or "") for value in row[10:13])
             updated_at = str(row[9] or "")
+            if not status_at and str(row[3] or "unreviewed") != "unreviewed":
+                # WHY: provenance: a mark older than the review history names only its last edit.
+                status_by, status_at = str(row[7] or ""), updated_at
+            if row[6] and not (status_at or flag_at):
+                flag_at = updated_at
             if row[8] == updated_at and _moment(status_at) > _moment(updated_at):
                 status_at = updated_at
             mark = {
@@ -105,9 +110,9 @@ def review_mark_bookmarks(
                 "target_type": target_type,
                 "target_id": target_id,
                 "reviewer": str(row[7] or ""),
-                "status_by": str(row[10] or ""),
+                "status_by": status_by,
                 "status_at": mark["status_at"],
-                "report_flag_at": str(row[12] or ""),
+                "report_flag_at": flag_at,
             }
             listed = waiting.get((target_type, target_id))
             location = index.locate(target_type, target_id) if listed is None else None

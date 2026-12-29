@@ -58,7 +58,13 @@ def _history_sql(column: str, mark: str, field: str = "status") -> str:
     )
 
 
-REPORT_FLAG_AT_SQL = _history_sql("changed_at", "review_mark", "include_in_report")
+def _has_history(connection: sqlite3.Connection) -> bool:
+    return connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'review_mark_history'").fetchone() is not None
+
+
+def report_flag_at_sql(connection: sqlite3.Connection) -> str:
+    """When the report flag last changed; ``""`` when no history tells."""
+    return _history_sql("changed_at", "review_mark", "include_in_report") if _has_history(connection) else "''"
 
 
 def _has_verdict_columns(connection: sqlite3.Connection) -> bool:
@@ -70,6 +76,8 @@ def verdict_select_sql(connection: sqlite3.Connection, mark: str = "review_mark"
     """``status_by, status_at`` of ``mark``; a read-only DB not migrated yet derives them from the history."""
     if _has_verdict_columns(connection):
         return f"{mark}.status_by, {mark}.status_at"
+    if not _has_history(connection):
+        return "'' AS status_by, '' AS status_at"
     return f"{_history_sql('actor', mark)} AS status_by, {_history_sql('changed_at', mark)} AS status_at"
 
 

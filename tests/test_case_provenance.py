@@ -150,6 +150,21 @@ def test_messages_across_inputs(tmp_path):
     assert len(run_timeline(root=tmp_path, artifacts_inputs=inputs)["events"]) == 2
 
 
+def test_mark_without_verdict_history(tmp_path):
+    (tmp_path / "note.txt").write_text("test")
+    db, outputs = imported(tmp_path, files=run_files_scan(tmp_path))
+    db.mark_review(
+        case_id="A", target_type="file_record", target_id="1", status="relevant", include_in_report=True, reviewer="role-a"
+    )
+    with db.connect() as conn:
+        conn.execute("UPDATE review_mark SET status_by = '', status_at = ''")
+        conn.execute("DROP TABLE review_mark_history")
+        conn.commit()
+    marks = review_mark_bookmarks(tmp_path / "case.db", "A", outputs, output_dir=tmp_path)
+    (item,) = included_items(build_submission_manifest({"bookmarks": marks}, allowed_roots=[tmp_path]), {})
+    assert item.reviewer == "role-a" and item.reviewed_at == marks[0]["updated_at"]
+
+
 def test_date_is_not_a_clock_sample(tmp_path):
     rows = [
         {
