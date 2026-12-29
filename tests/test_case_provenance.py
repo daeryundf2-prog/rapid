@@ -150,6 +150,22 @@ def test_messages_across_inputs(tmp_path):
     assert len(run_timeline(root=tmp_path, artifacts_inputs=inputs)["events"]) == 2
 
 
+def test_one_message_in_two_inputs(tmp_path):
+    def events(*records):
+        inputs = [
+            save(tmp_path / f"{i}.json", {"command": "artifacts", "kind": "mail", "artifacts": [
+                {"artifact_type": "email-message", "path": "a.mbox", "details": {"sent_at": "2025-03-05T00:00:00Z", **record}}
+            ]})
+            for i, record in enumerate(records)
+        ]
+        return run_timeline(root=tmp_path, artifacts_inputs=inputs)["events"]
+
+    (event,) = events({"record_id": 7, "subject": "a"}, {"record_id": 7, "subject": "a"})
+    assert event["details"]["also_in_count"] == 1
+    assert len(events({"subject": "a"}, {"subject": "a"})) == 1
+    assert len(events({"subject": "a"}, {"subject": "b"})) == 2
+
+
 def test_mark_without_verdict_history(tmp_path):
     (tmp_path / "note.txt").write_text("test")
     db, outputs = imported(tmp_path, files=run_files_scan(tmp_path))
