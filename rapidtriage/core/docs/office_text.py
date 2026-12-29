@@ -97,8 +97,10 @@ def _extract_office_open_xml_text(
         if office is None:
             # WHY: rerunning the layout over the ZIP parts main reads raises only what those parts cause by themselves;
             # it runs after the handler so the failed layout's parsed parts are freed first.
-            _office_layout(archive, kind, include_layout=include_layout, main_parts_only=True, **limits)
-            office = _OfficeText(flat, flat, [])
+            main = _office_layout(archive, kind, include_layout=include_layout, main_parts_only=True, **limits)
+            if warnings is not None:
+                warnings.append("일부 부품을 읽을 수 없어 기본 부품만 추출함")
+            office = _OfficeText(flat, flat, []) if kind == "xlsx" else main
     readings = (flat, *office.readings)
     if not is_secret_store_path(path) and any(_reveals_secret(path, text) for text in readings):
         # WHY: run boundaries split or glue secret evidence differently in each reading order, so a document
@@ -150,6 +152,17 @@ def _office_layout(
     else:
         part_pattern = r"word/document\.xml" if kind == "docx" else r"ppt/slides/slide[^/]*\.xml"
         sheets = [(name, name) for name in sorted(members, key=_part_order) if re.fullmatch(part_pattern, name)]
+    presentation = "ppt/presentation.xml"
+    relationships = "ppt/_rels/presentation.xml.rels"
+    if kind == "pptx" and not main_parts_only and {presentation, relationships} <= members:
+        _check_zip_member_limits(archive, [presentation, relationships], max_member_bytes=max_member_bytes,
+                                 max_total_bytes=max_total_bytes, max_member_count=max_member_count)
+        listed = _linked_parts(archive, presentation, "slide", safe_xml_fromstring(archive.read(presentation)), members, warnings)
+        seen = set(listed)
+        extras = [name for _, name in sheets if name not in seen]
+        if extras and warnings is not None:
+            warnings.append(f"목록에서 순서를 확인하지 못한 슬라이드 {len(extras)}개를 뒤에 실음")
+        sheets = [(name, name) for name in listed + extras]
     # WHY: like main's extraction, the count and total limits cover the ZIP text parts; the workbook index is checked alone.
     names = [part for _, part in sheets]
     has_shared = kind == "xlsx" and XLSX_SHARED_STRINGS in members
@@ -465,16 +478,38 @@ def _xlsx_sheet_parts(
     return [*sheets, *((name, name) for name in extra)]
 
 
+def _office_targets(archive: zipfile.ZipFile, source: str, kind: str) -> dict[str, str]:
+    folder, filename = posixpath.split(source)
+    relationships = f"{folder}/_rels/{filename}.rels"
+    targets: dict[str, str] = {}
+    for rel in safe_xml_fromstring(archive.read(relationships)).iterfind("{*}Relationship"):
+        target = rel.get("Target") or ""
+        if rel.get("TargetMode") == "External" or not target or (rel.get("Type") and not rel.get("Type", "").endswith("/" + kind)):
+            continue
+        part = posixpath.normpath(posixpath.join(folder, target)).lstrip("/")
+        if rel.get("Id") and not part.startswith("../"):
+            targets[rel.get("Id", "")] = part
+    return targets
+
+
+def _linked_parts(archive: zipfile.ZipFile, source: str, kind: str, root: ET.Element, members: set[str],
+                  warnings: list[str] | None) -> list[str]:
+    targets = _office_targets(archive, source, kind)
+    listed: dict[str, None] = {}
+    selector = "./{*}sldIdLst/{*}sldId" if kind == "slide" else ".//{*}sectPr/{*}headerReference"
+    for link in root.iterfind(selector):
+        key = next((v for k, v in link.attrib.items() if k.endswith("}id")), "")
+        part = targets.get(key, "")
+        if part in members:
+            listed[part] = None
+        elif warnings is not None:
+            warnings.append(f"{source}: {kind} 참조 확인 불가 ({key})")
+    return list(listed)
+
+
 def _xlsx_listed_sheets(archive: zipfile.ZipFile, members: set[str]) -> list[tuple[str, str]]:
     """``(sheet name, part)`` for each workbook sheet whose relationship names a part in the archive."""
-    targets: dict[str, str] = {}
-    for rel in safe_xml_fromstring(archive.read(XLSX_WORKBOOK_RELS)).iterfind("{*}Relationship"):
-        target = rel.get("Target") or ""
-        if rel.get("TargetMode") == "External" or not (rel.get("Type") or "").endswith("/worksheet") or not target:
-            continue
-        # WHY: The workbook format resolves relative worksheet targets from xl/ and absolute ones from the ZIP root.
-        part = posixpath.normpath(target[1:] if target.startswith("/") else posixpath.join("xl", target))
-        targets[rel.get("Id") or ""] = part
+    targets = _office_targets(archive, XLSX_WORKBOOK, "worksheet")
     sheets: list[tuple[str, str]] = []
     listed: set[str] = set()
     for sheet in safe_xml_fromstring(archive.read(XLSX_WORKBOOK)).iterfind("./{*}sheets/{*}sheet"):

@@ -226,7 +226,7 @@ class DocumentBodies:
         same_rows = searchable_source_id(connection, summary) == source_id
         rows = connection.execute(
             f"SELECT d.id, f.path, f.normalized_path, {locator}, d.title, d.body IS NOT NULL AND d.body != '', "
-            "d.field_name IN (?, ?, ?) AND s.value IS NOT ? "
+            f"d.field_name IN ({', '.join('?' for _ in OFFICE_SEARCH_TEXT_KINDS)}) AND s.value IS NOT ? "
             "FROM indexed_document d LEFT JOIN file_record f ON f.id = d.file_record_id AND f.evidence_source_id = d.evidence_source_id "
             "LEFT JOIN schema_info s ON s.key = 'office_text_revision:' || d.evidence_source_id "
             "WHERE d.source_type = 'document' AND d.evidence_source_id = ? ORDER BY d.id",

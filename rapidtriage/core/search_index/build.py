@@ -177,7 +177,7 @@ def _index_documents(
             if not admitted:
                 ctx.skipped[OUTSIDE_ROOTS_DOC_SKIP] += 1
             loaded = extract_document_body(locate(path), kind) if admitted else None
-            if loaded is None and stored is not None:
+            if stored is not None and (loaded is None or not loaded[0].strip()):
                 # WHY: the case DB still holds the pre-revision Office body of evidence that cannot be re-extracted; index it and disclose the legacy text through summary.skipped and stale_reasons.
                 loaded = stored[:2]
                 ctx.skipped[LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP if not admitted or _source_present(locate(path)) else LEGACY_OFFICE_BODY_SKIP] += 1
