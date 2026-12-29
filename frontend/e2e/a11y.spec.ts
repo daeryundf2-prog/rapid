@@ -222,8 +222,7 @@ test("focus is visible after Tab on every route", async ({ page }) => {
   for (const collection of COLLECTIONS) {
     await openRoute(page, collection);
     await page.keyboard.press("Tab");
-    // Focus stays where the last route left it, so it moves on by one control per route. From the last control of the page
-    // Tab goes to the browser's own controls, which are none here, and the next one comes back to the first.
+    // WHY: provenance: focus stays where the last route left it, and Tab leaves the page behind its last control.
     if (await page.evaluate(() => document.activeElement === document.body)) await page.keyboard.press("Tab");
     const state = await page.evaluate(() => {
       const el = document.activeElement as HTMLElement | null;

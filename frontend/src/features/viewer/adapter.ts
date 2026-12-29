@@ -11,6 +11,7 @@ import type { Command, CommandContext } from "../../contracts/command";
 import type { ViewerMode, ViewerTarget } from "../../contracts/viewer";
 import { useAppStore } from "../../state/store";
 import { parseSearchQuery, useSearchState } from "../case/searchState";
+import { shownQuery } from "../search/queryModel";
 import { resetArtifactRecords } from "./artifactRecordCache";
 import { useFullRecordRow } from "./fullRecord";
 import { resetViewerSession } from "./session";
@@ -126,16 +127,19 @@ export function useHighlightTerms(): string[] {
   const mode = useSearchState((s) => s.options.mode);
   const hash = routed !== null || typeof window === "undefined" ? "" : window.location.hash;
   return useMemo(
-    () => (routed !== null ? parseSearchQuery(routed, mode) : parseHighlightTerms(hash, mode)),
+    () => (routed !== null ? highlightTerms(routed, mode) : parseHighlightTerms(hash, mode)),
     [routed, hash, mode],
   );
 }
+
+const highlightTerms = (query: string, mode: SearchOptions["mode"]) =>
+  parseSearchQuery(mode === "exact" ? shownQuery(query) : query, mode);
 
 export function parseHighlightTerms(hash: string, mode: SearchOptions["mode"] = "exact"): string[] {
   const queryIndex = hash.indexOf("?");
   if (queryIndex < 0) return [];
   // The routed search text: a `"quoted phrase"` is one term, as in the search request.
-  return parseSearchQuery(new URLSearchParams(hash.slice(queryIndex + 1)).get("q") || "", mode);
+  return highlightTerms(new URLSearchParams(hash.slice(queryIndex + 1)).get("q") || "", mode);
 }
 
 // ---------------------------------------------------------------------------

@@ -250,7 +250,7 @@ export interface SourcePreview {
   text?: string;
   truncated?: boolean;
   message?: string;
-  /** Why the text of a document is missing, or not all of it. */
+  /** WHY: evidence: why the text of a document is missing, or not all of it. */
   content_note?: string;
   /** Some text in this preview is masked or withheld by the server (redact_document_text). */
   redacted?: boolean;

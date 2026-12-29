@@ -3,8 +3,8 @@
  *
  * The routed `q` is the one source of truth for what the search grid shows. It is read as a list
  * of searches (the chips) plus how they combine; the server stays the only interpreter of each
- * search's own grammar. Every plain word is its own search and one of them
- * is enough; `(a) (b)`, which the search box writes for typed words (`typedQuery`), needs them all. A text that uses the grammar (an operator, a
+ * search's own grammar. Plain words keep the scan search's meaning: every word is its own
+ * search and a row matches when any of them does. A text that uses the grammar (an operator, a
  * `field:` clause) is one search, read by the server as written.
  */
 
@@ -17,7 +17,7 @@ export type SearchCombine = "any" | "all";
 export interface SearchSelection {
   readonly searches: readonly string[];
   readonly combine: SearchCombine;
-  /** `all` only because the words stand side by side: the scan, which cannot do it, may show any of them. */
+  /** WHY: evidence: `all` only because the words stand side by side, so a scan, which cannot do it, may show any of them. */
   readonly implied?: true;
 }
 
@@ -123,10 +123,9 @@ const TELEPHONE =
   /(?<![\d+])(?:\+?82[\s.-]*\(?0?\)?|\(?0)\d{1,2}[)\s.-]*\d{3,4}[\s.-]\d{4}(?!\d)[^\s,]*|(?<![\d,.])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d,])[^\s,]*/g;
 
 /**
- * The query text of what an analyst types: words with spaces between them must all be in a row, written `(a) (b)`; words
- * with commas between them stay alternatives. A telephone number or an amount with its own spaces and commas is one word.
- *
- * WHY: provenance: only the search box writes this form, so a saved search, a question or a link from before keeps its meaning.
+ * WHY: provenance: only the search box writes `(a) (b)`, where every word must be in the row, so a saved search, a question or
+ * a link from before keeps its meaning. Words with commas between them stay alternatives, and a telephone number or an amount
+ * with its own spaces and commas is one word.
  */
 export function typedQuery(text: string): string {
   if (new RegExp(`^(?:${TELEPHONE.source})$`).test(text)) return /[\s,()]/.test(text) ? `"${text}"` : text;
@@ -140,6 +139,12 @@ export function typedQuery(text: string): string {
   );
   const listed = whole.replace(/"[^"]*"/g, "").includes(",");
   return tokens.length > 1 && plain && !listed ? tokens.map((token) => `(${token})`).join(" ") : whole;
+}
+
+/** WHY: provenance: the field and the marked words show what was typed, not the groups that `typedQuery` writes. */
+export function shownQuery(text: string): string {
+  const { searches, implied } = parseSearchInput(text);
+  return implied ? searches.join(" ") : text;
 }
 
 /** The query text of a selection; `parseSearchInput` reads it back to the same selection. */
@@ -222,7 +227,7 @@ export function scanLimitation(spec: RoutedSpec): string | null {
   return `원본 스캔에서는 ${all ? "'모두 일치'를" : hides ? "해시 목록으로 숨기기를" : "검색 연산자와 필드 조건을"} 적용할 수 없습니다. 검색 색인을 만들고, 색인에 없는 검색 옵션은 끄세요.`;
 }
 
-/** What a scan shows when it cannot ask for every word of a search. */
+/** WHY: evidence: a scan cannot ask for every word of a search, so it says that it shows more. */
 export function scanNote(spec: RoutedSpec): string | null {
   if (!spec.implied || spec.keywords.length < 2) return null;
   return "원본 스캔은 단어 중 하나라도 있는 항목을 모두 보여 줍니다. 모든 단어가 있는 항목만 보려면 검색 색인을 쓰거나 따옴표로 묶으세요.";

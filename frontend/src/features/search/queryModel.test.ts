@@ -10,6 +10,7 @@ import {
   scanNote,
   searchPlan,
   searchSpecOf,
+  shownQuery,
   typedQuery,
 } from "./queryModel";
 
@@ -18,7 +19,7 @@ type SearchSpec = NonNullable<CollectionQuery["search"]>;
 describe("parseSearchInput", () => {
   const cases: ReadonlyArray<readonly [text: string, searches: string[], combine: SearchCombine]> = [
     ["급여대장", ["급여대장"], "any"],
-    // Plain words: one search each, any of them; the form the search box writes needs them all.
+    // WHY: provenance: plain words of a saved search or a link are one search each, any of them; the search box writes the other form.
     ["급여대장 비자금", ["급여대장", "비자금"], "any"],
     ["(급여대장) (비자금)", ["급여대장", "비자금"], "all"],
     ["급여대장,비자금", ["급여대장", "비자금"], "any"],
@@ -78,6 +79,8 @@ describe("typedQuery", () => {
     ["1,2", "1,2"],
   ])("%s", (typed, query) => {
     expect(typedQuery(typed)).toBe(query);
+    expect(typedQuery(shownQuery(query))).toBe(query);
+    expect(shownQuery(query)).not.toMatch(/^\(.*\) \(/);
   });
 });
 

@@ -350,7 +350,7 @@ describe("EvidenceTree (탐색 domain tree)", () => {
     expect(document.querySelector(".case-tree-reason")?.textContent).toContain("선택되지 않았습니다");
     fireEvent.click(ntfs);
     expect(window.location.hash).toBe("#/case/r1/explore/files");
-    // 분석 후보 파일 owns the files route (first match); evidence shortcuts never render as selected.
+    // WHY: evidence: 분석 후보 파일 owns the files route (first match); evidence shortcuts never render as selected.
     await waitFor(() => expect(item("분석 후보 파일").getAttribute("aria-selected")).toBe("true"));
     expect(ntfs.getAttribute("aria-selected")).toBe("false");
   });
