@@ -3613,6 +3613,7 @@
 - Retain cloud audit principal names, subject identifiers and sign-in addresses.
 - Count invalid request timestamps beyond the timeline sample limit.
 - Preserve submicrosecond ISO fractions in cloud export timestamps.
+- Apply unified log string precision in bytes and disclose incomplete UTF-8.
 
 ### Added
 

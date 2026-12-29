@@ -182,10 +182,11 @@ _PRIVACY = frozenset({'public', 'private', 'sensitive'})
 
 
 def _render(template, args):
-    """The message, and the value annotations (``errno``, ``signpost...``) that are shown as the plain value."""
+    """The message, unapplied annotations and whether a text argument lost bytes."""
     output = StringIO()
     cursor, arg = 0, 0
     plain = []
+    cut = False
 
     def append(text):
         if output.tell() + len(text) > MAX_TEXT:
@@ -238,15 +239,23 @@ def _render(template, args):
             raise NotImplementedError('format-annotation')
         text, known = _argument(kind, bytes(value) if kind != 'count' else b'', conv, modifier or '', types,
                                 f"%{flags}{width or ''}{precision or ''}")
+        if isinstance(text, bytes):
+            try:
+                text = text.decode('utf-8')
+            except UnicodeDecodeError:
+                text = text.decode('utf-8', 'replace')
+                cut = True
         append(text)
         plain.extend(types if not known else ())
     append(template[cursor:])
-    return output.getvalue(), plain
+    return output.getvalue(), plain, cut
 
 
 def _argument(kind, value, conv, modifier, types, layout):
     """One public argument as text, and whether its annotation is applied."""
-    if kind == 'text' and conv in 's@':
+    if kind == 'text' and conv == 's':
+        return (layout + 's').encode('ascii') % value.partition(b'\0')[0], not types
+    if kind == 'text' and conv == '@':
         text = value.partition(b'\0')[0].decode('utf-8', 'replace')
         return (layout + 's') % text, not types
     if kind == 'data' and conv == 'P':
@@ -336,10 +345,10 @@ def _message(row, proc, kind, level, flags, address, body, resolve):
     if len(template) > MAX_TEXT:
         raise NotImplementedError('message-length')
     values, cut = _items(body[reader.pos:], kind == 3)
-    row['message'], plain = _render(template, values)
+    row['message'], plain, partial_text = _render(template, values)
     if plain:
         row['uninterpreted_annotations'] = list(dict.fromkeys(plain))
-    row['message_status'] = 'rendered-truncated' if cut else 'rendered'
+    row['message_status'] = 'rendered-truncated' if cut or partial_text else 'rendered'
 
 
 def _firehose(data, offset, processes, boot, resolve, wall_time):
