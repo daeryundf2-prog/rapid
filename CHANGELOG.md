@@ -11,6 +11,7 @@
 - Pending at jobs keep their actual file name, numeric UID and all candidate accounts when a UID is shared.
 - W3C logs keep requests that begin with a query or cookie containing an equals sign.
 - Shared macOS shell histories yield one command and warning per source line. Linux-only runs still read passwd homes.
+- Yearless logs mark relative years as estimates and distinguish sparse year boundaries from reordered entries.
 
 ## 0.2.2
 

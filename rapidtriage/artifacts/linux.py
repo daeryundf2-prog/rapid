@@ -548,7 +548,7 @@ def collect_auth_logs(root: Path) -> Iterable[ArtifactRecord]:
             if not parsed:
                 continue
             if not parsed["timestamp"]:
-                parsed["years_before_last_line"] = years_left[index]
+                parsed.update(years_before_last_line=years_left[index], relative_year_basis="estimated-from-log-order")
             flags = auth_log_risk_flags(parsed)
             yield source_record(
                 "linux-auth-log",
@@ -707,7 +707,7 @@ def collect_package_transactions(root: Path) -> Iterable[ArtifactRecord]:
             years_left = years_before_last_line(log.lines)
             for index, row in read(log.lines):
                 if not row["timestamp"]:
-                    row["years_before_last_line"] = years_left[index]
+                    row.update(years_before_last_line=years_left[index], relative_year_basis="estimated-from-log-order")
                 yield source_record(
                     parser, path, log.hashes, {**line_locator(log.first_index + index), **row}, artifact_type="linux-package-event"
                 )
@@ -837,17 +837,19 @@ def years_before_last_line(lines: list[str]) -> list[int]:
     years, later = 0, ""
     for index in range(len(lines) - 1, -1, -1):
         if lines[index][:3] in MONTHS:
-            day = f"{lines[index][:3]} {lines[index][4:6].strip().lstrip('0')}"
-            if later == "Dec 31" and day == "Jan 1":
-                # WHY: evidence order: a line of Dec 31 written late, after lines of Jan 1, is of the old year; the
-                # Jan 1 line before it is of the new one, so it is no second year change. It can be -1: the line is of
-                # the year after the last line's.
-                left[index] = years - 1
-                continue
+            stamp = lines[index][:15]
+            if later.startswith("Dec 31 ") and stamp[:6] in {"Jan  1", "Jan 01"}:
+                # WHY: evidence order: a short delay across midnight or the same December stamp on both sides
+                # supports a late write. Sparse logs can otherwise span a full year between these dates.
+                repeated = index > 0 and lines[index - 1][:15] == later
+                near_midnight = "23:55:00" <= later[7:] <= "23:59:59" and "00:00:00" <= stamp[7:] < "00:05:00"
+                if repeated or near_midnight:
+                    left[index] = years - 1
+                    continue
             # WHY: evidence order: lines of neighbouring months can change places without a new year.
-            if later and MONTHS.index(day[:3]) - MONTHS.index(later[:3]) > 1:
+            if later and MONTHS.index(stamp[:3]) - MONTHS.index(later[:3]) > 1:
                 years += 1
-            later = day
+            later = stamp
         left[index] = years
     return left
 

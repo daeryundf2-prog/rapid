@@ -83,6 +83,19 @@ class LinuxLogTests(TemporaryRoot):
         (row,) = self.rows("linux-cron-entry")
         self.assertEqual((row["owner"], row["user"]), (job, "root"))
 
+    def test_sparse_year_boundaries_keep_calendar_order(self):
+        login = " h sshd[9]: Accepted publickey for u from 192.0.2.4 port 4567 ssh2"
+        for stamps, offsets in (
+            (["Jan  1 13:00:00", "Dec 31 14:00:00", "Jan  1 15:00:00"], [1, 1, 0]),
+            (["Jan 01 12:00:00", "Dec 31 12:00:00"], [0, 0]),
+            (["Jan 01 00:00:02", "Dec 31 23:59:59"], [-1, 0]),
+        ):
+            self.write("var/log/auth.log", "\n".join(stamp + login for stamp in stamps))
+            rows = self.rows("linux-auth-log-event")
+            self.assertEqual([row["years_before_last_line"] for row in rows], offsets)
+            self.assertEqual({row["timestamp"] for row in rows}, {""})
+            self.assertEqual({row["relative_year_basis"] for row in rows}, {"estimated-from-log-order"})
+
     def test_rpm_events(self):
         self.write(
             "var/log/yum.log",
