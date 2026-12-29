@@ -72,6 +72,7 @@ class _WorkbookParts:
             if archive.getinfo(info.filename) is not info and info.filename.startswith("xl/")
         }
         self.unreadable: set[str] = set()
+        self.invalid_cells = 0
         self.warnings = [f"중복 부품, 원본 미확정: {name}" for name in sorted(self.duplicates)[:10]]
 
     def read(self, part: str | zipfile.ZipInfo) -> ET.Element | None:
@@ -119,6 +120,8 @@ def _extract_office_open_xml_text(
             # it runs after the handler so the failed layout's parsed parts are freed first.
             _office_layout(archive, kind, book, include_layout=include_layout, main_parts_only=True, **limits)
             office = _OfficeText(flat, flat, [])
+        if book and book.invalid_cells:
+            book.warnings.insert(0, f"공유 문자열 미판독 셀 {book.invalid_cells}개")
         if book and book.warnings:
             issues = [redact_document_text(path, item[:500]) for item in book.warnings[:10]]
             if warnings is not None:
@@ -176,9 +179,9 @@ def _office_layout(
         members.difference_update(book.duplicates)
     if kind == "xlsx" and main_parts_only:
         sheets = [(name, name) for name in sorted(members, key=_part_order) if re.fullmatch(r"xl/worksheets/sheet[^/]*\.xml", name)]
-    elif kind == "xlsx":
+    elif book:
         sheets = _xlsx_sheet_parts(
-            archive, members, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
+            book, members, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
         )
     else:
         part_pattern = r"word/document\.xml" if kind == "docx" else r"ppt/slides/slide[^/]*\.xml"
@@ -222,7 +225,10 @@ def _office_layout(
         heading = name if label == name else f"{label} ({name})"
         # WHY: search text carries no headings, so charging them would make the guard depend on the ZIP part order.
         charge = len(heading) + 2 if include_layout else 0
-        rows, sheet_budget = _xlsx_rows(root, shared, used_shared, max_chars=remaining - charge, include_layout=include_layout)
+        assert book is not None
+        rows, sheet_budget = _xlsx_rows(
+            root, shared, used_shared, book=book, heading=heading, max_chars=remaining - charge, include_layout=include_layout,
+        )
         phonetics.extend(_xlsx_phonetics(root))
         cells = [cell for row in rows for cell in row]
         values = [
@@ -396,7 +402,8 @@ class _XlsxCell(NamedTuple):
 
 
 def _xlsx_rows(
-    sheet: ET.Element, shared: list[tuple[str, ...]], used_shared: set[int], *, max_chars: int, include_layout: bool,
+    sheet: ET.Element, shared: list[tuple[str, ...]], used_shared: set[int], *,
+    book: _WorkbookParts, heading: str, max_chars: int, include_layout: bool,
 ) -> tuple[list[list[_XlsxCell]], int]:
     """``(rows of cells with a value, remaining budget)``; the budget is charged for the text ``include_layout`` renders."""
     rows: list[list[_XlsxCell]] = []
@@ -408,15 +415,18 @@ def _xlsx_rows(
             repeated = False
             match cell.get("t"):
                 case "s":
-                    if not re.fullmatch(r"[0-9]{1,12}", value):
-                        continue
-                    index = int(value)
-                    if index >= len(shared):
-                        continue
-                    repeated = index in used_shared
-                    used_shared.add(index)
-                    nodes = shared[index]
-                    value = "".join(nodes)
+                    index = int(value) if re.fullmatch(r"[0-9]{1,12}", value) else -1
+                    if 0 <= index < len(shared):
+                        repeated = index in used_shared
+                        used_shared.add(index)
+                        nodes = shared[index]
+                        value = "".join(nodes)
+                    else:
+                        book.invalid_cells += 1
+                        if len(book.warnings) < 10:
+                            address = cell.get("r", "?")
+                            book.warnings.append(f"{heading[:250]} {address[:40]}: 공유 문자열 참조 {value[:80]!r}")
+                        value, nodes = "", ()
                 case "inlineStr":
                     nodes = _xlsx_nodes(cell.find("{*}is"))
                     value = "".join(nodes)
@@ -453,7 +463,7 @@ def _part_order(name: str) -> tuple[int, str]:
 
 
 def _xlsx_sheet_parts(
-    archive: zipfile.ZipFile,
+    book: _WorkbookParts,
     members: set[str],
     *,
     max_member_bytes: int,
@@ -469,13 +479,13 @@ def _xlsx_sheet_parts(
     if XLSX_WORKBOOK in members and XLSX_WORKBOOK_RELS in members:
         try:
             _check_zip_member_limits(
-                archive,
+                book.archive,
                 list(XLSX_INDEX_PARTS),
                 max_member_bytes=max_member_bytes,
                 max_total_bytes=max_total_bytes,
                 max_member_count=max_member_count,
             )
-            sheets = _xlsx_listed_sheets(archive, members)
+            sheets = _xlsx_listed_sheets(book, members)
         except collection_index.ChangedDuringCollectionError:
             raise
         except Exception:
@@ -490,8 +500,9 @@ def _xlsx_sheet_parts(
     return [*sheets, *((name, name) for name in extra)]
 
 
-def _xlsx_listed_sheets(archive: zipfile.ZipFile, members: set[str]) -> list[tuple[str, str]]:
+def _xlsx_listed_sheets(book: _WorkbookParts, members: set[str]) -> list[tuple[str, str]]:
     """``(sheet name, part)`` for each workbook sheet whose relationship names a part in the archive."""
+    archive = book.archive
     targets: dict[str, str] = {}
     for rel in safe_xml_fromstring(archive.read(XLSX_WORKBOOK_RELS)).iterfind("{*}Relationship"):
         target = rel.get("Target") or ""
@@ -505,6 +516,8 @@ def _xlsx_listed_sheets(archive: zipfile.ZipFile, members: set[str]) -> list[tup
     for sheet in safe_xml_fromstring(archive.read(XLSX_WORKBOOK)).iterfind("./{*}sheets/{*}sheet"):
         rel_id = next((value for key, value in sheet.attrib.items() if key.startswith("{") and key.endswith("}id")), "")
         part = targets.get(rel_id, "")
+        if part and part not in members and part not in book.duplicates and len(book.warnings) < 10:
+            book.warnings.append(f"시트 부품 없음: {sheet.get('name', '')[:160]} ({part[:250]})")
         if part in members and part not in listed:
             sheets.append((sheet.get("name") or part, part))
             listed.add(part)

@@ -52,3 +52,25 @@ def test_duplicate_sheet_is_unresolved_without_losing_other_sheets(tmp_path: Pat
     assert "SECOND" in result.text and "SECOND" in preview
     assert "중복" in result.reason and "sheet1.xml" in result.reason
     assert "미확정" in preview and "A1: LATE" not in preview
+
+
+def test_missing_internal_sheet_names_the_unread_part(tmp_path: Path) -> None:
+    path = tmp_path / "book.xlsx"
+    workbook(path, "", second=False)
+    result = extract_document_text(path, "xlsx")
+    assert result.text == "TAIL"
+    for value in (result.reason, extract_redacted_text(path, "xlsx", include_layout=True)[0]):
+        assert "Next" in value and "xl/worksheets/data.xml" in value
+
+
+@pytest.mark.parametrize("table", [False, True])
+def test_missing_shared_values_report_cells_and_keep_formula(tmp_path: Path, table: bool) -> None:
+    path = tmp_path / "book.xlsx"
+    workbook(path, '<c r="A1" t="s"><v>7</v></c><c r="C1" t="s"><f>F()</f><v>-1</v></c>')
+    if table:
+        with ZipFile(path, "a") as archive:
+            archive.writestr("xl/sharedStrings.xml", "<sst><si><t>prior</t></si></sst>")
+    result = extract_document_text(path, "xlsx")
+    assert all(text in result.text for text in ("TAIL", "SECOND", "=F()"))
+    for value in (result.reason, extract_redacted_text(path, "xlsx", include_layout=True)[0]):
+        assert all(text in value for text in ("Top", "2개", "A1", "'7'", "C1", "'-1'"))
