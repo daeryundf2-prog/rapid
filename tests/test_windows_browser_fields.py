@@ -10,10 +10,13 @@ from rapidtriage.artifacts.windows.browser.chromium_history import (
 )
 from rapidtriage.artifacts.windows.browser.chromium_profile import (
     chromium_local_state_rows,
+    chromium_session_rows,
 )
 from rapidtriage.artifacts.windows.browser.cookies import chromium_cookie_reader
 from rapidtriage.artifacts.windows.browser.firefox import firefox_places_reader
 from tests.test_browser_profile_decoding import CONTEXT
+from tests.test_parser_quality_apps import snss_navigation
+from tests.test_parser_quality_prefetch_lnk import TARGET_TIMES
 
 
 def read(reader, sql):
@@ -156,3 +159,16 @@ class BrowserFieldsTests(unittest.TestCase):
                     next(r.details["hidden"] for r in rows if "hidden" in r.details),
                     flag,
                 )
+
+    def test_snss_damage(self):
+        header = b"SNSS\x03\0\0\0"
+        a, b = [
+            snss_navigation(5, i, f"https://{i}.test", "title", TARGET_TIMES["created"])
+            for i in [0, 1]
+        ]
+        for broken in (b"\0\0" + b, b[:-10], b"\0"):
+            (self.root / "Last Tabs").write_bytes(header + a + broken)
+            (row,) = chromium_session_rows(CONTEXT, self.root, [])
+            self.assertEqual(row.details.get("snss_unread_offset"), len(header + a))
+            self.assertTrue(row.details["snss_issue"])
+            self.assertEqual(row.details["snss_parse_status"], "partial")

@@ -3612,6 +3612,7 @@
 - Firefox downloads with an unset end time retain their observed start.
 - Chromium downloads survive unreadable URL chains and identify origins by a unique index zero.
 - Browser flags distinguish numeric zero and one from missing or invalid values.
+- Incomplete SNSS files retain decoded tabs and report the unread offset and reason.
 
 ### Added
 
