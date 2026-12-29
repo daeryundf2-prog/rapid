@@ -392,15 +392,25 @@ def flatten_file(ctx: BuildContext, scope: str, index: int, row: Mapping[str, ob
     return doc
 
 
-def flatten_doc(ctx: BuildContext, index: int, row: Mapping[str, object], body: str | None, *, body_cut: bool = False) -> Doc:
-    """Document candidate: title + whole body + metadata (author, last saved by, template, company)."""
+DOCUMENT_TIME_ORIGINS = frozenset({"filesystem", "listing", "zip-entry-local-time", "outlook-item-time"})
+"""``modified_at_origin`` of a time the evidence holds; the others name the examined copy."""
+
+
+def flatten_doc(
+    ctx: BuildContext, index: int, row: Mapping[str, object], body: str | None, *, body_cut: bool = False,
+    recorded: tuple[object, str] | None = None,
+) -> Doc:
+    """Document candidate: title + whole body + metadata (author, last saved by, template, company).
+
+    ``recorded``: the modification time and zone the file list has from the image, for a document that was copied out of it."""
     raw_path = str(row.get("path") or "")
     doc = Doc(collection="docs", locator=f"/candidates/{index}", domain="media", artifact_type=f"document-{row.get('kind') or 'file'}", path=raw_path)
     doc.in_archive = int(split_member_path(raw_path) is not None)
     doc.title = document_title(row)
-    origin = row.get("modified_at_origin")
-    if origin in ("filesystem", "listing", "zip-entry-local-time", "outlook-item-time"):
-        modified = doc_time(row.get("modified_at"), str(row.get("fs_timezone") or "local-unknown"), "modified")
+    if row.get("modified_at_origin") in DOCUMENT_TIME_ORIGINS:
+        recorded = (row.get("modified_at"), str(row.get("fs_timezone") or "local-unknown"))
+    if recorded is not None:
+        modified = doc_time(*recorded, "modified")
         if modified is not None:
             doc.times.append(modified)
     doc.size = _int_or_none(row.get("size"))

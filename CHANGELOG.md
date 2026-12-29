@@ -3640,6 +3640,7 @@
 - Word footers are searched with the headers and encrypted HWPX part names compare without letter case.
 - Index builds re-read only documents an older extraction found empty and name Hancom and PDF documents in their notices.
 - Time bounds that split no millisecond stay exact, exclusions keep the rows of a split one and the result list shows no exact count for it.
+- Documents copied out of an image take the modification time of the file list in the search index.
 
 ### Added
 

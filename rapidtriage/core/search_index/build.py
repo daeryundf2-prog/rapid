@@ -48,6 +48,7 @@ from ..analysis_state import (
 )
 from ..artifact_profiles import read_artifact_output_head, resolve_records_path
 from ..docs import OFFICE_SEARCH_TEXT_VERSION
+from ..docs.formats import LISTED_DOC_EXTS
 from ..evidence_text import json_text
 from ..json_stream import JsonStreamError, iter_array_items
 from ..moved_run import evidence_locator
@@ -72,7 +73,7 @@ from .build_inputs import (
     source_signature,
     summary_sha256,
 )
-from .flatteners import flatten_doc, flatten_file, flatten_indicator
+from .flatteners import DOCUMENT_TIME_ORIGINS, flatten_doc, flatten_file, flatten_indicator
 from .row_values import BuildContext, _evidence_roots, target_path, ts_family
 from .schema import (
     BUILDING_SUFFIX,
@@ -136,10 +137,26 @@ def default_domain_of(kind: str, artifact_type: str) -> str:
     return artifact_type_domain(kind, artifact_type)
 
 
+def _recorded_document_times(files_path: Path | None, hooks: BuildHooks) -> dict[str, tuple[object, str]]:
+    """The modification times of the document files as the file list gives them, by path."""
+    times: dict[str, tuple[object, str]] = {}
+    if files_path is None or not files_path.is_file():
+        return times
+    for scope in ("inventory", "candidates"):
+        for index, row in enumerate(iter_array_items(files_path, scope)):
+            if index % CANCEL_EVERY_ROWS == 0:
+                hooks.check_cancel()
+            path = str(row.get("path") or "") if isinstance(row, dict) else ""
+            if path and row.get("fs_modified_at") and Path(path).suffix.lower() in LISTED_DOC_EXTS:
+                times[path] = (row["fs_modified_at"], str(row.get("fs_timezone") or ""))
+    return times
+
+
 def _index_documents(
     writer: IndexWriter,
     ctx: BuildContext,
     docs_path: Path | None,
+    files_path: Path | None,
     summary: Mapping[str, object],
     case_db: Path,
     hooks: BuildHooks,
@@ -158,6 +175,7 @@ def _index_documents(
     sources[str(docs_path)] = source_signature(docs_path)
     bodies = DocumentBodies(case_db, summary)
     locate = evidence_locator(summary)
+    recorded: dict[str, tuple[object, str]] | None = None
     imported = -1  # WHY: the case DB import skips an invalid evidence row
     for index, row in enumerate(iter_array_items(docs_path, "candidates")):
         if index % CANCEL_EVERY_ROWS == 0:
@@ -185,7 +203,9 @@ def _index_documents(
             elif loaded is None and admitted:
                 ctx.skipped["doc-body-unavailable"] += 1
         body, body_cut = loaded if loaded is not None else (None, False)
-        writer.add(flatten_doc(ctx, index, row, body, body_cut=body_cut))
+        if recorded is None and row.get("modified_at_origin") not in DOCUMENT_TIME_ORIGINS:
+            recorded = _recorded_document_times(files_path, hooks)
+        writer.add(flatten_doc(ctx, index, row, body, body_cut=body_cut, recorded=recorded.get(path) if recorded else None))
     bodies.close()
 
 
@@ -312,7 +332,7 @@ def build_search_index(
         connection.execute("BEGIN")
         # documents first (index order = relevance order): bodies from the case DB.
         _collect_doc_meta(ctx, outputs.get("artifacts_generic-documents"), hooks)
-        _index_documents(writer, ctx, outputs.get("docs"), summary, case_db if case_db is not None else output_dir / "rapidtriage-case.db", hooks, sources, source_allowed)
+        _index_documents(writer, ctx, outputs.get("docs"), outputs.get("files"), summary, case_db if case_db is not None else output_dir / "rapidtriage-case.db", hooks, sources, source_allowed)
         hooks.advance("문서를 색인했습니다")
         _index_files(writer, ctx, outputs.get("files"), hooks, sources)
         hooks.advance("파일 목록을 색인했습니다")
