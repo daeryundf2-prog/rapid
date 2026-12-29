@@ -12,8 +12,8 @@ from rapidtriage.artifacts.windows.eventlog.provider_identity import (
 )
 
 
-def sessions(*events, forwarded=False, recovered=False, user="operator", computer="PC"):
-    provider = (
+def sessions(*events, forwarded=False, recovered=False, user="operator", computer="PC", provider=""):
+    provider = provider or (
         'Guid="{54849625-5478-4994-a5ba-3e3b0328c30d}"'
         if forwarded
         else f'Name="{PROVIDER_SECURITY_AUDITING}"'
@@ -60,6 +60,14 @@ class SessionIdentityTests(unittest.TestCase):
             sessions((4624, "A.LOCAL", A, "0x41"), END)[0]["duration_seconds"], 60
         )
 
+        for left, right in [("corp.acme.test", "ACME"), ("ad.example.test", "HQ")]:
+            rows = sessions((4624, left, A, "0x41"), (4672, right, A, "0x41"), (4634, right, A, "0x41"))
+            self.assertEqual([r["duration_seconds"] for r in rows], [120])
+        self.assertEqual(sessions((4624, "corp.acme.test", "", "3"), (4634, "ACME", "", "3"))[0]["duration_seconds"], 60)
+        # One account has no SID and two others do: the record without an account stays apart.
+        rows = sessions((4624, "A", A, "3"), (4624, "B", B, "3"), (4634, "", "", "3"))
+        self.assertEqual([r["duration_seconds"] for r in rows], [None] * 3)
+
         for first, last in [(("", A), ("A", "")), (("A", ""), ("", A))]:
             rows = sessions((4624, *first, "3"), (4634, *last, "3"))
             self.assertEqual([r["duration_seconds"] for r in rows], [60])
@@ -76,11 +84,24 @@ class SessionIdentityTests(unittest.TestCase):
         )
         self.assertEqual([r["duration_seconds"] for r in rows], [60, None])
 
+    def test_recovered_record_joins_the_live_account(self):
+        rows = sessions(
+            (4624, "A", "", "3"), (4634, "A", "", "3"), (4624, "", A, "3"), recovered=True
+        )
+        self.assertEqual(
+            [(r["duration_seconds"], r["recovery_candidate_count"]) for r in rows],
+            [(60, 1)],
+        )
+
     def test_id_and_type_are_separate(self):
         self.assertEqual(len(sessions((4624, "A", A, "3"), (4634, "A", A, ""))), 2)
 
     def test_forwarded_security(self):
         self.assertEqual(len(sessions(START, forwarded=True)), 1)
+
+    def test_display_name_of_the_provider(self):
+        name = 'Name="Microsoft Windows security auditing."'
+        self.assertEqual(len(sessions(START, END, provider=name)), 1)
 
     def test_privilege_only(self):
         self.assertEqual(

@@ -84,7 +84,8 @@ def is_logon_session_event(details: Mapping[str, object]) -> bool:
     guid = str(details.get("provider_guid") or "")
     provider = resolved_event_provider(str(details.get("provider_name") or ""), guid)
     if provider or recorded_provider_identity(guid):
-        return provider == PROVIDER_SECURITY_AUDITING.casefold()
+        # WHY: export format: Event Viewer writes the display name, "Microsoft Windows security auditing."
+        return normalize_key(provider) == normalize_key(PROVIDER_SECURITY_AUDITING)
     return normalize_key(details.get("channel") or "") == "security"
 
 
@@ -154,51 +155,72 @@ def build_logon_session_records(root: Path, records: Sequence[ArtifactRecord]) -
         key_basis, *parts = logon_session_key_and_basis(primary, canonical=False)
         key = "|".join(part for part in parts if part)
         buckets = _account_buckets(events, candidates)
-        for (domain, sid), (active, recovered) in buckets.items():
-            suffix = "|".join(filter(None, (domain, sid))) if len(buckets) > 1 else ""
+        for active, recovered in buckets:
+            suffix = _account_label(active or recovered) if len(buckets) > 1 else ""
             add_sessions(key, key_basis, active, recovered, suffix)
     return session_records
 
 
-def _account_buckets(events: list[_LogonSessionEntry], candidates: list[_LogonSessionEntry]):
-    # WHY: Recovery evidence must never change which live records can time a session.
-    buckets: dict[tuple[str, str], tuple[list[_LogonSessionEntry], list[_LogonSessionEntry]]] = {}
-    for index, entries in enumerate((events, candidates)):
-        if not entries:
-            continue
-        identities = []
-        for ref, _, _ in entries:
-            domain = str(ref["target_domain_name"]).casefold()
-            identities.append(("" if domain in {"-", "microsoftaccount"} else domain, str(ref["user_sid"]).casefold()))
-        known = set(buckets) | set(identities)
-        dns: dict[str, set[str]] = {}
-        for domain, _ in known:
-            if "." in domain:
-                dns.setdefault(domain.partition(".")[0], set()).add(domain)
+def _entry_identity(entry: _LogonSessionEntry) -> tuple[str, str]:
+    domain = str(entry[0]["target_domain_name"]).casefold()
+    return "" if domain in {"-", "microsoftaccount"} else domain, str(entry[0]["user_sid"]).casefold()
 
-        aliases = {short: next(iter(names)) for short, names in dns.items() if len(names) == 1}
-        domains = {aliases.get(d, d) for d, _ in known if d}
-        by_sid: dict[str, set[str]] = {}
-        for domain, sid in known:
-            if domain and sid:
-                by_sid.setdefault(sid, set()).add(aliases.get(domain, domain))
 
-        resolved: dict[tuple[str, str], str] = {}
-        by_domain: dict[str, set[str]] = {}
-        for domain, sid in known:
-            possible = by_sid.get(sid, domains)
-            name = aliases.get(domain, domain) or (next(iter(possible)) if len(possible) == 1 else "")
-            resolved[domain, sid] = name
-            if sid:
-                by_domain.setdefault(name, set()).add(sid)
-        live = {(resolved[d, sid], sid): (d, sid) for d, sid in buckets}
-        for entry, (domain, sid) in zip(entries, identities):
-            domain = resolved[domain, sid]
-            sids = by_domain.get(domain, set())
-            sid = sid or (next(iter(sids)) if len(sids) == 1 else "")
-            identity = live.get((domain, sid), (domain, sid))
-            buckets.setdefault(identity, ([], []))[index].append(entry)
-    return buckets
+def _account_label(entries: list[_LogonSessionEntry]) -> str:
+    identities = [_entry_identity(entry) for entry in entries]
+    return "|".join(filter(None, (next((part[side] for part in identities if part[side]), "") for side in (0, 1))))
+
+
+def _account_names(known: set[tuple[str, str]]) -> dict[tuple[str, str], str]:
+    """One name per account for every (domain, SID) of a user and logon ID.
+
+    WHY: evidence: a SID is the account, however its domain is written (``corp.acme.test`` in a Kerberos logon, ``ACME`` in its
+    logoff). A record without one belongs to a SID only when its domain, or the lack of any other account, leaves no choice.
+    """
+    dns: dict[str, set[str]] = {}
+    for domain, _ in known:
+        if "." in domain:
+            for label in domain.split("."):
+                dns.setdefault(label, set()).add(domain)
+    aliases = {short: next(iter(names)) for short, names in dns.items() if len(names) == 1}
+    for short, names in dns.items():
+        own = [name for name in names if name.startswith(f"{short}.")]
+        if len(own) == 1:
+            aliases[short] = own[0]
+    sids: dict[str, set[str]] = {}
+    for domain, sid in known:
+        if domain and sid:
+            sids.setdefault(aliases.get(domain, domain), set()).add(sid)
+
+    accounts: dict[tuple[str, str], str] = {}
+    for domain, sid in known:
+        name = aliases.get(domain, domain)
+        owners = sids.get(name, set())
+        accounts[domain, sid] = sid or (next(iter(owners)) if len(owners) == 1 else name)
+    by_sid = {sid for _, sid in known if sid}
+    by_domain = set(accounts.values()) - by_sid - {""}
+    if len(by_sid) <= 1 and len(by_domain) <= 1 and not (sids and by_domain):
+        accounts = dict.fromkeys(accounts, next(iter(by_sid or by_domain), ""))
+    return accounts
+
+
+def _account_buckets(
+    events: list[_LogonSessionEntry], candidates: list[_LogonSessionEntry]
+) -> list[tuple[list[_LogonSessionEntry], list[_LogonSessionEntry]]]:
+    """The live and the recovered records of each account."""
+    known = {_entry_identity(entry) for entry in events}
+    live_names = _account_names(known)
+    buckets: dict[str, tuple[list[_LogonSessionEntry], list[_LogonSessionEntry]]] = {}
+    for entry in events:
+        buckets.setdefault(live_names[_entry_identity(entry)], ([], []))[0].append(entry)
+    if candidates:
+        # WHY: Recovery evidence must never change which live records can time a session.
+        names = _account_names(known | {_entry_identity(entry) for entry in candidates})
+        live = {names[identity]: name for identity, name in live_names.items()}
+        for entry in candidates:
+            name = names[_entry_identity(entry)]
+            buckets.setdefault(live.get(name, name), ([], []))[1].append(entry)
+    return list(buckets.values())
 
 
 def _is_second_copy(details: Mapping[str, object], counted: set[tuple[str, str, str, int]]) -> bool:
