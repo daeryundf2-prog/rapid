@@ -894,7 +894,7 @@ What a collector could not read, or read only in part, is stated in the output. 
 - `indicators.json` lists neither the values of loaded rules nor digests the tool computed over its own settings and outputs. A labelled hash in a mail body or document preview (`MD5=…`, `SHA-256 : …`) is listed.
 - Known-good index `feed_summaries[]`: `malicious_hash_count`, the NSRL files with special code `M`. Such a file is never known good.
 - Flag analysis `not_evaluated[]` (`id`, `reason`, `reason_ko`): rules that judged no row. `reason` is `unsupported`, `unread`, `no-output`, `no-rows`, `incident-window`, `file-listing` or `host-name`; the run step carries `rules_not_evaluated_count`. A rule in this list says nothing about the evidence.
-- `rule_limits`: rows a rule did not compare in full (`rows_not_fully_compared`) and pairs it could not put in order because one time has no known zone (`zone_undetermined_comparisons`). `files_context.unlisted_file_count`: files the scan saw but did not list, so that no rule claims a file is missing.
+- `rule_limits`: rows a rule did not compare in full (`rows_not_fully_compared`), pairs it could not put in order because one time has no known zone (`zone_undetermined_comparisons`), messages whose copies record different times (`conflicting_message_ids`), cloud rows without an account, counted per source folder (`unknown_account_rows`), and uploads told apart by file name only (`name_only_rows`). `files_context.unlisted_file_count`: files the scan saw but did not list, so that no rule claims a file is missing.
 
 ### Search
 

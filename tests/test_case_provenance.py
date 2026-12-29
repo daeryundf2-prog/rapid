@@ -529,6 +529,32 @@ def test_unknown_actor(action, threshold):
     assert any(f"{threshold}행" in line for line in limit_messages(summary))
 
 
+@pytest.mark.parametrize("rule", ["cloud.bulk_upload", "cloud.bulk_download"])
+def test_one_export_without_actors_is_still_counted(rule):
+    action = "Upload" if rule.endswith("upload") else "Download"
+    rows = [
+        audit(f"File{action}ed", "2025-03-05T09:00:00Z", actor="", object_id=str(i))
+        for i in range(100)
+    ]
+    assert flags(rule, rows) == set(range(100))
+
+
+@pytest.mark.parametrize(
+    ("shared", "deleted"),
+    [
+        ({"object_id": "https://t.example/Docs/A.docx"}, {"object_id": "https://t.example/docs/a.docx"}),
+        ({"file_id": "X1", "file_name": "a.txt"}, {"file_name": "a.txt"}),
+        ({"item_path": "/a/b.txt", "item_id": "1"}, {"item_path": "/a/b.txt", "item_id": "2"}),
+    ],
+)
+def test_same_item_named_differently(shared, deleted):
+    rows = [
+        audit("FileDownloaded", "2025-03-05T09:00:00Z", **shared),
+        audit("FileDeleted", "2025-03-05T09:05:00Z", **deleted),
+    ]
+    assert flags("cloud.delete_after_share", rows) == {1}
+
+
 def test_name_only_upload_disclosed():
     rows = [audit("FileUploaded", "2025-03-05T09:00:00Z", file_name="report.pdf")]
     _, _, summary = run_case({"rows": rows}, "cloud.bulk_upload")
