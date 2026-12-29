@@ -154,6 +154,15 @@ class EventFieldMeaningTests(unittest.TestCase):
         found = [*events_of(rows), detection.details]
         self.assertEqual({(row["user_name"], row["user_sid"], row["record_user_sid"]) for row in found}, {("PC1\\informant", "", "S-1-5-18")})
 
+    def test_export_joins_only_valid_date_and_clock_cells(self) -> None:
+        fields = {"이벤트 ID": "4624", "날짜": "2024-01-01"}
+        row = exported(**fields, 시간="14:30:00")
+        self.assertEqual((row["timestamp"], row["timestamp_status"]), ("2024-01-01T14:30:00", "zone-unrecorded"))
+        self.assertEqual(row["timestamp_original"], "2024-01-01 14:30:00")
+        self.assertEqual(exported(**fields, 시간="26:00:00")["timestamp_status"], "date-only")
+        row = exported(**fields, 시간="14:30:00.1234567+09:00")
+        self.assertEqual(row["timestamp_100ns"], "2024-01-01T05:30:00.1234567Z")
+
     def test_missing_sids_are_not_account_identifiers(self) -> None:
         event = {"EventID": 4624, "Channel": "Security", "TargetUserName": "sample"}
         valid = "S-1-5-21-1-2-3-1001"

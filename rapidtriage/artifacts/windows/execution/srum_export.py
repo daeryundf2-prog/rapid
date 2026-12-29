@@ -18,7 +18,7 @@ from ..._shared import (
 )
 from ..._walk import sorted_evidence_files
 from ..common import build_forensic_review
-from ..row_values import first_value
+from ..row_values import first_value, split_export_time
 from .constants import (
     EXECUTION_NATIVE_CAPABILITIES,
     PARSER_VERSION,
@@ -171,7 +171,9 @@ def build_srum_record(
     user = next(
         (name for key in ("user", "username", "useraccount") if (name := str(lowered.get(key) or "")).strip()), user_sid
     )
-    timestamp = str(first_value(lowered, "timestamp", "eventtime", "starttime", "endtime", "time") or "").replace("Z", "+00:00")
+    timestamp = str(first_value(lowered, "timestamp", "eventtime", "starttime", "endtime") or "")
+    joined = split_export_time(lowered) if not timestamp else None
+    timestamp = (timestamp or (joined[1] if joined else str(lowered.get("time") or ""))).replace("Z", "+00:00")
     raw_counters, counter_source_columns, app_resource_counters = srum_export_counters(row, lowered)
     counter_presence = {name: counter_presence_state(value) for name, value in raw_counters.items()}
     bytes_sent = number_value(raw_counters["bytes_sent"])
@@ -281,6 +283,8 @@ def build_srum_record(
         "user_sid": user_sid,
         "timestamp": timestamp,
         "timestamp_source": "srum_import_timestamp",
+        **({"timestamp_original": joined[0]} if joined else {}),
+        **({"timestamp_status": joined[2], "timestamp_timezone": "local-unknown"} if joined and joined[2] else {}),
         "bytes_sent": bytes_sent,
         "bytes_received": bytes_received,
         "bytes_total": bytes_total,

@@ -231,6 +231,15 @@ class ExportFieldsTests(unittest.TestCase):
         )
         return next(collect_srum_imports(self.root))
 
+    def test_split_srum_clock(self):
+        for fields in ({"날짜": "2024-01-01", "시간": "오후 2:30"}, {"Date": "2024-01-01", "Time": "14:30:00"}):
+            row = self.srum(**fields).details
+            self.assertEqual(row["timestamp"], "2024-01-01T14:30:00")
+            self.assertEqual(row["timestamp_timezone"], "local-unknown")
+            self.assertEqual(row["timestamp_status"], "zone-unrecorded")
+        row = self.srum(Date="2024-01-01", Time="14:30:00", Timestamp="2024-01-02T09:00:00Z")
+        self.assertEqual(row.details["timestamp"], "2024-01-02T09:00:00+00:00")
+
     def test_user_sid(self):
         self.assertEqual(self.srum(UserSid="S-1-5-18").details["user"], "S-1-5-18")
         row = self.srum(UserSid="S-1-5-18", UserName="operator")

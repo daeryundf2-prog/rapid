@@ -10,6 +10,7 @@
 - Localized event log exports retain the seventh fractional digit of ISO times for ordering and session lengths.
 - Missing account SIDs in event headers or payloads no longer split a logon from its logoff.
 - Logons and logoffs with mixed time bases follow log record order. Durations use only comparable clocks.
+- Event and SRUM exports join valid date and clock columns and keep clocks without a recorded zone local on the timeline.
 
 ## 0.2.2
 

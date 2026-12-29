@@ -396,7 +396,8 @@ def eventlog_detail_event(artifact_type: str, details: Mapping[str, object]) -> 
     if recovery_candidate or activity_unknown:
         if details.get("evtx_record_offset") not in (None, ""):
             context["record_offset"] = details.get("evtx_record_offset")
-    if details.get("timestamp_utc_basis") == "iso-no-offset-assumed-utc":
+    local = details.get("timestamp_status") in ("zone-unrecorded", "zone-name-unresolved", "date-only")
+    if not local and details.get("timestamp_utc_basis") == "iso-no-offset-assumed-utc":
         # WHY: the event is labelled UTC although its export format wrote no zone; the timeline says that this is assumed.
         context["timestamp_utc_basis"] = "iso-no-offset-assumed-utc"
     if artifact_type != "eventlog-event":
@@ -414,7 +415,7 @@ def eventlog_detail_event(artifact_type: str, details: Mapping[str, object]) -> 
     return {
         "timestamp": timestamp,
         "timestamp_kind": "event",
-        "timezone": "UTC",
+        "timezone": "" if local else "UTC",
         "event_type": event_type,
         "field_path": field_path,
         "identity": identity,
