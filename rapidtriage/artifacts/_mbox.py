@@ -37,7 +37,7 @@ def mbox_body_ends(stream: BinaryIO, consume: Callable[[bytes], object]) -> arra
     tail = b""
     while True:
         line = stream.readline(_LINE_READ_BYTES)
-        if not line or ((not offset or tail.endswith(b"\n")) and mbox_separator(line)):
+        if not line or (line.startswith(b"From ") and (not offset or tail.endswith(b"\n")) and mbox_separator(line)):
             candidates = [offset]
             cursor = len(tail)
             for _ in range(3):
@@ -52,7 +52,7 @@ def mbox_body_ends(stream: BinaryIO, consume: Callable[[bytes], object]) -> arra
         if not line:
             break
         consume(line)
-        tail = (tail + line)[-6:]
+        tail = line[-6:] if len(line) > 5 else (tail + line)[-6:]
         offset += len(line)
     return ends
 
