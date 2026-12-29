@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from collections.abc import Iterator, Mapping
@@ -103,6 +104,21 @@ def _visit_key(path: object, table: object, url_id: object, timestamp: object) -
     return json.dumps((path, table, url_id, _instant_key(timestamp))).encode("ascii")
 
 
+def _content_identity(details: Mapping[str, object], record_identity: str, row_index: int) -> str:
+    """Identity of a message or download that does not name its database row.
+
+    WHY: record format: a target path, an address or a position in the output repeats among distinct records of one second,
+    so it counts together with everything else the record says. Two inputs that hold one record still give one event."""
+    for key in _OWN_NUMBER_FIELDS:
+        if details.get(key) not in (None, ""):
+            return json.dumps((key, details.get("source_table"), details[key], details.get("message_id")), default=str)
+    content = hashlib.blake2b(json.dumps(details, sort_keys=True, default=str).encode("ascii"), digest_size=16).hexdigest()
+    return f"{record_identity or f'row={row_index}'}|{content}"
+
+
+_OWN_NUMBER_FIELDS = ("record_id", "rowid", "entry_offset", "cell_offset")
+
+
 def _artifact_events(
     payload: Mapping[str, object], input_path: Path, stats: TimelineStats | None,
     mft_records: ListedMftRecords | None, visits: sqlite3.Connection | None,
@@ -150,10 +166,14 @@ def _artifact_events(
                 continue
             context = compact_event_context(detail_event["context"], event_path=artifact_path)
             record_identity = "" if artifact_type in ROW_RECORD_TYPES else _record_identity(details)
-            identity = detail_event.get("identity") or record_identity or f"row={row_index}"
+            fallback = f"row={input_path}:{row_index}"
+            identity = detail_event.get("identity") or record_identity or fallback
             table, row_id = details.get("source_table"), details.get("source_row_id")
-            if artifact_type == "browser-bookmark" and row_id not in (None, ""):
-                identity = f"bookmark={table}:{row_id}"
+            is_message = artifact_type.endswith("-message")
+            if row_id not in (None, "") and (is_message or artifact_type in {"browser-download", "browser-bookmark"}):
+                identity = json.dumps((artifact_type, table, row_id))
+            elif is_message or artifact_type == "browser-download":
+                identity = _content_identity(details, record_identity, row_index)
             elif artifact_type == "browser-visit" and row_id is not None and table in _VISIT_TABLES.values():
                 identity = f"visit={table}:{row_id}"
             elif artifact_type == "browser-history" and visits is not None and isinstance(table, str) and table in _VISIT_TABLES and row_id is not None:

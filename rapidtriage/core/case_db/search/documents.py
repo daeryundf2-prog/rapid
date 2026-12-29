@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import sqlite3
 import sys
+import unicodedata
 from collections.abc import Mapping
 
 from ...textnorm import normalize_nfc, normalize_search_term, normalize_search_text
@@ -28,12 +29,13 @@ def search_indexed_documents(
     trigram = document_trigram_available(connection)
     table = DOCUMENT_TRIGRAM_TABLE if trigram else "indexed_document_fts"
     # WHY: SQLite trigram indexes cannot match terms shorter than three characters.
-    indexed_terms = [keyword for keyword in keywords if not trigram or len(normalize_nfc(keyword.strip())) >= 3]
-    scan_terms = [keyword for keyword in keywords if keyword not in indexed_terms] if trigram else []
+    forms = {term: index_spellings(term) for term in keywords}
+    indexed_terms = [form for variants in forms.values() for form in variants if not trigram or len(normalize_nfc(form.strip())) >= 3]
+    scan_terms = [term for term, variants in forms.items() if _needs_scan(variants, trigram)]
     results: list[dict[str, object]] = []
     seen: set[str] = set()
     if indexed_terms:
-        for row in _document_rows(connection, case_id, table, build_fts_query([form for term in indexed_terms for form in index_spellings(term)]), limit, row_filter):
+        for row in _document_rows(connection, case_id, table, build_fts_query(indexed_terms), limit, row_filter):
             if row["target_id"] not in seen:
                 seen.add(str(row["target_id"]))
                 results.append(_document_match(connection, row, keywords))
@@ -54,36 +56,63 @@ MAX_INDEX_SPELLINGS = 32
 
 
 @functools.cache
-def _expanding_letters() -> dict[str, tuple[str, ...]]:
-    """Case folds of several characters and the letters that have them ("ss": ß), by their first character."""
-    found: dict[str, dict[str, str]] = {}
+def _expanding_characters() -> dict[str, tuple[str, ...]]:
+    """Case folds of several characters and the characters that have them ("ss": ß, ẞ)."""
+    found: dict[str, list[str]] = {}
     for char in map(chr, range(sys.maxunicode + 1)):
         folded = char.casefold()
         if len(folded) > 1:
-            found.setdefault(folded, {}).setdefault(char.lower(), char)
-    return {folded: tuple(letters.values()) for folded, letters in found.items()}
+            found.setdefault(folded, []).append(char)
+    return {folded: tuple(chars) for folded, chars in found.items()}
+
+
+@functools.cache
+def _expanding_letters() -> dict[str, tuple[str, ...]]:
+    """:func:`_expanding_characters` with one character per letter: the index folds the case of a single one itself."""
+    return {
+        folded: tuple({char.lower(): char for char in reversed(chars)}.values())[::-1] for folded, chars in _expanding_characters().items()
+    }
 
 
 def index_spellings(term: str) -> list[str]:
     """``term`` as typed, then the other spellings of the same letters: SQLite's tokenizers fold case one character
     at a time, so "strasse" does not find "Straße" by itself."""
     folded = normalize_search_term(term.strip())
+    forms = list(dict.fromkeys([term, folded]))
     expansions = [(fold, letters) for fold, letters in _expanding_letters().items() if fold in folded]
-    forms = [folded] if expansions or len(folded) != len(normalize_nfc(term.strip())) else []
-    for fold, letters in expansions:
-        for form in list(forms):
-            parts = form.split(fold)
-            for letter in letters:
-                forms += [letter.join(parts)] if len(parts) == 2 else [
-                    fold.join([*parts[:cut - 1], letter.join(parts[cut - 1:cut + 1]), *parts[cut + 1:]]) for cut in range(1, len(parts))
-                ]
-        forms = forms[:MAX_INDEX_SPELLINGS]
-    return list(dict.fromkeys([term, *forms]))
+    for form in forms:
+        for fold, letters in expansions:
+            start = form.find(fold)
+            while start >= 0:
+                for letter in letters:
+                    variant = form[:start] + letter + form[start + len(fold):]
+                    if variant not in forms:
+                        forms.append(variant)
+                        if len(forms) == MAX_INDEX_SPELLINGS:
+                            return forms
+                start = form.find(fold, start + 1)
+    return forms
+
+
+def _needs_scan(variants: list[str], trigram: bool) -> bool:
+    return len(variants) >= MAX_INDEX_SPELLINGS or (trigram and any(len(normalize_nfc(form.strip())) < 3 for form in variants))
+
+
+def _scan_characters(term: str) -> tuple[str, ...]:
+    """Characters of which a document must hold one to match a spelling of ``term`` that the index did not look up; empty: any document can.
+
+    WHY: a scan folds the whole text of each document. A term of 3 or more characters is in the index as it is typed, so
+    only a document with a letter such as ß is left to read."""
+    folded = normalize_search_term(term.strip())
+    chars = tuple(char for fold, found in _expanding_characters().items() if fold in folded for char in found)
+    # WHY: text format: a letter with accents may be stored in parts, which a search for the whole character misses.
+    return chars if len(normalize_nfc(term.strip())) >= 3 and all(unicodedata.is_normalized("NFD", char) for char in chars) else ()
 
 
 def document_substring_scan_capped(connection: sqlite3.Connection, case_id: str, keywords: list[str]) -> bool:
-    """Whether a 1-2 character keyword is looked up in fewer documents than the case holds."""
-    if not document_trigram_available(connection) or all(len(normalize_nfc(keyword.strip())) >= 3 for keyword in keywords):
+    """Whether the folded substring fallback can reach only part of this case."""
+    trigram = document_trigram_available(connection)
+    if not any(_needs_scan(index_spellings(term), trigram) for term in keywords):
         return False
     row = connection.execute(
         "SELECT 1 FROM indexed_document WHERE case_id = ? LIMIT 1 OFFSET ?", (case_id, DOCUMENT_SUBSTRING_SCAN_BUDGET)
@@ -107,17 +136,20 @@ def _document_substring_matches(
     ).fetchone()[0]
     capped = int(total or 0) > budget
     note = (
-        f"1~2글자 검색어는 문서 본문 부분 문자열 검사(최대 {budget}건)로 찾았습니다"
+        f"짧거나 표기가 많은 검색어는 문서 본문 부분 문자열 검사(최대 {budget}건)로 찾았습니다"
         + (f": 전체 {total}건 중 {budget}건만 검사해 일부 누락될 수 있습니다." if capped else ".")
     )
     matches: list[dict[str, object]] = []
     seen: set[str] = set()
     # WHY: Existing SQLite FTS tables hold the original text. The fallback folds both operands after NFC normalization.
     connection.create_function("case_search_text", 1, normalize_search_text, deterministic=True)
+    trigram = document_trigram_available(connection)
     for term in terms:
         needle = normalize_search_term(term.strip())
         if not needle:
             continue
+        chars = _scan_characters(term) if trigram else ()
+        holds = "".join(f"{' OR ' if index else ''}instr(body, ?) OR instr(title, ?)" for index in range(len(chars))) or "1"
         rows = connection.execute(
             f"""
             SELECT id, citation_id, field_name, title,
@@ -129,11 +161,11 @@ def _document_substring_matches(
                 ORDER BY id
                 LIMIT ?
             )
-            WHERE instr(case_search_text(body), ?) > 0 OR instr(case_search_text(title), ?) > 0
+            WHERE ({holds}) AND (instr(case_search_text(body), ?) > 0 OR instr(case_search_text(title), ?) > 0)
             ORDER BY id
             LIMIT ?
             """,
-            (needle, case_id, *filter_params, budget, needle, needle, limit or -1),
+            (needle, case_id, *filter_params, budget, *(char for char in chars for _ in range(2)), needle, needle, limit or -1),
         ).fetchall()
         for row in rows:
             target_id = str(row["id"])

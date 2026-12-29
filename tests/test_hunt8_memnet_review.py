@@ -169,7 +169,7 @@ class ChatLinkLabelTests(unittest.TestCase):
                 collect_indicators_from_text(text, accumulator, source={}, max_sources_per_indicator=5, rejections=Counter(), spans=spans)
                 urls = sorted(value for kind, value in accumulator if kind == "url")
                 # WHY: without "<" before it, "|" stays part of the URL in the evidence as before.
-                self.assertEqual(urls, ["https://en.wikipedia.org/wiki/foo_(bar)", "https://example.org/a_(b)|c"])
+                self.assertEqual(urls, ["https://en.wikipedia.org/wiki/Foo_(bar)", "https://example.org/a_(b)|c"])
 
 
 class VolatilityZoneNameTests(unittest.TestCase):

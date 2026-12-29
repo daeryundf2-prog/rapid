@@ -10,7 +10,7 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from .evidence_state import changed_since, mixed_evidence
 from .merged_results import MERGED_RESULT_NOTICE
-from .report_codes import comparison_text
+from .report_codes import comparison_text, comparison_warning
 from .report_disclosures import (
     COUNTED_ERRORS,
     FINISHED_STATUSES,
@@ -498,10 +498,12 @@ def reviewed_pivots(manifest: Mapping[str, object]) -> list[str]:
         if not kind:
             continue
         review = mapping(bookmark.get("review"))
+        warning = comparison_warning(mapping(bookmark.get("reference")))
+        summary = comparison_text(bookmark.get("summary")) or str(bookmark.get("bookmark_id") or "")
         body.append(
             [
                 kind,
-                markdown_text(comparison_text(bookmark.get("summary")) or bookmark.get("bookmark_id") or ""),
+                markdown_text(f"{warning} {summary}".strip()),
                 markdown_text(label(REVIEW_LABELS, review.get("status") or "unreviewed")),
                 "예" if review.get("include_in_report") else "아니요",
                 markdown_lines(bookmark.get("note") or "") or "-",

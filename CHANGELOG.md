@@ -3689,6 +3689,26 @@
   longer hides the text behind it.
 - Mails attached in Base64 or quoted-printable form are searchable and list their attachments in the mail view; those that
   only name the encoding are read as stored.
+- Resolve inventory and archive review citations by exact path before unique folded matches.
+- Use verdict provenance and decision history when merging review marks for submission.
+- Check archived documents against the recorded container size and digests.
+- Separate wall clocks from instants and exclude day-only records from upload windows.
+- Exclude date-only observations from UTC normalization and clock ranges.
+- Distinguish messages and downloads by source row or input position in timelines.
+- Recheck both comparison inputs and label historical findings when evidence changes or cannot be verified.
+- Preserve indicator source paths and say in the report when the hashed file is one of several sources.
+- Cite individual document paths from stored candidate locators in document-only cases.
+- Search combined Unicode folds and disclose bounded scans for short or capped variants.
+- Preserve calendar dates and day precision across file and document events.
+- Match timeline rules by known time zones and exact 100 ns bounds. A recorded day matches only when all of it is within the bounds.
+- Keep URL paths, queries and fragments case-sensitive in deduplication and exact feed matches. A feed entry that differs only in letter case is reported as such a match.
+- Recognize IPv6 fields and validate bracketed addresses with optional ports.
+- Count cloud rows without an account per source folder and disclose them.
+- Identify cloud objects by case-sensitive source ID before file paths and names.
+- Evaluate deletion flags independently of journal origin in message triage.
+- Compare strictly increasing message IDs and disclose conflicting copy timestamps.
+- Tell apart saved phone numbers whose stated country codes differ.
+- Show archive member paths in reviewer summaries and retain them in both exhibit lists.
 
 ### Added
 

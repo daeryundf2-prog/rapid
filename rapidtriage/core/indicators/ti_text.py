@@ -50,7 +50,7 @@ def conflict_notes(indicators: Sequence[object]) -> list[str]:
 
 def _listing(row: Mapping[str, object]) -> str:
     judged = " ".join(str(row[key]) for key in ("classification", "severity") if row.get(key)) or "분류 없음"
-    held = f", {row['value']}" if row.get("matched_on") in ("cidr-range", "url-host-domain") and row.get("value") else ""
+    held = f", {row['value']}" if row.get("matched_on") in ("cidr-range", "url-host-domain", "url-letter-case") and row.get("value") else ""
     return f"{judged}({row.get('feed_name') or row.get('source') or '이름 없는 목록'}{held})"
 
 

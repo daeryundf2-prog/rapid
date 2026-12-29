@@ -17,7 +17,7 @@ from .evidence_zone import field_time_zone
 from .files.recorded_times import is_copy_time
 from .image_thumbnail import report_picture
 from .indicators.ti_text import feed_notes, match_text
-from .report_codes import REASON_TEXT, comparison_text
+from .report_codes import REASON_TEXT, comparison_text, comparison_warning
 from .report_evidence import file_name, size_text
 from .report_markdown import LINE_BREAK, markdown_code, markdown_lines, markdown_text
 from .report_run_record import mapping, rows
@@ -151,6 +151,7 @@ def included_items(manifest: Mapping[str, object], run_summary: Mapping[str, obj
 def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str, object], *, unread: Mapping[str, object], pictures: bool, recorded_times: bool) -> ReportItem:
     evidence, snapshot = mapping(entry.get("evidence")), mapping(entry.get("snapshot"))
     review, reference = mapping(entry.get("review")), mapping(entry.get("reference"))
+    mark = mapping(reference.get("case_db"))
     row = mapping(cited_row(reference, cache)) if reference else {}
     command = str(reference.get("command") or "files")
     stored = str(evidence.get("path") or entry.get("path") or "")
@@ -164,8 +165,8 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
         place=_place(located, subject),
         size=evidence.get("size"),
         status=label(REVIEW_LABELS, review.get("status") or "unreviewed"),
-        reviewer=str(mapping(reference.get("case_db")).get("reviewer") or ""),
-        reviewed_at=str(review.get("reviewed_at") or ""),
+        reviewer=str(mark.get("status_by", mark.get("reviewer")) or ""),
+        reviewed_at=str(mark.get("status_at", review.get("reviewed_at")) or ""),
         note=markdown_lines(note),
         quotes=quotes,
         tags=tuple(str(tag) for tag in entry.get("tags") or () if tag),  # type: ignore[union-attr]
@@ -176,8 +177,10 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
     if command in ("files", "docs"):
         if item_path:
             item.hash_note = _holder_note(item_path, stored, display)
-            if not located:
-                item.title = file_name(item_path.partition(ARCHIVED_SOURCE_SEPARATOR)[2] or item_path)
+            if member := item_path.partition(ARCHIVED_SOURCE_SEPARATOR)[2]:
+                item.title = member
+            elif not located:
+                item.title = file_name(item_path)
         _fill_file(item, row, evidence, stored)
         check = mapping(reference.get("file_verification"))
         item.file_warning = _file_warning(check, item)
@@ -188,17 +191,24 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
         _fill_indicator(item, row, entry)
         output = load_reference_document(str(reference.get("file") or ""), cache) or {}
         item.details += [("대조한 위협 정보 목록", markdown_text(note)) for note in feed_notes(output.get("ti_feed_sources"))]
-        item.hash_note = f"이 지표가 나온 파일 {markdown_code(display.name(stored) or file_name(stored))}의 해시"
+        places = mapping(reference.get("indicator_sources"))
+        item.hash_note = f"이 지표가 나온 파일 {'중 하나인 ' if places else ''}{markdown_code(display.name(stored) or file_name(stored))}의 해시"
+        if places:
+            more = "출처 목록이 상한에서 잘려 다른 파일이 더 있을 수 있습니다." if places.get("truncated") else "나머지는 지표 결과의 출처 목록에 있습니다."
+            item.details.append(("지표의 출처", f"확인된 파일은 {places.get('listed_file_count')}개이며 이 항목에는 하나만 실었습니다. {more}"))
     else:
         _fill_record(item, row, command, display, subject, recorded_times=recorded_times, legacy=None if recorded_times or item_path else evidence)
         item.hash_note = _holder_note(str(evidence.get("item_path") or ""), stored, display)
         if command == "compare":
-            item.kind, item.hash_note = "파일 비교", ""
+            item.kind, item.hash_note = "파일 비교", "왼쪽 파일의 현재 해시"
+            item.file_warning = comparison_warning(reference)
         if evidence.get("entry_type") == "folder":
             item.hash_note = _FOLDER_HASH
             _mark_folder_copy_time(item, row)
         recorded = comparison_text(event_text(entry.get("summary")))
-        if not item.details and recorded and recorded != item.title:
+        if command == "compare" and recorded:
+            item.details.append(("비교 당시 결과", markdown_text(recorded)))
+        elif not item.details and recorded and recorded != item.title:
             item.details.append(("내용", markdown_text(_shortened(recorded, VALUE_LIMIT))))
     _mark_incomplete_copy(item, evidence, row if command in ("files", "docs") else {}, record=command not in ("files", "docs") or bool(item_path))
     if located and located.recovered and not item.deleted:

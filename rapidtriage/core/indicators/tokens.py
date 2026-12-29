@@ -281,8 +281,17 @@ def normalize_url(value: str) -> str:
 
 
 def indicator_compare_key(indicator_type: str, value: str) -> str:
-    """Dedupe/compare key: URLs case-folded, other types as normalized."""
-    return value.lower() if indicator_type == "url" else value
+    """Scheme and host are case insensitive. Keep the letter case of credentials, path, query and fragment."""
+    if indicator_type != "url":
+        return value
+    scheme, separator, rest = value.partition("://")
+    if not separator:
+        return value
+    authority = re.split(r"[/#?]", rest, maxsplit=1)[0]
+    user, at, host_port = authority.rpartition("@")
+    # WHY: URL format (RFC 3986 6.2.2.1): "%ea" and "%EA" are one byte.
+    path = re.sub(r"%[0-9A-Fa-f]{2}", lambda octet: octet[0].upper(), rest[len(authority):])
+    return scheme.lower() + separator + user + at + host_port.lower() + path
 
 
 def valid_ipv4(value: str) -> bool:

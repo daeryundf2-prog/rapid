@@ -62,6 +62,10 @@ def iter_scalar_contexts(
         if str(value.get("artifact_type") or "") in INDICATOR_EXCLUDED_ARTIFACT_TYPES:
             return
         context = context_from_mapping(value)
+        if inherited and not _ROW.fullmatch(pointer) and not (context.get("path") or context.get("source_path")):
+            for name in ("path", "source_path"):
+                if name in inherited:
+                    context[name] = inherited[name]
         if inherited and "_rule_ids" in inherited:
             context["_rule_ids"] = inherited["_rule_ids"]
         if row_rules is not None and _ROW.fullmatch(pointer):

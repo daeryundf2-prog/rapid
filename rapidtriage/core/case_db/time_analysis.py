@@ -12,6 +12,7 @@ from ..filetime import (
     datetime_to_filetime,
     event_timestamp_utc_ticks,
     filetime_to_iso_7,
+    is_date_only,
 )
 from ..validation_state import move_unrecorded_slots
 from .constants import (
@@ -368,16 +369,19 @@ def build_timezone_validation(
         zoned = with_labelled_offset(timestamp, timezone)
         normalized = parse_event_timestamp(zoned)
         wall_clock = is_wall_clock(timestamp, timezone)
+        day = is_date_only(timestamp)
         if len(samples) < 20:
             samples.append(
                 attach_timezone_sample_row_hash(
                     {
                         "timestamp": timestamp,
                         "timezone": timezone,
-                        "normalized_utc": _utc_instant(zoned, normalized)[1] if normalized and not wall_clock else "",
-                        "timestamp_parse_status": "parsed" if normalized else "unparsed",
+                        "normalized_utc": _utc_instant(zoned, normalized)[1] if normalized and not wall_clock and not day else "",
+                        "timestamp_parse_status": "date-only" if day else "parsed" if normalized else "unparsed",
                         "parser_assumption": (
-                            "wall-clock-zone-undetermined-not-converted"
+                            "date-only-no-instant"
+                            if day
+                            else "wall-clock-zone-undetermined-not-converted"
                             if wall_clock
                             else "source-timezone-preserved"
                             if timezone
@@ -706,7 +710,7 @@ def build_clock_skew_analysis(
         if parsed is None:
             continue
         parsed_count += 1
-        if not is_wall_clock(str(row["timestamp"]), str(row["timezone"] or "")):
+        if not is_wall_clock(str(row["timestamp"]), str(row["timezone"] or "")) and not is_date_only(row["timestamp"]):
             instants.append(_utc_instant(zoned, parsed))
         if parsed.year < 1980:
             warnings.append(

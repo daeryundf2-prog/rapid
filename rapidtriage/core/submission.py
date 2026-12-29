@@ -106,8 +106,8 @@ def build_submission_manifest(
         withheld = verify_reference_row(reference_payload, source_cache)
         raw_path = snapshot_payload.get("path")
         holder_reference: Mapping[str, object] | None = None
-        if not raw_path and isinstance(reference, Mapping) and reference.get("command") == "indicators":
-            raw_path, holder_reference = _indicator_file(reference, source_cache, locate)
+        if reference_payload.get("command") == "indicators":
+            raw_path, holder_reference = _indicator_file(reference_payload, raw_path, source_cache, locate)
         if not isinstance(raw_path, str) or not raw_path:
             skipped.append(build_skip(bookmark, reason=withheld or "no-source-path"))
             continue
@@ -159,8 +159,23 @@ def build_submission_manifest(
             if isinstance(facts, str):
                 skipped.append(build_skip(bookmark, path=source_path, reason=facts))
                 continue
-        if not folder and lost_row is None and not item_path and reference_payload.get("command") in ("files", "docs"):
+        if not folder and lost_row is None and (not item_path or ARCHIVED_SOURCE_SEPARATOR in item_path) and reference_payload.get("command") in ("files", "docs"):
             reference_payload["file_verification"] = _file_verification(reference_payload, snapshot_payload, facts, source_cache)
+
+        if reference_payload.get("command") == "compare":
+            row = cited_row(reference_payload, source_cache) or {}
+            checks = {}
+            for side in ("left", "right"):
+                prior = row.get(side)
+                if not isinstance(prior, Mapping):
+                    checks[side] = {"status": "unknown"}
+                    continue
+                current = _comparison_facts(locate(str(prior.get("path") or "")), allowed, source_path, facts)
+                if prior.get("exists") is False and "exists" in current:
+                    checks[side] = {"recorded_exists": False, "status": "changed" if current["exists"] else "matched"}
+                else:
+                    checks[side] = _check_file(prior, current)
+            reference_payload["comparison_verification"] = checks
 
         items.append(
             {
@@ -260,13 +275,23 @@ def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[
 
 
 def _indicator_file(
-    reference: Mapping[str, object], cache: dict[str, object], locate: Callable[[str], str]
-) -> tuple[str | None, Mapping[str, object]]:
-    """``(path, reference of its row)`` of the first place of the cited indicator that is still there, else of its first place.
+    reference: dict[str, object], recorded: object, cache: dict[str, object], locate: Callable[[str], str]
+) -> tuple[object, Mapping[str, object] | None]:
+    """``(path, reference of its row)`` of the file to hash for the cited indicator: the first one that is still there.
 
-    An indicator row has no file of its own: its ``sources`` name files, or only the output rows that do."""
-    sources = (cited_row(reference, cache) or {}).get("sources")
-    first: tuple[str | None, Mapping[str, object]] = (None, reference)
+    ``recorded`` (the path of the bookmark) goes before the ``sources`` of the indicator, which name files or only the
+    output rows that do. ``reference.indicator_sources`` says when that file is not known to be the only one."""
+    from .case import incomplete_indicator_sources, indicator_source_path
+
+    def available(path: str, source: Mapping[str, object]) -> bool:
+        found = locate(path)
+        return not names_remote_or_device(found) and (Path(found).is_file() or Path(holding_file(found, source, cache, locate)).is_file())
+
+    indicator = cited_row(reference, cache) or {}
+    payload = load_reference_document(str(reference.get("file") or ""), cache) or {}
+    sources = indicator.get("sources")
+    paths: dict[str, Mapping[str, object]] = {}
+    chosen: tuple[str, Mapping[str, object]] | None = None
     for item in sources if isinstance(sources, list) else ():
         if not isinstance(item, Mapping):
             continue
@@ -275,20 +300,26 @@ def _indicator_file(
         folder = Path(str(reference.get("file"))).parent
         output = next((path for path in (folder / "artifacts" / name, folder / name) if name and path.is_file()), None)
         source = {"file": str(output or ""), "pointer": "/".join(str(item.get("pointer") or "").split("/")[:3])}
-        row = {} if item.get("source_path") or item.get("path") else cited_row(source, cache) or {}
-        details = row.get("details")
-        path = next((
-            value for value in (item.get("source_path"), item.get("path"), row.get("path"), details.get("source_path") if isinstance(details, Mapping) else None)
-            if isinstance(value, str) and value
-        ), None)
+        path = indicator_source_path(item)
+        if path in paths:
+            continue
+        here = path is not None and available(path, source)
+        if not here:
+            # WHY: provenance: a nested ``path`` can be a path that the record tells of; the row names the evidence file it came from.
+            row_path = indicator_source_path(cited_row(source, cache) or {})
+            if row_path and ((here := available(row_path, source)) or path is None):
+                path = row_path
         if path is None:
             continue
-        found = locate(path)
-        if not names_remote_or_device(found) and (Path(found).is_file() or Path(holding_file(found, source, cache, locate)).is_file()):
-            return path, source
-        if first[0] is None:
-            first = path, source
-    return first
+        paths.setdefault(path, source)
+        if here and chosen is None:
+            chosen = path, source
+    truncated = incomplete_indicator_sources(indicator, payload)
+    if len(paths) > 1 or truncated:
+        reference["indicator_sources"] = {"listed_file_count": len(paths), "truncated": truncated}
+    if isinstance(recorded, str) and recorded and (chosen is None or available(recorded, paths.get(recorded, reference))):
+        return recorded, paths.get(recorded)
+    return chosen or next(iter(paths.items()), (None, reference))
 
 
 def _file_verification(
@@ -299,23 +330,52 @@ def _file_verification(
     ``changed``: another size or digest. ``unknown``: no digest was recorded, or the digest is that of the review and the
     file was written to between the run and the review. ``modified_differs`` says whether the modification time is another
     one than the run recorded (absent when it recorded none, or the run was moved)."""
-    from .case_db.database.run_rows import recorded_candidate_hashes
-
     row = cited_row(reference, cache) or {}
     path = row.get("path")
     if not path or path not in (snapshot.get("path"), reference.get("recorded_path")):
         row = {}
+    member = ARCHIVED_SOURCE_SEPARATOR in str(path)
+    if member:
+        row = _file_row_beside(reference, str(path).partition(ARCHIVED_SOURCE_SEPARATOR)[0], cache) or {}
     original = row
-    if row and reference.get("command") == "docs":
+    if row and not member and reference.get("command") == "docs":
         original = _file_row_beside(reference, str(path), cache) or row
+    saved = "" if member else str(snapshot.get("hash") or "").strip().lower()
+    return _check_file({**original, "size": row.get("size", original.get("size"))}, facts, saved, moved=bool(reference.get("recorded_path")))
+
+
+def _comparison_facts(
+    path: str, allowed: Sequence[Path], submitted: Path, facts: Mapping[str, object]
+) -> Mapping[str, object]:
+    """Read a comparison input only within the same evidence roots as the submitted file; ``exists`` tells whether one is there."""
+    if not path or (names_remote_or_device(path) and not any(lexically_within(path, str(root)) for root in allowed)):
+        return {}
+    try:
+        source = Path(path).expanduser().resolve()
+        if source == submitted:
+            return {**facts, "exists": True}
+        if not any(source.is_relative_to(root) for root in allowed):
+            return {}
+        if not source.is_file():
+            return {"exists": source.exists()}
+        current = _file_facts(source, {}, {})
+        return {**(current if isinstance(current, Mapping) else {}), "exists": True}
+    except (OSError, RuntimeError, ValueError):
+        return {}
+
+
+def _check_file(
+    original: Mapping[str, object], facts: Mapping[str, object], saved: str = "", *, moved: bool = False
+) -> dict[str, object]:
+    from .case_db.database.run_rows import recorded_candidate_hashes
+
     recorded = recorded_candidate_hashes(original)
-    saved = str(snapshot.get("hash") or "").strip().lower()
     fresh = facts.get("hashes") if isinstance(facts.get("hashes"), Mapping) else {}
-    size = row.get("size", original.get("size"))
+    size = original.get("size")
     resized = isinstance(size, int) and isinstance(facts.get("size"), int) and size != facts["size"]
     comparison: dict[str, object] = {"recorded_size": size, "status": "changed" if resized else "unknown"}
     # WHY: evidence: copying a finished run to another place can give every file a new time.
-    if original.get("source_file_mtime") and not reference.get("recorded_path"):
+    if original.get("source_file_mtime") and not moved:
         comparison["modified_differs"] = original["source_file_mtime"] != facts.get("modified_at")
     for algorithm, length in (("sha256", 64), ("sha1", 40), ("md5", 32)):
         prior = (recorded.get(algorithm) or saved).lower()

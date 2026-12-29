@@ -39,6 +39,7 @@ from typing import NamedTuple
 
 from ..analysis_state import STATE_FILE_NAME, read_analysis_state
 from ..artifact_profiles import iter_artifact_output_row_views
+from ..evidence_text import stored_path
 from ..json_stream import JsonStreamError, iter_array_items
 from ..zip_members import ARCHIVED_SOURCE_SEPARATOR
 from .constants import ANALYSIS_ID_RE, ANALYSIS_ROW_TARGET
@@ -350,12 +351,19 @@ class RunLocatorIndex:
                 return str(row.get("path") or "")
         return ""
 
-    def _inventory_index(self, normalized_path: str) -> int | None:
-        """First files ``inventory`` position whose path normalizes to ``normalized_path``."""
-        for position, row in enumerate(_stream_rows(_output_path(self.outputs, "files"), "inventory")):
-            if normalize_path_for_db(str(row.get("path") or "")) == normalized_path:
-                return position
-        return None
+    @staticmethod
+    def _path_match(path: str, rows: Iterable[tuple[int, str]]) -> int | None:
+        """Prefer the recorded spelling. A folded path can name more than one evidence file."""
+        key = normalize_path_for_db(path)
+        fallback = None
+        ambiguous = False
+        for index, candidate in rows:
+            if candidate == path:
+                return index
+            if normalize_path_for_db(candidate) == key:
+                ambiguous |= fallback is not None
+                fallback = index
+        return None if ambiguous else fallback
 
     def _candidate_count(self) -> int:
         """Files candidates imported before the inventory rows (the import skips non-objects)."""
@@ -367,12 +375,12 @@ class RunLocatorIndex:
         """Lowest ``file_record`` id with that path: the candidate's row before the inventory's."""
         if not path:
             return None
-        row = self.connection.execute(
-            "SELECT id FROM file_record WHERE case_id = ? AND normalized_path = ? AND evidence_source_id = ? "
-            "ORDER BY id LIMIT 1",
+        rows = self.connection.execute(
+            "SELECT id, path, normalized_path FROM file_record WHERE case_id = ? AND normalized_path = ? AND evidence_source_id = ? "
+            "ORDER BY id",
             (self.case_id, normalize_path_for_db(path), self.evidence_source_id),
-        ).fetchone()
-        return int(row[0]) if row is not None else None
+        )
+        return self._path_match(path, ((key, stored_path(name, folded)) for key, name, folded in rows))
 
     def _artifact_key(self, row_id: int) -> tuple[str, int] | None:
         row = self.connection.execute(
@@ -538,14 +546,18 @@ class RunLocatorIndex:
                 # An inventory-only row (appended after the candidates). A
                 # row not found in the inventory (pre-r2 output, a DB built
                 # without the files output) keeps the candidate ordinal.
-                stored = self.connection.execute("SELECT normalized_path FROM file_record WHERE id = ?", (row_id,)).fetchone()
-                stored_path = str(stored[0] or "") if stored is not None else ""
-                index = self._inventory_index(stored_path)
+                name, folded = self.connection.execute("SELECT path, normalized_path FROM file_record WHERE id = ?", (row_id,)).fetchone()
+                path = stored_path(name, folded)
+                inventory = _stream_rows(_output_path(self.outputs, "files"), "inventory")
+                index = self._path_match(path, ((i, str(row.get("path") or "")) for i, row in enumerate(inventory)))
                 if index is not None:
                     return {"collection": "files", "kind": "", "locator": f"/inventory/{index}"}
-                documents = [normalize_path_for_db(path) for path in self._docs_lists()[1]] if ARCHIVED_SOURCE_SEPARATOR in stored_path else []
-                if stored_path in documents:
-                    return {"collection": "docs", "kind": "", "locator": f"/candidates/{documents.index(stored_path)}"}
+                if ARCHIVED_SOURCE_SEPARATOR in path:
+                    index = self._path_match(path, enumerate(self._docs_lists()[1]))
+                    return {"collection": "docs", "kind": "", "locator": f"/candidates/{index}"} if index is not None else None
+                files = _output_path(self.outputs, "files")
+                if files is not None and files.is_file():
+                    return None
             return {"collection": "files", "kind": "", "locator": f"/candidates/{ordinal}"}
         if target_type == "event":
             first = self._first_id("event")

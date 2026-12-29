@@ -15,6 +15,7 @@ from ..filetime import (
     datetime_to_filetime,
     event_timestamp_utc_ticks,
     filetime_to_iso_7,
+    is_date_only,
     iso_offset_seconds,
     parse_iso_utc,
 )
@@ -117,7 +118,7 @@ def normalize_event_time(
     if tz_label.strip().startswith(("+", "-")):
         source_timezone = tz_label
         # WHY: parse_event_timestamp already converted an explicit offset.
-        offset = 0 if has_offset or not text else iso_offset_seconds(tz_label.strip())
+        offset = 0 if has_offset or not text or is_date_only(text) else iso_offset_seconds(tz_label.strip())
         local = offset is None
         tz_label = UNDECLARED_WALL_CLOCK_TIMEZONE if local else "UTC"
         if offset:

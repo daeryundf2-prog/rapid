@@ -35,6 +35,7 @@ from .case_db.reading import reading_table
 from .case_db.review import load_review_target_match
 from .case_db.review_conflict import ACTIVE_MARK_SQL
 from .case_db.review_tools import target_hashes
+from .case_db.review_verdict import report_flag_at_sql, verdict_select_sql
 from .case_db.run_locator import RunLocatorIndex, location_source
 from .moved_run import evidence_locator
 from .submission import bookmarks_here
@@ -66,7 +67,7 @@ def review_mark_bookmarks(
             return []
         rows = connection.execute(
             "SELECT citation_id, target_type, target_id, status, tags_json, note, include_in_report, "
-            "reviewer, created_at, updated_at "
+            f"reviewer, created_at, updated_at, {verdict_select_sql(connection)}, {report_flag_at_sql(connection)} "
             f"FROM review_mark WHERE case_id = ? AND {ACTIVE_MARK_SQL} ORDER BY id",
             (case_id,),
         ).fetchall()
@@ -83,6 +84,15 @@ def review_mark_bookmarks(
                 tags = normalize_tags(json.loads(str(row[4] or "[]")))
             except json.JSONDecodeError:
                 tags = []
+            status_by, status_at, flag_at = (str(value or "") for value in row[10:13])
+            updated_at = str(row[9] or "")
+            if not status_at and str(row[3] or "unreviewed") != "unreviewed":
+                # WHY: provenance: a mark older than the review history names only its last edit.
+                status_by, status_at = str(row[7] or ""), updated_at
+            if row[6] and not (status_at or flag_at):
+                flag_at = updated_at
+            if row[8] == updated_at and _moment(status_at) > _moment(updated_at):
+                status_at = updated_at
             mark = {
                 "citation_id": citation_id,
                 "status": str(row[3] or "unreviewed"),
@@ -90,7 +100,8 @@ def review_mark_bookmarks(
                 "note": str(row[5] or ""),
                 "include_in_report": bool(row[6]),
                 "created_at": str(row[8] or ""),
-                "updated_at": str(row[9] or ""),
+                "updated_at": updated_at,
+                "status_at": status_at,
             }
             case_db = {
                 "database": str(database),
@@ -99,6 +110,9 @@ def review_mark_bookmarks(
                 "target_type": target_type,
                 "target_id": target_id,
                 "reviewer": str(row[7] or ""),
+                "status_by": status_by,
+                "status_at": mark["status_at"],
+                "report_flag_at": flag_at,
             }
             listed = waiting.get((target_type, target_id))
             location = index.locate(target_type, target_id) if listed is None else None
@@ -167,12 +181,34 @@ def _row_key(bookmark: Mapping[str, object]) -> tuple[str, str, str] | None:
 
 
 def _decided_at(bookmark: Mapping[str, object]) -> dt.datetime:
-    value = str(bookmark.get("updated_at") or "")
+    reference = bookmark.get("reference") or {}
+    db = reference.get("case_db") if isinstance(reference, Mapping) else None
+    if isinstance(db, Mapping) and "report_flag_at" in db:
+        decision = max(_moment(db.get("status_at")), _moment(db.get("report_flag_at")))
+        return min(decision, _moment(bookmark["updated_at"])) if bookmark.get("updated_at") else decision
+    history = bookmark.get("review_history")
+    if isinstance(history, list) and history:
+        for entry in reversed(history):
+            if not isinstance(entry, Mapping):
+                continue
+            fields = entry.get("changed_fields") or []
+            if "review.status" in fields or "review.include_in_report" in fields:
+                return _moment(entry.get("at"))
+            if "review" in fields and (entry.get("status") != "unreviewed" or entry.get("include_in_report")):
+                return _moment(entry.get("at"))
+        return _moment(None)
+    return _moment(bookmark.get("updated_at"))
+
+
+def _moment(raw: object) -> dt.datetime:
+    value = str(raw or "")
     try:
         moment = dt.datetime.fromisoformat(value)
     except ValueError:
         return dt.datetime.min.replace(tzinfo=dt.timezone.utc)
     return moment if moment.tzinfo is not None else moment.replace(tzinfo=dt.timezone.utc)
+
+
 def present_case(case_path: Path, summary: Mapping[str, object]) -> dict[str, object]:
     """The case JSON of a run with the decisions on its present results, its files where they are now (:func:`split_earlier`)."""
     return split_earlier(bookmarks_here(load_case_payload(case_path), evidence_locator(summary)))
@@ -232,9 +268,9 @@ def _mark_bookmark(
     # WHY: the review timestamp is the mark's own UTC time in the case DB; the build time would date
     # the verdict on report day and change the submission manifest digest on every rebuild.
     review = bookmark["review"]  # type: ignore[index]
-    review["reviewed_at"] = (str(mark["updated_at"]) or None) if review["status"] != "unreviewed" else None
+    review["reviewed_at"] = (str(mark["status_at"]) or None) if review["status"] != "unreviewed" else None
     for entry in bookmark["review_history"]:  # type: ignore[union-attr]
-        entry["at"] = bookmark["updated_at"]
+        entry["at"] = mark["status_at"] or bookmark["created_at"]
     return bookmark
 
 
@@ -253,7 +289,7 @@ def _unresolved_bookmark(mark: Mapping[str, object], match: Mapping[str, object]
         "review": build_review_state(
             status=status,
             include_in_report=bool(mark["include_in_report"]),
-            reviewed_at=str(mark["updated_at"]) or None,
+            reviewed_at=str(mark["status_at"]) or None,
         ),
         "review_history": [],
         "reference": {
