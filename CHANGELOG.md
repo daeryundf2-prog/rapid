@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Registry exports keep repeated typed URLs and attach times only to unambiguous key and value pairs.
+
 ## 0.2.2
 
 Resume an existing run once: the changed readers read again, decisions follow their rows, and the few that cannot are

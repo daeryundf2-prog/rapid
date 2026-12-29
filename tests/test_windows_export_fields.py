@@ -155,6 +155,21 @@ class ExportFieldsTests(unittest.TestCase):
         self.assertEqual(len(urls), 1)
         self.assertEqual(urls[0]["timestamp"], "2024-01-01T00:00:00+00:00")
 
+    def test_only_unique_typed_url_pairs_have_times(self):
+        urls = f'[{IE}\\TypedURLs]\n"url1"="https://a.test"\n"url2"="https://unique.test"'
+        times = f'[{IE}\\TypedURLsTime]\n"url1"=hex:01,c0,89,76,45,3c,da,01\n"url2"=hex:00,c0,89,76,45,3c,da,01'
+        more = '"url1"="https://b.test"'
+        later = '"URL1"=hex:00,ed,ba,77,45,3c,da,01'
+        for text, count in (
+            (f"{urls}\n{more}\n{times}", 3),
+            (f"{times}\n{later}\n{urls}", 2),
+            (f"{urls}\n{times}\n[{IE}\\TypedURLs]\n{more}\n[{IE}\\TypedURLsTime]\n{later}", 3),
+        ):
+            rows = self.registry(text)
+            items = [item for row in rows for item in row.details.get("normalized_activity_rows", [])]
+            self.assertEqual(len(items), count)
+            self.assertEqual([item["timestamp"] for item in items if item.get("timestamp")], ["2024-01-01T00:00:00+00:00"])
+
     def test_unrelated_run(self):
         self.assertEqual(
             self.commands(

@@ -10,8 +10,8 @@ from ....core.models import ArtifactRecord
 from ..._shared import file_hashes
 from ..registry_depth import (
     SECRET_PLACEHOLDER,
+    decode_export_value,
     is_secret_value,
-    iter_export_keys,
     iter_logical_lines,
     read_export_snapshot,
     unescape_reg_string,
@@ -52,20 +52,29 @@ def collect_reg_export(
     if not lines:
         return
 
-    url_times: dict[str, dict[str, str]] = {}
-    if any(line.strip().casefold().endswith("\\typedurlstime]") for line in lines):
-        for key, data, _ in iter_export_keys(lines):
-            if key.casefold().endswith("\\typedurlstime"):
-                times = url_times.setdefault(key[:-4].casefold(), {})
-                for name, value in data.items():
-                    times[name.casefold()] = registry_filetime_from_bytes(value)
     ansi = next((line.strip() for line in lines if line.strip()), "") == "REGEDIT4"
+    url_times: dict[str, dict[str, str | None]] = {}
+    if any(line.strip().casefold().endswith("\\typedurlstime]") for line in lines):
+        seen: set[tuple[str, str]] = set()
+        for key, data, _ in _export_sections(lines):
+            key = key.casefold()
+            if key.startswith("-") or not key.endswith(("\\typedurls", "\\typedurlstime")):
+                continue
+            times = url_times.setdefault(key.removesuffix("time"), {})
+            for name, literal in data.items():
+                if literal.strip() == "-":
+                    continue
+                name = name.casefold()
+                if (key, name) in seen:
+                    times[name] = None
+                elif key.endswith("time") and times.get(name, "") is not None:
+                    times[name] = registry_filetime_from_bytes(decode_export_value(literal, ansi=ansi))
+                seen.add((key, name))
+    for key, values, oversized in _export_sections(lines):
+        yield from _export_key_records(path, key, values, source_hashes, oversized, url_times.get(key.casefold()), ansi=ansi)
 
-    def key_records() -> Iterable[ArtifactRecord]:
-        return _export_key_records(
-            path, current_key, values, source_hashes, oversized, url_times.get(current_key.casefold()), ansi=ansi
-        )
 
+def _export_sections(lines: Sequence[str]) -> Iterable[tuple[str, dict[str, str], int]]:
     current_key = ""
     values: dict[str, str] = {}
     oversized = 0
@@ -76,7 +85,7 @@ def collect_reg_export(
         key_match = REGISTRY_EXPORT_PATTERN.match(stripped)
         if key_match:
             if current_key:
-                yield from key_records()
+                yield current_key, values, oversized
             current_key = key_match.group("key")
             values, oversized = {}, 0
             continue
@@ -84,13 +93,16 @@ def collect_reg_export(
         if current_key and value_match:
             raw_name = value_match.group("name")
             name = "(default)" if raw_name == "@" else unescape_reg_string(raw_name[1:-1])
+            if name in values and current_key.casefold().endswith(("\\typedurls", "\\typedurlstime")):
+                yield current_key, values, oversized
+                values, oversized = {}, 0
             values[name] = value_match.group("value")
     if current_key:
-        yield from key_records()
+        yield current_key, values, oversized
 
 
 def _export_key_records(
-    path: Path, key: str, values: dict[str, str], source_hashes: Mapping[str, str], oversized: int, times: Mapping[str, str] | None,
+    path: Path, key: str, values: dict[str, str], source_hashes: Mapping[str, str], oversized: int, times: Mapping[str, str | None] | None,
     *, ansi: bool,
 ) -> Iterable[ArtifactRecord]:
     """The key row and, for a user activity key, its activity row; dropped oversized values are counted."""
@@ -187,7 +199,7 @@ def build_registry_user_activity_from_reg(
     values: Mapping[str, str],
     source_hashes: Mapping[str, str],
     *,
-    times: Mapping[str, str] | None = None,
+    times: Mapping[str, str | None] | None = None,
     ansi: bool = False,
 ) -> ArtifactRecord | None:
     classification = classify_user_activity_key(key)
@@ -196,7 +208,10 @@ def build_registry_user_activity_from_reg(
     decoded_values = decode_user_activity_values(key, values, ansi=ansi)
     if times:
         for name, item in decoded_values.items():
-            if isinstance(item, dict) and (timestamp := times.get(name.casefold())):
+            timestamp = times.get(name.casefold(), "")
+            if timestamp is None:
+                item["note"] = "Repeated URL or time value in the export. No unique timestamp."
+            elif timestamp:
                 item["timestamp"] = timestamp
     normalized_rows = build_normalized_user_activity_rows(
         key=key,
