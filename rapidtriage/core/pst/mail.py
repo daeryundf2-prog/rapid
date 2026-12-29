@@ -87,6 +87,10 @@ def mail_headers(item: StoredItem) -> MailHeaders:
     x500 = address if address.upper().startswith("/O=") else ""
     if not address_type:
         address_type = "EX" if x500 else "SMTP" if "@" in address else ""
+    author_mailbox = smtp if "@" in smtp else address
+    agent_mailbox = sender_smtp if "@" in sender_smtp else sender_address
+    if author_mailbox and author_mailbox.casefold() == agent_mailbox.casefold():
+        handed_in = ""
     if written and transport_sender and [found.casefold() for _name, found in getaddresses([transport_sender])] == [found.casefold() for found in written]:
         transport_sender = handed_in = ""
     people: dict[str, list[str]] = {"to": [], "cc": [], "bcc": []}

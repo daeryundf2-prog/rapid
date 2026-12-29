@@ -82,3 +82,7 @@ class MailSourceTests(unittest.TestCase):
             self.assertEqual(part["sha256"], hashlib.sha256(payload).hexdigest())
             inner = part["enclosed_message"]
             self.assertEqual((inner["from"], inner["subject"], inner["body_preview"]), ("b@example.test", "inner", "inner body"))
+
+    def test_same(self):
+        row = self.pst({(0x0042, STRING): "alternate", (0x0065, STRING): "a@example.test"})
+        self.assertNotIn("sent_by", row)
