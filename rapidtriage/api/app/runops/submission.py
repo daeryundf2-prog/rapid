@@ -12,6 +12,7 @@ from fastapi import HTTPException
 
 from ....core.audit import audit_path_for, write_audit_record
 from ....core.case import CaseBookmarkError, build_empty_case_payload, load_case_payload
+from ....core.case_db.base import CaseDatabaseError
 from ....core.case_db.case_memory import case_memory_markdown, case_memory_report
 from ....core.case_db.intake import CaseIntake
 from ....core.case_db.reading import CaseDatabaseUnreadableError
@@ -152,7 +153,7 @@ def case_of_run(store: RunJobStore, run_id: str, job: RunJob) -> LinkedCase:
     """The case a run belongs to now, as the report and the manifest name it; without the case list, as the result recorded it."""
     try:
         listed = _listed_case(store.case_intake(), run_id) if store.case_intake is not None else None  # type: ignore[arg-type]
-    except (sqlite3.Error, OSError, CaseDatabaseUnreadableError):
+    except (sqlite3.Error, OSError, CaseDatabaseError):
         # WHY: evidence: an export of the records does without the list of cases, which another program can hold or damage.
         listed = None
     return listed or recorded_case(served_run_output_dir(job))

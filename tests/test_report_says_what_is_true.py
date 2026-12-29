@@ -3,14 +3,21 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import tempfile
 import unicodedata
 import unittest
+from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
+from rapidtriage.api.app.case_workspace import CaseWorkspace
+from rapidtriage.api.app.runops import submission
 from rapidtriage.api.app.runops.submission import recorded_case
 from rapidtriage.core.audit import write_audit_record
 from rapidtriage.core.deliverable_verify import verify_deliverable
+from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.report_pdf import render_report_pdf
 from rapidtriage.core.report_times import short_time, time_cell
 from rapidtriage.core.run import run_triage_mode
@@ -120,6 +127,25 @@ class HandOverTests(_Folder):
         self.assertEqual(found.details, {"case_number": "2026형제1", "case_name": "합성 사건", "investigator": "홍길동"})
         self.assertEqual(case_identity(found.details, found.evidence),
                          {"case_number": "2026형제1", "case_name": "합성 사건", "evidence_number": "증1", "evidence_name": "PC"})
+
+    def test_a_held_list_of_cases_does_not_hold_up_an_export(self) -> None:
+        snapshot = {"case": {"case_number": "기록된 번호"}, "evidence": {}}
+        (self.root / "processing-snapshot.json").write_text(json.dumps(snapshot), encoding="utf-8")
+        store = RunJobStore(state_path=self.root / "state" / "runs.json")
+        workspace = CaseWorkspace(store)
+        workspace.intake.create_case(case_id="case-1", fields={"case_number": "1"}, case_root="", actor="kim")
+        store.case_intake = workspace.reader
+        job = SimpleNamespace(summary={"output_dir": str(self.root)})
+        with (
+            patch.object(submission, "served_run_output_dir", return_value=self.root),
+            closing(sqlite3.connect(workspace.path(), isolation_level=None)) as holder,
+        ):
+            holder.execute("PRAGMA locking_mode=EXCLUSIVE")
+            holder.execute("BEGIN EXCLUSIVE")
+            holder.execute("CREATE TABLE held (x)")
+            with self.assertRaises(sqlite3.OperationalError):
+                workspace.reader().get_snapshot("r1")
+            self.assertEqual(submission.case_of_run(store, "r1", job).details, {"case_number": "기록된 번호"})
 
     def test_a_report_on_its_own_is_unverifiable_and_not_failed(self) -> None:
         for name, content in (("보고서.pdf", b"%PDF-1.7"), ("목록.xlsx", b"PK\x03\x04"), ("제출.json", b'{"command": "submission-manifest"}')):
