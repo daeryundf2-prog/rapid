@@ -3599,6 +3599,7 @@
 - Only zsh histories consume extended command timestamps.
 - Read standalone FSEvents and distinguish system volumes from extracted homes.
 - Check W3C column counts and recognize format changes in access logs.
+- Include both cloud audit types on the timeline with their recorded time zones.
 
 ### Added
 
