@@ -31,6 +31,7 @@ MISSING_KO: dict[str, str] = {
     "parser-error-corrupt": "손상 복구·전용 도구",
     "parser-error-source-cut": "온전한 원본 파일",
     "parser-error-sqlite-read-in-part": "온전한 원본 파일",
+    "parser-error-unsupported-compression": "해당 압축 방식을 지원하는 판독기",
     "parser-error-unknown": "원인 분석",
     "parser-error": "파서 원인 분석",
     "output-unreadable": "산출물 파일 복구 또는 다시 처리",

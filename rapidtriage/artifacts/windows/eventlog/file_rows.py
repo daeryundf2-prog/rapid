@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
+from ..._coverage import damaged_start_text
 from ..._shared import file_hashes, read_prefix, regex_candidates
 from .binxml_decoder import EVTX_DECODED_BINXML_STATUS, EVTX_NATIVE_DECODER_VERSION
 from .constants import (
@@ -178,7 +179,7 @@ def _declared_range_fields(stats: Mapping[str, int], declared_range_short: bool)
 def cut_log_text(path: Path, details: Mapping[str, object]) -> str:
     """What is missing from an event log that lacks a part its headers state."""
     if "native_declared_chunk_count" not in details:
-        return f"{path.name} {details['native_parse_note_ko']}"
+        return f"{damaged_start_text(path)} {details['native_parse_note_ko']}"
     missing = [
         f"{name} {count:,}개" for name, key in (("없는 구역", "native_missing_declared_chunk_count"), ("일부만 남은 구역", "native_short_active_chunk_count"))
         if isinstance(count := details[key], int) and count

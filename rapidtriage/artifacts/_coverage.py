@@ -274,7 +274,10 @@ def with_unread_files(
     packed: dict[str, Counter[str]] = {}
     read: Counter[str] = Counter()
     noted: set[tuple[str, object]] = set()
+    named: set[str] = set()
     for record in records:
+        if says_error(record) and says_incomplete(record):
+            named.add(record.path)
         yield record
         reason = str(record.details.get("reason") or "")
         if record.supported:
@@ -313,7 +316,7 @@ def with_unread_files(
             rows_read=read[path],
         )
     for path, reasons in damaged.items():
-        if path in refused:
+        if path in refused or path in named:
             continue
         name = Path(path).name
         yield failed_source_record(

@@ -32,7 +32,6 @@ from ....core.filetime import filetime_to_iso_7
 from ....core.models import ArtifactRecord
 from ....core.recovery import CANDIDATE_KIND_DELETED_ENTRY, build_recovery_record
 from ..._coverage import (
-    DAMAGED,
     cut_source_rows,
     failed_source_record,
     unreadable_path_record,
@@ -266,7 +265,7 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
         if volume and index.deleted and observed_copy is None:
             presence = volume.tree.recorded_path(str(parsed["original_path"]))
         stat_result = metadata_path.stat()
-        if not metadata_complete and stat_result.st_size:
+        if metadata_status not in ("parsed", "unreadable") and stat_result.st_size:
             yield from cut_source_rows(
                 PROVIDER_NAME, metadata_path, f"휴지통 정보 파일 {metadata_path.name}이 잘렸거나 손상되어 삭제한 항목의 원래 위치나 삭제 시각을 읽지 못했습니다."
             )
@@ -351,9 +350,9 @@ def _unread_index_record(path: Path) -> ArtifactRecord:
     return failed_source_record(
         PROVIDER_NAME,
         path,
-        "휴지통 기록($I)이 깨져 원래 경로와 지운 시각을 읽지 못했습니다.",
+        f"{path.name} 휴지통 기록($I)이 깨져 원래 경로와 지운 시각을 읽지 못했습니다.",
         reason=REASON_CORRUPT,
-        collection_status=DAMAGED,
+        collection_status="unreadable-partial",
     )
 
 
