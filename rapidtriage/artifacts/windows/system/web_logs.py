@@ -5,7 +5,9 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from functools import lru_cache
+from itertools import zip_longest
 from pathlib import Path
 from urllib.parse import unquote, unquote_plus
 
@@ -22,6 +24,25 @@ WEB_SOURCE_SUFFIXES = {".asp", ".aspx", ".ashx", ".asmx", ".php", ".jsp", ".jspx
 
 WEB_LOG_FORMATS = ("iis-w3c", "apache-nginx-combined", "json-lines", "key-value")
 SUSPICIOUS_LINE_TOKENS = ("cmd=", "powershell", "../", "eval", "base64", "upload")
+
+
+_CLOCK = r"(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d"
+_USUAL_TIME_RE = re.compile(rf"((?:19|20)\d{{2}}-\d{{2}}-\d{{2}}) {_CLOCK}(?:\.\d{{1,6}})?| (\d{{2}}/[A-Z][a-z]{{2}}/20\d{{2}}):{_CLOCK} [+-](?:0\d|1[0-4])[0-5]\d")
+
+
+@lru_cache(maxsize=1024)
+def _is_day(text: str, layout: str) -> bool:
+    try:
+        dt.datetime.strptime(text, layout)
+    except ValueError:
+        return False
+    return True
+
+
+def is_usual_time(row: Mapping[str, str]) -> bool:
+    """Whether :func:`normalize_web_log_time` would read the time; each calendar day of a long log is checked once."""
+    match = _USUAL_TIME_RE.fullmatch(f"{row.get('date') or ''} {row.get('time') or ''}")
+    return match is not None and (_is_day(match[1], "%Y-%m-%d") if match[1] else _is_day(match[2], "%d/%b/%Y"))
 
 
 class _LogTally:
@@ -51,6 +72,8 @@ class _LogTally:
         if len(self.row_samples) < 25:
             self.row_samples.append(row)
         risky = web_request_risk_flags(row, uri)
+        if not risky and len(self.timeline_samples) >= 50 and is_usual_time(row):
+            return
         time_profile = normalize_web_log_time(row)
         if time_profile["iso8601"] or time_profile.get("local_time"):
             if len(self.timeline_samples) < 50:
@@ -130,8 +153,53 @@ def parse_web_log_line(line: str, fields: Sequence[str]) -> tuple[dict[str, str]
         return parse_key_value_web_log_line(line), "key-value"
     values = line.split()
     if len(values) != len(fields):
-        return None, ""
+        row = uneven_w3c_row(line, values, fields)
+        return row, "iis-w3c" if row else ""
     return dict(zip(fields, values, strict=True)), "iis-w3c"
+
+
+_W3C_VALUE_RES = {
+    "date": re.compile(r"\d{4}-\d{2}-\d{2}"),
+    "time": re.compile(r"\d{2}:\d{2}:\d{2}(?:\.\d+)?"),
+    "c-ip": re.compile(r"-|(?=[^:]*:[^:]*:|\d+\.)\[?[0-9A-Fa-f:.]+(?:%\w+)?\]?"),
+    "s-ip": re.compile(r"-|(?=[^:]*:[^:]*:|\d+\.)\[?[0-9A-Fa-f:.]+(?:%\w+)?\]?"),
+    "cs-method": re.compile(r"-|[A-Za-z_-]+"),
+    "cs-uri-stem": re.compile(r"-|\*|/.*|https?://.*", re.IGNORECASE),
+    "sc-status": re.compile(r"\d{3}"),
+}
+
+
+def uneven_w3c_row(line: str, values: list[str], fields: Sequence[str]) -> dict[str, str] | None:
+    """A W3C line with another number of words than ``#Fields`` names, when its columns can still be told.
+
+    A server may quote text with blanks or leave the browser name unquoted, and a copied log may end inside its last line.
+    A value lost in the middle puts a later one under a name it does not fit; such a line gives no request."""
+    if '"' in line and len(line) <= 64 * 1024:
+        quoted = re.findall(r'"[^"]*(?:""[^"]*)*"(?!\S)|\S+', line)
+        if len(quoted) == len(fields):
+            unquoted = (value[1:-1].replace('""', '"') if value[0] == value[-1] == '"' and len(value) > 1 else value for value in quoted)
+            return dict(zip(fields, unquoted, strict=True))
+    names = [field.lower() for field in fields]
+    if (extra := len(values) - len(fields)) > 0 and "cs(user-agent)" in names:
+        start = names.index("cs(user-agent)")
+        joined = [*values[:start], " ".join(values[start : start + extra + 1]), *values[start + extra + 1 :]]
+        if _w3c_values_fit(names, joined):
+            values = joined
+    # WHY: evidence: the end of a cut line may be half an address, so the address must have a value behind it.
+    if len(values) < len(fields) and names[len(values) - 1] in {"c-ip", "date", "time"}:
+        return None
+    checked = [name for name in names[: len(values)] if name in _W3C_VALUE_RES]
+    if not {"date", "time"} & set(checked) or not {"cs-method", "cs-uri-stem"} & set(checked) or not _w3c_values_fit(names, values):
+        return None
+    if len(values) < len(fields):
+        last = max(index for index, name in enumerate(names[: len(values)]) if name in _W3C_VALUE_RES)
+        if any(_w3c_values_fit(names, [*values[:lost], "", *values[lost:]]) for lost in range(last + 1)):
+            return None
+    return dict(zip_longest(fields, values[: len(fields)], fillvalue=""))
+
+
+def _w3c_values_fit(names: Sequence[str], values: Sequence[str]) -> bool:
+    return all(name not in _W3C_VALUE_RES or _W3C_VALUE_RES[name].fullmatch(value) for name, value in zip(names, values, strict=False))
 
 
 # WHY: format: the fields up to the time stand between single blanks, so a match starts where a token does; the part from
@@ -208,20 +276,24 @@ def parse_json_web_log_line(line: str) -> dict[str, str] | None:
     return structured_request(payload, json_log="true")
 
 
+HTTP_METHODS = {"GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH", "PROPFIND"}
+REQUEST_LINE_RE = re.compile(r"(\S+)\s+(\S.*?)(\s+HTTP/[0-9]+(?:\.[0-9]+)?)?", re.DOTALL)
+REQUEST_START_RE = re.compile(r"/|https?://|\*$", re.IGNORECASE)
+
+
 def structured_request(payload: Mapping[str, object], **metadata: str) -> dict[str, str] | None:
     uri = first_log_value(payload, "uri", "request_uri", "path", "url", "cs_uri_stem")
     method = first_log_value(payload, "method", "request_method", "http_method", "cs_method")
     status = first_log_value(payload, "status", "status_code", "response_status", "sc_status")
     request = first_log_value(payload, "request")
-    if match := re.fullmatch(r"(\S+)\s+(\S+)\s+HTTP/[0-9]+(?:\.[0-9]+)?", request):
+    # WHY: format: the server logs a request as it came, also one with blanks in its target or without a protocol.
+    if (match := REQUEST_LINE_RE.fullmatch(request)) and (match[3] or match[1] in HTTP_METHODS):
         method = method or match[1]
         uri = uri or match[2]
-    elif request.startswith(("/", "http://", "https://", "*")):
-        uri = uri or request
-    if not (uri or method or re.fullmatch(r"[1-5][0-9]{2}", status)):
+    if not (uri or method.upper() in HTTP_METHODS or re.fullmatch(r"[1-5][0-9]{2}", status) or REQUEST_START_RE.match(request)):
         return None
     return {
-        "uri": uri,
+        "uri": uri or request,
         "method": method,
         "status": status,
         "time": first_log_value(payload, "time", "ts", "timestamp", "@timestamp", "time_iso8601", "datetime"),
@@ -427,12 +499,12 @@ def extract_query_keys(uri: str, *, limit: int = 25) -> list[str]:
 
 
 def correlate_web_requests_to_files(
-    files_by_name: Mapping[str, Sequence[Path]], uris: Sequence[object]
+    files_by_name: Mapping[str, Sequence[Path]], uris: Sequence[object], *, iis_uris: Collection[str] = ()
 ) -> dict[str, object]:
     """Evidence files whose name a request names; every match is counted, the first 50 are hashed and listed."""
     matches: list[dict[str, object]] = []
     matched_count = 0
-    for name, basename_source in web_request_basename_sources(uris).items():
+    for name, basename_source in web_request_basename_sources(uris, iis_uris=iis_uris).items():
         for candidate in files_by_name.get(name, ()):
             matched_count += 1
             if len(matches) >= 50:
@@ -457,18 +529,18 @@ def correlate_web_requests_to_files(
     }
 
 
-def web_request_basename_sources(uri_samples: Sequence[object]) -> dict[str, dict[str, str]]:
+def web_request_basename_sources(uri_samples: Sequence[object], *, iis_uris: Collection[str] = ()) -> dict[str, dict[str, str]]:
     sources: dict[str, dict[str, str]] = {}
     for value in uri_samples:
         uri = str(value)
-        path, decoded_uri = request_target(uri)
-        basename = path.rsplit("/", 1)[-1].lower()
-        if basename and basename not in sources:
-            sources[basename] = {
-                "source": "raw" if decoded_uri == uri else "decoded",
-                "uri": uri[:500],
-                "decoded_uri": decoded_uri[:500],
-            }
+        for path, decoded_uri in request_targets(uri, iis=uri in iis_uris):
+            basename = path.rstrip("/").rsplit("/", 1)[-1].lower()
+            if basename and basename not in sources:
+                sources[basename] = {
+                    "source": "raw" if decoded_uri == uri else "decoded",
+                    "uri": uri[:500],
+                    "decoded_uri": decoded_uri[:500],
+                }
     return sources
 
 
@@ -477,7 +549,7 @@ WEB_LOG_FOLDERS = ("inetpub", "logfiles", "apache", "nginx")
 
 def is_web_server_log(place: str) -> bool:
     """Whether a path as :func:`place_in_evidence` gives it is that of a web server log."""
-    if not place.endswith((".log", ".txt")) and not re.search(r"(?:^|/)access[.]log[.][0-9]+$", place):
+    if not place.endswith((".log", ".txt")) and not re.search(r"access[^/]*[.]log[.-][0-9]+$", place):
         return False
     # WHY: evidence: pfirewall.log below LogFiles\Firewall has W3C fields too, but no web request, and edb*.log below the
     # DBStore\LogFiles of old Edge are transaction logs of a database.
@@ -498,6 +570,14 @@ def request_target(uri: str) -> tuple[str, str]:
     return path, path + separator + query
 
 
+def request_targets(uri: str, *, iis: bool) -> list[tuple[str, str]]:
+    """The readings of a logged target, the likely one first."""
+    raw, separator, query = uri.partition("?")
+    # WHY: format: IIS writes a blank in cs-uri-stem as "+", and refuses a real "+" there unless double escaping is allowed.
+    spaced = [request_target(raw.replace("+", " ") + separator + query)] if iis and "+" in raw else []
+    return [*spaced, request_target(uri)]
+
+
 def script_uri_name(uri: str) -> str:
     """Lower-case name of the server-side script a request asks for, or ``""``."""
     name = request_target(uri)[0].rsplit("/", 1)[-1].lower()
@@ -513,6 +593,7 @@ def build_web_server_log_record(
     line_count = suspicious_line_count = 0
     suspicious_lines: list[str] = []
     script_uris: dict[str, str] = {}
+    iis_uris: set[str] = set()
 
     def counted_lines() -> Iterator[str]:
         nonlocal line_count, suspicious_line_count
@@ -527,13 +608,15 @@ def build_web_server_log_record(
 
     def observe(row: Mapping[str, str], uri: str, log_format: str) -> None:
         name = script_uri_name(uri)
+        if log_format == "iis-w3c" and "+" in uri and (len(iis_uris) < 1000 or (name and name not in script_uris)):
+            iis_uris.add(uri)
         if name:
             script_uris.setdefault(name, uri)
             on_request(row, uri, log_format)
 
     parsed_log = parse_web_server_log_lines(counted_lines(), on_request=observe)
     request_file_correlation = correlate_web_requests_to_files(
-        files_by_name, [*script_uris.values(), *parsed_log["uri_samples"]]
+        files_by_name, [*script_uris.values(), *parsed_log["uri_samples"]], iis_uris=iis_uris
     )
     stat_result = path.stat()
     return ArtifactRecord(

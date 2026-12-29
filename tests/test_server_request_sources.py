@@ -95,12 +95,12 @@ class ServerLogTests(TemporaryRoot):
         )
         self.write(
             "Windows/System32/LogFiles/Firewall/pfirewall.log",
-            block + block.replace("Local", "UTC"),
+            block + block.replace("Local", "UTC") + block.replace("#Time Format: Local\n", ""),
         )
         (record,) = collect_firewall_logs(self.root)
         self.assertEqual(
-            [(r["line_number"], r["time_format"]) for r in record.details["sample_entries"]],
-            [("4", "Local"), ("8", "UTC")],
+            [(r["line_number"], r.get("time_format")) for r in record.details["sample_entries"]],
+            [("4", "Local"), ("8", "UTC"), ("11", None)],
         )
 
     def test_unknown_ip(self):
@@ -111,3 +111,46 @@ class ServerLogTests(TemporaryRoot):
         )
         hit = self.matches(self.header + "\n" + row, ["a.php"])["a.php"]
         self.assertEqual((hit["matched_request_count"], hit["source_ips"]), (1, []))
+
+    long_header = "#Fields: date time cs-method cs-uri-stem c-ip cs(User-Agent) sc-status time-taken"
+    long_row = "2025-01-02 01:00:00 GET /a.aspx 192.0.2.1 Mozilla/5.0+(X) 200 153"
+
+    def requests(self, *lines):
+        profile = parse_web_server_log_lines(lines)
+        return [(r["source_ip"], r["uri"], r["status"]) for r in profile["timeline_samples"]]
+
+    def test_browser_name_with_blanks(self):
+        for agent in ('"Mozilla/5.0 (X; Y)"', "Mozilla/5.0 (X; Y)"):
+            line = self.long_row.replace("Mozilla/5.0+(X)", agent)
+            self.assertEqual(self.requests(self.long_header, line), [("192.0.2.1", "/a.aspx", "200")])
+
+    def test_cut_last_line(self):
+        cut = self.long_row.rsplit(" ", 1)[0]
+        self.assertEqual(self.requests(self.long_header, cut), [("192.0.2.1", "/a.aspx", "200")])
+        half_address = self.long_row.split(".1 ")[0]
+        self.assertEqual(self.requests(self.long_header, half_address), [])
+        without_agent = self.long_row.replace("Mozilla/5.0+(X) ", "")
+        self.assertEqual(self.requests(self.long_header, without_agent), [])
+
+    def test_iis_blank_in_path(self):
+        log = self.long_header + "\n" + self.long_row.replace("/a.aspx", "/a+b.aspx")
+        hit = self.matches(log, ["a b.aspx"], "inetpub/logs/LogFiles/W3SVC1/u_ex.log")["a b.aspx"]
+        self.assertEqual(hit["source_ips"], ["192.0.2.1"])
+
+    def test_malformed_request_is_kept(self):
+        lines = [
+            '{"request":"GET /a b.php HTTP/1.1","status":400}',
+            '{"request":"GET /old"}',
+            '{"request":"\\u0016\\u0003","status":400}',
+        ]
+        self.assertEqual(parse_web_server_log_lines(lines)["uri_samples"], ["/a b.php", "/old", "\x16\x03"])
+
+    def test_vpn_method(self):
+        line = "time=2025-01-02T07:00:00Z remote=192.0.2.8 method=ikev2 status=connected"
+        self.assertEqual(parse_web_server_log_lines([line])["parsed_row_count"], 0)
+
+    def test_rotated_site_logs(self):
+        for name in ("ssl_access.log.2", "access.log-20250102"):
+            with self.subTest(name=name):
+                log = self.apache.replace("/b", "/a.php")
+                self.assertTrue(self.matches(log, ["a.php"], "var/log/nginx/" + name)["a.php"]["source_ips"])

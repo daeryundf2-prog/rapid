@@ -3628,6 +3628,10 @@
 - CSV exports with carriage returns as line ends are found again.
 - An audit row that lacks part of its schema is kept, and one later row cannot turn a Takeout activity file into mail.
 - An audit file whose first row names its schema only after a long value is found, and sign-in rows are known by their category too.
+- Web log lines with quoted or blank-holding browser names and a cut last line are read when their columns can still be told. Malformed requests keep their text.
+- IIS writes a blank in a path as `+`; such a request is linked to its file again. A VPN login method is no web request, and dated and per-site access logs are read.
+- Time checks of long web logs are as fast as before.
+- A firewall log section without `#Time Format` no longer takes the one of the section before it.
 
 ### Added
 

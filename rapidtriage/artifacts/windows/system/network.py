@@ -446,6 +446,8 @@ def parse_firewall_log(path: Path) -> Iterable[dict[str, str]]:
     with path.open("rb") as stream:
         for number, raw in enumerate(stream, 1):
             line = raw.decode("utf-8-sig", errors="replace").strip()
+            if line.lower().startswith("#version:"):
+                time_format = ""
             if line.lower().startswith("#time format:"):
                 time_format = line.partition(":")[2].strip()
                 continue

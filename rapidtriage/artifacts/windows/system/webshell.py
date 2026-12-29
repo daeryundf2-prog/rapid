@@ -38,7 +38,7 @@ from .web_logs import (
     extract_query_keys,
     is_web_server_log,
     normalize_web_log_time,
-    request_target,
+    request_targets,
     web_log_source_ip,
     web_request_risk_flags,
 )
@@ -519,10 +519,12 @@ class WebRequestIndex:
         self.groups: dict[str, dict[str, _RequestGroup]] = {}
 
     def add(self, log_path: Path, log_sha256: str, row: Mapping[str, str], uri: str, log_format: str) -> None:
-        path, decoded_uri = request_target(uri)
-        uri_path = path.lower()
-        name = uri_path.rsplit("/", 1)[-1]
-        if name not in self.script_names:
+        for path, decoded_uri in request_targets(uri, iis=log_format == "iis-w3c"):
+            uri_path = path.lower()
+            name = uri_path.rsplit("/", 1)[-1]
+            if name in self.script_names:
+                break
+        else:
             return
         group = self.groups.setdefault(name, {}).setdefault(uri_path, _RequestGroup())
         time_profile = normalize_web_log_time(row)
