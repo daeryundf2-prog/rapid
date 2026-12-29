@@ -90,23 +90,45 @@ class _Tables(HTMLParser):
         self.depth = 0
         self.row: list[str] | None = None
         self.cell: list[str] | None = None
-        self.span = 1
+        self.span = self.height = 1
+        self.carried: dict[int, tuple[int, str]] = {}
+
+    def _carry(self, *, finish: bool = False) -> None:
+        if self.row is None:
+            return
+        last = max(self.carried, default=-1) if finish else -1
+        while self.carried:
+            index = len(self.row)
+            if index not in self.carried:
+                if index > last:
+                    break
+                self.row.append("")
+                continue
+            remaining, text = self.carried.pop(index)
+            self.row.append(text)
+            if remaining != 1:
+                self.carried[index] = remaining - 1, text
 
     def handle_starttag(self, tag, attrs):
         if tag == "table":
             self.depth += 1
             if self.depth == 1:
                 self.tables.append([])
+                self.carried.clear()
         if self.depth != 1:
             return
         if tag == "tr":
+            self.handle_endtag("tr")
             self.row = []
             self.tables[-1].append(self.row)
         elif tag in {"th", "td"} and self.row is not None:
             self.handle_endtag("td")
             self.cell = []
-            span = dict(attrs).get("colspan") or "1"
-            self.span = int(span) if span.isdecimal() and len(span) <= 3 else 1
+            attributes = dict(attrs)
+            width = attributes.get("colspan") or "1"
+            height = attributes.get("rowspan") or "1"
+            self.span = max(1, int(width)) if width.isdecimal() and len(width) <= 3 else 1
+            self.height = int(height) if height.isdecimal() and len(height) <= 5 else 1
         elif tag == "br" and self.cell is not None:
             self.cell.append("\n")
 
@@ -117,11 +139,20 @@ class _Tables(HTMLParser):
     def handle_endtag(self, tag):
         if self.depth == 1 and tag in {"td", "th", "tr", "table"}:
             if self.cell is not None and self.row is not None:
-                self.row.append("".join(self.cell))
-                self.row.extend([""] * (self.span - 1))
+                self._carry()
+                text = "".join(self.cell)
+                for offset in range(self.span):
+                    value = text if not offset else ""
+                    if self.height != 1:
+                        self.carried[len(self.row)] = self.height - 1, value
+                    self.row.append(value)
             self.cell = None
             if tag in {"tr", "table"}:
+                self._carry(finish=True)
                 self.row = None
+        if self.depth == 1 and tag in {"tbody", "thead", "tfoot"}:
+            self.handle_endtag("tr")
+            self.carried.clear()
         if tag == "table" and self.depth:
             self.depth -= 1
 

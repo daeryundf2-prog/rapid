@@ -121,3 +121,17 @@ class ExportTableTests(unittest.TestCase):
         self.assertEqual(load_rows(path)[0], {"Key": "Phone", "Label": "이메일"})
         path.write_text("Name,Key,Phone\nEmail,Phone,0100\n", encoding="utf-8")
         self.assertEqual(load_rows(path), [{"Name": "Email", "Key": "Phone", "Phone": "0100"}])
+
+    def test_implicit_row_ends_and_spanning_cells(self):
+        path = self.root / "sms.html"
+        path.write_text(
+            "<table><tr><th>Date<th>From<th>To<th>Body<th>Service</tr>"
+            "<tr><td rowspan=2>2025-04-17<td>A<td>B<td>one<td rowspan=2>SMS"
+            "<tr><td>B<td>A<td>two</table>"
+            "<table><tr><th>From<th>Body<tr><td>C<td>three</table>"
+        )
+        self.assertEqual(load_rows(path), [
+            {"Date": "2025-04-17", "From": "A", "To": "B", "Body": "one", "Service": "SMS"},
+            {"Date": "2025-04-17", "From": "B", "To": "A", "Body": "two", "Service": "SMS"},
+            {"From": "C", "Body": "three"},
+        ])

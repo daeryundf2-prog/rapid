@@ -5,6 +5,7 @@
 ### Fixed
 
 - Mobile contact IDs are matched to message authors and cited only within the identified service.
+- HTML exports keep cells aligned across row spans and omitted closing tags.
 
 ## 0.2.2
 
