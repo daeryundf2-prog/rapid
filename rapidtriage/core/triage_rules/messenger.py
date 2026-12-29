@@ -9,8 +9,11 @@ import re
 import statistics
 from collections import defaultdict
 from collections.abc import Iterator
+from itertools import groupby
+from operator import itemgetter
 
 from .base import (
+    ZONE_UNDETERMINED,
     FlagContext,
     RowRef,
     RowView,
@@ -19,6 +22,7 @@ from .base import (
     as_bool,
     base_name,
     comparable,
+    count_not_compared,
     email_domain,
     evidence,
     host_matches,
@@ -104,22 +108,31 @@ class TimeRegression(Rule):
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         tolerance = float(self.param("tolerance_seconds", 60))
-        undecided = 0
+        undecided = conflicts = 0
         for rows in self.rows.values():
             last: dict[bool, tuple[int, dt.datetime]] = {}
             before: tuple[int, dt.datetime] | None = None
-            for number, moment, ref in sorted((item for item in rows if not is_day_only(item[1])), key=lambda item: item[0]):
+            ordered = sorted((item for item in rows if not is_day_only(item[1])), key=itemgetter(0))
+            for number, copies in groupby(ordered, key=itemgetter(0)):
+                group = list(copies)
+                _, moment, _ = group[0]
+                if any(not comparable(moment, other) or moment != other for _, other, _ in group):
+                    conflicts += 1
+                    continue
                 compared = [last[kind]] if (kind := is_wall_clock(moment)) in last else []
                 if before is not None and not comparable(moment, before[1]):
                     compared.append(before)
                     undecided += least_gap(moment, before[1]) == 0
                 for prev_id, prev_time in compared:
                     if least_gap(moment, prev_time) < -tolerance:
-                        yield ref, RuleResult(evidence(message_id=number, time=moment, previous_id=prev_id, previous_time=prev_time))
+                        for _, _, ref in group:
+                            yield ref, RuleResult(evidence(message_id=number, time=moment, previous_id=prev_id, previous_time=prev_time))
                         break
                 before = last[kind] = (number, moment)
         if undecided:
-            ctx.shared.setdefault("rule_limits", {})[self.rule_id] = {"zone_undetermined_comparisons": undecided}
+            count_not_compared(ctx, self.rule_id, key=ZONE_UNDETERMINED, count=undecided)
+        if conflicts:
+            count_not_compared(ctx, self.rule_id, key="conflicting_message_ids", count=conflicts)
 
 
 @register("messenger.server_client_skew")

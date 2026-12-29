@@ -504,3 +504,13 @@ def test_message_deletion():
         "messenger.deleted_recovered",
         [sms("2025-03-05T12:00:00Z", wal_origin=False, is_deleted=True)],
     ) == {0}
+
+
+def test_equal_message_ids():
+    rows = [sms(f"2025-03-05T{hour}:00:00Z", message_id=101) for hour in (12, 11)]
+    for order in (rows, rows[::-1]):
+        rule = "messenger.time_regression"
+        found, _, summary = run_case({"rows": order}, rule)
+        assert not found and not summary["rule_errors"]
+        assert summary["rule_limits"][rule]["conflicting_message_ids"] == 1
+        assert any("사본" in line and "1건" in line for line in limit_messages(summary))

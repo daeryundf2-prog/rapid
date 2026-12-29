@@ -3612,6 +3612,7 @@
 - Keep unidentified cloud accounts out of per-account aggregates and disclose skipped rows.
 - Identify cloud objects by case-sensitive source ID before file paths and scoped names.
 - Evaluate deletion flags independently of journal origin in message triage.
+- Compare strictly increasing message IDs and disclose conflicting copy timestamps.
 
 ### Added
 
