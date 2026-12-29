@@ -9,6 +9,7 @@
 - File-derived timestamps retain the recorded file zone in history rows and exports.
 - Drive and folder searches recognize Windows namespace prefixes in existing indexes and keep the drive letter.
 - Ordinary searches include iOS backup folders without treating the manifest hash or stored file identifier as a content hash.
+- Source searches count equivalent case and Unicode spellings once, including across page boundaries.
 
 ## 0.2.2
 
