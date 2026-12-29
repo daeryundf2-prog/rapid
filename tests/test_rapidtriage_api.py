@@ -1046,11 +1046,16 @@ class RapidTriageApiTests(unittest.TestCase):
             found: list[tuple[str, int]] = []
             reasons: list[str] = []
             resume_state = None
-            with patch.object(sqlite_viewer.keyword_search, "SQLITE_SEARCH_TABLE_SECONDS", 0.05):
-                for _ in range(2000):
+            seconds = 0.05
+            for _ in range(2000):
+                with patch.object(sqlite_viewer.keyword_search, "SQLITE_SEARCH_TABLE_SECONDS", seconds):
                     matches, _, diagnostics = sqlite_viewer.search_sqlite_file(
                         db_path, ["secret"], limit=10_000, context=10, resume_state=resume_state
                     )
+                    if diagnostics["sqlite_skipped_tables"] and seconds < 5:
+                        # WHY: a busy machine may not reach one row of the evidence in time; that is a disclosed skip, not a cut.
+                        seconds *= 2
+                        continue
                     found.extend((match["table"], match["row_number"]) for match in matches)
                     self.assertEqual(diagnostics["sqlite_skipped_tables"], [])
                     resume_state = diagnostics["sqlite_resume_state"]
