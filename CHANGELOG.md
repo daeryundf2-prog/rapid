@@ -3628,6 +3628,7 @@
 - Shell Links disclose invalid UTF-16 path bytes and withhold damaged target candidates.
 - Jump List activity recognizes the folder attribute of matching Shell Links.
 - Scheduled task namespace checks match the complete Windows directory name.
+- Registry activity reserves MRU order values only in keys that use those lists.
 
 ### Added
 

@@ -125,6 +125,12 @@ class ExportFieldsTests(unittest.TestCase):
             ([], []),
         )
 
+    def test_mru_command(self):
+        self.assertEqual(
+            self.commands(f'[{CV}\\Run]\n"MRUList"="tool.exe"\n"lab"="two.exe"'),
+            (["tool.exe", "two.exe"], ["tool.exe", "two.exe"]),
+        )
+
     def test_program(self):
         (row,) = self.registry(
             f'[{AM}\\Programs\\abc]\n"0"="Tool"\n"1"="1.0"\n"2"="Publisher"', True

@@ -70,9 +70,10 @@ def classify_user_activity_key(value: str) -> dict[str, str] | None:
 def decode_user_activity_values(key: str, values: Mapping[str, str]) -> dict[str, object]:
     decoded: dict[str, object] = {}
     lowered_key = key.lower()
-    positions = export_mru_positions(lowered_key, values)
+    ordered = bool({"recentdocs", "runmru", "opensavepidlmru", "lastvisitedpidlmru", "bagmru"} & set(lowered_key.split("\\")))
+    positions = export_mru_positions(lowered_key, values) if ordered or "typedurls" in lowered_key or "typedpaths" in lowered_key else {}
     for name, raw_value in sorted(values.items()):
-        if name.casefold() in MRU_LIST_NAMES:
+        if ordered and name.casefold() in MRU_LIST_NAMES:
             continue
         cleaned = clean_reg_value(raw_value)
         payload_bytes = reg_export_hex_to_bytes(cleaned)
