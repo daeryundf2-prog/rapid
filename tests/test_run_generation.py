@@ -27,7 +27,7 @@ def test_repeated_submission_retires_old_generation_even_after_reload(tmp_path):
         assert current.read_output(jobs[1], "docs") == {}
 
 
-def test_reimport_uses_latest_plan_in_utc_even_when_outcome_repeats(tmp_path):
+def test_reimport_shows_each_stopped_rerun_and_keeps_the_plan_of_the_finished_run(tmp_path):
     store = RunJobStore()
     initial = "2026-01-02T00:00:00Z"
     summary = dict(root=str(tmp_path), mode="fraud", output_dir=str(tmp_path), plan=dict(started_at=initial, outcome="complete"))
@@ -36,14 +36,15 @@ def test_reimport_uses_latest_plan_in_utc_even_when_outcome_repeats(tmp_path):
     summary["outputs"] = {"docs": str(docs)}
     (tmp_path / "rapidtriage-run-summary.json").write_text(json.dumps(summary), encoding="utf-8")
     progress = tmp_path / "rapidtriage-run-progress.json"
-    for stamp, expected in [
-        ("2026-01-02T01:00:00+09:00", initial),
-        ("2026-01-03T00:00:00Z", "2026-01-03T00:00:00Z"),
-        ("2026-01-04T00:00:00Z", "2026-01-04T00:00:00Z"),
-    ]:
+    for stamp in ("2026-01-03T00:00:00Z", "2026-01-04T00:00:00Z", initial):
         progress.write_text(json.dumps(dict(status="failed", plan=dict(started_at=stamp, outcome="failed"))), encoding="utf-8")
         job = store.import_completed_run(tmp_path)
-        assert job.summary["plan"]["started_at"] == expected
+        assert job.summary["plan"]["started_at"] == initial
+        if stamp == initial:
+            assert job.later_run is None
+        else:
+            assert job.later_run["plan"]["started_at"] == stamp
+            assert job.plan_outcome == "rerun-stopped"
 
 
 @pytest.mark.parametrize("failure", ["append_jsonl", "write_text_atomic"])
