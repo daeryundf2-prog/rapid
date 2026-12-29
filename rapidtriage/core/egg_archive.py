@@ -33,6 +33,8 @@ import zlib
 from collections.abc import Callable
 from pathlib import Path
 
+from .filetime import filetime_to_iso_7
+
 EGG_SIGNATURE = 0x41474745  # b"EGGA"
 EGG_FILE = 0x0A8590E3
 EGG_FILENAME = 0x0A8591AC
@@ -59,7 +61,6 @@ MAX_ARCHIVE_DECOMPRESSED_BYTES = 512 * 1024 * 1024
 MAX_HASH_MEMBERS = 200
 MAX_RATIO = 1000
 MAX_NAME_BYTES = 4096
-FILETIME_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
 PARSER_VERSION = "egg-alz-listing-v2"
 
 
@@ -68,12 +69,8 @@ class ArchiveFormatError(ValueError):
 
 
 def _filetime(value: int) -> str | None:
-    if value <= 0:
-        return None
-    try:
-        return (FILETIME_EPOCH + dt.timedelta(microseconds=value // 10)).isoformat().replace("+00:00", "Z")
-    except OverflowError:
-        return None
+    text = filetime_to_iso_7(value)
+    return text.replace(".0000000Z", "Z") if text else None
 
 
 def _dos_time(value: int) -> str | None:

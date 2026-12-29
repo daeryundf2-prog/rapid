@@ -3621,6 +3621,7 @@
 - Malformed EGG filename metadata leaves preceding entries and their hashes in a partial listing.
 - EGG entry CRC success requires full block coverage and matching file and block lengths.
 - Deleted NTFS references and journal lookups follow the sequence wrap from 65535 to 1.
+- EGG listings preserve 100 ns modification times while keeping whole-second timestamps compact.
 
 ### Added
 

@@ -195,6 +195,11 @@ class EggTests(unittest.TestCase):
             self.assertIsNone(entry["sha256"])
             self.assertEqual(entry["extract_note"], reason)
 
+    def test_filetime_fraction_keeps_the_seventh_digit(self):
+        item = egg_file("entry.txt", b"data").replace(struct.pack("<Q", FILETIME_2024), struct.pack("<Q", FILETIME_2024 + 7))
+        entry = list_egg(self.write("times.egg", egg_archive(item)))["entries"][0]
+        self.assertEqual(entry["last_modified"], "2024-05-01T12:00:00.0000007Z")
+
     def test_methods_extract_and_list(self) -> None:
         body = "고객 명단 synthetic ".encode() * 50
         path = self.write(
