@@ -6,6 +6,7 @@
 - Artifact lists and workbooks keep the original row when a failed rerun replaced its file listing.
 - Recorded dates keep their original day and offset. Search, filters and timeline exports separate partial overlaps from confirmed matches.
 - The grid, CSV, filters and timeline honor separately recorded UTC offsets. Excel includes the selected display time alongside the source fields.
+- File-derived timestamps retain the recorded file zone in history rows and exports.
 
 ## 0.2.2
 

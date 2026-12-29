@@ -422,3 +422,18 @@ def test_a_powershell_history_flag_cites_the_file_time_of_the_evidence() -> None
     [flag] = flags["antiforensics.powershell_hid_or_fetched_what_it_ran"]
     assert flag["evidence"]["history_file_modified"] == "2024-05-01T00:00:00+00:00"
     assert COPIED not in str(flag["evidence"])
+
+
+@pytest.mark.parametrize("zone,expected", [("+09:00", "+09:00"), ("-0330", "-0330"), ("UTC", ""), ("local-unknown", "")])
+def test_history_uses_the_listing_zone(tmp_path: Path, zone: str, expected: str) -> None:
+    listing = tmp_path / "files.json"
+    stamp = "2025-05-26T09:00:00"
+    listing.write_text(json.dumps({"candidates": [_listed("log.txt", stamp, fs_timezone=zone)]}))
+    times = EvidenceFileTimes({"outputs": {"files": str(listing)}, "run_output_dir": str(tmp_path)}, "run", listing)
+    row = {"path": "log.txt", "details": {"timestamp": COPIED, "timestamp_source": "history_file_modified_at"}}
+    with times.rows() as change:
+        actual = change(row)["details"]
+    assert actual["timestamp"] == stamp + expected
+    if not expected:
+        assert actual["timestamp_timezone"] == zone
+    assert actual["source_file_copy_mtime"] == COPIED
