@@ -173,6 +173,8 @@ class CarvingSignature:
     group: str | None = None
     claims_range: bool = True
     fallback: bool = False
+    # The lower-case bytes one of which begins every match of a pattern ``start``: they are searched, the pattern only confirms.
+    literals: tuple[bytes, ...] = ()
 
 
 GIB = formats.GIB
@@ -234,8 +236,8 @@ SIGNATURES: tuple[CarvingSignature, ...] = (
         walker=formats.walk_hwp, max_bytes=2 * GIB,
     ),
     CarvingSignature(
-        "eml", ".eml", formats.EML_START, None, validator=formats.validate_eml, walker=formats.walk_eml,
-        probe_bytes=formats.EML_HEADER_MAX, max_bytes=64 * MIB, group="eml",
+        "eml", ".eml", formats.EML_START, None, validator=formats.validate_eml_start, walker=formats.walk_eml,
+        probe_bytes=formats.EML_HEADER_MAX, max_bytes=64 * MIB, group="eml", literals=formats.EML_START_LITERALS,
     ),
     CarvingSignature(
         "pe", ".exe", b"MZ", None, validator=formats.validate_pe, walker=formats.walk_pe,
@@ -247,7 +249,7 @@ SIGNATURES: tuple[CarvingSignature, ...] = (
     ),
 )
 
-# Several patterns may share a kind (mp3: ID3 + four frame syncs; eml: three header starts).
+# Several patterns may share a kind (mp3: ID3 + four frame syncs).
 SIGNATURE_KINDS: tuple[str, ...] = tuple(dict.fromkeys(signature.kind for signature in SIGNATURES))
 
 # Where a carved candidate of each signature kind belongs in the evidence tree (plan

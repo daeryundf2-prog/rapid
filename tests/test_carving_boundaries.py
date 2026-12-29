@@ -61,6 +61,15 @@ class PngTests(unittest.TestCase):
         self.assertEqual(carve(data + SLACK, "png")[0], (0, len(data), "footer-validated"))
         self.assertEqual(carve(data[:-12], "png")[0][2], "bounded-no-footer")
 
+    def test_a_damaged_chunk_does_not_run_past_the_end(self):
+        out = io.BytesIO()
+        noise_image().save(out, "PNG")
+        data = out.getvalue()
+        for name, at, new in (("length into the slack", 33, b"\0\0\x77\0"), ("length past the window", 33, b"\x7f\0\0\0"), ("type", 37, b"\0\0\0\0")):
+            with self.subTest(name):
+                damaged = data[:at] + new + data[at + len(new) :]
+                self.assertEqual(carve(damaged + bytes(100_000), "png")[0][:2], (0, len(data)))
+
 
 @unittest.skipIf(Image is None, "Pillow is not installed")
 class GifTests(unittest.TestCase):

@@ -117,23 +117,29 @@ def walk_jpeg(window: bytes) -> Boundary:
     return (end + 2 if end >= 0 else len(window)), STATUS_BOUNDED_NO_FOOTER, "signature-footer"
 
 
+_PNG_END = b"IEND\xaeB\x60\x82"
+
+
 def walk_png(window: bytes) -> Boundary:
-    """Follow the outer chunk stream, including each four-byte CRC."""
-    position = 8
+    """Follow the outer chunk stream, including each four-byte CRC, so the end of an image inside a chunk is not taken for its own."""
+    position = before = 8
     while position + 12 <= len(window):
         size, kind = struct.unpack_from(">I4s", window, position)
         end = position + 12 + size
         if end > len(window) or not kind.isalpha():
             break
-        if kind == b"IEND" and size == 0 and window[end - 4:end] == b"\xaeB\x60\x82":
-            return end, STATUS_FOOTER_VALIDATED, "png-chunks"
-        position = end
-    header_end = 16 + int.from_bytes(window[8:12], "big")
-    if zlib.crc32(window[12:header_end]) != int.from_bytes(window[header_end:header_end + 4], "big"):
-        # WHY: evidence with a damaged IHDR length can still carry a footer signature, but no reliable chunk layout.
-        footer = window.find(b"IEND\xaeB\x60\x82", 16, header_end + 4)
-        if footer >= 0:
-            return footer + 8, STATUS_FOOTER_VALIDATED, "signature-footer"
+        if kind == b"IEND" and size == 0:
+            if window[position + 4 : end] == _PNG_END:
+                return end, STATUS_FOOTER_VALIDATED, "png-chunks"
+            return end, STATUS_BOUNDED_NO_FOOTER, "png-chunks"
+        before, position = position, end
+    # WHY: evidence with one damaged chunk length still has its end; without it the rest of the window would be taken for the image.
+    # A wrong length also leads behind that end, and then the CRC of the chunk before does not hold.
+    if zlib.crc32(window[before + 4 : position - 4]) != int.from_bytes(window[position - 4 : position], "big"):
+        position = before
+    footer = window.find(_PNG_END, position)
+    if footer >= 0:
+        return footer + len(_PNG_END), STATUS_FOOTER_VALIDATED, "signature-footer"
     return len(window), STATUS_BOUNDED_NO_FOOTER, "png-chunks"
 
 
@@ -554,7 +560,10 @@ def classify_zip(probe: bytes) -> tuple[str, str | None, str | None]:
 def _classify_zip(probe: bytes) -> tuple[str, str | None, str | None]:
     names, contents, complete, last_end, _cd = _zip_walk(probe)
     if len(names) >= ZIP_MEMBER_LIMIT or any(value is None for value in contents.values()):
-        return classify_zip_window(probe) or ("unknown", None, None)
+        # WHY: evidence: an archive cut before its directory is still an Office file when the members seen so far say so.
+        central = classify_zip_window(probe)
+        seen = _classify_names(names, contents)
+        return central or (seen if _names_a_document(seen) else ("unknown", None, None))
     if (
         not complete
         and len(probe) >= ZIP_CONTAINER_PROBE
@@ -566,6 +575,10 @@ def _classify_zip(probe: bytes) -> tuple[str, str | None, str | None]:
         # is classified from its central directory on the carve window (walk_zip_container).
         return "unknown", None, None
     return _classify_names(names, contents)
+
+
+def _names_a_document(classified: tuple[str, str | None, str | None]) -> bool:
+    return classified[0] != "zip" and classified[1] is None
 
 
 ZIP_METHODS = frozenset({0, 8, 9, 12, 14, 93, 95, 98})
@@ -599,21 +612,18 @@ def _classify_names(names: list[str], contents: dict[str, bytes | None]) -> tupl
             return app_guess, "ooxml-missing-content-types", app_guess
         return "zip", None, None
     content_types = contents.get("[Content_Types].xml")
+    # WHY: OPC part 2: the types are ASCII, so of all encodings a package can declare only UTF-16 needs decoding.
     data = content_types or b""
-    declaration = re.match(rb"""\s*<\?xml\s+[^?]*?encoding\s*=\s*['"]([\w.-]+)['"]""", data, re.IGNORECASE)
-    encoding = declaration[1].decode("ascii") if declaration else "utf-8"
+    encoding = "utf-8"
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         encoding = "utf-16"
     elif data.startswith((b"<\0", b"\0<")):
         encoding = "utf-16-le" if data[0] else "utf-16-be"
-    try:
-        lowered = data.decode(encoding).lower()
-    except (LookupError, UnicodeError, ValueError):
-        lowered = ""
-    if not lowered:
-        return app_guess or "docx", "ooxml-content-types-unreadable", app_guess or "docx"
+    lowered = data.decode(encoding, "replace").lower()
     declared = next((kind for kind, markers in OOXML_MAIN_TYPES if any(marker in lowered for marker in markers)), None)
     if declared is None:
+        if "/content-types" not in lowered:
+            return app_guess or "docx", "ooxml-content-types-unreadable", app_guess or "docx"
         return "zip", None, None  # another OPC package (xps, vsdx, nupkg ...)
     if not any(name.startswith(OOXML_APP_PREFIX[declared]) for name in names):
         return declared, f"ooxml-missing-app-part:{OOXML_APP_PREFIX[declared]}", declared
@@ -734,7 +744,10 @@ def walk_zip_container(kind: str):
         if classify_zip(window[:ZIP_CONTAINER_PROBE])[0] == "unknown":
             classified = classify_zip_window(window)
             if classified is None:
-                return "no-structure:zip-central-directory-beyond-window"
+                names, contents, *_ = _zip_walk(window, ZIP_WALK_MEMBER_LIMIT)
+                classified = _classify_names(names, contents)
+                if not _names_a_document(classified):
+                    return "no-structure:zip-central-directory-beyond-window"
             subtype, rejection, reporter = classified
             if subtype != kind:
                 return f"other-subtype:{subtype}"
@@ -937,6 +950,11 @@ _HEADER_NAME = re.compile(rb"^[!-9;-~]{1,76}:")
 EML_HEADER_MAX = 64 * KIB
 EML_MIN_FIELDS = 4
 EML_START = re.compile(rb"(?:Return-Path:|Delivered-To:|Received:[ \t]*from\b)", re.IGNORECASE)
+EML_START_LITERALS = (b"return-path:", b"delivered-to:", b"received:")
+_EML_USUAL_START = (b"Return-Path: ", b"Received: from ", b"Delivered-To: ")
+# A message's own body may contain "Return-Path:"/"Received:" lines (forwarded headers, DSN reports): only a blank line followed
+# by such a header, or an mbox ``From_`` line ("From addr Day Mon dd hh:mm:ss yyyy"), ends it without a look at what follows.
+_EML_NEXT_MESSAGE = re.compile(rb"\n\r?\n(?=Return-Path:|Received: from|Delivered-To:)")
 _EML_HEADER_START = re.compile(b"^" + EML_START.pattern, re.IGNORECASE | re.MULTILINE)
 _MBOX_FROM_LINE = re.compile(rb"\nFrom \S+ +(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) +\d{1,2} \d\d:\d\d:\d\d")
 _MIME_BOUNDARY = re.compile(rb"(?im)^content-type:[^\n]*multipart/[^\n]*(?:\n[ \t][^\n]*)*?boundary=\"?([^\"\r\n;]+)")
@@ -964,6 +982,14 @@ def _eml_header_names(probe: bytes) -> tuple[list[bytes], int] | str:
     return "eml-header-unterminated"
 
 
+def validate_eml_start(probe: bytes) -> str | None:
+    """:func:`validate_eml`; a header in another spelling is a row only when a message follows.
+
+    WHY: programs and logs hold such names in lower case, and their rows would use up the limit of candidates."""
+    reason = validate_eml(probe)
+    return reason if reason is None or probe.startswith(_EML_USUAL_START) else f"no-structure:{reason}"
+
+
 def validate_eml(probe: bytes) -> str | None:
     parsed = _eml_header_names(probe[:EML_HEADER_MAX])
     if isinstance(parsed, str):
@@ -988,6 +1014,9 @@ def walk_eml(window: bytes) -> Boundary | str:
         closing = window.find(b"--" + boundary.group(1).strip() + b"--", body_start)
         if closing >= 0:
             search_from = closing
+    following = _EML_NEXT_MESSAGE.search(window, search_from)
+    if following is not None:
+        ends.append(following.end())
     mbox = _MBOX_FROM_LINE.search(window, search_from)
     if mbox is not None:
         ends.append(mbox.start() + 1)

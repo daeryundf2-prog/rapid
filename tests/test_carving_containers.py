@@ -36,3 +36,25 @@ class OfficeTests(unittest.TestCase):
                     archive.writestr(name, source.read(name))
             data = out.getvalue()
             self.assertEqual(carve(data, "xlsx"), [(0, len(data), "footer-validated")])
+
+    def test_declared_encoding_does_not_hide_the_ascii_types(self):
+        for declared in ("utf-16", "x-user-defined", "UTF-8"):
+            with zipfile.ZipFile(io.BytesIO(ooxml("docx"))) as source:
+                out = io.BytesIO()
+                with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+                    for name in source.namelist():
+                        data = source.read(name)
+                        if name == "[Content_Types].xml":
+                            data = data.replace(b"UTF-8", declared.encode()).replace(b"</Types>", "<!-- 한글 --></Types>".encode("cp949"))
+                        archive.writestr(name, data)
+            data = out.getvalue()
+            self.assertEqual(carve(data, "docx"), [(0, len(data), "footer-validated")])
+
+    def test_a_long_document_without_its_directory_is_still_a_document(self):
+        out = io.BytesIO(ooxml("pptx"))
+        with zipfile.ZipFile(out, "a") as archive:
+            for i in range(300):
+                archive.writestr(f"ppt/slides/slide{i}.xml", b"<slide/>")
+        data = out.getvalue()
+        data = data[: data.index(b"PK\x01\x02")]
+        self.assertEqual(carve(data, "pptx"), [(0, len(data), "bounded-no-footer")])

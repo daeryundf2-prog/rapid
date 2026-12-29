@@ -50,10 +50,14 @@ def _buffer_matches(buffer: bytes, base: int, signatures: Sequence[CarvingSignat
     matches: list[tuple[int, int, int]] = []
     for index, signature in enumerate(signatures):
         if not isinstance(signature.start, bytes):
-            for match in signature.start.finditer(buffer):
-                offset = base + match.start() - signature.anchor
-                if offset >= 0:
-                    matches.append((offset, int(signature.fallback), index))
+            # WHY: a search with a case-blind pattern takes 30 times as long, over every byte of the evidence.
+            lowered = buffer.lower()
+            for literal in signature.literals:
+                pos = lowered.find(literal)
+                while pos >= 0:
+                    if signature.start.match(buffer, pos) and base + pos >= signature.anchor:
+                        matches.append((base + pos - signature.anchor, int(signature.fallback), index))
+                    pos = lowered.find(literal, pos + 1)
             continue
         start_at = 0
         while True:
