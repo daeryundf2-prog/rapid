@@ -1,4 +1,4 @@
-import { DOCS_MATCHED, DOCS_UNMATCHED, fetchDocsPage } from "../../../api/collections";
+import { docsScope, fetchDocsPage } from "../../../api/collections";
 import type { GridRow } from "../../../contracts/collection";
 import { isRecovered } from "../../../state/evidenceView";
 import { type EvidenceNumber, isEvidenceNumber } from "../../../utils/exactNumber";
@@ -75,20 +75,19 @@ export const docsCollection: CollectionDef = {
   id: "docs",
   label: "문서",
   source: "paged",
-  fetch: (runId, query, signal) =>
-    fetchDocsPage(
+  fetch: (runId, query, signal) => {
+    const { view, software } = docsScope(query.ref.category);
+    return fetchDocsPage(
       runId,
       query.offset,
       query.limit,
       signal,
-      query.ref.category === DOCS_MATCHED
-        ? "matched"
-        : query.ref.category === DOCS_UNMATCHED
-          ? "unmatched"
-          : "all",
+      view,
       query.text,
       query.artifactTypes,
-    ),
+      software,
+    );
+  },
   mapRow: (raw, position, ctx) => {
     const path = strOrNull(raw.path);
     // `candidates` rows (every document) vs the older `results` list (matches only).

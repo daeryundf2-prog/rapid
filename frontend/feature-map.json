@@ -5798,6 +5798,17 @@
       "api": [],
       "context": "features/filters/FilterPopover.tsx#DisplaySection"
     },
+    "docs-fold": {
+      "label": "docs-fold",
+      "kind": "panel",
+      "selector": {
+        "testId": "docs-fold"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/GridNotices.tsx#GridNotices"
+    },
     "docs-matched-toggle": {
       "label": "일치만",
       "kind": "action",
@@ -6958,6 +6969,17 @@
       "kind": "panel",
       "selector": {
         "testId": "grid-narrowed-columns"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/GridNotices.tsx#GridNotices"
+    },
+    "grid-notices.button.fold-on-toggle": {
+      "label": "fold.onToggle",
+      "kind": "action",
+      "selector": {
+        "testId": "grid-notices.button.fold-on-toggle"
       },
       "route": "/v2/#/case/{runId}/explore/artifacts",
       "shortcut": null,

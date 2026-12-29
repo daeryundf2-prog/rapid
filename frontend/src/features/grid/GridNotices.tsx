@@ -1,8 +1,10 @@
 import { ErrorState } from "../views/ViewState";
+import { formatCount } from "./gridUtils";
 
 export function GridNotices({
   sortStatus,
   statusLines,
+  fold,
   flagNotices,
   narrowedColumns,
   onShowColumns,
@@ -11,6 +13,7 @@ export function GridNotices({
 }: {
   sortStatus: { text: string; progress: number | undefined } | undefined;
   statusLines: { id: string; text: string }[];
+  fold: { count: number | null; onToggle: () => void } | undefined;
   flagNotices: { id: string; text: string }[];
   narrowedColumns: readonly string[];
   onShowColumns: () => void;
@@ -25,6 +28,22 @@ export function GridNotices({
           {typeof sortStatus.progress === "number" ? (
             <progress aria-label="전체 정렬 인덱스 생성 진행률" value={sortStatus.progress} max={1} />
           ) : null}
+        </p>
+      ) : null}
+
+      {fold ? (
+        <p className="grid-sortstatus" data-testid="docs-fold">
+          {fold.count === null
+            ? "Windows와 프로그램의 문서도 함께 보고 있습니다. "
+            : `Windows와 프로그램의 문서 ${formatCount(fold.count)}건은 접어 두었습니다. 검색에는 나옵니다. `}
+          <button
+            type="button"
+            className="button"
+            aria-expanded={fold.count === null}
+            onClick={fold.onToggle}
+          >
+            {fold.count === null ? "접기" : "펼치기"}
+          </button>
         </p>
       ) : null}
 

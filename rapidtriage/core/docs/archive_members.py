@@ -25,6 +25,7 @@ from ..pst.mailbox import MailboxItems
 from ..zip_members import ARCHIVED_SOURCE_SEPARATOR, SourceReadError, find_zip_entry
 from ..zip_names import zip_datetime_iso, zip_entry_name
 from .formats import MAX_EXTRACT_TEXT_BYTES, SUPPORTED_DOC_EXTS, TextExtractionTooLarge
+from .software_folders import in_program_folder
 
 # WHY: configuration, log and markup files inside a ZIP are program content (installers, web exports), thousands per
 # archive; they are counted as unread members, not listed as documents.
@@ -35,11 +36,6 @@ ZIP_ENTRY_TIME_ORIGIN = "zip-entry-local-time"
 _MEMBER_PATH = re.compile(rf"(.+?\.zip){re.escape(ARCHIVED_SOURCE_SEPARATOR)}(.+)", re.IGNORECASE | re.DOTALL)
 CLOSED_ARCHIVE_SUFFIXES = frozenset({".7z", ".alz", ".cab", ".egg", ".rar", ".zipx"})
 _UNREADABLE_LISTED = 20
-_PROGRAM_FOLDERS = frozenset({
-    "windows", "program files", "program files (x86)", "programdata", "msocache", "config.msi", "recovery", "$windows.~bt", "$windows.~ws", "$winreagent",
-})  # fmt: skip
-
-
 _BROWSER_INSTALLER = re.compile(
     r"(?:.*/)?(?:program files(?: \(x86\))?|users/[^/]+/appdata/local)/(?:[^/]+/){1,3}application/[\d.]+/installer/(?:chrome|msedge|brave|whale|vivaldi|opera|[a-z]+\.packed)\.7z"
 )
@@ -52,21 +48,13 @@ def came_with_software(path: Path, root: Path) -> bool:
     browsers keep their own installer as ``Application/<version>/Installer/chrome.7z``. Any other archive is told, also in
     ``System32``, and so is a cabinet in ``Windows/Temp`` or loose in ``ProgramData``: stolen files are packed there."""
     try:
-        parts = [part.casefold() for part in path.relative_to(root).parts]
+        parts = path.relative_to(root).parts
     except ValueError:
         return False
-    if _BROWSER_INSTALLER.fullmatch("/".join(parts)):
+    if _BROWSER_INSTALLER.fullmatch("/".join(parts).casefold()):
         return True
-    if path.suffix.lower() != ".cab":
-        return False
-    folders = parts[:-1]
-    for place, folder in enumerate(folders[:4]):
-        inside = folders[place + 1 :]
-        if folder == "users":
-            return "appdata" in inside
-        if folder in _PROGRAM_FOLDERS:
-            return bool(inside) if folder == "programdata" else folder != "windows" or inside[:1] != ["temp"]
-    return False
+    folders = [part.casefold() for part in parts[:-1]]
+    return path.suffix.lower() == ".cab" and (in_program_folder(parts) or "users" in folders and "appdata" in folders)
 
 
 class EncryptedMemberError(ArchiveEntryError):

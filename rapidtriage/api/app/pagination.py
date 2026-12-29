@@ -9,6 +9,7 @@ from fastapi import HTTPException
 
 from ...core.artifact_profiles import payload_record_count
 from ...core.docs.formats import HTML_EXTS, TEXT_EXTS
+from ...core.docs.software_folders import in_program_folder, parts_below
 from ...core.validation_state import move_unrecorded_slots
 from .constants import (
     PAGINATION_CURSOR_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -523,6 +524,12 @@ def _reading_rank(row: object) -> int:
     return 2 if kind in _PLAIN_KINDS else 1 if kind in _PAGE_KINDS else 0
 
 
+def is_software_document(payload: Mapping[str, object], row: object) -> bool:
+    """Whether the document lies in a folder of Windows or a program: the group that the console folds."""
+    path = str(row.get("path") or "") if isinstance(row, Mapping) else ""
+    return in_program_folder(parts_below(path, str(payload.get("root") or "")))
+
+
 def docs_page(
     payload: Mapping[str, object],
     *,
@@ -541,7 +548,8 @@ def docs_page(
     ``all=1``). ``all_candidates=True``: pages ``candidates`` (every document
     the docs step saw, each with ``record_index`` = position in the docs
     output ``candidates``, ``matched`` and ``text_status``), optionally
-    filtered by ``matched``; ``documents_first`` puts written documents and mail
+    filtered by ``matched``; ``documents_first`` puts the documents in the folders of
+    Windows and programs last, and in both groups written documents and mail
     before tables and pages, and those before text and log files, each the
     newest first. Every view reports ``candidate_count`` and
     ``matched_count``.
@@ -566,6 +574,7 @@ def docs_page(
     if documents_first:
         indexed.sort(key=lambda row: str(row.get("modified_at") or "") if isinstance(row, Mapping) else "", reverse=True)
         indexed.sort(key=_reading_rank)
+        indexed.sort(key=lambda row: is_software_document(payload, row))
     view = {**payload, "candidates": indexed}
     if limit <= 0:
         view.update(counts)

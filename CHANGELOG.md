@@ -22,6 +22,8 @@
   when no row has one. The lines of the briefing open the rows they count.
 - A file of the Recycle Bin carries its old name, place and deletion time in the report. A note that was typed and not
   saved waits on its row when another row is opened.
+- The document list opens with the documents of people and folds those in the folders of Windows and programs under one
+  line with their number. The search, the exports and the report hold both.
 - 증거 소스 has a button that processes another partition of the image as its own job.
 - `LICENSE` states that Rapid is not open source and that its copyright belongs to yohak2; the wheel and
   the Windows bundle carry it.
