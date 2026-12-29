@@ -81,6 +81,7 @@ function ExtractedText({
     <>
       {instead ? <p className="viewer-note">{instead} 원본 모양이 아니라 뽑은 글자입니다.</p> : null}
       {preview.redacted ? <RedactionNote /> : null}
+      {preview.content_note ? <p className="viewer-note">{preview.content_note}</p> : null}
       <TextLines
         text={text}
         terms={terms}

@@ -13,6 +13,7 @@ from xml.etree import ElementTree as ET
 from ...artifacts.windows.system_extras import is_secret_store_path
 from .. import collection_index
 from ..safe_xml import safe_xml_fromstring
+from .cell_formats import CellFormats, read_cell_formats
 from .formats import (
     MAX_EXTRACT_TEXT_BYTES,
     MAX_ZIP_TEXT_MEMBER_BYTES,
@@ -98,6 +99,10 @@ def _extract_office_open_xml_text(
             # it runs after the handler so the failed layout's parsed parts are freed first.
             _office_layout(archive, kind, include_layout=include_layout, main_parts_only=True, **limits)
             office = _OfficeText(flat, flat, [])
+        side = _side_text(archive, kind, **limits)
+    if side:
+        flat = f"{flat} {side}".strip()
+        office = _OfficeText(f"{office.preview}\n\n{side}".strip(), f"{office.search}\n\n{side}".strip(), [*office.readings, side])
     readings = (flat, *office.readings)
     if not is_secret_store_path(path) and any(_reveals_secret(path, text) for text in readings):
         # WHY: run boundaries split or glue secret evidence differently in each reading order, so a document
@@ -109,6 +114,52 @@ def _extract_office_open_xml_text(
         notice = OFFICE_SECRET_NOTICE if masked != flat else OFFICE_UNMASKED_SECRET_NOTICE
         return f"{notice}\n\n{masked}", masked != flat
     return (office.preview if include_layout else office.search), False
+
+
+_SIDE_PARTS = {
+    "docx": (
+        (r"word/header[^/]*\.xml", "머리글"), (r"word/footer[^/]*\.xml", "바닥글"), (r"word/footnotes\.xml", "각주"),
+        (r"word/endnotes\.xml", "미주"), (r"word/comments\.xml", "메모"),
+    ),
+    "pptx": ((r"ppt/notesSlides/[^/]+\.xml", "발표자 노트"), (r"ppt/comments/[^/]+\.xml", "메모")),
+    "xlsx": ((r"xl/comments[^/]*\.xml|xl/comments/[^/]+\.xml|xl/threadedComments/[^/]+\.xml", "메모"), (r"xl/drawings/drawing[^/]*\.xml", "도형의 글자")),
+}
+
+
+def _side_text(archive: zipfile.ZipFile, kind: str, *, max_member_bytes: int, max_total_bytes: int, max_member_count: int) -> str:
+    """What stands beside the body: headers, notes and comments, each under its Korean name.
+
+    WHY: evidence: such a part that cannot be read costs only itself; the body has been read by then."""
+    sections: list[str] = []
+    members = sorted(set(archive.namelist()), key=_part_order)
+    for pattern, label in _SIDE_PARTS[kind]:
+        found: list[str] = []
+        for name in members:
+            if not re.fullmatch(pattern, name):
+                continue
+            try:
+                _check_zip_member_limits(archive, [name], max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count)
+                found += _part_paragraphs(safe_xml_fromstring(archive.read(name)))
+            except collection_index.ChangedDuringCollectionError:
+                raise
+            except Exception:
+                continue
+        if lines := list(dict.fromkeys(found)):
+            sections.append("\n".join((f"[{label}]", *lines)))
+    return "\n\n".join(sections)
+
+
+def _part_paragraphs(root: ET.Element) -> list[str]:
+    """One line for each paragraph or comment that has text."""
+    paragraphs = root.findall(".//{*}p") or root.findall(".//{*}comment") or root.findall(".//{*}threadedComment")
+    if not paragraphs:
+        return [" ".join(_element_texts(root))] if _element_texts(root) else []
+    lines = ("".join(run.text for run in _office_runs(paragraph)) or "".join(_element_texts(paragraph)) for paragraph in paragraphs)
+    return [line.strip() for line in lines if line.strip()]
+
+
+def _element_texts(root: ET.Element) -> list[str]:
+    return [node.text for node in root.iter() if node.text and node.text.strip()]
 
 
 def _reveals_secret(path: Path, text: str) -> bool:
@@ -164,6 +215,7 @@ def _office_layout(
         strings = safe_xml_fromstring(archive.read(XLSX_SHARED_STRINGS))
         shared = [_xlsx_nodes(item) for item in strings.findall("{*}si")]
         phonetics.extend(_xlsx_phonetics(strings))
+    formats = read_cell_formats(archive, members) if kind == "xlsx" else CellFormats()
     used_shared: set[int] = set()
     sections: list[str] = []
     layouts: list[str] = []
@@ -184,7 +236,9 @@ def _office_layout(
         heading = name if label == name else f"{label} ({name})"
         # WHY: search text carries no headings, so charging them would make the guard depend on the ZIP part order.
         charge = len(heading) + 2 if include_layout else 0
-        rows, sheet_budget = _xlsx_rows(root, shared, used_shared, max_chars=remaining - charge, include_layout=include_layout)
+        rows, sheet_budget = _xlsx_rows(
+            root, shared, used_shared, formats, max_chars=remaining - charge, include_layout=include_layout
+        )
         phonetics.extend(_xlsx_phonetics(root))
         cells = [cell for row in rows for cell in row]
         values = [
@@ -347,7 +401,7 @@ class _XlsxCell(NamedTuple):
 
 
 def _xlsx_rows(
-    sheet: ET.Element, shared: list[tuple[str, ...]], used_shared: set[int], *, max_chars: int, include_layout: bool,
+    sheet: ET.Element, shared: list[tuple[str, ...]], used_shared: set[int], formats: CellFormats, *, max_chars: int, include_layout: bool,
 ) -> tuple[list[list[_XlsxCell]], int]:
     """``(rows of cells with a value, remaining budget)``; the budget is charged for the text ``include_layout`` renders."""
     rows: list[list[_XlsxCell]] = []
@@ -371,6 +425,8 @@ def _xlsx_rows(
                 case "inlineStr":
                     nodes = _xlsx_nodes(cell.find("{*}is"))
                     value = "".join(nodes)
+                case None | "n":
+                    value = formats.shown(value, cell.get("s"))
             formula = cell.findtext("{*}f") or ""
             cached_formula = formula.strip() if value else ""
             if not value and formula:

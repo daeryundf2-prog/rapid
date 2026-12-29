@@ -83,7 +83,7 @@ def printable_ratio(text: str) -> float:
 def decode_text_bytes(data: bytes) -> str:
     """Decode a plain-text file: BOM (UTF-8/16/32), BOM-less UTF-16 (NUL in
     every other byte: WER/setup logs), strict UTF-8, strict CP949 (Korean
-    ANSI), else UTF-8 with U+FFFD replacements (not counted as binary)."""
+    ANSI), else the one of both that needs fewer U+FFFD replacements (not counted as binary)."""
     return detect_and_decode_text(data)[0]
 
 
@@ -115,7 +115,9 @@ def detect_and_decode_text(data: bytes, *, final: bool = True) -> tuple[str, str
             return codecs.getincrementaldecoder(codec)().decode(data, final), codec
         except UnicodeDecodeError:
             continue
-    return decode_text_with(data, "utf-8", final=final), "utf-8"
+    # WHY: evidence: recovered Korean text often holds a few foreign bytes; the codec that loses fewer characters is the file's own.
+    readings = [(decode_text_with(data, codec, final=final), codec) for codec in ("utf-8", "cp949")]
+    return min(readings, key=lambda reading: reading[0].count(_REPLACEMENT_CHAR))
 
 
 def decode_text_with(data: bytes, codec: str, *, final: bool = True) -> str:

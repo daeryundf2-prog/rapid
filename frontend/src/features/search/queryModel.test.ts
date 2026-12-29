@@ -6,6 +6,8 @@ import {
   onlyQuery,
   parseSearchInput,
   type SearchCombine,
+  scanLimitation,
+  scanNote,
   searchPlan,
   searchSpecOf,
 } from "./queryModel";
@@ -15,12 +17,15 @@ type SearchSpec = NonNullable<CollectionQuery["search"]>;
 describe("parseSearchInput", () => {
   const cases: ReadonlyArray<readonly [text: string, searches: string[], combine: SearchCombine]> = [
     ["급여대장", ["급여대장"], "any"],
-    // Plain words and commas: one search each, as the scan search always read them.
+    // Plain words: one search each; a row needs them all unless commas make them a list.
+    ["급여대장 비자금", ["급여대장", "비자금"], "all"],
+    ["급여대장,비자금", ["급여대장", "비자금"], "any"],
+    ['"급여, 대장" 비자금', ['"급여, 대장"', "비자금"], "all"],
     ["급여대장 비자금, SanDisk", ["급여대장", "비자금", "SanDisk"], "any"],
-    ["a a b", ["a", "b"], "any"],
+    ["a a b", ["a", "b"], "all"],
     // A quoted phrase keeps its spaces; a URL or a drive path is a plain word.
-    ['"급여 대장" 비자금', ['"급여 대장"', "비자금"], "any"],
-    ["https://a.example/x c:\\users\\a", ["https://a.example/x", "c:\\users\\a"], "any"],
+    ['"급여 대장" 비자금', ['"급여 대장"', "비자금"], "all"],
+    ["https://a.example/x c:\\users\\a", ["https://a.example/x", "c:\\users\\a"], "all"],
     // A text that uses the grammar is one search, read by the server as written.
     ["AnyDesk in:eventlog", ["AnyDesk in:eventlog"], "any"],
     ["eventid:4624 data.LogonType:10", ["eventid:4624 data.LogonType:10"], "any"],
@@ -41,7 +46,16 @@ describe("parseSearchInput", () => {
     ["   ", [], "any"],
   ];
   it.each(cases)("%s", (text, searches, combine) => {
-    expect(parseSearchInput(text)).toEqual({ searches, combine });
+    expect(parseSearchInput(text)).toMatchObject({ searches, combine });
+  });
+
+  it("lets a scan show any of the words that only stand side by side, and says so", () => {
+    const typed = searchSpecOf(parseSearchInput("급여대장 비자금"), DEFAULT_SEARCH_OPTIONS);
+    expect(scanLimitation(typed)).toBeNull();
+    expect(scanNote(typed)).toContain("하나라도");
+    const chosen = searchSpecOf(parseSearchInput("(급여대장) AND (비자금)"), DEFAULT_SEARCH_OPTIONS);
+    expect(scanLimitation(chosen)).toContain("모두 일치");
+    expect(scanNote(chosen)).toBeNull();
   });
 });
 
@@ -134,7 +148,8 @@ describe("searchSpecOf", () => {
     const spec = searchSpecOf(parseSearchInput("급여대장 비자금"), EVERY_OPTION);
     expect(spec).toEqual({
       keywords: ["급여대장", "비자금"],
-      combine: "any",
+      combine: "all",
+      implied: true,
       mode: "fuzzy",
       fuzzyDistance: 2,
       sources: ["documents"],

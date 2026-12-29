@@ -53,6 +53,13 @@ const spreadsheet = (overrides: Partial<SourcePreview> = {}) =>
 const overview = async () => (await screen.findByTestId("viewer-no-content")).textContent ?? "";
 
 describe("ViewerBody: a file whose content cannot be shown", () => {
+  it("says what the server knows about a locked document", async () => {
+    showMode("record", spreadsheet({ content_note: "암호가 걸린 문서라 본문을 읽지 못했습니다." }));
+    const text = await overview();
+    expect(text).toContain("암호가 걸린 문서라");
+    expect(text).not.toContain("글자를 찾지 못했습니다");
+  });
+
   it("says why and what it is, reads no bytes, and offers them on request", async () => {
     const { calls, onOpenOriginal, onShowHex } = showMode("record", spreadsheet());
     const text = await overview();

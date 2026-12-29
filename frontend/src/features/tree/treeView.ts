@@ -40,7 +40,7 @@ export function pathTo(nodes: readonly TreeModelNode[], id: string, trail: strin
 }
 
 // One selected node: the first (DFS order) whose key is the route's — the 전체 보기 views come
-// before the domain nodes that repeat them (전체 파일, IOC). Hidden (empty) nodes count too: a
+// before the domain nodes that repeat them (분석 후보 파일, IOC). Hidden (empty) nodes count too: a
 // deep link to one reveals it.
 export function selectedNode(nodes: readonly TreeModelNode[], routeKey: string): TreeModelNode | null {
   for (const node of nodes) {

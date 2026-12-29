@@ -88,7 +88,7 @@ describe("search options reach the request (B1)", () => {
 describe("quoted phrases on the index (B2)", () => {
   it.each([
     ['"wire transfer"', '"wire transfer"'],
-    ['"wire transfer" 비자금', '("wire transfer") OR (비자금)'],
+    ['"wire transfer" 비자금', '("wire transfer") AND (비자금)'],
     ['"eventid:4624"', '"eventid:4624"'],
     ["(a b)", "(a b)"],
     ["AnyDesk in:eventlog", "AnyDesk in:eventlog"],

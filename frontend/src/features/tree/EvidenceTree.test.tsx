@@ -180,12 +180,12 @@ describe("EvidenceTree (탐색 domain tree)", () => {
     }
     for (const group of FOLDED_GROUPS) expect(item(group).getAttribute("aria-expanded")).toBe("false");
     expect(item("출처별로 보기").textContent).not.toMatch(/계열 \d+개/);
-    expect(screen.queryByText("전체 파일")).toBeNull();
+    expect(screen.queryByText("분석 후보 파일")).toBeNull();
     expect(screen.queryByText("이벤트 로그")).toBeNull();
     expect(screen.queryByText("레지스트리 탐색기")).toBeNull();
     await openGroups();
-    expect(item("전체 파일").getAttribute("aria-level")).toBe("2");
-    expect(item("전체 파일").textContent).toContain("30");
+    expect(item("분석 후보 파일").getAttribute("aria-level")).toBe("2");
+    expect(item("분석 후보 파일").textContent).toContain("30");
     await waitFor(() => expect(item("이벤트 로그").textContent).toContain("100"));
     expect(item("이벤트 로그").getAttribute("aria-level")).toBe("2");
     expect(item("이벤트 로그").getAttribute("aria-expanded")).toBe("false");
@@ -240,7 +240,7 @@ describe("EvidenceTree (탐색 domain tree)", () => {
     await renderTree();
     item("전체 보기").focus();
     fireEvent.keyDown(document.activeElement as Element, { key: "ArrowDown" });
-    expect(document.activeElement).toBe(item("전체 파일"));
+    expect(document.activeElement).toBe(item("분석 후보 파일"));
     fireEvent.keyDown(document.activeElement as Element, { key: "End" });
     expect(document.activeElement).toBe(item("패스워드"));
     fireEvent.keyDown(document.activeElement as Element, { key: "Home" });
@@ -324,7 +324,7 @@ describe("EvidenceTree (탐색 domain tree)", () => {
 
   it("clicking a view navigates; empty nodes stay put and explain why", async () => {
     await renderTree();
-    fireEvent.click(item("전체 파일"));
+    fireEvent.click(item("분석 후보 파일"));
     expect(window.location.hash).toBe("#/case/r1/explore/files");
     expect(item("문서(메일 포함)").getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(item("문서(메일 포함)"));
@@ -350,8 +350,8 @@ describe("EvidenceTree (탐색 domain tree)", () => {
     expect(document.querySelector(".case-tree-reason")?.textContent).toContain("선택되지 않았습니다");
     fireEvent.click(ntfs);
     expect(window.location.hash).toBe("#/case/r1/explore/files");
-    // 전체 파일 owns the files route (first match); evidence shortcuts never render as selected.
-    await waitFor(() => expect(item("전체 파일").getAttribute("aria-selected")).toBe("true"));
+    // 분석 후보 파일 owns the files route (first match); evidence shortcuts never render as selected.
+    await waitFor(() => expect(item("분석 후보 파일").getAttribute("aria-selected")).toBe("true"));
     expect(ntfs.getAttribute("aria-selected")).toBe("false");
   });
 
@@ -483,7 +483,7 @@ describe("EvidenceTree sibling aria-posinset and aria-setsize", () => {
     expect(rootItems.at(-1)?.getAttribute("aria-posinset")).toBe(String(rootItems.length));
     expect(rootItems.at(-1)?.getAttribute("aria-setsize")).toBe(String(rootItems.length));
 
-    const allFiles = item("전체 파일");
+    const allFiles = item("분석 후보 파일");
     expect(allFiles.getAttribute("aria-level")).toBe("2");
     expect(allFiles.getAttribute("aria-posinset")).toBe("1");
     expect(Number(allFiles.getAttribute("aria-setsize"))).toBeLessThan(allItems.length);

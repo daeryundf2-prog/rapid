@@ -4,6 +4,11 @@
 
 ### Added
 
+- The search reads the whole text of a document, headers, footers, notes and comments of Office files, and the text
+  of registry values. It finds dates and amounts of a workbook as they are shown, and one telephone number in every
+  usual way of writing it. A document is read by its content when its extension says something else.
+- 처리 문제 and the report name the 7z, RAR, EGG and ALZ files whose documents were not read.
+- Words with spaces between them must all be in a result; words with commas between them are alternatives.
 - 증거 소스 has a button that processes another partition of the image as its own job.
 - `LICENSE` states that Rapid is not open source and that its copyright belongs to yohak2; the wheel and
   the Windows bundle carry it.

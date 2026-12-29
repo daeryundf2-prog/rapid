@@ -9,7 +9,7 @@ import type { RawPage, RawRow } from "../../api/collections";
 import type { CollectionQuery } from "../../contracts/collection";
 import { useSearchActivity } from "./activity";
 import { querySearchIndex } from "./api";
-import { type SearchPlan, scanLimitation, searchPlan } from "./queryModel";
+import { type SearchPlan, scanLimitation, scanNote, searchPlan } from "./queryModel";
 
 type SearchPageQuery = Pick<CollectionQuery, "search" | "extension" | "offset" | "limit">;
 type SearchSpec = NonNullable<CollectionQuery["search"]>;
@@ -212,7 +212,8 @@ async function scanPage(
   if (query.offset === 0 || lastScan?.url !== url) lastScan = { url, response: scanAll(url, signal) };
   const { page, warnings } = await lastScan.response;
   const rows = page.rows.slice(query.offset, query.offset + query.limit);
-  return { page: { ...page, rows, offset: query.offset }, warnings };
+  const note = scanNote(spec);
+  return { page: { ...page, rows, offset: query.offset }, warnings: note ? [note, ...warnings] : warnings };
 }
 
 function isMissingIndex(error: unknown): error is ApiError {

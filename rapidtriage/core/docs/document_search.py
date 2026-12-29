@@ -28,7 +28,13 @@ from ..pst.mailbox import MAILBOX_SUFFIXES, split_item_path
 from ..read_ahead import READERS, read_ahead
 from ..rules import RuleSet, annotate_docs_payload
 from ..textnorm import locate_normalized, normalize_nfc, normalize_search_text
-from .archive_members import ArchiveScan, ContainerDocuments, split_member_path
+from .archive_members import (
+    CLOSED_ARCHIVE_SUFFIXES,
+    ArchiveScan,
+    ContainerDocuments,
+    split_member_path,
+)
+from .content_kind import content_kind
 from .extraction import DOCUMENT_READ_ERRORS, extract_document_text
 from .formats import (
     LISTED_DOC_EXTS,
@@ -93,8 +99,18 @@ def _scan_candidates(
                 on_progress(0, f"문서 후보 찾는 중 · 파일 {seen:,}개 확인 · 후보 {len(candidates):,}개")
             path = Path(dirpath) / name
             suffix = path.suffix.lower()
+            kind = suffix.lstrip(".")
             if suffix not in LISTED_DOC_EXTS and suffix != ".zip":
-                continue
+                # WHY: evidence: a document under the name of a picture, or of no document at all, is a document.
+                if suffix in CLOSED_ARCHIVE_SUFFIXES and guard.allows(path):
+                    if not is_recycle_record(path):
+                        archive_scan.note_closed(path)
+                    continue
+                if not guard.allows(path) or (kind := content_kind(path, kind)) == suffix.lstrip("."):
+                    continue
+                suffix = f".{kind}"
+            elif suffix != ".zip" and guard.allows(path):
+                kind = content_kind(path, kind)
             change_reason = ""
             try:
                 if not guard.allows(path):
@@ -134,7 +150,7 @@ def _scan_candidates(
             candidates.append(
                 DocumentCandidate(
                     path=str(path),
-                    kind=suffix.lstrip("."),
+                    kind=kind,
                     size=stat.st_size,
                     modified_at=dt.datetime.fromtimestamp(stat.st_mtime, tz=dt.timezone.utc).isoformat(),
                     modified_at_origin=origin,
@@ -333,7 +349,7 @@ def run_docs_search(
             "listing_contract": "candidates lists every document; matched=true rows are the keyword hits (results)",
             "size_caps": build_docs_size_cap_disclosure(candidates),
             "attachments": build_attachment_summary(candidates),
-            **({"archives": archive_scan.summary()} if archive_scan.archive_count else {}),
+            **({"archives": archive_scan.summary()} if archive_scan.archive_count or archive_scan.closed_count else {}),
             **({"mailboxes": mailbox_scan.summary()} if mailbox_scan.mailbox_count else {}),
         },
         "manifest": build_manifest_summary(

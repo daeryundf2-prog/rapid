@@ -33,6 +33,7 @@ ARCHIVED_DOC_EXTS = SUPPORTED_DOC_EXTS - {
 }
 ZIP_ENTRY_TIME_ORIGIN = "zip-entry-local-time"
 _MEMBER_PATH = re.compile(rf"(.+?\.zip){re.escape(ARCHIVED_SOURCE_SEPARATOR)}(.+)", re.IGNORECASE | re.DOTALL)
+CLOSED_ARCHIVE_SUFFIXES = frozenset({".7z", ".alz", ".egg", ".rar"})
 _UNREADABLE_LISTED = 20
 
 
@@ -113,6 +114,14 @@ class ArchiveScan:
     unread_members: Counter[str] = field(default_factory=Counter)
     unreadable: list[dict[str, str]] = field(default_factory=list)
     unreadable_count: int = 0
+    closed: list[str] = field(default_factory=list)
+    closed_count: int = 0
+
+    def note_closed(self, path: Path) -> None:
+        """An archive of a format whose contents are not read."""
+        self.closed_count += 1
+        if len(self.closed) < _UNREADABLE_LISTED:
+            self.closed.append(str(path))
 
     def candidates(self, path: Path, archives: ContainerDocuments) -> Iterator[DocumentCandidate]:
         """The documents of the ZIP ``path``; every other member is counted by its kind."""
@@ -149,5 +158,7 @@ class ArchiveScan:
             "document_count": self.document_count,
             "unread_member_kind_counts": dict(sorted(self.unread_members.items())),
             "unreadable_count": self.unreadable_count,
+            "closed_count": self.closed_count,
+            "closed": self.closed,
             "unreadable": self.unreadable,
         }

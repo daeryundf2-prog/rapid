@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
@@ -317,6 +318,14 @@ def _add_archive_and_attachment_warnings(row: dict[str, object], summary: Mappin
     if isinstance(archives, Mapping):
         if archives.get("unreadable_count"):
             _add_step_warning(row, f"ZIP {archives['unreadable_count']:,}개를 열지 못해 안의 문서를 확인하지 못함", cap="docs:zip-unreadable")
+        closed = archives.get("closed_count")
+        if closed:
+            names = ", ".join(re.split(r"[\\/]", str(name))[-1] for name in (archives.get("closed") or [])[:3])
+            _add_step_warning(
+                row,
+                f"압축 파일 {closed:,}개(7z·RAR·EGG·ALZ)는 안의 문서를 읽지 않음: {names}{' 등' if closed > 3 else ''}. 압축을 푼 폴더를 증거로 추가해야 함",
+                cap="docs:archive-closed",
+            )
         nested = (archives.get("unread_member_kind_counts") or {}).get("archive")
         if nested:
             _add_step_warning(

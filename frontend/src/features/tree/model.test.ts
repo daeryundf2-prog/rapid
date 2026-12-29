@@ -302,7 +302,7 @@ describe("tree model (탐색 domain tree, console-ia §4)", () => {
     for (const gone of ["intake", "review", "outputs", "analyses"]) expect(ids).not.toContain(gone);
     const views = model.find((n) => n.id === "views");
     expect(views?.children?.map((c) => [c.label, c.count])).toEqual([
-      ["전체 파일", 30],
+      ["분석 후보 파일", 30],
       // r4 §2.2 explorers: the file system view counts the files, the registry one its key-tree rows.
       ["파일 시스템", 30],
       ["전체 타임라인", 0],
