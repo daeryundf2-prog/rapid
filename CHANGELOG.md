@@ -3611,6 +3611,7 @@
 - USN rename candidates require distinct records and exclude cumulative old-and-new summaries.
 - MFT timestamp checks stay inconclusive when the journal has no readable records.
 - NTFS path reconstruction rejects file parents and treats non-root self references as cycles in USN and MFT rows.
+- USN timeline events preserve the original 100 ns FILETIME ticks.
 
 ### Added
 

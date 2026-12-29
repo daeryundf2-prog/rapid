@@ -43,8 +43,13 @@ class JournalTests(unittest.TestCase):
             self.assertEqual([r.details["time_stomping_suspected"] for r in records if r.artifact_type == "mft-record"], [None] * 3)
 
     def test_only_directories_leading_to_the_root_can_supply_a_parent_path(self):
-        from rapidtriage.artifacts.windows.filesystem.mft_paths import resolve_mft_bounded_path
-        from rapidtriage.artifacts.windows.filesystem.usn_paths import usn_bounded_mft_path_correlation, usn_parent_name_path_candidate
+        from rapidtriage.artifacts.windows.filesystem.mft_paths import (
+            resolve_mft_bounded_path,
+        )
+        from rapidtriage.artifacts.windows.filesystem.usn_paths import (
+            usn_bounded_mft_path_correlation,
+            usn_parent_name_path_candidate,
+        )
 
         for directory, parent in ((False, 5), (True, 32), (True, 5)):
             nodes = {
@@ -56,3 +61,17 @@ class JournalTests(unittest.TestCase):
             expected = r"\alpha\gone.txt" if directory and parent == 5 else ""
             for correlate in (usn_bounded_mft_path_correlation, usn_parent_name_path_candidate):
                 self.assertEqual(correlate(row, cache)["path_candidate"], expected)
+
+    def test_timeline_retains_each_filetime_tick(self):
+        from pathlib import Path
+
+        from rapidtriage.artifacts.windows.filesystem.usn_rows import (
+            build_native_usn_record,
+        )
+        from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
+
+        for i in (1, 2):
+            raw = usn_v3("a", 256 * i, 42, 5, i, 133485408000000000 + i)
+            row = build_native_usn_record(Path("$J"), parse_usn_record_at(raw, 0), i, source_hashes={"sha256": "a" * 64})
+            events = list(iter_artifact_detail_events("usn-record", row.details))
+            self.assertEqual(events[0]["timestamp"], f"2024-01-01T00:00:00.000000{i}Z")
