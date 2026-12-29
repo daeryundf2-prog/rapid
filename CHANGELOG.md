@@ -3598,6 +3598,7 @@
 - ZIP previews and searches select the listed member even when slash and backslash names coexist.
 - Mobile CSV imports keep complete records and report the starting line of an unterminated record.
 - Contact exports retain unnamed rows with a phone number or email address.
+- Mobile exports preserve duplicate column values and flag conflicting nonblank values in source coverage.
 
 ### Added
 

@@ -11,7 +11,7 @@ from typing import BinaryIO, TextIO
 from ...core.evidence_json import evidence_json
 from .._export_rows import DAMAGED_TEXT_ERRORS, export_text_reading
 from .._json_prefix import CUT_MARK, json_until_break
-from .._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS
+from .._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS, normalize_key
 from .constants import CHAT_KEYS, MESSAGE_ID_KEYS
 from .detect import (
     ACCOUNT_SECTION,
@@ -65,6 +65,7 @@ def load_rows(path: Path, *, hint: Path | None = None, stream: TextIO | None = N
                 reader = csv.reader(handle, strict=True)
                 start = 1
                 headers = next(reader, [])
+                duplicates = len({normalize_key(key) for key in headers}) != len(headers)
                 while True:
                     start = reader.line_num + 1
                     cells = next(reader, None)
@@ -72,11 +73,16 @@ def load_rows(path: Path, *, hint: Path | None = None, stream: TextIO | None = N
                         break
                     if not any(cell.strip() for cell in cells):
                         continue
-                    row: dict[str, object] = dict(zip(headers, cells, strict=False))
-                    row.update(dict.fromkeys(headers[len(cells):]))
-                    if len(cells) > len(headers):
-                        row[CSV_EXTRA_FIELDS_KEY] = cells[len(headers):]
-                    rows.append(row)
+                    fields: list[tuple[str, object]] = [
+                        (key, cells[i] if i < len(cells) else None) for i, key in enumerate(headers)
+                    ]
+                    extra = len(cells) > len(headers)
+                    if extra:
+                        fields.append((CSV_EXTRA_FIELDS_KEY, cells[len(headers):]))
+                    if duplicates or extra and CSV_EXTRA_FIELDS_KEY in headers:
+                        rows.append(normalize_keys(fields, errors=errors, location=f"csv: line {start}"))
+                    else:
+                        rows.append(dict(fields))
                 return rows
             if suffix not in {".jsonl", ".ndjson"}:
                 return list(extract_mapping_rows(json_until_break(handle.read(), errors), hint or Path(path.name)))

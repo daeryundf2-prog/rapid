@@ -92,11 +92,34 @@ def _mobile_matrix_status(observed: bool) -> str:
     return "supported-not-observed"
 
 
-def normalize_keys(row: Mapping[str, object]) -> dict[str, object]:
+def normalize_keys(
+    row: Mapping[str, object] | Iterable[tuple[str, object]], *, errors: list[str] | None = None, location: str = "",
+) -> dict[str, object]:
+    fields = list(row.items() if isinstance(row, Mapping) else row)
     normalized: dict[str, object] = {}
-    for key, value in row.items():
+    repeated: set[str] = set()
+    for key, value in fields:
         canonical = normalize_key(key)
+        if canonical in normalized:
+            repeated.add(canonical)
+            if optional_text(normalized[canonical]).strip() or not optional_text(value).strip():
+                continue
         normalized[canonical] = value
+    if repeated:
+        columns = []
+        conflicts = set()
+        for index, (key, value) in enumerate(fields, 1):
+            canonical = normalize_key(key)
+            if canonical in repeated:
+                columns.append({"column": index, "header": key, "value": value})
+                if optional_text(value).strip() and value != normalized[canonical]:
+                    conflicts.add(canonical)
+        label = "duplicatecolumns"
+        while label in normalized:
+            label += "x"
+        normalized[label] = columns
+        if errors is not None and conflicts:
+            errors.append(f"{location}: conflicting columns ({', '.join(sorted(conflicts))}), first nonblank value shown")
     return normalized
 
 

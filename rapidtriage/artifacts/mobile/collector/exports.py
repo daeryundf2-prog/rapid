@@ -59,7 +59,7 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
         if emitted >= MAX_ROWS_PER_SOURCE:
             rows_after_cap = len(rows) - index
             break
-        normalized = normalize_keys(row)
+        normalized = normalize_keys(row, errors=snapshot.read_errors, location=f"record {index + 1}")
         artifact_type = detect_artifact_type(normalized, hint_path)
         if not artifact_type:
             continue

@@ -24,3 +24,19 @@ def test_contact_export_without_a_name_column(tmp_path: Path, data: str) -> None
     assert contact.details["phone_number"] == ("123456" if "Mobile" in data else "")
     assert contact.details["email"] == ("a@example.invalid" if "Mail" in data else "")
     assert source.details["row_count"] == 1
+
+
+@pytest.mark.parametrize("text", ["MINT,", ",MINT", "MINT,MINT", "MINT,TAIL"])
+def test_duplicate_columns_preserve_each_value_and_report_conflict(tmp_path: Path, text: str) -> None:
+    path = tmp_path / "sms.csv"
+    path.write_text(f"Sender,Text,Text,Timestamp,Time Stamp\nA,{text},2025-01-01T01:01:01Z,\n", encoding="utf-8")
+    message, source, _ = collect_mobile_export(path)
+    assert message.details["message_text"] == "MINT"
+    assert message.details["timestamp"] == "2025-01-01T01:01:01+00:00"
+    columns = message.details["raw"]["duplicatecolumns"]
+    assert [item["column"] for item in columns] == [2, 3, 4, 5]
+    assert [item["header"] for item in columns] == ["Text", "Text", "Timestamp", "Time Stamp"]
+    assert [item["value"] for item in columns] == [*text.split(","), "2025-01-01T01:01:01Z", ""]
+    assert (source.details["coverage_status"] == "partial") == ("TAIL" in text)
+    if "TAIL" in text:
+        assert "conflicting columns" in source.details["source_read_errors"][0]
