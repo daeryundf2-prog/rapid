@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
+from functools import lru_cache
 from pathlib import Path
 
 from ...core.report_grade import as_list, as_mapping
@@ -69,6 +70,7 @@ _SOURCE_KINDS = (
 )
 
 
+@lru_cache(maxsize=256)
 def _source_kind(hint: Path) -> str:
     """The one kind of record that the file name states, else the path; "" when they name none or several."""
     for place in (Path(hint.name), hint):
