@@ -3599,6 +3599,7 @@
 - Local verdicts and tags keep the reviewer shown when the write started, including after changes in another window.
 - File CSV exports keep fractional seconds on file system, NTFS and acquisition copy times.
 - Saved date ranges cover the whole UTC end date and a start inside the last minute or second stays in place.
+- Matched documents retain extraction status and unindexed attachment warnings without changing result citations or previews.
 
 ### Added
 

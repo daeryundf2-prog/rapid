@@ -522,6 +522,24 @@ def _reading_rank(row: object) -> int:
     return 2 if kind in _PLAIN_KINDS else 1 if kind in _PAGE_KINDS else 0
 
 
+def _document_hits(results: list, candidates: list) -> list:
+    # WHY: Saved verdicts refer to the result index. Match coverage by the source path without replacing the hit or its preview.
+    wanted = {hit["path"] for hit in results if isinstance(hit, Mapping) and isinstance(hit.get("path"), str)}
+    by_path = {}
+    for row in candidates:
+        if not isinstance(row, Mapping) or row.get("matched") is False:
+            continue
+        path = row.get("path")
+        if isinstance(path, str) and path and path in wanted:
+            by_path[path] = row if path not in by_path else None
+    fields = ("text_status", "text_reason", "text_length", "encrypted", "attachments_not_indexed")
+    hits = []
+    for hit in results:
+        row = by_path.get(str(hit.get("path") or "")) if isinstance(hit, Mapping) else None
+        hits.append({**{key: row[key] for key in fields if key in row}, **hit} if row else hit)
+    return hits
+
+
 def docs_page(
     payload: Mapping[str, object],
     *,
@@ -554,6 +572,7 @@ def docs_page(
         if matched is False:
             raise ValueError(DOCS_MATCHED_REQUIRES_ALL)
         page = dict(paginate_payload(dict(payload), "results", offset=offset, limit=limit, cursor=cursor, omit_fields=("candidates", "manifest")))
+        page["results"] = _document_hits(page["results"], candidates) if isinstance(page.get("results"), list) else []
         page.update(counts)
         return page
     result_paths = frozenset(str(row.get("path") or "") for row in results if isinstance(row, Mapping))
