@@ -179,3 +179,13 @@ def test_zip_member_clocks_keep_their_local_time_in_a_mixed_list() -> None:
     assert "시각(한국 표준시)" not in table
     assert "2026-11-20 07:07:06 (시간대 미확정)" in table
     assert "2026-12-28 04:20:13 KST" in table
+
+
+@pytest.mark.parametrize("seconds", [25, "20", "0.5"])
+def test_call_number_and_length_keep_their_meaning(tmp_path: Path, seconds: object) -> None:
+    details = {"contact_name": "가", "phone_number": "01000000000", "call_type": "incoming", "duration_seconds": seconds}
+    facts = _facts(_report(tmp_path, {"artifact_type": "mobile-call", "details": details}))
+    assert facts["상대"] == "가"
+    assert facts["전화번호"] == details["phone_number"]
+    assert facts["통화 길이(초)"] == str(seconds)
+    assert facts["방향"] == "수신"

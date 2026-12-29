@@ -449,6 +449,13 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
     if title:
         item.title = _shortened(title, 120)
     columns = _columns(family)
+    if fields.get("artifact_type") == "mobile-call":
+        columns.append({"key": "phone_number", "label": "전화번호"})
+        directions = next((
+            entry.get("value_labels") for group in catalog.families if group["id"] == "messenger"
+            for entry in rows(group.get("core_columns")) if entry["key"] == "direction"
+        ), {})
+        columns = [{**col, "value_labels": directions} if col["key"] == "call_type" else col for col in columns]
     if family_id == "email" and fields.get("timestamp_kind") and fields.get("timestamp"):
         columns[0] = {"key": "timestamp", "label": "시각", "format": "time", "ts_kind": fields["timestamp_kind"]}
     if family_id == "email" and fields.get("delivery_time") and (fields.get("sent_at") or fields.get("timestamp_kind") == "sent"):
@@ -488,7 +495,9 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
                     if all(_value_cell(part, column, display, subject) for part in listed):
                         continue
                 cell += "개"
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if name == "duration_seconds" and fields.get("artifact_type") == "mobile-call":
+                shown = "통화 길이(초)"
+            elif isinstance(value, (int, float)) and not isinstance(value, bool):
                 cell += next((unit for suffix, unit in _UNITS if name.endswith(suffix)), "")
         if cell:
             item.details.append((markdown_text(shown), cell))

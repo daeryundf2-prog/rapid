@@ -12,6 +12,7 @@
 - Chat titles include the user when the service and account still leave a tie.
 - Chat messages and the last message time retain submillisecond order.
 - Document search no longer claims a chat was never read as messages.
+- Call reports show the phone number alongside the name and state the duration in seconds.
 
 ## 0.2.2
 
