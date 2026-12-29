@@ -3597,6 +3597,7 @@
   instead of cutting the JSON, which lost every field of the hit (kind, original path, attachments).
 - Linux home records use the unique passwd account and list candidates for shared homes.
 - Only zsh histories consume extended command timestamps.
+- Read standalone FSEvents and distinguish system volumes from extracted homes.
 
 ### Added
 

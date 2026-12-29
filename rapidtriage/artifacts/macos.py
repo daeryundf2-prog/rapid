@@ -51,7 +51,7 @@ from .windows.browser.row_records import (
 )
 from .windows.common import open_sqlite_snapshot
 
-PARSER_VERSION = "macos-system-v6"
+PARSER_VERSION = "macos-system-v7"
 NATIVE_SCAN_LIMIT = 8 * 1024 * 1024
 MACOS_EPOCH = dt.datetime(2001, 1, 1, tzinfo=dt.timezone.utc)
 # WHY: evidence completeness: only the Shared folder is no home; a kept Guest home shows what the guest account did.
@@ -130,25 +130,22 @@ class MacOsSystemArtifactsProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        # WHY: an evidence root holding Library/ is walked as a user home and as the system root;
-        # one unreadable plist gets one refusal row, not one per walk.
         return without_repeated_refusals(self.collect_records(root))
 
     def collect_records(self, root: Path) -> Iterable[ArtifactRecord]:
-        volumes = [volume for volume in unix_volume_roots(root) if looks_like_macos_evidence(volume)]
+        roots = unix_volume_roots(root)
+        volumes = [volume for volume in roots if looks_like_macos_evidence(volume)]
         for volume in volumes:
             # WHY: only the evidence root can be an extracted home; the folder name of a collection is no user.
-            yield from self.collect_volume(volume, extracted_home=volume == root)
-        if not volumes:
-            return
-        for collector, collect in (
-            ("native-inventory", lambda: collect_macos_native_inventory(root)),
-            (
-                "ai-service-exports",
+            extracted_home = volume == root and not (volume / "Users").is_dir() and not system_volume(volume)
+            yield from self.collect_volume(volume, extracted_home=extracted_home)
+        if volumes or any((volume / ".fseventsd").is_dir() for volume in roots):
+            yield from isolated_system_rows(root, "native-inventory", lambda: collect_macos_native_inventory(root))
+        if volumes:
+            yield from isolated_system_rows(
+                root, "ai-service-exports",
                 lambda: collect_ai_service_export_artifacts(root, provider=self.name, parser_version=PARSER_VERSION),
-            ),
-        ):
-            yield from isolated_system_rows(root, collector, collect)
+            )
 
     def collect_volume(self, volume: Path, *, extracted_home: bool) -> Iterable[ArtifactRecord]:
         yield from collect_homes(
@@ -157,10 +154,11 @@ class MacOsSystemArtifactsProvider:
             lambda: macos_home_candidates(volume, extracted_home=extracted_home),
             collect_macos_home,
         )
-        system_tcc = volume.joinpath(*SYSTEM_TCC_DB)
+        if not extracted_home:
+            system_tcc = volume.joinpath(*SYSTEM_TCC_DB)
+            yield from isolated_system_rows(volume, "tcc", lambda: collect_tcc_permissions(system_tcc, owner="system", scope="system"))
+            yield from isolated_system_rows(volume, "launch-agents", lambda: collect_system_launch_agents(volume))
         for collector, collect in (
-            ("tcc", lambda: collect_tcc_permissions(system_tcc, owner="system", scope="system")),
-            ("launch-agents", lambda: collect_system_launch_agents(volume)),
             ("shell-history", lambda: (row for home in root_home(volume) for row in collect_shell_histories(home, self.name))),
             ("install-history", lambda: collect_install_history(volume, self.name)),
             ("cron", lambda: collect_crontabs(volume, self.name)),
@@ -181,8 +179,12 @@ def isolated_system_rows(
     )
 
 
+def system_volume(root: Path) -> bool:
+    return any(root.joinpath(*parts).is_dir() for parts in (("System", "Library"), ("private", "var", "db"), ("Library", "LaunchDaemons")))
+
+
 def looks_like_macos_evidence(root: Path) -> bool:
-    if (root / "System" / "Library").is_dir() or (root / "private" / "var" / "db").is_dir():
+    if system_volume(root):
         return True
     return any(_has_library(candidate) for candidate in macos_home_candidates(root))
 
