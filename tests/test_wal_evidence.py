@@ -32,6 +32,16 @@ class WalEvidenceTests(unittest.TestCase):
                 self.assertNotIn("table_name", page.get("schema_mapping", {}))
                 self.assertNotIn("schema_mapping", page["cell_profile"]["cells"][0])
 
+    def test_growth(self):
+        self.create()
+        text = "x" * 900
+        self.db.executescript("".join(f"INSERT INTO sms VALUES(NULL,'a','{text}');" for _ in range(9)) + "PRAGMA wal_checkpoint(PASSIVE);")
+        for limit in (1, 20):
+            with self.subTest(limit=limit):
+                wal = self.preview(limit)
+                self.assertEqual(wal["frames"][0]["page_profile"]["schema_mapping"]["table_name"], "sms")
+                self.assertEqual(wal["earlier_frames_schema"], "same")
+
     def test_desc(self):
         self.create("id INTEGER PRIMARY KEY DESC")
         self.db.executescript("INSERT INTO sms VALUES(NULL,'a','hello');")
