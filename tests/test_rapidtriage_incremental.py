@@ -348,9 +348,10 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
                     0,
                 )
 
-            # WHY: the event log and a jump list of the fixture evidence are fragments: a file that could not be read whole
-            # is read again, and nothing else is.
-            unread = ["eventlog", "recent-files"]
+            # WHY: the event log, jump list and registry hives in this evidence are fragments.
+            registry = json.loads((output_dir / "artifacts/rapidtriage-artifacts-windows-registry.json").read_bytes())
+            self.assertIn("source-cut", registry["summary"]["parser_error_reasons"])
+            unread = ["eventlog", "recent-files", "windows-registry"]
             self.assertEqual(sorted(collections), unread)
             summary_payload = json.loads(
                 (output_dir / "rapidtriage-run-summary.json").read_text(encoding="utf-8")

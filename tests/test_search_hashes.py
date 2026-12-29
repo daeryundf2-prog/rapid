@@ -9,6 +9,7 @@ import random
 import tempfile
 import time
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -279,6 +280,8 @@ class HiddenFileRowsTests(unittest.TestCase):
         docs["candidates"].extend({"path": path, "kind": "txt", "text_status": "ok"} for path in (*good, other, member))
         files_path.write_text(json.dumps(files), encoding="utf-8")
         docs_path.write_text(json.dumps(docs), encoding="utf-8")
+        with zipfile.ZipFile(evidence / "good0.zip", "w") as archive:
+            archive.writestr("in.txt", "ordinary text")
         for path in (*good, other):
             Path(path).write_text("hiddenword in a text", encoding="utf-8")
         write_analysis(run, "20251014T000000-bbbbbbbb", "ocr-batch", [
