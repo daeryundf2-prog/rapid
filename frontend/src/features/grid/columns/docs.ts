@@ -33,19 +33,25 @@ export const TEXT_STATUS_LABELS: Readonly<Record<string, string>> = {
   error: "추출 오류",
 };
 
-function matchTooltip(row: GridRow): string {
+export function omittedAttachments(row: GridRow): string {
   const omitted = row.fields.attachments_not_indexed;
-  const matched = row.fields.matched === true;
-  const message = matched ? `키워드 일치: ${fieldStr(row, "keywords")}` : unmatchedText(row);
-  if (!Array.isArray(omitted) || !omitted.length) return message;
+  if (!Array.isArray(omitted) || !omitted.length) return "";
   const reasons = omitted
     .filter(isRecord)
     .map((a) => [str(a.name), textStatusLabel(str(a.status)), str(a.reason)].filter(Boolean).join(" · "));
-  return [
-    !matched && message === "키워드 일치 없음" ? "읽은 범위에서 키워드 일치 없음" : message,
-    `미색인 첨부 ${omitted.length}개`,
-    ...reasons,
-  ].join(" · ");
+  return [`미색인 첨부 ${omitted.length}개`, ...reasons].join(" · ");
+}
+
+function matchText(row: GridRow): string {
+  return row.fields.matched === true ? "일치" : "—";
+}
+
+function matchTooltip(row: GridRow): string {
+  const message =
+    row.fields.matched === true ? `키워드 일치: ${fieldStr(row, "keywords")}` : unmatchedText(row);
+  const omitted = omittedAttachments(row);
+  if (!omitted) return message;
+  return [message === "키워드 일치 없음" ? "읽은 범위에서 키워드 일치 없음" : message, omitted].join(" · ");
 }
 
 /** WHY: a document without a keyword match is evidence of absence only when read: its text was searched, or it was never read. */
@@ -167,7 +173,8 @@ export const docsCollection: CollectionDef = {
       },
     }),
     col.field("matched", "일치", 70, ["analysis", "compact"], (r) => r.fields.matched === true, {
-      format: (r) => (r.fields.matched === true ? "일치" : "—"),
+      format: matchText,
+      exportFormat: (r) => [matchText(r), omittedAttachments(r)].filter(Boolean).join(" · "),
       tooltip: matchTooltip,
     }),
     col.field("textStatus", "본문", 100, ["analysis", "source"], (r) => fieldStr(r, "textStatus") || null, {
