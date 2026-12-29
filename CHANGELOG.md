@@ -9,6 +9,7 @@
 - Keep the cited manifest and audit with the archived report across separate downloads.
 - Restore recorded calendar days and retain their kind and zone in CASE exports and review links.
 - Keep earlier ISO and UDF extraction trees separate when output names change.
+- Track NTFS output renames independently of the capped collision report.
 
 ## 0.2.2
 

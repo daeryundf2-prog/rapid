@@ -83,17 +83,16 @@ class _ExistingFiles:
     """Writes a row for each name of each record in use."""
 
     def __init__(
-        self, write: Callable[[Mapping[str, object]], object], collisions: Sequence[Mapping[str, object]], extract_dir: Path
+        self, write: Callable[[Mapping[str, object]], object], collisions: Sequence[Mapping[str, object]], extract_dir: Path,
+        renamed: dict[tuple[int, str], str] | None = None,
     ) -> None:
         self.files: DeletedFiles
         self._write = write
-        self.renamed = {
+        self.renamed = renamed if renamed is not None else {
             (row["mft_segment"], row["source_path"]): str(row["output_path"]) for row in collisions if row["status"] == "renamed"
         }
-        # WHY: both engines keep only the first OUTPUT_NAME_COLLISION_REPORT_LIMIT collisions (names.rs REPORT_LIMIT
-        # too); past it a renamed record is found by its tagged name in the extracted tree, else its row would carry
-        # another record's plain path and lose its own NTFS $MFT times.
-        self._probe_root = extract_dir if len(collisions) >= OUTPUT_NAME_COLLISION_REPORT_LIMIT else None
+        # WHY: NTFS evidence paths are recorded in full only by newer readers. A literal tagged filename is not proof of a rename.
+        self._probe_root = extract_dir if renamed is None and len(collisions) >= OUTPUT_NAME_COLLISION_REPORT_LIMIT else None
         self._places: dict[tuple[int, int], _Place | None] = {}
         self.counts: Counter[str] = Counter()
         self.journal: int | None = None
@@ -198,6 +197,7 @@ def write_ntfs_file_logs(
     *,
     include_deleted: bool,
     indexed_deleted: dict[int, list[str]] | None = None,
+    renamed: dict[tuple[int, str], str] | None = None,
 ) -> tuple[dict[str, object], dict[str, object], int | None]:
     """Log what exists and what is deleted on the volume next to ``extract_dir``.
 
@@ -205,7 +205,7 @@ def write_ntfs_file_logs(
     extraction had to change."""
     stage = extract_dir.parent
     with mft_path.open("rb") as mft, open_file_log(existing_log_path(stage), EXISTING_FILE_LOG_VERSION, SOURCE_MFT) as write:
-        existing = _ExistingFiles(write, collisions, extract_dir)
+        existing = _ExistingFiles(write, collisions, extract_dir, renamed)
         existing.files = files = DeletedFiles(volume, mft, extract_dir, existing.add)
         if include_deleted:
             write_deleted_log(stage, SOURCE_MFT, files.rows(indexed_deleted, existing.renamed))

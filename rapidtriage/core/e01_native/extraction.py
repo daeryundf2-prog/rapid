@@ -223,6 +223,7 @@ def _log_files(
     system_artifacts: dict[str, str],
     collisions: list[dict[str, object]],
     indexed_deleted: dict[int, list[str]] | None,
+    renamed: dict[tuple[int, str], str] | None,
     guard: ExtractSpaceGuard,
     *,
     include_deleted: bool,
@@ -231,7 +232,7 @@ def _log_files(
     it keeps its extracted files."""
     try:
         existing, deleted, journal = write_ntfs_file_logs(
-            volume, mft_path, extract_dir, collisions, indexed_deleted=indexed_deleted, include_deleted=include_deleted
+            volume, mft_path, extract_dir, collisions, indexed_deleted=indexed_deleted, include_deleted=include_deleted, renamed=renamed
         )
     except (NativeImageError, OSError, ValueError) as exc:
         error: dict[str, object] = {"error": str(exc)}
@@ -371,6 +372,7 @@ def extract_e01_native(
         stats = _new_extract_stats(volume.mft_record_count, guard)
         extract_engine = e01_extract_engine_status()
         indexed_deleted: dict[int, list[str]] | None = None
+        renamed: dict[tuple[int, str], str] = {}
         collisions: list[dict[str, object]] = []
         uninitialized: list[dict[str, object]] = []
         # WHY: evidence bytes of an on-demand tree or a skipped extension are read back later through the
@@ -400,6 +402,7 @@ def extract_e01_native(
                 size=partition_size,
                 extract_dir=extract_dir,
                 collisions=collisions,
+                renamed=renamed,
                 uninitialized=uninitialized,
                 include_deleted=include_deleted,
                 priority_paths=PRIORITY_RECOVERY_PATHS,
@@ -417,6 +420,7 @@ def extract_e01_native(
                 NTFS(reader), extract_dir, stats, include_deleted=include_deleted, on_progress=on_progress, guard=guard
             )
             indexed_deleted = names.indexed_deleted
+            renamed = names.renamed
             collisions, uninitialized = names.report, names.uninitialized
         system_artifacts: dict[str, str] = {}
         file_logs: dict[str, dict[str, object]] = {"deleted_files": {}}
@@ -428,7 +432,7 @@ def extract_e01_native(
             if _dump_mft(volume, mft_path, stats, already_written=materialization.get("mft_bytes") is not None):
                 system_artifacts["mft"] = str(mft_path)
                 file_logs = _log_files(
-                    volume, mft_path, extract_dir, system_artifacts, collisions, indexed_deleted, guard, include_deleted=include_deleted
+                    volume, mft_path, extract_dir, system_artifacts, collisions, indexed_deleted, renamed, guard, include_deleted=include_deleted
                 )
         if system_dir is not None:
             write_vss_volume_copy(extract_dir, lambda: contextlib.nullcontext(reader))
