@@ -228,6 +228,10 @@ def damaged_task_record(path: Path, exc: Exception, uri: str) -> ArtifactRecord:
     )
 
 
+def _windows_task_uri(uri: str) -> bool:
+    return (uri.casefold() + "\\").startswith("\\microsoft\\windows\\")
+
+
 def task_scheduler_risk_flags(command: str, arguments: str, working_directory: str, uri: str) -> list[str]:
     haystack = " ".join((command, arguments, working_directory, uri)).lower()
     flags: list[str] = []
@@ -241,7 +245,7 @@ def task_scheduler_risk_flags(command: str, arguments: str, working_directory: s
         flags.append(f"task-lolbin:{normalized_command}")
     if any(term in haystack for term in TASK_USER_WRITABLE_PATH_TERMS):
         flags.append("task-user-writable-path")
-    if uri.lower().startswith(r"\microsoft\windows") and "task-user-writable-path" in flags:
+    if _windows_task_uri(uri) and "task-user-writable-path" in flags:
         flags.append("task-microsoft-path-user-payload")
     return unique_preserve_order(flags)
 
@@ -380,7 +384,7 @@ def task_scheduler_validation_checks(
             or temporal_profile.get("start_boundaries")
             or temporal_profile.get("file_modified_at")
         ),
-        "microsoft_namespace": uri.lower().startswith(r"\microsoft\windows"),
+        "microsoft_namespace": _windows_task_uri(uri),
         "command_uses_lolbin": any(flag.startswith("task-lolbin:") for flag in risk_flags),
         "references_user_writable_path": any(term in haystack for term in TASK_USER_WRITABLE_PATH_TERMS),
         "taskcache_registry_validated": False,

@@ -3627,6 +3627,7 @@
 - Shell Links append a same-named child when the base ends in a separator.
 - Shell Links disclose invalid UTF-16 path bytes and withhold damaged target candidates.
 - Jump List activity recognizes the folder attribute of matching Shell Links.
+- Scheduled task namespace checks match the complete Windows directory name.
 
 ### Added
 

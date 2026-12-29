@@ -53,6 +53,13 @@ class ExportFieldsTests(unittest.TestCase):
         )
         self.assertFalse(row["command"])
 
+    def test_task_namespace(self):
+        row = self.task(
+            r"<RegistrationInfo><URI>\Microsoft\WindowsTools\Lab</URI></RegistrationInfo><Actions><Exec><Command>C:\Users\operator\tool.exe</Command></Exec></Actions>"
+        )
+        self.assertIn("task-user-writable-path", row["risk_flags"])
+        self.assertNotIn("task-microsoft-path-user-payload", row["risk_flags"])
+
     def registry(self, text, execution=False):
         path = self.root / "export.reg"
         path.write_text(
