@@ -3616,6 +3616,7 @@
 - Explicit message roles take precedence over author display names, which are kept separately.
 - Case search combines repeated case-fold expansions and scans normalized text when the spelling budget fills.
 - Case document lookup checks the trigram length of every spelling including ligatures.
+- Case substring previews use original text positions after length-changing Unicode folds.
 
 ### Added
 

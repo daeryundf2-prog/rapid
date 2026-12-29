@@ -7,7 +7,12 @@ import sqlite3
 import sys
 from collections.abc import Mapping
 
-from ...textnorm import normalize_nfc, normalize_search_term, normalize_search_text
+from ...textnorm import (
+    locate_normalized,
+    normalize_nfc,
+    normalize_search_term,
+    normalize_search_text,
+)
 from ..helpers import build_fts_query, matched_keywords, parse_json_object
 from ..schema import DOCUMENT_TRIGRAM_TABLE, document_trigram_available
 from .row_filter import NO_ROW_FILTER, CaseRowFilter
@@ -124,6 +129,15 @@ def _document_substring_matches(
     seen: set[str] = set()
     # WHY: Existing SQLite FTS tables hold the original text. The fallback folds both operands after NFC normalization.
     connection.create_function("case_search_text", 1, normalize_search_text, deterministic=True)
+    def excerpt(text: str, needle: str) -> str:
+        hit = locate_normalized(text, needle)
+        if not hit:
+            return ""
+        display, start, end = hit
+        left = max(0, start - 40)
+        return display[left:max(left + 120, end)]
+
+    connection.create_function("case_excerpt", 2, excerpt, deterministic=True)
     for term in terms:
         needle = normalize_search_term(term.strip())
         if not needle:
@@ -131,7 +145,7 @@ def _document_substring_matches(
         rows = connection.execute(
             f"""
             SELECT id, citation_id, field_name, title,
-                   substr(body, max(1, instr(case_search_text(body), ?) - 40), 120) AS snippet
+                   case_excerpt(body, ?) AS snippet
             FROM (
                 SELECT id, citation_id, field_name, title, body
                 FROM indexed_document
