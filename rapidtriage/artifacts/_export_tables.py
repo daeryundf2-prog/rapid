@@ -41,8 +41,22 @@ def _table(rows: Iterator[list[str]]) -> tuple[list[str], Iterator[list[str]]]:
 
 
 def csv_table(lines: Iterable[str]) -> tuple[list[str], Iterator[Mapping[str, object]]]:
-    header, rows = _table(csv.reader(lines))
-    return header, _records(header, rows)
+    """Header and rows. Text that breaks the reading raises ``csv.Error`` only after the rows before it, also while the header is sought."""
+    broken: list[csv.Error] = []
+
+    def readable() -> Iterator[list[str]]:
+        try:
+            yield from csv.reader(lines)
+        except csv.Error as exc:
+            broken.append(exc)
+
+    def then_broken(rows: Iterator[list[str]]) -> Iterator[list[str]]:
+        yield from rows
+        if broken:
+            raise broken[0]
+
+    header, rows = _table(readable())
+    return header, _records(header, then_broken(rows))
 
 
 def _records(header: list[str], rows: Iterable[list[str]]) -> Iterator[Mapping[str, object]]:

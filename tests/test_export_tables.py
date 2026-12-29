@@ -156,6 +156,19 @@ class ExportTableTests(unittest.TestCase):
                     self.assertEqual([row["Body"] for row in rows], bodies)
                 self.assertEqual((rows[0]["From"], rows[0]["To"]), ("A", "B"))
 
+    def test_rows_before_a_broken_cell(self):
+        import csv
+
+        previous = csv.field_size_limit(1_000)
+        self.addCleanup(csv.field_size_limit, previous)
+        for head, row in (("Colour,Shape", "red,round"), ("발신자,내용", "A,one")):
+            with self.subTest(head=head):
+                path = self.root / "sms.csv"
+                path.write_text(f"{head}\n{row}\n{'x' * 2_000}\n", encoding="utf-8")
+                errors: list[str] = []
+                self.assertEqual([list(r.values()) for r in load_rows(path, errors=errors)], [row.split(",")])
+                self.assertIn("field larger than field limit", errors[0])
+
     def test_header_of_two_rows(self):
         path = self.root / "통화.html"
         path.write_text("<table><tr><th rowspan=2>이름<th colspan=2>통화<th rowspan=2>상대 번호<tr><th>유형<th>길이<tr><td>A<td>수신<td>61<td>555</table>",
