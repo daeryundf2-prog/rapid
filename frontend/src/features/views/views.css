@@ -405,7 +405,7 @@
 .document-pane-head {
   margin: 0 0 var(--space-1);
   font-size: var(--fs-table-aux);
-  color: var(--text-secondary);
+  color: var(--text-muted);
 }
 
 .document-pane-tools {
@@ -443,7 +443,7 @@
 .document-pane-wait {
   display: grid;
   place-items: center;
-  color: var(--text-secondary);
+  color: var(--text-muted);
 }
 
 .document-pane-desk {
