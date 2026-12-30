@@ -15,8 +15,10 @@ from ..collector_errors import (
     failed_read_reason,
     is_recycle_record,
 )
+from ..connected_volume import stored_time
 from ..doc_text import DocumentText
 from ..files import file_time_origin_for_input_kind, is_tool_output_dir
+from ..files.candidates import TIME_ORIGIN_FILESYSTEM
 from ..input_root import InputRoot, resolve_input_root
 from ..link_safe_walk import RootLinkGuard
 from ..models import DocumentCandidate, DocumentMatch
@@ -154,12 +156,13 @@ def _scan_candidates(
                         return candidates
                 if mailbox_scan.unreadable_count == unreadable:
                     continue
+            modified_at = dt.datetime.fromtimestamp(stat.st_mtime, tz=dt.timezone.utc).isoformat()
             candidates.append(
                 DocumentCandidate(
                     path=str(path),
                     kind=kind,
                     size=stat.st_size,
-                    modified_at=dt.datetime.fromtimestamp(stat.st_mtime, tz=dt.timezone.utc).isoformat(),
+                    modified_at=stored_time(modified_at, path.parent, stat.st_dev) if origin == TIME_ORIGIN_FILESYSTEM else modified_at,
                     modified_at_origin=origin,
                     text_status="error" if change_reason else "",
                     text_reason=change_reason,

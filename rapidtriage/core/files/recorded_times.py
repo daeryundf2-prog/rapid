@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ..collection_scope import IMAGE_COPY_INPUT_KINDS, evidence_kind
+from ..connected_volume import FAT_ZONE, fat_clock_shift, fat_time
 from ..extraction_failures import (
     is_extracted_copy,
     is_extraction_root,
@@ -99,8 +100,8 @@ def file_modified(path: Path, status: os.stat_result | None = None) -> FileTime:
             return recorded._replace(text=own) if _same_instant(recorded, own) else recorded
     kind = evidence_kind.get()
     if kind or from_image(path):
-        return FileTime(own, origin=file_time_origin_for_input_kind(kind))
-    return FileTime(own)
+        return _own_time(own, path.parent, status.st_dev, file_time_origin_for_input_kind(kind))
+    return _own_time(own, path.parent, status.st_dev, "")
 
 
 def folder_modified(path: Path) -> FileTime:
@@ -110,11 +111,17 @@ def folder_modified(path: Path) -> FileTime:
         tree = _record_root(path)
         return FileTime((folder_times(tree[0], path)[1] if tree is not None else None) or "", origin=TIME_ORIGIN_LISTING)
     try:
-        own = _epoch_to_iso(path.stat().st_mtime) or ""
+        status = path.stat()
     except OSError:
         return FileTime("")
     kind = evidence_kind.get()
-    return FileTime(own, origin=file_time_origin_for_input_kind(kind) if kind else "")
+    return _own_time(_epoch_to_iso(status.st_mtime) or "", path, status.st_dev, file_time_origin_for_input_kind(kind) if kind else "")
+
+
+def _own_time(text: str, folder: Path, device: int, origin: str) -> FileTime:
+    """The time the file system of ``folder`` gives; the stored wall clock without a zone when that is FAT and holds no copy."""
+    shift = None if origin == TIME_ORIGIN_ACQUISITION_COPY else fat_clock_shift(folder, device)
+    return FileTime(text, origin=origin) if shift is None else FileTime(fat_time(text, shift), FAT_ZONE, origin)
 
 
 def _same_instant(recorded: FileTime, own: str) -> bool:

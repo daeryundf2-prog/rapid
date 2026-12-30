@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Union
 
+from .connected_volume import is_connected_volume
+
 SUPPORTED_INPUT_ROOT_KINDS = ("folder", "mounted-image", "e01-derived", "disk-image-derived", "archive-image-derived", "live")
 EWF_IMAGE_SUFFIXES = (".e01", ".ex01")
 EWF_SEGMENT_SUFFIXES = tuple(f".e{index:02d}" for index in range(1, 100))
@@ -74,18 +76,16 @@ def normalize_input_root_kind(kind: str) -> str:
 
 
 def detect_input_root_kind(root_path: Path) -> str:
-    path_text = str(root_path).replace("\\", "/").lower()
     name = root_path.name.lower()
     suffix = root_path.suffix.lower()
     if root_path == Path("/") or (
         os.name == "nt" and root_path.drive and Path(root_path.anchor) == root_path
     ):
         return "live"
-    if _looks_like_mounted_path(root_path, path_text):
-        if "e01" in path_text or "ewf" in path_text:
-            return "e01-derived"
+    # WHY: evidence: a folder of a case can be named media or mnt too, and the times of a copy in it are not those of the evidence.
+    if not _MOUNT_DIR_NAMES.isdisjoint(part.lower() for part in root_path.parts[1:]) and is_connected_volume(root_path):
         return "mounted-image"
-    if suffix in EWF_IMAGE_SUFFIXES or name.endswith(EWF_SEGMENT_SUFFIXES) or "ewf" in path_text:
+    if suffix in EWF_IMAGE_SUFFIXES or name.endswith(EWF_SEGMENT_SUFFIXES):
         return "e01-derived"
     if suffix in DISK_IMAGE_SUFFIXES:
         return "disk-image-derived"
@@ -94,13 +94,4 @@ def detect_input_root_kind(root_path: Path) -> str:
     return "folder"
 
 
-_MOUNT_DIR_NAMES = {"volumes", "mnt", "media", "mounts"}
-
-
-def _looks_like_mounted_path(root_path: Path, path_text: str) -> bool:
-    if any(marker in path_text for marker in ("/volumes/", "/mnt/", "/media/", "/mounts/")):
-        return True
-    # Windows mount points live under a drive root; recognize common mount
-    # directory names such as C:\Volumes\<case-mount>.
-    parts = root_path.parts
-    return bool(root_path.drive) and len(parts) >= 2 and parts[1].lower() in _MOUNT_DIR_NAMES
+_MOUNT_DIR_NAMES = frozenset({"volumes", "mnt", "media", "mounts"})

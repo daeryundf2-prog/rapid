@@ -44,7 +44,7 @@ class EvidencePlaces:
         self._top, self._whole = "/".join([*parts[start:], name]), "/".join([*parts, name])
         self._above = root.parts[:start]
         # WHY: provenance: the folders above a copy that RapidTriage took out of an image are never evidence. The kind alone does not tell:
-        # a folder with "ewf" in its path is taken for such a copy.
+        # an examiner can state it for any folder.
         extracted = evidence_kind.get() in {"", *IMAGE_COPY_INPUT_KINDS} and not {name, *parts}.isdisjoint(_EXTRACT_FOLDERS)
         self._terms = [] if extracted else [term for term in terms if self._folder_of(term)]
         self._left_out: Counter[str] = Counter()

@@ -13,6 +13,7 @@ from typing import NamedTuple
 
 from ...artifacts import all_providers, clear_collect_cache
 from ..carving import CarvingError, run_bounded_carving
+from ..connected_volume import fat_clock_shift
 from ..derived.stage import run_derived_stage
 from ..docs import (
     build_manifest,
@@ -228,7 +229,8 @@ def _stage_bindings(
         evidence_identity=proof.evidence_identity,
         input_fingerprint=str(proof.fingerprint.get("fingerprint") or ""),
         mode=options.mode,
-        input_kind=input_root.kind,
+        # WHY: evidence: rows of a FAT volume made when their times still said UTC must not be kept by a resumed run.
+        input_kind=input_root.kind if fat_clock_shift(input_root.root_path) is None else f"{input_root.kind}, FAT without zone",
         artifact_kinds=options.profile.artifacts_kinds,
         max_file_count=options.scan_limit,
         rule_set=options.rule_set,
