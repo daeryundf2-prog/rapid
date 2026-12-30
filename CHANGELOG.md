@@ -12,6 +12,8 @@
 - Clicking through rows right after a large case was opened no longer holds up the console. The counts asked for a row
   stop when another row is clicked, and searches at the same moment read the terms of the index once. The first search
   of a case no longer spends its time limit on reading those terms.
+- The digests and the facts of a photo, video or sound are always those of the same file. A file that is replaced while
+  it is read is read again, and one that keeps changing is reported.
 
 ## 0.2.2
 

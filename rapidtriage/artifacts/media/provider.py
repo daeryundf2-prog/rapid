@@ -17,7 +17,7 @@ from .constants import (
     PROVIDER_NAME,
     VIDEO_EXTENSIONS,
 )
-from .hashing import _media_hash_queue, _MediaHashQueue
+from .hashing import _media_hash_queue, _MediaHashQueue, of_one_file
 from .records import build_image_record, build_media_av_record
 from .text_sidecars import clear_sibling_stems_cache
 
@@ -56,6 +56,7 @@ class MediaImageProvider:
             for path in queue.ordered_paths(paths, posters):
                 yield from isolated_rows(self.name, path, lambda path=path: (self._record(path, queue),), subject_ko="사진·영상 파일을")
 
+    @of_one_file
     def _record(self, path: Path, queue: _MediaHashQueue) -> ArtifactRecord:
         suffix = path.suffix.lower()
         if suffix not in AV_EXTENSIONS:
