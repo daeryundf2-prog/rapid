@@ -162,7 +162,7 @@ def _scan_candidates(
                     path=str(path),
                     kind=kind,
                     size=stat.st_size,
-                    modified_at=stored_time(modified_at, path.parent, stat.st_dev) if origin == TIME_ORIGIN_FILESYSTEM else modified_at,
+                    modified_at=stored_time(modified_at, input_root.root_path, stat.st_dev) if origin == TIME_ORIGIN_FILESYSTEM else modified_at,
                     modified_at_origin=origin,
                     text_status="error" if change_reason else "",
                     text_reason=change_reason,

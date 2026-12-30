@@ -117,6 +117,17 @@ class ConnectedVolumeTests(unittest.TestCase):
         events = run_timeline(files_inputs=[files])["events"]
         self.assertEqual({event["timezone"] for event in events if event["event_type"] == "file-modified"}, {"local-unknown"})
 
+    def test_a_drive_that_is_not_there_is_no_connected_volume(self) -> None:
+        with mock.patch.object(connected_volume.os.path, "ismount", side_effect=FileNotFoundError):
+            self.assertEqual(resolve_input_root(self.top / "mnt" / "evidence").kind, "folder")
+
+    @unittest.skipUnless(sys.platform == "linux", "the mount list of Linux")
+    def test_a_volume_without_a_source_name_is_listed(self) -> None:
+        lines = "36 25 0:32 / /mnt/a rw - tmpfs  rw\n37 25 8:17 / /mnt/b ro shared:1 - vfat /dev/sdb1 ro,tz=UTC\n"
+        with mock.patch.object(connected_volume, "open", mock.mock_open(read_data=lines), create=True):
+            found = [row[1:] for row in connected_volume._linux_mounts()]
+        self.assertEqual(found, [("TMPFS", "", ["rw"]), ("VFAT", "/dev/sdb1", ["ro", "tz=UTC"])])
+
     @unittest.skipUnless(sys.platform == "win32", "the zone rule of Windows")
     def test_windows_undoes_the_bias_of_today(self) -> None:
         self.assertIsNone(connected_volume.fat_clock_shift(self.top))

@@ -7,6 +7,7 @@
 - A folder is taken for a connected image only when it is on a connected volume, no longer for a folder in its path named
   `media`, `mnt`, `mounts` or `volumes`, or for the letters `ewf`. The times of a copy in such a folder were shown as those of the evidence.
 - The file times of a connected FAT drive are given as stored, with an unknown zone, like those of an image of it. They were shown as UTC.
+  As with an image, a search by date leaves these files out and says how many; a resumed run of such a drive asks to look at changed rows again.
 
 ## 0.2.2
 

@@ -28,10 +28,17 @@ def is_connected_volume(folder: Path) -> bool:
     """Whether ``folder`` is the top of a volume connected in a folder, or lies in a volume that only an image or a locked drive is.
 
     A folder below the top of a writable volume can as well be a copy, whose times are not those of the evidence."""
-    top = next((path for path in (folder, *folder.parents) if os.path.ismount(path)), None)
+    top = next((path for path in (folder, *folder.parents) if _is_top(path)), None)
     if top is None or sys.platform != "win32" and top == Path(top.anchor):
         return False
     return folder == top or _is_read_only(top) or _device(top).startswith(_IMAGE_DEVICES)
+
+
+def _is_top(path: Path) -> bool:
+    # WHY: Windows raises for a drive that is not there; the run then says that the evidence cannot be reached.
+    with suppress(OSError):
+        return os.path.ismount(path)
+    return False
 
 
 def fat_clock_shift(folder: Path, device: int = 0) -> dt.timedelta | None:
@@ -124,9 +131,10 @@ def _linux_mounts() -> Iterator[tuple[int, str, str, list[str]]]:
     """Device number, file system, source and options of every mounted volume (proc(5), /proc/self/mountinfo)."""
     with suppress(OSError), open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as handle:
         for line in handle:
-            mount, _, system = line.partition(" - ")
+            mount, _, system = line.rstrip("\n").partition(" - ")
             major, _, minor = mount.split()[2].partition(":")
-            name, source, options = system.split()[:3]
+            # WHY: File format: a volume mounted without a source name has an empty field, so the fields are cut at single spaces.
+            name, source, options = system.split(" ")[:3]
             yield os.makedev(int(major), int(minor)), name.upper(), source, options.split(",")
 
 
