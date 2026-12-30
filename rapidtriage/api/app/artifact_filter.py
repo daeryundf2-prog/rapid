@@ -15,6 +15,7 @@ from dataclasses import field as dataclass_field
 from pathlib import Path
 
 from ...core.artifact_profiles import payload_record_count
+from ...core.client_waiting import raise_if_client_gone
 from ...core.eventlog_channels import GROUP_LABELS, ChannelFilter
 from .json_rows import Revision, file_revision, open_file_revision
 from .jsonl_records import (
@@ -257,6 +258,7 @@ def filter_artifact_page(
             # a scan that ends exactly at the cap is complete, not truncated.
             exhausted = False
             break
+        raise_if_client_gone()
         scanned += 1
         verdict = matches(row)
         undecided += verdict is None
@@ -417,6 +419,7 @@ def kind_matches(
             continue
         if scanned >= scan_cap:
             break  # the streaming scan would stop here (truncated): not cacheable
+        raise_if_client_gone()
         scanned += 1
         matched = row if isinstance(row, bool) else matches(expand_row(row, profiles))
         if matched or matched is None:
@@ -657,6 +660,7 @@ def filter_across_kinds(
             if scanned >= scan_cap:
                 exhausted = False
                 break
+            raise_if_client_gone()
             scanned += 1
             verdict = matches(row)
             undecided += verdict is None

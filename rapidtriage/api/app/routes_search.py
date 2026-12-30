@@ -16,6 +16,7 @@ from ...core.pst.mailbox import split_item_path
 from ...core.search import SearchError, run_unified_search
 from .analyses import AnalysisRowRef, analysis_row_ref
 from .archive_entries import resolve_allowed_source_target
+from .client_watch import watch_client
 from .evidence_response import EvidencePath
 from .finished_runs import get_finished_job
 from .helpers import (
@@ -74,7 +75,7 @@ def build_search_router(
 
 
     # An undeclared query parameter is a Korean 422 (D26 #5: a dropped condition must not look applied).
-    @router.get("/api/runs/{run_id}/search", dependencies=[Depends(strict_query_filters)])
+    @router.get("/api/runs/{run_id}/search", dependencies=[Depends(strict_query_filters), Depends(watch_client)])
     def search_run(
         run_id: str,
         keyword: list[str] = Query(..., min_length=1),

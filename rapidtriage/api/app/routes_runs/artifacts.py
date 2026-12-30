@@ -10,6 +10,7 @@ from ....core.jobs import RunJobStore
 from ..artifact_family import FamilySelection
 from ..artifact_filter import normalize_channel_filter, parse_field_filters
 from ..artifact_sort import StaleSortIndex
+from ..client_watch import watch_client
 from ..helpers import get_job, run_output_dir_or_none
 from ..list_view import parse_view
 from ..pagination import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
@@ -36,7 +37,7 @@ from .row_filters import row_conditions_or_422
 def register_artifact_routes(router: APIRouter, store: RunJobStore) -> None:
     """Artifact rows."""
 
-    @router.get("/api/runs/{run_id}/artifacts")
+    @router.get("/api/runs/{run_id}/artifacts", dependencies=[Depends(watch_client)])
     def get_run_artifacts(
         run_id: str,
         offset: int = Query(0, ge=0),
