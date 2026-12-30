@@ -3154,6 +3154,18 @@
       "api": [],
       "context": "features/user-activity/UserActivityPane.tsx#UserActivityPane"
     },
+    "UserTable.table.이 PC의 사용자": {
+      "label": "이 PC의 사용자",
+      "kind": "panel",
+      "selector": {
+        "role": "table",
+        "name": "이 PC의 사용자"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/PcInfoCard.tsx#UserTable"
+    },
     "ViewSwitch.toolbar.보기 전환": {
       "label": "보기 전환",
       "kind": "panel",
@@ -8472,6 +8484,28 @@
       "api": [],
       "context": "shell/CommandPalette.tsx#PaletteDialog"
     },
+    "pc-info": {
+      "label": "pc-info",
+      "kind": "panel",
+      "selector": {
+        "testId": "pc-info"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/PcInfoCard.tsx#PcInfoView"
+    },
+    "pc-info-view.region.section": {
+      "label": "PC 정보 {value}",
+      "kind": "panel",
+      "selector": {
+        "testId": "pc-info-view.region.section"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/PcInfoCard.tsx#PcInfoView"
+    },
     "pivot-strip.button.viewer-pivot": {
       "label": "viewer-pivot",
       "kind": "action",
@@ -10243,6 +10277,7 @@
       "shortcut": null,
       "api": [
         "GET /api/runs/{runId}/dashboard",
+        "GET /api/runs/{runId}/pc-info",
         "GET /api/runs/{runId}/summary",
         "GET /api/runs/{runId}/processing-snapshot"
       ]
@@ -10867,6 +10902,28 @@
       "api": [],
       "context": "features/viewer/views/SourceView.tsx#SourceView"
     },
+    "sources.button.on-open": {
+      "label": "onOpen",
+      "kind": "action",
+      "selector": {
+        "testId": "sources.button.on-open"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/PcInfoCard.tsx#Sources"
+    },
+    "sources.button.summary": {
+      "label": "{of}의 근거 {length}곳",
+      "kind": "action",
+      "selector": {
+        "testId": "sources.button.summary"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/PcInfoCard.tsx#Sources"
+    },
     "sqlite-record-unlocated": {
       "label": "sqlite-record-unlocated",
       "kind": "panel",
@@ -10955,6 +11012,7 @@
       "shortcut": "Alt+1",
       "api": [
         "GET /api/runs/{runId}/dashboard",
+        "GET /api/runs/{runId}/pc-info",
         "GET /api/runs/{runId}/summary",
         "GET /api/runs/{runId}/processing-snapshot"
       ]

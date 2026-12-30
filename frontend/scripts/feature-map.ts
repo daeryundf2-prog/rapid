@@ -30,7 +30,7 @@ const post = (path: string) => `POST ${runApi}/${path}`;
 const caseApi = "/api/cases/{caseId}";
 const reviewApi = ["POST /api/case-db/review-batch"];
 const screenApis: Record<string, string[]> = {
-  intake: get("dashboard", "summary", "processing-snapshot"),
+  intake: get("dashboard", "pc-info", "summary", "processing-snapshot"),
   process: get("plan", "analyses"),
   analysis: get("analyses"),
   derived: get("derived", "derived/{table}"),

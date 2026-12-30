@@ -254,6 +254,9 @@
     "/api/runs/{run_id}/outputs/{output_name}/file": {
       "get": "download_run_output_api_runs__run_id__outputs__output_name__file_get"
     },
+    "/api/runs/{run_id}/pc-info": {
+      "get": "get_pc_info_api_runs__run_id__pc_info_get"
+    },
     "/api/runs/{run_id}/plan": {
       "get": "get_run_plan_api_runs__run_id__plan_get"
     },

@@ -37,7 +37,7 @@ _WORKSPACE_READ = frozenset({
 })
 _RUN = "/api/runs/{run_id}"
 _RUN_READ = frozenset(_RUN + suffix for suffix in (
-    "", "/summary", "/capabilities", "/tree", "/dashboard", "/briefing",
+    "", "/summary", "/capabilities", "/tree", "/dashboard", "/briefing", "/pc-info",
     "/case", "/files", "/docs", "/timeline", "/timeline-histogram", "/artifacts",
     "/indicators", "/source-preview", "/source-thumbnail", "/source-text", "/source-archive-entries",
     "/source-recycled-folder",

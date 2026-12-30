@@ -1,0 +1,167 @@
+"""PC 정보: every value with the records that say so, records that differ side by side, and what is not known said as such."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from rapidtriage.api.app import create_app
+from rapidtriage.core.jobs import RunJobStore
+from rapidtriage.core.pc_info import pc_info, read_pc_info
+from rapidtriage.core.report_evidence import evidence_facts
+from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
+
+TOKEN = "rapidtriage-test-token"
+CONFIG = "C:\\ev\\Windows\\System32\\config"
+SID = "S-1-5-21-1-2-3"
+
+
+def _row(artifact_type: str, path: str, **details: object) -> dict[str, object]:
+    return {"artifact_type": artifact_type, "path": path, "details": details}
+
+
+def _account(rid: int, name: str, hive: str = f"{CONFIG}\\SAM", **details: object) -> dict[str, object]:
+    return _row("windows-sam-account", hive, sid=f"{SID}-{rid}", rid=rid, user_name=name, **details)
+
+
+REGISTRY = [
+    _row("registry-key-tree-node", f"{CONFIG}\\SYSTEM", note='"artifact_type":"windows-computer-name"'),
+    _row("windows-computer-name", f"{CONFIG}\\SYSTEM", computer_name="KIM-PC", tcpip_hostname="kim-pc", key_path="HKLM\\SYSTEM\\X"),
+    _row("windows-os-version", f"{CONFIG}\\SOFTWARE", os_name="Windows 11 Pro", display_version="23H2", current_build="22631", install_date="2024-03-02T01:00:00+00:00"),
+    _row("windows-control-set", f"{CONFIG}\\SYSTEM", last_shutdown_at="2024-05-01T00:00:00+00:00"),
+    _row("windows-control-set", f"{CONFIG}\\RegBack\\SYSTEM", last_shutdown_at="2024-04-01T00:00:00+00:00"),
+    _row("windows-profile-list-entry", f"{CONFIG}\\SOFTWARE", sid="S-1-5-18", profile_image_path="C:\\Windows\\system32\\config\\systemprofile"),
+    _row("windows-profile-list-entry", f"{CONFIG}\\SOFTWARE", sid=f"{SID}-1001", profile_image_path="C:\\Users\\kim"),
+    _row("windows-profile-list-entry", f"{CONFIG}\\SOFTWARE", sid="S-1-5-21-9-9-9-500", profile_image_path="C:\\Users\\domainuser"),
+]
+ACCOUNTS = [
+    _account(1001, "old", f"{CONFIG}\\RegBack\\SAM", last_logon_at="2024-01-01T00:00:00+00:00", logon_count=1),
+    _account(1001, "kim", last_logon_at="2024-04-30T00:00:00+00:00", logon_count=7, admin_member=True, acb_flag_names=["ACB_NORMAL"]),
+    _account(501, "Guest", acb_flag_names=["ACB_DISABLED"]),
+    _row("windows-user-profile", "C:\\ev\\Users\\kim", user_name="kim"),
+    _row("windows-user-profile", "C:\\ev\\Users\\left", user_name="left"),
+]
+
+
+def _found(*rows: dict[str, object]) -> list[dict]:
+    return pc_info(("windows-registry", index, row) for index, row in enumerate(rows))  # type: ignore[return-value]
+
+
+def _values(windows: dict, name: str) -> list[tuple[str, bool]]:
+    fact = next(fact for fact in windows["facts"] if fact["id"] == name)
+    return [(value["text"], value["backup_only"]) for value in fact["values"]]
+
+
+def test_values_name_their_records_and_an_older_copy_is_told_apart() -> None:
+    [windows] = _found(*REGISTRY, *ACCOUNTS)
+
+    assert _values(windows, "computer_name") == [("KIM-PC", False)]
+    assert _values(windows, "os") == [("Windows 11 Pro 23H2 (빌드 22631)", False)]
+    assert _values(windows, "last_shutdown") == [("2024-05-01T00:00:00+00:00", False), ("2024-04-01T00:00:00+00:00", True)]
+    assert _values(windows, "domain") == []
+    facts = {fact["id"]: fact for fact in windows["facts"]}
+    [source] = facts["computer_name"]["values"][0]["sources"]
+    assert (source["kind"], source["index"], source["key_path"]) == ("windows-registry", 1, "HKLM\\SYSTEM\\X")
+    assert "큰 업데이트" in facts["install_date"]["note"]
+
+
+def test_users_join_account_profile_and_folder() -> None:
+    [windows] = _found(*REGISTRY, *ACCOUNTS)
+    users = {(user["names"] or user["folders"])[0]["text"]: user for user in windows["users"]}
+
+    kim = users["kim"]
+    assert [value["text"] for value in kim["names"]] == ["kim", "old"]
+    assert (kim["last_logon_at"], kim["logon_count"], kim["admin"], kim["disabled"]) == ("2024-04-30T00:00:00+00:00", 7, True, False)
+    assert len(kim["folders"][0]["sources"]) == 2
+    assert (users["Guest"]["builtin"], users["Guest"]["disabled"]) == (True, True)
+    assert not users["C:\\Users\\domainuser"]["account"]
+    assert not users["left"]["account"]
+    assert len(users) == 4
+
+
+def test_two_records_that_differ_are_both_shown() -> None:
+    [windows] = _found(REGISTRY[1], _row("windows-computer-name", f"{CONFIG}\\SYSTEM", computer_name="LEE-PC"))
+    assert _values(windows, "computer_name") == [("KIM-PC", False), ("LEE-PC", False)]
+
+
+def test_two_windows_are_not_mixed() -> None:
+    other = _row("windows-computer-name", "D:\\old\\Windows\\System32\\config\\SYSTEM", computer_name="OLD-PC")
+    found = _found(*REGISTRY, other)
+    assert [(windows["root"], _values(windows, "computer_name")[0][0]) for windows in found] == [("C:\\ev", "KIM-PC"), ("D:\\old", "OLD-PC")]
+
+
+def _write(folder: Path, kind: str, rows: list[dict[str, object]], **head: object) -> str:
+    path = folder / f"rapidtriage-artifacts-{kind}.json"
+    records = path.with_suffix(".jsonl")
+    records.write_text("".join(json.dumps(row, separators=(",", ":")) + "\n" for row in rows), encoding="utf-8")
+    path.write_text(json.dumps({"command": "artifacts", "kind": kind, "artifacts": [], "records_path": records.name, "record_count": len(rows), **head}), encoding="utf-8")
+    return str(path)
+
+
+LOG = "C:\\ev\\Windows\\System32\\winevt\\Logs\\System.evtx"
+
+
+def test_the_names_in_the_event_logs_are_counted(tmp_path: Path) -> None:
+    rows = [_row("eventlog-event", LOG, computer=name) for name in ("OLD-NAME", "KIM-PC", "KIM-PC")]
+    windows, unread = read_pc_info({"eventlog": _write(tmp_path, "eventlog", rows), "windows-registry": _write(tmp_path, "windows-registry", REGISTRY)})
+
+    assert unread == {}
+    [fact] = [fact for fact in windows[0]["facts"] if fact["id"] == "log_name"]  # type: ignore[attr-defined, index]
+    assert [(value["text"], value["count"], value["sources"][0]["index"]) for value in fact["values"]] == [("KIM-PC", 2, 1), ("OLD-NAME", 1, 0)]
+
+
+def test_rows_that_are_missing_are_not_taken_for_absent(tmp_path: Path) -> None:
+    windows, unread = read_pc_info({"windows-registry": _write(tmp_path, "windows-registry", REGISTRY[:3], record_count=9)})
+    assert set(unread) == {"windows-registry"}
+    assert _values(windows[0], "computer_name") == [("KIM-PC", False)]  # type: ignore[arg-type]
+
+
+def _summary(output: Path, outputs: dict[str, str]) -> dict[str, object]:
+    root = output.parent / "evidence"
+    root.mkdir(exist_ok=True)
+    return {
+        "profile_version": "rapidtriage-run-summary-v1", "mode": "fraud", "root": str(root), "output_dir": str(output),
+        "source": {"type": "folder", "source_path": str(root), "analysis_root": str(root)}, "outputs": outputs,
+    }
+
+
+@pytest.fixture
+def run(tmp_path: Path) -> Iterator[tuple[TestClient, str, Path]]:
+    output = tmp_path / "run"
+    output.mkdir()
+    path = output / "rapidtriage-run-summary.json"
+    outputs = {"summary": str(path), "artifacts_windows-registry": _write(output, "windows-registry", REGISTRY), "artifacts_windows-os-account": _write(output, "windows-os-account", ACCOUNTS)}
+    path.write_text(json.dumps(_summary(output, outputs)), encoding="utf-8")
+    store = RunJobStore()
+    with TestClient(create_app(store, auth_token=TOKEN), headers={"X-RapidTriage-Token": TOKEN}) as client:
+        yield client, store.import_completed_run(output).run_id, output
+    store._executor.shutdown()
+
+
+def test_the_card_says_what_was_not_collected_or_read(run: tuple[TestClient, str, Path]) -> None:
+    client, run_id, output = run
+    answer = client.get(f"/api/runs/{run_id}/pc-info")
+    assert answer.status_code == 200, answer.text
+    assert (answer.json()["not_collected"], answer.json()["unreadable_outputs"]) == (["eventlog"], [])
+    assert _values(answer.json()["windows"][0], "computer_name") == [("KIM-PC", False)]
+
+    (output / "rapidtriage-artifacts-windows-os-account.json").unlink()
+    again = client.get(f"/api/runs/{run_id}/pc-info").json()
+    assert [item["kind"] for item in again["unreadable_outputs"]] == ["windows-os-account"]
+
+
+def test_the_report_gives_the_install_date_and_the_users(tmp_path: Path) -> None:
+    output = tmp_path / "run"
+    output.mkdir()
+    outputs = {"artifacts_windows-registry": _write(output, "windows-registry", REGISTRY), "artifacts_windows-os-account": _write(output, "windows-os-account", ACCOUNTS)}
+    facts = dict(evidence_facts(_summary(output, outputs), None))
+
+    assert "2024-03-02" in facts["Windows 설치일"]
+    assert "큰 업데이트" in facts["Windows 설치일"]
+    assert "kim (마지막 로그온 2024-04-30" in facts["사용자 계정"]
+    assert "Guest" not in facts["사용자 계정"]
+    assert "도메인 계정" not in facts["사용자 계정"]

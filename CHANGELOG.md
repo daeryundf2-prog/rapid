@@ -4,6 +4,9 @@
 
 ### Added
 
+- 접수 has a card of the PC: its name in the registry and in the event logs, its Windows and install date, the registered owner, the
+  time zone, the last shutdown and the users. Each value opens the records that say so, records that differ are shown side by
+  side, and a value without a record says so. The report gives the install date and the users too.
 - A Recycle Bin record opens the deleted file with one press, and lists the files of a deleted folder. When the content is gone or does not
   belong to the record, it says why instead.
 
