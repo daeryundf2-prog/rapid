@@ -16,15 +16,17 @@ import binascii
 import datetime as dt
 import struct
 from array import array
-from collections.abc import Iterator
+from collections.abc import Generator, Iterable, Iterator, Mapping
 from typing import Any
 
 from .disc_volume import (
+    LATER_RECORDS,
     MAX_STATES,
     OLDER_STATE_SHOWN,
     DiscNode,
     DiscVolume,
     Extent,
+    Place,
     Session,
 )
 from .fat_volume import (
@@ -109,8 +111,8 @@ class UdfVolume(DiscVolume):
         super().__init__(handle, base, size)
         self._anchors = None if anchor is None else (anchor,)
         self._written: FatTime | None = None
-        self.later_records = False
-        """Whether another session lies behind this one that could not be told to follow it."""
+        self._content_of: dict[int, DiscNode] = {}
+        """The file that has the content of the one with this file entry, which states none itself."""
         self.volume_name = ""
         self.revision = 0
         self.serial = 0
@@ -170,7 +172,9 @@ class UdfVolume(DiscVolume):
     @property
     def partition_end(self) -> int | None:
         """The block behind the partitions; None for a write-once disc whose file table (VAT) finds the last state itself."""
-        return None if self._vat is not None else max((sum(self._partitions[number]) for number, _kind in self._maps if number in self._partitions), default=None)
+        if self._vat is not None:
+            return None
+        return max((sum(self._partitions[number]) for number, _kind in self._maps if number in self._partitions), default=None)
 
     def _read_descriptors(self, start: int, count: int) -> None:
         for number in range(start, start + count):
@@ -234,11 +238,7 @@ class UdfVolume(DiscVolume):
                 f"{OLDER_STATE_SHOWN}"
             ), ""
         if self.later_records:
-            return (
-                "이 디스크의 뒤쪽에 다른 세션의 기록이 더 있습니다. 이어서 구운 세션인지, 다시 쓰기 전의 기록이 남은 것인지 확정할 수 없어 첫 세션의 목록으로 읽었습니다. "
-                "그 기록에만 있는 파일은 결과에 없고, 결과의 파일 가운데 나중에 지우거나 바꾼 것이 있을 수 있습니다. "
-                "원본 디스크를 Windows에 연결해 보이는 파일과 비교하고, 빠진 파일은 폴더로 복사해 그 폴더도 처리하세요."
-            ), ""
+            return LATER_RECORDS, ""
         # WHY: File format: the partition of a write-once disc is as large as the blank disc, so its end says nothing there.
         ends = [sum(self._partitions[number]) for number, kind in self._maps if kind != _VIRTUAL and number in self._partitions]
         missing = max(ends, default=0) * self.cluster_size - self._image_end
@@ -400,7 +400,29 @@ class UdfVolume(DiscVolume):
     def _entry(self, icb: bytes, name: str, entry_offset: int) -> DiscNode:
         block, reference = struct.unpack_from("<IH", icb, 4)
         place = self._place(block, reference)
-        return self._node(self._block(place), place, reference, name, entry_offset)
+        node = self._node(self._block(place), place, reference, name, entry_offset)
+        if (former := self._content_of.get(place)) is not None:
+            node.size, node.extents, node.inline, node.inline_offset = former.size, former.extents, former.inline, former.inline_offset
+            node.content_error = former.content_error
+        return node
+
+    def fill_from(self, earlier: Iterable[UdfVolume], listed: Mapping[str, DiscNode]) -> None:
+        """Give the files of this session that have no readable content the one that its ISO 9660 folders list (``listed``: file by path).
+
+        WHY: File format: mkisofs records the files of earlier sessions as empty, or at a place outside the partition, in its UDF folders.
+        Those of the ``earlier`` sessions, the last one first, state the whole size, and the path where the ISO 9660 name is a shortened one."""
+        by_place: dict[Place | bytes | None, DiscNode] = {self._place_of(node): node for node in listed.values() if node.size}
+        by_path: dict[str, DiscNode] = {}
+        for volume in earlier:
+            for path, node in volume._tree():
+                place = self._place_of(node)
+                if place in by_place:
+                    by_place[place] = node
+                    by_path.setdefault(path, node)
+        for path, node in listed.items():
+            if node.size:
+                by_path[path] = by_place[self._place_of(node)]
+        self._content_of = {node.first_cluster: by_path[path] for path, node in self._tree() if (not node.size or node.content_error) and path in by_path}
 
     def _identifiers(self, directory: DiscNode) -> Iterator[tuple[str, int, bytes, int] | FatEntryError]:
         """``(name, characteristics, ICB, position on the disc)`` of a directory's entries (ECMA-167 4/14.4)."""
@@ -445,7 +467,7 @@ class UdfVolume(DiscVolume):
                 node.attributes |= _ATTR_HIDDEN
             yield node
 
-    def _earlier_states(self) -> Iterator[None]:
+    def _earlier_states(self) -> Generator[None, None, None]:
         """Each older VAT in force in turn, from the most recent one back."""
         newest, number = self._vat, self._vat_block
         if newest is None:

@@ -220,12 +220,15 @@ class BridgeDisc:
     """Sessions with UDF 1.02 structures and, unless ``iso`` is false, ISO 9660 ones; files in the root folder only.
 
     The UDF partition of a session begins with that session. As with mkisofs, files of earlier sessions are then empty in its UDF folder.
-    With ``one_partition`` every session has the partition of the whole disc and lists all its files with their content."""
+    With ``one_partition`` every session has the partition of the whole disc and lists all its files with their content. Without ``joliet``
+    the ISO 9660 names are numbers. With ``embed`` files of up to 500 bytes lie in their UDF file entry. The UDF folders state ``extra``
+    bytes more for a file than there are."""
 
     GAP = 40
 
-    def __init__(self, *, iso: bool = True, one_partition: bool = False) -> None:
-        self.iso, self.one_partition = iso, one_partition
+    def __init__(self, *, iso: bool = True, one_partition: bool = False, joliet: bool = True, embed: bool = False) -> None:
+        self.iso, self.one_partition, self.joliet, self.embed = iso, one_partition, joliet, embed
+        self.extra: dict[str, int] = {}
         self.blocks: list[bytes] = []
         self.stored: dict[bytes, int] = {}
 
@@ -246,7 +249,9 @@ class BridgeDisc:
         for name, data in files.items():
             place = self.stored.get(data, 0)
             kept = place >= partition
-            entry = self._put(writer._file_entry(5, len(data) if kept else 0, struct.pack("<II", len(data), place - partition) if kept else b"", 0))
+            extents = struct.pack("<II", len(data), place - partition) if kept else b""
+            small = self.embed and 0 < len(data) <= 500
+            entry = self._put(writer._file_entry(5, len(data) + self.extra.get(name, 0) if kept else 0, data if small else extents, 3 if small else 0))
             field = _characters(name)
             body = struct.pack("<HBBIIH6xH", 1, 0, len(field), BLOCK, entry - partition, 0, 0) + field
             listing += _tag(257, 0, body.ljust((38 + len(field) + 3 & ~3) - 16, b"\0"))
@@ -269,17 +274,19 @@ class BridgeDisc:
     def _iso(self, start: int, files: dict[str, bytes], written: dt.datetime) -> None:
         writer, own = IsoDisc(""), len(self.blocks)
         records = [writer._record(name, own, BLOCK, 2) for name in (b"\0", b"\x01")]
-        records += [writer._record(f"{name};1".encode("utf-16-be"), self.stored.get(data, 0), len(data), 0) for name, data in files.items()]
+        for number, (name, data) in enumerate(files.items()):
+            field = f"{name};1".encode("utf-16-be") if self.joliet else f"F{number}.TXT;1".encode()
+            records.append(writer._record(field, self.stored.get(data, 0), len(data), 0))
         self._put(writer._sectors(records))
         size = len(self.blocks) + 1 - start
-        for number, (kind, escape) in enumerate(((1, b""), (2, b"%/E")), start=start + 16):
+        for number, (kind, escape) in enumerate(((1, b""), (2, b"%/E" if self.joliet else b"")), start=start + 16):
             block = bytearray(BLOCK)
             block[:7] = bytes((kind,)) + b"CD001\x01"
             block[88 : 88 + len(escape)] = escape
             block[80:88] = struct.pack("<I", size) + struct.pack(">I", size)
             struct.pack_into("<H", block, 128, BLOCK)
             block[156:190] = writer._record(b"\0", own, BLOCK, 2)
-            block[813:830] = written.strftime("%Y%m%d%H%M%S00").encode() + b"\x24"
+            block[813:830] = f"{written.year:04d}{written:%m%d%H%M%S}00".encode() + b"\x24"
             self.blocks[number] = bytes(block)
         self.blocks[start + 18] = b"\xffCD001\x01".ljust(BLOCK, b"\0")
 

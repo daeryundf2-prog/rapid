@@ -17,6 +17,7 @@ from rapidtriage.core.disk_image import extract_raw_image_to_directory
 from rapidtriage.core.e01 import extract_e01_to_directory
 from rapidtriage.core.e01.native_extraction import native_recovered_manifest
 from rapidtriage.core.e01_native import NativeImageError
+from rapidtriage.core.e01_native.disc_sessions import open_udf_disc
 from rapidtriage.core.evidence import identify_evidence
 from rapidtriage.core.files import run_files_scan
 from rapidtriage.core.run.input_preparation import prepare_run_input_root
@@ -243,6 +244,62 @@ class SessionTests(DiscCase):
                     content = set(self.files().values())
                     self.assertLessEqual({self.KEEP, self.OLD, self.GONE, MEMO}, content)
                     self.assertEqual(found, "problem")
+
+    def test_a_third_session_without_its_folders_is_told_beside_the_second(self) -> None:
+        for name, kind in self.KINDS.items():
+            start = len(self.disc(2, **kind).blocks) + BridgeDisc.GAP
+            for blocks in (21, 40, 200):
+                with self.subTest(name, blocks=blocks):
+                    self.assertEqual(self.end_of(self.disc(3, **kind).image()[: (start + blocks) * BLOCK]), "problem")
+                    self.assertEqual({path for path in self.files() if "/" not in path}, {"keep.txt", "report.txt", "after.txt", "empty.txt"})
+
+    def test_names_and_sizes_are_those_of_the_udf_folders(self) -> None:
+        disc = BridgeDisc(joliet=False)
+        for files in ({"보고서 최종.hwp": self.KEEP, "빈 파일.txt": b""}, {"보고서 최종.hwp": self.KEEP, "빈 파일.txt": b"", "새 문서.txt": MEMO}):
+            disc.session(files)
+        self.assertEqual(self.end_of(disc.image()), "")
+        self.assertEqual(self.files(), {"보고서 최종.hwp": self.KEEP, "빈 파일.txt": b"", "새 문서.txt": MEMO})
+        self.assertFalse(any(row["status"].startswith("deleted") for row in self.rows()))
+
+        disc = self.disc(0)
+        disc.extra = {"keep.txt": 1 << 32}
+        disc.session({"keep.txt": self.KEEP})
+        disc.session({"keep.txt": self.KEEP, "last.txt": self.LAST})
+        source = self.base / "large.raw"
+        source.write_bytes(disc.image())
+        with e01_native.open_image_media(source) as (handle, _kind):
+            volume = open_udf_disc(handle, 0, handle.get_media_size())
+            sizes = {path: node.size for path, node in volume._tree()}
+            self.assertEqual(sizes, {"keep.txt": len(self.KEEP) + (1 << 32), "last.txt": len(self.LAST)})
+            self.assertEqual(list(volume.earlier_entries()), [])
+
+    def test_a_time_that_no_disc_can_have_does_not_stop_the_reading(self) -> None:
+        for year in (1, 9999):
+            for name, kind in self.KINDS.items():
+                with self.subTest(name, year=year):
+                    disc = BridgeDisc(**kind)
+                    disc.session({"keep.txt": self.KEEP}, written=dt.datetime(year, 1, 1, 12, tzinfo=dt.timezone.utc))
+                    disc.session({"keep.txt": self.KEEP, "last.txt": self.LAST})
+                    self.assertEqual(self.end_of(disc.image()), "")
+                    self.assertEqual(self.files(), {"keep.txt": self.KEEP, "last.txt": self.LAST})
+
+    def test_two_names_of_one_content_are_no_renaming(self) -> None:
+        both = {"contract.txt": self.KEEP, "link.txt": self.KEEP}
+        for name, kind in self.KINDS.items():
+            with self.subTest(name):
+                disc = BridgeDisc(**kind)
+                disc.session(both)
+                disc.session({**both, "last.txt": self.LAST})
+                self.assertEqual(self.end_of(disc.image()), "")
+                self.assertFalse(any(row["status"].startswith("deleted") for row in self.rows()))
+
+    def test_content_in_the_file_entry_is_kept_when_it_was_replaced(self) -> None:
+        disc = BridgeDisc(iso=False, one_partition=True, embed=True)
+        disc.session({"keep.txt": self.KEEP, "note.txt": b"first"})
+        disc.session({"keep.txt": self.KEEP, "note.txt": b"second"})
+        self.assertEqual(self.end_of(disc.image()), "")
+        self.assertEqual(self.files()["note.txt"], b"second")
+        self.assertEqual(self.files()[self.by_status("deleted-earlier-state")["note.txt"]["output_path"]], b"first")
 
     def test_a_disc_image_in_a_file_is_no_session(self) -> None:
         inner, disc = self.disc(2).image(), BridgeDisc()

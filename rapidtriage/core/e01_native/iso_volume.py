@@ -6,7 +6,6 @@ start of the disc. The last session is the disc as it is shown; the ones before 
 
 from __future__ import annotations
 
-import contextlib
 import datetime as dt
 import struct
 from collections.abc import Generator, Iterator
@@ -21,6 +20,7 @@ from ..iso9660 import (
     volume_time,
 )
 from .disc_volume import (
+    LATER_RECORDS,
     MAX_STATES,
     OLDER_STATE_SHOWN,
     DiscNode,
@@ -94,6 +94,19 @@ class IsoVolume(DiscVolume):
                         yield number, session
                 position = data.find(PRIMARY_DESCRIPTOR, position + 1)
 
+    @property
+    def has_full_names(self) -> bool:
+        """Whether the session in force has the names of Joliet; the others are cut to a few capital letters."""
+        return self._joliet
+
+    def files_by_session(self) -> dict[int, dict[str, DiscNode]]:
+        """The files of each session by path, under its first block."""
+        found = {}
+        for _ in self._states():
+            assert self._root is not None
+            found[self._written[self._root.first_cluster][0]] = dict(self._tree())
+        return found
+
     def sessions(self) -> list[Session]:
         found = []
         for _ in self._states():
@@ -136,11 +149,13 @@ class IsoVolume(DiscVolume):
     def missing_end(self, *, unread: bool) -> tuple[str, str]:
         assert self._root is not None
         root = self._root.first_cluster
-        if any(newer > root and not self._in_a_file(number) for number, newer in self._cut_sessions):
+        if any(newer > root and not self.in_a_file(number) for number, newer in self._cut_sessions):
             return (
                 "마지막에 구운 세션의 폴더 목록이 이미지의 끝보다 뒤에 있습니다. 이미지의 끝이 잘려 그 앞 세션의 파일 목록으로 읽었습니다. "
                 f"{OLDER_STATE_SHOWN}"
             ), ""
+        if self.later_records:
+            return LATER_RECORDS, ""
         # WHY: File format: a burner counts the size of a later session from the start of that session or from that of the disc. A size that
         # ends before the root is of the first kind. Else only a file behind the end of the image tells, so that no whole disc is called cut.
         of_disc, of_session = self._stated_ends.get(root, (0, 0))
@@ -153,16 +168,6 @@ class IsoVolume(DiscVolume):
             "빠진 자리에 있던 파일은 결과에 없습니다. 그 뒤에 이어 구운 세션이 있었다면 이 이미지로는 알 수 없고, "
             "그때는 지워진 파일이 지금 있는 파일로 나올 수 있습니다. 이미지를 원본 디스크나 취득 기록의 크기, 해시와 비교하세요."
         ), ""
-
-    def _in_a_file(self, block: int) -> bool:
-        """Whether ``block`` is content of a file that a session lists, such as an image of another disc."""
-
-        def listed() -> bool:
-            extents = (extent for _path, node in self._tree() for extent in node.extents)
-            return any(first is not None and first <= block < first + self.clusters_for(length) for first, length in extents)
-
-        with contextlib.closing(self._earlier_states()) as older:
-            return listed() or any(listed() for _ in older)
 
     def entries(self, directory: FatNode | None, claims: ClusterMap) -> Iterator[FatNode | FatEntryError]:
         folder = self._root if directory is None else directory

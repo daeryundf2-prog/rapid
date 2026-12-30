@@ -27,7 +27,7 @@
 - The digests and the facts of a photo, video or sound are always those of the same file. A file that is replaced while
   it is read is read again, and one that keeps changing is reported.
 - A disc burned in several sessions with UDF (`mkisofs -udf`) gives the files of its last session, and those of the others that it no longer has
-  as deleted. Only the first session was read, without a word. Where the order of the sessions cannot be told, the run is partly done and says so.
+  as deleted. Only the first session was read, without a word. When a later session cannot be read or told to follow, the run is partly done and says so.
 - An image of an ext2, ext3 or ext4 volume that lacks its end is told, by the size in its superblock. The run was called complete.
 
 ## 0.2.2

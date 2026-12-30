@@ -7,8 +7,9 @@ rewritten since.
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
@@ -27,11 +28,16 @@ _SECTOR = 2048
 Extent = tuple[int | None, int]
 """``(first block on the disc, bytes)``; no block for a part that was never recorded and reads as zeros."""
 Place = tuple[int, int]
-"""First block and size of the content of a file; the same for every folder tree of the disc that lists it."""
+"""First block of the content of a file and the lower 32 bits of its size, all that an ISO 9660 folder states of a file over 4 GiB."""
 OLDER_STATE_SHOWN = (
     "지금 있는 파일로 나온 것 가운데 나중에 지우거나 이름을 바꾼 파일이 있을 수 있고, 나중에 넣거나 바꾼 파일은 결과에 없거나 이전 내용일 수 있습니다. "
     "어떤 파일이 그런지는 이 이미지만으로 확정할 수 없습니다. 파일의 내용과 시각은 그때 기록된 그대로입니다. "
     "원본 디스크를 다시 이미징하거나 이미지를 취득 기록의 크기나 해시와 비교하세요."
+)
+LATER_RECORDS = (
+    "이 디스크의 뒤쪽에 다른 세션의 기록이 더 있지만 그 세션의 목록으로 읽지 못했습니다. 이어서 구운 세션인지, 다시 쓰기 전의 기록이 남은 것인지 확정할 수 없습니다. "
+    "그 기록에만 있는 파일은 결과에 없고, 결과의 파일 가운데 나중에 지우거나 바꾼 것이 있을 수 있습니다. "
+    "원본 디스크를 Windows에 연결해 보이는 파일과 비교하고, 빠진 파일은 폴더로 복사해 그 폴더도 처리하세요."
 )
 
 
@@ -61,6 +67,8 @@ class DiscVolume(FatFamilyVolume):
         self._image_end = int(handle.get_media_size()) - base
         self.older: tuple[DiscVolume, ...] = ()
         """Other folder trees of the disc, from the most recent one back, whose files this one can lack."""
+        self.later_records = False
+        """Whether another session is recorded behind this one that could not be read or told to follow it."""
 
     def missing_end(self, *, unread: bool) -> tuple[str, str]:
         """``(problem, doubt)`` in Korean when the image seems to lack the end of the disc, else two empty texts.
@@ -117,14 +125,14 @@ class DiscVolume(FatFamilyVolume):
     def orphan_directories(self, known: ClusterMap, tick: Callable[[], None]) -> Iterator[tuple[int, bool]]:
         return iter(())
 
-    def _earlier_states(self) -> Iterator[None]:
+    def _earlier_states(self) -> Generator[None, None, None]:
         """Puts each older state of the disc in force in turn, the newest again at the end."""
         raise NotImplementedError
 
     def earlier_entries(self) -> Iterator[EarlierEntry]:
         """What the older states show and the newest does not, from the most recent one back."""
-        named = {self._content_key(node): path for path, node in self._tree()}
-        seen = {(key, path) for key, path in named.items()}
+        seen = {(self._content_key(node), path) for path, node in self._tree()}
+        named = dict(sorted(seen, key=lambda item: item[1], reverse=True))
         for _ in self._earlier_states():
             for path, node in self._tree():
                 key = self._content_key(node)
@@ -140,8 +148,8 @@ class DiscVolume(FatFamilyVolume):
         if not self.older:
             return
         paths = {path for _key, path in seen}
-        listed: set[tuple[Place | None, str]] = set()
-        shown: dict[Place | None, str] = {}
+        listed: set[tuple[Place | bytes | None, str]] = set()
+        shown: dict[Place | bytes | None, str] = {}
         for _ in self._states():
             for path, node in self._tree():
                 listed.add((self._place_of(node), path))
@@ -152,7 +160,7 @@ class DiscVolume(FatFamilyVolume):
                     place = self._place_of(node)
                     # WHY: File format: UDF and ISO 9660 can shorten one name differently, so only a tree of the same kind tells of a renaming.
                     same_kind = volume.filesystem == self.filesystem
-                    if path in paths if place is None else (place, path) in listed if same_kind else place in shown:
+                    if (not same_kind or path in paths) if place is None else (place, path) in listed if same_kind else place in shown:
                         continue
                     paths.add(path)
                     listed.add((place, path))
@@ -166,9 +174,12 @@ class DiscVolume(FatFamilyVolume):
         yield from self._earlier_states()
 
     @staticmethod
-    def _place_of(node: DiscNode) -> Place | None:
+    def _place_of(node: DiscNode) -> Place | bytes | None:
+        """Where the content of a file lies, or the content itself when it is in the file entry; None for an empty file."""
+        if node.inline:
+            return node.inline
         first = node.extents[0][0] if node.size and node.extents else None
-        return None if first is None else (first, node.size)
+        return None if first is None else (first, node.size & 0xFFFF_FFFF)
 
     def sessions(self) -> list[Session]:
         """The sessions of the disc that this folder tree knows of, the first one first."""
@@ -176,7 +187,20 @@ class DiscVolume(FatFamilyVolume):
 
     def _content_places(self) -> frozenset[Place]:
         """Where the content of each file of the state in force lies."""
-        return frozenset(place for _path, node in self._tree() if (place := self._place_of(node)))
+        return frozenset(place for _path, node in self._tree() if isinstance(place := self._place_of(node), tuple))
+
+    def has_large_files(self) -> bool:
+        return any(node.size >> 32 for _path, node in self._tree())
+
+    def in_a_file(self, block: int) -> bool:
+        """Whether ``block`` is content of a file that a session lists, such as an image of another disc."""
+
+        def listed() -> bool:
+            extents = (extent for _path, node in self._tree() for extent in node.extents)
+            return any(first is not None and first <= block < first + self.clusters_for(length) for first, length in extents)
+
+        with contextlib.closing(self._earlier_states()) as older:
+            return listed() or any(listed() for _ in older)
 
     @staticmethod
     def _content_key(node: DiscNode) -> object:
