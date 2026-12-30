@@ -51,7 +51,16 @@ import { MediaBlurToggle, RelatedMediaBadge } from "../review/MediaTools";
 import { useRowInViewer } from "../review/useChosenRow";
 import { THUMB_SIZES, type ThumbSizeName, useViewPrefs } from "../review/viewPrefs";
 import { errorText } from "../viewer/useAsync";
-import { isFolded, mergeImageRows, narrowedActiveIndex, narrowRows, tileIndexForPath } from "./mediaRows";
+import { CutCaches } from "./CutCaches";
+import { CACHED_PICTURE_KIND, cachedPicture } from "./cachedPicture";
+import {
+  isFolded,
+  isUnreadablePicture,
+  mergeImageRows,
+  narrowedActiveIndex,
+  narrowRows,
+  tileIndexForPath,
+} from "./mediaRows";
 import { SelectionBar } from "./SelectionBar";
 import { Tile } from "./ThumbTile";
 import { useThumbsOff } from "./thumbnailBlobs";
@@ -107,6 +116,9 @@ export function ThumbnailView() {
     () => new Set(allSorted.map((row) => mediaPathKey(row.sourcePath ?? ""))),
     [allSorted],
   );
+  const pictures = useMemo(() => sorted.filter((row) => !isUnreadablePicture(row)).length, [sorted]);
+  // WHY: provenance: the media tools go by the path of a picture file, and every picture of a cache has the cache's.
+  const inCache = route.collection.kind === CACHED_PICTURE_KIND;
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const width = useElementWidth(scroller, 800);
   // 사진 크기: the examiner going through ten thousand pictures sets how big one is.
@@ -146,10 +158,15 @@ export function ThumbnailView() {
     if (!row || !runId) return;
     // WHY: Alt+← can put another evidence row in the viewer than the one last chosen here; the next verdict goes to the viewer's.
     const target = useAppStore.getState().viewerTarget;
+    const mode = cachedPicture(row) ? undefined : "image";
     const same =
-      target?.runId === runId && target.preferredMode === "image" && sameEvidenceRow(target.ref, row.ref);
+      target?.runId === runId &&
+      target.preferredMode === mode &&
+      // WHY: provenance: a row restored from an address has no file yet, and choosing its picture gives it one.
+      target.sourcePath === row.sourcePath &&
+      sameEvidenceRow(target.ref, row.ref);
     if (same) return;
-    publishFocusedRow(row, buildViewerTarget(runId, row, "image"));
+    publishFocusedRow(row, buildViewerTarget(runId, row, mode));
   };
 
   // WHY: a new order or filter puts another picture at this position: the active tile is the evidence row in the viewer.
@@ -359,7 +376,7 @@ export function ThumbnailView() {
     >
       <div className="view-toolbar">
         <span className="view-count" title={`${scanned.toLocaleString("ko-KR")}행 검사`}>
-          이미지 {sorted.length.toLocaleString("ko-KR")}건{fetching ? " · 불러오는 중…" : ""}
+          이미지 {pictures.toLocaleString("ko-KR")}건{fetching ? " · 불러오는 중…" : ""}
         </span>
         {unreadable ? (
           <button
@@ -369,8 +386,8 @@ export function ThumbnailView() {
             aria-pressed={showUnreadable}
             onClick={() => setShowUnreadable(!showUnreadable)}
           >
-            아이콘·읽을 수 없는 이미지 {unreadable.toLocaleString("ko-KR")}개{" "}
-            {showUnreadable ? "숨기기" : "보기"}
+            {inCache ? "아이콘·그림이 없거나 읽지 못한 항목" : "아이콘·읽을 수 없는 이미지"}{" "}
+            {unreadable.toLocaleString("ko-KR")}개 {showUnreadable ? "숨기기" : "보기"}
           </button>
         ) : null}
         <label className="view-field">
@@ -403,9 +420,13 @@ export function ThumbnailView() {
           </button>
         ) : null}
         <MediaBlurToggle />
-        {panelButton("related", true)}
-        {panelButton("similar", true)}
-        {panelButton("groups", false)}
+        {inCache ? null : (
+          <>
+            {panelButton("related", true)}
+            {panelButton("similar", true)}
+            {panelButton("groups", false)}
+          </>
+        )}
         {narrow ? (
           <span className="media-narrow" data-testid="media-narrow">
             격자: {narrow.label} ({sorted.length.toLocaleString("ko-KR")}건 표시)
@@ -416,7 +437,7 @@ export function ThumbnailView() {
         ) : null}
         <RelatedMediaBadge
           runId={runId ?? null}
-          path={activeRow?.sourcePath ?? null}
+          path={inCache ? null : (activeRow?.sourcePath ?? null)}
           name={activeRow ? baseName(activeRow.sourcePath) || activeRow.title : ""}
         />
       </div>
@@ -425,7 +446,14 @@ export function ThumbnailView() {
           {thumbsOff} 지금은 원본 이미지를 그대로 불러와 표시합니다.
         </p>
       ) : null}
-      {panel && runId ? (
+      {inCache ? (
+        <p className="explorer-note">
+          Windows가 만들어 둔 작은 그림입니다. 원본 파일이 지워져도 남을 수 있고, 어느 파일의 그림인지는
+          캐시에 적혀 있지 않습니다.
+          {runId ? <CutCaches runId={runId} /> : null}
+        </p>
+      ) : null}
+      {panel && !inCache && runId ? (
         <div id={panelId}>
           <MediaExplorerPanel
             // Another run: its camera / date groups and the picked group start over.
@@ -451,14 +479,20 @@ export function ThumbnailView() {
       />
       {sorted.length === 0 ? (
         <p className="explorer-note" data-testid="media-narrow-empty">
-          이 묶음의 이미지가 아직 격자에 불러와지지 않았습니다. "모두 보기"로 돌아가거나 더 불러오세요.
+          {narrow
+            ? '이 묶음의 이미지가 아직 격자에 불러와지지 않았습니다. "모두 보기"로 돌아가거나 더 불러오세요.'
+            : paging
+              ? "그림을 찾는 중…"
+              : capped
+                ? "여기까지는 그림으로 보여 줄 항목이 없습니다. 더 불러오기를 누르면 이어서 찾습니다."
+                : "그림으로 보여 줄 항목이 없습니다. 아이콘과 읽지 못한 항목은 위의 단추로 봅니다."}
         </p>
       ) : null}
       <div
         ref={setScroller}
         className="thumb-scroll"
         role="grid"
-        aria-label={`썸네일 격자, 이미지 ${sorted.length}개`}
+        aria-label={`썸네일 격자, 이미지 ${pictures}개`}
         aria-rowcount={rowCount}
         aria-colcount={columns}
         aria-multiselectable="true"

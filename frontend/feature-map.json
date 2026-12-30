@@ -11485,7 +11485,7 @@
       "context": "features/views/ThumbnailView.tsx#ThumbnailView"
     },
     "thumbnail-view.grid.thumb-scroll": {
-      "label": "썸네일 격자, 이미지 {length}개",
+      "label": "썸네일 격자, 이미지 {pictures}개",
       "kind": "panel",
       "selector": {
         "testId": "thumbnail-view.grid.thumb-scroll"
@@ -12000,6 +12000,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/viewer/ViewerToolbar.tsx#ViewerToolbar"
+    },
+    "viewer-cached-picture": {
+      "label": "viewer-cached-picture",
+      "kind": "panel",
+      "selector": {
+        "testId": "viewer-cached-picture"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": ["GET /api/runs/{runId}/source-embedded-picture"],
+      "context": "features/viewer/CachedPictureNote.tsx#CachedPictureNote"
     },
     "viewer-caution": {
       "label": "viewer-caution",

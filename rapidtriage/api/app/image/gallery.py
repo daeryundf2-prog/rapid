@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ....core.evidence_text import quote_path as quote
+from ....core.recycled_folder import content_state
 from ....core.submission import compute_hashes
 from ..constants import IMAGE_GALLERY_MAX_ITEMS, VIEWER_WORKFLOW_GAP_IDS
 from ..helpers import is_image_preview_candidate, stable_payload_sha256
@@ -38,7 +39,8 @@ def build_image_gallery_page(
         if len(items) >= IMAGE_GALLERY_MAX_ITEMS:
             break
     total = len(items)
-    page_items = items[offset : offset + limit]
+    # WHY: evidence: the pictures beside a deleted one are deleted files too, and each has its own doubt about its content.
+    page_items = [{**item, "content": content_state(Path(str(item["path"])))} for item in items[offset : offset + limit]]
     next_offset = offset + len(page_items)
     bucket_counts: dict[str, int] = {}
     for item in items:

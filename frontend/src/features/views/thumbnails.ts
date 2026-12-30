@@ -4,6 +4,8 @@
  */
 
 import type { GridRow } from "../../contracts/collection";
+import { baseName } from "../grid/columns/common";
+import { cachedPicture } from "./cachedPicture";
 
 export const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([
   "jpg",
@@ -62,25 +64,29 @@ export function isVideoRow(row: GridRow): boolean {
   return VIDEO_EXTENSIONS.has(rowExtension(row));
 }
 
-/** Rows the 썸네일 격자 draws: pictures and films, so one pass covers both. */
+/** WHY: evidence: rows the 썸네일 격자 draws: pictures, films and entries of a thumbnail cache, so one pass covers them. */
 export function isTileRow(row: GridRow): boolean {
-  return isImageRow(row) || isVideoRow(row);
+  return isImageRow(row) || isVideoRow(row) || cachedPicture(row) !== null;
 }
 
 export function rowSize(row: GridRow): number | null {
   const direct = row.fields.size;
   if (typeof direct === "number") return direct;
   const details = row.fields.details as Record<string, unknown> | undefined;
-  for (const key of ["size", "size_bytes", "file_size"]) {
+  for (const key of ["size", "size_bytes", "file_size", "data_size"]) {
     const value = details?.[key];
     if (typeof value === "number") return value;
   }
   return null;
 }
 
+/** WHY: provenance: a cache does not say which file its picture was made from, so the tile is named after the entry. */
+export function tileName(row: GridRow): string {
+  return (cachedPicture(row) ? "" : baseName(row.sourcePath)) || row.title;
+}
+
 function rowName(row: GridRow): string {
-  const path = row.sourcePath ?? "";
-  return (path.split(/[\\/]/).pop() || row.title).toLowerCase();
+  return tileName(row).toLowerCase();
 }
 
 export type ThumbSort = "name-asc" | "name-desc" | "date-desc" | "date-asc" | "size-desc" | "size-asc";

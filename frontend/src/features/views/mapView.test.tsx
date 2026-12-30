@@ -14,7 +14,7 @@ import {
   resetGridStore,
   gridRow as row,
 } from "../grid/testSupport";
-import { VIEW_DEFS, viewAvailability, viewDisabledReason } from "./availability";
+import { effectiveView, VIEW_DEFS, viewAvailability, viewDisabledReason } from "./availability";
 import { CLUSTER_CELL_DEGREES, clusterRows, formatCoordinates, geoRows, rowCoordinates } from "./geo";
 import { MAP_POLICY_NOTE, MapView } from "./MapView";
 
@@ -153,7 +153,8 @@ describe("MapView", () => {
     fireEvent.click(clusters[0] as HTMLElement);
     const route = useAppStore.getState().route;
     expect(route.geo).toBe("37.48,126.94,37.49,126.95");
-    expect(route.view).toBeUndefined();
+    // WHY: evidence: photos open as pictures, so the list of rows that the announcement names has to be asked for.
+    expect(effectiveView(route.view, { id: route.collection, kind: route.kind })).toBe("columns");
   });
 
   it("says why it is empty and that no map service is called", async () => {

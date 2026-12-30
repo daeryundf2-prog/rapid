@@ -30,8 +30,9 @@ import {
   useViewerRowContext,
   useViewerTarget,
 } from "./adapter";
+import { CachedPictureNote } from "./CachedPictureNote";
 import { NO_TARGET_REASON, ROWS_FOR_SOURCE_COMMAND, VIEWER_COMMAND_IDS, writeClipboard } from "./commands";
-import { DeletedNotice } from "./DeletedNotice";
+import { DeletedNotice, deletedFacts } from "./DeletedNotice";
 import { DetailContext, ListPlace } from "./DetailContext";
 import { useFullRecordStatus } from "./fullRecord";
 import { targetKey } from "./history";
@@ -43,6 +44,7 @@ import { RecordHead } from "./RecordHead";
 import { RecycledContent } from "./RecycledContent";
 import { recordByteRange } from "./record";
 import { type RecordOpen, recordHeadModel } from "./recordHeadModel";
+import { contentNote } from "./recycledBody";
 import { useSourceRecord } from "./sourceRecord";
 import { rowMailTitle, targetTitle } from "./targetTitle";
 import { errorText, useAsync } from "./useAsync";
@@ -182,7 +184,10 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     runCommand(byId(event.key === "ArrowLeft" ? VIEWER_COMMAND_IDS.back : VIEWER_COMMAND_IDS.forward));
   };
 
-  const openPath = (nextPath: string, hint: Pick<ViewerTarget, "preferredMode" | "caution"> = {}) => {
+  const openPath = (
+    nextPath: string,
+    hint: Pick<ViewerTarget, "preferredMode" | "caution" | "folderCaution"> = {},
+  ) => {
     if (!target) return;
     setViewerTarget(
       {
@@ -320,9 +325,10 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
           key={`recycled-${key}`}
           row={sourceRecord?.row ?? row}
           runId={target.runId}
-          onOpenPath={(file, caution) => openPath(file, { caution })}
+          onOpenPath={(file, caution, folderCaution) => openPath(file, { caution, folderCaution })}
         />
       ) : null}
+      {target ? <CachedPictureNote row={row} runId={target.runId} /> : null}
       {/* 특이사항 (U-F4): the row's flags with their evidence, above the tabs (every mode). */}
       <FlagBanner key={row?.rowKey ?? key ?? "none"} row={row} />
       <ModeTabs tabs={tabs} loading={busy} active={activeMode} onSelect={selectMode}>
@@ -383,7 +389,14 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
               openRecordLocation({ kind: "hex", offset, length });
               requestViewerFocus();
             }}
-            onOpenPath={(file) => openPath(file, { preferredMode: "image" })}
+            onOpenPath={(file, content) => {
+              const { folderCaution } = target ?? {};
+              // WHY: evidence: what is not certain about an archive holds for its members; a picture beside this one has its own doubt.
+              const caution = file.includes("::")
+                ? [...(deletedFacts(row, target)?.limits ?? []), target?.caution].filter(Boolean).join(" ")
+                : [folderCaution, contentNote(content)].filter(Boolean).join(" ");
+              openPath(file, { preferredMode: "image", caution, folderCaution });
+            }}
             onCopy={copyAndAnnounce}
             onOpenOriginal={() => runCommand(byId(VIEWER_COMMAND_IDS.openOriginal))}
             onShowHex={() => {

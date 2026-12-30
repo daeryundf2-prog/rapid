@@ -323,6 +323,9 @@
     "/api/runs/{run_id}/source-email-attachment": {
       "get": "source_email_attachment_api_runs__run_id__source_email_attachment_get"
     },
+    "/api/runs/{run_id}/source-embedded-picture": {
+      "get": "source_embedded_picture_api_runs__run_id__source_embedded_picture_get"
+    },
     "/api/runs/{run_id}/source-file": {
       "get": "download_source_file_api_runs__run_id__source_file_get"
     },

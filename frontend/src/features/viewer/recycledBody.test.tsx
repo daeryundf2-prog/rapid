@@ -168,7 +168,7 @@ describe("RecycledContent", () => {
     const onOpenPath = show({ recycle_body_status: "folder-files" });
     fireEvent.click(screen.getByRole("button", { name: "지워진 폴더의 파일 보기" }));
     fireEvent.click(await screen.findByRole("button", { name: "2024/cost.xlsx" }));
-    expect(onOpenPath).toHaveBeenCalledWith("C:/e/13-cost.xlsx", "");
+    expect(onOpenPath).toHaveBeenCalledWith("C:/e/13-cost.xlsx", "", "");
     for (const name of ["cut.docx", "plan.docx"])
       expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
     expect(text()).toContain("복구한 파일 3개");

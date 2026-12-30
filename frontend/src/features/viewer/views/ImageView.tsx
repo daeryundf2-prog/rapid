@@ -29,7 +29,7 @@ const UNDECODED_NOTES: Record<string, string> = {
 interface ImageViewProps {
   runId: string;
   preview: SourcePreview;
-  onOpenPath: (path: string) => void;
+  onOpenPath: (path: string, content?: string) => void;
   onOpenOriginal: () => void;
 }
 
@@ -207,7 +207,7 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
                       aria-disabled={item.is_anchor ? "true" : undefined}
                       title={item.is_anchor ? "현재 보고 있는 이미지입니다." : item.path}
                       onClick={() => {
-                        if (!item.is_anchor) onOpenPath(item.path);
+                        if (!item.is_anchor) onOpenPath(item.path, item.content);
                       }}
                     >
                       <EvidenceImage

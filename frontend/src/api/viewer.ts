@@ -341,6 +341,8 @@ export interface ImageGalleryPage {
     path: string;
     name: string;
     is_anchor?: boolean;
+    /** WHY: evidence: the server's word on the content of a deleted file; empty when there is no doubt. */
+    content?: string;
     size?: number;
     similarity_bucket?: string;
   }>;
@@ -811,4 +813,23 @@ export async function fetchSourceThumbnailBlob(
 ): Promise<Blob> {
   const response = await apiResponse(sourceThumbnailUrl(runId, path, size), { signal });
   return response.blob();
+}
+
+/** WHY: provenance: a picture inside another evidence file: its place there and the hash it had when it was recorded. */
+export interface EmbeddedPictureRef {
+  path: string;
+  offset: number;
+  length: number;
+  sha256: string;
+}
+
+/** WHY: evidence: the server gives a JPEG of at most `size` px; the bytes themselves leave the evidence only by an export. */
+export async function fetchEmbeddedPicture(
+  runId: string,
+  picture: EmbeddedPictureRef,
+  size: number,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const url = `${runBase(runId)}/source-embedded-picture?${query({ ...picture, size })}`;
+  return (await apiResponse(url, { signal })).blob();
 }

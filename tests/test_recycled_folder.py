@@ -50,7 +50,7 @@ def _swept(tmp_path: Path, rows: list[dict[str, object]]) -> Path:
 
 
 def _names(index: Path) -> list[tuple[str, str]]:
-    return [(name, content_state(index, path)) for name, path in recycled_folder(index).files]
+    return [(name, content_state(path)) for name, path in recycled_folder(index).files]
 
 
 def test_a_folder_that_is_still_in_the_bin(tmp_path: Path) -> None:
@@ -92,6 +92,16 @@ def test_a_copy_that_was_cut_is_named(tmp_path: Path) -> None:
     failure = {"relative_path": f"$Recycle.Bin/{USER}/$RAAAAAA/plan.docx", "reason": "write-failed", "copy_state": "partial", "listing_size": 12, "extracted_size": 4}
     with patch("rapidtriage.core.recycled_folder.load_incomplete_copy_index", return_value={normalize_relative_key(failure["relative_path"]): failure}):
         assert dict(_names(index))["plan.docx"] == "incomplete-copy"
+
+
+def test_a_cut_copy_below_a_folder_called_like_an_extraction_is_named(tmp_path: Path) -> None:
+    index = _live(tmp_path / "fs")
+    inside = index.with_name("$RAAAAAA") / "fs"
+    inside.mkdir()
+    (inside / "x.png").write_bytes(b"x")
+    cut = {normalize_relative_key(f"$Recycle.Bin/{USER}/$RAAAAAA/fs/x.png"): {}}
+    with patch("rapidtriage.core.recycled_folder.load_incomplete_copy_index", side_effect=lambda volume: cut if volume == tmp_path / "fs" else {}):
+        assert dict(_names(index))["fs/x.png"] == "incomplete-copy"
 
 
 def test_another_extraction_into_the_same_folder_is_read_again(tmp_path: Path) -> None:
