@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import random
+import struct
 import tempfile
 import unittest
 from collections.abc import Sequence
@@ -16,6 +17,7 @@ from rapidtriage.core.disk_image import (
     DiskImageExtractionError,
     extract_raw_image_to_directory,
 )
+from rapidtriage.core.disk_image.native_extraction import raw_image_problem
 from rapidtriage.core.e01_native import NativeImageError, open_image_media
 from rapidtriage.core.image_parts import raw_image_parts
 from rapidtriage.core.run import RunModeError, run_triage_mode
@@ -214,6 +216,47 @@ class WholeImageTests(LayoutCase):
                 self.assertEqual(read, image[: len(image) - lost])
                 self.assertIn("짧습니다", problem)
                 self.assertNotIn("잘렸습니다", problem)
+
+
+class ExtSizeTests(LayoutCase):
+    """An image of an ext volume has no boot sector; its superblock states the size."""
+
+    @staticmethod
+    def volume(blocks: int, shift: int, *, wide: bool = False, boot: bytes = b"") -> bytes:
+        """Only the superblock, in an image as long as the volume (1 MiB when ``wide``)."""
+        block = bytearray(1024)
+        struct.pack_into("<I", block, 4, blocks & 0xFFFF_FFFF)
+        struct.pack_into("<II", block, 20, 0 if shift else 1, shift)
+        block[56:58] = b"\x53\xef"
+        struct.pack_into("<II", block, 76, 1, 0)
+        struct.pack_into("<I", block, 96, 0x2C2 if wide else 0x242)
+        struct.pack_into("<I", block, 336, blocks >> 32)
+        image = boot.ljust(1024, b"\0") + bytes(block)
+        return image.ljust(MIB if wide else blocks << 10 + shift, b"\0")
+
+    def problem(self, *parts: bytes) -> str:
+        self.write(parts)
+        return raw_image_problem(raw_image_parts(sorted(self.base.glob("disk.*"))))
+
+    def test_a_cut_ext_volume_is_told_and_a_whole_one_is_not(self) -> None:
+        for shift, blocks in ((0, 4096), (2, 1024)):
+            for boot in (b"", bytes(510) + b"\x55\xaa"):
+                with self.subTest(shift=shift, boot=bool(boot)):
+                    image = self.volume(blocks, shift, boot=boot)
+                    self.assertEqual(self.problem(image), "")
+                    self.assertEqual(self.problem(image + bytes(MIB)), "")
+                    self.assertEqual(self.problem(image[:MIB], image[MIB : 2 * MIB], image[2 * MIB :]), "")
+                    for short in (image[:-SECTOR], image[:MIB]):
+                        self.assertIn(f"{len(image):,}바이트까지 있다고", self.problem(short))
+                    self.assertIn("슈퍼블록", self.problem(image[:MIB], image[MIB : 2 * MIB]))
+
+    def test_the_size_of_a_volume_of_more_than_16_tib_is_read(self) -> None:
+        self.assertIn(f"{(5 << 32) * 4096:,}바이트까지", self.problem(self.volume(5 << 32, 2, wide=True)))
+
+    def test_a_superblock_that_cannot_be_right_says_nothing(self) -> None:
+        image = bytearray(self.volume(4096, 0)[:MIB])
+        struct.pack_into("<I", image, 1024 + 24, 900)
+        self.assertEqual(self.problem(bytes(image)), "")
 
 
 class ExtractionTests(LayoutCase):

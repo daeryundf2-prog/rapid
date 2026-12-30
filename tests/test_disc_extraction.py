@@ -9,7 +9,7 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 from unittest.mock import patch
 
 from rapidtriage.core import e01_native
@@ -20,7 +20,15 @@ from rapidtriage.core.e01_native import NativeImageError
 from rapidtriage.core.evidence import identify_evidence
 from rapidtriage.core.files import run_files_scan
 from rapidtriage.core.run.input_preparation import prepare_run_input_root
-from tests.disc_volume_gen import BLOCK, LINK, STAMP, START, IsoDisc, UdfDisc
+from tests.disc_volume_gen import (
+    BLOCK,
+    LINK,
+    STAMP,
+    START,
+    BridgeDisc,
+    IsoDisc,
+    UdfDisc,
+)
 from tests.ewf_writer import write_e01
 
 PLAN = b"plan " * 900
@@ -155,6 +163,95 @@ class UdfTests(DiscCase):
             else:
                 outcomes["read"] += 1
         self.assertGreater(min(outcomes.values()), 5)
+
+
+class SessionTests(DiscCase):
+    """Discs whose sessions have UDF structures of their own, of which the reader finds the first by itself."""
+
+    KEEP, OLD, NEW, GONE, LAST = b"keep " * 700, b"old " * 900, b"new " * 1100, b"gone " * 1300, b"last " * 1500
+    KINDS: ClassVar[dict[str, dict[str, bool]]] = {
+        "mkisofs": {}, "whole UDF folders": {"one_partition": True}, "UDF only": {"one_partition": True, "iso": False},
+    }
+
+    def disc(self, sessions: int, **kind: bool) -> BridgeDisc:
+        disc = BridgeDisc(**kind)
+        for number, files in enumerate((
+            {"keep.txt": self.KEEP, "report.txt": self.OLD, "gone.txt": self.GONE, "before.txt": MEMO, "empty.txt": b""},
+            {"keep.txt": self.KEEP, "report.txt": self.NEW, "after.txt": MEMO, "empty.txt": b""},
+            {"keep.txt": self.KEEP, "last.txt": self.LAST, "report.txt": self.NEW},
+        )[:sessions]):
+            disc.session(files, written=STAMP + dt.timedelta(days=number))
+        return disc
+
+    def by_status(self, status: str) -> dict[str, dict[str, Any]]:
+        return {row["source_path"]: row for row in self.rows() if row["status"] == status}
+
+    def test_the_last_session_is_read_and_nothing_of_the_others_is_lost(self) -> None:
+        for name, kind in self.KINDS.items():
+            with self.subTest(name):
+                self.assertEqual(self.end_of(self.disc(2, **kind).image()), "")
+                files = self.files()
+                live = {path: data for path, data in files.items() if "/" not in path}
+                self.assertEqual(live, {"keep.txt": self.KEEP, "report.txt": self.NEW, "after.txt": MEMO, "empty.txt": b""})
+                gone = {path: files[row["output_path"]] for path, row in self.by_status("deleted-earlier-state").items()}
+                self.assertEqual(gone, {"gone.txt": self.GONE, "report.txt": self.OLD})
+                self.assertEqual({path: row["current_path"] for path, row in self.by_status("deleted-moved").items()}, {"before.txt": "after.txt"})
+
+                self.assertEqual(self.end_of(self.disc(3, **kind).image()), "")
+                files = self.files()
+                live = {path: data for path, data in files.items() if "/" not in path}
+                self.assertEqual(live, {"keep.txt": self.KEEP, "report.txt": self.NEW, "last.txt": self.LAST})
+                gone = {path: files[row["output_path"]] for path, row in self.by_status("deleted-earlier-state").items()}
+                self.assertEqual({key: value for key, value in gone.items() if value}, {"gone.txt": self.GONE, "report.txt": self.OLD, "after.txt": MEMO})
+
+    def test_a_disc_of_one_session_is_read_as_before(self) -> None:
+        for name, kind in self.KINDS.items():
+            for tail in (b"", bytes(150 * BLOCK), b"\xaa" * (300 * BLOCK), random.Random(2).randbytes(300 * BLOCK)):
+                with self.subTest(name, tail=tail[:2]):
+                    self.assertEqual(self.end_of(self.disc(1, **kind).image() + tail), "")
+                    self.assertEqual(len(self.files()), 5)
+                    self.assertFalse(any(row["status"].startswith("deleted") for row in self.rows()))
+
+    def test_a_session_that_does_not_follow_the_first_is_told_and_takes_nothing_away(self) -> None:
+        early = STAMP - dt.timedelta(days=9)
+
+        def unrelated(disc: BridgeDisc) -> None:
+            disc.session({"other.txt": self.LAST})
+
+        def of_an_earlier_use(disc: BridgeDisc) -> None:
+            disc.session({"keep.txt": self.KEEP, "other.txt": self.LAST}, written=early)
+
+        def of_other_files(disc: BridgeDisc) -> None:
+            disc.stored[self.NEW] = 300
+            disc.session({"keep.txt": self.KEEP, "report.txt": self.NEW, "other.txt": self.LAST})
+
+        for name, kind in self.KINDS.items():
+            for add in (unrelated, of_an_earlier_use, of_other_files):
+                with self.subTest(name, add=add.__name__):
+                    disc = self.disc(1, **kind)
+                    add(disc)
+                    self.assertEqual(self.end_of(disc.image()), "problem")
+                    self.assertEqual(sorted(self.files()), ["before.txt", "empty.txt", "gone.txt", "keep.txt", "report.txt"])
+
+    def test_a_disc_cut_in_a_later_session_is_told(self) -> None:
+        for name, kind in self.KINDS.items():
+            one, disc = len(self.disc(1, **kind).blocks), self.disc(2, **kind)
+            start = one + BridgeDisc.GAP
+            for blocks in (start + 21, start + 40, start + 257, start + 260, len(disc.blocks) - 3):
+                with self.subTest(name, blocks=blocks - start):
+                    found = self.end_of(disc.image()[: blocks * BLOCK])
+                    content = set(self.files().values())
+                    self.assertLessEqual({self.KEEP, self.OLD, self.GONE, MEMO}, content)
+                    self.assertEqual(found, "problem")
+
+    def test_a_disc_image_in_a_file_is_no_session(self) -> None:
+        inner, disc = self.disc(2).image(), BridgeDisc()
+        disc.session({"backup.iso": inner, "memo.txt": MEMO})
+        self.assertEqual(self.end_of(disc.image()), "")
+        self.assertEqual(self.files(), {"backup.iso": inner, "memo.txt": MEMO})
+        disc.session({"backup.iso": inner, "last.txt": self.LAST})
+        self.assertEqual(self.end_of(disc.image()), "")
+        self.assertEqual({path for path in self.files() if "/" not in path}, {"backup.iso", "last.txt"})
 
 
 class IsoTests(DiscCase):

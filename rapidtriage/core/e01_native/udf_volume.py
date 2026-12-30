@@ -19,7 +19,14 @@ from array import array
 from collections.abc import Iterator
 from typing import Any
 
-from .disc_volume import MAX_STATES, OLDER_STATE_SHOWN, DiscNode, DiscVolume, Extent
+from .disc_volume import (
+    MAX_STATES,
+    OLDER_STATE_SHOWN,
+    DiscNode,
+    DiscVolume,
+    Extent,
+    Session,
+)
 from .fat_volume import (
     ATTR_DIRECTORY,
     BROKEN_CHAIN,
@@ -97,8 +104,13 @@ class UdfVolume(DiscVolume):
 
     filesystem = "UDF"
 
-    def __init__(self, handle: Any, base: int, size: int) -> None:
+    def __init__(self, handle: Any, base: int, size: int, *, anchor: int | None = None) -> None:
+        """``anchor``: block of the anchor of a later session; the first one is found by itself."""
         super().__init__(handle, base, size)
+        self._anchors = None if anchor is None else (anchor,)
+        self._written: FatTime | None = None
+        self.later_records = False
+        """Whether another session lies behind this one that could not be told to follow it."""
         self.volume_name = ""
         self.revision = 0
         self.serial = 0
@@ -134,14 +146,31 @@ class UdfVolume(DiscVolume):
     def _anchor(self) -> bytes:
         for block_size in _BLOCK_SIZES:
             blocks = self._size // block_size
-            for number in (256, blocks - 1, blocks - 257, 512):
+            for number in self._anchors or (256, blocks - 1, blocks - 257, 512):
                 if number * block_size + 512 > self._size or number < 0:
                     continue
                 data = self.read(number * block_size, 512)
-                if _checked(data) == _ANCHOR and int.from_bytes(data[12:16], "little") == number:
+                if self.anchored_sequence(data, number) is not None:
                     self._set_blocks(block_size)
                     return data
         raise FatEntryError(INVALID_ENTRY)
+
+    @staticmethod
+    def anchored_sequence(data: bytes, number: int) -> int | None:
+        """Block of the descriptors that ``data`` leads to when it is the anchor of block ``number`` of a disc, else None."""
+        # WHY: File format: an anchor names its own block (ECMA-167 3/7.2.8), which that of a disc image stored in a file does not match.
+        if _checked(data) != _ANCHOR or int.from_bytes(data[12:16], "little") != number:
+            return None
+        return int.from_bytes(data[20:24], "little")
+
+    def sessions(self) -> list[Session]:
+        written = None if self._written is None or self._written.utc_offset_minutes is None else dt.datetime.fromisoformat(self._written.text())
+        return [Session(self._anchors[0] - 256 if self._anchors else 0, written, self._content_places())]
+
+    @property
+    def partition_end(self) -> int | None:
+        """The block behind the partitions; None for a write-once disc whose file table (VAT) finds the last state itself."""
+        return None if self._vat is not None else max((sum(self._partitions[number]) for number, _kind in self._maps if number in self._partitions), default=None)
 
     def _read_descriptors(self, start: int, count: int) -> None:
         for number in range(start, start + count):
@@ -151,6 +180,7 @@ class UdfVolume(DiscVolume):
                 return
             if kind == _PRIMARY and not self.volume_name:
                 self.volume_name = _dstring(data[24:56])
+                self._written = _time(data[376:388])
             elif kind == _PARTITION:
                 self._partitions[int.from_bytes(data[22:24], "little")] = struct.unpack_from("<II", data, 188)
             elif kind == _LOGICAL_VOLUME:
@@ -202,6 +232,12 @@ class UdfVolume(DiscVolume):
                 "이 디스크에서 찾은 마지막 파일 위치표(VAT) 뒤에 기록이 더 있는데, 그 기록의 위치표를 찾지 못했습니다. 이미지의 끝이 잘렸거나, 위치표가 "
                 "손상되었거나, 굽기가 끝까지 되지 않았거나, 다른 방식으로 이어 구운 디스크일 수 있어 어느 쪽인지 확정할 수 없습니다. 찾은 위치표의 상태로 파일을 읽었습니다. "
                 f"{OLDER_STATE_SHOWN}"
+            ), ""
+        if self.later_records:
+            return (
+                "이 디스크의 뒤쪽에 다른 세션의 기록이 더 있습니다. 이어서 구운 세션인지, 다시 쓰기 전의 기록이 남은 것인지 확정할 수 없어 첫 세션의 목록으로 읽었습니다. "
+                "그 기록에만 있는 파일은 결과에 없고, 결과의 파일 가운데 나중에 지우거나 바꾼 것이 있을 수 있습니다. "
+                "원본 디스크를 Windows에 연결해 보이는 파일과 비교하고, 빠진 파일은 폴더로 복사해 그 폴더도 처리하세요."
             ), ""
         # WHY: File format: the partition of a write-once disc is as large as the blank disc, so its end says nothing there.
         ends = [sum(self._partitions[number]) for number, kind in self._maps if kind != _VIRTUAL and number in self._partitions]

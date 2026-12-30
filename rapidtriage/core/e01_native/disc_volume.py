@@ -7,9 +7,10 @@ rewritten since.
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 from .fat_volume import (
     BROKEN_CHAIN,
@@ -22,13 +23,24 @@ from .fat_volume import (
 )
 
 MAX_STATES = 4096
+_SECTOR = 2048
 Extent = tuple[int | None, int]
 """``(first block on the disc, bytes)``; no block for a part that was never recorded and reads as zeros."""
+Place = tuple[int, int]
+"""First block and size of the content of a file; the same for every folder tree of the disc that lists it."""
 OLDER_STATE_SHOWN = (
     "지금 있는 파일로 나온 것 가운데 나중에 지우거나 이름을 바꾼 파일이 있을 수 있고, 나중에 넣거나 바꾼 파일은 결과에 없거나 이전 내용일 수 있습니다. "
     "어떤 파일이 그런지는 이 이미지만으로 확정할 수 없습니다. 파일의 내용과 시각은 그때 기록된 그대로입니다. "
     "원본 디스크를 다시 이미징하거나 이미지를 취득 기록의 크기나 해시와 비교하세요."
 )
+
+
+class Session(NamedTuple):
+    start: int
+    """Its first block."""
+    written: dt.datetime | None
+    content: frozenset[Place]
+    """Where the content of each of its files lies, those of earlier sessions included."""
 
 
 @dataclass(slots=True)
@@ -47,6 +59,8 @@ class DiscVolume(FatFamilyVolume):
     def __init__(self, handle: Any, base: int, size: int) -> None:
         super().__init__(handle, base, size)
         self._image_end = int(handle.get_media_size()) - base
+        self.older: tuple[DiscVolume, ...] = ()
+        """Other folder trees of the disc, from the most recent one back, whose files this one can lack."""
 
     def missing_end(self, *, unread: bool) -> tuple[str, str]:
         """``(problem, doubt)`` in Korean when the image seems to lack the end of the disc, else two empty texts.
@@ -54,6 +68,19 @@ class DiscVolume(FatFamilyVolume):
         ``unread``: a file or folder lies behind the end of the volume or of the image. WHY: evidence: this only says so; what is read stays the same,
         since a disc that is whole can look alike."""
         raise NotImplementedError
+
+    def readable_blocks(self, start: int = 0) -> Iterator[tuple[int, bytes]]:
+        """The disc from byte ``start`` in large pieces; a piece that cannot be read, sector by sector."""
+        for offset in range(start, self._size, COPY_BYTES):
+            length = min(COPY_BYTES, self._size - offset)
+            data = self._try_read(offset, length)
+            if isinstance(data, bytes):
+                yield offset, data
+                continue
+            for place in range(offset, offset + length, _SECTOR):
+                sector = self._try_read(place, min(_SECTOR, self._size - place))
+                if isinstance(sector, bytes):
+                    yield place, sector
 
     def _set_blocks(self, block_size: int) -> None:
         blocks = self._size // block_size
@@ -106,6 +133,50 @@ class DiscVolume(FatFamilyVolume):
                     node.deleted = True
                     yield EarlierEntry(node, path, named.get(key, ""))
                     named.setdefault(key, path)
+        yield from self._entries_of_older(seen)
+
+    def _entries_of_older(self, seen: set[tuple[object, str]]) -> Iterator[EarlierEntry]:
+        """What only the volumes ``older`` show, by the place of the content: the same file can have other times in another tree."""
+        if not self.older:
+            return
+        paths = {path for _key, path in seen}
+        listed: set[tuple[Place | None, str]] = set()
+        shown: dict[Place | None, str] = {}
+        for _ in self._states():
+            for path, node in self._tree():
+                listed.add((self._place_of(node), path))
+                shown.setdefault(self._place_of(node), path)
+        for volume in self.older:
+            for _ in volume._states():
+                for path, node in volume._tree():
+                    place = self._place_of(node)
+                    # WHY: File format: UDF and ISO 9660 can shorten one name differently, so only a tree of the same kind tells of a renaming.
+                    same_kind = volume.filesystem == self.filesystem
+                    if path in paths if place is None else (place, path) in listed if same_kind else place in shown:
+                        continue
+                    paths.add(path)
+                    listed.add((place, path))
+                    node.deleted = True
+                    yield EarlierEntry(node, path, shown.get(place, "") if place else "")
+                    shown.setdefault(place, path)
+
+    def _states(self) -> Iterator[None]:
+        """The state in force, then each older one of this volume."""
+        yield
+        yield from self._earlier_states()
+
+    @staticmethod
+    def _place_of(node: DiscNode) -> Place | None:
+        first = node.extents[0][0] if node.size and node.extents else None
+        return None if first is None else (first, node.size)
+
+    def sessions(self) -> list[Session]:
+        """The sessions of the disc that this folder tree knows of, the first one first."""
+        raise NotImplementedError
+
+    def _content_places(self) -> frozenset[Place]:
+        """Where the content of each file of the state in force lies."""
+        return frozenset(place for _path, node in self._tree() if (place := self._place_of(node)))
 
     @staticmethod
     def _content_key(node: DiscNode) -> object:
