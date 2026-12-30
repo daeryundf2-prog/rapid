@@ -170,9 +170,10 @@ def _extract_with_python_walk(
     include_deleted: bool,
     on_progress: ExtractProgress | None,
     guard: ExtractSpaceGuard,
+    mft_size: int,
 ) -> _OutputNames:
     """Copy the volume with dissect.ntfs; returns the output names with their reports."""
-    _limit_mft_to_valid_data(fs)
+    _limit_mft_to_valid_data(fs, mft_size)
     root = fs.mft.get(5)
     done: set[int] = set()
     names = _OutputNames(extract_dir, stats, reserve_deleted_dir=include_deleted)
@@ -418,6 +419,8 @@ def extract_e01_native(
         except NativeImageError as exc:
             raise DamagedImageError(f"시작 섹터 {start_sector}의 NTFS 파티션에서 {exc}. 그 자리가 손상되었습니다.") from exc
         stats = _new_extract_stats(volume.mft_record_count, guard)
+        if volume.mft_records_not_there:
+            stats["mft_records_not_there"] = volume.mft_records_not_there
         extract_engine = e01_extract_engine_status()
         collisions: list[dict[str, object]] = []
         uninitialized: list[dict[str, object]] = []
@@ -462,7 +465,7 @@ def extract_e01_native(
             )
         ):
             names = _extract_with_python_walk(
-                NTFS(reader), extract_dir, stats, include_deleted=include_deleted, on_progress=on_progress, guard=guard
+                NTFS(reader), extract_dir, stats, include_deleted=include_deleted, on_progress=on_progress, guard=guard, mft_size=volume.mft_size
             )
             collisions, uninitialized = names.report, names.uninitialized
         system_artifacts: dict[str, str] = {}

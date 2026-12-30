@@ -95,17 +95,16 @@ def _open_valid_data(rec: Any, size: int) -> tuple[Any, int]:
     return (stream if valid >= size else _ValidDataStream(stream, size, valid)), valid
 
 
-def _limit_mft_to_valid_data(fs: Any) -> None:
-    """Keep records of an earlier volume, left behind the $MFT's valid data length, out of this one."""
-    size = int(fs.mft.fh.size)
+def _limit_mft_to_valid_data(fs: Any, size: int) -> None:
+    """Keep records of an earlier volume, left behind the $MFT's valid data length, out of this one, and end it at the ``size`` that is stored."""
     valid = _valid_data_length(fs.mft.get(0), size)
-    if valid < size:
+    if valid < size or size < int(fs.mft.fh.size):
         fs.mft.fh = _ValidDataStream(fs.mft.fh, size, valid)
 
 
 def _dump_ntfs_record(rec: Any, entry: _OutputEntry, stats: dict[str, int], guard: ExtractSpaceGuard | None = None) -> None:
     try:
-        size = int(rec.size())
+        size = min(int(rec.size()), int(rec.ntfs.mft.fh.size)) if rec.segment == 0 else int(rec.size())
     except Exception:
         stats["errors"] += 1
         return

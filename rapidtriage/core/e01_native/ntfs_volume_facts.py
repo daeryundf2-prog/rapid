@@ -138,8 +138,22 @@ class NtfsVolumeFacts:
             self._open_mft(int.from_bytes(boot[0x30:0x38], "little") * cluster_size)
         except NtfsUnallocError as exc:
             raise NativeImageError("$MFT의 데이터 런 목록이 손상되어 파일 목록을 읽을 수 없습니다") from exc
+        stated = self.mft_record_count
+        self.mft_size = min(self.mft_size, self._stored_mft_bytes())
+        self._mft_valid = min(self._mft_valid, self.mft_size)
+        self.mft_records_not_there = stated - self.mft_record_count
         label = parse_volume_record(self.read_mft(VOLUME_RECORD_NUMBER * record_size, record_size)).get("volume_label")
         self.volume_name = str(label or "")
+
+    def _stored_mft_bytes(self) -> int:
+        """Where the clusters of ``$MFT`` end in it. WHY: format: a damaged record can state any size, and nothing is stored behind them."""
+        volume = max(self._volume_bytes, self._reader.seek(0, os.SEEK_END)) // self.cluster_size
+        end = start = 0
+        for lcn, count in self._runs:
+            if (lcn or 0) in range(volume):
+                end = start + min(count, volume - (lcn or 0))
+            start += count
+        return end * self.cluster_size
 
     def _open_mft(self, mft_offset: int) -> None:
         record = apply_fixups(self._read_volume(mft_offset, self.record_size))
@@ -225,13 +239,12 @@ class NtfsVolumeFacts:
         return data if len(data) < stored else data + bytes(size - stored)
 
     def dump_mft(self, out_path: Path) -> bool:
-        """Write the ``$MFT`` stream to ``out_path``; False when it is incomplete: the image ends first, or
-        a corrupt record states a stream larger than the volume (never written past the volume's size)."""
+        """Write the ``$MFT`` stream to ``out_path``; False when it is incomplete because the image ends first."""
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        written, limit = 0, min(self.mft_size, self._volume_bytes or self.mft_size)
+        written = 0
         with out_path.open("wb") as dst:
-            while written < limit:
-                chunk = self.read_mft(written, min(_COPY_BYTES, limit - written))
+            while written < self.mft_size:
+                chunk = self.read_mft(written, _COPY_BYTES)
                 if not chunk:
                     break
                 dst.write(chunk)

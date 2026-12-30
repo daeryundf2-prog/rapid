@@ -139,6 +139,38 @@ class ValidDataLengthTests(unittest.TestCase):
         manifest = extract_ntfs_metadata_native(self.image, self.temp / "meta")
         self.assertEqual(Path(manifest["outputs"]["mft"]["path"]).read_bytes()[self.gone * RECORD :][:4], b"FILE")
 
+    def test_an_mft_size_beyond_its_clusters_ends_with_them(self) -> None:
+        whole = self.image.read_bytes()
+        huge = 1 << 36
+        start = struct.unpack_from("<Q", whole, 0x30)[0] * CLUSTER
+        data = start + whole[start : start + RECORD].index(b"\x80\0\0\0")
+        runs = data + struct.unpack_from("<H", whole, data + 0x20)[0]
+        self.assertEqual((whole[runs], whole[runs + 3], whole[runs + 6]), (0x11, 0x11, 0))
+        damages = {
+            "size": lambda volume: struct.pack_into("<q", volume, data + 0x30, huge),
+            "all three sizes": lambda volume: struct.pack_into("<qqq", volume, data + 0x28, huge, huge, huge),
+            "size and length of the last run": lambda volume: (struct.pack_into("<q", volume, data + 0x30, huge), struct.pack_into("B", volume, runs + 4, 0x7F)),
+        }
+        module, _problem = load_extract_extension()
+        for engine in ("python", "rust") if module is not None else ("python",):
+            expected = self.extract(engine, 1, self.temp / f"{engine}-whole")
+            self.assertNotIn("mft_records_not_there", expected["stats"])
+            for name, damage in damages.items():
+                with self.subTest(engine=engine, damage=name):
+                    volume = bytearray(whole)
+                    damage(volume)
+                    self.image.write_bytes(bytes(volume))
+                    out = self.temp / f"{engine}-{name}"
+                    result = self.extract(engine, 1, out)
+                    # The record of an earlier volume is only known by the valid length, which "all three sizes" lost.
+                    files = expected["stats"]["files"] + (name == "all three sizes")
+                    self.assertEqual((result["stats"]["files"], result["stats"]["disk_space_skips"]), (files, 0))
+                    for file, content in self.content.items():
+                        self.assertEqual((out / "fs" / file).read_bytes(), content)
+                    self.assertLessEqual((out / "system" / "MFT.bin").stat().st_size, len(whole))
+                    self.assertTrue(any("$MFT" in text for text in native_coverage_notes(result["stats"])[0]))
+            self.image.write_bytes(whole)
+
     def test_catalog_hashes_and_reads_are_those_of_the_copies(self) -> None:
         module, problem = load_extract_extension()
         if module is None:
