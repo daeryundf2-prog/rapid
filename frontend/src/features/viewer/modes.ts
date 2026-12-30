@@ -231,7 +231,7 @@ export function naturalMode(preview: SourcePreview): ViewerMode {
 }
 
 /** WHY: format: the Recycle Bin keeps the deletion record of photo.jpg in a file $I######.jpg, which holds no picture. */
-const RECYCLE_RECORD = /(?:^|[\\/]|::)(?:\d+-)?\$I[0-9A-Z]{6}(?:\.[^\\/]*)?$/i;
+export const RECYCLE_RECORD = /(?:^|[\\/]|::)(?:\d+-)?\$I[0-9A-Z]{6}(?:\.[^\\/]*)?$/i;
 
 function hexState(preview: SourcePreview | null, target: ViewerTarget): ViewerModeState {
   if (!target.sourcePath) return state("hex", REASONS.noPath);

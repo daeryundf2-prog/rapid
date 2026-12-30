@@ -422,6 +422,18 @@
       "api": [],
       "context": "features/filters/CaseQuickRanges.tsx#CaseQuickRanges"
     },
+    "CaseWizard.button.계속 입력": {
+      "label": "계속 입력",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "계속 입력"
+      },
+      "route": "/v2/",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseWizard.tsx#CaseWizard"
+    },
     "CaseWizard.button.이전": {
       "label": "이전",
       "kind": "action",
@@ -577,6 +589,18 @@
       "shortcut": null,
       "api": [],
       "context": "features/grid/GridRowView.tsx#Console"
+    },
+    "Content.button.지워진 파일 열기": {
+      "label": "지워진 파일 열기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "지워진 파일 열기"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/RecycledContent.tsx#Content"
     },
     "CrossCaseSummary.button.비교하지 않은 것": {
       "label": "비교하지 않은 것",
@@ -1261,6 +1285,30 @@
       "shortcut": null,
       "api": [],
       "context": "features/filters/FilterPopover.tsx#FlagConditions"
+    },
+    "FolderFiles.button.다음": {
+      "label": "다음",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "다음"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/RecycledContent.tsx#FolderFiles"
+    },
+    "FolderFiles.button.이전": {
+      "label": "이전",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "이전"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/RecycledContent.tsx#FolderFiles"
     },
     "FsExplorerHeader.navigation.폴더 경로": {
       "label": "폴더 경로",
@@ -5381,6 +5429,17 @@
       "api": [],
       "context": "features/grid/GridRowView.tsx#Console"
     },
+    "content.button.set-returned-to": {
+      "label": "setReturnedTo",
+      "kind": "action",
+      "selector": {
+        "testId": "content.button.set-returned-to"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/RecycledContent.tsx#Content"
+    },
     "conversation-list.listbox.chat-list": {
       "label": "대화 목록, {length}개",
       "kind": "panel",
@@ -6700,6 +6759,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/flags/FlagCell.tsx#FlagDetail"
+    },
+    "folder-files.button.open-file": {
+      "label": "openFile",
+      "kind": "action",
+      "selector": {
+        "testId": "folder-files.button.open-file"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/RecycledContent.tsx#FolderFiles"
     },
     "folder-input.button.set-browsing": {
       "label": "{name} 찾아보기",
@@ -11873,6 +11943,17 @@
       "api": [],
       "context": "features/viewer/ViewerToolbar.tsx#ViewerToolbar"
     },
+    "viewer-caution": {
+      "label": "viewer-caution",
+      "kind": "panel",
+      "selector": {
+        "testId": "viewer-caution"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/DeletedNotice.tsx#Caution"
+    },
     "viewer-collapse": {
       "label": "뷰어 접기",
       "kind": "action",
@@ -12015,6 +12096,17 @@
       "shortcut": null,
       "api": [],
       "context": "shell/viewerRail.tsx#ViewerRail"
+    },
+    "viewer-recycled": {
+      "label": "viewer-recycled",
+      "kind": "panel",
+      "selector": {
+        "testId": "viewer-recycled"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": ["GET /api/runs/{runId}/source-recycled-folder"],
+      "context": "features/viewer/RecycledContent.tsx#Content"
     },
     "viewer-region": {
       "label": "뷰어 패널",

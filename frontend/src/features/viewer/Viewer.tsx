@@ -9,6 +9,7 @@ import {
 import { collapseViewerPane } from "../../commands/builtin";
 import { runCommand as runShellCommand } from "../../commands/registry";
 import type { Command } from "../../contracts/command";
+import type { ViewerTarget } from "../../contracts/viewer";
 import { Icon } from "../../icons";
 import { shownPath, useEvidenceView } from "../../state/evidenceView";
 import { useAppStore } from "../../state/store";
@@ -39,6 +40,7 @@ import { openedPathLocator } from "./modes";
 import { PivotStrip } from "./PivotStrip";
 import { POPOUT_COMMAND_ID } from "./popout/host";
 import { RecordHead } from "./RecordHead";
+import { RecycledContent } from "./RecycledContent";
 import { recordByteRange } from "./record";
 import { type RecordOpen, recordHeadModel } from "./recordHeadModel";
 import { useSourceRecord } from "./sourceRecord";
@@ -180,7 +182,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     runCommand(byId(event.key === "ArrowLeft" ? VIEWER_COMMAND_IDS.back : VIEWER_COMMAND_IDS.forward));
   };
 
-  const openGalleryPath = (nextPath: string) => {
+  const openPath = (nextPath: string, hint: Pick<ViewerTarget, "preferredMode" | "caution"> = {}) => {
     if (!target) return;
     setViewerTarget(
       {
@@ -191,7 +193,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
           locator: openedPathLocator(nextPath),
         },
         sourcePath: nextPath,
-        preferredMode: "image",
+        ...hint,
       },
       null,
     );
@@ -313,6 +315,14 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         )}
       </div>
       <DeletedNotice row={row} target={target} />
+      {target ? (
+        <RecycledContent
+          key={`recycled-${key}`}
+          row={sourceRecord?.row ?? row}
+          runId={target.runId}
+          onOpenPath={(file, caution) => openPath(file, { caution })}
+        />
+      ) : null}
       {/* 특이사항 (U-F4): the row's flags with their evidence, above the tabs (every mode). */}
       <FlagBanner key={row?.rowKey ?? key ?? "none"} row={row} />
       <ModeTabs tabs={tabs} loading={busy} active={activeMode} onSelect={selectMode}>
@@ -373,7 +383,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
               openRecordLocation({ kind: "hex", offset, length });
               requestViewerFocus();
             }}
-            onOpenPath={openGalleryPath}
+            onOpenPath={(file) => openPath(file, { preferredMode: "image" })}
             onCopy={copyAndAnnounce}
             onOpenOriginal={() => runCommand(byId(VIEWER_COMMAND_IDS.openOriginal))}
             onShowHex={() => {

@@ -45,8 +45,39 @@
   background: var(--badge-danger-bg);
 }
 
-.deleted-notice {
+.deleted-notice,
+.recycled-content {
   margin: 0 var(--space-3) var(--space-1);
+}
+
+.recycled-content {
+  background: none;
+}
+
+.recycled-content p {
+  margin: 0;
+}
+
+.recycled-files {
+  max-height: 40vh;
+  margin: var(--space-1) 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.recycled-files button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+}
+
+.recycled-files button:disabled {
+  text-decoration: none;
 }
 
 .deleted-notice p {

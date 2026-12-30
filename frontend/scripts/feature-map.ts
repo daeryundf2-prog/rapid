@@ -149,6 +149,7 @@ const apiById: Record<string, string[]> = {
   "report-preview": get("review-map", "case"),
   "run-plan-groups": ["GET /api/run-plan/preview"],
   "archive-search": get("source-archive-entries"),
+  "viewer-recycled": get("source-recycled-folder"),
   "hex-scroll": get("source-hex-range"),
   "sqlite-wal-banner": get("source-sqlite-wal-preview"),
 };
