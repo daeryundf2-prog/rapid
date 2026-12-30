@@ -26,8 +26,8 @@ def build_pc_info_router(store: RunJobStore) -> APIRouter:
 
     @router.get("/api/runs/{run_id}/pc-info", dependencies=[Depends(watch_client)])
     def get_pc_info(run_id: str) -> dict[str, object]:
-        """``{windows: [{root, facts, users}], not_collected: [kind], unreadable_outputs: [{kind, reason}]}``; a fact without
-        ``values`` has no record, and one with several has records that differ."""
+        """``windows``: the facts and users of each installed Windows; a fact without ``values`` has no record, and one with several
+        has records that differ. ``elsewhere``, ``silent``: see :class:`~rapidtriage.core.pc_info.PcInfo`."""
         run_scope(store, run_id, require_ready=False)
         outputs, lost = _outputs(store, run_id)
         signature = _signature(outputs)
@@ -35,11 +35,13 @@ def build_pc_info_router(store: RunJobStore) -> APIRouter:
             cached = _CACHE.get(run_id)
         if cached is not None and cached[0] == signature:
             return cached[1]
-        windows, failed = read_pc_info(outputs)
-        unread = {kind: unread_output(store, run_id, f"artifacts_{kind}") or CUT_OFF for kind in (*failed, *lost)}
+        info = read_pc_info(outputs)
+        unread = {kind: unread_output(store, run_id, f"artifacts_{kind}") or CUT_OFF for kind in (*info.unread, *lost)}
         answer: dict[str, object] = {
             "run_id": run_id,
-            "windows": windows,
+            "windows": info.windows,
+            "elsewhere": info.elsewhere,
+            "silent": info.silent,
             "not_collected": [kind for kind in KINDS if kind not in outputs and kind not in lost],
             "unreadable_outputs": unread_list(unread),
         }

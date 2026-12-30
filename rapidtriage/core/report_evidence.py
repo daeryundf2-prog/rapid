@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ..artifacts.windows.registry.timezone import TIME_ZONE_KO_LABELS
+from .evidence_display import EvidenceDisplay
 from .pc_info import ACCOUNT_KIND, REGISTRY_KIND, read_pc_info
 from .report_markdown import LINE_BREAK, markdown_code, markdown_text
 from .report_run_record import HASH_STATUS_TEXT, UNKNOWN, mapping, rows
@@ -15,7 +16,7 @@ from .report_times import time_cell
 from .run_summary_file import recorded_path_here
 from .windows_versions import windows_os_name
 
-PC_KINDS = (REGISTRY_KIND, ACCOUNT_KIND)
+PC_KINDS = {REGISTRY_KIND: "레지스트리", ACCOUNT_KIND: "계정"}
 IMAGE_OUTPUT_NAMES = ("e01", "disk_image", "virtual_disk", "archive_image")
 FILESYSTEM_NAMES = {
     "ntfs": "NTFS",
@@ -306,29 +307,42 @@ def _pc_facts(run_summary: Mapping[str, object]) -> list[tuple[str, str]]:
     """What the registry context leaves out: the install date, the users, and records that differ from the ones above."""
     outputs = mapping(run_summary.get("outputs"))
     paths = {kind: recorded_path_here(run_summary, str(outputs[name])) for kind in PC_KINDS if outputs.get(name := f"artifacts_{kind}")}
-    windows, unread = read_pc_info(paths)
+    info = read_pc_info(paths)
+    windows, several = info.windows, len(info.windows) > 1
+    display = EvidenceDisplay.for_run(run_summary)
     facts: list[tuple[str, str]] = []
     for number, found in enumerate(windows, start=1):
-        where = f"{number}번째 Windows의 " if len(windows) > 1 else ""
+        where = f"{number}번째 Windows의 " if several else ""
         values = {fact["id"]: fact for fact in rows(found["facts"])}
+        if several:
+            facts.append((f"{number}번째 Windows의 위치", markdown_text(display.show(str(found["root"])))))
         dates = [value for value in rows(values["install_date"]["values"]) if not value["backup_only"]]
         note = str(values["install_date"]["note"])
         facts.append((f"{where}Windows 설치일", LINE_BREAK.join([*(time_cell(date["text"]) for date in dates), *([note] if dates and note else [])])))
-        for name in ("computer_name", "os", "time_zone") if len(windows) == 1 else ("computer_name", "os"):
+        for name in ("computer_name", "os", "time_zone"):
             texts = [markdown_text(value["text"]) for value in rows(values[name]["values"]) if not value["backup_only"]]
-            if len(texts) > (len(windows) == 1):
+            if len(texts) > (not several):
                 facts.append((f"{where}{values[name]['label']}(기록마다 다름)" if len(texts) > 1 else f"{where}{values[name]['label']}", ", ".join(texts)))
-        facts.append((f"{where}사용자 계정", LINE_BREAK.join(map(_user_line, (user for user in rows(found["users"]) if not user["builtin"])))))
-    if unread:
-        facts.append(("PC 정보의 한계", "처리 결과 파일 일부를 읽지 못해 설치일과 사용자가 빠졌을 수 있습니다."))
+        # WHY: evidence: a built-in account that is off or was never used says nothing of the people at the PC.
+        users = [user for user in rows(found["users"]) if not user["builtin"] or user["last_logon_at"] and not user["disabled"]]
+        facts.append((f"{where}사용자 계정", LINE_BREAK.join(map(_user_line, users))))
+    missing = {
+        "처리 결과 파일을 끝까지 읽지 못함": info.unread,
+        "이 처리에서 모으지 않음": [kind for kind in PC_KINDS if kind not in paths],
+        "결과에 이 정보가 없음(예전 버전으로 처리했거나 원본을 읽지 못한 경우일 수 있음)": info.silent,
+    }
+    limits = [f"{', '.join(PC_KINDS[kind] for kind in kinds)}: {why}" for why, kinds in missing.items() if kinds]
+    # WHY: evidence: without these records an install date or a user that is not listed is not known, rather than absent.
+    if limits and paths:
+        facts.append(("설치일과 사용자의 한계", LINE_BREAK.join(limits)))
     return facts
 
 
 def _user_line(user: Mapping[str, object]) -> str:
-    known = rows(user["names"]) or rows(user["folders"])
+    known = rows(user["names"]) or rows(user["folders"]) or [{"text": user["sid"], "backup_only": False}]
     names = " / ".join(markdown_text(value["text"]) for value in [value for value in known if not value["backup_only"]] or known)
     said = [
-        "" if user["account"] else "계정 기록 없음, 사용자 폴더나 프로필만 있음",
+        str(user["note"]),
         f"마지막 로그온 {time_cell(user['last_logon_at'])}" if user["last_logon_at"] else "",
         "관리자" if user["admin"] else "",
         "사용 안 함" if user["disabled"] else "",

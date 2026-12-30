@@ -16,6 +16,7 @@ const source = (path: string, index: number, backup = false): PcSource => ({
 const value = (text: string, sources: PcSource[], backup_only = false) => ({
   text,
   count: 0,
+  by_name: false,
   backup_only,
   sources,
 });
@@ -39,6 +40,7 @@ const INFO: PcInfo = {
       ],
       users: [
         {
+          note: "사용자 폴더만 있음",
           names: [],
           folders: [value("C:/Users/left", [source("C:/ev/Users/left", 3)])],
           sid: "",
@@ -52,6 +54,8 @@ const INFO: PcInfo = {
       ],
     },
   ],
+  elsewhere: [],
+  silent: [],
   not_collected: ["eventlog"],
   unreadable_outputs: [],
 };
@@ -80,14 +84,14 @@ describe("PC 정보", () => {
     show(INFO);
     const row = within(screen.getByRole("table", { name: "이 PC의 사용자" })).getAllByRole("row")[1];
     expect(row?.textContent).toContain("이름 기록 없음");
-    expect(row?.textContent).toContain("계정 기록 없음");
+    expect(row?.textContent).toContain("사용자 폴더만 있음");
   });
 
-  it("nothing found is told apart from nothing collected", () => {
-    show({ windows: [], not_collected: [], unreadable_outputs: [] });
+  it("nothing found is told apart from a result of an older version", () => {
+    show({ ...INFO, windows: [], not_collected: [] });
     expect(screen.getByText(/알려 주는 기록이 없습니다/)).toBeTruthy();
     cleanup();
-    show({ windows: [], not_collected: ["windows-registry"], unreadable_outputs: [] });
+    show({ ...INFO, windows: [], not_collected: [], silent: ["windows-registry"] });
     expect(screen.getByText(/알 수 없습니다/)).toBeTruthy();
   });
 });

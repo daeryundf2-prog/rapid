@@ -22,7 +22,7 @@ ACCOUNT_KIND = "windows-os-account"
 EVENT_KIND = "eventlog"
 TYPES = {
     REGISTRY_KIND: ("windows-os-version", "windows-computer-name", "windows-timezone", "windows-control-set", "windows-profile-list-entry"),
-    ACCOUNT_KIND: ("windows-sam-account", "windows-user-profile"),
+    ACCOUNT_KIND: ("windows-sam-account", "windows-user-profile", "windows-os-account-summary"),
 }
 FACTS = (
     ("computer_name", "컴퓨터 이름"),
@@ -34,12 +34,16 @@ FACTS = (
     ("time_zone", "시간대"),
     ("last_shutdown", "마지막 종료"),
 )
+ELSEWHERE = (("log_name", "Windows 폴더 밖의 이벤트 로그에 적힌 이름"), ("reg_name", "내보낸 레지스트리 파일(.reg)에 적힌 이름"))
 _TIMES = frozenset({"install_date", "last_shutdown"})
 # WHY: format: Windows 10 and 11 write InstallDate again at every feature update.
 INSTALL_DATE_NOTE = "Windows 10과 11은 큰 업데이트를 할 때마다 이 날짜를 새로 적습니다. 처음 설치한 날보다 늦을 수 있습니다."
-LOG_NAME_NOTE = "이름을 바꾸기 전의 기록이나 다른 PC에서 온 로그가 있으면 컴퓨터 이름과 다릅니다."
-_LOG_FOLDER = re.compile(r"[\\/]windows[\\/]system32[\\/](?:winevt[\\/]logs|config)[\\/][^\\/]+$", re.IGNORECASE)
-_HIVE_FOLDER = re.compile(r"[\\/]windows[\\/]system32[\\/]config(?P<backup>[\\/]regback)?[\\/][^\\/]+$", re.IGNORECASE)
+LOG_NAME_NOTE = "도메인에 든 PC는 이름 뒤에 도메인이 붙습니다. 이름을 바꾸기 전의 기록이나 다른 PC에서 온 로그가 있어도 컴퓨터 이름과 다릅니다."
+_LOG_FOLDER = re.compile(r"[\\/]windows[\\/]system32[\\/](?:winevt[\\/]logs[\\/].+|config[\\/][^\\/]+)$", re.IGNORECASE)
+# WHY: provenance: RegBack, and ``repair`` in Windows XP, hold copies that Windows made earlier.
+_HIVE_FOLDER = re.compile(r"[\\/]windows[\\/](?:system32[\\/]config|(?P<backup>system32[\\/]config[\\/]regback|repair))[\\/][^\\/]+$", re.IGNORECASE)
+_UPLOADED_DRIVE = re.compile(r"uploads[\\/][^\\/]+[\\/](?:%5C%5C[.?]%5C)?([A-Z])%3A(?=$|[\\/])", re.IGNORECASE)
+_SERVICE_SID = re.compile(r"S-1-5-(?:8\d|9\d)-", re.IGNORECASE)
 _USER_FOLDER = re.compile(r"[\\/](?:users|documents and settings)[\\/][^\\/]+$", re.IGNORECASE)
 _CHECK_EVERY = 20_000
 
@@ -65,10 +69,12 @@ class Value:
     sources: list[Source] = field(default_factory=list)
     count: int = 0
     """How many event records say so; 0 for a value that is no event's."""
+    by_name: bool = False
+    """A folder on the disk that is taken for the user's because it is called like the account; no record ties them."""
 
     def as_dict(self) -> dict[str, object]:
         # WHY: provenance: RegBack is a copy Windows made earlier; a value only it holds is an older one.
-        return {"text": self.text, "count": self.count, "backup_only": all(source.backup for source in self.sources), "sources": [source.as_dict() for source in sorted(self.sources, key=lambda source: source.backup)]}
+        return {"text": self.text, "count": self.count, "by_name": self.by_name, "backup_only": all(source.backup for source in self.sources), "sources": [source.as_dict() for source in sorted(self.sources, key=lambda source: source.backup)]}
 
 
 @dataclass
@@ -84,15 +90,32 @@ class User:
     account: bool = False
     from_backup: bool = True
 
-    def as_dict(self) -> dict[str, object]:
+    def _note(self, local: str) -> str:
+        """What is known of a user without a live account record. ``local``: the SID that this PC's accounts begin with."""
+        if self.account:
+            return "백업본(RegBack)에만 있는 계정" if self.from_backup else ""
+        if not self.sid:
+            return "사용자 폴더만 있음"
+        if _SERVICE_SID.match(self.sid):
+            return "Windows나 프로그램의 서비스 계정"
+        if self.sid.upper().startswith("S-1-12-1-"):
+            return "Entra ID(회사나 학교) 계정"
+        if not local:
+            return "계정 목록(SAM)이 없어 어떤 계정인지 알 수 없음"
+        if self.sid.rpartition("-")[0].casefold() == local:
+            return "이 PC의 계정 목록(SAM)에 없음. 지운 계정일 수 있음"
+        return "이 PC에서 만든 계정이 아님. 도메인 계정일 수 있음"
+
+    def as_dict(self, local: str) -> dict[str, object]:
         return {
+            "note": self._note(local),
             "names": [value.as_dict() for value in _live_first(self.names)],
             "folders": [value.as_dict() for value in _live_first(self.folders)],
             "sid": self.sid,
             "last_logon_at": self.last_logon,
             "logon_count": self.logon_count,
             "disabled": self.disabled,
-            "builtin": self.builtin,
+            "builtin": self.builtin or bool(_SERVICE_SID.match(self.sid)),
             "admin": self.admin,
             "account": self.account,
         }
@@ -118,6 +141,8 @@ class Windows:
         return LOG_NAME_NOTE if name == "log_name" else ""
 
     def as_dict(self) -> dict[str, object]:
+        local = next((user.sid.rpartition("-")[0].casefold() for user in self.users.values() if user.account), "")
+        _join_short_name(self.facts["computer_name"])
         return {
             "root": self.root,
             "facts": [
@@ -130,7 +155,7 @@ class Windows:
                 }
                 for name, label in FACTS
             ],
-            "users": [user.as_dict() for user in sorted(self.users.values(), key=_user_order)],
+            "users": [user.as_dict(local) for user in sorted(self.users.values(), key=_user_order)],
         }
 
 
@@ -145,47 +170,101 @@ def _live_first(values: Mapping[str, Value]) -> list[Value]:
     return sorted(values.values(), key=lambda value: (all(source.backup for source in value.sources), -value.count))
 
 
-def _user_order(user: User) -> tuple[bool, bool, bool, str]:
+def _join_short_name(names: dict[str, Value]) -> None:
+    """WHY: format: a NetBIOS name is the first 15 letters of a longer computer name, so the two do not differ."""
+    for short in [name for name in names if len(name) == 15]:
+        if full := next((name for name in names if len(name) > 15 and name.startswith(short)), ""):
+            names[full].sources.extend(source for source in names.pop(short).sources if source not in names[full].sources)
+
+
+def _user_order(user: User) -> tuple[bool, bool, bool, bool, str]:
     name = next(iter(user.names.values())).text if user.names else ""
-    return user.builtin, user.disabled, not user.last_logon, name.casefold()
+    return bool(_SERVICE_SID.match(user.sid)), user.builtin, user.disabled, not user.last_logon, name.casefold()
 
 
-def pc_info(rows: Iterable[tuple[str, int, Mapping[str, object]]]) -> list[dict[str, object]]:
-    """The Windows installations that ``rows`` (kind, row number, artifact row) speak of, the one with the most records first."""
+@dataclass
+class PcInfo:
+    """``elsewhere``: names in event logs and exported registry files that lie in no Windows folder, so of a PC that is not known.
+    ``silent``: kinds that were collected but hold no row of the wanted types, as in a run of an older version."""
+
+    windows: list[dict[str, object]]
+    elsewhere: list[dict[str, object]]
+    silent: list[str]
+    unread: dict[str, str] = field(default_factory=dict)
+
+
+def pc_info(rows: Iterable[tuple[str, int, Mapping[str, object]]], kinds: Iterable[str] = ()) -> PcInfo:
+    """What ``rows`` (kind, row number, artifact row) of the collected ``kinds`` say, one entry for each installed Windows."""
     found: dict[str, Windows] = {}
     folders: list[tuple[Windows, str, Source]] = []
+    elsewhere: dict[str, dict[str, Value]] = {name: {} for name, _label in ELSEWHERE}
+    told: set[str] = set()
     for kind, index, row in rows:
         details = row.get("details")
         path = str(row.get("path") or "")
+        artifact_type = str(row.get("artifact_type") or "")
         if not isinstance(details, Mapping):
             continue
-        root, backup = _windows_of(path)
-        windows = found.setdefault(root.casefold(), Windows(root))
-        source = Source(kind, str(row.get("artifact_type") or ""), index, path, str(details.get("key_path") or ""), backup)
+        place = _windows_of(path)
+        source = Source(kind, artifact_type, index, path, str(details.get("key_path") or ""), place.backup)
+        if artifact_type == "windows-os-account-summary":
+            names = details.get("computer_names")
+            for name in names if isinstance(names, list) else ():
+                _add(elsewhere["reg_name"], str(name), source)
+            continue
+        if artifact_type != "windows-user-profile":
+            told.add(kind)
+        if kind == EVENT_KIND and not place.known:
+            _add(elsewhere["log_name"], str(details.get("computer")), source, _count(details))
+            continue
+        windows = found.setdefault(place.key, Windows(place.root))
         if kind == EVENT_KIND:
-            if name := str(details.get("computer") or ""):
-                _add(windows.facts["log_name"], name, source, int(str(details.get("count") or 1)))
-        elif row.get("artifact_type") == "windows-user-profile":
+            _add(windows.facts["log_name"], str(details.get("computer")), source, _count(details))
+        elif artifact_type == "windows-user-profile":
             folders.append((windows, str(details.get("user_name") or ""), source))
         else:
-            _read(windows, str(row.get("artifact_type")), details, source)
+            _read(windows, artifact_type, details, source)
     for windows, name, source in folders:
         _folder(windows, name, source)
-    ordered = sorted(found.values(), key=lambda windows: (-_records(windows), len(windows.root), windows.root))
-    return [windows.as_dict() for windows in ordered]
+    ordered = sorted(found.values(), key=lambda windows: (_earlier(windows.root), -_records(windows), len(windows.root), windows.root))
+    return PcInfo(
+        [windows.as_dict() for windows in ordered],
+        [{"id": name, "label": label, "values": [value.as_dict() for value in _live_first(elsewhere[name])]} for name, label in ELSEWHERE if elsewhere[name]],
+        [kind for kind in kinds if kind not in told],
+    )
+
+
+def _count(details: Mapping[str, object]) -> int:
+    return int(str(details.get("count") or 1))
 
 
 def _records(windows: Windows) -> int:
     return sum(bool(values) for values in windows.facts.values()) + bool(windows.users)
 
 
-def _windows_of(path: str) -> tuple[str, bool]:
+def _earlier(root: str) -> bool:
+    return any(part.startswith("windows.old") for part in re.split(r"[\\/]", root.casefold()))
+
+
+@dataclass(frozen=True)
+class Place:
+    root: str
+    backup: bool = False
+    known: bool = True
+
+    @property
+    def key(self) -> str:
+        # WHY: provenance: Velociraptor puts the files of one drive under a folder for each way it read them.
+        return _UPLOADED_DRIVE.sub(r"uploads/\1:", self.root).casefold()
+
+
+def _windows_of(path: str) -> Place:
     if match := _HIVE_FOLDER.search(path):
-        return path[: match.start()], bool(match["backup"])
+        return Place(path[: match.start()], bool(match["backup"]))
     if match := _LOG_FOLDER.search(path) or _USER_FOLDER.search(path):
-        return path[: match.start()], False
+        return Place(path[: match.start()])
     # WHY: provenance: a hive that was copied out of its place belongs with the ones beside it.
-    return re.split(r"[\\/][^\\/]*$", path)[0], False
+    return Place(re.split(r"[\\/][^\\/]*$", path)[0], known=False)
 
 
 def _read(windows: Windows, artifact_type: str, details: Mapping[str, object], source: Source) -> None:
@@ -204,17 +283,15 @@ def _read(windows: Windows, artifact_type: str, details: Mapping[str, object], s
     elif artifact_type == "windows-timezone":
         name = str(details.get("time_zone_label_ko") or details.get("time_zone_key_name") or details.get("standard_name") or "")
         offset = str(details.get("utc_offset") or "")
-        windows.add("time_zone", f"{name} (UTC{offset})" if name and offset and offset not in name else name, source)
+        # WHY: timestamp: the offset is the one in force when Windows last wrote it, in summer that of daylight saving time.
+        windows.add("time_zone", " ".join(filter(None, (name, f"(기록 당시 UTC{offset})" if offset and offset not in name else ""))), source)
     elif artifact_type == "windows-control-set":
         windows.add("last_shutdown", details.get("last_shutdown_at"), source)
     elif artifact_type == "windows-profile-list-entry":
         sid, folder = str(details.get("sid") or ""), str(details.get("profile_image_path") or "")
-        # WHY: format: S-1-5-18 to -20 are Windows itself; a person's SID is of a PC, a domain (S-1-5-21) or Entra ID (S-1-12-1).
-        if sid.upper().startswith(("S-1-5-21-", "S-1-12-1-")):
-            user = _user(windows, sid)
-            _add(user.folders, folder or sid, source)
-            if not user.names:
-                user.sid = sid
+        # WHY: format: S-1-5-18 to -20 are Windows itself; ``.bak`` marks the profile that Windows set aside for a temporary one.
+        if sid and sid.upper() not in {"S-1-5-18", "S-1-5-19", "S-1-5-20"}:
+            _add(_user(windows, re.sub(r"\.bak$", "", sid, flags=re.IGNORECASE)).folders, folder or sid, source)
     elif artifact_type == "windows-sam-account":
         _account(_user(windows, str(details.get("sid") or f"RID {details.get('rid')}")), details, source)
 
@@ -245,16 +322,19 @@ def _account(user: User, details: Mapping[str, object], source: Source) -> None:
 def _folder(windows: Windows, name: str, source: Source) -> None:
     """A user folder on the disk: of the user whose profile path ends in it, else of the account of that name, else of nobody known."""
     wanted = name.casefold()
-    for user in windows.users.values():
-        if any(re.split(r"[\\/]", folder)[-1] == wanted for folder in user.folders):
-            for key, value in user.folders.items():
-                if re.split(r"[\\/]", key)[-1] == wanted:
-                    value.sources.append(source)
-            return
-    _add(windows.users.setdefault(f"folder:{wanted}", User()).folders, name, source)
+    paths = [value for user in windows.users.values() for key, value in user.folders.items() if re.split(r"[\\/]", key)[-1] == wanted]
+    if paths:
+        # WHY: provenance: with the same folder name on two drives the row does not say whose folder it is.
+        if len(paths) == 1:
+            paths[0].sources.append(source)
+        return
+    named = [user for user in windows.users.values() if wanted in user.names]
+    owner = named[0] if len(named) == 1 else windows.users.setdefault(f"folder:{wanted}", User())
+    _add(owner.folders, name, source)
+    owner.folders[wanted].by_name = bool(owner.names)
 
 
-def read_pc_info(outputs: Mapping[str, str]) -> tuple[list[dict[str, object]], dict[str, str]]:
+def read_pc_info(outputs: Mapping[str, str]) -> PcInfo:
     """:func:`pc_info` of a run's recorded output files (kind -> path), and why a kind could not be read whole."""
     unread: dict[str, str] = {}
 
@@ -264,20 +344,34 @@ def read_pc_info(outputs: Mapping[str, str]) -> tuple[list[dict[str, object]], d
                 found = _log_names(Path(path)) if kind == EVENT_KIND else _typed_rows(Path(path), TYPES[kind])
                 yield from ((kind, index, row) for index, row in found)
             except (OSError, ValueError, KeyError) as exc:
-                unread[kind] = type(exc).__name__
+                unread[kind] = str(exc) if isinstance(exc, RowsMissing) else type(exc).__name__
 
-    return pc_info(rows()), unread
+    info = pc_info(rows(), outputs)
+    info.unread = unread
+    info.silent = [kind for kind in info.silent if kind not in unread]
+    return info
+
+
+class RowsMissing(ValueError):
+    """The rows that can be read were given; others are cut off or broken."""
 
 
 def _typed_rows(payload_path: Path, types: tuple[str, ...]) -> Iterator[tuple[int, dict[str, object]]]:
     """Rows of ``types`` with their row numbers. WHY: format: a registry output has half a million rows of which these are
     twenty, so a line is parsed only when it names one of the types."""
     named = re.compile(rb'"artifact_type":\s*"(?:' + b"|".join(re.escape(name.encode()) for name in types) + rb')"')
+    broken = 0
     for index, line, whole in _lines(payload_path):
         if named.search(line):
-            row = whole(line)
+            try:
+                row = whole(line)
+            except ValueError:
+                broken += 1
+                continue
             if row.get("artifact_type") in types:
                 yield index, row
+    if broken:
+        raise RowsMissing(f"{broken} broken rows")
 
 
 def _log_names(payload_path: Path) -> Iterator[tuple[int, dict[str, object]]]:
@@ -286,22 +380,34 @@ def _log_names(payload_path: Path) -> Iterator[tuple[int, dict[str, object]]]:
     counts: dict[tuple[bytes | None, ...], int] = {}
     # WHY: format: a value that many rows share is written once in the profile, and a row holds its number there.
     parts = [re.compile(rb'"' + name + rb'":\s*("(?:[^"\\]|\\.)*"|\d+)') for name in (b"path", PROFILE_REF_KEY.encode(), b"computer")]
-    for index, line, whole in _lines(payload_path):
-        if b'"eventlog-event"' not in line:
-            continue
-        key = tuple(match[1] if (match := part.search(line)) else None for part in parts)
-        counts[key] = counts.get(key, 0) + 1
-        if key not in first:
-            first[key] = index, whole(line)
+    missing: ValueError | None = None
+    try:
+        for index, line, whole in _lines(payload_path):
+            if b'"eventlog-event"' not in line:
+                continue
+            key = tuple(match[1] if (match := part.search(line)) else None for part in parts)
+            if key not in first:
+                try:
+                    first[key] = index, whole(line)
+                except ValueError as exc:
+                    missing = exc
+                    continue
+            counts[key] = counts.get(key, 0) + 1
+    except RowsMissing as exc:
+        missing = exc
     for key, (index, row) in first.items():
         details = row.get("details")
-        if isinstance(details, Mapping):
-            yield index, {**row, "details": {"computer": details.get("computer"), "count": counts[key]}}
+        if isinstance(details, Mapping) and details.get("computer"):
+            yield index, {**row, "details": {"computer": details["computer"], "count": counts[key]}}
+    if missing is not None:
+        raise RowsMissing("broken rows") from missing
 
 
 def _lines(payload_path: Path) -> Iterator[tuple[int, bytes, Callable[[bytes], dict[str, object]]]]:
     """``(row number, JSON text, its reader)`` of each row of an output file."""
     payload = json.loads(payload_path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError("not an artifact output")
     profiles = payload.get(PROFILES_PAYLOAD_KEY)
     records = resolve_records_path(payload, payload_path)
 
@@ -321,7 +427,7 @@ def _lines(payload_path: Path) -> Iterator[tuple[int, bytes, Callable[[bytes], d
                 yield index, line, whole
                 index += 1
     if index < payload_record_count(payload):
-        raise ValueError("rows are missing")
+        raise RowsMissing("fewer rows than recorded")
 
 
 def _whole(row: dict[str, object], profiles: object) -> dict[str, object]:

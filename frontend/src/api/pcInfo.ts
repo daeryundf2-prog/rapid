@@ -15,6 +15,8 @@ export interface PcValue {
   text: string;
   count: number;
   backup_only: boolean;
+  /** WHY: provenance: a folder taken for the user's because it is called like the account. */
+  by_name: boolean;
   sources: PcSource[];
 }
 
@@ -27,6 +29,8 @@ export interface PcFact {
 }
 
 export interface PcUser {
+  /** WHY: evidence: what is known of a user without an account record, as for a domain account. */
+  note: string;
   names: PcValue[];
   folders: PcValue[];
   sid: string;
@@ -35,7 +39,6 @@ export interface PcUser {
   disabled: boolean;
   builtin: boolean;
   admin: boolean;
-  /** WHY: evidence: false when only a profile or a user folder names the user, as for a domain account. */
   account: boolean;
 }
 
@@ -47,6 +50,10 @@ export interface PcWindows {
 
 export interface PcInfo {
   windows: PcWindows[];
+  /** WHY: provenance: names in files that lie in no Windows folder. */
+  elsewhere: { id: string; label: string; values: PcValue[] }[];
+  /** WHY: evidence: collected kinds that hold none of the wanted records, as in a run of an older version. */
+  silent: string[];
   not_collected: string[];
   unreadable_outputs: { kind: string; reason: string }[];
 }

@@ -42,7 +42,11 @@ export function PcInfoView({ info, runId, onOpen }: { info: PcInfo; runId: strin
   const notes = [
     info.not_collected.length ? `이 처리에서 모으지 않은 기록: ${names(info.not_collected)}.` : "",
     unread.length ? `결과 파일을 끝까지 읽지 못한 기록: ${names(unread)}. 빠진 값이 있을 수 있습니다.` : "",
+    info.silent.length
+      ? `결과에 PC 정보가 없는 기록: ${names(info.silent)}. 예전 버전으로 처리했거나 원본을 읽지 못한 경우일 수 있습니다. '기록 없음'은 이 결과에 없다는 뜻입니다.`
+      : "",
   ].filter(Boolean);
+  const lacking = info.not_collected.length + unread.length + info.silent.length > 0;
   return (
     <div className="dash-pc" data-testid="pc-info">
       {notes.map((note) => (
@@ -50,9 +54,9 @@ export function PcInfoView({ info, runId, onOpen }: { info: PcInfo; runId: strin
           {note}
         </p>
       ))}
-      {info.windows.length === 0 ? (
+      {info.windows.length === 0 && info.elsewhere.length === 0 ? (
         <CardEmpty>
-          {info.not_collected.length || unread.length
+          {lacking
             ? "위의 기록이 없어 PC 정보를 알 수 없습니다."
             : "Windows PC의 이름, 버전, 사용자를 알려 주는 기록이 없습니다."}
         </CardEmpty>
@@ -82,6 +86,20 @@ export function PcInfoView({ info, runId, onOpen }: { info: PcInfo; runId: strin
           <UserTable users={windows.users} onOpen={onOpen} />
         </section>
       ))}
+      {info.elsewhere.length ? (
+        <dl className="detail-grid">
+          {info.elsewhere.map((fact) => (
+            <div key={fact.id} className="dash-pc-row">
+              <dt>{fact.label}</dt>
+              <dd>
+                {fact.values.map((value) => (
+                  <ValueLine key={value.text} value={value} time={false} onOpen={onOpen} />
+                ))}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
     </div>
   );
 }
@@ -93,7 +111,8 @@ function ValueLine({ value, time, onOpen }: { value: PcValue; time: boolean; onO
     <div className="dash-pc-value">
       <span title={time ? value.text : undefined}>{text}</span>
       {value.count ? <span className="dash-note"> {formatCount(value.count)}건</span> : null}
-      {value.backup_only ? <span className="dash-note"> 백업본(RegBack)에만 있는 이전 값</span> : null}{" "}
+      {value.backup_only ? <span className="dash-note"> 백업본(RegBack)에만 있는 이전 값</span> : null}
+      {value.by_name ? <span className="dash-note"> 계정과 이름만 같음</span> : null}{" "}
       <Sources sources={value.sources} of={text} onOpen={onOpen} />
     </div>
   );
@@ -127,7 +146,7 @@ function userState(user: PcUser): string {
     user.admin ? "관리자" : "",
     user.builtin ? "Windows 기본 계정" : "",
     user.disabled ? "사용 안 함" : "",
-    user.account ? "" : "계정 기록 없음(도메인 계정이거나 지운 계정일 수 있음)",
+    user.note,
   ]
     .filter(Boolean)
     .join(", ");
