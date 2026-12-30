@@ -4,6 +4,9 @@
 
 ### Added
 
+- The pictures that Windows keeps in its thumbnail caches are shown as pictures: 사진 has a node for them, and 썸네일 보기 draws the
+  entries of the cache. An entry without a picture, or with one that could not be read, says so and is not counted. A picture is
+  shown only while its bytes are the ones recorded.
 - 접수 has a card of the PC: its name in the registry and in the event logs, its Windows and install date, the registered owner, the
   time zone, the last shutdown and the users. Each value opens the records that say so, records that differ are shown side by
   side, and a value without a record says so. The report gives the install date and the users too.

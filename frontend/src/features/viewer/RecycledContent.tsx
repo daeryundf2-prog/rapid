@@ -4,24 +4,18 @@ import type { GridRow } from "../../contracts/collection";
 import { formatBytes } from "../grid/columns/common";
 import { formatCount } from "../grid/gridUtils";
 import { RECYCLE_RECORD } from "./modes";
-import { recycledBody } from "./recycledBody";
+import { contentNote, recycledBody } from "./recycledBody";
 import { RECYCLE_TYPE, useRecycleRecord } from "./recycleRecord";
 import { useAsync } from "./useAsync";
 
 const PAGE = 100;
 
-const CONTENT_NOTE: Readonly<Record<string, string>> = {
-  reused: "저장 자리를 다른 파일이 씀(원래 내용 아님)",
-  "partly-reused": "일부를 다른 파일이 씀(그 부분은 원래 내용 아님)",
-  unknown: "원래 내용인지 확인하지 못함",
-  "incomplete-copy": "이미지에서 끝까지 꺼내지 못함",
-};
 const NOT_THE_CONTENT = new Set(["reused", "incomplete-copy"]);
 
 /** WHY: provenance: the record whose folder was looked into last; coming back from one of its files shows the same page. */
 let lastFolder: { place: string; offset: number } | null = null;
 
-type OpenPath = (path: string, caution: string) => void;
+type OpenPath = (path: string, caution: string, folderCaution?: string) => void;
 
 /** WHY: evidence: a Recycle Bin record ($I) says what was deleted; the content is in another file ($R), opened from here. */
 export function RecycledContent({
@@ -105,9 +99,9 @@ function Content({
                 runId={runId}
                 caution={body.caution}
                 start={returnedTo ?? 0}
-                onOpenPath={(path, caution, offset) => {
+                onOpenPath={(path, caution, offset, folderCaution) => {
                   lastFolder = { place, offset };
-                  onOpenPath(path, caution);
+                  onOpenPath(path, caution, folderCaution);
                 }}
               />
             ) : null}
@@ -129,7 +123,7 @@ function FolderFiles({
   runId: string;
   caution: string;
   start: number;
-  onOpenPath: (path: string, caution: string, offset: number) => void;
+  onOpenPath: (path: string, caution: string, offset: number, folderCaution: string) => void;
 }) {
   const [offset, setOffset] = useState(start);
   const page = useAsync(`${runId}|${index}|${offset}`, (signal) =>
@@ -152,7 +146,13 @@ function FolderFiles({
     skipped ? `링크이거나 열지 못한 폴더 ${formatCount(skipped)}곳은 빠졌습니다.` : "",
   ];
   const openFile = (path: string, content: string) =>
-    onOpenPath(path, [caution, CONTENT_NOTE[content]].filter(Boolean).join(" "), offset);
+    onOpenPath(
+      path,
+      [caution, contentNote(content)].filter(Boolean).join(" "),
+      offset,
+      // WHY: provenance: recovered files of every deleted folder lie side by side, and this record is not about the others.
+      recovered ? "" : caution,
+    );
   return (
     <>
       <p>{said.filter(Boolean).join(" ")}</p>
@@ -168,7 +168,7 @@ function FolderFiles({
               {file.name}
             </button>{" "}
             <span>
-              {[file.size === null ? "크기를 읽지 못함" : formatBytes(file.size), CONTENT_NOTE[file.content]]
+              {[file.size === null ? "크기를 읽지 못함" : formatBytes(file.size), contentNote(file.content)]
                 .filter(Boolean)
                 .join(" · ")}
             </span>

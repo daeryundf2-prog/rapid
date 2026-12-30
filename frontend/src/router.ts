@@ -249,13 +249,18 @@ export const EXPLORER_VIEWS: readonly ExplorerView[] = ["columns", "thumbnails",
 
 export const THUMBNAIL_KINDS: readonly string[] = ["media-image", "synthetic-media"];
 
+/** WHY: evidence: the entries of a Windows thumbnail cache are pictures, the other rows of their kind are not. */
+export const CACHED_PICTURE_TYPE = "thumbcache-entry";
+
 export function defaultExplorerView(
   collection: string | null | undefined,
   kind: string | undefined,
+  types?: readonly string[],
 ): ExplorerView {
-  return collection === "artifacts" && kind !== undefined && THUMBNAIL_KINDS.includes(kind)
-    ? "thumbnails"
-    : "columns";
+  if (collection !== "artifacts" || kind === undefined) return "columns";
+  const pictures =
+    THUMBNAIL_KINDS.includes(kind) || (types?.length === 1 && types[0] === CACHED_PICTURE_TYPE);
+  return pictures ? "thumbnails" : "columns";
 }
 
 function listParam(value: string): string[] {
@@ -526,7 +531,7 @@ export function serializeRoute(route: Route): string {
     for (const item of route.fields?.[field] ?? []) query.push(`${field}=${encodeURIComponent(item)}`);
   }
   if (route.tz) query.push(`tz=${encodeURIComponent(route.tz)}`);
-  if (route.view && route.view !== defaultExplorerView(collection, route.kind))
+  if (route.view && route.view !== defaultExplorerView(collection, route.kind, route.types))
     query.push(`view=${route.view}`);
   if (route.cf?.length) {
     const cf = serializeColumnFilters(route.cf);

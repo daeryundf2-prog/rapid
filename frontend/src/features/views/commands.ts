@@ -23,7 +23,7 @@ export function viewCommands(): Command[] {
       disabledReason: () => {
         const { route } = useAppStore.getState();
         if (!route.runId) return NO_RUN_REASON;
-        return viewDisabledReason(def.id, { id: route.collection, kind: route.kind });
+        return viewDisabledReason(def.id, { id: route.collection, kind: route.kind, types: route.types });
       },
       run: () => {
         switchView(def.id);

@@ -84,7 +84,11 @@ export const TREE_QUESTIONS: ReadonlyArray<{
     caption: "사진 파일",
     icon: "image",
     source: "domain:media:media-images",
-    members: ["domain:media:media-images", "domain:media:media-images-carved"],
+    members: [
+      "domain:media:media-images",
+      "domain:media:media-images-carved",
+      "domain:media:media-images-cached",
+    ],
   },
   {
     id: "docs",

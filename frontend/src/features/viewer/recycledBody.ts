@@ -54,3 +54,15 @@ export function recycledBody(details: Fields): RecycledBody {
   }
   return { open: "file", path, caution: [damaged, caution].filter(Boolean).join(" ") };
 }
+
+const CONTENT_NOTES: Readonly<Record<string, string>> = {
+  reused: "저장 자리를 다른 파일이 씀(원래 내용 아님)",
+  "partly-reused": "일부를 다른 파일이 씀(그 부분은 원래 내용 아님)",
+  unknown: "원래 내용인지 확인하지 못함",
+  "incomplete-copy": "이미지에서 끝까지 꺼내지 못함",
+};
+
+/** WHY: evidence: what the server's word on the content of a deleted file means; empty when there is no doubt. */
+export function contentNote(content: string | undefined): string {
+  return CONTENT_NOTES[content ?? ""] ?? "";
+}

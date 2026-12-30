@@ -50,7 +50,7 @@ def _swept(tmp_path: Path, rows: list[dict[str, object]]) -> Path:
 
 
 def _names(index: Path) -> list[tuple[str, str]]:
-    return [(name, content_state(index, path)) for name, path in recycled_folder(index).files]
+    return [(name, content_state(path)) for name, path in recycled_folder(index).files]
 
 
 def test_a_folder_that_is_still_in_the_bin(tmp_path: Path) -> None:

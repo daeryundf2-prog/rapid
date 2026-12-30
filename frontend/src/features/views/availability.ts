@@ -1,6 +1,6 @@
 import type { CollectionId } from "../../contracts/collection";
 import { KEY_MAP } from "../../contracts/command";
-import { defaultExplorerView, type ExplorerView, THUMBNAIL_KINDS } from "../../router";
+import { CACHED_PICTURE_TYPE, defaultExplorerView, type ExplorerView, THUMBNAIL_KINDS } from "../../router";
 
 export interface ViewDef {
   id: ExplorerView;
@@ -38,11 +38,12 @@ export const HISTOGRAM_COLLECTIONS: readonly CollectionId[] = [
 export interface ViewScope {
   id: CollectionId | null;
   kind?: string;
+  types?: readonly string[];
 }
 
 export const NO_NODE_REASON = "케이스의 컬렉션 노드를 먼저 여세요";
 export const THUMBNAIL_REASON =
-  "썸네일 보기는 파일 노드와 미디어 이미지 아티팩트 노드에서 사용할 수 있습니다";
+  "썸네일 보기는 파일 노드, 미디어 이미지 노드, 썸네일 캐시 노드에서 사용할 수 있습니다";
 export const CHAT_REASON =
   "대화 보기는 카카오톡·데스크톱 메신저·모바일 내보내기 아티팩트 노드에서 사용할 수 있습니다";
 export const HISTOGRAM_REASON =
@@ -58,6 +59,7 @@ export function viewDisabledReason(view: ExplorerView, scope: ViewScope): string
       return undefined;
     case "thumbnails":
       if (id === "files") return undefined;
+      if (id === "artifacts" && scope.types?.includes(CACHED_PICTURE_TYPE)) return undefined;
       return id === "artifacts" && kind && THUMBNAIL_KINDS.includes(kind) ? undefined : THUMBNAIL_REASON;
     case "chat":
       return id === "artifacts" && kind && CHAT_KINDS.includes(kind) ? undefined : CHAT_REASON;
@@ -82,6 +84,6 @@ export function viewAvailability(scope: ViewScope): Record<ExplorerView, string 
 
 /** The view actually shown: the requested one when the node supports it, else the column view. */
 export function effectiveView(requested: ExplorerView | undefined, scope: ViewScope): ExplorerView {
-  const view = requested ?? defaultExplorerView(scope.id, scope.kind);
+  const view = requested ?? defaultExplorerView(scope.id, scope.kind, scope.types);
   return viewDisabledReason(view, scope) ? "columns" : view;
 }

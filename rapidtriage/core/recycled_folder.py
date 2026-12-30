@@ -59,13 +59,12 @@ def recycled_folder(index: Path) -> RecycledFolder:
     return RecycledFolder(_recovered(index, name, swept=swept is not None), True, 0)
 
 
-def content_state(index: Path, file: Path) -> str:
+def content_state(file: Path) -> str:
     """What is known of the content of ``file``: a word of the deletion log (``CONTENT_*``), ``incomplete-copy``, or ``""``."""
-    volume = _volume_of(index)
-    content = deleted_content(file)
-    if file.is_relative_to(volume) and normalize_relative_key(file.relative_to(volume).as_posix()) in _incomplete(volume, _logs_written(volume)):
+    volume = next((folder for folder in file.parents if is_extraction_root(folder)), None)
+    if volume and normalize_relative_key(file.relative_to(volume).as_posix()) in _incomplete(volume, _logs_written(volume)):
         return INCOMPLETE_COPY
-    return content
+    return deleted_content(file)
 
 
 @lru_cache(maxsize=4)

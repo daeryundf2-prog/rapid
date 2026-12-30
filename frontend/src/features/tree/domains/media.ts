@@ -59,6 +59,12 @@ export const MEDIA_DOMAIN: DomainDef = {
       label: `이미지 ${CARVED_LABEL}`,
       target: carved([...CARVED_KINDS.images]),
     },
+    {
+      id: "media-images-cached",
+      label: "Windows 썸네일 캐시 그림",
+      target: a("windows-system", ["thumbcache-entry"]),
+      crossRef: true,
+    },
     { id: "media-video-carved", label: `동영상 ${CARVED_LABEL}`, target: carved([...CARVED_KINDS.video]) },
     { id: "media-audio-carved", label: `오디오 ${CARVED_LABEL}`, target: carved([...CARVED_KINDS.audio]) },
     { id: "media-ocr", label: "OCR 텍스트", target: run("ocr-batch") },

@@ -46,7 +46,7 @@ export interface ViewerBodyProps {
   terms: string[];
   onComputeHash: () => void;
   onOpenHex: (offset: number, length?: number) => void;
-  onOpenPath: (path: string) => void;
+  onOpenPath: (path: string, content?: string) => void;
   onCopy: (text: string, sentence: string) => void;
   onOpenOriginal: () => void;
   onShowHex: () => void;
