@@ -8,13 +8,19 @@ row and stops when it passes, and the response then reports
 from __future__ import annotations
 
 import os
+import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+
+from .client_waiting import raise_if_client_gone
 
 SCAN_BUDGET_ENV = "RAPIDTRIAGE_SEARCH_SCAN_BUDGET_SECONDS"
 DEFAULT_SCAN_BUDGET_SECONDS = 20.0
 FINALIZE_RESERVE_FRACTION = 0.1
 FINALIZE_RESERVE_MAX_SECONDS = 2.0
+WAITING_CHECK_SECONDS = 0.25
 
 
 def resolve_scan_budget_seconds(value: float | None = None) -> float:
@@ -56,6 +62,7 @@ class SourceScan:
 
     def tick(self) -> bool:
         """Count one scanned row; False once the slice deadline has passed."""
+        raise_if_client_gone()
         if self.deadline is not None and time.monotonic() >= self.deadline:
             self.stopped = "budget"
             return False
@@ -111,6 +118,23 @@ class SearchBudget:
         scan = SourceScan(source, deadline)
         self.sources[source] = scan
         return scan
+
+    @contextmanager
+    def preparing(self, lock: threading.Lock) -> Iterator[None]:
+        """Hold ``lock`` for work that every search of the index needs once.
+
+        WHY: evidence: its time is not the time of the scan, which would leave rows unsearched in the first search only."""
+        began = time.monotonic()
+        while not lock.acquire(timeout=WAITING_CHECK_SECONDS):
+            raise_if_client_gone()
+        try:
+            yield
+        finally:
+            lock.release()
+            spent = time.monotonic() - began
+            for limited in (self, *self.sources.values()):
+                if limited.deadline is not None:
+                    limited.deadline += spent
 
     def skip_source(self, source: str, reason: str) -> None:
         scan = SourceScan(source, None)

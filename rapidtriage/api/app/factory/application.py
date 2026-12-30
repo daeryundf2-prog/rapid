@@ -19,6 +19,7 @@ from ..analyses import ANALYSIS_RUNNER, TERMINAL_HOOKS, AnalysisOwner
 from ..body_limit import HASH_SET_UPLOAD_MAX_BYTES, RequestBodyLimit, max_body_bytes
 from ..case_access import case_access_dependency
 from ..case_workspace import CaseWorkspace
+from ..client_watch import install_client_gone
 from ..download_log import DownloadLog
 from ..evidence_response import DEFAULT_RESPONSE, install_evidence_errors
 from ..helpers import (
@@ -182,6 +183,7 @@ def create_app(
 
     _install_validation_errors(api)
     install_evidence_errors(api)
+    install_client_gone(api)
     auth = _resolve_auth(auth_token, require_auth, tokens_file)
     case_access_path = os.environ.get(CASE_ACCESS_ENV)
     if case_access_path and auth.user_tokens is None:
