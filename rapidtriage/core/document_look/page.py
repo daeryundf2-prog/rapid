@@ -49,7 +49,7 @@ def open_document_page(path: Path) -> Page:
         raise KeyError("no page")
     titles = [frame for frame in slide.iterfind("./{*}frame") if any(key.endswith("}class") and value == "title" for key, value in frame.attrib.items())]
     title = [line for frame in titles for line in _lines(frame)]
-    return Page("\n".join(_lines(slide, without=titles)), " ".join(filter(None, title)))
+    return Page("\n".join(_lines(slide, without=set(titles))), " ".join(filter(None, title)))
 
 
 def _lines(root: ET.Element, *, texts: Collection[str] = (), without: Collection[ET.Element] = (), hidden: list[ET.Element] | None = None) -> list[str]:

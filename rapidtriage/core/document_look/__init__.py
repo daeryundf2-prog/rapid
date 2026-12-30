@@ -126,6 +126,8 @@ def _drawn(path: Path, named: str, kind: str, rows: int, columns: int) -> dict[s
         title = reason = note = ""
         if not withheld and kind in ("docx", "odp", "odt"):
             text, title, note = docx_page(path) if kind == "docx" else open_document_page(path)
+            # WHY: evidence: here the parts of a word stand together, in the text above they can be apart.
+            withheld = _holds_secret(path, f"{title}\n{text}")
     if withheld:
         # WHY: evidence: the picture that the file has of itself would show the secret too.
         return {"reason": WITHHELD}
@@ -169,9 +171,9 @@ def _sheet(path: Path, sheet: Sheet) -> dict[str, object]:
 
 def _divider(text: str) -> str:
     """WHY: format: the text does not say what parts its columns. It is what parts the first row, and then most rows into as many;
-    a comma also stands inside amounts, so the others go before it."""
+    of two that do, a semicolon goes before a comma only where every comma stands inside a number."""
     best, kept = ",", (False, 0)
-    for mark in "\t;|,":
+    for mark in "\t|,;" if re.search(r"(?<!\d),|,(?!\d)", text[:8_192]) else "\t|;,":
         sample = [len(cells) for cells in islice(csv.reader(io.StringIO(text[:8_192], newline=None), delimiter=mark), 20) if cells]
         width = sample[0] if sample else 0
         score = (width > 1, sum(found == width for found in sample) if width > 1 else sum(found > 1 for found in sample))

@@ -349,7 +349,7 @@ export function ThumbnailView() {
   const togglePanel = (mode: MediaPanelMode) => {
     const next = panel === mode ? null : mode;
     setPanel(next);
-    // The button of a closed panel is off on a document, and would drop the focus with it.
+    // WHY: evidence: the button of a closed panel is off on a document, and would drop the focus with it.
     if (!next && activeRow && !activePicture) focusTile(activeIndex);
     announce(
       next ? `${MEDIA_PANEL_LABELS[mode]} 패널을 엽니다` : `${MEDIA_PANEL_LABELS[mode]} 패널을 닫았습니다`,

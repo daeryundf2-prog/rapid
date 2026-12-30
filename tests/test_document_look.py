@@ -203,6 +203,8 @@ def test_an_old_workbook_written_column_by_column_has_all_its_columns(tmp_path: 
         ("날짜;값\n2025;1,5\n", [["날짜", "값", ""], ["2025", "1,5", ""]]),
         ("김\t1,000\t2,000\n박\t3,000\t4,000\n", [["김", "1,000", "2,000"], ["박", "3,000", "4,000"]]),
         ("시각,브라우저\n1,Win; x64; A\n2,Win; x64; B\n", [["시각", "브라우저", ""], ["1", "Win; x64; A", ""]]),
+        ("2025-03-01,10.0.0.1,Win; x64; A\n2025-03-02,10.0.0.2,Win; x64; B\n", [["2025-03-01", "10.0.0.1", "Win; x64; A"], ["2025-03-02", "10.0.0.2", "Win; x64; B"]]),
+        ("김;1,000;2,000\n박;3,000;4,000\n", [["김", "1,000", "2,000"], ["박", "3,000", "4,000"]]),
         ("sep=|\n이름|금액, 원\n김|1,000\n", [["이름", "금액, 원", ""], ["김", "1,000", ""]]),
         ('1,"a",2\n3,"b",4\n' + '"' * 4_000 + "x\n", [["1", "a", "2"], ["3", "b", "4"]]),
     ],
@@ -300,6 +302,9 @@ def _open_document(path: Path, body: str) -> dict:
 def test_open_documents_are_drawn_by_paragraph_and_by_slide(tmp_path: Path) -> None:
     text = '<o:text><t:tracked-changes><t:p>지운 문장</t:p></t:tracked-changes><t:h>제목</t:h><t:p>앞<t:s/>말 <t:span>굵게</t:span> 뒤</t:p></o:text>'
     assert _open_document(tmp_path / "a.odt", text)["lines"] == ["제목", "앞 말 굵게 뒤"]
+
+    parted = "<o:text><t:p>-----BEGIN RSA PRI<t:span>VATE KEY-----</t:span> MIIE</t:p></o:text>"
+    assert "비밀값" in _open_document(tmp_path / "b.odt", parted)["reason"]
 
     frame = '<d:frame p:class="{}"><d:text-box><t:p>{}</t:p></d:text-box></d:frame>'
     slides = "".join(f'<d:page>{frame.format("title", name)}{frame.format("subtitle", "본문 " + name)}</d:page>' for name in ("첫째", "둘째"))

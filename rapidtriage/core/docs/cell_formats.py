@@ -101,9 +101,12 @@ def read_cell_formats(archive: zipfile.ZipFile, members: AbstractSet[str]) -> Ce
         styles = safe_xml_fromstring(archive.read(_STYLES))
         own = {row.get("numFmtId"): row.get("formatCode") or "" for row in styles.iterfind(".//{*}numFmts/{*}numFmt")}
         formats = {}
+        read: dict[str, _Format | None] = {}
         for place, row in enumerate(styles.iterfind("./{*}cellXfs/{*}xf")):
             number = row.get("numFmtId") or "0"
-            known = _format_of(own[number] if number in own else _BUILT_IN.get(int(number), "") if number.isdigit() else "")
+            if number not in read:
+                read[number] = _format_of(own[number] if number in own else _BUILT_IN.get(int(number), "") if number.isdigit() else "")
+            known = read[number]
             if known is not None:
                 formats[str(place)] = known
         since_1904 = False
