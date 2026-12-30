@@ -84,9 +84,15 @@ export function CaseWizard({
           이전
         </button>
       ) : null}
-      <button type="button" className="button roomy" onClick={leave}>
-        {leaving ? (busy ? "닫기" : "버리고 닫기") : "취소"}
-      </button>
+      {leaving ? (
+        <button type="button" className="button roomy" onClick={onClose}>
+          {busy ? "닫기" : "버리고 닫기"}
+        </button>
+      ) : (
+        <button type="button" className="button roomy" onClick={leave}>
+          취소
+        </button>
+      )}
       {step < 2 ? (
         <ReasonButton
           className="button primary roomy"

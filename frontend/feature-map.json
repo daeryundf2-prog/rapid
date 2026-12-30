@@ -434,6 +434,18 @@
       "api": [],
       "context": "features/case/CaseWizard.tsx#CaseWizard"
     },
+    "CaseWizard.button.취소": {
+      "label": "취소",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "취소"
+      },
+      "route": "/v2/",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseWizard.tsx#CaseWizard"
+    },
     "CaseWizard.dialog.케이스 만들기": {
       "label": "케이스 만들기",
       "kind": "dialog",
@@ -4038,11 +4050,11 @@
       "api": [],
       "context": "features/case/RemoveCaseDialog.tsx#RemoveCaseDialog"
     },
-    "case-wizard.button.leave": {
-      "label": "leave",
+    "case-wizard.button.on-close": {
+      "label": "onClose",
       "kind": "action",
       "selector": {
-        "testId": "case-wizard.button.leave"
+        "testId": "case-wizard.button.on-close"
       },
       "route": "/v2/",
       "shortcut": null,
