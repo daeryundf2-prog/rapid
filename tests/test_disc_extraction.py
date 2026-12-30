@@ -265,8 +265,8 @@ class SessionTests(DiscCase):
             with self.subTest(size=size):
                 disc = BridgeDisc()
                 disc.extra = {"large.bin": size - len(self.KEEP)}
-                disc.session({"large.bin": self.KEEP, "empty.txt": b""})
-                disc.session({"large.bin": self.KEEP, "empty.txt": b"", "last.txt": self.LAST})
+                disc.session({"empty.txt": b"", "large.bin": self.KEEP})
+                disc.session({"empty.txt": b"", "large.bin": self.KEEP, "last.txt": self.LAST})
                 source = self.base / "large.raw"
                 source.write_bytes(disc.image())
                 with e01_native.open_image_media(source) as (handle, _kind):
@@ -292,6 +292,16 @@ class SessionTests(DiscCase):
                     if joliet:
                         self.assertEqual(found, "")
                     self.assertEqual(live, before if found else now)
+
+    def test_a_second_name_that_cannot_be_told_from_its_short_one_is_not_shown_as_empty(self) -> None:
+        for second in ("가abcd.txt", "naïve résumé.txt", "x+y.txt"):
+            with self.subTest(second):
+                disc = BridgeDisc(joliet=False)
+                disc.session({"p3.txt": self.KEEP, second: self.KEEP})
+                disc.session({"p3.txt": self.KEEP, second: self.KEEP, "last.txt": self.LAST})
+                found = self.end_of(disc.image())
+                self.assertEqual({path: data for path, data in self.files().items() if path != "last.txt"}, {"p3.txt": self.KEEP, second: self.KEEP})
+                self.assertEqual("last.txt" in self.files(), not found)
 
     def test_a_damaged_first_anchor_does_not_hide_a_session(self) -> None:
         for name, kind in self.KINDS.items():

@@ -28,6 +28,7 @@ from .disc_volume import (
     DiscNode,
     DiscVolume,
     Extent,
+    Place,
     Session,
 )
 from .fat_volume import (
@@ -107,12 +108,17 @@ def _is_short_for(short: str, path: str) -> bool:
 
     WHY: File format: such a name keeps the first letters, in capitals, and the extension; ``_`` or a byte that is
     no letter of ASCII stands for what it cannot have, and digits at its end keep it apart from others."""
-    cut, name = PurePosixPath(short), PurePosixPath(path.upper())
-    return bool(cut.suffix) == bool(name.suffix) and all(
-        there == letter or not (there.isascii() and there.isalnum())
-        for given, whole, length in ((cut.name, name.name, 5), (cut.suffix, name.suffix, 4))
-        for there, letter in zip(given.upper()[:length], whole)
-    )
+    cut = PurePosixPath(short)
+
+    def fits(name: PurePosixPath) -> bool:
+        return bool(cut.suffix) == bool(name.suffix) and all(
+            there == letter or not (there.isascii() and there.isalnum())
+            for given, whole, length in ((cut.name, name.name, 5), (cut.suffix, name.suffix, 4))
+            for there, letter in zip(given.upper()[:length], whole)
+        )
+
+    bytewise = "".join(char if char.isascii() else "_" * len(char.encode("utf-8", "replace")) for char in path.upper())
+    return fits(PurePosixPath(path.upper())) or fits(PurePosixPath(bytewise))
 
 
 class UdfVolume(DiscVolume):
@@ -129,7 +135,7 @@ class UdfVolume(DiscVolume):
         self._content_of: dict[int, DiscNode] = {}
         """The file that has the content of the one with this file entry, which states none itself."""
         self.fill_is_certain = True
-        """False when more files would get a content than the ISO 9660 folders list with it: one of them is empty by now, and which is not known."""
+        """False when the ISO 9660 folders list another number of files with a content than would have it: one of them can be empty by now."""
         self.volume_name = ""
         self.revision = 0
         self.serial = 0
@@ -428,29 +434,34 @@ class UdfVolume(DiscVolume):
 
         WHY: File format: mkisofs records the files of earlier sessions as empty, or at a place outside the partition, in its UDF folders.
         Those of the ``earlier`` sessions, the last one first, state the whole size, and the path where the ISO 9660 name is a shortened one."""
-        # WHY: File format: a file whose size is a multiple of 4 GiB has the size 0 in an ISO 9660 folder, as an empty one, but begins somewhere.
-        places = {path: (node.first_cluster, node.size) for path, node in listed.items()}
-        by_place: dict[object, DiscNode | None] = {places[path]: node if node.size else None for path, node in listed.items()}
-        by_path: dict[str, DiscNode] = {}
-        names: dict[object, list[str]] = {}
-        for path, place in places.items():
-            names.setdefault(place, []).append(path)
+        lacking = {path: node.first_cluster for path, node in self._tree() if not node.size or node.content_error}
+        former: dict[str, DiscNode] = {}
+        by_place: dict[Place | bytes | None, DiscNode] = {}
         for volume in earlier:
             for path, node in volume._tree():
-                found = self._place_of(node)
-                if found in by_place:
-                    by_place[found] = node
-                    if any(_is_short_for(name, path) for name in names[found]):
-                        by_path.setdefault(path, node)
-        for path, place in places.items():
-            by_path.pop(path, None)
-            if (content := by_place[place]) is not None:
-                by_path[path] = content
-        filled = {path: node.first_cluster for path, node in self._tree() if (not node.size or node.content_error) and path in by_path}
-        self._content_of = {entry: by_path[path] for path, entry in filled.items()}
-        given = Counter(self._place_of(by_path[path]) for path in filled)
-        there = Counter(places.values())
-        self.fill_is_certain = all(count <= there[place] for place, count in given.items())
+                former.setdefault(path, node)
+                by_place.setdefault(self._place_of(node), node)
+        content: dict[str, DiscNode] = {}
+        names: dict[Place, list[str]] = {}
+        certain = True
+        for path, node in listed.items():
+            place = node.first_cluster, node.size
+            if node.size:
+                content[path] = by_place.get(place, node)
+                names.setdefault(place, []).append(path)
+            elif place in by_place:
+                # WHY: File format: a size that is a multiple of 4 GiB is 0 in an ISO 9660 folder, and an empty file begins where the next one does.
+                before = former.get(path)
+                certain = certain and before is not None
+                if before is not None and self._place_of(before) == place:
+                    content[path] = before
+        for path, node in former.items():
+            found = self._place_of(node)
+            if path not in listed and isinstance(found, tuple) and any(_is_short_for(name, path) for name in names.get(found, ())):
+                content[path] = node
+        self._content_of = {entry: content[path] for path, entry in lacking.items() if path in content}
+        given = Counter(self._place_of(node) for _path, node in self._tree())
+        self.fill_is_certain = certain and (not self._content_of or all(given[place] == len(paths) for place, paths in names.items()))
 
     def _identifiers(self, directory: DiscNode) -> Iterator[tuple[str, int, bytes, int] | FatEntryError]:
         """``(name, characteristics, ICB, position on the disc)`` of a directory's entries (ECMA-167 4/14.4)."""

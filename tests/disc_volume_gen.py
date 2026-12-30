@@ -274,10 +274,14 @@ class BridgeDisc:
     def _iso(self, start: int, files: dict[str, bytes], written: dt.datetime) -> None:
         writer, own = IsoDisc(""), len(self.blocks)
         records = [writer._record(name, own, BLOCK, 2) for name in (b"\0", b"\x01")]
+        # WHY: format: an empty file states the block of the next content, as those of mkisofs do.
+        following = [self.stored.get(data, 0) for data in files.values()]
+        for number in range(len(following) - 2, -1, -1):
+            following[number] = following[number] or following[number + 1]
         for number, (name, data) in enumerate(files.items()):
-            letters, _dot, suffix = "".join(char if char.isascii() and char.isalnum() or char == "." else "_" for char in name.upper()).partition(".")
+            letters, _dot, suffix = "".join(char if char.isascii() and char.isalnum() or char == "." else "_" * len(char.encode()) for char in name.upper()).partition(".")
             field = f"{name};1".encode("utf-16-be") if self.joliet else f"{letters[:5]}{number:03d}.{suffix[:3]};1".encode()
-            records.append(writer._record(field, self.stored.get(data, 0), len(data) + self.extra.get(name, 0) & 0xFFFF_FFFF, 0))
+            records.append(writer._record(field, following[number], len(data) + self.extra.get(name, 0) & 0xFFFF_FFFF, 0))
         self._put(writer._sectors(records))
         size = len(self.blocks) + 1 - start
         for number, (kind, escape) in enumerate(((1, b""), (2, b"%/E" if self.joliet else b"")), start=start + 16):
