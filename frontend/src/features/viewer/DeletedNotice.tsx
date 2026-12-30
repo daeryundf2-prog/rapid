@@ -32,16 +32,25 @@ export function deletedFacts(row: GridRow | null, target: ViewerTarget | null): 
   };
 }
 
+function Caution({ text }: { text: string }) {
+  return (
+    <div className="meta-banner deleted-notice" data-tone="warning" role="note" data-testid="viewer-caution">
+      {text}
+    </div>
+  );
+}
+
 /** WHY: shown above the tabs in every mode: the bytes below can be a deleted file's, or another file's by now. */
 export function DeletedNotice({ row, target }: { row: GridRow | null; target: ViewerTarget | null }) {
   const facts = deletedFacts(row, target);
-  if (!facts) return null;
+  if (!facts) return target?.caution ? <Caution text={target.caution} /> : null;
   return (
     <div className="meta-banner deleted-notice" data-tone="danger" role="note" data-testid="viewer-deleted">
       <strong>삭제됨</strong>
       {facts.limits.map((limit) => (
         <span key={limit}> {limit.replace(/^삭제된 파일입니다\. /, "")}</span>
       ))}
+      {target?.caution ? <span> {target.caution}</span> : null}
       {facts.originalPath ? (
         <p className="viewer-break">
           삭제 전 경로: <span className="mono">{facts.originalPath}</span>

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- A Recycle Bin record opens the deleted file with one press, and lists the files of a deleted folder. When the content is gone or does not
+  belong to the record, it says why instead.
+
 ### Changed
 
 - 항목 names what a row is about: the term of a search, the original name of a file in the Recycle Bin, and the number, format and

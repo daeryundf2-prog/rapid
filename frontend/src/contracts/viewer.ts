@@ -34,6 +34,8 @@ export interface ViewerTarget {
    * content) and shows a directory info state instead.
    */
   isDirectory?: boolean;
+  /** WHY: evidence: what is not certain about these bytes, said where the file was opened from. */
+  caution?: string;
   /** Byte offset / record locator to highlight (hex view, sqlite row). */
   highlight?: {
     offset?: number;

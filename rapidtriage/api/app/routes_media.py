@@ -27,6 +27,11 @@ from ...core.jobs import RunJobStore
 from ...core.local_paths import path_within
 from ...core.moved_run import evidence_locator
 from ...core.pst.errors import PstError
+from ...core.recycled_folder import (
+    RecycledFolderUnclear,
+    content_state,
+    recycled_folder,
+)
 from ...core.sqlite_wal import SqliteWalPreviewError, build_sqlite_wal_preview
 from .analyses import AnalysisRowRef, analysis_row_ref
 from .archive_entries import (
@@ -36,6 +41,7 @@ from .archive_entries import (
     resolve_mailbox_item,
 )
 from .case_workspace import run_output_write_problem
+from .client_watch import watch_client
 from .constants import (
     HEX_RANGE_EXPORT_MAX_BYTES,
     IMAGE_GALLERY_DEFAULT_LIMIT,
@@ -54,8 +60,10 @@ from .email.attachment_file import (
 )
 from .evidence_response import EvidencePath
 from .helpers import (
+    allowed_source_roots,
     get_job,
     is_image_preview_candidate,
+    is_relative_to,
     is_sqlite_candidate,
     is_video_preview_candidate,
     resolve_allowed_source_file,
@@ -333,6 +341,41 @@ def _register_content_routes(router: APIRouter, store: RunJobStore) -> None:
             raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
 
+def _register_recycle_routes(router: APIRouter, store: RunJobStore) -> None:
+    """The files of a recycled folder."""
+
+    @router.get("/api/runs/{run_id}/source-recycled-folder", dependencies=[Depends(watch_client)])
+    def source_recycled_folder(
+        run_id: str,
+        path: Annotated[EvidencePath, Query(min_length=1)],
+        offset: int = Query(0, ge=0),
+        limit: int = Query(100, ge=1, le=500),
+    ) -> dict[str, object]:
+        """A page of the files that were in the folder the ``$I`` record ``path`` is of, by their path below it."""
+        index = resolve_allowed_source_file(store, run_id, path)
+        try:
+            found = recycled_folder(index)
+        except RecycledFolderUnclear as exc:
+            raise HTTPException(status_code=409, detail="이름이 같은 삭제 폴더가 여럿이라 어느 폴더의 파일인지 정할 수 없습니다") from exc
+        job = get_job(store, run_id)
+        roots = allowed_source_roots(job.summary or {}, job=job)
+        # WHY: evidence: the deletion log is of the whole volume, and a run can be of one folder of it.
+        files = [(name, file) for name, file in found.files if any(is_relative_to(file, root) for root in roots)]
+        return {
+            "files": [{"name": name, "path": str(file), "size": _size_of(file), "content": content_state(index, file)} for name, file in files[offset : offset + limit]],
+            "total": len(files),
+            "recovered": found.recovered,
+            "skipped": found.skipped,
+        }
+
+
+def _size_of(path: Path) -> int | None:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return None
+
+
 def _register_sqlite_routes(router: APIRouter, store: RunJobStore) -> None:
     """SQLite tables and write-ahead-log rows."""
 
@@ -604,6 +647,7 @@ def build_media_router(
 ) -> APIRouter:
     router = APIRouter()
     _register_content_routes(router, store)
+    _register_recycle_routes(router, store)
     _register_sqlite_routes(router, store)
     _register_media_routes(router, store)
     _register_ocr_routes(router, store)
