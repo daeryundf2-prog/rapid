@@ -27,6 +27,7 @@
 
 ### Fixed
 
+- 열 보기 works on 사진 again; the button did nothing there.
 - The picture beside a deleted one shows what is not certain about its own content, and about the folder both came from. Moving on dropped
   every such note.
 - A folder is taken for a connected image only when it is on a connected volume, no longer for a folder in its path named

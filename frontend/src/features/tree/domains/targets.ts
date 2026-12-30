@@ -14,7 +14,7 @@ export interface DomainTarget {
   kind?: string;
   /** Server `artifact_type=` filter (route `types=`). */
   types?: string[];
-  /** The view the node opens in (route `view=`), when it is not the usual one of its kind. */
+  /** WHY: evidence: the view the node opens in (route `view=`), when it is not the usual one of its kind. */
   view?: ExplorerView;
   /** File extensions (route `ext=`, applied to loaded rows). */
   ext?: string[];

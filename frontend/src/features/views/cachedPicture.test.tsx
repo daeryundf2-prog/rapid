@@ -59,7 +59,7 @@ describe("entries of a thumbnail cache", () => {
     const pictures = { id: "artifacts", kind: "windows-system", types: ["thumbcache-entry"] } as const;
     expect(viewDisabledReason("thumbnails", pictures)).toBeUndefined();
     expect(viewDisabledReason("thumbnails", { ...pictures, types: ["wer-report"] })).toBeTruthy();
-    // WHY: a type filter must not change the view that is on screen, so only the node of the tree asks for pictures.
+    // WHY: evidence: a type filter must not change the view on screen, so only the node of the tree asks for pictures.
     expect(effectiveView(undefined, pictures)).toBe("columns");
   });
 });

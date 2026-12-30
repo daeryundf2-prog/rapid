@@ -27,6 +27,7 @@ import { THUMB_SIZES, useViewPrefs } from "../review/viewPrefs";
 import { effectiveView, viewAvailability, viewDisabledReason } from "./availability";
 import { ChatView } from "./ChatView";
 import { groupConversations, highlightParts, highlightTerms, isMessageRow } from "./chat";
+import { switchView } from "./commands";
 import { HistogramView } from "./HistogramView";
 import { barsFromRows, barsFromTree, rangeOf, rebucket, type TimelineHistogramPayload } from "./histogram";
 import { ThumbnailView } from "./ThumbnailView";
@@ -99,6 +100,14 @@ describe("view availability matrix", () => {
     expect(matrix("outputs")).toBe("1000");
     expect(matrix("intake")).toBe("1000");
     expect(matrix(null)).toBe("1000");
+  });
+
+  it("the photo node, which opens as pictures, can be shown as a list and back", () => {
+    useAppStore.getState().navigate({ runId: "r", collection: "artifacts", kind: "media-image" });
+    switchView("columns");
+    expect(useAppStore.getState().route.view).toBe("columns");
+    switchView("thumbnails");
+    expect(useAppStore.getState().route.view).toBeUndefined();
   });
 
   it("explains why a view is unavailable and falls back to the column view", () => {

@@ -32,7 +32,7 @@ import {
 } from "./adapter";
 import { CachedPictureNote } from "./CachedPictureNote";
 import { NO_TARGET_REASON, ROWS_FOR_SOURCE_COMMAND, VIEWER_COMMAND_IDS, writeClipboard } from "./commands";
-import { DeletedNotice } from "./DeletedNotice";
+import { DeletedNotice, deletedFacts } from "./DeletedNotice";
 import { DetailContext, ListPlace } from "./DetailContext";
 import { useFullRecordStatus } from "./fullRecord";
 import { targetKey } from "./history";
@@ -393,7 +393,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
               const { folderCaution } = target ?? {};
               // WHY: evidence: what is not certain about an archive holds for its members; a picture beside this one has its own doubt.
               const caution = file.includes("::")
-                ? target?.caution
+                ? [...(deletedFacts(row, target)?.limits ?? []), target?.caution].filter(Boolean).join(" ")
                 : [folderCaution, contentNote(content)].filter(Boolean).join(" ");
               openPath(file, { preferredMode: "image", caution, folderCaution });
             }}
