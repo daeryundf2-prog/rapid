@@ -39,6 +39,36 @@ export const VIDEO_EXTENSIONS: ReadonlySet<string> = new Set([
   "ts",
 ]);
 
+/** WHY: format: the names of files that are drawn as documents; `DOCUMENT_LOOK_EXTENSIONS` in `rapidtriage/core/document_look`. */
+export const DOCUMENT_EXTENSIONS: ReadonlySet<string> = new Set([
+  "cell",
+  "csv",
+  "doc",
+  "docm",
+  "docx",
+  "dot",
+  "dotx",
+  "hwp",
+  "hwpx",
+  "hwt",
+  "odp",
+  "ods",
+  "odt",
+  "pdf",
+  "pps",
+  "ppsx",
+  "ppt",
+  "pptm",
+  "pptx",
+  "rtf",
+  "show",
+  "tsv",
+  "xls",
+  "xlsm",
+  "xlsx",
+  "xlt",
+]);
+
 export function rowExtension(row: GridRow): string {
   const field = row.fields.extension;
   if (typeof field === "string" && field) return field.replace(/^\.+/, "").toLowerCase();
@@ -64,9 +94,17 @@ export function isVideoRow(row: GridRow): boolean {
   return VIDEO_EXTENSIONS.has(rowExtension(row));
 }
 
-/** WHY: evidence: rows the 썸네일 격자 draws: pictures, films and entries of a thumbnail cache, so one pass covers them. */
+/** WHY: evidence: a file that is drawn as a document; a member of an archive or a mailbox has no file of its own. */
+export function isDocumentRow(row: GridRow): boolean {
+  const { collection } = row.ref;
+  if (collection !== "files" && collection !== "docs" && collection !== "search") return false;
+  if (!row.sourcePath || row.sourcePath.includes("::") || row.fields.isDirectory === true) return false;
+  return DOCUMENT_EXTENSIONS.has(rowExtension(row));
+}
+
+/** WHY: evidence: rows the 썸네일 격자 draws: pictures, films, documents and entries of a thumbnail cache, so one pass covers them. */
 export function isTileRow(row: GridRow): boolean {
-  return isImageRow(row) || isVideoRow(row) || cachedPicture(row) !== null;
+  return isImageRow(row) || isVideoRow(row) || cachedPicture(row) !== null || isDocumentRow(row);
 }
 
 export function rowSize(row: GridRow): number | null {

@@ -54,6 +54,36 @@ function consoleSourceStamp(): Plugin {
   };
 }
 
+/** WHY: format: what a PDF needs beside itself (CJK character maps, the 14 standard fonts, the decoders of scanned pages), served by the console itself. */
+const PDF_ASSETS: Readonly<Record<string, RegExp>> = {
+  build: /^pdf\.worker\.min\.mjs$/,
+  cmaps: /\.bcmap$|^LICENSE$/,
+  // WHY: provenance: the Liberation fonts beside these are under the GPL; Windows has its own Arial for the same text.
+  standard_fonts: /\.pfb$|^LICENSE_FOXIT$/,
+  wasm: /^(?:jbig2|openjpeg)_nowasm_fallback\.js$|^LICENSE_.*(?:JBIG2|OPENJPEG)$/,
+};
+
+function pdfAssets(): Plugin {
+  const root = join(here, "node_modules", "pdfjs-dist");
+  return {
+    name: "rapidtriage-pdf-assets",
+    apply: "build",
+    generateBundle() {
+      for (const [folder, wanted] of Object.entries(PDF_ASSETS)) {
+        for (const name of readdirSync(join(root, folder)).sort()) {
+          if (!wanted.test(name)) continue;
+          this.emitFile({
+            type: "asset",
+            // WHY: provenance: a folder named build is left out of the repository.
+            fileName: `pdfjs/${folder === "build" ? "worker" : folder}/${name}`,
+            source: readFileSync(join(root, folder, name)),
+          });
+        }
+      }
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
     {
@@ -71,6 +101,7 @@ export default defineConfig({
     },
     react(),
     consoleSourceStamp(),
+    pdfAssets(),
   ],
   base: "/v2/",
   build: {

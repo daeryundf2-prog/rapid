@@ -16,7 +16,7 @@ export const THUMB_CONCURRENCY = 6;
 /** Requested thumbnail edge in px at the default tile size. */
 export const THUMB_SIZE = THUMB_SIZES[DEFAULT_THUMB_SIZE].request;
 
-const thumbSlots = createLimiter(THUMB_CONCURRENCY);
+export const thumbSlots = createLimiter(THUMB_CONCURRENCY);
 
 /**
  * Parallel poster frames: each one decodes a full video frame on the server (8K: hundreds of

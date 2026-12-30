@@ -320,6 +320,12 @@
     "/api/runs/{run_id}/source-archive-entries": {
       "get": "source_archive_entries_api_runs__run_id__source_archive_entries_get"
     },
+    "/api/runs/{run_id}/source-document-look": {
+      "get": "source_document_look_api_runs__run_id__source_document_look_get"
+    },
+    "/api/runs/{run_id}/source-document-picture": {
+      "get": "source_document_picture_api_runs__run_id__source_document_picture_get"
+    },
     "/api/runs/{run_id}/source-email-attachment": {
       "get": "source_email_attachment_api_runs__run_id__source_email_attachment_get"
     },

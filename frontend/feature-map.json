@@ -11484,8 +11484,19 @@
       "api": [],
       "context": "features/views/ThumbnailView.tsx#ThumbnailView"
     },
+    "thumbnail-view.combobox.wanted": {
+      "label": "wanted",
+      "kind": "action",
+      "selector": {
+        "testId": "thumbnail-view.combobox.wanted"
+      },
+      "route": "/v2/#/case/{runId}/explore/files?view=thumbnails",
+      "shortcut": null,
+      "api": [],
+      "context": "features/views/ThumbnailView.tsx#ThumbnailView"
+    },
     "thumbnail-view.grid.thumb-scroll": {
-      "label": "썸네일 격자, 이미지 {pictures}개",
+      "label": "썸네일 격자, 이미지 {pictures}개{value}",
       "kind": "panel",
       "selector": {
         "testId": "thumbnail-view.grid.thumb-scroll"

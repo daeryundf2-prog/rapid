@@ -129,7 +129,6 @@ export const SHELLBAG_CORE: FieldDef[] = [
 
 // 썸네일·아이콘 캐시 항목 (thumbcache). 원본 파일 경로가 캐시에 없다는 사실을 먼저 말한다.
 export const THUMBCACHE_CORE: FieldDef[] = [
-  { key: ["thumbnail_preview"], label: "미리보기" },
   { key: ["identifier_string"], label: "식별 문자열", format: "mono" },
   { key: ["entry_hash"], label: "항목 해시", format: "mono" },
   { key: ["thumbnail_cache_id"], label: "캐시 ID", format: "mono" },

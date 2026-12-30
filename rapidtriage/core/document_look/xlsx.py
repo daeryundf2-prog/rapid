@@ -1,0 +1,202 @@
+"""The first sheet of an Excel workbook, read as a stream: a workbook with a million rows costs what its first rows cost."""
+
+from __future__ import annotations
+
+import posixpath
+import time
+import zipfile
+from collections.abc import Mapping
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+from .. import collection_index
+from ..client_waiting import raise_if_client_gone
+from ..docs.cell_formats import read_cell_formats
+from ..docs.formats import TextExtractionTooLarge
+from ..safe_xml import UnsafeXmlError, safe_xml_fromstring
+from .sheet import Grid, Sheet, column_place, general
+
+_CHUNK = 65_536
+MAX_READ_BYTES = 64 * 1024 * 1024
+MAX_INDEX_BYTES = 4 * 1024 * 1024
+MAX_SECONDS = 5.0
+_WORKBOOK, _RELATIONS, _STRINGS = "xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl/sharedStrings.xml"
+
+
+class _Enough(Exception):
+    """What is drawn has been read."""
+
+
+class _Target:
+    """Expat target of a part that is read only as far as it is needed."""
+
+    def doctype(self, _name: str, _pubid: str | None, _system: str | None) -> None:
+        raise UnsafeXmlError("XML DTD/entity declarations are disabled")
+
+    def start(self, tag: str, attributes: Mapping[str, str]) -> None:
+        raise NotImplementedError
+
+    def end(self, tag: str) -> None:
+        raise NotImplementedError
+
+    def data(self, text: str) -> None:
+        raise NotImplementedError
+
+    def close(self) -> None:
+        return None
+
+
+class _Rows(_Target):
+    def __init__(self, sheet: Sheet, *, rows: int, columns: int) -> None:
+        self.sheet = sheet
+        self._size = {"rows": rows, "columns": columns}
+        self._hidden: set[int] = set()
+        self._grid: Grid | None = None
+        self._number = 0
+        self._skipped = False
+        self._cell: dict[str, str] = {}
+        self._column = -1
+        self._into = ""
+        self.cells: list[tuple[int, int, dict[str, str]]] = []
+        """``(row place, column, what the cell holds)``, resolved once the shared strings are read."""
+
+    def start(self, tag: str, attributes: Mapping[str, str]) -> None:
+        match tag.rpartition("}")[2]:
+            case "col" if attributes.get("hidden") in ("1", "true"):
+                first, last = int(attributes.get("min") or 0), int(attributes.get("max") or 0)
+                self._hidden.update(range(first - 1, min(last, first + 16_384)))
+            case "row":
+                self._grid = self._grid or Grid(self.sheet, hidden_columns=self._hidden, **self._size)
+                if self._grid.full:
+                    raise _Enough
+                self._number = int(attributes.get("r") or self._number + 1)
+                self._skipped = attributes.get("hidden") in ("1", "true")
+                self._column = -1
+                if self._skipped:
+                    self._grid.hide(self._number)
+                else:
+                    self._grid.row(self._number)
+            case "c":
+                address = attributes.get("r") or ""
+                self._column = column_place(address) if address else self._column + 1
+                self._cell = {"t": attributes.get("t") or "n", "s": attributes.get("s") or "0"}
+            case "v" | "f" as part:
+                self._into = part
+            case "t" if self._cell:
+                self._into = "v"
+            case "rPh":
+                self._into = ""
+
+    def finish(self) -> None:
+        """An empty sheet has its columns all the same."""
+        self._grid = self._grid or Grid(self.sheet, hidden_columns=self._hidden, **self._size)
+
+    def data(self, text: str) -> None:
+        if self._into and len(self._cell.get(self._into, "")) < 4_096:
+            self._cell[self._into] = self._cell.get(self._into, "") + text
+
+    def end(self, tag: str) -> None:
+        match tag.rpartition("}")[2]:
+            case "v" | "f" | "t":
+                self._into = ""
+            case "c":
+                if not self._skipped and self.sheet.rows and self.sheet.rows[-1][0] == self._number and self._column in self.sheet.columns:
+                    self.cells.append((len(self.sheet.rows) - 1, self._column, self._cell))
+                self._cell = {}
+            case "sheetData":
+                raise _Enough
+
+
+class _Strings(_Target):
+    def __init__(self, wanted: set[int]) -> None:
+        self._wanted, self._last = wanted, max(wanted)
+        self._at = -1
+        self._reading = False
+        self._phonetic = False
+        self.found: dict[int, str] = {}
+
+    def start(self, tag: str, attributes: Mapping[str, str]) -> None:
+        name = tag.rpartition("}")[2]
+        if name == "si":
+            self._at += 1
+            if self._at > self._last:
+                raise _Enough
+        self._phonetic = self._phonetic or name == "rPh"
+        self._reading = name == "t" and not self._phonetic and self._at in self._wanted
+
+    def data(self, text: str) -> None:
+        if self._reading and len(self.found.get(self._at, "")) < 4_096:
+            self.found[self._at] = self.found.get(self._at, "") + text
+
+    def end(self, tag: str) -> None:
+        self._reading = False
+        if tag.rpartition("}")[2] == "rPh":
+            self._phonetic = False
+
+
+def xlsx_first_sheet(path: Path, *, rows: int, columns: int) -> Sheet:
+    with collection_index.open_content(path) as stream, zipfile.ZipFile(stream) as archive:
+        members = set(archive.namelist())
+        sheet, part = _first(archive, members)
+        reader = _Rows(sheet, rows=rows, columns=columns)
+        deadline = time.monotonic() + MAX_SECONDS
+        _feed(archive, part, reader, deadline)
+        wanted = {int(cell["v"]) for _row, _column, cell in reader.cells if cell["t"] == "s" and cell.get("v", "").isascii() and cell.get("v", "").isdigit()}
+        strings = _Strings(wanted) if wanted else None
+        if strings is not None and _STRINGS in members:
+            _feed(archive, _STRINGS, strings, deadline)
+        formats = read_cell_formats(archive, members)
+    reader.finish()
+    for row, column, cell in reader.cells:
+        value = cell.get("v", "")
+        match cell["t"]:
+            case "s":
+                value = strings.found.get(int(value), "") if strings is not None and value.isascii() and value.isdigit() else ""
+            case "b":
+                value = {"1": "TRUE", "0": "FALSE"}.get(value, value)
+            case "n":
+                value = formats.shown(value, cell["s"]) or general(value)
+        if not value and cell.get("f"):
+            value = f"={cell['f']}"
+        sheet.rows[row][1][sheet.columns.index(column)] = " ".join(value.split())
+    return sheet
+
+
+def _feed(archive: zipfile.ZipFile, part: str, target: _Target, deadline: float) -> None:
+    parser = ET.XMLParser(target=target)
+    read = 0
+    with archive.open(part) as stream:
+        try:
+            while chunk := stream.read(_CHUNK):
+                read += len(chunk)
+                # WHY: evidence: a small file can hold gigabytes of spaces, and a string at the end of a long list can take minutes.
+                if read > MAX_READ_BYTES or time.monotonic() > deadline:
+                    raise TextExtractionTooLarge(part)
+                raise_if_client_gone()
+                parser.feed(chunk)
+        except _Enough:
+            return
+
+
+def _first(archive: zipfile.ZipFile, members: set[str]) -> tuple[Sheet, str]:
+    """The first sheet that is not hidden, and its part."""
+    targets = {}
+    for relation in _index(archive, _RELATIONS).iterfind("{*}Relationship"):
+        target = relation.get("Target") or ""
+        if relation.get("TargetMode") != "External" and (relation.get("Type") or "").endswith("/worksheet"):
+            targets[relation.get("Id")] = posixpath.normpath(target[1:] if target.startswith("/") else posixpath.join("xl", target))
+    listed = []
+    for entry in _index(archive, _WORKBOOK).iterfind("./{*}sheets/{*}sheet"):
+        part = targets.get(next((value for key, value in entry.attrib.items() if key.endswith("}id")), ""), "")
+        listed.append((entry.get("name") or "", part, entry.get("state") in ("hidden", "veryHidden")))
+    hidden = sum(state for _name, _part, state in listed)
+    for name, part, state in listed:
+        if not state and part in members:
+            return Sheet(name, hidden_sheets=hidden, first_is_hidden=listed[0][2]), part
+    raise KeyError("no sheet that is shown")
+
+
+def _index(archive: zipfile.ZipFile, part: str) -> ET.Element:
+    if archive.getinfo(part).file_size > MAX_INDEX_BYTES:
+        raise TextExtractionTooLarge(part)
+    return safe_xml_fromstring(archive.read(part))

@@ -8,8 +8,9 @@ import { shownPath } from "../../state/evidenceView";
 import { formatBytes, rowMark } from "../grid/columns/common";
 import { useBlobUrl } from "../viewer/useAsync";
 import { type CachedPicture, cachedPicture } from "./cachedPicture";
+import { DocumentThumb } from "./DocumentThumb";
 import { loadCachedPictureBlob, loadPosterBlob, loadThumbBlob } from "./thumbnailBlobs";
-import { isVideoRow, rowSize, tileName } from "./thumbnails";
+import { isDocumentRow, isVideoRow, rowSize, tileName } from "./thumbnails";
 
 function Thumb({ runId, path, size, video }: { runId: string; path: string; size: number; video: boolean }) {
   const archive = isArchiveEntryPath(path);
@@ -122,6 +123,8 @@ export function Tile({
       <span className="thumb-frame">
         {cached ? (
           <CachedThumb runId={runId} cached={cached} size={thumbSize} />
+        ) : isDocumentRow(row) ? (
+          <DocumentThumb runId={runId} path={row.sourcePath ?? ""} size={thumbSize} />
         ) : (
           <Thumb runId={runId} path={row.sourcePath ?? ""} size={thumbSize} video={video} />
         )}

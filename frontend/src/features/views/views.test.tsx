@@ -93,7 +93,7 @@ describe("view availability matrix", () => {
     expect(matrix("artifacts", "eventlog")).toBe("1001");
     expect(matrix("artifacts")).toBe("1001");
     expect(matrix("timeline")).toBe("1001");
-    expect(matrix("docs")).toBe("1001");
+    expect(matrix("docs")).toBe("1101");
     expect(matrix("search")).toBe("1001");
     expect(matrix("indicators")).toBe("1000");
     expect(matrix("review")).toBe("1000");
@@ -388,7 +388,7 @@ describe("thumbnail model", () => {
 });
 
 describe("ThumbnailView", () => {
-  const names = ["a.jpg", "b.png", "c.gif", "d.jpeg", "e.bmp", "f.webp", "g.tif", "notes.txt"];
+  const names = ["a.jpg", "b.png", "c.gif", "d.jpeg", "e.bmp", "f.webp", "g.tif", "notes.log"];
   const pictures = {
     "/files": () =>
       jsonResponse({
@@ -665,7 +665,7 @@ describe("ThumbnailView", () => {
       "/files": (url) => {
         const offset = Number(url.searchParams.get("offset") ?? 0);
         const limit = Number(url.searchParams.get("limit") ?? 0);
-        const ext = offset >= lastAuto ? "jpg" : "txt";
+        const ext = offset >= lastAuto ? "jpg" : "log";
         return jsonResponse({
           candidates: Array.from({ length: limit }, (_, i) => ({
             path: `C:/case/f${offset + i}.${ext}`,
@@ -771,10 +771,10 @@ describe("ThumbnailView", () => {
 
   it("explains an empty node", async () => {
     installFetch({
-      "/files": () => jsonResponse({ candidates: [{ path: "C:/a.txt", name: "a.txt" }], total: 1 }),
+      "/files": () => jsonResponse({ candidates: [{ path: "C:/a.log", name: "a.log" }], total: 1 }),
     });
     renderQ(<ThumbnailView />);
-    expect(await screen.findByText("이 노드에는 썸네일로 표시할 이미지가 없습니다.")).toBeTruthy();
+    expect(await screen.findByText("이 노드에는 썸네일로 표시할 이미지나 문서가 없습니다.")).toBeTruthy();
   });
 
   it("a tile marked only by a 북마크 tag shows the bookmark glyph and names it (review #99 P3)", async () => {

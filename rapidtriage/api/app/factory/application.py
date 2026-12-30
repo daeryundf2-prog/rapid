@@ -33,6 +33,7 @@ from ..routes_analyses import build_analyses_router
 from ..routes_case_db import build_case_db_router
 from ..routes_cases import build_cases_router
 from ..routes_derived import build_derived_router
+from ..routes_document_look import build_document_look_router
 from ..routes_explorers import build_explorers_router
 from ..routes_flags import build_flags_router
 from ..routes_installed_programs import build_installed_programs_router
@@ -117,6 +118,7 @@ def _include_routers(
     api.include_router(build_user_activity_router(store))
     api.include_router(build_installed_programs_router(store))
     api.include_router(build_pc_info_router(store))
+    api.include_router(build_document_look_router(store))
     api.include_router(build_explorers_router(store))
     api.include_router(build_analyses_router(store, owner=analysis_owner))
     api.include_router(build_ioc_router(store))
