@@ -83,7 +83,8 @@ console's NTFS metadata analysis:
 ```
 
 Without a Rust toolchain, download the `rapidtriage-wheel-windows-latest-py3XX` artifact of the
-CI run (`native-wheels` job) for your Python version and pass the wheel. The wheel must come from
+CI run (`native-wheels` job) for your Python version and pass the wheel. Only a run started by hand
+builds wheels (stage 3 of "CI stages" in `docs/rapidtriage-quality-checks.md`). The wheel must come from
 the CI run of the commit you have checked out (`git rev-parse HEAD`): a wheel built from other
 Rust sources than the checkout's (for example the latest run of another branch) is refused as stale.
 
