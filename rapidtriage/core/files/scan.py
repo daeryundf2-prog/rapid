@@ -15,6 +15,7 @@ from typing import NamedTuple
 from .. import collection_index
 from ..collection_scope import current_scope
 from ..collector_errors import REASON_LABELS_KO, classify_collector_error
+from ..connected_volume import FAT_ZONE
 from ..extraction_failures import (
     CONTENT_LOST_STATUSES,
     DELETED_SWEEP_DIR,
@@ -46,6 +47,7 @@ from ..rules import RuleSet, annotate_files_payload
 from ..unread_evidence import watching
 from .candidates import (
     TIME_ORIGIN_ACQUISITION_COPY,
+    TIME_ORIGIN_FILESYSTEM,
     apply_incomplete_copy,
     build_fat_lost_candidate,
     build_file_candidate,
@@ -495,6 +497,8 @@ def build_file_time_provenance(
     """Disclosure block: where ``modified_at`` / ``fs_*`` / ``source_file_*`` come from."""
     origin_counts = Counter(candidate.modified_at_origin or "unknown" for candidate in candidates)
     with_fs = sum(1 for candidate in candidates if candidate.fs_modified_at)
+    on_fat = time_origin == TIME_ORIGIN_FILESYSTEM and any(candidate.fs_timezone for candidate in candidates)
+    zone = FAT_ZONE if on_fat else "UTC"
     if time_origin == TIME_ORIGIN_ACQUISITION_COPY:
         note = (
             "증거가 추출 사본(폴더 입력)이므로 호스트 파일 시각은 취득·복사 시각입니다. "
@@ -503,13 +507,15 @@ def build_file_time_provenance(
         )
     else:
         note = "라이브/마운트 파일시스템의 stat 시각을 fs_* 필드로 기록합니다."
+        if zone == FAT_ZONE:
+            note += " FAT 볼륨은 시간대를 저장하지 않아, 저장된 그대로의 시각을 시간대 모름으로 적습니다."
     return {
         "input_kind": input_kind,
         "time_origin": time_origin,
         "modified_at_origin_counts": dict(sorted(origin_counts.items())),
         "fs_time_candidate_count": with_fs,
         "timeline_uses": "fs_* only",
-        "timezone": "UTC",
+        "timezone": zone,
         "note": note,
     }
 

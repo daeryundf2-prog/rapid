@@ -348,7 +348,7 @@ class TimelineTimeTests(EvidenceTimeCase):
 
     def test_a_time_before_1970_is_given_as_the_file_list_gives_it(self) -> None:
         for epoch, text in ((-11_644_473_600, "1601-01-01T00:00:00+00:00"), (-631_152_000, "1950-01-01T00:00:00+00:00"), (0, "1970-01-01T00:00:00+00:00")):
-            self.assertEqual(file_modified(self.base / "any", SimpleNamespace(st_mtime=epoch)).text, text)  # type: ignore[arg-type]
+            self.assertEqual(file_modified(self.base / "any", SimpleNamespace(st_dev=0, st_mtime=epoch)).text, text)  # type: ignore[arg-type]
 
     def test_the_wall_clock_of_a_file_row_is_no_utc_time(self) -> None:
         row = {"modified_at": "2015-01-08T17:08:24", "fs_modified_at": "2015-01-08T17:08:24", "fs_timezone": "local-unknown"}

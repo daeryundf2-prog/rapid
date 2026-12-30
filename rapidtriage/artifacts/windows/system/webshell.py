@@ -12,6 +12,7 @@ from functools import partial
 from pathlib import Path
 
 from ....core.audit import compute_sha256
+from ....core.connected_volume import stored_time
 from ....core.evidence_json import evidence_json
 from ....core.evidence_volumes import EvidenceVolume, containing_volume, windows_volumes
 from ....core.files.recorded_times import file_modified, from_image
@@ -599,6 +600,7 @@ def webshell_timeline_correlation(
     """Times of the page against its log hits; a page out of an image keeps only its modification time."""
     copied = from_image(path)
     modified = file_modified(path, stat_result)
+    accessed = stored_time(isoformat_from_timestamp(stat_result.st_atime), path.parent, stat_result.st_dev)
     first_seen = web_log_correlation.get("first_seen")
     last_seen = web_log_correlation.get("last_seen")
     delta_seconds: float | None = None
@@ -625,8 +627,8 @@ def webshell_timeline_correlation(
         "profile_version": "webshell-filesystem-log-timeline-v1",
         **modified.fields("source_modified_at"),
         # WHY: a file extracted from an image got its access and creation time from this program, not from the evidence.
-        "source_accessed_at": "" if copied else isoformat_from_timestamp(stat_result.st_atime),
-        "source_metadata_changed_at": "" if copied else isoformat_from_timestamp(stat_result.st_ctime),
+        "source_accessed_at": "" if copied else accessed[:10] if modified.timezone else accessed,
+        "source_metadata_changed_at": "" if copied else stored_time(isoformat_from_timestamp(stat_result.st_ctime), path.parent, stat_result.st_dev),
         "first_log_seen": first_seen,
         "last_log_seen": last_seen,
         "seconds_from_modified_to_first_log": delta_seconds,
