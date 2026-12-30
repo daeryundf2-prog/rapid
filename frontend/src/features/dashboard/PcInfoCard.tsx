@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { fetchPcInfo, type PcInfo, type PcSource, type PcUser, type PcValue } from "../../api/pcInfo";
 import { shownPath } from "../../state/evidenceView";
-import { useArtifactRunRevision, useRoute, useTimezone } from "../../state/hooks";
+import { useArtifactRunRevision, useTimezone } from "../../state/hooks";
 import { formatGridTime } from "../../utils/time";
 import { baseName } from "../grid/columns/common";
 import { formatCount } from "../grid/gridUtils";
-import { artifactRowRoute } from "../viewer/pivots";
+import { openArtifactRow } from "../viewer/openArtifactRow";
 import { CardEmpty, CardError, CardLoading } from "./Card";
 
 const NONE = "기록 없음";
@@ -18,7 +18,6 @@ const KIND_LABEL: Readonly<Record<string, string>> = {
 type Open = (source: PcSource) => void;
 
 export function PcInfoCard({ runId, enabled }: { runId: string; enabled: boolean }) {
-  const { navigate } = useRoute();
   const revision = useArtifactRunRevision(runId);
   const info = useQuery({
     queryKey: ["pc-info", runId, revision],
@@ -29,10 +28,7 @@ export function PcInfoCard({ runId, enabled }: { runId: string; enabled: boolean
   });
   if (info.isError) return <CardError error={info.error} />;
   if (!info.data) return <CardLoading />;
-  const open: Open = (source) => {
-    const route = artifactRowRoute(runId, `artifacts_${source.kind}`, source.index);
-    if (route) navigate({ ...route, types: [source.type] });
-  };
+  const open: Open = (source) => void openArtifactRow(runId, source.kind, source.type, source.index);
   return <PcInfoView info={info.data} runId={runId} onOpen={open} />;
 }
 
