@@ -135,9 +135,28 @@ def test_a_user_without_an_account_record_is_told_by_its_sid(sid: str, accounts:
     assert note in users["C:\\Users\\someone"]["note"]
 
 
+def test_an_account_is_not_called_deleted_when_the_list_was_not_read(tmp_path: Path) -> None:
+    profile = _row("windows-profile-list-entry", f"{CONFIG}\\SOFTWARE", sid=f"{SID}-1009", profile_image_path="C:\\Users\\new")
+    users = _users(profile, ACCOUNTS[0])
+    assert "알 수 없음" in users["C:\\Users\\new"]["note"]
+    assert users["old"]["note"] == "백업본에서 읽은 계정 기록"
+
+    info = read_pc_info({"windows-registry": _write(tmp_path, "windows-registry", [profile]), "windows-os-account": _write(tmp_path, "windows-os-account", ACCOUNTS[1:2], record_count=5)})
+    notes = [user["note"] for user in info.windows[0]["users"] if user["note"]]  # type: ignore[attr-defined]
+    assert notes == ["계정 목록(SAM)을 읽지 못해 어떤 계정인지 알 수 없음"]
+
+
+def test_a_folder_beside_the_users_own_one_is_not_given_to_the_user() -> None:
+    profile = _row("windows-profile-list-entry", f"{CONFIG}\\SOFTWARE", sid=f"{SID}-1001", profile_image_path="C:\\Users\\kim.PC")
+    [windows] = _found(profile, ACCOUNTS[1], ACCOUNTS[3])
+    assert [(user["account"], [value["text"] for value in user["folders"]]) for user in windows["users"]] == [(True, ["C:\\Users\\kim.PC"]), (False, ["kim"])]
+
+
 def test_a_short_network_name_does_not_differ_from_the_whole_name() -> None:
     [windows] = _found(_row("windows-computer-name", f"{CONFIG}\\SYSTEM", computer_name="LONGCOMPUTERNAM", tcpip_hostname="LongComputerName-24"))
     assert _values(windows, "computer_name") == [("LongComputerName-24", False)]
+    [korean] = _found(_row("windows-computer-name", f"{CONFIG}\\SYSTEM", computer_name="김철수의노트북", tcpip_hostname="김철수의노트북컴퓨터"))
+    assert _values(korean, "computer_name") == [("김철수의노트북컴퓨터", False)]
 
 
 def test_one_drive_collected_in_two_ways_is_one_windows() -> None:
@@ -152,9 +171,10 @@ def test_one_drive_collected_in_two_ways_is_one_windows() -> None:
 def test_names_in_files_outside_a_windows_folder_are_kept_apart() -> None:
     log = _row("eventlog-event", "C:\\ev\\backup\\Security.evtx", computer="OTHER")
     exported = _row("windows-os-account-summary", "C:\\ev\\x.reg", computer_names=["REG-PC"])
-    info = pc_info([("eventlog", 4, log), ("windows-os-account", 0, exported)], ["windows-os-account"])
+    zone = _row("windows-timezone", "C:\\ev\\x.reg", time_zone_label_ko="한국 표준시", utc_offset="+09:00")
+    info = pc_info([("eventlog", 4, log), ("windows-os-account", 0, exported), ("windows-registry", 2, zone)], ["windows-os-account"])
     assert info.windows == []
-    assert [(fact["id"], fact["values"][0]["text"]) for fact in info.elsewhere] == [("log_name", "OTHER"), ("reg_name", "REG-PC")]  # type: ignore[index]
+    assert [(fact["id"], fact["values"][0]["text"]) for fact in info.elsewhere] == [("log_name", "OTHER"), ("reg_name", "REG-PC"), ("reg_zone", "한국 표준시 (기록 당시 UTC+09:00)")]  # type: ignore[index]
     assert info.silent == ["windows-os-account"]
 
 
@@ -191,13 +211,19 @@ def test_a_broken_row_does_not_hide_the_others(tmp_path: Path) -> None:
     }
     for path in outputs.values():
         with open(Path(path).with_suffix(".jsonl"), "a", encoding="utf-8") as rows:
-            rows.write('{"artifact_type":"eventlog-event","path":"x"\n{"artifact_type":"windows-os-version","path"\n')
+            rows.write(json.dumps(_row("eventlog-event", LOG, computer="KIM-PC"), separators=(",", ":"))[:-2] + '\n{"artifact_type":"windows-os-version","path"\n')
             rows.write(json.dumps(REGISTRY[2], separators=(",", ":")) + "\n")
     info = read_pc_info(outputs)
     assert set(info.unread) == {"eventlog", "windows-registry"}
     [windows] = info.windows
     assert _values(windows, "log_name") == [("KIM-PC", False)]
+    assert next(fact for fact in windows["facts"] if fact["id"] == "log_name")["values"][0]["count"] == 1  # type: ignore[attr-defined, index]
     assert _values(windows, "os") == [("Windows 11 Pro 23H2 (빌드 22631)", False)]
+
+
+def test_evidence_that_is_no_windows_pc_gives_nothing_and_lacks_nothing(tmp_path: Path) -> None:
+    info = read_pc_info({"windows-registry": _write(tmp_path, "windows-registry", [])})
+    assert (info.windows, info.silent, info.unread) == ([], [], {})
 
 
 def test_an_output_that_is_no_object_is_unread(tmp_path: Path) -> None:
@@ -259,7 +285,7 @@ def test_the_report_names_accounts_that_were_used_and_records_that_are_lacking(t
     accounts = [_account(500, "Administrator", last_logon_at="2024-04-30T00:00:00+00:00"), _account(1005, "gone", f"{CONFIG}\\RegBack\\SAM")]
     facts = dict(evidence_facts(_summary(output, {"artifacts_windows-os-account": _write(output, "windows-os-account", accounts)}), None))
     assert "Administrator" in facts["사용자 계정"]
-    assert "gone (백업본(RegBack)에만 있는 계정)" in facts["사용자 계정"]
+    assert "gone (백업본에만 있는 계정)" in facts["사용자 계정"]
     assert facts["설치일과 사용자의 한계"] == "레지스트리: 이 처리에서 모으지 않음"
 
     older = _write(output, "windows-registry", [_row("registry-key", f"{CONFIG}\\SYSTEM")])

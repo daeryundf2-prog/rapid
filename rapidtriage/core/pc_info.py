@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Container, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -34,8 +34,13 @@ FACTS = (
     ("time_zone", "시간대"),
     ("last_shutdown", "마지막 종료"),
 )
-ELSEWHERE = (("log_name", "Windows 폴더 밖의 이벤트 로그에 적힌 이름"), ("reg_name", "내보낸 레지스트리 파일(.reg)에 적힌 이름"))
-_TIMES = frozenset({"install_date", "last_shutdown"})
+ELSEWHERE = (
+    ("log_name", "Windows 폴더 밖의 이벤트 로그에 적힌 이름"),
+    ("reg_name", "내보낸 레지스트리 파일(.reg)의 컴퓨터 이름"),
+    ("reg_zone", "내보낸 레지스트리 파일(.reg)의 시간대"),
+    ("reg_shutdown", "내보낸 레지스트리 파일(.reg)의 마지막 종료"),
+)
+_TIMES = frozenset({"install_date", "last_shutdown", "reg_shutdown"})
 # WHY: format: Windows 10 and 11 write InstallDate again at every feature update.
 INSTALL_DATE_NOTE = "Windows 10과 11은 큰 업데이트를 할 때마다 이 날짜를 새로 적습니다. 처음 설치한 날보다 늦을 수 있습니다."
 LOG_NAME_NOTE = "도메인에 든 PC는 이름 뒤에 도메인이 붙습니다. 이름을 바꾸기 전의 기록이나 다른 PC에서 온 로그가 있어도 컴퓨터 이름과 다릅니다."
@@ -91,9 +96,10 @@ class User:
     from_backup: bool = True
 
     def _note(self, local: str) -> str:
-        """What is known of a user without a live account record. ``local``: the SID that this PC's accounts begin with."""
+        """What is known of a user without a live account record. ``local``: the SID that this PC's accounts begin with, empty
+        when the account list was not read whole, so that a missing account says nothing."""
         if self.account:
-            return "백업본(RegBack)에만 있는 계정" if self.from_backup else ""
+            return ("백업본에만 있는 계정" if local else "백업본에서 읽은 계정 기록") if self.from_backup else ""
         if not self.sid:
             return "사용자 폴더만 있음"
         if _SERVICE_SID.match(self.sid):
@@ -101,10 +107,10 @@ class User:
         if self.sid.upper().startswith("S-1-12-1-"):
             return "Entra ID(회사나 학교) 계정"
         if not local:
-            return "계정 목록(SAM)이 없어 어떤 계정인지 알 수 없음"
+            return "계정 목록(SAM)을 읽지 못해 어떤 계정인지 알 수 없음"
         if self.sid.rpartition("-")[0].casefold() == local:
             return "이 PC의 계정 목록(SAM)에 없음. 지운 계정일 수 있음"
-        return "이 PC에서 만든 계정이 아님. 도메인 계정일 수 있음"
+        return "이 PC의 계정 목록(SAM)과 SID가 다름. 도메인 계정이거나 예전 Windows의 계정일 수 있음"
 
     def as_dict(self, local: str) -> dict[str, object]:
         return {
@@ -129,6 +135,7 @@ class Windows:
     facts: dict[str, dict[str, Value]] = field(default_factory=lambda: {name: {} for name, _label in FACTS})
     users: dict[str, User] = field(default_factory=dict)
     renews_install_date: bool = False
+    accounts_whole: bool = True
 
     def add(self, name: str, text: object, source: Source) -> None:
         said = str(text or "").strip()
@@ -141,7 +148,7 @@ class Windows:
         return LOG_NAME_NOTE if name == "log_name" else ""
 
     def as_dict(self) -> dict[str, object]:
-        local = next((user.sid.rpartition("-")[0].casefold() for user in self.users.values() if user.account), "")
+        local = next((user.sid.rpartition("-")[0].casefold() for user in self.users.values() if self.accounts_whole and user.account and not user.from_backup), "")
         _join_short_name(self.facts["computer_name"])
         return {
             "root": self.root,
@@ -171,9 +178,10 @@ def _live_first(values: Mapping[str, Value]) -> list[Value]:
 
 
 def _join_short_name(names: dict[str, Value]) -> None:
-    """WHY: format: a NetBIOS name is the first 15 letters of a longer computer name, so the two do not differ."""
-    for short in [name for name in names if len(name) == 15]:
-        if full := next((name for name in names if len(name) > 15 and name.startswith(short)), ""):
+    """WHY: format: a NetBIOS name is the first 15 bytes of a longer computer name, so the two do not differ."""
+    for full in list(names):
+        short = full.encode("cp949", "replace")[:15].decode("cp949", "ignore")
+        if short != full and full in names and short in names:
             names[full].sources.extend(source for source in names.pop(short).sources if source not in names[full].sources)
 
 
@@ -193,8 +201,9 @@ class PcInfo:
     unread: dict[str, str] = field(default_factory=dict)
 
 
-def pc_info(rows: Iterable[tuple[str, int, Mapping[str, object]]], kinds: Iterable[str] = ()) -> PcInfo:
-    """What ``rows`` (kind, row number, artifact row) of the collected ``kinds`` say, one entry for each installed Windows."""
+def pc_info(rows: Iterable[tuple[str, int, Mapping[str, object]]], kinds: Iterable[str] = (), unread: Container[str] = ()) -> PcInfo:
+    """What ``rows`` (kind, row number, artifact row) of the collected ``kinds`` say, one entry for each installed Windows.
+    ``unread``: kinds that turned out to lack rows, known once ``rows`` is read."""
     found: dict[str, Windows] = {}
     folders: list[tuple[Windows, str, Source]] = []
     elsewhere: dict[str, dict[str, Value]] = {name: {} for name, _label in ELSEWHERE}
@@ -207,10 +216,8 @@ def pc_info(rows: Iterable[tuple[str, int, Mapping[str, object]]], kinds: Iterab
             continue
         place = _windows_of(path)
         source = Source(kind, artifact_type, index, path, str(details.get("key_path") or ""), place.backup)
-        if artifact_type == "windows-os-account-summary":
-            names = details.get("computer_names")
-            for name in names if isinstance(names, list) else ():
-                _add(elsewhere["reg_name"], str(name), source)
+        if artifact_type == "windows-os-account-summary" or path.lower().endswith(".reg"):
+            _read_export(elsewhere, details, source)
             continue
         if artifact_type != "windows-user-profile":
             told.add(kind)
@@ -226,10 +233,12 @@ def pc_info(rows: Iterable[tuple[str, int, Mapping[str, object]]], kinds: Iterab
             _read(windows, artifact_type, details, source)
     for windows, name, source in folders:
         _folder(windows, name, source)
+    for windows in found.values():
+        windows.accounts_whole = ACCOUNT_KIND not in unread
     ordered = sorted(found.values(), key=lambda windows: (_earlier(windows.root), -_records(windows), len(windows.root), windows.root))
     return PcInfo(
         [windows.as_dict() for windows in ordered],
-        [{"id": name, "label": label, "values": [value.as_dict() for value in _live_first(elsewhere[name])]} for name, label in ELSEWHERE if elsewhere[name]],
+        [{"id": name, "label": label, "time": name in _TIMES, "values": [value.as_dict() for value in _live_first(elsewhere[name])]} for name, label in ELSEWHERE if elsewhere[name]],
         [kind for kind in kinds if kind not in told],
     )
 
@@ -267,6 +276,22 @@ def _windows_of(path: str) -> Place:
     return Place(re.split(r"[\\/][^\\/]*$", path)[0], known=False)
 
 
+def _read_export(elsewhere: Mapping[str, dict[str, Value]], details: Mapping[str, object], source: Source) -> None:
+    said = {"reg_name": [details.get("computer_name")], "reg_zone": [_zone(details)], "reg_shutdown": [details.get("last_shutdown_at")]}
+    for name, listed in (("reg_name", "computer_names"), ("reg_zone", "time_zones"), ("reg_shutdown", "shutdown_times")):
+        more = details.get(listed)
+        for text in (*said[name], *(more if isinstance(more, list) else ())):
+            if text:
+                _add(elsewhere[name], str(text), source)
+
+
+def _zone(details: Mapping[str, object]) -> str:
+    name = str(details.get("time_zone_label_ko") or details.get("time_zone_key_name") or details.get("standard_name") or "")
+    offset = str(details.get("utc_offset") or "")
+    # WHY: timestamp: the offset is the one in force when Windows last wrote it, in summer that of daylight saving time.
+    return " ".join(filter(None, (name, f"(기록 당시 UTC{offset})" if offset and offset not in name else "")))
+
+
 def _read(windows: Windows, artifact_type: str, details: Mapping[str, object], source: Source) -> None:
     if artifact_type == "windows-computer-name":
         for name in ("computer_name", "active_computer_name", "tcpip_hostname"):
@@ -281,10 +306,7 @@ def _read(windows: Windows, artifact_type: str, details: Mapping[str, object], s
         windows.add("registered_owner", details.get("registered_owner"), source)
         windows.renews_install_date = windows.renews_install_date or build.isdigit() and int(build) >= 10240
     elif artifact_type == "windows-timezone":
-        name = str(details.get("time_zone_label_ko") or details.get("time_zone_key_name") or details.get("standard_name") or "")
-        offset = str(details.get("utc_offset") or "")
-        # WHY: timestamp: the offset is the one in force when Windows last wrote it, in summer that of daylight saving time.
-        windows.add("time_zone", " ".join(filter(None, (name, f"(기록 당시 UTC{offset})" if offset and offset not in name else ""))), source)
+        windows.add("time_zone", _zone(details), source)
     elif artifact_type == "windows-control-set":
         windows.add("last_shutdown", details.get("last_shutdown_at"), source)
     elif artifact_type == "windows-profile-list-entry":
@@ -323,12 +345,13 @@ def _folder(windows: Windows, name: str, source: Source) -> None:
     """A user folder on the disk: of the user whose profile path ends in it, else of the account of that name, else of nobody known."""
     wanted = name.casefold()
     paths = [value for user in windows.users.values() for key, value in user.folders.items() if re.split(r"[\\/]", key)[-1] == wanted]
-    if paths:
-        # WHY: provenance: with the same folder name on two drives the row does not say whose folder it is.
-        if len(paths) == 1:
-            paths[0].sources.append(source)
+    # WHY: provenance: with the same folder name on two drives the row does not say whose folder it is.
+    if paths and len({value.text.casefold() for value in paths}) == 1:
+        for value in paths:
+            value.sources.append(source)
         return
-    named = [user for user in windows.users.values() if wanted in user.names]
+    # WHY: provenance: an account with a profile path of its own has that folder, not another one called like it.
+    named = [user for user in windows.users.values() if wanted in user.names and not user.folders]
     owner = named[0] if len(named) == 1 else windows.users.setdefault(f"folder:{wanted}", User())
     _add(owner.folders, name, source)
     owner.folders[wanted].by_name = bool(owner.names)
@@ -346,10 +369,16 @@ def read_pc_info(outputs: Mapping[str, str]) -> PcInfo:
             except (OSError, ValueError, KeyError) as exc:
                 unread[kind] = str(exc) if isinstance(exc, RowsMissing) else type(exc).__name__
 
-    info = pc_info(rows(), outputs)
+    info = pc_info(rows(), outputs, unread)
     info.unread = unread
-    info.silent = [kind for kind in info.silent if kind not in unread]
+    info.silent = [kind for kind in info.silent if kind not in unread and _has_rows(Path(outputs[kind]))]
     return info
+
+
+def _has_rows(payload_path: Path) -> bool:
+    """Whether the output has any row; evidence that is no Windows PC gives none, and that is no lack of the run."""
+    payload = json.loads(payload_path.read_text(encoding="utf-8"))
+    return payload_record_count(payload) > 0
 
 
 class RowsMissing(ValueError):
@@ -418,15 +447,18 @@ def _lines(payload_path: Path) -> Iterator[tuple[int, bytes, Callable[[bytes], d
         for index, row in enumerate(payload.get("artifacts") or ()):
             yield index, json.dumps(row).encode(), whole
         return
-    index = 0
+    index = broken = 0
     with open(records, "rb", buffering=1 << 20) as handle:
         for number, line in enumerate(handle):
             if number % _CHECK_EVERY == 0:
                 raise_if_client_gone()
             if line.lstrip().startswith(b"{"):
-                yield index, line, whole
+                if line.rstrip().endswith(b"}"):
+                    yield index, line, whole
+                else:
+                    broken += 1
                 index += 1
-    if index < payload_record_count(payload):
+    if broken or index < payload_record_count(payload):
         raise RowsMissing("fewer rows than recorded")
 
 

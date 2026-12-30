@@ -51,7 +51,7 @@ export interface PcWindows {
 export interface PcInfo {
   windows: PcWindows[];
   /** WHY: provenance: names in files that lie in no Windows folder. */
-  elsewhere: { id: string; label: string; values: PcValue[] }[];
+  elsewhere: { id: string; label: string; time: boolean; values: PcValue[] }[];
   /** WHY: evidence: collected kinds that hold none of the wanted records, as in a run of an older version. */
   silent: string[];
   not_collected: string[];

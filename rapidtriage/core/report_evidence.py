@@ -310,6 +310,8 @@ def _pc_facts(run_summary: Mapping[str, object]) -> list[tuple[str, str]]:
     info = read_pc_info(paths)
     windows, several = info.windows, len(info.windows) > 1
     display = EvidenceDisplay.for_run(run_summary)
+    registry = mapping(mapping(run_summary.get("disclosures")).get("registry_context"))
+    shown_name = markdown_text(registry.get("computer_name") or "").casefold()
     facts: list[tuple[str, str]] = []
     for number, found in enumerate(windows, start=1):
         where = f"{number}번째 Windows의 " if several else ""
@@ -321,10 +323,12 @@ def _pc_facts(run_summary: Mapping[str, object]) -> list[tuple[str, str]]:
         facts.append((f"{where}Windows 설치일", LINE_BREAK.join([*(time_cell(date["text"]) for date in dates), *([note] if dates and note else [])])))
         for name in ("computer_name", "os", "time_zone"):
             texts = [markdown_text(value["text"]) for value in rows(values[name]["values"]) if not value["backup_only"]]
-            if len(texts) > (not several):
+            if name == "computer_name" and not several and len(texts) == 1 and shown_name and texts[0].casefold() != shown_name:
+                facts.append(("컴퓨터 이름(줄이지 않은 것)", texts[0]))
+            elif len(texts) > (not several):
                 facts.append((f"{where}{values[name]['label']}(기록마다 다름)" if len(texts) > 1 else f"{where}{values[name]['label']}", ", ".join(texts)))
-        # WHY: evidence: a built-in account that is off or was never used says nothing of the people at the PC.
-        users = [user for user in rows(found["users"]) if not user["builtin"] or user["last_logon_at"] and not user["disabled"]]
+        # WHY: evidence: a built-in account that was never used says nothing of the people at the PC.
+        users = [user for user in rows(found["users"]) if not user["builtin"] or user["last_logon_at"]]
         facts.append((f"{where}사용자 계정", LINE_BREAK.join(map(_user_line, users))))
     missing = {
         "처리 결과 파일을 끝까지 읽지 못함": info.unread,

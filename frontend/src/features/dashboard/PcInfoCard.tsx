@@ -93,7 +93,7 @@ export function PcInfoView({ info, runId, onOpen }: { info: PcInfo; runId: strin
               <dt>{fact.label}</dt>
               <dd>
                 {fact.values.map((value) => (
-                  <ValueLine key={value.text} value={value} time={false} onOpen={onOpen} />
+                  <ValueLine key={value.text} value={value} time={fact.time} onOpen={onOpen} />
                 ))}
               </dd>
             </div>
@@ -111,7 +111,7 @@ function ValueLine({ value, time, onOpen }: { value: PcValue; time: boolean; onO
     <div className="dash-pc-value">
       <span title={time ? value.text : undefined}>{text}</span>
       {value.count ? <span className="dash-note"> {formatCount(value.count)}건</span> : null}
-      {value.backup_only ? <span className="dash-note"> 백업본(RegBack)에만 있는 이전 값</span> : null}
+      {value.backup_only ? <span className="dash-note"> 백업본에만 있는 이전 값</span> : null}
       {value.by_name ? <span className="dash-note"> 계정과 이름만 같음</span> : null}{" "}
       <Sources sources={value.sources} of={text} onOpen={onOpen} />
     </div>
@@ -144,7 +144,7 @@ function Sources({ sources, of, onOpen }: { sources: PcSource[]; of: string; onO
 function userState(user: PcUser): string {
   return [
     user.admin ? "관리자" : "",
-    user.builtin ? "Windows 기본 계정" : "",
+    user.builtin && user.account ? "Windows 기본 계정" : "",
     user.disabled ? "사용 안 함" : "",
     user.note,
   ]
