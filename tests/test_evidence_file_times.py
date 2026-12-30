@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from rapidtriage.core.artifacts import run_artifact_collection
+from rapidtriage.core.case import source_row_zone
 from rapidtriage.core.derived import engine as derived_engine
 from rapidtriage.core.disk_image import extract_raw_image_to_directory
 from rapidtriage.core.docs.document_search import scan_document_candidates
@@ -213,8 +214,9 @@ class RowTimeTests(EvidenceTimeCase):
                 document = {}
                 for kind in ("disk-image-derived", "folder"):
                     rows = scan_document_candidates(InputRoot(str(root), root, kind))
-                    document[kind] = {Path(row.path).name: (row.modified_at, row.modified_at_origin) for row in rows}["fake.txt"]
-                self.assertEqual(document, dict.fromkeys(document, (listed, "listing")))
+                    row = next(row.to_dict() for row in rows if Path(row.path).name == "fake.txt")
+                    document[kind] = row["modified_at"], row["modified_at_origin"], source_row_zone(row)
+                self.assertEqual(document, dict.fromkeys(document, (listed, "listing", "local-unknown" if name == "fat" else None)))
         plain = self.base / "plain"
         plain.mkdir()
         (plain / "fake.txt").write_bytes(b"text")
@@ -307,7 +309,7 @@ class ReaderTests(unittest.TestCase):
             "path": "C:/e/a.docx", "size": 9, "text_status": "ok", "modified_at": "2024-05-01T03:34:56+00:00",
             "modified_at_origin": "acquisition-copy",
         }
-        new = {**old, "modified_at": "2024-05-01T12:34:56", "modified_at_origin": "listing"}
+        new = {**old, "modified_at": "2024-05-01T12:34:56", "modified_at_origin": "listing", "fs_timezone": "local-unknown"}
         with tempfile.TemporaryDirectory() as temp:
             run = _Rows(Path(temp), temp, "C:/e")
             self.assertEqual(run.identity(old), run.identity(new, like=old))

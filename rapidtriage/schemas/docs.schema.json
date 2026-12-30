@@ -333,6 +333,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "fs_timezone": {
+            "type": "string",
+            "$comment": "The zone label of a modified_at without an offset, as in files"
           }
         }
       }

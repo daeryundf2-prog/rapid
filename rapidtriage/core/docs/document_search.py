@@ -15,15 +15,11 @@ from ..collector_errors import (
     failed_read_reason,
     is_recycle_record,
 )
-from ..connected_volume import stored_time
+from ..connected_volume import FAT_ZONE, stored_time
 from ..doc_text import DocumentText
 from ..files import file_time_origin_for_input_kind, is_tool_output_dir
-from ..files.candidates import (
-    TIME_ORIGIN_ACQUISITION_COPY,
-    TIME_ORIGIN_FILESYSTEM,
-    TIME_ORIGIN_LISTING,
-)
-from ..files.recorded_times import file_modified
+from ..files.candidates import TIME_ORIGIN_FILESYSTEM, TIME_ORIGIN_LISTING
+from ..files.recorded_times import FileTime, file_modified
 from ..input_root import InputRoot, resolve_input_root
 from ..link_safe_walk import RootLinkGuard
 from ..models import DocumentCandidate, DocumentMatch
@@ -161,18 +157,21 @@ def _scan_candidates(
                         return candidates
                 if mailbox_scan.unreadable_count == unreadable:
                     continue
-            modified_at, time_origin = dt.datetime.fromtimestamp(stat.st_mtime, tz=dt.timezone.utc).isoformat(), origin
-            if origin == TIME_ORIGIN_ACQUISITION_COPY:
-                recorded = file_modified(path, stat)
-                if recorded.origin == TIME_ORIGIN_LISTING and recorded.text:
-                    modified_at, time_origin = recorded.text, recorded.origin
+            own = dt.datetime.fromtimestamp(stat.st_mtime, tz=dt.timezone.utc).isoformat()
+            modified = FileTime(own, origin=origin)
+            if origin == TIME_ORIGIN_FILESYSTEM:
+                stored = stored_time(own, input_root.root_path, stat.st_dev)
+                modified = FileTime(stored, FAT_ZONE if stored != own else "", origin)
+            elif (recorded := file_modified(path, stat)).origin == TIME_ORIGIN_LISTING and recorded.text:
+                modified = recorded
             candidates.append(
                 DocumentCandidate(
                     path=str(path),
                     kind=kind,
                     size=stat.st_size,
-                    modified_at=stored_time(modified_at, input_root.root_path, stat.st_dev) if origin == TIME_ORIGIN_FILESYSTEM else modified_at,
-                    modified_at_origin=time_origin,
+                    modified_at=modified.text,
+                    modified_at_origin=modified.origin,
+                    fs_timezone=modified.timezone,
                     text_status="error" if change_reason else "",
                     text_reason=change_reason,
                 )

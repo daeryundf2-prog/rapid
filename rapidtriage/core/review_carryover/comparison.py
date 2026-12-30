@@ -81,7 +81,7 @@ def _copy_time_form(row: object) -> dict[str, object] | None:
     if not isinstance(row, Mapping) or row.get("modified_at_origin") != "listing":
         return None
     if _is_document(row):
-        return {**row, "modified_at_origin": _COPY_ORIGIN}
+        return {key: value for key, value in row.items() if key != "fs_timezone"} | {"modified_at_origin": _COPY_ORIGIN}
     if row.get("time_origin") != _COPY_ORIGIN:
         return None
     form = {key: None if key.startswith("fs_") else value for key, value in row.items() if key != "mft_ref"}
