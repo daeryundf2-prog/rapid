@@ -13,7 +13,7 @@ import datetime as dt
 import json
 import os
 from collections import deque
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -28,6 +28,7 @@ from ..extraction_failures.fat_listing import (
     STATUS_RECOVERED,
 )
 from .damaged_files import FOLDER, TABLE, TABLE_COPY, DamagedContent
+from .disc_sessions import open_udf_disc
 from .disc_volume import DiscVolume
 from .exfat_volume import ExfatVolume, parse_exfat_boot_sector
 from .fat_volume import (
@@ -109,7 +110,7 @@ def fat_family_filesystem(boot: bytes) -> str:
 
 
 def open_fat_volume(handle: Any, base: int, size: int, filesystem: str) -> FatFamilyVolume:
-    readers: dict[str, type[FatFamilyVolume]] = {"exfat": ExfatVolume, "udf": UdfVolume, "iso9660": IsoVolume}
+    readers: dict[str, Callable[[Any, int, int], FatFamilyVolume]] = {"exfat": ExfatVolume, "udf": open_udf_disc, "iso9660": IsoVolume}
     return readers.get(filesystem, FatVolume)(handle, base, size)
 
 

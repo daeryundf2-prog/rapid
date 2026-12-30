@@ -79,7 +79,10 @@ def dropbox_rows(collector: CloudSyncCollector, instance: ClientInstance) -> Ite
             if role == "info-json":
                 yield from dropbox_info(collector, instance, path)
             elif role == "host-db":
-                root = dropbox_host_root(collector.read_bounded(path, MAX_CONFIG_BYTES))
+                data = collector.read_bounded(path, MAX_CONFIG_BYTES)
+                root = dropbox_host_root(data)
+                if data.strip(b"\xef\xbb\xbf\r\n \0") and root is None and not instance.sync_roots:
+                    note_unknown_start(path)
                 if root and root not in instance.sync_roots:
                     # Older clients without info.json: host.db is the only sync-root source.
                     row = collector.account_row(

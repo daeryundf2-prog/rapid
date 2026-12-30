@@ -16,10 +16,21 @@ import binascii
 import datetime as dt
 import struct
 from array import array
-from collections.abc import Iterator
+from collections import Counter
+from collections.abc import Generator, Iterable, Iterator, Mapping
+from pathlib import PurePosixPath
 from typing import Any
 
-from .disc_volume import MAX_STATES, OLDER_STATE_SHOWN, DiscNode, DiscVolume, Extent
+from .disc_volume import (
+    LATER_RECORDS,
+    MAX_STATES,
+    OLDER_STATE_SHOWN,
+    DiscNode,
+    DiscVolume,
+    Extent,
+    Place,
+    Session,
+)
 from .fat_volume import (
     ATTR_DIRECTORY,
     BROKEN_CHAIN,
@@ -92,13 +103,39 @@ def _time(data: bytes) -> FatTime | None:
     return FatTime(moment, None if offset == _NO_ZONE or abs(offset) > 1440 else offset)
 
 
+def _is_short_for(short: str, path: str) -> bool:
+    """Whether the ISO 9660 path ``short`` can be that of the file at ``path``.
+
+    WHY: File format: such a name keeps the first letters, in capitals, and the extension; ``_`` or a byte that is
+    no letter of ASCII stands for what it cannot have, and digits at its end keep it apart from others."""
+    cut = PurePosixPath(short)
+
+    def fits(name: PurePosixPath) -> bool:
+        return bool(cut.suffix) == bool(name.suffix) and all(
+            there == letter or not (there.isascii() and there.isalnum())
+            for given, whole, length in ((cut.name, name.name, 5), (cut.suffix, name.suffix, 4))
+            for there, letter in zip(given.upper()[:length], whole)
+        )
+
+    bytewise = "".join(char.upper() if char.isascii() else "_" * len(char.encode("utf-8", "replace")) for char in path)
+    return fits(PurePosixPath(path.upper())) or fits(PurePosixPath(bytewise))
+
+
 class UdfVolume(DiscVolume):
     """The UDF volume at ``base`` of an opened image, as ``_FatWalk`` reads a volume."""
 
     filesystem = "UDF"
 
-    def __init__(self, handle: Any, base: int, size: int) -> None:
+    def __init__(self, handle: Any, base: int, size: int, *, anchor: int | None = None, start: int = 0) -> None:
+        """``anchor``: block of an anchor of a later session, which begins at block ``start``; the first one is found by itself."""
         super().__init__(handle, base, size)
+        self._anchors = None if anchor is None else (anchor,)
+        self._start = start
+        self._written: FatTime | None = None
+        self._content_of: dict[int, DiscNode] = {}
+        """The file that has the content of the one with this file entry, which states none itself."""
+        self.fill_is_certain = True
+        """False when the ISO 9660 folders list another number of files with a content than would have it: one of them can be empty by now."""
         self.volume_name = ""
         self.revision = 0
         self.serial = 0
@@ -134,14 +171,33 @@ class UdfVolume(DiscVolume):
     def _anchor(self) -> bytes:
         for block_size in _BLOCK_SIZES:
             blocks = self._size // block_size
-            for number in (256, blocks - 1, blocks - 257, 512):
+            for number in self._anchors or (256, blocks - 1, blocks - 257, 512):
                 if number * block_size + 512 > self._size or number < 0:
                     continue
                 data = self.read(number * block_size, 512)
-                if _checked(data) == _ANCHOR and int.from_bytes(data[12:16], "little") == number:
+                if self.anchored_sequence(data, number) is not None:
                     self._set_blocks(block_size)
                     return data
         raise FatEntryError(INVALID_ENTRY)
+
+    @staticmethod
+    def anchored_sequence(data: bytes, number: int) -> int | None:
+        """Block of the descriptors that ``data`` leads to when it is the anchor of block ``number`` of a disc, else None."""
+        # WHY: File format: an anchor names its own block (ECMA-167 3/7.2.8), which that of a disc image stored in a file does not match.
+        if _checked(data) != _ANCHOR or int.from_bytes(data[12:16], "little") != number:
+            return None
+        return int.from_bytes(data[20:24], "little")
+
+    def sessions(self) -> list[Session]:
+        written = None if self._written is None or self._written.utc_offset_minutes is None else dt.datetime.fromisoformat(self._written.text())
+        return [Session(self._start, written, self._content_places())]
+
+    @property
+    def partition_end(self) -> int | None:
+        """The block behind the partitions; None for a write-once disc whose file table (VAT) finds the last state itself."""
+        if self._vat is not None:
+            return None
+        return max((sum(self._partitions[number]) for number, _kind in self._maps if number in self._partitions), default=None)
 
     def _read_descriptors(self, start: int, count: int) -> None:
         for number in range(start, start + count):
@@ -151,6 +207,7 @@ class UdfVolume(DiscVolume):
                 return
             if kind == _PRIMARY and not self.volume_name:
                 self.volume_name = _dstring(data[24:56])
+                self._written = _time(data[376:388])
             elif kind == _PARTITION:
                 self._partitions[int.from_bytes(data[22:24], "little")] = struct.unpack_from("<II", data, 188)
             elif kind == _LOGICAL_VOLUME:
@@ -203,6 +260,8 @@ class UdfVolume(DiscVolume):
                 "손상되었거나, 굽기가 끝까지 되지 않았거나, 다른 방식으로 이어 구운 디스크일 수 있어 어느 쪽인지 확정할 수 없습니다. 찾은 위치표의 상태로 파일을 읽었습니다. "
                 f"{OLDER_STATE_SHOWN}"
             ), ""
+        if self.later_records:
+            return LATER_RECORDS, ""
         # WHY: File format: the partition of a write-once disc is as large as the blank disc, so its end says nothing there.
         ends = [sum(self._partitions[number]) for number, kind in self._maps if kind != _VIRTUAL and number in self._partitions]
         missing = max(ends, default=0) * self.cluster_size - self._image_end
@@ -364,7 +423,48 @@ class UdfVolume(DiscVolume):
     def _entry(self, icb: bytes, name: str, entry_offset: int) -> DiscNode:
         block, reference = struct.unpack_from("<IH", icb, 4)
         place = self._place(block, reference)
-        return self._node(self._block(place), place, reference, name, entry_offset)
+        node = self._node(self._block(place), place, reference, name, entry_offset)
+        if (former := self._content_of.get(place)) is not None:
+            node.size, node.extents, node.inline, node.inline_offset = former.size, former.extents, former.inline, former.inline_offset
+            node.content_error = former.content_error
+        return node
+
+    def fill_from(self, earlier: Iterable[UdfVolume], listed: Mapping[str, DiscNode]) -> None:
+        """Give the files of this session that have no readable content the one that its ISO 9660 folders list (``listed``: file by path).
+
+        WHY: File format: mkisofs records the files of earlier sessions as empty, or at a place outside the partition, in its UDF folders.
+        Those of the ``earlier`` sessions, the last one first, state the whole size, and the path where the ISO 9660 name is a shortened one."""
+        lacking = {path: node.first_cluster for path, node in self._tree() if not node.size or node.content_error}
+        former: dict[str, DiscNode] = {}
+        by_place: dict[Place | bytes | None, DiscNode] = {}
+        for volume in earlier:
+            for path, node in volume._tree():
+                former.setdefault(path, node)
+                by_place.setdefault(self._place_of(node), node)
+        content: dict[str, DiscNode] = {}
+        names: dict[Place, list[str]] = {}
+        certain = True
+        empty = [path for path, node in listed.items() if not node.size]
+        for path, node in listed.items():
+            place = node.first_cluster, node.size
+            if node.size:
+                content[path] = by_place.get(place, node)
+                names.setdefault(place, []).append(path)
+            elif place in by_place:
+                # WHY: File format: a size that is a multiple of 4 GiB is 0 in an ISO 9660 folder, and an empty file begins where the next one does.
+                before = former.get(path)
+                certain = certain and before is not None
+                if before is not None and self._place_of(before) == place:
+                    content[path] = before
+        for path, node in former.items():
+            found = self._place_of(node)
+            if path not in listed and isinstance(found, tuple) and any(_is_short_for(name, path) for name in names.get(found, ())):
+                content[path] = node
+                # WHY: evidence: the short name of a file that is empty by now can fit as well, and nothing else tells the two apart.
+                certain = certain and not any(_is_short_for(name, path) for name in empty)
+        self._content_of = {entry: content[path] for path, entry in lacking.items() if path in content}
+        given = Counter(self._place_of(node) for _path, node in self._tree())
+        self.fill_is_certain = certain and (not self._content_of or all(given[place] == len(paths) for place, paths in names.items()))
 
     def _identifiers(self, directory: DiscNode) -> Iterator[tuple[str, int, bytes, int] | FatEntryError]:
         """``(name, characteristics, ICB, position on the disc)`` of a directory's entries (ECMA-167 4/14.4)."""
@@ -409,7 +509,7 @@ class UdfVolume(DiscVolume):
                 node.attributes |= _ATTR_HIDDEN
             yield node
 
-    def _earlier_states(self) -> Iterator[None]:
+    def _earlier_states(self) -> Generator[None, None, None]:
         """Each older VAT in force in turn, from the most recent one back."""
         newest, number = self._vat, self._vat_block
         if newest is None:

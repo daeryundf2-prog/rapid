@@ -214,3 +214,86 @@ class IsoDisc:
 
     def image(self) -> bytes:
         return bytes(self.data)
+
+
+class BridgeDisc:
+    """Sessions with UDF 1.02 structures and, unless ``iso`` is false, ISO 9660 ones; files in the root folder only.
+
+    The UDF partition of a session begins with that session. As with mkisofs, files of earlier sessions are then empty in its UDF folder.
+    With ``one_partition`` every session has the partition of the whole disc and lists all its files with their content. Without ``joliet``
+    the ISO 9660 names are short ones. With ``embed`` files of up to 500 bytes lie in their UDF file entry. The UDF folders state ``extra``
+    bytes more for a file than there are."""
+
+    GAP = 40
+
+    def __init__(self, *, iso: bool = True, one_partition: bool = False, joliet: bool = True, embed: bool = False) -> None:
+        self.iso, self.one_partition, self.joliet, self.embed = iso, one_partition, joliet, embed
+        self.extra: dict[str, int] = {}
+        self.blocks: list[bytes] = []
+        self.stored: dict[bytes, int] = {}
+
+    def _put(self, data: bytes) -> int:
+        first = len(self.blocks)
+        self.blocks += [data[at : at + BLOCK].ljust(BLOCK, b"\0") for at in range(0, max(len(data), 1), BLOCK)]
+        return first
+
+    def session(self, files: dict[str, bytes], *, written: dt.datetime = STAMP) -> None:
+        start = len(self.blocks) + self.GAP if self.blocks else 0
+        self.blocks += [bytes(BLOCK)] * (start + 257 - len(self.blocks))
+        partition = 257 if self.one_partition else start + 257
+        for data in files.values():
+            if data and data not in self.stored:
+                self.stored[data] = self._put(data)
+        writer = UdfDisc("")
+        listing = _tag(257, 0, (struct.pack("<HBBIIH6xH", 1, 0x0A, 0, BLOCK, 0, 0, 0)).ljust(24, b"\0"))
+        for name, data in files.items():
+            place = self.stored.get(data, 0)
+            kept = place >= partition
+            extents = struct.pack("<II", len(data), place - partition) if kept else b""
+            small = self.embed and 0 < len(data) <= 500
+            entry = self._put(writer._file_entry(5, len(data) + self.extra.get(name, 0) if kept else 0, data if small else extents, 3 if small else 0))
+            field = _characters(name)
+            body = struct.pack("<HBBIIH6xH", 1, 0, len(field), BLOCK, entry - partition, 0, 0) + field
+            listing += _tag(257, 0, body.ljust((38 + len(field) + 3 & ~3) - 16, b"\0"))
+        root = self._put(writer._file_entry(4, len(listing), listing, 3))
+        file_set = self._put(_tag(256, 0, bytes(384) + struct.pack("<IIH6x", BLOCK, root - partition, 0) + bytes(96)))
+        if self.iso:
+            self._iso(start, files, written)
+        for number, identifier in enumerate((b"BEA01", b"NSR02", b"TEA01"), start=start + 19):
+            self.blocks[number] = (b"\0" + identifier + b"\x01").ljust(BLOCK, b"\0")
+        logical = bytes(4 + 64) + _dstring("bridge", 128) + struct.pack("<I", BLOCK) + b"\0*OSTA UDF Compliant".ljust(24, b"\0") + struct.pack("<H6x", 0x102)
+        logical += struct.pack("<IIH6x", BLOCK, file_set - partition, 0) + struct.pack("<II", 6, 1) + bytes(32 + 128 + 8) + struct.pack("<BBHH", 1, 6, 1, 0)
+        volume = bytes(360) + _udf_time(written) + bytes(124)
+        partitions = struct.pack("<IHH", 1, 1, 0) + bytes(32 + 128) + struct.pack("<III", 1, partition, len(self.blocks) - partition)
+        for number, (kind, body) in enumerate(((1, volume), (5, partitions), (6, logical), (8, bytes(496))), start=start + 32):
+            self.blocks[number] = _tag(kind, number, body).ljust(BLOCK, b"\0")
+        for number in (start + 256, len(self.blocks)):
+            anchor = _tag(2, number, struct.pack("<IIII", 16 * BLOCK, start + 32, 16 * BLOCK, start + 32) + bytes(480)).ljust(BLOCK, b"\0")
+            self.blocks[number : number + 1] = [anchor]
+
+    def _iso(self, start: int, files: dict[str, bytes], written: dt.datetime) -> None:
+        writer, own = IsoDisc(""), len(self.blocks)
+        records = [writer._record(name, own, BLOCK, 2) for name in (b"\0", b"\x01")]
+        # WHY: format: an empty file states the block of the next content, as those of mkisofs do.
+        following = [self.stored.get(data, 0) for data in files.values()]
+        for number in range(len(following) - 2, -1, -1):
+            following[number] = following[number] or following[number + 1]
+        for number, (name, data) in enumerate(files.items()):
+            letters, _dot, suffix = "".join(char if char.isascii() and char.isalnum() or char == "." else "_" * len(char.encode()) for char in name.upper()).partition(".")
+            field = f"{name};1".encode("utf-16-be") if self.joliet else f"{letters[:5]}{number:03d}.{suffix[:3]};1".encode()
+            records.append(writer._record(field, following[number], len(data) + self.extra.get(name, 0) & 0xFFFF_FFFF, 0))
+        self._put(writer._sectors(records))
+        size = len(self.blocks) + 1 - start
+        for number, (kind, escape) in enumerate(((1, b""), (2, b"%/E" if self.joliet else b"")), start=start + 16):
+            block = bytearray(BLOCK)
+            block[:7] = bytes((kind,)) + b"CD001\x01"
+            block[88 : 88 + len(escape)] = escape
+            block[80:88] = struct.pack("<I", size) + struct.pack(">I", size)
+            struct.pack_into("<H", block, 128, BLOCK)
+            block[156:190] = writer._record(b"\0", own, BLOCK, 2)
+            block[813:830] = f"{written.year:04d}{written:%m%d%H%M%S}00".encode() + b"\x24"
+            self.blocks[number] = bytes(block)
+        self.blocks[start + 18] = b"\xffCD001\x01".ljust(BLOCK, b"\0")
+
+    def image(self) -> bytes:
+        return b"".join(self.blocks)

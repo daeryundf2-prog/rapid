@@ -16,6 +16,7 @@ _BY_PLACE = (
     (re.compile(r"\.evtx?$"), "eventlog"),
     (re.compile(r"(?:^|/)(?:stickynotes\.snt|plum\.sqlite)$"), "generic-documents"),
     (re.compile(r"\.pf$"), "windows-prefetch"),
+    (re.compile(r"/emule/(?:[^/]+/)*(?:ac_searchstrings\.dat|preferences\.ini)$"), "p2p"),
     (re.compile(r"(?:^|/)\$(?:mft(?:mirr)?|boot|logfile|j)$"), "windows-filesystem"),
 )
 # WHY: provenance: these collectors open every file of the evidence, or every file of a broad kind, to see what it is.

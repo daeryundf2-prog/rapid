@@ -436,12 +436,14 @@ def native_partition_table(handle: Any) -> tuple[list[dict[str, object]], int]:
 
 
 def stated_media_end(handle: Any) -> tuple[int, str]:
-    """Where the partition table or the boot sector says that the image ends (0: neither does), and its Korean name."""
+    """Where the partition table, the boot sector or the superblock of ext2 to ext4 says that the image ends (0: none does), and its Korean name."""
     rows, sector_size = native_partition_table(handle)
-    if rows and rows[0].get("whole_media"):
-        handle.seek(0)
-        return volume_bytes(handle.read(512)), "부트 섹터"
     reader = EwfSectorReader(handle)
+    if not rows or rows[0].get("whole_media"):
+        handle.seek(0)
+        if stated := volume_bytes(handle.read(512)):
+            return stated, "부트 섹터"
+        return (_ext_volume_bytes(handle), "ext 파일 시스템의 정보(슈퍼블록)") if _unread_volume(reader, {"byte_offset": 0}) == "ext" else (0, "")
     reader.seek(0)
     gpt = read_gpt(reader, reader.read(sector_size), sector_size)
     ends = [int(row["byte_offset"]) + int(row["size_bytes"]) for row in rows]  # type: ignore[call-overload]
@@ -451,7 +453,7 @@ def stated_media_end(handle: Any) -> tuple[int, str]:
 
 
 def cut_media_note(handle: Any) -> str:
-    """Korean note when the partition table or the boot sector of a raw image names sectors behind its end, else ``""``.
+    """Korean note when a raw image itself says (:func:`stated_media_end`) that it had more than is there, else ``""``.
 
     A raw image states no size of its own, so nothing else tells that its last part is missing."""
     media = int(handle.get_media_size())
@@ -475,6 +477,19 @@ def volume_bytes(boot: bytes) -> int:
     if boot[3:11] == NTFS_OEM_ID:
         return struct.unpack_from("<Q", boot, 40)[0] * sector_size
     return (struct.unpack_from("<H", boot, 19)[0] or struct.unpack_from("<I", boot, 32)[0]) * sector_size
+
+
+def _ext_volume_bytes(handle: Any) -> int:
+    """Size of the ext2, ext3 or ext4 volume that an image begins with, by its superblock; 0 when that cannot be right."""
+    handle.seek(1024)
+    block = handle.read(1024)
+    if len(block) < 1024:
+        return 0
+    blocks, shift, incompatible = (struct.unpack_from("<I", block, place)[0] for place in (4, 24, 96))
+    # WHY: File format: a block has 1024 << shift bytes, 64 KiB at most; the count has an upper half only with the feature 64bit.
+    if incompatible & 0x80:
+        blocks |= struct.unpack_from("<I", block, 336)[0] << 32
+    return blocks << 10 + shift if shift <= 6 else 0
 
 
 def _is_supported_partition(row: Mapping[str, Any]) -> bool:

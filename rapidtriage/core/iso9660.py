@@ -53,7 +53,7 @@ def _record_time(raw: bytes) -> str | None:
         return None
 
 
-def _volume_time(raw: bytes) -> str | None:
+def volume_time(raw: bytes) -> str | None:
     """17-byte volume descriptor time ``YYYYMMDDHHMMSScc`` + GMT offset byte (ECMA-119);
     ``cc`` is hundredths of a second and is kept."""
     text = raw[:16].decode("ascii", errors="replace")
@@ -154,8 +154,8 @@ def list_iso(path: Path, *, check_cancel: Callable[[], None] | None = None) -> d
             "logical_block_size": struct.unpack_from("<H", primary, 128)[0],
             "publisher_id": _text(primary[318:446], False),
             "application_id": _text(primary[574:702], False),
-            "created_at": _volume_time(primary[813:830]),
-            "modified_at": _volume_time(primary[830:847]),
+            "created_at": volume_time(primary[813:830]),
+            "modified_at": volume_time(primary[830:847]),
             "joliet": joliet is not None,
         }
         block = int(volume["logical_block_size"]) or SECTOR

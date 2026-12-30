@@ -6,18 +6,31 @@ start of the disc. The last session is the disc as it is shown; the ones before 
 
 from __future__ import annotations
 
-import contextlib
 import datetime as dt
 import struct
 from collections.abc import Generator, Iterator
 from typing import Any
 
-from ..iso9660 import FIRST_DESCRIPTOR_SECTOR, JOLIET_ESCAPES, SECTOR, _name, _text
-from .disc_volume import MAX_STATES, OLDER_STATE_SHOWN, DiscNode, DiscVolume, Extent
+from ..iso9660 import (
+    FIRST_DESCRIPTOR_SECTOR,
+    JOLIET_ESCAPES,
+    SECTOR,
+    _name,
+    _text,
+    volume_time,
+)
+from .disc_volume import (
+    LATER_RECORDS,
+    MAX_STATES,
+    OLDER_STATE_SHOWN,
+    DiscNode,
+    DiscVolume,
+    Extent,
+    Session,
+)
 from .fat_volume import (
     ATTR_DIRECTORY,
     CHAIN_LOOP,
-    COPY_BYTES,
     INVALID_ENTRY,
     OUT_OF_VOLUME,
     ClusterMap,
@@ -27,7 +40,7 @@ from .fat_volume import (
 )
 from .media import NativeImageError
 
-_PRIMARY = b"\x01CD001\x01"
+PRIMARY_DESCRIPTOR = b"\x01CD001\x01"
 _MAX_DIRECTORY_BYTES = 64 << 20
 _HIDDEN, _DIRECTORY, _MORE_EXTENTS = 0x01, 0x02, 0x80
 
@@ -56,6 +69,8 @@ class IsoVolume(DiscVolume):
         self._set_blocks(SECTOR)
         self._stated_ends: dict[int, tuple[int, int]] = {}
         """Where a session ends by its own size, by the block of its root: when the size counts from the disc, and from the session."""
+        self._written: dict[int, tuple[int, str | None]] = {}
+        """First block of a session and when it was written, by the block of its root."""
         self._cut_sessions: list[tuple[int, int]] = []
         """Block of the descriptor and of the root of each session whose root lies behind the end of the image."""
         # WHY: File format: a session has its root behind its descriptors. Those of an ISO file stored on the disc can name an earlier folder of
@@ -67,30 +82,38 @@ class IsoVolume(DiscVolume):
             raise NativeImageError("ISO 9660 볼륨 정보를 읽지 못해 파일을 추출할 수 없습니다(이미지가 잘렸거나 디스크가 손상됨)")
         self.volume_name, self._root, self._joliet = self._sessions[-1]
 
-    def _readable_blocks(self) -> Iterator[tuple[int, bytes]]:
-        """The disc in large pieces; a piece that cannot be read, sector by sector."""
-        for offset in range(0, self._size, COPY_BYTES):
-            length = min(COPY_BYTES, self._size - offset)
-            data = self._try_read(offset, length)
-            if isinstance(data, bytes):
-                yield offset, data
-                continue
-            for place in range(offset, offset + length, SECTOR):
-                sector = self._try_read(place, min(SECTOR, self._size - place))
-                if isinstance(sector, bytes):
-                    yield place, sector
-
     def _find_sessions(self) -> Iterator[tuple[int, tuple[str, DiscNode, bool]]]:
         """Each session with the block of its first descriptor."""
-        for offset, data in self._readable_blocks():
-            position = data.find(_PRIMARY)
+        for offset, data in self.readable_blocks():
+            position = data.find(PRIMARY_DESCRIPTOR)
             while position >= 0:
                 if position % SECTOR == 0 and position + SECTOR <= len(data):
                     number = (offset + position) // SECTOR
                     session = self._session(number, data[position : position + SECTOR])
                     if session is not None:
                         yield number, session
-                position = data.find(_PRIMARY, position + 1)
+                position = data.find(PRIMARY_DESCRIPTOR, position + 1)
+
+    @property
+    def has_full_names(self) -> bool:
+        """Whether the session in force has the names of Joliet; the others are cut to a few capital letters."""
+        return self._joliet
+
+    def files_by_session(self) -> dict[int, dict[str, DiscNode]]:
+        """The files of each session by path, under its first block."""
+        found = {}
+        for _ in self._states():
+            assert self._root is not None
+            found[self._written[self._root.first_cluster][0]] = dict(self._tree())
+        return found
+
+    def sessions(self) -> list[Session]:
+        found = []
+        for _ in self._states():
+            assert self._root is not None
+            start, written = self._written[self._root.first_cluster]
+            found.append(Session(start, None if written is None else dt.datetime.fromisoformat(written), self._content_places()))
+        return found[::-1]
 
     def _session(self, number: int, primary: bytes) -> tuple[str, DiscNode, bool] | None:
         """The session whose primary descriptor is block ``number``; None for one of an ISO file stored on the disc."""
@@ -111,6 +134,7 @@ class IsoVolume(DiscVolume):
             if self._image_end <= start * SECTOR and (not begin or start * SECTOR < begin + stated):
                 self._cut_sessions.append((number, start))
             return None
+        self._written[start] = number - FIRST_DESCRIPTOR_SECTOR, volume_time(primary[813:830])
         if number < start:
             self._stated_ends[start] = stated, begin + stated
         root = DiscNode("", True, size, start, 0, ATTR_DIRECTORY, extents=((start, size),))
@@ -125,11 +149,13 @@ class IsoVolume(DiscVolume):
     def missing_end(self, *, unread: bool) -> tuple[str, str]:
         assert self._root is not None
         root = self._root.first_cluster
-        if any(newer > root and not self._in_a_file(number) for number, newer in self._cut_sessions):
+        if any(newer > root and not self.in_a_file(number) for number, newer in self._cut_sessions):
             return (
                 "마지막에 구운 세션의 폴더 목록이 이미지의 끝보다 뒤에 있습니다. 이미지의 끝이 잘려 그 앞 세션의 파일 목록으로 읽었습니다. "
                 f"{OLDER_STATE_SHOWN}"
             ), ""
+        if self.later_records:
+            return LATER_RECORDS, ""
         # WHY: File format: a burner counts the size of a later session from the start of that session or from that of the disc. A size that
         # ends before the root is of the first kind. Else only a file behind the end of the image tells, so that no whole disc is called cut.
         of_disc, of_session = self._stated_ends.get(root, (0, 0))
@@ -142,16 +168,6 @@ class IsoVolume(DiscVolume):
             "빠진 자리에 있던 파일은 결과에 없습니다. 그 뒤에 이어 구운 세션이 있었다면 이 이미지로는 알 수 없고, "
             "그때는 지워진 파일이 지금 있는 파일로 나올 수 있습니다. 이미지를 원본 디스크나 취득 기록의 크기, 해시와 비교하세요."
         ), ""
-
-    def _in_a_file(self, block: int) -> bool:
-        """Whether ``block`` is content of a file that a session lists, such as an image of another disc."""
-
-        def listed() -> bool:
-            extents = (extent for _path, node in self._tree() for extent in node.extents)
-            return any(first is not None and first <= block < first + self.clusters_for(length) for first, length in extents)
-
-        with contextlib.closing(self._earlier_states()) as older:
-            return listed() or any(listed() for _ in older)
 
     def entries(self, directory: FatNode | None, claims: ClusterMap) -> Iterator[FatNode | FatEntryError]:
         folder = self._root if directory is None else directory
