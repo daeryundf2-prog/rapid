@@ -2144,6 +2144,18 @@
       "api": [],
       "context": "shell/CommandPalette.tsx#PaletteDialog"
     },
+    "PaneBelow.button.문서 모양은 글자 아래에 있습니다": {
+      "label": "문서 모양은 글자 아래에 있습니다",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "문서 모양은 글자 아래에 있습니다"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/DocumentPane.tsx#PaneBelow"
+    },
     "PopoutApp.main.뷰어 창": {
       "label": "뷰어 창",
       "kind": "panel",
@@ -2856,6 +2868,30 @@
       "api": [],
       "context": "shell/SettingsMenu.tsx#SettingsMenu"
     },
+    "Sheet.button.줄 더 보기": {
+      "label": "줄 더 보기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "줄 더 보기"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/DocumentPane.tsx#Sheet"
+    },
+    "Sheet.button.칸 더 보기": {
+      "label": "칸 더 보기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "칸 더 보기"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/DocumentPane.tsx#Sheet"
+    },
     "ShowInColumns.button.열 보기에서 결과 보기": {
       "label": "열 보기에서 결과 보기",
       "kind": "action",
@@ -2867,6 +2903,42 @@
       "shortcut": null,
       "api": [],
       "context": "features/views/HistogramView.tsx#ShowInColumns"
+    },
+    "Slides.button.다음 장": {
+      "label": "다음 장",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "다음 장"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/DocumentPane.tsx#Slides"
+    },
+    "Slides.button.이전 장": {
+      "label": "이전 장",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "이전 장"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/DocumentPane.tsx#Slides"
+    },
+    "Slides.combobox.슬라이드": {
+      "label": "슬라이드",
+      "kind": "action",
+      "selector": {
+        "role": "combobox",
+        "name": "슬라이드"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/DocumentPane.tsx#Slides"
     },
     "SnapshotCard.table.처리 설정": {
       "label": "처리 설정",
@@ -5949,6 +6021,28 @@
       "shortcut": null,
       "api": [],
       "context": "features/grid/GridToolbar.tsx#DocsMatchedToggle"
+    },
+    "document-pane": {
+      "label": "document-pane",
+      "kind": "panel",
+      "selector": {
+        "testId": "document-pane"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/DocumentPane.tsx#DocumentPane"
+    },
+    "document-pane-none": {
+      "label": "document-pane-none",
+      "kind": "panel",
+      "selector": {
+        "testId": "document-pane-none"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/DocumentPane.tsx#DocumentPane"
     },
     "document-view.button.set-chosen": {
       "label": "setChosen",
@@ -10860,6 +10954,17 @@
       "shortcut": null,
       "api": [],
       "context": "shell/SettingsMenu.tsx#HelpSection"
+    },
+    "sheet.combobox.at": {
+      "label": "at",
+      "kind": "action",
+      "selector": {
+        "testId": "sheet.combobox.at"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/DocumentPane.tsx#Sheet"
     },
     "skip-link.link.skip-link": {
       "label": "skip-link",

@@ -28,18 +28,42 @@ class Slide(NamedTuple):
     text: str
     note: str = ""
     encrypted: bool = False
+    hidden: bool = False
+    picture: bool = False
+
+
+MAX_SLIDES, MAX_SLIDES_BYTES = 500, 40_000_000
 
 
 def first_slide(path: Path) -> Slide:
+    slide = pptx_slides(path, 1)[0][0]
+    return slide._replace(note="첫 장이 발표 때 숨긴 장임" if slide.hidden else "")
+
+
+def pptx_slides(path: Path, most: int = MAX_SLIDES) -> tuple[list[Slide], int]:
+    """The first slides in the order of the presentation, and how many there are."""
+    deadline = time.monotonic() + MAX_SECONDS
     with collection_index.open_content(path) as stream, zipfile.ZipFile(stream) as archive:
         members = set(archive.namelist())
         slides = _order(archive, members) or sorted((name for name in members if name.startswith("ppt/slides/slide") and name.endswith(".xml")), key=_part_order)
         if not slides:
             raise KeyError("no slide")
-        root = safe_xml_fromstring(_part(archive, slides[0]))
+        found: list[Slide] = []
+        size = 0
+        for part in slides[:most]:
+            in_time(deadline)
+            size += archive.getinfo(part).file_size
+            if found and size > MAX_SLIDES_BYTES:
+                break
+            found.append(_pptx_slide(safe_xml_fromstring(_part(archive, part))))
+    return found, len(slides)
+
+
+def _pptx_slide(root: ET.Element) -> Slide:
     title: list[str] = []
     lines: list[str] = []
     cells: list[str] = []
+    picture = False
     waiting: list[tuple[ET.Element, list[str] | None]] = [(root, None)]
     while waiting:
         node, into = waiting.pop()
@@ -52,47 +76,62 @@ def first_slide(path: Path) -> Slide:
                 into = title if place is not None and place.get("type") in _TITLES else lines
             case "tbl":
                 into = cells
+            case "pic" | "chart" | "oleObj" | "relIds":
+                picture = True
             case "p" if into is not None:
                 into.append("".join(run.text for run in _office_runs(node)))
         waiting += [(child, into) for child in reversed(node)]
     lines += cells
-    note = "첫 장이 발표 때 숨긴 장임" if root.get("show") in ("0", "false") else ""
-    return Slide(" ".join(filter(None, title)), "\n".join(lines), note)
+    return Slide(" ".join(filter(None, title)), "\n".join(lines), hidden=root.get("show") in ("0", "false"), picture=picture)
 
 
 _SLIDE_LIST, _SLIDE_PERSIST, _TEXT_HEADER, _TEXT_CHARS, _TEXT_BYTES = 0x0FF0, 0x03F3, 0x0F9F, 0x0FA0, 0x0FA8
-_USER_EDIT, _DIRECTORY = 0x0FF5, 0x1772
+_USER_EDIT, _DIRECTORY, _SHOW_INFO, _SHAPE, _PICTURE_FRAME = 0x0FF5, 0x1772, 0x03F9, 0xF00A, 75
 _TITLE_HEADERS = frozenset({0, 6})
 _MAX_DEPTH, _MAX_EDITS = 12, 1_000
 
 
 def first_ppt_slide(path: Path) -> Slide:
+    slides, _count = ppt_slides(path, 1)
+    return slides[0]._replace(hidden=False) if slides else Slide("", "", "장이 없음")
+
+
+def ppt_slides(path: Path, most: int = MAX_SLIDES) -> tuple[list[Slide], int]:
     ole = open_ole(path)
     if not ole.exists("PowerPoint Document"):
         raise OleError("no PowerPoint Document stream")
     data = ole.read("PowerPoint Document")
     user = ole.read("Current User") if ole.exists("Current User") else b""
     if ole.exists("EncryptedSummary") or ppt_is_encrypted(data, user):
-        return Slide("", "", encrypted=True)
+        return [Slide("", "", encrypted=True)], 1
     objects, document = _latest_objects(data, struct.unpack_from("<I", user, 16)[0])
-    title: list[str] = []
-    lines: list[str] = []
-    first: int | None = None
+    listed: list[tuple[int, list[str], list[str]]] = []
     header = 0
+    deadline = time.monotonic() + MAX_SECONDS
     for kind, inside, start, end in _ppt_records(data, objects[document]):
+        in_time(deadline)
         if (_SLIDE_LIST, 0) not in inside:
             continue
         if kind == _SLIDE_PERSIST:
-            if first is not None:
-                break
-            first = struct.unpack_from("<I", data, start)[0]
-        header = _take(data, kind, start, end, header, title, lines)
-    if first is None:
-        return Slide("", "", "장이 없음")
+            listed.append((struct.unpack_from("<I", data, start)[0], [], []))
+        if listed:
+            header = _take(data, kind, start, end, header, listed[-1][1], listed[-1][2])
+    slides = []
     # WHY: format: the document lists the text of the placeholders of a slide, and the slide holds that of its other boxes.
-    for kind, _inside, start, end in _ppt_records(data, objects[first]):
-        header = _take(data, kind, start, end, header, title, lines)
-    return Slide(" ".join(title), "\r".join(lines))
+    read: set[int] = set()
+    for number, title, lines in listed[:most]:
+        if number in read:
+            continue
+        read.add(number)
+        hidden = picture = False
+        for kind, _inside, start, end in _ppt_records(data, objects[number]):
+            in_time(deadline)
+            header = _take(data, kind, start, end, header, title, lines)
+            # WHY: format: [MS-PPT] 2.5.13 SlideShowSlideInfoAtom, fHidden is the third of the flags behind the sound and the effect.
+            hidden = hidden or kind == _SHOW_INFO and bool(struct.unpack_from("<H", data, start + 10)[0] & 4)
+            picture = picture or kind == _SHAPE and struct.unpack_from("<H", data, start - 8)[0] >> 4 == _PICTURE_FRAME
+        slides.append(Slide(" ".join(title), "\r".join(lines), hidden=hidden, picture=picture))
+    return slides, len({number for number, _title, _lines in listed})
 
 
 def _take(data: bytes, kind: int, start: int, end: int, header: int, title: list[str], lines: list[str]) -> int:
@@ -164,7 +203,8 @@ def _order(archive: zipfile.ZipFile, members: set[str]) -> list[str]:
         if relation.get("TargetMode") != "External"
     }
     listed = safe_xml_fromstring(_part(archive, index)).iterfind("./{*}sldIdLst/{*}sldId")
-    order = [targets.get(next((value for key, value in slide.attrib.items() if key.endswith("}id")), ""), "") for slide in listed]
+    # WHY: format: a presentation lists each slide once; a damaged or hostile one could have the same slide read hundreds of times.
+    order = dict.fromkeys(targets.get(next((value for key, value in slide.attrib.items() if key.endswith("}id")), ""), "") for slide in listed)
     return [part for part in order if part in members]
 
 

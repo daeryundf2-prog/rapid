@@ -12,7 +12,7 @@ from ..doc_text.decoding import code_page_codec
 from ..doc_text.msoffice import _ContinuedReader
 from ..doc_text.ole import OleError, open_ole
 from ..docs.cell_formats import _BUILT_IN, CellFormats, _format_of
-from .sheet import MAX_SECONDS, Grid, Sheet, general, in_time
+from .sheet import MAX_SECONDS, Grid, Sheet, chosen_sheet, general, in_time
 
 _BOF, _EOF, _CONTINUE, _FILEPASS = 0x0809, 0x000A, 0x003C, 0x002F
 _INDEX, _MAX_STYLES = 0x020B, 65_536
@@ -22,7 +22,7 @@ _LABELSST, _LABEL, _RSTRING, _NUMBER, _RK, _MULRK = 0x00FD, 0x0204, 0x00D6, 0x02
 _ERRORS = {0x00: "#NULL!", 0x07: "#DIV/0!", 0x0F: "#VALUE!", 0x17: "#REF!", 0x1D: "#NAME?", 0x24: "#NUM!", 0x2A: "#N/A"}
 
 
-def xls_first_sheet(path: Path, *, rows: int, columns: int) -> Sheet:
+def xls_sheet(path: Path, *, rows: int, columns: int, wanted: int | None = None) -> Sheet:
     ole = open_ole(path)
     stream = "Workbook" if ole.exists("Workbook") else "Book"
     data = ole.read(stream)
@@ -32,12 +32,8 @@ def xls_first_sheet(path: Path, *, rows: int, columns: int) -> Sheet:
         return Sheet("", encrypted=True)
     if not book.sheets:
         raise OleError("no worksheet")
-    hidden = sum(state for _name, _start, state in book.sheets)
-    shown = next(((name, start) for name, start, state in book.sheets if not state), None)
-    if shown is None:
-        raise OleError("no sheet that is shown")
-    sheet = Sheet(shown[0], hidden_sheets=hidden, first_is_hidden=book.sheets[0][2])
-    _read(data, shown[1], book, sheet, rows, columns)
+    sheet = chosen_sheet([(name, state) for name, _start, state in book.sheets], wanted)
+    _read(data, book.sheets[sheet.at][1], book, sheet, rows, columns)
     return sheet
 
 

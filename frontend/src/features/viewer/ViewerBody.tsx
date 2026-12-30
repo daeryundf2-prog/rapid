@@ -144,6 +144,7 @@ export function ViewerBody(props: ViewerBodyProps) {
           runId={target.runId}
           preview={preview}
           terms={props.terms}
+          searchHit={target.ref.source !== undefined}
           onOpenHex={props.onOpenHex}
         />
       );

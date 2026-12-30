@@ -8,6 +8,7 @@ import { viewerSession } from "../session";
 import { errorText, useAsync } from "../useAsync";
 import { ViewerSkeleton } from "../ViewerSkeleton";
 import { findKey } from "../wholeFileFind";
+import { DocumentPane, hasPane, PaneBelow } from "./DocumentPane";
 import { countHits, findPattern, highlightFound, keywordPattern } from "./Highlight";
 import { RedactionNote } from "./RedactionNote";
 import { WholeFileFindPanel, type WholeFileSource } from "./WholeFileFindPanel";
@@ -169,10 +170,11 @@ interface SourceViewProps {
   runId: string;
   preview: SourcePreview;
   terms: string[];
+  searchHit?: boolean;
   onOpenHex: (offset: number, length?: number) => void;
 }
 
-export function SourceView({ runId, preview, terms, onOpenHex }: SourceViewProps) {
+export function SourceView({ runId, preview, terms, searchHit = false, onOpenHex }: SourceViewProps) {
   const [full, setFull] = useState<SourceText | null>(null);
   const [loadState, setLoadState] = useState<{ busy: boolean; error: string | null }>({
     busy: false,
@@ -202,6 +204,14 @@ export function SourceView({ runId, preview, terms, onOpenHex }: SourceViewProps
     }
   };
 
+  const textFirst = useMemo(
+    () => searchHit && countHits(text, keywordPattern(terms)) > 0,
+    [searchHit, text, terms],
+  );
+  const pane =
+    hasPane(preview) && !redacted ? (
+      <DocumentPane runId={runId} path={preview.path} below={textFirst} />
+    ) : null;
   return (
     <div className="viewer-source">
       {plist ? (
@@ -256,6 +266,7 @@ export function SourceView({ runId, preview, terms, onOpenHex }: SourceViewProps
         </p>
       ) : null}
       {redacted ? <RedactionNote /> : null}
+      {textFirst ? pane && <PaneBelow /> : pane}
       {prefix.status === "loading" ? (
         <ViewerSkeleton label="텍스트 불러오는 중…" />
       ) : prefix.status === "error" ? (
@@ -271,6 +282,7 @@ export function SourceView({ runId, preview, terms, onOpenHex }: SourceViewProps
       ) : (
         <p className="viewer-empty">표시할 텍스트가 없습니다.</p>
       )}
+      {textFirst ? pane : null}
       {preview.truncated && (plist || jsonl) ? (
         <p className="viewer-note">
           범위와 크기를 제한한 미리보기입니다. 전체 파일은 원본 받기로 확인하세요.

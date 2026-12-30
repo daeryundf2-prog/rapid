@@ -397,30 +397,172 @@
   content: "\00a0";
 }
 
-.sheet-tab {
-  display: none;
+.document-pane {
+  flex: none;
+  min-width: 0;
 }
 
-.sheet-preview .sheet-look {
-  height: auto;
-  max-height: 50vh;
+.document-pane-head {
+  margin: 0 0 var(--space-1);
+  font-size: var(--fs-table-aux);
+  color: var(--text-secondary);
+}
+
+.document-pane-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  margin-bottom: var(--space-1);
+  font-size: var(--fs-table-aux);
+}
+
+.document-pane-tools select {
+  min-width: 0;
+  max-width: min(60%, 22rem);
+}
+
+.document-pane-hidden {
+  padding: 0 var(--space-2);
+  color: #6b3d00;
+  background: #ffe9c7;
+  border-radius: 3px;
+}
+
+/* The box has its height before the shape arrives, so the text below it does not move. */
+.document-pane-box {
+  height: min(46vh, 30rem);
   overflow: auto;
   border: 1px solid var(--line-subtle);
 }
 
-.sheet-preview .sheet-look table {
+.document-pane[aria-busy="true"] .document-pane-box {
+  opacity: 0.5;
+}
+
+.document-pane-wait {
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
+}
+
+.document-pane-desk {
+  padding: var(--space-3);
+  background: #dfe2e6;
+}
+
+.document-pane .viewer-note .button {
+  margin-left: var(--space-2);
+}
+
+.document-pane .sheet-look {
+  width: max-content;
+  min-width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.document-pane .sheet-look table {
   font-size: var(--fs-table-aux);
 }
 
-.sheet-preview .sheet-look td {
+.document-pane .sheet-look td {
   max-width: 16rem;
 }
 
-.sheet-preview .sheet-tab {
+.document-pane .sheet-look thead th {
+  position: sticky;
+  top: 0;
+}
+
+.document-paper,
+.document-slide {
+  max-width: 46rem;
+  margin: 0 auto;
+  color: #222;
+  overflow-wrap: anywhere;
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
+}
+
+.document-paper {
+  min-height: 100%;
+  padding: 7% 8%;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.document-paper p {
+  min-height: 1.6em;
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.document-paper [data-align="center"] {
+  text-align: center;
+}
+
+.document-paper [data-align="right"] {
+  text-align: right;
+}
+
+.document-paper [data-heading] {
+  margin: 0.4em 0 0.2em;
+  font-size: 1.15em;
+  font-weight: 600;
+}
+
+.document-paper [data-heading="1"] {
+  font-size: 1.5em;
+}
+
+.document-paper [data-heading="2"] {
+  font-size: 1.3em;
+}
+
+.document-paper table {
+  max-width: 100%;
+  margin: 0.4em 0;
+  border-collapse: collapse;
+}
+
+.document-paper td {
+  min-width: 2em;
+  padding: 2px 6px;
+  vertical-align: top;
+  border: 1px solid #9aa0a6;
+}
+
+.document-slide {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+  aspect-ratio: 4 / 3;
+  padding: 6%;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.document-slide strong {
+  margin-bottom: 0.4em;
+  font-size: 1.5em;
+  text-align: center;
+}
+
+.document-slide p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.document-picture {
   display: inline-block;
-  padding: 2px var(--space-2);
-  font-size: var(--fs-table-aux);
-  color: #1d6b41;
+  align-self: flex-start;
+  padding: 0 0.6em;
+  margin: 0 0.2em;
+  font-size: 0.9em;
+  color: #4a5058;
+  background: #eef0f2;
+  border: 1px dashed #9aa0a6;
 }
 
 /* Chat (X6) --------------------------------------------------------------- */
