@@ -21,8 +21,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from rapidtriage.core.artifacts import run_artifact_collection
+from rapidtriage.core.case import source_row_zone
 from rapidtriage.core.derived import engine as derived_engine
 from rapidtriage.core.disk_image import extract_raw_image_to_directory
+from rapidtriage.core.docs.document_search import scan_document_candidates
 from rapidtriage.core.e01_extract_engine import load_extract_extension
 from rapidtriage.core.e01_native import reference_engine_problem
 from rapidtriage.core.e01_native.fat_volume import FatTime
@@ -201,6 +203,26 @@ class RowTimeTests(EvidenceTimeCase):
             os.utime(root / name, (1_700_000_000, 1_700_000_000))
         return root, "2023-11-14T22:13:20+00:00"
 
+    def test_a_document_out_of_an_image_has_the_time_of_the_file_list(self) -> None:
+        for name, image in (("fat", fat_image()), ("exfat", exfat_image())):
+            with self.subTest(name), pc_in_zone(-5):
+                source = self.base / f"{name}.raw"
+                source.write_bytes(image)
+                root = self.extract(source, name)
+                os.utime(root / "fake.txt", (1_700_000_000, 1_700_000_000))
+                listed = self.listed(root, "disk-image-derived")["fake.txt"][0]
+                document = {}
+                for kind in ("disk-image-derived", "folder"):
+                    rows = scan_document_candidates(InputRoot(str(root), root, kind))
+                    row = next(row.to_dict() for row in rows if Path(row.path).name == "fake.txt")
+                    document[kind] = row["modified_at"], row["modified_at_origin"], source_row_zone(row)
+                self.assertEqual(document, dict.fromkeys(document, (listed, "listing", "local-unknown" if name == "fat" else None)))
+        plain = self.base / "plain"
+        plain.mkdir()
+        (plain / "fake.txt").write_bytes(b"text")
+        (row,) = scan_document_candidates(InputRoot(str(plain), plain, "folder"))
+        self.assertEqual(row.modified_at_origin, "acquisition-copy")
+
     def test_the_time_of_a_copied_folder_is_named_as_that_of_the_copy(self) -> None:
         root, copied = self.folder()
         for input_kind, marks in (("folder", {"source_file_mtime_origin": "acquisition-copy"}), ("mounted-image", {})):
@@ -281,6 +303,23 @@ class ReaderTests(unittest.TestCase):
                     self.assertEqual(run.identity(old), run.identity({**old, "details": details}, like=old))
             other = {**old, "details": {**new_details[0], "entry_count": 3}}
             self.assertNotEqual(run.identity(old), run.identity(other, like=old))
+
+    def test_a_decision_on_a_document_out_of_an_image_finds_its_row(self) -> None:
+        old = {
+            "path": "C:/e/a.docx", "size": 9, "text_status": "ok", "modified_at": "2024-05-01T03:34:56+00:00",
+            "modified_at_origin": "acquisition-copy",
+        }
+        new = {**old, "modified_at": "2024-05-01T12:34:56", "modified_at_origin": "listing", "fs_timezone": "local-unknown"}
+        with tempfile.TemporaryDirectory() as temp:
+            run = _Rows(Path(temp), temp, "C:/e")
+            self.assertEqual(run.identity(old), run.identity(new, like=old))
+            self.assertNotEqual(run.identity(old), run.identity({**new, "size": 8}, like=old))
+            connected = {**new, "modified_at_origin": "filesystem"}
+            del connected["fs_timezone"]
+            zoned = {**connected, "fs_timezone": "local-unknown"}
+            self.assertEqual(run.comparison_digest(run.normalized(connected)), run.comparison_digest(run.normalized(zoned)))
+            self.assertEqual(run.identity(connected), run.identity(zoned, like=connected))
+            self.assertNotEqual(run.identity(new), run.identity({**new, "modified_at": "2024-05-01T12:34:58"}, like=new))
 
 
 class TimelineTimeTests(EvidenceTimeCase):

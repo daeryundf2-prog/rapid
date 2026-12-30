@@ -14,6 +14,7 @@ import os
 import struct
 import tempfile
 import unittest
+from itertools import product
 from pathlib import Path
 from unittest.mock import patch
 
@@ -138,6 +139,81 @@ class ValidDataLengthTests(unittest.TestCase):
         self.image.write_bytes(bytes(volume))
         manifest = extract_ntfs_metadata_native(self.image, self.temp / "meta")
         self.assertEqual(Path(manifest["outputs"]["mft"]["path"]).read_bytes()[self.gone * RECORD :][:4], b"FILE")
+
+    def test_an_mft_size_beyond_its_clusters_ends_with_them(self) -> None:
+        whole = self.image.read_bytes()
+        huge = 1 << 36
+        start = struct.unpack_from("<Q", whole, 0x30)[0] * CLUSTER
+        data = start + whole[start : start + RECORD].index(b"\x80\0\0\0")
+        runs = data + struct.unpack_from("<H", whole, data + 0x20)[0]
+        self.assertEqual((whole[runs], whole[runs + 3], whole[runs + 6]), (0x11, 0x11, 0))
+        damages = {
+            "size": lambda volume: struct.pack_into("<q", volume, data + 0x30, huge),
+            "all three sizes": lambda volume: struct.pack_into("<qqq", volume, data + 0x28, huge, huge, huge),
+            "size and length of the last run": lambda volume: (struct.pack_into("<q", volume, data + 0x30, huge), struct.pack_into("B", volume, runs + 4, 0x7F)),
+        }
+        module, _problem = load_extract_extension()
+        for engine in ("python", "rust") if module is not None else ("python",):
+            expected = self.extract(engine, 1, self.temp / f"{engine}-whole")
+            self.assertNotIn("mft_records_not_there", expected["stats"])
+            for name, damage in damages.items():
+                with self.subTest(engine=engine, damage=name):
+                    volume = bytearray(whole)
+                    damage(volume)
+                    self.image.write_bytes(bytes(volume))
+                    out = self.temp / f"{engine}-{name}"
+                    result = self.extract(engine, 1, out)
+                    # WHY: format: only the valid length told the record of an earlier volume, and "all three sizes" lost it.
+                    files = expected["stats"]["files"] + (name == "all three sizes")
+                    self.assertEqual((result["stats"]["files"], result["stats"]["disk_space_skips"]), (files, 0))
+                    for file, content in self.content.items():
+                        self.assertEqual((out / "fs" / file).read_bytes(), content)
+                    self.assertLessEqual((out / "system" / "MFT.bin").stat().st_size, len(whole))
+                    self.assertTrue(any("$MFT" in text for text in native_coverage_notes(result["stats"])[0]))
+            self.image.write_bytes(whole)
+
+    def test_an_mft_never_ends_behind_its_volume(self) -> None:
+        """A huge length of a run that another one follows, and a huge size: neither says where the table ends."""
+        volume = bytearray(self.image.read_bytes())
+        start = struct.unpack_from("<Q", volume, 0x30)[0] * CLUSTER
+        data = start + volume[start : start + RECORD].index(b"\x80\0\0\0")
+        struct.pack_into("<q", volume, data + 0x30, 1 << 36)
+        runs = data + struct.unpack_from("<H", volume, data + 0x20)[0]
+        _length, *first = volume[runs + 1 : runs + 6]
+        volume[runs : runs + 8] = bytes([0x12, 0xFF, 0x7F, *first, 0])
+        self.image.write_bytes(bytes(volume))
+        module, _problem = load_extract_extension()
+        for engine in ("python", "rust") if module is not None else ("python",):
+            with self.subTest(engine):
+                out = self.temp / engine
+                result = self.extract(engine, 1, out)
+                written = [path.stat().st_size for path in out.rglob("*") if path.is_file()]
+                self.assertLessEqual(max(written), len(volume))
+                self.assertGreater(result["stats"]["mft_records_not_there"], 0)
+
+    def test_a_damaged_length_of_an_mft_run_is_read_alike_by_both_engines(self) -> None:
+        if load_extract_extension()[0] is None:
+            self.skipTest("Rust engine not built")
+        whole = self.image.read_bytes()
+        start = struct.unpack_from("<Q", whole, 0x30)[0] * CLUSTER
+        data = start + whole[start : start + RECORD].index(b"\x80\0\0\0")
+        runs = data + struct.unpack_from("<H", whole, data + 0x20)[0]
+        for length, size in product((0, 1, 0x80, 0xFF), (None, 1 << 36)):
+            with self.subTest(length_of_the_last_run=length, size=size):
+                volume = bytearray(whole)
+                volume[runs + 4] = length
+                if size is not None:
+                    struct.pack_into("<q", volume, data + 0x30, size)
+                self.image.write_bytes(bytes(volume))
+                found = []
+                for engine in ("python", "rust"):
+                    out = self.temp / f"{engine}-{length}-{size}"
+                    result = self.extract(engine, 1, out)
+                    self.assertEqual(result.get("extract_engine", {"active": "python"})["active"], engine)
+                    files = [*(path for path in (out / "fs").rglob("*") if path.is_file()), out / "system" / "MFT.bin"]
+                    stats = {key: value for key, value in result["stats"].items() if key != "free_bytes_at_start"}
+                    found.append(({str(path.relative_to(out)): path.read_bytes() for path in files}, stats))
+                self.assertEqual(found[0], found[1])
 
     def test_catalog_hashes_and_reads_are_those_of_the_copies(self) -> None:
         module, problem = load_extract_extension()

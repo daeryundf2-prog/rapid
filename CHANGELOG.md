@@ -45,6 +45,13 @@
 - An image of an ext2, ext3 or ext4 volume that lacks its end is told, by the size in its superblock. The run was called complete.
 - A Windows firewall log, a connection record of TeamViewer or AnyDesk, the `host.db` of Dropbox and the search words and settings of eMule are named
   in 처리 문제 when their start was overwritten, and so is a known text file of up to 511 bytes that holds zeros only.
+- An NTFS image whose `$MFT` states a size larger than what is stored of it is read up to the last stored record, and 처리 문제 says so.
+  The extraction went on over the stated size, or left files out as if the output drive were full.
+- A change of the evidence during a run is also told for more than 32 GB on a drive without change times, such as exFAT, and for more than
+  200,000 files, by the names, sizes and modification times of the first 200,000. Such runs said nothing.
+- A search of an imported run names the results that lie outside its folder and were not read. It said nothing and found 0.
+- The document list of an image gives the modification time that its file list gives, not that of the extracted copy. A resumed run makes
+  the list again and keeps the decisions on it.
 
 ## 0.2.2
 

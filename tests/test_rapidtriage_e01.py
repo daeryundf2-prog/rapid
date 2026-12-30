@@ -435,6 +435,7 @@ Units are in 512-byte sectors
             Flags = 0  # in-use bit cleared: a deleted record
 
         class DeletedRecord:
+            segment = 30
             attributes = _RESIDENT_DATA
             header = Header()
             filename = "gone.docx"
@@ -450,7 +451,9 @@ Units are in 512-byte sectors
 
         class Mft:
             def get(self, index: int) -> DeletedRecord:
-                return DeletedRecord()
+                record = DeletedRecord()
+                record.segment = 30 + index
+                return record
 
         class Fs:
             mft = Mft()
@@ -950,6 +953,8 @@ Units are in 512-byte sectors
             self.assertFalse(guard.allows(1))  # stays stopped: no flapping near the reserve
 
             class Rec:
+                segment = 30
+
                 def size(self) -> int:
                     return 5
 
@@ -970,6 +975,7 @@ Units are in 512-byte sectors
             Flags = 0
 
         class DeletedRecord:
+            segment = 30
             attributes = _RESIDENT_DATA
             header = Header()
             filename = "gone.docx"

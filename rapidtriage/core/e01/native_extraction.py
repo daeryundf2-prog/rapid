@@ -425,6 +425,11 @@ def native_coverage_notes(stats: Mapping[str, object]) -> tuple[list[str], list[
             f"꺼내는 파일 수 상한 {count('file_limit'):,}개{origin}에 걸려 증거 이미지의 항목 {count('truncated'):,}개를 꺼내지 않았습니다. "
             f"모두 필요하면 {NATIVE_MAX_EXTRACT_FILES_ENV} 값을 올려 다시 처리하세요."
         )
+    if count("mft_records_not_there"):
+        missing.append(
+            f"파일 목록($MFT)의 크기가 손상되어 실제로 있는 것보다 크게 적혀 있습니다. 기록이 있는 {count('mft_record_count'):,}개까지만 읽었습니다. "
+            "빠진 파일이 있을 수 있으니 이미지를 다른 도구로도 확인하세요."
+        )
     if count("refused_reads"):
         missing.append(
             f"손상된 NTFS 메타데이터가 비정상적으로 큰 읽기를 {count('refused_reads'):,}번 요구해 그 항목을 읽지 않았습니다. "

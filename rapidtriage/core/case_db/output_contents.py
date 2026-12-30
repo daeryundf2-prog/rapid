@@ -18,10 +18,8 @@ from typing import BinaryIO
 
 from ..audit import compute_sha256
 from ..report_run_record import RUN_AUDIT_NAME
-from ..run_summary_file import RUN_SUMMARY_NAME, read_run_summary_bytes
+from ..run_summary_file import RUN_SUMMARY_NAME, has_rows, read_run_summary_bytes
 
-ROW_OUTPUTS = ("files", "docs", "indicators", "timeline")
-"""With every ``artifacts_*`` output, the outputs an import reads rows from."""
 WHOLE_BYTES = 1 << 20
 """Outputs with a larger file carry :data:`_WHOLE` in their mark: earlier versions marked those from parts of the file."""
 _WHOLE = "whole"
@@ -40,7 +38,7 @@ def row_files(outputs: Mapping[str, object]) -> dict[str, tuple[Path, ...]]:
     """The files each row output consists of: the file it names, and the row file beside it."""
     found = {}
     for name, value in outputs.items():
-        if value and (name in ROW_OUTPUTS or str(name).startswith("artifacts_")):
+        if value and has_rows(str(name)):
             path = Path(str(value)).expanduser()
             rows = path.with_suffix(".jsonl")
             found[str(name)] = (path, rows) if rows != path and rows.is_file() else (path,)

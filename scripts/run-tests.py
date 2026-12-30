@@ -13,10 +13,12 @@ import json
 import subprocess
 import sys
 import tempfile
+import traceback
 import unittest
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
+from typing import Any, ClassVar
 
 ROOT = Path(__file__).resolve().parents[1]
 Place = tuple[str, int]
@@ -62,6 +64,21 @@ def cases(suite: unittest.TestSuite) -> Iterator[unittest.TestCase]:
             yield from cases(item)
         else:
             yield item
+
+
+class _Result(unittest.TextTestResult):
+    """Kept in ``made``, as the runner does not return it when something ends its run."""
+
+    made: ClassVar[_Result]
+    last = "none"
+
+    def __init__(self, *args: Any, **options: Any) -> None:
+        super().__init__(*args, **options)
+        _Result.made = self
+
+    def startTest(self, test: unittest.TestCase) -> None:
+        self.last = test.id()
+        super().startTest(test)
 
 
 class _Rest:
@@ -126,8 +143,15 @@ def main() -> int:
     broken = [case.id() for case in loaded if type(case).__name__ == "_FailedTest"]
     passed, skipped = not broken, Counter[str]()
     if not args.list:
-        result = unittest.TextTestRunner(warnings=None if sys.warnoptions else "default").run(suite)
-        passed = result.wasSuccessful()
+        try:
+            result = unittest.TextTestRunner(warnings=None if sys.warnoptions else "default", resultclass=_Result).run(suite)
+            passed = result.wasSuccessful()
+        except SystemExit:
+            # WHY: format: unittest reports an exit in a test, but one in setUpClass or setUpModule ends its run without a word.
+            passed, result = False, _Result.made
+            result.printErrors()
+            traceback.print_exc()
+            print(f"an exit outside a test ended the run after {result.testsRun} of {len(loaded)} tests; the last one was {result.last}")
         skipped.update(reason for _case, reason in result.skipped)
 
     rest = sorted(written.keys() - reached)

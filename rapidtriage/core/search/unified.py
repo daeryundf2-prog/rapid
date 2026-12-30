@@ -6,6 +6,7 @@ import datetime as dt
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ..run_summary_file import unopened_row_outputs
 from ..search_backend import build_search_backend_contract
 from ..search_budget import SearchBudget, resolve_scan_budget_seconds
 from ..search_sources import (
@@ -226,8 +227,9 @@ def run_unified_search(
             f"문서 {budget.unread_documents:,}건은 원본을 읽지 못해 본문을 검색하지 못했습니다. 검색어가 없다는 뜻이 아닙니다. "
             "증거 원본이 이 PC에 연결되어 있는지 확인하세요"
         )
-    if budget.unread_outputs:
-        warnings.append(f"읽지 못한 결과 파일이 있어 그 안에 검색어가 있는지 확인하지 못했습니다: {', '.join(budget.unread_outputs)}")
+    # WHY: evidence: the warnings of the case DB index name the unopened outputs already.
+    if unread := sorted({*budget.unread_outputs, *(unopened_row_outputs(summary) if backend != SEARCH_BACKEND_FTS else ())}):
+        warnings.append(f"읽지 못한 결과 파일이 있어 그 안에 검색어가 있는지 확인하지 못했습니다: {', '.join(unread)}")
     if limit_cut:
         warnings.append(f"결과가 {limit:,}건을 넘어 처음 {limit:,}건만 보여 줍니다. 조건을 좁히거나 한도를 늘리세요")
     if hide_known_good and known_good_files.unnamed_count:

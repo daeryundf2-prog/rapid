@@ -177,6 +177,7 @@ fn read_slots(ntfs: &Ntfs<Image>) -> Res<HashMap<u64, FileSlot>> {
         || !record_size.is_power_of_two()
         || size <= 0
         || size % ntfs.record_size != 0
+        || size != ntfs.mft_stated_size
         || size > i128::from(ntfs.vol.borrow().size())
     {
         return Err("invalid MFT geometry".into());

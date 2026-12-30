@@ -924,7 +924,7 @@ def source_row_zone(item: Mapping[str, object]) -> str | None:
     if not any(item.get(key) == time for key in TIMESTAMP_KEYS):
         key = next((key for key in TIMESTAMP_KEYS if details.get(key) == time), "")
         return field_time_zone(str(item.get("artifact_type") or ""), details, key)
-    zone = item.get("timezone")
+    zone = item.get("timezone") or item.get("fs_timezone")
     return zone if isinstance(zone, str) and zone else None
 
 

@@ -88,6 +88,8 @@ pub struct Ntfs<M: Media> {
     cluster_shift: u32,
     pub record_size: i128,
     pub mft: Stream,
+    /// The size that record 0 states; larger than `mft.size` when it is damaged.
+    pub(crate) mft_stated_size: i128,
 }
 
 fn bsf(value: i128) -> u32 {
@@ -151,6 +153,7 @@ impl<M: Media> Ntfs<M> {
             cluster_shift: bsf(cluster_size),
             record_size,
             mft: Stream::resident(Vec::new(), 0),
+            mft_stated_size: 0,
         };
         if record_size > MAX_READ {
             return Err(format!("{REFUSED_READ}: {record_size}-byte MFT records"));
@@ -168,16 +171,46 @@ impl<M: Media> Ntfs<M> {
         let mft = collection_open(&ntfs, &data)?.for_metadata();
         let valid = mft_valid_length(collection_valid_length(&data, mft.size), mft.size);
         ntfs.mft = mft.with_valid_length(valid);
+        let mut stored = data[0].dataruns_unsigned().unwrap_or_default();
         if let Some(list) = base_attrs.get(0x20).first() {
             if let Parsed::AttrList(segments) = &list.parsed {
-                ntfs.extend_mft(segments)?;
+                stored.extend(ntfs.extend_mft(segments)?);
             }
         }
+        let declared = u64_at(&boot, 0x28) as i128 * sector_size;
+        ntfs.mft_stated_size = ntfs.mft.size;
+        ntfs.end_mft_with_its_clusters(&stored, declared);
         Ok(ntfs)
     }
 
-    /// Appends the `$DATA` runs of the attribute-list extension records to the `$MFT` stream.
-    fn extend_mft(&mut self, segments: &[u64]) -> Res<()> {
+    /// `NtfsVolumeFacts._stored_mft_bytes`: a damaged record can state any size and any length of a
+    /// run, and nothing is stored behind the clusters of the `$MFT` or the end of the volume.
+    fn end_mft_with_its_clusters(&mut self, stored: &[Run], declared: i128) {
+        let Kind::Runlist { runs, .. } = &self.mft.kind else {
+            return;
+        };
+        let volume = declared.max(self.vol.borrow().size() as i128) / self.cluster_size;
+        let (mut start, mut end) = (0, 0);
+        for (lcn, count) in stored {
+            let first = lcn.unwrap_or(0);
+            if (0..volume).contains(&first) {
+                end = start + (*count).min(volume - first);
+            }
+            start += count;
+        }
+        let end = end.min(volume) * self.cluster_size;
+        if end < self.mft.size {
+            let valid = self.mft.valid.min(end);
+            self.mft = Stream::runlist(runs.clone(), end, self.cluster_size)
+                .for_metadata()
+                .with_valid_length(valid);
+        }
+    }
+
+    /// Appends the `$DATA` runs of the attribute-list extension records to the `$MFT` stream and
+    /// returns them with unsigned lengths.
+    fn extend_mft(&mut self, segments: &[u64]) -> Res<Vec<Run>> {
+        let mut stored = Vec::new();
         let mut seen = HashSet::from([0u64]);
         for &segment in segments {
             if !seen.insert(segment) {
@@ -188,6 +221,7 @@ impl<M: Media> Ntfs<M> {
             let mut extra = Vec::new();
             for attr in attrs.get(0x80) {
                 extra.extend(attr.dataruns()?);
+                stored.extend(attr.dataruns_unsigned()?);
             }
             if let Kind::Runlist { runs, .. } = &self.mft.kind {
                 let mut all = runs.clone();
@@ -197,7 +231,7 @@ impl<M: Media> Ntfs<M> {
                     .with_valid_length(self.mft.valid);
             }
         }
-        Ok(())
+        Ok(stored)
     }
 
     pub fn mft_size(&self) -> i128 {
@@ -272,10 +306,18 @@ impl<M: Media> Ntfs<M> {
 
     pub fn data_size(&self, record: &Record) -> Res<i128> {
         let attrs = self.attributes(record)?.find("", 0x80)?;
-        collection_size(&attrs)
+        let size = collection_size(&attrs)?;
+        Ok(if record.segment == 0 {
+            size.min(self.mft.size)
+        } else {
+            size
+        })
     }
 
     pub fn data_stream(&self, record: &Record) -> Res<Stream> {
+        if record.segment == 0 && self.mft.size < self.mft_stated_size {
+            return Ok(self.mft.clone());
+        }
         let attrs = self.attributes(record)?.find("", 0x80)?;
         let stream = collection_open(self, &attrs)?;
         let mut valid = collection_valid_length(&attrs, stream.size);

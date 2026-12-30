@@ -103,6 +103,7 @@ item_kind?: string
 attachment_count?: number
 attachments_not_indexed?: unknown[]
 attachments_indexed?: string[]
+fs_timezone?: string
 }[]
 results: {
 name_invalid_unicode?: true

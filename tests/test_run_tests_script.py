@@ -69,6 +69,20 @@ class W(unittest.TestCase):
                 self.assertIn(said, out)
                 self.assertIn("loaded by unittest: ", out)
 
+    def test_an_exit_outside_a_test_is_named_and_fails_the_run(self) -> None:
+        failing = "import unittest\nclass Before(unittest.TestCase):\n    def test_before(self): self.fail('seen before')\n"
+        for place in ("class", "module"):
+            leaving = {
+                "class": "class C(unittest.TestCase):\n    @classmethod\n    def setUpClass(cls): raise SystemExit(2)\n",
+                "module": "def setUpModule(): raise SystemExit(0)\nclass C(unittest.TestCase):\n",
+            }[place]
+            with self.subTest(place):
+                code, out = self.run_script(test_a=failing, test_b=f"import unittest\n{leaving}    def test_c(self): pass\n")
+                self.assertEqual(code, 1, out)
+                self.assertIn("seen before", out)
+                self.assertRegex(out, rf"test_b\.py\", line \d+, in setUp{place.title()}")
+                self.assertIn("ended the run after 1 of 2 tests; the last one was test_a.Before.test_before", out)
+
     def test_a_pytest_run_that_ends_early_or_is_filtered_is_no_pass(self) -> None:
         for name, text in {
             "ended": "import pytest\ndef test_a(): pytest.exit('x', returncode=0)\ndef test_b(): assert 0\n",

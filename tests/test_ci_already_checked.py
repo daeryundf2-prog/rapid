@@ -50,7 +50,6 @@ def jobs(names: frozenset[str]) -> dict[str, Any]:
 def answers() -> dict[str, Any]:
     return {
         "commits/merged": {"parents": [{"sha": "before"}, {"sha": "head"}], "commit": {"tree": {"sha": "files"}}},
-        "commits/head": {"commit": {"tree": {"sha": "files"}}},
         "git/trees/before": {"tree": [{"path": ".github", "sha": "same"}, {"path": "engines", "sha": "same"}, {"path": "a", "sha": "1"}]},
         "git/trees/merged": {"tree": [{"path": ".github", "sha": "same"}, {"path": "engines", "sha": "same"}, {"path": "a", "sha": "2"}]},
         RUNS: {"workflow_runs": [a_run(7)]},
@@ -178,6 +177,22 @@ class AlreadyCheckedTests(unittest.TestCase):
         self.assertTrue(left_out)
         self.assertIn("run-7 run-8", printed)
 
+    def test_a_branch_behind_main_counts_by_the_files_that_were_checked(self) -> None:
+        data = {**answers(), "commits/head": {"commit": {"tree": {"sha": "the branch alone"}}}}
+        self.assertTrue(self.main(data, EVENT)[0])
+        # WHY: provenance: another merge came first, so the files of the merge are not those that either run had.
+        data["commits/merged"]["commit"]["tree"]["sha"] = "with the other merge"
+        left_out, printed = self.main(data, EVENT)
+        self.assertFalse(left_out)
+        self.assertIn("other files than the merge has: run-7", printed)
+        # WHY: provenance: only the pull request ran again after it.
+        data[KEPT]["artifacts"][-1]["name"] = "checked-tree-with the other merge"
+        left_out, printed = self.main(data, EVENT)
+        self.assertFalse(left_out)
+        self.assertIn("other files than the merge has: run-8", printed)
+        data[MERGE_KEPT]["artifacts"][-1]["name"] = "checked-tree-with the other merge"
+        self.assertTrue(self.main(data, EVENT)[0])
+
     def test_changed_rust_sources_need_the_checks_of_the_rust_engines(self) -> None:
         data = answers()
         data["git/trees/merged"]["tree"][1]["sha"] = "changed"
@@ -205,7 +220,6 @@ class AlreadyCheckedTests(unittest.TestCase):
         fork = {"full_name": "stranger/rapid"}
         changes = {
             "other files": at("commits/merged", "commit", "tree", "sha", value="other"),
-            "other files than the pull request": at("commits/head", "commit", "tree", "sha", value="other"),
             "one parent": at("commits/merged", "parents", value=[{"sha": "before"}]),
             "three parents": at("commits/merged", "parents", value=[{"sha": "before"}, {"sha": "head"}, {"sha": "y"}]),
             "main moved": at("commits/merged", "parents", 0, "sha", value="later"),
@@ -218,6 +232,7 @@ class AlreadyCheckedTests(unittest.TestCase):
             run = (runs, "workflow_runs", 0)
             changes |= {f"{stage}: {name}": change for name, change in {
                 "files not named": at(kept, "artifacts", value=[]),
+                "files of an older main": at(kept, "artifacts", value=[{"name": "checked-tree-older"}]),
                 "two trees": lambda data, kept=kept: data[kept]["artifacts"].append({"name": "checked-tree-other"}),
                 "no run": at(runs, "workflow_runs", value=[]),
                 "run of a fork": at(*run, "head_repository", value=fork),

@@ -66,10 +66,23 @@ def _location_bound(key: str, copy_times: bool, value: object = None) -> bool:
 _FILE_ATTRIBUTE_KEYS = ("attributes", "attributes_origin")
 
 
+def _is_document(row: Mapping[str, object]) -> bool:
+    return "text_status" in row and "time_origin" not in row
+
+
+def _has_copy_times(row: Mapping[str, object]) -> bool:
+    """Whether ``modified_at`` of the row of a file or a document can be the time of the extracted copy."""
+    return row.get("modified_at_origin" if _is_document(row) else "time_origin") == _COPY_ORIGIN
+
+
 def _copy_time_form(row: object) -> dict[str, object] | None:
     """A row of an existing file as a run that had only the extracted copy's times recorded it."""
     # WHY: the built-in NTFS reader wrote no log of existing files at first; the verdict was on the same evidence file.
-    if not isinstance(row, Mapping) or row.get("modified_at_origin") != "listing" or row.get("time_origin") != "acquisition-copy":
+    if not isinstance(row, Mapping) or row.get("modified_at_origin") != "listing":
+        return None
+    if _is_document(row):
+        return {**row, "modified_at_origin": _COPY_ORIGIN}
+    if row.get("time_origin") != _COPY_ORIGIN:
         return None
     form = {key: None if key.startswith("fs_") else value for key, value in row.items() if key != "mft_ref"}
     form["modified_at_origin"] = "acquisition-copy"

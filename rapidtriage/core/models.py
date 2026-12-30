@@ -67,6 +67,8 @@ class DocumentCandidate:
     title: str = ""
     item_kind: str = ""
     """Mail and Outlook items only, as in ``DocumentText``."""
+    fs_timezone: str = ""
+    """As in ``FileCandidate``: the zone label of a ``modified_at`` without an offset, which a FAT volume keeps."""
 
     def to_dict(self) -> dict[str, object]:
         attachments = {
@@ -91,6 +93,7 @@ class DocumentCandidate:
             "modified_at_origin": self.modified_at_origin,
             **(attachments if self.attachments else {}),
             **({"title": self.title, "item_kind": self.item_kind} if self.item_kind else {}),
+            **({"fs_timezone": self.fs_timezone} if self.fs_timezone else {}),
         }
         return flagged(payload, self.path)
 
