@@ -1,16 +1,20 @@
 from __future__ import annotations
 
+import json
 import socket
+import sys
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import uvicorn
 
 from rapidtriage.api.app import artifact_filter, create_app
+from rapidtriage.artifacts import media
 from rapidtriage.core import search_budget, search_fts
 from rapidtriage.core.client_waiting import (
     CLIENT_GONE,
@@ -19,7 +23,7 @@ from rapidtriage.core.client_waiting import (
 )
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.run import run_triage_mode
-from rapidtriage.core.search import run_unified_search
+from rapidtriage.core.search import run_unified_search, sources
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 TOKEN = "token-1234567890"
@@ -95,6 +99,21 @@ class ClickTests(unittest.TestCase):
         self.addCleanup(CLIENT_GONE.reset, token)
         with held, self.assertRaises(ClientGone), search_budget.SearchBudget(20.0).preparing(held):
             pass
+
+    def test_a_closed_search_is_no_unread_document(self) -> None:
+        photo = self.output.parent / "scan.png"
+        photo.write_bytes(b"")
+        files = self.output.parent / "files.json"
+        files.write_text(json.dumps({"candidates": [{"path": str(photo), "name": photo.name}]}), encoding="utf-8")
+        engine = SimpleNamespace(get_tesseract_version=lambda: "5")
+        with patch.dict(sys.modules, {"cv2": SimpleNamespace(), "pytesseract": engine}):
+            with patch.object(sources, "extract_text", side_effect=ClientGone), self.assertRaises(ClientGone):
+                sources.search_docs(self.summary["outputs"], ["zebrafish"], limit=5)
+            with patch.object(media, "opencv_decode_refusal", side_effect=ClientGone), self.assertRaises(ClientGone):
+                sources.search_ocr({"files": str(files)}, ["zebrafish"], limit=5)
+            engine.get_tesseract_version = Mock(side_effect=ClientGone)
+            with self.assertRaises(ClientGone):
+                sources.search_ocr({"files": str(files)}, ["zebrafish"], limit=5)
 
     def test_a_list_whose_client_has_gone_is_not_read_to_its_end(self) -> None:
         store = RunJobStore()
