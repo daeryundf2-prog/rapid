@@ -392,7 +392,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
             onOpenPath={(file, content) => {
               const { folderCaution } = target ?? {};
               // WHY: evidence: what is not certain about an archive holds for its members; a picture beside this one has its own doubt.
-              const caution = file.startsWith(`${path}::`)
+              const caution = file.includes("::")
                 ? target?.caution
                 : [folderCaution, contentNote(content)].filter(Boolean).join(" ");
               openPath(file, { preferredMode: "image", caution, folderCaution });

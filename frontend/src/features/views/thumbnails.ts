@@ -4,6 +4,7 @@
  */
 
 import type { GridRow } from "../../contracts/collection";
+import { baseName } from "../grid/columns/common";
 import { cachedPicture } from "./cachedPicture";
 
 export const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([
@@ -81,7 +82,7 @@ export function rowSize(row: GridRow): number | null {
 
 /** WHY: provenance: a cache does not say which file its picture was made from, so the tile is named after the entry. */
 export function tileName(row: GridRow): string {
-  return cachedPicture(row) ? row.title : (row.sourcePath ?? "").split(/[\\/]/).pop() || row.title;
+  return (cachedPicture(row) ? "" : baseName(row.sourcePath)) || row.title;
 }
 
 function rowName(row: GridRow): string {

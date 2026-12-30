@@ -61,8 +61,8 @@ export const MEDIA_DOMAIN: DomainDef = {
     },
     {
       id: "media-images-cached",
-      label: "Windows 썸네일 캐시 그림",
-      target: a("windows-system", ["thumbcache-entry"]),
+      label: "Windows 썸네일 캐시",
+      target: { ...a("windows-system", ["thumbcache-entry"]), view: "thumbnails" },
       crossRef: true,
     },
     { id: "media-video-carved", label: `동영상 ${CARVED_LABEL}`, target: carved([...CARVED_KINDS.video]) },

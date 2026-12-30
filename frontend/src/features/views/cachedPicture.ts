@@ -23,6 +23,7 @@ const REASONS: Readonly<Record<string, string>> = {
   "decoder-unavailable": "썸네일 꺼짐(Pillow 없음)",
   "decoder-pixel-limit": "그림이 너무 큼",
   "data-exceeds-preview-limit": "그림이 너무 큼",
+  "beyond-scan-window": "캐시 파일이 커서 여기까지 읽지 않음",
 };
 
 export function cachedPicture(row: GridRow): CachedPicture | null {

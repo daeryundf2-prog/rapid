@@ -51,6 +51,7 @@ import { MediaBlurToggle, RelatedMediaBadge } from "../review/MediaTools";
 import { useRowInViewer } from "../review/useChosenRow";
 import { THUMB_SIZES, type ThumbSizeName, useViewPrefs } from "../review/viewPrefs";
 import { errorText } from "../viewer/useAsync";
+import { CutCaches } from "./CutCaches";
 import { CACHED_PICTURE_KIND, cachedPicture } from "./cachedPicture";
 import {
   isFolded,
@@ -159,7 +160,11 @@ export function ThumbnailView() {
     const target = useAppStore.getState().viewerTarget;
     const mode = cachedPicture(row) ? undefined : "image";
     const same =
-      target?.runId === runId && target.preferredMode === mode && sameEvidenceRow(target.ref, row.ref);
+      target?.runId === runId &&
+      target.preferredMode === mode &&
+      // WHY: provenance: a row restored from an address has no file yet, and choosing its picture gives it one.
+      target.sourcePath === row.sourcePath &&
+      sameEvidenceRow(target.ref, row.ref);
     if (same) return;
     publishFocusedRow(row, buildViewerTarget(runId, row, mode));
   };
@@ -445,6 +450,7 @@ export function ThumbnailView() {
         <p className="explorer-note">
           Windows가 만들어 둔 작은 그림입니다. 원본 파일이 지워져도 남을 수 있고, 어느 파일의 그림인지는
           캐시에 적혀 있지 않습니다.
+          {runId ? <CutCaches runId={runId} /> : null}
         </p>
       ) : null}
       {panel && !inCache && runId ? (
@@ -475,7 +481,9 @@ export function ThumbnailView() {
         <p className="explorer-note" data-testid="media-narrow-empty">
           {narrow
             ? '이 묶음의 이미지가 아직 격자에 불러와지지 않았습니다. "모두 보기"로 돌아가거나 더 불러오세요.'
-            : "그림으로 보여 줄 항목이 없습니다. 읽지 못한 항목은 위의 단추로 봅니다."}
+            : paging
+              ? "그림을 찾는 중…"
+              : "그림으로 보여 줄 항목이 없습니다. 아이콘과 읽지 못한 항목은 위의 단추로 봅니다."}
         </p>
       ) : null}
       <div

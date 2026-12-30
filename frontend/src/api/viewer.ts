@@ -823,14 +823,13 @@ export interface EmbeddedPictureRef {
   sha256: string;
 }
 
-/** WHY: provenance: a JPEG of at most `size` px, or the picture's own bytes without `size`. */
+/** WHY: evidence: the server gives a JPEG of at most `size` px; the bytes themselves leave the evidence only by an export. */
 export async function fetchEmbeddedPicture(
   runId: string,
   picture: EmbeddedPictureRef,
-  size: number | null,
+  size: number,
   signal?: AbortSignal,
 ): Promise<Blob> {
-  const { path, offset, length, sha256 } = picture;
-  const url = `${runBase(runId)}/source-embedded-picture?${query({ path, offset, length, sha256, ...(size === null ? {} : { size }) })}`;
+  const url = `${runBase(runId)}/source-embedded-picture?${query({ ...picture, size })}`;
   return (await apiResponse(url, { signal })).blob();
 }

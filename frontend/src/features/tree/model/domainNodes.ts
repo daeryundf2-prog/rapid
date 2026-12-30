@@ -22,6 +22,7 @@ export function domainRoute(target: DomainTarget): DomainRoute {
   if (target.fileScope) route.category = filesInventoryCategory(target.fileCategory);
   else if (target.fileCategory) route.category = target.fileCategory;
   if (target.types?.length) route.types = [...target.types];
+  if (target.view) route.view = target.view;
   if (target.ext?.length) route.ext = [...target.ext];
   if (target.cols?.length) route.cols = [...target.cols];
   if (target.cf?.length) route.cf = target.cf.map((filter) => ({ ...filter }));

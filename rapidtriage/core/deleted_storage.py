@@ -85,12 +85,13 @@ def recycled_files(volume: Path) -> Mapping[str, RecycledFile]:
 
 
 def deleted_content(path: Path) -> str:
-    """The log's word (``CONTENT_*``) on the content of a deleted ``$I`` or ``$R`` file; ``""`` for a file that is not deleted.
+    """The log's word (``CONTENT_*``) on the content of a deleted file; ``""`` for a file that is not deleted.
 
     A file of the deleted-file folder that no log describes is ``unknown``."""
     listing, key = _listing_of(path)
-    if listing and key in listing.recycled:
-        return listing.recycled[key].content
+    line = listing.rows.get(key) if listing else None
+    if line is not None:
+        return str(json.loads(line)["content"])
     return CONTENT_UNKNOWN if path.parent.name == DELETED_SWEEP_DIR else ""
 
 

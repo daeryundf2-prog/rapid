@@ -84,6 +84,6 @@ export function viewAvailability(scope: ViewScope): Record<ExplorerView, string 
 
 /** The view actually shown: the requested one when the node supports it, else the column view. */
 export function effectiveView(requested: ExplorerView | undefined, scope: ViewScope): ExplorerView {
-  const view = requested ?? defaultExplorerView(scope.id, scope.kind, scope.types);
+  const view = requested ?? defaultExplorerView(scope.id, scope.kind);
   return viewDisabledReason(view, scope) ? "columns" : view;
 }

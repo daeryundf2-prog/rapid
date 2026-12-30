@@ -55,22 +55,23 @@ def run(tmp_path: Path) -> Iterator[Run]:
     store._executor.shutdown()
 
 
-def test_the_picture_comes_as_it_is_or_as_a_small_jpeg(run: Run) -> None:
-    whole = run.get()
-    start, size = run.entry["data_offset"], run.entry["data_size"]
-    assert whole.content == run.cache.read_bytes()[start : start + size]
-    assert whole.headers["content-type"] == "image/png"
-
+def test_the_picture_comes_as_a_small_jpeg_and_never_as_the_bytes_of_the_evidence(run: Run) -> None:
     small = run.get(size=16)
     with Image.open(io.BytesIO(small.content)) as image:
         assert (image.format, max(image.size) <= 16) == ("JPEG", True)
     assert run.get(size=16, headers={"If-None-Match": small.headers["etag"]}).status_code == 304
     assert not (run.cache.parent.parent / "run" / "thumbs").exists()
 
+    photo = run.cache.with_name("photo.png")
+    photo.write_bytes(run.cache.read_bytes()[run.entry["data_offset"] :][: run.entry["data_size"]])
+    whole = run.get(path=str(photo), offset=0)
+    assert (whole.status_code, whole.headers["content-type"]) == (200, "image/jpeg")
+
 
 def test_other_bytes_are_never_shown_as_the_picture(run: Run) -> None:
     assert run.get(offset=run.entry["data_offset"] + 1).status_code == 409
     assert run.get(offset=10**9).status_code == 409
+    assert run.get(offset=10**30).status_code == 422
     etag = run.get().headers["etag"]
     data = bytearray(run.cache.read_bytes())
     data[run.entry["data_offset"] + 30] ^= 1
@@ -87,10 +88,16 @@ def test_a_file_outside_the_evidence_is_refused(run: Run, tmp_path: Path) -> Non
 
 def test_the_pictures_beside_a_deleted_one_say_what_is_known_of_their_content(tmp_path: Path) -> None:
     folder = f"$Recycle.Bin/{USER}/$RAAAAAA"
-    swept = _swept(tmp_path, [logged("12-a.png", folder=folder), logged("13-b.png", folder=folder, content="reused")])
+    swept = _swept(tmp_path, [
+        logged("12-a.png", folder=folder), logged("13-b.png", folder=folder, content="reused"),
+        logged("14-c.png", folder="Users/x/Pictures", content="reused"),
+    ])
+    (swept / "15-d.png").write_bytes(b"data")
     store = RunJobStore()
     with TestClient(create_app(store, auth_token=TOKEN), headers={"X-RapidTriage-Token": TOKEN}) as client:
         run_id = _import(tmp_path / "run", swept.parent, store)
         page = client.get(f"/api/runs/{run_id}/source-image-gallery", params={"path": str(swept / "12-a.png")}).json()
     store._executor.shutdown()
-    assert [(item["name"], item["content"]) for item in page["items"]] == [("12-a.png", "resident"), ("13-b.png", "reused")]
+    assert [(item["name"], item["content"]) for item in page["items"]] == [
+        ("12-a.png", "resident"), ("13-b.png", "reused"), ("14-c.png", "reused"), ("15-d.png", "unknown"),
+    ]

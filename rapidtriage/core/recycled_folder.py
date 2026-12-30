@@ -61,9 +61,10 @@ def recycled_folder(index: Path) -> RecycledFolder:
 
 def content_state(file: Path) -> str:
     """What is known of the content of ``file``: a word of the deletion log (``CONTENT_*``), ``incomplete-copy``, or ``""``."""
-    volume = next((folder for folder in file.parents if is_extraction_root(folder)), None)
-    if volume and normalize_relative_key(file.relative_to(volume).as_posix()) in _incomplete(volume, _logs_written(volume)):
-        return INCOMPLETE_COPY
+    # WHY: provenance: a folder of the evidence can have the name of an extraction folder.
+    for volume in filter(is_extraction_root, file.parents):
+        if normalize_relative_key(file.relative_to(volume).as_posix()) in _incomplete(volume, _logs_written(volume)):
+            return INCOMPLETE_COPY
     return deleted_content(file)
 
 

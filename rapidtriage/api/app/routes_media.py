@@ -59,6 +59,7 @@ from .email.attachment_file import (
     mailbox_attachment,
 )
 from .embedded_picture import MAX_BYTES as EMBEDDED_PICTURE_MAX_BYTES
+from .embedded_picture import MAX_SIZE as EMBEDDED_PICTURE_MAX_SIZE
 from .embedded_picture import embedded_picture_response
 from .evidence_response import EvidencePath
 from .helpers import (
@@ -273,13 +274,13 @@ def _register_content_routes(router: APIRouter, store: RunJobStore) -> None:
         request: Request,
         run_id: str,
         path: Annotated[EvidencePath, Query(min_length=1)],
-        offset: int = Query(..., ge=0),
+        offset: int = Query(..., ge=0, lt=2**63),
         length: int = Query(..., ge=1, le=EMBEDDED_PICTURE_MAX_BYTES),
         sha256: str = Query(..., pattern="^[0-9a-fA-F]{64}$"),
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
-        size: int | None = Query(None, ge=16, le=THUMBNAIL_MAX_SIZE),
+        size: int = Query(THUMBNAIL_DEFAULT_SIZE, ge=16, le=EMBEDDED_PICTURE_MAX_SIZE),
     ) -> Response:
-        """A picture inside another file, by its place and hash there: a JPEG of ``size`` px, or its own bytes."""
+        """A JPEG of a picture inside another file, by its place and hash there."""
         source = resolve_allowed_source_target(store, run_id, path, **row_ref)
         return embedded_picture_response(
             source, offset=offset, length=length, sha256=sha256, size=size, if_none_match=request.headers.get("if-none-match")

@@ -22,9 +22,11 @@ export function traceSummary(type: string, details: Details, name: string): Arti
     const kind = str(details.media_type ?? details.data_format).toUpperCase();
     const size = num(details.length ?? details.data_size);
     // WHY: evidence: only a recognised format is a picture, and only an entry that says so holds none; the rest is unread data.
-    const what = kind
-      ? `그림 ${entry} (${[kind, size ? formatBytes(size) : ""].filter(Boolean).join(", ")})`
-      : `${str(details.decode_status) === "no-data" ? "그림 없음" : "그림으로 읽지 못함"} ${entry}`;
+    const status = str(details.decode_status);
+    const what =
+      kind && (!status || status === "decoded")
+        ? `그림 ${entry} (${[kind, size ? formatBytes(size) : ""].filter(Boolean).join(", ")})`
+        : `${status === "no-data" ? "그림 없음" : "그림으로 읽지 못함"} ${entry}`;
     return {
       title: [what.trim(), firstStr(details, ["cache_name"]) ?? name].join(" · "),
       detail: "",

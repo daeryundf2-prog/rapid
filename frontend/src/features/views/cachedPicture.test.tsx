@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { GridRow } from "../../contracts/collection";
-import { parseHash, serializeRoute } from "../../router";
-import { viewDisabledReason } from "./availability";
+import { summarizeArtifact } from "../grid/columns/artifactSummary";
+import { effectiveView, viewDisabledReason } from "./availability";
 import { cachedPicture } from "./cachedPicture";
 import { isFolded, isUnreadablePicture } from "./mediaRows";
+import { tileName } from "./thumbnails";
 
 const SHA = "a".repeat(64);
 const DB = "C:/ev/thumbcache_256.db";
@@ -23,6 +24,15 @@ function entry(details: Record<string, unknown>): GridRow {
 }
 
 describe("entries of a thumbnail cache", () => {
+  it("one that was not read is not named as a picture, though its format is known", () => {
+    const details = { thumbnail_cache_id: "9a", data_format: "png", data_size: 40, cache_name: "c.db" };
+    const named = (decode_status: string) =>
+      summarizeArtifact("thumbcache-entry", { ...details, decode_status }, DB).title;
+    expect(named("decoded")).toMatch(/^그림 9a/);
+    expect(named("image-decode-failed")).toMatch(/^그림으로 읽지 못함/);
+    expect(tileName({ ...entry({}), sourcePath: DB })).toBe("그림 1");
+  });
+
   it("a decoded entry is a picture at its place in the cache, however small", () => {
     const row = entry({ width: 32, height: 32 });
     expect(cachedPicture(row)?.picture).toEqual({ path: DB, offset: 80, length: 40, sha256: SHA });
@@ -49,14 +59,7 @@ describe("entries of a thumbnail cache", () => {
     const pictures = { id: "artifacts", kind: "windows-system", types: ["thumbcache-entry"] } as const;
     expect(viewDisabledReason("thumbnails", pictures)).toBeUndefined();
     expect(viewDisabledReason("thumbnails", { ...pictures, types: ["wer-report"] })).toBeTruthy();
-    const route = {
-      runId: "r1",
-      collection: "artifacts",
-      kind: "windows-system",
-      types: ["thumbcache-entry"],
-    };
-    const columns = serializeRoute({ ...route, view: "columns" } as never);
-    expect(columns).toContain("view=columns");
-    expect(parseHash(columns).view).toBe("columns");
+    // WHY: a type filter must not change the view that is on screen, so only the node of the tree asks for pictures.
+    expect(effectiveView(undefined, pictures)).toBe("columns");
   });
 });

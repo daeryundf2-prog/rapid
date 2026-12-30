@@ -94,6 +94,16 @@ def test_a_copy_that_was_cut_is_named(tmp_path: Path) -> None:
         assert dict(_names(index))["plan.docx"] == "incomplete-copy"
 
 
+def test_a_cut_copy_below_a_folder_called_like_an_extraction_is_named(tmp_path: Path) -> None:
+    index = _live(tmp_path / "fs")
+    inside = index.with_name("$RAAAAAA") / "fs"
+    inside.mkdir()
+    (inside / "x.png").write_bytes(b"x")
+    cut = {normalize_relative_key(f"$Recycle.Bin/{USER}/$RAAAAAA/fs/x.png"): {}}
+    with patch("rapidtriage.core.recycled_folder.load_incomplete_copy_index", side_effect=lambda volume: cut if volume == tmp_path / "fs" else {}):
+        assert dict(_names(index))["fs/x.png"] == "incomplete-copy"
+
+
 def test_another_extraction_into_the_same_folder_is_read_again(tmp_path: Path) -> None:
     index = _live(tmp_path / "fs")
     inside = f"$Recycle.Bin/{USER}/$RAAAAAA"

@@ -4,6 +4,7 @@ import type { EvidenceSource } from "../../../api/dashboard";
 import type { RunSummary, RunTree } from "../../../api/runs";
 import type { ColumnFilter, RecordFieldFilters } from "../../../contracts/collection";
 import type { IconName } from "../../../icons";
+import type { ExplorerView } from "../../../router";
 import type { Grade } from "../../flags/catalog";
 import type { CaseRoute } from "../adapter";
 
@@ -12,6 +13,7 @@ export type RouteTail = Omit<CaseRoute, "runId">;
 /** Route a domain node opens: the tail plus its server / loaded-row filters. */
 export type DomainRoute = RouteTail & {
   types?: string[];
+  view?: ExplorerView;
   ext?: string[];
   cols?: string[];
   cf?: ColumnFilter[];

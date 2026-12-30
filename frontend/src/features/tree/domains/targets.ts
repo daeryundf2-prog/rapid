@@ -6,6 +6,7 @@ import {
   recordFieldsKey,
 } from "../../../contracts/collection";
 import type { IconName } from "../../../icons";
+import type { ExplorerView } from "../../../router";
 import type { AnalysisNodeId } from "../../analysis/kinds";
 
 export interface DomainTarget {
@@ -13,6 +14,8 @@ export interface DomainTarget {
   kind?: string;
   /** Server `artifact_type=` filter (route `types=`). */
   types?: string[];
+  /** The view the node opens in (route `view=`), when it is not the usual one of its kind. */
+  view?: ExplorerView;
   /** File extensions (route `ext=`, applied to loaded rows). */
   ext?: string[];
   /** Server files category (`GET /files?category=<id>`, route `category=`; `/tree` node `files:<id>`). */

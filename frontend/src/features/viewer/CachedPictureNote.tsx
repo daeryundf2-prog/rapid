@@ -6,13 +6,16 @@ import { useViewPrefs } from "../review/viewPrefs";
 import { cachedPicture } from "../views/cachedPicture";
 import { useBlobUrl } from "./useAsync";
 
+/** Largest edge the server gives (embedded_picture.MAX_SIZE). */
+const SHOWN_SIZE = 1024;
+
 /** WHY: evidence: an entry of a Windows thumbnail cache is shown as the picture it holds, and said not to be the file itself. */
 export function CachedPictureNote({ row, runId }: { row: GridRow | null; runId: string }) {
   const cached = row && cachedPicture(row);
   const picture = cached?.picture ?? null;
   const image = useBlobUrl(
     picture && `cached|${runId}|${picture.path}|${picture.offset}|${picture.sha256}`,
-    (signal) => fetchEmbeddedPicture(runId, picture as EmbeddedPictureRef, null, signal),
+    (signal) => fetchEmbeddedPicture(runId, picture as EmbeddedPictureRef, SHOWN_SIZE, signal),
   );
   const blur = useViewPrefs((s) => s.mediaBlur);
   if (!cached) return null;
