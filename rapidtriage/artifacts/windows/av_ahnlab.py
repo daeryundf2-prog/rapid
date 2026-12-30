@@ -44,7 +44,7 @@ from ...core.link_safe_walk import entry_is_directory_link
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
 from .._shared import quote_sqlite_identifier
-from .._walk import iter_evidence_paths
+from .._walk import sorted_evidence_paths
 from .system_extras import (
     AV_NEGATIVE,
     AV_THREAT_PATTERNS,
@@ -203,7 +203,7 @@ def collect_ahnlab_v3(root: Path, provider: str) -> Iterable[ArtifactRecord]:
 
 
 def ahnlab_roots(root: Path) -> Iterator[Path]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+    for path in sorted_evidence_paths(root):
         parent = path.parent.name.lower()
         if path.name.lower() != "ahnlab" or parent not in AHNLAB_PARENTS:
             continue

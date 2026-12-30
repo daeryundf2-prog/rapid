@@ -12,7 +12,7 @@ from ...core.collector_errors import is_empty_file, is_recycle_record
 from ...core.models import ArtifactRecord
 from .._coverage import cut_source_rows, incomplete_mail_note, isolated_rows
 from .._shared import hashed_source_or_refusal
-from .._walk import iter_evidence_paths
+from .._walk import iter_evidence_paths, sorted_evidence_paths
 from ..cloud.constants import (
     CLOUD_CSV_SUFFIXES,
     CLOUD_DIRECTORY_SIGNATURE_NAMES,
@@ -70,7 +70,7 @@ class EmailArtifactsProvider:
         undecoded_msg: list[str] = []
         damaged_msg: list[str] = []
         incomplete: Counter[str] = Counter()
-        for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+        for path in sorted_evidence_paths(root):
             if is_recycle_record(path):
                 continue
             if path.suffix.lower() == ".eml" and client_owner(path) in (WINDOWS_MAIL, WINDOWS_LIVE_MAIL):

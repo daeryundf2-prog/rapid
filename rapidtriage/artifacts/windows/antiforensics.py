@@ -27,7 +27,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
-from .._walk import iter_evidence_paths
+from .._walk import sorted_evidence_paths
 
 BITLOCKER_PARSER = "windows-bitlocker-recovery-key-file"
 BITLOCKER_PARSER_VERSION = "bitlocker-key-file-v1"
@@ -211,7 +211,7 @@ def parse_bek(data: bytes, file_name: str) -> dict[str, object]:
 
 
 def collect_bitlocker_recovery_key_files(root: Path, provider: str) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+    for path in sorted_evidence_paths(root):
         name = path.name
         lowered = name.lower()
         if not (lowered.endswith(".bek") or (lowered.endswith(".txt") and lowered.startswith("bitlocker"))):

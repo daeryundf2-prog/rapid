@@ -29,7 +29,7 @@ class SortedEvidencePathsTests(unittest.TestCase):
                     try:
                         with patch.object(os, "scandir", side_effect=AssertionError("reopened the evidence tree")):
                             self.assertEqual(list(files.iter_evidence_files(root)), expected)
-                            self.assertEqual(files.sorted_evidence_files(root), sorted(expected))
+                            self.assertEqual(list(files.sorted_evidence_files(root)), sorted(expected))
                             sample.unlink()
                             self.assertNotIn(sample, files.sorted_evidence_files(root))
                             sample.touch()

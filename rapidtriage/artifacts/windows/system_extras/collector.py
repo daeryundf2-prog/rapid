@@ -12,7 +12,7 @@ from ..._coverage import (
     truncated_source_record,
     without_repeated_refusals,
 )
-from ..._walk import iter_evidence_paths
+from ..._walk import sorted_evidence_paths
 from .credential_stores import collect_credential_store_presence
 from .mcafee import MCAFEE_LOG_NAMES, mcafee_log_records
 from .office_backstage import collect_office_backstage
@@ -116,7 +116,7 @@ def collect_walk_dispatched(root: Path, provider: str) -> Iterable[ArtifactRecor
     handled: set[str] = set()
     yield from collect_wallets_in_homes(root, provider, handled)
     seen_extension_dirs: set[str] = set()
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+    for path in sorted_evidence_paths(root):
         name = path.name.lower()
         suffix = path.suffix.lower()
         parent = path.parent.name.lower()
