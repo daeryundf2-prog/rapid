@@ -35,7 +35,7 @@ export function CaseWizard({
     : wizard.caseLocked
       ? "케이스는 이미 저장했습니다. 닫으면 저장하지 않은 입력만 사라집니다."
       : "닫으면 입력한 내용이 사라집니다.";
-  const leave = () => (wizard.filled && !leaving ? setLeaving(true) : onClose());
+  const leave = () => (wizard.filled ? setLeaving(true) : onClose());
   const {
     step,
     busy,
@@ -60,6 +60,11 @@ export function CaseWizard({
     if (shownStep.current !== step) stepTitle.current?.focus();
     shownStep.current = step;
   }, [step]);
+  const quit = useRef<HTMLButtonElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the button in this place is another one after the question.
+  useEffect(() => {
+    if (document.activeElement === document.body) quit.current?.focus();
+  }, [leaving]);
   const { info, drafts } = wizard;
   // biome-ignore lint/correctness/useExhaustiveDependencies: any change of the form means that it is being worked on again.
   useEffect(() => setLeaving(false), [step, info, drafts, runForm]);
@@ -85,11 +90,16 @@ export function CaseWizard({
         </button>
       ) : null}
       {leaving ? (
-        <button type="button" className="button roomy" onClick={onClose}>
-          {busy ? "닫기" : "버리고 닫기"}
-        </button>
+        <>
+          <button type="button" className="button roomy" onClick={onClose}>
+            {busy ? "닫기" : "버리고 닫기"}
+          </button>
+          <button ref={quit} type="button" className="button roomy" onClick={() => setLeaving(false)}>
+            계속 입력
+          </button>
+        </>
       ) : (
-        <button type="button" className="button roomy" onClick={leave}>
+        <button ref={quit} type="button" className="button roomy" onClick={leave}>
           취소
         </button>
       )}
