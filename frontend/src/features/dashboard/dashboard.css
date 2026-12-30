@@ -530,6 +530,15 @@ textarea.dash-input {
 
 .dash-pc .data-table {
   min-width: 30rem;
+  table-layout: fixed;
+}
+
+.dash-pc .data-table th:nth-child(4) {
+  width: 11%;
+}
+
+.dash-pc .data-table th:nth-child(2) {
+  width: 27%;
 }
 
 .dash-pc .data-table td {
