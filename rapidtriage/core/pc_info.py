@@ -95,9 +95,12 @@ class User:
     account: bool = False
     from_backup: bool = True
 
-    def _note(self, local: str) -> str:
+    def _note(self, local: str, installed: str) -> str:
         """What is known of a user without a live account record. ``local``: the SID that this PC's accounts begin with, empty
         when the account list was not read whole, so that a missing account says nothing."""
+        if self.account and self.builtin and "" < self.last_logon < installed:
+            # WHY: timestamp: Microsoft signs on as Administrator while it makes the installation image.
+            return "Windows 설치일보다 앞선 로그온. 설치 이미지를 만들 때의 기록일 수 있음"
         if self.account:
             return ("백업본에만 있는 계정" if local else "백업본에서 읽은 계정 기록") if self.from_backup else ""
         if not self.sid:
@@ -112,9 +115,9 @@ class User:
             return "이 PC의 계정 목록(SAM)에 없음. 지운 계정일 수 있음"
         return "이 PC의 계정 목록(SAM)과 SID가 다름. 도메인 계정이거나 예전 Windows의 계정일 수 있음"
 
-    def as_dict(self, local: str) -> dict[str, object]:
+    def as_dict(self, local: str, installed: str) -> dict[str, object]:
         return {
-            "note": self._note(local),
+            "note": self._note(local, installed),
             "names": [value.as_dict() for value in _live_first(self.names)],
             "folders": [value.as_dict() for value in _live_first(self.folders)],
             "sid": self.sid,
@@ -149,6 +152,7 @@ class Windows:
 
     def as_dict(self) -> dict[str, object]:
         local = next((user.sid.rpartition("-")[0].casefold() for user in self.users.values() if self.accounts_whole and user.account and not user.from_backup), "")
+        installed = min((value.text for value in self.facts["install_date"].values()), default="")
         _join_short_name(self.facts["computer_name"])
         return {
             "root": self.root,
@@ -162,7 +166,7 @@ class Windows:
                 }
                 for name, label in FACTS
             ],
-            "users": [user.as_dict(local) for user in sorted(self.users.values(), key=_user_order)],
+            "users": [user.as_dict(local, installed) for user in sorted(self.users.values(), key=_user_order)],
         }
 
 
@@ -218,6 +222,8 @@ def pc_info(rows: Iterable[tuple[str, int, Mapping[str, object]]], kinds: Iterab
         source = Source(kind, artifact_type, index, path, str(details.get("key_path") or ""), place.backup)
         if artifact_type == "windows-os-account-summary" or path.lower().endswith(".reg"):
             _read_export(elsewhere, details, source)
+            if artifact_type != "windows-os-account-summary":
+                told.add(kind)
             continue
         if artifact_type != "windows-user-profile":
             told.add(kind)
@@ -277,12 +283,18 @@ def _windows_of(path: str) -> Place:
 
 
 def _read_export(elsewhere: Mapping[str, dict[str, Value]], details: Mapping[str, object], source: Source) -> None:
-    said = {"reg_name": [details.get("computer_name")], "reg_zone": [_zone(details)], "reg_shutdown": [details.get("last_shutdown_at")]}
-    for name, listed in (("reg_name", "computer_names"), ("reg_zone", "time_zones"), ("reg_shutdown", "shutdown_times")):
-        more = details.get(listed)
-        for text in (*said[name], *(more if isinstance(more, list) else ())):
-            if text:
-                _add(elsewhere[name], str(text), source)
+    said = {
+        "reg_name": [details.get("computer_name"), *_listed(details.get("computer_names"))],
+        "reg_zone": [_zone(details)],
+        "reg_shutdown": [details.get("last_shutdown_at"), *_listed(details.get("shutdown_times"))],
+    }
+    for name, texts in said.items():
+        for text in filter(None, texts):
+            _add(elsewhere[name], str(text), source)
+
+
+def _listed(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
 
 
 def _zone(details: Mapping[str, object]) -> str:
@@ -372,6 +384,9 @@ def read_pc_info(outputs: Mapping[str, str]) -> PcInfo:
     info = pc_info(rows(), outputs, unread)
     info.unread = unread
     info.silent = [kind for kind in info.silent if kind not in unread and _has_rows(Path(outputs[kind]))]
+    # WHY: evidence: the user folders of a Mac are account rows too, and no Windows account list is missing there.
+    if info.silent == [ACCOUNT_KIND] and not any(fact["values"] for windows in info.windows for fact in windows["facts"]):  # type: ignore[attr-defined]
+        info.silent = []
     return info
 
 

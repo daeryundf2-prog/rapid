@@ -146,6 +146,11 @@ def test_an_account_is_not_called_deleted_when_the_list_was_not_read(tmp_path: P
     assert notes == ["계정 목록(SAM)을 읽지 못해 어떤 계정인지 알 수 없음"]
 
 
+def test_a_sign_on_before_the_installation_is_said_to_be_one() -> None:
+    users = _users(REGISTRY[2], _account(500, "Administrator", last_logon_at="2021-01-01T00:00:00+00:00"))
+    assert "설치일보다 앞선" in users["Administrator"]["note"]
+
+
 def test_a_folder_beside_the_users_own_one_is_not_given_to_the_user() -> None:
     profile = _row("windows-profile-list-entry", f"{CONFIG}\\SOFTWARE", sid=f"{SID}-1001", profile_image_path="C:\\Users\\kim.PC")
     [windows] = _found(profile, ACCOUNTS[1], ACCOUNTS[3])
@@ -224,6 +229,8 @@ def test_a_broken_row_does_not_hide_the_others(tmp_path: Path) -> None:
 def test_evidence_that_is_no_windows_pc_gives_nothing_and_lacks_nothing(tmp_path: Path) -> None:
     info = read_pc_info({"windows-registry": _write(tmp_path, "windows-registry", [])})
     assert (info.windows, info.silent, info.unread) == ([], [], {})
+    mac = read_pc_info({"windows-os-account": _write(tmp_path, "windows-os-account", [_row("windows-user-profile", "/ev/Users/kim", user_name="kim")])})
+    assert (mac.silent, mac.unread) == ([], {})
 
 
 def test_an_output_that_is_no_object_is_unread(tmp_path: Path) -> None:
