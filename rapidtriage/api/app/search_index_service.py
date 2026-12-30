@@ -269,6 +269,17 @@ class QuerySlot:
             self.released = True
         self.limiter._release(self.run_id)
 
+    def release_unstarted(self) -> bool:
+        """Give the slot back unless a worker has it (``True``: no worker has started or will)."""
+        with self._lock:
+            if self.started:
+                return False
+            first = not self.released
+            self.released = True
+        if first:
+            self.limiter._release(self.run_id)
+        return True
+
 
 class QueryLimiter:
     def __init__(self, limit: int = MAX_CONCURRENT_QUERIES) -> None:

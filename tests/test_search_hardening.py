@@ -12,8 +12,10 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import gc
 import json
 import os
+import socket
 import sqlite3
 import tempfile
 import threading
@@ -65,6 +67,8 @@ from rapidtriage.core.search_index.textutil import target_path_key
 from tests.search_index_fixture import build_fixture_run, write_analysis, write_kind
 
 try:
+    import anyio
+    import uvicorn
     from fastapi.testclient import TestClient
 
     from rapidtriage.api.app import create_app
@@ -642,8 +646,10 @@ class SlotReleaseTests(unittest.TestCase):
         def __init__(self, gone: threading.Event) -> None:
             self.gone = gone
 
-        async def is_disconnected(self) -> bool:
-            return self.gone.is_set()
+        async def receive(self) -> dict[str, object]:
+            if not self.gone.is_set():
+                await asyncio.Event().wait()
+            return {"type": "http.disconnect"}
 
     def test_disconnect_cancels_the_worker_and_frees_the_slot(self) -> None:
         limiter = QueryLimiter(1)
@@ -667,32 +673,89 @@ class SlotReleaseTests(unittest.TestCase):
         self.assertEqual(limiter.active("r"), 0)
 
     def test_cancelled_request_holds_the_slot_until_the_worker_ends(self) -> None:
-        limiter = QueryLimiter(1)
-        state: dict[str, object] = {}
-        worker_done = threading.Event()
+        for by_scope in (False, True):
+            with self.subTest(by_scope=by_scope):
+                self.cancel_a_running_worker(by_scope)
+
+    def cancel_a_running_worker(self, by_scope: bool) -> None:
+        freed = threading.Event()
+
+        class Limiter(QueryLimiter):
+            def _release(self, run_id: str) -> None:
+                super()._release(run_id)
+                freed.set()
+
+        limiter = Limiter(1)
+        started, cancel_seen, let_go = threading.Event(), threading.Event(), threading.Event()
+        warnings: list[dict[str, object]] = []
 
         def work(cancel: threading.Event) -> dict[str, object]:
-            time.sleep(0.6)  # a statement that only checks the budget later
-            state["cancel_seen"] = cancel.is_set()
-            worker_done.set()
-            return {}
+            started.set()
+            if cancel.wait(5):
+                cancel_seen.set()
+                let_go.wait(5)
+            raise ValueError("the abandoned work fails")
 
         async def scenario() -> None:
-            task = asyncio.create_task(run_cancellable(self.FakeRequest(threading.Event()), work, limiter.acquire("r")))
-            await asyncio.sleep(0.2)
-            task.cancel()
+            asyncio.get_running_loop().set_exception_handler(lambda _loop, context: warnings.append(context))
+            scope = anyio.CancelScope()
+
+            async def request() -> None:
+                with scope:
+                    await run_cancellable(self.FakeRequest(threading.Event()), work, limiter.acquire("r"))
+
+            task = asyncio.create_task(request())
+            self.assertTrue(await asyncio.to_thread(started.wait, 5))
+            (scope if by_scope else task).cancel()
+            await asyncio.wait({task})
             try:
-                await task
-            except asyncio.CancelledError:
-                pass
-            state["active_after_cancel"] = limiter.active("r")
+                self.assertEqual((task.cancelled(), scope.cancelled_caught), (not by_scope, by_scope))
+                self.assertTrue(await asyncio.to_thread(cancel_seen.wait, 5))
+                self.assertEqual(limiter.active("r"), 1)
+            finally:
+                let_go.set()
+            self.assertTrue(await asyncio.to_thread(freed.wait, 5))
+            self.assertEqual(limiter.active("r"), 0)
+            if left := asyncio.all_tasks() - {asyncio.current_task()}:
+                await asyncio.wait(left, timeout=5)
 
         asyncio.run(scenario())
-        worker_done.wait(5)
-        deadline = time.monotonic() + 5
-        while limiter.active("r") and time.monotonic() < deadline:
-            time.sleep(0.05)
-        self.assertTrue(state["cancel_seen"])
+        gc.collect()
+        self.assertEqual(warnings, [])
+
+    def test_a_request_cancelled_before_its_worker_starts_gives_the_slot_back(self) -> None:
+        limiter = QueryLimiter(1)
+        ran: list[bool] = []
+        warnings: list[dict[str, object]] = []
+
+        async def scenario() -> None:
+            asyncio.get_running_loop().set_exception_handler(lambda _loop, context: warnings.append(context))
+            task = asyncio.create_task(
+                run_cancellable(self.FakeRequest(threading.Event()), lambda _cancel: ran.append(True) or {}, limiter.acquire("r"))
+            )
+            # WHY: format: one turn of the loop runs the request up to its first wait, before a thread is asked for.
+            await asyncio.sleep(0)
+            task.cancel()
+            await asyncio.wait({task})
+            self.assertTrue(task.cancelled())
+            self.assertEqual(limiter.active("r"), 0)
+            if left := asyncio.all_tasks() - {asyncio.current_task()}:
+                await asyncio.wait(left, timeout=5)
+
+        asyncio.run(scenario())
+        gc.collect()
+        self.assertEqual((ran, warnings, limiter.active("r")), ([], [], 0))
+
+    def test_a_slot_is_given_back_early_only_when_no_worker_has_it(self) -> None:
+        limiter = QueryLimiter(1)
+        slot = limiter.acquire("r")
+        self.assertTrue(slot.claim())
+        self.assertFalse(slot.release_unstarted())
+        self.assertEqual(limiter.active("r"), 1)
+        slot.release()
+        slot = limiter.acquire("r")
+        self.assertTrue(slot.release_unstarted())
+        self.assertFalse(slot.claim())
         self.assertEqual(limiter.active("r"), 0)
 
 
@@ -728,6 +791,40 @@ class HardeningApiTests(unittest.TestCase):
                 return current
             time.sleep(0.1)
         self.fail("build did not finish")
+
+    def test_a_client_that_leaves_stops_its_query(self) -> None:
+        self.build()
+        ready, reading, stopped = threading.Event(), threading.Event(), threading.Event()
+
+        class Server(uvicorn.Server):
+            async def startup(self, *args: object, **kwargs: object) -> None:
+                await super().startup(*args, **kwargs)
+                ready.set()
+
+        server = Server(uvicorn.Config(self.app, port=0, log_level="warning", lifespan="off"))
+        thread = threading.Thread(target=server.run, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 30)
+        self.addCleanup(setattr, server, "should_exit", True)
+        self.assertTrue(ready.wait(30))
+
+        def read_until_told(*_args: object, budget: engine.Budget, **_kwargs: object) -> dict[str, object]:
+            reading.set()
+            if budget.cancel_event.wait(10):
+                stopped.set()
+            return {"rows": []}
+
+        body = json.dumps({"q": "x"}).encode()
+        head = (
+            f"POST {self.url('/search/query')} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-RapidTriage-Token: {self.TOKEN}\r\n"
+            f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n"
+        )
+        with mock.patch("rapidtriage.api.app.routes_search_index.queries.run_query", read_until_told):
+            with socket.create_connection(server.servers[0].sockets[0].getsockname(), timeout=30) as client:
+                client.sendall(head.encode() + body)
+                self.assertTrue(reading.wait(30))
+                self.assertFalse(stopped.is_set())
+            self.assertTrue(stopped.wait(15))
 
     def test_fuzz_never_returns_500(self) -> None:
         self.build()
