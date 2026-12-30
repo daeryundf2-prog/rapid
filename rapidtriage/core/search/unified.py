@@ -217,7 +217,10 @@ def run_unified_search(
         payload["index_error"] = index_error
         warnings.append(f"케이스 DB 색인을 쓰지 못해 산출물을 훑어 검색했습니다: {index_error}")
     if budget.truncated:
-        warnings.append(f"시간 제한({budget.seconds:g}초)에 걸려 산출물 일부는 검색하지 못했습니다. 범위를 줄이거나 케이스 DB 색인을 만드세요")
+        warnings.append(
+            f"시간 제한({budget.seconds:g}초)으로 다 찾지 못했습니다. 건수가 적거나 0건이어도 없다는 뜻이 아닙니다. "
+            "검색 색인으로 찾거나 범위를 줄이세요"
+        )
     if budget.unread_documents:
         warnings.append(
             f"문서 {budget.unread_documents:,}건은 원본을 읽지 못해 본문을 검색하지 못했습니다. 검색어가 없다는 뜻이 아닙니다. "

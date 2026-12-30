@@ -271,7 +271,16 @@ export function KeywordCard({
                 </button>
               </td>
               <td className="dash-note">{row.source === "profile" ? "처리 작업 모드" : "저장 검색"}</td>
-              <td className="num" title={result?.isError ? String(result.error?.message ?? "") : undefined}>
+              <td
+                className="num"
+                title={
+                  result?.isError
+                    ? String(result.error?.message ?? "")
+                    : result?.data?.capped
+                      ? "다 세지 못해 더 있을 수 있습니다. 키워드를 누르면 검색 화면에서 봅니다."
+                      : undefined
+                }
+              >
                 {count ?? (
                   <span className="dash-pending" title="불러오는 중">
                     <Icon name="spinner" className="dash-spin" />

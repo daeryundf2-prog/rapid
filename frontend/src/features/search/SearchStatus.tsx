@@ -10,11 +10,13 @@ import { announce } from "../../a11y";
 import { cancelAnalysis, isAnalysisActive } from "../../api/analyses";
 import { WaitPanel, waitText } from "../../components/WaitPanel";
 import { ErrorText } from "../case/ErrorText";
+import { useSearchState } from "../case/searchState";
 import { formatCount } from "../grid/gridUtils";
 import { useNow } from "../stages/useNow";
 import { useSearchActivity } from "./activity";
 import { buildSearchIndex, type SearchIndexStatus } from "./api";
 import { SEARCH_COUNT_KEY, SEARCH_INDEX_KEY, searchIndexQuery } from "./counts";
+import { indexOptions } from "./queryModel";
 import { resetSearchCursors } from "./rows";
 
 const SCAN_WAIT = "원본 스캔 중… 문서·파일·아티팩트·지표·타임라인 순서로 찾고 시간 제한에서 멈춥니다";
@@ -141,13 +143,17 @@ export function SearchStatus({ runId }: { runId: string }) {
   // WHY: the index can refuse a search while its status still says ready (damaged search tables under a readable SQLite header); the rows then come from the scan and must say so.
   const refused =
     indexFailure && index?.state !== "building" && index?.state !== "none" && index?.state !== "corrupt";
-  const notice = scanReason
-    ? null
-    : refused
-      ? indexNotice(indexFailure, null)
-      : index
-        ? indexNotice(index.state, index.reason)
-        : null;
+  const outOfTime = !pending && !cancelled && arrived?.outOfTime === true;
+  const missing = index?.state === "none" || index?.state === "corrupt";
+  const withIndex = indexOptions(useSearchState((s) => s.options));
+  const notice =
+    scanReason && !(outOfTime && missing)
+      ? null
+      : refused
+        ? indexNotice(indexFailure, null)
+        : index
+          ? indexNotice(index.state, index.reason)
+          : null;
   const warnings = arrived?.warnings ?? [];
   const waitLabel =
     pending === "scan"
@@ -178,7 +184,20 @@ export function SearchStatus({ runId }: { runId: string }) {
           </button>
         </p>
       ) : null}
-      {scanReason ? <p className="search-status-line">{scanReason}</p> : null}
+      {scanReason ? (
+        <p className="search-status-line">
+          <span>{scanReason}</span>
+          {outOfTime && withIndex && index && !missing && (index.state !== "building" || index.docCount) ? (
+            <button
+              type="button"
+              className="button primary"
+              onClick={() => useSearchState.getState().patchOptions(withIndex)}
+            >
+              이 옵션 없이 색인에서 찾기
+            </button>
+          ) : null}
+        </p>
+      ) : null}
       {index ? <BuildProgress runId={runId} index={index} /> : null}
       {notice ? (
         <p className="search-status-line" data-testid="search-index-notice">
