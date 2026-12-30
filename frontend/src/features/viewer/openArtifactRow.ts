@@ -5,13 +5,12 @@ import { artifactsCollection } from "../grid/columns/artifacts";
 import { buildViewerTarget } from "../grid/gridCommands";
 import { artifactRowRoute } from "./pivots";
 
-/** How long the list waits for the record: one alone takes about half a second in a list of 500,000. */
+/** WHY: evidence: how long the list waits for the record, which alone takes about half a second in a list of 500,000. */
 const HEAD_START_MS = 1500;
 
 /**
- * Opens the artifact row `index` of `kind`: the list narrowed to its type, and the record in the viewer at once.
- *
- * WHY: evidence: on a large case the narrowed list takes a while to be found, and until then the viewer had no record.
+ * WHY: evidence: opens the artifact row `index` of `kind` with its list narrowed to `type`. On a large case the list takes a
+ * while to be found, and the viewer shows the record meanwhile.
  */
 export async function openArtifactRow(
   runId: string,
