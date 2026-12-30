@@ -23,6 +23,7 @@ from .comparison import (
     _copy_time_form,
     _event_payload_field,
     _has_copy_times,
+    _is_document,
     _legacy_display_form,
     _location_bound,
     _without_engine_provenance,
@@ -212,13 +213,15 @@ class _Rows:
             return value
         if isinstance(value, Mapping):
             copy_times = _has_copy_times(value)
+            # WHY: provenance: rows of earlier versions do not name the zone; the time of a document without an offset says the same.
+            left_out = "fs_timezone" if _is_document(value) else None
             event_row = str(value.get("artifact_type") or "").startswith("eventlog-")
             result = {}
             for key, item in value.items():
                 # WHY: EventData is literal evidence, even when a field looks like a derived ID or scan path.
                 if event_details and _event_payload_field(str(key)):
                     result[key] = item
-                elif not _location_bound(str(key), copy_times, item):
+                elif key != left_out and not _location_bound(str(key), copy_times, item):
                     result[self._normalize(key)] = self._normalize(item, event_details=event_row and key == "details")
             return result
         if isinstance(value, list):

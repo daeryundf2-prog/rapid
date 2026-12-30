@@ -276,7 +276,7 @@
           },
           "modified_at": {
             "type": "string",
-            "format": "date-time"
+            "$comment": "ISO 8601; without an offset for a ZIP entry and a FAT volume, whose zone is not recorded; empty when unknown"
           },
           "text_status": {
             "type": [

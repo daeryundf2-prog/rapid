@@ -314,6 +314,11 @@ class ReaderTests(unittest.TestCase):
             run = _Rows(Path(temp), temp, "C:/e")
             self.assertEqual(run.identity(old), run.identity(new, like=old))
             self.assertNotEqual(run.identity(old), run.identity({**new, "size": 8}, like=old))
+            connected = {**new, "modified_at_origin": "filesystem"}
+            del connected["fs_timezone"]
+            zoned = {**connected, "fs_timezone": "local-unknown"}
+            self.assertEqual(run.comparison_digest(run.normalized(connected)), run.comparison_digest(run.normalized(zoned)))
+            self.assertEqual(run.identity(connected), run.identity(zoned, like=connected))
             self.assertNotEqual(run.identity(new), run.identity({**new, "modified_at": "2024-05-01T12:34:58"}, like=new))
 
 

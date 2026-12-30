@@ -13,6 +13,7 @@ from openpyxl import load_workbook
 
 from rapidtriage.api.app import create_app
 from rapidtriage.api.app.runops import build_run_artifact_export
+from rapidtriage.api.app.search_index_service import SEARCH_HISTORY
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.search_index.build import build_search_index
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
@@ -104,6 +105,7 @@ class CopiedRunImportTests(unittest.TestCase):
         summary["outputs"].update(files=str(other / "files.json"), report=str(other / "report.html"))
         summary_path.write_text(json.dumps(summary), encoding="utf-8")
         client = self.client(self.store)
+        self.addCleanup(SEARCH_HISTORY.flush)  # history is written off the event loop
         run_id = client.post("/api/runs/import", json={"output_dir": str(self.original)}).json()["run_id"]
 
         def said() -> list[str]:
