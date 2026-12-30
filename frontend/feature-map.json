@@ -9855,11 +9855,11 @@
       "api": [],
       "context": "features/case/RunKeywordsField.tsx#RunKeywordsField"
     },
-    "run-keywords-field.button.change": {
+    "run-keywords-field.button.button": {
       "label": "키워드 {word} 빼기",
       "kind": "action",
       "selector": {
-        "testId": "run-keywords-field.button.change"
+        "testId": "run-keywords-field.button.button"
       },
       "route": "/v2/#/case/{runId}/intake",
       "shortcut": null,

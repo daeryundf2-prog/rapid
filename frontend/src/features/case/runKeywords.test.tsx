@@ -29,8 +29,7 @@ function Form() {
       <RunKeywordsField
         key={state.mode}
         form={state}
-        onChange={(keywords) => setState((now) => ({ ...now, keywords }))}
-        onProblem={(keywordProblem) => setState((now) => ({ ...now, keywordProblem }))}
+        onChange={(key, value) => setState((now) => ({ ...now, [key]: value }))}
       />
     </>
   );
@@ -129,22 +128,25 @@ it("the record of a run names the words it looked for", () => {
   ]);
 });
 
-it("a typed word is taken over when the field is left, as on the way to the run button", async () => {
+it("a word that is typed but not added is looked for too, and leaves with its field", async () => {
   await open();
   const input = screen.getByRole("textbox", { name: "더할 키워드" });
   fireEvent.change(input, { target: { value: "비자금" } });
-  fireEvent.blur(input);
+  expect(shown()).toEqual(["invoice", "bank"]);
   expect(buildRunBody(form).keywords).toEqual(["invoice", "bank", "비자금"]);
+  fireEvent.click(screen.getByRole("button", { name: "키워드 bank 빼기" }));
+  expect(buildRunBody(form).keywords).toEqual(["invoice", "비자금"]);
+  fireEvent.click(screen.getByRole("button", { name: "침해" }));
+  await screen.findByRole("group", { name: "문서에서 찾을 키워드 (1개)" });
+  expect(buildRunBody(form)).not.toHaveProperty("keywords");
 });
 
 it("own words stay in sight when those of the mode cannot be read", async () => {
   mockFetch({ "GET /api/run-plan/preview": () => new Response("{}", { status: 503 }) });
   const own = { ...DEFAULT_RUN_FORM, keywords: { fraud: ["비자금"] } };
-  renderWithQuery(<RunKeywordsField form={own} onChange={() => undefined} onProblem={() => undefined} />);
+  renderWithQuery(<RunKeywordsField form={own} onChange={() => undefined} />);
   expect(shown()).toEqual(["비자금"]);
   cleanup();
-  renderWithQuery(
-    <RunKeywordsField form={DEFAULT_RUN_FORM} onChange={() => undefined} onProblem={() => undefined} />,
-  );
+  renderWithQuery(<RunKeywordsField form={DEFAULT_RUN_FORM} onChange={() => undefined} />);
   expect(await screen.findByTestId("run-keywords-error")).toBeTruthy();
 });

@@ -16,12 +16,18 @@ export interface KeywordRow {
   query: string;
   /** WHY: evidence: the text whose hits are counted; the count takes it as it is, without the quotes of a phrase. */
   counted: string;
+  /** WHY: evidence: documents in which the run itself found a phrase, also across the end of a line. */
+  atLeast?: number;
   source: "profile" | "saved";
   savedSearch?: SavedSearch;
 }
 
 /** Run-profile keywords first, then saved searches (deduplicated by query). */
-export function keywordRows(profileKeywords: readonly string[], saved: readonly SavedSearch[]): KeywordRow[] {
+export function keywordRows(
+  profileKeywords: readonly string[],
+  saved: readonly SavedSearch[],
+  phrases: Readonly<Record<string, number>> = {},
+): KeywordRow[] {
   const rows: KeywordRow[] = [];
   const seen = new Set<string>();
   for (const keyword of profileKeywords) {
@@ -33,6 +39,7 @@ export function keywordRows(profileKeywords: readonly string[], saved: readonly 
       label: word,
       query: formatSearchQuery([word]),
       counted: word,
+      atLeast: phrases[word],
       source: "profile",
     });
   }

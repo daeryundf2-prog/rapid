@@ -14,17 +14,18 @@ const sameWords = (a: readonly string[], b: readonly string[]) =>
 export function RunKeywordsField({
   form,
   onChange,
-  onProblem,
   idPrefix = "run",
 }: {
   form: RunForm;
-  onChange: (keywords: RunForm["keywords"]) => void;
-  onProblem: (problem: string) => void;
+  onChange: <K extends "keywords" | "keywordsTyped" | "keywordProblem">(key: K, value: RunForm[K]) => void;
   idPrefix?: string;
 }) {
   const [typed, setTyped] = useState("");
   const problem = form.keywordProblem;
-  const clear = useRef(() => onProblem(""));
+  const clear = useRef(() => {
+    onChange("keywordProblem", "");
+    onChange("keywordsTyped", null);
+  });
   useEffect(() => clear.current, []);
   const input = useRef<HTMLInputElement>(null);
   const helpId = useId();
@@ -44,23 +45,33 @@ export function RunKeywordsField({
       </p>
     );
   }
-  const change = (next: string[]) => {
-    onProblem("");
-    const { [form.mode]: _before, ...others } = form.keywords;
-    onChange(usual && sameWords(next, usual) ? others : { ...others, [form.mode]: next });
-  };
-  const add = () => {
-    if (!typed.trim()) return;
-    const next = [...words];
-    for (const part of typed.split(/[,\n]/)) {
+  /** WHY: evidence: the words together with those typed but not added yet, so that a run started now looks for them too. */
+  const merged = (text: string, known: readonly string[]): { next: string[]; problem: string } => {
+    const next = [...known];
+    for (const part of text.split(/[,\n]/)) {
       const word = part.trim().replace(/\s+/g, " ");
-      if (!word || next.some((known) => compared(known) === compared(word))) continue;
-      if (word.length > MAX_LENGTH) return onProblem(`키워드 하나는 ${MAX_LENGTH}자까지 쓸 수 있습니다.`);
+      if (!word || next.some((other) => compared(other) === compared(word))) continue;
+      if (word.length > MAX_LENGTH)
+        return { next, problem: `키워드 하나는 ${MAX_LENGTH}자까지 쓸 수 있습니다.` };
       next.push(word);
     }
-    if (next.length > MAX_WORDS) return onProblem(`키워드는 ${MAX_WORDS}개까지 쓸 수 있습니다.`);
-    setTyped("");
+    return { next, problem: next.length > MAX_WORDS ? `키워드는 ${MAX_WORDS}개까지 쓸 수 있습니다.` : "" };
+  };
+  const type = (text: string, known: readonly string[]) => {
+    const { next, problem } = merged(text, known);
+    setTyped(text);
+    onChange("keywordProblem", problem);
+    onChange("keywordsTyped", !problem && next.length > known.length ? next : null);
+  };
+  const change = (next: string[]) => {
+    const { [form.mode]: _before, ...others } = form.keywords;
+    onChange("keywords", usual && sameWords(next, usual) ? others : { ...others, [form.mode]: next });
+  };
+  const add = () => {
+    const { next, problem } = merged(typed, words);
+    if (problem) return;
     change(next);
+    type("", next);
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
@@ -81,7 +92,9 @@ export function RunKeywordsField({
                 type="button"
                 aria-label={`키워드 ${word} 빼기`}
                 onClick={() => {
-                  change(words.filter((other) => other !== word));
+                  const left = words.filter((other) => other !== word);
+                  change(left);
+                  type(typed, left);
                   input.current?.focus();
                 }}
               >
@@ -102,20 +115,10 @@ export function RunKeywordsField({
           aria-label="더할 키워드"
           aria-describedby={helpId}
           placeholder="예: 비자금, 이면계약"
-          onChange={(event) => {
-            setTyped(event.target.value);
-            if (problem) onProblem("");
-          }}
+          onChange={(event) => type(event.target.value, words)}
           onKeyDown={onKeyDown}
-          onBlur={add}
         />
-        <button
-          type="button"
-          className="button"
-          disabled={!typed.trim()}
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={add}
-        >
+        <button type="button" className="button" disabled={!typed.trim()} onClick={add}>
           더하기
         </button>
         {own && usual ? (
@@ -124,6 +127,7 @@ export function RunKeywordsField({
             className="button"
             onClick={() => {
               change([...usual]);
+              type(typed, usual);
               input.current?.focus();
             }}
           >

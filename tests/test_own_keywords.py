@@ -139,6 +139,11 @@ def test_the_console_reads_the_words_of_a_mode_and_sends_its_own(tmp_path: Path)
         assert _hits(tmp_path, "run") == {"a.txt": ["이면계약"]}
         dashboard = client.get(f"/api/runs/{created.json()['run_id']}/dashboard").json()
         assert dashboard["profile"]["keywords"] == ["이면계약"]
+        assert dashboard["profile"]["phrase_documents"] == {}
+        (tmp_path / "evidence" / "a.txt").write_text("이면\n계약", encoding="utf-8")
+        phrase = client.post("/api/runs", json={**body, "output_dir": str(tmp_path / "two"), "keywords": ["이면 계약"]})
+        dashboard = client.get(f"/api/runs/{phrase.json()['run_id']}/dashboard").json()
+        assert dashboard["profile"]["phrase_documents"] == {"이면 계약": 1}
     store._executor.shutdown()
 
 

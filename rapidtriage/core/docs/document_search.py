@@ -344,7 +344,7 @@ def run_docs_search(
                 matched_keywords=matched,
                 preview=build_preview(text if matched[0] in haystack else " ".join(text.split()), matched[0]),
                 size=candidate.size,
-                noise_hint=keyword_noise_hint(haystack, matched),
+                noise_hint=keyword_noise_hint(haystack if matched[0] in haystack else joined, matched),
                 title=candidate.title,
                 item_kind=candidate.item_kind,
             )

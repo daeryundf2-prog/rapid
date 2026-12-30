@@ -252,7 +252,7 @@ export function KeywordCard({
         {rows.map((row, index) => {
           const result = results[index];
           const count = result?.data
-            ? `${formatCount(result.data.count)}${result.data.capped ? "+" : ""}`
+            ? `${formatCount(Math.max(result.data.count, row.atLeast ?? 0))}${result.data.capped ? "+" : ""}`
             : result?.isError
               ? "오류"
               : enabled

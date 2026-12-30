@@ -30,6 +30,7 @@ from ...core.case_report import case_report_export_paths
 from ...core.e01_native.partitions import READABLE_FILESYSTEMS, RECOGNIZED_KEY
 from ...core.jobs import RunJob, RunJobStore, read_output_json
 from ...core.run.profiles import RUN_PROFILES
+from ...core.textnorm import normalize_search_text
 from .helpers import (
     default_artifact_export_path,
     default_case_report_path,
@@ -461,10 +462,19 @@ def build_run_briefing(store: RunJobStore, run_id: str, job: RunJob) -> dict[str
 # --- aggregate --------------------------------------------------------------
 
 
+def _phrase_documents(job: RunJob, words: list[str]) -> dict[str, int]:
+    """WHY: evidence: the run finds a phrase also where a line ends inside it, which the search that counts hits does not."""
+    totals = (job.summary or {}).get("summary")
+    counts = totals.get("matched_keyword_counts") if isinstance(totals, Mapping) else None
+    if not isinstance(counts, Mapping):
+        return {}
+    return {word: int(counts.get(normalize_search_text(word)) or 0) for word in words if " " in word}
+
+
 def build_run_dashboard(store: RunJobStore, run_id: str, job: RunJob) -> dict[str, Any]:
     mode = str(getattr(job.request, "mode", "") or "")
     profile = RUN_PROFILES.get(mode)
-    own = job.request.keywords
+    words = list(profile.keywords if profile else ()) if job.request.keywords is None else list(job.request.keywords)
     return {
         "command": "run-dashboard",
         "run_id": run_id,
@@ -472,7 +482,8 @@ def build_run_dashboard(store: RunJobStore, run_id: str, job: RunJob) -> dict[st
         "profile": {
             "mode": mode,
             "description": profile.description if profile else "",
-            "keywords": list(own if own is not None else profile.keywords if profile else ()),
+            "keywords": words,
+            "phrase_documents": _phrase_documents(job, words),
         },
         "evidence_source": build_evidence_source(store, run_id, job),
         "exports": build_export_history(store, run_id, job),

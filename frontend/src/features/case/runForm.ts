@@ -20,7 +20,8 @@ export interface RunForm {
   skipGroups: string[];
   /** WHY: evidence: the words chosen instead of those of a mode, by mode, so that another mode never looks for them. */
   keywords: Record<string, string[]>;
-  /** WHY: evidence: a word that was typed but not taken over would be missing from the run without a sign. */
+  /** WHY: evidence: the words with those typed but not added yet; without them the run would leave them out without a sign. */
+  keywordsTyped: string[] | null;
   keywordProblem: string;
 }
 
@@ -40,6 +41,7 @@ export const DEFAULT_RUN_FORM: RunForm = {
   extract: false,
   skipGroups: [],
   keywords: {},
+  keywordsTyped: null,
   keywordProblem: "",
 };
 
@@ -97,7 +99,7 @@ export function firstRunFormError(errors: RunFormErrors): string | undefined {
  */
 export function buildRunBody(form: RunForm): RunCreateBody {
   const skipGroups = [...new Set(form.skipGroups)];
-  const keywords = form.keywords[form.mode];
+  const keywords = form.keywordsTyped ?? form.keywords[form.mode];
   return {
     ...buildBaseRunBody(form),
     ...(form.memoryResidue !== undefined ? { memory_residue: form.memoryResidue } : {}),

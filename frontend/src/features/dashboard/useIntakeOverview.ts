@@ -35,7 +35,11 @@ export function useIntakeOverview(runId: string) {
   const treeState = useTreeState(runId);
 
   const counts = summary.data?.summary?.counts;
-  const keywords = keywordRows(dashboard.data?.profile.keywords ?? [], saved.data ?? []);
+  const keywords = keywordRows(
+    dashboard.data?.profile.keywords ?? [],
+    saved.data ?? [],
+    dashboard.data?.profile.phrase_documents,
+  );
   // The run's own evidence only: a forced or unresolved link never borrows a check (audit #1).
   const seal = useMemo(
     () => (caseDetail ? runSeal(caseDetail.evidence, snapshot.data) : null),
