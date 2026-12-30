@@ -155,4 +155,22 @@ it("a worker that does not start is not blamed on the file", async () => {
   await vi.waitFor(() => expect(waiting.render).toHaveBeenCalled());
   FakeWorker.last.dispatchEvent(new Event("error"));
   await expect(asked).rejects.toThrow("PDF 읽기를 시작하지 못함");
+  expect(waiting.rendering.cancel).toHaveBeenCalled();
+});
+
+it("two files that never arrive hold up the others for a minute at most", async () => {
+  vi.useFakeTimers();
+  const never = (stop: AbortSignal) =>
+    new Promise<Blob>((_resolve, reject) => {
+      stop.addEventListener("abort", () => reject(stop.reason));
+    });
+  const stuck = ["one", "two"].map((name) => pdfPage(name, 100, never, signal()));
+  const said = Promise.all(
+    stuck.map((asked) => expect(asked).rejects.toThrow("읽는 데 너무 오래 걸리는 PDF")),
+  );
+  getDocument.mockReturnValue(onePage(Promise.resolve()).task);
+  const third = pdfPage("three", 100, load, signal());
+  await vi.advanceTimersByTimeAsync(61_000);
+  await said;
+  await expect(third).resolves.toBeInstanceOf(Blob);
 });

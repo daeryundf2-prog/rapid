@@ -82,6 +82,8 @@ function tileHeightFor(tile: number): number {
   return tile + 20;
 }
 
+const DOCUMENT_REASON = "문서에는 쓸 수 없습니다. 사진을 고르면 쓸 수 있습니다";
+
 const TILE_KINDS = ["모두", "사진과 동영상", "문서"] as const;
 type TileKind = (typeof TILE_KINDS)[number];
 
@@ -132,10 +134,7 @@ export function ThumbnailView() {
     [allSorted, showUnreadable],
   );
   const sorted = useMemo(() => narrowRows(shown, narrow), [shown, narrow]);
-  const loadedKeys = useMemo(
-    () => new Set(allSorted.map((row) => mediaPathKey(row.sourcePath ?? ""))),
-    [allSorted],
-  );
+  const loadedKeys = useMemo(() => new Set(rows.map((row) => mediaPathKey(row.sourcePath ?? ""))), [rows]);
   const documents = useMemo(() => sorted.filter(isDocumentRow).length, [sorted]);
   const pictures = useMemo(
     () => sorted.filter((row) => !isUnreadablePicture(row)).length - documents,
@@ -346,15 +345,19 @@ export function ThumbnailView() {
       ? activeRef.locator.replace("/artifacts/", `/${activeRef.kind}/`)
       : (activeRef?.locator ?? null);
   const activeName = activeRow ? baseName(activeRow.sourcePath) || activeRow.title : "";
+  const activePicture = activeRow && !isDocumentRow(activeRow) ? activeRow : null;
   const togglePanel = (mode: MediaPanelMode) => {
     const next = panel === mode ? null : mode;
     setPanel(next);
+    // The button of a closed panel is off on a document, and would drop the focus with it.
+    if (!next && activeRow && !activePicture) focusTile(activeIndex);
     announce(
       next ? `${MEDIA_PANEL_LABELS[mode]} 패널을 엽니다` : `${MEDIA_PANEL_LABELS[mode]} 패널을 닫았습니다`,
     );
   };
   const narrowTo = (set: MediaSet | null) => {
     setNarrow(set);
+    if (set) setWanted("모두");
     // Keep the tile the examiner was on when it is part of the new set.
     setActive(narrowedActiveIndex(allSorted, set, activeRow?.sourcePath));
     announce(
@@ -385,7 +388,6 @@ export function ThumbnailView() {
       row: { collection: "artifacts", kind: "media-image", locator: `/artifacts/${recordIndex}` },
     });
   };
-  const activePicture = activeRow && !isDocumentRow(activeRow) ? activeRow : null;
   const panelButton = (mode: MediaPanelMode, needsImage: boolean) => (
     <DisabledReason
       key={mode}
@@ -393,7 +395,7 @@ export function ThumbnailView() {
         !needsImage || panel === mode || activePicture
           ? undefined
           : activeRow
-            ? "문서에는 쓸 수 없습니다. 사진을 고르면 쓸 수 있습니다."
+            ? DOCUMENT_REASON
             : NO_ACTIVE_IMAGE_REASON
       }
     >
@@ -517,6 +519,7 @@ export function ThumbnailView() {
             activePath={activePicture?.sourcePath ?? null}
             activeRefId={activeRefId}
             activeName={activeName}
+            noImageReason={activeRow && !activePicture ? DOCUMENT_REASON : NO_ACTIVE_IMAGE_REASON}
             loadedKeys={loadedKeys}
             onNarrow={narrowTo}
             onSelect={selectSet}

@@ -12,11 +12,10 @@ from ..doc_text.decoding import code_page_codec
 from ..doc_text.msoffice import _ContinuedReader
 from ..doc_text.ole import OleError, open_ole
 from ..docs.cell_formats import _BUILT_IN, CellFormats, _format_of
-from ..docs.formats import TextExtractionTooLarge
-from .sheet import Grid, Sheet, general
+from .sheet import MAX_SECONDS, Grid, Sheet, general, in_time
 
 _BOF, _EOF, _CONTINUE, _FILEPASS = 0x0809, 0x000A, 0x003C, 0x002F
-_INDEX, _MAX_STYLES, MAX_SECONDS = 0x020B, 65_536, 5.0
+_INDEX, _MAX_STYLES = 0x020B, 65_536
 _CODEPAGE, _DATEMODE, _BOUNDSHEET, _SST, _FORMAT, _XF = 0x0042, 0x0022, 0x0085, 0x00FC, 0x041E, 0x00E0
 _ROW, _COLINFO, _FORMULA, _STRING, _BOOLERR = 0x0208, 0x007D, 0x0006, 0x0207, 0x0205
 _LABELSST, _LABEL, _RSTRING, _NUMBER, _RK, _MULRK = 0x00FD, 0x0204, 0x00D6, 0x0203, 0x027E, 0x00BD
@@ -42,16 +41,11 @@ def xls_first_sheet(path: Path, *, rows: int, columns: int) -> Sheet:
     return sheet
 
 
-def _in_time(deadline: float) -> None:
-    if time.monotonic() > deadline:
-        raise TextExtractionTooLarge("worksheet")
-
-
 def _records(data: bytes, offset: int, deadline: float) -> Iterator[tuple[int, list[bytes]]]:
     """``(record type, its bytes and those of its CONTINUE records)`` up to the end of the substream."""
     depth = 0
     while offset + 4 <= len(data):
-        _in_time(deadline)
+        in_time(deadline)
         kind, length = struct.unpack_from("<HH", data, offset)
         chunks = [data[offset + 4 : offset + 4 + length]]
         offset += 4 + length
@@ -98,7 +92,8 @@ class _Book:
                 codes[struct.unpack_from("<H", first)[0]] = self.short_text(first[2:]) if self.biff5 else self.text([first[2:], *chunks[1:]])
             elif kind == _XF and len(first) >= 4 and len(styles) < _MAX_STYLES:
                 styles.append(struct.unpack_from("<H", first, 2)[0])
-        known = {str(place): found for place, style in enumerate(styles) if (found := _format_of(codes.get(style, ""))) is not None}
+        shown = {style: _format_of(codes.get(style, "")) for style in set(styles)}
+        known = {str(place): found for place, style in enumerate(styles) if (found := shown[style]) is not None}
         self.formats = CellFormats(known, since_1904)
 
     def short_text(self, payload: bytes) -> str:
@@ -115,7 +110,7 @@ class _Book:
     def shared(self, index: int) -> str:
         """WHY: format: the strings follow one another without a table of places that every program writes, so they are read up to the one wanted."""
         while self._reader is not None and len(self._read_strings) <= index:
-            _in_time(self.deadline)
+            in_time(self.deadline)
             if not self._reader._ensure():
                 return ""
             self._read_strings.append(self._reader.unicode_string())

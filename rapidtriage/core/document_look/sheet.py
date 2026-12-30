@@ -3,11 +3,24 @@
 from __future__ import annotations
 
 import posixpath
+import time
 from dataclasses import dataclass, field
 from decimal import Decimal
 
+from ..docs.formats import TextExtractionTooLarge
+
 MAX_COLUMNS = 16_384
 MAX_TEXT = 4_096
+MAX_SECONDS = 5.0
+
+
+class TookTooLong(TextExtractionTooLarge):
+    """The time for one document ran out; on a PC with less to do it may be enough."""
+
+
+def in_time(deadline: float) -> None:
+    if time.monotonic() > deadline:
+        raise TookTooLong("document")
 
 
 @dataclass
@@ -94,14 +107,14 @@ def column_place(address: str) -> int:
 
 
 def general(value: str) -> str:
-    """WHY: evidence: a whole number can be that of an account or a person, so all its digits are shown; only a fraction,
-    which is stored in binary, is rounded to about ten."""
+    """WHY: evidence: the number can be that of an account, a card or a person, so its digits are kept; a fraction is stored in binary,
+    of which a spreadsheet counts 15 digits."""
     if len(value) <= 11:
         return value
     try:
         number = Decimal(value)
-        return f"{number:.0f}" if number == number.to_integral_value() and abs(number) < 10**15 else f"{number:.10g}"
-    except ArithmeticError:
+        return f"{number:.0f}" if number == number.to_integral_value() and abs(number) < 10**21 else f"{float(number):.15g}"
+    except (ArithmeticError, ValueError):
         return value
 
 

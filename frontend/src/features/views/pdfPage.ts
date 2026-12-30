@@ -9,6 +9,7 @@ import { createLimiter } from "./thumbnails";
 const ASSETS = `${import.meta.env.BASE_URL}pdfjs/`;
 const MAX_IMAGE_PIXELS = 40_000_000;
 const MAX_MILLISECONDS = 15_000;
+const MAX_LOADING = 60_000;
 const TICK = 250;
 const KEPT = 100;
 const UNKNOWN_PROBLEM = "그리지 못한 PDF";
@@ -155,18 +156,23 @@ async function drawWhatCanBe(
 }
 
 /** WHY: evidence: a browser does not draw in a tab that is not shown, so only the time on screen counts. */
-function limitOf(signal: AbortSignal): { over: AbortSignal; end: () => void } {
+function limitOf(
+  signal: AbortSignal,
+  most: number,
+  said: string,
+): { over: AbortSignal; stop: (reason: unknown) => void; end: () => void } {
   const limit = new AbortController();
   const left = () => limit.abort(signal.reason);
   signal.addEventListener("abort", left, { once: true });
   if (signal.aborted) left();
-  let time = MAX_MILLISECONDS;
+  let time = most;
   const timer = window.setInterval(() => {
     if (!document.hidden) time -= TICK;
-    if (time <= 0) limit.abort(new Error("그리는 데 너무 오래 걸리는 PDF"));
+    if (time <= 0) limit.abort(new Error(said));
   }, TICK);
   return {
     over: limit.signal,
+    stop: (reason) => limit.abort(reason),
     end: () => {
       window.clearInterval(timer);
       signal.removeEventListener("abort", left);
@@ -175,7 +181,7 @@ function limitOf(signal: AbortSignal): { over: AbortSignal; end: () => void } {
 }
 
 async function picture(data: Uint8Array, size: number, signal: AbortSignal): Promise<Blob> {
-  const limit = limitOf(signal);
+  const limit = limitOf(signal, MAX_MILLISECONDS, "그리는 데 너무 오래 걸리는 PDF");
   const over = new Promise<never>((_resolve, reject) => {
     const give = () => reject(limit.over.reason);
     if (limit.over.aborted) give();
@@ -188,6 +194,7 @@ async function picture(data: Uint8Array, size: number, signal: AbortSignal): Pro
     );
     return await Promise.race([drawn, over]);
   } catch (error) {
+    limit.stop(error);
     stop();
     if (signal.aborted) throw error;
     throw new Error(pdfProblem(error));
@@ -205,7 +212,11 @@ export function pdfPage(
   const known = pages.get(key);
   if (known) return Promise.resolve(known);
   return arriving(signal, async () => {
-    const data = new Uint8Array(await (await load(signal)).arrayBuffer());
+    const limit = limitOf(signal, MAX_LOADING, "읽는 데 너무 오래 걸리는 PDF");
+    const data = await load(limit.over)
+      .then((blob) => blob.arrayBuffer())
+      .then((bytes) => new Uint8Array(bytes))
+      .finally(limit.end);
     const drawn = await oneAtATime(signal, () => picture(data, size, signal));
     pages.set(key, drawn);
     for (const oldest of pages.keys()) {

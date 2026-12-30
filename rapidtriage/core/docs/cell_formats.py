@@ -115,8 +115,14 @@ def read_cell_formats(archive: zipfile.ZipFile, members: AbstractSet[str]) -> Ce
         return CellFormats()
 
 
+_LONGEST_CODE = 255
+
+
 def _format_of(code: str) -> _Format | None:
     """What the first section of a number format shows; None for one that shows the number as it is stored."""
+    if len(code) > _LONGEST_CODE:
+        # WHY: format: Excel writes no longer one, and a hostile one takes the patterns below minutes.
+        return None
     plain = _LITERAL.sub("", code).split(";")[0]
     if _ELAPSED.search(plain):
         return _Format("elapsed")

@@ -127,7 +127,9 @@ function Paper({ look }: { look: DocumentLook }) {
           <span key={at}>{line}</span>
         ))}
       </span>
-      <span className="doc-said">앞부분 어림</span>
+      <span className="doc-said" data-above={look.kind_name.length > 6 || undefined}>
+        앞부분 어림
+      </span>
     </>
   );
 }

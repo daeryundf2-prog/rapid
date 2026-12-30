@@ -48,6 +48,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DATA_FILE = REPO_ROOT / "scripts" / "third-party-licenses.json"
 PACKAGE_LOCK = REPO_ROOT / "frontend" / "package-lock.json"
 CARGO_LOCK = REPO_ROOT / "engines" / "rust" / "Cargo.lock"
+# WHY: provenance: core-js 3.51.0 is compiled into the build of pdf.js that the console serves; its package does not hold this text.
+CORE_JS_LICENSE = REPO_ROOT / "frontend" / "src" / "assets" / "LICENSE-core-js.txt"
 PRETENDARD_LICENSE = REPO_ROOT / "frontend" / "src" / "assets" / "fonts" / "LICENSE-Pretendard.txt"
 CID_MAPS_LICENSE = REPO_ROOT / "rapidtriage" / "core" / "pdf_cid_maps" / "LICENSE.txt"
 TEXTDUP_LICENSE = REPO_ROOT / "engines" / "rust" / "crates" / "rapid-textdup" / "LICENSE.txt"
@@ -61,7 +63,7 @@ SECTIONS = (
     (CARGO, "Rust 엔진에 포함된 크레이트와 표준 라이브러리"),
     (SOURCE, "옮겨 쓴 코드와 자료"),
 )
-PDFJS_LICENSE = "Apache-2.0 AND BSD-3-Clause AND BSD-2-Clause"
+PDFJS_LICENSE = "Apache-2.0 AND BSD-3-Clause AND BSD-2-Clause AND MIT"
 PDFJS_LICENSES = ("cmaps/LICENSE", "standard_fonts/LICENSE_FOXIT", "wasm/LICENSE_JBIG2", "wasm/LICENSE_OPENJPEG", "wasm/LICENSE_PDFJS_JBIG2", "wasm/LICENSE_PDFJS_OPENJPEG")
 """Of what the console serves beside pdf.js (``PDF_ASSETS`` in frontend/vite.config.ts)."""
 BUNDLED_DEV_PACKAGES = ("@fontsource-variable/jetbrains-mono", "pretendard", "rolldown", "vite")
@@ -545,6 +547,7 @@ def npm_license(name: str, version: str, node_modules: Path) -> tuple[str, dict[
     files = license_files_in(folder)
     if name == "pdfjs-dist":
         files |= {part: read_text(folder / part) for part in PDFJS_LICENSES}
+        files[CORE_JS_LICENSE.name] = read_text(CORE_JS_LICENSE)
         return PDFJS_LICENSE, files
     if name == "pretendard":
         files = {PRETENDARD_LICENSE.name: read_text(PRETENDARD_LICENSE)}

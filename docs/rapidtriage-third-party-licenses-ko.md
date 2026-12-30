@@ -73,7 +73,7 @@ Windows 배포 묶음에 함께 들어가는 다른 사람의 프로그램, 글�
 | @tanstack/store | 0.11.1 | MIT |
 | @tanstack/table-core | 9.2.4 | MIT |
 | @tanstack/virtual-core | 3.17.11 | MIT |
-| pdfjs-dist (글자표, Foxit 글꼴, 스캔 그림 풀이 포함) | 6.5.438 | Apache-2.0, BSD-3-Clause, BSD-2-Clause |
+| pdfjs-dist (글자표, Foxit 글꼴, 스캔 그림 풀이, core-js 3.51.0 포함) | 6.5.438 | Apache-2.0, BSD-3-Clause, BSD-2-Clause, MIT |
 | pretendard | 1.3.9 | OFL-1.1 |
 | react | 19.3.0 | MIT |
 | react-dom | 19.3.0 | MIT |

@@ -425,10 +425,12 @@ describe("ThumbnailView", () => {
     fireEvent.click(button());
     act(() => screen.getByRole("gridcell", { name: /^b\.csv/ }).focus());
     await waitFor(() => expect(button().getAttribute("aria-disabled")).not.toBe("true"));
+    expect(screen.getByTestId("media-panel").textContent).toContain("문서에는 쓸 수 없습니다");
     expect(asked.some((call) => /related-media.*b\.csv/.test(call.url))).toBe(false);
     fireEvent.click(button());
     expect(button().getAttribute("aria-pressed")).toBe("false");
     expect(button().getAttribute("aria-disabled")).toBe("true");
+    await waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^b\.csv/));
 
     fireEvent.change(screen.getByLabelText("볼 것"), { target: { value: "문서" } });
     await screen.findByRole("grid", { name: /이미지 0개, 문서 1개/ });

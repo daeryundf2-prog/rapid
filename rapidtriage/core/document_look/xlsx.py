@@ -13,12 +13,21 @@ from ..client_waiting import raise_if_client_gone
 from ..docs.cell_formats import read_cell_formats
 from ..docs.formats import TextExtractionTooLarge
 from ..safe_xml import UnsafeXmlError, safe_xml_fromstring
-from .sheet import MAX_COLUMNS, MAX_TEXT, Grid, Sheet, column_place, general, part_of
+from .sheet import (
+    MAX_COLUMNS,
+    MAX_SECONDS,
+    MAX_TEXT,
+    Grid,
+    Sheet,
+    column_place,
+    general,
+    in_time,
+    part_of,
+)
 
 _CHUNK = 65_536
 MAX_READ_BYTES = 64 * 1024 * 1024
 MAX_INDEX_BYTES = 4 * 1024 * 1024
-MAX_SECONDS = 5.0
 _WORKBOOK, _RELATIONS, _STRINGS = "xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl/sharedStrings.xml"
 
 
@@ -172,7 +181,8 @@ def _feed(archive: zipfile.ZipFile, part: str, target: _Target, deadline: float)
             while chunk := stream.read(_CHUNK):
                 read += len(chunk)
                 # WHY: evidence: a small file can hold gigabytes of spaces, and a string at the end of a long list can take minutes.
-                if read > MAX_READ_BYTES or time.monotonic() > deadline:
+                in_time(deadline)
+                if read > MAX_READ_BYTES:
                     raise TextExtractionTooLarge(part)
                 raise_if_client_gone()
                 parser.feed(chunk)

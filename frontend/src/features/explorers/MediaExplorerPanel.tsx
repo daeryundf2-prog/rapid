@@ -55,6 +55,7 @@ export interface MediaPanelProps {
   activePath: string | null;
   activeRefId: string | null;
   activeName: string;
+  noImageReason?: string;
   /** Paths of the loaded tiles (lower-cased keys) — "n건 격자에 있음". */
   loadedKeys: ReadonlySet<string>;
   onNarrow: (set: MediaSet | null) => void;
@@ -154,6 +155,7 @@ export function MediaExplorerPanel(props: MediaPanelProps) {
     activePath,
     activeRefId,
     activeName,
+    noImageReason = NO_ACTIVE_IMAGE_REASON,
     loadedKeys,
     onNarrow,
     onSelect,
@@ -274,7 +276,7 @@ export function MediaExplorerPanel(props: MediaPanelProps) {
       </>
     );
   } else if (!activePath) {
-    body = <p className="explorer-note">{NO_ACTIVE_IMAGE_REASON}.</p>;
+    body = <p className="explorer-note">{noImageReason}.</p>;
   } else {
     const items = similar.data?.items ?? [];
     const near = mode === "related" ? items.filter((item) => !item.same_hash) : items;

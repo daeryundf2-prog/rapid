@@ -11,7 +11,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 
-from ...core.document_look import document_look, stored_picture
+from ...core.document_look import TOOK_TOO_LONG, document_look, stored_picture
 from ...core.image_thumbnail import ThumbnailError, jpeg_thumbnail
 from ...core.jobs import RunJobStore
 from .client_watch import watch_client
@@ -42,6 +42,8 @@ class _Looks:
         with _READING:
             look = document_look(path, rows=rows, columns=columns)
         look["size"] = path.stat().st_size
+        if look["reason"] == TOOK_TOO_LONG:
+            return look
         with self._lock:
             self._kept[key] = look
             while len(self._kept) > _KEPT:

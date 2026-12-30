@@ -8,7 +8,6 @@ import csv
 import io
 import re
 import zipfile
-from collections import Counter
 from itertools import islice
 from pathlib import Path
 
@@ -24,14 +23,14 @@ from ..docs.extraction import (
 )
 from ..docs.formats import HANCOM_OOXML_KINDS, SAME_FORMAT_KINDS, TextExtractionTooLarge
 from ..docs.redaction import redact_document_text
-from .page import docx_lines
-from .sheet import Sheet, column_name
+from .page import docx_page, open_document_page
+from .sheet import Sheet, TookTooLong, column_name
 from .slide import first_ppt_slide, first_slide
 from .stored_picture import stored_picture
 from .xls import xls_first_sheet
 from .xlsx import xlsx_first_sheet
 
-__all__ = ["DOCUMENT_LOOK_EXTENSIONS", "Sheet", "document_look", "stored_picture"]
+__all__ = ["DOCUMENT_LOOK_EXTENSIONS", "TOOK_TOO_LONG", "Sheet", "document_look", "stored_picture"]
 
 MAX_INPUT_BYTES = 30_000_000
 PAGE_LINES, PAGE_CHARS, LINE_CHARS = 48, 2_400, 160
@@ -51,6 +50,7 @@ _NAMES = {
 }  # fmt: skip
 WITHHELD = "비밀값으로 보이는 내용이 있어 그리지 않음"
 TOO_LARGE = "파일이 너무 큼"
+TOOK_TOO_LONG = "읽는 데 너무 오래 걸림"
 UNREADABLE = "파일이 깨졌거나 읽을 수 없는 형식"
 ENCRYPTED = "암호가 걸린 문서"
 EMPTY = "보여 줄 글자가 없음"
@@ -66,6 +66,8 @@ def document_look(path: Path, *, rows: int, columns: int) -> dict[str, object]:
     look: dict[str, object] = {"kind": kind, "kind_name": _NAMES.get(kind, kind.upper()), "mismatch": kind != said, "named": named, "shape": "none", "reason": ""}
     try:
         look.update(_drawn(path, named, kind, rows, columns))
+    except TookTooLong:
+        look["reason"] = TOOK_TOO_LONG
     except (TextExtractionTooLarge, MemoryError):
         look["reason"] = TOO_LARGE
     except (*ZIP_MEMBER_ERRORS, OleError, zipfile.LargeZipFile, LookupError, csv.Error, SyntaxError, RecursionError):
@@ -95,8 +97,12 @@ def _drawn(path: Path, named: str, kind: str, rows: int, columns: int) -> dict[s
         return {"shape": "pdf"}
     if kind not in _DRAWN:
         return {"reason": "이 형식은 그리지 못함"}
-    old_hancom = named in HANCOM_OOXML_KINDS and _is_ole(path) and not _has_password(path)
-    if kind == "xlsx" and not old_hancom:
+    if path.stat().st_size == 0:
+        return {"reason": "빈 파일"}
+    if named in HANCOM_OOXML_KINDS and _is_ole(path) and not _has_password(path):
+        # WHY: format: Hancom programs before 2014 wrote the binary format of Excel and PowerPoint under these names.
+        kind = {"xlsx": "xls", "pptx": "ppt"}.get(kind, kind)
+    if kind == "xlsx":
         return _sheet(path, xlsx_first_sheet(path, rows=rows, columns=columns))
     if path.stat().st_size > MAX_INPUT_BYTES and kind not in ("csv", "tsv"):
         return {"reason": TOO_LARGE}
@@ -106,20 +112,20 @@ def _drawn(path: Path, named: str, kind: str, rows: int, columns: int) -> dict[s
         return _sheet(path, _csv_sheet(path, kind, rows, columns))
     picture = stored_picture(path, kind) is not None
     shape = "slide" if kind in _SLIDE_KINDS else "page"
-    if kind in ("ppt", "pptx") and not old_hancom:
+    if kind in ("ppt", "pptx"):
         slide = first_slide(path) if kind == "pptx" else first_ppt_slide(path)
         text, title, reason, note = slide.text, slide.title, ENCRYPTED if slide.encrypted else "", slide.note
         withheld = _holds_secret(path, f"{title}\n{text}")
-    elif old_hancom or kind in NATIVE_BINARY_EXTRACTORS:
-        found = _extract_document_text(path, named if old_hancom else kind, max_input_bytes=MAX_INPUT_BYTES)
+    elif kind in NATIVE_BINARY_EXTRACTORS:
+        found = _extract_document_text(path, kind, max_input_bytes=MAX_INPUT_BYTES)
         text, title, withheld = found.text, "", _holds_secret(path, found.text)
-        reason = ENCRYPTED if found.encrypted else EMPTY if found.status in ("ok", "no-text") else UNREADABLE
+        reason = ENCRYPTED if found.encrypted or _has_password(path) else EMPTY if found.status in ("ok", "no-text") else UNREADABLE
         note = "암호가 걸려 있어 따로 저장된 앞부분만 보임" if found.encrypted else found.reason
     else:
         text, withheld = extract_redacted_text(path, kind, max_input_bytes=MAX_INPUT_BYTES)
         title = reason = note = ""
-        if kind == "docx" and not withheld:
-            text = docx_lines(path)
+        if not withheld and kind in ("docx", "odp", "odt"):
+            text, title, note = docx_page(path) if kind == "docx" else open_document_page(path)
     if withheld:
         # WHY: evidence: the picture that the file has of itself would show the secret too.
         return {"reason": WITHHELD}
@@ -161,11 +167,17 @@ def _sheet(path: Path, sheet: Sheet) -> dict[str, object]:
     }
 
 
-def _columns_in(text: str, divider: str) -> int:
-    """How many of the first rows have the same number of columns, more than one, when ``divider`` parts them."""
-    sample = csv.reader(io.StringIO(text[:8_192], newline=None), delimiter=divider)
-    widths = Counter(len(cells) for cells in islice(sample, 20) if len(cells) > 1)
-    return max(widths.values(), default=0)
+def _divider(text: str) -> str:
+    """WHY: format: the text does not say what parts its columns. It is what parts the first row, and then most rows into as many;
+    a comma also stands inside amounts, so the others go before it."""
+    best, kept = ",", (False, 0)
+    for mark in "\t;|,":
+        sample = [len(cells) for cells in islice(csv.reader(io.StringIO(text[:8_192], newline=None), delimiter=mark), 20) if cells]
+        width = sample[0] if sample else 0
+        score = (width > 1, sum(found == width for found in sample) if width > 1 else sum(found > 1 for found in sample))
+        if score > kept:
+            best, kept = mark, score
+    return best
 
 
 def _csv_sheet(path: Path, kind: str, rows: int, columns: int) -> Sheet:
@@ -173,7 +185,10 @@ def _csv_sheet(path: Path, kind: str, rows: int, columns: int) -> Sheet:
         head = stream.read(262_144)
         cut = bool(stream.read(1))
     text = decode_text_bytes(head[: head.rfind(b"\n") + 1] if cut and b"\n" in head else head)
-    divider = "\t" if kind == "tsv" else max(",;\t|", key=lambda mark: _columns_in(text, mark))
+    divider = "\t" if kind == "tsv" else _divider(text)
+    if (said := re.match(r"\ufeff?sep=([^\r\n])[\r\n]+", text)) is not None:
+        # WHY: format: Excel takes the divider from such a first line and does not show the line.
+        divider, text = said[1], text[said.end() :]
     found = []
     for number, cells in enumerate(csv.reader(io.StringIO(text, newline=None), delimiter=divider), start=1):
         if number > rows:

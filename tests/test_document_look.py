@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from rapidtriage.api.app import create_app
+from rapidtriage.core.docs.cell_formats import _format_of
 from rapidtriage.core.document_look import document_look
 from rapidtriage.core.document_look.xls import _rk
 from rapidtriage.core.jobs import RunJobStore
@@ -200,6 +201,9 @@ def test_an_old_workbook_written_column_by_column_has_all_its_columns(tmp_path: 
     [
         ("이름,말,금액\r김,\"그가 \"\"네, 좋아요\"\" 라고 함\",100\r", [["이름", "말", "금액"], ["김", '그가 "네, 좋아요" 라고 함', "100"]]),
         ("날짜;값\n2025;1,5\n", [["날짜", "값", ""], ["2025", "1,5", ""]]),
+        ("김\t1,000\t2,000\n박\t3,000\t4,000\n", [["김", "1,000", "2,000"], ["박", "3,000", "4,000"]]),
+        ("시각,브라우저\n1,Win; x64; A\n2,Win; x64; B\n", [["시각", "브라우저", ""], ["1", "Win; x64; A", ""]]),
+        ("sep=|\n이름|금액, 원\n김|1,000\n", [["이름", "금액, 원", ""], ["김", "1,000", ""]]),
         ('1,"a",2\n3,"b",4\n' + '"' * 4_000 + "x\n", [["1", "a", "2"], ["3", "b", "4"]]),
     ],
 )
@@ -226,6 +230,9 @@ def test_a_sheet_that_hides_billions_of_columns_is_read_at_once(tmp_path: Path) 
     row = '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>東京</t><rPh sb="0" eb="2"><t>トウキョウ</t></rPh></is></c><c r="B1"><v>8801234567890</v></c></row></sheetData>'
     look = _look(_sheet_of(tmp_path / "a.xlsx", f"<cols>{hidden}</cols>{row}"))
     assert (look["columns"], look["rows"][0]["cells"]) == (["A", "B"], ["東京", "8801234567890"])
+
+    fraction = _look(_sheet_of(tmp_path / "c.xlsx", '<sheetData><row r="1"><c r="A1"><v>1234567890.55</v></c><c r="B1"><v>0.30000000000000004</v></c><c r="C1"><v>4111111111111111</v></c></row></sheetData>'))
+    assert fraction["rows"][0]["cells"][:3] == ["1234567890.55", "0.3", "4111111111111111"]
 
     unknown = _sheet_of(tmp_path / "b.xlsx", row, head='<?xml version="1.0" encoding="foo-1"?>')
     assert _look(unknown)["reason"] == "파일이 깨졌거나 읽을 수 없는 형식"
@@ -273,6 +280,47 @@ def _docx(path: Path, body: str) -> None:
         picture = io.BytesIO()
         Image.new("RGB", (20, 30)).save(picture, "PNG")
         archive.writestr("docProps/thumbnail.png", picture.getvalue())
+
+
+def test_hidden_and_moved_words_are_not_on_the_page_and_the_hidden_ones_are_told(tmp_path: Path) -> None:
+    run = "<w:r>{}<w:t>{}</w:t></w:r>"
+    _docx(tmp_path / "a.docx", run.format("", "보이는 말") + run.format("<w:rPr><w:vanish/></w:rPr>", "숨긴 말") + f'<w:moveFrom>{run.format("", "옮긴 말")}</w:moveFrom>')
+    look = _look(tmp_path / "a.docx")
+    assert (look["lines"], look["note"]) == (["보이는 말"], "숨긴 글자가 있음")
+
+
+def _open_document(path: Path, body: str) -> dict:
+    space = 'xmlns:o="urn:o" xmlns:t="urn:t" xmlns:d="urn:d" xmlns:p="urn:p"'
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("mimetype", {".odt": "application/vnd.oasis.opendocument.text", ".odp": "application/vnd.oasis.opendocument.presentation"}[path.suffix])
+        archive.writestr("content.xml", f"<o:document-content {space}><o:body>{body}</o:body></o:document-content>")
+    return _look(path)
+
+
+def test_open_documents_are_drawn_by_paragraph_and_by_slide(tmp_path: Path) -> None:
+    text = '<o:text><t:tracked-changes><t:p>지운 문장</t:p></t:tracked-changes><t:h>제목</t:h><t:p>앞<t:s/>말 <t:span>굵게</t:span> 뒤</t:p></o:text>'
+    assert _open_document(tmp_path / "a.odt", text)["lines"] == ["제목", "앞 말 굵게 뒤"]
+
+    frame = '<d:frame p:class="{}"><d:text-box><t:p>{}</t:p></d:text-box></d:frame>'
+    slides = "".join(f'<d:page>{frame.format("title", name)}{frame.format("subtitle", "본문 " + name)}</d:page>' for name in ("첫째", "둘째"))
+    look = _open_document(tmp_path / "a.odp", f"<o:presentation>{slides}</o:presentation>")
+    assert (look["shape"], look["title"], look["lines"]) == ("slide", "첫째", ["본문 첫째"])
+
+
+def test_a_small_hostile_file_is_not_read_for_minutes(tmp_path: Path) -> None:
+    """WHY: evidence: the nesting and the format code each took time that grows with their square; at these sizes that is minutes."""
+    space = 'xmlns:p="urn:p" xmlns:a="urn:a"'
+    nested = "<a:tbl>" * 60_000 + "<a:p><a:r><a:t>칸</a:t></a:r></a:p>" + "</a:tbl>" * 60_000
+    with zipfile.ZipFile(tmp_path / "a.pptx", "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("ppt/slides/slide1.xml", f"<p:sld {space}>{nested}</p:sld>")
+    assert _look(tmp_path / "a.pptx")["lines"] == ["칸"]
+    assert _format_of("[" * 5_000_000) is None
+
+
+def test_a_workbook_of_an_old_hancom_program_is_drawn_as_cells(tmp_path: Path) -> None:
+    look = _look(_old_workbook(tmp_path / "a.cell"), columns=3)
+    assert (look["shape"], look["columns"], look["rows"][0]["cells"]) == ("sheet", ["A", "C", "D"], ["거래처", "1,234,567", ""])
 
 
 def test_the_stored_picture_of_a_document_with_a_secret_is_not_given(run: tuple[TestClient, str, Path]) -> None:

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import struct
+import time
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
+from xml.etree import ElementTree as ET
 
 from .. import collection_index
 from ..doc_text.msoffice import ppt_is_encrypted
@@ -14,7 +16,8 @@ from ..doc_text.ole import OleError, open_ole
 from ..docs.formats import TextExtractionTooLarge
 from ..docs.office_text import _office_runs, _part_order
 from ..safe_xml import safe_xml_fromstring
-from .sheet import part_of
+from .page import local_name
+from .sheet import MAX_SECONDS, in_time, part_of
 
 MAX_PART_BYTES = 10_000_000
 _TITLES = frozenset({"title", "ctrTitle"})
@@ -34,16 +37,25 @@ def first_slide(path: Path) -> Slide:
         if not slides:
             raise KeyError("no slide")
         root = safe_xml_fromstring(_part(archive, slides[0]))
-    # WHY: format: a shape of a later version stands beside the one that older programs draw instead of it.
-    instead = set(root.iterfind(".//{*}Fallback//*"))
-    title, lines = [], []
-    for shape in root.iterfind(".//{*}sp"):
-        if shape in instead:
-            continue
-        place = shape.find("./{*}nvSpPr/{*}nvPr/{*}ph")
-        into = title if place is not None and place.get("type") in _TITLES else lines
-        into += ["".join(run.text for run in _office_runs(paragraph)) for paragraph in shape.iterfind("./{*}txBody/{*}p")]
-    lines += ["".join(run.text for run in _office_runs(paragraph)) for paragraph in root.iterfind(".//{*}tbl//{*}p") if paragraph not in instead]
+    title: list[str] = []
+    lines: list[str] = []
+    cells: list[str] = []
+    waiting: list[tuple[ET.Element, list[str] | None]] = [(root, None)]
+    while waiting:
+        node, into = waiting.pop()
+        match local_name(node):
+            # WHY: format: a shape of a later version stands beside the one that older programs draw instead of it.
+            case "Fallback":
+                continue
+            case "sp":
+                place = node.find("./{*}nvSpPr/{*}nvPr/{*}ph")
+                into = title if place is not None and place.get("type") in _TITLES else lines
+            case "tbl":
+                into = cells
+            case "p" if into is not None:
+                into.append("".join(run.text for run in _office_runs(node)))
+        waiting += [(child, into) for child in reversed(node)]
+    lines += cells
     note = "첫 장이 발표 때 숨긴 장임" if root.get("show") in ("0", "false") else ""
     return Slide(" ".join(filter(None, title)), "\n".join(lines), note)
 
@@ -95,7 +107,9 @@ def _latest_objects(data: bytes, edit: int) -> tuple[dict[int, int], int]:
     """[MS-PPT] 2.3.3 to 2.3.5: the place of each object as the last save left it, and the number of the document.
 
     WHY: format: a fast save appends the changed slides, so the old ones are still in the file."""
+    deadline = time.monotonic() + MAX_SECONDS
     objects: dict[int, int] = {}
+    read: set[int] = set()
     document: int | None = None
     for _round in range(_MAX_EDITS):
         _head, kind, _length, _slide, _version, before, directory, holder = struct.unpack_from("<HHIIIIII", data, edit)
@@ -106,7 +120,11 @@ def _latest_objects(data: bytes, edit: int) -> tuple[dict[int, int], int]:
         if kind != _DIRECTORY:
             raise OleError("no persist directory")
         place, end = directory + 8, min(directory + 8 + length, len(data))
+        if directory in read:
+            end = place
+        read.add(directory)
         while place < end:
+            in_time(deadline)
             entry = struct.unpack_from("<I", data, place)[0]
             first, count = entry & 0xFFFFF, entry >> 20
             for at, offset in enumerate(struct.unpack_from(f"<{count}I", data, place + 4)):
