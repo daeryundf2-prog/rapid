@@ -254,7 +254,7 @@ class EvidenceStateTests(unittest.TestCase):
                 b.rename(a)
                 (folder / "x").rename(b)
                 self.assertEqual((a.read_bytes(), a.stat().st_mtime_ns), (b"two", IMAGE_TIME))
-                self.assertEqual(stable_state(before, folder), ("", states.CHANGED_DURING_RUN))
+                self.assertEqual(stable_state(before, folder), EvidenceState("", states.CHANGED_DURING_RUN))
 
     def test_a_volume_without_change_times_has_no_state_above_the_limit(self) -> None:
         path = self.base / "disk.dd"
@@ -264,6 +264,38 @@ class EvidenceStateTests(unittest.TestCase):
             with mock.patch.object(states, "HASHED_BYTES_MAX", 4):
                 state = evidence_state(path)
         self.assertEqual((state.digest, "해시를 계산하지 않았습니다" in state.reason), ("", True))
+
+    def test_a_write_to_evidence_that_is_too_much_to_hash_is_told(self) -> None:
+        mixed = EvidenceState("", states.CHANGED_DURING_RUN)
+        writes = {
+            "size": lambda path: path.write_bytes(b"123456"),
+            "time": lambda path: os.utime(path, ns=(IMAGE_TIME, IMAGE_TIME + 4 * 10**9)),
+            "removed": lambda path: path.unlink(),
+        }
+        for limit in ({"HASHED_BYTES_MAX": 4}, {"FILES_MAX": 1}):
+            for name, write in writes.items():
+                with (
+                    self.subTest(limit=limit, write=name),
+                    tempfile.TemporaryDirectory() as folder,
+                    mock.patch.multiple(states, _CHANGE_TIME_SYSTEMS=frozenset(), **limit),
+                ):
+                    paths = [Path(folder) / name for name in ("a.dd", "b.dd")]
+                    for path in paths:
+                        path.write_bytes(b"12345")
+                        os.utime(path, ns=(IMAGE_TIME, IMAGE_TIME))
+                    before = evidence_state(Path(folder))
+                    self.assertEqual((before.digest, stable_state(before, Path(folder))), ("", before))
+                    self.assertEqual(set(before.record()), {"digest", "reason"})
+                    write(paths[0])
+                    self.assertEqual(stable_state(before, Path(folder)), mixed)
+
+    def test_evidence_that_grows_beyond_the_limit_is_told(self) -> None:
+        path = self.base / "disk.dd"
+        path.write_bytes(b"1234")
+        with mock.patch.multiple(states, _CHANGE_TIME_SYSTEMS=frozenset(), HASHED_BYTES_MAX=4):
+            before = evidence_state(path)
+            path.write_bytes(b"12345")
+            self.assertEqual(stable_state(before, path), EvidenceState("", states.CHANGED_DURING_RUN))
 
 
 if __name__ == "__main__":

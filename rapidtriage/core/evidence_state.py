@@ -14,6 +14,7 @@ import sys
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import suppress
 from functools import lru_cache
+from itertools import islice
 from pathlib import Path
 from typing import NamedTuple
 
@@ -48,6 +49,8 @@ class EvidenceState(NamedTuple):
     digest: str
     """Empty when the evidence cannot be told apart from a changed one; ``reason`` (Korean) says why."""
     reason: str = ""
+    listing: str = ""
+    """Without a digest for too much evidence: what :func:`_listing` made of it, for :func:`stable_state` only."""
 
     @classmethod
     def recorded(cls, value: object) -> EvidenceState:
@@ -110,11 +113,26 @@ def evidence_state(source: Path, *, hashed_bytes_max: int | None = None) -> Evid
             hasher.update(json.dumps([name, size, *change]).encode("utf-8", "surrogatepass"))
         return EvidenceState(hasher.hexdigest())
     except _Unknown as exc:
-        return EvidenceState("", str(exc))
+        reason = str(exc)
+        return EvidenceState("", reason, _listing(root) if limit and reason in (_TOO_MANY, _TOO_LARGE) else "")
     except StageCancelled:
         return EvidenceState("", _CANCELLED)
     except OSError:
         return EvidenceState("", _UNREADABLE)
+
+
+def _listing(root: Path) -> str:
+    """A digest over name, size and modification time of the first ``FILES_MAX`` evidence files; empty when one cannot be read."""
+    hasher = hashlib.sha256()
+    try:
+        for count, (name, path) in enumerate(islice(_evidence_files(root), FILES_MAX), start=1):
+            stage_tick("증거 파일의 크기와 시각 확인 중 · 파일", count)
+            raise_if_stage_cancelled()
+            info = os.stat(extended_length_path(path))
+            hasher.update(json.dumps([name, info.st_size, info.st_mtime_ns]).encode("utf-8", "surrogatepass"))
+    except (_Unknown, StageCancelled, OSError):
+        return ""
+    return hasher.hexdigest()
 
 
 def evidence_content(fingerprint: Mapping[str, object], source: object) -> str:
@@ -229,8 +247,10 @@ def _posix_file_system(device: int) -> str:
 def stable_state(before: EvidenceState, source: Path, now: Callable[[Path], EvidenceState] = evidence_state) -> EvidenceState:
     """``before`` when the evidence still has that state, so that everything read in between belongs to it."""
     if not before.digest:
-        return before
+        # WHY: provenance: an equal listing does not prove the same evidence, but another one proves a change.
+        after_listing = _listing(source.resolve()) if before.listing else ""
+        return EvidenceState("", CHANGED_DURING_RUN) if after_listing and after_listing != before.listing else before
     after = now(source)
-    if not after.digest:
-        return after
-    return before if after == before else EvidenceState("", CHANGED_DURING_RUN)
+    if after.digest == before.digest:
+        return before
+    return EvidenceState("", CHANGED_DURING_RUN) if after.digest or after.reason in (_TOO_MANY, _TOO_LARGE) else after
