@@ -117,7 +117,7 @@ def _is_short_for(short: str, path: str) -> bool:
             for there, letter in zip(given.upper()[:length], whole)
         )
 
-    bytewise = "".join(char if char.isascii() else "_" * len(char.encode("utf-8", "replace")) for char in path.upper())
+    bytewise = "".join(char.upper() if char.isascii() else "_" * len(char.encode("utf-8", "replace")) for char in path)
     return fits(PurePosixPath(path.upper())) or fits(PurePosixPath(bytewise))
 
 
@@ -444,6 +444,7 @@ class UdfVolume(DiscVolume):
         content: dict[str, DiscNode] = {}
         names: dict[Place, list[str]] = {}
         certain = True
+        empty = [path for path, node in listed.items() if not node.size]
         for path, node in listed.items():
             place = node.first_cluster, node.size
             if node.size:
@@ -459,6 +460,8 @@ class UdfVolume(DiscVolume):
             found = self._place_of(node)
             if path not in listed and isinstance(found, tuple) and any(_is_short_for(name, path) for name in names.get(found, ())):
                 content[path] = node
+                # WHY: evidence: the short name of a file that is empty by now can fit as well, and nothing else tells the two apart.
+                certain = certain and not any(_is_short_for(name, path) for name in empty)
         self._content_of = {entry: content[path] for path, entry in lacking.items() if path in content}
         given = Counter(self._place_of(node) for _path, node in self._tree())
         self.fill_is_certain = certain and (not self._content_of or all(given[place] == len(paths) for place, paths in names.items()))

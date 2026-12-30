@@ -303,6 +303,13 @@ class SessionTests(DiscCase):
                 self.assertEqual({path: data for path, data in self.files().items() if path != "last.txt"}, {"p3.txt": self.KEEP, second: self.KEEP})
                 self.assertEqual("last.txt" in self.files(), not found)
 
+    def test_a_new_empty_file_beside_the_old_one_under_its_short_name(self) -> None:
+        disc = BridgeDisc(joliet=False)
+        disc.session({"keep.txt": self.KEEP, "monthly_report.txt": self.OLD})
+        disc.session({"keep.txt": self.KEEP, "MONTHLY_.TXT": self.OLD, "monthly_report.txt": b""})
+        self.assertEqual(self.end_of(disc.image()), "problem")
+        self.assertEqual(self.files(), {"keep.txt": self.KEEP, "monthly_report.txt": self.OLD})
+
     def test_a_damaged_first_anchor_does_not_hide_a_session(self) -> None:
         for name, kind in self.KINDS.items():
             with self.subTest(name):
