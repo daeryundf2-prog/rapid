@@ -250,6 +250,13 @@ class ExtSizeTests(LayoutCase):
                         self.assertIn(f"{len(image):,}바이트까지 있다고", self.problem(short))
                     self.assertIn("슈퍼블록", self.problem(image[:MIB], image[MIB : 2 * MIB]))
 
+    def test_the_right_size_does_not_prove_the_order_of_the_parts(self) -> None:
+        image = self.volume(4096, 0)
+        parts = [image[: 3 * MIB // 2], image[3 * MIB // 2 : 2 * MIB], image[2 * MIB : 5 * MIB // 2], image[5 * MIB // 2 :]]
+        self.write(parts)
+        self.assertIn("확정할 수 없어", raw_image_parts(sorted(self.base.glob("disk.*"))).doubt)
+        self.assertEqual(self.problem(*parts), "")
+
     def test_the_size_of_a_volume_of_more_than_16_tib_is_read(self) -> None:
         self.assertIn(f"{(5 << 32) * 4096:,}바이트까지", self.problem(self.volume(5 << 32, 2, wide=True)))
 

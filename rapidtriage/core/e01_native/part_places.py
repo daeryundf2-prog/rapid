@@ -72,7 +72,9 @@ def last_part_place(parts: Sequence[Path]) -> str:
         if stated > media:
             return SHORT
         # WHY: evidence: behind the partitions of a disk there is often free space, as long as what a cut part lost; behind a volume there is none.
-        return IN_PLACE if rows and rows[0].get("whole_media") and stated == media else UNKNOWN
+        # Of an ext volume nothing was looked at that names its place, so the right size does not tell that the parts have the right order.
+        whole = bool(rows) and rows[0].get("whole_media") and rows[0].get("filesystem_guess") != "ext"
+        return IN_PLACE if whole and stated == media else UNKNOWN
 
 
 def _marks(handle: Any, row: Mapping[str, Any], start: int) -> Iterator[_Mark]:
