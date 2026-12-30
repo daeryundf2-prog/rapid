@@ -162,7 +162,7 @@ class ValidDataLengthTests(unittest.TestCase):
                     self.image.write_bytes(bytes(volume))
                     out = self.temp / f"{engine}-{name}"
                     result = self.extract(engine, 1, out)
-                    # The record of an earlier volume is only known by the valid length, which "all three sizes" lost.
+                    # WHY: format: only the valid length told the record of an earlier volume, and "all three sizes" lost it.
                     files = expected["stats"]["files"] + (name == "all three sizes")
                     self.assertEqual((result["stats"]["files"], result["stats"]["disk_space_skips"]), (files, 0))
                     for file, content in self.content.items():
