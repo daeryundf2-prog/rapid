@@ -56,6 +56,23 @@ describe("resolveModes: one case per preview_type", () => {
     expect(reason(result, "source")).toBe(REASONS.notText);
   });
 
+  it("the Recycle Bin's own record of a deleted photo or document is a record, not the photo", () => {
+    for (const [preview_type, extension] of [
+      ["image", ".jpg"],
+      ["text", ".docx"],
+    ] as const) {
+      const at = (name: string) =>
+        resolveModes({
+          target: target({ sourcePath: `C:/e/$Recycle.Bin/S-1-5-21/${name}${extension}`, record: true }),
+          preview: preview({ preview_type, extension }),
+        });
+      expect(at("$IKXD1U3").best).toBe("record");
+      expect(available(at("$IKXD1U3"))).toEqual(["record", "hex", "meta"]);
+      expect(at("1234-$IKXD1U3").best).toBe("record");
+      expect(at("$RKXD1U3").best).not.toBe("record");
+    }
+  });
+
   it("sqlite → sqlite", () => {
     const result = resolveModes({
       target: target(),

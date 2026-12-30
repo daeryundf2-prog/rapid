@@ -14,12 +14,15 @@ export function GridNotices({
   sortStatus: { text: string; progress: number | undefined } | undefined;
   statusLines: { id: string; text: string }[];
   fold: { count: number | null; onToggle: () => void } | undefined;
-  flagNotices: { id: string; text: string }[];
+  /** WHY: evidence: `label` names a source without records, which may never have been switched on. */
+  flagNotices: { id: string; label?: string; text: string }[];
   narrowedColumns: readonly string[];
   onShowColumns: () => void;
   reviewMapError: Error | null;
   onRetryReviewMap: () => void;
 }) {
+  const told = flagNotices.filter((notice) => !notice.label);
+  const absent = flagNotices.filter((notice) => notice.label);
   return (
     <>
       {sortStatus ? (
@@ -62,11 +65,24 @@ export function GridNotices({
         </p>
       ) : null}
 
-      {flagNotices.map((notice) => (
+      {told.map((notice) => (
         <p key={notice.id} className="flag-grid-notice" role="note" data-testid={`grid-flag-${notice.id}`}>
           {notice.text}
         </p>
       ))}
+      {absent.length ? (
+        <details className="flag-grid-notice" data-testid="grid-absent">
+          <summary>
+            기록이 없는 원본 {absent.length}가지: {absent.map((notice) => notice.label).join(", ")}. 없다고
+            일어나지 않은 것은 아닙니다.
+          </summary>
+          {absent.map((notice) => (
+            <p key={notice.id} data-testid={`grid-flag-${notice.id}`}>
+              {notice.text}
+            </p>
+          ))}
+        </details>
+      ) : null}
 
       {reviewMapError ? (
         <ErrorState

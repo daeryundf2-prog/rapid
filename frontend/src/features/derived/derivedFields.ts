@@ -440,6 +440,9 @@ function eventId(fields: Record<string, unknown>): string {
 /** 백엔드 EVENT_CATEGORY_LABELS_KO["event"]: 분류되지 않은 레코드의 포괄 이벤트명. */
 const GENERIC_EVENT_LABEL_KO = "일반 이벤트";
 
+/** WHY: schema: what the record holds when the event has no name of its own (`eventlog/taxonomy.py`). */
+const GENERIC_EVENT_DESCRIPTION = "Windows event log record";
+
 /**
  * 템플릿이 없는 이벤트의 요약: 백엔드가 모든 행에 주는 한글 이벤트명(`event_label_ko`)을 쓰고,
  * 그것이 포괄 이름뿐이면 영문 설명(`event_description`)을 쓴다. 둘 다 없을 때만 "요약 없음".
@@ -447,7 +450,9 @@ const GENERIC_EVENT_LABEL_KO = "일반 이벤트";
 function eventLabelSummary(fields: Record<string, unknown>, id: string): string {
   const label = fieldOf(fields, "event_label_ko");
   const description = fieldOf(fields, "event_description");
-  const text = label && label !== GENERIC_EVENT_LABEL_KO ? label : description || label;
+  const named = label !== GENERIC_EVENT_LABEL_KO ? label : "";
+  const text =
+    named || (description === GENERIC_EVENT_DESCRIPTION ? GENERIC_EVENT_LABEL_KO : description || label);
   if (!text) return `요약 없음 (ID ${id})`;
   return `${text} (ID ${id})`;
 }

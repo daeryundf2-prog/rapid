@@ -131,7 +131,7 @@ export const TREE_QUESTIONS: ReadonlyArray<{
   },
   {
     id: "time",
-    label: "시간대",
+    label: "타임라인",
     caption: "시각이 있는 모든 기록",
     icon: "clock",
     source: "timeline",
