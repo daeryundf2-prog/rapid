@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -11,12 +12,15 @@ from fastapi.testclient import TestClient
 from rapidtriage.api.app import create_app
 from rapidtriage.api.app.case_workspace import build_processing_snapshot
 from rapidtriage.cli import main
+from rapidtriage.core import run as run_module
+from rapidtriage.core.docs import run_docs_search
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.jobs.records import RunRequest
 from rapidtriage.core.report_sections import settings_facts
 from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.run.own_keywords import MAX_KEYWORDS, own_keywords
 from rapidtriage.core.run.profiles import RUN_PROFILES, RunModeError
+from rapidtriage.core.run.stage_reuse import run_stage_reuse_bindings
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 TOKEN = "t" * 32
@@ -71,6 +75,41 @@ def test_a_resumed_run_with_other_words_searches_again_and_the_same_ones_do_not(
     assert "docs" not in other["safety"]["reused_outputs"]
     assert "files" in other["safety"]["reused_outputs"]
     assert _hits(tmp_path, "run") == {"a.txt": ["장부"]}
+
+
+def test_other_words_change_the_keys_of_every_stage_with_hits_and_the_usual_ones_none() -> None:
+    def keys(**own: object) -> dict[str, object]:
+        return run_stage_reuse_bindings(
+            evidence_identity={"source_path": "e"}, input_fingerprint="f", mode="fraud", input_kind="folder", artifact_kinds=["email"],
+            max_file_count=0, rule_set=None, collector_options=None, known_good={}, extract={}, **own,
+        )
+
+    usual, other = keys(), keys(keywords=("비자금",))
+    assert keys(keywords=None) == usual
+    assert {stage for stage in usual if usual[stage] != other[stage]} == {"manifest", "docs", "docs-extract", "timeline", "indicators"}
+
+
+def test_a_phrase_is_found_across_the_end_of_a_line(tmp_path: Path) -> None:
+    root = tmp_path / "evidence"
+    root.mkdir()
+    (root / "a.txt").write_text("이 사건의 이면\n  계약은", encoding="utf-8")
+    (root / "b.txt").write_text("이면지에 쓴 계약", encoding="utf-8")
+    docs = run_docs_search(root, ["이면 계약"])
+    assert [(Path(row["path"]).name, "이면 계약" in row["preview"]) for row in docs["results"]] == [("a.txt", True)]
+
+
+def test_an_imported_run_keeps_its_words(tmp_path: Path) -> None:
+    summary = _run(tmp_path, "own", keywords=["비자금", "Kim, Lee"])
+    assert dict(fact[:2] for fact in settings_facts(summary))["검색어"] == '비자금, "Kim, Lee"'
+    store = RunJobStore()
+    assert store.import_completed_run(tmp_path / "own").request.keywords == ("비자금", "Kim, Lee")
+    store._executor.shutdown()
+    schema = json.loads((Path(run_module.__file__).parents[2] / "schemas" / "run-summary.schema.json").read_text(encoding="utf-8"))
+    assert set(summary["safety"]) <= set(schema["properties"]["safety"]["properties"])
+
+
+def test_composed_and_decomposed_hangul_are_one_word() -> None:
+    assert own_keywords("fraud", ["비자금", unicodedata.normalize("NFD", "비자금")]) == ("비자금",)
 
 
 def test_limits_are_told_in_korean() -> None:

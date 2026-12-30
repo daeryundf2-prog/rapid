@@ -11,10 +11,10 @@ describe("keywordRows", () => {
         { name: "빈 검색", keywords: [] },
       ],
     );
-    expect(rows.map((r) => [r.label, r.query, r.source])).toEqual([
-      ["fraud", "fraud", "profile"],
-      ["이면 계약", '"이면 계약"', "profile"],
-      ["계좌", "bank account", "saved"],
+    expect(rows.map((r) => [r.label, r.query, r.counted, r.source])).toEqual([
+      ["fraud", "fraud", "fraud", "profile"],
+      ["이면 계약", '"이면 계약"', "이면 계약", "profile"],
+      ["계좌", "bank account", "bank account", "saved"],
     ]);
     expect(rows[2]?.savedSearch?.name).toBe("계좌");
   });

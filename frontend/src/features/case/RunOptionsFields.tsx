@@ -37,7 +37,13 @@ export function RunOptionsFields({
           ))}
         </select>
       </div>
-      <RunKeywordsField form={form} onChange={(words) => onChange("keywords", words)} idPrefix={idPrefix} />
+      <RunKeywordsField
+        key={form.mode}
+        form={form}
+        onChange={(words) => onChange("keywords", words)}
+        onProblem={(problem) => onChange("keywordProblem", problem)}
+        idPrefix={idPrefix}
+      />
 
       <div className="case-field">
         <label htmlFor={id("output-dir")}>출력 폴더 (비우면 자동)</label>

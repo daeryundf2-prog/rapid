@@ -213,9 +213,9 @@ export function KeywordCard({
 }) {
   const results = useQueries({
     queries: rows.map((row) => ({
-      queryKey: ["keyword-hits", runId, row.query, KEYWORD_COUNT_LIMIT],
+      queryKey: ["keyword-hits", runId, row.counted, KEYWORD_COUNT_LIMIT],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
-        getKeywordHitCount(runId, row.query, KEYWORD_COUNT_LIMIT, signal),
+        getKeywordHitCount(runId, row.counted, KEYWORD_COUNT_LIMIT, signal),
       enabled: false as boolean,
       retry: false,
       staleTime: 5 * 60_000,

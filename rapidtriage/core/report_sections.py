@@ -443,6 +443,10 @@ def check_result(run_summary: Mapping[str, object], disclosures: RunDisclosures 
     return f"확인 필요 {count}건" if count else "이상 없음"
 
 
+def _word_list(words: Iterable[object]) -> str:
+    return markdown_text(", ".join(f'"{word}"' if "," in str(word) else str(word) for word in words))
+
+
 def _keyword_changes(run_summary: Mapping[str, object]) -> list[Fact]:
     """WHY: evidence: that a word was not looked for is told, since no hit of it says nothing about the documents."""
     own = mapping(run_summary.get("safety")).get("keywords")
@@ -450,8 +454,8 @@ def _keyword_changes(run_summary: Mapping[str, object]) -> list[Fact]:
         return []
     added, removed = keyword_changes(str(run_summary.get("mode") or ""), map(str, own))
     return [
-        ("기본 검색어에 더한 말", markdown_text(", ".join(added)) or "없음"),
-        ("기본 검색어에서 뺀 말", markdown_text(", ".join(removed)) or "없음"),
+        ("기본 검색어에 더한 말", _word_list(added) or "없음"),
+        ("기본 검색어에서 뺀 말", _word_list(removed) or "없음"),
     ]
 
 
@@ -474,7 +478,7 @@ def settings_facts(run_summary: Mapping[str, object]) -> list[Fact]:
     return [
         ("분석 모드", markdown_text(label(MODE_LABELS, run_summary.get("mode") or UNKNOWN))),
         ("처리 방식", markdown_text(label(PROFILE_LABELS, processing.get("profile_label") or "unknown"))),
-        ("검색어", (markdown_text(", ".join(map(str, keywords))) or "없음(문서 본문에서 말을 찾지 않음)") if isinstance(keywords, list) else ""),
+        ("검색어", (_word_list(keywords) or "없음(문서 본문에서 말을 찾지 않음)") if isinstance(keywords, list) else ""),
         *_keyword_changes(run_summary),
         ("파일 종류", markdown_text(labels(CATEGORY_LABELS, categories)) if isinstance(categories, list) else ""),
         ("추출 크기 상한", cap("max_extract_size_bytes", "바이트")),

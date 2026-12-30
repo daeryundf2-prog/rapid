@@ -14,6 +14,8 @@ export interface KeywordRow {
   label: string;
   /** Search query (`q=`) the row opens. */
   query: string;
+  /** WHY: evidence: the text whose hits are counted; the count takes it as it is, without the quotes of a phrase. */
+  counted: string;
   source: "profile" | "saved";
   savedSearch?: SavedSearch;
 }
@@ -26,8 +28,13 @@ export function keywordRows(profileKeywords: readonly string[], saved: readonly 
     const word = keyword.trim();
     if (!word || seen.has(word)) continue;
     seen.add(word);
-    // WHY: evidence: a word of two parts was looked for as one, so its hits are counted as one too.
-    rows.push({ id: `profile:${word}`, label: word, query: formatSearchQuery([word]), source: "profile" });
+    rows.push({
+      id: `profile:${word}`,
+      label: word,
+      query: formatSearchQuery([word]),
+      counted: word,
+      source: "profile",
+    });
   }
   saved.forEach((search, index) => {
     // The same text the search field shows and the request parses: phrases stay one term (D30-5).
@@ -37,6 +44,7 @@ export function keywordRows(profileKeywords: readonly string[], saved: readonly 
       id: `saved:${index}:${search.name}`,
       label: search.name || query,
       query,
+      counted: query,
       source: "saved",
       savedSearch: search,
     });

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { snapshotSummary } from "../dashboard/caseCards";
 import { RunKeywordsField } from "./RunKeywordsField";
-import { buildRunBody, DEFAULT_RUN_FORM, type RunForm } from "./runForm";
+import { buildRunBody, DEFAULT_RUN_FORM, type RunForm, validateRunForm } from "./runForm";
 import { summarizeRunRequest } from "./runSummary";
 import { mockFetch, type RecordedCall, renderWithQuery } from "./testUtils";
 
@@ -26,7 +26,12 @@ function Form() {
       <button type="button" onClick={() => setState({ ...state, mode: "fraud" })}>
         부정
       </button>
-      <RunKeywordsField form={state} onChange={(keywords) => setState({ ...state, keywords })} />
+      <RunKeywordsField
+        key={state.mode}
+        form={state}
+        onChange={(keywords) => setState((now) => ({ ...now, keywords }))}
+        onProblem={(keywordProblem) => setState((now) => ({ ...now, keywordProblem }))}
+      />
     </>
   );
 }
@@ -86,6 +91,10 @@ it("a word that is too long is refused and stays in the field", async () => {
   add("가".repeat(101));
   expect(within(field).getByRole("alert").textContent).toContain("100자까지");
   expect(shown()).toHaveLength(2);
+  expect(validateRunForm(form).keywords).toContain("100자까지");
+  fireEvent.click(screen.getByRole("button", { name: "침해" }));
+  await screen.findByRole("group", { name: "문서에서 찾을 키워드 (1개)" });
+  expect(validateRunForm(form)).toEqual({});
 });
 
 it("Enter adds the word and does not start the run, nor while a Hangul syllable is composed", async () => {
@@ -116,6 +125,26 @@ it("the record of a run names the words it looked for", () => {
   } as unknown as Parameters<typeof snapshotSummary>[0];
   expect(snapshotSummary(snapshot, "UTC")).toContain("고른 키워드 1개");
   expect(summarizeRunRequest({ keywords: ["비자금", "이면 계약"] })).toEqual([
-    { key: "keywords", label: "문서에서 찾은 키워드", value: "비자금, 이면 계약" },
+    { key: "keywords", label: "문서에서 찾을 키워드", value: "비자금, 이면 계약" },
   ]);
+});
+
+it("a typed word is taken over when the field is left, as on the way to the run button", async () => {
+  await open();
+  const input = screen.getByRole("textbox", { name: "더할 키워드" });
+  fireEvent.change(input, { target: { value: "비자금" } });
+  fireEvent.blur(input);
+  expect(buildRunBody(form).keywords).toEqual(["invoice", "bank", "비자금"]);
+});
+
+it("own words stay in sight when those of the mode cannot be read", async () => {
+  mockFetch({ "GET /api/run-plan/preview": () => new Response("{}", { status: 503 }) });
+  const own = { ...DEFAULT_RUN_FORM, keywords: { fraud: ["비자금"] } };
+  renderWithQuery(<RunKeywordsField form={own} onChange={() => undefined} onProblem={() => undefined} />);
+  expect(shown()).toEqual(["비자금"]);
+  cleanup();
+  renderWithQuery(
+    <RunKeywordsField form={DEFAULT_RUN_FORM} onChange={() => undefined} onProblem={() => undefined} />,
+  );
+  expect(await screen.findByTestId("run-keywords-error")).toBeTruthy();
 });

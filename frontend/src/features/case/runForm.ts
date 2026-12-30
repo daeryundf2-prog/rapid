@@ -20,6 +20,8 @@ export interface RunForm {
   skipGroups: string[];
   /** WHY: evidence: the words chosen instead of those of a mode, by mode, so that another mode never looks for them. */
   keywords: Record<string, string[]>;
+  /** WHY: evidence: a word that was typed but not taken over would be missing from the run without a sign. */
+  keywordProblem: string;
 }
 
 export const DEFAULT_RUN_FORM: RunForm = {
@@ -38,6 +40,7 @@ export const DEFAULT_RUN_FORM: RunForm = {
   extract: false,
   skipGroups: [],
   keywords: {},
+  keywordProblem: "",
 };
 
 export const RUN_MODES: Array<{ id: string; label: string }> = [
@@ -74,6 +77,7 @@ export function validateRunForm(form: RunForm): RunFormErrors {
   if (form.partitionSector.trim() && !NON_NEGATIVE_INT.test(form.partitionSector.trim())) {
     errors.partitionSector = "파티션 시작 섹터는 0 이상의 정수여야 합니다.";
   }
+  if (form.keywordProblem) errors.keywords = form.keywordProblem;
   if (form.hideKnownGood && !form.knownGoodFeeds.trim()) {
     errors.hideKnownGood = "알려진 정상 해시 목록을 지정해야 숨길 수 있습니다.";
   }

@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { type KeyboardEvent, useId, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { previewRunPlan } from "../../api/runPlan";
-import { runPlanPreviewKey } from "./RunPlanGroupsField";
 import type { RunForm } from "./runForm";
 
 const MAX_WORDS = 200;
@@ -15,52 +14,51 @@ const sameWords = (a: readonly string[], b: readonly string[]) =>
 export function RunKeywordsField({
   form,
   onChange,
+  onProblem,
   idPrefix = "run",
 }: {
   form: RunForm;
   onChange: (keywords: RunForm["keywords"]) => void;
+  onProblem: (problem: string) => void;
   idPrefix?: string;
 }) {
   const [typed, setTyped] = useState("");
-  const [problem, setProblem] = useState("");
+  const problem = form.keywordProblem;
+  const clear = useRef(() => onProblem(""));
+  useEffect(() => clear.current, []);
   const input = useRef<HTMLInputElement>(null);
   const helpId = useId();
   const preview = useQuery({
-    queryKey: runPlanPreviewKey(form),
-    queryFn: () =>
-      previewRunPlan({
-        mode: form.mode,
-        extract: form.extract,
-        carve: false,
-        ...(form.inputKind ? { input_kind: form.inputKind } : {}),
-      }),
+    queryKey: ["run-keywords", form.mode],
+    queryFn: () => previewRunPlan({ mode: form.mode, carve: false, extract: false }),
     retry: false,
     staleTime: 60_000,
   });
   const usual = preview.data?.keywords;
-  if (!usual) {
+  const own = form.keywords[form.mode];
+  const words = own ?? usual;
+  if (!words) {
     return preview.isPending ? null : (
       <p className="case-reason" data-testid="run-keywords-error">
         기본 키워드를 불러오지 못했습니다. 모드의 기본 키워드로 찾습니다.
       </p>
     );
   }
-  const own = form.keywords[form.mode];
-  const words = own ?? usual;
   const change = (next: string[]) => {
-    setProblem("");
+    onProblem("");
     const { [form.mode]: _before, ...others } = form.keywords;
-    onChange(sameWords(next, usual) ? others : { ...others, [form.mode]: next });
+    onChange(usual && sameWords(next, usual) ? others : { ...others, [form.mode]: next });
   };
   const add = () => {
+    if (!typed.trim()) return;
     const next = [...words];
     for (const part of typed.split(/[,\n]/)) {
       const word = part.trim().replace(/\s+/g, " ");
       if (!word || next.some((known) => compared(known) === compared(word))) continue;
-      if (word.length > MAX_LENGTH) return setProblem(`키워드 하나는 ${MAX_LENGTH}자까지 쓸 수 있습니다.`);
+      if (word.length > MAX_LENGTH) return onProblem(`키워드 하나는 ${MAX_LENGTH}자까지 쓸 수 있습니다.`);
       next.push(word);
     }
-    if (next.length > MAX_WORDS) return setProblem(`키워드는 ${MAX_WORDS}개까지 쓸 수 있습니다.`);
+    if (next.length > MAX_WORDS) return onProblem(`키워드는 ${MAX_WORDS}개까지 쓸 수 있습니다.`);
     setTyped("");
     change(next);
   };
@@ -104,13 +102,23 @@ export function RunKeywordsField({
           aria-label="더할 키워드"
           aria-describedby={helpId}
           placeholder="예: 비자금, 이면계약"
-          onChange={(event) => setTyped(event.target.value)}
+          onChange={(event) => {
+            setTyped(event.target.value);
+            if (problem) onProblem("");
+          }}
           onKeyDown={onKeyDown}
+          onBlur={add}
         />
-        <button type="button" className="button" disabled={!typed.trim()} onClick={add}>
+        <button
+          type="button"
+          className="button"
+          disabled={!typed.trim()}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={add}
+        >
           더하기
         </button>
-        {own ? (
+        {own && usual ? (
           <button
             type="button"
             className="button"
