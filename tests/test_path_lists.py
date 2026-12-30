@@ -74,11 +74,11 @@ def test_both_sides_of_the_limit_give_the_same_list(tmp_path: Path, monkeypatch:
 
 
 def test_packed_paths_keep_the_order_over_several_parts() -> None:
-    texts = [f"C:\\e\\{at:05}\ud800.txt" for at in range(9_000)]
+    texts = [str(Path("e") / f"{at:05}\ud800.txt") for at in range(9_000)]
     packed = PackedPaths(texts, Path)
-    assert [str(path) for path in packed] == [str(Path(text)) for text in texts]
+    assert [str(path) for path in packed] == texts
     assert packed.kept(lambda _path: True) is packed
-    assert [str(path) for path in packed.kept(lambda path: not path.name.startswith("04095"))] == [str(Path(text)) for text in texts if "04095" not in text]
+    assert [str(path) for path in packed.kept(lambda path: not path.name.startswith("04095"))] == texts[:4_095] + texts[4_096:]
 
 
 def test_no_collector_sorts_every_path_for_itself() -> None:
