@@ -192,6 +192,11 @@ impl<M: Media> Ntfs<M> {
         let (mut start, mut end) = (0, 0);
         for (lcn, count) in runs {
             let first = lcn.unwrap_or(0);
+            // A damaged length reads as negative here, so where the later runs end is not known.
+            if *count < 0 {
+                end = volume;
+                break;
+            }
             if (0..volume).contains(&first) {
                 end = start + (*count).min(volume - first);
             }

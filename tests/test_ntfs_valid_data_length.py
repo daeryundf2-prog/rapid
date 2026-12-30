@@ -20,6 +20,7 @@ from unittest.mock import patch
 from rapidtriage.core import e01_native
 from rapidtriage.core.e01.native_extraction import native_coverage_notes
 from rapidtriage.core.e01_extract_engine import load_extract_extension
+from rapidtriage.core.e01_native.media import NativeImageError
 from rapidtriage.core.e01_native.ntfs_named_streams import recover_named_streams
 from rapidtriage.core.e01_native.ntfs_streams import NtfsMetadataStreams
 from rapidtriage.core.ntfs_metadata import extract_ntfs_metadata_native
@@ -170,6 +171,30 @@ class ValidDataLengthTests(unittest.TestCase):
                     self.assertLessEqual((out / "system" / "MFT.bin").stat().st_size, len(whole))
                     self.assertTrue(any("$MFT" in text for text in native_coverage_notes(result["stats"])[0]))
             self.image.write_bytes(whole)
+
+    def test_a_damaged_length_of_an_mft_run_is_read_alike_by_both_engines(self) -> None:
+        if load_extract_extension()[0] is None:
+            self.skipTest("Rust engine not built")
+        whole = self.image.read_bytes()
+        start = struct.unpack_from("<Q", whole, 0x30)[0] * CLUSTER
+        data = start + whole[start : start + RECORD].index(b"\x80\0\0\0")
+        runs = data + struct.unpack_from("<H", whole, data + 0x20)[0]
+        for place in (1, 4):
+            for length in (0, 0x80, 0xFF):
+                with self.subTest(place=place, length=length):
+                    volume = bytearray(whole)
+                    volume[runs + place] = length
+                    self.image.write_bytes(bytes(volume))
+                    found = []
+                    for engine in ("python", "rust"):
+                        out = self.temp / f"{engine}-{place}-{length}"
+                        try:
+                            self.extract(engine, 1, out)
+                        except (NativeImageError, ValueError) as exc:
+                            found.append(str(exc))
+                        else:
+                            found.append({str(path.relative_to(out)): path.read_bytes() for path in (out / "fs").rglob("*") if path.is_file()})
+                    self.assertEqual(found[0], found[1])
 
     def test_catalog_hashes_and_reads_are_those_of_the_copies(self) -> None:
         module, problem = load_extract_extension()
