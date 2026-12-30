@@ -401,6 +401,7 @@ export interface RunCreateBody {
   wait?: boolean;
   /** R4 V1: processing groups / tasks left out of the run plan (`GET /run-plan/preview` ids). */
   skip_groups?: string[];
+  keywords?: string[];
   skip_tasks?: string[];
   memory_residue?: boolean;
   media_hash_profile?: "evidence" | "full";

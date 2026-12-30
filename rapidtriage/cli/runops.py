@@ -314,6 +314,7 @@ def _apply_recorded_options(args: argparse.Namespace, parser: argparse.ArgumentP
     args.e01_partition_start_sector = options.get("e01_partition_start_sector")
     args.skip_group = list(options.get("skip_groups") or [])
     args.skip_task = list(options.get("skip_tasks") or [])
+    args.keyword = options.get("keywords")
     args.live_fingerprint_listing = (options.get("fingerprint_listing") or {}).get("requested") == "live"
     args.kakaotalk_memory = bool(options.get("memory_residue", True))  # WHY: Legacy receipts omit it; all modes ran it.
     args.resume = False
@@ -781,6 +782,7 @@ def _run_from_arguments(args: argparse.Namespace, parser: argparse.ArgumentParse
                 case_db=getattr(args, "case_db", True),
                 skip_groups=skip_groups,
                 skip_tasks=skip_tasks,
+                keywords=args.keyword,
                 memory_residue=args.kakaotalk_memory,
                 actor="cli",
                 source_image=source_image,

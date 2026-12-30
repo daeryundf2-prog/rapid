@@ -88,6 +88,7 @@ class RunRequest:
     case_db: bool = True
     skip_groups: tuple[str, ...] = ()
     skip_tasks: tuple[str, ...] = ()
+    keywords: tuple[str, ...] | None = None
     approved_root: str | None = None
     approved_inputs: dict[str, FileIdentity] = field(default_factory=dict)
     memory_residue: bool | None = None
@@ -120,6 +121,7 @@ class RunRequest:
             "skip_groups": list(self.skip_groups),
             "skip_tasks": list(self.skip_tasks),
             "memory_residue": self.memory_residue,
+            **({} if self.keywords is None else {"keywords": list(self.keywords)}),
             **({"allow_output_in_evidence": True} if self.allow_output_in_evidence else {}),
         }
 
@@ -160,6 +162,7 @@ class RunRequest:
             media_hash_profile=None if media_profile is None else str(media_profile),
             skip_groups=string_tuple(payload.get("skip_groups", [])),
             skip_tasks=string_tuple(payload.get("skip_tasks", [])),
+            keywords=string_tuple(payload["keywords"]) if payload.get("keywords") is not None else None,
             memory_residue=None if residue is None else bool(residue),
         )
 

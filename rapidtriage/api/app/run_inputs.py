@@ -29,7 +29,9 @@ from ...core.run.output_check import (
     with_deadline,
 )
 from ...core.run.output_claim import used_output_problem as run_output_problem
+from ...core.run.own_keywords import own_keywords
 from ...core.run.plan import PlanTargetError, validate_skip_targets
+from ...core.run.profiles import RunModeError
 from .analyses import (
     ANALYSIS_OUTPUT_ROOTS_ENV,
     ANALYSIS_ROOTS_ENV,
@@ -315,6 +317,10 @@ def run_request_from_body(request: RunCreateRequest, *, root: str | None = None,
         except PlanTargetError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         skip_groups, skip_tasks = tuple(groups), tuple(tasks)
+    try:
+        keywords = own_keywords(request.mode, request.keywords)
+    except RunModeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return RunRequest(
         approved_inputs=approval.identities,
         approved_root=approval.root,
@@ -338,6 +344,7 @@ def run_request_from_body(request: RunCreateRequest, *, root: str | None = None,
         known_good_max_hash_bytes=request.known_good_max_hash_bytes,
         skip_groups=skip_groups,
         skip_tasks=skip_tasks,
+        keywords=keywords,
         memory_residue=request.memory_residue,
         allow_output_in_evidence=request.allow_output_in_evidence,
     )

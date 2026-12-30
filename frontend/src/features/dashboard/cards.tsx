@@ -232,8 +232,8 @@ export function KeywordCard({
   if (rows.length === 0) {
     return (
       <CardEmpty title="키워드가 없습니다">
-        처리 작업 모드에 기본 키워드가 없고 저장한 검색도 없습니다. 검색 노드에서 검색한 뒤 저장하면 여기에
-        건수가 표시됩니다.
+        처리할 때 찾은 키워드가 없고 저장한 검색도 없습니다. 검색 노드에서 검색한 뒤 저장하면 여기에 건수가
+        표시됩니다.
       </CardEmpty>
     );
   }
@@ -270,7 +270,7 @@ export function KeywordCard({
                   {row.label}
                 </button>
               </td>
-              <td className="dash-note">{row.source === "profile" ? "처리 작업 모드" : "저장 검색"}</td>
+              <td className="dash-note">{row.source === "profile" ? "처리 설정" : "저장 검색"}</td>
               <td
                 className="num"
                 title={

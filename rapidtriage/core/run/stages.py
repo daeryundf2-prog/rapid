@@ -233,6 +233,7 @@ def _stage_bindings(
         input_kind=input_root.kind if fat_clock_shift(input_root.root_path) is None else f"{input_root.kind}, FAT without zone",
         artifact_kinds=options.profile.artifacts_kinds,
         max_file_count=options.scan_limit,
+        keywords=options.keywords,
         rule_set=options.rule_set,
         collector_options=options.collector_options,
         known_good={

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { ErrorText } from "./ErrorText";
 import { FolderInput } from "./FolderInput";
+import { RunKeywordsField } from "./RunKeywordsField";
 import { INPUT_KINDS, RUN_MODES, type RunForm, type RunFormErrors } from "./runForm";
 import type { OutputVerdict } from "./useOutputCheck";
 
@@ -36,6 +37,7 @@ export function RunOptionsFields({
           ))}
         </select>
       </div>
+      <RunKeywordsField form={form} onChange={(words) => onChange("keywords", words)} idPrefix={idPrefix} />
 
       <div className="case-field">
         <label htmlFor={id("output-dir")}>출력 폴더 (비우면 자동)</label>

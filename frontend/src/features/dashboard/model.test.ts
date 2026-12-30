@@ -5,7 +5,7 @@ import { keywordRows } from "./model";
 describe("keywordRows", () => {
   it("lists run-profile keywords then saved searches, skipping duplicates and empty searches", () => {
     const rows = keywordRows(
-      ["fraud", "invoice", "fraud", " "],
+      ["fraud", "이면 계약", "fraud", " "],
       [
         { name: "계좌", keywords: ["bank", "account"] },
         { name: "빈 검색", keywords: [] },
@@ -13,7 +13,7 @@ describe("keywordRows", () => {
     );
     expect(rows.map((r) => [r.label, r.query, r.source])).toEqual([
       ["fraud", "fraud", "profile"],
-      ["invoice", "invoice", "profile"],
+      ["이면 계약", '"이면 계약"', "profile"],
       ["계좌", "bank account", "saved"],
     ]);
     expect(rows[2]?.savedSearch?.name).toBe("계좌");

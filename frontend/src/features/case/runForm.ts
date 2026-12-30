@@ -18,6 +18,8 @@ export interface RunForm {
   memoryResidue?: boolean;
   /** Skippable processing groups the examiner unchecked (R4 V1 "처리 그룹"; sent as `skip_groups`). */
   skipGroups: string[];
+  /** WHY: evidence: the words chosen instead of those of a mode, by mode, so that another mode never looks for them. */
+  keywords: Record<string, string[]>;
 }
 
 export const DEFAULT_RUN_FORM: RunForm = {
@@ -35,6 +37,7 @@ export const DEFAULT_RUN_FORM: RunForm = {
   overwrite: false,
   extract: false,
   skipGroups: [],
+  keywords: {},
 };
 
 export const RUN_MODES: Array<{ id: string; label: string }> = [
@@ -90,10 +93,12 @@ export function firstRunFormError(errors: RunFormErrors): string | undefined {
  */
 export function buildRunBody(form: RunForm): RunCreateBody {
   const skipGroups = [...new Set(form.skipGroups)];
+  const keywords = form.keywords[form.mode];
   return {
     ...buildBaseRunBody(form),
     ...(form.memoryResidue !== undefined ? { memory_residue: form.memoryResidue } : {}),
     ...(skipGroups.length ? { skip_groups: skipGroups } : {}),
+    ...(keywords ? { keywords } : {}),
   };
 }
 

@@ -51,6 +51,8 @@ class RunOptions:
     case_db: bool
     skip_groups: Sequence[str]
     skip_tasks: Sequence[str]
+    keywords: tuple[str, ...] | None
+    """The words that the examiner chose; None for those of the mode."""
     e01_partition_start_sector: int | None
     source_image: Mapping[str, object] | None
     evidence_state: EvidenceState

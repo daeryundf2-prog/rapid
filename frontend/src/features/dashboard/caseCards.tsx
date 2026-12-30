@@ -243,7 +243,7 @@ export function snapshotSummary(snapshot: ProcessingSnapshot, timezone: string):
   const parts = [
     mode ? `처리 모드 ${mode}` : "처리 모드 기록 없음",
     `수집 항목 ${formatCount(body.profile?.artifacts_kinds?.length ?? 0)}종`,
-    `기본 키워드 ${formatCount(body.profile?.keywords?.length ?? 0)}개`,
+    `${body.request?.keywords ? "고른" : "기본"} 키워드 ${formatCount(body.profile?.keywords?.length ?? 0)}개`,
   ];
   return `${parts.join(", ")} (${formatTimestamp(snapshot.captured_at, timezone)}에 기록)`;
 }
@@ -282,7 +282,7 @@ export function SnapshotCard({ snapshot, plan }: { snapshot: ProcessingSnapshot;
                   <dd className="mono break-all">{String(body.request.root)}</dd>
                 </>
               ) : null}
-              {keywords.length ? (
+              {keywords.length && !body.request?.keywords ? (
                 <>
                   <dt>기본 키워드</dt>
                   <dd>{[...keywords].sort(koCompare).join(", ")}</dd>

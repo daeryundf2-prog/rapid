@@ -35,6 +35,7 @@ class RunCreateRequest(BaseModel):
     #: Run plan groups/tasks left out before the run starts (``GET /api/run-plan/preview`` ids).
     skip_groups: list[str] = Field(default_factory=list, max_length=64)
     skip_tasks: list[str] = Field(default_factory=list, max_length=256)
+    keywords: list[str] | None = Field(None, max_length=1_000, description="Words to look for in documents instead of those of the mode.")
     memory_residue: bool | None = None
     allow_output_in_evidence: bool = Field(
         False, description="Accept an output folder inside the evidence folder; ignored with read_only."

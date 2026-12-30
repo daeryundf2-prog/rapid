@@ -274,7 +274,7 @@ def build_processing_snapshot(
         profile_block = {
             "mode": profile.mode,
             "description": profile.description,
-            "keywords": list(profile.keywords),
+            "keywords": list(profile.keywords if run_request.keywords is None else run_request.keywords),
             "artifacts_kinds": list(profile.artifacts_kinds),
             "file_scan_categories": list(profile.file_scan_categories),
             "docs_extract_kinds": list(profile.docs_extract_kinds),

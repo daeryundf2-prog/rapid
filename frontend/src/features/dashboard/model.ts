@@ -23,10 +23,11 @@ export function keywordRows(profileKeywords: readonly string[], saved: readonly 
   const rows: KeywordRow[] = [];
   const seen = new Set<string>();
   for (const keyword of profileKeywords) {
-    const query = keyword.trim();
-    if (!query || seen.has(query)) continue;
-    seen.add(query);
-    rows.push({ id: `profile:${query}`, label: query, query, source: "profile" });
+    const word = keyword.trim();
+    if (!word || seen.has(word)) continue;
+    seen.add(word);
+    // WHY: evidence: a word of two parts was looked for as one, so its hits are counted as one too.
+    rows.push({ id: `profile:${word}`, label: word, query: formatSearchQuery([word]), source: "profile" });
   }
   saved.forEach((search, index) => {
     // The same text the search field shows and the request parses: phrases stay one term (D30-5).

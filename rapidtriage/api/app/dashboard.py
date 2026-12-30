@@ -464,6 +464,7 @@ def build_run_briefing(store: RunJobStore, run_id: str, job: RunJob) -> dict[str
 def build_run_dashboard(store: RunJobStore, run_id: str, job: RunJob) -> dict[str, Any]:
     mode = str(getattr(job.request, "mode", "") or "")
     profile = RUN_PROFILES.get(mode)
+    own = job.request.keywords
     return {
         "command": "run-dashboard",
         "run_id": run_id,
@@ -471,7 +472,7 @@ def build_run_dashboard(store: RunJobStore, run_id: str, job: RunJob) -> dict[st
         "profile": {
             "mode": mode,
             "description": profile.description if profile else "",
-            "keywords": list(profile.keywords) if profile else [],
+            "keywords": list(own if own is not None else profile.keywords if profile else ()),
         },
         "evidence_source": build_evidence_source(store, run_id, job),
         "exports": build_export_history(store, run_id, job),

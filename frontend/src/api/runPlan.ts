@@ -129,6 +129,7 @@ export interface PreviewGroup {
 export interface RunPlanPreview {
   mode: string;
   groups: PreviewGroup[];
+  keywords?: string[];
 }
 
 export interface PreviewQuery {
