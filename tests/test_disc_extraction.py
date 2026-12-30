@@ -261,17 +261,48 @@ class SessionTests(DiscCase):
         self.assertEqual(self.files(), {"보고서 최종.hwp": self.KEEP, "빈 파일.txt": b"", "새 문서.txt": MEMO})
         self.assertFalse(any(row["status"].startswith("deleted") for row in self.rows()))
 
-        disc = self.disc(0)
-        disc.extra = {"keep.txt": 1 << 32}
-        disc.session({"keep.txt": self.KEEP})
-        disc.session({"keep.txt": self.KEEP, "last.txt": self.LAST})
-        source = self.base / "large.raw"
-        source.write_bytes(disc.image())
-        with e01_native.open_image_media(source) as (handle, _kind):
-            volume = open_udf_disc(handle, 0, handle.get_media_size())
-            sizes = {path: node.size for path, node in volume._tree()}
-            self.assertEqual(sizes, {"keep.txt": len(self.KEEP) + (1 << 32), "last.txt": len(self.LAST)})
-            self.assertEqual(list(volume.earlier_entries()), [])
+        for size in ((1 << 32) + len(self.KEEP), 1 << 32, 2 << 32):
+            with self.subTest(size=size):
+                disc = BridgeDisc()
+                disc.extra = {"large.bin": size - len(self.KEEP)}
+                disc.session({"large.bin": self.KEEP, "empty.txt": b""})
+                disc.session({"large.bin": self.KEEP, "empty.txt": b"", "last.txt": self.LAST})
+                source = self.base / "large.raw"
+                source.write_bytes(disc.image())
+                with e01_native.open_image_media(source) as (handle, _kind):
+                    volume = open_udf_disc(handle, 0, handle.get_media_size())
+                    sizes = {path: node.size for path, node in volume._tree()}
+                    self.assertEqual(sizes, {"large.bin": size, "empty.txt": 0, "last.txt": len(self.LAST)})
+                    self.assertEqual(list(volume.earlier_entries()), [])
+
+    def test_a_file_that_was_emptied_does_not_get_the_content_of_another(self) -> None:
+        cases = {
+            "one of two names": ({"a.txt": self.OLD, "link.txt": self.OLD}, {"a.txt": b"", "link.txt": self.OLD}),
+            "renamed, and a new empty one": ({"log": self.OLD, "keep.txt": self.KEEP}, {"log": b"", "log.1": self.OLD, "keep.txt": self.KEEP}),
+            "exchanged": ({"a.txt": self.OLD, "b.txt": b"", "keep.txt": self.KEEP}, {"a.txt": b"", "b.txt": self.OLD, "keep.txt": self.KEEP}),
+        }
+        for name, (before, now) in cases.items():
+            for joliet in (True, False):
+                with self.subTest(name, joliet=joliet):
+                    disc = BridgeDisc(joliet=joliet)
+                    disc.session(before)
+                    disc.session(now)
+                    found = self.end_of(disc.image())
+                    live = {path: data for path, data in self.files().items() if "/" not in path}
+                    if joliet:
+                        self.assertEqual(found, "")
+                    self.assertEqual(live, before if found else now)
+
+    def test_a_damaged_first_anchor_does_not_hide_a_session(self) -> None:
+        for name, kind in self.KINDS.items():
+            with self.subTest(name):
+                start = len(self.disc(1, **kind).blocks) + BridgeDisc.GAP
+                disc = self.disc(2, **kind)
+                disc.blocks[start + 256] = bytes(BLOCK)
+                found = self.end_of(disc.image())
+                self.assertEqual("after.txt" in self.files(), not found)
+                if kind.get("iso", True):
+                    self.assertEqual(found, "")
 
     def test_a_time_that_no_disc_can_have_does_not_stop_the_reading(self) -> None:
         for year in (1, 9999):
@@ -309,6 +340,11 @@ class SessionTests(DiscCase):
         disc.session({"backup.iso": inner, "last.txt": self.LAST})
         self.assertEqual(self.end_of(disc.image()), "")
         self.assertEqual({path for path in self.files() if "/" not in path}, {"backup.iso", "last.txt"})
+
+        disc = self.disc(1)
+        disc.session({"keep.txt": self.KEEP, "backup.iso": inner})
+        self.assertEqual(self.end_of(disc.image()), "")
+        self.assertEqual({path for path in self.files() if "/" not in path}, {"backup.iso", "keep.txt"})
 
 
 class IsoTests(DiscCase):

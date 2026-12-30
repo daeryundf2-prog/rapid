@@ -221,7 +221,7 @@ class BridgeDisc:
 
     The UDF partition of a session begins with that session. As with mkisofs, files of earlier sessions are then empty in its UDF folder.
     With ``one_partition`` every session has the partition of the whole disc and lists all its files with their content. Without ``joliet``
-    the ISO 9660 names are numbers. With ``embed`` files of up to 500 bytes lie in their UDF file entry. The UDF folders state ``extra``
+    the ISO 9660 names are short ones. With ``embed`` files of up to 500 bytes lie in their UDF file entry. The UDF folders state ``extra``
     bytes more for a file than there are."""
 
     GAP = 40
@@ -275,8 +275,9 @@ class BridgeDisc:
         writer, own = IsoDisc(""), len(self.blocks)
         records = [writer._record(name, own, BLOCK, 2) for name in (b"\0", b"\x01")]
         for number, (name, data) in enumerate(files.items()):
-            field = f"{name};1".encode("utf-16-be") if self.joliet else f"F{number}.TXT;1".encode()
-            records.append(writer._record(field, self.stored.get(data, 0), len(data), 0))
+            letters, _dot, suffix = "".join(char if char.isascii() and char.isalnum() or char == "." else "_" for char in name.upper()).partition(".")
+            field = f"{name};1".encode("utf-16-be") if self.joliet else f"{letters[:5]}{number:03d}.{suffix[:3]};1".encode()
+            records.append(writer._record(field, self.stored.get(data, 0), len(data) + self.extra.get(name, 0) & 0xFFFF_FFFF, 0))
         self._put(writer._sectors(records))
         size = len(self.blocks) + 1 - start
         for number, (kind, escape) in enumerate(((1, b""), (2, b"%/E" if self.joliet else b"")), start=start + 16):

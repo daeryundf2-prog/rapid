@@ -37,8 +37,8 @@ def open_udf_disc(handle: Any, base: int, size: int) -> DiscVolume:
     return volume
 
 
-def _records_behind(first: UdfVolume, end: int) -> tuple[list[int], list[int], bool]:
-    """What is behind block ``end``: the first anchor of each volume, each mark of ISO 9660 or UDF, and whether one is of ISO 9660."""
+def _records_behind(first: UdfVolume, end: int) -> tuple[dict[int, int], list[int], bool]:
+    """What is behind block ``end``: the first anchor of each volume by the block of its descriptors, each mark of ISO 9660 or UDF, and whether one is of ISO 9660."""
     anchors: dict[int, int] = {}
     marks = []
     described = False
@@ -54,31 +54,39 @@ def _records_behind(first: UdfVolume, end: int) -> tuple[list[int], list[int], b
                 marks.append(number)
             elif data[position + 1 : position + 5] == b"NSR0":
                 marks.append(number)
-    return list(anchors.values()), marks, described
+    return anchors, marks, described
 
 
 def _last_session(
-    handle: Any, base: int, size: int, first: UdfVolume, end: int, anchors: list[int], *, described: bool
+    handle: Any, base: int, size: int, first: UdfVolume, end: int, anchors: dict[int, int], *, described: bool
 ) -> tuple[DiscVolume, int] | None:
     """The volume that shows the last session, with ``older`` set, and the first block of the session; None when it cannot be told."""
     try:
-        volumes = [UdfVolume(handle, base, size, anchor=number) for number in anchors]
         iso = IsoVolume(handle, base, size) if described else None
+        described_sessions = [] if iso is None else _without_stored_ones(iso.sessions())
+        volumes = []
+        for sequence, number in sorted(anchors.items()):
+            # WHY: File format: a session has an anchor 256 blocks behind its start and others at its end; the first can be damaged.
+            before = [session.start for session in described_sessions if end <= session.start <= sequence]
+            volumes.append(UdfVolume(handle, base, size, anchor=number, start=max(before, default=number - 256)))
     except NativeImageError:
         return None
     if not volumes and iso is None:
         return None
-    described_sessions = [] if iso is None else iso.sessions()
     listed = {} if iso is None else iso.files_by_session()
     udf = []
     for number, volume in enumerate(volumes):
         session = volume.sessions()[0]
         volume.fill_from((*reversed(volumes[:number]), first), listed.get(session.start, {}))
         udf.append(volume.sessions()[0])
+    if not all(volume.fill_is_certain for volume in volumes):
+        return None
     later = [session for session in described_sessions if session.start >= end]
     if described and not later:
         return None
-    if not _last_follows(first.sessions() + [session for session in described_sessions if session.start < end], later or udf):
+    content_of = {session.start: session.content for session in udf}
+    whole = [session._replace(content=session.content | content_of.get(session.start, frozenset())) for session in later]
+    if not _last_follows(first.sessions() + [session for session in described_sessions if session.start < end], whole or udf):
         return None
     if udf and (not later or udf[-1].start >= later[-1].start and udf[-1].content >= later[-1].content):
         volumes[-1].older = (*reversed(volumes[:-1]), first, *([] if iso is None else [iso]))
@@ -88,6 +96,17 @@ def _last_session(
         return None
     iso.older = (first,)
     return iso, later[-1].start
+
+
+def _without_stored_ones(sessions: list[Session]) -> list[Session]:
+    """``sessions`` without those of a disc image that lies in a file of another one. It can look like a session of this disc when both
+    begin with the same files."""
+
+    def stored(session: Session) -> bool:
+        content = (place for other in sessions if other.start < session.start for place in other.content)
+        return any(first <= session.start < first + -(-size // _BLOCK) for first, size in content)
+
+    return [session for session in sessions if not stored(session)]
 
 
 def _last_follows(first: list[Session], later: list[Session]) -> bool:
