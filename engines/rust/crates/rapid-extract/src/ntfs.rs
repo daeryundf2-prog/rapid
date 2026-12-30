@@ -171,32 +171,28 @@ impl<M: Media> Ntfs<M> {
         let mft = collection_open(&ntfs, &data)?.for_metadata();
         let valid = mft_valid_length(collection_valid_length(&data, mft.size), mft.size);
         ntfs.mft = mft.with_valid_length(valid);
+        let mut stored = data[0].dataruns_unsigned().unwrap_or_default();
         if let Some(list) = base_attrs.get(0x20).first() {
             if let Parsed::AttrList(segments) = &list.parsed {
-                ntfs.extend_mft(segments)?;
+                stored.extend(ntfs.extend_mft(segments)?);
             }
         }
         let declared = u64_at(&boot, 0x28) as i128 * sector_size;
         ntfs.mft_stated_size = ntfs.mft.size;
-        ntfs.end_mft_with_its_clusters(declared);
+        ntfs.end_mft_with_its_clusters(&stored, declared);
         Ok(ntfs)
     }
 
     /// `NtfsVolumeFacts._stored_mft_bytes`: a damaged record can state any size, and nothing is
     /// stored behind the clusters of the `$MFT`.
-    fn end_mft_with_its_clusters(&mut self, declared: i128) {
+    fn end_mft_with_its_clusters(&mut self, stored: &[Run], declared: i128) {
         let Kind::Runlist { runs, .. } = &self.mft.kind else {
             return;
         };
         let volume = declared.max(self.vol.borrow().size() as i128) / self.cluster_size;
         let (mut start, mut end) = (0, 0);
-        for (lcn, count) in runs {
+        for (lcn, count) in stored {
             let first = lcn.unwrap_or(0);
-            // A damaged length reads as negative here, so where the later runs end is not known.
-            if *count < 0 {
-                end = volume;
-                break;
-            }
             if (0..volume).contains(&first) {
                 end = start + (*count).min(volume - first);
             }
@@ -211,8 +207,10 @@ impl<M: Media> Ntfs<M> {
         }
     }
 
-    /// Appends the `$DATA` runs of the attribute-list extension records to the `$MFT` stream.
-    fn extend_mft(&mut self, segments: &[u64]) -> Res<()> {
+    /// Appends the `$DATA` runs of the attribute-list extension records to the `$MFT` stream and
+    /// returns them with unsigned lengths.
+    fn extend_mft(&mut self, segments: &[u64]) -> Res<Vec<Run>> {
+        let mut stored = Vec::new();
         let mut seen = HashSet::from([0u64]);
         for &segment in segments {
             if !seen.insert(segment) {
@@ -223,6 +221,7 @@ impl<M: Media> Ntfs<M> {
             let mut extra = Vec::new();
             for attr in attrs.get(0x80) {
                 extra.extend(attr.dataruns()?);
+                stored.extend(attr.dataruns_unsigned()?);
             }
             if let Kind::Runlist { runs, .. } = &self.mft.kind {
                 let mut all = runs.clone();
@@ -232,7 +231,7 @@ impl<M: Media> Ntfs<M> {
                     .with_valid_length(self.mft.valid);
             }
         }
-        Ok(())
+        Ok(stored)
     }
 
     pub fn mft_size(&self) -> i128 {

@@ -105,7 +105,7 @@ class CopiedRunImportTests(unittest.TestCase):
         summary["outputs"].update(files=str(other / "files.json"), report=str(other / "report.html"))
         summary_path.write_text(json.dumps(summary), encoding="utf-8")
         client = self.client(self.store)
-        self.addCleanup(SEARCH_HISTORY.flush)  # history is written off the event loop
+        self.addCleanup(SEARCH_HISTORY.flush)
         run_id = client.post("/api/runs/import", json={"output_dir": str(self.original)}).json()["run_id"]
 
         def said() -> list[str]:

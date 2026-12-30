@@ -180,12 +180,12 @@ class AlreadyCheckedTests(unittest.TestCase):
     def test_a_branch_behind_main_counts_by_the_files_that_were_checked(self) -> None:
         data = {**answers(), "commits/head": {"commit": {"tree": {"sha": "the branch alone"}}}}
         self.assertTrue(self.main(data, EVENT)[0])
-        # Another merge came first: the files of the merge are not those that either run had.
+        # WHY: provenance: another merge came first, so the files of the merge are not those that either run had.
         data["commits/merged"]["commit"]["tree"]["sha"] = "with the other merge"
         left_out, printed = self.main(data, EVENT)
         self.assertFalse(left_out)
         self.assertIn("other files than the merge has: run-7", printed)
-        # Only the pull request ran again after it.
+        # WHY: provenance: only the pull request ran again after it.
         data[KEPT]["artifacts"][-1]["name"] = "checked-tree-with the other merge"
         left_out, printed = self.main(data, EVENT)
         self.assertFalse(left_out)
