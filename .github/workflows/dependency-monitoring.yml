@@ -81,7 +81,15 @@ jobs:
           print("commercial_claim_allowed remains false while findings are open.")
           PY
 
+      - name: Fail on a known vulnerability of the full installation
+        # The steps above only record. A pull request meets this gate in its Python tests; here it finds advisories published since.
+        if: github.event_name != 'pull_request'
+        run: |
+          python -m pip install -e ".[web,test,native-e01]"
+          python scripts/audit-dependencies.py
+
       - name: Upload dependency monitoring and SBOM evidence
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: rapidtriage-dependency-monitoring

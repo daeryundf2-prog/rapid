@@ -1,0 +1,24 @@
+name: Before the merge
+
+# Windows with Python 3.12 and its Rust engines, once for a pull request that is ready to be merged.
+# Adding the label windows-check starts it for the commit that is then the last one. A newer commit stops it and shows the job as skipped:
+# take the label off and add it again. Results belong to a commit, so those of an older one are never shown for a newer one.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+
+# Another label has a group of its own, so it neither stops the tests nor waits for them.
+concurrency:
+  group: before-merge-${{ github.event.action == 'labeled' && github.event.label.name != 'windows-check' && github.run_id || github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows tests before the merge
+    if: github.event.action == 'labeled' && github.event.label.name == 'windows-check' && !github.event.pull_request.draft
+    uses: ./.github/workflows/python-tests.yml
+    with:
+      jobs: '[{"os": "windows-latest", "python-version": "3.12"}]'

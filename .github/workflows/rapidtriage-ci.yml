@@ -1,156 +1,79 @@
 name: RapidTriage CI
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('Everything for {0}', inputs.commit) || '' }}
 
-# Actions minutes: macOS bills 10x and one hung macOS job (no timeout) used a whole month of
-# included minutes on 2026-11-30. So: pushes run only for main (PRs run via pull_request, not twice),
-# a merge with exactly the files that passed as a pull request is not checked again (job already-checked),
-# a newer push cancels the older PR run, every job has a timeout, and macOS legs run only on the
-# weekly schedule or a manual dispatch.
+# What runs when (docs/rapidtriage-quality-checks.md, "CI stages"):
+# 1. A commit of a pull request that is no draft: Linux with Python 3.12, the frontend, the contracts, and the Rust engines when they
+#    changed. A newer commit cancels the older run.
+# 2. Before the merge, by the label windows-check: Windows with Python 3.12 (before-merge.yml).
+# 3. For a release, started by hand for one commit: everything, on macOS as well when asked.
+# A merge with exactly the files that passed 1 and 2 runs the frontend checks only; any other push to main runs both.
+# Every job has a timeout: one hung macOS job without it ran for hours on 2026-11-30.
 on:
   push:
     branches:
       - main
   pull_request:
-  schedule:
-    - cron: "17 3 * * 1"
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+    inputs:
+      commit:
+        description: Full SHA of the commit to check. It has to be the head of the branch or tag chosen above.
+        type: string
+        required: true
+      macos:
+        description: Also on macOS
+        type: boolean
+        default: false
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 # The jobs only read the checkout and upload artifacts; the token can do nothing else.
 permissions:
   contents: read
 
 jobs:
-  already-checked:
-    # A merge whose files are exactly those of a pull request that passed every check is not checked twice.
-    # Whatever is different, unknown or could not be read leaves `result` empty, and everything below runs.
-    # The frontend checks and the native wheels run for every merge.
-    # Skipped for pull requests, the schedule and manual runs, which always run everything.
-    name: Checked before the merge
-    if: github.event_name == 'push'
+  plan:
+    # Names the jobs for the event. For a push to main it first compares the files with those that passed as a pull request;
+    # whatever is different, unknown or could not be read runs 1 and 2 again.
+    name: Which checks run
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
       actions: read
     outputs:
-      result: ${{ steps.compare.outputs.result }}
+      python: ${{ steps.plan.outputs.python }}
+      rust: ${{ steps.plan.outputs.rust }}
+      contract: ${{ steps.plan.outputs.contract }}
+      wheels: ${{ steps.plan.outputs.wheels }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          fetch-depth: 2
           persist-credentials: false
 
-      - name: Compare the merge with the checked commit
-        id: compare
+      - name: Choose the checks
+        id: plan
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/already-checked.py
 
   test:
-    name: Python test and release checks
-    needs: already-checked
-    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 100
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
-        python-version:
-          - "3.11"
-          - "3.12"
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-
-      - name: Install package
-        run: |
-          # WHY: pip-audit gates this job; the runner's bundled setuptools (79.x on Python 3.11) carries known advisories.
-          python -m pip install -U pip build setuptools
-          python -m pip install -e ".[web,test,native-e01]"
-          # The tests of E01 damage and stored hashes are skipped without pyewf, so it has to load.
-          python -c "import pyewf; pyewf.handle()"
-
-      - name: Build the Rust engines (Windows, Python 3.12)
-        # The suite below then runs on the default engines a Windows install gets (auto -> Rust),
-        # and the RAPIDTRIAGE_REQUIRE_* variables turn a missing or unusable engine into a failure
-        # (tests/test_native_engines.py, the per-engine differential suites, and
-        # tests/test_native_engines_parity.py: same run rows as the Python engines).
-        if: matrix.os == 'windows-latest' && matrix.python-version == '3.12'
-        run: python scripts/build-native-accel.py --json
-
-      - name: Run tests
-        env:
-          RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
-          RAPIDTRIAGE_REQUIRE_NATIVE_EVTX: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
-          RAPIDTRIAGE_REQUIRE_RUST_REGISTRY: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
-          RAPIDTRIAGE_REQUIRE_RAPID_NTFS: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
-          RAPIDTRIAGE_REQUIRE_RUST_MEMSCAN: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
-          RAPIDTRIAGE_REQUIRE_RUST_TEXTDUP: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
-        # Both kinds of tests: functions written for pytest never ran under `unittest discover`.
-        run: python scripts/run-tests.py
-
-      - name: Show the engines doctor reports
-        run: python -m rapidtriage doctor --no-write-probe
-
-      - name: Compile package
-        run: python -m compileall -q rapidtriage tests scripts
-
-      - name: Static analysis
-        run: |
-          python -m ruff check rapidtriage tests scripts .github/scripts
-          # 텍스트 파일을 encoding 없이 여는 것을 거부한다. 리눅스에서는 UTF-8 이
-          # 기본이라 통과하고 윈도우에서만 cp949 로 읽혀 한글이 조용히 깨진다 —
-          # 포렌식 결과가 틀리는데 예외도 경고도 없다. preview 규칙이라 따로 부른다
-          # (preview 를 통째로 켜면 관련 없는 수백 건이 따라온다).
-          python -m ruff check rapidtriage tests scripts .github/scripts --select PLW1514 --preview
-          # ruff 는 받는 쪽이 Path 임을 알아볼 때만 잡는다. (a / b).read_text() 처럼
-          # 괄호 식 위에서 부르면 놓친다 — 윈도우 CI 를 떨어뜨린 바로 그 모양이라
-          # 받는 쪽을 보지 않는 검사를 함께 둔다.
-          python -m unittest tests.test_text_encoding_is_explicit
-          python -m vulture rapidtriage tests scripts .github/scripts --min-confidence 80
-
-      - name: Audit Python dependencies
-        # Gate: fails the job when an installed dependency has a known
-        # vulnerability, except an advisory scripts/audit-dependencies.py names
-        # with no fixed release yet and a function the shipped code never calls.
-        run: python scripts/audit-dependencies.py
-
-      - name: Check doc path references
-        # Gate: fails on stale repo-path references in maintained markdown
-        # docs. Acknowledged historical docs carrying the
-        # "_Historical document — paths may reference pre-refactor layout._"
-        # banner are suppressed; other historical record docs are
-        # informational only.
-        run: python scripts/check-doc-refs.py
-
-      - name: Build release package
-        run: python scripts/build-release.py --output-dir release-ci --skip-build
-
-      - name: Verify release checksums
-        run: python scripts/build-release.py --output-dir release-ci --verify
-
-      - name: Build validation package
-        run: python -m rapidtriage validation --output-dir release-validation-ci --overwrite --json
-
-      - name: Build benchmark evidence
-        run: python -m rapidtriage benchmark --output-dir release-benchmark-ci --file-count 10 --search-iterations 1 --overwrite --json
-
-      - name: Verify release evidence
-        run: python scripts/verify-release-evidence.py --release-dir release-ci --validation-dir release-validation-ci --benchmark-dir release-benchmark-ci --minimum-smoke-count 0 --output-dir release-evidence-ci
+    name: Python tests
+    needs: plan
+    if: needs.plan.outputs.python != '[]'
+    uses: ./.github/workflows/python-tests.yml
+    with:
+      jobs: ${{ needs.plan.outputs.python }}
 
   frontend:
     # Never left out: its garden checks compare with the commit before, which main and the pull request may not share.
     name: Frontend checks
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -221,8 +144,8 @@ jobs:
 
   contract-drift:
     name: Vendored contract drift check
-    needs: already-checked
-    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
+    needs: plan
+    if: needs.plan.outputs.contract == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -239,421 +162,13 @@ jobs:
         # drift from the sha256 pinned in contracts/PIN.json.
         run: python scripts/check-contract-drift.py
 
-      - name: Name the files that this run checks
-        # A pull request is checked as merged into the main of this moment. The job already-checked compares the tree
-        # of that merge with the one that main gets later, so files that were not checked are never taken for checked.
-        id: files
-        if: github.event_name == 'pull_request'
-        run: |
-          tree="$(git rev-parse 'HEAD^{tree}')"
-          echo "$tree" > checked-tree.txt
-          echo "tree=$tree" >> "$GITHUB_OUTPUT"
-
-      - name: Keep the name with the run
-        if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v4
-        with:
-          name: checked-tree-${{ steps.files.outputs.tree }}
-          path: checked-tree.txt
-          if-no-files-found: error
-          overwrite: true
-
-  rust-worker:
-    name: Rust worker checks
-    needs: already-checked
-    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Check Rust formatting
-        working-directory: engines/rust
-        run: cargo fmt --all -- --check
-
-      - name: Check Rust workspace
-        working-directory: engines/rust
-        run: cargo check --workspace --all-targets --locked
-
-      - name: Test Rust workspace
-        working-directory: engines/rust
-        run: cargo test --workspace --locked
-
-      - name: rapid-ntfs parity (Rust vs Python NTFS parser)
-        env:
-          RAPIDTRIAGE_REQUIRE_RAPID_NTFS: "1"
-        run: |
-          python -m pip install -e .
-          python scripts/build-native-accel.py --crate rapid-ntfs --json
-          python -m unittest tests.test_rapid_ntfs_parity -v
-
-      - name: Build rapid-worker
-        working-directory: engines/rust
-        run: cargo build --bin rapid-worker --locked
-
-      - name: Run worker Case DB smoke
-        run: python scripts/worker-case-db-smoke.py --worker engines/rust/target/debug/rapid-worker
-
-  rust-evtx-engine:
-    # Opt-in Rust EVTX decoder (rapidcore_native, RAPIDTRIAGE_EVTX_ENGINE=rust):
-    # build the PyO3 extension per OS and require zero row differences
-    # against the Python decoder.
-    name: Rust EVTX engine (${{ matrix.os }})
-    needs: already-checked
-    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install package
-        run: python -m pip install -e .
-
-      - name: Clippy (workspace and python feature)
-        working-directory: engines/rust
-        run: |
-          cargo clippy --workspace --all-targets --locked -- -D warnings
-          cargo clippy -p rapidcore --features python --all-targets --locked -- -D warnings
-
-      - name: Test rapidcore
-        working-directory: engines/rust
-        run: cargo test -p rapidcore --locked
-
-      - name: Build rapidcore_native
-        run: python scripts/build-native-accel.py --crate rapidcore --json
-
-      - name: Python/Rust EVTX row differential
-        env:
-          RAPIDTRIAGE_REQUIRE_NATIVE_EVTX: "1"
-        run: python -m unittest -v tests.test_evtx_engine_diff tests.test_evtx_engine_rows_diff tests.test_rapidtriage_native_accel
-
-      - name: Python/Rust streaming row-writer differential
-        env:
-          RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES: "1"
-        run: python -m unittest -v tests.test_artifact_row_kernels
-
-      - name: EVTX engine benchmark smoke
-        run: python scripts/evtx-engine-bench.py --records 20000
-
-  rust-indicators:
-    name: Rust indicator differential (${{ matrix.os }})
-    needs: already-checked
-    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        os:
-          - ubuntu-latest
-          - windows-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Compare Rust and Python indicator rows
-        shell: bash
-        env:
-          RAPIDTRIAGE_RUST_INDICATORS: "1"
-        run: |
-          cargo build --manifest-path engines/rust/Cargo.toml --locked --release -p rapid-indicators
-          python -m unittest tests.test_rust_indicators
-
-  rust-registry:
-    # Opt-in Rust registry hive engine (engines/rust/crates/rapid-registry): crate checks, the
-    # PyO3 extension build, the Python-vs-Rust differential suite (zero differences required),
-    # the existing registry suites re-run on the Rust engine, and a benchmark smoke.
-    name: Rust registry engine (${{ matrix.os }})
-    needs: already-checked
-    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Check crate formatting
-        working-directory: engines/rust
-        run: cargo fmt -p rapid-registry -- --check
-
-      - name: Clippy
-        working-directory: engines/rust
-        run: |
-          cargo clippy -p rapid-registry --all-targets --locked -- -D warnings
-          cargo clippy -p rapid-registry --lib --features python --locked -- -D warnings
-
-      - name: Test crate
-        working-directory: engines/rust
-        run: cargo test -p rapid-registry --locked
-
-      - name: Install package
-        run: |
-          python -m pip install -U pip
-          python -m pip install -e ".[web,test]"
-
-      - name: Build and stage rapid_registry_native
-        run: python scripts/build-native-accel.py --crate rapid-registry --json
-
-      - name: Differential tests (Python vs Rust engine)
-        env:
-          RAPIDTRIAGE_REQUIRE_RUST_REGISTRY: "1"
-        run: python -m unittest -v tests.test_registry_rust_differential
-
-      - name: Registry suites on the Rust engine
-        env:
-          RAPIDTRIAGE_REGISTRY_ENGINE: rust
-        run: python -m unittest tests.test_d12_registry tests.test_parser_quality_registry tests.test_r3_registry_depth tests.test_parser_quality_r2_artifacts tests.test_rapidtriage_explorers_api tests.test_d16_ntfs_usb
-
-      - name: Benchmark smoke
-        run: python scripts/registry-engine-benchmark.py --keys 20000 --repeat 1 --json
-
-  rust-e01-extract:
-    # Opt-in Rust engine for the native E01 -> NTFS extraction (engines/rust/crates/rapid-extract):
-    # crate checks, the PyO3 extension build, Python-vs-Rust parity on synthetic NTFS images
-    # (raw everywhere, a multi-segment E01 where ewfacquire exists), the existing E01 suite on the
-    # Rust engine, and a benchmark smoke.
-    name: Rust E01 extract engine (${{ matrix.os }})
-    needs: already-checked
-    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        os:
-          - ubuntu-latest
-          - windows-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Check crate formatting
-        working-directory: engines/rust
-        run: cargo fmt -p rapid-extract -- --check
-
-      - name: Clippy
-        working-directory: engines/rust
-        run: |
-          cargo clippy -p rapid-extract --all-targets --locked -- -D warnings
-          cargo clippy -p rapid-extract --lib --features python --locked -- -D warnings
-
-      - name: Test crate
-        working-directory: engines/rust
-        run: cargo test -p rapid-extract --locked
-
-      - name: Install package with native E01 decoders
-        run: |
-          python -m pip install -U pip
-          python -m pip install -e ".[web,test,native-e01]"
-
-      - name: Install ewfacquire (E01 parity)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ewf-tools
-
-      - name: Build and stage rapid_extract_native
-        run: python scripts/build-native-accel.py --crate rapid-extract --json
-
-      - name: Parity tests (Python vs Rust engine)
-        env:
-          RAPIDTRIAGE_REQUIRE_RUST_E01_EXTRACT: "1"
-        run: python -m unittest -v tests.test_e01_extract_rust_parity tests.test_ntfs_image_media tests.test_live_fingerprint_listing
-
-      - name: E01 suite on the Rust engine
-        env:
-          RAPIDTRIAGE_E01_EXTRACT_ENGINE: rust
-        run: python -m unittest tests.test_rapidtriage_e01
-
-      - name: Benchmark smoke
-        run: python scripts/e01-extract-benchmark.py --files 2000 --dirs 20 --repeat 1 --json
-
-  rust-memscan:
-    # Rust memory residue scan (engines/rust/crates/rapid-memscan; default `auto`): crate checks and
-    # fuzz tests, the PyO3 extension build, the Python-vs-Rust differential suite (decompressors,
-    # segment readers and scanner on intact, damaged and fuzzed synthetic sources, provider rows,
-    # failure fallback; zero differences and no panic required), the residue suites on the Rust
-    # engine, and a benchmark smoke.
-    name: Rust memory residue scan (${{ matrix.os }})
-    needs: already-checked
-    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Check crate formatting
-        working-directory: engines/rust
-        run: cargo fmt -p rapid-memscan -- --check
-
-      - name: Clippy
-        working-directory: engines/rust
-        run: |
-          cargo clippy -p rapid-memscan --all-targets --locked -- -D warnings
-          cargo clippy -p rapid-memscan --lib --features python --locked -- -D warnings
-
-      - name: Test crate (unit and fuzz tests)
-        working-directory: engines/rust
-        run: cargo test -p rapid-memscan --locked --release
-
-      - name: Install package
-        run: |
-          python -m pip install -U pip
-          python -m pip install -e ".[web,test]"
-
-      - name: Build and stage rapid_memscan_native
-        run: python scripts/build-native-accel.py --crate rapid-memscan --json
-
-      - name: Differential and fuzz tests (Python vs Rust engine)
-        env:
-          RAPIDTRIAGE_REQUIRE_RUST_MEMSCAN: "1"
-          RAPIDTRIAGE_MEMSCAN_FUZZ_CASES: "5000"
-        run: python -m unittest -v tests.test_memscan_rust_parity
-
-      - name: Prefetch XPRESS differential (Python vs Rust engine)
-        env:
-          RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES: "1"
-        run: python -m unittest -v tests.test_prefetch_engine tests.test_r3_prefetch_decoding
-
-      - name: Residue suites on the Rust engine
-        env:
-          RAPIDTRIAGE_MEMSCAN_ENGINE: rust
-        run: python -m unittest tests.test_kakaotalk_residue_memory tests.test_kakaotalk_memory_auto
-
-      - name: Benchmark smoke
-        run: python scripts/memscan-benchmark.py --sizes 16 --threads 1,4 --json
-
-  rust-textdup:
-    # Rust near-duplicate text comparison of the files stage (engines/rust/crates/rapid-textdup;
-    # default `auto`): crate checks, the PyO3 extension build, the differential suite against
-    # difflib and the Python reference (20,000 fuzzed pairs, pairs and budget accounting, whole-stage
-    # rows byte-identical), the files suite on the Rust engine, and a benchmark smoke.
-    name: Rust near-duplicate text (${{ matrix.os }})
-    needs: already-checked
-    if: ${{ !cancelled() && needs.already-checked.outputs.result != 'passed' }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Check crate formatting
-        working-directory: engines/rust
-        run: cargo fmt -p rapid-textdup -- --check
-
-      - name: Clippy
-        working-directory: engines/rust
-        run: |
-          cargo clippy -p rapid-textdup --all-targets --locked -- -D warnings
-          cargo clippy -p rapid-textdup --lib --features python --locked -- -D warnings
-
-      - name: Test crate
-        working-directory: engines/rust
-        run: cargo test -p rapid-textdup --locked --release
-
-      - name: Install package
-        run: |
-          python -m pip install -U pip
-          python -m pip install -e ".[web,test]"
-
-      - name: Build and stage rapid_textdup_native
-        run: python scripts/build-native-accel.py --crate rapid-textdup --json
-
-      - name: Differential and fuzz tests (difflib and Python vs Rust engine)
-        env:
-          RAPIDTRIAGE_REQUIRE_RUST_TEXTDUP: "1"
-        run: python -m unittest -v tests.test_textdup_rust_parity
-
-      - name: Files suite on the Rust engine
-        env:
-          RAPIDTRIAGE_TEXTDUP_ENGINE: rust
-        run: python -m unittest tests.test_rapidtriage_files
-
-      - name: Benchmark smoke
-        run: python scripts/textdup-benchmark.py --shapes 20x2048:5,10x2048:1 --threads 1,4 --json
+  rust:
+    name: Rust engines
+    needs: plan
+    if: needs.plan.outputs.rust != '[]'
+    uses: ./.github/workflows/rust-engines.yml
+    with:
+      systems: ${{ needs.plan.outputs.rust }}
 
   native-wheels:
     # Platform wheels carrying the Rust engines (hatch_build.py). Each wheel is installed into a
@@ -661,8 +176,10 @@ jobs:
     # every one must load and be the default engine (RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES=1). The
     # wheels are uploaded for `scripts/install-native-engines.py --wheel` (start-rapidtriage
     # -NativeWheel / --native-wheel) on machines without a Rust toolchain.
-    # Also on main when the other jobs are left out: the bundle takes its wheel from the run of the released commit.
+    # Only for a release: the bundle takes its wheel from the run for the released commit.
     name: Native wheel (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    needs: plan
+    if: needs.plan.outputs.wheels != '[]'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -672,7 +189,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+        os: ${{ fromJSON(needs.plan.outputs.wheels) }}
         python-version:
           - "3.11"
           - "3.12"
