@@ -241,8 +241,9 @@ class DamagedStartTests(RunCase):
             for name, data, damaged in (
                 ("noise", noise, True), ("zeros", bytes(len(text)), True), ("start lost", bytes(600) + text.encode() * 20, True),
                 ("whole", text.encode(), False), ("UTF-16", text.encode("utf-16"), False), ("empty", b"", False),
+                ("room behind", text.encode() + bytes(3000), False), ("room behind UTF-16", text.encode("utf-16-le") + bytes(3000), False),
             ):
-                if name == "UTF-16" and place.endswith("host.db"):
+                if "UTF-16" in name and place.endswith("host.db"):
                     continue
                 with self.subTest(place, name=name):
                     self.root = self.base / f"text{number}-{name}"

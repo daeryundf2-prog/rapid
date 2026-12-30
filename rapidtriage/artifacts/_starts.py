@@ -89,7 +89,10 @@ def _is_outlook_item(path: Path) -> bool:
 
 
 def _may_be_text(head: bytes) -> bool:
-    """WHY: format: text holds next to no control characters; UTF-16 is told by its zero in every other byte."""
+    """WHY: format: text holds next to no control characters; UTF-16 is told by its zero in every other byte. Zeros behind the text are room
+    that a program reserved, or what a power failure left, and say nothing of the start."""
+    text = head.rstrip(b"\0")
+    head = text + bytes(len(text) % 2) if len(head) - len(text) > 1 else head
     if head.startswith((b"\xff\xfe", b"\xfe\xff")) or max(head[::2].count(0), head[1::2].count(0)) > len(head) // 5 > min(head[::2].count(0), head[1::2].count(0)):
         return True
     return len(head) - len(head.translate(None, _CONTROLS)) <= len(head) // 25
