@@ -8,6 +8,7 @@ import { Card, CardEmpty, CardError, type CardLayoutState, CardLoading } from ".
 import { CARD_KIND, CARD_TITLE, type CardId } from "./cardCatalog";
 import { CaseNotesCard, EvidenceCard, KeywordCard } from "./cards";
 import { CaseEvidenceCard, CaseInfoCard, CaseMemoCard, NoCaseLink, UnanalyzedCard } from "./caseCards";
+import { PcInfoCard } from "./PcInfoCard";
 import type { IntakeOverview } from "./useIntakeOverview";
 
 export function IntakeCards({
@@ -90,6 +91,10 @@ export function IntakeCards({
               <CaseEvidenceCard detail={caseDetail} currentRunId={runId} />
             ),
           )
+        : null}
+
+      {runFinished && !noResults
+        ? card("pc-info", undefined, <PcInfoCard runId={runId} enabled={!collapsed.includes("pc-info")} />)
         : null}
 
       {runFinished

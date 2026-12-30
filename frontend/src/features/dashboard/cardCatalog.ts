@@ -4,6 +4,7 @@ export const CARD_IDS = [
   // WHY: case identity and its evidence first (AXIOM adoption E1), then what the run could not read.
   "case-info",
   "case-evidence",
+  "pc-info",
   "unanalyzed",
   "evidence",
   "case-memo",
@@ -23,6 +24,7 @@ export const CARD_KIND: Partial<Record<CardId, IntakeCard>> = {
 export const CARD_TITLE: Record<CardId, string> = {
   "case-info": "사건 정보",
   "case-evidence": "증거 목록",
+  "pc-info": "PC 정보",
   "case-memo": "케이스 메모",
   unanalyzed: "분석 못 한 데이터",
   notes: "케이스 요약 노트",

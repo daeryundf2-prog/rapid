@@ -40,6 +40,7 @@ from ..routes_ioc import build_ioc_router
 from ..routes_media import build_media_router
 from ..routes_memory import build_memory_router
 from ..routes_meta import build_meta_router
+from ..routes_pc_info import build_pc_info_router
 from ..routes_reports import build_reports_router
 from ..routes_review_tools import build_review_tools_router
 from ..routes_run_plan import build_run_plan_router
@@ -115,6 +116,7 @@ def _include_routers(
     api.include_router(build_derived_router(store))
     api.include_router(build_user_activity_router(store))
     api.include_router(build_installed_programs_router(store))
+    api.include_router(build_pc_info_router(store))
     api.include_router(build_explorers_router(store))
     api.include_router(build_analyses_router(store, owner=analysis_owner))
     api.include_router(build_ioc_router(store))
