@@ -146,14 +146,16 @@ class NtfsVolumeFacts:
         self.volume_name = str(label or "")
 
     def _stored_mft_bytes(self) -> int:
-        """Where the clusters of ``$MFT`` end in it. WHY: format: a damaged record can state any size, and nothing is stored behind them."""
+        """Where the clusters of ``$MFT`` end in it, never behind the size of the volume.
+
+        WHY: format: a damaged record can state any size and any length of a run, and nothing is stored behind the clusters."""
         volume = max(self._volume_bytes, self._reader.seek(0, os.SEEK_END)) // self.cluster_size
         end = start = 0
         for lcn, count in self._runs:
             if (lcn or 0) in range(volume):
                 end = start + min(count, volume - (lcn or 0))
             start += count
-        return end * self.cluster_size
+        return min(end, volume) * self.cluster_size
 
     def _open_mft(self, mft_offset: int) -> None:
         record = apply_fixups(self._read_volume(mft_offset, self.record_size))

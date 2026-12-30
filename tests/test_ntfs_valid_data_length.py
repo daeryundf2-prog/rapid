@@ -172,6 +172,25 @@ class ValidDataLengthTests(unittest.TestCase):
                     self.assertTrue(any("$MFT" in text for text in native_coverage_notes(result["stats"])[0]))
             self.image.write_bytes(whole)
 
+    def test_an_mft_never_ends_behind_its_volume(self) -> None:
+        """A huge length of a run that another one follows, and a huge size: neither says where the table ends."""
+        volume = bytearray(self.image.read_bytes())
+        start = struct.unpack_from("<Q", volume, 0x30)[0] * CLUSTER
+        data = start + volume[start : start + RECORD].index(b"\x80\0\0\0")
+        struct.pack_into("<q", volume, data + 0x30, 1 << 36)
+        runs = data + struct.unpack_from("<H", volume, data + 0x20)[0]
+        _length, *first = volume[runs + 1 : runs + 6]
+        volume[runs : runs + 8] = bytes([0x12, 0xFF, 0x7F, *first, 0])
+        self.image.write_bytes(bytes(volume))
+        module, _problem = load_extract_extension()
+        for engine in ("python", "rust") if module is not None else ("python",):
+            with self.subTest(engine):
+                out = self.temp / engine
+                result = self.extract(engine, 1, out)
+                written = [path.stat().st_size for path in out.rglob("*") if path.is_file()]
+                self.assertLessEqual(max(written), len(volume))
+                self.assertGreater(result["stats"]["mft_records_not_there"], 0)
+
     def test_a_damaged_length_of_an_mft_run_is_read_alike_by_both_engines(self) -> None:
         if load_extract_extension()[0] is None:
             self.skipTest("Rust engine not built")

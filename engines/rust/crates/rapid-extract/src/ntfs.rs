@@ -183,8 +183,8 @@ impl<M: Media> Ntfs<M> {
         Ok(ntfs)
     }
 
-    /// `NtfsVolumeFacts._stored_mft_bytes`: a damaged record can state any size, and nothing is
-    /// stored behind the clusters of the `$MFT`.
+    /// `NtfsVolumeFacts._stored_mft_bytes`: a damaged record can state any size and any length of a
+    /// run, and nothing is stored behind the clusters of the `$MFT` or the end of the volume.
     fn end_mft_with_its_clusters(&mut self, stored: &[Run], declared: i128) {
         let Kind::Runlist { runs, .. } = &self.mft.kind else {
             return;
@@ -198,7 +198,7 @@ impl<M: Media> Ntfs<M> {
             }
             start += count;
         }
-        let end = end * self.cluster_size;
+        let end = end.min(volume) * self.cluster_size;
         if end < self.mft.size {
             let valid = self.mft.valid.min(end);
             self.mft = Stream::runlist(runs.clone(), end, self.cluster_size)
