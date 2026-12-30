@@ -323,6 +323,9 @@
     "/api/runs/{run_id}/source-document-look": {
       "get": "source_document_look_api_runs__run_id__source_document_look_get"
     },
+    "/api/runs/{run_id}/source-document-pane": {
+      "get": "source_document_pane_api_runs__run_id__source_document_pane_get"
+    },
     "/api/runs/{run_id}/source-document-picture": {
       "get": "source_document_picture_api_runs__run_id__source_document_picture_get"
     },

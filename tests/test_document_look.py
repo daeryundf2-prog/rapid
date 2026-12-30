@@ -17,7 +17,7 @@ from PIL import Image
 
 from rapidtriage.api.app import create_app
 from rapidtriage.core.docs.cell_formats import _format_of
-from rapidtriage.core.document_look import document_look
+from rapidtriage.core.document_look import document_look, document_pane
 from rapidtriage.core.document_look.xls import _rk
 from rapidtriage.core.jobs import RunJobStore
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
@@ -253,7 +253,7 @@ def test_an_old_presentation_is_drawn_as_it_was_saved_last(tmp_path: Path) -> No
         listed = _record(0x03F3, struct.pack("<I", 3) + bytes(16)) + said(0, title) + _record(0x03F3, struct.pack("<I", 2) + bytes(16)) + said(0, "다음 장")
         masters = _record(0x0FF0, _record(0x03F3, struct.pack("<I", 9) + bytes(16)) + said(0, "마스터 제목"), 1, holds=True)
         places = []
-        for held in (_record(0x03E8, masters + _record(0x0FF0, listed, holds=True), holds=True), _record(0x03EE, said(4, "다음 상자"), holds=True), _record(0x03EE, said(4, box), holds=True)):
+        for held in (_record(0x03E8, masters + _record(0x0FF0, listed, holds=True), holds=True), _record(0x03EE, said(4, "다음 상자") + _record(0x03F9, bytes(10) + b"\x04\0" + bytes(4)), holds=True), _record(0x03EE, said(4, box), holds=True)):
             places.append(len(data))
             data += held
         directory = len(data)
@@ -266,6 +266,8 @@ def test_an_old_presentation_is_drawn_as_it_was_saved_last(tmp_path: Path) -> No
     path.write_bytes(build_ole({"PowerPoint Document": both, "Current User": struct.pack("<HHIIII", 0, 0x0FF6, 20, 20, 0xE391C05F, last)}))
     look = _look(path)
     assert (look["shape"], look["title"], look["lines"]) == ("slide", "새 제목", ["새 상자"])
+    slides = document_pane(path, sheet=None, rows=1, columns=1)["slides"]
+    assert [(slide["title"], slide["lines"], slide["hidden"]) for slide in slides] == [("새 제목", ["새 상자"], False), ("다음 장", ["다음 상자"], True)]
 
 
 def test_what_was_deleted_in_a_document_is_not_on_its_page(tmp_path: Path) -> None:

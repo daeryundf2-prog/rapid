@@ -35,6 +35,14 @@ class Sheet:
     hidden_rows: int = 0
     hidden_columns: int = 0
     encrypted: bool = False
+    listed: list[tuple[str, bool]] = field(default_factory=list)
+    """The name of every sheet of the file, and whether it is hidden."""
+    at: int = 0
+    """Which of them this one is."""
+    others: int = 0
+    """Charts and macro sheets, which are not drawn."""
+    goes_on: bool = False
+    """Whether the file was not read to its end."""
 
     def note(self) -> str:
         """WHY: evidence: what the document hides is said, since a small picture of it cannot show that."""
@@ -46,6 +54,14 @@ class Sheet:
             f"그린 곳까지 숨긴 칸 {self.hidden_columns}개" if self.hidden_columns else "",
         ]
         return ", ".join(part for part in said if part)
+
+
+def chosen_sheet(listed: list[tuple[str, bool]], wanted: int | None) -> Sheet:
+    """The sheet that is drawn: the one at ``wanted``, or the first that is not hidden."""
+    at = next((at for at, (_name, hidden) in enumerate(listed) if not hidden), None) if wanted is None else wanted if wanted < len(listed) else None
+    if at is None:
+        raise KeyError("no sheet that is shown")
+    return Sheet(listed[at][0], hidden_sheets=sum(hidden for _name, hidden in listed), first_is_hidden=wanted is None and listed[0][1], listed=listed, at=at)
 
 
 class Grid:

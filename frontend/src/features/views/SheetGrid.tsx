@@ -1,7 +1,9 @@
 import type { DocumentLook } from "../../api/documentLook";
 
+type Cells = Pick<DocumentLook, "columns" | "rows">;
+
 /** WHY: evidence: the cells as the program shows them, with the numbers of their rows and columns, so that a hidden one is missed in the row. */
-export function SheetGrid({ look, label }: { look: DocumentLook; label?: string }) {
+export function SheetGrid({ look, label }: { look: Cells; label?: string }) {
   return (
     <span className="sheet-look" aria-hidden={label ? undefined : true}>
       <table aria-label={label}>
@@ -32,7 +34,6 @@ export function SheetGrid({ look, label }: { look: DocumentLook; label?: string 
           ))}
         </tbody>
       </table>
-      {look.sheet ? <span className="sheet-tab">{look.sheet}</span> : null}
     </span>
   );
 }

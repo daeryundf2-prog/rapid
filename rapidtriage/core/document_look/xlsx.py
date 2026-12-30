@@ -19,6 +19,7 @@ from .sheet import (
     MAX_TEXT,
     Grid,
     Sheet,
+    chosen_sheet,
     column_place,
     general,
     in_time,
@@ -145,10 +146,10 @@ class _Strings(_Target):
             self._phonetic = False
 
 
-def xlsx_first_sheet(path: Path, *, rows: int, columns: int) -> Sheet:
+def xlsx_sheet(path: Path, *, rows: int, columns: int, wanted: int | None = None) -> Sheet:
     with collection_index.open_content(path) as stream, zipfile.ZipFile(stream) as archive:
         members = set(archive.namelist())
-        sheet, part = _first(archive, members)
+        sheet, part = _chosen(archive, members, wanted)
         reader = _Rows(sheet, rows=rows, columns=columns)
         deadline = time.monotonic() + MAX_SECONDS
         _feed(archive, part, reader, deadline)
@@ -190,8 +191,8 @@ def _feed(archive: zipfile.ZipFile, part: str, target: _Target, deadline: float)
             return
 
 
-def _first(archive: zipfile.ZipFile, members: set[str]) -> tuple[Sheet, str]:
-    """The first sheet that is not hidden, and its part."""
+def _chosen(archive: zipfile.ZipFile, members: set[str], wanted: int | None) -> tuple[Sheet, str]:
+    """The sheet at ``wanted`` or the first that is not hidden, and its part."""
     targets = {}
     for relation in _index(archive, _RELATIONS).iterfind("{*}Relationship"):
         if relation.get("TargetMode") != "External" and (relation.get("Type") or "").endswith("/worksheet"):
@@ -200,11 +201,12 @@ def _first(archive: zipfile.ZipFile, members: set[str]) -> tuple[Sheet, str]:
     for entry in _index(archive, _WORKBOOK).iterfind("./{*}sheets/{*}sheet"):
         part = targets.get(next((value for key, value in entry.attrib.items() if key.endswith("}id")), ""), "")
         listed.append((entry.get("name") or "", part, entry.get("state") in ("hidden", "veryHidden")))
-    hidden = sum(state for _name, _part, state in listed)
-    for name, part, state in listed:
-        if not state and part in members:
-            return Sheet(name, hidden_sheets=hidden, first_is_hidden=listed[0][2]), part
-    raise KeyError("no sheet that is shown")
+    drawn = [(name, part, state) for name, part, state in listed if part in members]
+    sheet = chosen_sheet([(name, state) for name, _part, state in drawn], wanted)
+    sheet.hidden_sheets = sum(state for _name, _part, state in listed)
+    sheet.first_is_hidden = wanted is None and listed[0][2]
+    sheet.others = len(listed) - len(drawn)
+    return sheet, drawn[sheet.at][1]
 
 
 def _index(archive: zipfile.ZipFile, part: str) -> ET.Element:

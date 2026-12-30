@@ -4,13 +4,17 @@
 
 ### Added
 
+- A document opened in the viewer is drawn above its text: a Word, Hancom, RTF or OpenDocument file as a page with its headings, bold words,
+  alignment and tables, a presentation slide by slide in the order of the show, and a workbook or CSV file sheet by sheet. Hidden sheets and
+  slides can be opened and are marked. The pane says where it ends, what the document hides and what it does not draw. A document opened
+  from a search shows its text with the words first.
 - 케이스 만들기 and the other forms that start a run show the words that a mode looks for in documents, and let the examiner add words and take some out. The
   words of a run are in its record and its report, which names the added and the removed ones. `rapidtriage run --keyword` does the same. A
   run whose words were not changed gives the results it gave before.
 - 썸네일 보기 draws documents as their programs show them: the first sheet of a workbook as cells, the first page of a PDF, the
   first lines of a Word or Hancom document as a page and the first slide of a presentation, in the lists of files and of documents. It names
   hidden sheets, rows and columns, a picture that the program stored in the file, and a file whose content is of another format than its
-  name. Formulas are not calculated, and nothing that a document links to is loaded. A workbook opened in the viewer shows its first sheet too.
+  name. Formulas are not calculated, and nothing that a document links to is loaded.
 - The pictures that Windows keeps in its thumbnail caches are shown as pictures: 사진 has a node for them, and 썸네일 보기 draws the
   entries of the cache. An entry without a picture, or with one that could not be read, says so and is not counted. A picture is
   shown only while its bytes are the ones recorded. A cache that is too large to be read whole is named.

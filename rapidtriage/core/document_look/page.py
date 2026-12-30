@@ -13,6 +13,8 @@ from ..docs.formats import MAX_EXTRACT_TEXT_BYTES, TextExtractionTooLarge
 from ..safe_xml import safe_xml_fromstring
 
 _ENOUGH_LINES = 400
+MAX_STYLE_BYTES = 10_000_000
+"""Of a part that holds the formatting: real ones have some hundred kilobytes, and one read whole takes twenty times its size."""
 _PARAGRAPHS = frozenset({"p", "h"})
 # WHY: evidence: what was deleted or moved away while changes were tracked, the codes of fields, notes and the drawing that only older
 # programs show are not on the page; the text in the viewer has them.
@@ -47,6 +49,27 @@ def open_document_page(path: Path) -> Page:
     slide = root.find("./{*}body/{*}presentation/{*}page")
     if slide is None:
         raise KeyError("no page")
+    return _open_slide(slide)
+
+
+def open_document_slides(path: Path, most: int) -> tuple[list[tuple[Page, bool, bool]], int]:
+    """The first slides of an OpenDocument presentation, each with whether it is hidden and holds a picture, and how many there are."""
+    root = _part(path, "content.xml")
+    hidden = {
+        value
+        for style in root.iterfind("./{*}automatic-styles/{*}style")
+        if any(key.endswith("}visibility") and shown == "hidden" for part in style.iterfind("./{*}drawing-page-properties") for key, shown in part.attrib.items())
+        for key, value in style.attrib.items()
+        if key.endswith("}name")
+    }
+    pages = root.findall("./{*}body/{*}presentation/{*}page")
+    return [
+        (_open_slide(slide), any(key.endswith("}style-name") and value in hidden for key, value in slide.attrib.items()), slide.find("./{*}frame/{*}image") is not None)
+        for slide in pages[:most]
+    ], len(pages)
+
+
+def _open_slide(slide: ET.Element) -> Page:
     titles = [frame for frame in slide.iterfind("./{*}frame") if any(key.endswith("}class") and value == "title" for key, value in frame.attrib.items())]
     title = [line for frame in titles for line in _lines(frame)]
     return Page("\n".join(_lines(slide, without=set(titles))), " ".join(filter(None, title)))
@@ -86,6 +109,10 @@ def _lines(root: ET.Element, *, texts: Collection[str] = (), without: Collection
 
 def _part(path: Path, name: str) -> ET.Element:
     with collection_index.open_content(path) as stream, zipfile.ZipFile(stream) as archive:
-        if archive.getinfo(name).file_size > MAX_EXTRACT_TEXT_BYTES:
-            raise TextExtractionTooLarge(name)
-        return safe_xml_fromstring(archive.read(name))
+        return read_part(archive, name)
+
+
+def read_part(archive: zipfile.ZipFile, name: str, most: int = MAX_EXTRACT_TEXT_BYTES) -> ET.Element:
+    if archive.getinfo(name).file_size > most:
+        raise TextExtractionTooLarge(name)
+    return safe_xml_fromstring(archive.read(name))

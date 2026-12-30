@@ -41,7 +41,7 @@ _RUN_READ = frozenset(_RUN + suffix for suffix in (
     "/case", "/files", "/docs", "/timeline", "/timeline-histogram", "/artifacts",
     "/indicators", "/source-preview", "/source-thumbnail", "/source-text", "/source-archive-entries",
     "/source-recycled-folder", "/source-embedded-picture",
-    "/source-document-look", "/source-document-picture",
+    "/source-document-look", "/source-document-pane", "/source-document-picture",
     "/source-sqlite-table", "/source-sqlite-wal-preview", "/source-metadata",
     "/processing-snapshot", "/problems", "/export-context",
 ))
