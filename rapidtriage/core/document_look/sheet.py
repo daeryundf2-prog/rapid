@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import posixpath
 from dataclasses import dataclass, field
 from decimal import Decimal
+
+MAX_COLUMNS = 16_384
+MAX_TEXT = 4_096
 
 
 @dataclass
@@ -39,7 +43,7 @@ class Grid:
         self._rows = rows
         self._hidden: set[int] = set()
         at = 0
-        while len(sheet.columns) < columns:
+        while len(sheet.columns) < columns and at < MAX_COLUMNS:
             if at in hidden_columns:
                 sheet.hidden_columns += 1
             else:
@@ -66,7 +70,7 @@ class Grid:
 
     def put(self, column: int, text: str) -> None:
         if (place := self._place.get(column)) is not None and self.sheet.rows:
-            self.sheet.rows[-1][1][place] = " ".join(text.split())
+            self.sheet.rows[-1][1][place] = " ".join(text[:MAX_TEXT].split())
 
 
 def column_name(at: int) -> str:
@@ -90,10 +94,17 @@ def column_place(address: str) -> int:
 
 
 def general(value: str) -> str:
-    """WHY: format: a number without a format of its own is shown with about ten digits, not as the binary fraction that is stored."""
+    """WHY: evidence: a whole number can be that of an account or a person, so all its digits are shown; only a fraction,
+    which is stored in binary, is rounded to about ten."""
     if len(value) <= 11:
         return value
     try:
-        return f"{Decimal(value):.10g}"
+        number = Decimal(value)
+        return f"{number:.0f}" if number == number.to_integral_value() and abs(number) < 10**15 else f"{number:.10g}"
     except ArithmeticError:
         return value
+
+
+def part_of(folder: str, target: str) -> str:
+    """The part of an Office file that a relationship of a part in ``folder`` names."""
+    return posixpath.normpath(target.lstrip("/") if target.startswith("/") else posixpath.join(folder, target))

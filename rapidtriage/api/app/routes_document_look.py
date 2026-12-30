@@ -11,7 +11,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 
-from ...core.document_look import MAX_INPUT_BYTES, document_look, stored_picture
+from ...core.document_look import document_look, stored_picture
 from ...core.image_thumbnail import ThumbnailError, jpeg_thumbnail
 from ...core.jobs import RunJobStore
 from .client_watch import watch_client
@@ -81,9 +81,10 @@ def build_document_look_router(store: RunJobStore) -> APIRouter:
         """A JPEG of the picture of its first page that the document has stored."""
         file = source(run_id, path)
         try:
-            kind = str(looks.get(file, 1, 1)["kind"])
+            # WHY: evidence: a picture of a document whose text holds a secret shows it as well; its look has none then.
+            look = looks.get(file, 1, 1)
             with _READING:
-                data = stored_picture(file, kind) if file.stat().st_size <= MAX_INPUT_BYTES else None
+                data = stored_picture(file, str(look["kind"])) if look.get("picture") else None
             if data is None:
                 raise HTTPException(status_code=404, detail="문서에 저장된 미리 보기가 없습니다")
             return Response(content=jpeg_thumbnail(io.BytesIO(data), size), media_type="image/jpeg", headers={"Cache-Control": "private, no-cache"})

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import posixpath
 import time
 import zipfile
 from collections.abc import Mapping
@@ -14,7 +13,7 @@ from ..client_waiting import raise_if_client_gone
 from ..docs.cell_formats import read_cell_formats
 from ..docs.formats import TextExtractionTooLarge
 from ..safe_xml import UnsafeXmlError, safe_xml_fromstring
-from .sheet import Grid, Sheet, column_place, general
+from .sheet import MAX_COLUMNS, MAX_TEXT, Grid, Sheet, column_place, general, part_of
 
 _CHUNK = 65_536
 MAX_READ_BYTES = 64 * 1024 * 1024
@@ -57,6 +56,7 @@ class _Rows(_Target):
         self._cell: dict[str, str] = {}
         self._column = -1
         self._into = ""
+        self._phonetic = False
         self.cells: list[tuple[int, int, dict[str, str]]] = []
         """``(row place, column, what the cell holds)``, resolved once the shared strings are read."""
 
@@ -64,7 +64,7 @@ class _Rows(_Target):
         match tag.rpartition("}")[2]:
             case "col" if attributes.get("hidden") in ("1", "true"):
                 first, last = int(attributes.get("min") or 0), int(attributes.get("max") or 0)
-                self._hidden.update(range(first - 1, min(last, first + 16_384)))
+                self._hidden.update(range(max(first - 1, 0), min(last, MAX_COLUMNS)))
             case "row":
                 self._grid = self._grid or Grid(self.sheet, hidden_columns=self._hidden, **self._size)
                 if self._grid.full:
@@ -82,23 +82,25 @@ class _Rows(_Target):
                 self._cell = {"t": attributes.get("t") or "n", "s": attributes.get("s") or "0"}
             case "v" | "f" as part:
                 self._into = part
-            case "t" if self._cell:
+            case "t" if self._cell and not self._phonetic:
                 self._into = "v"
             case "rPh":
-                self._into = ""
+                self._phonetic = True
 
     def finish(self) -> None:
         """An empty sheet has its columns all the same."""
         self._grid = self._grid or Grid(self.sheet, hidden_columns=self._hidden, **self._size)
 
     def data(self, text: str) -> None:
-        if self._into and len(self._cell.get(self._into, "")) < 4_096:
+        if self._into and len(self._cell.get(self._into, "")) < MAX_TEXT:
             self._cell[self._into] = self._cell.get(self._into, "") + text
 
     def end(self, tag: str) -> None:
         match tag.rpartition("}")[2]:
             case "v" | "f" | "t":
                 self._into = ""
+            case "rPh":
+                self._phonetic = False
             case "c":
                 if not self._skipped and self.sheet.rows and self.sheet.rows[-1][0] == self._number and self._column in self.sheet.columns:
                     self.cells.append((len(self.sheet.rows) - 1, self._column, self._cell))
@@ -125,7 +127,7 @@ class _Strings(_Target):
         self._reading = name == "t" and not self._phonetic and self._at in self._wanted
 
     def data(self, text: str) -> None:
-        if self._reading and len(self.found.get(self._at, "")) < 4_096:
+        if self._reading and len(self.found.get(self._at, "")) < MAX_TEXT:
             self.found[self._at] = self.found.get(self._at, "") + text
 
     def end(self, tag: str) -> None:
@@ -182,9 +184,8 @@ def _first(archive: zipfile.ZipFile, members: set[str]) -> tuple[Sheet, str]:
     """The first sheet that is not hidden, and its part."""
     targets = {}
     for relation in _index(archive, _RELATIONS).iterfind("{*}Relationship"):
-        target = relation.get("Target") or ""
         if relation.get("TargetMode") != "External" and (relation.get("Type") or "").endswith("/worksheet"):
-            targets[relation.get("Id")] = posixpath.normpath(target[1:] if target.startswith("/") else posixpath.join("xl", target))
+            targets[relation.get("Id")] = part_of("xl", relation.get("Target") or "")
     listed = []
     for entry in _index(archive, _WORKBOOK).iterfind("./{*}sheets/{*}sheet"):
         part = targets.get(next((value for key, value in entry.attrib.items() if key.endswith("}id")), ""), "")

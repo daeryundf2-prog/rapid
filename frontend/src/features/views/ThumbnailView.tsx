@@ -108,13 +108,15 @@ export function ThumbnailView() {
   const { publishFocusedRow, requestFocus } = useViewerTarget();
   const [sort, setSort] = useState<ThumbSort>("name-asc");
   const [wanted, setWanted] = useState<TileKind>("모두");
+  // WHY: evidence: only the list of files offers the choice; elsewhere one made there would hide the rows without a word.
+  const kinds = route.collection.id === "files" ? wanted : "모두";
   const allSorted = useMemo(
     () =>
       sortThumbs(
-        wanted === "모두" ? rows : rows.filter((row) => isDocumentRow(row) === (wanted === "문서")),
+        kinds === "모두" ? rows : rows.filter((row) => isDocumentRow(row) === (kinds === "문서")),
         sort,
       ),
-    [rows, sort, wanted],
+    [rows, sort, kinds],
   );
   // 미디어 탐색기: panel mode and the result set the grid is narrowed to (null = every image).
   const [panel, setPanel] = useState<MediaPanelMode | null>(null);
@@ -383,10 +385,17 @@ export function ThumbnailView() {
       row: { collection: "artifacts", kind: "media-image", locator: `/artifacts/${recordIndex}` },
     });
   };
+  const activePicture = activeRow && !isDocumentRow(activeRow) ? activeRow : null;
   const panelButton = (mode: MediaPanelMode, needsImage: boolean) => (
     <DisabledReason
       key={mode}
-      reason={needsImage && (!activeRow || isDocumentRow(activeRow)) ? NO_ACTIVE_IMAGE_REASON : undefined}
+      reason={
+        !needsImage || panel === mode || activePicture
+          ? undefined
+          : activeRow
+            ? "문서에는 쓸 수 없습니다. 사진을 고르면 쓸 수 있습니다."
+            : NO_ACTIVE_IMAGE_REASON
+      }
     >
       <button
         type="button"
@@ -505,7 +514,7 @@ export function ThumbnailView() {
             key={runId}
             runId={runId}
             mode={panel}
-            activePath={activeRow?.sourcePath ?? null}
+            activePath={activePicture?.sourcePath ?? null}
             activeRefId={activeRefId}
             activeName={activeName}
             loadedKeys={loadedKeys}
@@ -530,7 +539,9 @@ export function ThumbnailView() {
               ? "그림을 찾는 중…"
               : capped
                 ? "여기까지는 그림으로 보여 줄 항목이 없습니다. 더 불러오기를 누르면 이어서 찾습니다."
-                : "그림으로 보여 줄 항목이 없습니다. 아이콘과 읽지 못한 항목은 위의 단추로 봅니다."}
+                : unreadable
+                  ? "그림으로 보여 줄 항목이 없습니다. 아이콘과 읽지 못한 항목은 위의 단추로 봅니다."
+                  : "그림으로 보여 줄 항목이 없습니다."}
         </p>
       ) : null}
       <div

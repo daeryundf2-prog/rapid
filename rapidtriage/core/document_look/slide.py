@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import posixpath
 import struct
 import zipfile
 from collections.abc import Iterator
@@ -15,6 +14,7 @@ from ..doc_text.ole import OleError, open_ole
 from ..docs.formats import TextExtractionTooLarge
 from ..docs.office_text import _office_runs, _part_order
 from ..safe_xml import safe_xml_fromstring
+from .sheet import part_of
 
 MAX_PART_BYTES = 10_000_000
 _TITLES = frozenset({"title", "ctrTitle"})
@@ -34,19 +34,24 @@ def first_slide(path: Path) -> Slide:
         if not slides:
             raise KeyError("no slide")
         root = safe_xml_fromstring(_part(archive, slides[0]))
+    # WHY: format: a shape of a later version stands beside the one that older programs draw instead of it.
+    instead = set(root.iterfind(".//{*}Fallback//*"))
     title, lines = [], []
     for shape in root.iterfind(".//{*}sp"):
+        if shape in instead:
+            continue
         place = shape.find("./{*}nvSpPr/{*}nvPr/{*}ph")
         into = title if place is not None and place.get("type") in _TITLES else lines
         into += ["".join(run.text for run in _office_runs(paragraph)) for paragraph in shape.iterfind("./{*}txBody/{*}p")]
-    lines += ["".join(run.text for run in _office_runs(paragraph)) for paragraph in root.iterfind(".//{*}tbl//{*}p")]
+    lines += ["".join(run.text for run in _office_runs(paragraph)) for paragraph in root.iterfind(".//{*}tbl//{*}p") if paragraph not in instead]
     note = "첫 장이 발표 때 숨긴 장임" if root.get("show") in ("0", "false") else ""
     return Slide(" ".join(filter(None, title)), "\n".join(lines), note)
 
 
-_SLIDE, _SLIDE_LIST, _SLIDE_PERSIST, _TEXT_HEADER, _TEXT_CHARS, _TEXT_BYTES = 0x03EE, 0x0FF0, 0x03F3, 0x0F9F, 0x0FA0, 0x0FA8
+_SLIDE_LIST, _SLIDE_PERSIST, _TEXT_HEADER, _TEXT_CHARS, _TEXT_BYTES = 0x0FF0, 0x03F3, 0x0F9F, 0x0FA0, 0x0FA8
+_USER_EDIT, _DIRECTORY = 0x0FF5, 0x1772
 _TITLE_HEADERS = frozenset({0, 6})
-_MAX_DEPTH = 12
+_MAX_DEPTH, _MAX_EDITS = 12, 1_000
 
 
 def first_ppt_slide(path: Path) -> Slide:
@@ -54,37 +59,76 @@ def first_ppt_slide(path: Path) -> Slide:
     if not ole.exists("PowerPoint Document"):
         raise OleError("no PowerPoint Document stream")
     data = ole.read("PowerPoint Document")
-    if ole.exists("EncryptedSummary") or ppt_is_encrypted(data, ole.read("Current User") if ole.exists("Current User") else b""):
+    user = ole.read("Current User") if ole.exists("Current User") else b""
+    if ole.exists("EncryptedSummary") or ppt_is_encrypted(data, user):
         return Slide("", "", encrypted=True)
+    objects, document = _latest_objects(data, struct.unpack_from("<I", user, 16)[0])
     title: list[str] = []
     lines: list[str] = []
-    header = slides = listed = 0
-    for kind, instance, inside, start, end in _ppt_records(data):
-        if kind == _SLIDE:
-            slides += 1
-        elif kind == _SLIDE_PERSIST and (_SLIDE_LIST, 0) in inside:
-            listed += 1
-        # WHY: format: the outline has the text of the placeholders, in the first list of slides, and a slide has that of its other boxes;
-        # the text of masters and notes is not on the slide.
-        wanted = listed == 1 if (_SLIDE_LIST, 0) in inside else slides == 1 and any(place[0] == _SLIDE for place in inside)
-        if kind == _TEXT_HEADER and end - start >= 4:
-            header = struct.unpack_from("<I", data, start)[0]
-        elif wanted and kind in (_TEXT_CHARS, _TEXT_BYTES):
-            text = data[start:end].decode("utf-16le" if kind == _TEXT_CHARS else "latin-1", errors="replace")
-            (title if header in _TITLE_HEADERS else lines).append(text)
+    first: int | None = None
+    header = 0
+    for kind, inside, start, end in _ppt_records(data, objects[document]):
+        if (_SLIDE_LIST, 0) not in inside:
+            continue
+        if kind == _SLIDE_PERSIST:
+            if first is not None:
+                break
+            first = struct.unpack_from("<I", data, start)[0]
+        header = _take(data, kind, start, end, header, title, lines)
+    if first is None:
+        return Slide("", "", "장이 없음")
+    # WHY: format: the document lists the text of the placeholders of a slide, and the slide holds that of its other boxes.
+    for kind, _inside, start, end in _ppt_records(data, objects[first]):
+        header = _take(data, kind, start, end, header, title, lines)
     return Slide(" ".join(title), "\r".join(lines))
 
 
-def _ppt_records(data: bytes) -> Iterator[tuple[int, int, tuple[tuple[int, int], ...], int, int]]:
-    """``(type, instance, the containers around it, start, end)`` of every record."""
+def _take(data: bytes, kind: int, start: int, end: int, header: int, title: list[str], lines: list[str]) -> int:
+    if kind == _TEXT_HEADER:
+        return struct.unpack_from("<I", data, start)[0]
+    if kind in (_TEXT_CHARS, _TEXT_BYTES):
+        (title if header in _TITLE_HEADERS else lines).append(data[start:end].decode("utf-16le" if kind == _TEXT_CHARS else "latin-1", errors="replace"))
+    return header
+
+
+def _latest_objects(data: bytes, edit: int) -> tuple[dict[int, int], int]:
+    """[MS-PPT] 2.3.3 to 2.3.5: the place of each object as the last save left it, and the number of the document.
+
+    WHY: format: a fast save appends the changed slides, so the old ones are still in the file."""
+    objects: dict[int, int] = {}
+    document: int | None = None
+    for _round in range(_MAX_EDITS):
+        _head, kind, _length, _slide, _version, before, directory, holder = struct.unpack_from("<HHIIIIII", data, edit)
+        if kind != _USER_EDIT:
+            raise OleError("no user edit")
+        document = holder if document is None else document
+        _head, kind, length = struct.unpack_from("<HHI", data, directory)
+        if kind != _DIRECTORY:
+            raise OleError("no persist directory")
+        place, end = directory + 8, min(directory + 8 + length, len(data))
+        while place < end:
+            entry = struct.unpack_from("<I", data, place)[0]
+            first, count = entry & 0xFFFFF, entry >> 20
+            for at, offset in enumerate(struct.unpack_from(f"<{count}I", data, place + 4)):
+                objects.setdefault(first + at, offset)
+            place += 4 + 4 * count
+        if not before or before >= edit:
+            break
+        edit = before
+    assert document is not None
+    return objects, document
+
+
+def _ppt_records(data: bytes, offset: int) -> Iterator[tuple[int, tuple[tuple[int, int], ...], int, int]]:
+    """``(type, the containers around it as type and instance, start, end)`` of every record of the object at ``offset``."""
     around: list[tuple[int, int, int]] = []
-    offset = 0
-    while offset + 8 <= len(data):
+    last = min(offset + 8 + struct.unpack_from("<I", data, offset + 4)[0], len(data))
+    while offset + 8 <= last:
         while around and offset >= around[-1][2]:
             around.pop()
         head, kind, length = struct.unpack_from("<HHI", data, offset)
-        start, end = offset + 8, min(offset + 8 + length, len(data))
-        yield kind, head >> 4, tuple((outer, instance) for outer, instance, _end in around), start, end
+        start, end = offset + 8, min(offset + 8 + length, last)
+        yield kind, tuple((outer, instance) for outer, instance, _end in around), start, end
         if head & 0x0F == 0x0F and len(around) < _MAX_DEPTH:
             around.append((kind, head >> 4, end))
             offset = start
@@ -97,7 +141,7 @@ def _order(archive: zipfile.ZipFile, members: set[str]) -> list[str]:
     if not {index, relations} <= members:
         return []
     targets = {
-        relation.get("Id"): posixpath.normpath(posixpath.join("ppt", relation.get("Target") or "").replace("ppt//", ""))
+        relation.get("Id"): part_of("ppt", relation.get("Target") or "")
         for relation in safe_xml_fromstring(_part(archive, relations)).iterfind("{*}Relationship")
         if relation.get("TargetMode") != "External"
     }

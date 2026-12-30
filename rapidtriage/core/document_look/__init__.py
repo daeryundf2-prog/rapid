@@ -8,23 +8,30 @@ import csv
 import io
 import re
 import zipfile
+from collections import Counter
+from itertools import islice
 from pathlib import Path
 
 from .. import collection_index
 from ..doc_text import OLE_SIGNATURE, decode_text_bytes
 from ..doc_text.inflate import ZIP_MEMBER_ERRORS
-from ..doc_text.ole import OleError
+from ..doc_text.ole import OleError, open_ole
 from ..docs.content_kind import content_kind
-from ..docs.extraction import extract_document_text
+from ..docs.extraction import (
+    NATIVE_BINARY_EXTRACTORS,
+    _extract_document_text,
+    extract_redacted_text,
+)
 from ..docs.formats import HANCOM_OOXML_KINDS, SAME_FORMAT_KINDS, TextExtractionTooLarge
 from ..docs.redaction import redact_document_text
+from .page import docx_lines
 from .sheet import Sheet, column_name
 from .slide import first_ppt_slide, first_slide
 from .stored_picture import stored_picture
 from .xls import xls_first_sheet
 from .xlsx import xlsx_first_sheet
 
-__all__ = ["DOCUMENT_LOOK_EXTENSIONS", "MAX_INPUT_BYTES", "Sheet", "document_look", "stored_picture"]
+__all__ = ["DOCUMENT_LOOK_EXTENSIONS", "Sheet", "document_look", "stored_picture"]
 
 MAX_INPUT_BYTES = 30_000_000
 PAGE_LINES, PAGE_CHARS, LINE_CHARS = 48, 2_400, 160
@@ -58,13 +65,24 @@ def document_look(path: Path, *, rows: int, columns: int) -> dict[str, object]:
     kind = _known(content_kind(path, named))
     look: dict[str, object] = {"kind": kind, "kind_name": _NAMES.get(kind, kind.upper()), "mismatch": kind != said, "named": named, "shape": "none", "reason": ""}
     try:
-        look.update(_drawn(path, kind, rows, columns))
+        look.update(_drawn(path, named, kind, rows, columns))
     except (TextExtractionTooLarge, MemoryError):
         look["reason"] = TOO_LARGE
-    except (*ZIP_MEMBER_ERRORS, OleError, zipfile.LargeZipFile, SyntaxError, RecursionError):
-        # WHY: evidence: an Office file that is an OLE container is one with a password.
-        look["reason"] = ENCRYPTED if kind in ("docx", "pptx", "xlsx") and collection_index.read_head(path, 8) == OLE_SIGNATURE else UNREADABLE
+    except (*ZIP_MEMBER_ERRORS, OleError, zipfile.LargeZipFile, LookupError, csv.Error, SyntaxError, RecursionError):
+        look["reason"] = ENCRYPTED if _has_password(path) else UNREADABLE
     return look
+
+
+def _is_ole(path: Path) -> bool:
+    return collection_index.read_head(path, 8) == OLE_SIGNATURE
+
+
+def _has_password(path: Path) -> bool:
+    """WHY: format: [MS-OFFCRYPTO] an Office file with a password is an OLE container around the encrypted one, whatever its name."""
+    try:
+        return _is_ole(path) and open_ole(path).exists("EncryptedPackage")
+    except (*ZIP_MEMBER_ERRORS, OleError):
+        return False
 
 
 def _known(kind: str) -> str:
@@ -72,12 +90,13 @@ def _known(kind: str) -> str:
     return HANCOM_OOXML_KINDS.get(kind, kind)
 
 
-def _drawn(path: Path, kind: str, rows: int, columns: int) -> dict[str, object]:
+def _drawn(path: Path, named: str, kind: str, rows: int, columns: int) -> dict[str, object]:
     if kind == "pdf":
         return {"shape": "pdf"}
     if kind not in _DRAWN:
         return {"reason": "이 형식은 그리지 못함"}
-    if kind == "xlsx":
+    old_hancom = named in HANCOM_OOXML_KINDS and _is_ole(path) and not _has_password(path)
+    if kind == "xlsx" and not old_hancom:
         return _sheet(path, xlsx_first_sheet(path, rows=rows, columns=columns))
     if path.stat().st_size > MAX_INPUT_BYTES and kind not in ("csv", "tsv"):
         return {"reason": TOO_LARGE}
@@ -87,19 +106,31 @@ def _drawn(path: Path, kind: str, rows: int, columns: int) -> dict[str, object]:
         return _sheet(path, _csv_sheet(path, kind, rows, columns))
     picture = stored_picture(path, kind) is not None
     shape = "slide" if kind in _SLIDE_KINDS else "page"
-    if kind in ("ppt", "pptx"):
+    if kind in ("ppt", "pptx") and not old_hancom:
         slide = first_slide(path) if kind == "pptx" else first_ppt_slide(path)
         text, title, reason, note = slide.text, slide.title, ENCRYPTED if slide.encrypted else "", slide.note
+        withheld = _holds_secret(path, f"{title}\n{text}")
+    elif old_hancom or kind in NATIVE_BINARY_EXTRACTORS:
+        found = _extract_document_text(path, named if old_hancom else kind, max_input_bytes=MAX_INPUT_BYTES)
+        text, title, withheld = found.text, "", _holds_secret(path, found.text)
+        reason = ENCRYPTED if found.encrypted else EMPTY if found.status in ("ok", "no-text") else UNREADABLE
+        note = "암호가 걸려 있어 따로 저장된 앞부분만 보임" if found.encrypted else found.reason
     else:
-        found = extract_document_text(path, kind, max_input_bytes=MAX_INPUT_BYTES)
-        text, title, note = found.text, "", ""
-        reason = ENCRYPTED if found.encrypted else "" if text.strip() else found.reason or EMPTY
-    if redact_document_text(path, f"{title}\n{text}") != f"{title}\n{text}":
+        text, withheld = extract_redacted_text(path, kind, max_input_bytes=MAX_INPUT_BYTES)
+        title = reason = note = ""
+        if kind == "docx" and not withheld:
+            text = docx_lines(path)
+    if withheld:
+        # WHY: evidence: the picture that the file has of itself would show the secret too.
         return {"reason": WITHHELD}
     lines = _lines(text)
     if not lines and not title and not picture:
         return {"reason": reason or EMPTY}
     return {"shape": shape, "title": title[:LINE_CHARS], "lines": lines, "picture": picture, "note": note}
+
+
+def _holds_secret(path: Path, text: str) -> bool:
+    return redact_document_text(path, text) != text
 
 
 def _lines(text: str) -> list[str]:
@@ -119,7 +150,7 @@ def _sheet(path: Path, sheet: Sheet) -> dict[str, object]:
     if sheet.encrypted:
         return {"reason": ENCRYPTED}
     shown = "\n".join("\t".join(cells) for _number, cells in sheet.rows)
-    if redact_document_text(path, shown) != shown:
+    if _holds_secret(path, shown):
         return {"reason": WITHHELD}
     return {
         "shape": "sheet",
@@ -130,17 +161,21 @@ def _sheet(path: Path, sheet: Sheet) -> dict[str, object]:
     }
 
 
+def _columns_in(text: str, divider: str) -> int:
+    """How many of the first rows have the same number of columns, more than one, when ``divider`` parts them."""
+    sample = csv.reader(io.StringIO(text[:8_192], newline=None), delimiter=divider)
+    widths = Counter(len(cells) for cells in islice(sample, 20) if len(cells) > 1)
+    return max(widths.values(), default=0)
+
+
 def _csv_sheet(path: Path, kind: str, rows: int, columns: int) -> Sheet:
     with collection_index.open_content(path) as stream:
         head = stream.read(262_144)
         cut = bool(stream.read(1))
     text = decode_text_bytes(head[: head.rfind(b"\n") + 1] if cut and b"\n" in head else head)
-    try:
-        dialect: type[csv.Dialect] | csv.Dialect = csv.excel_tab if kind == "tsv" else csv.Sniffer().sniff(text[:8_192], ",;\t|")
-    except csv.Error:
-        dialect = csv.excel
+    divider = "\t" if kind == "tsv" else max(",;\t|", key=lambda mark: _columns_in(text, mark))
     found = []
-    for number, cells in enumerate(csv.reader(io.StringIO(text), dialect), start=1):
+    for number, cells in enumerate(csv.reader(io.StringIO(text, newline=None), delimiter=divider), start=1):
         if number > rows:
             break
         found.append((number, [*cells[:columns], *[""] * (columns - len(cells))]))

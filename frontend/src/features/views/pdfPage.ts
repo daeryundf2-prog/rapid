@@ -3,7 +3,7 @@
  * when it takes too long, only drawn on a canvas (no links, forms, scripts or attachments), and nothing is loaded from outside.
  */
 
-import type { PDFWorker } from "pdfjs-dist";
+import type { PDFWorker, RenderTask } from "pdfjs-dist";
 import { createLimiter } from "./thumbnails";
 
 const ASSETS = `${import.meta.env.BASE_URL}pdfjs/`;
@@ -16,18 +16,26 @@ const UNKNOWN_PROBLEM = "그리지 못한 PDF";
 interface Engine {
   pdfjs: typeof import("pdfjs-dist");
   port: Worker;
+  broken: Promise<never>;
   worker: PDFWorker;
 }
 
 let engine: Promise<Engine> | null = null;
 /** WHY: evidence: one PDF at a time, so that ending the worker over a bad one costs no other. */
 const oneAtATime = createLimiter(1);
+/** WHY: evidence: one that is slow to be read from the evidence holds up the next one, not all of them. */
+const arriving = createLimiter(2);
 const pages = new Map<string, Blob>();
 
 async function start(): Promise<Engine> {
-  const pdfjs = await import("pdfjs-dist");
+  // WHY: format: this build also runs in the browsers of the last years; the other one needs one of 2026.
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const port = new Worker(`${ASSETS}worker/pdf.worker.min.mjs?v=${pdfjs.version}`, { type: "module" });
-  return { pdfjs, port, worker: pdfjs.PDFWorker.create({ port }) };
+  const broken = new Promise<never>((_resolve, reject) => {
+    port.addEventListener("error", () => reject(new Error("PDF 읽기를 시작하지 못함")), { once: true });
+  });
+  broken.catch(() => undefined);
+  return { pdfjs, port, broken, worker: pdfjs.PDFWorker.create({ port }) };
 }
 
 function stop(): void {
@@ -35,6 +43,10 @@ function stop(): void {
     ({ port, worker }) => {
       worker.destroy();
       port.terminate();
+      // WHY: format: pdf.js names the fonts of a file g_d<file>_f<font>, and forgets them only when its worker answers.
+      for (const font of [...(document.fonts ?? [])]) {
+        if (/^"?g_d\d+_/.test(font.family)) document.fonts.delete(font);
+      }
     },
     () => undefined,
   );
@@ -74,6 +86,7 @@ async function draw(
   data: Uint8Array,
   size: number,
   whole: boolean,
+  over: AbortSignal,
 ): Promise<Blob> {
   const task = pdfjs.getDocument({
     data,
@@ -92,6 +105,12 @@ async function draw(
     disableWorkerRendering: true,
     verbosity: 0,
   });
+  let rendering: RenderTask | undefined;
+  const giveUp = () => {
+    rendering?.cancel();
+    void task.destroy();
+  };
+  over.addEventListener("abort", giveUp, { once: true });
   try {
     const page = await (await task.promise).getPage(1);
     const paper = page.getViewport({ scale: 1 });
@@ -101,42 +120,80 @@ async function draw(
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(viewport.width));
     canvas.height = Math.max(1, Math.round(viewport.height));
-    await page.render({
+    over.throwIfAborted();
+    rendering = page.render({
       canvas,
       viewport,
       background: "#fff",
       annotationMode: pdfjs.AnnotationMode.DISABLE,
-    }).promise;
-    sayWhatIsMissing(canvas, whole);
+    });
+    await rendering.promise;
+    // WHY: format: pdf.js keeps null for an image that it could not decode, and draws the page without it.
+    const read = [...page.objs, ...page.commonObjs].every(([, value]) => value !== null);
+    sayWhatIsMissing(canvas, whole && read);
     return await new Promise((resolve, reject) =>
       canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error(UNKNOWN_PROBLEM))), "image/png"),
     );
   } finally {
+    over.removeEventListener("abort", giveUp);
     await task.destroy();
   }
 }
 
-async function drawWhatCanBe(ready: Engine, data: Uint8Array, size: number): Promise<Blob> {
+async function drawWhatCanBe(
+  ready: Engine,
+  data: Uint8Array,
+  size: number,
+  over: AbortSignal,
+): Promise<Blob> {
   try {
-    return await draw(ready, data.slice(), size, true);
+    return await draw(ready, data.slice(), size, true, over);
   } catch (error) {
-    if (pdfProblem(error) !== UNKNOWN_PROBLEM) throw error;
-    return draw(ready, data, size, false);
+    if (over.aborted || pdfProblem(error) !== UNKNOWN_PROBLEM) throw error;
+    return draw(ready, data, size, false, over);
   }
 }
 
 /** WHY: evidence: a browser does not draw in a tab that is not shown, so only the time on screen counts. */
-function tooLong(signal: AbortSignal): { over: Promise<never>; end: () => void } {
-  let timer = 0;
+function limitOf(signal: AbortSignal): { over: AbortSignal; end: () => void } {
+  const limit = new AbortController();
+  const left = () => limit.abort(signal.reason);
+  signal.addEventListener("abort", left, { once: true });
+  if (signal.aborted) left();
+  let time = MAX_MILLISECONDS;
+  const timer = window.setInterval(() => {
+    if (!document.hidden) time -= TICK;
+    if (time <= 0) limit.abort(new Error("그리는 데 너무 오래 걸리는 PDF"));
+  }, TICK);
+  return {
+    over: limit.signal,
+    end: () => {
+      window.clearInterval(timer);
+      signal.removeEventListener("abort", left);
+    },
+  };
+}
+
+async function picture(data: Uint8Array, size: number, signal: AbortSignal): Promise<Blob> {
+  const limit = limitOf(signal);
   const over = new Promise<never>((_resolve, reject) => {
-    let left = MAX_MILLISECONDS;
-    timer = window.setInterval(() => {
-      if (!document.hidden) left -= TICK;
-      if (signal.aborted) reject(signal.reason);
-      else if (left <= 0) reject(new Error("그리는 데 너무 오래 걸리는 PDF"));
-    }, TICK);
+    const give = () => reject(limit.over.reason);
+    if (limit.over.aborted) give();
+    limit.over.addEventListener("abort", give, { once: true });
   });
-  return { over, end: () => window.clearInterval(timer) };
+  engine ??= start();
+  try {
+    const drawn = engine.then((ready) =>
+      Promise.race([ready.broken, drawWhatCanBe(ready, data, size, limit.over)]),
+    );
+    return await Promise.race([drawn, over]);
+  } catch (error) {
+    stop();
+    if (signal.aborted) throw error;
+    throw new Error(pdfProblem(error));
+  } finally {
+    limit.end();
+  }
 }
 
 export function pdfPage(
@@ -147,27 +204,14 @@ export function pdfPage(
 ): Promise<Blob> {
   const known = pages.get(key);
   if (known) return Promise.resolve(known);
-  return oneAtATime(signal, async () => {
+  return arriving(signal, async () => {
     const data = new Uint8Array(await (await load(signal)).arrayBuffer());
-    const limit = tooLong(signal);
-    engine ??= start();
-    try {
-      const picture = await Promise.race([
-        engine.then((ready) => drawWhatCanBe(ready, data, size)),
-        limit.over,
-      ]);
-      pages.set(key, picture);
-      for (const oldest of pages.keys()) {
-        if (pages.size <= KEPT) break;
-        pages.delete(oldest);
-      }
-      return picture;
-    } catch (error) {
-      stop();
-      if (signal.aborted) throw error;
-      throw new Error(pdfProblem(error));
-    } finally {
-      limit.end();
+    const drawn = await oneAtATime(signal, () => picture(data, size, signal));
+    pages.set(key, drawn);
+    for (const oldest of pages.keys()) {
+      if (pages.size <= KEPT) break;
+      pages.delete(oldest);
     }
+    return drawn;
   });
 }

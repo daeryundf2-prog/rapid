@@ -58,7 +58,7 @@ test("documents are drawn under the console's own policy: a PDF by its worker, a
   await openRoute(page, `#/case/${runId}/explore/files?view=thumbnails`);
   const tile = (name: string) => page.getByRole("gridcell", { name: new RegExp(`^${name}`) });
   await expect(tile("broken.pdf")).toContainText("깨진 PDF", { timeout: 30_000 });
-  await expect(tile("names.csv").getByRole("cell", { name: "고객1" })).toBeVisible();
+  await expect(tile("names.csv").getByText("고객1", { exact: true })).toBeVisible();
 
   const drawn = tile("contract.pdf").locator("img");
   await expect(drawn).toBeVisible({ timeout: 30_000 });

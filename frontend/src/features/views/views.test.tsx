@@ -398,6 +398,48 @@ describe("ThumbnailView", () => {
     "/source-thumbnail": () => new Response("thumb", { status: 200 }),
   };
 
+  it("the choice of documents counts in the list of files only, and a panel of pictures can be closed from one", async () => {
+    const shown = [
+      { path: "C:/case/a.jpg", name: "a.jpg", extension: "jpg", kind: "image" },
+      { path: "C:/case/b.csv", name: "b.csv", extension: "csv", kind: "csv" },
+    ];
+    const asked = installFetch({
+      "/files": () => jsonResponse({ candidates: shown, total: 2 }),
+      "/artifacts": () =>
+        jsonResponse({
+          artifacts: {
+            "media-image": {
+              total: 1,
+              artifacts: [{ artifact_type: "media-image", path: "C:/case/a.jpg", details: {} }],
+            },
+          },
+        }),
+      "/source-thumbnail": () => new Response("thumb", { status: 200 }),
+      "/source-document-look": () => jsonResponse({ shape: "none", kind_name: "CSV", reason: "빈 파일" }),
+      "/related-media": () => jsonResponse({ count: 1, items: [] }),
+    });
+    renderQ(<ThumbnailView />);
+    await screen.findByRole("grid", { name: /이미지 1개, 문서 1개/ });
+    act(() => screen.getByRole("gridcell", { name: /^a\.jpg/ }).focus());
+    const button = () => screen.getByTestId("media-panel-related");
+    fireEvent.click(button());
+    act(() => screen.getByRole("gridcell", { name: /^b\.csv/ }).focus());
+    await waitFor(() => expect(button().getAttribute("aria-disabled")).not.toBe("true"));
+    expect(asked.some((call) => /related-media.*b\.csv/.test(call.url))).toBe(false);
+    fireEvent.click(button());
+    expect(button().getAttribute("aria-pressed")).toBe("false");
+    expect(button().getAttribute("aria-disabled")).toBe("true");
+
+    fireEvent.change(screen.getByLabelText("볼 것"), { target: { value: "문서" } });
+    await screen.findByRole("grid", { name: /이미지 0개, 문서 1개/ });
+    act(() =>
+      useGridLocalStore.setState((state) => ({
+        route: { ...state.route, collection: { id: "artifacts", kind: "media-image" } },
+      })),
+    );
+    expect(await screen.findByRole("grid", { name: /이미지 1개$/ })).toBeTruthy();
+  });
+
   async function judgeTwoPictures() {
     installFetch({
       ...pictures,

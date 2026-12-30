@@ -1,10 +1,13 @@
+import type { ReactNode } from "react";
 import { type DocumentLook, fetchDocumentLook, fetchDocumentPicture } from "../../api/documentLook";
 import { useAsync, useBlobUrl } from "../viewer/useAsync";
 import { fetchPdfBlob } from "../viewer/views/PdfView";
 import { pdfPage } from "./pdfPage";
 import { SheetGrid } from "./SheetGrid";
-import { thumbSlots } from "./thumbnailBlobs";
+import { createLimiter } from "./thumbnails";
 
+/** WHY: evidence: documents take longer than pictures, which must not wait for them. */
+const lookSlots = createLimiter(3);
 /** WHY: evidence: a larger PDF would be sent whole to the browser for one small picture. */
 const PDF_MAX_BYTES = 30_000_000;
 
@@ -19,9 +22,19 @@ function extentOf(size: number): { rows: number; columns: number } {
   return size <= 256 ? { rows: 12, columns: 5 } : { rows: 18, columns: 7 };
 }
 
-export function DocumentThumb({ runId, path, size }: { runId: string; path: string; size: number }) {
+export function DocumentThumb({
+  runId,
+  path,
+  size,
+  markId,
+}: {
+  runId: string;
+  path: string;
+  size: number;
+  markId?: string;
+}) {
   const state = useAsync(`look|${runId}|${size}|${path}`, (signal) =>
-    thumbSlots(signal, () => fetchDocumentLook(runId, path, extentOf(size), signal)),
+    lookSlots(signal, () => fetchDocumentLook(runId, path, extentOf(size), signal)),
   );
   if (state.status === "error") return <None reason={state.error} />;
   if (state.status !== "ok") return <span className="thumb-placeholder">불러오는 중…</span>;
@@ -29,7 +42,6 @@ export function DocumentThumb({ runId, path, size }: { runId: string; path: stri
   const said = [
     look.mismatch ? `실제 형식은 ${look.kind_name}(이름은 .${look.named})` : "",
     look.note ?? "",
-    lookLabel(look),
   ].filter(Boolean);
   return (
     <>
@@ -38,7 +50,13 @@ export function DocumentThumb({ runId, path, size }: { runId: string; path: stri
         {look.kind_name}
       </span>
       {look.mismatch || look.note ? (
-        <span className="doc-mark" role="img" aria-label={said.join(", ")} title={said.join("\n")}>
+        <span
+          id={markId}
+          className="doc-mark"
+          role="img"
+          aria-label={said.join(", ")}
+          title={said.join("\n")}
+        >
           !
         </span>
       ) : null}
@@ -91,10 +109,15 @@ function Drawn({
       <Picture
         said={lookLabel(look)}
         id={`stored|${runId}|${size}|${look.size}|${path}`}
-        load={(signal) => thumbSlots(signal, () => fetchDocumentPicture(runId, path, size, signal))}
+        load={(signal) => lookSlots(signal, () => fetchDocumentPicture(runId, path, size, signal))}
+        otherwise={look.title || look.lines?.length ? <Paper look={look} /> : null}
       />
     );
   }
+  return <Paper look={look} />;
+}
+
+function Paper({ look }: { look: DocumentLook }) {
   return (
     <>
       <span className={`doc-paper doc-${look.shape}`} aria-hidden="true">
@@ -104,7 +127,7 @@ function Drawn({
           <span key={at}>{line}</span>
         ))}
       </span>
-      <span className="doc-said">{lookLabel(look)}</span>
+      <span className="doc-said">앞부분 어림</span>
     </>
   );
 }
@@ -113,18 +136,22 @@ function Picture({
   id,
   said,
   load,
+  otherwise,
 }: {
   said: string;
   id: string;
   load: (signal: AbortSignal, id: string) => Promise<Blob>;
+  otherwise?: ReactNode;
 }) {
   const image = useBlobUrl(id, (signal) => load(signal, id));
-  if (image.status === "error") return <None reason={image.error ?? ""} />;
+  if (image.status === "error") return otherwise ?? <None reason={image.error ?? ""} />;
   if (!image.url) return <span className="thumb-placeholder">불러오는 중…</span>;
   return (
     <>
       <img className="thumb-img" src={image.url} alt="" draggable={false} />
-      <span className="doc-said">{said}</span>
+      <span className="doc-said" data-above={said.length > 8 || undefined}>
+        {said}
+      </span>
     </>
   );
 }

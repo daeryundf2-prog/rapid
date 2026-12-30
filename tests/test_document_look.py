@@ -124,7 +124,8 @@ def test_the_first_slide_is_that_of_the_presentation_not_of_the_part_names(tmp_p
 
     def slide(title: str, show: str = "1") -> str:
         shape = '<p:sp><p:nvSpPr><p:nvPr>{}</p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>{}</a:t></a:r></a:p></p:txBody></p:sp>'
-        shapes = shape.format('<p:ph type="title"/>', title) + shape.format("", "본문")
+        twice = f'<m:AlternateContent xmlns:m="urn:m"><m:Choice>{shape.format("", "본문")}</m:Choice><m:Fallback>{shape.format("", "본문")}</m:Fallback></m:AlternateContent>'
+        shapes = shape.format('<p:ph type="title"/>', title) + twice
         return f'<p:sld {space} show="{show}"><p:cSld><p:spTree>{shapes}</p:spTree></p:cSld></p:sld>'
 
     with zipfile.ZipFile(path, "w") as archive:
@@ -132,7 +133,7 @@ def test_the_first_slide_is_that_of_the_presentation_not_of_the_part_names(tmp_p
         archive.writestr("ppt/slides/slide1.xml", slide("둘째"))
         archive.writestr("ppt/slides/slide2.xml", slide("첫째", show="0"))
         archive.writestr("ppt/presentation.xml", f'<p:presentation {space}><p:sldIdLst><p:sldId r:id="r2"/><p:sldId r:id="r1"/></p:sldIdLst></p:presentation>')
-        archive.writestr("ppt/_rels/presentation.xml.rels", '<R><Relationship Id="r1" Target="slides/slide1.xml"/><Relationship Id="r2" Target="slides/slide2.xml"/></R>')
+        archive.writestr("ppt/_rels/presentation.xml.rels", '<R><Relationship Id="r1" Target="slides/slide1.xml"/><Relationship Id="r2" Target="/ppt/slides/slide2.xml"/></R>')
     look = _look(path)
     assert (look["shape"], look["title"], look["lines"], look["note"]) == ("slide", "첫째", ["본문"], "첫 장이 발표 때 숨긴 장임")
 
@@ -178,6 +179,108 @@ def test_a_workbook_of_excel_2003_is_drawn_the_same_way(tmp_path: Path) -> None:
     assert [(row["number"], row["cells"]) for row in look["rows"]] == [
         (1, ["거래처", "1,234,567", ""]), (3, ["2025-03-01", "계산 결과", ""]), (4, ["", "7", "9,000"]), (5, ["#DIV/0!", "", ""]),
     ]
+
+
+def test_an_old_workbook_written_column_by_column_has_all_its_columns(tmp_path: Path) -> None:
+    bof = biff(0x0809, struct.pack("<HHHHII", 0x0600, 5, 0, 0, 0, 0))
+    name = struct.pack("<IBB", 0, 0, 0) + bytes([1, 0]) + b"S"
+    cells = b"".join(biff(0x0203, struct.pack("<3Hd", row, column, 0, 9_001_011_234_567.0 + row)) for column in range(2) for row in range(60))
+    start = len(bof + biff(0x0085, name) + biff(0x000A, b""))
+    book = bof + biff(0x0085, struct.pack("<I", start) + name[4:]) + biff(0x000A, b"")
+    path = tmp_path / "a.xls"
+    path.write_bytes(build_ole({"Workbook": book + bof + cells + biff(0x000A, b"")}))
+    assert _look(path, rows=1, columns=2)["rows"][0]["cells"] == ["9001011234567"] * 2
+
+    path.write_bytes(build_ole({"Workbook": book + bof + biff(0x0205, bytes(6)) + biff(0x000A, b"")}))
+    assert _look(path)["reason"] == "파일이 깨졌거나 읽을 수 없는 형식"
+
+
+@pytest.mark.parametrize(
+    ("text", "rows"),
+    [
+        ("이름,말,금액\r김,\"그가 \"\"네, 좋아요\"\" 라고 함\",100\r", [["이름", "말", "금액"], ["김", '그가 "네, 좋아요" 라고 함', "100"]]),
+        ("날짜;값\n2025;1,5\n", [["날짜", "값", ""], ["2025", "1,5", ""]]),
+        ('1,"a",2\n3,"b",4\n' + '"' * 4_000 + "x\n", [["1", "a", "2"], ["3", "b", "4"]]),
+    ],
+)
+def test_a_table_of_text_is_parted_where_its_program_parts_it(tmp_path: Path, text: str, rows: list[list[str]]) -> None:
+    path = tmp_path / "a.csv"
+    path.write_bytes(text.encode())
+    assert [row["cells"] for row in _look(path, rows=2, columns=3)["rows"]] == rows
+
+
+def _sheet_of(path: Path, sheet: str, head: str = "") -> Path:
+    _ledger(path)
+    with zipfile.ZipFile(path) as archive:
+        parts = {name: archive.read(name) for name in archive.namelist()}
+    space = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+    parts["xl/worksheets/sheet1.xml"] = f"{head}<worksheet {space}>{sheet}</worksheet>".encode()
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, data in parts.items():
+            archive.writestr(name, data)
+    return path
+
+
+def test_a_sheet_that_hides_billions_of_columns_is_read_at_once(tmp_path: Path) -> None:
+    hidden = "".join(f'<col min="{at + 3}" max="{4_000_000_000 + at}" hidden="1"/>' for at in range(300))
+    row = '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>東京</t><rPh sb="0" eb="2"><t>トウキョウ</t></rPh></is></c><c r="B1"><v>8801234567890</v></c></row></sheetData>'
+    look = _look(_sheet_of(tmp_path / "a.xlsx", f"<cols>{hidden}</cols>{row}"))
+    assert (look["columns"], look["rows"][0]["cells"]) == (["A", "B"], ["東京", "8801234567890"])
+
+    unknown = _sheet_of(tmp_path / "b.xlsx", row, head='<?xml version="1.0" encoding="foo-1"?>')
+    assert _look(unknown)["reason"] == "파일이 깨졌거나 읽을 수 없는 형식"
+
+
+def _record(kind: int, payload: bytes, instance: int = 0, holds: bool = False) -> bytes:
+    return struct.pack("<HHI", instance << 4 | (0xF if holds else 0), kind, len(payload)) + payload
+
+
+def test_an_old_presentation_is_drawn_as_it_was_saved_last(tmp_path: Path) -> None:
+    def said(kind: int, text: str) -> bytes:
+        return _record(0x0F9F, struct.pack("<I", kind)) + _record(0x0FA0, text.encode("utf-16le"))
+
+    def saved(data: bytes, title: str, box: str, before: int) -> tuple[bytes, int]:
+        """The records of one save after ``data``: the document (1), its second and first slide (2, 3), the places of all, and the edit."""
+        listed = _record(0x03F3, struct.pack("<I", 3) + bytes(16)) + said(0, title) + _record(0x03F3, struct.pack("<I", 2) + bytes(16)) + said(0, "다음 장")
+        masters = _record(0x0FF0, _record(0x03F3, struct.pack("<I", 9) + bytes(16)) + said(0, "마스터 제목"), 1, holds=True)
+        places = []
+        for held in (_record(0x03E8, masters + _record(0x0FF0, listed, holds=True), holds=True), _record(0x03EE, said(4, "다음 상자"), holds=True), _record(0x03EE, said(4, box), holds=True)):
+            places.append(len(data))
+            data += held
+        directory = len(data)
+        data += _record(0x1772, struct.pack("<4I", 3 << 20 | 1, *places))
+        return data + _record(0x0FF5, struct.pack("<7I", 0, 0, before, directory, 1, 0, 0)), len(data)
+
+    first, edit = saved(b"", "옛 제목", "옛 상자", 0)
+    both, last = saved(first, "새 제목", "새 상자", edit)
+    path = tmp_path / "a.ppt"
+    path.write_bytes(build_ole({"PowerPoint Document": both, "Current User": struct.pack("<HHIIII", 0, 0x0FF6, 20, 20, 0xE391C05F, last)}))
+    look = _look(path)
+    assert (look["shape"], look["title"], look["lines"]) == ("slide", "새 제목", ["새 상자"])
+
+
+def test_what_was_deleted_in_a_document_is_not_on_its_page(tmp_path: Path) -> None:
+    run = "<w:r><w:t>{}</w:t></w:r>"
+    body = f'{run.format("금액 100만원")}<w:del><w:r><w:delText>별도 500만원</w:delText></w:r></w:del><w:r><w:instrText>HYPERLINK</w:instrText></w:r>'
+    _docx(tmp_path / "a.docx", body)
+    assert _look(tmp_path / "a.docx")["lines"] == ["금액 100만원"]
+
+
+def _docx(path: Path, body: str) -> None:
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("word/document.xml", f'<w:document xmlns:w="urn:w"><w:body><w:p>{body}</w:p></w:body></w:document>')
+        picture = io.BytesIO()
+        Image.new("RGB", (20, 30)).save(picture, "PNG")
+        archive.writestr("docProps/thumbnail.png", picture.getvalue())
+
+
+def test_the_stored_picture_of_a_document_with_a_secret_is_not_given(run: tuple[TestClient, str, Path]) -> None:
+    client, run_id, root = run
+    _docx(root / "key.docx", "<w:r><w:t>-----BEGIN RSA PRIVATE KEY----- MIIE -----END RSA PRIVATE KEY-----</w:t></w:r>")
+    asked = {"params": {"path": str(root / "key.docx")}}
+    assert "비밀값" in client.get(f"/api/runs/{run_id}/source-document-look", **asked).json()["reason"]
+    assert client.get(f"/api/runs/{run_id}/source-document-picture", **asked).status_code == 404
 
 
 def test_secrets_are_not_drawn(tmp_path: Path) -> None:

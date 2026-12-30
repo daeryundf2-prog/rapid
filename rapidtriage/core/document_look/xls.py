@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import struct
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -11,9 +12,11 @@ from ..doc_text.decoding import code_page_codec
 from ..doc_text.msoffice import _ContinuedReader
 from ..doc_text.ole import OleError, open_ole
 from ..docs.cell_formats import _BUILT_IN, CellFormats, _format_of
+from ..docs.formats import TextExtractionTooLarge
 from .sheet import Grid, Sheet, general
 
 _BOF, _EOF, _CONTINUE, _FILEPASS = 0x0809, 0x000A, 0x003C, 0x002F
+_INDEX, _MAX_STYLES, MAX_SECONDS = 0x020B, 65_536, 5.0
 _CODEPAGE, _DATEMODE, _BOUNDSHEET, _SST, _FORMAT, _XF = 0x0042, 0x0022, 0x0085, 0x00FC, 0x041E, 0x00E0
 _ROW, _COLINFO, _FORMULA, _STRING, _BOOLERR = 0x0208, 0x007D, 0x0006, 0x0207, 0x0205
 _LABELSST, _LABEL, _RSTRING, _NUMBER, _RK, _MULRK = 0x00FD, 0x0204, 0x00D6, 0x0203, 0x027E, 0x00BD
@@ -24,7 +27,8 @@ def xls_first_sheet(path: Path, *, rows: int, columns: int) -> Sheet:
     ole = open_ole(path)
     stream = "Workbook" if ole.exists("Workbook") else "Book"
     data = ole.read(stream)
-    book = _Book(data)
+    deadline = time.monotonic() + MAX_SECONDS
+    book = _Book(data, deadline)
     if book.encrypted:
         return Sheet("", encrypted=True)
     if not book.sheets:
@@ -38,10 +42,16 @@ def xls_first_sheet(path: Path, *, rows: int, columns: int) -> Sheet:
     return sheet
 
 
-def _records(data: bytes, offset: int) -> Iterator[tuple[int, list[bytes]]]:
+def _in_time(deadline: float) -> None:
+    if time.monotonic() > deadline:
+        raise TextExtractionTooLarge("worksheet")
+
+
+def _records(data: bytes, offset: int, deadline: float) -> Iterator[tuple[int, list[bytes]]]:
     """``(record type, its bytes and those of its CONTINUE records)`` up to the end of the substream."""
     depth = 0
     while offset + 4 <= len(data):
+        _in_time(deadline)
         kind, length = struct.unpack_from("<HH", data, offset)
         chunks = [data[offset + 4 : offset + 4 + length]]
         offset += 4 + length
@@ -57,8 +67,9 @@ def _records(data: bytes, offset: int) -> Iterator[tuple[int, list[bytes]]]:
 
 
 class _Book:
-    def __init__(self, data: bytes) -> None:
+    def __init__(self, data: bytes, deadline: float) -> None:
         self.encrypted = False
+        self.deadline = deadline
         self.codec = "cp1252"
         self.sheets: list[tuple[str, int, bool]] = []
         self._strings: list[bytes] = []
@@ -68,7 +79,7 @@ class _Book:
         styles: list[int] = []
         since_1904 = False
         self.biff5 = data[4:6] != b"\x00\x06"
-        for kind, chunks in _records(data, 0):
+        for kind, chunks in _records(data, 0, deadline):
             first = chunks[0]
             if kind == _FILEPASS:
                 self.encrypted = True
@@ -85,7 +96,7 @@ class _Book:
                 self._reader = _ContinuedReader([first[8:], *chunks[1:]])
             elif kind == _FORMAT and len(first) > 3:
                 codes[struct.unpack_from("<H", first)[0]] = self.short_text(first[2:]) if self.biff5 else self.text([first[2:], *chunks[1:]])
-            elif kind == _XF and len(first) >= 4:
+            elif kind == _XF and len(first) >= 4 and len(styles) < _MAX_STYLES:
                 styles.append(struct.unpack_from("<H", first, 2)[0])
         known = {str(place): found for place, style in enumerate(styles) if (found := _format_of(codes.get(style, ""))) is not None}
         self.formats = CellFormats(known, since_1904)
@@ -104,6 +115,7 @@ class _Book:
     def shared(self, index: int) -> str:
         """WHY: format: the strings follow one another without a table of places that every program writes, so they are read up to the one wanted."""
         while self._reader is not None and len(self._read_strings) <= index:
+            _in_time(self.deadline)
             if not self._reader._ensure():
                 return ""
             self._read_strings.append(self._reader.unicode_string())
@@ -115,9 +127,12 @@ def _read(data: bytes, start: int, book: _Book, sheet: Sheet, rows: int, columns
     hidden_columns: set[int] = set()
     cells: dict[int, dict[int, str]] = {}
     waiting: tuple[int, int] | None = None
-    for kind, chunks in _records(data, start):
+    in_order = False
+    for kind, chunks in _records(data, start, book.deadline):
         first = chunks[0]
-        if kind == _COLINFO and len(first) >= 10:
+        if kind == _INDEX:
+            in_order = len(first) > 16
+        elif kind == _COLINFO and len(first) >= 10:
             low, high, _width, _style, flags = struct.unpack_from("<5H", first)
             if flags & 1:
                 hidden_columns.update(range(low, min(high, 255) + 1))
@@ -129,9 +144,11 @@ def _read(data: bytes, start: int, book: _Book, sheet: Sheet, rows: int, columns
             waiting = None
         elif len(first) >= 6 and kind in (_LABELSST, _LABEL, _RSTRING, _NUMBER, _RK, _MULRK, _FORMULA, _BOOLERR):
             row, column, style = struct.unpack_from("<3H", first)
-            # WHY: format: Excel writes the cells in the order of their rows, in blocks of 32 rows.
+            # WHY: format: a sheet with an index has its cells in blocks of 32 rows; other programs may write column by column.
             if row - len(hidden_rows) > rows + 32:
-                break
+                if in_order:
+                    break
+                continue
             values = cells.setdefault(row, {})
             if kind == _MULRK:
                 for place in range((len(first) - 6) // 6):

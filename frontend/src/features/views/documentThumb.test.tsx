@@ -64,6 +64,15 @@ describe("DocumentThumb", () => {
     expect(screen.getByRole("img", { name: /실제 형식은 한글\(이름은 \.pdf\)/ })).toBeTruthy();
   });
 
+  it("shows the text of a document whose stored picture cannot be read", async () => {
+    fetchDocumentPicture.mockRejectedValue(new Error("깨진 그림"));
+    const tile = await drawn(
+      { shape: "page", kind: "docx", picture: true, lines: ["계약서 본문"] },
+      "계약서 본문",
+    );
+    expect(tile.textContent).toContain("앞부분 어림");
+  });
+
   it("says why a PDF is not drawn, and does not call that a page of it", async () => {
     pdfPage.mockRejectedValue(new Error("암호가 걸린 PDF"));
     const tile = await drawn({ shape: "pdf", kind: "pdf", kind_name: "PDF" }, "암호가 걸린 PDF");

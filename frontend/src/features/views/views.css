@@ -307,6 +307,10 @@
   background: #ffffffe0;
 }
 
+.doc-said[data-above] {
+  bottom: 21px;
+}
+
 .doc-mark {
   top: 3px;
   right: 3px;

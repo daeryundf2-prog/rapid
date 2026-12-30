@@ -56,7 +56,7 @@ function consoleSourceStamp(): Plugin {
 
 /** WHY: format: what a PDF needs beside itself (CJK character maps, the 14 standard fonts, the decoders of scanned pages), served by the console itself. */
 const PDF_ASSETS: Readonly<Record<string, RegExp>> = {
-  build: /^pdf\.worker\.min\.mjs$/,
+  "legacy/build": /^pdf\.worker\.min\.mjs$/,
   cmaps: /\.bcmap$|^LICENSE$/,
   // WHY: provenance: the Liberation fonts beside these are under the GPL; Windows has its own Arial for the same text.
   standard_fonts: /\.pfb$|^LICENSE_FOXIT$/,
@@ -75,7 +75,7 @@ function pdfAssets(): Plugin {
           this.emitFile({
             type: "asset",
             // WHY: provenance: a folder named build is left out of the repository.
-            fileName: `pdfjs/${folder === "build" ? "worker" : folder}/${name}`,
+            fileName: `pdfjs/${folder === "legacy/build" ? "worker" : folder}/${name}`,
             source: readFileSync(join(root, folder, name)),
           });
         }
