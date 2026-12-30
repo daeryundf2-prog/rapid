@@ -99,7 +99,6 @@ def passed_runs(event: Mapping[str, Any], repository: str, get: Get) -> list[str
     parents = [parent["sha"] for parent in commit["parents"]]
     require(len(parents) == 2 and parents[0] == before, "the push is not one merge onto the former main")
     head, tree = parents[1], commit["commit"]["tree"]["sha"]
-    require(get(f"commits/{head}")["commit"]["tree"]["sha"] == tree, "the merge has other files than the pull request")
     old, new = ({entry["path"]: entry["sha"] for entry in get(f"git/trees/{sha}")["tree"]} for sha in (before, merged))
     require(old.get(".github") and old[".github"] == new.get(".github"), "the merge changed .github")
     rust = any(old.get(name) != new.get(name) for name in RUST_SOURCES)
@@ -113,10 +112,10 @@ def passed_runs(event: Mapping[str, Any], repository: str, get: Get) -> list[str
             require_passed(get, run, head, repository, jobs)
         except CheckAgainError as exc:
             raise CheckAgainError(f"the last run of {workflow} does not count, {exc}") from exc
-        # WHY: provenance: a pull request is checked as merged into the main of that time, so its last commit does not tell what was
-        # checked; the run itself names the tree it had.
+        # WHY: provenance: a pull request is checked as merged into the main of that time. Its last commit has other files than that when
+        # the branch is behind main, so only the tree that the run itself names tells what was checked.
         kept = [entry["name"] for entry in pages(get, f"actions/runs/{run['id']}/artifacts", "artifacts") if entry["name"].startswith(TREE_MARK)]
-        require(kept == [TREE_MARK + tree], f"the checks ran on other files: {run['html_url']}")
+        require(kept == [TREE_MARK + tree], f"the checks ran on other files than the merge has: {run['html_url']}")
         found.append(str(run["html_url"]))
     return found
 

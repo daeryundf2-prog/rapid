@@ -107,3 +107,11 @@ python .github/scripts/already-checked.py <full SHA>
 
 After a merge into main only the frontend checks run when the merged files are exactly those that passed stages 1 and 2. When they
 differ, or when that cannot be told, both stages run again. The dependency audit runs every Monday.
+
+A pull request is checked as merged into the main of that moment, so a branch may be behind main. But when main changed after stage 1 or 2,
+both run again after the merge. To avoid that, bring the branch up to the new main right before the merge, and then add the label:
+
+```bash
+gh pr update-branch <number>
+gh pr edit <number> --add-label windows-check
+```
