@@ -1,6 +1,6 @@
 // biome-ignore-all lint/a11y/useSemanticElements: virtualized ARIA grid of tiles; cells are positioned divs, not a <table>
 
-import { type KeyboardEvent, type MouseEvent, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, useId, useState } from "react";
 import { type EmbeddedPictureRef, isArchiveEntryPath } from "../../api/viewer";
 import { VerdictShape } from "../../components/VerdictGlyph";
 import type { GridRow } from "../../contracts/collection";
@@ -8,8 +8,9 @@ import { shownPath } from "../../state/evidenceView";
 import { formatBytes, rowMark } from "../grid/columns/common";
 import { useBlobUrl } from "../viewer/useAsync";
 import { type CachedPicture, cachedPicture } from "./cachedPicture";
+import { DocumentThumb } from "./DocumentThumb";
 import { loadCachedPictureBlob, loadPosterBlob, loadThumbBlob } from "./thumbnailBlobs";
-import { isVideoRow, rowSize, tileName } from "./thumbnails";
+import { isDocumentRow, isVideoRow, rowSize, tileName } from "./thumbnails";
 
 function Thumb({ runId, path, size, video }: { runId: string; path: string; size: number; video: boolean }) {
   const archive = isArchiveEntryPath(path);
@@ -86,6 +87,7 @@ export function Tile({
   onOpen: (index: number) => void;
   onFocus: (index: number) => void;
 }) {
+  const markId = useId();
   const name = tileName(row);
   const cached = cachedPicture(row);
   const size = formatBytes(rowSize(row));
@@ -110,6 +112,7 @@ export function Tile({
       aria-colindex={column + 1}
       aria-selected={selected}
       aria-label={label}
+      aria-describedby={isDocumentRow(row) ? markId : undefined}
       tabIndex={active ? 0 : -1}
       data-thumb-index={index}
       data-active={active || undefined}
@@ -122,6 +125,8 @@ export function Tile({
       <span className="thumb-frame">
         {cached ? (
           <CachedThumb runId={runId} cached={cached} size={thumbSize} />
+        ) : isDocumentRow(row) ? (
+          <DocumentThumb runId={runId} path={row.sourcePath ?? ""} size={thumbSize} markId={markId} />
         ) : (
           <Thumb runId={runId} path={row.sourcePath ?? ""} size={thumbSize} video={video} />
         )}

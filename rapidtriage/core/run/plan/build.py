@@ -245,4 +245,5 @@ def plan_preview(
                 ],
             }
         )
-    return {"mode": str(mode).lower(), "input_kind": input_kind or None, "groups": rows}
+    profile = RUN_PROFILES.get(str(mode).lower())
+    return {"mode": str(mode).lower(), "input_kind": input_kind or None, "groups": rows, "keywords": list(profile.keywords) if profile else []}

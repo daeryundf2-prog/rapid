@@ -4,7 +4,10 @@ import { isRenderablePdf } from "../modes";
 import { countHits, keywordPattern } from "./Highlight";
 import { PdfView, pdfPagesReason, usePdfDocument } from "./PdfView";
 import { RedactionNote } from "./RedactionNote";
+import { SheetPreview } from "./SheetPreview";
 import { TextLines } from "./SourceView";
+
+const SHEETS: ReadonlySet<string> = new Set([".xls", ".xlsx", ".xlsm", ".xlt", ".cell"]);
 
 type Presentation = "pdf" | "text";
 
@@ -81,6 +84,9 @@ function ExtractedText({
     <>
       {instead ? <p className="viewer-note">{instead} 원본 모양이 아니라 뽑은 글자입니다.</p> : null}
       {preview.redacted ? <RedactionNote /> : null}
+      {SHEETS.has(extension) && !preview.redacted && !preview.container_path ? (
+        <SheetPreview runId={runId} path={preview.path} />
+      ) : null}
       {preview.content_note ? <p className="viewer-note">{preview.content_note}</p> : null}
       <TextLines
         text={text}

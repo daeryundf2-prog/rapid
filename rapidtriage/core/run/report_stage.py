@@ -282,6 +282,7 @@ def _safety_settings(
         "known_good_max_hash_bytes": options.known_good_max_hash_bytes,
         "skip_groups": list(options.skip_groups),
         "skip_tasks": list(options.skip_tasks),
+        **({} if options.keywords is None else {"keywords": list(options.keywords)}),
         "memory_residue": final_plan["options"]["memory_residue"],
         "reused_outputs": sorted(state.reused_outputs),
     }
@@ -468,6 +469,7 @@ def _audit_options(
         "reused_outputs": sorted(state.reused_outputs),
         "skip_groups": list(options.skip_groups),
         "skip_tasks": list(options.skip_tasks),
+        **({} if options.keywords is None else {"keywords": list(options.keywords)}),
         "memory_residue": final_plan["options"]["memory_residue"],
         "plan_control": plan_control_requests(final_plan),
         "plan_outcome": (final_plan or {}).get("outcome"),

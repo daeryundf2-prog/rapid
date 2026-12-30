@@ -64,6 +64,7 @@ def run_stage_reuse_bindings(
     collector_options: Mapping[str, Mapping[str, object]] | None,
     known_good: Mapping[str, object],
     extract: Mapping[str, object],
+    keywords: Sequence[str] | None = None,
 ) -> dict[str, dict[str, str]]:
     """Per-stage reuse bindings (cache keys) of one run.
 
@@ -97,7 +98,9 @@ def run_stage_reuse_bindings(
     files = {**docs, "known_good": dict(known_good), "fuzzy_comparison_version": 2}
     # WHY: only checkpoints that consume document search evidence depend on its text recipe.
     office_search_semantics = {"office_search_text_version": OFFICE_SEARCH_TEXT_VERSION}
-    doc_search = {**docs, **office_search_semantics}
+    # WHY: evidence: a resumed run must not keep the hits of other words; one with the words of its mode keeps its key.
+    words = {} if keywords is None else {"keywords": list(keywords)}
+    doc_search = {**docs, **office_search_semantics, **words}
     if input_kind in IMAGE_COPY_INPUT_KINDS:
         # WHY: timestamp: lists made before gave these documents the times of the extracted copies.
         doc_search["document_times"] = "file-list"
@@ -122,6 +125,7 @@ def run_stage_reuse_bindings(
         **common, "artifact_kinds": list(artifact_kinds), "collector_options": options_by_kind, **media_semantics,
         # WHY: the manifest stage collects the evidence rows of every kind outside the run profile itself.
         "parser_versions": versions,
+        **words,
     }
     downstream = {**files, "manifest": manifest, **office_search_semantics}
     stage_options.update(

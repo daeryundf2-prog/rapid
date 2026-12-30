@@ -45,7 +45,12 @@ export interface ExportEntry {
 export interface RunDashboard {
   run_id: string;
   completed: boolean;
-  profile: { mode: string; description: string; keywords: string[] };
+  profile: {
+    mode: string;
+    description: string;
+    keywords: string[];
+    phrase_documents?: Record<string, number>;
+  };
   evidence_source: EvidenceSource;
   exports: ExportEntry[];
 }
@@ -63,6 +68,7 @@ export function normalizeDashboard(
       mode: raw?.profile?.mode ?? "",
       description: raw?.profile?.description ?? "",
       keywords: Array.isArray(raw?.profile?.keywords) ? raw.profile.keywords : [],
+      phrase_documents: raw?.profile?.phrase_documents ?? {},
     },
     evidence_source: {
       path: source.path ?? "",

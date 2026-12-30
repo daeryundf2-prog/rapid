@@ -25,7 +25,7 @@ function hasPdfHeader(head: Uint8Array): boolean {
  * The original as an `application/pdf` blob, only when its bytes carry the PDF header. The header
  * is read first from the start of the stream, so a large file that is not a PDF is never fetched whole.
  */
-async function fetchPdfBlob(runId: string, path: string, signal: AbortSignal): Promise<Blob> {
+export async function fetchPdfBlob(runId: string, path: string, signal: AbortSignal): Promise<Blob> {
   const head = await fetchSourcePrefix(runId, path, PDF_HEADER_WINDOW, signal);
   if (!hasPdfHeader(head.bytes)) throw new PdfSignatureError();
   const blob = head.complete ? new Blob([head.bytes]) : await fetchSourceBlob(runId, path, signal);

@@ -573,6 +573,37 @@ ul.run-plan-groups-list > li {
   align-items: center;
 }
 
+.run-keywords-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  max-height: 7.5em;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.run-keywords-list > li {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding-inline-start: var(--space-2);
+  overflow-wrap: anywhere;
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+}
+.run-keywords-list button {
+  min-width: 24px;
+  min-height: 24px;
+  color: var(--text-muted);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.run-keywords-list button:hover {
+  color: var(--text);
+}
+
 .case-help ul {
   margin: var(--space-1) 0 0;
   padding-inline-start: var(--space-4);

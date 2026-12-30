@@ -267,6 +267,7 @@ def run_docs_search(
     stay listed with ``text_status`` ``cancelled``."""
     input_root = resolve_input_root(root, kind=input_kind)
     normalized = [normalize_search_text(item) for item in keywords]
+    phrases = {keyword for keyword in normalized if " " in keyword}
     archives, archive_scan, mailbox_scan = ContainerDocuments(), ArchiveScan(), MailboxScan()
     candidates = scan_document_candidates(
         input_root,
@@ -327,7 +328,9 @@ def run_docs_search(
         if text_sink is not None:
             text_sink(candidate.path, text, extraction_error)
         haystack = normalize_search_text(text) if normalized else ""
-        matched = [keyword for keyword in normalized if keyword in haystack]
+        # WHY: evidence: the lines of a page part a phrase anywhere, so its words are looked for with any space between them.
+        joined = " ".join(haystack.split()) if phrases else ""
+        matched = [keyword for keyword in normalized if keyword in haystack or (keyword in phrases and keyword in joined)]
         candidate.matched = bool(matched)
         candidate.matched_keywords = list(matched)
         if not matched:
@@ -339,9 +342,9 @@ def run_docs_search(
                 path=candidate.path,
                 kind=candidate.kind,
                 matched_keywords=matched,
-                preview=build_preview(text, matched[0]),
+                preview=build_preview(text if matched[0] in haystack else " ".join(text.split()), matched[0]),
                 size=candidate.size,
-                noise_hint=keyword_noise_hint(haystack, matched),
+                noise_hint=keyword_noise_hint(haystack if matched[0] in haystack else joined, matched),
                 title=candidate.title,
                 item_kind=candidate.item_kind,
             )

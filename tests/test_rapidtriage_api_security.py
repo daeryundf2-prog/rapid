@@ -100,6 +100,31 @@ class RapidTriageApiSecurityTests(unittest.TestCase):
                     self.assertEqual(response.headers.get("X-Frame-Options"), "DENY")
                     self.assertEqual(response.headers.get("Content-Security-Policy"), "frame-ancestors 'none'")
 
+    def test_the_worker_that_reads_pdfs_may_load_only_files_of_the_console(self) -> None:
+        worker = "/v2/pdfjs/worker/pdf.worker.min.mjs"
+        client = security_test_client(RunJobStore())
+        response = client.get(worker)
+        self.assertEqual(response.headers["Content-Security-Policy"], "default-src 'none'; script-src 'self'; connect-src 'self'")
+        self.assertTrue(response.headers["Content-Type"].startswith("text/javascript"))
+        again = client.get(worker, headers={"If-None-Match": response.headers["etag"]})
+        self.assertEqual((again.status_code, again.headers["Content-Security-Policy"]), (304, response.headers["Content-Security-Policy"]))
+
+    def test_evidence_cannot_be_loaded_as_a_script_or_worker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            client = security_test_client(RunJobStore())
+            run_id = self._completed_run(client, tmp_dir)
+            script = Path(tmp_dir) / "case-root" / "evil.js"
+            script.write_text("postMessage(1)", encoding="utf-8")
+            url = f"/api/runs/{run_id}/source-file"
+            taken = client.get(url, params={"path": str(script)})
+            self.assertEqual(taken.status_code, 200)
+            self.assertEqual(taken.headers["X-Content-Type-Options"], "nosniff")
+            self.assertTrue(taken.headers["Content-Disposition"].startswith("attachment"))
+            self.assertNotIn("javascript", taken.headers["Content-Type"])
+            # WHY: evidence: a script or worker element cannot send the token header, and this is what it would get.
+            bare = client.get(url, params={"path": str(script)}, headers={"X-RapidTriage-Token": ""})
+            self.assertEqual(bare.status_code, 401)
+
     def test_console_html_carries_a_script_policy_that_admits_only_its_own_inline_script(self) -> None:
         index = Path(__file__).resolve().parent.parent / "rapidtriage" / "web" / "static" / "v2" / "index.html"
         html = index.read_text(encoding="utf-8")
@@ -116,7 +141,7 @@ class RapidTriageApiSecurityTests(unittest.TestCase):
             "font-src 'self' data:; "
             "connect-src 'self'; "
             "frame-src blob:; "
-            "worker-src 'none'; "
+            "worker-src 'self'; "
             "object-src 'none'; "
             "base-uri 'none'; "
             "form-action 'self'; "

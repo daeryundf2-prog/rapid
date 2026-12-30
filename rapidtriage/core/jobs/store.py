@@ -128,6 +128,7 @@ def _imported_run_request(summary: Mapping[str, object]) -> RunRequest:
         media_hash_profile=str(safety_options.get("media_hash_profile", "full")),
         skip_groups=string_tuple(safety_options.get("skip_groups", [])),
         skip_tasks=string_tuple(safety_options.get("skip_tasks", [])),
+        keywords=string_tuple(safety_options["keywords"]) if safety_options.get("keywords") is not None else None,
         max_extract_size_bytes=int(safety_options.get("max_extract_size_bytes") or 0),
         max_file_count=int(safety_options.get("max_file_count") or 0),
         memory_cap_bytes=int(safety_options.get("memory_cap_bytes") or 0),

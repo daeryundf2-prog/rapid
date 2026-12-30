@@ -213,9 +213,9 @@ export function KeywordCard({
 }) {
   const results = useQueries({
     queries: rows.map((row) => ({
-      queryKey: ["keyword-hits", runId, row.query, KEYWORD_COUNT_LIMIT],
+      queryKey: ["keyword-hits", runId, row.counted, KEYWORD_COUNT_LIMIT],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
-        getKeywordHitCount(runId, row.query, KEYWORD_COUNT_LIMIT, signal),
+        getKeywordHitCount(runId, row.counted, KEYWORD_COUNT_LIMIT, signal),
       enabled: false as boolean,
       retry: false,
       staleTime: 5 * 60_000,
@@ -232,8 +232,8 @@ export function KeywordCard({
   if (rows.length === 0) {
     return (
       <CardEmpty title="키워드가 없습니다">
-        처리 작업 모드에 기본 키워드가 없고 저장한 검색도 없습니다. 검색 노드에서 검색한 뒤 저장하면 여기에
-        건수가 표시됩니다.
+        처리할 때 찾은 키워드가 없고 저장한 검색도 없습니다. 검색 노드에서 검색한 뒤 저장하면 여기에 건수가
+        표시됩니다.
       </CardEmpty>
     );
   }
@@ -252,7 +252,7 @@ export function KeywordCard({
         {rows.map((row, index) => {
           const result = results[index];
           const count = result?.data
-            ? `${formatCount(result.data.count)}${result.data.capped ? "+" : ""}`
+            ? `${formatCount(Math.max(result.data.count, row.atLeast ?? 0))}${result.data.capped ? "+" : ""}`
             : result?.isError
               ? "오류"
               : enabled
@@ -270,7 +270,7 @@ export function KeywordCard({
                   {row.label}
                 </button>
               </td>
-              <td className="dash-note">{row.source === "profile" ? "처리 작업 모드" : "저장 검색"}</td>
+              <td className="dash-note">{row.source === "profile" ? "처리 설정" : "저장 검색"}</td>
               <td
                 className="num"
                 title={

@@ -18,6 +18,11 @@ export interface RunForm {
   memoryResidue?: boolean;
   /** Skippable processing groups the examiner unchecked (R4 V1 "처리 그룹"; sent as `skip_groups`). */
   skipGroups: string[];
+  /** WHY: evidence: the words chosen instead of those of a mode, by mode, so that another mode never looks for them. */
+  keywords: Record<string, string[]>;
+  /** WHY: evidence: the words with those typed but not added yet; without them the run would leave them out without a sign. */
+  keywordsTyped: string[] | null;
+  keywordProblem: string;
 }
 
 export const DEFAULT_RUN_FORM: RunForm = {
@@ -35,6 +40,9 @@ export const DEFAULT_RUN_FORM: RunForm = {
   overwrite: false,
   extract: false,
   skipGroups: [],
+  keywords: {},
+  keywordsTyped: null,
+  keywordProblem: "",
 };
 
 export const RUN_MODES: Array<{ id: string; label: string }> = [
@@ -71,6 +79,7 @@ export function validateRunForm(form: RunForm): RunFormErrors {
   if (form.partitionSector.trim() && !NON_NEGATIVE_INT.test(form.partitionSector.trim())) {
     errors.partitionSector = "파티션 시작 섹터는 0 이상의 정수여야 합니다.";
   }
+  if (form.keywordProblem) errors.keywords = form.keywordProblem;
   if (form.hideKnownGood && !form.knownGoodFeeds.trim()) {
     errors.hideKnownGood = "알려진 정상 해시 목록을 지정해야 숨길 수 있습니다.";
   }
@@ -90,10 +99,12 @@ export function firstRunFormError(errors: RunFormErrors): string | undefined {
  */
 export function buildRunBody(form: RunForm): RunCreateBody {
   const skipGroups = [...new Set(form.skipGroups)];
+  const keywords = form.keywordsTyped ?? form.keywords[form.mode];
   return {
     ...buildBaseRunBody(form),
     ...(form.memoryResidue !== undefined ? { memory_residue: form.memoryResidue } : {}),
     ...(skipGroups.length ? { skip_groups: skipGroups } : {}),
+    ...(keywords ? { keywords } : {}),
   };
 }
 

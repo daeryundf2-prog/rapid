@@ -117,6 +117,7 @@ resume_effective?: boolean
  */
 skip_groups?: string[]
 memory_residue?: boolean
+keywords?: string[]
 /**
  * Run-plan tasks skipped before the run started (r4 run plan).
  */

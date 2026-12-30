@@ -85,6 +85,10 @@ const FIELDS: Record<string, { label: string; format: (value: unknown) => string
     label: "건너뛸 처리 그룹",
     format: (v) => (Array.isArray(v) && v.length ? v.join(", ") : "없음"),
   },
+  keywords: {
+    label: "문서에서 찾을 키워드",
+    format: (v) => (Array.isArray(v) && v.length ? v.join(", ") : "없음"),
+  },
   memory_residue: { label: "메모리 잔류 흔적 분석", format: (v) => (v == null ? "모드 기본값" : yesNo(v)) },
   skip_tasks: {
     label: "건너뛸 항목",

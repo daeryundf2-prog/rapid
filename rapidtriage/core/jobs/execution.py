@@ -102,6 +102,7 @@ def execute_run_request(
         media_hash_profile=request.media_hash_profile,
         skip_groups=request.skip_groups,
         skip_tasks=request.skip_tasks,
+        keywords=request.keywords,
         memory_residue=request.memory_residue,
         actor=actor,
         control_since=control_since,

@@ -48,6 +48,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DATA_FILE = REPO_ROOT / "scripts" / "third-party-licenses.json"
 PACKAGE_LOCK = REPO_ROOT / "frontend" / "package-lock.json"
 CARGO_LOCK = REPO_ROOT / "engines" / "rust" / "Cargo.lock"
+# WHY: provenance: core-js 3.51.0 is compiled into the build of pdf.js that the console serves; its package does not hold this text.
+CORE_JS_LICENSE = REPO_ROOT / "frontend" / "src" / "assets" / "LICENSE-core-js.txt"
 PRETENDARD_LICENSE = REPO_ROOT / "frontend" / "src" / "assets" / "fonts" / "LICENSE-Pretendard.txt"
 CID_MAPS_LICENSE = REPO_ROOT / "rapidtriage" / "core" / "pdf_cid_maps" / "LICENSE.txt"
 TEXTDUP_LICENSE = REPO_ROOT / "engines" / "rust" / "crates" / "rapid-textdup" / "LICENSE.txt"
@@ -61,6 +63,9 @@ SECTIONS = (
     (CARGO, "Rust 엔진에 포함된 크레이트와 표준 라이브러리"),
     (SOURCE, "옮겨 쓴 코드와 자료"),
 )
+PDFJS_LICENSE = "Apache-2.0 AND BSD-3-Clause AND BSD-2-Clause AND MIT"
+PDFJS_LICENSES = ("cmaps/LICENSE", "standard_fonts/LICENSE_FOXIT", "wasm/LICENSE_JBIG2", "wasm/LICENSE_OPENJPEG", "wasm/LICENSE_PDFJS_JBIG2", "wasm/LICENSE_PDFJS_OPENJPEG")
+"""Of what the console serves beside pdf.js (``PDF_ASSETS`` in frontend/vite.config.ts)."""
 BUNDLED_DEV_PACKAGES = ("@fontsource-variable/jetbrains-mono", "pretendard", "rolldown", "vite")
 VITE_TOOLCHAIN_HEADING = "# Licenses of bundled dependencies"
 RUST_STD = "Rust standard library"
@@ -399,7 +404,8 @@ def npm_lock_entries(lock: Path = PACKAGE_LOCK) -> set[tuple[str, str]]:
     entries = set()
     for path, entry in json.loads(lock.read_text(encoding="utf-8"))["packages"].items():
         name = path.rpartition("node_modules/")[2]
-        if name and (not (entry.get("dev") or entry.get("devOptional")) or name in BUNDLED_DEV_PACKAGES):
+        # WHY: provenance: an optional package is one that Node.js needs, as the canvas of pdfjs-dist; none is in the console.
+        if name and (not (entry.get("dev") or entry.get("devOptional") or entry.get("optional")) or name in BUNDLED_DEV_PACKAGES):
             entries.add((name, str(entry["version"])))
     return entries
 
@@ -539,6 +545,10 @@ def npm_license(name: str, version: str, node_modules: Path) -> tuple[str, dict[
     if manifest.get("version") != version:
         raise NoticeError(f"{folder}에 {name} {version}이 없습니다(설치됨: {manifest.get('version')}). frontend에서 npm ci를 실행하십시오.")
     files = license_files_in(folder)
+    if name == "pdfjs-dist":
+        files |= {part: read_text(folder / part) for part in PDFJS_LICENSES}
+        files[CORE_JS_LICENSE.name] = read_text(CORE_JS_LICENSE)
+        return PDFJS_LICENSE, files
     if name == "pretendard":
         files = {PRETENDARD_LICENSE.name: read_text(PRETENDARD_LICENSE)}
     if name == "vite":

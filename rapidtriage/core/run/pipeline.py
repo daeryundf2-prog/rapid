@@ -46,6 +46,7 @@ from .later_run import mark_earlier_report
 from .memory import enforce_memory_cap, memory_cap_source, resolve_memory_cap_bytes
 from .output_check import BLOCK, check_run_output
 from .output_claim import OutputFolderBusy, claimed_output_dir
+from .own_keywords import own_keywords
 from .plan import (
     MEMORY_RESIDUE_TASK,
     REASON_FOLDER_INPUT,
@@ -101,6 +102,7 @@ def run_triage_mode(
     case_db: bool = True,
     skip_groups: Sequence[str] = (),
     skip_tasks: Sequence[str] = (),
+    keywords: Sequence[str] | None = None,
     memory_residue: bool | None = None,
     actor: str = "cli",
     control_since: str | None = None,
@@ -123,6 +125,8 @@ def run_triage_mode(
     still writes the summary/report/audit, and the run's summary carries
     the final plan (``plan.outcome``). The progress status ends
     ``cancelled`` after ``cancel_all``.
+
+    ``keywords`` are looked for in the documents instead of the words of the mode.
 
     ``control_since`` (ISO time; the web job's submit time) marks which
     control requests in the output directory belong to this run: requests
@@ -154,6 +158,9 @@ def run_triage_mode(
     collector_options = _with_verified_message_catalog(collector_options)
 
     profile = RUN_PROFILES[normalized_mode]
+    keywords = own_keywords(normalized_mode, keywords)
+    if keywords is not None:
+        profile = replace(profile, keywords=keywords)
     media_options = dict((collector_options or {}).get("media-image", {}))
     if media_hash_profile is None:
         media_hash_profile = str(media_options.get("media_hash_profile", profile.media_hash_profile))
@@ -334,6 +341,7 @@ def run_triage_mode(
                         case_db=case_db,
                         skip_groups=plan["options"]["skip_groups"],
                         skip_tasks=plan["options"]["skip_tasks"],
+                        keywords=keywords,
                         e01_partition_start_sector=e01_partition_start_sector,
                         source_image=source_image,
                         evidence_state=evidence_before,
