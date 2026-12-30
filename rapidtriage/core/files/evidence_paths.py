@@ -34,6 +34,7 @@ from .categories import (
     classify_file_categories,
 )
 from .output_dirs import _relative_has_tool_output_dir, is_tool_output_dir
+from .packed_paths import PackedPaths
 from .packed_stat import PackedStat, packed_stat
 from .scan_filters import normalize_text_filters, normalized_path_mismatch
 from .signatures import _signature_skip_reason
@@ -127,7 +128,7 @@ def iter_evidence_files(root: Path) -> Iterable[Path]:
         yield from paths
 
 
-def sorted_evidence_files(root: Path) -> list[Path]:
+def sorted_evidence_files(root: Path) -> Sequence[Path]:
     """``iter_evidence_files`` in the case-insensitive path order collectors scan in.
 
     Inside a run (the evidence path cache is on) the list is built once per root: a dozen
@@ -136,21 +137,42 @@ def sorted_evidence_files(root: Path) -> list[Path]:
     scope = current_scope()
     if scope is None:
         return sorted(iter_evidence_files(root), key=lambda item: str(item).lower())
-    root_key = str(root) if scope.index is not None else _evidence_cache_key(root)
+    return _sorted_once("files", root, scope, iter_evidence_files(root), _SnapshotPath if scope.index is not None else type(Path()))
+
+
+def sorted_evidence_paths(root: Path) -> Sequence[Path]:
+    """``iter_evidence_paths(root, "*")``, the folders too, in the same order as :func:`sorted_evidence_files` and also listed once."""
+    scope = current_scope()
+    listed = None if scope is None else _cached_evidence_paths(root, "*")
+    if scope is None or listed is None:
+        return sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower())
+    return _sorted_once("paths", root, scope, listed, _SnapshotPath)
+
+
+KEPT_AS_PATHS = 250_000
+"""WHY: evidence: some forty walks of the collectors ask for these lists. For as many files the paths take 0.2 GB and are gone through in a
+tenth of the time that packed ones need; a PC with millions of files has the time but not the memory."""
+
+
+def _sorted_once(listing: str, root: Path, scope: CollectionScope, paths: Iterable[Path], made: type[Path]) -> Sequence[Path]:
+    key = listing, str(root) if scope.index is not None else _evidence_cache_key(root)
     with scope.lock:
-        cached = scope.sorted_files.get(root_key)
-    if cached is None:
-        with _walk_lock(scope, "sorted", root_key):
+        kept = scope.sorted_files.get(key)
+    if kept is None:
+        with _walk_lock(scope, f"sorted {listing}", key[1]):
             with scope.lock:
-                cached = scope.sorted_files.get(root_key)
-            if cached is None:
-                cached = sorted(iter_evidence_files(root), key=lambda item: str(item).lower())
+                kept = scope.sorted_files.get(key)
+            if kept is None:
+                texts = list(map(str, paths))
+                texts.sort(key=str.lower)
+                kept = tuple(map(made, texts)) if len(texts) <= KEPT_AS_PATHS else PackedPaths(texts, made)
                 with scope.lock:
                     if scope.active:
-                        scope.sorted_files[root_key] = cached
-    elif scope.index is not None and not lazy_requested():
-        return [path for path in cached if collection_index.present(path)]
-    return list(cached)
+                        scope.sorted_files[key] = kept
+    # WHY: evidence: a folder can lose files while a run reads it; an image on demand cannot, and asking for each of its files takes long.
+    if scope.index is None or lazy_requested():
+        return kept
+    return kept.kept(collection_index.present) if isinstance(kept, PackedPaths) else tuple(filter(collection_index.present, kept))
 
 
 def _walk_evidence_paths(

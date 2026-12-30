@@ -27,7 +27,7 @@ from ._shared import (
     read_numbers,
     regex_candidates,
 )
-from ._walk import iter_evidence_paths, sorted_evidence_files
+from ._walk import sorted_evidence_files, sorted_evidence_paths
 from .fsevents import decode_fsevents
 from .macos_history import (
     collect_install_history,
@@ -852,7 +852,7 @@ def build_macos_native_record(root: Path, path: Path, *, artifact_type: str, par
 
 def iter_apfs_snapshot_hints(root: Path) -> Iterable[Path]:
     hint_names = {".snapshots", "com.apple.timemachine.localsnapshots", "snapshots"}
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+    for path in sorted_evidence_paths(root):
         lowered = path.name.lower()
         parent_blob = str(path.parent).lower()
         if lowered in hint_names or "localsnapshot" in lowered or "apfs" in lowered and "snapshot" in parent_blob:

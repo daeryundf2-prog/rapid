@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
-from .._walk import iter_evidence_paths
+from .._walk import sorted_evidence_paths
 from .constants import MEMORY_OUTPUT_SUFFIXES, PROVIDER_NAME
 from .dump_record import collect_memory_dump_indicators, is_memory_dump_candidate
 from .volatility import collect_volatility_output, infer_plugin
@@ -22,7 +22,7 @@ class MemoryVolatilityProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        yield from self.collect_files(sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()))
+        yield from self.collect_files(sorted_evidence_paths(root))
 
     def collect_files(self, paths: Iterable[Path]) -> Iterable[ArtifactRecord]:
         """Records of already-walked ``paths`` (callers with their own, e.g. link-safe, walk)."""
