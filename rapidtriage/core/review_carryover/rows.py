@@ -22,6 +22,7 @@ from .comparison import (
     _canonical_json,
     _copy_time_form,
     _event_payload_field,
+    _has_copy_times,
     _legacy_display_form,
     _location_bound,
     _without_engine_provenance,
@@ -210,7 +211,7 @@ class _Rows:
                 value = value.replace(prefix, token)
             return value
         if isinstance(value, Mapping):
-            copy_times = value.get("time_origin") == "acquisition-copy"
+            copy_times = _has_copy_times(value)
             event_row = str(value.get("artifact_type") or "").startswith("eventlog-")
             result = {}
             for key, item in value.items():

@@ -16,7 +16,7 @@ from ...artifacts.media import (
 from ..artifact_profiles import resolve_records_path
 from ..artifacts import UNREADABLE_PARTIAL_STATUS
 from ..audit import compute_sha256
-from ..collection_scope import current_scope
+from ..collection_scope import IMAGE_COPY_INPUT_KINDS, current_scope
 from ..docs import OFFICE_SEARCH_TEXT_VERSION
 from ..files.recorded_times import FILE_TIME_PARSER_VERSION
 from ..mediascan_engine import build_ref
@@ -98,6 +98,9 @@ def run_stage_reuse_bindings(
     # WHY: only checkpoints that consume document search evidence depend on its text recipe.
     office_search_semantics = {"office_search_text_version": OFFICE_SEARCH_TEXT_VERSION}
     doc_search = {**docs, **office_search_semantics}
+    if input_kind in IMAGE_COPY_INPUT_KINDS:
+        # WHY: timestamp: lists made before gave these documents the times of the extracted copies.
+        doc_search["document_times"] = "file-list"
     # WHY: media evidence field semantics are part of the media stage's checkpoint identity.
     media_semantics = {"media_semantics": DERIVED_SEMANTICS_VERSION} if "media-image" in artifact_kinds else {}
     stage_options: dict[str, Mapping[str, object]] = {
