@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { previewRunPlan } from "../../api/runPlan";
+import { ErrorText } from "./ErrorText";
 import type { RunForm } from "./runForm";
 
 const MAX_WORDS = 200;
@@ -29,6 +30,7 @@ export function RunKeywordsField({
   useEffect(() => clear.current, []);
   const input = useRef<HTMLInputElement>(null);
   const helpId = useId();
+  const problemId = `${helpId}-problem`;
   const preview = useQuery({
     queryKey: ["run-keywords", form.mode],
     queryFn: () => previewRunPlan({ mode: form.mode, carve: false, extract: false }),
@@ -113,7 +115,8 @@ export function RunKeywordsField({
           type="text"
           value={typed}
           aria-label="더할 키워드"
-          aria-describedby={helpId}
+          aria-invalid={Boolean(problem)}
+          aria-describedby={problem ? `${problemId} ${helpId}` : helpId}
           placeholder="예: 비자금, 이면계약"
           onChange={(event) => type(event.target.value, words)}
           onKeyDown={onKeyDown}
@@ -136,9 +139,9 @@ export function RunKeywordsField({
         ) : null}
       </div>
       {problem ? (
-        <p className="error-text" role="alert">
+        <ErrorText key={problem} id={problemId}>
           {problem}
-        </p>
+        </ErrorText>
       ) : null}
       <p id={helpId} className="case-reason">
         쉼표로 나누어 여러 개를 더할 수 있습니다. 쓴 키워드는 처리 기록과 보고서에 남고, 처리한 뒤에 바꾸려면

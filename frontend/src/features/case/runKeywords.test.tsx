@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
+import { getAnnouncerSnapshot } from "../../a11y/announcer";
 import { snapshotSummary } from "../dashboard/caseCards";
 import { RunKeywordsField } from "./RunKeywordsField";
 import { buildRunBody, DEFAULT_RUN_FORM, type RunForm, validateRunForm } from "./runForm";
@@ -86,14 +87,24 @@ it("all words can be taken out, and that is said", async () => {
 });
 
 it("a word that is too long is refused and stays in the field", async () => {
-  const field = await open();
+  await open();
+  const input = screen.getByRole("textbox", { name: "더할 키워드" });
+  const reason = () => document.getElementById(input.getAttribute("aria-describedby")?.split(" ")[0] ?? "");
+  expect(input.getAttribute("aria-invalid")).toBe("false");
   add("가".repeat(101));
-  expect(within(field).getByRole("alert").textContent).toContain("100자까지");
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  const said = reason();
+  expect(said?.textContent).toContain("100자까지");
+  await waitFor(() => expect(getAnnouncerSnapshot().assertive).toContain("100자까지"));
+  // WHY: evidence: the line speaks when it appears, so the same line must stay while the word grows, or every letter would be read out.
+  fireEvent.change(input, { target: { value: "가".repeat(102) } });
+  expect(reason()).toBe(said);
   expect(shown()).toHaveLength(2);
   expect(validateRunForm(form).keywords).toContain("100자까지");
   fireEvent.click(screen.getByRole("button", { name: "침해" }));
   await screen.findByRole("group", { name: "문서에서 찾을 키워드 (1개)" });
   expect(validateRunForm(form)).toEqual({});
+  expect(screen.getByRole("textbox", { name: "더할 키워드" }).getAttribute("aria-invalid")).toBe("false");
 });
 
 it("Enter adds the word and does not start the run, nor while a Hangul syllable is composed", async () => {
