@@ -23,6 +23,7 @@ LOGGER = logging.getLogger(__name__)
 RUN_SUMMARY_NAME = "rapidtriage-run-summary.json"
 RUN_SUMMARY_MAX_BYTES = 64 * 1024 * 1024
 OUTPUTS_LEFT_OUT = "outputs_outside_folder"
+ROW_OUTPUTS = ("files", "docs", "timeline", "indicators")
 _STREAM = re.compile(r"(?<=[^:]{2}):[^:/\\]+$")
 
 
@@ -142,6 +143,17 @@ def leave_out_outside_outputs(summary: dict[str, object], *, follow_links: bool)
         left_out = sorted(str(name) for name in outputs.keys() - kept.keys())
         LOGGER.warning("run folder %s: outputs outside the folder are not opened: %s", folder, ", ".join(left_out))
         summary["outputs"], summary[OUTPUTS_LEFT_OUT] = kept, left_out
+
+
+def has_rows(name: str) -> bool:
+    """Whether the output ``name`` holds rows of the evidence, which the console and the case DB show and search."""
+    return name.startswith("artifacts_") or name in ROW_OUTPUTS
+
+
+def unopened_row_outputs(summary: Mapping[str, object]) -> list[str]:
+    """The outputs with rows that :func:`leave_out_outside_outputs` left out. WHY: evidence: what they hold is unknown, not absent."""
+    names = summary.get(OUTPUTS_LEFT_OUT)
+    return [name for name in map(str, names) if has_rows(name)] if isinstance(names, list) else []
 
 
 def localize_run_outputs(summary: dict[str, object], run_dir: Path) -> None:

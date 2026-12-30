@@ -319,9 +319,10 @@ def attributed_evidence_source_id(
     return int(source_id)
 
 
-def unread_import_warning(connection: sqlite3.Connection, case_id: str, source_id: int | None = None) -> str:
-    """That an import (``source_id``, else any of the case) could not read some run outputs (empty: it read all)."""
-    names: set[str] = set()
+def unread_import_warning(connection: sqlite3.Connection, case_id: str, source_id: int | None = None, unopened: Sequence[str] = ()) -> str:
+    """That an import (``source_id``, else any of the case) could not read some run outputs, or a run left ``unopened`` ones out
+    (empty: it read all)."""
+    names = set(unopened)
     for _summary, params in _import_records(connection, case_id):
         unread = params.get("unread_outputs")
         if isinstance(unread, list) and source_id in (None, params.get("evidence_source_id")):

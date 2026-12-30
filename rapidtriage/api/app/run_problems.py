@@ -47,13 +47,12 @@ from ...core.report_text import (
     parser_error_text,
     step_label,
 )
-from ...core.run_summary_file import OUTPUTS_LEFT_OUT
+from ...core.run_summary_file import OUTPUTS_LEFT_OUT, has_rows
 from .earlier_decisions import earlier_decision_count
 from .helpers import allowed_source_roots, get_job, get_output_path
 from .tree import read_output_key
 from .unanalyzed import build_unanalyzed_summary
 from .unread_outputs import (
-    has_rows,
     unread_output_message,
     unread_output_step,
     unread_outputs,

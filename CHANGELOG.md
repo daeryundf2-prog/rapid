@@ -40,6 +40,7 @@
   The extraction went on over the stated size, or left files out as if the output drive were full.
 - A change of the evidence during a run is also told for more than 32 GB on a drive without change times, such as exFAT, and for more than
   200,000 files, by the names, sizes and modification times. Such runs said nothing.
+- A search of an imported run names the results that lie outside its folder and were not read. It said nothing and found 0.
 
 ## 0.2.2
 

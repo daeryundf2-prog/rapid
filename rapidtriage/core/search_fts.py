@@ -53,6 +53,7 @@ from .docs import build_preview
 from .docs.mail_text import document_hit
 from .json_stream import JsonStreamError, iter_array_items
 from .run.persist import CASE_DB_FILE_NAME
+from .run_summary_file import unopened_row_outputs
 from .search import (
     KnownGoodFiles,
     MatchLimit,
@@ -625,7 +626,7 @@ def case_index_warnings(db_path: Path, summary: Mapping[str, object]) -> list[st
             case_id = str(connection.execute("SELECT case_id FROM evidence_source WHERE id = ?", (source_id,)).fetchone()[0])
             warnings = [
                 outdated_import_warning(connection, [source_id], db_path, ROW_FIELDS_MISSED, SHARED_VALUES_MISSED),
-                unread_import_warning(connection, case_id, source_id),
+                unread_import_warning(connection, case_id, source_id, unopened_row_outputs(summary)),
             ]
     except sqlite3.Error:
         return []
