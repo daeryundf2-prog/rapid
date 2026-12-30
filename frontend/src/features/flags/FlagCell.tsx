@@ -9,7 +9,9 @@ import { useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Popover } from "../../components/Popover";
 import type { GridRow } from "../../contracts/collection";
+import { useTimezone } from "../../state/hooks";
 import { ruleById } from "./catalog";
+import { evidenceLabel, evidenceText } from "./evidenceLabels";
 import {
   evidenceEntries,
   flagCitation,
@@ -36,6 +38,7 @@ export function GradeChip({ flag, compact = false }: { flag: RowFlag; compact?: 
 export function FlagDetail({ flag, headingLevel = 3 }: { flag: RowFlag; headingLevel?: 3 | 4 }) {
   const rule = ruleById(flag.id);
   const evidence = evidenceEntries(flag);
+  const { timezone } = useTimezone();
   const Heading = headingLevel === 3 ? "h3" : "h4";
   return (
     <section
@@ -57,8 +60,10 @@ export function FlagDetail({ flag, headingLevel = 3 }: { flag: RowFlag; headingL
         <dl className="flag-evidence">
           {evidence.map(([key, value]) => (
             <div key={key}>
-              <dt className="mono">{key}</dt>
-              <dd className="mono">{value || "—"}</dd>
+              <dt title={key}>{evidenceLabel(key, flag.id)}</dt>
+              <dd className="mono" title={value}>
+                {evidenceText(key, value, timezone) || "—"}
+              </dd>
             </div>
           ))}
         </dl>

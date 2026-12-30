@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Changed
+
+- 항목 names what a row is about: the term of a search, the original name of a file in the Recycle Bin, and the number, format and
+  size of a picture in a thumbnail cache. The Recycle Bin's record of a deleted photo opens on its fields, not as a photo.
+- The common reasons of a 특이사항 have Korean names, and their times are in the zone of the screen. The citation below them is unchanged.
+- A path that Windows copied with quotation marks can be pasted as it is.
+- 케이스 만들기 asks before it drops what was typed, and the first screen can list every processing job.
+- The sources of the event log without records take one line that opens. An event without a name of its own reads 일반 이벤트.
+- A search that ran out of time says that few or no results do not mean that there are none, and one press goes on: 색인 만들기
+  without an index, or the same words in the index without the options that only the slow search has. A pattern has no such button.
+- The tree calls the list of all times 타임라인, like the rest of the console.
+
 ### Fixed
 
 - A folder is taken for a connected image only when it is on a connected volume, no longer for a folder in its path named

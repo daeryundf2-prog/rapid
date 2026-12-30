@@ -124,10 +124,11 @@ function RecentCases() {
   const confirmDelete = useCaseDialogs((s) => s.confirmDelete);
   const cases = useQuery({ queryKey: ["cases"], queryFn: listCases, retry: false });
   const index = cases.data ? caseIndex(cases.data) : null;
-  const recent = [...runs]
+  const [showAll, setShowAll] = useState(false);
+  const all = [...runs]
     .map((run) => ({ run, row: recentCaseRow(run, index) }))
-    .sort((a, b) => b.row.activeAt.localeCompare(a.row.activeAt))
-    .slice(0, LANDING_RECENT_COUNT);
+    .sort((a, b) => b.row.activeAt.localeCompare(a.row.activeAt));
+  const recent = showAll ? all : all.slice(0, LANDING_RECENT_COUNT);
   const lead = shownRunStatus(recent[0]?.run ?? {});
   return (
     <section className="landing-recent" aria-labelledby="landing-recent-title">
@@ -219,6 +220,11 @@ function RecentCases() {
           })}
         </ul>
       )}
+      {all.length > LANDING_RECENT_COUNT ? (
+        <button type="button" className="button" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>
+          {showAll ? "접기" : `더 보기 (${all.length - LANDING_RECENT_COUNT}개)`}
+        </button>
+      ) : null}
     </section>
   );
 }

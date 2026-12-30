@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { useRuns } from "../../state/hooks";
+import { typedPath } from "../../utils/pathText";
 import { BrowsePanel } from "../case/BrowsePanel";
 import type { FieldSpec, FormValue } from "./analysisForm";
 import { ChoiceListField } from "./ChoiceListField";
@@ -180,7 +181,9 @@ export function Field({ field, value, error, showError, onChange, onTouch, runId
           aria-describedby={describedBy}
           aria-invalid={Boolean(visibleError)}
           onBlur={onTouch}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) =>
+            onChange(field.type === "path" ? typedPath(event.target.value) : event.target.value)
+          }
         />
         {field.type === "path" ? (
           <button

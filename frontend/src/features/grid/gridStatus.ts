@@ -75,6 +75,7 @@ export function gridEmptyState({
   compactMode,
   emptyText,
   folderOnly,
+  partial,
 }: {
   runId: string | null;
   ref: CollectionRef;
@@ -85,6 +86,8 @@ export function gridEmptyState({
   compactMode: boolean;
   emptyText: string | undefined;
   folderOnly: boolean;
+  /** WHY: evidence: the list ended before every row was looked at. */
+  partial: boolean;
 }): GridEmptyState {
   if (!runId) {
     return {
@@ -98,6 +101,13 @@ export function gridEmptyState({
   }
   if (ref.id === "search" && !hasKeywords) {
     return { icon: "search", text: "검색어를 입력하면 결과가 여기에 표시됩니다." };
+  }
+  if (ref.id === "search" && partial) {
+    return {
+      icon: "search",
+      text: "찾아본 범위에는 없습니다. 다 찾아보지 못했으므로 없다고 볼 수 없습니다.",
+      filtered: true,
+    };
   }
   if (sortBuilding) {
     return { icon: "clock", text: "전체 정렬 인덱스를 만드는 중입니다. 끝나면 정렬된 순서로 표시합니다." };

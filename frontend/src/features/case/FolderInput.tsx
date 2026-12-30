@@ -1,5 +1,6 @@
 import type { InputHTMLAttributes } from "react";
 import { useState } from "react";
+import { typedPath } from "../../utils/pathText";
 import { BrowsePanel } from "./BrowsePanel";
 
 export function FolderInput({
@@ -21,7 +22,7 @@ export function FolderInput({
           type="text"
           style={{ flex: 1 }}
           value={value}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) => onChange(typedPath(event.target.value))}
         />
         {input.disabled ? null : (
           <button

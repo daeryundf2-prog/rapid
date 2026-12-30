@@ -206,6 +206,61 @@ describe("SearchWorkspace status", () => {
     expect(screen.getByRole("button", { name: "색인 다시 만들기" })).toBeTruthy();
   });
 
+  const outOfTime = (scanReason: string | null) => ({
+    backend: "scan" as const,
+    warnings: ["다 찾지 못했습니다"],
+    outOfTime: true,
+    scanReason,
+    indexFailure: null,
+  });
+  const WITH_INDEX = { name: "이 옵션 없이 색인에서 찾기" };
+
+  it("one press after a scan that ran out of time asks the index, with the options it knows", async () => {
+    useSearchState.getState().patchOptions({ mode: "fuzzy", pathContains: "Users", sources: ["documents"] });
+    mount("급여대장");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({ matches: [], truncated: true, scanned: { documents: { stopped: "budget" } } }),
+      ),
+    );
+    const search = { keywords: ["급여대장"], mode: "fuzzy" as const };
+    await act(async () => void (await fetchSearchPage("r1", { search, offset: 0, limit: 250 })));
+    fireEvent.click(await screen.findByRole("button", WITH_INDEX));
+    expect(useSearchState.getState().options).toMatchObject({
+      mode: "exact",
+      pathContains: "",
+      sources: ["documents"],
+    });
+  });
+
+  it("a pattern is not looked up as plain words", async () => {
+    useSearchState.getState().patchOptions({ mode: "regex" });
+    mount("급여대장");
+    act(() => useSearchActivity.getState().show("r1", outOfTime("정규식 방식")));
+    expect(await screen.findByText("정규식 방식")).toBeTruthy();
+    expect(screen.queryByRole("button", WITH_INDEX)).toBeNull();
+  });
+
+  it("offers to build the index when there is none to ask", async () => {
+    mount("급여대장", { state: "none" });
+    act(() => useSearchActivity.getState().show("r1", outOfTime("유사 일치 방식")));
+    expect(await screen.findByRole("button", { name: "색인 만들기" })).toBeTruthy();
+    expect(screen.queryByRole("button", WITH_INDEX)).toBeNull();
+  });
+
+  it("what a search left out goes with its own rows", async () => {
+    mount("급여대장");
+    const { show } = useSearchActivity.getState();
+    act(() => show("r1", outOfTime("유사 일치 방식")));
+    expect(await screen.findByRole("button", WITH_INDEX)).toBeTruthy();
+    act(() => show("r1", { backend: "index", warnings: [], scanReason: null, indexFailure: null }));
+    expect(screen.queryByRole("button", WITH_INDEX)).toBeNull();
+    expect(screen.queryByText("다 찾지 못했습니다")).toBeNull();
+    act(() => show("r1", outOfTime("유사 일치 방식")));
+    expect(screen.getByRole("button", WITH_INDEX)).toBeTruthy();
+  });
+
   it("does not carry another run's scan reason or cancelled search over", async () => {
     const { begin, cancel } = useSearchActivity.getState();
     begin("r9", "scan", "다른 처리 작업의 이유");
@@ -221,7 +276,7 @@ describe("SearchWorkspace status", () => {
     const older = begin("r1", "index", null);
     begin("r1", "index", null);
     settle(older);
-    arrive(older, "index", ["이전 검색의 알림"]);
+    arrive(older, { ...outOfTime(null), warnings: ["이전 검색의 알림"] });
     expect(useSearchActivity.getState()).toMatchObject({ pending: "index", arrived: null });
   });
 });

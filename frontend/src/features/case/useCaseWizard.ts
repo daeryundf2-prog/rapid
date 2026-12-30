@@ -239,6 +239,10 @@ export function useCaseWizard({
         : undefined;
 
   return {
+    filled: [
+      ...Object.values(info),
+      ...drafts.flatMap((draft) => [draft.path, draft.displayName, draft.expectedHash]),
+    ].some((text) => text.trim() !== ""),
     step,
     back: () => setStep((s) => s - 1),
     next,

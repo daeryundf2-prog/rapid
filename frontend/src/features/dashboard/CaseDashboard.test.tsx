@@ -159,6 +159,7 @@ function routes(overrides: Record<string, unknown> = {}) {
     }),
     "GET /api/runs/r1/search": (call: RecordedCall) => {
       const keyword = new URL(call.url, "http://x").searchParams.get("keyword");
+      if (keyword === "bank") return { summary: { match_count: 0 }, truncated: true };
       return { summary: { match_count: keyword === "invoice" ? KEYWORD_COUNT_LIMIT : 12 } };
     },
     ...overrides,
@@ -211,6 +212,7 @@ describe("CaseDashboard (접수)", () => {
     const keywords = card("키워드 일치");
     await waitFor(() => expect(keywords.textContent).toContain("12"));
     await waitFor(() => expect(keywords.textContent).toContain(`${KEYWORD_COUNT_LIMIT}+`));
+    await waitFor(() => expect(keywords.textContent).toMatch(/(?<!\d)0\+/));
     const searches = calls.filter((c) => c.url.startsWith("/api/runs/r1/search"));
     expect(searches.map((c) => new URL(c.url, "http://x").searchParams.get("keyword"))).toEqual([
       "fraud",

@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { createRun } from "../../api/runs";
+import { typedPath } from "../../utils/pathText";
 import { navigate } from "../tree/adapter";
 import { BrowsePanel } from "./BrowsePanel";
 import { ErrorText } from "./ErrorText";
@@ -85,7 +86,7 @@ export function RunDialog({
               style={{ flex: 1 }}
               value={form.root}
               aria-invalid={Boolean(errors.root)}
-              onChange={(e) => set("root", e.target.value)}
+              onChange={(e) => set("root", typedPath(e.target.value))}
             />
             <button type="button" className="button" onClick={() => setBrowsing((v) => !v)}>
               찾아보기

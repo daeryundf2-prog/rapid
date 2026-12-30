@@ -6,6 +6,7 @@
 
 import { ApiError, api } from "../../api/client";
 import type { RawPage, RawRow } from "../../api/collections";
+import type { SearchAnswer } from "../../api/collections/page";
 import type { CollectionQuery } from "../../contracts/collection";
 import { useSearchActivity } from "./activity";
 import { querySearchIndex } from "./api";
@@ -145,6 +146,7 @@ async function indexPage(
 interface ScanResult {
   readonly page: RawPage;
   readonly warnings: readonly string[];
+  readonly outOfTime?: boolean;
 }
 
 /** The last scan response: one scan answers every grid page of its search. */
@@ -171,9 +173,8 @@ function scanUrl(runId: string, spec: SearchSpec, extensions: readonly string[])
 async function scanAll(url: string, signal: AbortSignal | undefined): Promise<ScanResult> {
   const payload = await api<Record<string, unknown>>(url, { signal });
   const rows = Array.isArray(payload.matches) ? payload.matches.filter(isRecord) : [];
-  const incompleteSource =
-    isRecord(payload.scanned) &&
-    Object.values(payload.scanned).some((source) => isRecord(source) && source.complete === false);
+  const scanned = isRecord(payload.scanned) ? Object.values(payload.scanned).filter(isRecord) : [];
+  const incompleteSource = scanned.some((source) => source.complete === false);
   return {
     page: {
       rows,
@@ -184,6 +185,9 @@ async function scanAll(url: string, signal: AbortSignal | undefined): Promise<Sc
       elapsedMs: typeof payload.elapsed_ms === "number" ? payload.elapsed_ms : 0,
     },
     warnings: Array.isArray(payload.warnings) ? payload.warnings.map(String) : [],
+    ...(scanned.some((source) => source.stopped === "budget" || Number(source.unchecked_rows) > 0)
+      ? { outOfTime: true }
+      : {}),
   };
 }
 
@@ -210,10 +214,14 @@ async function scanPage(
   const url = scanUrl(runId, spec, extensions);
   // The first page asks the server; the later ones cut the same response.
   if (query.offset === 0 || lastScan?.url !== url) lastScan = { url, response: scanAll(url, signal) };
-  const { page, warnings } = await lastScan.response;
+  const { page, warnings, outOfTime } = await lastScan.response;
   const rows = page.rows.slice(query.offset, query.offset + query.limit);
   const note = scanNote(spec);
-  return { page: { ...page, rows, offset: query.offset }, warnings: note ? [note, ...warnings] : warnings };
+  return {
+    page: { ...page, rows, offset: query.offset },
+    warnings: note ? [note, ...warnings] : warnings,
+    ...(outOfTime ? { outOfTime } : {}),
+  };
 }
 
 function isMissingIndex(error: unknown): error is ApiError {
@@ -235,30 +243,30 @@ async function searchPage(
   const plan = searchPlan(spec, query.extension);
   const indexPlan = plan.kind === "index" && first !== "scan" ? plan : null;
   const activity = query.offset === 0 ? useSearchActivity.getState() : null;
-  const search =
-    activity?.begin(
-      runId,
-      indexPlan === null ? "scan" : "index",
-      plan.kind === "scan" ? plan.reason : null,
-    ) ?? 0;
+  const scanReason = plan.kind === "scan" ? plan.reason : null;
+  const search = activity?.begin(runId, indexPlan === null ? "scan" : "index", scanReason) ?? 0;
+  let indexFailure: SearchAnswer["indexFailure"] = null;
+  const answer = (searchAnswer: SearchAnswer, page: RawPage) => {
+    activity?.arrive(search, searchAnswer);
+    return { page: { ...page, searchAnswer }, backend: searchAnswer.backend };
+  };
   try {
     if (indexPlan !== null) {
       try {
         const { page, warnings } = await indexPage(runId, indexPlan, query, signal);
-        activity?.arrive(search, "index", warnings);
-        return { page, backend: "index" };
+        return answer({ backend: "index", warnings, scanReason, indexFailure }, page);
       } catch (error) {
         // No usable index (none yet, or unreadable): the bounded scan still answers.
         if (!isMissingIndex(error)) throw error;
         if (first === "index") {
           throw new Error(INDEX_CHANGED);
         }
-        activity?.fallBack(search, error.status === 409 ? "corrupt" : "none");
+        indexFailure = error.status === 409 ? "corrupt" : "none";
+        activity?.fallBack(search, indexFailure);
       }
     }
-    const { page, warnings } = await scanPage(runId, spec, query, signal);
-    activity?.arrive(search, "scan", warnings);
-    return { page, backend: "scan" };
+    const { page, ...notes } = await scanPage(runId, spec, query, signal);
+    return answer({ backend: "scan", ...notes, scanReason, indexFailure }, page);
   } catch (error) {
     activity?.settle(search);
     throw error;

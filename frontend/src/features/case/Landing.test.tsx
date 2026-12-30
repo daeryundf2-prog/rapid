@@ -45,6 +45,10 @@ describe("landing card (visual-polish S10)", () => {
     expect(links).toHaveLength(LANDING_RECENT_COUNT);
     expect(links[0]?.textContent).toContain(`case${LANDING_RECENT_COUNT + 1}`);
     expect(links[0]?.getAttribute("href")).toBe(`#/case/run-${LANDING_RECENT_COUNT + 1}aaaaaaa/intake`);
+    fireEvent.click(screen.getByRole("button", { name: "더 보기 (2개)" }));
+    expect(screen.getAllByRole("link")).toHaveLength(LANDING_RECENT_COUNT + 2);
+    fireEvent.click(screen.getByRole("button", { name: "접기" }));
+    expect(screen.getAllByRole("link")).toHaveLength(LANDING_RECENT_COUNT);
   });
 
   it("the summary of the newest run says 처리 완료 only when nothing is left undone", async () => {

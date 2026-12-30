@@ -140,7 +140,7 @@ export function saveCaseNotes(
   return api<CaseNotes>(`${run(runId)}/case-notes`, { method: "PUT", body: JSON.stringify(notes) });
 }
 
-/** Match count for one keyword (`/search?keyword=…&limit=N`); `capped` when the limit was hit. */
+/** WHY: evidence: `capped` when the limit was hit or the time ran out, so that more matches may exist. */
 export async function getKeywordHitCount(
   runId: string,
   keyword: string,
@@ -148,7 +148,7 @@ export async function getKeywordHitCount(
   signal?: AbortSignal,
 ): Promise<{ count: number; capped: boolean }> {
   const params = new URLSearchParams({ keyword, limit: String(limit) });
-  const payload = await api<{ summary?: { match_count?: number }; matches?: unknown[] }>(
+  const payload = await api<{ summary?: { match_count?: number }; matches?: unknown[]; truncated?: boolean }>(
     `${run(runId)}/search?${params}`,
     { signal },
   );
@@ -158,5 +158,5 @@ export async function getKeywordHitCount(
       : Array.isArray(payload.matches)
         ? payload.matches.length
         : 0;
-  return { count, capped: count >= limit };
+  return { count, capped: count >= limit || payload.truncated === true };
 }

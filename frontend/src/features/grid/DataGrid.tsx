@@ -788,6 +788,7 @@ export function DataGrid(props: DataGridProps = {}) {
     compactMode,
     emptyText: def.emptyText,
     folderOnly: ref.id === "files" && shell.route.dir !== undefined && !shell.route.rec,
+    partial: cq.truncated && cq.loadedCount === 0,
   });
 
   const serverFiltering =

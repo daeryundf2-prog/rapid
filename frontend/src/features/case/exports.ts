@@ -68,8 +68,8 @@ export const OTHER_EXPORT_ACTIONS: ExportAction[] = [
     label: "전체 아티팩트",
     needsCandidates: false,
     audience: "제출·검토 담당자",
-    contents: "모든 아티팩트를 유형별 시트로, 해시 목록은 CSV로",
-    file: "XLSX·CSV",
+    contents: "모든 아티팩트를 유형별 시트로 (만든 파일의 해시 목록은 결과 폴더에 CSV로 남김)",
+    file: "XLSX",
   },
 ];
 

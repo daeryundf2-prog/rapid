@@ -203,9 +203,9 @@ describe("EvidenceTree (탐색 domain tree)", () => {
 
   it("a question node opens its list on the first click; an empty one stays and says why", async () => {
     await renderTree();
-    fireEvent.click(item("시간대"));
+    fireEvent.click(item("타임라인"));
     expect(window.location.hash).toBe("#/case/r1/explore/timeline");
-    await waitFor(() => expect(item("시간대").getAttribute("aria-selected")).toBe("true"));
+    await waitFor(() => expect(item("타임라인").getAttribute("aria-selected")).toBe("true"));
     fireEvent.click(item("로그인·계정"));
     expect(window.location.hash).toBe("#/case/r1/explore/artifacts/eventlog?types=eventlog-logon-session");
     const exec = questionItem("exec") as HTMLElement;

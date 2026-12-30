@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { importRun } from "../../api/runs";
+import { typedPath } from "../../utils/pathText";
 import { navigate } from "../tree/adapter";
 import { BrowsePanel } from "./BrowsePanel";
 import { ErrorText } from "./ErrorText";
@@ -65,7 +66,7 @@ export function ImportDialog({
               type="text"
               style={{ flex: 1 }}
               value={outputDir}
-              onChange={(e) => setOutputDir(e.target.value)}
+              onChange={(e) => setOutputDir(typedPath(e.target.value))}
             />
             <button type="button" className="button" onClick={() => setBrowsing((v) => !v)}>
               찾아보기

@@ -2628,6 +2628,18 @@
       ],
       "context": "features/search/SearchStatus.tsx#SearchStatus"
     },
+    "SearchStatus.button.이 옵션 없이 색인에서 찾기": {
+      "label": "이 옵션 없이 색인에서 찾기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "이 옵션 없이 색인에서 찾기"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/search/SearchStatus.tsx#SearchStatus"
+    },
     "SearchWorkspace.button.검색 비교": {
       "label": "검색 비교",
       "kind": "action",
@@ -4037,6 +4049,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/case/RemoveCaseDialog.tsx#RemoveCaseDialog"
+    },
+    "case-wizard.button.on-close": {
+      "label": "onClose",
+      "kind": "action",
+      "selector": {
+        "testId": "case-wizard.button.on-close"
+      },
+      "route": "/v2/",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseWizard.tsx#CaseWizard"
     },
     "case-wizard.button.set-drafts": {
       "label": "증거 {label} 삭제",
@@ -6832,6 +6855,17 @@
       "api": [],
       "context": "features/viewer/views/meta/RecordSection.tsx#GovernanceSection"
     },
+    "grid-absent": {
+      "label": "grid-absent",
+      "kind": "panel",
+      "selector": {
+        "testId": "grid-absent"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/GridNotices.tsx#GridNotices"
+    },
     "grid-autohidden-{id}": {
       "label": "grid-autohidden-{id}",
       "kind": "panel",
@@ -6980,6 +7014,17 @@
       "kind": "action",
       "selector": {
         "testId": "grid-notices.button.fold-on-toggle"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/GridNotices.tsx#GridNotices"
+    },
+    "grid-notices.button.summary": {
+      "label": "summary",
+      "kind": "action",
+      "selector": {
+        "testId": "grid-notices.button.summary"
       },
       "route": "/v2/#/case/{runId}/explore/artifacts",
       "shortcut": null,
@@ -8736,6 +8781,17 @@
       "kind": "action",
       "selector": {
         "testId": "recent-cases.button.landing-case-remove"
+      },
+      "route": "/v2/",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/Landing.tsx#RecentCases"
+    },
+    "recent-cases.button.set-show-all": {
+      "label": "setShowAll",
+      "kind": "action",
+      "selector": {
+        "testId": "recent-cases.button.set-show-all"
       },
       "route": "/v2/",
       "shortcut": null,

@@ -8,7 +8,7 @@
  * `field:` clause) is one search, read by the server as written.
  */
 
-import type { SearchOptions } from "../../api/keywordPacks";
+import { DEFAULT_SEARCH_OPTIONS, type SearchOptions } from "../../api/keywordPacks";
 import type { CollectionQuery } from "../../contracts/collection";
 
 /** How several searches show together: `any` = a row of any search, `all` = rows every search matches. */
@@ -245,6 +245,22 @@ const INDEX_COLLECTIONS: Readonly<Record<string, string>> = {
 export type SearchPlan =
   | { readonly kind: "index"; readonly q: string; readonly hideHashLists?: readonly string[] }
   | { readonly kind: "scan"; readonly reason: string };
+
+/** WHY: evidence: the options with which the index answers; none for a pattern, which it would look up as plain words. */
+export function indexOptions(options: SearchOptions): Partial<SearchOptions> | null {
+  if (options.mode === "regex") return null;
+  const { pathContains, proximityWindow, ocr, hideKnownGood, keywordPacks } = DEFAULT_SEARCH_OPTIONS;
+  const indexed = options.sources.every((source) => INDEX_COLLECTIONS[source] !== undefined);
+  return {
+    mode: "exact",
+    sources: indexed ? options.sources : [],
+    pathContains,
+    proximityWindow,
+    ocr,
+    hideKnownGood,
+    keywordPacks,
+  };
+}
 
 export function searchPlan(spec: RoutedSpec, extensions: readonly string[] = []): SearchPlan {
   if (spec.mode !== "exact") {

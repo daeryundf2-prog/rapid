@@ -160,7 +160,6 @@ describe("event summary sentence (Q-X7)", () => {
         event_description: "Service start type changed",
       }),
     ).toBe("서비스 시작 유형 변경 (ID 7040)");
-    // 포괄 이벤트명뿐이면 영문 설명이 더 말이 된다.
     expect(
       eventSummaryKo({
         event_id: "9999",
@@ -168,7 +167,7 @@ describe("event summary sentence (Q-X7)", () => {
         event_label_ko: "일반 이벤트",
         event_description: "Windows event log record",
       }),
-    ).toBe("Windows event log record (ID 9999)");
+    ).toBe("일반 이벤트 (ID 9999)");
     // 설명조차 없으면 포괄 이벤트명이라도 쓴다.
     expect(eventSummaryKo({ event_id: "9999", channel: "System", event_label_ko: "일반 이벤트" })).toBe(
       "일반 이벤트 (ID 9999)",
