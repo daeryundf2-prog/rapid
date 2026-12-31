@@ -9,6 +9,7 @@ import threading
 import time
 import weakref
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import (
@@ -230,8 +231,8 @@ def case_report_file(store: RunJobStore, run_id: str, format_name: str, workspac
         return verified_case_report_response(export_paths, normalized, media_types[normalized])
 
 
-def start_artifact_export(store: RunJobStore, run_id: str, owner: object | None) -> dict[str, object]:
-    """Queue the artifact export, keeping the workbook it replaces as a version."""
+def start_artifact_export(store: RunJobStore, run_id: str, owner: object | None, format_name: str) -> dict[str, object]:
+    """Queue the artifact export, keeping the one it replaces as a version."""
     generated_by = recorded_actor()
     with run_deliverable_lock(run_id):
         scope = run_scope(store, run_id)
@@ -244,7 +245,7 @@ def start_artifact_export(store: RunJobStore, run_id: str, owner: object | None)
             [output_path, manifest_path, audit_path_for(output_path)],
             output_path.with_name(ARTIFACT_EXPORT_HISTORY_DIR),
         )
-        state = ANALYSIS_RUNNER.submit(scope, ARTIFACT_EXPORT_KIND, {}, owner=owner, requested_by=generated_by)
+        state = ANALYSIS_RUNNER.submit(scope, ARTIFACT_EXPORT_KIND, {"format": format_name}, owner=owner, requested_by=generated_by)
     return {**public_state(state), "previous_version": str(previous) if previous else None}
 
 
@@ -481,18 +482,26 @@ def _register_case_report_routes(router: APIRouter, store: RunJobStore) -> None:
         )
 
 
+_EXPORT_MEDIA_TYPES = {
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".csv": "text/csv",
+    ".zip": "application/zip",
+    ".json": "application/json",
+}
+
+
 def _register_artifact_export_routes(router: APIRouter, store: RunJobStore, owner: object | None) -> None:
     """The background artifact export."""
 
     @router.post("/api/runs/{run_id}/artifact-export", status_code=202)
-    def create_artifact_export(run_id: str) -> dict[str, object]:
-        """전체 아티팩트 내보내기를 백그라운드 작업으로 시작합니다(워크북 1부 + 해시 매니페스트 CSV, core/artifact_export.py).
+    def create_artifact_export(run_id: str, format: Literal["xlsx", "csv", "json"] = "xlsx") -> dict[str, object]:
+        """전체 아티팩트 내보내기를 백그라운드 작업으로 시작합니다(XLSX·CSV·JSON 1부 + 해시 매니페스트 CSV, core/artifact_export.py).
 
         # WHY: a ~1M-row workbook took minutes to stream and blocked the request (N18 evidence:
         # the manual QA run that reported it); this now runs like the existing search-index job
         # (analysis_kinds.ARTIFACT_EXPORT_KIND) and returns at once with a pollable status.
         """
-        return start_artifact_export(store, run_id, owner)
+        return start_artifact_export(store, run_id, owner, format)
 
 
     @router.get("/api/runs/{run_id}/artifact-export/status")
@@ -515,7 +524,7 @@ def _register_artifact_export_routes(router: APIRouter, store: RunJobStore, owne
         return FileResponse(
             output_path,
             filename=output_path.name,
-            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            media_type=_EXPORT_MEDIA_TYPES[output_path.suffix],
         )
 
 

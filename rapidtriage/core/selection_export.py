@@ -9,11 +9,13 @@ import csv
 import hashlib
 import html
 import json
+import math
 import re
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import TextIO
 
 from .artifact_export import (
     ArtifactTypeSource,
@@ -30,6 +32,8 @@ SELECTION_COMMAND = "selection-export"
 SELECTION_FORMATS = ("xlsx", "csv", "html", "json")
 LIST_NAME = "선택 목록"
 FILES_FOLDER = "원본 파일"
+LEADING_FIELDS = {"number": "번호", "kind": "종류", "title": "이름·내용", "time": "기록의 시각", "time_label": "기록의 시각이 뜻하는 것"}
+REVIEW_FIELDS = {"review_status": "판정", "review_tags": "태그", "review_note": "메모"}
 _TITLE = "선택 항목 내보내기"
 _CHUNK = 1024 * 1024
 _NAME_MAX = 100
@@ -74,24 +78,46 @@ def _text(value: object) -> str:
     return "" if value is None else str(value).upper() if isinstance(value, bool) else str(value)
 
 
+def csv_table(handle: TextIO, headers: Iterable[object], keys: Sequence[str], rows: Iterable[Row]) -> None:
+    writer = csv.writer(handle)
+    writer.writerow([spreadsheet_csv_cell(header) for header in headers])
+    for row in rows:
+        writer.writerow([spreadsheet_csv_cell(_text(row.get(key))) for key in keys])
+
+
+def json_line(value: object) -> str:
+    try:
+        return json.dumps(value, ensure_ascii=False, allow_nan=False)
+    except ValueError:
+        # WHY: format: JSON has no number for NaN or infinity, which a record can hold; it is written as text.
+        return json.dumps(_finite(value), ensure_ascii=False, allow_nan=False)
+
+
+def _finite(value: object) -> object:
+    if isinstance(value, Mapping):
+        return {key: _finite(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_finite(item) for item in value]
+    return str(value) if isinstance(value, float) and not math.isfinite(value) else value
+
+
+def json_table(handle: TextIO, columns: Iterable[tuple[str, str]], keys: Sequence[str], rows: Iterable[Row]) -> None:
+    """The members ``columns`` and ``rows`` of a JSON object, one row per line."""
+    handle.write(f'"columns": {json_line([{"key": key, "label": label} for key, label in columns])},\n"rows": [')
+    handle.writelines((",\n" if number else "\n") + json_line({key: row.get(key) for key in keys}) for number, row in enumerate(rows))
+    handle.write("\n]")
+
+
 def _write_csv(path: Path, table: SelectionTable, rows: Iterator[Row]) -> None:
     with path.open("w", encoding="utf-8-sig", errors=PLAIN_ERRORS, newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow([spreadsheet_csv_cell(header) for _key, header in table.pairs])
-        for row in rows:
-            writer.writerow([spreadsheet_csv_cell(_text(row.get(key))) for key, _header in table.pairs])
+        csv_table(handle, [header for _key, header in table.pairs], [key for key, _header in table.pairs], rows)
 
 
 def _write_json(path: Path, table: SelectionTable, rows: Iterator[Row]) -> None:
-    def line(value: object) -> str:
-        return json.dumps(value, ensure_ascii=False)
-
     with path.open("w", encoding="utf-8", errors=JSON_ERRORS, newline="\n") as handle:
-        columns = [{"key": key, "label": label} for key, label in table.pairs]
-        handle.write(f'{{"title": {line(_TITLE)},\n"cover": {line(dict(table.cover))},\n"columns": {line(columns)},\n"rows": [')
-        for number, row in enumerate(rows):
-            handle.write((",\n" if number else "\n") + line({key: row.get(key) for key, _label in table.pairs}))
-        handle.write("\n]}\n")
+        handle.write(f'{{"title": {json_line(_TITLE)},\n"cover": {json_line(dict(table.cover))},\n')
+        json_table(handle, table.pairs, [key for key, _header in table.pairs], rows)
+        handle.write("}\n")
 
 
 def _write_html(path: Path, table: SelectionTable, rows: Iterator[Row]) -> None:

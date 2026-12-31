@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { ArtifactExportFormat } from "../../api/reports";
 import { KEY_MAP } from "../../contracts/command";
 import { REPORT_MAX_ITEMS } from "../../contracts/report";
 import { keyLabel } from "../../shortcuts";
@@ -22,6 +23,7 @@ export interface ExportAction {
   audience: string;
   contents: string;
   file: string;
+  format?: ArtifactExportFormat;
 }
 
 export const REPORT_ACTION: ExportAction = {
@@ -68,8 +70,30 @@ export const OTHER_EXPORT_ACTIONS: ExportAction[] = [
     label: "전체 아티팩트",
     needsCandidates: false,
     audience: "제출·검토 담당자",
-    contents: "모든 아티팩트를 유형별 시트로 (만든 파일의 해시 목록은 결과 폴더에 CSV로 남김)",
+    contents:
+      "모든 아티팩트와 그 원본 파일 정보를 유형별 시트로 (만든 파일의 해시 목록은 결과 폴더에 CSV로 남김)",
     file: "XLSX",
+    format: "xlsx",
+  },
+  {
+    kind: "artifact-export",
+    commandId: "export.artifact-export-csv",
+    label: "전체 아티팩트(CSV)",
+    needsCandidates: false,
+    audience: "다른 분석 도구",
+    contents: "위와 같은 내용을 유형별 CSV 파일로",
+    file: "CSV, 유형이 여럿이면 ZIP",
+    format: "csv",
+  },
+  {
+    kind: "artifact-export",
+    commandId: "export.artifact-export-json",
+    label: "전체 아티팩트(JSON)",
+    needsCandidates: false,
+    audience: "다른 분석 도구",
+    contents: "위와 같은 내용을 한 JSON 파일로",
+    file: "JSON",
+    format: "json",
   },
 ];
 
@@ -90,7 +114,7 @@ export const DEFAULT_REPORT_TEMPLATE = "legal-handoff";
 export const EXPERT_REPORT_TEMPLATE = "korean-expert";
 
 export interface ExportOptions {
-  format?: ReportFormat;
+  format?: ReportFormat | ArtifactExportFormat;
   template?: string;
   meta?: Partial<ReportMeta>;
 }
@@ -120,12 +144,12 @@ export const useExportCount = create<{
 }>(() => ({ count: 0, last: null }));
 
 // WHY: this event's schema (approved-p0.json event:output.downloaded) takes format/source, not the ExportKind/file name this feature uses internally, so these two map one to the other.
-const OUTPUT_FORMAT_OF: Record<ExportKind, (format?: ReportFormat) => OutputFormat> = {
-  "case-report": (format) => format ?? "html",
+const OUTPUT_FORMAT_OF: Record<ExportKind, (format?: ExportOptions["format"]) => OutputFormat> = {
+  "case-report": (format) => (format === "json" ? "other" : (format ?? "html")),
   "reviewer-bundle": () => "zip",
   "submission-manifest": () => "other",
   "validation-package": () => "other",
-  "artifact-export": () => "xlsx",
+  "artifact-export": (format) => (format === "json" ? "other" : (format ?? "xlsx")),
 };
 const OUTPUT_SOURCE_OF: Record<ExportKind, OutputSource> = {
   "case-report": "report",
@@ -152,7 +176,7 @@ export async function performExport(
 }
 
 const ARTIFACT_EXPORT_POLL_MS = 400;
-const ARTIFACT_EXPORT_POLL_TIMEOUT_MS = 10 * 60 * 1000;
+const ARTIFACT_EXPORT_POLL_TIMEOUT_MS = 60 * 60 * 1000;
 
 // WHY: polls the artifact-export job status (N18 evidence: the export now runs in the background) until it is done.
 async function waitForArtifactExport(
@@ -217,9 +241,11 @@ async function runExport(kind: ExportKind, runId: string, options: ExportOptions
     case "validation-package":
       await getValidationPackage(runId);
       return downloadFile(validationPackageFile(runId), "validation-package.json");
-    case "artifact-export":
-      await createArtifactExport(runId);
+    case "artifact-export": {
+      const format = options.format === "csv" || options.format === "json" ? options.format : "xlsx";
+      await createArtifactExport(runId, format);
       await waitForArtifactExport(runId, getArtifactExportStatus);
-      return downloadFile(artifactExportFile(runId), "artifact-export.xlsx");
+      return downloadFile(artifactExportFile(runId), `artifact-export.${format}`);
+    }
   }
 }

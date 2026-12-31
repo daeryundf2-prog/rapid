@@ -27,7 +27,7 @@ describe("artifact export action", () => {
     const fileName = await performExport("artifact-export", "run-1");
 
     expect(fileName).toBe("artifact-export.xlsx");
-    expect(calls.some((call) => call.method === "POST" && call.url.endsWith("/artifact-export"))).toBe(true);
+    expect(calls.some((call) => call.method === "POST" && call.url.includes("/artifact-export"))).toBe(true);
     expect(calls.some((call) => call.method === "GET" && call.url.endsWith("/artifact-export/status"))).toBe(
       true,
     );
@@ -64,6 +64,21 @@ describe("artifact export action", () => {
       props: { format: "xlsx", source: "artifact_export" },
     });
     expect(JSON.stringify(telemetryCall?.body)).not.toMatch(/artifact-export\.xlsx/);
+  });
+
+  it("asks for the chosen format and keeps the name the server gives the file", async () => {
+    const { calls } = mockFetch({
+      "POST /api/runs/run-1/artifact-export": { status: "queued" },
+      "GET /api/runs/run-1/artifact-export/status": { status: "completed" },
+      "GET /api/runs/run-1/artifact-export/file": new Response(new Blob(["x"]), {
+        status: 200,
+        headers: { "content-disposition": 'attachment; filename="artifact-export.zip"' },
+      }),
+    });
+
+    const { performExport } = await import("./exports");
+    expect(await performExport("artifact-export", "run-1", { format: "csv" })).toBe("artifact-export.zip");
+    expect(calls.some((call) => call.method === "POST" && call.url.endsWith("?format=csv"))).toBe(true);
   });
 
   it("stops polling and rejects when the background job fails", async () => {

@@ -52,7 +52,9 @@ __all__ = [
     "artifact_type_label",
     "build_artifact_export_workbook",
     "build_cover_fields",
+    "distinct_headers",
     "infer_header_pairs",
+    "listed_export",
     "rows_with_detail_columns",
     "rows_with_evidence_paths",
     "unique_sheet_title",
@@ -353,7 +355,7 @@ def build_artifact_export_workbook(
     for source in type_sources:
         label = artifact_type_label(source.type_id)
         fields = [key for key, _ in source.header_pairs]
-        headers = _distinct_headers(source.header_pairs)
+        headers = distinct_headers(source.header_pairs)
         row_iter = iter(source.rows)
         remaining = source.row_count
         part = 1
@@ -506,7 +508,7 @@ def rows_with_detail_columns(rows: Iterable[Mapping[str, object]], pairs: Sequen
         yield split
 
 
-def _distinct_headers(pairs: Sequence[tuple[str, str]]) -> list[str]:
+def distinct_headers(pairs: Sequence[tuple[str, str]]) -> list[str]:
     """The headers of ``pairs``; one that several fields have names its field too."""
     # WHY: format: a detail "name" is labelled "이름", which another detail of the record can be named itself.
     used = Counter(header for _, header in pairs)
@@ -617,6 +619,15 @@ def _folder_pattern(folder: str) -> re.Pattern[str]:
 
 def _path_key(path: str) -> str:
     return path.replace("\\", "/").casefold()
+
+
+def listed_export(manifest_path: Path) -> str:
+    """The name of the export that the hash list beside it is about; empty without a readable list."""
+    try:
+        with manifest_path.open(encoding="utf-8-sig", errors=PLAIN_ERRORS, newline="") as handle:
+            return next((row.get("파일명") or "" for row in csv.DictReader(handle)), "")
+    except (OSError, csv.Error):
+        return ""
 
 
 def artifact_export_is_whole(output_path: Path, manifest_path: Path) -> bool:

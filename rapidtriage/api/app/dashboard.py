@@ -372,7 +372,7 @@ def build_export_history(store: RunJobStore, run_id: str, job: RunJob) -> list[d
         workbook = default_artifact_export_path(store, run_id)
         if workbook.is_file():
             entries.append(
-                _file_entry(workbook, kind="artifact-export", label="전체 아티팩트", download_url=f"{base}/artifact-export/file")
+                _file_entry(workbook, kind="artifact-export", label=f"전체 아티팩트 ({'CSV' if workbook.suffix == '.zip' else workbook.suffix[1:].upper()})", download_url=f"{base}/artifact-export/file")
             )
     except HTTPException:
         pass
