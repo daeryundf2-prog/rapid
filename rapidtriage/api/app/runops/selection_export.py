@@ -46,6 +46,8 @@ from ....core.extract import (
 )
 from ....core.extract_zip import EXTRACT_ZIP_MAX_BYTES
 from ....core.json_stream import JsonStreamError, iter_array_items
+from ....core.link_safe_walk import lstat_is_link
+from ....core.local_paths import overlapping_roots, path_within
 from ....core.report_document import plain_text as markdown_as_text
 from ....core.report_items import record_item
 from ....core.report_run_record import mapping
@@ -78,6 +80,7 @@ from ....core.task_labels import TASK_LABELS
 from ....core.triage_rules.catalog import load_catalog
 from ....core.zip_members import ARCHIVED_SOURCE_SEPARATOR
 from ..analyses import (
+    ACTIVE_STATUSES,
     ANALYSIS_RUNNER,
     ROWS_FILE_NAME,
     AnalysisContext,
@@ -100,6 +103,8 @@ ZIP_FILES_MAX_BYTES = EXTRACT_ZIP_MAX_BYTES - 128 * 1024 * 1024
 """Room for the list beside the copies in a ZIP that may be downloaded."""
 _ARTIFACT_OUTPUT = "rapidtriage-artifacts-"
 _BATCH = 500
+# WHY: provenance: these records do not prove that the process which writes the copies has ended.
+_MAY_STILL_RUN = frozenset({"owner-missing", "owner-invalid", "heartbeat-stale"})
 _LIST_LABELS = {
     ("files", "candidates"): "파일 목록(분석 후보)",
     ("files", "inventory"): "파일 목록(후보 외)",
@@ -146,6 +151,46 @@ def build_selection_export(ctx: AnalysisContext, rows: Sequence[SelectedRow], fo
     finally:
         shutil.rmtree(work, ignore_errors=True)
         spool.unlink(missing_ok=True)
+
+
+def copies_refused(scope: RunScope) -> str:
+    """Why copies of originals may not be written into the result folder; empty when they may."""
+    folders = [str(folder) for folder in (scope.output_dir / "extract", analyses_root(scope.output_dir))]
+    named = (scope.source.get("source_path"), scope.summary.get("root"))
+    # WHY: evidence: the root of an image run is what this program extracted into the result folder, not the evidence.
+    evidence = [path for value in named if value and (path := scope.locate(str(value))) and not _extracted_here(scope, path)]
+    if not overlapping_roots(evidence, folders):
+        return ""
+    return (
+        "처리 결과 폴더가 증거 폴더와 겹쳐 있어 원본 파일의 사본을 만들지 않았습니다. 사본을 쓰면 증거 폴더의 내용이 바뀝니다. "
+        "목록만 내보내거나, 증거 밖의 폴더를 출력 폴더로 정해 다시 처리한 뒤 내보내세요."
+    )
+
+
+def _extracted_here(scope: RunScope, path: str) -> bool:
+    is_folder = str(scope.source.get("type") or "folder") in ("folder", "directory")
+    return not is_folder and path == scope.locate(str(scope.source.get("analysis_root") or "")) and path_within(path, str(scope.output_dir))
+
+
+def remove_interrupted_copies(output_dir: Path) -> list[str]:
+    """Remove the copies that selection exports which a stopped program left unfinished keep below ``output_dir``.
+
+    Returns the folders that could not be removed. An export that a running process still writes stays, and no link is followed."""
+    kept = []
+    for state in ANALYSIS_RUNNER.list_states(output_dir):
+        if state.get("kind") != SELECTION_COMMAND or state.get("status") in ACTIVE_STATUSES or state.get("interrupted_reason") in _MAY_STILL_RUN:
+            continue
+        directory = analyses_root(output_dir) / str(state["analysis_id"])
+        work = directory / "work"
+        try:
+            if any(map(lstat_is_link, (directory.parent, directory, work))):
+                continue
+            shutil.rmtree(work)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            kept.append(str(work))
+    return kept
 
 
 def _publish(ctx: AnalysisContext, work: Path, made: dict[str, object]) -> dict[str, object]:

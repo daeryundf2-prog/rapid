@@ -172,7 +172,7 @@ class SelectionExportOptions(_Options):
 
 
 def prepare_selection_export(options: SelectionExportOptions, scope: RunScope) -> dict[str, object]:
-    from ..runops.selection_export import check_selected_row
+    from ..runops.selection_export import check_selected_row, copies_refused
 
     rows = list(dict.fromkeys((row.collection, row.kind, row.locator) for row in options.rows))
     if not rows:
@@ -183,6 +183,8 @@ def prepare_selection_export(options: SelectionExportOptions, scope: RunScope) -
     if grants and any(collection == "analysis" for collection, _kind, _locator in rows):
         # WHY: provenance: an analysis can read files of another case, and case grants do not cover its rows.
         raise HTTPException(status_code=403, detail="사건별 권한을 쓰는 서버에서는 추가 분석 결과의 행을 내보낼 수 없습니다")
+    if options.include_files and (refused := copies_refused(scope)):
+        raise HTTPException(status_code=409, detail=refused)
     root = analyses_root(scope.output_dir)
     root.mkdir(parents=True, exist_ok=True)
     name = f"selection-{uuid.uuid4().hex}.json"
