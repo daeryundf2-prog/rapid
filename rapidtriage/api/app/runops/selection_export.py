@@ -63,6 +63,7 @@ from ....core.row_source_files import (
     row_path,
 )
 from ....core.selection_export import (
+    EMPTY_VALUES_NOTE,
     FILES_FOLDER,
     LEADING_FIELDS,
     LIST_NAME,
@@ -522,7 +523,7 @@ class _Export:
             "현지 시각은 환산하지 않았습니다. 그 뒤의 세부 항목은 기록된 표기 그대로입니다."
         )
         cover["넣지 않은 값"] = "프로그램이 자기 처리를 스스로 점검한 값은 증거가 아니므로 넣지 않았습니다."
-        cover["빈 값의 뜻"] = f"‘{NOT_RECORDED}’은 증거나 처리 결과에 기록이 없음, ‘{NOT_APPLICABLE}’은 이 항목에 없는 정보, ‘{UNREADABLE}’은 읽으려 했으나 읽지 못했음을 뜻합니다."
+        cover["빈 값의 뜻"] = EMPTY_VALUES_NOTE
         cover["읽지 못한 행"] = f"{self.unread_rows}개" if self.unread_rows else "없음"
         if self.compute:
             cover["해시가 처리할 때와 다른 파일"] = f"경고: {len(self.differing)}개" if self.differing else "없음"

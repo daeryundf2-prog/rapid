@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from ....core.evidence_text import json_text
 from ....core.json_stream import JsonStreamError
 from ....core.local_paths import lexically_within
 from ....core.moved_run import evidence_locator
+from ....core.reported_files import FileLookup, FileRow
 from ....core.row_source_files import file_keys, listed_files
 from ....core.source_file_info import NOT_RECORDED, UNREADABLE, EvidenceFacts
 from ....core.submission import case_identity
@@ -113,6 +115,22 @@ class FileRecords:
             return resolve_allowed_source_file(self.scope.store, self.scope.run_id, path, allow_directory=True, **row).is_dir()
         except HTTPException:
             return False
+
+
+def reported_file_rows(scope: RunScope) -> FileLookup:
+    """The file rows of reported items, as the exports of the run give them."""
+
+    def look_up(wanted: Sequence[tuple[str, FileRow | None]]) -> tuple[Sequence[FileRow | None], str]:
+        with closing(sqlite3.connect("")) as db:
+            files = FileRecords(scope, db, lambda: None)
+            files.add([(f"row:{number}", dict(own)) for number, (_path, own) in enumerate(wanted) if own is not None])
+            for path, own in wanted:
+                if own is None and path:
+                    files.want(path)
+            files.find()
+            return [files.of_path(path) if own is None else files.get(f"row:{number}") for number, (path, own) in enumerate(wanted)], files.missing
+
+    return look_up
 
 
 def joined_files(scope: RunScope, rows: Sequence[Mapping[str, object]]) -> Sequence[Mapping[str, object]]:

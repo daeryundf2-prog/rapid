@@ -32,8 +32,8 @@ export const REPORT_ACTION: ExportAction = {
   label: "보고서",
   needsCandidates: true,
   audience: "보고 수신자(검사·수사관)",
-  contents: "보고서에 포함한 항목과 근거",
-  file: "PDF·Word·HTML·Markdown",
+  contents: "보고서에 포함한 항목과 근거, 그 항목의 원본 파일 목록",
+  file: "PDF·Word·HTML·Markdown, 목록은 Excel",
 };
 
 export const OTHER_EXPORT_ACTIONS: ExportAction[] = [
@@ -100,7 +100,7 @@ export const OTHER_EXPORT_ACTIONS: ExportAction[] = [
 export const BUNDLE_LIMIT =
   "리뷰어 번들에는 증거 파일이 없습니다. 해시로 확인되는 것은 만든 뒤 파일이 바뀌지 않았다는 것까지이며, 만든 사람은 증명하지 않습니다.";
 
-export type ReportFormat = "md" | "html" | "docx" | "pdf";
+export type ReportFormat = "md" | "html" | "docx" | "pdf" | "xlsx";
 
 export interface ReportMeta {
   title: string;

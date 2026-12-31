@@ -343,7 +343,7 @@ def build_export_history(store: RunJobStore, run_id: str, job: RunJob) -> list[d
                 _file_entry(
                     path,
                     kind="case-report",
-                    label=f"보고서 ({format_name.upper()})",
+                    label="보고서의 원본 파일 목록 (XLSX)" if format_name == "xlsx" else f"보고서 ({format_name.upper()})",
                     download_url=f"{base}/case-report/file/{format_name}",
                 )
             )

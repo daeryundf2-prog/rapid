@@ -120,6 +120,11 @@ class ReportItem:
     """Why the hash is missing, or why it is not that of the original file."""
     file_place: str = ""
     step: str = ""
+    command: str = ""
+    entry: Mapping[str, object] = field(default_factory=dict)
+    row: Mapping[str, object] = field(default_factory=dict)
+    file_info: Mapping[str, object] = field(default_factory=dict)
+    """What the list beside the report says about the original file (``reported_files``)."""
 
     @property
     def sort_key(self) -> tuple[bool, str]:
@@ -168,6 +173,9 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
         hashes=mapping(evidence.get("hashes")) or {"sha256": entry.get("sha256") or ""},
         file_place=_place(located if evidence.get("item_path") and display.locate(stored) is None else display.locate(stored), stored),
         step=_step_of(command, reference),
+        command=command,
+        entry=entry,
+        row=row,
     )
     if command in ("files", "docs"):
         _fill_file(item, row, evidence, stored)

@@ -97,6 +97,12 @@ REVIEWER_BUNDLE_HISTORY_DIR = "rapidtriage-reviewer-bundle-history"
 REVIEW_HASH_MAX_BYTES = 100 * 1024 * 1024
 """The largest file of which a new verdict keeps the digest; the report compares a larger one by its size."""
 ARTIFACT_EXPORT_HISTORY_DIR = "rapidtriage-artifact-export-history"
+EXPORT_MEDIA_TYPES = {
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".csv": "text/csv",
+    ".zip": "application/zip",
+    ".json": "application/json",
+}
 EXPORT_NOT_READY_MESSAGE = "아티팩트 내보내기가 아직 준비되지 않았습니다. POST로 작업을 시작하고 상태를 확인하세요"
 EXPORT_CONFLICT_MESSAGE = "아티팩트 내보내기 파일이 해시 목록과 맞지 않습니다. 내보내기를 다시 만드세요"
 
@@ -189,7 +195,7 @@ def generate_case_report(
                 [*case_report_export_paths(report_path).values(), audit_path_for(report_path)],
                 report_path.with_name(CASE_REPORT_HISTORY_DIR),
             )
-            exports = write_case_report_exports(draft.markdown, report_path, generated_by=generated_by)
+            exports = write_case_report_exports(draft.markdown, report_path, generated_by=generated_by, file_list=draft.file_list)
             write_case_report_audit(store, run_id, report_path, request, generated_by=generated_by)
             props.update(status="ok", tagged_row_count=draft.tagged_rows)
     finally:
@@ -213,6 +219,7 @@ def case_report_file(store: RunJobStore, run_id: str, format_name: str, workspac
         "html": "text/html",
         "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "pdf": "application/pdf",
+        "xlsx": EXPORT_MEDIA_TYPES[".xlsx"],
         "manifest": "application/json",
     }
     if normalized not in media_types:
@@ -226,7 +233,7 @@ def case_report_file(store: RunJobStore, run_id: str, format_name: str, workspac
             request = CaseReportCreateRequest()
             draft = build_run_case_report(store, run_id, request, workspace.intake)
             actor = recorded_actor()
-            write_case_report_exports(draft.markdown, report_path, generated_by=actor)
+            write_case_report_exports(draft.markdown, report_path, generated_by=actor, file_list=draft.file_list)
             write_case_report_audit(store, run_id, report_path, request, generated_by=actor)
         return verified_case_report_response(export_paths, normalized, media_types[normalized])
 
@@ -482,14 +489,6 @@ def _register_case_report_routes(router: APIRouter, store: RunJobStore) -> None:
         )
 
 
-_EXPORT_MEDIA_TYPES = {
-    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    ".csv": "text/csv",
-    ".zip": "application/zip",
-    ".json": "application/json",
-}
-
-
 def _register_artifact_export_routes(router: APIRouter, store: RunJobStore, owner: object | None) -> None:
     """The background artifact export."""
 
@@ -524,7 +523,7 @@ def _register_artifact_export_routes(router: APIRouter, store: RunJobStore, owne
         return FileResponse(
             output_path,
             filename=output_path.name,
-            media_type=_EXPORT_MEDIA_TYPES[output_path.suffix],
+            media_type=EXPORT_MEDIA_TYPES[output_path.suffix],
         )
 
 

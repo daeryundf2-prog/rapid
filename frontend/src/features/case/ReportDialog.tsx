@@ -25,6 +25,7 @@ const FORMATS: Array<{ id: ReportFormat; label: string }> = [
   { id: "docx", label: "Word (docx)" },
   { id: "html", label: "HTML" },
   { id: "md", label: "Markdown" },
+  { id: "xlsx", label: "Excel (원본 파일 목록만)" },
 ];
 
 interface CoverField {
@@ -189,6 +190,10 @@ export function ReportDialog({
           </div>
         ))}
       </div>
+      <p className="case-help">
+        보고서를 만들면 보고한 항목의 원본 파일 정보를 담은 Excel 목록도 함께 만듭니다. 목록은 여기서 형식을
+        Excel로 고르거나 내보내기 이력에서 받을 수 있습니다.
+      </p>
       <p className="case-help">
         비워 둔 칸은 케이스에 적은 값으로 채우고, 없으면 손으로 적을 빈 줄로 남깁니다.{" "}
         {expert ? "감정인" : "분석관"} 칸은 검토한 사람의 이름으로 채웁니다.
