@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping
 
 from ....core.audit import audit_path_for, staged_files, write_audit_record
 from ....core.evidence_display import EvidenceDisplay
-from ....core.jobs import RunJobStore
+from ....core.jobs import RunJob, RunJobStore
 from ....core.report_evidence import evidence_timezone, file_name, source_parts
 from ....core.report_run_record import (
     HASH_STATUS_TEXT,
@@ -19,6 +19,7 @@ from ....core.report_run_record import (
 )
 from ....core.submission import case_identity
 from ..finished_runs import get_finished_job
+from ..helpers import served_run_output_dir
 from .submission import case_of_run
 
 
@@ -40,6 +41,30 @@ def _integrity_state(summary: Mapping[str, object], audit: Mapping[str, object] 
     return f"원본 SHA-256 기록 {computed}/{len(parts)}개 파일(취득 해시와의 대조 여부는 기록 없음): {listed}"
 
 
+def run_export_cover(
+    store: RunJobStore, run_id: str, job: RunJob, *, generated_by: str | None, total_rows: int, scope: str = "전체 아티팩트"
+) -> dict[str, object]:
+    """The cover of an export of rows of the run: which case and evidence, by whom, and what the run could not read."""
+    from ....core.artifact_export import build_cover_fields
+    from ....core.report_sections import lacking_evidence
+
+    recorded = case_of_run(store, run_id, job)
+    case = case_identity(recorded.details, recorded.evidence)
+    cover = build_cover_fields(
+        run_id=run_id,
+        case_id=" ".join(filter(None, (case.get("case_number"), case.get("case_name")))) or str(job.summary.get("case_id") or run_id),
+        generated_at=dt.datetime.now(dt.timezone.utc).isoformat(),
+        generated_by=generated_by,
+        total_rows=total_rows,
+        time_zone_label=f"행마다 다를 수 있음, 증거의 시간대: {evidence_timezone(job.summary) or '증거에서 확인되지 않음'}",
+        evidence_name=" ".join(filter(None, (case.get("evidence_number"), case.get("evidence_name")))) or EvidenceDisplay.for_run(job.summary).evidence,
+        evidence_integrity_state=_integrity_state(job.summary, load_run_audit(served_run_output_dir(job))),
+        scope=scope,
+    )
+    cover["증거에서 읽지 못한 자료"] = " / ".join(lacking_evidence(job.summary)) or "기록된 것 없음"
+    return cover
+
+
 def build_run_artifact_export(
     store: RunJobStore,
     run_id: str,
@@ -58,7 +83,6 @@ def build_run_artifact_export(
         ARTIFACT_EXPORT_MANIFEST_NAME,
         ArtifactTypeSource,
         build_artifact_export_workbook,
-        build_cover_fields,
         infer_header_pairs,
         rows_with_detail_columns,
         rows_with_evidence_paths,
@@ -72,15 +96,13 @@ def build_run_artifact_export(
         resolve_records_path,
     )
     from ....core.json_stream import JsonStreamError
-    from ....core.report_sections import lacking_evidence
     from ....core.run_summary_file import OUTPUTS_LEFT_OUT
-    from ..helpers import default_artifact_export_path, served_run_output_dir
+    from ..helpers import default_artifact_export_path
 
     job = get_finished_job(store, run_id)
     display = EvidenceDisplay.for_run(job.summary)
     outputs = job.summary.get("outputs")
     outputs = outputs if isinstance(outputs, Mapping) else {}
-    output_dir = served_run_output_dir(job)
 
     type_sources: list[ArtifactTypeSource] = []
     unread: list[str] = []
@@ -131,21 +153,8 @@ def build_run_artifact_export(
         type_sources.append(ArtifactTypeSource(type_id, rows, row_count, header_pairs))
         total_rows += row_count
 
-    generated_at = dt.datetime.now(dt.timezone.utc).isoformat()
-    recorded = case_of_run(store, run_id, job)
-    case = case_identity(recorded.details, recorded.evidence)
-    cover = build_cover_fields(
-        run_id=run_id,
-        case_id=" ".join(filter(None, (case.get("case_number"), case.get("case_name")))) or str(job.summary.get("case_id") or run_id),
-        generated_at=generated_at,
-        generated_by=generated_by,
-        total_rows=total_rows,
-        time_zone_label=f"행마다 다를 수 있음, 증거의 시간대: {evidence_timezone(job.summary) or '증거에서 확인되지 않음'}",
-        evidence_name=" ".join(filter(None, (case.get("evidence_number"), case.get("evidence_name")))) or display.evidence,
-        evidence_integrity_state=_integrity_state(job.summary, load_run_audit(output_dir)),
-    )
+    cover = run_export_cover(store, run_id, job, generated_by=generated_by, total_rows=total_rows)
     cover["읽지 못한 산출물"] = "; ".join(unread) or "없음"
-    cover["증거에서 읽지 못한 자료"] = " / ".join(lacking_evidence(job.summary)) or "기록된 것 없음"
     output_path = default_artifact_export_path(store, run_id)
     # WHY: the background artifact-export job (analysis_kinds.py) reads this per-row callback to advance its progress.
     manifest_path = output_path.with_name(ARTIFACT_EXPORT_MANIFEST_NAME)
@@ -165,7 +174,7 @@ def build_run_artifact_export(
     return {
         "output": str(output_path),
         "manifest": str(manifest_path),
-        "generated_at": generated_at,
+        "generated_at": cover["내보낸 시각"],
         "generated_by": generated_by,
         "stats": stats,
         "unread_outputs": unread,

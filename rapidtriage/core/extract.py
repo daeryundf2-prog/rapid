@@ -130,25 +130,22 @@ def run_extract(
         destination_path.parent.mkdir(parents=True, exist_ok=True)
         source_stat = source_path.stat()
 
+        limit_reached = copy_limit_reached(
+            len(extracted_entries), copied_bytes, source_stat.st_size, max_files=max_file_count, max_bytes=max_extract_size_bytes
+        )
         reason = ""
         if dry_run:
             reason = "dry-run"
         elif read_only:
             reason = "read-only"
-        elif max_file_count and len(extracted_entries) >= max_file_count:
-            reason = "max-file-count"
-        elif max_extract_size_bytes and copied_bytes + source_stat.st_size > max_extract_size_bytes:
-            reason = "max-extract-size"
+        elif limit_reached:
+            reason = limit_reached
         elif destination_path.exists() and not overwrite:
             reason = "destination-exists"
         if reason:
             skipped_entries.append({"original_path": str(source_path), "reason": reason})
             continue
-        if file_holds_recovery_secret(source_path) or file_holds_store_secret(source_path):
-            # BitLocker key files (and small texts holding a checksum-valid recovery password),
-            # wallet/credential/browser-login stores, private keys and texts holding saved passwords
-            # (WinSCP INI/.reg, FileZilla <Pass>; R5 L2 + review) are never copied verbatim:
-            # the manifest keeps the hash for chain of custody.
+        if holds_secret(source_path):
             skipped_entries.append(
                 {
                     "original_path": str(source_path),
@@ -195,6 +192,21 @@ def run_extract(
         "entries": extracted_entries,
         "skipped": skipped_entries,
     }
+
+
+def copy_limit_reached(files: int, copied: int, size: int, *, max_files: int, max_bytes: int) -> str:
+    """Which limit of the run the next copy of ``size`` bytes would pass; empty when none. ``0`` is no limit."""
+    if max_files and files >= max_files:
+        return "max-file-count"
+    return "max-extract-size" if max_bytes and copied + size > max_bytes else ""
+
+
+def holds_secret(path: Path) -> bool:
+    """Whether a file is never copied verbatim; an export keeps its hash for the chain of custody.
+
+    BitLocker key files (and small texts holding a checksum-valid recovery password), wallet, credential and
+    browser-login stores, private keys and texts holding saved passwords (WinSCP INI/.reg, FileZilla <Pass>)."""
+    return file_holds_recovery_secret(path) or file_holds_store_secret(path)
 
 
 def _extracted_entry(

@@ -132,7 +132,7 @@ def included_items(manifest: Mapping[str, object], run_summary: Mapping[str, obj
 
     Tagged items are grouped by their first tag, the groups and the items in each by time."""
     display = EvidenceDisplay.for_run(run_summary)
-    cache: dict[str, object] = {"zeroed files": _zeroed_files(run_summary)}
+    cache: dict[str, object] = {"zeroed files": zeroed_files(run_summary)}
     recorded_times = bool(mapping(run_summary.get("source")).get("file_times"))
     items = sorted((_item(row, display, cache, pictures=pictures, recorded_times=recorded_times) for row in rows(manifest.get("items"))), key=lambda item: item.sort_key)
     groups: dict[str, list[ReportItem]] = {}
@@ -205,7 +205,7 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
     return item
 
 
-def _zeroed_files(run_summary: Mapping[str, object]) -> frozenset[str]:
+def zeroed_files(run_summary: Mapping[str, object]) -> frozenset[str]:
     """The files of the evidence that hold zeros where the image is damaged or was never read."""
     manifest = mapping(mapping(run_summary.get("source")).get("recovered_root_manifest"))
     streams = rows(mapping(manifest.get("container_damage")).get("affected_streams"))
@@ -366,10 +366,19 @@ def _fill_indicator(item: ReportItem, row: Mapping[str, object], entry: Mapping[
     item.title = str(row.get("value") or event_text(entry.get("summary")))
 
 
+def record_item(row: Mapping[str, object], step: str, command: str = "", *, recorded_times: bool = False) -> ReportItem:
+    """A row outside a report with the title, the kind and the time the report would give it."""
+    item = ReportItem(citation="", title="", place="", step=step)
+    if command == "indicators":
+        _fill_indicator(item, row, {})
+    else:
+        _fill_record(item, row, command, EvidenceDisplay("", ()), "", recorded_times=recorded_times)
+    return item
+
+
 def record_heading(row: Mapping[str, object], kind: str) -> tuple[str, str]:
     """``(title, time of the event)`` of an artifact row as the report prints them; empty when the row has none."""
-    item = ReportItem(citation="", title="", place="", step=f"artifacts-{kind}")
-    _fill_record(item, row, "", EvidenceDisplay("", ()), "")
+    item = record_item(row, f"artifacts-{kind}")
     own_time = isinstance(item.time, str) and item.time_label != _HOST_FILE_TIME[1]
     return item.title, str(item.time) if own_time else ""
 
