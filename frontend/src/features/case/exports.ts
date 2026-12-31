@@ -43,7 +43,7 @@ export const OTHER_EXPORT_ACTIONS: ExportAction[] = [
     label: "리뷰어 번들",
     needsCandidates: true,
     audience: "다른 검수자",
-    contents: "보고서 초안과 포함 항목의 경로·해시·검토 기록",
+    contents: "보고서 초안, 포함 항목의 경로·해시·검토 기록과 원본 파일 목록(Excel·CSV)",
     file: "ZIP",
   },
   {

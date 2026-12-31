@@ -80,6 +80,7 @@ from .runops import (
     write_run_validation_package_audit,
     write_submission_audit,
 )
+from .runops.file_records import reported_file_rows
 from .search import (
     normalize_bookmark_source,
     normalize_bookmark_tags,
@@ -169,6 +170,7 @@ def _build_reviewer_bundle(
             report_details=linked.details,
             intake_evidence=linked.evidence,
             acquisitions=linked.acquisitions,
+            file_lookup=reported_file_rows(run_scope(store, run_id)),
         )
     except BundleError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
