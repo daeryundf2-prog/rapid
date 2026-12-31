@@ -218,8 +218,12 @@ def _run_rust_engine(
     return True
 
 
-def _dump_mft(volume: NtfsVolumeFacts, mft_path: Path, stats: dict[str, int], *, already_written: bool) -> bool:
+def _dump_mft(volume: NtfsVolumeFacts, mft_path: Path, stats: dict[str, int], guard: ExtractSpaceGuard, *, already_written: bool) -> bool:
     """Write the ``$MFT`` stream with its record's times to ``mft_path``; an incomplete one counts as an error."""
+    if not already_written and not guard.has_room(volume.mft_size):
+        # WHY: evidence: a copy that cannot be whole must not take the last space from the files and the analysis.
+        stats["mft_without_room_bytes"] = volume.mft_size
+        return False
     try:
         if not already_written and not volume.dump_mft(mft_path):
             stats["errors"] += 1
@@ -409,7 +413,9 @@ def extract_e01_native(
                 "reader_tool": DISC_READER_TOOL if filesystem in DISC_FILESYSTEMS else FAT_READER_TOOL,
                 **extracted,
             }
-        reader = EwfSectorReader(handle, base=byte_offset, size=partition_size)
+        # WHY: format: a damaged partition table can state more than the image has.
+        held_size = min(partition_size, max(int(handle.get_media_size()) - byte_offset, 0))
+        reader = EwfSectorReader(handle, base=byte_offset, size=held_size)
         if filesystem != "ntfs":
             check_start(handle, sector_size, start_sector, byte_offset)
             raise _unsupported_filesystem(selected, reader.read(512), partitions)
@@ -435,9 +441,9 @@ def extract_e01_native(
                 lazy_reason,
                 segments=segments,
                 byte_offset=byte_offset,
-                partition_size=partition_size,
+                partition_size=held_size,
                 include_deleted=include_deleted,
-                mft_path=system_dir / "MFT.bin" if system_dir is not None else None,
+                mft_path=system_dir / "MFT.bin" if system_dir is not None and guard.has_room(volume.mft_size) else None,
             )
             lazy = "catalog" in materialization
         if not lazy and not (
@@ -448,7 +454,7 @@ def extract_e01_native(
                 handle=handle,
                 segments=segments,
                 byte_offset=byte_offset,
-                size=partition_size,
+                size=held_size,
                 extract_dir=extract_dir,
                 collisions=collisions,
                 uninitialized=uninitialized,
@@ -475,7 +481,7 @@ def extract_e01_native(
             # tooling can compare the native view with ils/fls -rp output.
             mft_path = system_dir / "MFT.bin"
             # WHY: the on-demand plan already wrote the $MFT stream through the Rust EWF reader.
-            if _dump_mft(volume, mft_path, stats, already_written=materialization.get("mft_bytes") is not None):
+            if _dump_mft(volume, mft_path, stats, guard, already_written=materialization.get("mft_bytes") is not None):
                 system_artifacts["mft"] = str(mft_path)
                 file_logs = _log_files(
                     volume, mft_path, extract_dir, system_artifacts, collisions, guard, include_deleted=include_deleted
