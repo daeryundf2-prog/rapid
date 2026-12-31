@@ -192,7 +192,7 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
       run: async (ctx) => {
         if (!ctx.runId) return;
         try {
-          const name = await performExport(action.kind, ctx.runId);
+          const name = await performExport(action.kind, ctx.runId, { format: action.format });
           notify(`${name} 내려받기를 요청했습니다.`);
         } catch (error) {
           fail(error);

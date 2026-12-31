@@ -29,6 +29,7 @@ from .report_text import (
     label,
 )
 from .report_times import instant, time_cell, time_lines
+from .source_file_info import zeroed_files
 from .submission import (
     UNHASHED_LOCKED,
     UNHASHED_NOT_RECOVERED,
@@ -36,7 +37,7 @@ from .submission import (
     cited_row,
 )
 from .timeline.time_kinds import time_kind_label
-from .triage_rules.catalog import load_catalog
+from .triage_rules.catalog import Catalog, load_catalog
 from .zip_members import ARCHIVED_SOURCE_SEPARATOR
 
 EXCERPT_LIMIT = 400
@@ -119,6 +120,11 @@ class ReportItem:
     """Why the hash is missing, or why it is not that of the original file."""
     file_place: str = ""
     step: str = ""
+    command: str = ""
+    entry: Mapping[str, object] = field(default_factory=dict)
+    row: Mapping[str, object] = field(default_factory=dict)
+    file_info: Mapping[str, object] = field(default_factory=dict)
+    """What the list beside the report says about the original file (``reported_files``)."""
 
     @property
     def sort_key(self) -> tuple[bool, str]:
@@ -132,7 +138,7 @@ def included_items(manifest: Mapping[str, object], run_summary: Mapping[str, obj
 
     Tagged items are grouped by their first tag, the groups and the items in each by time."""
     display = EvidenceDisplay.for_run(run_summary)
-    cache: dict[str, object] = {"zeroed files": _zeroed_files(run_summary)}
+    cache: dict[str, object] = {"zeroed files": zeroed_files(run_summary)}
     recorded_times = bool(mapping(run_summary.get("source")).get("file_times"))
     items = sorted((_item(row, display, cache, pictures=pictures, recorded_times=recorded_times) for row in rows(manifest.get("items"))), key=lambda item: item.sort_key)
     groups: dict[str, list[ReportItem]] = {}
@@ -167,6 +173,9 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
         hashes=mapping(evidence.get("hashes")) or {"sha256": entry.get("sha256") or ""},
         file_place=_place(located if evidence.get("item_path") and display.locate(stored) is None else display.locate(stored), stored),
         step=_step_of(command, reference),
+        command=command,
+        entry=entry,
+        row=row,
     )
     if command in ("files", "docs"):
         _fill_file(item, row, evidence, stored)
@@ -203,13 +212,6 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
     if pictures and Path(stored).suffix.lower() in PICTURE_SUFFIXES and not evidence.get("item_path"):
         item.picture = report_picture(Path(stored), PICTURE_SIZE)
     return item
-
-
-def _zeroed_files(run_summary: Mapping[str, object]) -> frozenset[str]:
-    """The files of the evidence that hold zeros where the image is damaged or was never read."""
-    manifest = mapping(mapping(run_summary.get("source")).get("recovered_root_manifest"))
-    streams = rows(mapping(manifest.get("container_damage")).get("affected_streams"))
-    return frozenset(str(row.get("path") or "").strip("/").casefold() for row in streams if row.get("stream") == "$DATA")
 
 
 def _hash_limits(
@@ -366,18 +368,32 @@ def _fill_indicator(item: ReportItem, row: Mapping[str, object], entry: Mapping[
     item.title = str(row.get("value") or event_text(entry.get("summary")))
 
 
+def record_item(
+    row: Mapping[str, object], step: str, command: str = "", *, recorded_times: bool = False, catalog: Catalog | None = None
+) -> ReportItem:
+    """A row outside a report with the title, the kind and the time the report would give it. ``catalog``: read once for many rows."""
+    item = ReportItem(citation="", title="", place="", step=step)
+    if command == "indicators":
+        _fill_indicator(item, row, {})
+    else:
+        _fill_record(item, row, command, EvidenceDisplay("", ()), "", recorded_times=recorded_times, catalog=catalog)
+    return item
+
+
 def record_heading(row: Mapping[str, object], kind: str) -> tuple[str, str]:
     """``(title, time of the event)`` of an artifact row as the report prints them; empty when the row has none."""
-    item = ReportItem(citation="", title="", place="", step=f"artifacts-{kind}")
-    _fill_record(item, row, "", EvidenceDisplay("", ()), "")
+    item = record_item(row, f"artifacts-{kind}")
     own_time = isinstance(item.time, str) and item.time_label != _HOST_FILE_TIME[1]
     return item.title, str(item.time) if own_time else ""
 
 
-def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, display: EvidenceDisplay, subject: str, *, recorded_times: bool = False) -> None:
+def _fill_record(
+    item: ReportItem, row: Mapping[str, object], command: str, display: EvidenceDisplay, subject: str,
+    *, recorded_times: bool = False, catalog: Catalog | None = None,
+) -> None:
     """``recorded_times``: a file time in the row is the one the evidence records, unless the row says that it is the copy's."""
     fields = {**{key: value for key, value in row.items() if key not in ("details", "artifact_record")}, **mapping(row.get("details"))}
-    catalog = load_catalog()
+    catalog = catalog or load_catalog()
     family_id = catalog.family_for(str(fields.get("artifact_type") or ""), item.step.removeprefix("artifacts-"))
     family = next((entry for entry in catalog.families if entry["id"] == family_id), None)
     item.kind = markdown_text(family["label"]) if family else ("타임라인 사건" if command == "timeline" else "수집한 기록")

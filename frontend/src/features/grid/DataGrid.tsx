@@ -4,10 +4,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { type CSSProperties, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { announce } from "../../a11y";
-import { ApiError, downloadFile } from "../../api/client";
+import { ApiError } from "../../api/client";
 import { docsCategory, docsScope } from "../../api/collections";
-import type { RunExtractResult } from "../../api/extract";
 import { getRunTree } from "../../api/runs";
+import { lazyFeature } from "../../components/lazyFeature";
 import { WaitPanel } from "../../components/WaitPanel";
 import { type CollectionRef, type GridRow, sortsAcrossKinds } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
@@ -62,6 +62,7 @@ import { exportColumnSpecs, formatCount, matchesFilter } from "./gridUtils";
 import { headerSorting } from "./headerSort";
 import { ReportStrip } from "./ReportStrip";
 import { RowMenu } from "./RowMenu";
+import type { SelectionExportRequest } from "./SelectionExportDialog";
 import { type ColumnSpec, DENSITY_ROW_HEIGHT, type GridPreset, STACKED_ROW_HEIGHT } from "./types";
 import { useAutoHiddenColumns } from "./useAutoHiddenColumns";
 import { artifactTypesOfTree, categoryScopeText, PAGE_SIZE, useCollectionQuery } from "./useCollectionQuery";
@@ -81,6 +82,9 @@ import "./grid.css";
 import "./gridStates.css";
 import "./gridColumns.css";
 
+const SelectionExportDialog = lazyFeature(() =>
+  import("./SelectionExportDialog").then((m) => m.SelectionExportDialog),
+);
 const EMPTY_ROWS: GridRow[] = [];
 const PRESET_KEY = "rapidtriage.grid.preset";
 const PRESETS: readonly GridPreset[] = ["analysis", "compact", "source", "axiom"];
@@ -96,11 +100,6 @@ export interface DataGridProps {
 
 function readPreset(fallback: GridPreset): GridPreset {
   return PRESETS.find((preset) => preset === readStored(PRESET_KEY)) ?? fallback;
-}
-
-function extractSentence({ summary }: RunExtractResult): string {
-  const skipped = summary.skipped_count > 0 ? ` · 건너뜀 ${formatCount(summary.skipped_count)}건` : "";
-  return `추출 ${formatCount(summary.extracted_count)}건 / 선택 ${formatCount(summary.selected_count)}건${skipped}`;
 }
 
 function visibilityFor(columns: ColumnSpec[], preset: GridPreset): VisibilityState {
@@ -261,10 +260,7 @@ export function DataGrid(props: DataGridProps = {}) {
   const { menuAnchor, menuRow, menuId, openMenu, closeMenu, onMenuButton } = useRowMenuState(chooseRow);
   const [tagPromptOpen, setTagPromptOpen] = useState(false);
   const ticksAside = useRef<{ row: string; ticks: string[] } | null>(null);
-  const [extractResult, setExtractResult] = useState<RunExtractResult | null>(null);
-  useEffect(() => {
-    if (extractResult) announce(extractSentence(extractResult));
-  }, [extractResult]);
+  const [exporting, setExporting] = useState<SelectionExportRequest | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   // Visible grid width (for fitColumnWidths); 0 until measured (and in jsdom).
@@ -619,7 +615,10 @@ export function DataGrid(props: DataGridProps = {}) {
     patchRows: cq.patchRows,
     toast: toast.show,
     refetch: cq.refetch,
-    showExtract: setExtractResult,
+    openExport: (rows) => {
+      const ticked = rows.some((row) => selectedKeys.has(row.rowKey));
+      setExporting({ rows, unlisted: ticked ? selectedKeys.size - rows.length : 0 });
+    },
     openTagPrompt: (row) => {
       ticksAside.current = row ? { row, ticks: [...selectedKeys] } : null;
       if (row) setSelectionKeys([row]);
@@ -1113,33 +1112,8 @@ export function DataGrid(props: DataGridProps = {}) {
         failed={Boolean(cq.error) && displayCount === 0}
         scope={cq.category ? categoryScopeText(cq.category) : undefined}
       />
-      {extractResult ? (
-        <section className="grid-extract" aria-label="추출 결과">
-          <strong>{extractSentence(extractResult)}</strong>
-          {extractResult.skipped.slice(0, 3).map((item) => (
-            <span key={item.original_path} className="grid-note">
-              {item.original_path}: {item.reason}
-            </span>
-          ))}
-          <button
-            type="button"
-            className="button"
-            disabled={extractResult.summary.extracted_count === 0}
-            onClick={() => {
-              downloadFile(extractResult.download_url, `${extractResult.name}.zip`).catch((error: unknown) =>
-                toast.show(
-                  `내려받기에 실패했습니다. ${error instanceof Error ? error.message : ""}`,
-                  "error",
-                ),
-              );
-            }}
-          >
-            ZIP 내려받기
-          </button>
-          <button type="button" className="button ghost push-end" onClick={() => setExtractResult(null)}>
-            닫기
-          </button>
-        </section>
+      {exporting && runId ? (
+        <SelectionExportDialog runId={runId} {...exporting} onClose={() => setExporting(null)} />
       ) : null}
       <RowMenu
         id={menuId}

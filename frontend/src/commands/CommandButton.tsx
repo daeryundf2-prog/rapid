@@ -55,6 +55,8 @@ const SELF_REPORTED_COMMANDS = new Set([
   "derived.copy-citation",
   "derived.rebuild",
   "export.artifact-export",
+  "export.artifact-export-csv",
+  "export.artifact-export-json",
   "export.reviewer-bundle",
   "export.submission-manifest",
   "export.validation-package",

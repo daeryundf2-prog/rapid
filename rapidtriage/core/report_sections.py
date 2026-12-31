@@ -156,7 +156,7 @@ def _item_facts(item: ReportItem, detail: str) -> list[Fact]:
         ("상태", item.state),
     ]
     if detail != "brief":
-        facts += [("크기", size_text(item.size) if not item.hash_note else ""), *item.details, ("본문 일부", item.excerpt)]
+        facts += [("크기", _size(item) if not item.hash_note else ""), *item.details, ("본문 일부", item.excerpt)]
     # WHY: verdict: the name stands for who chose the item; without a verdict it must not read as "looked at, not reviewed".
     chosen = f" ({'' if item.judged else '보고서에 넣은 사람: '}{reviewed})" if reviewed else ""
     facts += [("판정", markdown_text(f"{item.status}{chosen}")), ("분석관 메모", item.note)]
@@ -166,6 +166,11 @@ def _item_facts(item: ReportItem, detail: str) -> list[Fact]:
         facts.append(("SHA-256", LINE_BREAK.join(part for part in (markdown_code(digest) if digest else "", item.hash_note, *item.hash_limits) if part) or UNKNOWN))
     facts += [("그 밖의 태그", tags), ("인용 번호", markdown_code(item.citation))]
     return facts
+
+
+def _size(item: ReportItem) -> str:
+    size = item.file_info.get("size", item.size)
+    return size if isinstance(size, str) else size_text(size)
 
 
 def skipped_items(manifest: Mapping[str, object]) -> list[str]:
