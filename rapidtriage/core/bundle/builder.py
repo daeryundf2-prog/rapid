@@ -16,6 +16,7 @@ from ..evidence_text import PLAIN_ERRORS
 from ..hash_cache import compute_hashes_fresh
 from ..moved_run import evidence_locator
 from ..review_submission import split_earlier
+from ..run_summary_file import RECEIVED_KEY
 from ..submission import (
     REPORT_MAX_ITEMS,
     bookmarks_here,
@@ -151,7 +152,7 @@ def build_submission_bundle(
         locate=evidence_locator(run_summary) if run_summary else str,
         case=case_identity(report_details, intake_evidence),
     )
-    missing = missing_submission_message(manifest)
+    missing = missing_submission_message(manifest, received=bool(run_summary and run_summary.get(RECEIVED_KEY)))
     if missing:
         raise BundleError(missing)
     zip_path = output_dir.with_name(f"{output_dir.name}.zip")

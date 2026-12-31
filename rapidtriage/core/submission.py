@@ -599,8 +599,8 @@ SKIP_REASON_LABELS = {
 }
 
 
-def missing_submission_message(manifest: Mapping[str, object]) -> str | None:
-    """Korean refusal naming every report candidate the manifest could not carry, or ``None``."""
+def missing_submission_message(manifest: Mapping[str, object], *, received: bool = False) -> str | None:
+    """Korean refusal naming every report candidate the manifest could not carry, or ``None``. ``received``: the run came from another PC."""
     skipped = [item for item in manifest.get("skipped") or [] if isinstance(item, Mapping)]
     if not skipped:
         return None
@@ -619,4 +619,6 @@ def missing_submission_message(manifest: Mapping[str, object]) -> str | None:
         if item.get("path"):
             line += f" — {item.get('path')}"
         lines.append(line)
+    if received and any(item.get("reason") in ("outside-allowed-roots", "missing-or-not-file") for item in skipped):
+        lines.append("다른 PC에서 가져온 사건입니다. 폴더 증거의 원본은 사건 파일에 담기지 않으므로, 이 항목이 든 보고서는 보낸 PC에서 만드세요.")
     return "\n".join(lines)

@@ -19,6 +19,16 @@
     "/api/case-db/saved-searches/list": {
       "post": "list_case_db_saved_searches_api_case_db_saved_searches_list_post"
     },
+    "/api/case-files/current": {
+      "delete": "cancel_case_file_api_case_files_current_delete",
+      "get": "current_case_file_api_case_files_current_get"
+    },
+    "/api/case-files/import": {
+      "post": "import_case_file_api_case_files_import_post"
+    },
+    "/api/case-files/inspect": {
+      "post": "inspect_case_file_api_case_files_inspect_post"
+    },
     "/api/case-report/templates": {
       "get": "list_case_report_templates_api_case_report_templates_get"
     },
@@ -40,6 +50,13 @@
     },
     "/api/cases/{case_id}/evidence/{citation_id}/hash": {
       "post": "rehash_evidence_api_cases__case_id__evidence__citation_id__hash_post"
+    },
+    "/api/cases/{case_id}/evidence/{citation_id}/place": {
+      "post": "locate_evidence_api_cases__case_id__evidence__citation_id__place_post"
+    },
+    "/api/cases/{case_id}/file": {
+      "get": "case_file_plan_api_cases__case_id__file_get",
+      "post": "export_case_file_api_cases__case_id__file_post"
     },
     "/api/cases/{case_id}/memory": {
       "get": "case_memory_api_cases__case_id__memory_get"

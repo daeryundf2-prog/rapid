@@ -60,6 +60,11 @@ export function itemSeal(item: CaseEvidence): SealKind {
   return ITEM_KIND[item.hash_status] ?? "unverified";
 }
 
+export function timeLeft(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined) return "";
+  return seconds < 60 ? ", 1분 안에 끝남" : `, 약 ${Math.round(seconds / 60)}분 남음`;
+}
+
 export function itemSealWord(item: CaseEvidence): string {
   if (!isHashable(item)) return item.size_bytes === null ? "해당 없음 (폴더)" : "해당 없음";
   const word = ITEM_WORD[item.hash_status] ?? item.hash_status_label ?? item.hash_status;
@@ -70,8 +75,7 @@ export function itemSealWord(item: CaseEvidence): string {
   }
   if (item.hash_status === "hashing" && item.hash_progress) {
     const { percent, remaining_seconds: left } = item.hash_progress;
-    const time = left === null ? "" : left < 60 ? ", 1분 안에 끝남" : `, 약 ${Math.round(left / 60)}분 남음`;
-    return `계산 중 ${percent}%${time}`;
+    return `계산 중 ${percent}%${timeLeft(left)}`;
   }
   return word;
 }

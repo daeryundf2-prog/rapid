@@ -53,7 +53,7 @@ def run_source_read(
 ) -> dict[str, object]:
     summary = load_summary_or_raise(run_summary)
     source = summary_source(summary)
-    analysis_root = source_analysis_root(source)
+    analysis_root = source_analysis_root(summary)
     item = split_item_path(raw_path)
     mailbox_path, mailbox_member = split_mailbox_path(item[0]) if item else ("", "")
     mailbox_item = raw_path[len(str(item[0])) + len(ARCHIVED_SOURCE_SEPARATOR) :] if item else ""

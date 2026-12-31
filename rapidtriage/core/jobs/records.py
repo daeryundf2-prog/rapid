@@ -24,7 +24,11 @@ from ..run.later_run import (
     later_unfinished_run,
 )
 from ..run.plan import settled_run_plan, unfinished_tasks
-from ..run_summary_file import confine_imported_output_dir, leave_out_outside_outputs
+from ..run_summary_file import (
+    confine_imported_output_dir,
+    confine_received_run,
+    leave_out_outside_outputs,
+)
 from .cancel_retry_evidence import cancellation_retry_assessment
 from .output_dirs import (
     declared_import_dir,
@@ -194,6 +198,8 @@ class RunJob:
     # Who created the run, as the server names them (per-user token or RAPIDTRIAGE_REVIEWER);
     # ``None`` when the server named nobody (single shared token).
     owner: str | None = None
+    # WHY: evidence: the SHA-256 of the case file that a run came in from another PC with; such a run reads only its own folder.
+    received_sha256: str | None = None
 
     def __post_init__(self) -> None:
         if not self.steps:
@@ -245,6 +251,7 @@ class RunJob:
             "file_times_recorded": self.file_times_recorded,
             "origin": self.origin,
             "owner": self.owner,
+            **({"received_sha256": self.received_sha256} if self.received_sha256 else {}),
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "started_at": self.started_at,
@@ -340,6 +347,7 @@ class RunJob:
             retried_by=str(payload["retried_by"]) if payload.get("retried_by") else None,
             superseded_by=str(payload["superseded_by"]) if payload.get("superseded_by") else None,
             owner=str(payload["owner"]) if payload.get("owner") else None,
+            received_sha256=str(payload["received_sha256"]) if payload.get("received_sha256") else None,
         )
         if job.summary is not None and str(job.summary.get("output_dir") or "").startswith("\\\\?\\"):
             # WHY: evidence: runs up to 0.2.1 could record this spelling (one_spelling); no index of their documents can be made with it.
@@ -352,5 +360,7 @@ class RunJob:
                 confine_imported_output_dir(job.summary, summary_path.parent, declared_dir=declared_import_dir(job))
                 # WHY: provenance: checked by path alone; a run on a disconnected drive would hold up the start of the server.
                 leave_out_outside_outputs(job.summary, follow_links=False)
+                if job.received_sha256:
+                    confine_received_run(job.summary)
                 job.request = replace(job.request, output_dir=str(job.summary["output_dir"]))
         return job
