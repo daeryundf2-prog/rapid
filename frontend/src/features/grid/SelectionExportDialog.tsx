@@ -242,7 +242,7 @@ function ExportResult({ result }: { result: SelectionExportResult }) {
           </ul>
         </div>
       ) : null}
-      <p className="case-help">검토·보고 화면의 내보내기 이력에서 다시 받을 수 있습니다.</p>
+      <p className="case-help">보고 화면의 내보내기 이력에서 다시 받을 수 있습니다.</p>
     </div>
   );
 }

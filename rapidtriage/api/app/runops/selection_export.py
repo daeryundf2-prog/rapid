@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import shutil
 import sqlite3
 from collections import Counter, defaultdict
@@ -117,6 +118,13 @@ _FILE_FIELDS = {
 }
 _FIELD_LABELS = {**_FILE_FIELDS, "item_path": "파일 안의 위치", "provider": "읽은 도구", "timezone": "시간대", "summary": "요약", "source": "나온 곳", DETAILS_KEY: "그 밖의 세부 항목"}
 _NOT_SHOWN = frozenset({"path", "artifact_type", "supported", "artifact_record", PROFILE_REF_KEY})
+# WHY: provenance: these fields are the program's checks of itself, not evidence; the console folds the same ones away
+# (GOVERNANCE_PATTERN in frontend/src/features/viewer/fieldSheets/keys.ts).
+_SELF_CHECK = re.compile(
+    r"(^|_)(commercial|validation|validations|blockers|readiness|grade|court_report|accuracy_gates|forensic_review|native_capabilities|uplift)(_|$)"
+    r"|_plan(_hash)?$|_plans?_|_manifest(_hash)?$|_review_profile(_hash)?$|_citation_profile(_hash)?$|_integrity_profile$|_depth_manifest"
+    r"|^recommended_validation|^artifact_record_contract$|_ready$|^ready_for_|_assessment$|^required_before_report$|^next_validation_step$"
+)
 _RECORD = "record."
 _LEFT_OUT = {
     "max-file-count": "처리할 때 정한 추출 파일 수 한도를 넘음",
@@ -176,6 +184,8 @@ class _Export:
         self.copied_bytes = 0
         self.unread_rows = 0
         self.fields: Counter[str] = Counter()
+        self.catalog = load_catalog()
+        self.learned: set[tuple[str, str]] = set()
         self.labels: defaultdict[str, set[str]] = defaultdict(set)
         self.differing: set[str] = set()
         db.executescript(
@@ -380,7 +390,7 @@ class _Export:
             self.ctx.check_cancel()
             number = int(current["number"])  # type: ignore[call-overload]
             base = self._base(number, current["row"], str(current["path"]), str(current["label"]))  # type: ignore[arg-type]
-            record = {key: value for key, value in shown.items() if not key.startswith("_") and value not in (None, "", "[]", "{}")}
+            record = {key: _as_spreadsheets_show(value) for key, value in shown.items() if not key.startswith("_") and value not in (None, "", "[]", "{}")}
             self.fields.update([*record])
             self.db.execute("INSERT INTO done VALUES (?, ?, ?)", (number, json_text(base), json_text(record)))
             self.ctx.advance()
@@ -422,9 +432,12 @@ class _Export:
             what = {"files": "파일", "docs": "문서"}[collection]
             return {"number": number, "kind": what, "title": info["original_name"], "time": NOT_APPLICABLE, "time_label": NOT_APPLICABLE}
         step = f"artifacts-{kind}" if collection == "artifacts" else collection
-        item = record_item(row, step, collection if collection in ("timeline", "indicators") else "", recorded_times=self.scope.job.file_times_recorded)
+        item = record_item(row, step, collection if collection in ("timeline", "indicators") else "", recorded_times=self.scope.job.file_times_recorded, catalog=self.catalog)
         time = exact_time(item.time, item.time_zone)
-        self._learn_labels(row, kind)
+        artifact_type = str(row.get("artifact_type") or "")
+        if (artifact_type, kind) not in self.learned:
+            self.learned.add((artifact_type, kind))
+            self._learn_labels(artifact_type, kind)
         return {
             "number": number,
             "kind": markdown_as_text(item.kind),
@@ -433,10 +446,9 @@ class _Export:
             "time_label": item.time_label if time else NOT_APPLICABLE,
         }
 
-    def _learn_labels(self, row: Mapping[str, object], kind: str) -> None:
-        catalog = load_catalog()
-        family_id = catalog.family_for(str(row.get("artifact_type") or ""), kind)
-        family = next((entry for entry in catalog.families if entry["id"] == family_id), None)
+    def _learn_labels(self, artifact_type: str, kind: str) -> None:
+        family_id = self.catalog.family_for(artifact_type, kind)
+        family = next((entry for entry in self.catalog.families if entry["id"] == family_id), None)
         for column in (*family["core_columns"], *(family.get("aux_columns") or ())) if family else ():
             self.labels[str(column["key"])].add(str(column["label"]))
 
@@ -553,7 +565,8 @@ class _Export:
             f"{cover['시간 기준'].partition('. ')[0]}. 원본 파일과 기록의 시각은 한국 표준시와 UTC로 적었고, 시간대가 확정되지 않은 "  # type: ignore[attr-defined]
             "현지 시각은 환산하지 않았습니다. 그 뒤의 세부 항목은 기록된 표기 그대로입니다."
         )
-        cover["빈 값의 뜻"] = f"‘{NOT_RECORDED}’은 증거나 처리 결과에 기록이 없음, ‘{NOT_APPLICABLE}’은 이 항목에 없는 정보, ‘{UNREADABLE}’은 있지만 읽지 못함을 뜻합니다."
+        cover["넣지 않은 값"] = "프로그램이 자기 처리를 스스로 점검한 값은 증거가 아니므로 넣지 않았습니다."
+        cover["빈 값의 뜻"] = f"‘{NOT_RECORDED}’은 증거나 처리 결과에 기록이 없음, ‘{NOT_APPLICABLE}’은 이 항목에 없는 정보, ‘{UNREADABLE}’은 읽으려 했으나 읽지 못했음을 뜻합니다."
         cover["읽지 못한 행"] = f"{self.unread_rows}개" if self.unread_rows else "없음"
         if self.compute:
             cover["해시가 처리할 때와 다른 파일"] = f"경고: {len(self.differing)}개" if self.differing else "없음"
@@ -584,6 +597,10 @@ def check_selected_row(collection: str, kind: str, locator: str) -> None:
     known = member == "rows" if collection == "analysis" else member == "artifacts" if collection == "artifacts" else (collection, member) in _LIST_LABELS
     if not known or bool(kind) != (collection in ("analysis", "artifacts")):
         raise HTTPException(status_code=422, detail=f"내보낼 수 없는 목록의 행입니다: {collection} {locator}")
+
+
+def _as_spreadsheets_show(value: object) -> object:
+    return int(value) if isinstance(value, float) and value.is_integer() else value
 
 
 def _path_key(path: str) -> str:
@@ -647,7 +664,7 @@ def _shown_fields(collection: str, row: Mapping[str, object]) -> dict[str, objec
     path = str(row.get("path") or "")
     top = {key: value for key, value in row.items() if key not in _NOT_SHOWN and key != DETAILS_KEY}
     inside = {"item_path": path} if ARCHIVED_SOURCE_SEPARATOR in path else {}
-    return {**inside, **top, **{f"{DETAILS_KEY}.{key}": value for key, value in mapping(row.get(DETAILS_KEY)).items() if value is not None}}
+    return {**inside, **top, **{f"{DETAILS_KEY}.{key}": value for key, value in mapping(row.get(DETAILS_KEY)).items() if value is not None and not _SELF_CHECK.search(key)}}
 
 
 def _bookmark_marks(scope: RunScope) -> Iterator[dict[str, object]]:

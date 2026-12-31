@@ -28,8 +28,7 @@ from .report_evidence import (
     image_output,
     partition_rows,
 )
-from .report_items import zeroed_files
-from .report_run_record import mapping
+from .report_run_record import mapping, rows
 from .report_times import time_lines
 from .zip_members import ARCHIVED_SOURCE_SEPARATOR
 
@@ -163,6 +162,13 @@ def source_file_info(
         "row_source": row_source,
     }
     return {name: info[name] for name in SOURCE_FILE_FIELDS}
+
+
+def zeroed_files(run_summary: Mapping[str, object]) -> frozenset[str]:
+    """The files of the evidence that hold zeros where the image is damaged or was never read."""
+    manifest = mapping(mapping(run_summary.get("source")).get("recovered_root_manifest"))
+    streams = rows(mapping(manifest.get("container_damage")).get("affected_streams"))
+    return frozenset(str(row.get("path") or "").strip("/").casefold() for row in streams if row.get("stream") == "$DATA")
 
 
 def exact_time(value: object, zone: object = None) -> str:
