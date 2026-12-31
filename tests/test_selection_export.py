@@ -332,7 +332,8 @@ def test_a_changed_list_is_not_handed_out(run: Run) -> None:
 
 
 def test_a_place_that_is_no_result_row_is_refused(run: Run) -> None:
-    for row in ({"collection": "files", "locator": "/../x"}, {"collection": "outputs", "locator": "/files/0"}, {"collection": "artifacts", "locator": "/artifacts/0"}):
+    for row in ({"collection": "files", "locator": "/../x"}, {"collection": "outputs", "locator": "/files/0"}, {"collection": "artifacts", "locator": "/artifacts/0"},
+                {"collection": "analysis", "kind": "a/b", "locator": "/rows/0"}):
         assert run.client.post(run.url, json={"rows": [row]}).status_code == 422, row
     assert run.client.post(run.url, json={"rows": []}).status_code == 422
     assert run.client.get(f"{run.url}/20261231T000000-00000000").status_code == 404

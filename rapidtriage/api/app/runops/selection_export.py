@@ -89,6 +89,7 @@ from ....core.triage_rules.catalog import load_catalog
 from ....core.zip_members import ARCHIVED_SOURCE_SEPARATOR
 from ..analyses import (
     ACTIVE_STATUSES,
+    ANALYSIS_ID_PATTERN,
     ANALYSIS_RUNNER,
     ROWS_FILE_NAME,
     AnalysisContext,
@@ -551,7 +552,7 @@ def split_locator(locator: str) -> tuple[str, int]:
 def check_selected_row(collection: str, kind: str, locator: str) -> None:
     """422 unless the three name a row of a result list."""
     member, _index = split_locator(locator)
-    known = member == "rows" if collection == "analysis" else member == "artifacts" if collection == "artifacts" else (collection, member) in LIST_LABELS
+    known = member == "rows" and ANALYSIS_ID_PATTERN.fullmatch(kind) if collection == "analysis" else member == "artifacts" if collection == "artifacts" else (collection, member) in LIST_LABELS
     if not known or bool(kind) != (collection in ("analysis", "artifacts")):
         raise HTTPException(status_code=422, detail=f"내보낼 수 없는 목록의 행입니다: {collection} {locator}")
 
