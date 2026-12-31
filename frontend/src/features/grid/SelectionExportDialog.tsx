@@ -30,7 +30,6 @@ const POLL_MS = 500;
 
 export interface SelectionExportRequest {
   rows: GridRow[];
-  /** Ticked rows that are not in the list on screen. */
   unlisted: number;
 }
 

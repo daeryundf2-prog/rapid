@@ -66,11 +66,10 @@ export interface BatchBarProps {
 }
 
 /**
- * Appears while two or more rows are selected — the one place batch review actions live
+ * WHY: a verdict on several evidence rows has one place, shown while two or more rows are selected
  * (visual-polish S6, review #2). It floats over the bottom of the grid, so its appearance never
- * shifts the rows. Every button is a `grid.batch.*` Command; the ones that cannot run stay
- * focusable with `aria-disabled` and a reason. One row: nowrap; below 900px the tools
- * (태그 · OCR · 메모) fold into a ⋯ menu.
+ * shifts the rows. Every button is a registered Command; the ones that cannot run stay focusable
+ * with `aria-disabled` and a reason. Below 900px the tools except the export fold into a ⋯ menu.
  */
 export function BatchBar({
   selectedCount,
