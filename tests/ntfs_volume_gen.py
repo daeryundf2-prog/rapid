@@ -563,6 +563,8 @@ class VolumeBuilder:
         for cluster in range(total_clusters):
             if cluster not in self.free_clusters:
                 volume_bitmap[cluster // 8] |= 1 << (cluster % 8)
+        # The bitmap of the $MFT lies in the last cluster of $Bitmap, behind the end of its data, so that it moves nothing.
+        assert (total_clusters + 7) // 8 <= 3 * CLUSTER and mft_clusters * CLUSTER // RECORD <= 8 * CLUSTER
         self.write_runs([(bitmap_lcn, 4)], bytes(volume_bitmap))
         mft_size = mft_clusters * CLUSTER
 
@@ -575,7 +577,10 @@ class VolumeBuilder:
                 flags=1,
             )
 
-        records[0] = system_record(0, [nonresident_attr(0x80, mft_runs, mft_size, instance=2)])
+        used_bytes = -(-mft_clusters * CLUSTER // RECORD // 64) * 8
+        records[0] = system_record(
+            0, [nonresident_attr(0x80, mft_runs, mft_size, instance=2), nonresident_attr(0xB0, [(bitmap_lcn + 3, 1)], used_bytes, instance=3)]
+        )
         records[1] = system_record(1, [nonresident_attr(0x80, [(mirr_lcn, 1)], 4 * RECORD, instance=2)])
         records[2] = system_record(2, [nonresident_attr(0x80, [(log_lcn, 16)], len(logfile), instance=2)])
         volume_info = struct.pack("<QBBH", 0, 3, 1, 0)
@@ -597,6 +602,8 @@ class VolumeBuilder:
         for number in range(16, FIRST_USER_RECORD):
             records[number] = mft_record(number, [], flags=0)
         records.update(self.extra_records)
+        used = sum(1 << number for number, raw in records.items() if raw[0x16] & 1)
+        self.write_runs([(bitmap_lcn + 3, 1)], used.to_bytes(CLUSTER, "little"))
         mft = bytearray(mft_size)
         for number, raw in records.items():
             mft[number * RECORD : (number + 1) * RECORD] = raw

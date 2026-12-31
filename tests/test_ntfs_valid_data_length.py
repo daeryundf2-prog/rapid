@@ -28,6 +28,7 @@ from tests.ntfs_volume_gen import (
     BASE_TIME,
     CLUSTER,
     RECORD,
+    Link,
     VolumeBuilder,
     mft_record,
     nonresident_attr,
@@ -252,6 +253,51 @@ class ValidDataLengthTests(unittest.TestCase):
                 result = self.extract(engine, 1, self.temp / engine)
                 self.assertNotIn("mft_records_not_there", result["stats"])
                 self.assertIn("earlier-volume.bin", " ".join(path.name for path in (self.temp / engine / "fs" / "_deleted_mft").iterdir()))
+
+    def test_the_file_lists_of_a_table_of_several_pieces_are_whole(self) -> None:
+        """A stale folder index makes the table be read a second time."""
+        builder = VolumeBuilder()
+        gone = builder.add_file(builder.root, "gone.bin", b"x" * 700, deleted=True)
+        builder.stale_index.append((gone, Link(builder.root, "gone.bin")))
+        for number in range(40):
+            builder.add_file(builder.root, f"{number}.txt", b"text")
+        self.image.write_bytes(builder.build_volume())
+        with patch.object(e01_native.ntfs_deleted, "_COPY_BYTES", 8 * RECORD):
+            result = self.extract("python", 1, self.temp / "pieces")
+        self.assertNotIn("error", result["existing_files"])
+        self.assertGreaterEqual(result["existing_files"]["counts"]["files"], 40)
+        self.assertEqual(result["deleted_files"]["counts"]["listed"], 1)
+
+    def test_files_that_a_damaged_mft_hides_are_told(self) -> None:
+        """Sizes and runs that are possible in themselves: the table is read as they say, and files are missing from it."""
+        whole = self.image.read_bytes()
+        start = struct.unpack_from("<Q", whole, 0x30)[0] * CLUSTER
+        data = start + whole[start : start + RECORD].index(b"\x80\0\0\0")
+        runs = data + struct.unpack_from("<H", whole, data + 0x20)[0]
+        first_length, distance = whole[runs + 1], whole[runs + 5]
+        records = first_length * CLUSTER // RECORD
+        damages = {
+            "valid length below one record": lambda volume: struct.pack_into("<q", volume, data + 0x38, 512),
+            "valid length": lambda volume: struct.pack_into("<q", volume, data + 0x38, 25 * RECORD),
+            "size": lambda volume: struct.pack_into("<qqq", volume, data + 0x28, 28 * RECORD, 28 * RECORD, 28 * RECORD),
+            "first run shorter": lambda volume: struct.pack_into("B", volume, runs + 1, first_length - 1),
+            "first run longer": lambda volume: struct.pack_into("B", volume, runs + 1, first_length + 1),
+            "place of the last run": lambda volume: struct.pack_into("B", volume, runs + 5, distance + 1),
+        }
+        self.assertGreater(records, 28)
+        module, _problem = load_extract_extension()
+        for engine in ("python", "rust") if module is not None else ("python",):
+            healthy = self.extract(engine, 1, self.temp / f"{engine}-healthy")
+            self.assertNotIn("records_not_in_place", healthy["existing_files"])
+            for name, damage in damages.items():
+                with self.subTest(engine=engine, damage=name):
+                    volume = bytearray(whole)
+                    damage(volume)
+                    self.image.write_bytes(bytes(volume))
+                    result = self.extract(engine, 1, self.temp / f"{engine}-{name}")
+                    self.assertGreater(result["existing_files"]["records_not_in_place"], 0)
+                    self.assertTrue(any("그 자리에 없습니다" in text for text in e01_native.existing_file_notes(result["existing_files"], {})))
+            self.image.write_bytes(whole)
 
     def test_a_damaged_length_of_an_mft_run_is_read_alike_by_both_engines(self) -> None:
         if load_extract_extension()[0] is None:
