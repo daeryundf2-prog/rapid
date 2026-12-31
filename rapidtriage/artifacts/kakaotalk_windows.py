@@ -10,7 +10,7 @@ from pathlib import Path
 from ..core.models import ArtifactRecord
 from ..core.sqlite_snapshot import open_sqlite_snapshot
 from ..core.submission import compute_hashes
-from ._walk import iter_evidence_paths, sorted_evidence_files
+from ._walk import iter_evidence_paths, sorted_evidence_files, sorted_evidence_paths
 from .memory import MEMORY_DUMP_SCAN_LIMIT, build_scan_ranges, is_memory_dump_candidate
 from .windows.common import build_forensic_review
 from .windows.ese import build_ese_page_map, build_ese_string_pivots
@@ -198,7 +198,7 @@ def find_registry_sources(root: Path) -> Iterable[Path]:
 
 
 def find_memory_sources(root: Path) -> Iterable[Path]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+    for path in sorted_evidence_paths(root):
         if path.is_file() and is_memory_dump_candidate(path):
             yield path
 

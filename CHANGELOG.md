@@ -27,7 +27,7 @@
 ### Changed
 
 - A run of a PC with millions of files needs several gigabytes less memory while it collects artifacts: the list of every path is kept once
-  and packed, where the mail, memory, macOS and Windows collectors each made their own.
+  and packed, where the mail, memory, macOS, KakaoTalk and Windows collectors each made their own.
 - 항목 names what a row is about: the term of a search, the original name of a file in the Recycle Bin, and the number, format and
   size of a picture in a thumbnail cache. The Recycle Bin's record of a deleted photo opens on its fields, not as a photo.
 - The common reasons of a 특이사항 have Korean names, and their times are in the zone of the screen. The citation below them is unchanged.
