@@ -11,6 +11,10 @@ from pathlib import Path
 import pytest
 
 from rapidtriage import artifacts
+from rapidtriage.artifacts.kakaotalk_windows import (
+    find_memory_sources,
+    is_memory_dump_candidate,
+)
 from rapidtriage.core import files
 from rapidtriage.core.files import evidence_paths
 from rapidtriage.core.files.packed_paths import PackedPaths
@@ -92,6 +96,17 @@ def test_no_collector_sorts_every_path_for_itself() -> None:
             if isinstance(inner, ast.Call) and isinstance(inner.func, ast.Name) and [ast.unparse(part) for part in inner.args] in (["root"], ["root", "'*'"]):
                 if inner.func.id in ("iter_evidence_paths", "iter_evidence_files", "sorted_evidence_files", "sorted_evidence_paths"):
                     found.append(source.name)
-    # WHY: provenance: the collector of this messenger is kept as it is, and holds its list only while it looks for memory dumps;
-    # in the other one ``root`` is a folder of a browser profile.
-    assert sorted(found) == ["ai_storage.py", "kakaotalk_windows.py"]
+    # WHY: provenance: there ``root`` is a folder of a browser profile.
+    assert sorted(found) == ["ai_storage.py"]
+
+
+def test_the_messenger_collector_finds_the_same_memory_dumps_in_the_same_order(evidence: Path) -> None:
+    for name in ("Z2/KakaoTalk.dmp", "a/kakaotalk (2).DMP", "b/hiberfil.sys", "pagefile.sys", "가나/kakaotalk.exe.dmp", "a.b/notes.dmp.txt", "folder.dmp/x.txt"):
+        path = evidence / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x")
+    files.disable_evidence_path_cache(evidence)
+    files.enable_evidence_path_cache(evidence)
+    before = [path for path in _by_text(files.iter_evidence_paths(evidence, "*")) if path.is_file() and is_memory_dump_candidate(path)]
+    assert list(find_memory_sources(evidence)) == before
+    assert len(before) >= 4 and evidence / "folder.dmp" not in before

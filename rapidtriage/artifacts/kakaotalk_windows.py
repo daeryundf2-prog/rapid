@@ -198,7 +198,7 @@ def find_registry_sources(root: Path) -> Iterable[Path]:
 
 
 def find_memory_sources(root: Path) -> Iterable[Path]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+    for path in sorted_evidence_files(root):
         if path.is_file() and is_memory_dump_candidate(path):
             yield path
 
