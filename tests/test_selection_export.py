@@ -94,7 +94,7 @@ class Run:
             self.file("copy.txt", modified_at="2026-05-05T00:00:00+00:00", source_file_mtime="2026-05-05T00:00:00+00:00", modified_at_origin="acquisition-copy"),
             self.file("gone.txt", **si),
             self.file("same.zip", **si, sha256=sha256(self.contents["same.zip"])),
-            self.file("folder/NTUSER.DAT", **si, recovery={"content_status": "read-error", "listing_size": 400}),
+            self.file("folder/NTUSER.DAT", **si, sha256=sha256(b"hive"), recovery={"content_status": "read-error", "listing_size": 400}),
         ]
         hive, folder_path = str(self.root / "folder" / "NTUSER.DAT"), str(self.root / "folder")
         self.records = [

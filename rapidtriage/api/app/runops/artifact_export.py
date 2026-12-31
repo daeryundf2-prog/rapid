@@ -102,6 +102,12 @@ def build_run_artifact_export(
         return _build(store, run_id, db, format_name, generated_by=generated_by, progress=progress or (lambda _rows: None))
 
 
+def _with_file_info(pairs: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
+    """``pairs`` with the columns of the original file; the place on this computer stays the last one."""
+    place = [pair for pair in pairs if pair[0] == "path"]
+    return [*(pair for pair in pairs if pair[0] != "path"), *_FILE_INFO_PAIRS, *place]
+
+
 def _rows_with_files(
     rows: Iterator[tuple[int, dict[str, object], Mapping[str, object]]], kind: str, pairs: Sequence[tuple[str, str]], files: FileRecords
 ) -> Iterator[Mapping[str, object]]:
@@ -208,7 +214,7 @@ def _build(
         type_id = str(head.get("kind") or kind)
         header_pairs = with_evidence_paths(infer_header_pairs(dict.fromkeys(fields), detail_rows, recorded_times=job.file_times_recorded), extracted=bool(files.evidence.display.stage))
         shown = _rows_with_files(iter_artifact_output_row_views(path), kind, header_pairs, files)
-        type_sources.append(ArtifactTypeSource(type_id, shown, row_count, [*header_pairs, *_FILE_INFO_PAIRS]))
+        type_sources.append(ArtifactTypeSource(type_id, shown, row_count, _with_file_info(header_pairs)))
         total_rows += row_count
 
     files.find()

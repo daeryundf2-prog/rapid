@@ -1,0 +1,149 @@
+"""One item says the same about its original file in the report, the exports and the reviewer bundle."""
+
+from __future__ import annotations
+
+import io
+import json
+import zipfile
+from collections.abc import Iterator, Mapping, Sequence
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+pytest.importorskip("fastapi")
+
+from openpyxl import load_workbook
+
+from rapidtriage.api.app.helpers import default_case_path
+from rapidtriage.core.case import source_row_sha256
+from rapidtriage.core.deliverable_verify import verify_deliverable
+from rapidtriage.core.source_file_info import (
+    COMPUTED_FIELDS,
+    HASH_DIFFERS,
+    SOURCE_FILE_FIELDS,
+    UNREADABLE,
+)
+from tests.test_selection_export import Run, read_table, record, sha256
+from tests.test_whole_export_formats import whole_export, whole_rows
+
+RECORDED = [header for key, header in SOURCE_FILE_FIELDS.items() if key not in COMPUTED_FIELDS]
+ALL = [*SOURCE_FILE_FIELDS.values()]
+FN_TIME = "2020-01-01T00:00:00+00:00"
+Rows = list[dict[str, str]]
+
+
+@pytest.fixture
+def run(tmp_path: Path) -> Iterator[Run]:
+    made = Run(tmp_path.resolve())
+
+    def with_name_times(_scope: object, rows: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
+        return [{**row, "ntfs": {"fn_modified_at": FN_TIME, "entry_number": 77}} for row in rows]
+
+    # WHY: provenance: the $FN times and the record number come from a later analysis of the volume, which each output has to ask for.
+    with made.client, patch("rapidtriage.api.app.runops.file_records.joined_files", with_name_times):
+        yield made
+
+
+def put_in_report(run: Run, *places: tuple[str, str]) -> None:
+    """Mark rows for the report, as the console stores them: ``(output file, pointer)`` of each."""
+    bookmarks = []
+    for number, (output, pointer) in enumerate(places, start=1):
+        file = run.output / f"rapidtriage-{output}.json"
+        payload = json.loads(file.read_text(encoding="utf-8"))
+        _root, member, index = pointer.split("/")
+        row = payload[member][int(index)]
+        bookmarks.append({
+            "bookmark_id": f"B-{number}", "summary": "s", "tags": [], "note": "확인함", "snapshot": {"path": row["path"]},
+            "reference": {"command": payload["command"], "file": str(file), "pointer": pointer, "row_sha256": source_row_sha256(row)},
+            "review": {"status": "relevant", "include_in_report": True},
+        })
+    case = {"command": "case", "case_id": "C-1", "title": "t", "bookmarks": bookmarks}
+    default_case_path(run.store, run.run_id).write_text(json.dumps(case), encoding="utf-8")
+
+
+def report(run: Run) -> dict[str, bytes]:
+    answer = run.client.post(f"/api/runs/{run.run_id}/case-report", json={})
+    assert answer.status_code == 200, answer.text
+    files = {name: run.client.get(f"/api/runs/{run.run_id}/case-report/file/{name}") for name in ("md", "html", "docx", "pdf", "xlsx", "manifest")}
+    assert {name: answer.status_code for name, answer in files.items()} == dict.fromkeys(files, 200)
+    return {name: answer.content for name, answer in files.items()}
+
+
+def bundle(run: Run) -> bytes:
+    answer = run.client.post(f"/api/runs/{run.run_id}/reviewer-bundle", json={})
+    assert answer.status_code == 200, answer.text
+    return run.client.get(f"/api/runs/{run.run_id}/reviewer-bundle/file").content
+
+
+def of_item(rows: Rows, name: str, headers: Sequence[str]) -> dict[str, str]:
+    (row,) = (row for row in rows if row["원본 파일 이름"] == name)
+    return {header: row[header] for header in headers}
+
+
+def bundled(archive: bytes) -> tuple[Rows, Rows]:
+    with zipfile.ZipFile(io.BytesIO(archive)) as members:
+        return tuple(read_table(members.read(f"rapidtriage-case-report.{suffix}"), suffix) for suffix in ("xlsx", "csv"))  # type: ignore[return-value]
+
+
+def test_a_record_has_the_same_original_file_in_every_output(run: Run) -> None:
+    put_in_report(run, ("artifacts-registry", "/artifacts/0"))
+    listed = {
+        "report": read_table(report(run)["xlsx"], "xlsx"),
+        **{f"whole {name}": [row for row in whole_rows(whole_export(run, name)[1], name) if row.get("원본 파일 이름") == "NTUSER.DAT"] for name in ("xlsx", "csv", "json")},
+        **{f"selected {name}": run.table([record(0)], name) for name in ("xlsx", "csv", "html", "json")},
+    }
+    listed["bundle xlsx"], listed["bundle csv"] = bundled(bundle(run))
+    said = {name: of_item(rows, "NTUSER.DAT", RECORDED) for name, rows in listed.items()}
+    first = said["report"]
+    assert first["$FN에 적힌 시각"].startswith("수정한 시각 2020-01-01 09:00:00")
+    assert first["원본 크기(byte)"] == "400" and first["이 행의 출처"].endswith("1번째 행")
+    assert {name: info for name, info in said.items() if info != first} == {}
+
+
+def test_files_have_the_same_hashes_and_sizes_in_the_report_and_its_lists(run: Run) -> None:
+    names = ["계약서.txt", "changed.txt", "deleted/7-old.txt", "fat.txt", "copy.txt"]
+    put_in_report(run, *(("files", run.file_row(name)["locator"]) for name in names))
+    written = report(run)
+    lists = {"report": read_table(written["xlsx"], "xlsx"), "selected": run.table([run.file_row(name) for name in names])}
+    lists["bundle xlsx"], lists["bundle csv"] = bundled(bundle(run))
+    text = written["md"].decode("utf-8")
+    for name in names:
+        (first, *others) = (of_item(rows, Path(name).name, ALL) for rows in lists.values())
+        assert others == [first] * 3, name
+        assert first["내보낼 때 계산한 SHA-256"] == sha256(run.contents[name])
+        assert first["내보낼 때 계산한 SHA-256"] in text
+        assert UNREADABLE not in first.values()
+    assert of_item(lists["report"], "changed.txt", ALL)["두 해시 비교"] == HASH_DIFFERS
+    assert "| 크기 | 9바이트 |" in text
+
+
+def test_the_report_names_its_list_with_the_hash_and_a_changed_list_is_found(run: Run) -> None:
+    put_in_report(run, ("files", "/candidates/0"))
+    written = report(run)
+    digest = sha256(written["xlsx"])
+    assert f"SHA-256 {digest}" in written["md"].decode("utf-8") and digest in written["html"].decode("utf-8")
+    assert json.loads(written["manifest"])["files"]["xlsx"]["sha256"] == digest
+    cover = load_workbook(io.BytesIO(written["xlsx"])).worksheets[0]
+    assert "보고서에 넣은 항목 1건" in {row[0]: row[1] for row in cover.iter_rows(values_only=True) if len(row) > 1}["범위"]
+    audit = json.loads((run.output / "rapidtriage-case-report.audit.md").read_text(encoding="utf-8"))
+    assert digest in {row["sha256"] for row in audit["integrity"]["generated_outputs"]}
+    history = run.client.get(f"/api/runs/{run.run_id}/dashboard").json()["exports"]
+    assert "보고서의 원본 파일 목록 (XLSX)" in {entry["label"] for entry in history}
+    path = run.output / "rapidtriage-case-report.xlsx"
+    path.write_bytes(path.read_bytes() + b"x")
+    assert run.client.get(f"/api/runs/{run.run_id}/case-report/file/xlsx").status_code == 409
+
+
+@pytest.mark.parametrize("suffix", ["xlsx", "csv"])
+def test_the_bundle_check_finds_a_changed_list(run: Run, tmp_path: Path, suffix: str) -> None:
+    put_in_report(run, ("files", "/candidates/0"))
+    data, name = bundle(run), f"rapidtriage-case-report.{suffix}"
+    whole, changed = tmp_path / "whole.zip", tmp_path / "changed.zip"
+    whole.write_bytes(data)
+    assert verify_deliverable(whole)["counts"]["changed"] == 0  # type: ignore[index]
+    with zipfile.ZipFile(whole) as source, zipfile.ZipFile(changed, "w") as target:
+        assert sha256(source.read(name)) in source.read("rapidtriage-case-report.md").decode("utf-8")
+        for member in source.namelist():
+            target.writestr(member, source.read(member) + (b"x" if member == name else b""))
+    assert [item["name"] for item in verify_deliverable(changed)["items"] if item["status"] == "changed"] == [name]  # type: ignore[index,union-attr]
