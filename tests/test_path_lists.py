@@ -100,13 +100,38 @@ def test_no_collector_sorts_every_path_for_itself() -> None:
     assert sorted(found) == ["ai_storage.py"]
 
 
-def test_the_messenger_collector_finds_the_same_memory_dumps_in_the_same_order(evidence: Path) -> None:
-    for name in ("Z2/KakaoTalk.dmp", "a/kakaotalk (2).DMP", "b/hiberfil.sys", "pagefile.sys", "가나/kakaotalk.exe.dmp", "a.b/notes.dmp.txt", "folder.dmp/x.txt"):
+def _folder_link(link: Path, target: Path) -> None:
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+def test_the_messenger_collector_finds_the_same_memory_dumps_in_the_same_order(evidence: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("Z2/KakaoTalk.dmp", "a/kakaotalk (2).DMP", "b/hiberfil.sys", "pagefile.sys", "가나/kakaotalk.exe.dmp", "a.b/notes.dmp.txt", "folder.dmp/x.txt", "b/refused.dmp"):
         path = evidence / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"x")
-    files.disable_evidence_path_cache(evidence)
-    files.enable_evidence_path_cache(evidence)
-    before = [path for path in _by_text(files.iter_evidence_paths(evidence, "*")) if path.is_file() and is_memory_dump_candidate(path)]
+    _folder_link(evidence / "linked", evidence / "b")
+    stat = os.stat
+
+    def refusing(path: object, *args: object, **more: object) -> os.stat_result:
+        if str(path).endswith("refused.dmp"):
+            raise PermissionError(13, "Access is denied", str(path))
+        return stat(path, *args, **more)  # type: ignore[call-overload,no-any-return]
+
+    monkeypatch.setattr(os, "stat", refusing)
+
+    def fresh() -> None:
+        files.disable_evidence_path_cache(evidence)
+        files.enable_evidence_path_cache(evidence)
+
+    fresh()
+    before = [path for path in sorted(files.iter_evidence_paths(evidence, "*"), key=lambda item: str(item).lower()) if path.is_file() and is_memory_dump_candidate(path)]
+    fresh()
     assert list(find_memory_sources(evidence)) == before
     assert len(before) >= 4 and evidence / "folder.dmp" not in before
+    if os.name == "nt":
+        assert evidence / "linked" / "hiberfil.sys" in before
