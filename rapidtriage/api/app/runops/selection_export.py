@@ -119,7 +119,6 @@ _FIELD_LABELS = {**_FILE_FIELDS, "item_path": "파일 안의 위치", "provider"
 _NOT_SHOWN = frozenset({"path", "artifact_type", "supported", "artifact_record", PROFILE_REF_KEY})
 _RECORD = "record."
 _LEFT_OUT = {
-    "read-only": "읽기 전용으로 처리한 작업이라 사본을 만들지 않음",
     "max-file-count": "처리할 때 정한 추출 파일 수 한도를 넘음",
     "max-extract-size": "추출 크기 한도를 넘음",
     "secret": "암호나 복구 키가 들어 있는 파일이라 사본을 넣지 않음",
@@ -506,8 +505,7 @@ class _Export:
 
     def _no_copy(self, source: Path) -> str:
         request = self.scope.job.request
-        if request and request.read_only:
-            return _LEFT_OUT["read-only"]
+        # WHY: evidence: a read-only run keeps the evidence files as they are; a copy in the result folder changes none of them.
         limit = int(request.max_extract_size_bytes) if request else 0
         reached = copy_limit_reached(
             len(self.entries), self.copied_bytes, _size_of(source), max_files=int(request.max_file_count) if request else 0,
