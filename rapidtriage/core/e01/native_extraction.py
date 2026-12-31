@@ -9,14 +9,11 @@ from typing import Any
 
 from .. import e01_native
 from ..e01_extract_engine import (
-    E01_CATALOG_FILE_NAME,
     E01_PYTHON_EXTRACT_ENGINE_LABEL,
     E01_RUST_EXTRACT_ENGINE_LABEL,
-    SELECTIVE_EXTRACT_SKIP_EXTENSIONS,
-    e01_selective_enabled,
     extract_engine_metadata,
-    run_e01_catalog,
 )
+from ..e01_lazy import COPY_REQUESTED
 from ..e01_native import (
     DISC_READER_TOOL,
     FAT_READER_TOOL,
@@ -136,38 +133,12 @@ def _extract_e01_native_fallback(
         recovery_scope=recovery_scope,
         tool_inputs=_native_tool_inputs(context, engine_note, engine_label, recovery_scope),
     )
-    selected_partition = dict(result.get("selected_partition") or {})
-    partition_offset = int(selected_partition.get("byte_offset") or 0)
-    partition_size = int(selected_partition.get("size_bytes") or 0)
-    catalog_status = (
-        {"written": False, "reason": "FAT, exFAT or UDF volume"}
-        if result.get("fat_extraction")
-        else _catalog_status(
-            dict(result.get("materialization") or {}),
-            segments,
-            extract_dir,
-            partition_offset=partition_offset,
-            partition_size=partition_size,
-        )
-    )
-    # WHY: the on-demand tree lists every evidence file, so no file is catalog-only there.
-    on_demand = dict(result.get("materialization") or {}).get("mode") == "lazy"
-    selective_status = _selective_status(rust_engine=engine_label == E01_RUST_EXTRACT_ENGINE_LABEL and not on_demand)
-    if selective_status["active"]:
-        # WHY: collection_index reads a catalog-only file's full bytes back from this same
-        # image/partition on demand, since no real path for it exists under extract_dir.
-        from ..collection_index import register_e01_image_source
-
-        register_e01_image_source(
-            extract_dir.parent, segments=segments, partition_offset=partition_offset, partition_size=partition_size
-        )
+    materialization = dict(result.get("materialization") or {})
     recovered_manifest = {
         **native_recovered_manifest(extract_dir, result, marked, parts_problem=parts.problem, parts_doubt=parts.doubt),
         "engine": engine_label,
-        # WHY: e01_catalog records the catalog JSONL pass's stats (files/bytes/errors/seconds) when
-        # written, else {"written": False, "reason": ...}, for the recovered-root manifest's provenance.
-        "e01_catalog": catalog_status,
-        "e01_selective": selective_status,
+        # WHY: provenance: how the files got into the folder, and the counts of the pass that read an on-demand tree's image.
+        "e01_materialization": {key: materialization.get(key) for key in ("mode", "reason", "catalog", "seconds") if key in materialization},
     }
     command_history.append(
         {"stage": "native-filesystem-recovery", "engine": engine_label, **native_recovery_counts(stats)}
@@ -230,6 +201,9 @@ def native_recovered_manifest(
     else:
         missing, reading = native_coverage_notes(stats)
         notes.extend(missing)
+    materialization = dict(result.get("materialization") or {})
+    if materialization.get("mode") == "full" and not str(materialization["reason"]).startswith(COPY_REQUESTED):
+        reading.append(f"이미지 안의 파일을 모두 결과 폴더로 꺼내 처리했습니다. 까닭: {materialization['reason']}.")
         reading.append(LOGFILE_UNREAD_NOTE)
     deleted_files = dict(result.get("deleted_files") or {})
     existing_files, usn_journal = dict(result.get("existing_files") or {}), dict(result.get("usn_journal") or {})
@@ -289,39 +263,6 @@ def native_extraction_warnings(
     named_streams = dict(result.get("named_streams") or {})
     notes.extend(str(item) for item in named_streams.get("warnings") or ())
     return [*warnings, *notes, *damage]
-
-
-def _catalog_status(
-    materialization: Mapping[str, object],
-    segments: list[Path],
-    extract_dir: Path,
-    *,
-    partition_offset: int,
-    partition_size: int,
-) -> dict[str, object]:
-    # WHY: the catalog JSONL pass runs over the same segments/partition extraction used, written
-    # next to `extract_dir` (never inside it, so collectors never walk it); run_e01_catalog's own
-    # flag check keeps it off by default, and a failure here is recorded, never failing the run.
-    if materialization.get("mode") == "lazy":
-        return dict(materialization["catalog"])
-    return run_e01_catalog(
-        segments=segments,
-        byte_offset=partition_offset,
-        size=partition_size,
-        out_path=extract_dir.parent / E01_CATALOG_FILE_NAME,
-    )
-
-
-def _selective_status(*, rust_engine: bool) -> dict[str, object]:
-    # WHY: provenance for whether this run kept SELECTIVE_EXTRACT_SKIP_EXTENSIONS catalog-only
-    # (the Rust engine's own skipped_files/skipped_bytes land in the manifest's native_extraction_stats);
-    # "active" is false on the Python fallback engine, which has no skip path (e01_native.py).
-    requested = e01_selective_enabled()
-    return {
-        "requested": requested,
-        "active": requested and rust_engine,
-        "skip_extensions": sorted(SELECTIVE_EXTRACT_SKIP_EXTENSIONS),
-    }
 
 
 def _native_recovery_tool(engine_label: str) -> str:

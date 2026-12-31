@@ -67,6 +67,9 @@ PARSER_ERROR_REASONS = (REASON_LOCKED, REASON_PERMISSION, REASON_BUSY, REASON_IO
 UNREAD_REASONS = frozenset({REASON_LOCKED, REASON_PERMISSION, REASON_IO})
 """The file itself could not be read, whatever its content is."""
 
+#: The file itself could not be read, whatever its content is.
+UNREAD_REASONS = frozenset({REASON_LOCKED, REASON_PERMISSION, REASON_IO})
+
 REASON_LABELS_KO = {
     REASON_LOCKED: "다른 프로그램이나 Windows가 쓰고 있어 열지 못한 파일",
     REASON_PERMISSION: "권한 부족 (권한 상승 후 재수집)",

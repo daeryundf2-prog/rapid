@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// On Windows without the system-wide long-path opt-in, `CreateDirectoryW` (`mkdir`) fails from
 /// this length even through a `parents=True` chain: the kernel reserves room for an 8.3-style
@@ -181,16 +182,52 @@ pub struct UninitializedTail {
 
 /// `_OutputEntry`: one recovered file or directory.
 struct Entry {
-    parent: Option<usize>,
-    base: String,
-    segment: Option<u64>,
+    parent: Option<u32>,
     sequence: Option<u16>,
-    source_name: String,
-    source_path: Option<String>,
+    segment: Option<u64>,
+    base: Box<str>,
+    /// The record's own name, where `base` is not it.
+    source_name: Option<Box<str>>,
+    /// What only a directory, or a file already written, has: a volume holds millions of files.
+    placed: Option<Box<Placed>>,
+}
+
+#[derive(Default)]
+struct Placed {
     path: Option<PathBuf>,
     identity: Option<FileId>,
     /// Entries below this directory, by MFT segment.
-    children: HashMap<u64, usize>,
+    children: HashMap<u64, u32>,
+}
+
+impl Entry {
+    fn new(parent: Option<usize>, base: &str) -> Self {
+        Entry {
+            parent: parent.map(index),
+            sequence: None,
+            segment: None,
+            base: base.into(),
+            source_name: None,
+            placed: None,
+        }
+    }
+
+    fn placed(&mut self) -> &mut Placed {
+        self.placed.get_or_insert_default()
+    }
+
+    fn path(&self) -> Option<&PathBuf> {
+        self.placed.as_ref()?.path.as_ref()
+    }
+
+    fn source_name(&self) -> &str {
+        self.source_name.as_ref().unwrap_or(&self.base)
+    }
+}
+
+/// An index into [`OutputNames::entries`]; an NTFS volume holds fewer records than that.
+fn index(id: usize) -> u32 {
+    u32::try_from(id).expect("fewer than 2^32 recovered records")
 }
 
 /// `_OutputNames`. Counters go to the caller's `renamed` / `unresolved` stats.
@@ -199,7 +236,7 @@ pub struct OutputNames {
     /// No drive: names are only checked against each other (the parallel copy's plan).
     planning: bool,
     root_made: bool,
-    paths: HashMap<PathBuf, usize>,
+    paths: HashMap<Arc<Path>, u32>,
     live: HashMap<FileId, usize>,
     /// Directories handed out, in walk order (the root first).
     pub dirs: Vec<PathBuf>,
@@ -209,21 +246,10 @@ pub struct OutputNames {
 
 impl OutputNames {
     pub fn new(root: &Path, reserve_deleted_dir: bool, planning: bool) -> Self {
-        let entry = |parent, base: &str, source_path: Option<String>| Entry {
-            parent,
-            base: base.to_string(),
-            segment: None,
-            sequence: None,
-            source_name: base.to_string(),
-            source_path,
-            path: None,
-            identity: None,
-            children: HashMap::new(),
-        };
-        let mut root_entry = entry(None, "", Some(String::new()));
-        root_entry.path = Some(root.to_path_buf());
+        let mut root_entry = Entry::new(None, "");
+        root_entry.placed().path = Some(root.to_path_buf());
         let mut names = OutputNames {
-            entries: vec![root_entry, entry(Some(ROOT), DELETED_SWEEP_DIR, None)],
+            entries: vec![root_entry, Entry::new(Some(ROOT), DELETED_SWEEP_DIR)],
             planning,
             root_made: false,
             paths: HashMap::new(),
@@ -235,7 +261,7 @@ impl OutputNames {
         if reserve_deleted_dir {
             names
                 .paths
-                .insert(root.join(DELETED_SWEEP_DIR), DELETED_DIR);
+                .insert(root.join(DELETED_SWEEP_DIR).into(), index(DELETED_DIR));
         }
         names
     }
@@ -250,34 +276,39 @@ impl OutputNames {
         sequence: u16,
         source_name: &str,
     ) -> usize {
-        if let Some(&found) = self.entries[parent].children.get(&segment) {
-            return found;
-        }
-        let source_path = self.entries[parent].source_path.as_ref().map(|path| {
-            if path.is_empty() {
-                source_name.to_string()
-            } else {
-                format!("{path}/{source_name}")
-            }
-        });
         let id = self.entries.len();
-        self.entries.push(Entry {
-            parent: Some(parent),
-            base,
-            segment: Some(segment),
-            sequence: Some(sequence),
-            source_name: source_name.to_string(),
-            source_path,
-            path: None,
-            identity: None,
-            children: HashMap::new(),
-        });
-        self.entries[parent].children.insert(segment, id);
-        id
+        let known = self.entries[parent].placed().children.entry(segment);
+        let found = *known.or_insert(index(id)) as usize;
+        if found == id {
+            self.entries.push(Entry {
+                segment: Some(segment),
+                sequence: Some(sequence),
+                source_name: (source_name != base).then(|| source_name.into()),
+                ..Entry::new(Some(parent), &base)
+            });
+        }
+        found
     }
 
     pub fn parent(&self, id: usize) -> usize {
-        self.entries[id].parent.unwrap_or(ROOT)
+        self.entries[id]
+            .parent
+            .map_or(ROOT, |parent| parent as usize)
+    }
+
+    /// Volume path of entry `id`'s record (`None` for deleted records, which have no directory).
+    fn source_path(&self, id: usize) -> Option<String> {
+        let mut names = Vec::new();
+        let mut at = id;
+        while at != ROOT {
+            if at == DELETED_DIR {
+                return None;
+            }
+            names.push(self.entries[at].source_name());
+            at = self.parent(at);
+        }
+        names.reverse();
+        Some(names.join("/"))
     }
 
     pub fn base(&self, id: usize) -> &str {
@@ -285,8 +316,12 @@ impl OutputNames {
     }
 
     fn taken(&mut self, path: &Path, id: usize) -> bool {
-        if *self.paths.entry(path.to_path_buf()).or_insert(id) != id {
-            return true;
+        match self.paths.get(path) {
+            Some(&owner) if owner as usize != id => return true,
+            Some(_) => {}
+            None => {
+                self.paths.insert(path.into(), index(id));
+            }
         }
         if self.planning {
             return false;
@@ -314,8 +349,11 @@ impl OutputNames {
             #[allow(clippy::clone_on_copy)]
             self.live.insert(identity.clone(), id);
         }
-        self.entries[id].path = Some(path.to_path_buf());
-        self.entries[id].identity = identity;
+        if !self.planning || kind == "directory" {
+            let placed = self.entries[id].placed();
+            placed.path = Some(path.to_path_buf());
+            placed.identity = identity;
+        }
         if attempt > 0 {
             *renamed += 1;
             self.record(id, kind, "renamed", Some(path));
@@ -327,7 +365,7 @@ impl OutputNames {
         if self.report.len() >= REPORT_LIMIT {
             return;
         }
-        let root = self.entries[ROOT].path.clone().unwrap_or_default();
+        let root = self.entries[ROOT].path().cloned().unwrap_or_default();
         let output_path = path.map(|path| {
             path.strip_prefix(&root)
                 .unwrap_or(path)
@@ -341,8 +379,8 @@ impl OutputNames {
             status,
             kind,
             output_path,
-            source_name: entry.source_name.clone(),
-            source_path: entry.source_path.clone(),
+            source_name: entry.source_name().to_string(),
+            source_path: self.source_path(id),
             mft_segment: entry.segment,
             mft_sequence: entry.sequence,
         });
@@ -361,8 +399,8 @@ impl OutputNames {
         }
         let entry = &self.entries[id];
         self.uninitialized.push(UninitializedTail {
-            source_name: entry.source_name.clone(),
-            source_path: entry.source_path.clone(),
+            source_name: entry.source_name().to_string(),
+            source_path: self.source_path(id),
             mft_segment: entry.segment,
             mft_sequence: entry.sequence,
             size,
@@ -375,7 +413,7 @@ impl OutputNames {
     /// folder before the run, say) the caller counts.
     pub fn directory(&mut self, id: usize, renamed: &mut i128) -> io::Result<Option<PathBuf>> {
         let Some(parent) = self.entries[id].parent else {
-            let root = self.entries[id].path.clone().unwrap_or_default();
+            let root = self.entries[id].path().cloned().unwrap_or_default();
             if !self.root_made {
                 if windows_long_path_blocked(&root, DIR_PATH_FLOOR) {
                     return Err(long_path_error(&root));
@@ -388,10 +426,10 @@ impl OutputNames {
             }
             return Ok(Some(root));
         };
-        if let Some(path) = &self.entries[id].path {
+        if let Some(path) = self.entries[id].path() {
             return Ok(Some(path.clone()));
         }
-        let Some(parent_path) = self.directory(parent, renamed)? else {
+        let Some(parent_path) = self.directory(parent as usize, renamed)? else {
             return Ok(None);
         };
         for attempt in 0..ATTEMPTS {
@@ -424,7 +462,7 @@ impl OutputNames {
     }
 
     /// The path planned for file entry `id` in `parent` (no drive); `None` when no name is left.
-    pub fn plan_file(&mut self, id: usize, parent: &Path, renamed: &mut i128) -> Option<PathBuf> {
+    pub fn plan_file(&mut self, id: usize, parent: &Path, renamed: &mut i128) -> Option<Arc<Path>> {
         for attempt in 0..ATTEMPTS {
             let path = parent.join(tagged_name(
                 &self.entries[id].base,
@@ -432,7 +470,10 @@ impl OutputNames {
                 attempt,
             ));
             if !self.taken(&path, id) && self.claim(id, &path, None, "file", attempt, renamed) {
-                return Some(path);
+                return self
+                    .paths
+                    .get_key_value(path.as_path())
+                    .map(|(path, _)| path.clone());
             }
         }
         None
@@ -456,7 +497,7 @@ impl OutputNames {
             if self.taken(&path, id) {
                 continue;
             }
-            self.entries[id].path = Some(path.clone());
+            self.entries[id].placed().path = Some(path.clone());
             // Not truncated before the check: the path may reach another record's file.
             let file = fs::OpenOptions::new()
                 .write(true)
@@ -475,10 +516,10 @@ impl OutputNames {
     /// `_OutputNames.discard`: remove file entry `id`'s file after a failed copy; its name stays
     /// taken.
     pub fn discard(&mut self, id: usize) {
-        if let Some(identity) = self.entries[id].identity.take() {
+        if let Some(identity) = self.entries[id].placed().identity.take() {
             self.live.remove(&identity);
         }
-        if let Some(path) = &self.entries[id].path {
+        if let Some(path) = self.entries[id].path() {
             let _ = fs::remove_file(path);
         }
     }

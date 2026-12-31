@@ -61,6 +61,7 @@ class RunOptions:
     """Start sector of the part of an image that is read."""
     unread_partitions: Mapping[str, object]
     """The other partitions of the image that can hold evidence."""
+    copy_image_files: bool = False
 
     @property
     def scan_limit(self) -> int:

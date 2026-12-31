@@ -14,6 +14,8 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from .read_log import end_reading
+
 _state = threading.local()
 _NOT_THE_FILE = frozenset({errno.ENOENT, errno.ENOTDIR, errno.EISDIR, errno.ENOSPC})
 """What a failed read does not say about an evidence file: it is not there, or the other end of a copy is full."""
@@ -23,7 +25,8 @@ _hooked = False
 class ReadWatch:
     """The files below ``root`` that one collector opened, and those that a shared reader could not read."""
 
-    def __init__(self, root: Path, *, opened: bool = True) -> None:
+    def __init__(self, root: Path, *, opened: bool = True, kind: str = "") -> None:
+        self.kind = kind
         self._below = _folded(root) + os.sep
         self._keeps_opened = opened
         self._opened: dict[str, None] = {}
@@ -89,7 +92,7 @@ def _folded(path: str | Path) -> str:
 
 
 @contextmanager
-def watching(root: Path, *, opened: bool = True) -> Iterator[ReadWatch]:
+def watching(root: Path, *, opened: bool = True, kind: str = "") -> Iterator[ReadWatch]:
     """Watch what this thread, and the threads that :func:`adopt` its watch, read of the evidence in ``root``.
 
     Without ``opened`` only the failures that a shared reader reports are kept."""
@@ -98,10 +101,11 @@ def watching(root: Path, *, opened: bool = True) -> Iterator[ReadWatch]:
         _hooked = True
         sys.addaudithook(_opening)
     before = current_watch()
-    _state.watch = watch = ReadWatch(root, opened=opened)
+    _state.watch = watch = ReadWatch(root, opened=opened, kind=kind)
     try:
         yield watch
     finally:
+        end_reading()
         _state.watch = before
 
 
@@ -117,6 +121,7 @@ def adopt(watch: ReadWatch | None) -> Iterator[None]:
     try:
         yield
     finally:
+        end_reading()
         _state.watch = before
 
 

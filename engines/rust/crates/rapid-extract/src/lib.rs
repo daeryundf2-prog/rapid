@@ -11,6 +11,7 @@ pub mod image;
 pub mod lznt1;
 pub mod names;
 pub mod ntfs;
+mod pread;
 #[cfg(windows)]
 pub mod windows_listing;
 
@@ -21,4 +22,4 @@ mod py;
 mod pypath;
 
 /// Contract version checked by `rapidtriage.core.e01_extract_engine`.
-pub const ABI_VERSION: u32 = 8;
+pub const ABI_VERSION: u32 = 9;

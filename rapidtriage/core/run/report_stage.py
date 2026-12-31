@@ -31,6 +31,7 @@ from .input_preparation import ImageExtraction, image_metadata_output
 from .input_proof import InputProof
 from .memory import memory_cap_source
 from .persist import run_before_resume
+from .plan import REASON_UNREAD
 from .preview_sandbox import build_preview_sandbox_run_policy_manifest
 from .progress import RUN_PROGRESS_FILE_NAME
 from .receipt import (
@@ -43,7 +44,7 @@ from .receipt import (
     short_read_audit_notes,
 )
 from .scheduler import artifact_scheduler_workers, parallel_parser_scheduler_assessment
-from .source import build_run_source_record
+from .source import build_run_source_record, unread_evidence_note
 from .sqlite_fts import build_sqlite_fts_run_optimization_manifest
 from .stage_reuse import artifact_records_path
 from .stage_state import RunOptions, RunPaths, StageState
@@ -107,6 +108,8 @@ def run_report_stage(
             outputs["columnar_artifacts"] = Path(str(columnar_sidecar["parquet_path"]))
         if columnar_sidecar.get("jsonl_path"):
             outputs["columnar_artifacts_jsonl"] = Path(str(columnar_sidecar["jsonl_path"]))
+    if unread_evidence_note(image_result):
+        state.progress.task_lost_results("image-extract", REASON_UNREAD)
     final_plan = state.progress.finalize_plan()
     summary_payload = build_run_summary(
         root=input_root.root_path,
@@ -275,6 +278,7 @@ def _safety_settings(
         "overwrite": options.overwrite,
         "resume": options.resume,
         "extract": options.extract_enabled,
+        "copy_image_files": options.copy_image_files,
         "resume_effective": proof.resume,
         "resume_disabled_reason": proof.resume_disabled_reason,
         "known_good_hash_feeds": [str(path) for path in options.known_good_hash_feeds],
@@ -447,6 +451,7 @@ def _audit_options(
         "memory_cap_bytes": options.effective_memory_cap,
         "memory_cap_bytes_requested": options.memory_cap_bytes,
         "e01_partition_start_sector": options.e01_partition_start_sector,
+        "copy_image_files": options.copy_image_files,
         "overwrite": options.overwrite,
         "resume": options.resume,
         "resume_effective": proof.resume,

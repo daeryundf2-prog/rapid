@@ -58,22 +58,11 @@ class RunE01CatalogTests(unittest.TestCase):
     def _out_path(self) -> Path:
         return Path(self.temp.name) / f"{self._testMethodName}.jsonl"
 
-    def test_flag_off_writes_nothing(self) -> None:
+    def test_it_writes_the_rows_the_binding_reports_and_tells_its_progress(self) -> None:
         out_path = self._out_path()
-        with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop(e01_extract_engine.E01_CATALOG_ENV, None)
-            status = e01_extract_engine.run_e01_catalog(
-                segments=[self.image], byte_offset=self.partition_offset, size=self.partition_size, out_path=out_path,
-            )
-        self.assertEqual(status, {"written": False, "reason": "disabled"})
-        self.assertFalse(out_path.exists())
-
-    def test_flag_on_writes_the_same_rows_the_binding_reports(self) -> None:
-        out_path = self._out_path()
-        with patch.dict(os.environ, {e01_extract_engine.E01_CATALOG_ENV: "1"}):
-            status = e01_extract_engine.run_e01_catalog(
-                segments=[self.image], byte_offset=self.partition_offset, size=self.partition_size, out_path=out_path,
-            )
+        status = e01_extract_engine.run_e01_catalog(
+            segments=[self.image], byte_offset=self.partition_offset, size=self.partition_size, out_path=out_path,
+        )
         self.assertTrue(status["written"], status)
         self.assertEqual(status["errors"], 0)
         self.assertTrue(out_path.is_file())
@@ -83,15 +72,6 @@ class RunE01CatalogTests(unittest.TestCase):
         for row in rows:
             self.assertIsNone(row["error"])
             self.assertEqual(len(row["sha256"]), 64)
-
-    def test_flag_value_other_than_1_stays_off(self) -> None:
-        out_path = self._out_path()
-        with patch.dict(os.environ, {e01_extract_engine.E01_CATALOG_ENV: "true"}):
-            status = e01_extract_engine.run_e01_catalog(
-                segments=[self.image], byte_offset=self.partition_offset, size=self.partition_size, out_path=out_path,
-            )
-        self.assertEqual(status, {"written": False, "reason": "disabled"})
-        self.assertFalse(out_path.exists())
 
     def test_a_catalog_pass_failure_is_recorded_and_never_raises(self) -> None:
         out_path = self._out_path()
@@ -103,7 +83,7 @@ class RunE01CatalogTests(unittest.TestCase):
             out_path.write_text("partial\n", encoding="utf-8")
             raise RuntimeError("synthetic catalog failure")
 
-        with patch.dict(os.environ, {e01_extract_engine.E01_CATALOG_ENV: "1"}), patch.object(module, "catalog", boom):
+        with patch.object(module, "catalog", boom):
             status = e01_extract_engine.run_e01_catalog(
                 segments=[self.image], byte_offset=self.partition_offset, size=self.partition_size, out_path=out_path,
             )
@@ -113,7 +93,7 @@ class RunE01CatalogTests(unittest.TestCase):
 
     def test_extension_unavailable_is_recorded_and_never_raises(self) -> None:
         out_path = self._out_path()
-        with patch.dict(os.environ, {e01_extract_engine.E01_CATALOG_ENV: "1"}), patch.object(
+        with patch.object(
             e01_extract_engine, "load_extract_extension", return_value=(None, "import-failed: synthetic")
         ):
             status = e01_extract_engine.run_e01_catalog(

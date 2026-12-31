@@ -32,7 +32,7 @@ _CRASH_FIELDS = ("crash_id", "generated_at", "exception", "runtime", "context")
 _TIMES = ("created_at", "started_at", "completed_at", "updated_at")
 _OPTION_FIELDS = (
     "input_kind", "dry_run", "read_only", "max_extract_size_bytes", "max_file_count", "memory_cap_bytes",
-    "e01_partition_start_sector", "overwrite", "resume", "extract", "hide_known_good", "known_good_max_hash_bytes",
+    "e01_partition_start_sector", "copy_image_files", "overwrite", "resume", "extract", "hide_known_good", "known_good_max_hash_bytes",
     "case_db", "media_hash_profile", "skip_groups", "skip_tasks", "memory_residue",
 )
 _CASE_NAME_COLUMNS = ("case_id", "case_number", "name", "examiner", "requester", "organization", "description")

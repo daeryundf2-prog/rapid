@@ -10,8 +10,9 @@ from pathlib import Path
 
 from ...artifacts import clear_collect_cache
 from ...artifacts.media import MEDIA_HASH_PROFILES
-from .. import collection_index, telemetry
+from .. import collection_index, on_demand_open, telemetry
 from ..approved_inputs import FileIdentity
+from ..e01_lazy import copying_image_files
 from ..evidence_state import LIVE, OUTPUT_INSIDE, EvidenceState, evidence_state
 from ..files import (
     DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
@@ -110,6 +111,7 @@ def run_triage_mode(
     replay_of: Mapping[str, object] | None = None,
     run_id: str | None = None,
     allow_output_in_evidence: bool = False,
+    copy_image_files: bool = False,
 ) -> dict[str, object]:
     """Run every triage stage for ``root`` into ``output_dir``.
 
@@ -288,16 +290,17 @@ def run_triage_mode(
             if not evidence_before.digest and not (resume and RunPaths(output_dir).fingerprint.is_file()):
                 set_unproven_copy_aside(output_dir)
             try:
-                input_root, image_result = prepare_run_input_root(
-                    root,
-                    input_kind=input_kind,
-                    run_id=progress.run_id,
-                    output_dir=output_dir,
-                    e01_partition_start_sector=e01_partition_start_sector,
-                    on_extract_progress=extract_reporter,
-                    approved_inputs=approved_inputs,
-                    source_state=evidence_before.digest,
-                )
+                with copying_image_files(copy_image_files):
+                    input_root, image_result = prepare_run_input_root(
+                        root,
+                        input_kind=input_kind,
+                        run_id=progress.run_id,
+                        output_dir=output_dir,
+                        e01_partition_start_sector=e01_partition_start_sector,
+                        on_extract_progress=extract_reporter,
+                        approved_inputs=approved_inputs,
+                        source_state=evidence_before.digest,
+                    )
             finally:
                 # The last throttled-away update: the task ends on the recovered tree's real counts.
                 extract_reporter.flush()
@@ -344,6 +347,7 @@ def run_triage_mode(
                         keywords=keywords,
                         e01_partition_start_sector=e01_partition_start_sector,
                         source_image=source_image,
+                        copy_image_files=copy_image_files,
                         evidence_state=evidence_before,
                         image_partition=getattr(image_result, "partition_start_sector", None),
                         unread_partitions=left_partitions,
@@ -438,7 +442,8 @@ def _evidence_scope(
         path_is_within(output_dir, input_root.root_path)
         and not inner_dir_pruned_below(input_root.root_path, output_dir)
     )
-    use_index = not live_output and collection_index_enabled()
+    # WHY: provenance: without the index every collector opens its files, and opening one of an on-demand E01 tree reads all of it.
+    use_index = not live_output and (collection_index_enabled() or on_demand_open.serves(input_root.root_path))
     cache_enabled = False
     try:
         with collection_index.private_scratch(input_root.root_path, output_dir.parent, output_dir) as private:

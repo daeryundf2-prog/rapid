@@ -240,7 +240,8 @@ def iter_files_no_links(
         current = pending.pop()
         try:
             with list_directory(current) as iterator:
-                entries = sorted(iterator, key=lambda item: item.name)
+                by_name = getattr(iterator, "by_name", None)
+                entries = by_name() if by_name is not None else sorted(iterator, key=lambda item: item.name)
         except OSError as exc:
             note_unopened_folder(current, exc)
             stats.unreadable_dirs += 1

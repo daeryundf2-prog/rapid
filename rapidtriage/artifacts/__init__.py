@@ -106,7 +106,7 @@ def collect_rows(provider: object, root_path: Path) -> Iterator[object]:
     named: set[str] = set()
     refused: set[str] = set()
     told: set[str] = set()
-    with source_damage_sink(lambda source, reason_ko: notes.setdefault((source, reason_ko))), watching(root_path) as watch:
+    with source_damage_sink(lambda source, reason_ko: notes.setdefault((source, reason_ko))), watching(root_path, kind=kind) as watch:
         try:
             for row in _rows_past_refused_files(provider, root_path, watch):
                 if says_error(row):
@@ -136,6 +136,7 @@ def collect_rows(provider: object, root_path: Path) -> Iterator[object]:
                 yield row
         except Exception as exc:
             failure = exc
+    name = str(getattr(provider, "name", ""))
     for source, reason_ko in notes:
         if os.path.normcase(str(source)) in named:
             continue

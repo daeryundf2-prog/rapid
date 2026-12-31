@@ -10,6 +10,7 @@ use pyo3::types::PyBytes;
 
 use crate::ewf::EwfImage;
 use crate::ntfs::{Media, Res};
+use crate::pread::{pread, read_file};
 
 /// A Python object with `seek(offset)` / `read(n)` (a pyewf handle or `RawMediaHandle`). Calls
 /// are serialised: pyewf releases the GIL inside `read`, and one libewf handle must not see
@@ -37,33 +38,6 @@ impl Media for PyMedia {
             Ok(bytes.as_bytes().to_vec())
         })
     }
-}
-
-fn pread(file: &File, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::FileExt;
-        file.read_at(buf, offset)
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::FileExt;
-        file.seek_read(buf, offset)
-    }
-}
-
-/// Up to `len` bytes at `offset`, short only at the end of the file.
-fn read_file(file: &File, offset: u64, len: usize) -> std::io::Result<Vec<u8>> {
-    let mut buf = vec![0u8; len];
-    let mut done = 0;
-    while done < len {
-        match pread(file, offset + done as u64, &mut buf[done..])? {
-            0 => break,
-            n => done += n,
-        }
-    }
-    buf.truncate(done);
-    Ok(buf)
 }
 
 /// Media reads served in Rust when the container is understood, else by the Python handle.
@@ -149,8 +123,9 @@ pub(super) fn open_catalog_source(
     segments: &[PathBuf],
     base: u64,
     size: u64,
+    threads: usize,
 ) -> Result<crate::ntfs::Volume<CatalogMedia>, String> {
-    let media = match EwfImage::open(segments, 1) {
+    let media = match EwfImage::open(segments, threads) {
         Ok(image) if image.media_size() >= base + size => CatalogMedia::Ewf(image),
         _ => {
             let [path] = segments else {

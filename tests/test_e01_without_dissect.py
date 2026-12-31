@@ -8,7 +8,6 @@ progress must equal what the dissect.ntfs reference engine gives for the same im
 from __future__ import annotations
 
 import contextlib
-import io
 import json
 import os
 import struct
@@ -120,7 +119,7 @@ class WithoutDissectProcessTests(unittest.TestCase):
         env = {key: value for key, value in os.environ.items() if not key.startswith("RAPIDTRIAGE_")}
         completed = subprocess.run(
             [sys.executable, "-c", CHILD, str(cls.image), str(cls.child_out)],
-            cwd=ROOT, env={**env, "PYTHONPATH": str(ROOT)}, capture_output=True, encoding="utf-8", timeout=300, check=False,
+            cwd=ROOT, env={**env, native_engines.E01_MATERIALIZE_ENV: "full", "PYTHONPATH": str(ROOT)}, capture_output=True, encoding="utf-8", timeout=300, check=False,
         )
         if completed.returncode:
             raise AssertionError(completed.stderr)
@@ -229,21 +228,16 @@ class WithoutDissectRawTests(unittest.TestCase):
         self.assertLess(len(kept), len(everything))
         self.assertEqual(kept, {path: everything[path] for path in kept})
 
+    @unittest.skipUnless(sys.platform == "win32", "placeholders need Windows")
     def test_the_on_demand_plan_needs_no_reference_engine(self) -> None:
-        """Only Windows' Projected File System itself is replaced: the catalog, the planned tree and
-        the ``$MFT`` dump are the real ones."""
         full, _out = self.extract()
-        server = SimpleNamespace(stdin=io.BytesIO(), stdout=None, poll=lambda: 0)
         out = Path(tempfile.mkdtemp(dir=self.temp.name))
         with (
             without_reference_engine(),
             patch.dict(os.environ, {native_engines.E01_MATERIALIZE_ENV: "lazy"}),
             patch.object(e01_native.extraction, "open_ewf_segments", lambda segments: e01_native.RawMediaHandle(segments[0])),
-            patch.object(e01_native.extraction, "lazy_materialization_choice", return_value=(True, "synthetic")),
-            patch.object(e01_lazy, "_launch", return_value=server),
-            patch.object(e01_lazy, "_await_ready"),
-            patch.object(e01_lazy, "mark_root", return_value=0),
         ):
+            self.addCleanup(e01_lazy.stop_lazy_tree, out / "t")
             lazy = e01_native.extract_e01_native(self.image, [self.image], out / "t", system_dir=out / "_system")
         self.assertEqual(lazy["materialization"]["mode"], "lazy", lazy["materialization"])
         self.assertEqual(lazy["extract_engine"]["active"], "rust")

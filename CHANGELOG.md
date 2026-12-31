@@ -1295,6 +1295,22 @@
   Since 2026-09-12 they collected only the changed files of evidence with up to 5,000 files and merged the rows. Files outside
   the chosen kinds, and records that need several files, were lost or wrong in such results. The console, the problem list and
   the report name them, and a resume reads their evidence again.
+- Verdicts, notes and bookmarks are carried over only onto evidence that is proven the same as at the last import: by SHA-256
+  file by file, or as a whole when every file has the same path, size and time and no hash differs. A file with a verdict, a
+  note or a bookmark gets its SHA-256 whatever its size. What is not carried over keeps its content, is named with a reason in
+  the warning of the run, the run summary, the audit and the answer of `case-db/ensure`, and does not reach a report.
+- Links made by an earlier version are compared once with the rows the decisions were made on. A link to other content is
+  undone and reported; one that cannot be confirmed stays out of reports until the row is judged again. In an older case whose
+  evidence changed between two imports these can be many verdicts, also right ones.
+- When an output folder is processed and imported again, a bookmark stays with its row or is reported and marked
+  (`reference.not_followed`) until its row is found again or it is set again. New bookmarks store the digest of their row
+  (`reference.artifact_row_sha256`, for timeline events `reference.content_sha256`), which resume, submission and replay
+  compare. `rapidtriage case` has `--exclude-from-report`. A run with `--no-case-db` checks no bookmark.
+- The console names the verdicts, notes and bookmarks of earlier results that did not come along: on 처리 and 검토 with the
+  number and the reason, on the record in the viewer, and before a report is made, where they can be taken out of it.
+- `rapidtriage run` stops with a message when it is given a ZIP, TAR, 7z or another file that it cannot open as evidence. It
+  used to end with 0 files.
+- Bookmarks can be set again on outputs that a resumed run merged after files were added to the evidence.
 - With `--carve`, a `--resume` on changed evidence carves from the start instead of ending with an error. The report and the
   problem list say so, and name the files that the carving before could not read and that are gone now. A damaged checkpoint,
   other options and extracts of an earlier carving still stop the run, and so do files that cannot be read when no other file changed.

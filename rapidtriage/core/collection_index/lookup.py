@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ..collection_scope import current_scope, evidence_scratch
-from ..e01_lazy import lazy_requested
 from ..link_safe_walk import info_is_link, note_unopened_folder
 from ..memory_file import MemoryFile
 from ..unread_evidence import note_opened, note_unread
@@ -30,9 +29,11 @@ from .checked_read import (
 )
 from .index import CollectionIndex
 from .listing import (
+    IndexedListing,
     _absolute,
     _below,
     _data_reparse_directory,
+    _DirectoryEntries,
     _JunctionDirectory,
     _os_error,
 )
@@ -317,30 +318,11 @@ def read_expectation(path: Path) -> tuple[Path, os.stat_result | None]:
         raise
 
 
-def indexed_stat(path: Path) -> os.stat_result:
-    """``path.stat()`` that also answers for a catalog-only file (``RAPIDTRIAGE_E01_SELECTIVE``):
-    it has no real NTFS path to stat, so ``validate_content``'s catalog-row stat is the only
-    answer a bare ``path.stat()`` cannot give. Falls through to a real stat for every other path,
-    indexed or not, so a collector can call this unconditionally instead of guarding every stat
-    with its own catalog-only check (the mistake that let a catalog-only file's unguarded
-    ``path.stat()`` abort ``collect_signature_mismatch_artifacts`` partway through a scan)."""
-    try:
-        expected = validate_content(path)
-    except ChangedDuringCollectionError:
-        expected = None
-    if expected is not None:
-        return expected
-    return os.stat(path)
-
-
 def validate_content(path: Path) -> os.stat_result | None:
     if isinstance(path, MemoryFile):
         return None
     physical, expected = read_expectation(path)
     if expected is not None:
-        index = index_for(path)
-        if index is not None and index.key(_absolute(path)) in index.catalog_only:
-            return expected  # WHY: catalog-only (no real NTFS file to lstat against); the catalog JSONL row is final.
         try:
             check_version(path, os.lstat(physical), expected)
         except ChangedDuringCollectionError:
@@ -353,11 +335,6 @@ def validate_content(path: Path) -> os.stat_result | None:
 def open_content(path: Path):
     if isinstance(path, MemoryFile):
         with path.open("rb") as stream:
-            yield stream
-        return
-    data = catalog_only_bytes(path)
-    if data is not None:
-        with io.BytesIO(data) as stream:
             yield stream
         return
     physical, expected = read_expectation(path)
@@ -401,9 +378,7 @@ def collection_error_for(path: Path) -> str | None:
 
 def present(path: Path) -> bool:
     index = index_for(path)
-    if index is not None and index.key(_absolute(path)) in index.catalog_only:
-        return True  # WHY: catalog-only (no NTFS file ever written); an lstat below would wrongly report it absent.
-    if index is not None and lazy_requested() and index.entry_for(_absolute(path)) is not None:
+    if index is not None and index.on_demand and index.entry_for(_absolute(path)) is not None:
         # WHY: an on-demand EWF tree is read-only evidence that cannot change during the run,
         # and each lstat there is a Projected File System round trip to the provider process.
         return True
@@ -441,18 +416,6 @@ def is_regular_file(path: Path) -> bool:
         return stat.S_ISREG(os.stat(path).st_mode)
     except (OSError, ValueError):
         return False
-
-
-def catalog_only_bytes(path: Path) -> bytes | None:
-    """Full bytes of ``path`` read on demand from its E01 image, or None when ``path`` is not a
-    catalog-only file (the ordinary read path serves it instead)."""
-    index = index_for(path)
-    if index is None:
-        return None
-    key = index.key(_absolute(path))
-    if key not in index.catalog_only:
-        return None
-    return index.read_catalog_only(key)
 
 
 def read_head(path: Path, size: int) -> bytes:
@@ -570,6 +533,8 @@ def scandir(directory: Path):
     entries, error = index.directories[key]
     if error is not None and not entries:
         raise _os_error(error, str(directory))
+    if error is None and not index.has_junctions and key == str(directory) and isinstance(entries, _DirectoryEntries):
+        return nullcontext(IndexedListing(entries, lambda entry: entry.info is None or present(Path(entry.path))))
     entries = (entry for entry in entries if entry.info is None or present(Path(entry.path)))
     if index.has_junctions:
         entries = (

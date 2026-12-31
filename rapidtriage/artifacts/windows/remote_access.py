@@ -4,7 +4,6 @@ import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-from ...core import collection_index
 from ...core.audit import compute_sha256
 from ...core.evidence_volumes import windows_root_notes
 from ...core.files.recorded_times import file_modified
@@ -185,9 +184,7 @@ def collect_third_party_remote_control_artifacts(root: Path, notes: list[str] | 
         if not product:
             place.leave_out(path, remote_control_product)
             continue
-        # WHY: a catalog-only file (RAPIDTRIAGE_E01_SELECTIVE) has no real NTFS path a bare
-        # path.stat() could stat; collection_index.indexed_stat answers it from the catalog row.
-        stat_result = collection_index.indexed_stat(path)
+        stat_result = path.stat()
         suffix = path.suffix.lower()
         profile = evidence_profile_folder(path, root)
         profile_template = profile is not None and profile.name.lower() in TEMPLATE_PROFILE_PARTS

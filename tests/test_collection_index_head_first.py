@@ -10,8 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from rapidtriage.core import collection_index as collect
-from rapidtriage.core import files
-from rapidtriage.core.native_engines import E01_MATERIALIZE_ENV
+from rapidtriage.core import files, on_demand_open
 
 DATA = bytes(range(256)) * 40
 HEAD = DATA[:4096]
@@ -87,11 +86,11 @@ class OnDemandPresenceTests(unittest.TestCase):
                 return real_lstat(path, *args, **kwargs)
 
             with mock.patch.object(collect.os, "lstat", counting):
-                with mock.patch.dict(os.environ, {E01_MATERIALIZE_ENV: "lazy"}):
-                    self.assertTrue(collect.present(root / "a.txt"))
+                index.on_demand = True
+                self.assertTrue(collect.present(root / "a.txt"))
                 self.assertEqual(calls, [])
-                with mock.patch.dict(os.environ, {E01_MATERIALIZE_ENV: ""}):
-                    self.assertTrue(collect.present(root / "a.txt"))
+                index.on_demand = False
+                self.assertTrue(collect.present(root / "a.txt"))
                 self.assertEqual(len(calls), 1)
 
 
@@ -101,10 +100,12 @@ class OnDemandScopeTests(unittest.TestCase):
             root = Path(tmp)
             (root / "d").mkdir()
             (root / "d" / "a.txt").write_bytes(b"x")
-            env = {E01_MATERIALIZE_ENV: "lazy"}
-            with mock.patch.dict(os.environ, env):
+            with mock.patch.object(on_demand_open, "serves", return_value=True):
                 files.enable_evidence_path_cache(root, scan_root=root, prefetch_hashes=False)
                 self.addCleanup(files.disable_evidence_path_cache, root)
+                index = collect.index_for(root)
+                assert index is not None
+                index.on_demand = True
                 expected = files.sorted_evidence_files(root)
                 lstats: list[str] = []
                 realpaths: list[str] = []

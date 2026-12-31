@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use crate::ntfs::{Res, Run, Stream, VolRead};
+use crate::ntfs::{PackedStream, Res, Run, Stream, VolRead};
 
 /// Largest single prefetch read [`merge_within`] will produce.
 pub const MAX_MERGE: i128 = 64 << 20;
@@ -97,6 +97,80 @@ impl<V: VolRead> VolRead for Prefetched<'_, V> {
     }
 }
 
+/// A [`VolRead`] over neighbouring files read together: on a real volume most files are one short
+/// run beside the next one, and a read per file neither streams a hard disk nor keeps more than
+/// one decoder of the image's compressed chunks busy.
+pub(super) struct Neighbours<'a, V: VolRead> {
+    pub inner: &'a mut V,
+    window: (i128, Vec<u8>),
+}
+
+impl<'a, V: VolRead> Neighbours<'a, V> {
+    pub(super) fn new(inner: &'a mut V) -> Self {
+        Neighbours {
+            inner,
+            window: (0, Vec::new()),
+        }
+    }
+
+    fn holds(&self, (start, len): (i128, i128)) -> bool {
+        start >= self.window.0 && start + len <= self.window.0 + self.window.1.len() as i128
+    }
+
+    /// Reads the first of `ranges` with those that follow it closely, up to [`MAX_MERGE`] / 2
+    /// bytes, unless it is there already. A failed read leaves nothing: each file is then read,
+    /// and reports its error, on its own.
+    pub(super) fn reach(&mut self, mut ranges: impl Iterator<Item = (i128, i128)>) {
+        let Some(first) = ranges.next() else { return };
+        if self.holds(first) {
+            return;
+        }
+        self.window = (0, Vec::new());
+        if first.1 > MAX_MERGE / 2 {
+            return;
+        }
+        let mut end = first.0 + first.1;
+        let mut files = 1;
+        for (start, len) in ranges {
+            if start < first.0 || start > end + GAP || start + len - first.0 > MAX_MERGE / 2 {
+                break;
+            }
+            end = end.max(start + len);
+            files += 1;
+        }
+        if files > 1 {
+            if let Ok(bytes) = self.inner.vread(first.0, end - first.0, false) {
+                self.window = (first.0, bytes);
+            }
+        }
+    }
+}
+
+impl<V: VolRead> VolRead for Neighbours<'_, V> {
+    fn vread(&mut self, offset: i128, len: i128, metadata: bool) -> Res<Vec<u8>> {
+        if !metadata && len > 0 && self.holds((offset, len)) {
+            let from = (offset - self.window.0) as usize;
+            return Ok(self.window.1[from..from + len as usize].to_vec());
+        }
+        self.inner.vread(offset, len, metadata)
+    }
+
+    fn refuse(&mut self, message: String) -> String {
+        self.inner.refuse(message)
+    }
+}
+
+/// The volume bytes behind the first `size` bytes of a file kept in one run; `None` for any other.
+pub(super) fn only_run(stream: &PackedStream, size: i128, cluster: i128) -> Option<(i128, i128)> {
+    match stream.runs()? {
+        &[(lcn, count)] if lcn >= 0 && size > 0 => {
+            let wanted = (size.saturating_add(cluster - 1) / cluster).min(count as i128);
+            Some((lcn as i128 * cluster, wanted * cluster))
+        }
+        _ => None,
+    }
+}
+
 /// [`extract::copy_into`]'s read/count loop, without the file: `sink` gets exactly the bytes it
 /// would have written, in order, and stops exactly where it would (an empty `Stream::read` chunk
 /// ends the file short, truncation at the volume's end included).
@@ -137,7 +211,7 @@ pub(super) fn read_job<V: VolRead>(
             let mut prefetched = Prefetched {
                 inner: vol,
                 buffers: Vec::new(),
-                pending: windows(runs, cluster),
+                pending: windows(runs, cluster, size),
             };
             return stream_chunks(stream, size, &mut prefetched, &mut sink);
         }
@@ -145,27 +219,36 @@ pub(super) fn read_job<V: VolRead>(
     stream_chunks(stream, size, vol, &mut sink)
 }
 
-/// File bytes whose fragments are fetched together, sorted by position.
+/// File bytes whose fragments are fetched together, sorted by position; a whole number of
+/// [`STREAM_CHUNK`]s, so that a chunk never needs two windows.
 const WINDOW: i128 = 64 << 20;
 /// Unread bytes between fragments read through rather than sought past.
 const GAP: i128 = 256 << 10;
 
-/// A runlist's non-sparse runs grouped, in file order, into windows of about [`WINDOW`] file
-/// bytes (each run whole in one window), each window's ranges sorted and merged across short
-/// gaps: a large file split into thousands of fragments is then read as a few sequential sweeps
-/// instead of one seek per fragment.
-fn windows(runs: &[Run], cluster: i128) -> VecDeque<Vec<(i128, i128)>> {
+/// The non-sparse runs behind the first `size` bytes of a file, cut at every [`WINDOW`] file bytes
+/// into windows, each window's ranges sorted and merged across short gaps: a large file split into
+/// thousands of fragments is then read as a few sequential sweeps instead of one seek per fragment,
+/// and an unfragmented one (a page file is often a single run) never as one read of its whole size.
+fn windows(runs: &[Run], cluster: i128, size: i128) -> VecDeque<Vec<(i128, i128)>> {
     let mut out = VecDeque::new();
     let mut current = Vec::new();
-    let mut covered: i128 = 0;
+    let mut position: i128 = 0;
+    // A read covers whole clusters.
+    let end = size.saturating_add(cluster - 1) / cluster * cluster;
     for &(lcn, count) in runs {
-        if let Some(lcn) = lcn {
-            current.push((lcn * cluster, count * cluster));
-        }
-        covered += count * cluster;
-        if covered >= WINDOW {
-            out.push_back(merge_within(std::mem::take(&mut current), GAP));
-            covered = 0;
+        let mut taken: i128 = 0;
+        while taken < count * cluster && position < end {
+            let length = (count * cluster - taken)
+                .min(WINDOW - position % WINDOW)
+                .min(end - position);
+            if let Some(lcn) = lcn {
+                current.push((lcn * cluster + taken, length));
+            }
+            taken += length;
+            position += length;
+            if position % WINDOW == 0 {
+                out.push_back(merge_within(std::mem::take(&mut current), GAP));
+            }
         }
     }
     if !current.is_empty() {
@@ -183,18 +266,27 @@ mod tests {
         let cluster = 4096;
         // Fragments of 8 clusters, 16 clusters apart (64 KiB gap), plus a sparse run.
         let runs: Vec<Run> = vec![(Some(0), 8), (None, 8), (Some(24), 8), (Some(48), 8)];
-        let w = windows(&runs, cluster);
+        let all = i128::MAX;
+        let w = windows(&runs, cluster, all);
         assert_eq!(w.len(), 1);
         assert_eq!(w[0], vec![(0, 56 * cluster)]);
         // A gap past GAP stays a seek.
         let far: Vec<Run> = vec![(Some(0), 8), (Some(1000), 8)];
-        assert_eq!(windows(&far, cluster)[0].len(), 2);
-        // Each run lands whole in one window of about WINDOW file bytes.
-        let per_run = WINDOW / cluster / 2;
-        let big: Vec<Run> = (0..5).map(|i| (Some(i * 10 * per_run), per_run)).collect();
-        let w = windows(&big, cluster);
-        assert_eq!(w.iter().map(Vec::len).sum::<usize>(), 5);
+        assert_eq!(windows(&far, cluster, all)[0].len(), 2);
+        // A window ends at every WINDOW file bytes, inside a run too.
+        let run = WINDOW / cluster * 5 / 2;
+        let w = windows(&[(Some(0), run), (Some(10 * run), 8)], cluster, all);
         assert_eq!(w.len(), 3);
+        assert_eq!(w[1], vec![(WINDOW, WINDOW)]);
+        assert_eq!(
+            w[2],
+            vec![(2 * WINDOW, WINDOW / 2), (10 * run * cluster, 8 * cluster)]
+        );
+        // Only the clusters of the wanted bytes are fetched.
+        assert_eq!(
+            windows(&[(Some(0), run)], cluster, 10),
+            [vec![(0, cluster)]]
+        );
     }
 
     #[test]

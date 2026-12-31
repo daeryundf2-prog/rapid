@@ -223,12 +223,11 @@ class ValidDataLengthTests(unittest.TestCase):
         size = self.image.stat().st_size
         module.catalog([str(self.image)], 0, size, str(catalog), 2, True, None)
         rows = {row["path"].replace("\\", "/"): row for row in map(json.loads, catalog.read_text(encoding="utf-8").splitlines())}
+        image = module.CatalogImage([str(self.image)], 0, size)
         for name, expected in self.content.items():
             with self.subTest(name=name):
                 self.assertEqual(rows[name]["sha256"], hashlib.sha256(expected).hexdigest())
-                if not name.startswith("_deleted"):
-                    data = module.read_cataloged([str(self.image)], 0, size, name, 2_990, 9_020)
-                    self.assertEqual(data, expected[2_990 : 2_990 + 9_020])
+                self.assertEqual(image.read(rows[name]["record"], 2_990, 9_020), expected[2_990 : 2_990 + 9_020])
 
 
 if __name__ == "__main__":

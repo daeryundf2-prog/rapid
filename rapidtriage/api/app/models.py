@@ -37,6 +37,7 @@ class RunCreateRequest(BaseModel):
     skip_tasks: list[str] = Field(default_factory=list, max_length=256)
     keywords: list[str] | None = Field(None, max_length=1_000, description="Words to look for in documents instead of those of the mode.")
     memory_residue: bool | None = None
+    copy_image_files: bool = Field(False, description="Copy every file out of an E01 or raw image instead of reading the image on demand.")
     allow_output_in_evidence: bool = Field(
         False, description="Accept an output folder inside the evidence folder; ignored with read_only."
     )
@@ -53,6 +54,7 @@ class RunOutputCheckRequest(BaseModel):
     mode: str | None = Field(None, max_length=64)
     allow_output_in_evidence: bool = False
     overwrite: bool = False
+    copy_image_files: bool = False
 
 
 class RunRetryRequest(BaseModel):

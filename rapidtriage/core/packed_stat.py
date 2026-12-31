@@ -19,13 +19,18 @@ class PackedStat:
         self.names, self.values = names, values
 
     def unpacked(self) -> os.stat_result:
-        layout, _names = _LAYOUTS[self.names]
-        fields = layout.unpack(self.values)
-        return os.stat_result(fields[: len(_SHOWN)], dict(zip(self.names, fields[len(_SHOWN) :], strict=True)))
+        return unpacked_stat(self.names, self.values)
 
 
 _LAYOUTS: dict[tuple[str, ...], tuple[struct.Struct, tuple[str, ...]]] = {}
 """The layout for the names that this system adds to the ten fields; the names once, shared by every result."""
+
+
+def unpacked_stat(names: tuple[str, ...], values: bytes, place: int = 0) -> os.stat_result:
+    """The result number ``place`` of the ``values`` of several, one after another."""
+    layout, _names = _LAYOUTS[names]
+    fields = layout.unpack_from(values, place * layout.size)
+    return os.stat_result(fields[: len(_SHOWN)], dict(zip(names, fields[len(_SHOWN) :], strict=True)))
 
 
 def packed_stat(info: os.stat_result) -> PackedStat | os.stat_result:

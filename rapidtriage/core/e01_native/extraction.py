@@ -9,16 +9,13 @@ from typing import Any
 
 from ..e01_extract_engine import (
     E01_CATALOG_FILE_NAME,
-    SELECTIVE_EXTRACT_SKIP_EXTENSIONS,
     E01ExtractEngineError,
     e01_extract_engine_status,
-    e01_selective_enabled,
     run_e01_catalog,
     run_rust_extraction,
 )
 from ..e01_lazy import (
     lazy_materialization_choice,
-    prepare_catalog_tree,
     project_catalog_tree,
 )
 from ..ewf_chunks import merged_ranges, sector_total
@@ -104,11 +101,6 @@ def _new_extract_stats(mft_records: int, guard: ExtractSpaceGuard) -> dict[str, 
         "time_restore_skips": 0,
         "short_files": 0,
         "uninitialized_tail_files": 0,
-        # WHY: the Python engine has no skip-extension path (RAPIDTRIAGE_E01_SELECTIVE only
-        # saves NTFS tree space through the Rust engine); both report these keys so
-        # tests/test_e01_extract_rust_parity.py compares identical stats shapes.
-        "skipped_files": 0,
-        "skipped_bytes": 0,
         "refused_reads": 0,
         "file_limit": native_extract_file_limit(mft_records),
         "file_limit_from_env": int(native_extract_file_limit_override() is not None),
@@ -128,19 +120,15 @@ def _plan_on_demand_tree(
     partition_size: int,
     include_deleted: bool,
     mft_path: Path | None,
+    collisions: list[dict[str, object]],
+    uninitialized: list[dict[str, object]],
+    on_progress: ExtractProgress | None,
 ) -> dict[str, object]:
     """Serve ``extract_dir`` from the image; the materialization record has ``catalog`` only when it is
     served, and otherwise says why the caller must copy every file."""
     # WHY: the image is read once (the Rust catalog pass hashes every file and keeps its head
     # bytes) and the tree lists exactly the files a full extraction writes; a file's evidence
     # bytes are read from the image only when a collector opens it.
-    prepared = prepare_catalog_tree(
-        extract_dir,
-        segments=segments,
-        byte_offset=byte_offset,
-        partition_size=partition_size,
-        include_deleted=include_deleted,
-    )
     catalog_path = extract_dir.parent / E01_CATALOG_FILE_NAME
     catalog = run_e01_catalog(
         segments=segments,
@@ -148,18 +136,22 @@ def _plan_on_demand_tree(
         size=partition_size,
         out_path=catalog_path,
         include_deleted=include_deleted,
+        on_progress=lambda files, read: _notify_progress(on_progress, {**stats, "files": files, "bytes": read}),
+        mft_path=mft_path,
     )
     if not catalog["written"]:
-        prepared.abandon()
-        return {"mode": "full", "reason": f"catalog unavailable: {catalog['reason']}"}
-    planned = project_catalog_tree(prepared, catalog_path, mft_path=mft_path)
-    stats.update(
-        files=int(planned["files"]),
-        bytes=int(planned["bytes"]),
-        deleted_files=int(planned["deleted_files"]),
-        errors=stats["errors"] + int(catalog["errors"]),
+        return {"mode": "full", "reason": f"이미지의 파일 목록을 만들지 못함: {catalog['reason']}"}
+    planned = project_catalog_tree(
+        extract_dir, catalog_path, catalog,
+        segments=segments, byte_offset=byte_offset, partition_size=partition_size, mft_path=mft_path,
     )
-    return {**planned, "reason": reason, "catalog": catalog}
+    report: dict[str, Any] = planned.pop("report")  # type: ignore[assignment]
+    stats.update((name, count) for name, count in report["stats"].items() if name != "file_limit")
+    collisions.extend(report["output_name_collisions"])
+    uninitialized.extend(report["uninitialized_tails"])
+    _notify_progress(on_progress, stats)
+    passed = {key: catalog[key] for key in ("written", "files", "bytes", "errors", "seconds", "metadata_not_gathered")}
+    return {**planned, "reason": reason, "catalog": passed}
 
 
 def _extract_with_python_walk(
@@ -405,7 +397,7 @@ def extract_e01_native(
                 **_read_error_fields(handle, lambda _unread: (stats[UNREADABLE] - stats[UNREAD_LISTS], stats[UNREAD_LISTS])),
                 **_damage_fields(handle, None, byte_offset, partition_size, damaged),
                 "stats": stats,
-                "materialization": {"mode": "full", "reason": "only NTFS is served from the image"},
+                "materialization": {"mode": "full", "reason": "FAT, exFAT, UDF 볼륨은 이미지에서 바로 읽지 못함"},
                 "reader_tool": DISC_READER_TOOL if filesystem in DISC_FILESYSTEMS else FAT_READER_TOOL,
                 **extracted,
             }
@@ -424,9 +416,7 @@ def extract_e01_native(
         extract_engine = e01_extract_engine_status()
         collisions: list[dict[str, object]] = []
         uninitialized: list[dict[str, object]] = []
-        # WHY: evidence bytes of an on-demand tree or a skipped extension are read back later through the
-        # E01 image source; a raw image registers none, so its files are all copied.
-        lazy, lazy_reason = (False, "raw image") if raw else lazy_materialization_choice(extract_dir)
+        lazy, lazy_reason = (False, "나뉜 raw 이미지는 바로 읽지 못함") if raw and len(segments) > 1 else lazy_materialization_choice(extract_dir)
         materialization: dict[str, object] = {"mode": "full", "reason": lazy_reason}
         if lazy:
             materialization = _plan_on_demand_tree(
@@ -438,6 +428,9 @@ def extract_e01_native(
                 partition_size=partition_size,
                 include_deleted=include_deleted,
                 mft_path=system_dir / "MFT.bin" if system_dir is not None else None,
+                collisions=collisions,
+                uninitialized=uninitialized,
+                on_progress=on_progress,
             )
             lazy = "catalog" in materialization
         if not lazy and not (
@@ -458,10 +451,6 @@ def extract_e01_native(
                 free_at_start=guard.free_at_start,
                 min_free_bytes=guard.reserve,
                 free_space_probe=guard._probe,
-                # WHY: only the Rust walk can skip an extension (extract.rs Walker.dump); the
-                # Python fallback below has no such path and always extracts every NTFS file, so
-                # RAPIDTRIAGE_E01_SELECTIVE saves output-tree space only when the Rust engine ran.
-                skip_extensions=SELECTIVE_EXTRACT_SKIP_EXTENSIONS if e01_selective_enabled() and not raw else frozenset(),
             )
         ):
             names = _extract_with_python_walk(

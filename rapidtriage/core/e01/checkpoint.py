@@ -6,8 +6,14 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..audit import compute_sha256
+from ..e01_lazy import tree_resume_problem
 from ..extraction_failures import E01_EXTRACT_DIR_NAME, E01_LEGACY_EXTRACT_DIR_NAMES
-from .contract import E01_STAGE_CHECKPOINT_VERSION, TSK_RECOVER_SCOPE_FLAGS
+from .contract import (
+    E01_STAGE_CHECKPOINT_VERSION,
+    TSK_RECOVER_SCOPE_FLAGS,
+    mapping_or_empty,
+)
 from .recovered_root import (
     build_recovered_root_manifest,
     recovered_inventory_fingerprint,
@@ -147,6 +153,33 @@ def e01_checkpoint_resume_ready(
         return False
     current_fingerprint = recovered_inventory_fingerprint(build_recovered_root_manifest(extract_dir))
     return current_fingerprint.get("fingerprint_sha256") == expected_fingerprint.get("fingerprint_sha256")
+
+
+def e01_on_demand_resume_problem(
+    checkpoint: Mapping[str, object],
+    *,
+    source_signature: Mapping[str, object],
+    requested_start_sector: int | None,
+    extract_dir: Path,
+) -> str:
+    """Why the on-demand tree of an earlier run cannot be read again, or an empty text; the tree is served then."""
+    if checkpoint.get("profile_version") != E01_STAGE_CHECKPOINT_VERSION or not checkpoint.get("completed") or not checkpoint.get("resume_ready"):
+        return "앞 처리가 이미지 준비를 마치기 전에 멈췄습니다"
+    if checkpoint.get("source_signature") != dict(source_signature):
+        return "원본 이미지가 앞 처리 때와 다릅니다"
+    if checkpoint.get("requested_start_sector") != requested_start_sector:
+        return "앞 처리와 다른 파티션을 골랐습니다"
+    manifest = mapping_or_empty(checkpoint, "recovered_root_manifest")
+    journal = mapping_or_empty(manifest, "usn_journal")
+    added = [Path(str(place)) for place in mapping_or_empty(manifest, "system_artifacts").values() if Path(str(place)).is_relative_to(extract_dir)]
+    if problem := tree_resume_problem(extract_dir, mapping_or_empty(manifest, "native_extraction_stats").get("files"), added):
+        return problem
+    if journal.get("sha256") and compute_sha256(Path(str(journal["path"]))) != journal["sha256"]:
+        return "앞 처리가 꺼내 둔 파일 변경 기록이 처음과 다릅니다"
+    recorded = mapping_or_empty(checkpoint, "recovered_inventory_fingerprint").get("fingerprint_sha256")
+    if recovered_inventory_fingerprint(build_recovered_root_manifest(extract_dir)).get("fingerprint_sha256") != recorded:
+        return "준비한 파일의 내용이 앞 처리 때와 다릅니다"
+    return ""
 
 
 def build_e01_resume_status(
