@@ -1,7 +1,8 @@
 """What a case package holds and which names may stand in it.
 
 ``rapidcase.json`` is the first entry: the format, the version that wrote it, the case, and the path, size and SHA-256 of every other
-entry. ``case.json`` has the rows of the case, ``runs/N/`` the result folder of a run and ``images/N/`` an evidence image."""
+entry. ``case.json`` has the rows of the case, ``runs/N/`` the result folder of a run and ``images/N/`` an evidence image. Nothing else
+stands in it."""
 
 from __future__ import annotations
 
@@ -11,10 +12,14 @@ import threading
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
+from ..sqlite_files import SIDECAR_SUFFIXES
+
 SUFFIX = ".rapidcase"
 KIND, FORMAT = "rapidtriage-case-package", 1
 MANIFEST_NAME, CASE_NAME = "rapidcase.json", "case.json"
-MAX_MANIFEST_BYTES, MAX_CASE_BYTES = 1024**3, 256 * 1024**2
+# WHY: format: an image of three million files needs a list of 750 MB; the rest of the manifest names runs and images only.
+MAX_MANIFEST_BYTES, MAX_HEAD_BYTES, MAX_CASE_BYTES = 1024**3, 4 * 1024**2, 64 * 1024**2
+MAX_LEFT_OUT = 1_000
 MAX_NAME_CHARS, MAX_PATH_CHARS = 255, 1_024
 CHUNK = 1024 * 1024
 
@@ -56,6 +61,36 @@ def name_problem(name: str) -> str:
     return ""
 
 
+def one_spelling(name: str) -> str:
+    """The same text for every spelling that Windows takes for one name (upper and lower case)."""
+    if name.isascii():
+        return name.lower()
+    return "".join(upper if len(upper := char.upper()) == 1 else char for char in name).lower()
+
+
+class NamesInUse:
+    """The names of a package so far. WHY: evidence: two names that differ in case alone are one file or folder on Windows, so one of
+    them would take the place of the other without a word."""
+
+    def __init__(self) -> None:
+        self._files: set[str] = set()
+        self._folders: dict[str, str] = {}
+
+    def take(self, name: str) -> str:
+        """Why ``name`` cannot stand beside the names before it, or an empty text after it was added."""
+        key, folder = one_spelling(name), name.rpartition("/")[0]
+        if key in self._files or key in self._folders:
+            return "대소문자만 다른 같은 이름"
+        above: dict[str, str] = {}
+        while folder and self._folders.get(folder_key := one_spelling(folder)) != folder:
+            if folder_key in self._files or folder_key in self._folders:
+                return "대소문자만 다른 같은 이름의 폴더"
+            above[folder_key], folder = folder, folder.rpartition("/")[0]
+        self._files.add(key)
+        self._folders.update(above)
+        return ""
+
+
 def stop_if(cancelled: threading.Event | None) -> None:
     if cancelled is not None and cancelled.is_set():
         raise PackageStopped
@@ -79,5 +114,16 @@ def remove_folder(folder: Path) -> None:
 
 def program_database(inside: str) -> bool:
     """Whether the program itself keeps a database under this path below the folder of a run; any other one is a copy of evidence."""
-    name = inside.replace("\\", "/").lower()
+    name = one_spelling(inside)
     return name == "search/history.sqlite" or name.rpartition("/")[2].startswith("rapidtriage-")
+
+
+def named_as_database(inside: str) -> bool:
+    return program_database(inside) and one_spelling(inside).endswith((".db", ".sqlite", ".sqlite3"))
+
+
+def beside_database(inside: str) -> str:
+    """The database of the program that SQLite would open this file with, or an empty text."""
+    name = one_spelling(inside)
+    own = next((name.removesuffix(suffix) for suffix in SIDECAR_SUFFIXES if name.endswith(suffix)), "")
+    return inside[: len(own)] if own and program_database(own) else ""

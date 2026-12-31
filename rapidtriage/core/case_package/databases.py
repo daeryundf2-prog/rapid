@@ -12,29 +12,21 @@ from ..case_db.schema import apply_schema
 from ..sqlite_files import open_read_only
 
 SQLITE_HEADER = b"SQLite format 3\0"
-# WHY: evidence: such a trigger only refuses a change; those of older versions differ from today's in their text.
-_REFUSES_A_CHANGE = re.compile(
-    r"CREATE TRIGGER (?:IF NOT EXISTS )?\"?\w+\"? BEFORE (?:UPDATE|DELETE|INSERT)(?: OF [\w, ]+)? ON \"?\w+\"?(?: FOR EACH ROW)? "
-    r"BEGIN SELECT RAISE ?\( ?(?:ABORT|FAIL|ROLLBACK), ?'[^']*' ?\); END",
-    re.IGNORECASE,
-)
-_VIRTUAL = re.compile(r"CREATE VIRTUAL TABLE (?:IF NOT EXISTS )?\S+ USING (\w+)", re.IGNORECASE)
-
-
-def _plain(sql: object) -> str:
-    text = re.sub(r"\s+", " ", re.sub(r"--[^\n]*", " ", str(sql or ""))).strip().rstrip(";").strip()
-    return re.sub(r"(?i)^(CREATE (?:VIRTUAL )?\w+) IF NOT EXISTS ", r"\1 ", text)
+_VIRTUAL = re.compile(r"CREATE VIRTUAL TABLE\s+\S+\s+USING\s+(\w+)", re.IGNORECASE)
 
 
 @lru_cache(maxsize=1)
-def _known_programs() -> frozenset[str]:
-    """The triggers and views that this version makes itself."""
+def known_programs() -> frozenset[str]:
+    """The text of every trigger and view that the program makes, as SQLite keeps it.
+
+    WHY: evidence: versions 0.2.0 to today make the same ones, letter for letter. When one is changed, the text of the versions before
+    has to be added here, or their cases can no longer be taken in."""
     known = set()
     for compressed in (False, True):
         with closing(sqlite3.connect(":memory:")) as connection:
             connection.row_factory = sqlite3.Row
             apply_schema(connection, compressed_artifacts=compressed)
-            known |= {_plain(row[0]) for row in connection.execute("SELECT sql FROM sqlite_master WHERE type IN ('trigger', 'view')")}
+            known |= {str(row[0]) for row in connection.execute("SELECT sql FROM sqlite_master WHERE type IN ('trigger', 'view')")}
     return frozenset(known)
 
 
@@ -51,18 +43,18 @@ def database_problem(path: Path) -> str:
     try:
         with closing(open_read_only(path)) as connection:
             connection.execute("PRAGMA trusted_schema = OFF")
-            objects = connection.execute("SELECT type, name, sql FROM sqlite_master").fetchall()
+            objects = connection.execute("SELECT type, sql FROM sqlite_master").fetchall()
     except sqlite3.Error:
         return "데이터베이스를 읽을 수 없음"
-    for kind, _name, sql in objects:
-        text = _plain(sql)
+    for kind, sql in objects:
+        text = str(sql or "")
         if kind in ("trigger", "view"):
-            if text not in _known_programs() and not (kind == "trigger" and _REFUSES_A_CHANGE.fullmatch(text)):
+            if text not in known_programs():
                 return "이 프로그램이 만들지 않은 트리거나 뷰가 있음"
         elif text.upper().startswith("CREATE VIRTUAL TABLE"):
             module = _VIRTUAL.match(text)
             if module is None or module[1].lower() != "fts5":
                 return "이 프로그램이 쓰지 않는 가상 테이블이 있음"
-        elif re.search(r"\bGENERATED ALWAYS\b|\bAS \(", re.sub(r"'(?:[^']|'')*'", "", text), re.IGNORECASE) and kind == "table":
+        elif kind == "table" and re.search(r"\bGENERATED\s+ALWAYS\b|\bAS\s*\(", re.sub(r"'(?:[^']|'')*'", "", text), re.IGNORECASE):
             return "이 프로그램이 쓰지 않는 계산 칸이 있음"
     return ""
