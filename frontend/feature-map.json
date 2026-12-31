@@ -4604,6 +4604,28 @@
       "shortcut": null,
       "api": []
     },
+    "command.export.artifact-export-csv": {
+      "kind": "action",
+      "label": "전체 아티팩트(CSV) 내보내기",
+      "selector": {
+        "testId": "palette-export.artifact-export-csv"
+      },
+      "route": "/v2/#/case/{runId}/explore/files",
+      "prerequisite": "command-palette",
+      "shortcut": null,
+      "api": []
+    },
+    "command.export.artifact-export-json": {
+      "kind": "action",
+      "label": "전체 아티팩트(JSON) 내보내기",
+      "selector": {
+        "testId": "palette-export.artifact-export-json"
+      },
+      "route": "/v2/#/case/{runId}/explore/files",
+      "prerequisite": "command-palette",
+      "shortcut": null,
+      "api": []
+    },
     "command.export.open": {
       "kind": "action",
       "label": "보고서 내보내기…",
