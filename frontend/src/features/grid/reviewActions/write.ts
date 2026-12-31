@@ -10,7 +10,6 @@ import {
   type ReviewBatchTarget,
   type ReviewMarkBody,
 } from "../../../api/collections";
-import type { RunExtractResult } from "../../../api/extract";
 import type { GridRow } from "../../../contracts/collection";
 import { currentReviewer, nameReviewerOnce } from "../../review/author";
 import {
@@ -42,7 +41,6 @@ async function inChunks<T>(items: T[], size: number, work: (item: T) => Promise<
 
 export interface ApplyResult {
   applied: number;
-  extract?: RunExtractResult;
   store?: ReviewStore;
   /**
    * WHY: Undo needs the version each verdict wrote to detect subsequent edits. Versions follow the request

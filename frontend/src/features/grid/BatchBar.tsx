@@ -9,7 +9,7 @@ import { MenuButton, type MenuItem } from "../../components/MenuButton";
 import type { CommandContext } from "../../contracts/command";
 import { Icon } from "../../icons";
 import { getRegisteredCommand } from "./adapter";
-import { BATCH_ACTIONS, batchCommandId, OCR_SELECTED_COMMAND } from "./gridCommands";
+import { BATCH_ACTIONS, batchCommandId, EXPORT_SELECTED_COMMAND, OCR_SELECTED_COMMAND } from "./gridCommands";
 import { formatCount } from "./gridUtils";
 import type { BatchAction } from "./reviewActions";
 import { MARK_LABELS } from "./reviewActions";
@@ -18,11 +18,12 @@ import { MARK_LABELS } from "./reviewActions";
 export const BATCH_BAR_MIN = 2;
 
 /** Review marks (left group) and the tools behind the divider (folded into ⋯ when narrow). */
-const REVIEW_ACTIONS = BATCH_ACTIONS.filter((a) => a !== "tag" && a !== "extract");
-const TOOL_ACTIONS: BatchAction[] = ["tag", "extract"];
+const REVIEW_ACTIONS = BATCH_ACTIONS.filter((a) => a !== "tag");
 
 /** Bar wording (review #2): the primary mark reads "관련 있음" like the status chip it sets. */
 const BAR_LABELS: Partial<Record<BatchAction, string>> = { relevant: "관련 있음" };
+
+const EXPORT_LABEL = "내보내기…";
 
 export interface BatchBarState {
   visible: boolean;
@@ -71,7 +72,7 @@ export interface BatchBarProps {
  * (visual-polish S6, review #2). It floats over the bottom of the grid, so its appearance never
  * shifts the rows. Every button is a `grid.batch.*` Command; the ones that cannot run stay
  * focusable with `aria-disabled` and a reason. One row: nowrap; below 900px the tools
- * (태그 · 추출 · OCR · 메모) fold into a ⋯ menu.
+ * (태그 · 내보내기 · OCR · 메모) fold into a ⋯ menu.
  */
 export function BatchBar({
   selectedCount,
@@ -165,17 +166,26 @@ export function BatchBar({
   };
   const ocr = getRegisteredCommand(OCR_SELECTED_COMMAND);
   const ocrReason = ocr?.disabledReason?.(context);
+  const exportReason = reasonOf(EXPORT_SELECTED_COMMAND).reason;
 
   // The same tools as menu items for the narrow layout (the inline group is hidden by CSS there).
   const toolItems: MenuItem[] = [
-    ...TOOL_ACTIONS.map((action) => ({
-      id: action,
-      label: MARK_LABELS[action],
-      command: batchCommandId(action),
-      icon: action === "tag" ? ("tag" as const) : ("download" as const),
-      disabledReason: reasonOf(batchCommandId(action)).reason,
-      onSelect: () => runCommand(batchCommandId(action)),
-    })),
+    {
+      id: "tag",
+      label: MARK_LABELS.tag,
+      command: batchCommandId("tag"),
+      icon: "tag" as const,
+      disabledReason: reasonOf(batchCommandId("tag")).reason,
+      onSelect: () => runCommand(batchCommandId("tag")),
+    },
+    {
+      id: "export",
+      label: EXPORT_LABEL,
+      command: EXPORT_SELECTED_COMMAND,
+      icon: "download" as const,
+      disabledReason: exportReason,
+      onSelect: () => runCommand(EXPORT_SELECTED_COMMAND),
+    },
     ...(ocr
       ? [
           {
@@ -200,7 +210,18 @@ export function BatchBar({
         <div className="grid-batch-group">{REVIEW_ACTIONS.map(actionButton)}</div>
         <span className="grid-batch-divider" aria-hidden="true" />
         <div className="grid-batch-group grid-batch-tools">
-          {TOOL_ACTIONS.map(actionButton)}
+          {actionButton("tag")}
+          <button
+            data-testid="batch-bar.button.export"
+            type="button"
+            className="button ghost"
+            data-command={EXPORT_SELECTED_COMMAND}
+            aria-disabled={exportReason ? true : undefined}
+            title={exportReason}
+            onClick={() => runCommand(EXPORT_SELECTED_COMMAND)}
+          >
+            {EXPORT_LABEL}
+          </button>
           {ocr ? (
             <button
               data-testid="batch-bar.button.run-command-2"
