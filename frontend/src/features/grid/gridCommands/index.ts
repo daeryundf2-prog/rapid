@@ -9,6 +9,7 @@ export {
   pivotCommandId,
   useGridCommands,
 } from "./commands";
+export { buildRowExportCommand, EXPORT_SELECTED_COMMAND, ROW_EXPORT_COMMAND } from "./export";
 export type { GridCommandHost } from "./host";
 export {
   buildRowOcrCommand,
@@ -21,13 +22,11 @@ export {
   ROW_OCR_COMMAND,
 } from "./ocr";
 export {
-  buildRowExtractCommand,
   buildRowMarkCommands,
   buildRowTagCommand,
-  ROW_EXTRACT_COMMAND,
   ROW_MARK_ACTIONS,
   ROW_TAG_COMMAND,
   rowMarkCommandId,
 } from "./rowMenu";
 export { buildViewerTarget, citationText, rowFocusTarget } from "./rowTarget";
-export { runBatch, runExtractRows, runNote } from "./run";
+export { runBatch, runNote } from "./run";

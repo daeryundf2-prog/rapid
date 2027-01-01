@@ -3,7 +3,7 @@ import type { GridRow, ReviewStatus } from "../../../contracts/collection";
 import type { MarkAction } from "../../../contracts/viewer";
 import type { TagAction } from "../../../telemetry/telemetry";
 
-export type BatchAction = MarkAction | "tag" | "extract" | UnmarkAction;
+export type BatchAction = MarkAction | "tag" | UnmarkAction;
 
 /**
  * WHY: The case DB stores an undecided verdict as `unreviewed` (core/case.py REVIEW_STATUSES). Report
@@ -25,7 +25,6 @@ export const MARK_LABELS: Record<BatchAction, string> = {
   "include-in-report": "보고서 포함",
   bookmark: "북마크",
   tag: "태그",
-  extract: "추출",
   "clear-review": "선별 해제",
   "remove-from-report": "보고서 포함 해제",
 };
@@ -99,7 +98,7 @@ export function optimisticPatch(action: BatchAction, tag?: string): (row: GridRo
  * WHY: The telemetry schema uses a fixed action vocabulary across review surfaces, including different
  * controls for the same mark.
  */
-export function tagActionOf(action: Exclude<BatchAction, "extract">): TagAction {
+export function tagActionOf(action: BatchAction): TagAction {
   switch (action) {
     case "tag":
       return "tag";

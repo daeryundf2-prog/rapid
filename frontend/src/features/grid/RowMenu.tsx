@@ -21,9 +21,7 @@ export const ROW_MENU_ADVANCED_IDS = [
   "grid.showInTimeline",
   // The menu's own OCR entry (menuRows rule), not the BatchBar/palette grid.ocrSelected.
   "grid.row.ocr",
-  // Single-row extract: the floating bar only appears for two or more rows, so one file is
-  // otherwise reachable only through the command palette.
-  "grid.row.extract",
+  "grid.row.export",
 ] as const;
 
 /**
