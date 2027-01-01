@@ -41,6 +41,7 @@ from rapidtriage.core.e01_lazy import (
 )
 from rapidtriage.core.e01_native.ntfs_streams import EXTEND_RECORD
 from rapidtriage.core.ewf_chunks import structure_digest
+from rapidtriage.core.files.candidates import build_file_candidate
 from rapidtriage.core.image_io import imread_unicode_safe
 from rapidtriage.core.jobs.execution import execute_run_request
 from rapidtriage.core.jobs.records import RunRequest
@@ -664,12 +665,11 @@ class OnDemandExtractionTests(unittest.TestCase):
         self.assertEqual((lazy_tree_stats(self.lazy_root) or {}).get("files_read", 0), before)
 
 
-@WINDOWS
 class DamagedImageTests(unittest.TestCase):
     def setUp(self) -> None:
-        missing = e01_extract_engine.load_extract_extension()[1]
-        if missing:
-            self.skipTest(missing)
+        module, problem = e01_extract_engine.load_extract_extension()
+        if module is None:
+            self.skipTest(problem)
 
     def test_an_image_with_an_unreadable_part_is_copied_out_with_what_can_be_read(self) -> None:
         large = random.Random(4).randbytes((16 << 20) + 65_536)
@@ -694,9 +694,10 @@ class DamagedImageTests(unittest.TestCase):
                         with mock.patch.dict(os.environ, environment), on_demand:
                             result = e01_native.extract_e01_native(image, [image], root, include_deleted=True)
                         listed = _listing(root)
-                        found[way] = (listed, _digests(root, listed), result["damage_notes"], result["stats"])
+                        counted = {**result["stats"], "free_bytes_at_start": None}
+                        found[way] = (listed, _digests(root, listed), result["container_damage"], counted)
                     self.assertEqual(found["lazy"], found["full"])
-                    self.assertTrue(found["lazy"][2])
+                    self.assertIn(name, json.dumps(found["lazy"][2]))
                     self.assertEqual((root / name).stat().st_size, len(content))
                     self.assertNotEqual((root / name).read_bytes(), content)
                     self.assertEqual(result["materialization"]["mode"], "full")
@@ -704,6 +705,35 @@ class DamagedImageTests(unittest.TestCase):
                     self.assertFalse((root.parent / "catalog.jsonl").exists())
 
 
+class SameRecordTests(unittest.TestCase):
+    """What a result says of a file or of the image does not depend on the way the files were read."""
+
+    def test_the_marks_of_a_placeholder_are_no_attributes_of_the_evidence(self) -> None:
+        archive, sparse, marked = 0x20, 0x200, 0x400
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.docx"
+            path.write_bytes(b"x")
+            for attributes, on_demand, expected in (
+                (archive | sparse | marked, True, ["archive"]),
+                (archive | sparse, True, ["archive"]),
+                (archive | sparse, False, ["archive", "sparse"]),
+            ):
+                info = SimpleNamespace(st_size=1, st_mtime=0.0, st_atime=0.0, st_ctime=0.0, st_dev=0, st_file_attributes=attributes)
+                with self.subTest(attributes=attributes, on_demand=on_demand), mock.patch.object(on_demand_open, "serves", return_value=on_demand):
+                    candidate = build_file_candidate(path, info, ["documents"])
+                    self.assertEqual(getattr(candidate, "attributes", None), expected)
+
+    def test_a_copy_of_the_file_list_that_ends_early_counts_as_an_error_in_both_ways(self) -> None:
+        for written, errors in ((None, 1), (512, 1), (1024, 0)):
+            volume = mock.Mock(mft_size=1024)
+            volume.dump_mft.return_value = False
+            stats = {"errors": 0, "time_restore_skips": 0}
+            with self.subTest(written=written):
+                self.assertTrue(e01_native.extraction._dump_mft(volume, Path("MFT.bin"), stats, written_bytes=written))
+                self.assertEqual(stats["errors"], errors)
+
+
+@WINDOWS
 class ExaminerChoiceTests(unittest.TestCase):
     def test_a_run_copies_the_files_out_only_when_the_examiner_asked(self) -> None:
         missing = _serving_missing()

@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from ..e01_extract_engine import (
     E01_CATALOG_FILE_NAME,
@@ -143,7 +143,7 @@ def _plan_on_demand_tree(
     )
     if not catalog["written"]:
         return {"mode": "full", "reason": f"이미지의 파일 목록을 만들지 못함: {catalog['reason']}"}
-    if catalog["failed_reads"] or catalog["errors"]:
+    if catalog["failed_reads"]:
         # WHY: evidence: a copy of a damaged file keeps what can be read, has zeros for the rest and names the damage.
         catalog_path.unlink()
         return {"mode": "full", "reason": "이미지에 읽지 못하는 부분이 있어, 읽은 만큼이라도 남기려고 파일을 꺼냄"}
@@ -219,10 +219,11 @@ def _run_rust_engine(
     return True
 
 
-def _dump_mft(volume: NtfsVolumeFacts, mft_path: Path, stats: dict[str, int], *, already_written: bool) -> bool:
-    """Write the ``$MFT`` stream with its record's times to ``mft_path``; an incomplete one counts as an error."""
+def _dump_mft(volume: NtfsVolumeFacts, mft_path: Path, stats: dict[str, int], *, written_bytes: int | None) -> bool:
+    """Write the ``$MFT`` stream, unless ``written_bytes`` of it are there, with its record's times to ``mft_path``; an incomplete one counts as
+    an error."""
     try:
-        if not already_written and not volume.dump_mft(mft_path):
+        if not (volume.dump_mft(mft_path) if written_bytes is None else written_bytes == volume.mft_size):
             stats["errors"] += 1
     except Exception:
         stats["errors"] += 1
@@ -480,7 +481,7 @@ def extract_e01_native(
             # tooling can compare the native view with ils/fls -rp output.
             mft_path = system_dir / "MFT.bin"
             # WHY: the on-demand plan already wrote the $MFT stream through the Rust EWF reader.
-            if _dump_mft(volume, mft_path, stats, already_written=materialization.get("mft_bytes") is not None):
+            if _dump_mft(volume, mft_path, stats, written_bytes=cast("int | None", materialization.get("mft_bytes"))):
                 system_artifacts["mft"] = str(mft_path)
                 file_logs = _log_files(
                     volume, mft_path, extract_dir, system_artifacts, collisions, guard, include_deleted=include_deleted
