@@ -84,6 +84,7 @@ export function CaseQuickRanges() {
   const elsewhere = applied && applied.at !== cursor.ms ? applied.at : null;
 
   const undetermined = histogram.data?.zone_undetermined_events ?? 0;
+  const dateOnly = histogram.data?.date_only_events ?? 0;
   let rangeBody: ReactNode;
   if (!onTimeline)
     rangeBody = (
@@ -125,6 +126,11 @@ export function CaseQuickRanges() {
         <span className="filter-empty" data-testid="quick-undetermined">
           시간대가 정해지지 않은 현지 시각 {n(undetermined)}건은 위 건수에서 뺐습니다. 어느 시간대로 읽어도
           범위 안인 것만 목록에 나옵니다.
+        </span>
+      ) : null}
+      {onTimeline && dateOnly > 0 ? (
+        <span className="filter-empty" data-testid="quick-date-only">
+          시각 없이 날짜만 기록된 {n(dateOnly)}건은 위 건수에서 뺐습니다.
         </span>
       ) : null}
       {onTimeline && unit === "range" && ranges.length ? (
