@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.2.3
+
+### What you will notice first
+
+- A case that is processed again keeps the marks, bookmarks and notes on every record whose values did not change. The others are listed to be looked at again.
+- A whole case goes to another PC as one file and goes on there. The file has no password.
+- A file named with `~` in the evidence no longer opens the one in the home folder of the examiner.
+- Many records that were left out or read wrongly are there: mail, documents, phones, messengers, the registry and the event logs. Resume a case of an
+  earlier version, or process it anew, to read them.
+- Ticked rows, all results and the report carry the information of the original files, as Excel, CSV or JSON.
 
 ### Added
 
@@ -48,6 +57,7 @@
 - A search that ran out of time says that few or no results do not mean that there are none, and one press goes on: 색인 만들기
   without an index, or the same words in the index without the options that only the slow search has. A pattern has no such button.
 - The tree calls the list of all times 타임라인, like the rest of the console.
+- The list of earlier verdicts to look at again opens faster in a large case.
 
 ### Fixed
 
@@ -89,10 +99,22 @@
 - One damaged value no longer costs the record that holds it or the records after it: a photo with an impossible GPS time, a chat message
   with an oversized time, a line of a Linux log at the edge of the calendar, a file in the Recycle Bin of an image whose name only looks
   like an index, a time zone that does not exist (`+24:00`), and a cut file name in an EGG archive. The value is left out or kept as
-  written, and the rest is read. Resuming a finished run of an earlier version keeps its photo times, messages and EGG lists; process the
-  evidence anew to read them.
+  written, and the rest is read.
 - `rapidtriage case-backup` refuses a database that is no case of Rapid and leaves it as it is. It could write into an evidence database that was named by mistake.
 - The files of one category open at once in a large case after the first page. Every page read the whole list of files again.
+- A path in the evidence that begins with `~`, such as `~/.ssh/id_rsa`, is never looked up in the home folder of the examiner. When that folder was
+  part of the evidence, the file of the examiner was opened, hashed and copied in its place. Make reports and exports with such records again.
+- A search for a path on one drive no longer shows the same path on another, and finds it in the drive folders of collection tools too. Lists, preview,
+  saving and search divide an mbox file at the same places, and the answers of one conversation stay together.
+- Two visits of a browser at one moment stay two, the creation time of a volume in a Prefetch file is in the timeline, and a day without a time
+  is not taken for midnight. Rules with a date read the time a mail was sent. One event is marked once.
+- Recovery does not end at the small picture inside a PNG, and recognises large ZIP and Office files.
+- BitLocker recovery keys and private keys are masked in the excerpts of reading, search and reports; the number and the place of the hits stay. The
+  original views and the stored results still hold them (`docs/rapidtriage-known-limitations.md`).
+- 62 kinds of values are read that were missing or wrong in mail, PST, PDF, Hancom and Word files, EGG, ISO and E01 segments, Linux, macOS, memory dumps, phones,
+  KakaoTalk, cloud exports and photos.
+- Windows records: an intact record beside a damaged one is kept, and what could not be read is not called absent. An account, a time or an
+  attachment is given only when the records name a single one. Rows of Viber that belong to no chat are listed as such.
 
 ## 0.2.2
 

@@ -107,6 +107,14 @@ jobs:
           RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES: "1"
         run: python -m unittest -v tests.test_artifact_row_kernels
 
+      - name: Python/Rust sort and filter scans of the viewer
+        if: runner.os == 'Linux'
+        env:
+          RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES: "1"
+        run: |
+          python -m pip install -e ".[web,test]"
+          python -m unittest -v tests.test_viewer_sort_scan tests.test_viewer_filter_scan
+
       - name: EVTX engine benchmark smoke
         run: python scripts/evtx-engine-bench.py --records 20000
 
