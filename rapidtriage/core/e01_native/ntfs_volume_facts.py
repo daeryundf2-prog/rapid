@@ -170,6 +170,7 @@ class NtfsVolumeFacts:
         data = next((a for a in attributes if a.type_code == _ATTR_DATA and not a.named and not a.resident), None)
         if data is None:
             raise NativeImageError("$MFT의 첫 레코드에 $DATA가 없어 파일 목록을 읽을 수 없습니다")
+        self.mft_record = record
         self.mft_size = data.data_size()
         self._mft_allocated = int.from_bytes(data.raw[0x28:0x30], "little")
         # WHY: a $MFT whose own record states no valid data at all is damaged evidence, not an empty table.
