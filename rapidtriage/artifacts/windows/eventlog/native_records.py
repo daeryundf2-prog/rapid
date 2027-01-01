@@ -42,6 +42,8 @@ from .citations import (
 from .constants import (
     EVENTLOG_RECORD_DETAIL_FULL,
     EVENTLOG_RECORD_DETAIL_TRIAGE,
+    EVENTLOG_TRIAGE_IDENTITY_KEYS,
+    EVENTLOG_TRIAGE_PIVOT_KEYS,
     EVTX_CHUNK_SIZE,
     EVTX_FILE_HEADER_SIZE,
     EVTX_FILE_SIGNATURE,
@@ -649,7 +651,8 @@ def build_native_evtx_event_record(
         keywords=str(system_fields.get("Keywords") or ""),
         message_catalog=context.message_catalog,
     )
-    details.update(data)
+    for key, value in data.items():
+        details.setdefault(key, value)
     details.update(
         {
             "event_id_qualifiers": str(system_fields.get("EventIDQualifiers") or ""),
@@ -836,6 +839,10 @@ def _next_record_sequence(context: NativeEvtxFileContext, record_id: int, record
     return sequence
 
 
+# WHY: Optional EVTX metadata can be absent. Preserve EventData even when a projection uses the same name.
+_RESERVED_ROW_KEYS = frozenset(EVENTLOG_TRIAGE_IDENTITY_KEYS + EVENTLOG_TRIAGE_PIVOT_KEYS)
+
+
 def _native_row_data(
     fields: _NativeRecordFields,
     *,
@@ -848,7 +855,7 @@ def _native_row_data(
 ) -> dict[str, object]:
     """Decoder bookkeeping and decoded fields: the ``data`` of the row, repeated at its top level."""
     native_indicators = fields.native_indicators
-    return {
+    data = {
         "evtx_parse_status": "native-binary-decoded" if is_decoded else "native-binary-partial",
         "evtx_reader_strategy": NATIVE_EVTX_READER_STRATEGY,
         "evtx_native_parse_scope": NATIVE_EVTX_PARSE_SCOPE,
@@ -869,8 +876,11 @@ def _native_row_data(
         "ProviderName": native_indicators.get("provider_name", ""),
         "Channel": native_indicators.get("channel", ""),
         "Computer": native_indicators.get("computer", ""),
-        **fields.promoted["flat_fields"],
     }
+    for key, value in fields.promoted["flat_fields"].items():
+        if key not in _RESERVED_ROW_KEYS and not key.startswith(("evtx_", "binxml_")):
+            data.setdefault(key, value)
+    return data
 
 
 def _promoted_field_blocks(promoted: Mapping[str, object]) -> dict[str, object]:
