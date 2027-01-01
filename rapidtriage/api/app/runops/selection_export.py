@@ -21,6 +21,7 @@ from fastapi import HTTPException
 
 from ....core.artifact_export import (
     DETAILS_KEY,
+    evidence_side_text,
     infer_header_pairs,
     rows_with_evidence_paths,
 )
@@ -199,10 +200,17 @@ def remove_interrupted_copies(output_dir: Path) -> list[str]:
     return kept
 
 
+def _finished_folder(ctx: AnalysisContext) -> Path:
+    return ctx.scope.output_dir / "extract" / f"selection-{ctx.state['analysis_id']}"
+
+
 def _publish(ctx: AnalysisContext, work: Path, made: dict[str, object]) -> dict[str, object]:
-    folder = ctx.scope.output_dir / "extract" / str(made["name"])
+    folder = _finished_folder(ctx)
     folder.parent.mkdir(exist_ok=True)
     replace_path(work, folder)
+    if not (folder / str(made.pop("longest_name"))).is_file():
+        shutil.rmtree(folder, ignore_errors=True)
+        raise AnalysisFailure("처리 결과 폴더의 경로가 너무 길어 내보낸 파일을 열 수 없습니다. 더 짧은 경로의 폴더에서 다시 처리한 뒤 내보내세요.")
     read_files = made.pop("read_files")
     write_audit_record(
         audit_path_for(folder),
@@ -226,16 +234,19 @@ class _Export:
         self.compute = include_files or any(collection in FILE_COLLECTIONS for collection, _kind, _locator in rows)
         case = case_of_run(self.scope.store, self.scope.run_id, self.scope.job)
         self.evidence = EvidenceFacts.for_run(self.scope.summary, case_identity(case.details, case.evidence))
+        self.evidence_side = evidence_side_text(self.evidence.display)
         self.file_list_missing = NOT_RECORDED
-        self.originals: dict[tuple[str, str], tuple[ComputedHashes, str]] = {}
+        self.originals: dict[tuple[str, str, str], tuple[ComputedHashes, str]] = {}
         self.read_sources: dict[Path, tuple[ComputedHashes, str]] = {}
-        self.folders: dict[str, bool] = {}
+        self.folders: dict[tuple[str, str], bool] = {}
         self.entries: list[dict[str, object]] = []
         self.skipped: list[dict[str, object]] = []
         self.read_files: list[dict[str, object]] = []
         self.copied_bytes = 0
         # WHY: format: Windows refuses a path of 260 characters or more unless its long paths are switched on.
-        self.name_room = 258 - len(str(work / FILES_FOLDER)) if os.name == "nt" else 255
+        # The finished folder has another name than the one the copies are written in, and both have to fit.
+        longest = max(len(str(folder / FILES_FOLDER)) for folder in (work, _finished_folder(ctx)))
+        self.name_room = 258 - longest if os.name == "nt" else 255
         self.unread_rows = 0
         self.fields: Counter[str] = Counter()
         self.catalog = load_catalog()
@@ -260,7 +271,7 @@ class _Export:
         list_file = f"{LIST_NAME}.{self.format_name}"
         self.ctx.set_message("목록 파일을 쓰는 중")
         write_selection(self.work / list_file, self.format_name, self._table(), self._written)
-        name = f"selection-{self.ctx.state['analysis_id']}"
+        name = _finished_folder(self.ctx).name
         made = {
             "name": name,
             "format": self.format_name,
@@ -290,7 +301,8 @@ class _Export:
             if exc.status != 413:
                 raise
             raise AnalysisFailure("내보낸 파일이 내려받을 수 있는 크기(2 GB)를 넘습니다. 행을 나누어 여러 번 내보내세요.") from exc
-        return {**made, "read_files": self.read_files}
+        longest = max((str(entry["relative_path"]) for entry in (listed, *self.entries)), key=len)
+        return {**made, "longest_name": longest, "read_files": self.read_files}
 
     def _read_rows(self) -> None:
         groups: defaultdict[tuple[str, str, str], dict[int, int]] = defaultdict(dict)
@@ -484,7 +496,7 @@ class _Export:
             what = {"files": "파일", "docs": "문서"}[collection]
             return {"number": number, "kind": what, "title": info["original_name"], "time": NOT_APPLICABLE, "time_label": NOT_APPLICABLE}
         step = f"artifacts-{kind}" if collection == "artifacts" else collection
-        item = record_item(row, step, collection if collection in ("timeline", "indicators") else "", recorded_times=self.scope.job.file_times_recorded, catalog=self.catalog)
+        item = record_item(row, step, collection if collection in ("timeline", "indicators") else "", recorded_times=self.scope.job.file_times_recorded, catalog=self.catalog, shown=self.evidence_side)
         time = exact_time(item.time, item.time_zone)
         artifact_type = str(row.get("artifact_type") or "")
         if (artifact_type, kind) not in self.learned:
@@ -493,7 +505,7 @@ class _Export:
         return {
             "number": number,
             "kind": markdown_as_text(item.kind),
-            "title": item.title or str(row.get("summary") or "") or info["original_name"],
+            "title": item.title or self.evidence_side(str(row.get("summary") or "")) or info["original_name"],
             "time": time or NOT_RECORDED,
             "time_label": item.time_label if time else NOT_APPLICABLE,
         }
@@ -529,17 +541,20 @@ class _Export:
         return resolve_allowed_source_file(self.scope.store, self.scope.run_id, path, allow_directory=folder, **row)
 
     def _is_folder(self, path: str, collection: str, kind: str, locator: str) -> bool:
-        if path not in self.folders:
+        key = (path, kind if collection == "analysis" else "")
+        if key not in self.folders:
             try:
-                self.folders[path] = self._resolve(path, collection, kind, locator, folder=True).is_dir()
+                self.folders[key] = self._resolve(path, collection, kind, locator, folder=True).is_dir()
             except HTTPException:
-                self.folders[path] = False
-        return self.folders[path]
+                self.folders[key] = False
+        return self.folders[key]
 
     def _original(self, path: str, file_row: Mapping[str, object], collection: str, kind: str, locator: str) -> tuple[ComputedHashes, str]:
         """The digests of the file at ``path`` as it is now, and its copy in the ZIP or why there is none; read once per file."""
-        # WHY: provenance: an analysis may have read a file that the rows of the run itself give no access to.
-        key = (path, kind if collection == "analysis" else "")
+        # WHY: provenance: an analysis may have read a file that the rows of the run itself give no access to, and two files
+        # whose names could not be read in full can have one path; the recovered content then says which one it is.
+        content = str(mapping(file_row.get("recovery")).get("content_path") or "")
+        key = (path, kind if collection == "analysis" else "", content)
         if key not in self.originals:
             self.originals[key] = self._read_file(path, file_row, collection, kind, locator)
         return self.originals[key]
@@ -732,7 +747,23 @@ def _shown_fields(collection: str, row: Mapping[str, object]) -> dict[str, objec
     path = str(row.get("path") or "")
     top = {key: value for key, value in row.items() if key not in _NOT_SHOWN and key != DETAILS_KEY}
     inside = {"item_path": path} if ARCHIVED_SOURCE_SEPARATOR in path else {}
+    if collection in ("timeline", "indicators"):
+        top = {key: _result_files_by_name(value) for key, value in top.items()}
     return {**inside, **top, **{f"{DETAILS_KEY}.{key}": value for key, value in mapping(row.get(DETAILS_KEY)).items() if value is not None and not _SELF_CHECK.search(key)}}
+
+
+def _result_files_by_name(value: object) -> object:
+    """``value`` with each result file of the run, which it names by its place on this computer, named by its file name."""
+    if isinstance(value, list):
+        return [_result_files_by_name(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    shown = {key: _result_files_by_name(item) for key, item in value.items()}
+    for key in ("input_file", "output_path"):
+        name = str(shown.get(key) or "").replace("\\", "/").rpartition("/")[2]
+        if name.startswith("rapidtriage-"):
+            shown[key] = name
+    return shown
 
 
 def _bookmark_marks(scope: RunScope) -> Iterator[dict[str, object]]:

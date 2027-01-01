@@ -52,6 +52,7 @@ __all__ = [
     "artifact_type_label",
     "build_artifact_export_workbook",
     "build_cover_fields",
+    "evidence_side_text",
     "infer_header_pairs",
     "rows_with_detail_columns",
     "rows_with_evidence_paths",
@@ -476,6 +477,8 @@ def infer_header_pairs(
     labels = {**FIELD_LABELS, **(_file_time_labels(detail_rows or {}) if recorded_times else {})}
     keys = [key for key in sample_row.keys() if not key.startswith("_")]
     split = [key for key, _ in Counter(detail_rows or {}).most_common(MAX_DETAIL_COLUMNS)]
+    # WHY: evidence: a text that the collector stored in part is marked only when its flag is in the row beside it.
+    split += [flag for key in split if (flag := f"{key.removesuffix('_preview')}{_CUT_FLAG}") in (detail_rows or {}) and flag not in split]
     if len(split) < len(detail_rows or {}) and DETAILS_KEY not in keys:
         keys.append(DETAILS_KEY)
     # WHY: format: a detail can have the name of a field of the row itself ("path", "artifact_type"); its header then says which it is.
@@ -535,6 +538,12 @@ def rows_with_evidence_paths(rows: Iterable[Mapping[str, object]], display: Evid
                 shown[key] = places.nested_text(key, value)
         shown[EVIDENCE_PATH_KEY] = display.show(str(row["path"])) if row.get("path") else ""
         yield shown
+
+
+def evidence_side_text(display: EvidenceDisplay) -> Callable[[str], str]:
+    """A function that lets a text which is a path on this computer start at the evidence."""
+    places = _Places(display)
+    return lambda text: places.shown("path", text)
 
 
 # WHY: provenance: the names under which the readers store the place of a file; "evidence_refs" holds "source_path:<path>".
