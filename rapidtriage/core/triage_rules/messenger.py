@@ -32,12 +32,12 @@ from .base import (
     url_host,
     window_groups,
 )
+from .mobile import deletion_flag, state_says_deleted
 
 MESSAGES = select(types={"mobile-message", "cloud-message", "kakaotalk-message", "messenger-message", "chat-message"})
 CHAT_TRANSFERS = select(types={"chat-attachment", "chat-contact"})
 # WHY: chat evidence writes a link as "<https://host|label>", so "|" ends a URL directly after "<"; elsewhere it is part of the URL.
 _URL = re.compile(r"https?://(?:(?:(?<=<http://)|(?<=<https://))[^\s<>\"'|]+|(?<!<http://)(?<!<https://)[^\s<>\"']+)", re.IGNORECASE)
-DELETED_STATES = frozenset({"deleted", "recovered", "wal", "freelist", "free-page", "freepage", "journal", "unallocated", "carved"})
 OUTGOING = frozenset({"out", "outgoing", "sent", "send", "from_me", "1", "true", "발신"})
 
 
@@ -177,8 +177,7 @@ class DeletedRecovered(Rule):
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         state = row.text("deleted_state", "recovery_source", "record_state", "source_state", "deletion_state").lower()
-        wal = as_bool(row.get("wal_origin", "is_deleted", "deleted")) is True
-        if state not in DELETED_STATES and not any(item in state for item in ("deleted", "wal", "free")) and not wal:
+        if not (state_says_deleted(state) or row.flag("wal_origin") or deletion_flag(row)):
             return None
         return RuleResult(evidence(state=state or "wal/deleted", message_id=row.text("message_id"), time=message_time(row)))
 

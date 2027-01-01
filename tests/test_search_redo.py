@@ -125,6 +125,13 @@ class OutputTests(unittest.TestCase):
         self.assertEqual(result["coverage"]["sources"]["mobile-export"]["unread"], 1)
         self.assertEqual(result["by_rule"]["mobile.deleted_calls_sms"], 2)
 
+    def test_negated_export_states(self):
+        rows = [dict(artifact_type="mobile-message", details=dict(deleted_state=state))
+                for state in ("not deleted", "Not deleted", "undeleted", "deleted")]
+        rules = self.flags("mobile-export", rows)["by_rule"]
+        for key in ("messenger.deleted_recovered", "mobile.deleted_calls_sms"):
+            self.assertEqual(rules[key], 1)
+
     def search(self, source, word, **options):
         from rapidtriage.core.search import run_unified_search
 
