@@ -123,8 +123,7 @@ def _recovery_groups(candidate: str) -> list[str]:
 def recovery_password_candidate_valid(candidate: str) -> bool:
     """A loose match (any separator, Unicode digits) whose 8 groups pass the checksum."""
     groups = _recovery_groups(candidate)
-    # WHY: evidence: 48 zeros pass the checksum, but they are the fill of a hex dump and no key.
-    return any(int(group) for group in groups) and all(int(group) <= 720885 and int(group) % 11 == 0 for group in groups)
+    return bool(groups) and all(int(group) <= 720885 and int(group) % 11 == 0 for group in groups)
 
 
 def redact_recovery_passwords(text: str) -> str:

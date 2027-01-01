@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
@@ -43,18 +44,23 @@ WINSCP_SESSION_SECTION = re.compile(r"(?im)^[^\S\n]*\[Sessions[\\\]]")
 FILEZILLA_PASS_START = re.compile(r"(?i)<Pass\b")
 FILEZILLA_PASS_END = re.compile(r"(?i)</Pass\s*>")
 # Any PEM/OpenSSH/PGP private key armour: RSA, EC, OPENSSH, ENCRYPTED, PGP … ``PRIVATE KEY( BLOCK)``.
-PRIVATE_KEY_START = re.compile(r"-----BEGIN (?P<kind>[A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?)-----")
+_KEY_KIND = r"(?P<kind>[A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?)"
+PRIVATE_KEY_BLOCK = re.compile(rf"-----BEGIN {_KEY_KIND}-----.*?(?:-----END (?P=kind)-----|\Z)", re.DOTALL)
+PPK_PRIVATE_LINES = re.compile(r"(?ims)^Private-Lines:\s*\d+\s*$.*?(?=^Private-MAC:|\Z)")
+PRIVATE_KEY_START = re.compile(rf"-----BEGIN {_KEY_KIND}-----")
+PRIVATE_KEY_END = re.compile(rf"-----END {_KEY_KIND}(?=-----)")
 PPK_PRIVATE_START = re.compile(r"(?im)^Private-Lines:[^\S\n]*\d+[^\S\n]*$")
 PPK_PRIVATE_END = re.compile(r"(?im)^Private-MAC:")
-# WHY: file format: a key body is base64 in lines of 64 to 76 characters. Copied into a script, a JSON value or a one-line
-# preview its line ends become escapes, quotes or blanks. A run of hex digits is a hash, not a line of a key.
-_KEY_GAP = r"(?:\\[nrt]|\\(?=\r?\n)|[\s\"',;>|#*]|\+(?=\s)){0,64}"
-_KEY_LINE = re.compile(r"(?<![A-Za-z0-9+/=])(?![0-9A-Fa-f]+(?![A-Za-z0-9+/=]))[A-Za-z0-9+/=]{40,}")
-_NEXT_KEY_LINE = re.compile(_KEY_GAP + r"(?![0-9A-Fa-f]+(?![A-Za-z0-9+/=]))[A-Za-z0-9+/=]{40,}")
-_LAST_KEY_LINE = re.compile(_KEY_GAP + r"(?P<line>[A-Za-z0-9+/=]+)")
-_KEY_FIELD = re.compile(_KEY_GAP + r"(?:Proc-Type|DEK-Info|Version|Comment|Charset|Hash|MessageID): ")
-_KEY_FIELDS_CHARS = 600
-_PLAIN_WORD = re.compile(r"[A-Za-z]?[a-z]*")
+# WHY: format: a key body is base64, here in any run of it; the letter of a ``\\n`` before a run is not part of it.
+_KEY_RUN = re.compile(r"(?<![A-Za-z0-9+/=])(?:(?<=\\)[nrt])?(?P<run>[A-Za-z0-9+/=]{12,})")
+_KEY_LINE_CHARS = 32
+_KEY_START_CHARS = 20
+_KEY_REACH_CHARS = 2000
+"""How far behind the last run of a key without a last line the next one is looked for."""
+_RUN_GAP = re.compile(r"(?:\\+[nrt]|\s)*")
+_HEX = re.compile(r"[0-9A-Fa-f]+")
+_WORDS = re.compile(r"(?:[A-Z]?[a-z]+(?:[A-Z][a-z]+)*)?\d{0,4}")
+_PPK_MASK = "Private-Lines: (본문 저장하지 않음)"
 MASKED_PASSWORD = "(비밀번호 값 — 저장하지 않음)"
 WITHHELD_TEXT = "(비밀 값이 든 파일 — 정책상 본문을 저장하지 않음)"
 # OpenSSH default private key names (``id_rsa.pub`` etc. are public) and server host keys.
@@ -94,68 +100,99 @@ def is_secret_store_path(path: Path) -> bool:
     return False
 
 
-def _key_body_end(text: str, start: int) -> int:
-    """Where the lines of a key body that begins at ``start`` end, for a block without its last line; ``start`` for none."""
-    end = start
-    if _KEY_FIELD.match(text, start) and (first := _KEY_LINE.search(text, start, start + _KEY_FIELDS_CHARS)):
-        end = first.end()
-    while line := _NEXT_KEY_LINE.match(text, end):
-        end = line.end()
-    last = _LAST_KEY_LINE.match(text, end)
-    if last and not _PLAIN_WORD.fullmatch(last["line"]) and (end > start or (last.end() == len(text) and len(last["line"]) >= 8)):
-        end = last.end()
-    return end
+def _is_key_run(run: str, *, in_key: bool) -> bool:
+    """Whether ``run`` is a piece of a key and no hash, path or name. ``in_key``: a whole line of the key was before it."""
+    if _HEX.fullmatch(run) or all(_WORDS.fullmatch(part) for part in run.split("/")):
+        return False
+    if len(run) >= _KEY_LINE_CHARS:
+        return True
+    mixed = run != run.lower() and run != run.upper()
+    return mixed and (in_key or (len(run) >= _KEY_START_CHARS and sum(not char.isalpha() for char in run) >= 2))
 
 
-def private_key_blocks(text: str, *, only_with_body: bool = False) -> Iterator[tuple[int, int, str]]:
-    """``(start, end, kind)`` of the private key blocks in ``text``.
+def _key_runs(text: str, head: tuple[int, int], stop: int) -> list[tuple[int, int]]:
+    """Places of the key behind its first line ``head`` and before ``stop``, for a key without its last line.
 
-    A block without its last line goes as far as its body does: a script that looks for keys names the first line alone,
+    Each run of base64 is one, whatever stands between (the time of a log line, a quote, a damaged line); that is kept.
+    Runs with nothing but blanks between are one place, and the first line belongs to a run right behind it."""
+    places: list[tuple[int, int]] = []
+    in_key = False
+    reached = head[1]
+    for found in _KEY_RUN.finditer(text, head[1], stop):
+        start, end = found.span("run")
+        if start - reached > _KEY_REACH_CHARS:
+            break
+        if not _is_key_run(found["run"], in_key=in_key):
+            continue
+        in_key = in_key or end - start >= _KEY_LINE_CHARS
+        before = places[-1] if places else head
+        if _RUN_GAP.fullmatch(text, before[1], start):
+            places[-1:] = [(before[0], end)]
+        else:
+            places.append((start, end))
+        reached = end
+    return places
+
+
+def private_key_places(text: str, *, only_with_body: bool = False) -> Iterator[tuple[int, int, str]]:
+    """``(start, end, kind)`` of the private keys in ``text`` that is only shown, in rising order.
+
+    Of a key without its last line only the key itself is one: a script that looks for keys names the first line alone,
     and what follows it there is evidence. ``only_with_body``: the same for a first and a last line with no key between."""
     if "PRIVATE KEY" not in text:
         return
     heads = list(PRIVATE_KEY_START.finditer(text))
+    last_lines: dict[str, list[int]] = {}
+    for found in PRIVATE_KEY_END.finditer(text):
+        last_lines.setdefault(found["kind"], []).append(found.start())
     following: dict[str, int] = {}
     next_of_kind = [0] * len(heads)
     for index in range(len(heads) - 1, -1, -1):
         next_of_kind[index] = following.get(heads[index]["kind"], len(text))
         following[heads[index]["kind"]] = heads[index].start()
-    last_lines: dict[str, int] = {}
     done = 0
-    for head, next_head in zip(heads, next_of_kind):
+    for index, head in enumerate(heads):
         if head.start() < done:
             continue
         kind = head["kind"]
-        last_line = f"-----END {kind}-----"
-        if -1 < last_lines.get(kind, 0) < head.end():
-            last_lines[kind] = text.find(last_line, head.end())
-        closed = last_lines[kind]
-        if -1 < closed < next_head and not (only_with_body and not _KEY_LINE.search(text, head.end(), closed)):
-            done = closed + len(last_line)
+        ends = last_lines.get(kind, [])
+        at = bisect_left(ends, head.end())
+        closed = ends[at] if at < len(ends) else len(text)
+        stop = heads[index + 1].start() if index + 1 < len(heads) else len(text)
+        if closed < next_of_kind[index] and not (only_with_body and not _key_runs(text, head.span(), min(stop, closed))):
+            done = closed + len(f"-----END {kind}-----")
+            yield head.start(), done, kind
         else:
-            done = _key_body_end(text, head.end())
-            if done == head.end():
-                continue
-        yield head.start(), done, kind
+            yield from ((start, end, kind) for start, end in _key_runs(text, head.span(), stop))
 
 
 def _private_key_edits(text: str) -> list[Edit]:
-    return [(start, end, f"[{kind} — 본문 저장하지 않음]") for start, end, kind in private_key_blocks(text)]
+    return [(found.start(), found.end(), _key_mask(found["kind"])) for found in PRIVATE_KEY_BLOCK.finditer(text)]
+
+
+def _shown_private_key_edits(text: str) -> list[Edit]:
+    return [(start, end, _key_mask(kind)) for start, end, kind in private_key_places(text)]
+
+
+def _key_mask(kind: str) -> str:
+    return f"[{kind} — 본문 저장하지 않음]"
 
 
 def _ppk_edits(text: str) -> list[Edit]:
+    return [(found.start(), found.end(), f"{_PPK_MASK}\n") for found in PPK_PRIVATE_LINES.finditer(text)]
+
+
+def _shown_ppk_edits(text: str) -> list[Edit]:
+    heads = list(PPK_PRIVATE_START.finditer(text))
+    ends = [found.start() for found in PPK_PRIVATE_END.finditer(text)] if heads else []
     edits: list[Edit] = []
-    mac = 0
-    for head in PPK_PRIVATE_START.finditer(text):
-        if edits and head.start() < edits[-1][1]:
-            continue
-        if -1 < mac < head.end():
-            found = PPK_PRIVATE_END.search(text, head.end())
-            mac = found.start() if found else -1
-        if mac > -1:
-            edits.append((head.start(), mac, "Private-Lines: (본문 저장하지 않음)\n"))
-        elif (end := _key_body_end(text, head.end())) > head.end():
-            edits.append((head.start(), end, "Private-Lines: (본문 저장하지 않음)"))
+    for index, head in enumerate(heads):
+        stop = heads[index + 1].start() if index + 1 < len(heads) else len(text)
+        at = bisect_left(ends, head.end())
+        if at < len(ends) and ends[at] < stop:
+            edits.append((head.start(), ends[at], f"{_PPK_MASK}\n"))
+        else:
+            edits += ((start, end, _PPK_MASK) for start, end in _key_runs(text, head.span(), stop))
     return edits
 
 
@@ -181,8 +218,11 @@ def _winscp_ini_edits(text: str) -> Sequence[Edit]:
     return _value_edits(SECRET_INI_LINE)(text) if WINSCP_SESSION_SECTION.search(text) else []
 
 
-def secret_store_stages(path: Path) -> tuple[Stage, ...]:
-    """The replacements of :func:`redact_secret_store_text`, in their order."""
+def secret_store_stages(path: Path, *, only_shown: bool = False) -> tuple[Stage, ...]:
+    """The replacements of :func:`redact_secret_store_text`, in their order.
+
+    Text that is stored or copied loses all that follows the first line of a private key without a last line.
+    ``only_shown``: text that is shown and not stored loses the key alone (:func:`private_key_places`)."""
     if is_secret_store_path(path):
         return (lambda text: [(0, len(text), WITHHELD_TEXT)] if text else [],)
     stages: list[Stage] = []
@@ -194,7 +234,8 @@ def secret_store_stages(path: Path) -> tuple[Stage, ...]:
         stages.append(_winscp_ini_edits)
     elif name.endswith(".reg"):
         stages.append(_value_edits(SECRET_REG_LINE))
-    return (*stages, _filezilla_edits, _private_key_edits, _ppk_edits)
+    keys = (_shown_private_key_edits, _shown_ppk_edits) if only_shown else (_private_key_edits, _ppk_edits)
+    return (*stages, _filezilla_edits, *keys)
 
 
 def redact_secret_store_text(path: Path, text: str) -> str:

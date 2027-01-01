@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import random
 import re
 import shlex
@@ -20,7 +21,7 @@ from rapidtriage.artifacts.windows.system_extras import secret_policy
 from rapidtriage.artifacts.windows.system_extras.mcafee import slash_date_order
 from rapidtriage.core.doc_text.pdf_syntax import _PDF_REF_RE, pdf_objects
 from rapidtriage.core.docs.mail_text import _strip_markup
-from rapidtriage.core.docs.redaction import redact_document_text
+from rapidtriage.core.docs.redaction import mask_shown_text, redact_document_text
 
 ROUNDS = 6_000
 MASK = "(비밀번호 값 — 저장하지 않음)"
@@ -170,10 +171,19 @@ class OnePassTests(unittest.TestCase):
             ("many log heads without an end", lambda: parse_web_log_line("a b c [" * 100_000, [])),
             ("pass tags without an end", lambda: secret_policy.redact_secret_store_text(Path("a.xml"), "<Pass " * 100_000)),
             ("pass tags before an end", lambda: secret_policy.redact_secret_store_text(Path("a.xml"), "<Pass " * 100_000 + "</Pass>")),
-            ("first lines of keys", lambda: redact_document_text(Path("a.txt"), "-----BEGIN RSA PRIVATE KEY-----\n" * 50_000)),
-            ("first lines of keys before an end", lambda: redact_document_text(Path("a.txt"), "-----BEGIN PRIVATE KEY-----\n" * 50_000 + "-----END PRIVATE KEY-----")),
-            ("a key without an end", lambda: redact_document_text(Path("a.txt"), "-----BEGIN PRIVATE KEY-----\n" + ("QUJD" * 16 + "\n") * 20_000)),
-            ("private lines", lambda: redact_document_text(Path("a.txt"), "Private-Lines: 3\n" * 50_000)),
+            *(
+                (f"{label}, {mask.__name__}", functools.partial(mask, Path("a.txt"), text))
+                for mask in (redact_document_text, mask_shown_text)
+                for label, text in (
+                    ("first lines of keys", "-----BEGIN RSA PRIVATE KEY-----\n" * 50_000),
+                    ("first lines of keys before an end", "-----BEGIN PRIVATE KEY-----\n" * 50_000 + "-----END PRIVATE KEY-----"),
+                    ("first lines of many kinds", "".join(f"-----BEGIN {kind} PRIVATE KEY-----\n" for kind in range(40_000))),
+                    ("first and last lines of many kinds", "".join(f"-----BEGIN {kind} PRIVATE KEY-----\n" for kind in range(40_000)) + "".join(f"-----END {kind} PRIVATE KEY-----\n" for kind in range(40_000))),
+                    ("a key without an end", "-----BEGIN PRIVATE KEY-----\n" + ("QUJD" * 16 + "\n") * 20_000),
+                    ("words behind a first line", "-----BEGIN PRIVATE KEY-----\n" + "AbcDef" * 100_000),
+                    ("private lines", "Private-Lines: 3\n" * 50_000),
+                )
+            ),
             ("long package list", lambda: list(apt_packages("a:" * 150_000))),
             ("blank lines before a date", lambda: slash_date_order("\n" * 300_000)),
         ):

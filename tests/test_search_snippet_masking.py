@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import json
+import random
 import re
 import sqlite3
 import tempfile
@@ -14,6 +16,7 @@ from email.message import EmailMessage
 from pathlib import Path
 from unittest.mock import patch
 
+from rapidtriage.artifacts.windows.system_extras import file_holds_store_secret
 from rapidtriage.core import case
 from rapidtriage.core.docs import extract_document_text
 from rapidtriage.core.docs.redaction import (
@@ -23,6 +26,7 @@ from rapidtriage.core.docs.redaction import (
     MASKED_IMAGE_SNIPPET,
     MASKED_ROW_SNIPPET,
     MaskedText,
+    mask_shown_text,
     redact_document_text,
 )
 from rapidtriage.core.report_items import included_items
@@ -329,38 +333,113 @@ class RowMaskingTests(MaskingCase):
             self.assertEqual(shown_secrets([item.title, item.excerpt, item.details]), [])
 
 
-class KeyBlockTests(unittest.TestCase):
-    """A first line of a private key without its last line hides the key that follows it, and nothing else."""
+class UnfinishedKeyTests(MaskingCase):
+    """A private key without its last line: what is stored or copied loses all behind the first line, what is shown the key alone."""
 
-    def shown(self, text: str, name: str = "a.txt") -> str:
-        return redact_document_text(Path(name), text)
+    BODY = base64.b64encode(random.Random(5).randbytes(1190)).decode()
+    HEAD = "-----BEGIN RSA PRIVATE KEY-----"
+
+    def forms(self) -> dict[str, str]:
+        """The ways such a key was seen to be written."""
+        body, head = self.BODY, self.HEAD
+
+        def wrapped(width: int) -> list[str]:
+            return [body[at : at + width] for at in range(0, len(body), width)]
+
+        lines = wrapped(64)
+        whole = [head, *lines]
+        return {
+            "lf": head + "\n" + "\n".join(lines),
+            "crlf": head + "\r\n" + "\r\n".join(lines),
+            "cr only": head + "\r" + "\r".join(lines),
+            "one line": head + " " + " ".join(lines),
+            "cut in first line 30": head + "\n" + body[:30],
+            "cut in first line 30 then text": head + "\n" + body[:30] + "\n[truncated]",
+            "cut in first line 30 + ...": head + "\n" + body[:30] + "...",
+            "cut in first 30 + quote": '{"k": "'+head + "\\n" + body[:30]+'"}',
+            "cut 3rd line then ...": head + "\n" + "\n".join(lines[:2]) + "\n" + lines[2][:20] + "...",
+            "mail > ": "\n> ".join(whole),
+            "mail >> ": "\n>> ".join(whole),
+            "ps backtick": "`\n".join(whole),
+            "ps concat": '" + `\n"'.join(whole),
+            "js concat": "\\n' +\n  '".join(whole),
+            "c string": '\\n"\n"'.join(whole),
+            "yaml indent": "\n    ".join(whole),
+            "yaml list": "\n  - ".join(whole),
+            "comment //": "\n// ".join(whole),
+            "rem": "\nREM ".join(whole),
+            "echo >>": " >> k.pem\necho ".join(whole),
+            "grep -n": "\n".join(f"{i}:{x}" for i,x in enumerate(whole, 1)),
+            "nl": "\n".join(f"{i:>6}\t{x}" for i,x in enumerate(whole, 1)),
+            "grep file": "\n".join(f"id.pem:{x}" for x in whole),
+            "log prefix": "\n".join(f"2026-01-05 10:00:00 {x}" for x in whole),
+            "br": "<br>".join(whole),
+            "xml &#10;": "&#10;".join(whole),
+            "&#xD;": "&#xD;\n".join(whole),
+            "table tab": "\t".join(whole),
+            "csv": '","'.join(whole),
+            "json arr": '",\n   "'.join(whole),
+            "json dbl esc": "\\\\n".join(whole),
+            "w32": head + "\n" + "\n".join(wrapped(32)),
+            "w38": head + "\n" + "\n".join(wrapped(38)),
+            "w76": head + "\n" + "\n".join(wrapped(76)),
+            "zwsp": "\u200b\n".join(whole),
+            "nul": "\0".join(whole),
+            "fffd mid": head + "\n" + "\n".join(lines[:3]) + "\n" + lines[3][:20] + "\ufffd" + lines[3][21:] + "\n" + "\n".join(lines[4:]),
+            "damaged line": head + "\n" + "\n".join(lines[:3]) + "\n??\x01??\n" + "\n".join(lines[4:]),
+            "blank gap 70": head + "\n" + " "*70 + "\n" + "\n".join(lines),
+            "Proc-Type": head + "\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00112233\n\n" + "\n".join(lines),
+            "PGP": "-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: GnuPG v2\nComment: x\n\n" + "\n".join(lines),
+            "PGP custom hdr": "-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: GnuPG v2\nX-Foo: bar\n\n" + "\n".join(lines),
+            "END typo": head + "\n" + "\n".join(wrapped(32)) + "\n-----END RSA PRIVATE KEY----",
+            "putty": "PuTTY-User-Key-File-2: ssh-rsa\nPrivate-Lines: 14\n" + "\n".join(lines),
+            "putty cut30": "PuTTY-User-Key-File-2: ssh-rsa\nPrivate-Lines: 14\n" + body[:30],
+            "putty w32": "Private-Lines: 14\n" + "\n".join(wrapped(32)),
+        }
+
+    def shown_of_key(self, text: str) -> int:
+        """How many characters of the key ``text`` shows, counted in pieces of 12."""
+        joined = re.sub(r"\s", "", text)
+        return 12 * sum(self.BODY[at : at + 12] in joined for at in range(0, len(self.BODY) - 11, 12))
+
+    def test_no_form_is_stored_copied_or_shown(self) -> None:
+        for name, text in self.forms().items():
+            with self.subTest(name):
+                self.assertEqual(self.shown_of_key(mask_shown_text(Path("k.txt"), text)), 0)
+                path = self.write("k.txt", text.encode())
+                self.assertEqual(self.shown_of_key(redact_document_text(path, text)), 0)
+                self.assertEqual(self.shown_of_key(extract_document_text(path, "txt").text), 0)
+                self.assertTrue(file_holds_store_secret(path))
+
+    def test_stored_text_ends_at_a_first_line_even_without_a_key(self) -> None:
+        path = self.write("steal.txt", f'$m = "{self.HEAD}"\nmarkword\n'.encode())
+        self.assertNotIn("markword", extract_document_text(path, "txt").text)
+        self.assertTrue(file_holds_store_secret(path))
 
     def test_evidence_behind_a_first_line_alone_is_shown(self) -> None:
-        digest = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         for text in (
-            '$m = "-----BEGIN RSA PRIVATE KEY-----"\nCopy-Item \\\\10.0.0.5\\drop\nhttp://evil.example/up\n',
-            'findstr /s "-----BEGIN RSA PRIVATE KEY-----" C:\\Users\\kim\\*.pem > C:\\temp\\out.txt',
-            f"-----BEGIN PRIVATE KEY-----\n{digest}\nplain words",
-            "-----BEGIN RSA PRIVATE KEY----- done",
+            f'$m = "{self.HEAD}"\nCopy-Item \\\\10.0.0.5\\drop\nhttp://evil.example/up\n',
+            f'findstr /s "{self.HEAD}" C:\\Users\\kim\\*.pem > C:\\temp\\out.txt',
+            f'grep -r "{self.HEAD}" /home/kimcheolsu/projects/clients/archive/secretkeys',
+            f"{self.HEAD}\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\nplain words",
+            f"{self.HEAD} done",
             "Private-Lines: 8\nplain words\n",
         ):
-            self.assertEqual(self.shown(text), text)
+            self.assertEqual(mask_shown_text(Path("a.txt"), text), text)
 
-    def test_a_key_without_its_last_line_is_masked_as_far_as_it_goes(self) -> None:
-        line, mask = "MIIEpAIBAAKCAQEA" * 4, "[RSA PRIVATE KEY — 본문 저장하지 않음]"
-        head = "-----BEGIN RSA PRIVATE KEY-----"
-        for gap in ("\n", "\r\n", " ", "\\n", '"\n  "'):
-            for fields in ("", f"Proc-Type: 4,ENCRYPTED{gap}DEK-Info: AES-128-CBC,00112233445566778899AABBCCDDEEFF{gap}{gap}"):
-                with self.subTest(gap=gap, fields=fields):
-                    text = f"a {head}{gap}{fields}{line}{gap}{line}{gap}MIIEpA9= then evidence"
-                    self.assertEqual(self.shown(text), f"a {mask} then evidence")
-        self.assertEqual(self.shown(f"{head}\n{line[:20]}"), mask)
-        self.assertEqual(self.shown(f"{head}\n\nx {PEM}\nend"), f"{head}\n\nx {mask}\nend")
-        self.assertEqual(self.shown(f"Private-Lines: 2\n{line}\n{line}\nwords"), "Private-Lines: (본문 저장하지 않음)\nwords")
+    def test_text_between_and_behind_the_lines_of_a_key_is_shown(self) -> None:
+        mask = "[RSA PRIVATE KEY — 본문 저장하지 않음]"
+        first, second = self.BODY[:64], self.BODY[64:128]
+        for text, shown in (
+            (f"a {self.HEAD}\n{first}\n{second}\n then evidence", f"a {mask}\n then evidence"),
+            (f"10:00 {self.HEAD}\n10:01 {first}\n10:02 {second}\n10:03 stop", f"10:00 {self.HEAD}\n10:01 {mask}\n10:02 {mask}\n10:03 stop"),
+            (f"{self.HEAD}\n\nx {PEM}\nend", f"{self.HEAD}\n\nx {mask}\nend"),
+        ):
+            self.assertEqual(mask_shown_text(Path("a.txt"), text), shown)
 
-    def test_zeros_of_a_hex_dump_are_no_key(self) -> None:
+    def test_zeros_of_a_hex_dump_are_shown(self) -> None:
         for text in ("ff" + "0" * 48 + "ff", "0000000" + " 000000" * 8):
-            self.assertEqual(self.shown(text), text)
+            self.assertEqual(mask_shown_text(Path("a.txt"), text), text)
 
 
 class MaskedTextTests(unittest.TestCase):

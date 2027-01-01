@@ -8,7 +8,7 @@ from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ....core.docs.redaction import MASKED_CELL_SNIPPET, MaskedText, redact_json_value
+from ....core.docs.redaction import MASKED_CELL_SNIPPET, MaskedText, mask_shown_value
 from ....core.source_reader.sqlite_tables import (
     decode_sqlite_text,
     is_sqlite_text_type,
@@ -146,7 +146,7 @@ def _row_matches(
             # WHY: evidence: the value is masked by what it holds, not by the name of the database file.
             masked = MaskedText(Path(), text)
             rowid = row["__rapid_source_rowid"] if rowid_available else ""
-            primary_key_values = {name: redact_json_value(Path(), sqlite_preview_value(row[name])) for name in primary_key_columns}
+            primary_key_values = {name: mask_shown_value(sqlite_preview_value(row[name])) for name in primary_key_columns}
             query_hash = stable_payload_sha256(
                 {
                     "table": table,

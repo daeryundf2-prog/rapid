@@ -305,7 +305,7 @@ def test_open_documents_are_drawn_by_paragraph_and_by_slide(tmp_path: Path) -> N
     text = '<o:text><t:tracked-changes><t:p>지운 문장</t:p></t:tracked-changes><t:h>제목</t:h><t:p>앞<t:s/>말 <t:span>굵게</t:span> 뒤</t:p></o:text>'
     assert _open_document(tmp_path / "a.odt", text)["lines"] == ["제목", "앞 말 굵게 뒤"]
 
-    parted = f"<o:text><t:p>-----BEGIN RSA PRI<t:span>VATE KEY-----</t:span> {'MIIE' * 16}</t:p></o:text>"
+    parted = "<o:text><t:p>-----BEGIN RSA PRI<t:span>VATE KEY-----</t:span> MIIE</t:p></o:text>"
     assert "비밀값" in _open_document(tmp_path / "b.odt", parted)["reason"]
 
     frame = '<d:frame p:class="{}"><d:text-box><t:p>{}</t:p></d:text-box></d:frame>'
@@ -340,7 +340,7 @@ def test_the_stored_picture_of_a_document_with_a_secret_is_not_given(run: tuple[
 
 def test_secrets_are_not_drawn(tmp_path: Path) -> None:
     path = tmp_path / "wallet.csv"
-    path.write_text(f"name,key\nmine,-----BEGIN RSA PRIVATE KEY-----\n{'MIIE' * 16}\n", encoding="utf-8")
+    path.write_text("name,key\nmine,-----BEGIN RSA PRIVATE KEY-----\n", encoding="utf-8")
     assert "비밀값" in _look(path)["reason"]
 
 

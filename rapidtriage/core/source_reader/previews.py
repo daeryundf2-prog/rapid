@@ -7,7 +7,8 @@ import zipfile
 from collections.abc import Mapping
 from pathlib import Path
 
-from ..docs import SUPPORTED_DOC_EXTS, extract_text, redact_document_text
+from ..docs import SUPPORTED_DOC_EXTS, extract_text
+from ..docs.redaction import mask_shown_text
 from ..source_paths import is_relative_to
 from ..zip_members import ARCHIVED_SOURCE_SEPARATOR, SourceReadError, find_zip_entry
 from ..zip_names import (
@@ -63,7 +64,7 @@ def build_archived_source_preview(
     masked: bool = False,
 ) -> tuple[dict[str, object], dict[str, object]]:
     """The preview of one ZIP member and its locator. ``masked``: its text with secrets masked as a file of the
-    member's name would be (:func:`~rapidtriage.core.docs.redact_document_text`); else the member's own text."""
+    member's name would be (:func:`~rapidtriage.core.docs.redaction.mask_shown_text`); else the member's own text."""
     try:
         with zipfile.ZipFile(archive_path) as archive:
             entry_index, info = find_zip_entry(archive, entry_name.replace("\\", "/"))
@@ -163,7 +164,7 @@ def build_mailbox_item_preview(
 
 def _masked_preview(path: Path, text: str, *, max_chars: int, strategy: str) -> dict[str, object]:
     """:func:`text_preview_payload` of ``text`` with its secrets masked, marked ``redacted`` when there are any."""
-    shown = redact_document_text(path, text)
+    shown = mask_shown_text(path, text)
     preview = text_preview_payload(shown, max_chars=max_chars, strategy=strategy)
     if shown != text:
         preview["redacted"] = True

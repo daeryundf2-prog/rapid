@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import re
+from collections.abc import Callable, Iterator
 from functools import cached_property
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from ...artifacts.windows.antiforensics import (
     recovery_password_spans,
 )
 from ...artifacts.windows.system_extras.secret_policy import (
-    private_key_blocks,
+    private_key_places,
     secret_store_stages,
 )
 from ..text_edits import EditedText, Stage
@@ -28,8 +29,24 @@ MASKED_ROW_SNIPPET = "(가린 비밀 값과 겹치는 일치입니다. 내용은
 """The same for a hit in a row of the search index."""
 
 
-def _stages(path: Path) -> tuple[Stage, ...]:
-    return (*recovery_key_stages(path.name), *secret_store_stages(path))
+_NOT_ZERO = re.compile(r"[^\W\D0]")
+
+
+def _with_digits(stage: Stage) -> Stage:
+    """``stage`` without the edits of zeros alone."""
+    # WHY: evidence: 48 zeros pass the checksum of a recovery password, but they are the fill of a hex dump and no key.
+    return lambda text: [edit for edit in stage(text) if _NOT_ZERO.search(text, edit[0], edit[1])]
+
+
+def _shown_stages(path: Path) -> tuple[Stage, ...]:
+    return (*map(_with_digits, recovery_key_stages(path.name)), *secret_store_stages(path, only_shown=True))
+
+
+def mask_shown_text(path: Path, text: str) -> str:
+    """``text`` read from ``path`` with its secrets masked, for a result that shows it and does not store it.
+
+    As :func:`redact_document_text`, but evidence behind the first line of a private key without a last line stays."""
+    return EditedText(text, _shown_stages(path)).shown
 
 
 def redact_document_text(path: Path, text: str) -> str:
@@ -37,22 +54,27 @@ def redact_document_text(path: Path, text: str) -> str:
     shown or stored: BitLocker recovery passwords by content (checksum-validated), whatever the
     file name, before the text reaches the docs output, the case DB or the console;
     R5 L2: wallet/credential stores and private keys withheld, saved-password lines masked."""
-    return EditedText(text, _stages(path)).shown
+    return EditedText(text, (*recovery_key_stages(path.name), *secret_store_stages(path))).shown
 
 
-def redact_json_value(path: Path, value: object) -> object:
-    """Parsed JSON with every string, keys included, masked by :func:`redact_document_text`."""
+def redact_json_value(path: Path, value: object, *, mask: Callable[[Path, str], str] = redact_document_text) -> object:
+    """Parsed JSON with every string, keys included, masked by ``mask``."""
     if isinstance(value, str):
-        return redact_document_text(path, value)
+        return mask(path, value)
     if isinstance(value, list):
-        return [redact_json_value(path, item) for item in value]
+        return [redact_json_value(path, item, mask=mask) for item in value]
     if isinstance(value, dict):
-        return {redact_document_text(path, key): redact_json_value(path, item) for key, item in value.items()}
+        return {mask(path, key): redact_json_value(path, item, mask=mask) for key, item in value.items()}
     return value
 
 
+def mask_shown_value(value: object) -> object:
+    """A value of a result row with its strings masked by :func:`mask_shown_text`."""
+    return redact_json_value(Path(), value, mask=mask_shown_text)
+
+
 class MaskedText:
-    """``text`` of the file ``path`` beside its masked form (:func:`redact_document_text`), made once when it is first needed."""
+    """``text`` of the file ``path`` beside its masked form (:func:`mask_shown_text`), made once when it is first needed."""
 
     def __init__(self, path: Path, text: str) -> None:
         self.path = path
@@ -60,7 +82,7 @@ class MaskedText:
 
     @cached_property
     def _edited(self) -> EditedText:
-        return EditedText(self.text, _stages(self.path))
+        return EditedText(self.text, _shown_stages(self.path))
 
     @property
     def shown(self) -> str:
@@ -77,5 +99,5 @@ class MaskedText:
 
 def secret_spans(text: str) -> Iterator[tuple[int, int]]:
     """Places of the recovery passwords and private keys in text read from bytes of any kind."""
-    yield from recovery_password_spans(text)
-    yield from ((start, end) for start, end, _kind in private_key_blocks(text, only_with_body=True))
+    yield from (span for span in recovery_password_spans(text) if _NOT_ZERO.search(text, *span))
+    yield from ((start, end) for start, end, _kind in private_key_places(text, only_with_body=True))

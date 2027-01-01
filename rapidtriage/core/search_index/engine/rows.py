@@ -9,7 +9,7 @@ from itertools import islice
 from pathlib import Path
 
 from ...docs.mail_text import attachment_at, indexed_attachments
-from ...docs.redaction import MASKED_ROW_SNIPPET, MaskedText, redact_json_value
+from ...docs.redaction import MASKED_ROW_SNIPPET, MaskedText, mask_shown_value
 from ...evidence_text import INVALID_UNICODE_FIELD, flagged
 from ..regex_guard import GuardedRegex
 from ..row_values import ORIGINAL_PATH_FIELD
@@ -134,7 +134,7 @@ def _row_payload(
         "analysis_id": row["analysis_id"],
         "domain": row["domain"],
         "artifact_type": row["artifact_type"],
-        "title": redact_json_value(Path(), title) if unmasked else title,
+        "title": mask_shown_value(title) if unmasked else title,
         "path": path,
         "target_path": row["path2"] or None,
         "size": row["size"],
@@ -151,7 +151,7 @@ def _row_payload(
         "snippet": snippet,
         "matched": matched,
         "matched_attachment": attachment_at(text, first, names) or None if names else None,
-        "fields": redact_json_value(Path(), fields) if unmasked else fields,
+        "fields": mask_shown_value(fields) if unmasked else fields,
         "review": None,
         "pii": None,
         "masked_preview": [],
