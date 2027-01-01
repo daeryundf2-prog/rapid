@@ -605,7 +605,7 @@ def run_source_filter(summary: Mapping[str, object]) -> Callable[[str], bool] | 
 
     def allowed(raw: str) -> bool:
         try:
-            resolved = Path(locate(str(raw))).expanduser().resolve()
+            resolved = Path(locate(str(raw))).resolve()
         except (OSError, RuntimeError, ValueError):
             return False
         return any(resolved == root or is_relative_to(resolved, root) for root in roots)

@@ -29,6 +29,7 @@ from ..case_db.earlier_decisions import (
 )
 from ..case_db.output_contents import output_contents
 from ..case_db.parallel_fts import parallel_index_workers
+from ..case_db.row_templates import keep_row_templates
 from ..case_db.run_attribution import (
     RUN_CASE_DB_NAME,
     RUN_IMPORTED_ACTION,
@@ -356,6 +357,7 @@ def build_run_case_db(
                 on_progress=case_db_import_reporter(on_progress, expected_rows or {}) if on_progress is not None else None,
             )
             current = connection.execute("SELECT MAX(id) FROM evidence_source WHERE case_id = ?", (case_id,)).fetchone()[0]
+            keep_row_templates(connection, current, outputs)
             if previous is not None and _same_indexed_rows(connection, previous, current):
                 # WHY: Keep the original row identity of every verdict when the imported evidence is identical.
                 same_rows = run_rows_digest(connection, previous) == run_rows_digest(connection, current)

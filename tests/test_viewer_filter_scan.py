@@ -95,6 +95,32 @@ class FilterRetryTests(unittest.TestCase):
                     self.assertEqual(result.scanned, 3)
                     self.assertEqual(result.engine, engine)
 
+    def test_a_kept_warning_does_not_keep_the_rows_file_open(self):
+        opened = []
+
+        def tracked_open(*args, **kwargs):
+            opened.append(open(*args, **kwargs))
+            return opened[-1]
+
+        with tempfile.TemporaryDirectory() as temp, patch.dict(artifact_filter._KIND_MATCHES, clear=True):
+            path = Path(temp) / "rows.jsonl"
+            path.write_bytes(b'{broken}\n' + b'{"path":"a"}\n' * 6)
+            with (
+                patch("rapidtriage.api.app.jsonl_records.open", tracked_open, create=True),
+                self.assertLogs("rapidtriage.api.app.jsonl_records", level="WARNING") as kept,
+            ):
+                page = artifact_filter.filter_artifact_page(
+                    {"records_path": str(path)}, payload_path=path, path_contains="a", offset=0, limit=1, scan_cap=5,
+                    row_filter=lambda row: True, match_cache_key=("kept",),
+                )
+                still_open = [handle for handle in opened if not handle.closed]
+            for handle in still_open:
+                handle.close()
+        self.assertTrue(page["pagination"]["has_more"])
+        self.assertIn("line 1 of", kept.records[0].getMessage())
+        self.assertEqual(len(opened), 2)
+        self.assertEqual(still_open, [])
+
     def test_time_conditions_are_never_decided_by_the_native_scan(self):
         rows = [
             {"path": "wall", "details": {"timestamp": "2025-03-01T10:00:00", "timestamp_timezone": "local-unknown"}},
@@ -224,11 +250,12 @@ class NativeFilterParityTests(unittest.TestCase):
             self.assertIsNone(self.index("rust", needle="x", cap=1))
         self.assertEqual(projected, [2, 3, 5])
 
-    def test_unrelated_bad_code_is_expanded_before_path_miss(self):
-        self.path.write_bytes(b'{"profile_ref":"kind","details":{"code":9},"path":"never"}')
-        for engine in ("python", "rust"):
-            with self.subTest(engine=engine), self.assertRaisesRegex(IndexError, "list index out of range"):
-                self.index(engine, needle="absent", profiles={"kind": {"codes": {"code": ["one"]}}})
+    def test_a_code_without_a_label_does_not_end_the_scan(self):
+        rows = [{"profile_ref": "kind", "details": {"code": code}, "path": path} for code in (9, -1, 0, 2**70) for path in ("here", "never")]
+        self.path.write_bytes(b"\n".join(json.dumps(row).encode() for row in rows))
+        profiles = {"kind": {"codes": {"code": ["one"]}}}
+        self.assert_indices_equal(needle="here", profiles=profiles)
+        self.assertEqual(list(self.index("rust", needle="here", profiles=profiles).records), [0, 2, 4, 6])
 
     def test_unreadable_records_preserve_reference_io_error(self):
         self.path.mkdir()
@@ -285,6 +312,7 @@ class NativeFilterParityTests(unittest.TestCase):
         profiles = {"kind": {"codes": {"created_at": [stamp]}, "contexts": {"ctx": {"details": {"created_at": stamp}}}}}
         rows = [
             {"profile_ref": "kind", "path": "ctx", "context_ref": True, "details": {}},
+            {"profile_ref": "kind", "details": {"created_at": 0}},
             {"profile_ref": "kind", "details": {"created_at": -1}},
             {"details": {"created_at": "2024-03-14T00:00:00.0000009Z"}},
             {"details": {"timestamp": {"bad": True}, "created_at": stamp}},
@@ -292,7 +320,7 @@ class NativeFilterParityTests(unittest.TestCase):
         self.path.write_bytes(b"\n".join(json.dumps(row).encode() for row in rows))
         pred = parse_row_conditions(time_from="2024-03-14T00:00:00.000001Z").predicate("artifacts")
         self.assert_indices_equal("python", predicate=pred, profiles=profiles)
-        self.assertEqual(list(self.index("rust", predicate=pred, profiles=profiles).records), [0, 1, 3])
+        self.assertEqual(list(self.index("rust", predicate=pred, profiles=profiles).records), [0, 1, 4])
 
     def test_arbitrary_predicate_and_composite_conditions_use_python(self):
         self.path.write_bytes(b'{"path":"a","details":{}}\n')
