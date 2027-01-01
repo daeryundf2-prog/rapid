@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from ...core.case_report import DEFAULT_TEMPLATE, checked_template
 from ...core.files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
 from ...core.sample_case import (
     DEFAULT_SAMPLE_MODE,
@@ -118,7 +119,8 @@ class BookmarkCreateRequest(BaseModel):
 
 
 class CaseReportCreateRequest(BaseModel):
-    template: str = "legal-handoff"
+    template: str = DEFAULT_TEMPLATE
+    _check_template = field_validator("template")(checked_template)
     title: str | None = None
     case_number: str | None = None
     investigator: str | None = None
