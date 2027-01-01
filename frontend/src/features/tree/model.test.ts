@@ -175,7 +175,7 @@ describe("질문 노드 (트리 첫 단계)", () => {
       "메일",
       "브라우저",
       "다운로드",
-      "시간대",
+      "타임라인",
     ]);
   });
 
@@ -188,11 +188,23 @@ describe("질문 노드 (트리 첫 단계)", () => {
     }
   });
 
+  it("opens nothing until the server has named the rows of the question", () => {
+    const early = buildTreeModel({ summary: summary({ timeline_events: 40 }), tree: undefined });
+    for (const { id } of TREE_QUESTIONS) {
+      const node = early.find((item) => item.id === `question:${id}`);
+      expect(node?.count, id).toBeUndefined();
+      expect(node?.disabledReason, id).toContain("아직 세는 중");
+    }
+    const counted = answers.filter((answer) => answer.count);
+    expect(counted.length).toBeGreaterThan(0);
+    for (const { id } of counted) expect(question(id)?.disabledReason, id).toBeUndefined();
+  });
+
   it("says in plain words what the list holds, what it leaves out and what is damaged", () => {
     expect(question("hidden")?.caption).toBe("삭제된 파일 (휴지통·숨은 스트림 등 4건은 별도)");
     expect(question("exec")).toMatchObject({
       remark: "손상된 프리패치 12개만 있음",
-      disabledReason: "프로그램을 실행한 기록 없음. 손상된 프리패치 12개만 있음",
+      disabledReason: "프로그램을 실행한 기록(ShimCache·Amcache 제외) 없음. 손상된 프리패치 12개만 있음",
     });
     expect(question("photo")).toMatchObject({ disabledReason: NO_DATA_REASON });
     expect(question("photo")?.marker).toBeUndefined();
@@ -285,7 +297,7 @@ describe("tree model (탐색 domain tree, console-ia §4)", () => {
       "메일",
       "브라우저",
       "다운로드",
-      "시간대",
+      "타임라인",
       "특이사항",
       "전체 보기",
       "출처별로 보기",
@@ -302,7 +314,7 @@ describe("tree model (탐색 domain tree, console-ia §4)", () => {
     for (const gone of ["intake", "review", "outputs", "analyses"]) expect(ids).not.toContain(gone);
     const views = model.find((n) => n.id === "views");
     expect(views?.children?.map((c) => [c.label, c.count])).toEqual([
-      ["전체 파일", 30],
+      ["분석 후보 파일", 30],
       // r4 §2.2 explorers: the file system view counts the files, the registry one its key-tree rows.
       ["파일 시스템", 30],
       ["전체 타임라인", 0],

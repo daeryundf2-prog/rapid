@@ -13,7 +13,6 @@ from .constants import (
     IOS_QC_PREP_ITEM_NUMBER,
     MAX_CHAT_DB_SAMPLE_ROWS,
     MAX_IOS_BACKUP_FILES,
-    MAX_ROWS_PER_SOURCE,
     MAX_SQLITE_TABLES,
     MOBILE_NATIVE_CAPABILITIES,
     MOBILE_REPORT_GRADE_BLOCKERS,
@@ -56,8 +55,6 @@ def build_mobile_export_source_profile(
     warnings: list[str] = []
     if unclassified:
         warnings.append(f"{unclassified} input rows were not classified into supported mobile artifact types.")
-    if input_rows > MAX_ROWS_PER_SOURCE:
-        warnings.append(f"Input has {input_rows} rows; per-source processing is capped at {MAX_ROWS_PER_SOURCE} emitted artifacts.")
     if source_tool == "mobile-export":
         warnings.append("Vendor tool family was inferred as generic mobile-export; attach export metadata before reporting.")
     manifest_profile = dict(vendor_manifest_profile or {})
@@ -79,8 +76,6 @@ def build_mobile_export_source_profile(
         "detected_artifact_type_count": len(detected_types),
         "sampled_key_count": len(key_counts),
         "common_keys": common_keys,
-        "max_rows_per_source": MAX_ROWS_PER_SOURCE,
-        "truncated_by_row_cap": input_rows > MAX_ROWS_PER_SOURCE,
         "schema_registry_status": "candidate-needs-vendor-version-map",
         "vendor_schema_registry_profile": schema_registry_profile,
         "vendor_export_manifest_profile": manifest_profile,
@@ -426,7 +421,6 @@ def mobile_commercial_uplift_evidence(
         "report_grade_status": str(report_grade.get("status") or ""),
         "commercial_blockers": list(report_grade.get("blockers") or []),
         "large_data_controls": {
-            "max_rows_per_source": MAX_ROWS_PER_SOURCE,
             "max_ios_backup_files": MAX_IOS_BACKUP_FILES,
             "max_sqlite_tables": MAX_SQLITE_TABLES,
             "max_chat_db_sample_rows": MAX_CHAT_DB_SAMPLE_ROWS,

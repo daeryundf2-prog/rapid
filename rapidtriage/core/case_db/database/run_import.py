@@ -21,7 +21,7 @@ from ...recovery import (
     is_recovered_candidate_kind,
     recovery_record_from_payload,
 )
-from ...run_summary_file import recorded_outputs
+from ...run_summary_file import recorded_outputs, unopened_row_outputs
 from ...search import load_run_summary
 from ...textnorm import normalize_nfc
 from ..audit_events import insert_audit_event
@@ -367,7 +367,7 @@ class RunImports:
         self._resolved_path_keys = {}
         self._artifact_ids = {}
         self._hash_record_count = 0
-        self._unread_outputs = set()
+        self._unread_outputs = set(unopened_row_outputs(summary))
         self._import_progress = on_progress
         counts = {
             "evidence_source_count": 1,

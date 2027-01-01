@@ -13,7 +13,7 @@ import datetime as dt
 import json
 import os
 from collections import deque
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -28,6 +28,7 @@ from ..extraction_failures.fat_listing import (
     STATUS_RECOVERED,
 )
 from .damaged_files import FOLDER, TABLE, TABLE_COPY, DamagedContent
+from .disc_sessions import open_udf_disc
 from .disc_volume import DiscVolume
 from .exfat_volume import ExfatVolume, parse_exfat_boot_sector
 from .fat_volume import (
@@ -37,6 +38,7 @@ from .fat_volume import (
     INVALID_ENTRY,
     OUT_OF_VOLUME,
     SKIP_REASONS,
+    UNREAD_LISTS,
     UNREADABLE,
     ClusterMap,
     FatEntryError,
@@ -70,6 +72,7 @@ FAT_REPORT_LIMIT = 1000
 _MAX_DEPTH = 64
 _FAT_COUNTERS = (
     *SKIP_REASONS,
+    UNREAD_LISTS,
     "deleted_recorded_files",
     "deleted_partial_files",
     "deleted_gap_files",
@@ -107,7 +110,7 @@ def fat_family_filesystem(boot: bytes) -> str:
 
 
 def open_fat_volume(handle: Any, base: int, size: int, filesystem: str) -> FatFamilyVolume:
-    readers: dict[str, type[FatFamilyVolume]] = {"exfat": ExfatVolume, "udf": UdfVolume, "iso9660": IsoVolume}
+    readers: dict[str, Callable[[Any, int, int], FatFamilyVolume]] = {"exfat": ExfatVolume, "udf": open_udf_disc, "iso9660": IsoVolume}
     return readers.get(filesystem, FatVolume)(handle, base, size)
 
 
@@ -171,6 +174,7 @@ class _FatWalk:
     def _skip(self, reason: str, source_path: str, node: FatNode | None = None) -> None:
         self.stats["errors"] += 1
         self.stats[reason] += 1
+        self.stats[UNREAD_LISTS] += reason == UNREADABLE and (node is None or node.is_dir)
         row = self._record("skipped", node, source_path, reason=reason, deleted=node is not None and node.deleted)
         if len(self.skipped) < FAT_REPORT_LIMIT:
             self.skipped.append(row)
@@ -468,6 +472,7 @@ def extract_fat_partition(
         for stream, ranges in ((TABLE, table.lost), (TABLE_COPY, table.copied)):
             if ranges:
                 damaged.note("", list(dict.fromkeys(ranges)), deleted=False, stream=stream)
+    problem, doubt = volume.missing_end(unread=bool(stats[OUT_OF_VOLUME])) if isinstance(volume, DiscVolume) else ("", "")
     facts: dict[str, object] = {
         "profile_version": "fat-extraction-v1",
         "filesystem": volume.filesystem,
@@ -505,6 +510,8 @@ def extract_fat_partition(
             "files": walk.recovered,
         },
         "skipped_entries": walk.skipped,
+        **({"disc_end_problem": problem} if problem else {}),
+        **({"disc_end_doubt": doubt} if doubt else {}),
         "listing_damaged": damaged is not None and any(row["stream"] in (FOLDER, TABLE) for row in damaged.files),
     }
     return {

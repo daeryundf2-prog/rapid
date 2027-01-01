@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import type { SourcePreview } from "../../../api/viewer";
 import { isRenderablePdf } from "../modes";
+import { DocumentPane, hasPane, PaneBelow } from "./DocumentPane";
 import { countHits, keywordPattern } from "./Highlight";
 import { PdfView, pdfPagesReason, usePdfDocument } from "./PdfView";
 import { RedactionNote } from "./RedactionNote";
@@ -42,7 +43,13 @@ export function DocumentView({ runId, preview, terms, searchHit, onOpenOriginal 
       {presentation === "pdf" ? (
         <PdfView preview={preview} document={pdfDocument} onOpenOriginal={onOpenOriginal} />
       ) : (
-        <ExtractedText runId={runId} preview={preview} terms={terms} instead={pageless} />
+        <ExtractedText
+          runId={runId}
+          preview={preview}
+          terms={terms}
+          instead={pageless}
+          textFirst={searchHit && hits > 0}
+        />
       )}
     </div>
   );
@@ -54,11 +61,13 @@ function ExtractedText({
   preview,
   terms,
   instead,
+  textFirst,
 }: {
   runId: string;
   preview: SourcePreview;
   terms: string[];
   instead: string | null;
+  textFirst: boolean;
 }) {
   const text = preview.text ?? "";
   // "binary": the extractor failed and the API message says why. "hex": it ran and found no text.
@@ -70,17 +79,23 @@ function ExtractedText({
       : extension === ".pptx" || extension === ".show"
         ? "슬라이드 XML 파일 번호별로 표시합니다. 번호는 실제 발표 순서와 다를 수 있습니다."
         : "";
+  const pane = hasPane(preview) ? <DocumentPane runId={runId} path={preview.path} below={textFirst} /> : null;
   if (!text) {
     return (
-      <p className="viewer-empty">
-        {failure ? `텍스트를 추출하지 못했습니다: ${failure}` : "추출된 텍스트가 없습니다."}
-      </p>
+      <>
+        {pane}
+        <p className="viewer-empty">
+          {failure ? `텍스트를 추출하지 못했습니다: ${failure}` : "추출된 텍스트가 없습니다."}
+        </p>
+      </>
     );
   }
   return (
     <>
       {instead ? <p className="viewer-note">{instead} 원본 모양이 아니라 뽑은 글자입니다.</p> : null}
       {preview.redacted ? <RedactionNote /> : null}
+      {textFirst ? pane && <PaneBelow /> : pane}
+      {preview.content_note ? <p className="viewer-note">{preview.content_note}</p> : null}
       <TextLines
         text={text}
         terms={terms}
@@ -90,6 +105,7 @@ function ExtractedText({
         wholeFile={{ runId, path: preview.path, scope: "추출 본문 전체" }}
       />
       {layoutNote && !preview.redacted ? <p className="viewer-note">{layoutNote}</p> : null}
+      {textFirst ? pane : null}
       {preview.truncated ? (
         <p className="viewer-note">
           추출 텍스트는 처음 {text.length.toLocaleString("ko-KR")}자만 표시합니다. 전체 문서는 원본 받기로

@@ -11,6 +11,7 @@ from .catalog import (
     REASON_OPTION_OFF,
     REASON_PRE_RUN,
     REASON_SOURCE_NOT_READ,
+    REASON_UNREAD_PARTITION,
     TASK_STATUSES,
     TERMINAL_TASK_STATUSES,
     UNFINISHED_TASK_STATUSES,
@@ -171,7 +172,7 @@ def recorded_plan_outcome(plan: Mapping[str, object]) -> str | None:
 def lacks_evidence_only(plan: Mapping[str, object]) -> bool:
     """Whether all that a finished run is missing is evidence it could not read: every task ran to its end."""
     return recorded_plan_outcome(plan) == "partial" and all(
-        task.get("reason") == REASON_SOURCE_NOT_READ for task in unfinished_tasks(plan)
+        task.get("reason") in (REASON_SOURCE_NOT_READ, REASON_UNREAD_PARTITION) for task in unfinished_tasks(plan)
     )
 
 

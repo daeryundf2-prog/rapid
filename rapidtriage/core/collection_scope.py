@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -61,7 +61,8 @@ class CollectionScope:
     root: Path | None
     legacy: bool
     snapshots: dict[str, _EvidencePathSnapshot] = field(default_factory=dict)
-    sorted_files: dict[str, list[Path]] = field(default_factory=dict)
+    sorted_files: dict[tuple[str, str], Sequence[Path]] = field(default_factory=dict)
+    """The sorted listings of the evidence, by what they list and the root."""
     stats: dict[tuple[str, bool], object] = field(default_factory=dict)
     resolves: dict[tuple[str, bool], str] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)

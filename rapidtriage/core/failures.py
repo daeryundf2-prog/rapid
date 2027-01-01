@@ -41,6 +41,10 @@ OUT_OF_MEMORY = "out_of_memory"
 DATABASE_DAMAGED = "database_damaged"
 DEVICE_ERROR = "device_error"
 MISSING_TOOL = "missing_tool"
+INCOMPLETE_IMAGE = "incomplete_image"
+NOT_AN_IMAGE = "not_an_image"
+ENCRYPTED_VOLUME = "encrypted_volume"
+UNSUPPORTED_FILESYSTEM = "unsupported_filesystem"
 UNKNOWN = "unknown"
 INTERRUPTED = "interrupted"
 NOT_RECORDED = "not_recorded"
@@ -93,6 +97,25 @@ _TEXT: dict[str, tuple[str, str]] = {
         "저장 장치에서 읽거나 쓰는 중 오류가 났습니다.",
         "케이블과 연결 상태를 확인하세요. 같은 오류가 되풀이되면 매체가 손상되었을 수 있으니 먼저 이미지를 뜬 뒤 분석하세요.",
     ),
+    INCOMPLETE_IMAGE: (
+        "증거 이미지의 조각이 빠졌거나 잘려 있어 이미지 안의 파일을 읽지 못했습니다.",
+        "이미지의 조각(E01, E02 … 또는 001, 002 …)이 모두 같은 폴더에 있는지, 조각마다 크기나 해시가 취득 기록과 같은지 확인하세요. "
+        "온전한 조각을 모두 둔 뒤 새로 처리하세요. 어느 조각인지는 ‘오류 코드’에 있습니다.",
+    ),
+    NOT_AN_IMAGE: (
+        "고른 파일의 내용이 E01 이미지가 아닙니다. 비어 있거나, 다른 파일의 확장자가 E01로 바뀐 것일 수 있습니다.",
+        "취득 기록에 있는 이미지 이름과 크기를 확인하고, 이미지의 첫 조각(.E01)을 다시 고르세요.",
+    ),
+    ENCRYPTED_VOLUME: (
+        "증거 이미지의 파티션이 암호화되어 있어 파일을 읽지 못했습니다.",
+        "복구 키나 암호로 잠금을 푼 상태에서 다른 도구로 읽기 전용으로 마운트하거나 파일을 내보낸 뒤, 그 폴더를 처리하세요. "
+        "잠금을 푼 도구와 키를 얻은 경위를 기록해 두세요. 어느 파티션인지는 ‘오류 코드’에 있습니다.",
+    ),
+    UNSUPPORTED_FILESYSTEM: (
+        "증거 이미지의 파티션이 이 프로그램이 읽지 못하는 형식입니다. 읽을 수 있는 형식은 NTFS, FAT, exFAT, UDF, ISO 9660입니다.",
+        "다른 포렌식 도구로 읽기 전용으로 마운트하거나 파일을 내보낸 뒤, 그 폴더를 처리하세요. "
+        "이미지에 읽을 수 있는 다른 파티션이 있으면 ‘오류 코드’에 시작 섹터가 있습니다.",
+    ),
     INTERRUPTED: (
         "처리하는 동안 RapidTriage가 꺼지거나 다시 시작되어 중단되었습니다.",
         "‘이어서 실행’을 누르면 끝난 단계는 다시 하지 않고 남은 단계부터 처리합니다.",
@@ -127,10 +150,12 @@ _WINDOWS_MAX_PATH = 260
 _PARTIAL_NAMES_MAX = 3
 IMAGE_SPACE_SHORT = "디스크 여유 공간 부족으로"
 """In the message of the image extraction task when the output drive could not take every file."""
+UNREAD_PARTITION = "처리하지 않은 파티션이 있음"
+"""Reason of the image extraction task when another large partition of the evidence image was left out."""
 IMAGE_DAMAGED = "이미지에 손상되었거나 만들 때 읽지 못한 부분이 있음"
 """Reason of the image extraction task when the evidence image holds zeros that the disk did not."""
 _LOST_RESULTS = {
-    "image-extract": "이미지의 파일 일부가 분석되지 않았습니다",
+    "image-extract": "이미지의 파일 일부가 분석되지 않았거나 내용이 틀릴 수 있습니다",
     "persist": "검색이 색인 없이 제한된 범위만 찾습니다",
     "timeline": "타임라인에 빠진 사건이 있습니다",
     "indicators": "지표 목록이 없거나 일부만 있습니다",
@@ -149,6 +174,17 @@ def missing_tools_error(exc: ErrorT, tools: Iterable[str]) -> ErrorT:
     """``exc`` marked as raised because the external programs ``tools`` are not installed."""
     exc.missing_tools = tuple(tools)
     return exc
+
+
+def image_error(exc: ErrorT, code: str) -> ErrorT:
+    """``exc`` marked as raised because of what the evidence image is: a code of this module, ``""`` for no such reason."""
+    exc.image_condition = code
+    return exc
+
+
+def incomplete_image_error(exc: ErrorT, problem: str) -> ErrorT:
+    """``exc`` for an evidence image of which ``problem`` says that a part is missing or cut."""
+    return image_error(exc, INCOMPLETE_IMAGE if problem else "")
 
 
 def _raised_by_subprocess(exc: BaseException) -> bool:
@@ -250,8 +286,16 @@ def partial_result_failure(tasks: Sequence[Mapping[str, object]]) -> Failure:
             action="처리 화면의 ‘처리 문제’에서 해당 섹터 수와 파일을 확인하세요. 온전한 이미지를 다시 구할 수 있으면 그 이미지로 새로 처리하세요. "
             "그 전에는 찾는 자료가 증거에 없다고 판단하지 마세요.",
         )
+    partition_action = (
+        "처리 화면의 ‘처리 문제’에서 어느 파티션인지 확인하고, 접수 화면의 ‘증거 소스’에서 그 파티션에 [이 파티션 처리]가 있으면 누르세요. 없으면 다른 도구로 내보낸 폴더를 처리하세요. "
+        "그 전에는 찾는 자료가 증거에 없다고 판단하지 마세요."
+    )
+    other_partition = "증거 이미지에 처리하지 않은 파티션이 있어, 그 안의 파일과 기록이 이 결과에 없습니다."
+    partition_tasks = [task for task in tasks if task.get("reason") == UNREAD_PARTITION]
+    if tasks and len(partition_tasks) == len(tasks):
+        return Failure(code=PARTIAL_RESULT, cause=other_partition, action=partition_action)
     # WHY: provenance: such an image was read to its end; what it lacks is damaged in the evidence.
-    tasks = [task for task in tasks if task not in image_tasks]
+    tasks = [task for task in tasks if task not in image_tasks and task not in partition_tasks]
     names = ", ".join(f"‘{task.get('label') or task.get('id')}’" for task in tasks[:_PARTIAL_NAMES_MAX])
     if len(tasks) > _PARTIAL_NAMES_MAX:
         names += f" 외 {len(tasks) - _PARTIAL_NAMES_MAX}개"
@@ -264,6 +308,8 @@ def partial_result_failure(tasks: Sequence[Mapping[str, object]]) -> Failure:
     )
     if image_tasks:
         cause += f" {damaged_image}"
+    if partition_tasks:
+        cause += f" {other_partition}"
     if tasks and all(task.get("requested_by") for task in tasks):
         action = "사용자가 멈춘 단계입니다. 그 결과가 필요하면 같은 증거로 처리 작업을 추가하세요."
     else:
@@ -295,6 +341,8 @@ def explain_failure(exc: BaseException) -> Failure:
                 "디스크 이미지라면 다른 도구로 읽기 전용 마운트하거나 추출한 폴더를 입력으로 지정할 수도 있습니다.",
             )
         return known_failure(code)
+    if condition := next((code for error, _implicit in _chain(exc) if (code := getattr(error, "image_condition", ""))), ""):
+        return known_failure(condition)
     log_path = configured_log_file() or log_file_path()
     return Failure(
         code=UNKNOWN,

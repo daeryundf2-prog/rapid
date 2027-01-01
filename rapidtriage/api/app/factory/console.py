@@ -53,7 +53,7 @@ def _gzipped(path: str, mtime_ns: int, size: int) -> bytes:
 
 # WHY: each directive names what the bundle loads: hashed assets and fonts from the server,
 # evidence images/media/PDFs as blob: URLs (small SVGs and CSS icons as data: URLs), the PDF in a
-# blob: iframe, and no workers. Styles come only from the bundle's stylesheets; React and the
+# blob: iframe, and one worker of the bundle, which reads the PDFs of the thumbnail view. Styles come only from the bundle's stylesheets; React and the
 # panel library set styles through the CSSOM, which per the CSP specification style-src does not
 # govern. frame-ancestors is 'self', not 'none': per the CSP specification a blob: document
 # inherits its creator's policy, and public Safari reports say Safari then enforces that inherited
@@ -68,12 +68,17 @@ CONSOLE_CSP_DIRECTIVES = (
     "font-src 'self' data:",
     "connect-src 'self'",
     "frame-src blob:",
-    "worker-src 'none'",
+    "worker-src 'self'",
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",
     "frame-ancestors 'self'",
 )
+# WHY: evidence: a PDF is read by this worker, which a response of its own policy keeps from everything but the files of the
+# console: character maps and fonts, and two image decoders in JavaScript (script-src), so that neither eval nor WebAssembly
+# has to be allowed.
+PDF_WORKER_CSP = "default-src 'none'; script-src 'self'; connect-src 'self'"
+PDF_WORKER_NAME = "pdf.worker"
 # WHY: matches the console's frame-ancestors 'self' for browsers that read only X-Frame-Options
 # (the CSP specification has frame-ancestors take precedence where both are present).
 CONSOLE_FRAME_OPTIONS = "SAMEORIGIN"
@@ -140,6 +145,8 @@ class ConsoleStaticFiles(StaticFiles):
             # must carry the page's policy too, not the frame-ancestors-only default.
             response.headers["Content-Security-Policy"] = console_content_security_policy(Path(full_path))
             response.headers["X-Frame-Options"] = CONSOLE_FRAME_OPTIONS
+        elif Path(full_path).name.startswith(PDF_WORKER_NAME):
+            response.headers["Content-Security-Policy"] = PDF_WORKER_CSP
         if not content_type.startswith(COMPRESSIBLE_TYPES):
             return response
         response.headers["Vary"] = "Accept-Encoding"
@@ -172,6 +179,7 @@ def _mount_console(api: FastAPI) -> None:
     ``text/plain``; a browser then refuses the module scripts (``nosniff``) and the page stays blank.
     """
     mimetypes.add_type("text/javascript", ".js")
+    mimetypes.add_type("text/javascript", ".mjs")
     mimetypes.add_type("text/css", ".css")
     v2_dir = WEB_STATIC_DIR / "v2"
     if v2_dir.is_dir():

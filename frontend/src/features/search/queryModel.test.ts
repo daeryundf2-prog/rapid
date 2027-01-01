@@ -6,8 +6,12 @@ import {
   onlyQuery,
   parseSearchInput,
   type SearchCombine,
+  scanLimitation,
+  scanNote,
   searchPlan,
   searchSpecOf,
+  shownQuery,
+  typedQuery,
 } from "./queryModel";
 
 type SearchSpec = NonNullable<CollectionQuery["search"]>;
@@ -15,7 +19,11 @@ type SearchSpec = NonNullable<CollectionQuery["search"]>;
 describe("parseSearchInput", () => {
   const cases: ReadonlyArray<readonly [text: string, searches: string[], combine: SearchCombine]> = [
     ["급여대장", ["급여대장"], "any"],
-    // Plain words and commas: one search each, as the scan search always read them.
+    // WHY: provenance: plain words of a saved search or a link are one search each, any of them; the search box writes the other form.
+    ["급여대장 비자금", ["급여대장", "비자금"], "any"],
+    ["(급여대장) (비자금)", ["급여대장", "비자금"], "all"],
+    ["급여대장,비자금", ["급여대장", "비자금"], "any"],
+    ['"급여, 대장" 비자금', ['"급여, 대장"', "비자금"], "any"],
     ["급여대장 비자금, SanDisk", ["급여대장", "비자금", "SanDisk"], "any"],
     ["a a b", ["a", "b"], "any"],
     // A quoted phrase keeps its spaces; a URL or a drive path is a plain word.
@@ -41,7 +49,38 @@ describe("parseSearchInput", () => {
     ["   ", [], "any"],
   ];
   it.each(cases)("%s", (text, searches, combine) => {
-    expect(parseSearchInput(text)).toEqual({ searches, combine });
+    expect(parseSearchInput(text)).toMatchObject({ searches, combine });
+  });
+
+  it("lets a scan show any of the words that only stand side by side, and says so", () => {
+    const typed = searchSpecOf(parseSearchInput(typedQuery("급여대장 비자금")), DEFAULT_SEARCH_OPTIONS);
+    expect(scanLimitation(typed)).toBeNull();
+    expect(scanNote(typed)).toContain("하나라도");
+    const chosen = searchSpecOf(parseSearchInput("(급여대장) AND (비자금)"), DEFAULT_SEARCH_OPTIONS);
+    expect(scanLimitation(chosen)).toContain("모두 일치");
+    expect(scanNote(chosen)).toBeNull();
+  });
+});
+
+describe("typedQuery", () => {
+  it.each([
+    ["급여대장 비자금", "(급여대장) (비자금)"],
+    ["급여대장, 비자금", "급여대장, 비자금"],
+    ["급여대장", "급여대장"],
+    ['"급여 대장" 비자금', '("급여 대장") (비자금)'],
+    ["+82 10-2345-6789", '"+82 10-2345-6789"'],
+    ["김영희 010 2345 6789", '(김영희) ("010 2345 6789")'],
+    ["50,000,000", '"50,000,000"'],
+    ["송금 50,000,000원", '(송금) ("50,000,000원")'],
+    ["a AND b", "a AND b"],
+    ["AnyDesk -svchost", "AnyDesk -svchost"],
+    ["AnyDesk in:eventlog", "AnyDesk in:eventlog"],
+    ["(a) OR (b)", "(a) OR (b)"],
+    ["1,2", "1,2"],
+  ])("%s", (typed, query) => {
+    expect(typedQuery(typed)).toBe(query);
+    expect(typedQuery(shownQuery(query))).toBe(query);
+    expect(shownQuery(query)).not.toMatch(/^\(.*\) \(/);
   });
 });
 

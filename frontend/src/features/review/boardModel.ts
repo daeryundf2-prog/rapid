@@ -59,6 +59,8 @@ export interface ReportChecklist {
   unnamed: number;
   /** Of them, rows in the report (a report item nobody signed). */
   unnamedIncluded: number;
+  /** WHY: verdict: the report prints 판정 기록 없음 for each of these rows. */
+  unjudgedIncluded: number;
 }
 
 export function reportChecklist(rows: readonly GridRow[]): ReportChecklist {
@@ -66,16 +68,20 @@ export function reportChecklist(rows: readonly GridRow[]): ReportChecklist {
   const relevantLeftOut: GridRow[] = [];
   let unnamed = 0;
   let unnamedIncluded = 0;
+  let unjudgedIncluded = 0;
   for (const row of rows) {
     const inReport = row.fields.includeInReport === true;
-    if (inReport) included.push(row);
-    else if (row.reviewStatus === "relevant") relevantLeftOut.push(row);
+    if (inReport) {
+      included.push(row);
+      if (!row.reviewStatus || row.reviewStatus === "include-in-report") unjudgedIncluded += 1;
+    }
+    if (!inReport && row.reviewStatus === "relevant") relevantLeftOut.push(row);
     if (decidedByText(row) === UNNAMED_REVIEWER_LABEL) {
       unnamed += 1;
       if (inReport) unnamedIncluded += 1;
     }
   }
-  return { included, relevantLeftOut, unnamed, unnamedIncluded };
+  return { included, relevantLeftOut, unnamed, unnamedIncluded, unjudgedIncluded };
 }
 
 export interface HashCheck {

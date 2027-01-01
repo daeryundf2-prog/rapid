@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { type CaseDetail, listCases } from "../../api/cases";
 import { setAuthToken } from "../../api/client";
-import { isRerun, shownRunStatus } from "../../api/runs";
+import { shownRunStatus } from "../../api/runs";
 import { RUNS_QUERY_KEY, type RunWithProgress } from "../../api/runsProgress";
 import { RUN_MODE_LABEL, runDisplayName } from "../../app/collections";
 import { CommandButton } from "../../commands/CommandButton";
@@ -41,7 +41,8 @@ function TokenForm({ onSaved }: { onSaved: () => void }) {
       }}
     >
       <p id={hintId} className="landing-note">
-        서버를 시작한 콘솔에 출력된 API 토큰을 붙여넣으세요. 토큰은 이 브라우저 세션에만 저장됩니다.
+        이 창은 전에 켠 Rapid의 화면입니다. 프로그램을 다시 켜면(Windows는 start-rapidtriage.bat) 쓸 수 있는
+        화면이 새로 열리니 이 창은 닫아도 됩니다. 서버 관리자에게 API 토큰을 받았다면 아래에 붙여넣으세요.
       </p>
       <div className="landing-token-row">
         <input
@@ -123,10 +124,12 @@ function RecentCases() {
   const confirmDelete = useCaseDialogs((s) => s.confirmDelete);
   const cases = useQuery({ queryKey: ["cases"], queryFn: listCases, retry: false });
   const index = cases.data ? caseIndex(cases.data) : null;
-  const recent = [...runs]
+  const [showAll, setShowAll] = useState(false);
+  const all = [...runs]
     .map((run) => ({ run, row: recentCaseRow(run, index) }))
-    .sort((a, b) => b.row.activeAt.localeCompare(a.row.activeAt))
-    .slice(0, LANDING_RECENT_COUNT);
+    .sort((a, b) => b.row.activeAt.localeCompare(a.row.activeAt));
+  const recent = showAll ? all : all.slice(0, LANDING_RECENT_COUNT);
+  const lead = shownRunStatus(recent[0]?.run ?? {});
   return (
     <section className="landing-recent" aria-labelledby="landing-recent-title">
       <h2 id="landing-recent-title" className="landing-section-title">
@@ -136,7 +139,7 @@ function RecentCases() {
         <ProcessingSummary
           runId={recent[0].run.run_id}
           name={recent[0].row.name}
-          later={isRerun(recent[0].run) ? statusLabel(shownRunStatus(recent[0].run)) : undefined}
+          later={lead === "completed" ? undefined : statusLabel(lead)}
         />
       ) : null}
       {recent.length === 0 ? (
@@ -217,6 +220,11 @@ function RecentCases() {
           })}
         </ul>
       )}
+      {all.length > LANDING_RECENT_COUNT ? (
+        <button type="button" className="button" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>
+          {showAll ? "접기" : `더 보기 (${all.length - LANDING_RECENT_COUNT}개)`}
+        </button>
+      ) : null}
     </section>
   );
 }

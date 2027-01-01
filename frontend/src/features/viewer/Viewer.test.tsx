@@ -251,6 +251,35 @@ describe("Viewer: loading, modes, focus", () => {
     expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(tab(expected).id);
   });
 
+  it("the picture beside a doubtful one shows its own doubt and that of their folder, not that of the first", async () => {
+    const items = [
+      { path: "C:/evidence/a.png", name: "a.png", is_anchor: true, content: "partly-reused" },
+      { path: "C:/evidence/b.png", name: "b.png", content: "reused" },
+      { path: "C:/evidence/c.png", name: "c.png", content: "" },
+    ];
+    await show(
+      { preview_type: "image", extension: ".png", image: {} },
+      { caution: "폴더 기록이 깨짐. 일부를 다른 파일이 씀", folderCaution: "폴더 기록이 깨짐." },
+      {
+        "source-image-gallery": () => ({
+          offset: 0,
+          limit: 12,
+          returned: 3,
+          total: 3,
+          has_next: false,
+          items,
+        }),
+        "source-file": () => new Response("x"),
+      },
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "b.png" }));
+    expect(screen.getByTestId("viewer-caution").textContent).toBe(
+      "폴더 기록이 깨짐. 저장 자리를 다른 파일이 씀(원래 내용 아님)",
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "c.png" }));
+    expect(screen.getByTestId("viewer-caution").textContent).toBe("폴더 기록이 깨짐.");
+  });
+
   it("wires every tab to its own tabpanel (labelled by that tab); only the active panel is shown", async () => {
     await show({ preview_type: "text", extension: ".txt", text: "hi" });
     const tabs = screen.getAllByRole("tab");

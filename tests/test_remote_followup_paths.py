@@ -230,13 +230,14 @@ class ImportRunOutputConfinementTests(_Sandbox):
         summary = {"command": "run", "root": str(crafted), "outputs": {name: str(path) for name, path in outputs.items()}}
         (crafted / "rapidtriage-run-summary.json").write_text(json.dumps(summary), encoding="utf-8")
 
+        unread = [f"artifacts_{kind}" for kind in ("browser", "email")] + ["docs", "files", "indicators", "timeline"]
         for number, roots in enumerate((contextlib.nullcontext, self.no_roots)):
             with self.subTest(server_roots=roots is contextlib.nullcontext), roots():
                 run = self.client.post("/api/runs/import", json={"output_dir": str(crafted)}).json()["run_id"]
                 database = run_output / f"planted-outputs{number}.db"
                 ensured = self.client.post(f"/api/runs/{run}/case-db/ensure", json={"database": str(database), "case_id": "planted"})
                 self.assertEqual(ensured.status_code, 200, ensured.text)
-                self.assertEqual(ensured.json()["import_result"]["unread_outputs"], ["artifacts_email"])
+                self.assertEqual(ensured.json()["import_result"]["unread_outputs"], unread)
                 self.assertFalse(self.client.post(f"/api/runs/{run}/case-db/ensure", json={"database": str(database), "case_id": "planted"}).json()["imported"])
                 with contextlib.closing(sqlite3.connect(database)) as connection:
                     self.assertNotIn(SECRET, "\n".join(connection.iterdump()))
@@ -253,7 +254,7 @@ class ImportRunOutputConfinementTests(_Sandbox):
                             self.assertNotIn(SECRET, client.get(path, params=params).text)
         by_command = CaseDatabase(run_output / "by-command.db")
         result = by_command.import_run_output(crafted, case_id="planted", new_case_name="planted")
-        self.assertEqual(result["unread_outputs"], ["artifacts_email"])
+        self.assertEqual(result["unread_outputs"], unread)
         for command, options in (("search", ["-k", "planted"]), ("search-index", []), ("indicators", [])):
             with self.subTest(command=command):
                 written = run_output / f"by-{command}"

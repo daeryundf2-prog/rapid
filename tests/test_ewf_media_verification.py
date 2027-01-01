@@ -7,12 +7,14 @@ import random
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from rapidtriage.core import e01_hash
 from rapidtriage.core.e01 import (
     build_e01_segment_set_profile,
     describe_source_integrity,
 )
+from rapidtriage.core.e01 import segments as e01_segments
 from tests.ewf_writer import CHUNK, ewf_segments
 
 MEDIA = random.Random(1).randbytes(CHUNK * 9 + 512 * 7)
@@ -49,12 +51,24 @@ class MediaHashTests(SegmentSetCase):
                 for path in (self.root / "out").iterdir():
                     path.unlink()
 
+    def test_a_part_of_another_image_makes_the_hashes_differ(self) -> None:
+        other = random.Random(2).randbytes(len(MEDIA))
+        parts, foreign = (ewf_segments(media, chunks_per_segment=3) for media in (MEDIA, other))
+        for mixed, status in (([*parts[:1], foreign[1], *parts[2:]], "mismatched"), (parts, "matched")):
+            with self.subTest(status), tempfile.TemporaryDirectory(dir=self.root) as out:
+                self.payload = e01_hash.run_e01_streaming_hash(source_path=self.write(mixed), output_dir=Path(out))
+                check = self.payload["media"]["stored_hash_check"]
+                self.assertEqual((check["status"], check["algorithms"]), (status, {"md5": status, "sha1": status}))
+                self.assertIn(f"`{status}`", (Path(out) / "e01-streaming-hash.md").read_text(encoding="utf-8"))
+
     def test_a_run_records_the_stored_acquisition_hash(self) -> None:
         source = self.write(ewf_segments(MEDIA, chunks_per_segment=3))
         self.assertEqual(
             describe_source_integrity(source)["stored_acquisition_hashes"],
             {name: hashlib.new(name, MEDIA).hexdigest() for name in ("md5", "sha1")},
         )
+        with mock.patch.object(e01_segments, "pyewf", None):
+            self.assertNotIn("stored_acquisition_hashes", describe_source_integrity(source))
         (self.root / "disk.E04").unlink()
         self.assertNotIn("stored_acquisition_hashes", describe_source_integrity(source))
 

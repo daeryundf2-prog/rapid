@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-PARSER_VERSION = "mobile-export-v5"
+PARSER_VERSION = "mobile-export-v7"
 
 
 FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
@@ -10,9 +10,6 @@ FUNCTIONAL_EXPANSION_BATCH_ID = "commercial-uplift-051-055"
 
 
 MOBILE_EXPORT_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}
-
-
-MAX_ROWS_PER_SOURCE = 50_000
 
 
 MAX_IOS_BACKUP_FILES = 50_000
@@ -242,7 +239,17 @@ MESSAGE_KEYS = {
 }
 
 
-CONTACT_KEYS = {"contact", "contactname", "displayname", "fullname", "name", "phone", "phonenumber", "email"}
+CONTACT_DISPLAY_NAMES = ("displayname", "fullname")
+CONTACT_NAMES = (*CONTACT_DISPLAY_NAMES, "name", "contact", "contactname")
+CONTACT_NAME_PARTS = (("firstname", "givenname"), ("middlename",), ("lastname", "familyname", "surname"))
+CONTACT_NAME_KEYS = {*CONTACT_NAMES, *(key for part in CONTACT_NAME_PARTS for key in part)}
+CONTACT_PHONE_KEYS = ("phone", "phonenumber")
+CONTACT_MOBILE_KEYS = ("mobile", "mobilenumber", "mobilephone", "mobilephonenumber", "cell", "cellphone")
+CONTACT_PHONES = (*CONTACT_PHONE_KEYS, *CONTACT_MOBILE_KEYS, "number")
+CONTACT_EMAILS = ("email", "emailaddress", "mail")
+CONTACT_IDENTIFIERS = (*CONTACT_PHONE_KEYS, "email", *CONTACT_DISPLAY_NAMES)
+CONTACT_FIELDS = (*CONTACT_PHONES, *CONTACT_EMAILS, *CONTACT_DISPLAY_NAMES)
+CONTACT_KEYS = {*CONTACT_FIELDS, *CONTACT_NAME_KEYS}
 
 
 CALL_KEYS = {"calltype", "duration", "durationseconds", "endtime", "answered", "missed"}

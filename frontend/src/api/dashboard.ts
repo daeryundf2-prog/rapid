@@ -13,6 +13,7 @@ export interface EvidencePartition {
   /** Partition the run recovered files from. */
   selected: boolean;
   recommended: boolean;
+  readable?: boolean;
 }
 
 export interface EvidenceSource {
@@ -44,7 +45,12 @@ export interface ExportEntry {
 export interface RunDashboard {
   run_id: string;
   completed: boolean;
-  profile: { mode: string; description: string; keywords: string[] };
+  profile: {
+    mode: string;
+    description: string;
+    keywords: string[];
+    phrase_documents?: Record<string, number>;
+  };
   evidence_source: EvidenceSource;
   exports: ExportEntry[];
 }
@@ -62,6 +68,7 @@ export function normalizeDashboard(
       mode: raw?.profile?.mode ?? "",
       description: raw?.profile?.description ?? "",
       keywords: Array.isArray(raw?.profile?.keywords) ? raw.profile.keywords : [],
+      phrase_documents: raw?.profile?.phrase_documents ?? {},
     },
     evidence_source: {
       path: source.path ?? "",
@@ -87,6 +94,7 @@ export type BriefingSeverity = "경고" | "주의" | "정보" | "정상";
 export interface BriefingRoute {
   collection: string;
   kind?: string;
+  category?: string;
   flags?: string[];
 }
 
@@ -138,7 +146,7 @@ export function saveCaseNotes(
   return api<CaseNotes>(`${run(runId)}/case-notes`, { method: "PUT", body: JSON.stringify(notes) });
 }
 
-/** Match count for one keyword (`/search?keyword=…&limit=N`); `capped` when the limit was hit. */
+/** WHY: evidence: `capped` when the limit was hit or the time ran out, so that more matches may exist. */
 export async function getKeywordHitCount(
   runId: string,
   keyword: string,
@@ -146,7 +154,7 @@ export async function getKeywordHitCount(
   signal?: AbortSignal,
 ): Promise<{ count: number; capped: boolean }> {
   const params = new URLSearchParams({ keyword, limit: String(limit) });
-  const payload = await api<{ summary?: { match_count?: number }; matches?: unknown[] }>(
+  const payload = await api<{ summary?: { match_count?: number }; matches?: unknown[]; truncated?: boolean }>(
     `${run(runId)}/search?${params}`,
     { signal },
   );
@@ -156,5 +164,5 @@ export async function getKeywordHitCount(
       : Array.isArray(payload.matches)
         ? payload.matches.length
         : 0;
-  return { count, capped: count >= limit };
+  return { count, capped: count >= limit || payload.truncated === true };
 }

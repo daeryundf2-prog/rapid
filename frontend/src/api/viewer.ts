@@ -250,6 +250,8 @@ export interface SourcePreview {
   text?: string;
   truncated?: boolean;
   message?: string;
+  /** WHY: evidence: why the text of a document is missing, or not all of it. */
+  content_note?: string;
   /** Some text in this preview is masked or withheld by the server (redact_document_text). */
   redacted?: boolean;
   /** Present only for `archive.zip::entry` previews. */
@@ -339,6 +341,8 @@ export interface ImageGalleryPage {
     path: string;
     name: string;
     is_anchor?: boolean;
+    /** WHY: evidence: the server's word on the content of a deleted file; empty when there is no doubt. */
+    content?: string;
     size?: number;
     similarity_bucket?: string;
   }>;
@@ -561,6 +565,58 @@ export function fetchArchiveEntries(
   );
 }
 
+export interface RecycledFolderFile {
+  name: string;
+  path: string;
+  size: number | null;
+  /** WHY: evidence: what is known of the bytes: "reused", "partly-reused", "unknown", "incomplete-copy". */
+  content: string;
+}
+
+export interface RecycledFolderPage {
+  files: RecycledFolderFile[];
+  total: number;
+  /** WHY: evidence: the folder is gone from the bin; these are only the files of it that were recovered. */
+  recovered: boolean;
+  /** WHY: evidence: links and folders that could not be listed; what is behind them is not in the list. */
+  skipped: number;
+}
+
+export function fetchRecycledFolder(
+  runId: string,
+  index: string,
+  offset: number,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<RecycledFolderPage> {
+  return api<RecycledFolderPage>(
+    `${runBase(runId)}/source-recycled-folder?${query({ path: index, offset, limit })}`,
+    { signal },
+  );
+}
+
+/** WHY: provenance: a file row or a search hit names a `$I` file only; this is the Recycle Bin record read from it. */
+export async function fetchRecycleRecord(
+  runId: string,
+  path: string,
+  signal?: AbortSignal,
+): Promise<{ index: string; details: Record<string, unknown> } | null> {
+  const kind = "windows-filesystem";
+  const page = await api<{ artifacts?: Record<string, { artifacts?: Record<string, unknown>[] }> }>(
+    `${runBase(runId)}/artifacts?${query({ kind, artifact_type: "recycle-bin-entry", path_contains: path, limit: 100 })}`,
+    { signal },
+  );
+  // WHY: format: a search hit writes the path from the evidence root, the record writes it in full.
+  const plain = (value: unknown) =>
+    `/${String(value).replaceAll("\\", "/").replace(/^\/+/, "").normalize("NFC").toLowerCase()}`;
+  const fits = (page.artifacts?.[kind]?.artifacts ?? []).filter((item) =>
+    plain(item.path).endsWith(plain(path)),
+  );
+  // WHY: evidence: two volumes can hold a record of one name; which of them this file is, the short path does not say.
+  const row = fits.find((item) => item.path === path) ?? (fits.length === 1 ? fits[0] : undefined);
+  return row ? { index: String(row.path), details: (row.details ?? {}) as Record<string, unknown> } : null;
+}
+
 /** Server caps `limit` at 500 (SQLITE_TABLE_PAGE_MAX_ROWS). */
 export function fetchSqliteTable(
   runId: string,
@@ -757,4 +813,23 @@ export async function fetchSourceThumbnailBlob(
 ): Promise<Blob> {
   const response = await apiResponse(sourceThumbnailUrl(runId, path, size), { signal });
   return response.blob();
+}
+
+/** WHY: provenance: a picture inside another evidence file: its place there and the hash it had when it was recorded. */
+export interface EmbeddedPictureRef {
+  path: string;
+  offset: number;
+  length: number;
+  sha256: string;
+}
+
+/** WHY: evidence: the server gives a JPEG of at most `size` px; the bytes themselves leave the evidence only by an export. */
+export async function fetchEmbeddedPicture(
+  runId: string,
+  picture: EmbeddedPictureRef,
+  size: number,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const url = `${runBase(runId)}/source-embedded-picture?${query({ ...picture, size })}`;
+  return (await apiResponse(url, { signal })).blob();
 }

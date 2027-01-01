@@ -22,6 +22,7 @@ from .. import app_log
 from ..audit import write_text_atomic
 from ..failures import explain_failure
 from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
+from ..local_paths import one_spelling
 from ..private_files import restrict_to_owner
 from ..run.plan import (
     MESSAGE_REPORT_STARTED,
@@ -78,6 +79,7 @@ from .statuses import (
     RETRY_NOT_ALLOWED_MESSAGE,
     RETRYABLE_RUN_STATUSES,
     SHUTDOWN_INTERRUPTED_MESSAGE,
+    SUPERSEDED_MESSAGE,
     TARGETS_REQUIRED_MESSAGE,
 )
 from .steps import append_job_transition, now_iso, update_step
@@ -126,6 +128,7 @@ def _imported_run_request(summary: Mapping[str, object]) -> RunRequest:
         media_hash_profile=str(safety_options.get("media_hash_profile", "full")),
         skip_groups=string_tuple(safety_options.get("skip_groups", [])),
         skip_tasks=string_tuple(safety_options.get("skip_tasks", [])),
+        keywords=string_tuple(safety_options["keywords"]) if safety_options.get("keywords") is not None else None,
         max_extract_size_bytes=int(safety_options.get("max_extract_size_bytes") or 0),
         max_file_count=int(safety_options.get("max_file_count") or 0),
         memory_cap_bytes=int(safety_options.get("memory_cap_bytes") or 0),
@@ -155,6 +158,8 @@ class RunJobStore:
         # name -> hook(store, job) called after a run is written ``completed`` (best effort).
         self._completion_hooks: dict[str, Callable[[RunJobStore, RunJob], None]] = {}
         self._state_notices: list[str] = []
+        self.case_intake: Callable[[], object] | None = None
+        """Opens the case list of the server that holds this store; ``None`` for a store without one."""
         self._state_read_only = False
         self._load_state()
 
@@ -243,7 +248,7 @@ class RunJobStore:
         if output_dir is None:
             return None
         with self._lock:
-            return self._busy_output_dir_job_locked(Path(output_dir).expanduser().resolve())
+            return self._busy_output_dir_job_locked(one_spelling(Path(output_dir).expanduser()))
 
     def _busy_output_dir_job_locked(self, target: Path, *, exclude: str | None = None) -> str | None:
         for other in self._jobs.values():
@@ -769,6 +774,9 @@ class RunJobStore:
                 busy = self._busy_output_dir_job_locked(output_dir) if output_dir is not None else None
                 if busy:
                     raise RunOutputDirBusy(busy)
+                if previous.superseded_by in self._jobs:
+                    # WHY: verdict: the folder holds the results and verdicts of the newer run; resuming the old one would write over them.
+                    raise ValueError(SUPERSEDED_MESSAGE.format(str(previous.superseded_by)[:8]))
             else:
                 request = replace(request, resume=False, output_dir=fresh_retry_output_dir(previous))
             next_attempt = int(previous.retry_attempt or 0) + 1

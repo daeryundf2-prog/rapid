@@ -34,6 +34,8 @@ from .categories import (
     classify_file_categories,
 )
 from .output_dirs import _relative_has_tool_output_dir, is_tool_output_dir
+from .packed_paths import PackedPaths
+from .packed_stat import PackedStat, packed_stat
 from .scan_filters import normalize_text_filters, normalized_path_mismatch
 from .signatures import _signature_skip_reason
 
@@ -126,7 +128,7 @@ def iter_evidence_files(root: Path) -> Iterable[Path]:
         yield from paths
 
 
-def sorted_evidence_files(root: Path) -> list[Path]:
+def sorted_evidence_files(root: Path) -> Sequence[Path]:
     """``iter_evidence_files`` in the case-insensitive path order collectors scan in.
 
     Inside a run (the evidence path cache is on) the list is built once per root: a dozen
@@ -135,21 +137,42 @@ def sorted_evidence_files(root: Path) -> list[Path]:
     scope = current_scope()
     if scope is None:
         return sorted(iter_evidence_files(root), key=lambda item: str(item).lower())
-    root_key = str(root) if scope.index is not None else _evidence_cache_key(root)
+    return _sorted_once("files", root, scope, iter_evidence_files(root), _SnapshotPath if scope.index is not None else type(Path()))
+
+
+def sorted_evidence_paths(root: Path) -> Sequence[Path]:
+    """``iter_evidence_paths(root, "*")``, the folders too, in the same order as :func:`sorted_evidence_files` and also listed once."""
+    scope = current_scope()
+    listed = None if scope is None else _cached_evidence_paths(root, "*")
+    if scope is None or listed is None:
+        return sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower())
+    return _sorted_once("paths", root, scope, listed, _SnapshotPath)
+
+
+KEPT_AS_PATHS = 250_000
+"""WHY: evidence: some forty walks of the collectors ask for these lists. For as many files the paths take 0.2 GB and are gone through in a
+tenth of the time that packed ones need; a PC with millions of files has the time but not the memory."""
+
+
+def _sorted_once(listing: str, root: Path, scope: CollectionScope, paths: Iterable[Path], made: type[Path]) -> Sequence[Path]:
+    key = listing, str(root) if scope.index is not None else _evidence_cache_key(root)
     with scope.lock:
-        cached = scope.sorted_files.get(root_key)
-    if cached is None:
-        with _walk_lock(scope, "sorted", root_key):
+        kept = scope.sorted_files.get(key)
+    if kept is None:
+        with _walk_lock(scope, f"sorted {listing}", key[1]):
             with scope.lock:
-                cached = scope.sorted_files.get(root_key)
-            if cached is None:
-                cached = sorted(iter_evidence_files(root), key=lambda item: str(item).lower())
+                kept = scope.sorted_files.get(key)
+            if kept is None:
+                texts = list(map(str, paths))
+                texts.sort(key=str.lower)
+                kept = tuple(map(made, texts)) if len(texts) <= KEPT_AS_PATHS else PackedPaths(texts, made)
                 with scope.lock:
                     if scope.active:
-                        scope.sorted_files[root_key] = cached
-    elif scope.index is not None and not lazy_requested():
-        return [path for path in cached if collection_index.present(path)]
-    return list(cached)
+                        scope.sorted_files[key] = kept
+    # WHY: evidence: a folder can lose files while a run reads it; an image on demand cannot, and asking for each of its files takes long.
+    if scope.index is None or lazy_requested():
+        return kept
+    return kept.kept(collection_index.present) if isinstance(kept, PackedPaths) else tuple(filter(collection_index.present, kept))
 
 
 def _walk_evidence_paths(
@@ -261,16 +284,29 @@ def _list_tree(root: Path, guard: RootLinkGuard) -> Iterator[tuple[str, str]]:
         pending.extend(reversed(below))
 
 
-def _seed_stat_memo_locked(scope: CollectionScope, lstats: Mapping[str, os.stat_result]) -> None:
-    """Seed the run's stat memo with the adopted walk's ``lstat`` results (a non-link stats the
-    same followed). Paths the memo already answers keep their answer, so ``stat``/``lstat`` of one
-    path never mix two walks. Call with ``scope.lock`` held."""
+def _seed_stat_memo_locked(scope: CollectionScope, lstats: Mapping[str, object]) -> None:
+    """Seed the run's stat memo with the adopted walk's ``lstat`` results. Paths the memo already
+    answers keep their answer, so ``stat``/``lstat`` of one path never mix two walks. Call with ``scope.lock`` held."""
     for path, info in lstats.items():
         if (path, False) in scope.stats or (path, True) in scope.stats:
             continue
         scope.stats[(path, False)] = info
-        if not info_is_link(info):
-            scope.stats[(path, True)] = info
+
+
+class _WalkedEntries:
+    """The paths of a finished walk with the part below ``root``. The text alone is kept: a ``Path`` with its parts takes
+    four times as much, for each file of the evidence until the last collector ended."""
+
+    __slots__ = ("prefix_length", "texts")
+
+    def __init__(self, root: Path, texts: list[str]) -> None:
+        self.texts = texts
+        # WHY: format: pathlib writes the paths below "." without the dot.
+        self.prefix_length = 0 if str(root) == "." else len(str(root).rstrip(os.sep)) + 1
+
+    def __iter__(self) -> Iterator[tuple[str, str]]:
+        for text in self.texts:
+            yield text, text[self.prefix_length :]
 
 
 class _IndexedSnapshotEntries:
@@ -284,13 +320,13 @@ class _IndexedSnapshotEntries:
 
     def __iter__(self):
         for entry in self.index.glob_entries():
-            yield _SnapshotPath(entry.path), entry.path[self.prefix_length:]
+            yield entry.path, entry.path[self.prefix_length:]
 
 
 class _EvidencePathSnapshot:
     __slots__ = ("entries", "root_text")
 
-    def __init__(self, root_text: str, entries: Iterable[tuple[Path, str]]) -> None:
+    def __init__(self, root_text: str, entries: Iterable[tuple[str, str]]) -> None:
         self.root_text = root_text
         # (path as yielded by the walk, path relative to the snapshot root)
         self.entries = entries
@@ -390,6 +426,19 @@ def enable_evidence_path_cache(
         raise
 
 
+def release_evidence_listings() -> None:
+    """Let go of the walk of a run without an index; whoever asks for the evidence again walks it again.
+
+    The collectors are the last to ask. The lists and attributes of every file would stay for the stages after them,
+    whose rows need the memory."""
+    scope = current_scope()
+    if scope is None or scope.index is not None:
+        return
+    with scope.lock:
+        for kept in (scope.snapshots, scope.sorted_files, scope.stats, scope.resolves):
+            kept.clear()  # type: ignore[attr-defined]
+
+
 def disable_evidence_path_cache(root: Path | None = None) -> None:
     """Release a run's caches, including any references its workers inherited."""
     stack = scopes.get()
@@ -415,6 +464,12 @@ class _StatError(NamedTuple):
     strerror: str | None
     filename: object
     winerror: int | None
+
+
+def _unlinked(kept: object) -> object:
+    """An ``lstat`` answer of the memo when it is one of a file that is no link."""
+    info = kept.unpacked() if isinstance(kept, PackedStat) else kept
+    return info if isinstance(info, os.stat_result) and not info_is_link(info) else None
 
 
 class _SnapshotPath(type(Path())):  # type: ignore[misc]
@@ -455,6 +510,7 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
                     actual, expected, mode, buffering, encoding, errors, newline,
                     source_path=self, on_changed=collection_index.note_changed,
                 )
+        collection_index.refuse_special_file(self)
         return super().open(mode, buffering, encoding, errors, newline)
 
     def stat(self, *, follow_symlinks: bool = True):  # type: ignore[override]
@@ -479,9 +535,12 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
                     return entry.info
         key = (path, follow_symlinks)
         cached = scope.stats.get(key)
+        if cached is None and follow_symlinks:
+            # WHY: evidence: a file that is no link has the same attributes either way, so they are kept once.
+            cached = _unlinked(scope.stats.get((path, False)))
         if cached is None:
             try:
-                cached = super().stat(follow_symlinks=follow_symlinks)
+                cached = packed_stat(super().stat(follow_symlinks=follow_symlinks))
             except OSError as exc:
                 # Keep only the error fields: caching the exception itself
                 # would pin its traceback (and every caller frame's locals,
@@ -495,7 +554,7 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
             if cached.winerror is not None:
                 error.winerror = cached.winerror
             raise error
-        return cached
+        return cached.unpacked() if isinstance(cached, PackedStat) else cached
 
     def _memo_mode(self) -> int | None:
         try:
@@ -554,6 +613,7 @@ def guarded_evidence_root(root: Path) -> Path:
         def open(self, *args: object, **kwargs: object):  # type: ignore[override]
             if not self._inside():
                 raise FileNotFoundError(errno.ENOENT, "link leaves the evidence root", str(self))
+            collection_index.refuse_special_file(self)
             return super().open(*args, **kwargs)
 
         def exists(self, *args: object, **kwargs: object) -> bool:  # type: ignore[override]
@@ -622,11 +682,20 @@ def _walk_snapshot(root: Path, root_key: str, scope: CollectionScope) -> tuple[_
     The walk's ``lstat`` results join the memo only with its snapshot: a walk of a parent
     folder published meanwhile must not end up with this walk's attributes.
     """
-    lstats: dict[str, os.stat_result] = {}
-    entries = [
-        (_SnapshotPath(path), str(relative))
-        for path, relative in _walk_evidence_paths(root, "*", on_lstat=lstats.__setitem__)
-    ]
+    lstats: dict[str, object] = {}
+    texts: list[str] = []
+    last = ""
+
+    def keep(text: str, info: os.stat_result) -> None:
+        nonlocal last
+        lstats[text] = packed_stat(info)
+        last = text
+
+    for path, _relative in _walk_evidence_paths(root, "*", on_lstat=keep):
+        text = str(path)
+        # WHY: evidence: the text that is the key of the attributes, not a second copy of it for each file.
+        texts.append(last if last == text else text)
+    entries = _WalkedEntries(root, texts)
     with scope.lock:
         if not scope.active:
             return None
@@ -668,16 +737,21 @@ def _cached_evidence_paths(root: Path, pattern: str) -> Iterable[Path] | None:
             return None
     snapshot, sub_relative = located
     matcher = None if pattern == "*" else _evidence_name_matcher(pattern)
+    by_name = matcher if matcher is None or glob.has_magic(pattern) or not _literal_pattern_uses_pattern_casing() else None
+    # WHY: evidence: the name is compared before a Path is made, because most patterns fit few of the files.
+    entries = (
+        entry for entry in snapshot.entries if by_name is None or by_name(entry[0].rpartition(os.sep)[2])
+    )
     if not sub_relative:
         if str(root) == snapshot.root_text:
-            candidates: Iterable[Path] = (path for path, _relative in snapshot.entries)
+            candidates: Iterable[Path] = (_SnapshotPath(text) for text, _relative in entries)
         else:
-            candidates = (_SnapshotPath(root, relative) for _path, relative in snapshot.entries)
+            candidates = (_SnapshotPath(root, relative) for _text, relative in entries)
     else:
         prefix = (os.path.normcase(sub_relative) if scope.legacy else sub_relative) + os.sep
         candidates = (
             _SnapshotPath(root, relative[len(prefix):])
-            for _path, relative in snapshot.entries
+            for _text, relative in entries
             if (os.path.normcase(relative) if scope.legacy else relative).startswith(prefix)
         )
     if matcher is None:
@@ -690,7 +764,7 @@ def _cached_evidence_paths(root: Path, pattern: str) -> Iterable[Path] | None:
         # matching, so a case-insensitive filesystem (macOS, Windows) gives
         # the same hits as the uncached walk.
         return _literal_matches_like_pathlib(root, candidates, pattern)
-    return (path for path in candidates if matcher(path.name))
+    return candidates
 
 
 def _literal_matches_like_pathlib(root: Path, candidates: Iterable[Path], pattern: str) -> list[Path]:

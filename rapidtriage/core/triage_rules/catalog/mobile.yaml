@@ -37,8 +37,11 @@ families:
     semantic: person
     label: 상대
     aliases:
-    - phone_number
     - counterpart
+  - key: phone_number
+    label: 전화번호
+  - key: email
+    label: 메일 주소
   - key: call_type
     label: 방향
     aliases:
@@ -47,6 +50,7 @@ families:
     label: 통화 시간·본문
     aliases:
     - message_text_preview
+    - duration_raw
   - key: app_name
     label: 앱
     aliases:
@@ -63,7 +67,16 @@ families:
     format: path
   - key: deleted_state
     label: 삭제 여부
+    value_labels:
+      deleted: 삭제됨
+      live: 정상
   aux_columns:
+  - key: caller
+    label: 발신번호
+  - key: callee
+    label: 수신번호
+  - key: participants
+    label: 통화한 사람
   - key: installed_at
     label: 설치
     format: time

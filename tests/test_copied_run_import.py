@@ -13,7 +13,9 @@ from openpyxl import load_workbook
 
 from rapidtriage.api.app import create_app
 from rapidtriage.api.app.runops import build_run_artifact_export
+from rapidtriage.api.app.search_index_service import SEARCH_HISTORY
 from rapidtriage.core.jobs import RunJobStore
+from rapidtriage.core.search_index.build import build_search_index
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 TOKEN = "copied-run-import-test-token-0123"
@@ -95,6 +97,31 @@ class CopiedRunImportTests(unittest.TestCase):
         self.store.state_path.write_text(json.dumps(state), encoding="utf-8")
         shutil.rmtree(self.original)
         self.assertEqual(len(self.paths(self.client(RunJobStore(state_path=self.store.state_path)), run_id)), 3)
+
+    def test_every_search_names_the_outputs_outside_the_folder(self) -> None:
+        other = write_run(self.base / "other" / "run", "other-case", evidence=self.evidence)
+        summary_path = self.original / "rapidtriage-run-summary.json"
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        summary["outputs"].update(files=str(other / "files.json"), report=str(other / "report.html"))
+        summary_path.write_text(json.dumps(summary), encoding="utf-8")
+        client = self.client(self.store)
+        self.addCleanup(SEARCH_HISTORY.flush)
+        run_id = client.post("/api/runs/import", json={"output_dir": str(self.original)}).json()["run_id"]
+
+        def said() -> list[str]:
+            found = client.get(f"/api/runs/{run_id}/search", params={"keyword": "a.txt"})
+            self.assertEqual((found.status_code, found.json()["matches"]), (200, []), found.text)
+            return [text for text in found.json()["warnings"] if "읽지 못한 결과 파일" in text]
+
+        self.assertEqual([text.rpartition(": ")[2] for text in said()], ["files"])
+        self.assertEqual(client.post(f"/api/runs/{run_id}/case-db/ensure", json={"case_id": "c"}).json()["import_result"]["unread_outputs"], ["files"])
+        self.assertEqual([text.rpartition(": ")[2] for text in said()], ["files"])
+        build_search_index(self.original, self.store.get(run_id).summary, run_id=run_id)
+        index = f"/api/runs/{run_id}/search"
+        found = client.post(f"{index}/query", json={"q": "a.txt"}).json()
+        counted = client.post(f"{index}/count", json={"terms": [{"label": "1", "q": "a.txt"}]}).json()
+        for warnings in (found["query"]["parsed"]["warnings"], counted["warnings"]):
+            self.assertEqual([": files." in text for text in warnings if "결과 폴더 밖" in text], [True], warnings)
 
     def test_the_artifact_export_leaves_files_of_another_run_out_and_names_them(self) -> None:
         other = write_run(self.base / "other" / "run", "other-case", evidence=self.evidence)

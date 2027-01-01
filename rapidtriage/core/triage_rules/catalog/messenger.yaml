@@ -49,6 +49,10 @@ families:
       수신: 수신
       unknown: 불명
       불명: 불명
+      draft: 임시 보관
+      outbox: 발신 대기
+      queued: 발신 대기
+      failed: 발신 실패
   - key: message_text_preview
     label: 본문
     aliases:
@@ -301,6 +305,10 @@ families:
       수신: 수신
       unknown: 불명
       불명: 불명
+      draft: 임시 보관
+      outbox: 발신 대기
+      queued: 발신 대기
+      failed: 발신 실패
   - key: sender
     semantic: person_sender
     label: 보낸 사람

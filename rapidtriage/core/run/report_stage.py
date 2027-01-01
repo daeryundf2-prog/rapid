@@ -145,6 +145,7 @@ def run_report_stage(
         extra_steps=results.extra_steps,
         plan=final_plan,
         case_db_record=results.case_db_record,
+        unread_partitions=options.unread_partitions,
     )
     if changes := collection_index.collection_errors():
         summary_payload["collection_errors"] = changes
@@ -281,6 +282,7 @@ def _safety_settings(
         "known_good_max_hash_bytes": options.known_good_max_hash_bytes,
         "skip_groups": list(options.skip_groups),
         "skip_tasks": list(options.skip_tasks),
+        **({} if options.keywords is None else {"keywords": list(options.keywords)}),
         "memory_residue": final_plan["options"]["memory_residue"],
         "reused_outputs": sorted(state.reused_outputs),
     }
@@ -467,6 +469,7 @@ def _audit_options(
         "reused_outputs": sorted(state.reused_outputs),
         "skip_groups": list(options.skip_groups),
         "skip_tasks": list(options.skip_tasks),
+        **({} if options.keywords is None else {"keywords": list(options.keywords)}),
         "memory_residue": final_plan["options"]["memory_residue"],
         "plan_control": plan_control_requests(final_plan),
         "plan_outcome": (final_plan or {}).get("outcome"),

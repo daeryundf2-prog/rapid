@@ -4,10 +4,141 @@
 
 ### Added
 
+- A document opened in the viewer is drawn above its text: a Word, Hancom, RTF or OpenDocument file as a page with its headings, bold words,
+  alignment and tables, a presentation slide by slide in the order of the show, and a workbook or CSV file sheet by sheet. Hidden sheets and
+  slides can be opened and are marked. The pane says where it ends, what the document hides and what it does not draw. A document opened
+  from a search shows its text with the words first.
+- 케이스 만들기 and the other forms that start a run show the words that a mode looks for in documents, and let the examiner add words and take some out. The
+  words of a run are in its record and its report, which names the added and the removed ones. `rapidtriage run --keyword` does the same. A
+  run whose words were not changed gives the results it gave before.
+- 썸네일 보기 draws documents as their programs show them: the first sheet of a workbook as cells, the first page of a PDF, the
+  first lines of a Word or Hancom document as a page and the first slide of a presentation, in the lists of files and of documents. It names
+  hidden sheets, rows and columns, a picture that the program stored in the file, and a file whose content is of another format than its
+  name. Formulas are not calculated, and nothing that a document links to is loaded.
+- The pictures that Windows keeps in its thumbnail caches are shown as pictures: 사진 has a node for them, and 썸네일 보기 draws the
+  entries of the cache. An entry without a picture, or with one that could not be read, says so and is not counted. A picture is
+  shown only while its bytes are the ones recorded. A cache that is too large to be read whole is named.
+- 접수 has a card of the PC: its name in the registry and in the event logs, its Windows and install date, the registered owner, the
+  time zone, the last shutdown and the users. Each value opens the records that say so, records that differ are shown side by
+  side, and a value without a record says so. The report gives the install date and the users too.
+- A Recycle Bin record opens the deleted file with one press, and lists the files of a deleted folder. When the content is gone or does not
+  belong to the record, it says why instead.
+
+### Changed
+
+- A run of a PC with millions of files needs several gigabytes less memory while it collects artifacts: the list of every path is kept once
+  and packed, where the mail, memory, macOS, KakaoTalk and Windows collectors each made their own.
+- 항목 names what a row is about: the term of a search, the original name of a file in the Recycle Bin, and the number, format and
+  size of a picture in a thumbnail cache. The Recycle Bin's record of a deleted photo opens on its fields, not as a photo.
+- The common reasons of a 특이사항 have Korean names, and their times are in the zone of the screen. The citation below them is unchanged.
+- A path that Windows copied with quotation marks can be pasted as it is.
+- 케이스 만들기 asks before it drops what was typed, and the first screen can list every processing job.
+- The sources of the event log without records take one line that opens. An event without a name of its own reads 일반 이벤트.
+- A search that ran out of time says that few or no results do not mean that there are none, and one press goes on: 색인 만들기
+  without an index, or the same words in the index without the options that only the slow search has. A pattern has no such button.
+- The tree calls the list of all times 타임라인, like the rest of the console.
+
+### Fixed
+
+- 열 보기 works on 사진 again; the button did nothing there.
+- The picture beside a deleted one shows what is not certain about its own content, and about the folder both came from. Moving on dropped
+  every such note.
+- A folder is taken for a connected image only when it is on a connected volume, no longer for a folder in its path named
+  `media`, `mnt`, `mounts` or `volumes`, or for the letters `ewf`. The times of a copy in such a folder were shown as those of the evidence.
+- The file times of a connected FAT drive are given as stored, with an unknown zone, like those of an image of it. They were shown as UTC.
+  As with an image, a search by date leaves these files out and says how many; a resumed run of such a drive asks to look at changed rows again.
+- A search of the index stops when its page is closed or its request is cancelled. It read on to its end for no one.
+- Clicking through rows right after a large case was opened no longer holds up the console. The counts asked for a row
+  stop when another row is clicked, and searches at the same moment read the terms of the index once. The first search
+  of a case no longer spends its time limit on reading those terms.
+- The digests and the facts of a photo, video or sound are always those of the same file. A file that is replaced while
+  it is read is read again, and one that keeps changing is reported.
+- A disc burned in several sessions with UDF (`mkisofs -udf`) gives the files of its last session, and those of the others that it no longer has
+  as deleted. Only the first session was read, without a word. When a later session cannot be read or told to follow, the run is partly done and says so.
+- An image of an ext2, ext3 or ext4 volume that lacks its end is told, by the size in its superblock. The run was called complete.
+- A Windows firewall log, a connection record of TeamViewer or AnyDesk, the `host.db` of Dropbox and the search words and settings of eMule are named
+  in 처리 문제 when their start was overwritten, and so is a known text file of up to 511 bytes that holds zeros only.
+- An NTFS image whose `$MFT` states a size larger than what is stored of it is read up to the last stored record, and 처리 문제 says so.
+  The extraction went on over the stated size, or left files out as if the output drive were full.
+- A change of the evidence during a run is also told for more than 32 GB on a drive without change times, such as exFAT, and for more than
+  200,000 files, by the names, sizes and modification times of the first 200,000. Such runs said nothing.
+- A search of an imported run names the results that lie outside its folder and were not read. It said nothing and found 0.
+- The document list of an image gives the modification time that its file list gives, not that of the extracted copy. A resumed run makes
+  the list again and keeps the decisions on it.
+
+## 0.2.2
+
+### Added
+
+- The search reads the whole text of a document, headers, footers, notes and comments of Office files, and the text
+  of registry values. It finds dates and amounts of a workbook as they are shown, and one telephone number in every
+  usual way of writing it. A document is read by its content when its extension says something else.
+- 처리 문제 and the report name the 7z, RAR, EGG, ALZ, CAB and ZIPX files whose documents were not read.
+- Words with spaces between them must all be in a result; words with commas between them are alternatives.
+- Phone exports: a message says which way it went and who the other side is, from Android's own `type`, the folder or the
+  direction column, and unknown when none says so or two of them disagree. CSV files with Korean headings or in CP949, the `Parties` and `Entries`
+  columns of vendor reports, and tables named like `통화기록.csv` or `SMS.csv` without the file of a tool are read. No row is left out for the length of
+  an export, and rows of an unknown kind are told.
+- 처리 문제 and 분석 못 한 데이터 name the message, call and contact databases of phones and Macs that are not read; a run with
+  one of them is `일부 완료`. A report item of a call or contact carries the phone number and the mail address.
+- `실행` no longer counts ShimCache and Amcache rows, which show that a file was there; the report calls a ShimCache row a
+  trace of presence and its time the time the file was modified. The visits of a Mac's browsers are one row each and are
+  no longer counted as downloads. The clock time of the examined PC in 사용자 행위 is no longer converted as UTC.
+- Sorting a list by a column uses the value that the column shows, also when a row keeps it under another name, and says
+  when no row has one. The number over a list says `이상` while rows are left to read.
+- The lines of the briefing and the nodes of 특이사항 open the rows they count, also flagged files outside the analysis
+  candidates. A question of the case tree opens its list once its number is known.
+- A file of the Recycle Bin carries its old name, place and deletion time in the report. A note that was typed and not
+  saved waits on its row when another row is opened.
+- The document list opens with the documents of people and folds those in the folders of Windows and programs under one
+  line with their number. The search, the exports and the report hold both.
+- 증거 소스 has a button that processes another partition of the image as its own job.
+
+### Changed
+
+- A run over many files needs less memory: with 100,000 files, one process and the native engines the peak was 0.76 GB instead of 1.07 GB.
+
+### Fixed
+
+- The status of the search index no longer says for a moment that an index which was just built again is outdated.
+- A case that is made and processed at once always records its result folder in the usual form, so that 처리 문제, the
+  verdicts and the search index can be read. A case of an earlier version with the other form opens; build its search
+  index again when the search asks for it. The search says how many documents were indexed without their text.
+- An image with a part that cannot be read gives the files of the rest, and the run ends as `일부 완료` with the number
+  of places and files. It ends with the reason when nothing of the image can be read any more, or not the places that
+  describe its disk and file system.
+- `전체 처리` lists the files and documents of the whole evidence, not only those below `Users`. A case processed before needs a new run.
+- A run whose evidence disappears while it is read (a drive that was pulled) fails with that reason. A run with documents that could not
+  be opened, or with evidence that holds no file, is `일부 완료`. 분석 못 한 데이터 counts unread files, unopened folders and damaged parts.
+- 이어서 실행 of a job that went on as a later job is refused; it wrote over the later results and verdicts.
+- The case report names each time by the event it is of (다운로드 완료, 대상 접근, the n-th last run of Prefetch), says that a deleted file has
+  no content when none was recovered, and no longer calls an item without a verdict reviewed or prints how often an indicator is in the outputs.
+  It claims Korean time only for times whose zone is known, reads the date of a mail header, and has one number for one content.
+- A result opened on another computer, the submission manifest and the exported lists carry the case and evidence numbers.
+- `rapidtriage verify` calls a report or workbook on its own unverifiable instead of failed.
+- An empty file or another file named `.E01` is refused as no image. The console says when it lost the connection to the program.
+- The report page shows the processing state and the items without a verdict before the export.
+- A run that fails for a missing or cut part of an image, an encrypted partition (BitLocker, LUKS) or a file system that Rapid
+  does not read says which of them it is, in the console too. An image of a BitLocker volume is no longer called cut, and the
+  report no longer calls an encrypted partition NTFS.
+- The first page no longer calls the files of one partition those of the whole image.
+- The summary on the first page says 일부 완료 for a run that left steps undone. The 처리 문제 of an open page are read again when a
+  later run in the folder starts or stops. The separate viewer window keeps what it knows of its run when another one is imported.
+
+## 0.2.1 and earlier
+
+### Added
+
+- `LICENSE` states that Rapid is not open source and that its copyright belongs to yohak2; the wheel and
+  the Windows bundle carry it.
 - The third-party notice also lists the Rust crates and C++ libraries compiled into Python packages, the PDF character maps
   and SQLite, and says where the source of an LGPL library is. A package whose inner code has an unknown
   or disallowed licence stops the release. `docs/rapidtriage-third-party-licenses-ko.md` lists what others made.
 - The Windows bundle leaves out the parts of pyarrow for cloud storage and remote transfer, which Rapid does not use (28 MB).
+- An image of which only one of several partitions was processed no longer reads as complete. When a partition of
+  2 GB or more with a known file system or encryption was left out, the run is `일부 완료`, and 처리 문제, the limits
+  of the report and 분석 못 한 데이터 name its number, size, file system and start sector. EFI, reserved and recovery
+  partitions do not count, and a run whose start sector was given stays complete with the others in its limits.
 - The console has a dialog for hash lists (`해시 목록`): upload a text, CSV or NSRL list, see how much of
   it was read, search the open run for its files or hide them from the search results.
 - The comparison of cases (교차 케이스, `cross-case-correlate`) also lists the same phone number, mail
@@ -24,14 +155,16 @@
 - `--resume` keeps the results of an E01 or raw image with more than 5,000 files, and a case DB left by a
   power failure is repaired instead of blocking every later run in that folder. Large disks start fewer
   collector processes.
+- `e01-hash` says whether the hash stored in an E01 is that of its content, and why when it could not compare.
+  A part of another image among the segments shows there.
 - An E01 whose disk could not be hashed at intake is reported as not hashed. A damaged start of an
   exported event log is told, and documents of the user come before installed ones in the first look.
 - `scripts/public-image-eval.py` compares a Rapid run of a public disk image with Sleuth Kit
   and independent parsers in one command, and `scripts/public-nist-leakage-answers.py` checks
-  a run of the NIST Data Leakage image against NIST's published answers: 196 of 274 items
-  found, 78 missing, 0 wrong, measured before the mailbox, `Windows.edb` mail, Google Drive log
-  and ShimCache readers of this release. The mismatches and gaps are listed in
-  `docs/public-image-validation.md`, round three.
+  a run of the NIST Data Leakage image against NIST's published answers, with times, senders,
+  recipients and paths: 441 of 504 items found, 36 missing, 27 wrong. In 26 of the 63 the published
+  text has a slip or differs from the evidence. 379 published values are not compared. An earlier
+  count, 274 of 274, left most times and names out. `docs/public-image-validation.md` lists all of it.
 - Outlook PST and OST files are read without any external tool: ANSI and Unicode PST, and the OST
   of Outlook 2013 and later. Messages, attachments, embedded mails, calendar items (with changed
   occurrences), contacts and distribution lists appear as rows, every item and its attached
@@ -121,6 +254,15 @@
   records the disc still holds, with name, times and content as they were. From the NIST Data Leakage
   CD-R all 17 deleted documents are recovered, equal by SHA-1. Discs with a sparing table (some CD-RW,
   DVD-RW and DVD-RAM) are refused with the reason.
+- A word in the name of a case or output folder no longer makes evidence of unrelated files. In a case called "AnyDesk" every file was
+  listed as a remote control trace; the same held for local AI programs, web server logs and a few Windows collectors. A note says how many files were not taken for such
+  traces and which folder to choose when it is part of the evidence.
+- An ISO file stored on an ISO 9660 disc could make an earlier session, or a folder, look like the newest state of the disc:
+  deleted files were listed as existing and newer ones as deleted, or files as renamed that never were.
+- An image that lacks the end of its disc is told. Its files are read as before, but deleted files can then
+  look like existing ones, and later files are absent. The run is `일부 완료` and names what is not certain:
+  records behind the last file table of a CD-R, a last ISO 9660 session whose folders are not in the image,
+  or an image shorter than the disc states.
 - The run report names the partitions of an image that were not extracted. An image with NTFS and
   FAT partitions still extracts the NTFS one unless a start sector is given.
 - 메일 is an entry of its own in the console tree and a tile on the intake page. It counts every
@@ -1072,6 +1214,20 @@
 
 ### Fixed
 
+- The report screen shows a verdict that was still being saved when the screen was opened, and a report asked for at that moment waits
+  for the verdict instead of leaving it out. A verdict that cannot be stored stops the export with a message.
+- A note of an indicator or file comparison that was left out of the report no longer appears in the report or the
+  reviewer bundle. A report or bundle made before still holds it: make it again. An indicator marked for the report is
+  in it with a file it was found in; before, it stopped the report.
+- The report says when a file of a reviewed item changed after processing or review, with the sizes and hashes that
+  differ. Files that cannot be compared are counted once.
+- A search with a date finds every row of a merged event, and says when rows may be missing. An index made before
+  must be rebuilt; the search says so.
+- The content type filter of the timeline keeps file and document events.
+- Phone contacts with a column such as `Mobile` or with a first and a last name are read. A run made before needs
+  `--resume` and a new index.
+- A timeline event of Amcache cites the row that has its time. A run made before needs `--resume`.
+- `case-search`, `case-db-report`, `case-export-uco` and `cross-case-correlate` refuse the case database as their output.
 - A verdict goes only to the row that the list on screen highlights and the viewer shows. A screen without a list
   (통합 보기, 레지스트리 탐색기, 사용자 행위, 설치 프로그램, 히스토그램) judges nothing and says so; the map and the chat
   judge the photo or message opened there and mark it. After 뒤로, 앞으로 and Alt+← the list goes to the row that the
@@ -1149,6 +1305,8 @@
   were compared, so two rows that changed places could go unnoticed and the verdict could be stored on the other one.
 - `rapidtriage run` stops with a message when it is given a ZIP, TAR, 7z or another file that it cannot open as evidence. It
   used to end with 0 files.
+- A run that ended as 일부 완료 and during which the clock of the PC was set back is no longer said to have been processed again
+  in its folder; the reason that is given is the real one.
 - When a run stops in the output folder of a finished one, the automatic report no longer calls the folder complete, and the
   case report and 처리 문제 say why the run stopped and which steps did not end. The lists of the console show the finished run
   as 다시 처리하다 멈춤 until a run in that folder ends (`plan_outcome` is `rerun-stopped`, or `rerun-running` meanwhile).
@@ -1161,16 +1319,20 @@
   `local-unknown`, and the time of a copied evidence folder is marked as that of the copy.
   The lists, the selection CSV and the Excel export of the console no longer call such a time that of the copy; in results of
   an earlier version they still do (`file_times_recorded` of a run).
-- A split RAW image or E01 with a missing or damaged part is read only up to that part, and the part is named in the report and in
-  처리 문제. The Sleuth Kit fallback, and libewf for E01, put the later parts in the wrong place. Where the sizes of RAW parts
-  leave open whether one was cut, the volumes in the image decide; the run says so when they cannot. A smaller part between equal ones is
-  then not read any more, nor what follows it: a whole image cut like that has to be joined to one file first. Of an image that
-  is short somewhere, and does not show in which part, only the first part is read, also when just the last one was cut.
+- A split RAW image or E01 with a missing part is read only up to that part, and the part is named in the report and in 처리 문제. The
+  Sleuth Kit fallback put the later parts in the wrong place. E01 files are read in the order of the numbers they state themselves.
+- An E01 with a damaged or cut file is read with all its files as before. The run is now partly done and names the file, and says that
+  files behind it can be absent or have wrong content; when the tables hold as much as the image states, there is only a note.
+- RAW parts have no header, so nothing says for sure that one was cut. They are all read as before; when the image is shorter than it
+  states, or records something at another place, the run is partly done and says that files can have wrong content. When only the sizes
+  are uneven and nothing in the image proves them whole, a note says so.
 - `--resume` reads the rows with such times again. A verdict on a row that is not found again is listed for the examiner.
 - `$LogFile` without a `$MFT` is read by the NTFS meta analysis, and the check for unread evidence names it and 20 more file names
   that a collector knows but had not read.
 - Saved logins of Chrome up to version 40 and icons stored by old versions no longer have a time in 1601.
 - The path check of run outputs applies to every way an imported run is read.
+- A note names the CSV and JSON tables that were read as MFT or USN records only because a folder above them has "mft" or "usn" in
+  its name, also one of the examining PC. Rows of an unrelated table there are no file records.
 - The Recycle Bin folder is read on Linux and macOS also when it is spelled `$RECYCLE.BIN`.
 - A compressed Prefetch file left undecoded by the run's 256 MiB limit is no longer called damaged; it is marked
   `run-budget-exhausted`, its state not checked. AnyDesk and TeamViewer run times no longer disappear when the Prefetch

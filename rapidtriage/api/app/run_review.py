@@ -267,6 +267,7 @@ _TAG_FIELDS = {
     "phone-link-message": _MESSAGE,
     "mobile-message": _MESSAGE,
     "mobile-call": "contact_name phone_number call_type duration_seconds deleted_state",
+    "mobile-contact": "contact_name phone_number email organization deleted_state",
     "phone-link-call": "contact_name phone_number call_type duration_seconds deleted_state",
     "browser-history": "user profile url title domain browser visit_count",
     "browser-visit": "user profile url title domain browser visit_count",
@@ -320,7 +321,7 @@ def _tag_report(data: Mapping[str, object], profiles: Mapping) -> dict[str, obje
                       "source_path source_sha256 device_name device_id source_host parser parser_version offset_basis")
     summary["source_hashes"] = scalars(d.get("hashes" if kind == "media-image" else "source_hashes"), "sha256")
     if fields == _MESSAGE and not data.get("profile_ref") and not data.get("details_omitted") and all(
-        d.get(key) in (None, False, 0, "", "active", "not-deleted")
+        d.get(key) in (None, False, 0, "", "active", "live", "not-deleted")
         for key in ("recovery", "recovered", "recovery_method", "deleted", "deleted_state", "is_deleted")
     ):
         summary.update(scalars(d, "message_text_preview"))

@@ -27,10 +27,10 @@ from fastapi import HTTPException
 from ...core.audit import REPLACE_ATTEMPTS, REPLACE_RETRY_SECONDS, write_text_atomic
 from ...core.bundle import recorded_archive_sha256
 from ...core.case_report import case_report_export_paths
+from ...core.e01_native.partitions import READABLE_FILESYSTEMS, RECOGNIZED_KEY
 from ...core.jobs import RunJob, RunJobStore, read_output_json
 from ...core.run.profiles import RUN_PROFILES
-from ...core.triage_rules import load_catalog
-from ...core.triage_rules.catalog import Catalog
+from ...core.textnorm import normalize_search_text
 from .helpers import (
     default_artifact_export_path,
     default_case_report_path,
@@ -200,6 +200,7 @@ def _normalize_partitions(payload: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "selected": bool(row.get("selected_for_recovery"))
                 or (selected_sector is not None and start == selected_sector),
                 "recommended": bool(row.get("recommended_for_recovery")),
+                "readable": row.get("filesystem_guess") in READABLE_FILESYSTEMS and bool(row.get(RECOGNIZED_KEY, True)),
             }
         )
     return partitions
@@ -398,44 +399,27 @@ def build_export_history(store: RunJobStore, run_id: str, job: RunJob) -> list[d
 BRIEFING_MAX_LINES = 20
 GRADE_SEVERITY = {"A": "경고", "B": "주의", "C": "정보"}
 SEVERITY_RANK = {"경고": 0, "주의": 1, "정보": 2, "정상": 3}
+BRIEFING_PLACES = {
+    "artifacts": ("(아티팩트)", {"collection": "artifacts"}),
+    "files:candidates": ("(분석 후보 파일)", {"collection": "files"}),
+    "files:inventory": ("(후보 외 파일)", {"collection": "files", "category": "inventory"}),
+    "analysis": ("(추가 분석 결과)", None),
+}
 NO_ISSUES_TEXT = "분석 완료: 오류 없음"
 NO_FLAG_SET_TEXT = "특이사항을 계산한 결과가 없음"
-
-
-def _family_kind(catalog: Catalog, family_id: str | None) -> str | None:
-    if not family_id:
-        return None
-    for family in catalog.families:
-        if family.get("id") != family_id:
-            continue
-        kinds = family.get("kinds")
-        if isinstance(kinds, (list, tuple)) and kinds:
-            return str(kinds[0])
-    return None
-
-
-def _rule_route(catalog: Catalog, rule_id: str) -> dict[str, Any]:
-    """Where a click on a briefing line should open: the rule's kind (artifacts) or, lacking
-    one, the files listing -- both already accept ``flags=`` (plan viewer-families §3.1)."""
-    spec = catalog.specs.get(rule_id)
-    kind = _family_kind(catalog, spec.family if spec else None)
-    if kind:
-        return {"collection": "artifacts", "kind": kind, "flags": [rule_id]}
-    return {"collection": "files", "flags": [rule_id]}
 
 
 def build_run_briefing(store: RunJobStore, run_id: str, job: RunJob) -> dict[str, Any]:
     """접수 화면 상단 브리핑: 이미 계산된 특이사항 집계·처리 문제를 한국어 한 줄로 센다(새 파싱 없음).
 
     Each line is ``{severity: 경고/주의/정보/정상, text, route}``; ``route`` (``None`` on the
-    "정상" line) opens the rows the line counts: ``{collection, kind?, flags: [rule id]}`` for a
-    특이사항 rule, ``{collection: "process"}`` for a run problem count.
+    "정상" line) opens the rows the line counts: ``{collection, category?, flags: [rule id]}`` for the rows of a
+    특이사항 rule in the artifacts or the file list, ``{collection: "process"}`` for a run problem count.
     """
     if job.summary is None:
         return {"run_id": run_id, "completed": False, "lines": []}
     output_dir = job_output_dir(job)
     lines: list[dict[str, Any]] = []
-    catalog = load_catalog()
     section, _ = tree_flags_section(output_dir)
     if section is not None:
         for rule in section["by_rule"]:
@@ -444,13 +428,11 @@ def build_run_briefing(store: RunJobStore, run_id: str, job: RunJob) -> dict[str
             if count <= 0:
                 continue
             severity = GRADE_SEVERITY.get(str(rule.get("grade")), "정보")
-            lines.append(
-                {
-                    "severity": severity,
-                    "text": f"{rule['label']} {count}건",
-                    "route": _rule_route(catalog, str(rule["id"])),
-                }
-            )
+            rows = rule["rows"]
+            for name, number in rows.items():
+                place, target = BRIEFING_PLACES[name]
+                route = {**target, "flags": [str(rule["id"])]} if target else None
+                lines.append({"severity": severity, "text": f"{rule['label']} {number}건{place if len(rows) > 1 or not target else ''}", "route": route})
     issues = build_run_issues(store, run_id)["issues"]
     # WHY: level distinguishes parser evidence errors (already counted rows) from step warnings.
     error_count = sum(1 for row in issues if row.get("level") == "error")
@@ -480,9 +462,19 @@ def build_run_briefing(store: RunJobStore, run_id: str, job: RunJob) -> dict[str
 # --- aggregate --------------------------------------------------------------
 
 
+def _phrase_documents(job: RunJob, words: list[str]) -> dict[str, int]:
+    """WHY: evidence: the run finds a phrase also where a line ends inside it, which the search that counts hits does not."""
+    totals = (job.summary or {}).get("summary")
+    counts = totals.get("matched_keyword_counts") if isinstance(totals, Mapping) else None
+    if not isinstance(counts, Mapping):
+        return {}
+    return {word: int(counts.get(normalize_search_text(word)) or 0) for word in words if " " in word}
+
+
 def build_run_dashboard(store: RunJobStore, run_id: str, job: RunJob) -> dict[str, Any]:
     mode = str(getattr(job.request, "mode", "") or "")
     profile = RUN_PROFILES.get(mode)
+    words = list(profile.keywords if profile else ()) if job.request.keywords is None else list(job.request.keywords)
     return {
         "command": "run-dashboard",
         "run_id": run_id,
@@ -490,7 +482,8 @@ def build_run_dashboard(store: RunJobStore, run_id: str, job: RunJob) -> dict[st
         "profile": {
             "mode": mode,
             "description": profile.description if profile else "",
-            "keywords": list(profile.keywords) if profile else [],
+            "keywords": words,
+            "phrase_documents": _phrase_documents(job, words),
         },
         "evidence_source": build_evidence_source(store, run_id, job),
         "exports": build_export_history(store, run_id, job),

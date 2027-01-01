@@ -19,12 +19,28 @@ export function MobileMessagePanel({ fields, partial }: { fields: Fields; partia
     fields.timestamp_timezone === "local-unknown" ||
     Boolean(time && /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/.test(time));
   const fallback = partial ? "전체 내보내기 레코드 확인 필요" : "미기록";
-  const explicitRole = fields.message_role_basis === "explicit-export-fields";
+  const explicitRole = [
+    "explicit-export-fields",
+    "export-party-roles",
+    "counterpart-and-direction",
+    "counterpart-only",
+  ].includes(text(fields.message_role_basis) ?? "");
+  const counterpart = text(fields.counterpart);
+  const written = text(fields.direction_written);
   const facts: [string, string | null][] = [
     ["앱", text(fields.service)],
     ["대화방", text(fields.conversation_title) ?? text(fields.conversation_id)],
     [explicitRole ? "발신 필드" : "수집 결과의 발신 값", text(fields.sender) ?? fallback],
     [explicitRole ? "수신 필드" : "수집 결과의 수신 값", text(fields.recipient) ?? fallback],
+    ["상대", counterpart],
+    [
+      "방향",
+      fields.direction !== "unknown"
+        ? text(fields.direction)
+        : written
+          ? `알 수 없음 (방향으로 읽지 못한 값: ${written})`
+          : "알 수 없음 (내보내기에 방향이 적혀 있지 않습니다)",
+    ],
     ["메시지에 기록된 시각", time],
     ["원본 시각 값", rawTime && rawTime !== time ? rawTime : null],
     ["메시지 ID", text(fields.message_id)],

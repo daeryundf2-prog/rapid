@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { type CSSProperties, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { announce } from "../../a11y";
 import { ApiError, downloadFile } from "../../api/client";
-import { DOCS_MATCHED } from "../../api/collections";
+import { docsCategory, docsScope } from "../../api/collections";
 import type { RunExtractResult } from "../../api/extract";
 import { getRunTree } from "../../api/runs";
 import { WaitPanel } from "../../components/WaitPanel";
@@ -743,8 +743,8 @@ export function DataGrid(props: DataGridProps = {}) {
   });
 
   const resultCount = exactResultCount ?? (compactMode ? displayCount : (cq.result.count ?? displayCount));
-  // WHY: past the server's scan cap this is the number of evidence rows loaded; "250건" would read as the whole result.
-  const countIsLoadedRows = !compactMode && cq.result.count === null && cq.truncated;
+  // WHY: until the last page is read this is the number of evidence rows loaded; "250건" would read as the whole result.
+  const countIsLoadedRows = !compactMode && cq.result.count === null && (cq.truncated || cq.canLoadMore);
 
   // 유형(정확히) suggestions: the run's artifact types (`/tree` artifact_type_counts) + loaded rows.
   const typeSuggestions = useMemo(() => {
@@ -769,6 +769,8 @@ export function DataGrid(props: DataGridProps = {}) {
     ? [...columnNotes.map((note) => specById.get(note.id)), ...specs].find((spec) => spec?.emptyHint)
         ?.emptyHint
     : undefined;
+  const docs = docsScope(ref.category);
+  const foldedDocs = Number(cq.pageMeta?.docs_folded ?? 0);
   const statusLines = gridStatusLines(cq, ntfsJoin, exactResultCount);
   const emptyState = gridEmptyState({
     runId,
@@ -780,12 +782,13 @@ export function DataGrid(props: DataGridProps = {}) {
         needle ||
         (ref.id === "search" && route.search) ||
         (ref.id === "review" && ref.status) ||
-        (ref.id === "docs" && ref.category === DOCS_MATCHED),
+        (ref.id === "docs" && docs.view === "matched"),
     ),
     clientTextFilter,
     compactMode,
     emptyText: def.emptyText,
     folderOnly: ref.id === "files" && shell.route.dir !== undefined && !shell.route.rec,
+    partial: cq.truncated && cq.loadedCount === 0,
   });
 
   const serverFiltering =
@@ -926,8 +929,8 @@ export function DataGrid(props: DataGridProps = {}) {
         extra={
           ref.id === "docs" ? (
             <DocsMatchedToggle
-              on={ref.category === DOCS_MATCHED}
-              onChange={(on) => route.navigate({ id: "docs", ...(on ? { category: DOCS_MATCHED } : {}) }, q)}
+              on={docs.view === "matched"}
+              onChange={(on) => route.navigate({ id: "docs", category: docsCategory(on, docs.software) }, q)}
             />
           ) : undefined
         }
@@ -946,6 +949,18 @@ export function DataGrid(props: DataGridProps = {}) {
             : undefined
         }
         statusLines={statusLines}
+        fold={
+          ref.id === "docs" && (docs.software ? docs.view !== "unmatched" : foldedDocs > 0)
+            ? {
+                count: docs.software ? null : foldedDocs,
+                onToggle: () =>
+                  route.navigate(
+                    { id: "docs", category: docsCategory(docs.view === "matched", !docs.software) },
+                    q,
+                  ),
+              }
+            : undefined
+        }
         flagNotices={flagNotices}
         narrowedColumns={widthHidden.map((id) => specById.get(id)?.header ?? id)}
         onShowColumns={() => {

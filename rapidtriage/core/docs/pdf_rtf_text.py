@@ -97,13 +97,16 @@ _RTF_DATA_DESTINATIONS = frozenset({
 
 
 class _RtfGroup(NamedTuple):
-    """What a closing brace restores: where text goes, whether its parts are items, the ``\\uc`` count and the font."""
+    """What a closing brace restores: where text goes, whether its parts are items, the ``\\uc`` count, the font and how it is drawn."""
 
     out: list[str]
     items: bool = False
     skip_count: int = 1
     font: int | None = None
     font_table: bool = False
+    marks: str = ""
+    paragraph: tuple[str, int, bool] = ("", 0, False)
+    """Its alignment, its heading level and whether it stands in a table."""
 
 
 class _RtfReader:

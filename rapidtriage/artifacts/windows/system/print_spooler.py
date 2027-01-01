@@ -9,6 +9,7 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
+from ..._places import EvidencePlaces
 from ..._shared import read_prefix, regex_candidates
 from ..._walk import sorted_evidence_files
 from .constants import PROVIDER_NAME
@@ -39,12 +40,20 @@ PRINT_DOCUMENT_SUFFIXES = {
 PRINT_PRINTER_TERMS = ("printer", "laserjet", "officejet", "canon", "epson", "brother", "xerox", "pdf", "xps", "fax")
 
 
-def collect_print_spooler_artifacts(root: Path) -> Iterable[ArtifactRecord]:
+SPOOL_FOLDERS = ("spool", "printer")
+
+
+def _in_spool_folder(place: str) -> bool:
+    return any(folder in place for folder in SPOOL_FOLDERS)
+
+
+def collect_print_spooler_artifacts(root: Path, notes: list[str] | None = None) -> Iterable[ArtifactRecord]:
+    place = EvidencePlaces(root, SPOOL_FOLDERS, "인쇄 작업으로")
     for path in sorted_evidence_files(root):
         if path.suffix.lower() not in {".spl", ".shd"}:
             continue
-        lower = str(path).lower()
-        if "spool" not in lower and "printer" not in lower:
+        if not _in_spool_folder(place(path)):
+            place.leave_out(path, _in_spool_folder)
             continue
         stat_result = path.stat()
         blob = read_prefix(path, SPOOLER_SCAN_LIMIT)
@@ -90,6 +99,7 @@ def collect_print_spooler_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 ],
             },
         )
+    place.tell(notes)
 
 
 def print_spooler_job_profile(path: Path, strings: Sequence[str], path_candidates: Sequence[str]) -> dict[str, object]:

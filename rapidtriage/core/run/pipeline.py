@@ -26,11 +26,13 @@ from ..files import (
     unregister_tool_output_dir,
 )
 from ..input_root import InputRoot
+from ..local_paths import one_spelling
 from ..merged_results import start_reading_again
 from ..native_engines import collection_index_enabled
 from ..provider_progress import stage_control
 from ..rules import RuleSet
 from ..run_resources import collect_run_resources
+from ..unread_partitions import unread_partitions
 from ..wsl import warn_wsl_drive_paths
 from .constants import IMPLEMENTED_RUN_MODES, SUPPORTED_RUN_MODES
 from .feed_archive import archive_known_good_feeds
@@ -44,9 +46,11 @@ from .later_run import mark_earlier_report
 from .memory import enforce_memory_cap, memory_cap_source, resolve_memory_cap_bytes
 from .output_check import BLOCK, check_run_output
 from .output_claim import OutputFolderBusy, claimed_output_dir
+from .own_keywords import own_keywords
 from .plan import (
     MEMORY_RESIDUE_TASK,
     REASON_FOLDER_INPUT,
+    REASON_UNREAD_PARTITION,
     RunControlWatcher,
     build_run_plan,
     find_task,
@@ -60,10 +64,9 @@ from .profiles import (
     OutputFolderRefused,
     RunModeError,
     RunProfile,
-    resolve_scan_root,
 )
 from .progress import RunProgress, read_run_progress
-from .source import extraction_left_out
+from .source import extraction_left_out, image_is_whole
 from .stage_reuse import known_good_feed_sha256
 from .stage_state import RunOptions, RunPaths, StageState
 from .stages import _run_triage_stages
@@ -99,6 +102,7 @@ def run_triage_mode(
     case_db: bool = True,
     skip_groups: Sequence[str] = (),
     skip_tasks: Sequence[str] = (),
+    keywords: Sequence[str] | None = None,
     memory_residue: bool | None = None,
     actor: str = "cli",
     control_since: str | None = None,
@@ -121,6 +125,8 @@ def run_triage_mode(
     still writes the summary/report/audit, and the run's summary carries
     the final plan (``plan.outcome``). The progress status ends
     ``cancelled`` after ``cancel_all``.
+
+    ``keywords`` are looked for in the documents instead of the words of the mode.
 
     ``control_since`` (ISO time; the web job's submit time) marks which
     control requests in the output directory belong to this run: requests
@@ -152,6 +158,9 @@ def run_triage_mode(
     collector_options = _with_verified_message_catalog(collector_options)
 
     profile = RUN_PROFILES[normalized_mode]
+    keywords = own_keywords(normalized_mode, keywords)
+    if keywords is not None:
+        profile = replace(profile, keywords=keywords)
     media_options = dict((collector_options or {}).get("media-image", {}))
     if media_hash_profile is None:
         media_hash_profile = str(media_options.get("media_hash_profile", profile.media_hash_profile))
@@ -182,7 +191,7 @@ def run_triage_mode(
         profile = replace(
             profile, artifacts_kinds=tuple(kind for kind in profile.artifacts_kinds if kind != MEMORY_RESIDUE_TASK)
         )
-    output_dir = output_dir.expanduser().resolve()
+    output_dir = one_spelling(output_dir.expanduser())
     source_path = Path(root.source_path if isinstance(root, InputRoot) else root).expanduser().resolve()
     warn_wsl_drive_paths(source_path, output_dir, mode=normalized_mode, read_only=read_only, dry_run=dry_run)
     if not carve:
@@ -295,7 +304,10 @@ def run_triage_mode(
             progress.set_run_root(str(input_root.root_path))
             if image_result is None:
                 progress.task_finished("image-extract", status="skipped", reason=REASON_FOLDER_INPUT)
-            elif left_out := extraction_left_out(image_result):
+            left_partitions = unread_partitions(image_result, e01_partition_start_sector, whole=image_is_whole(image_result))
+            # WHY: evidence: an examiner who names the partition knows that the image has others.
+            unasked = REASON_UNREAD_PARTITION if left_partitions["rows"] and not left_partitions["examiner_chose"] else None
+            if image_result is not None and (left_out := extraction_left_out(image_result) or unasked):
                 progress.task_finished("image-extract", status="partial", reason=left_out)
             progress.complete_stage("prepare")
             with _evidence_scope(input_root, profile, output_dir, progress) as live_output:
@@ -329,10 +341,12 @@ def run_triage_mode(
                         case_db=case_db,
                         skip_groups=plan["options"]["skip_groups"],
                         skip_tasks=plan["options"]["skip_tasks"],
+                        keywords=keywords,
                         e01_partition_start_sector=e01_partition_start_sector,
                         source_image=source_image,
                         evidence_state=evidence_before,
                         image_partition=getattr(image_result, "partition_start_sector", None),
+                        unread_partitions=left_partitions,
                     ),
                     state=StageState(progress, record_memory_cap, RunPaths(output_dir)),
                     memory_cap_stage_checks=memory_cap_stage_checks,
@@ -437,7 +451,7 @@ def _evidence_scope(
                     )
                 else:
                     enable_evidence_path_cache(
-                        input_root.root_path, scan_root=resolve_scan_root(input_root.root_path, profile),
+                        input_root.root_path, scan_root=input_root.root_path,
                         # Fingerprint, media and duplicate digests belong to their tasks,
                         # where progress and cooperative cancellation are available.
                         prefetch_hashes=False,

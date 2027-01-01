@@ -43,6 +43,8 @@ _TEXT = re.compile(
     r"\.(?:csv|jsonl?|ini|reg|conf|cfg|service|timer|pub|ppk|vmls|vmx|vbox|dpl|html?|mht|eml|emlx|mbox|ics|vcf|rdp)$"
     r"|/etc/(?:passwd|group|shadow|hostname|os-release|cron\.d/[^/]+|crontab)$|/\.(?:bash|zsh|sh)_history$|/winevt/logs/[^/]*\.xml$|/virtualbox\.xml$|/consolehost_history\.txt$|/prefs\.js$|/meeting_saved_[^/]*\.txt$"
     r"|/\.?ssh/(?:config|known_hosts|authorized_keys|id_[a-z0-9]+|[a-z_0-9]*_key)$|/var/log/(?:.*/)?[^/]*(?:log|messages|syslog|secure)$|/var/lib/dpkg/status$"
+    r"|/logfiles/firewall/[^/]*\.log(?:\.old)?$|/teamviewer/(?:[^/]+/)*(?:connections[^/]*\.txt|teamviewer[^/]*\.log)$|/anydesk/(?:[^/]+/)*[^/]*trace(?:\.txt)?$"
+    r"|/dropbox/(?:instance\d+/)?host\.db$|/emule/(?:[^/]+/)*ac_searchstrings\.dat$"
     r"|/setupapi\.[a-z.]*log$|/(?:imap)?mail/(?:[^/]+/)+[^/.]+$|/(?:mcafee|ahnlab|windows defender)/.*\.(?:log|txt)$"
 )
 _BINARY_NAMES = re.compile(r"/var/log/(?:journal/.*|wtmp.*|btmp.*|lastlog|faillog|sa/.*)$|\.(?:gz|xz|bz2|zst)$")
@@ -62,7 +64,7 @@ def begins_wrong(path: Path, head: bytes) -> bool:
     if is_recycle_record(path):
         return False
     if not any(head):
-        return len(head) == HEAD_BYTES and not _ZEROS_ARE_NORMAL.search(place)
+        return (len(head) == HEAD_BYTES or _TEXT.search(place) is not None) and not _ZEROS_ARE_NORMAL.search(place)
     if place.endswith(".msg") and not head.startswith(OLE_SIGNATURE):
         return _is_outlook_item(path)
     for pattern, start in _STARTS:
@@ -87,7 +89,10 @@ def _is_outlook_item(path: Path) -> bool:
 
 
 def _may_be_text(head: bytes) -> bool:
-    """WHY: format: text holds next to no control characters; UTF-16 is told by its zero in every other byte."""
+    """WHY: format: text holds next to no control characters; UTF-16 is told by its zero in every other byte. Zeros behind the text are room
+    that a program reserved, or what a power failure left, and say nothing of the start."""
+    text = head.rstrip(b"\0")
+    head = text + bytes(len(text) % 2) if len(head) - len(text) > 1 else head
     if head.startswith((b"\xff\xfe", b"\xfe\xff")) or max(head[::2].count(0), head[1::2].count(0)) > len(head) // 5 > min(head[::2].count(0), head[1::2].count(0)):
         return True
     return len(head) - len(head.translate(None, _CONTROLS)) <= len(head) // 25

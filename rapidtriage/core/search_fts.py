@@ -53,6 +53,7 @@ from .docs import build_preview
 from .docs.mail_text import document_hit
 from .json_stream import JsonStreamError, iter_array_items
 from .run.persist import CASE_DB_FILE_NAME
+from .run_summary_file import unopened_row_outputs
 from .search import (
     KnownGoodFiles,
     MatchLimit,
@@ -79,6 +80,8 @@ MAX_CACHED_VOCABULARY_CHARS = 32 * 1024 * 1024
 FTS5_MAX_TOKEN_BYTES = 32768
 _VOCABULARY_CACHE: dict[tuple[str, str], tuple[tuple[object, ...], str | None, dict[str, str | None]]] = {}
 _VOCABULARY_LOCK = threading.Lock()
+# WHY: several searches at once would each read the whole term list of the evidence index, one hindering the other.
+_VOCABULARY_READS: dict[tuple[str, str], threading.Lock] = {}
 
 
 class CaseIndexError(RuntimeError):
@@ -540,6 +543,7 @@ def fts_unified_matches(
         db_path=db_path,
         needles=candidate_needles(plan),
         collector=collector,
+        budget=budget,
     )
     wanted = [
         source
@@ -622,7 +626,7 @@ def case_index_warnings(db_path: Path, summary: Mapping[str, object]) -> list[st
             case_id = str(connection.execute("SELECT case_id FROM evidence_source WHERE id = ?", (source_id,)).fetchone()[0])
             warnings = [
                 outdated_import_warning(connection, [source_id], db_path, ROW_FIELDS_MISSED, SHARED_VALUES_MISSED),
-                unread_import_warning(connection, case_id, source_id),
+                unread_import_warning(connection, case_id, source_id, unopened_row_outputs(summary)),
             ]
     except sqlite3.Error:
         return []
@@ -640,7 +644,9 @@ class _SearchContext:
         db_path: Path,
         needles: list[list[str]] | None,
         collector: MatchCollector,
+        budget: SearchBudget,
     ) -> None:
+        self.budget = budget
         self.outputs = outputs
         self.keywords = keywords
         self.plan = plan
@@ -667,9 +673,10 @@ class _SearchContext:
             if self.needle_tokens is None:
                 needles = [needle for keyword_needle_list in self.needles for needle in keyword_needle_list]
                 self.needle_tokens = fts_tokenize(connection, [*needles, *map(_edge_probe, needles)])
-            self.queries[fts_table] = build_candidate_query(
-                connection, self.db_path, fts_table, self.needles, self.needle_tokens
-            )
+            with self.budget.preparing(_VOCABULARY_READS.setdefault((str(self.db_path), fts_table), threading.Lock())):
+                self.queries[fts_table] = build_candidate_query(
+                    connection, self.db_path, fts_table, self.needles, self.needle_tokens
+                )
         return self.queries[fts_table]
 
     def base_id(self, connection: sqlite3.Connection, table: str, extra: str = "") -> int:

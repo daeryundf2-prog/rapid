@@ -36,9 +36,10 @@ import "../dashboard/dashboard.css";
 import "./stages.css";
 
 // WHY: processing quality is not evidence; 처리 문제 and 처리 설정 moved here off the 접수 first screen.
-function RunProblemsSection({ runId }: { runId: string }) {
+function RunProblemsSection({ runId, state }: { runId: string; state: string }) {
   const problems = useQuery({
-    queryKey: ["run-problems", runId],
+    // WHY: provenance: a later run in the folder that starts or stops changes what is to be said about the results.
+    queryKey: ["run-problems", runId, state],
     queryFn: () => getRunProblems(runId, { limit: PROBLEM_PREVIEW }),
     retry: false,
   });
@@ -106,7 +107,7 @@ export function ProcessPage() {
   const queryClient = useQueryClient();
   const { timezone } = useTimezone();
   const runId = route.runId;
-  const now = useNow(isRunActive(currentRun));
+  const now = useNow(isRunActive(currentRun) && runsStatus !== "error");
   const plan = useRunPlan(runId ?? null, currentRun?.status);
   if (!runId) return <p className="pane-empty">케이스를 먼저 선택하세요.</p>;
   const run = currentRun;
@@ -217,7 +218,7 @@ export function ProcessPage() {
           </div>
         ) : null}
       </section>
-      {run && !active ? <RunProblemsSection runId={runId} /> : null}
+      {run && !active ? <RunProblemsSection runId={runId} state={shownRunStatus(run)} /> : null}
       {plan.data ? <RunPlanTable key={runId} runId={runId} plan={plan.data} /> : null}
       {!plan.data && plan.error && !(plan.error instanceof ApiError && plan.error.status === 404) ? (
         // A run written before R4 has no plan (404 → the step list alone); any other failure is said.

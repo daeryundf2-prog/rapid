@@ -256,6 +256,315 @@
   font-size: var(--fs-table-aux);
 }
 
+/* Documents: a sheet, a page or a slide in the frame of a tile ------------------ */
+
+.doc-badge,
+.doc-said,
+.doc-mark {
+  position: absolute;
+  padding: 0 var(--space-1);
+  font-size: 10px;
+  line-height: 14px;
+  color: #fff;
+  background: #5b6470;
+  border-radius: var(--radius-sm);
+}
+
+.doc-badge {
+  left: 3px;
+  bottom: 3px;
+}
+
+.doc-badge[data-kind="xls"],
+.doc-badge[data-kind="xlsx"],
+.doc-badge[data-kind="csv"] {
+  background: #1d6b41;
+}
+
+.doc-badge[data-kind="pdf"] {
+  background: #b3261e;
+}
+
+.doc-badge[data-kind="doc"],
+.doc-badge[data-kind="docx"] {
+  background: #1f4e9c;
+}
+
+.doc-badge[data-kind="hwp"],
+.doc-badge[data-kind="hwpx"] {
+  background: #0b6e8a;
+}
+
+.doc-badge[data-kind="ppt"],
+.doc-badge[data-kind="pptx"] {
+  background: #a8431d;
+}
+
+.doc-said {
+  right: 3px;
+  bottom: 3px;
+  color: #333;
+  background: #ffffffe0;
+}
+
+.doc-said[data-above] {
+  bottom: 21px;
+}
+
+.doc-mark {
+  top: 3px;
+  right: 3px;
+  font-weight: 700;
+  background: #8a5a00;
+}
+
+.doc-paper {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 7%;
+  overflow: hidden;
+  font-size: calc(var(--thumb-frame, 128px) / 24);
+  line-height: 1.35;
+  color: #222;
+  background: #fff;
+  box-shadow: 0 0 0 1px #d5d8dc;
+}
+
+.doc-paper > * {
+  flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-page {
+  width: 70%;
+  height: 96%;
+}
+
+.doc-slide {
+  width: 96%;
+  aspect-ratio: 4 / 3;
+  align-items: center;
+  font-size: calc(var(--thumb-frame, 128px) / 18);
+}
+
+.doc-slide b {
+  max-width: 100%;
+  margin-bottom: 4%;
+  font-size: 1.5em;
+}
+
+.sheet-look {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  color: #222;
+  background: #fff;
+}
+
+.sheet-look table {
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: calc(var(--thumb-frame, 128px) / 17);
+  line-height: 1.5;
+}
+
+.sheet-look th,
+.sheet-look td {
+  padding: 0 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 9em;
+  border: 1px solid #d5d8dc;
+}
+
+.sheet-look th {
+  font-weight: 400;
+  color: #555;
+  text-align: center;
+  background: #eef0f2;
+}
+
+.sheet-look td[data-number] {
+  text-align: right;
+}
+
+.sheet-look td:empty::after {
+  content: "\00a0";
+}
+
+.document-pane {
+  flex: none;
+  min-width: 0;
+}
+
+.document-pane-head {
+  margin: 0 0 var(--space-1);
+  font-size: var(--fs-table-aux);
+  color: var(--text-muted);
+}
+
+.document-pane-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  margin-bottom: var(--space-1);
+  font-size: var(--fs-table-aux);
+}
+
+.document-pane-tools select {
+  min-width: 0;
+  max-width: min(60%, 22rem);
+}
+
+.document-pane-hidden {
+  padding: 0 var(--space-2);
+  color: #6b3d00;
+  background: #ffe9c7;
+  border-radius: 3px;
+}
+
+/* The box has its height before the shape arrives, so the text below it does not move. */
+.document-pane-box {
+  height: min(46vh, 30rem);
+  overflow: auto;
+  border: 1px solid var(--line-subtle);
+}
+
+.document-pane[aria-busy="true"] .document-pane-box {
+  opacity: 0.5;
+}
+
+.document-pane-wait {
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+}
+
+.document-pane-desk {
+  padding: var(--space-3);
+  background: #dfe2e6;
+}
+
+.document-pane .viewer-note .button {
+  margin-left: var(--space-2);
+}
+
+.document-pane .sheet-look {
+  width: max-content;
+  min-width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.document-pane .sheet-look table {
+  font-size: var(--fs-table-aux);
+}
+
+.document-pane .sheet-look td {
+  max-width: 16rem;
+}
+
+.document-pane .sheet-look thead th {
+  position: sticky;
+  top: 0;
+}
+
+.document-paper,
+.document-slide {
+  max-width: 46rem;
+  margin: 0 auto;
+  color: #222;
+  overflow-wrap: anywhere;
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
+}
+
+.document-paper {
+  min-height: 100%;
+  padding: 7% 8%;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.document-paper p {
+  min-height: 1.6em;
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.document-paper [data-align="center"] {
+  text-align: center;
+}
+
+.document-paper [data-align="right"] {
+  text-align: right;
+}
+
+.document-paper [data-heading] {
+  margin: 0.4em 0 0.2em;
+  font-size: 1.15em;
+  font-weight: 600;
+}
+
+.document-paper [data-heading="1"] {
+  font-size: 1.5em;
+}
+
+.document-paper [data-heading="2"] {
+  font-size: 1.3em;
+}
+
+.document-paper table {
+  max-width: 100%;
+  margin: 0.4em 0;
+  border-collapse: collapse;
+}
+
+.document-paper td {
+  min-width: 2em;
+  padding: 2px 6px;
+  vertical-align: top;
+  border: 1px solid #9aa0a6;
+}
+
+.document-slide {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+  aspect-ratio: 4 / 3;
+  padding: 6%;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.document-slide strong {
+  margin-bottom: 0.4em;
+  font-size: 1.5em;
+  text-align: center;
+}
+
+.document-slide p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.document-picture {
+  display: inline-block;
+  align-self: flex-start;
+  padding: 0 0.6em;
+  margin: 0 0.2em;
+  font-size: 0.9em;
+  color: #4a5058;
+  background: #eef0f2;
+  border: 1px dashed #9aa0a6;
+}
+
 /* Chat (X6) --------------------------------------------------------------- */
 
 .chat-layout {
@@ -699,7 +1008,8 @@
     width: 100%;
   }
 
-  .tl-strip-actions > :is(.button, .icon-btn) {
+  .tl-strip-actions > :is(.button, .icon-btn),
+  .tl-strip-actions > .disabled-reason > :is(.button, .icon-btn) {
     flex: none;
     height: 40px;
   }

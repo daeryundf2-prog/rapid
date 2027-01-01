@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from functools import partial
 from pathlib import Path
 
+from ..connected_volume import FAT_ZONE, fat_clock_shift, fat_time
 from ..evidence_text import flagged
 from ..extraction_failures import (
     ADS_SOURCE_ID,
@@ -314,6 +315,7 @@ def build_file_candidate(
         candidate.modified_at_origin = TIME_ORIGIN_FILESYSTEM
         candidate.attributes_origin = TIME_ORIGIN_FILESYSTEM if candidate.attributes else ""
         candidate.is_deleted = False
+        _undo_fat_zone(candidate, fat_clock_shift(root or path.parent, entry_stat.st_dev))
     else:
         candidate.source_file_mtime = mtime_iso
         candidate.source_file_atime = _stat_time_iso(entry_stat, "st_atime")
@@ -322,6 +324,18 @@ def build_file_candidate(
         candidate.attributes_origin = "host-copy" if candidate.attributes else ""
     sync_deletion_state(candidate)
     return candidate
+
+
+def _undo_fat_zone(candidate: FileCandidate, shift: dt.timedelta | None) -> None:
+    """Give a file of a connected FAT volume the stored wall clock and no zone, as the file of an image of that volume has them."""
+    if shift is None:
+        return
+    for name in ("fs_modified_at", "fs_accessed_at", "fs_created_at", "fs_changed_at"):
+        setattr(candidate, name, fat_time(getattr(candidate, name), shift) or None)
+    # WHY: File format: a FAT directory entry holds only the day of the last access.
+    candidate.fs_accessed_at = (candidate.fs_accessed_at or "")[:10] or None
+    candidate.modified_at = candidate.fs_modified_at or ""
+    candidate.fs_timezone = FAT_ZONE
 
 
 def apply_listing_times(candidate: FileCandidate, listing: Mapping[str, object]) -> None:

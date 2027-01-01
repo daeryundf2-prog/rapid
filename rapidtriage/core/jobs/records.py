@@ -16,6 +16,7 @@ from ..failures import (
     partial_result_failure,
 )
 from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
+from ..local_paths import one_spelling
 from ..run.later_run import (
     STATE_UNKNOWN,
     later_run_failure,
@@ -87,6 +88,7 @@ class RunRequest:
     case_db: bool = True
     skip_groups: tuple[str, ...] = ()
     skip_tasks: tuple[str, ...] = ()
+    keywords: tuple[str, ...] | None = None
     approved_root: str | None = None
     approved_inputs: dict[str, FileIdentity] = field(default_factory=dict)
     memory_residue: bool | None = None
@@ -119,6 +121,7 @@ class RunRequest:
             "skip_groups": list(self.skip_groups),
             "skip_tasks": list(self.skip_tasks),
             "memory_residue": self.memory_residue,
+            **({} if self.keywords is None else {"keywords": list(self.keywords)}),
             **({"allow_output_in_evidence": True} if self.allow_output_in_evidence else {}),
         }
 
@@ -159,6 +162,7 @@ class RunRequest:
             media_hash_profile=None if media_profile is None else str(media_profile),
             skip_groups=string_tuple(payload.get("skip_groups", [])),
             skip_tasks=string_tuple(payload.get("skip_tasks", [])),
+            keywords=string_tuple(payload["keywords"]) if payload.get("keywords") is not None else None,
             memory_residue=None if residue is None else bool(residue),
         )
 
@@ -285,7 +289,7 @@ class RunJob:
             except RuntimeError:
                 pass
         if self.request.output_dir:
-            return Path(self.request.output_dir).expanduser().resolve()
+            return one_spelling(Path(self.request.output_dir).expanduser())
         if not self.request.root:
             return None
         try:
@@ -337,6 +341,9 @@ class RunJob:
             superseded_by=str(payload["superseded_by"]) if payload.get("superseded_by") else None,
             owner=str(payload["owner"]) if payload.get("owner") else None,
         )
+        if job.summary is not None and str(job.summary.get("output_dir") or "").startswith("\\\\?\\"):
+            # WHY: evidence: runs up to 0.2.1 could record this spelling (one_spelling); no index of their documents can be made with it.
+            confine_imported_output_dir(job.summary, run_output_dir(job.summary))
         if origin == "imported" and job.summary is not None:
             # WHY: a catalog saved before imports were confined may still name the declared output_dir of a
             # crafted summary; the folder the summary file was read from is the only evidence-backed one.

@@ -500,6 +500,11 @@ class RowConditionApiTests(unittest.TestCase):
         self.assertEqual((seen, page["matched"], page["time_undecided_rows"]), (3, 3, 1))
         chosen = self.client.post(f"/api/runs/{self.run_id}/actions/select", json={"selection": {"timeline": {"from": "2025-05-28T13:00:00Z", "to": "2025-05-28T15:00:00Z"}}}).json()
         self.assertEqual((chosen["total"], chosen["time_undecided_rows"]), (1, 3))
+        # WHY: evidence rows inside the payload itself are scanned at every request and not kept as a list of matches.
+        inline = {key: value for key, value in payload.items() if key not in ("records_path", "records_file")}
+        self.artifact_paths["browser"].write_text(json.dumps({**inline, "artifacts": rows, "record_count": 4, "summary": {}}), encoding="utf-8")
+        page = self.call("artifacts", f"limit=50&kind=browser&{narrow}")["artifacts"]["browser"]["pagination"]
+        self.assertEqual((page["matched"], page["time_undecided_rows"]), (1, 3))
 
     def test_grid_page_supplies_the_histogram_membership_of_its_rows(self) -> None:
         self.write_timeline([
@@ -833,7 +838,10 @@ class RowConditionUnitTests(unittest.TestCase):
         self.assertEqual(row_content_types({"artifact_type": "file", "path": r"C:\x\a.pdf", "details": {}}, "artifacts"), {"document"})
         self.assertEqual(row_content_types({"artifact_type": "email-attachment", "path": r"C:\x\a.zip", "details": {}}, "artifacts"), {"archive", "mail"})
         self.assertEqual(row_content_types({"artifact_type": "recent-shortcut", "path": r"C:\x\a.lnk", "details": {"target_path": r"C:\a.mp3"}}, "artifacts"), {"audio"})
-        # Timeline rows never fall back to their own path.
+        for source in ("files", "docs"):
+            self.assertEqual(row_content_types({"source": source, "path": "work.PDF"}, "timeline"), {"document"})
+            self.assertEqual(row_content_types({"source": source, "path": "work", "details": {"extension": ".JPG"}}, "timeline"), {"image"})
+        self.assertEqual(row_content_types({"source": "artifacts", "path": "places.sqlite"}, "timeline"), set())
         self.assertEqual(row_content_types({"path": r"C:\x\a.pdf", "details": {"artifact_type": "file"}}, "timeline"), set())
 
     def test_row_reading_falls_through_and_resolves_ntfs(self) -> None:

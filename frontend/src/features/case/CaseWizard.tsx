@@ -8,7 +8,7 @@
  * retrying continues from the failed call; an evidence 409 adopts the already-saved row.
  */
 
-import { type KeyboardEvent, useEffect, useId, useRef } from "react";
+import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { ErrorText } from "./ErrorText";
 import { Modal } from "./Modal";
 import { ReasonButton } from "./ReasonButton";
@@ -29,6 +29,13 @@ export function CaseWizard({
   onNotice?: (message: string) => void;
 }) {
   const wizard = useCaseWizard({ onClose, onNotice });
+  const [leaving, setLeaving] = useState(false);
+  const leaveText = wizard.busy
+    ? "저장과 처리 시작은 닫아도 계속됩니다."
+    : wizard.caseLocked
+      ? "케이스는 이미 저장했습니다. 닫으면 저장하지 않은 입력만 사라집니다."
+      : "닫으면 입력한 내용이 사라집니다.";
+  const leave = () => (wizard.filled ? setLeaving(true) : onClose());
   const {
     step,
     busy,
@@ -53,6 +60,14 @@ export function CaseWizard({
     if (shownStep.current !== step) stepTitle.current?.focus();
     shownStep.current = step;
   }, [step]);
+  const quit = useRef<HTMLButtonElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the button in this place is another one after the question.
+  useEffect(() => {
+    if (document.activeElement === document.body) quit.current?.focus();
+  }, [leaving]);
+  const { info, drafts } = wizard;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: any change of the form means that it is being worked on again.
+  useEffect(() => setLeaving(false), [step, info, drafts, runForm]);
 
   /** Enter in a one-line field = 다음 (or 실행 on the last step); IME composition Enter is ignored. */
   const onFormKeyDown = (event: KeyboardEvent<HTMLFormElement>) => {
@@ -68,14 +83,26 @@ export function CaseWizard({
   const footer = (
     <>
       {error ? <ErrorText>{error}</ErrorText> : null}
+      {leaving ? <ErrorText>{leaveText}</ErrorText> : null}
       {step > 0 ? (
         <button type="button" className="button roomy" disabled={busy} onClick={wizard.back}>
           이전
         </button>
       ) : null}
-      <button type="button" className="button roomy" onClick={onClose}>
-        취소
-      </button>
+      {leaving ? (
+        <>
+          <button type="button" className="button roomy" onClick={onClose}>
+            {busy ? "닫기" : "버리고 닫기"}
+          </button>
+          <button ref={quit} type="button" className="button roomy" onClick={() => setLeaving(false)}>
+            계속 입력
+          </button>
+        </>
+      ) : (
+        <button ref={quit} type="button" className="button roomy" onClick={leave}>
+          취소
+        </button>
+      )}
       {step < 2 ? (
         <ReasonButton
           className="button primary roomy"
@@ -108,7 +135,7 @@ export function CaseWizard({
   );
 
   return (
-    <Modal title="케이스 만들기" onClose={onClose} wide footer={footer}>
+    <Modal title="케이스 만들기" onClose={leave} wide footer={footer}>
       <ol className="wizard-steps" aria-label="케이스 만들기 단계">
         {WIZARD_STEPS.map((label, index) => (
           <li

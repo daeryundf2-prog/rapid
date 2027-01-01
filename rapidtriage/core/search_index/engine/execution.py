@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ...artifact_domains import DOMAIN_LABELS
 from ..query import ParsedQuery, QueryError, parse_query
 from ..row_values import NO_MATCH_NOTE
 from ..schema import INDEX_VERSION
@@ -72,6 +73,21 @@ def _sql_error(exc: Exception) -> QueryError:
     return QueryError(f"검색을 실행할 수 없습니다: {text}")
 
 
+def _partial_times(meta: Mapping[str, object], prepared: Prepared) -> bool:
+    ctx = prepared.ctx
+    if not ctx.uses_time:
+        return False
+    summary = meta.get("summary") or {}
+    skipped = summary.get("skipped") or {}
+    if not summary.get("merged_timeline_sources"):
+        ctx.warn("이전 색인에는 병합된 사건의 일부 출처 시각이 빠질 수 있습니다. 검색 색인을 다시 만드세요.")
+    elif skipped.get("times-capped"):
+        ctx.warn("한 기록의 시각이 너무 많아 일부를 색인에 넣지 않았으므로 날짜 검색에서 일부 기록이 빠질 수 있습니다.")
+    else:
+        return False
+    return True
+
+
 def truncated_warning(meta: Mapping[str, object], domains: Iterable[str]) -> str | None:
     """Matched domains (all domains when nothing matched) that hold rows cut at an index cap."""
     summary = meta.get("summary") if isinstance(meta.get("summary"), Mapping) else {}
@@ -80,7 +96,7 @@ def truncated_warning(meta: Mapping[str, object], domains: Iterable[str]) -> str
     hits = {str(name): int(count) for name, count in by_domain.items() if name in wanted and isinstance(count, int) and count > 0}
     if not hits:
         return None
-    detail = ", ".join(f"{name} {count:,}건" for name, count in sorted(hits.items(), key=lambda item: -item[1])[:6])
+    detail = ", ".join(f"{DOMAIN_LABELS.get(name, name)} {count:,}건" for name, count in sorted(hits.items(), key=lambda item: -item[1])[:6])
     return f"색인 상한에서 본문 일부가 잘린 행이 있어 그 부분은 검색되지 않습니다({detail})"
 
 
@@ -179,6 +195,7 @@ def _run_query(
         parsed, request.options, review_provider=review_provider, hashset_resolver=hashset_resolver, row_mode=not wants_full
     )
     ctx = prepared.ctx
+    partial_times = _partial_times(meta, prepared)
     warnings = ctx.warnings
     missing_hash_counts = index.hash_coverage(ctx.hash_algorithms, warnings)
     warnings.extend(stale_index_warnings(stale_reasons))
@@ -219,7 +236,7 @@ def _run_query(
         if materialized:
             groups, docs = connection.execute("SELECT COALESCE(SUM(first), 0), COUNT(*) FROM temp.m").fetchone()
             total = int(groups if request.collapse else docs)
-            complete = truncated_reason is None and not capped and not rows_not_read(meta)
+            complete = truncated_reason is None and not capped and not partial_times and not rows_not_read(meta)
             if cursor_sort is None:
                 effective = sort
                 if sort in {"ts", "-ts"} and total > SORT_TS_CAP:
@@ -477,7 +494,7 @@ def run_count(
                     total, first, last = index.connection.execute("SELECT COALESCE(SUM(first), 0), MIN(ts), MAX(ts) FROM temp.m").fetchone()
                     item["count"] = int(total)
                     partial_review = prepared.ctx.uses_review and review_truncated is not None and review_truncated()
-                    item["count_exact"] = not (rows_not_read(meta) or capped or prepared.regex_unchecked or prepared.regex_long_rows or partial_review)
+                    item["count_exact"] = not (_partial_times(meta, prepared) or rows_not_read(meta) or capped or prepared.regex_unchecked or prepared.regex_long_rows or partial_review)
                     if prepared.regex_long_rows:
                         prepared.ctx.warnings.append(long_row_warning(prepared))
                     index.warn_undecided_times(prepared.ctx)

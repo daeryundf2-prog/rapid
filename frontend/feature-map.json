@@ -422,6 +422,18 @@
       "api": [],
       "context": "features/filters/CaseQuickRanges.tsx#CaseQuickRanges"
     },
+    "CaseWizard.button.계속 입력": {
+      "label": "계속 입력",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "계속 입력"
+      },
+      "route": "/v2/",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseWizard.tsx#CaseWizard"
+    },
     "CaseWizard.button.이전": {
       "label": "이전",
       "kind": "action",
@@ -577,6 +589,18 @@
       "shortcut": null,
       "api": [],
       "context": "features/grid/GridRowView.tsx#Console"
+    },
+    "Content.button.지워진 파일 열기": {
+      "label": "지워진 파일 열기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "지워진 파일 열기"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/RecycledContent.tsx#Content"
     },
     "CrossCaseSummary.button.비교하지 않은 것": {
       "label": "비교하지 않은 것",
@@ -1261,6 +1285,30 @@
       "shortcut": null,
       "api": [],
       "context": "features/filters/FilterPopover.tsx#FlagConditions"
+    },
+    "FolderFiles.button.다음": {
+      "label": "다음",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "다음"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/RecycledContent.tsx#FolderFiles"
+    },
+    "FolderFiles.button.이전": {
+      "label": "이전",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "이전"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/RecycledContent.tsx#FolderFiles"
     },
     "FsExplorerHeader.navigation.폴더 경로": {
       "label": "폴더 경로",
@@ -2096,6 +2144,18 @@
       "api": [],
       "context": "shell/CommandPalette.tsx#PaletteDialog"
     },
+    "PaneBelow.button.문서 모양은 글자 아래에 있습니다": {
+      "label": "문서 모양은 글자 아래에 있습니다",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "문서 모양은 글자 아래에 있습니다"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/DocumentPane.tsx#PaneBelow"
+    },
     "PopoutApp.main.뷰어 창": {
       "label": "뷰어 창",
       "kind": "panel",
@@ -2348,6 +2408,18 @@
       "api": [],
       "context": "features/stages/ReviewReportStage.tsx#ReportPage"
     },
+    "ReportRunCheck.link.처리 문제 보기": {
+      "label": "처리 문제 보기",
+      "kind": "action",
+      "selector": {
+        "role": "link",
+        "name": "처리 문제 보기"
+      },
+      "route": "/v2/#/case/{runId}/report/outputs",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ReviewReportStage.tsx#ReportRunCheck"
+    },
     "ReportStrip.region.보고서 초안": {
       "label": "보고서 초안",
       "kind": "panel",
@@ -2455,6 +2527,42 @@
       "shortcut": null,
       "api": [],
       "context": "components/RunFailure.tsx#RunFailureNote"
+    },
+    "RunKeywordsField.button.기본 키워드로": {
+      "label": "기본 키워드로",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "기본 키워드로"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/RunKeywordsField.tsx#RunKeywordsField"
+    },
+    "RunKeywordsField.button.더하기": {
+      "label": "더하기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "더하기"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/RunKeywordsField.tsx#RunKeywordsField"
+    },
+    "RunKeywordsField.textbox.더할 키워드": {
+      "label": "더할 키워드",
+      "kind": "action",
+      "selector": {
+        "role": "textbox",
+        "name": "더할 키워드"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/RunKeywordsField.tsx#RunKeywordsField"
     },
     "RunOptionsFields.group.고급 옵션": {
       "label": "고급 옵션",
@@ -2616,6 +2724,18 @@
       ],
       "context": "features/search/SearchStatus.tsx#SearchStatus"
     },
+    "SearchStatus.button.이 옵션 없이 색인에서 찾기": {
+      "label": "이 옵션 없이 색인에서 찾기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "이 옵션 없이 색인에서 찾기"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/search/SearchStatus.tsx#SearchStatus"
+    },
     "SearchWorkspace.button.검색 비교": {
       "label": "검색 비교",
       "kind": "action",
@@ -2748,6 +2868,30 @@
       "api": [],
       "context": "shell/SettingsMenu.tsx#SettingsMenu"
     },
+    "Sheet.button.줄 더 보기": {
+      "label": "줄 더 보기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "줄 더 보기"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/DocumentPane.tsx#Sheet"
+    },
+    "Sheet.button.칸 더 보기": {
+      "label": "칸 더 보기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "칸 더 보기"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/DocumentPane.tsx#Sheet"
+    },
     "ShowInColumns.button.열 보기에서 결과 보기": {
       "label": "열 보기에서 결과 보기",
       "kind": "action",
@@ -2759,6 +2903,42 @@
       "shortcut": null,
       "api": [],
       "context": "features/views/HistogramView.tsx#ShowInColumns"
+    },
+    "Slides.button.다음 장": {
+      "label": "다음 장",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "다음 장"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/DocumentPane.tsx#Slides"
+    },
+    "Slides.button.이전 장": {
+      "label": "이전 장",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "이전 장"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/DocumentPane.tsx#Slides"
+    },
+    "Slides.combobox.슬라이드": {
+      "label": "슬라이드",
+      "kind": "action",
+      "selector": {
+        "role": "combobox",
+        "name": "슬라이드"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/DocumentPane.tsx#Slides"
     },
     "SnapshotCard.table.처리 설정": {
       "label": "처리 설정",
@@ -3081,6 +3261,18 @@
       "shortcut": null,
       "api": [],
       "context": "features/user-activity/UserActivityPane.tsx#UserActivityPane"
+    },
+    "UserTable.table.이 PC의 사용자": {
+      "label": "이 PC의 사용자",
+      "kind": "panel",
+      "selector": {
+        "role": "table",
+        "name": "이 PC의 사용자"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/PcInfoCard.tsx#UserTable"
     },
     "ViewSwitch.toolbar.보기 전환": {
       "label": "보기 전환",
@@ -4025,6 +4217,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/case/RemoveCaseDialog.tsx#RemoveCaseDialog"
+    },
+    "case-wizard.button.on-close": {
+      "label": "onClose",
+      "kind": "action",
+      "selector": {
+        "testId": "case-wizard.button.on-close"
+      },
+      "route": "/v2/",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseWizard.tsx#CaseWizard"
     },
     "case-wizard.button.set-drafts": {
       "label": "증거 {label} 삭제",
@@ -5324,6 +5527,17 @@
       "api": [],
       "context": "features/filters/CommitInput.tsx#CommitInput"
     },
+    "connection-lost": {
+      "label": "connection-lost",
+      "kind": "panel",
+      "selector": {
+        "testId": "connection-lost"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "shell/ConnectionLost.tsx#ConnectionLost"
+    },
     "console.checkbox.selected": {
       "label": "{value} 선택",
       "kind": "action",
@@ -5334,6 +5548,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/grid/GridRowView.tsx#Console"
+    },
+    "content.button.set-returned-to": {
+      "label": "setReturnedTo",
+      "kind": "action",
+      "selector": {
+        "testId": "content.button.set-returned-to"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/RecycledContent.tsx#Content"
     },
     "conversation-list.listbox.chat-list": {
       "label": "대화 목록, {length}개",
@@ -5775,6 +6000,17 @@
       "api": [],
       "context": "features/filters/FilterPopover.tsx#DisplaySection"
     },
+    "docs-fold": {
+      "label": "docs-fold",
+      "kind": "panel",
+      "selector": {
+        "testId": "docs-fold"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/GridNotices.tsx#GridNotices"
+    },
     "docs-matched-toggle": {
       "label": "일치만",
       "kind": "action",
@@ -5785,6 +6021,28 @@
       "shortcut": null,
       "api": [],
       "context": "features/grid/GridToolbar.tsx#DocsMatchedToggle"
+    },
+    "document-pane": {
+      "label": "document-pane",
+      "kind": "panel",
+      "selector": {
+        "testId": "document-pane"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/DocumentPane.tsx#DocumentPane"
+    },
+    "document-pane-none": {
+      "label": "document-pane-none",
+      "kind": "panel",
+      "selector": {
+        "testId": "document-pane-none"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/DocumentPane.tsx#DocumentPane"
     },
     "document-view.button.set-chosen": {
       "label": "setChosen",
@@ -5928,6 +6186,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/viewer/views/meta/EntryList.tsx#EntryList"
+    },
+    "evidence-card.button.on-process": {
+      "label": "파티션 {number} 처리",
+      "kind": "action",
+      "selector": {
+        "testId": "evidence-card.button.on-process"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/cards.tsx#EvidenceCard"
     },
     "evidence-fields.button.set-browsing": {
       "label": "setBrowsing",
@@ -6633,6 +6902,17 @@
       "api": [],
       "context": "features/flags/FlagCell.tsx#FlagDetail"
     },
+    "folder-files.button.open-file": {
+      "label": "openFile",
+      "kind": "action",
+      "selector": {
+        "testId": "folder-files.button.open-file"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/RecycledContent.tsx#FolderFiles"
+    },
     "folder-input.button.set-browsing": {
       "label": "{name} 찾아보기",
       "kind": "action",
@@ -6787,6 +7067,17 @@
       "api": [],
       "context": "features/viewer/views/meta/RecordSection.tsx#GovernanceSection"
     },
+    "grid-absent": {
+      "label": "grid-absent",
+      "kind": "panel",
+      "selector": {
+        "testId": "grid-absent"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/GridNotices.tsx#GridNotices"
+    },
     "grid-autohidden-{id}": {
       "label": "grid-autohidden-{id}",
       "kind": "panel",
@@ -6924,6 +7215,28 @@
       "kind": "panel",
       "selector": {
         "testId": "grid-narrowed-columns"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/GridNotices.tsx#GridNotices"
+    },
+    "grid-notices.button.fold-on-toggle": {
+      "label": "fold.onToggle",
+      "kind": "action",
+      "selector": {
+        "testId": "grid-notices.button.fold-on-toggle"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/GridNotices.tsx#GridNotices"
+    },
+    "grid-notices.button.summary": {
+      "label": "summary",
+      "kind": "action",
+      "selector": {
+        "testId": "grid-notices.button.summary"
       },
       "route": "/v2/#/case/{runId}/explore/artifacts",
       "shortcut": null,
@@ -8301,6 +8614,28 @@
       "api": [],
       "context": "shell/CommandPalette.tsx#PaletteDialog"
     },
+    "pc-info": {
+      "label": "pc-info",
+      "kind": "panel",
+      "selector": {
+        "testId": "pc-info"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/PcInfoCard.tsx#PcInfoView"
+    },
+    "pc-info-view.region.section": {
+      "label": "PC 정보 {value}",
+      "kind": "panel",
+      "selector": {
+        "testId": "pc-info-view.region.section"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/PcInfoCard.tsx#PcInfoView"
+    },
     "pivot-strip.button.viewer-pivot": {
       "label": "viewer-pivot",
       "kind": "action",
@@ -8686,6 +9021,17 @@
       "api": [],
       "context": "features/case/Landing.tsx#RecentCases"
     },
+    "recent-cases.button.set-show-all": {
+      "label": "setShowAll",
+      "kind": "action",
+      "selector": {
+        "testId": "recent-cases.button.set-show-all"
+      },
+      "route": "/v2/",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/Landing.tsx#RecentCases"
+    },
     "recent-cases.link.landing-case": {
       "label": "landing-case",
       "kind": "action",
@@ -9021,6 +9367,28 @@
       "kind": "panel",
       "selector": {
         "testId": "report-check-left-out"
+      },
+      "route": "/v2/#/case/{runId}/report/outputs",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ReviewReportStage.tsx#ReportPage"
+    },
+    "report-check-run": {
+      "label": "report-check-run",
+      "kind": "panel",
+      "selector": {
+        "testId": "report-check-run"
+      },
+      "route": "/v2/#/case/{runId}/report/outputs",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ReviewReportStage.tsx#ReportRunCheck"
+    },
+    "report-check-unjudged": {
+      "label": "report-check-unjudged",
+      "kind": "panel",
+      "selector": {
+        "testId": "report-check-unjudged"
       },
       "route": "/v2/#/case/{runId}/report/outputs",
       "shortcut": null,
@@ -9559,6 +9927,39 @@
       "api": [],
       "context": "components/RunFailure.tsx#RunFailureNote"
     },
+    "run-keywords": {
+      "label": "run-keywords",
+      "kind": "panel",
+      "selector": {
+        "testId": "run-keywords"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/RunKeywordsField.tsx#RunKeywordsField"
+    },
+    "run-keywords-error": {
+      "label": "run-keywords-error",
+      "kind": "panel",
+      "selector": {
+        "testId": "run-keywords-error"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/RunKeywordsField.tsx#RunKeywordsField"
+    },
+    "run-keywords-field.button.button": {
+      "label": "키워드 {word} 빼기",
+      "kind": "action",
+      "selector": {
+        "testId": "run-keywords-field.button.button"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/RunKeywordsField.tsx#RunKeywordsField"
+    },
     "run-options-fields.button.on-advanced-change": {
       "label": "onAdvancedChange",
       "kind": "action",
@@ -10039,6 +10440,7 @@
       "shortcut": null,
       "api": [
         "GET /api/runs/{runId}/dashboard",
+        "GET /api/runs/{runId}/pc-info",
         "GET /api/runs/{runId}/summary",
         "GET /api/runs/{runId}/processing-snapshot"
       ]
@@ -10553,6 +10955,17 @@
       "api": [],
       "context": "shell/SettingsMenu.tsx#HelpSection"
     },
+    "sheet.combobox.at": {
+      "label": "at",
+      "kind": "action",
+      "selector": {
+        "testId": "sheet.combobox.at"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/DocumentPane.tsx#Sheet"
+    },
     "skip-link.link.skip-link": {
       "label": "skip-link",
       "kind": "action",
@@ -10663,6 +11076,28 @@
       "api": [],
       "context": "features/viewer/views/SourceView.tsx#SourceView"
     },
+    "sources.button.on-open": {
+      "label": "onOpen",
+      "kind": "action",
+      "selector": {
+        "testId": "sources.button.on-open"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/PcInfoCard.tsx#Sources"
+    },
+    "sources.button.summary": {
+      "label": "{of}의 근거 {length}곳",
+      "kind": "action",
+      "selector": {
+        "testId": "sources.button.summary"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/PcInfoCard.tsx#Sources"
+    },
     "sqlite-record-unlocated": {
       "label": "sqlite-record-unlocated",
       "kind": "panel",
@@ -10751,6 +11186,7 @@
       "shortcut": "Alt+1",
       "api": [
         "GET /api/runs/{runId}/dashboard",
+        "GET /api/runs/{runId}/pc-info",
         "GET /api/runs/{runId}/summary",
         "GET /api/runs/{runId}/processing-snapshot"
       ]
@@ -11222,8 +11658,19 @@
       "api": [],
       "context": "features/views/ThumbnailView.tsx#ThumbnailView"
     },
+    "thumbnail-view.combobox.wanted": {
+      "label": "wanted",
+      "kind": "action",
+      "selector": {
+        "testId": "thumbnail-view.combobox.wanted"
+      },
+      "route": "/v2/#/case/{runId}/explore/files?view=thumbnails",
+      "shortcut": null,
+      "api": [],
+      "context": "features/views/ThumbnailView.tsx#ThumbnailView"
+    },
     "thumbnail-view.grid.thumb-scroll": {
-      "label": "썸네일 격자, 이미지 {length}개",
+      "label": "썸네일 격자, 이미지 {pictures}개{value}",
       "kind": "panel",
       "selector": {
         "testId": "thumbnail-view.grid.thumb-scroll"
@@ -11739,6 +12186,28 @@
       "api": [],
       "context": "features/viewer/ViewerToolbar.tsx#ViewerToolbar"
     },
+    "viewer-cached-picture": {
+      "label": "viewer-cached-picture",
+      "kind": "panel",
+      "selector": {
+        "testId": "viewer-cached-picture"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": ["GET /api/runs/{runId}/source-embedded-picture"],
+      "context": "features/viewer/CachedPictureNote.tsx#CachedPictureNote"
+    },
+    "viewer-caution": {
+      "label": "viewer-caution",
+      "kind": "panel",
+      "selector": {
+        "testId": "viewer-caution"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/DeletedNotice.tsx#Caution"
+    },
     "viewer-collapse": {
       "label": "뷰어 접기",
       "kind": "action",
@@ -11881,6 +12350,17 @@
       "shortcut": null,
       "api": [],
       "context": "shell/viewerRail.tsx#ViewerRail"
+    },
+    "viewer-recycled": {
+      "label": "viewer-recycled",
+      "kind": "panel",
+      "selector": {
+        "testId": "viewer-recycled"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": ["GET /api/runs/{runId}/source-recycled-folder"],
+      "context": "features/viewer/RecycledContent.tsx#Content"
     },
     "viewer-region": {
       "label": "뷰어 패널",

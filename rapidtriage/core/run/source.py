@@ -16,7 +16,11 @@ from ..e01 import (
     build_e01_operator_runbook,
     build_image_stage_control_contract,
 )
-from ..e01.damage_warnings import container_damage_notes, unchecked_damage_notes
+from ..e01.damage_warnings import (
+    container_damage_notes,
+    read_error_notes,
+    unchecked_damage_notes,
+)
 from ..input_root import InputRoot
 from ..virtual_disk import (
     VirtualDiskExtractionResult,
@@ -34,6 +38,7 @@ __all__ = [
     "build_completed_e01_workflow_status",
     "build_run_source_record",
     "extraction_left_out",
+    "image_is_whole",
 ]
 
 
@@ -66,8 +71,21 @@ def extraction_left_out(image_result: object) -> str | None:
         return REASON_NO_SPACE
     if stats.get("truncated"):
         return REASON_FILE_LIMIT
+    return REASON_DAMAGED_IMAGE if _holds_damage(image_result) else None
+
+
+def image_is_whole(image_result: object) -> bool:
+    """Whether nothing is known to be missing or damaged in the image, so that what reads as empty is empty."""
+    return not image_incomplete(image_result) and not _holds_damage(image_result)
+
+
+def _holds_damage(image_result: object) -> bool:
     damage = _container_damage(image_result)
-    return REASON_DAMAGED_IMAGE if damage.get("damaged_sector_count") or damage.get("acquisition_error_sector_count") else None
+    return bool(damage.get("damaged_sector_count") or damage.get("acquisition_error_sector_count") or _read_errors(image_result))
+
+
+def _read_errors(image_result: object) -> Mapping[str, object]:
+    return _recovered_manifest(image_result).get("image_read_errors") or {}  # type: ignore[return-value]
 
 
 def _container_damage(image_result: object) -> Mapping[str, object]:
@@ -109,6 +127,7 @@ def _image_source_record(
             "image_paths": [str(path) for path in image_result.image_paths],
             "source_integrity": list(image_result.source_integrity),
             "extraction_left_out": files_left_out(image_result),
+            "damage_notes": read_error_notes(_read_errors(image_result)),
             "extraction_notes": list(image_result.recovered_root_manifest.get("extraction_notes_ko") or ()),
             "extraction_reading_notes": list(image_result.recovered_root_manifest.get("extraction_reading_notes_ko") or ()),
             "vsc_workflow_handoff": build_vsc_image_workflow_handoff(
@@ -170,6 +189,7 @@ def _image_source_record(
             "conversion_tool": image_result.conversion_tool,
             "partition_start_sector": image_result.raw_result.partition_start_sector,
             "recovery_mode": image_result.raw_result.recovery_mode,
+            "damage_notes": read_error_notes(_read_errors(image_result)),
             "extraction_notes": list(image_result.raw_result.recovered_root_manifest.get("extraction_notes_ko") or ()),
             "source_integrity": image_result.source_integrity,
             "converted_raw_integrity": image_result.converted_raw_integrity,
@@ -202,7 +222,7 @@ def _image_source_record(
         "command_history_count": len(image_result.command_history),
         "source_integrity": image_result.source_integrity,
         "extraction_left_out": files_left_out(image_result),
-        "damage_notes": container_damage_notes(_container_damage(image_result)),
+        "damage_notes": [*container_damage_notes(_container_damage(image_result)), *read_error_notes(_read_errors(image_result))],
         "extraction_notes": [
             *unchecked_damage_notes(_container_damage(image_result)),
             *((image_result.recovered_root_manifest or {}).get("extraction_notes_ko") or ()),

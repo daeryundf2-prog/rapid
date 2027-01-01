@@ -15,6 +15,7 @@ from dataclasses import field as dataclass_field
 from pathlib import Path
 
 from ...core.artifact_profiles import payload_record_count
+from ...core.client_waiting import raise_if_client_gone
 from ...core.eventlog_channels import GROUP_LABELS, ChannelFilter
 from .json_rows import Revision, file_revision, open_file_revision
 from .jsonl_records import (
@@ -257,6 +258,7 @@ def filter_artifact_page(
             # a scan that ends exactly at the cap is complete, not truncated.
             exhausted = False
             break
+        raise_if_client_gone()
         scanned += 1
         verdict = matches(row)
         undecided += verdict is None
@@ -417,6 +419,7 @@ def kind_matches(
             continue
         if scanned >= scan_cap:
             break  # the streaming scan would stop here (truncated): not cacheable
+        raise_if_client_gone()
         scanned += 1
         matched = row if isinstance(row, bool) else matches(expand_row(row, profiles))
         if matched or matched is None:
@@ -657,6 +660,7 @@ def filter_across_kinds(
             if scanned >= scan_cap:
                 exhausted = False
                 break
+            raise_if_client_gone()
             scanned += 1
             verdict = matches(row)
             undecided += verdict is None
@@ -684,6 +688,12 @@ def filter_across_kinds(
     if not exhausted and last is None and resume is not None:
         next_after = after
     record_count = sum(payload_record_count(payload) for _kind, payload, _path in sources)
+    # WHY: evidence: the flag set names every flagged row, so their number is known before the last page is read.
+    counted = (
+        sum(recorded_for(kind, 0) for kind in kinds)
+        if recorded_for is not None and not (needle or wanted_types or wanted_channels or fields or row_filter)
+        else None
+    )
     return {
         "artifacts": {
             kind: {"artifacts": rows_by_kind[kind], "record_count": payload_record_count(payload)}
@@ -697,7 +707,7 @@ def filter_across_kinds(
             "returned": len(order),
             "order": order,
             "record_count": record_count,
-            "matched": matched if exhausted and not unreadable else None,
+            "matched": None if unreadable else matched if exhausted else counted,
             "has_more": has_more or not exhausted,
             "next_offset": base + len(order) if not exhausted else None,
             "next_after": next_after,

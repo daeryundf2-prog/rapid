@@ -9,7 +9,7 @@ export function useRunTreeNotices(ref: CollectionRef, tree: RunTree | undefined)
   // grid without a reason); policy-dependent sources with no records read "부재 ≠ 미발생".
   const routeFlagsActive = useFilterStore((s) => Boolean(s.filters.flags?.length || s.filters.flagGrade));
   const flagNotices = useMemo(() => {
-    const out: Array<{ id: string; text: string }> = [];
+    const out: Array<{ id: string; label?: string; text: string }> = [];
     if (ref.id !== "artifacts" || !tree) return out;
     const unavailable = flagsUnavailableReason(tree);
     if (routeFlagsActive && unavailable) out.push({ id: "missing", text: unavailable });
@@ -19,7 +19,7 @@ export function useRunTreeNotices(ref: CollectionRef, tree: RunTree | undefined)
     if (partial) out.push({ id: "partial", text: partial });
     if (routeFlagsActive || ref.kind === "eventlog") {
       for (const absent of policyAbsences(tree)) {
-        out.push({ id: `policy-${absent.id}`, text: `${absent.label}: ${absent.note}` });
+        out.push({ id: `policy-${absent.id}`, label: absent.label, text: `${absent.label}: ${absent.note}` });
       }
     }
     return out;

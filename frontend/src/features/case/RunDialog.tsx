@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { createRun } from "../../api/runs";
+import { typedPath } from "../../utils/pathText";
 import { navigate } from "../tree/adapter";
 import { BrowsePanel } from "./BrowsePanel";
 import { ErrorText } from "./ErrorText";
@@ -13,17 +14,19 @@ import { buildRunBody, DEFAULT_RUN_FORM, firstRunFormError, type RunForm, valida
 import { OUTPUT_BLOCKED_REASON, useOutputCheck } from "./useOutputCheck";
 
 export function RunDialog({
+  initial,
   onClose,
   onNotice,
 }: {
+  initial?: Partial<RunForm>;
   onClose: () => void;
   onNotice?: (message: string) => void;
 }) {
   const queryClient = useQueryClient();
   const formId = useId();
-  const [form, setForm] = useState<RunForm>(DEFAULT_RUN_FORM);
+  const [form, setForm] = useState<RunForm>({ ...DEFAULT_RUN_FORM, ...initial });
   const [browsing, setBrowsing] = useState(false);
-  const [advanced, setAdvanced] = useState(false);
+  const [advanced, setAdvanced] = useState(Boolean(initial?.partitionSector));
   const set = <K extends keyof RunForm>(key: K, value: RunForm[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
 
@@ -83,7 +86,7 @@ export function RunDialog({
               style={{ flex: 1 }}
               value={form.root}
               aria-invalid={Boolean(errors.root)}
-              onChange={(e) => set("root", e.target.value)}
+              onChange={(e) => set("root", typedPath(e.target.value))}
             />
             <button type="button" className="button" onClick={() => setBrowsing((v) => !v)}>
               찾아보기

@@ -12,11 +12,13 @@ from functools import partial
 from pathlib import Path
 
 from ....core.audit import compute_sha256
+from ....core.connected_volume import stored_time
 from ....core.evidence_json import evidence_json
 from ....core.evidence_volumes import EvidenceVolume, containing_volume, windows_volumes
 from ....core.files.recorded_times import file_modified, from_image
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
+from ..._places import EvidencePlaces
 from ..._shared import (
     JSON_READ_ERRORS,
     hashed_source_or_refusal,
@@ -29,11 +31,12 @@ from ..common import isoformat_from_timestamp
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .values import decode_text_auto, source_details
 from .web_logs import (
+    WEB_LOG_FOLDERS,
     WEB_SOURCE_SUFFIXES,
     build_web_server_log_record,
     decode_url_for_triage,
     extract_query_keys,
-    is_web_server_log_path,
+    is_web_server_log,
     normalize_web_log_time,
     script_uri_name,
     web_log_source_ip,
@@ -66,10 +69,17 @@ EXECUTION_PRIMITIVES = {
 }
 
 
-def collect_webshell_and_server_log_artifacts(root: Path) -> Iterable[ArtifactRecord]:
+def collect_webshell_and_server_log_artifacts(root: Path, notes: list[str] | None = None) -> Iterable[ArtifactRecord]:
     files = sorted_evidence_files(root)
     sources = [path for path in files if path.suffix.lower() in WEB_SOURCE_SUFFIXES]
-    logs = [path for path in files if is_web_server_log_path(path)]
+    place = EvidencePlaces(root, WEB_LOG_FOLDERS, "웹 서버 로그로")
+    logs = []
+    for path in files:
+        if is_web_server_log(place(path)):
+            logs.append(path)
+        else:
+            place.leave_out(path, is_web_server_log)
+    place.tell(notes)
     files_by_name: dict[str, list[Path]] = {}
     if logs:
         for path in files:
@@ -590,6 +600,7 @@ def webshell_timeline_correlation(
     """Times of the page against its log hits; a page out of an image keeps only its modification time."""
     copied = from_image(path)
     modified = file_modified(path, stat_result)
+    accessed = stored_time(isoformat_from_timestamp(stat_result.st_atime), path.parent, stat_result.st_dev)
     first_seen = web_log_correlation.get("first_seen")
     last_seen = web_log_correlation.get("last_seen")
     delta_seconds: float | None = None
@@ -616,8 +627,8 @@ def webshell_timeline_correlation(
         "profile_version": "webshell-filesystem-log-timeline-v1",
         **modified.fields("source_modified_at"),
         # WHY: a file extracted from an image got its access and creation time from this program, not from the evidence.
-        "source_accessed_at": "" if copied else isoformat_from_timestamp(stat_result.st_atime),
-        "source_metadata_changed_at": "" if copied else isoformat_from_timestamp(stat_result.st_ctime),
+        "source_accessed_at": "" if copied else accessed[:10] if modified.timezone else accessed,
+        "source_metadata_changed_at": "" if copied else stored_time(isoformat_from_timestamp(stat_result.st_ctime), path.parent, stat_result.st_dev),
         "first_log_seen": first_seen,
         "last_log_seen": last_seen,
         "seconds_from_modified_to_first_log": delta_seconds,

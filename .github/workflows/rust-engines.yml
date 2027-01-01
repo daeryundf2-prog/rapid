@@ -1,0 +1,397 @@
+name: Rust engines
+
+# Each Rust engine against the Python one. Called by rapidtriage-ci.yml.
+on:
+  workflow_call:
+    inputs:
+      systems:
+        description: JSON list of the systems for the engines that are also built on macOS
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  rust-worker:
+    name: Rust worker checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Check Rust formatting
+        working-directory: engines/rust
+        run: cargo fmt --all -- --check
+
+      - name: Check Rust workspace
+        working-directory: engines/rust
+        run: cargo check --workspace --all-targets --locked
+
+      - name: Test Rust workspace
+        working-directory: engines/rust
+        run: cargo test --workspace --locked
+
+      - name: rapid-ntfs parity (Rust vs Python NTFS parser)
+        env:
+          RAPIDTRIAGE_REQUIRE_RAPID_NTFS: "1"
+        run: |
+          python -m pip install -e .
+          python scripts/build-native-accel.py --crate rapid-ntfs --json
+          python -m unittest tests.test_rapid_ntfs_parity -v
+
+      - name: Build rapid-worker
+        working-directory: engines/rust
+        run: cargo build --bin rapid-worker --locked
+
+      - name: Run worker Case DB smoke
+        run: python scripts/worker-case-db-smoke.py --worker engines/rust/target/debug/rapid-worker
+
+  rust-evtx-engine:
+    # Opt-in Rust EVTX decoder (rapidcore_native, RAPIDTRIAGE_EVTX_ENGINE=rust):
+    # build the PyO3 extension per OS and require zero row differences
+    # against the Python decoder.
+    name: Rust EVTX engine (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.systems) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install package
+        run: python -m pip install -e .
+
+      - name: Clippy (workspace and python feature)
+        working-directory: engines/rust
+        run: |
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo clippy -p rapidcore --features python --all-targets --locked -- -D warnings
+
+      - name: Test rapidcore
+        working-directory: engines/rust
+        run: cargo test -p rapidcore --locked
+
+      - name: Build rapidcore_native
+        run: python scripts/build-native-accel.py --crate rapidcore --json
+
+      - name: Python/Rust EVTX row differential
+        env:
+          RAPIDTRIAGE_REQUIRE_NATIVE_EVTX: "1"
+        run: python -m unittest -v tests.test_evtx_engine_diff tests.test_evtx_engine_rows_diff tests.test_rapidtriage_native_accel
+
+      - name: Python/Rust streaming row-writer differential
+        env:
+          RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES: "1"
+        run: python -m unittest -v tests.test_artifact_row_kernels
+
+      - name: EVTX engine benchmark smoke
+        run: python scripts/evtx-engine-bench.py --records 20000
+
+  rust-indicators:
+    name: Rust indicator differential (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Compare Rust and Python indicator rows
+        shell: bash
+        env:
+          RAPIDTRIAGE_RUST_INDICATORS: "1"
+        run: |
+          cargo build --manifest-path engines/rust/Cargo.toml --locked --release -p rapid-indicators
+          python -m unittest tests.test_rust_indicators
+
+  rust-registry:
+    # Opt-in Rust registry hive engine (engines/rust/crates/rapid-registry): crate checks, the
+    # PyO3 extension build, the Python-vs-Rust differential suite (zero differences required),
+    # the existing registry suites re-run on the Rust engine, and a benchmark smoke.
+    name: Rust registry engine (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.systems) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Check crate formatting
+        working-directory: engines/rust
+        run: cargo fmt -p rapid-registry -- --check
+
+      - name: Clippy
+        working-directory: engines/rust
+        run: |
+          cargo clippy -p rapid-registry --all-targets --locked -- -D warnings
+          cargo clippy -p rapid-registry --lib --features python --locked -- -D warnings
+
+      - name: Test crate
+        working-directory: engines/rust
+        run: cargo test -p rapid-registry --locked
+
+      - name: Install package
+        run: |
+          python -m pip install -U pip
+          python -m pip install -e ".[web,test]"
+
+      - name: Build and stage rapid_registry_native
+        run: python scripts/build-native-accel.py --crate rapid-registry --json
+
+      - name: Differential tests (Python vs Rust engine)
+        env:
+          RAPIDTRIAGE_REQUIRE_RUST_REGISTRY: "1"
+        run: python -m unittest -v tests.test_registry_rust_differential
+
+      - name: Registry suites on the Rust engine
+        env:
+          RAPIDTRIAGE_REGISTRY_ENGINE: rust
+        run: python -m unittest tests.test_d12_registry tests.test_parser_quality_registry tests.test_r3_registry_depth tests.test_parser_quality_r2_artifacts tests.test_rapidtriage_explorers_api tests.test_d16_ntfs_usb
+
+      - name: Benchmark smoke
+        run: python scripts/registry-engine-benchmark.py --keys 20000 --repeat 1 --json
+
+  rust-e01-extract:
+    # Opt-in Rust engine for the native E01 -> NTFS extraction (engines/rust/crates/rapid-extract):
+    # crate checks, the PyO3 extension build, Python-vs-Rust parity on synthetic NTFS images
+    # (raw everywhere, a multi-segment E01 where ewfacquire exists), the existing E01 suite on the
+    # Rust engine, and a benchmark smoke.
+    name: Rust E01 extract engine (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Check crate formatting
+        working-directory: engines/rust
+        run: cargo fmt -p rapid-extract -- --check
+
+      - name: Clippy
+        working-directory: engines/rust
+        run: |
+          cargo clippy -p rapid-extract --all-targets --locked -- -D warnings
+          cargo clippy -p rapid-extract --lib --features python --locked -- -D warnings
+
+      - name: Test crate
+        working-directory: engines/rust
+        run: cargo test -p rapid-extract --locked
+
+      - name: Install package with native E01 decoders
+        run: |
+          python -m pip install -U pip
+          python -m pip install -e ".[web,test,native-e01]"
+
+      - name: Install ewfacquire (E01 parity)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ewf-tools
+
+      - name: Build and stage rapid_extract_native
+        run: python scripts/build-native-accel.py --crate rapid-extract --json
+
+      - name: Parity tests (Python vs Rust engine)
+        env:
+          RAPIDTRIAGE_REQUIRE_RUST_E01_EXTRACT: "1"
+        run: python -m unittest -v tests.test_e01_extract_rust_parity tests.test_ntfs_image_media tests.test_live_fingerprint_listing
+
+      - name: E01 suite on the Rust engine
+        env:
+          RAPIDTRIAGE_E01_EXTRACT_ENGINE: rust
+        run: python -m unittest tests.test_rapidtriage_e01
+
+      - name: Benchmark smoke
+        run: python scripts/e01-extract-benchmark.py --files 2000 --dirs 20 --repeat 1 --json
+
+  rust-memscan:
+    # Rust memory residue scan (engines/rust/crates/rapid-memscan; default `auto`): crate checks and
+    # fuzz tests, the PyO3 extension build, the Python-vs-Rust differential suite (decompressors,
+    # segment readers and scanner on intact, damaged and fuzzed synthetic sources, provider rows,
+    # failure fallback; zero differences and no panic required), the residue suites on the Rust
+    # engine, and a benchmark smoke.
+    name: Rust memory residue scan (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.systems) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check crate formatting
+        working-directory: engines/rust
+        run: cargo fmt -p rapid-memscan -- --check
+
+      - name: Clippy
+        working-directory: engines/rust
+        run: |
+          cargo clippy -p rapid-memscan --all-targets --locked -- -D warnings
+          cargo clippy -p rapid-memscan --lib --features python --locked -- -D warnings
+
+      - name: Test crate (unit and fuzz tests)
+        working-directory: engines/rust
+        run: cargo test -p rapid-memscan --locked --release
+
+      - name: Install package
+        run: |
+          python -m pip install -U pip
+          python -m pip install -e ".[web,test]"
+
+      - name: Build and stage rapid_memscan_native
+        run: python scripts/build-native-accel.py --crate rapid-memscan --json
+
+      - name: Differential and fuzz tests (Python vs Rust engine)
+        env:
+          RAPIDTRIAGE_REQUIRE_RUST_MEMSCAN: "1"
+          RAPIDTRIAGE_MEMSCAN_FUZZ_CASES: "5000"
+        run: python -m unittest -v tests.test_memscan_rust_parity
+
+      - name: Prefetch XPRESS differential (Python vs Rust engine)
+        env:
+          RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES: "1"
+        run: python -m unittest -v tests.test_prefetch_engine tests.test_r3_prefetch_decoding
+
+      - name: Residue suites on the Rust engine
+        env:
+          RAPIDTRIAGE_MEMSCAN_ENGINE: rust
+        run: python -m unittest tests.test_kakaotalk_residue_memory tests.test_kakaotalk_memory_auto
+
+      - name: Benchmark smoke
+        run: python scripts/memscan-benchmark.py --sizes 16 --threads 1,4 --json
+
+  rust-textdup:
+    # Rust near-duplicate text comparison of the files stage (engines/rust/crates/rapid-textdup;
+    # default `auto`): crate checks, the PyO3 extension build, the differential suite against
+    # difflib and the Python reference (20,000 fuzzed pairs, pairs and budget accounting, whole-stage
+    # rows byte-identical), the files suite on the Rust engine, and a benchmark smoke.
+    name: Rust near-duplicate text (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.systems) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check crate formatting
+        working-directory: engines/rust
+        run: cargo fmt -p rapid-textdup -- --check
+
+      - name: Clippy
+        working-directory: engines/rust
+        run: |
+          cargo clippy -p rapid-textdup --all-targets --locked -- -D warnings
+          cargo clippy -p rapid-textdup --lib --features python --locked -- -D warnings
+
+      - name: Test crate
+        working-directory: engines/rust
+        run: cargo test -p rapid-textdup --locked --release
+
+      - name: Install package
+        run: |
+          python -m pip install -U pip
+          python -m pip install -e ".[web,test]"
+
+      - name: Build and stage rapid_textdup_native
+        run: python scripts/build-native-accel.py --crate rapid-textdup --json
+
+      - name: Differential and fuzz tests (difflib and Python vs Rust engine)
+        env:
+          RAPIDTRIAGE_REQUIRE_RUST_TEXTDUP: "1"
+        run: python -m unittest -v tests.test_textdup_rust_parity
+
+      - name: Files suite on the Rust engine
+        env:
+          RAPIDTRIAGE_TEXTDUP_ENGINE: rust
+        run: python -m unittest tests.test_rapidtriage_files
+
+      - name: Benchmark smoke
+        run: python scripts/textdup-benchmark.py --shapes 20x2048:5,10x2048:1 --threads 1,4 --json

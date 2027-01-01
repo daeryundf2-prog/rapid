@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..image_parts import ImageParts
 from .checkpoint import EARLIER_OUTPUT_PENDING
 from .contract import E01_STAGE_CHECKPOINT_VERSION
 
@@ -18,6 +19,7 @@ class ExtractionContext:
     checkpoint_path: Path
     source_signature: dict[str, object]
     segment_set_profile: dict[str, object]
+    image_parts: ImageParts
     requested_start_sector: int | None
     tool_preflight: list[dict[str, object]]
     missing_tools: list[str]

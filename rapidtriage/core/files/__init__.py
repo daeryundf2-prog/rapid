@@ -41,7 +41,9 @@ from .evidence_paths import (
     guarded_evidence_root,
     iter_evidence_files,
     iter_evidence_paths,
+    release_evidence_listings,
     sorted_evidence_files,
+    sorted_evidence_paths,
 )
 from .known_good import (
     DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
@@ -154,10 +156,12 @@ __all__ = [
     "python_near_duplicate_pairs",
     "register_run_output_dir",
     "register_tool_output_dir",
+    "release_evidence_listings",
     "restore_output_dir_registrations",
     "run_files_scan",
     "scan_file_candidates",
     "sorted_evidence_files",
+    "sorted_evidence_paths",
     "unopened_folders",
     "unregister_run_output_dir",
     "unregister_tool_output_dir",

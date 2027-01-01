@@ -1,6 +1,11 @@
 import { create } from "zustand";
 import { ApiError } from "../../api/client";
-import { fetchSourceImage, fetchSourceThumbnailBlob } from "../../api/viewer";
+import {
+  type EmbeddedPictureRef,
+  fetchEmbeddedPicture,
+  fetchSourceImage,
+  fetchSourceThumbnailBlob,
+} from "../../api/viewer";
 import { DEFAULT_THUMB_SIZE, THUMB_SIZES } from "../review/viewPrefs";
 import { errorText } from "../viewer/useAsync";
 import { createLimiter } from "./thumbnails";
@@ -11,7 +16,7 @@ export const THUMB_CONCURRENCY = 6;
 /** Requested thumbnail edge in px at the default tile size. */
 export const THUMB_SIZE = THUMB_SIZES[DEFAULT_THUMB_SIZE].request;
 
-const thumbSlots = createLimiter(THUMB_CONCURRENCY);
+export const thumbSlots = createLimiter(THUMB_CONCURRENCY);
 
 /**
  * Parallel poster frames: each one decodes a full video frame on the server (8K: hundreds of
@@ -45,6 +50,16 @@ export function loadThumbBlob(
       return fetchSourceImage(runId, path, signal);
     }
   });
+}
+
+/** WHY: evidence: a picture inside a cache file. Nothing else stands in for one that cannot be read: the file around it is no picture. */
+export function loadCachedPictureBlob(
+  runId: string,
+  picture: EmbeddedPictureRef,
+  signal: AbortSignal,
+  size: number = THUMB_SIZE,
+): Promise<Blob> {
+  return thumbSlots(signal, () => fetchEmbeddedPicture(runId, picture, size, signal));
 }
 
 /** Why the server gave a film no poster frame, short enough for a tile. */

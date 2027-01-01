@@ -34,6 +34,7 @@ describe("EvidenceCard partition-gap lines", () => {
         })}
         counts={undefined}
         onOpenFiles={() => {}}
+        onProcess={() => {}}
       />,
     );
     const list = screen.getByRole("list", { name: "파티션 밖 영역" });
@@ -46,7 +47,12 @@ describe("EvidenceCard partition-gap lines", () => {
 
   it("renders nothing for the check when there are no out-of-partition ranges", () => {
     render(
-      <EvidenceCard source={source({ partition_gap_lines: [] })} counts={undefined} onOpenFiles={() => {}} />,
+      <EvidenceCard
+        source={source({ partition_gap_lines: [] })}
+        counts={undefined}
+        onOpenFiles={() => {}}
+        onProcess={() => {}}
+      />,
     );
     expect(screen.queryByRole("list", { name: "파티션 밖 영역" })).toBeNull();
   });

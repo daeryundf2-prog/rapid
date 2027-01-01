@@ -73,6 +73,7 @@ Windows 배포 묶음에 함께 들어가는 다른 사람의 프로그램, 글�
 | @tanstack/store | 0.11.1 | MIT |
 | @tanstack/table-core | 9.2.4 | MIT |
 | @tanstack/virtual-core | 3.17.11 | MIT |
+| pdfjs-dist (글자표, Foxit 글꼴, 스캔 그림 풀이, core-js 3.51.0 포함) | 6.5.438 | Apache-2.0, BSD-3-Clause, BSD-2-Clause, MIT |
 | pretendard | 1.3.9 | OFL-1.1 |
 | react | 19.3.0 | MIT |
 | react-dom | 19.3.0 | MIT |
@@ -83,7 +84,7 @@ Windows 배포 묶음에 함께 들어가는 다른 사람의 프로그램, 글�
 | vite | 8.3.0 | MIT |
 | zustand | 5.0.15 | MIT |
 
-`@types/react`와 `csstype`은 잠금 파일에 있지만 형식 정의라서 배포되는 콘솔에는 들어가지 않습니다.
+`@types/react`와 `csstype`은 잠금 파일에 있지만 형식 정의라서 배포되는 콘솔에는 들어가지 않습니다. `@napi-rs/canvas`는 pdf.js를 Node.js에서 쓸 때만 필요한 것이라 들어가지 않습니다. pdf.js에 딸린 Liberation 글꼴은 GPL이라 넣지 않았습니다.
 
 ## 5. Rust 엔진에 포함된 크레이트
 

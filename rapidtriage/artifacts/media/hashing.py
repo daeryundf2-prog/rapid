@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Iterable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+import functools
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor, wait
 from itertools import islice
 from pathlib import Path
+from typing import Any
 
+from ...core.collection_index.checked_read import ChangedDuringCollectionError
 from ...core.hash_cache import (
     HASH_ALGORITHMS,
     PrefetchedHashes,
     compute_hashes_cached,
+    hash_cache_key,
     prefetch_hashes,
 )
+from ...core.models import ArtifactRecord
 from .constants import (
     AUDIO_EXTENSIONS,
     MEDIA_HASH_ALGORITHMS_BY_PROFILE,
@@ -28,6 +33,25 @@ def media_hash_algorithms(path: Path, profile: str) -> tuple[str, ...]:
     return MEDIA_HASH_ALGORITHMS_BY_PROFILE[profile]
 
 
+def of_one_file(record: Callable[..., ArtifactRecord]) -> Callable[..., ArtifactRecord]:
+    """``record(self, path, queue)``, built again when ``path`` was replaced or written meanwhile.
+
+    WHY: evidence: the digests and the facts of a picture come from several reads of its path, the native scan among
+    them; only a file that is the same before the first and after the last of them gives both."""
+
+    @functools.wraps(record)
+    def checked(self: Any, path: Path, queue: _MediaHashQueue) -> ArtifactRecord:
+        queue.settle(path)
+        for _attempt in range(2):
+            before = hash_cache_key(path, path.stat())
+            built = record(self, path, queue)
+            if hash_cache_key(path, path.stat()) == before:
+                return built
+        raise ChangedDuringCollectionError(path)
+
+    return checked
+
+
 class _MediaHashQueue:
     def __init__(self, pool: ThreadPoolExecutor, profile: str) -> None:
         if profile not in MEDIA_HASH_PROFILES:
@@ -36,6 +60,12 @@ class _MediaHashQueue:
         self.profile = profile
         # WHY: Windows Path equality folds case even where differently cased evidence files coexist.
         self.jobs: dict[str, PrefetchedHashes | None] = {}
+
+    def settle(self, path: Path) -> None:
+        """Let the read of ``path`` that was started ahead end, whatever came of it."""
+        job = self.jobs.get(str(path))
+        if job is not None:
+            wait([job[1]])
 
     def hashes(self, path: Path, *, sidecar: bool = False) -> dict[str, str]:
         algorithms = HASH_ALGORITHMS if sidecar else media_hash_algorithms(path, self.profile)

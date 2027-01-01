@@ -2,7 +2,7 @@
 
 ## Required Checks
 
-- Run `python -m unittest discover -s tests`.
+- Run `python scripts/run-tests.py` (all tests; `python -m unittest discover -s tests` leaves out those written for pytest).
 - Run `python -m compileall -q rapidtriage`.
 - Run `python -m ruff check rapidtriage tests scripts`.
 - Run `python -m vulture rapidtriage tests scripts --min-confidence 80`.
@@ -13,6 +13,7 @@
 - Run `rapidtriage validation --output-dir ./release-validation --overwrite`.
 - On Windows, run `.\scripts\windows\smoke-test-rapidtriage.ps1`.
 - On macOS/Linux, run `sh scripts/smoke-test-rapidtriage.sh`.
+- Run every CI check on the release commit (stage 3 of "CI stages" in `docs/rapidtriage-quality-checks.md`), with macOS when it is released too.
 - Build the Windows bundle from the release commit's CI wheel: `python scripts/build-windows-bundle.py --wheel <rapidtriage-*-cp312-cp312-win_amd64.whl>`.
 - Run `python scripts/build-release.py --output-dir release --windows-bundle <rapidtriage-*-windows-x64.zip>` and attach `SHA256SUMS` plus `dependency-inventory.txt`. The build also emits `sbom.cyclonedx.json` (via `scripts/generate-sbom.py`) and `release-signature-manifest.json` (via `scripts/sign-release.py`); set `RAPIDTRIAGE_SIGNING_KEY` before the build to attach an HMAC-SHA256 manifest signature, then verify with `python scripts/sign-release.py --release-dir release --verify` (add `--require-signed` to reject unsigned manifests).
 - Run `python scripts/build-release.py --output-dir release --verify`.

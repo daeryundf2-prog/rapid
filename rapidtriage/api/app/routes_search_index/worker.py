@@ -15,8 +15,6 @@ from ....core.search_index.build import read_index_meta
 from ....core.search_index.query import QueryError
 from ..search_index_service import CORRUPT_INDEX, NO_INDEX, QuerySlot
 
-DISCONNECT_POLL_SECONDS = 0.25
-
 
 def query_error(exc: QueryError) -> JSONResponse:
     """400 ``{"detail": "질의 7번째 글자: …", "position": 7}``; 404 for a missing hash set, 409 for an outdated or
@@ -30,6 +28,12 @@ class RequestGone(Exception):
     """The request ended before its worker started (the slot was already given back)."""
 
 
+def _forget_result(worker: asyncio.Task[dict[str, object]]) -> None:
+    """Take the error of a worker whose request is gone, so that asyncio does not warn that nobody read it."""
+    if not worker.cancelled():
+        worker.exception()
+
+
 async def run_cancellable(request: Request, work: Callable[[threading.Event], dict[str, object]], slot: QuerySlot) -> dict[str, object]:
     """Run ``work(cancel_event)`` in a worker thread holding ``slot``.
 
@@ -39,7 +43,6 @@ async def run_cancellable(request: Request, work: Callable[[threading.Event], di
     started; it is never leaked.
     """
     cancel = threading.Event()
-    finished = asyncio.Event()
 
     def runner() -> dict[str, object]:
         if not slot.claim():
@@ -50,26 +53,26 @@ async def run_cancellable(request: Request, work: Callable[[threading.Event], di
             slot.release()
 
     async def watch() -> None:
-        while not finished.is_set():
-            if await request.is_disconnected():
-                cancel.set()
-                return
-            try:
-                await asyncio.wait_for(finished.wait(), timeout=DISCONNECT_POLL_SECONDS)
-            except asyncio.TimeoutError:
-                continue
+        # WHY: format: Request.is_disconnected() never tells it below an HTTP middleware (the token check), so the message itself is awaited.
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+        cancel.set()
 
     watcher = asyncio.create_task(watch())
+    # WHY: format: a cancelled run_in_threadpool may return only after its thread has ended (anyio 4.17, and every version when an anyio
+    # cancel scope is cancelled), too late to tell the thread. So the thread has a task of its own and this one only waits for it.
+    worker = asyncio.create_task(run_in_threadpool(runner))
+    worker.add_done_callback(_forget_result)
     try:
-        return await run_in_threadpool(runner)
+        await asyncio.wait({worker})
+        return worker.result()
     except BaseException:
         cancel.set()
         raise
     finally:
-        finished.set()
         watcher.cancel()
-        if not slot.started:
-            slot.release()
+        if slot.release_unstarted():
+            worker.cancel()
 
 
 def load_meta(index_path: Path) -> dict[str, object]:

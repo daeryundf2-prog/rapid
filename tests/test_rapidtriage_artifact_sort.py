@@ -266,7 +266,7 @@ class ArtifactSortApiTests(unittest.TestCase):
             self.assertFalse(body["sort_supported"])
             self.assertEqual([row["record_index"] for row in page["artifacts"]], list(range(len(ROWS))))
         dotted = wait_ready(lambda: self.get(limit=10, sort="details.a.b")["artifacts"]["eventlog"])
-        self.assertEqual(dotted["sort"]["status"], "ready")
+        self.assertEqual((dotted["sort"]["status"], dotted["sort"]["reason"]), ("unsupported", "이 열에는 전체 정렬에 쓸 값이 없습니다"))
         inline = self.client.get(
             f"/api/runs/{self.run_id}/artifacts", params={"kind": "browser", "limit": 5, "sort": "timestamp"}
         ).json()

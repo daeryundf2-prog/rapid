@@ -113,7 +113,7 @@ class SameRowsOfTwoImportsTests(unittest.TestCase):
         self.run_with(mode="hacking")
         once = self.shown("Alpha")
         self.assertTrue(once)
-        self.run_with(mode="seizure")
+        self.run_with(mode="hacking", max_file_count=1)
         with closing(sqlite3.connect(self.output / "rapidtriage-case.db")) as connection:
             links = connection.execute(
                 "SELECT evidence_source_id, COUNT(file_record_id) FROM artifact WHERE artifact_type = 'mobile-contact' GROUP BY 1"

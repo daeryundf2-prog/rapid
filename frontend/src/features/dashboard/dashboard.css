@@ -400,6 +400,8 @@ button.dash-figure:disabled {
 
   .dash-case-evidence .data-table tbody th,
   .dash-case-evidence .data-table tbody td {
+    /* The row height of a table cell would cut a block of several lines. */
+    height: auto;
     min-block-size: 0;
     display: block;
     padding: 0;
@@ -481,6 +483,66 @@ textarea.dash-input {
 .dash-pending {
   display: inline-flex;
   color: var(--text-muted);
+}
+
+/* --- PC 정보 ------------------------------------------------------------------------------ */
+
+.dash-pc-row {
+  display: contents;
+}
+
+.dash-pc-row dd > .dash-note {
+  display: block;
+}
+
+.dash-pc-sources {
+  display: inline-block;
+  color: var(--text-muted);
+  font-size: var(--fs-table-aux);
+}
+
+.dash-pc-sources[open] {
+  display: block;
+}
+
+.dash-pc-sources summary {
+  cursor: pointer;
+}
+
+.dash-pc-sources ul {
+  max-height: 12rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.dash-pc-sources .dash-link {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+}
+
+.dash-pc-users {
+  margin-top: var(--space-3);
+  overflow-x: auto;
+}
+
+.dash-pc .data-table {
+  min-width: 30rem;
+  table-layout: fixed;
+}
+
+.dash-pc .data-table th:nth-child(4) {
+  width: 11%;
+}
+
+.dash-pc .data-table th:nth-child(2) {
+  width: 27%;
+}
+
+.dash-pc .data-table td {
+  overflow-wrap: anywhere;
 }
 
 /* --- case intake cards (AXIOM adoption E1) ---------------------------------------------- */

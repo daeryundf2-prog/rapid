@@ -19,6 +19,7 @@ from ..analyses import ANALYSIS_RUNNER, TERMINAL_HOOKS, AnalysisOwner
 from ..body_limit import HASH_SET_UPLOAD_MAX_BYTES, RequestBodyLimit, max_body_bytes
 from ..case_access import case_access_dependency
 from ..case_workspace import CaseWorkspace
+from ..client_watch import install_client_gone
 from ..download_log import DownloadLog
 from ..evidence_response import DEFAULT_RESPONSE, install_evidence_errors
 from ..helpers import (
@@ -32,6 +33,7 @@ from ..routes_analyses import build_analyses_router
 from ..routes_case_db import build_case_db_router
 from ..routes_cases import build_cases_router
 from ..routes_derived import build_derived_router
+from ..routes_document_look import build_document_look_router
 from ..routes_explorers import build_explorers_router
 from ..routes_flags import build_flags_router
 from ..routes_installed_programs import build_installed_programs_router
@@ -39,6 +41,7 @@ from ..routes_ioc import build_ioc_router
 from ..routes_media import build_media_router
 from ..routes_memory import build_memory_router
 from ..routes_meta import build_meta_router
+from ..routes_pc_info import build_pc_info_router
 from ..routes_reports import build_reports_router
 from ..routes_review_tools import build_review_tools_router
 from ..routes_run_plan import build_run_plan_router
@@ -114,6 +117,8 @@ def _include_routers(
     api.include_router(build_derived_router(store))
     api.include_router(build_user_activity_router(store))
     api.include_router(build_installed_programs_router(store))
+    api.include_router(build_pc_info_router(store))
+    api.include_router(build_document_look_router(store))
     api.include_router(build_explorers_router(store))
     api.include_router(build_analyses_router(store, owner=analysis_owner))
     api.include_router(build_ioc_router(store))
@@ -156,6 +161,7 @@ def create_app(
     store = job_store or default_job_store()
     # Workspace case DB (cases, evidence, notes, processing snapshots); opened on first use.
     case_workspace = CaseWorkspace(store, Path(cases_db_path) if cases_db_path else None)
+    store.case_intake = case_workspace.reader
     # Identifies this app's analyses in the process-wide runner.
     analysis_owner = AnalysisOwner(auto_search_index=auto_search_index)
     run_waits = RunWaits()
@@ -181,6 +187,7 @@ def create_app(
 
     _install_validation_errors(api)
     install_evidence_errors(api)
+    install_client_gone(api)
     auth = _resolve_auth(auth_token, require_auth, tokens_file)
     case_access_path = os.environ.get(CASE_ACCESS_ENV)
     if case_access_path and auth.user_tokens is None:

@@ -114,7 +114,7 @@ class ClosedListTests(unittest.TestCase):
 
     def test_every_warning_that_says_a_source_was_read_in_part(self) -> None:
         read_in_part = {name for name, _label, _pattern in run_problems.WARNING_REASONS}
-        self.assertEqual(read_in_part - unanalyzed.PARTIAL_PARSER_REASON_IDS, set())
+        self.assertEqual(read_in_part - unanalyzed.PARTIAL_PARSER_REASON_IDS - set(unanalyzed.MISSING_KO), set())
 
     def test_the_console_and_the_server_filter_the_same_flags(self) -> None:
         written = (REPOSITORY / "frontend/src/features/filters/rowConditions.ts").read_text(encoding="utf-8")
@@ -218,6 +218,40 @@ class DamagedStartTests(RunCase):
         self.put("Users/kim/AppData/Local/Dropbox/instance1/filecache.dbx", random.Random(3).randbytes(9000))
         payload = run_artifact_collection(self.root, kind="cloud-sync", use_cache=False)
         self.assertEqual(payload["parser_errors"], [])
+
+    TEXTS = (
+        ("windows-system", "Windows/System32/LogFiles/Firewall/pfirewall.log",
+         "#Version: 1.5\r\n#Fields: date time action protocol src-ip dst-ip\r\n2026-01-02 03:04:05 DROP TCP 192.0.2.1 10.0.0.1\r\n"),
+        ("windows-remote-access", "Program Files/TeamViewer/Connections_incoming.txt",
+         "123456789\tPC1\t02-01-2026 03:04:05\t02-01-2026 03:14:05\tkim\tRemoteControl\t{a}\r\n"),
+        ("windows-remote-access", "Users/kim/AppData/Roaming/TeamViewer/Connections.txt",
+         "123456789\t02-01-2026 03:04:05\t02-01-2026 03:14:05\tkim\tRemoteControl\t{a}\r\n"),
+        ("windows-remote-access", "Program Files/TeamViewer/TeamViewer15_Logfile.log", "2026/01/02 03:04:05.123  1234  5678 S0   connection\r\n"),
+        ("windows-remote-access", "Users/kim/AppData/Roaming/AnyDesk/ad.trace", "   info 2026-01-02 03:04:05.123  front  1234  5678  app - Client-ID: 1\r\n"),
+        ("windows-remote-access", "ProgramData/AnyDesk/connection_trace.txt", "Incoming  2026-01-02, 03:04    User   123456789    123456789\r\n"),
+        ("media-player", "Users/kim/AppData/Roaming/vlc/vlc-qt-interface.ini", "[RecentsMRU]\r\nlist=file:///C:/a.mp4\r\ntimes=1\r\n"),
+        ("cloud-sync", "Users/kim/AppData/Local/Dropbox/host.db", "0" * 40 + "\nQzpcVXNlcnNca2ltXERyb3Bib3g=\n"),
+        ("p2p", "Users/kim/AppData/Local/eMule/config/AC_SearchStrings.dat", "검색어\r\nsearch term\r\n"),
+        ("p2p", "Users/kim/AppData/Local/eMule/config/preferences.ini", "[eMule]\r\nNick=kim\r\nIncomingDir=C:\\in\r\n"),
+    )
+
+    def test_a_text_log_that_was_overwritten_is_named_and_a_whole_one_is_not(self) -> None:
+        noise = random.Random(5).randbytes(4096)
+        for number, (kind, place, text) in enumerate(self.TEXTS):
+            for name, data, damaged in (
+                ("noise", noise, True), ("zeros", bytes(len(text)), True), ("start lost", bytes(600) + text.encode() * 20, True),
+                ("whole", text.encode(), False), ("UTF-16", text.encode("utf-16"), False), ("empty", b"", False),
+                ("room behind", text.encode() + bytes(3000), False), ("room behind UTF-16", text.encode("utf-16-le") + bytes(3000), False),
+            ):
+                if "UTF-16" in name and place.endswith("host.db"):
+                    continue
+                with self.subTest(place, name=name):
+                    self.root = self.base / f"text{number}-{name}"
+                    path = self.put(place, data)
+                    payload = run_artifact_collection(self.root, kind=kind, use_cache=False)
+                    self.assertEqual([Path(error["path"]).name for error in payload["parser_errors"]], [path.name] if damaged else [])
+                    if damaged:
+                        self.assertEqual(payload["summary"]["collection_status"], "unreadable-partial")
 
     def test_the_report_of_a_run_names_the_file(self) -> None:
         self.put(LOG, b"x" * 70_000)
@@ -497,7 +531,7 @@ class RefusedFileTests(RunCase):
         other = self.put("Users/kim/Documents/data.xyz", b"data " * 900)
         prefetch = self.put("Windows/Prefetch/SAMPLE.EXE-1A2B3C4D.pf", v23_prefetch())
         summary, report = self.run_refused(text, other, prefetch)
-        self.assertEqual(self.partial_tasks(summary), ["windows-prefetch"])
+        self.assertEqual(self.partial_tasks(summary), ["windows-prefetch", "docs"])
         self.assertIn("memo.txt", report)
         self.assertIn("data.xyz", report)
         self.assertNotIn("Errno", report)

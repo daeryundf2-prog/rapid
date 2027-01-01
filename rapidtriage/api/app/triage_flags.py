@@ -38,7 +38,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from ...core.triage_rules import GRADE_RANK, GRADES, load_catalog
-from ...core.triage_rules.engine import FLAGS_FILE_NAME, SUMMARY_FILE_NAME
+from ...core.triage_rules.engine import FLAGS_FILE_NAME, SUMMARY_FILE_NAME, flag_list
 from ...core.triage_rules.stage import TRIAGE_ANALYSIS_KIND
 from .analyses import (
     ANALYSIS_ID_PATTERN,
@@ -596,10 +596,40 @@ def kind_flag_counts(summary: Mapping[str, object] | None, kind: str, artifact_t
     return totals
 
 
+def _grade_lists(summary: Mapping[str, object]) -> dict[str, dict[str, int]]:
+    """Flagged rows by strongest grade in each list that shows them (:func:`flag_list`)."""
+    by_kind = summary.get("by_kind")
+    lists: dict[str, dict[str, int]] = {}
+    for kind, counts in by_kind.items() if isinstance(by_kind, Mapping) else ():
+        held = lists.setdefault(flag_list(str(kind)), _grade_counts(None))
+        for grade, number in _grade_counts(counts).items():
+            held[grade] += number
+    return lists
+
+
+def _rule_lists(output_dir: Path | None, summary: Mapping[str, object]) -> dict[str, dict[str, int]]:
+    """Rule id -> list (:func:`flag_list`) -> flagged rows.
+
+    WHY: evidence: the artifact list never holds the flagged files, so a count of both opens a list with fewer rows. Sets
+    from before the summary told them apart are counted from their rows, which is needed only when files were flagged."""
+    known = summary.get("by_rule_list")
+    if isinstance(known, Mapping):
+        return {str(rule_id): dict(rows) for rule_id, rows in known.items() if isinstance(rows, Mapping)}
+    if not set(_grade_lists(summary)) - {"artifacts"}:
+        return {}
+    index = flags_join(output_dir).index
+    lists: dict[str, dict[str, int]] = {}
+    for kind, data in index.kinds.items() if index is not None else ():
+        for rule_id, rows in data.by_rule.items():
+            held = lists.setdefault(rule_id, {})
+            held[flag_list(kind)] = held.get(flag_list(kind), 0) + len(rows)
+    return lists
+
+
 def tree_flags_section(output_dir: Path | None) -> tuple[dict[str, object] | None, Mapping[str, object] | None]:
     """``/tree`` ``flags`` section and the summary it came from (``(None, None)`` when the run has no flag set).
 
-    ``{total, by_grade, by_rule: [{id, label, grade, status, count}], policy: [{id, label, count, note}],
+    ``{total, by_grade, by_rule: [{id, label, grade, status, count, rows}], policy: [{id, label, count, note}],
     not_evaluated: [{id, label, grade, reason, reason_ko}] | None, versions: {rule id: version}, catalog_version, source: {status, analysis_id, generated_at, …}}``;
     ``total``/``by_grade`` count rows by their strongest flag, ``by_rule`` rows per rule.
     """
@@ -610,6 +640,7 @@ def tree_flags_section(output_dir: Path | None) -> tuple[dict[str, object] | Non
     catalog = load_catalog()
     rules: list[dict[str, object]] = []
     by_rule = summary.get("by_rule")
+    lists = _rule_lists(output_dir, summary)
     if isinstance(by_rule, Mapping):
         for rule_id, count in by_rule.items():
             spec = catalog.specs.get(str(rule_id))
@@ -620,6 +651,7 @@ def tree_flags_section(output_dir: Path | None) -> tuple[dict[str, object] | Non
                     "grade": spec.grade if spec else None,
                     "status": spec.status if spec else None,
                     "count": int(count or 0),
+                    "rows": lists.get(str(rule_id)) or {"artifacts": int(count or 0)},
                 }
             )
     rules.sort(key=lambda item: (GRADE_RANK.get(str(item["grade"]), len(GRADES)), -int(item["count"]), str(item["id"])))
@@ -634,6 +666,7 @@ def tree_flags_section(output_dir: Path | None) -> tuple[dict[str, object] | Non
     section: dict[str, object] = {
         "total": int(summary.get("flagged_rows") or 0),
         "by_grade": _grade_counts(summary.get("rows_by_best_grade")),
+        "by_grade_list": _grade_lists(summary),
         "by_rule": rules,
         # WHY: ``None`` marks an evidence flag set whose summary has no such field.
         "not_evaluated": not_evaluated if isinstance(summary.get("not_evaluated"), list) else None,

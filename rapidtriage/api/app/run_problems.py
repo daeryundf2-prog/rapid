@@ -8,6 +8,7 @@ name the same things. Errors are the parser errors of the artifact outputs and t
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -20,6 +21,7 @@ from ...core.collector_errors import (
     REASON_LABELS_KO,
     REASON_LOCKED,
     REASON_PERMISSION,
+    UNREAD_REASONS,
     without_exception,
 )
 from ...core.evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay
@@ -36,6 +38,7 @@ from ...core.report_disclosures import (
     grouped_lines,
 )
 from ...core.report_evidence import evidence_timezone
+from ...core.report_run_record import mapping
 from ...core.report_text import (
     PROFILE_LABELS,
     detail_text,
@@ -44,13 +47,12 @@ from ...core.report_text import (
     parser_error_text,
     step_label,
 )
-from ...core.run_summary_file import OUTPUTS_LEFT_OUT
+from ...core.run_summary_file import OUTPUTS_LEFT_OUT, has_rows
 from .earlier_decisions import earlier_decision_count
 from .helpers import allowed_source_roots, get_job, get_output_path
 from .tree import read_output_key
 from .unanalyzed import build_unanalyzed_summary
 from .unread_outputs import (
-    has_rows,
     unread_output_message,
     unread_output_step,
     unread_outputs,
@@ -79,6 +81,7 @@ WARNING_REASONS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
     ("row-truncated", "긴 값의 일부만 저장", re.compile(r"행 단위 절단")),
     ("preview-truncated", "화면용 미리보기만 줄임", re.compile(r"미리보기 절단")),
     ("records-not-read", "일부만 읽어 빠진 기록이 있음", re.compile(r"일부만 읽음|앞부분의 기록만 읽음")),
+    ("source-not-read", "내용을 읽지 않은 자료", re.compile(r"내용을 읽지 않은")),
     ("cap-truncated", "상한까지만 읽음", re.compile(r"상한/절단 적용|truncat", re.IGNORECASE)),
     ("size-cap", "크기 상한을 넘은 문서", re.compile(r"크기 상한 초과|too-large")),
     ("binary-rejected", "글자가 아닌 내용의 문서", re.compile(r"비인쇄 문자|binary-rejected")),
@@ -290,7 +293,8 @@ def _parser_error_items(
             message = error if isinstance(error, str) else without_exception(parser_error_text(shown)) or json.dumps(error, ensure_ascii=False)
             reason_id = PARSER_ERROR_REASON_IDS.get(str(error.get("reason")), "parser-error") if named else "parser-error"
             omitted = error.get("truncated_row_errors") if named else None
-            yield _item(reason_id, "error", display.show_in(message_text(message, step=step)), step=step, source="parser_error", count=1 + int(omitted or 0))
+            item = _item(reason_id, "error", display.show_in(message_text(message, step=step)), step=step, source="parser_error", count=1 + int(omitted or 0))
+            yield {**item, "path": str(error.get("path") or "")} if named else item
 
 
 def collect_problem_items(store: RunJobStore, run_id: str, job: RunJob) -> list[dict[str, Any]]:
@@ -362,6 +366,21 @@ def group_problems(items: list[dict[str, Any]], *, limit: int) -> list[dict[str,
     )
 
 
+def _not_told_as_unread(store: RunJobStore, run_id: str, items: list[dict[str, Any]], summary: Mapping[str, object]) -> list[dict[str, Any]]:
+    """WHY: evidence: a document that could not be opened is one loss, counted among the unread files and not again as an error of a parser."""
+    documents = mapping(mapping(mapping(summary.get("disclosures")).get("documents")).get("unread_files"))
+    listed = _rows(documents.get("listed"))
+    if int(documents.get("count") or 0) > len(listed):
+        # WHY: evidence: the summary names the first files only, and the output of the document step all of them.
+        try:
+            errors = read_output_key(get_output_path(store, run_id, "docs"), "extraction_errors")
+        except HTTPException:
+            errors = None
+        listed = [row for row in _rows(errors) if row.get("read_reason") in UNREAD_REASONS] or listed
+    told = {os.path.normcase(str(row.get("path"))) for row in listed}
+    return [item for item in items if not item.get("path") or os.path.normcase(str(item["path"])) not in told]
+
+
 def build_run_problems(store: RunJobStore, run_id: str, *, reason_id: str | None = None,
                        limit: int = PROBLEM_PREVIEW_LIMIT) -> dict[str, Any]:
     job = get_job(store, run_id)
@@ -382,7 +401,8 @@ def build_run_problems(store: RunJobStore, run_id: str, *, reason_id: str | None
         "limit": limit,
         "groups": groups,
         "unanalyzed": build_unanalyzed_summary(
-            group_problems([*every, *partial_items(job.summary or {})], limit=0), run_summary=_readable_summary(job)
+            group_problems([*_not_told_as_unread(store, run_id, every, job.summary or {}), *partial_items(job.summary or {})], limit=0),
+            run_summary=_readable_summary(job),
         ),
     }
 

@@ -7,7 +7,9 @@ from here, so none of them joins what is left as if the files were adjacent.
 
 from __future__ import annotations
 
+import bisect
 import itertools
+import logging
 import re
 import struct
 import zlib
@@ -15,20 +17,28 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
+LOGGER = logging.getLogger(__name__)
 _LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 _NAMES_SHOWN = 5
 WHOLE_SET_NEEDED = "온전한 조각을 모두 같은 폴더에 두고 다시 처리하세요."
-_SHORT_SOMEWHERE = (
-    "이미지 조각을 모두 이어도 이미지에 기록된 크기나 위치와 맞지 않습니다. 어느 조각이 잘렸거나 빠졌는지 확정할 수 없습니다. "
-    "조각마다 크기나 해시를 취득 기록과 비교하세요."
+_COMPARE = "조각을 취득 기록의 크기나 해시와 비교하세요."
+_MOVED = (
+    "이미지에 기록된 것이 제자리보다 앞에서 나와, 마지막이 아닌 조각이 잘렸을 수 있습니다. 모든 조각을 이어 읽었습니다. "
+    f"이 이미지의 파일은 내용이 틀릴 수 있으니 보고서에 쓰기 전에 원본과 비교하세요. {_COMPARE}"
 )
-_UNPROVEN = (
-    "이미지 조각의 크기만으로는 잘린 조각이 있는지 확정할 수 없어 모든 조각을 이어 읽었습니다. "
-    "잘린 조각이 있다면 그 뒤에 있던 파일은 내용이 틀릴 수 있습니다. 조각의 크기나 해시를 취득 기록과 비교하세요."
+_SHORT = (
+    "이미지 조각을 모두 이어도 이미지에 기록된 크기보다 짧습니다. 잘린 조각이 있는지, 기록된 크기가 실제보다 큰지 확정할 수 없어 모든 조각을 이어 읽었습니다. "
+    f"마지막이 아닌 조각이 잘렸다면 그 뒤에 있던 파일은 내용이 틀릴 수 있습니다. {_COMPARE}"
 )
+_CUT_COULD_BE = f"모든 조각을 이어 읽었습니다. 잘린 조각이 있다면 그 뒤에 있던 파일은 내용이 틀릴 수 있습니다. {_COMPARE}"
+_UNPROVEN = f"이미지 조각의 크기만으로는 잘린 조각이 있는지 확정할 수 없어 {_CUT_COULD_BE}"
+_OTHER_IMAGE = f"모든 조각을 이어 읽었습니다. 다른 이미지의 조각이 섞였다면 내용이 틀릴 수 있습니다. {_COMPARE}"
+_UNCHECKED = f"이미지 조각이 온전한지 확인하지 못했습니다. {_CUT_COULD_BE}"
 _EWF1_SIGNATURE, _EWF2_SIGNATURE = b"EVF\x09\x0d\x0a\xff\x00", b"EVF2\r\n\x81\x00"
 _EWF1_FILE_HEADER, _EWF1_DESCRIPTOR, _EWF2_DESCRIPTOR = 13, 76, 64
+_EWF1_TABLE_HEADER = 24
 _EWF2_KINDS = {0x0D: "next", 0x0F: "done"}
 # WHY: evidence of about 1 TB has this many sections in one segment file; a first look does not read more of them.
 QUICK_LOOK_SECTIONS = 6000
@@ -39,29 +49,26 @@ class ImageParts:
     """``found``: every file of the image, in order. ``readable``: those before the first gap.
 
     ``fault`` names (Korean) the files that are missing or not whole; empty for a set without a gap.
-    ``doubt`` says that the place of the later files cannot be proven although they are read."""
+    ``short`` says that files are read although their content can be wrong: the image states more bytes than they have, or
+    records something at another place. ``doubt`` is a note on a set that can be whole."""
 
     found: tuple[Path, ...]
     readable: tuple[Path, ...]
     fault: str = ""
+    short: str = ""
     doubt: str = ""
 
     @property
     def problem(self) -> str:
-        """``fault``, what it means for the results, and what to do; ``doubt`` for a set without a gap."""
+        """Why the image is not whole, what it means for the results, and what to do; empty for a set that can be whole."""
         if not self.fault:
-            return self.doubt
+            return self.short
         if not self.readable:
             effect = "첫 조각부터 원래 위치를 알 수 없어 이미지를 읽지 않았습니다."
         else:
             unplaced = "뒤 조각은 원래 위치를 알 수 없어 읽지 않았습니다. " if len(self.readable) < len(self.found) else ""
             effect = f"읽을 수 있는 조각은 {self.readable[-1].name}까지입니다. {unplaced}그 뒤에 있던 파일과 기록은 결과에 없거나 일부만 있습니다."
-        return f"{self.fault} {effect} {WHOLE_SET_NEEDED}"
-
-    @property
-    def joined_by_name(self) -> bool:
-        """Whether Sleuth Kit would go on past ``readable``: given one name, it looks for the next numbers itself."""
-        return len(self.readable) == 1 and len(self.found) > 1 and _number(self.found[1]) == _number(self.found[0]) + 1
+        return " ".join(filter(None, (self.fault, effect, WHOLE_SET_NEEDED, self.short)))
 
 
 def _number(path: Path) -> int:
@@ -96,55 +103,49 @@ def _cut_evenly(sizes: Sequence[int]) -> bool:
     return sizes in ([*[size] * len(before), size + rest], [*[size + 1] * rest, *[size] * (len(sizes) - rest)])
 
 
-def _last_part_place(found: Sequence[Path]) -> str:
-    from .e01_native.part_places import UNKNOWN, last_part_place
-
-    try:
-        return last_part_place(found)
-    except OSError:
-        # WHY: evidence can have more parts than a program may open at once: the sizes alone decide, as for an image that records nothing.
-        return UNKNOWN
-
-
 def raw_image_parts(found: Sequence[Path]) -> ImageParts:
-    """The files of a RAW image. Its parts have no header: the name gives their order, the common size their place.
+    """The files of a RAW image. Its parts have no header: only the numbers in their names tell that one is missing.
 
-    Where the sizes say too little, the volumes in the image do (:func:`.e01_native.part_places.last_part_place`)."""
+    WHY: evidence: only behind a missing number are parts not read. A whole image can be cut into any sizes, so nothing else that is
+    found out about them takes a file out of the results; it is said beside them."""
     found = tuple(found)
     if not found or not all(map(is_numbered, found)):
         return ImageParts(found, found)
     numbers = [_number(path) for path in found]
     # WHY: acquisition tools number the first part 0 or 1; behind any other number the start of the evidence is missing.
     first = min(numbers[0], 1)
-    sizes = [path.stat().st_size for path in found]
-    counts = Counter(sizes[:-1])
-    usual = max(counts, key=lambda size: (counts[size], size)) if counts else sizes[0]
-    odd = [index for index, size in enumerate(sizes) if (size > usual if index == len(sizes) - 1 else size != usual)]
-    wrong = [] if _cut_evenly(sizes) and all(sizes) else odd or [index for index, size in enumerate(sizes) if not size]
-    width = len(found[0].suffix) - 1
-    reasons = []
     absent, count = _missing(numbers, first)
-    if not count and len(found) > 1 and all(sizes):
-        place = _last_part_place(found)
-        # WHY: evidence: parts of one size are whole unless a record shows that one lies too early; then the end is all that can be missing.
-        if place == "in-place" or place != "moved" and not wrong and (len(found) > 2 or sizes[0] == sizes[1]):
-            return ImageParts(found, found)
-        compared = counts[usual] > 1 and wrong
-        if place in ("moved", "short") and not compared:
-            return ImageParts(found, found[:1], _SHORT_SOMEWHERE)
-        if place == "unknown" and not (compared and any(sizes[index] < usual for index in wrong)):
-            return ImageParts(found, found, doubt=_UNPROVEN)
-    if count:
-        names = (f"{found[0].stem}.{number:0{width}d}" for number in absent)
-        reasons.append(f"이미지 조각이 없습니다: {_listed(names, count)}.")
-    if wrong:
-        names = (f"{found[index].name}({sizes[index]:,}바이트)" for index in wrong)
-        reasons.append(
-            f"이미지 조각의 크기가 다른 조각({usual:,}바이트)과 맞지 않습니다: {_listed(names, len(wrong))}. "
-            "처음부터 이 크기로 나눈 이미지가 확실하면 조각을 순서대로 이어 붙인 파일 하나로 처리하세요."
-        )
-    in_place = itertools.takewhile(lambda index: numbers[index] == first + index and index not in wrong, range(len(found)))
-    return ImageParts(found, tuple(found[index] for index in in_place), " ".join(reasons))
+    if not count:
+        return ImageParts(found, found, **_note_on_whole_numbers(found)) if len(found) > 1 else ImageParts(found, found)
+    width = len(found[0].suffix) - 1
+    fault = f"이미지 조각이 없습니다: {_listed((f'{found[0].stem}.{number:0{width}d}' for number in absent), count)}."
+    before = [path for index, path in enumerate(found) if numbers[index] == first + index]
+    if len({path.stat().st_size for path in before}) > 1:
+        fault += " 그 앞 조각들의 크기도 서로 달라, 잘린 조각이 있다면 그 뒤에 있던 파일은 내용이 틀릴 수 있습니다."
+    return ImageParts(found, tuple(before), fault)
+
+
+def _note_on_whole_numbers(found: Sequence[Path]) -> dict[str, str]:
+    """What is to be said about parts of which none is missing: ``short``, ``doubt`` or nothing."""
+    from .e01_native.part_places import IN_PLACE, MOVED, SHORT, last_part_place
+
+    try:
+        sizes = [path.stat().st_size for path in found]
+        if empty := [path.name for path, size in zip(found, sizes, strict=True) if not size]:
+            return {"short": f"내용이 없는 이미지 조각이 있습니다: {_listed(iter(empty), len(empty))}. {_CUT_COULD_BE}"}
+        place = last_part_place(found)
+    except Exception:
+        # WHY: evidence: the check only adds a note, so no failure of it may keep the image from being read.
+        LOGGER.warning("the parts of %s could not be checked", found[0], exc_info=True)
+        return {"doubt": _UNCHECKED}
+    if place == IN_PLACE:
+        return {}
+    if place == MOVED:
+        return {"short": _MOVED}
+    # WHY: evidence: parts of one size, or of the sizes a program gives them, can lack nothing but the end.
+    if _cut_evenly(sizes) and (len(sizes) > 2 or sizes[0] == sizes[1]):
+        return {}
+    return {"short": _SHORT} if place == SHORT else {"doubt": _UNPROVEN}
 
 
 def swm_problem(selected: Path) -> str:
@@ -193,9 +194,19 @@ def ewf_segment_suffixes(selected_suffix: str) -> Iterator[str]:
             yield f".{lead}{high}{low}"
 
 
-def _ewf_descriptor(data: bytes) -> bytes:
-    """``data`` when it is a section descriptor whose closing Adler-32 holds, else nothing."""
-    return data if len(data) > 4 and zlib.adler32(data[:-4]) == int.from_bytes(data[-4:], "little") else b""
+class _Segment(NamedTuple):
+    """How the section list of an EWF segment file ends (:func:`ewf_segment_end`), and what libewf finds in it.
+
+    ``chunks`` is the number of chunks in its tables, ``total`` that of the image (0: not stated here), both of version 1 only.
+    ``chunks`` is ``None`` when tables were passed over or could not be looked at."""
+
+    end: str
+    chunks: int | None = 0
+    total: int = 0
+
+
+def _checksum_holds(descriptor: bytes) -> bool:
+    return len(descriptor) > 4 and zlib.adler32(descriptor[:-4]) == int.from_bytes(descriptor[-4:], "little")
 
 
 def ewf_segment_end(path: Path, *, max_sections: int | None = None) -> str:
@@ -203,35 +214,62 @@ def ewf_segment_end(path: Path, *, max_sections: int | None = None) -> str:
 
     Empty for a file that is not EWF. Past ``max_sections`` only the last bytes of the file are looked at, and
     ``unknown`` is the answer when they are no last section."""
+    return _ewf_segment(path, max_sections).end
+
+
+def _ewf_segment(path: Path, max_sections: int | None) -> _Segment:
     with path.open("rb") as handle:
         signature = handle.read(8)
         size = handle.seek(0, 2)
         if signature == _EWF2_SIGNATURE:
             handle.seek(max(size - _EWF2_DESCRIPTOR, 0))
-            descriptor = _ewf_descriptor(handle.read(_EWF2_DESCRIPTOR))
-            return _EWF2_KINDS.get(int.from_bytes(descriptor[:4], "little"), "cut")
+            descriptor = handle.read(_EWF2_DESCRIPTOR)
+            return _Segment(_EWF2_KINDS.get(int.from_bytes(descriptor[:4], "little"), "cut") if _checksum_holds(descriptor) else "cut")
         if signature != _EWF1_SIGNATURE:
-            return ""
-        offset = _EWF1_FILE_HEADER
+            return _Segment("")
+        offset, chunks, total = _EWF1_FILE_HEADER, 0, 0
         for number in itertools.count(1):
             handle.seek(offset)
-            descriptor = _ewf_descriptor(handle.read(_EWF1_DESCRIPTOR))
-            kind, following = struct.unpack_from("<16sQ", descriptor.ljust(_EWF1_DESCRIPTOR, b"\0"))
-            if kind.rstrip(b"\0") in (b"next", b"done"):
-                return kind.rstrip(b"\0").decode()
-            if number > (max_sections or number):
-                return "unknown"
+            descriptor = handle.read(_EWF1_DESCRIPTOR)
+            body = handle.read(_EWF1_TABLE_HEADER)
+            past = number > (max_sections or number)
+            counted = None if past else chunks
+            if not _checksum_holds(descriptor):
+                # WHY: evidence: libewf, too, reads a segment file only up to a section that it cannot read.
+                return _Segment("unknown" if past else "cut", counted, total)
+            raw_kind, following = struct.unpack_from("<16sQ", descriptor)
+            kind = raw_kind.rstrip(b"\0")
+            if kind in (b"next", b"done"):
+                return _Segment(kind.decode(), counted, total)
+            if past:
+                return _Segment("unknown", counted, total)
+            if kind == b"table" and _checksum_holds(body):
+                chunks += int.from_bytes(body[:4], "little")
+            elif kind in (b"volume", b"disk"):
+                total = int.from_bytes(body[4:8], "little")
             if following <= offset:
-                return "cut"
+                return _Segment("cut", chunks, total)
             offset = size - _EWF1_DESCRIPTOR if number == max_sections else following
     raise AssertionError("unreachable")
 
 
-def ewf_image_parts(found: Sequence[Path], *, max_sections: int | None = None) -> ImageParts:
-    """The segment files of an E01 or Ex01 image.
+def _ewf_header_number(path: Path) -> int:
+    """The segment number that an EWF file states itself; 0 for a file that is not EWF or cannot be read."""
+    try:
+        with path.open("rb") as handle:
+            header = handle.read(16)
+    except OSError:
+        return 0
+    if len(header) < 16 or header[:8] not in (_EWF1_SIGNATURE, _EWF2_SIGNATURE):
+        return 0
+    return int(struct.unpack_from("<H", header, 9)[0] if header[:8] == _EWF1_SIGNATURE else struct.unpack_from("<I", header, 12)[0])
 
-    The chunk tables of version 1 have no chunk number, so libewf puts those behind an incomplete file too early.
-    Within that file the place is certain: it is still read, as the last one. ``max_sections`` is for the whole set."""
+
+def ewf_image_parts(found: Sequence[Path], *, max_sections: int | None = None) -> ImageParts:
+    """The segment files of an E01 or Ex01 image. ``max_sections`` is for the whole set.
+
+    WHY: evidence: only behind a missing number are files not read. The chunk tables of version 1 have no chunk number, so libewf puts those
+    behind a lost one too early; but which file lost one cannot always be told, so that is said beside the results."""
     found = tuple(found)
     if max_sections is not None:
         max_sections = max(1, max_sections // max(1, len(found)))
@@ -239,26 +277,55 @@ def ewf_image_parts(found: Sequence[Path], *, max_sections: int | None = None) -
     # WHY: File format: a set starts at .E01, so .raw or .img on one EWF file is a name of its own and not number 8,904 of a set.
     if not found or len(numbers) != len(found) or numbers[0] > 99:
         return ImageParts(found, found)
-    reasons = []
+    reasons, warnings, notes = [], [], []
+    stated = [_ewf_header_number(path) for path in found]
+    times = Counter(stated)
+    if twice := [path.name for path, number in zip(found, stated, strict=True) if number and times[number] > 1]:
+        # WHY: File format: libewf goes by the number in the header, so of two files with one number it reads only one.
+        warnings.append(f"같은 번호가 적힌 조각이 있습니다: {_listed(iter(twice), len(twice))}. {_OTHER_IMAGE}")
+    gap_in_names_only = _missing(numbers, 1)[1] and all(stated) and not _missing(sorted(stated), 1)[1]
+    if stated != numbers and (gap_in_names_only or sorted(stated) == list(range(1, len(found) + 1))):
+        # WHY: evidence: a file can be renamed; the number in its header is the one that the acquisition tool gave it.
+        moved = [path.name for path, number, named in zip(found, stated, numbers, strict=True) if number != named]
+        notes.append(f"파일 이름의 번호가 조각 안에 적힌 번호와 다릅니다: {_listed(iter(moved), len(moved))}. 조각 안에 적힌 번호의 순서로 읽었습니다.")
+        found, numbers = tuple(path for _number, path in sorted(zip(stated, found, strict=True))), sorted(stated)
     absent, count = _missing(numbers, 1)
+    in_place = len(found)
     if count:
+        first_absent = next(absent)
+        in_place, absent = bisect.bisect_left(numbers, first_absent), itertools.chain([first_absent], absent)
         reasons.append(f"이미지 조각이 없습니다: {_listed((_ewf_name(found[0], number) for number in absent), count)}.")
-    in_place = sum(1 for _ in itertools.takewhile(lambda pair: pair[0] == pair[1], enumerate(numbers, start=1)))
-    for index, path in enumerate(found[:in_place]):
-        last = index == len(found) - 1
+    segments: list[_Segment] = []
+    for path in found[:in_place]:
         try:
-            end = ewf_segment_end(path, max_sections=max_sections)
-        except OSError as exc:
-            reasons.append(f"이미지 조각을 읽지 못했습니다: {path.name}({exc.strerror}).")
-            in_place = index
-            break
-        if end == "next" and last:
-            reasons.append(f"이미지 조각이 없습니다: {_ewf_name(path, numbers[index] + 1)}부터.")
-        elif end == "cut" or not last and end in ("done", ""):
-            reasons.append(f"이미지 조각이 온전하지 않습니다: {path.name}.")
-            in_place = index + 1
-            break
-    return ImageParts(found, found[:in_place], " ".join(reasons))
+            segments.append(_ewf_segment(path, max_sections))
+        except Exception as exc:
+            LOGGER.warning("the end of %s could not be checked", path, exc_info=True)
+            segments.append(_Segment("unknown", None))
+            why = getattr(exc, "strerror", None) or type(exc).__name__
+            warnings.append(f"이미지 조각이 온전한지 확인하지 못했습니다: {path.name}({why}). 모든 조각을 이어 읽었습니다. {_COMPARE}")
+    total = segments[0].total if segments else 0
+    last = next((index for index, segment in enumerate(segments) if segment.end == "done"), None)
+    chunks = [segment.chunks for segment in segments[: None if last is None else last + 1]]
+    counted = None not in chunks
+    whole = bool(total) and counted and sum(filter(None, chunks)) == total
+    if damaged := [found[index].name for index, segment in enumerate(segments) if segment.end == "cut" or index < len(found) - 1 and not segment.end]:
+        text = f"이미지 조각이 손상되었거나 잘렸습니다: {_listed(iter(damaged), len(damaged))}."
+        if whole:
+            notes.append(f"{text} 표에 적힌 자료의 수는 이미지에 적힌 수와 같아, 모든 조각을 이어 읽었습니다. {_COMPARE}")
+        elif not counted and max_sections is not None:
+            notes.append(f"{text} {_CUT_COULD_BE}")
+        else:
+            warnings.append(f"{text} 모든 조각을 이어 읽었습니다. 그 조각부터 뒤에 있던 파일은 결과에 없거나 내용이 틀릴 수 있습니다. {_COMPARE}")
+    elif total and counted and not whole and last is not None and not count:
+        notes.append(f"이미지 조각의 표에 적힌 자료의 수가 이미지에 적힌 수와 다릅니다. {_CUT_COULD_BE}")
+    if last is not None and last < len(found) - 1 and not count:
+        behind = [path.name for path in found[last + 1 :]]
+        text = f"{found[last].name}에 이미지의 마지막 조각이라고 적혀 있는데 조각이 더 있습니다: {_listed(iter(behind), len(behind))}."
+        warnings.append(f"{text} {_OTHER_IMAGE}")
+    elif segments and not count and segments[-1].end == "next":
+        reasons.append(f"이미지 조각이 없습니다: {_ewf_name(found[-1], numbers[-1] + 1)}부터.")
+    return ImageParts(found, found[:in_place], " ".join(reasons), " ".join(warnings), " ".join(notes))
 
 
 def _ewf_name(sibling: Path, number: int) -> str:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,9 +32,18 @@ from ..e01_native import (
 )
 from ..e01_native.extraction import check_start
 from ..e01_native.media import failure_cause, with_parts_problem
-from ..e01_native.partitions import cut_media_note, select_native_partition
-from ..image_parts import WHOLE_SET_NEEDED, ImageParts, raw_image_parts
+from ..e01_native.partitions import (
+    ENCRYPTED_GUESSES,
+    cut_media_note,
+    encryption_note,
+    partition_at,
+    select_native_partition,
+)
+from ..failures import incomplete_image_error
+from ..image_parts import ImageParts, raw_image_parts
 from .contract import DiskImageExtractionError
+
+LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -63,6 +73,20 @@ def native_raw_filesystems(image_paths: Sequence[Path]) -> list[str]:
     return [name for name in found if name in WALKED_FILESYSTEMS or ntfs_engine_choice()[0] is not None]
 
 
+def encrypted_start(image_paths: Sequence[Path], requested_sector: int | None) -> str:
+    """Why no file system of the image can be read, in Korean, when the volume to read is encrypted; ``""`` otherwise."""
+    try:
+        with contextlib.closing(e01_native.RawMediaHandle(*raw_image_parts(image_paths).readable)) as handle:
+            partitions, _sector_size = native_partition_table(handle)
+            identify_partition_filesystems(handle, partitions)
+            start = select_native_partition(partitions, preferred_start_sector=requested_sector)
+    except (OSError, ValueError):
+        return ""
+    row = partition_at(partitions, start or 0) or {}
+    name = ENCRYPTED_GUESSES.get(str(row.get("filesystem_guess")))
+    return encryption_note(start, name) if name else ""
+
+
 def damaged_start(image_paths: Sequence[Path], requested_sector: int | None) -> e01_native.DamagedImageError | None:
     """Why no file system of the image can be read, when the first sector of the image or of the partition is empty."""
     try:
@@ -90,21 +114,15 @@ def raw_image_problem(parts: ImageParts) -> str:
     try:
         with contextlib.closing(e01_native.RawMediaHandle(*parts.readable)) as handle:
             return cut_media_note(handle)
-    except OSError:
+    except Exception:
+        # WHY: evidence: the note is no condition for reading the image.
+        LOGGER.warning("the stated size of %s could not be compared", parts.readable[0], exc_info=True)
         return ""
 
 
 def raw_image_refusal(parts: ImageParts) -> str:
-    """Why nothing may read a RAW image with these files, in Korean; ``""`` when a reader or tool may."""
-    if not parts.readable:
-        return parts.problem
-    if parts.joined_by_name and not native_raw_filesystems(parts.readable):
-        # WHY: Sleuth Kit finds the next file by its name and would give evidence bytes from the wrong place.
-        return (
-            f"{parts.fault} 앞 조각에는 내장 판독기로 읽을 수 있는 파티션이 없고, Sleuth Kit은 맞지 않는 조각까지 이어 읽으므로 "
-            f"쓰지 않았습니다. {WHOLE_SET_NEEDED}"
-        )
-    return ""
+    """Why nothing can read a RAW image with these files, in Korean: its first one is missing. ``""`` for any other."""
+    return "" if parts.readable else parts.problem
 
 
 def is_disc_image_path(path: Path) -> bool:
@@ -128,6 +146,7 @@ def recover_raw_image(
     extract_dir: Path,
     *,
     parts_problem: str,
+    parts_doubt: str,
     partition_start_sector: int | None,
     on_progress: ExtractProgress | None,
 ) -> NativeRawRecovery:
@@ -142,15 +161,16 @@ def recover_raw_image(
             raw=True,
         )
     except Exception as exc:
-        reason = with_parts_problem(exc, parts_problem)
-        raise DiskImageExtractionError(f"내장 판독기로 RAW 이미지를 추출하지 못했습니다: {reason}") from failure_cause(exc, parts_problem)
+        reason = with_parts_problem(exc, parts_problem or parts_doubt)
+        error = DiskImageExtractionError(f"내장 판독기로 RAW 이미지를 추출하지 못했습니다: {reason}")
+        raise incomplete_image_error(error, parts_problem) from failure_cause(exc, parts_problem)
     rows = _enrich_native_partitions(list(result["partition_table"]))
     start_sector = int(result["selected_start_sector"])
     partitions = mark_selected_partition(
         rows, start_sector, recommended_start_sector=default_native_partition(rows)
     )
     engine = _reader_label(result)
-    manifest = {**native_recovered_manifest(extract_dir, result, partitions, parts_problem=parts_problem), "engine": engine}
+    manifest = {**native_recovered_manifest(extract_dir, result, partitions, parts_problem=parts_problem, parts_doubt=parts_doubt), "engine": engine}
     return NativeRawRecovery(
         start_sector=start_sector,
         whole_image=bool(result["selected_partition"].get("whole_media")),

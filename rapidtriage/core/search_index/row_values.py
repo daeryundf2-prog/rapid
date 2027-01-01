@@ -15,6 +15,7 @@ from ..filetime import is_date_only, is_undetermined_time
 from .textutil import normalize_hash, parse_ts_ms
 
 TEXT_MAX_CHARS = 64 * 1024
+DOCUMENT_TEXT_MAX_CHARS = 20_000_000
 ARTIFACT_TEXT_MAX_CHARS = 8 * 1024
 EVENTLOG_TEXT_MAX_CHARS = 64 * 1024
 VALUE_MAX_CHARS = 1024
@@ -162,6 +163,8 @@ class BuildContext:
     roots: list[str]
     domain_of: Callable[[str, str], str]
     timeline: dict[tuple[str, int], list[DocTime]]
+    unlisted_paths: set[str] = field(default_factory=set)
+    """Paths with a timeline event that stands for more rows than it lists."""
     doc_meta: dict[str, dict[str, str]] = field(default_factory=dict)
     skipped: Counter[str] = field(default_factory=Counter)
     skipped_fields: dict[str, Counter[str]] = field(default_factory=dict)
@@ -229,9 +232,44 @@ def unindexed_value_note(literal: str) -> str | None:
         return "값 전체가 5자리 이하 숫자인 항목은 색인하지 않습니다(이벤트 ID는 eventid: 필드로 찾으세요)"
     if re.match(r"\d{4}-\d{2}-\d{2}(T|$| \d{2}:)", text):
         return "값 전체가 시각인 항목은 본문 검색에서 빠집니다(시각은 time: 필드로 찾으세요)"
-    if len(text) >= 8 and re.fullmatch(r"(0x)?[0-9a-fA-F]+", text) and any(char.isdigit() for char in text) and normalize_hash(text) is None:
+    if len(text) >= 8 and re.fullmatch(r"(0x)?[0-9a-fA-F]+", text) and re.search(r"[0-9]", text) and re.search(r"[a-fA-F]", text) and normalize_hash(text) is None:
         return "값 전체가 24자 이상 16진수인 항목은 색인하지 않습니다(전체 해시는 그대로 입력하면 찾습니다)"
     return None
+
+
+_NUMBER_LIKE = re.compile(r"\(?\+?\d[\d\-. ()]*\d")
+_GAP = r"[\s.\-]?"
+
+
+def telephone_forms(literal: str) -> tuple[list[str], str] | None:
+    """How records write the Korean telephone number ``literal``: the endings to look for, and the pattern of the whole
+    number that a record must have around one of them. ``None`` for anything else.
+
+    WHY: evidence: phones, exports and people write one number as ``01023456789``, ``010-2345-6789``, ``(010) 2345-6789`` or
+    ``+82 10-2345-6789``, and a spreadsheet drops its first 0; ``032-345-6789`` is another number than ``02-345-6789``."""
+    text = literal.strip()
+    if not _NUMBER_LIKE.fullmatch(text):
+        return None
+    digits = re.sub(r"\D", "", text)
+    national = digits.removeprefix("00").removeprefix("82") if digits.startswith(("0082", "82")) else digits
+    area = national.removeprefix("0")
+    abroad = r"\+?82[\s.\-]*\(?0?\)?[\s.\-]*"
+    if digits != area and re.fullmatch(r"1[016789]\d{7,8}|2\d{7,8}|[3-6]\d{8,9}|70\d{8}|50\d{9}", area):
+        head = 1 if area.startswith("2") and len(area) <= 9 else 3 if area.startswith("50") else 2
+        code, middle, last = area[:head], area[head:-4], area[-4:]
+        # WHY: format: without its 0 a mobile number is still known by its ten digits, a number of Seoul by nothing.
+        before = rf"(?:{abroad}|\(?0{'|' if len(area) == 10 and code.startswith('1') else ''})"
+        pattern = rf"(?<!\d){before}{code}[)\s.\-]*{middle}{_GAP}{last}(?!\d)"
+    elif found := re.fullmatch(r"(1[5-9]\d\d)-?(\d{4})", text):
+        middle, last = found[1], found[2]
+        pattern = rf"(?<!\d){middle}{_GAP}{last}(?!\d)"
+    elif found := re.fullmatch(r"(\d{3,4})-(\d{4})", text):
+        middle, last = found[1], found[2]
+        # WHY: evidence: eight digits alone are as well a date or an amount, so they count only behind an area code.
+        pattern = rf"(?<!\d)(?:(?:{abroad}|\(?0)\d{{1,3}}[)\s.\-]*{middle}{_GAP}|{middle}[\s.\-]){last}(?!\d)"
+    else:
+        return None
+    return [f"{middle}{gap}{last}" for gap in ("-", "", " ", ".")], pattern
 
 
 NO_MATCH_NOTE = "크기·개수·시각·파서 버전·검증 상태처럼 색인하지 않는 항목에만 있는 값은 결과에 나오지 않습니다. 방식을 정규식으로 바꾸면 원본에서 찾습니다"

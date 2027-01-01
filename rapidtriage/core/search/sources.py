@@ -6,6 +6,7 @@ import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 
+from ..client_waiting import ClientGone
 from ..doc_text.decoding import decode_text_bytes
 from ..docs import build_preview, extract_text
 from ..docs.mail_text import document_hit
@@ -100,6 +101,8 @@ def search_docs(
         kind = str(candidate.get("kind", ""))
         try:
             text = extract_text(path, kind)
+        except ClientGone:
+            raise
         except Exception as exc:
             if scan is not None:
                 scan.unread_documents += 1
@@ -479,6 +482,8 @@ def search_ocr(
         # Fail once when the tesseract binary is missing instead of decoding
         # every image only to fail per image.
         pytesseract.get_tesseract_version()
+    except ClientGone:
+        raise
     except Exception as exc:
         if matches:
             errors.append({"path": "", "error": f"OCR engine dependencies unavailable after sidecar search: {exc}"})
@@ -507,6 +512,8 @@ def search_ocr(
             if image is None:
                 raise OSError("image could not be decoded")
             text = pytesseract.image_to_string(image)
+        except ClientGone:
+            raise
         except Exception as exc:
             errors.append({"path": str(path), "error": str(exc)})
             continue

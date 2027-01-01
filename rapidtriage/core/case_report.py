@@ -50,6 +50,7 @@ from .report_sections import (
     step_table,
     summary_table,
     table,
+    time_sentence,
     tool_section,
 )
 from .report_text import step_label
@@ -64,7 +65,8 @@ CASE_REPORT_EXPORTS = {
     "manifest": "rapidtriage-case-report.exports.json",
 }
 RUN_FOLDER_FILES = (
-    ("rapidtriage-case.json", "검토·북마크 기록"),
+    ("rapidtriage-case.db", "판정·메모 기록"),
+    ("rapidtriage-case.json", "명령줄에서 만든 북마크 기록"),
     ("rapidtriage-submission-manifest.json", "제출 증거 해시 목록"),
     ("rapidtriage-submission-manifest.audit.json", "제출 증거 해시 목록을 만든 기록"),
     ("rapidtriage-run-report.md", "자동 분석 보고서"),
@@ -158,7 +160,9 @@ class _CaseReport:
         self.intake = intake
         self.acquisition_facts = acquisition_facts(acquisitions)
         self.write_blocker = any(item.get("write_blocker") for item in acquisitions)
-        self.attachments = attachments
+        folder = Path(str(run_summary.get("output_dir") or ""))
+        here = attachments is RUN_FOLDER_FILES and run_summary.get("output_dir") and folder.is_dir()
+        self.attachments = [row for row in attachments if (folder / row[0]).is_file()] if here else attachments
         self.attachments_note = attachments_note
         with_pictures = template not in ("executive-summary", "hash-only")
         self.items: list[ReportItem] = included_items(manifest, run_summary, pictures=with_pictures)
@@ -167,19 +171,25 @@ class _CaseReport:
         self.pictures: list[bytes] = []
 
     def markdown(self) -> str:
+        # WHY: provenance: the files of a report in several formats share one number, and any other content has another; the day it is written is no content.
+        number = f"R-{hashlib.sha256(self._written('', '').encode('utf-8')).hexdigest()[:12].upper()}"
+        return self._written(number, korean_date(self.manifest.get("generated_at")))
+
+    def _written(self, number: str, day: str) -> str:
+        self.pictures = []
         chapters, appendices = self._chapters(), self._appendices()
         title = self._given("title") or (_own_name(self.case.get("title"))) or DEFAULT_TITLE
         case_number = self._case_number()
-        lines = [meta_line(title="감정서" if self.template == EXPERT_TEMPLATE else title, case_number=case_number, report_id=self._report_id()), ""]
+        lines = [meta_line(title="감정서" if self.template == EXPERT_TEMPLATE else title, case_number=case_number, report_id=number), ""]
         lines += [f"# {'감 정 서' if self.template == EXPERT_TEMPLATE else markdown_line(title)}", ""]
-        lines += fact_table(self._cover(title, case_number), blanks=True)
+        lines += fact_table(self._cover(title, case_number, number, day), blanks=True)
         if self.template == EXPERT_TEMPLATE:
             lines += ["> 감정인이 검토하고 서명하기 전의 초안이며, 그 전에는 감정서로서 효력이 없습니다.", ""]
-        for number, (heading, body) in enumerate(chapters, start=1):
-            lines += [f"## {number}. {heading}", "", *body]
-        for number, (heading, body) in enumerate(appendices, start=1):
-            lines += [f"## 부록 {number}. {heading}", "", *body]
-        lines += [image_data_line(number, picture) for number, picture in enumerate(self.pictures, start=1)]
+        for place, (heading, body) in enumerate(chapters, start=1):
+            lines += [f"## {place}. {heading}", "", *body]
+        for place, (heading, body) in enumerate(appendices, start=1):
+            lines += [f"## 부록 {place}. {heading}", "", *body]
+        lines += [image_data_line(place, picture) for place, picture in enumerate(self.pictures, start=1)]
         return "\n".join(lines).rstrip("\n") + "\n"
 
     def _given(self, key: str) -> str:
@@ -193,13 +203,7 @@ class _CaseReport:
         reviewers = dict.fromkeys(_own_name(item.reviewer) for item in self.items if item.reviewer)
         return _own_name(self._given("investigator")) or ", ".join(name for name in reviewers if name)
 
-    def _report_id(self) -> str:
-        """The same report made again at another time, or with other items, has another number."""
-        identity = [str(self.manifest.get("generated_at") or ""), self.template, self._case_number()]
-        identity += [f"{item.citation}:{item.hashes.get('sha256')}" for item in self.items]
-        return f"R-{hashlib.sha256('|'.join(identity).encode('utf-8')).hexdigest()[:12].upper()}"
-
-    def _cover(self, title: str, case_number: str) -> list[Fact]:
+    def _cover(self, title: str, case_number: str, number: str, day: str) -> list[Fact]:
         expert = self.template == EXPERT_TEMPLATE
         scope = self._given("scope")
         name = title if title != DEFAULT_TITLE else self._given("case_name")
@@ -209,8 +213,8 @@ class _CaseReport:
             ("감정인" if expert else "분석관", markdown_text(self._examiner())),
             ("감정 기관" if expert else "소속 기관", markdown_text(self._given("organization"))),
             ("의뢰인", markdown_text(self._given("requester"))),
-            ("작성일", korean_date(self.manifest.get("generated_at"))),
-            ("보고서 번호", self._report_id()),
+            ("작성일", day),
+            ("보고서 번호", number),
             *([("의뢰 내용", markdown_lines(scope))] if scope and not expert else []),
         ]
 
@@ -241,8 +245,8 @@ class _CaseReport:
         if not self.items:
             return ["보고서에 넣기로 표시한 항목이 없습니다.", "", *skipped_items(self.manifest)]
         count = mapping(self.case.get("summary")).get("bookmark_count")
-        chosen = f"검토한 {count:,}건 가운데 " if isinstance(count, int) and count > len(self.items) else ""
-        intro = f"{chosen or '보고서에 넣기로 한 항목은 '}{len(self.items):,}건{'을 보고서에 담았습니다' if chosen else '입니다'}. 시각은 한국 표준시(KST)로 적고 UTC를 함께 적었습니다."
+        chosen = f"표시한 {count:,}건 가운데 " if isinstance(count, int) and count > len(self.items) else ""
+        intro = f"{chosen or '보고서에 넣기로 한 항목은 '}{len(self.items):,}건{'을 보고서에 담았습니다' if chosen else '입니다'}. {time_sentence(self.items)}".strip()
         detail = {"executive-summary": "brief", "technical-appendix": "technical"}.get(self.template, "full")
         blocks, pictures = item_blocks(self.items, number, detail=detail)
         self.pictures += pictures
@@ -275,7 +279,7 @@ class _CaseReport:
         technical = self.template == "technical-appendix"
         record = [*step_table(self.summary, self.disclosures), "### 검토 현황", "", *fact_table(review_facts(self.case, self.manifest))]
         appendices = [
-            ("처리 기록", [*record, *([] if self.template == "hash-only" else reviewed_pivots(self.case))]),
+            ("처리 기록", [*record, *([] if self.template == "hash-only" else reviewed_pivots(self.manifest))]),
             ("분석 프로그램", [*tool_section(self.summary, self.audit), *([*engine_table(self.audit), ""] if technical else [])]),
             ("그 밖의 처리 한계", disclosure_section(self.disclosures, self.audit, limits=self.limits)),
         ]

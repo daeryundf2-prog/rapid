@@ -32,7 +32,7 @@ from ..e01_native import (
 )
 from ..e01_native.media import failure_cause, with_parts_problem
 from ..e01_native.partitions import select_native_partition
-from ..image_parts import ewf_image_parts
+from ..failures import incomplete_image_error
 from .checkpoint import (
     NATIVE_PARTITION_TOOL,
     build_e01_resume_status,
@@ -54,7 +54,7 @@ from .recovered_root import (
     recovered_inventory_fingerprint,
 )
 from .result import E01ExtractionResult
-from .segments import describe_source_integrity, discover_e01_segments
+from .segments import describe_source_integrity
 
 LOGFILE_UNREAD_NOTE = (
     "NTFS 볼륨의 변경 로그($LogFile)는 이 처리에서 읽지 않았습니다. 최근의 파일 생성·삭제·이름 변경 흔적이 필요하면 "
@@ -89,7 +89,7 @@ def _extract_e01_native_fallback(
     checkpoint_payload = _native_checkpoint_payload(context, engine_note, ntfs_engine_label(ntfs_engine_choice()[0]))
     write_e01_stage_checkpoint(checkpoint_path, checkpoint_payload)
 
-    parts = ewf_image_parts(discover_e01_segments(source_path))
+    parts = context.image_parts
     try:
         if not parts.readable:
             raise e01_native.NativeImageError(parts.problem)
@@ -105,7 +105,8 @@ def _extract_e01_native_fallback(
     except Exception as exc:
         set_checkpoint_stage(checkpoint_payload, "native-filesystem-recovery", {"status": "failed", "error": str(exc)})
         write_e01_stage_checkpoint(checkpoint_path, checkpoint_payload)
-        raise E01ExtractionError(f"native E01 extraction failed: {with_parts_problem(exc, parts.problem)}") from failure_cause(exc, parts.problem)
+        error = E01ExtractionError(f"native E01 extraction failed: {with_parts_problem(exc, parts.problem or parts.doubt)}")
+        raise incomplete_image_error(error, parts.problem) from failure_cause(exc, parts.problem)
 
     partition_table = _enrich_native_partitions(list(result.get("partition_table") or []))
     selected_start_sector = int(result.get("selected_start_sector") or 0)
@@ -161,7 +162,7 @@ def _extract_e01_native_fallback(
             extract_dir.parent, segments=segments, partition_offset=partition_offset, partition_size=partition_size
         )
     recovered_manifest = {
-        **native_recovered_manifest(extract_dir, result, marked, parts_problem=parts.problem),
+        **native_recovered_manifest(extract_dir, result, marked, parts_problem=parts.problem, parts_doubt=parts.doubt),
         "engine": engine_label,
         # WHY: e01_catalog records the catalog JSONL pass's stats (files/bytes/errors/seconds) when
         # written, else {"written": False, "reason": ...}, for the recovered-root manifest's provenance.
@@ -209,15 +210,19 @@ def _extract_e01_native_fallback(
 
 
 def native_recovered_manifest(
-    extract_dir: Path, result: Mapping[str, object], partitions: Sequence[Mapping[str, object]], *, parts_problem: str = ""
+    extract_dir: Path, result: Mapping[str, object], partitions: Sequence[Mapping[str, object]], *, parts_problem: str = "", parts_doubt: str = "",
 ) -> dict[str, object]:
     """Recovered-root manifest of an ``extract_e01_native`` result, with what it left out; the caller adds ``engine``.
 
-    ``parts_problem``: the files of the image that are missing or not whole, in Korean."""
+    ``parts_problem``: the files of the image that are missing or not whole, ``parts_doubt``: that nothing proves them whole, in Korean.
+    What the file system of a disc says about its missing end is added to both."""
     stats = dict(result.get("stats") or {})
     # Present only when the Rust engine ran or a requested/attempted one fell back (e01_native).
     extract_engine = dict(result.get("extract_engine") or {})
     fat_extraction = result.get("fat_extraction")
+    if isinstance(fat_extraction, Mapping):
+        parts_problem = " ".join(filter(None, (parts_problem, fat_extraction.get("disc_end_problem"))))
+        parts_doubt = " ".join(filter(None, (parts_doubt, fat_extraction.get("disc_end_doubt"))))
     notes = [note for note in (parts_problem, unextracted_partitions_note(partitions)) if note]
     reading: list[str] = []
     if isinstance(fat_extraction, Mapping):
@@ -239,7 +244,7 @@ def native_recovered_manifest(
         # Records whose output name another record already took: tagged name (or none), source
         # path and MFT segment/sequence of each (first 1,000; stats count all).
         "native_output_name_collisions": list(result.get("output_name_collisions") or []),
-        **({"container_damage": result["container_damage"]} if result.get("container_damage") else {}),
+        **{key: result[key] for key in ("container_damage", "image_read_errors") if result.get(key)},
         "native_uninitialized_tails": list(result.get("uninitialized_tails") or []),
         **({"fat_extraction": dict(fat_extraction)} if isinstance(fat_extraction, Mapping) else {}),
         **({"deleted_files": deleted_files} if deleted_files else {}),
@@ -247,7 +252,7 @@ def native_recovered_manifest(
         **({"usn_journal": usn_journal} if usn_journal else {}),
         "image_parts_problem": parts_problem,
         "extraction_notes_ko": notes,
-        "extraction_reading_notes_ko": reading,
+        "extraction_reading_notes_ko": [*([parts_doubt] if parts_doubt else []), *reading],
     }
 
 
@@ -419,6 +424,11 @@ def native_coverage_notes(stats: Mapping[str, object]) -> tuple[list[str], list[
         missing.append(
             f"꺼내는 파일 수 상한 {count('file_limit'):,}개{origin}에 걸려 증거 이미지의 항목 {count('truncated'):,}개를 꺼내지 않았습니다. "
             f"모두 필요하면 {NATIVE_MAX_EXTRACT_FILES_ENV} 값을 올려 다시 처리하세요."
+        )
+    if count("mft_records_not_there"):
+        missing.append(
+            f"파일 목록($MFT)의 크기가 손상되어 실제로 있는 것보다 크게 적혀 있습니다. 기록이 있는 {count('mft_record_count'):,}개까지만 읽었습니다. "
+            "빠진 파일이 있을 수 있으니 이미지를 다른 도구로도 확인하세요."
         )
     if count("refused_reads"):
         missing.append(

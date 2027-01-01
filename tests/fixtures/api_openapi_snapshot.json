@@ -254,6 +254,9 @@
     "/api/runs/{run_id}/outputs/{output_name}/file": {
       "get": "download_run_output_api_runs__run_id__outputs__output_name__file_get"
     },
+    "/api/runs/{run_id}/pc-info": {
+      "get": "get_pc_info_api_runs__run_id__pc_info_get"
+    },
     "/api/runs/{run_id}/plan": {
       "get": "get_run_plan_api_runs__run_id__plan_get"
     },
@@ -317,8 +320,20 @@
     "/api/runs/{run_id}/source-archive-entries": {
       "get": "source_archive_entries_api_runs__run_id__source_archive_entries_get"
     },
+    "/api/runs/{run_id}/source-document-look": {
+      "get": "source_document_look_api_runs__run_id__source_document_look_get"
+    },
+    "/api/runs/{run_id}/source-document-pane": {
+      "get": "source_document_pane_api_runs__run_id__source_document_pane_get"
+    },
+    "/api/runs/{run_id}/source-document-picture": {
+      "get": "source_document_picture_api_runs__run_id__source_document_picture_get"
+    },
     "/api/runs/{run_id}/source-email-attachment": {
       "get": "source_email_attachment_api_runs__run_id__source_email_attachment_get"
+    },
+    "/api/runs/{run_id}/source-embedded-picture": {
+      "get": "source_embedded_picture_api_runs__run_id__source_embedded_picture_get"
     },
     "/api/runs/{run_id}/source-file": {
       "get": "download_source_file_api_runs__run_id__source_file_get"
@@ -343,6 +358,9 @@
     },
     "/api/runs/{run_id}/source-preview": {
       "get": "preview_source_file_api_runs__run_id__source_preview_get"
+    },
+    "/api/runs/{run_id}/source-recycled-folder": {
+      "get": "source_recycled_folder_api_runs__run_id__source_recycled_folder_get"
     },
     "/api/runs/{run_id}/source-search": {
       "get": "search_source_file_api_runs__run_id__source_search_get"

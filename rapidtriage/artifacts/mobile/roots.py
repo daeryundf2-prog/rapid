@@ -25,20 +25,27 @@ Signatures (structure/magic based, never absolute-path substrings):
 * Vendor export metadata sidecar (``export-metadata.json`` /
   ``export_manifest.json`` / ``*.export-metadata.json``) whose tool field
   names a known mobile vendor.
+
+A CSV file elsewhere counts alone when its name, headings and numbers are those of calls or messages (:func:`phone_table_roots`).
 """
 
 from __future__ import annotations
 
+import csv
+import io
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from ...core.doc_text import decode_text_bytes
 from ...core.evidence_json import evidence_json
 from ...core.unread_evidence import note_unknown_start
 from .._shared import JSON_READ_ERRORS
+from .columns import phone_table
 
 NO_MOBILE_ACQUISITION_NOTICE = "모바일 추출물 없음"
+PHONE_TABLE_KIND = "phone-table"
 
 _SQLITE_MAGIC = b"SQLite format 3\x00"
 _ADB_BACKUP_MAGIC = b"ANDROID BACKUP"
@@ -202,6 +209,33 @@ def _safe_iterdir(directory: Path) -> list[Path]:
         return list(directory.iterdir())
     except OSError:
         return []
+
+
+def phone_table_roots(walk_root: Path, files: Iterable[Path], roots: Sequence[MobileAcquisitionRoot]) -> list[MobileAcquisitionRoot]:
+    """The CSV files outside ``roots`` that say by themselves that they are calls or messages, and the contact lists beside them."""
+    kinds = {
+        path: kind
+        for path in files
+        if path.suffix.lower() == ".csv" and root_for_path(path, roots) is None and (kind := _table_kind(path))
+    }
+    folders = {path.parent for path, kind in kinds.items() if kind != "contact"}
+    return [
+        MobileAcquisitionRoot(path, PHONE_TABLE_KIND, "", path.name, single_file=True)
+        for path, kind in kinds.items()
+        if kind != "contact" or path.parent in folders
+    ]
+
+
+def _table_kind(path: Path) -> str:
+    if not (head := _read_head(path)):
+        return ""
+    whole = head[: head.rfind(b"\n")] if len(head) == _HEAD_BYTES and b"\n" in head else head
+    try:
+        rows = list(csv.DictReader(io.StringIO(decode_text_bytes(whole), newline="")))
+    except csv.Error:
+        return ""
+    table = phone_table(path.name, rows, alone=True)
+    return table.kind if table else ""
 
 
 def detect_mobile_acquisition_roots(walk_root: Path, files: Iterable[Path]) -> list[MobileAcquisitionRoot]:

@@ -7,7 +7,7 @@ import json
 import os
 import re
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -171,6 +171,7 @@ def create_or_update_case_payload(
     review_status: str | None = None,
     include_in_report: bool | None = None,
     actor: str | None = None,
+    review_hash: Callable[[str], str | None] | None = None,
 ) -> dict[str, object]:
     resolved_case_path = case_path.expanduser().resolve()
     payload = (
@@ -200,6 +201,7 @@ def create_or_update_case_payload(
             review_status=review_status,
             include_in_report=include_in_report,
             actor=actor,
+            review_hash=review_hash,
         )
     elif source_pointer or bookmark_id or tags or remove_tags or note or review_status or include_in_report is not None:
         raise CaseBookmarkError("--source is required when using bookmark-specific options")
@@ -290,6 +292,7 @@ def upsert_bookmark(
     review_status: str | None,
     include_in_report: bool | None,
     actor: str | None = None,
+    review_hash: Callable[[str], str | None] | None = None,
 ) -> None:
     """Add the row's bookmark or update it, appending to its ``review_history``.
 
@@ -352,6 +355,16 @@ def upsert_bookmark(
         stable_key=stable_key,
         review_status=review_status,
     )
+    # WHY: evidence: the digest is that of the first review; a later change of note or tag must not take over the digest of a changed file.
+    if source_command in ("docs", "files") and extracted_path:
+        previous = existing.get("snapshot") if existing and not reassigned else None
+        hashes = item.get("hashes")
+        if isinstance(previous, Mapping) and previous.get("hash"):
+            snapshot["hash"] = previous["hash"]
+        elif isinstance(hashes, Mapping) and hashes.get("sha256"):
+            snapshot["hash"] = hashes["sha256"]
+        elif not source_hash and review_hash and (existing is None or reassigned):
+            snapshot["hash"] = review_hash(extracted_path)
     merged_tags = normalize_tags(tags)
     reference = build_bookmark_reference(
         source_command=source_command,
@@ -911,7 +924,7 @@ def source_row_zone(item: Mapping[str, object]) -> str | None:
     if not any(item.get(key) == time for key in TIMESTAMP_KEYS):
         key = next((key for key in TIMESTAMP_KEYS if details.get(key) == time), "")
         return field_time_zone(str(item.get("artifact_type") or ""), details, key)
-    zone = item.get("timezone")
+    zone = item.get("timezone") or item.get("fs_timezone")
     return zone if isinstance(zone, str) and zone else None
 
 

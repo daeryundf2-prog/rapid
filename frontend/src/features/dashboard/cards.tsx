@@ -6,7 +6,13 @@
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useId, useState } from "react";
 import { announce } from "../../a11y";
-import { type CaseNotes, type EvidenceSource, getKeywordHitCount, saveCaseNotes } from "../../api/dashboard";
+import {
+  type CaseNotes,
+  type EvidencePartition,
+  type EvidenceSource,
+  getKeywordHitCount,
+  saveCaseNotes,
+} from "../../api/dashboard";
 import type { CanonicalCounts, RunWarning } from "../../api/runs";
 import { ToneChip } from "../../components/ToneChip";
 import { Icon } from "../../icons";
@@ -103,8 +109,10 @@ export function EvidenceCard({
   source,
   counts,
   onOpenFiles,
+  onProcess,
 }: {
   source: EvidenceSource;
+  onProcess: (partition: EvidencePartition) => void;
   counts: CanonicalCounts | undefined;
   onOpenFiles: () => void;
 }) {
@@ -151,6 +159,15 @@ export function EvidenceCard({
                     <button type="button" className="button ghost" onClick={onOpenFiles}>
                       선택됨 · 파일 보기
                     </button>
+                  ) : partition.readable && partition.start_sector !== null ? (
+                    <button
+                      type="button"
+                      className="button ghost"
+                      aria-label={`파티션 ${partition.number} 처리`}
+                      onClick={() => onProcess(partition)}
+                    >
+                      이 파티션 처리
+                    </button>
                   ) : (
                     <span className="dash-note">{partition.recommended ? "권장" : "—"}</span>
                   )}
@@ -196,9 +213,9 @@ export function KeywordCard({
 }) {
   const results = useQueries({
     queries: rows.map((row) => ({
-      queryKey: ["keyword-hits", runId, row.query, KEYWORD_COUNT_LIMIT],
+      queryKey: ["keyword-hits", runId, row.counted, KEYWORD_COUNT_LIMIT],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
-        getKeywordHitCount(runId, row.query, KEYWORD_COUNT_LIMIT, signal),
+        getKeywordHitCount(runId, row.counted, KEYWORD_COUNT_LIMIT, signal),
       enabled: false as boolean,
       retry: false,
       staleTime: 5 * 60_000,
@@ -215,8 +232,8 @@ export function KeywordCard({
   if (rows.length === 0) {
     return (
       <CardEmpty title="키워드가 없습니다">
-        처리 작업 모드에 기본 키워드가 없고 저장한 검색도 없습니다. 검색 노드에서 검색한 뒤 저장하면 여기에
-        건수가 표시됩니다.
+        처리할 때 찾은 키워드가 없고 저장한 검색도 없습니다. 검색 노드에서 검색한 뒤 저장하면 여기에 건수가
+        표시됩니다.
       </CardEmpty>
     );
   }
@@ -235,7 +252,7 @@ export function KeywordCard({
         {rows.map((row, index) => {
           const result = results[index];
           const count = result?.data
-            ? `${formatCount(result.data.count)}${result.data.capped ? "+" : ""}`
+            ? `${formatCount(Math.max(result.data.count, row.atLeast ?? 0))}${result.data.capped ? "+" : ""}`
             : result?.isError
               ? "오류"
               : enabled
@@ -253,8 +270,17 @@ export function KeywordCard({
                   {row.label}
                 </button>
               </td>
-              <td className="dash-note">{row.source === "profile" ? "처리 작업 모드" : "저장 검색"}</td>
-              <td className="num" title={result?.isError ? String(result.error?.message ?? "") : undefined}>
+              <td className="dash-note">{row.source === "profile" ? "처리 설정" : "저장 검색"}</td>
+              <td
+                className="num"
+                title={
+                  result?.isError
+                    ? String(result.error?.message ?? "")
+                    : result?.data?.capped
+                      ? "다 세지 못해 더 있을 수 있습니다. 키워드를 누르면 검색 화면에서 봅니다."
+                      : undefined
+                }
+              >
                 {count ?? (
                   <span className="dash-pending" title="불러오는 중">
                     <Icon name="spinner" className="dash-spin" />

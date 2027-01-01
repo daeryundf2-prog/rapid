@@ -52,6 +52,7 @@ export const EXECUTION_DOMAIN: DomainDef = {
       label: "Amcache",
       target: a("windows-execution", AMCACHE_EVIDENCE_TYPES),
       typeLabels: AMCACHE_TYPE_LABELS,
+      note: "Windows가 파일을 목록에 올린 기록입니다. 파일이 있었다는 뜻이며, 이것만으로 실행했다고 볼 수 없습니다",
       children: [
         {
           id: "exec-amcache-files",
@@ -91,8 +92,9 @@ export const EXECUTION_DOMAIN: DomainDef = {
     },
     {
       id: "exec-shimcache",
-      label: "ShimCache",
+      label: "ShimCache(존재 흔적)",
       target: a("windows-execution", ["shimcache-schema-entry"]),
+      note: "Windows가 확인한 파일의 목록이며 그 파일을 실행했다는 증거가 아닙니다. 시각은 파일 수정 시각입니다",
     },
     {
       id: "exec-bam",

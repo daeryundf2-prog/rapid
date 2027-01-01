@@ -8,6 +8,7 @@ import json
 import re
 import sqlite3
 from collections.abc import Iterator
+from functools import lru_cache
 
 from ...filetime import clock_in_window, is_date_only, parse_iso_utc
 from ..textutil import EPOCH, fold, nfc
@@ -37,6 +38,16 @@ def sx_word(text: object, term: object, cased: object = 0) -> int:
 
 
 _WORD_START_RE = re.compile(r"(?<!\w)\w")
+
+
+def sx_telephone(text: object, pattern: object) -> int:
+    """Whether ``text`` holds the telephone number that ``pattern`` (``row_values.telephone_forms``) describes."""
+    return int(isinstance(text, str) and _telephone(str(pattern)).search(text) is not None)
+
+
+@lru_cache(maxsize=64)
+def _telephone(pattern: str) -> re.Pattern[str]:
+    return re.compile(pattern)
 
 
 def sx_near(text: object, left: object, right: object, distance: object, cased: object = 0) -> int:
@@ -131,6 +142,7 @@ def sx_wall(text: object, windows: str) -> int | None:
 
 def register_functions(connection: sqlite3.Connection) -> None:
     connection.create_function("sx_word", 3, sx_word, deterministic=True)
+    connection.create_function("sx_telephone", 2, sx_telephone, deterministic=True)
     connection.create_function("sx_near", 5, sx_near, deterministic=True)
     connection.create_function("sx_data", 4, sx_data, deterministic=True)
     connection.create_function("sx_wall", 2, sx_wall, deterministic=True)

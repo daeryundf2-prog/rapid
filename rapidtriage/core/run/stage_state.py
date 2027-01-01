@@ -51,12 +51,16 @@ class RunOptions:
     case_db: bool
     skip_groups: Sequence[str]
     skip_tasks: Sequence[str]
+    keywords: tuple[str, ...] | None
+    """The words that the examiner chose; None for those of the mode."""
     e01_partition_start_sector: int | None
     source_image: Mapping[str, object] | None
     evidence_state: EvidenceState
     """The state of the evidence before anything of it was read."""
     image_partition: int | None
     """Start sector of the part of an image that is read."""
+    unread_partitions: Mapping[str, object]
+    """The other partitions of the image that can hold evidence."""
 
     @property
     def scan_limit(self) -> int:

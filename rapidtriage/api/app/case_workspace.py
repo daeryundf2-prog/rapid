@@ -13,11 +13,14 @@ import glob
 import logging
 import os
 import re
+import sqlite3
 import tempfile
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import closing, contextmanager
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import HTTPException
 
@@ -34,6 +37,7 @@ from ...core.case_db.intake import (
 from ...core.disk_image import RAW_IMAGE_SUFFIXES, is_raw_image_path
 from ...core.e01 import is_e01_path
 from ...core.e01_hash import run_e01_streaming_hash
+from ...core.e01_native.media import starts_as_ewf
 from ...core.evidence import discover_raw_parts_for_guidance, identify_evidence
 from ...core.jobs import RunJob, RunJobStore, RunRequest
 from ...core.local_paths import configured_root_entries, path_within
@@ -54,6 +58,7 @@ from .analyses import (
 
 LOGGER = logging.getLogger(__name__)
 SNAPSHOT_FILE_NAME = "processing-snapshot.json"
+_READER_WAIT_SECONDS = 1.0
 #: Linked (already finished) runs get their snapshot file here, never in the run's output folder.
 LINKED_SNAPSHOT_DIR = "rapidtriage-processing-snapshots"
 SNAPSHOT_VERSION = "processing-snapshot-v1"
@@ -231,6 +236,8 @@ def run_readiness(path: Path) -> tuple[bool, str]:
             return True, ""
         if not path.exists():
             return False, f"증거 경로가 없습니다: {path}"
+        if is_e01_path(path) and not starts_as_ewf(path):
+            return False, "파일 내용이 E01 이미지가 아닙니다(비어 있거나 다른 형식의 파일). 이미지의 첫 조각(.E01)을 다시 고르세요"
         result = identify_evidence(path).to_dict()
     except OSError as exc:
         return False, f"증거를 읽을 수 없습니다: {exc}"
@@ -267,7 +274,7 @@ def build_processing_snapshot(
         profile_block = {
             "mode": profile.mode,
             "description": profile.description,
-            "keywords": list(profile.keywords),
+            "keywords": list(profile.keywords if run_request.keywords is None else run_request.keywords),
             "artifacts_kinds": list(profile.artifacts_kinds),
             "file_scan_categories": list(profile.file_scan_categories),
             "docs_extract_kinds": list(profile.docs_extract_kinds),
@@ -358,6 +365,22 @@ class CaseWorkspace:
                     LOGGER.warning("evidence hash interrupted by a server restart: %s", citation_id)
                 self._intake = intake
             return self._intake
+
+    def reader(self) -> CaseIntake:
+        """The list of cases for reading a name out of it: it writes nothing and gives up after a second.
+
+        WHY: evidence: another program can hold the list for minutes, and an export of the records does without it."""
+
+        # WHY: format: SQLite takes no server name in the address, so a network path stands behind an empty one.
+        address = f"file://{'' if self.path().as_posix().startswith('/') else '/'}{quote(self.path().as_posix())}?mode=ro"
+
+        @contextmanager
+        def connect() -> Iterator[sqlite3.Connection]:
+            with closing(sqlite3.connect(address, uri=True, timeout=_READER_WAIT_SECONDS)) as connection:
+                connection.row_factory = sqlite3.Row
+                yield connection
+
+        return CaseIntake(connect)
 
     def linked_snapshot_dir(self, run_id: str) -> Path:
         return self.path().parent / LINKED_SNAPSHOT_DIR / evidence_slug(run_id)

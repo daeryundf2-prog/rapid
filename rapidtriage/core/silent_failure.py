@@ -14,6 +14,8 @@ LOGFILE_NAMES = ("*$logfile", "*%24logfile", "$logfile.bin", "logfile.bin")
 # WHY: evidence size: a Windows 10 disk has 154,495 files and no event log, browser store or shortcut among its first 20,000.
 MAX_TARGET_SCAN_FILES = 2_000_000
 
+from .report_run_record import mapping
+
 
 @dataclass(frozen=True)
 class ArtifactTargetRule:
@@ -122,7 +124,7 @@ def build_silent_failure_report(
     checks: list[dict[str, object]] = []
     if image_incomplete:
         checks.append(
-            make_check("image-parts", "warning", "", "이미지 조각이 빠졌거나 온전하지 않거나, 온전한지 확정할 수 없습니다. 빠지거나 내용이 틀린 파일이 있을 수 있습니다.")
+            make_check("image-parts", "warning", "", "이미지나 그 조각이 온전하지 않거나, 온전한지 확정할 수 없습니다. 빠지거나 내용이 틀린 파일이 있을 수 있습니다.")
         )
     checks.extend(build_core_stage_checks(docs_payload, files_payload, timeline_payload))
     checks.extend(build_artifact_gap_checks(target_inventory, artifact_payloads))
@@ -250,6 +252,10 @@ def build_artifact_gap_checks(
         if rule.kind not in artifact_payloads and target_count == 0:
             continue
         artifact_count = int_value(artifact_payloads.get(rule.kind, {}), "artifact_count", parent_key="summary")
+        if rule.kind == "browser":
+            # WHY: evidence: the browsers of a Mac are read into the output of the Mac.
+            by_type = mapping(mapping(artifact_payloads.get("macos-system", {}).get("summary")).get("artifact_type_counts"))
+            artifact_count += sum(int(number) for name, number in by_type.items() if str(name).startswith("browser-") and name != "browser-parse-error")  # type: ignore[call-overload]
         level = "warning" if target_count > 0 and artifact_count == 0 else "pass"
         checks.append(
             make_check(

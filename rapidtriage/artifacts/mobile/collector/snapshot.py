@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ....core import collection_index
-from ..loaders import load_rows
+from ..loaders import csv_encoding, load_rows
 
 
 class _SourcePath(type(Path())):  # type: ignore[misc]
@@ -73,8 +73,9 @@ class _ExportSnapshot:
         self.target = Path(path).resolve()
         with _open_export(path, self.target) as (stream, self.version):
             reader = _HashingReader(stream)
-            newline = "" if path.suffix.lower() == ".csv" else None
-            with io.TextIOWrapper(io.BufferedReader(reader), encoding="utf-8-sig", errors="replace", newline=newline) as text:
+            is_csv = path.suffix.lower() == ".csv"
+            encoding = csv_encoding(stream) if is_csv else "utf-8-sig"
+            with io.TextIOWrapper(io.BufferedReader(reader), encoding=encoding, errors="replace", newline="" if is_csv else None) as text:
                 self.read_errors: list[str] = []
                 self.rows = load_rows(path, stream=text, errors=self.read_errors)
                 # WHY: rows of an export that breaks half-way must still cite the digest of the whole evidence file.

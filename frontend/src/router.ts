@@ -249,6 +249,9 @@ export const EXPLORER_VIEWS: readonly ExplorerView[] = ["columns", "thumbnails",
 
 export const THUMBNAIL_KINDS: readonly string[] = ["media-image", "synthetic-media"];
 
+/** WHY: evidence: the entries of a Windows thumbnail cache are pictures, the other rows of their kind are not. */
+export const CACHED_PICTURE_TYPE = "thumbcache-entry";
+
 export function defaultExplorerView(
   collection: string | null | undefined,
   kind: string | undefined,

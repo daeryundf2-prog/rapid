@@ -4,6 +4,7 @@
  */
 
 import { useState } from "react";
+import { typedPath } from "../../utils/pathText";
 import { BrowsePanel } from "./BrowsePanel";
 import { EVIDENCE_TYPES, type EvidenceDraft, type EvidenceErrors, evidenceTypeOf } from "./wizardModel";
 
@@ -93,7 +94,7 @@ export function EvidenceFields({
             aria-describedby={pathError ? id("path-error") : undefined}
             disabled={locked}
             onBlur={() => touch("path")}
-            onChange={(e) => setPath(e.target.value)}
+            onChange={(e) => setPath(typedPath(e.target.value))}
           />
           {locked ? null : (
             <button

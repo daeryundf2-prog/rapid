@@ -91,6 +91,9 @@
         "encrypted_count": {
           "type": "integer"
         },
+        "not_opened_count": {
+          "type": "integer"
+        },
         "zero_text_count": {
           "type": "integer"
         },
@@ -273,7 +276,7 @@
           },
           "modified_at": {
             "type": "string",
-            "format": "date-time"
+            "$comment": "ISO 8601; without an offset for a ZIP entry and a FAT volume, whose zone is not recorded; empty when unknown"
           },
           "text_status": {
             "type": [
@@ -330,6 +333,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "fs_timezone": {
+            "type": "string",
+            "$comment": "The zone label of a modified_at without an offset, as in files"
           }
         }
       }
@@ -439,6 +446,9 @@
             "type": "integer"
           },
           "reason": {
+            "type": "string"
+          },
+          "read_reason": {
             "type": "string"
           },
           "error_type": {

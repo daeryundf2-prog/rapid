@@ -17,6 +17,7 @@ from ....core.local_paths import (
     ANALYSIS_ROOTS_ENV,
     configured_root_entries,
     local_path_problem,
+    one_spelling,
 )
 from .state import _BACKSLASH
 
@@ -232,7 +233,7 @@ def confine_path(raw: str, roots: list[Path], *, label: str, scope: str) -> Path
         raise HTTPException(status_code=403, detail=f"{label} 경로가 허용 범위({scope}) 밖에 있습니다: {lexical}")
     precheck_links(lexical, roots, label=label, scope=scope)
     try:
-        resolved = lexical.resolve()
+        resolved = one_spelling(lexical)
     except (OSError, RuntimeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=f"{label} 경로를 해석할 수 없습니다: {exc}") from exc
     if not _under_any(resolved, roots):

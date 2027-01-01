@@ -27,6 +27,7 @@ extraction_method_counts?: {
 }
 indexed_with_text_count?: number
 encrypted_count?: number
+not_opened_count?: number
 zero_text_count?: number
 zero_text_reason_counts?: {
 [k: string]: unknown | undefined
@@ -102,6 +103,7 @@ item_kind?: string
 attachment_count?: number
 attachments_not_indexed?: unknown[]
 attachments_indexed?: string[]
+fs_timezone?: string
 }[]
 results: {
 name_invalid_unicode?: true
@@ -126,6 +128,7 @@ path: string
 kind: string
 size: number
 reason: string
+read_reason?: string
 error_type: string
 message: string
 recoverable: boolean

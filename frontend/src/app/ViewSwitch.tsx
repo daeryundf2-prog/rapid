@@ -38,7 +38,7 @@ const VIEW_ICONS: Record<ExplorerView, IconName> = {
 
 export function ViewSwitch({ children }: { children: ReactNode }) {
   const { route, patchRoute } = useRoute();
-  const scope = { id: route.collection, kind: route.kind };
+  const scope = { id: route.collection, kind: route.kind, types: route.types };
   const availability = viewAvailability(scope);
   const active = effectiveView(route.view, scope);
   const views = VIEW_DEFS.filter((def) => !availability[def.id]);

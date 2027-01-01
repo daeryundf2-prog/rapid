@@ -237,6 +237,30 @@ describe("처리 stage (Q-IA-3)", () => {
     expect(screen.getAllByTestId(/^analysis-card-/)).toHaveLength(7);
   });
 
+  it("reads 처리 문제 again when a later run in the folder starts or stops", async () => {
+    setRoute(`#/case/${RUN}/process`);
+    let asked = 0;
+    installFetch({
+      [`/runs/${RUN}/problems`]: () => {
+        asked += 1;
+        return jsonResponse({ groups: [] });
+      },
+    });
+    renderWithClient(<ProcessPage />);
+    await waitFor(() => expect(asked).toBe(1));
+    const outcome = (plan_outcome: string) =>
+      act(() => {
+        const s = useAppStore.getState();
+        s.setRuns(
+          s.runs.map((run) => (run.run_id === RUN ? { ...run, status: "completed", plan_outcome } : run)),
+        );
+      });
+    outcome("rerun-running");
+    await waitFor(() => expect(asked).toBe(2));
+    outcome("rerun-stopped");
+    await waitFor(() => expect(asked).toBe(3));
+  });
+
   it("the analysis table has each state and its run button; the plan table reads counts and notes (S8)", async () => {
     setRoute(`#/case/${RUN}/process`);
     installFetch({

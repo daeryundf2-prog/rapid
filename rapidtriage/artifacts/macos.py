@@ -27,7 +27,7 @@ from ._shared import (
     read_numbers,
     regex_candidates,
 )
-from ._walk import iter_evidence_paths, sorted_evidence_files
+from ._walk import sorted_evidence_files, sorted_evidence_paths
 from .fsevents import decode_fsevents
 from .macos_history import (
     collect_install_history,
@@ -43,14 +43,19 @@ from .windows.browser import (
     extract_firefox_history_and_downloads,
     sqlite_table_exists,
 )
+from .windows.browser.chromium_history import chromium_history_row_reader
+from .windows.browser.firefox import firefox_places_reader
 from .windows.browser.row_records import (
     BrowserRowContext,
     browser_parse_error_record,
+    browser_row_record,
+    browser_sqlite_rows,
     sqlite_failure_reason,
 )
+from .windows.browser.urls import normalize_host, safe_parse_url
 from .windows.common import open_sqlite_snapshot
 
-PARSER_VERSION = "macos-system-v4"
+PARSER_VERSION = "macos-system-v5"
 NATIVE_SCAN_LIMIT = 8 * 1024 * 1024
 MACOS_EPOCH = dt.datetime(2001, 1, 1, tzinfo=dt.timezone.utc)
 # WHY: evidence completeness: only the Shared folder is no home; a kept Guest home shows what the guest account did.
@@ -262,6 +267,7 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
                 yield from browser_records(
                     user_root, browser_name, profile_dir.name, history_path, database_copy, history_rows, download_rows
                 )
+                yield from history_rows_of(user_root, browser_name, profile_dir.name, history_path, chromium_history_row_reader, errors)
             else:
                 yield from build_browser_storage_only_artifacts(
                     provider=MacOsSystemArtifactsProvider.name,
@@ -290,6 +296,7 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
                 yield from browser_records(
                     user_root, "firefox", profile_dir.name, places_path, database_copy, history_rows, download_rows
                 )
+                yield from history_rows_of(user_root, "firefox", profile_dir.name, places_path, firefox_places_reader, errors)
             yield from unreadable_history_records(user_root, "firefox", profile_dir.name, places_path, errors)
 
     safari_path = user_root.joinpath(*SAFARI_HISTORY)
@@ -302,7 +309,46 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
             yield from browser_records(
                 user_root, "safari", "Default", safari_path, database_copy, history_rows, download_rows
             )
+            yield from history_rows_of(user_root, "safari", "Default", safari_path, safari_visit_reader, errors)
         yield from unreadable_history_records(user_root, "safari", "Default", safari_path, errors)
+
+
+def history_rows_of(user_root: Path, browser: str, profile: str, path: Path, reader, told: list[Exception]) -> Iterable[ArtifactRecord]:
+    """One row per visit and download, as of a Windows browser; ``told`` holds the errors of this file that get a row elsewhere."""
+    context = BrowserRowContext(provider=MacOsSystemArtifactsProvider.name, user=user_root.name, browser=browser, profile=profile)
+    errors: list[ArtifactRecord] = []
+    for record in browser_sqlite_rows(context, path, errors, reader(context)):
+        if record.artifact_type != "browser-parse-error":
+            yield record
+    # WHY: evidence: the summary of a damaged history can be read while its visits cannot; without a row nobody learns of them.
+    if not told:
+        yield from errors
+
+
+def safari_visit_reader(context: BrowserRowContext):
+    def read(connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
+        if not sqlite_table_exists(connection, "history_items") or not sqlite_table_exists(connection, "history_visits"):
+            return []
+        titles = [f"NULLIF({name}.title, '')" for name, table in (("v", "history_visits"), ("i", "history_items")) if "title" in table_columns(connection, table)]
+        title = f"COALESCE({', '.join([*titles, 'NULL', 'NULL'])})"
+        return [
+            browser_row_record(
+                context,
+                "browser-visit",
+                source,
+                timestamp=isoformat_from_macos_absolute(row["visit_time"]),
+                timestamp_kind="visited",
+                source_table="history_visits",
+                source_row_id=row["id"],
+                fields={"url": str(row["url"] or ""), "title": str(row["title"] or ""), "domain": normalize_host(safe_parse_url(str(row["url"] or "")).netloc), "url_id": row["history_item"]},
+            )
+            for row in connection.execute(
+                f"SELECT v.id, v.visit_time, v.history_item, i.url, {title} AS title"
+                " FROM history_visits AS v LEFT JOIN history_items AS i ON i.id = v.history_item ORDER BY v.visit_time, v.id"
+            )
+        ]
+
+    return read
 
 
 def unreadable_history_records(
@@ -806,7 +852,7 @@ def build_macos_native_record(root: Path, path: Path, *, artifact_type: str, par
 
 def iter_apfs_snapshot_hints(root: Path) -> Iterable[Path]:
     hint_names = {".snapshots", "com.apple.timemachine.localsnapshots", "snapshots"}
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+    for path in sorted_evidence_paths(root):
         lowered = path.name.lower()
         parent_blob = str(path.parent).lower()
         if lowered in hint_names or "localsnapshot" in lowered or "apfs" in lowered and "snapshot" in parent_blob:

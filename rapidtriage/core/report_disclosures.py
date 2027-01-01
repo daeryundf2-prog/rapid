@@ -33,12 +33,18 @@ from .run.later_run import STATE_UNKNOWN, later_run_failure, later_unfinished_ru
 from .run.plan import (
     REASON_DAMAGED_IMAGE,
     REASON_SOURCE_NOT_READ,
+    REASON_UNREAD_PARTITION,
     iter_tasks,
     settled_run_plan,
     unfinished_tasks,
 )
 from .run.steps import NTFS_METADATA_SCAN_FLAGS, SCAN_CAP_FLAGS, partly_read_text
 from .run.summary.disclosures import cut_row_counts
+from .unread_partitions import (
+    chosen_by_examiner,
+    recorded_unread_partitions,
+    unread_partitions_sentence,
+)
 
 SILENT_STEP = "silent-failure-detector"
 FINISHED_STATUSES = frozenset({"completed", "reused", "ok"})
@@ -107,6 +113,8 @@ class RunDisclosures:
     skipped_paths: list[str] = field(default_factory=list)
     partly_searched: list[tuple[str, int, int]] = field(default_factory=list)
     skipped_links: list[str] = field(default_factory=list)
+    unread_partitions: str = ""
+    """The limit about the partitions of the image that were left out."""
     partly_read: list[str] = field(default_factory=list)
     """The sources of which this program read a part up to its own limit, with the counts."""
     recorded: bool = True
@@ -147,6 +155,8 @@ def collect_disclosures(run_summary: Mapping[str, object], *, for_report: bool =
         found.add(f"끝나지 않은 단계가 {len(left):,}개입니다: {_task_names(left)}.", missing=True)
     if _holds_merged_results(run_summary):
         found.add(MERGED_RESULT_NOTICE)
+    found.unread_partitions = unread_partitions_sentence(recorded_unread_partitions(run_summary))
+    found.add(found.unread_partitions, missing=not chosen_by_examiner(run_summary))
     if recorded.get("resume_restarted"):
         found.reading.append(str(recorded["resume_restarted"]))
     display = EvidenceDisplay.for_run(run_summary)
@@ -292,7 +302,10 @@ def _add_step(
         said, unknown = message_sentences(str(task.get("message") or task.get("reason") or ""), name)
         found.add_codes(unknown, name)
         # WHY: provenance: such an image was read to its end; the evidence lacks what the notes about the image name.
-        ending = "이미지에서 읽을 수 있는 파일은 꺼냈으나, 이미지에 없거나 손상된 부분이 있습니다." if task.get("reason") == REASON_DAMAGED_IMAGE else "끝까지 처리하지 못했습니다."
+        ending = {
+            REASON_DAMAGED_IMAGE: "이미지에서 읽을 수 있는 파일은 꺼냈으나, 이미지에 없거나 손상된 부분이 있습니다.",
+            REASON_UNREAD_PARTITION: "프로그램이 고른 파티션의 파일은 꺼냈으나, 처리하지 않은 파티션이 있습니다.",
+        }.get(str(task.get("reason")), "끝까지 처리하지 못했습니다.")
         sentences = [" ".join(text for text in (ending, *said, kept) if text)]
     for text in sentences:
         cut_mail = _names_cut_mail(text)
@@ -599,7 +612,7 @@ def _add_reading_notes(found: RunDisclosures, recorded: Mapping[str, object]) ->
         found.add(re.sub(r"\s*목록은 \S+에 있습니다\.", "", str(note)), "image-extract")
     found.reading.extend(str(note) for note in recorded.get("image_reading_notes") or ())  # type: ignore[union-attr]
     if recorded.get("acquisition_copy_note"):
-        found.reading.append("이미지나 폴더에서 추출한 사본을 분석했습니다. 사본에 남은 생성·접근 시각은 복사한 시각일 수 있어 타임라인에 쓰지 않았습니다.")
+        found.reading.append("입력한 자료의 생성·접근 시각은 자료를 복사하거나 추출한 시각일 수 있어 타임라인에 쓰지 않았습니다.")
     if recorded.get("atime_note"):
         found.reading.append("파일의 마지막 접근 시각은 분석 중 파일을 읽으면서 바뀔 수 있으므로 사용자 행위의 근거로 쓰면 안 됩니다.")
     registry = mapping(recorded.get("registry_context"))
@@ -617,7 +630,7 @@ def _add_reading_notes(found: RunDisclosures, recorded: Mapping[str, object]) ->
         reasons, unknown = reasons_text(mapping(files.get("exclusion_reason_counts")))
         found.add_codes(unknown, "files")
         found.reading.append(
-            f"파일 {files['excluded_file_count']:,}개는 후보 목록에 넣지 않았습니다(사유: {reasons or '기록 없음'}, 종류: {kinds}). 전체 파일 목록에는 있습니다."
+            f"파일 {files['excluded_file_count']:,}개는 후보 목록에 넣지 않았습니다(사유: {reasons or '기록 없음'}, 종류: {kinds}). 탐색의 '후보 외 파일(인벤토리)'에서 볼 수 있습니다."
         )
 
 

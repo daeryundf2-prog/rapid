@@ -445,6 +445,10 @@ def duration_fields(row: Mapping[str, object], keys: Iterable[str], unitless_key
         if clock:
             seconds = int(clock[1]) * 3600 + int(clock[2]) * 60 + int(clock[3])
             return {"duration_seconds": f"{seconds}{(clock[4] or '').rstrip('0').rstrip('.')}", "duration_raw": text}
+        parts = re.fullmatch(r"(?:(\d+)\s*시간)?\s*(?:(\d+)\s*분)?\s*(?:(\d+)\s*초)?", text)
+        if parts:
+            hours, minutes, rest = (int(part or 0) for part in parts.groups())
+            return {"duration_seconds": str(hours * 3600 + minutes * 60 + rest), "duration_raw": text}
         if key not in unitless and re.fullmatch(r"\d+(\.\d+)?", text):
             return {"duration_seconds": text}
         return {"duration_seconds": "", "duration_raw": text, "duration_status": "unit-unrecorded"}

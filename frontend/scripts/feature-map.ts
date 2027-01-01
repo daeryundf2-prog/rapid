@@ -30,7 +30,7 @@ const post = (path: string) => `POST ${runApi}/${path}`;
 const caseApi = "/api/cases/{caseId}";
 const reviewApi = ["POST /api/case-db/review-batch"];
 const screenApis: Record<string, string[]> = {
-  intake: get("dashboard", "summary", "processing-snapshot"),
+  intake: get("dashboard", "pc-info", "summary", "processing-snapshot"),
   process: get("plan", "analyses"),
   analysis: get("analyses"),
   derived: get("derived", "derived/{table}"),
@@ -149,6 +149,8 @@ const apiById: Record<string, string[]> = {
   "report-preview": get("review-map", "case"),
   "run-plan-groups": ["GET /api/run-plan/preview"],
   "archive-search": get("source-archive-entries"),
+  "viewer-recycled": get("source-recycled-folder"),
+  "viewer-cached-picture": get("source-embedded-picture"),
   "hex-scroll": get("source-hex-range"),
   "sqlite-wal-banner": get("source-sqlite-wal-preview"),
 };

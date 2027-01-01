@@ -532,9 +532,9 @@ def _validate_terms(terms: list[tuple[Term, bool]], warnings: list[str]) -> None
     for term, _negated in terms:
         name = term.field
         if name in S2_FIELDS:
-            raise QueryError(f"'{name}:' 필드는 검색 S2 단계에서 지원합니다(아직 사용할 수 없음)", term.pos)
+            raise QueryError(f"'{name}:' 조건은 아직 쓸 수 없습니다. 조건 이름을 빼고 찾을 말만 넣으세요", term.pos)
         if name in S3_FIELDS:
-            raise QueryError(f"'{name}:' 필드는 검색 S3 단계에서 지원합니다(아직 사용할 수 없음)", term.pos)
+            raise QueryError(f"'{name}:' 조건은 아직 쓸 수 없습니다. 조건 이름을 빼고 찾을 말만 넣으세요", term.pos)
         value = term.value
         if name == "re" or value.kind == "regex":
             validate_regex(value.text, value.pos or term.pos, value.flags)

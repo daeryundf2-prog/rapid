@@ -25,6 +25,7 @@ from ..pst.mailbox import MailboxItems
 from ..zip_members import ARCHIVED_SOURCE_SEPARATOR, SourceReadError, find_zip_entry
 from ..zip_names import zip_datetime_iso, zip_entry_name
 from .formats import MAX_EXTRACT_TEXT_BYTES, SUPPORTED_DOC_EXTS, TextExtractionTooLarge
+from .software_folders import in_program_folder
 
 # WHY: configuration, log and markup files inside a ZIP are program content (installers, web exports), thousands per
 # archive; they are counted as unread members, not listed as documents.
@@ -33,7 +34,27 @@ ARCHIVED_DOC_EXTS = SUPPORTED_DOC_EXTS - {
 }
 ZIP_ENTRY_TIME_ORIGIN = "zip-entry-local-time"
 _MEMBER_PATH = re.compile(rf"(.+?\.zip){re.escape(ARCHIVED_SOURCE_SEPARATOR)}(.+)", re.IGNORECASE | re.DOTALL)
+CLOSED_ARCHIVE_SUFFIXES = frozenset({".7z", ".alz", ".cab", ".egg", ".rar", ".zipx"})
 _UNREADABLE_LISTED = 20
+_BROWSER_INSTALLER = re.compile(
+    r"(?:.*/)?(?:program files(?: \(x86\))?|users/[^/]+/appdata/local)/(?:[^/]+/){1,3}application/[\d.]+/installer/(?:chrome|msedge|brave|whale|vivaldi|opera|[a-z]+\.packed)\.7z"
+)
+
+
+def came_with_software(path: Path, root: Path) -> bool:
+    """Whether Windows or a program put the archive ``path`` of the evidence ``root`` where it is.
+
+    WHY: evidence: every PC holds hundreds of installer cabinets, which would hide the few archives of a person, and Chromium
+    browsers keep their own installer as ``Application/<version>/Installer/chrome.7z``. Any other archive is told, also in
+    ``System32``, and so is a cabinet in ``Windows/Temp`` or loose in ``ProgramData``: stolen files are packed there."""
+    try:
+        parts = path.relative_to(root).parts
+    except ValueError:
+        return False
+    if _BROWSER_INSTALLER.fullmatch("/".join(parts).casefold()):
+        return True
+    folders = [part.casefold() for part in parts[:-1]]
+    return path.suffix.lower() == ".cab" and (in_program_folder(parts) or "users" in folders and "appdata" in folders)
 
 
 class EncryptedMemberError(ArchiveEntryError):
@@ -113,6 +134,18 @@ class ArchiveScan:
     unread_members: Counter[str] = field(default_factory=Counter)
     unreadable: list[dict[str, str]] = field(default_factory=list)
     unreadable_count: int = 0
+    closed: list[str] = field(default_factory=list)
+    closed_count: int = 0
+    closed_software_count: int = 0
+
+    def note_closed(self, path: Path, root: Path) -> None:
+        """An archive of a format whose contents are not read; one that came with software is only counted."""
+        if came_with_software(path, root):
+            self.closed_software_count += 1
+            return
+        self.closed_count += 1
+        if len(self.closed) < _UNREADABLE_LISTED:
+            self.closed.append(str(path))
 
     def candidates(self, path: Path, archives: ContainerDocuments) -> Iterator[DocumentCandidate]:
         """The documents of the ZIP ``path``; every other member is counted by its kind."""
@@ -149,5 +182,8 @@ class ArchiveScan:
             "document_count": self.document_count,
             "unread_member_kind_counts": dict(sorted(self.unread_members.items())),
             "unreadable_count": self.unreadable_count,
+            "closed_count": self.closed_count,
+            "closed": self.closed,
+            "closed_software_count": self.closed_software_count,
             "unreadable": self.unreadable,
         }

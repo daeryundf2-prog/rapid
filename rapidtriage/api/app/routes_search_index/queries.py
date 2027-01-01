@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from ....core import telemetry
 from ....core.jobs import RunJob, RunJobStore
+from ....core.run_summary_file import unopened_row_outputs
 from ....core.search_index.build import stale_reasons
 from ....core.search_index.engine import (
     DEFAULT_BUDGET_SECONDS,
@@ -134,6 +135,7 @@ async def answer_query(store: RunJobStore, run_id: str, body: SearchQueryBody, r
             stale_reasons=stale_reasons(meta, job.summary or {}, output_dir, ANALYSIS_RUNNER.load_state),
         )
         marks.apply_truncation(result, uses_review=bool(result.pop("uses_review", False)))
+        result["query"]["parsed"]["warnings"] += _unopened_output_warnings(job)  # type: ignore[index]
         _add_source_paths(job, result.get("rows"))
         return result
 
@@ -147,9 +149,16 @@ async def answer_query(store: RunJobStore, run_id: str, body: SearchQueryBody, r
     return {"run_id": run_id, **result}
 
 
-def _add_stale_state(result: dict[str, object], reasons: list[str]) -> None:
+def _unopened_output_warnings(job: RunJob) -> list[str]:
+    """That the run named outputs outside its folder: the index holds none of their rows, however often it is built."""
+    names = unopened_row_outputs(job.summary or {})
+    return [f"처리 요약이 결과 폴더 밖의 파일을 가리켜 읽지 않은 결과가 있습니다: {', '.join(names)}. 그 안에 검색어가 있는지 확인하지 못했습니다"] if names else []
+
+
+def _add_index_state(result: dict[str, object], job: RunJob, meta: dict[str, object], output_dir: Path) -> None:
+    reasons = stale_reasons(meta, job.summary or {}, output_dir, ANALYSIS_RUNNER.load_state)
     result["index"] = {**result["index"], "stale": bool(reasons), "stale_reasons": reasons}  # type: ignore[dict-item]
-    result["warnings"] = [*(result.get("warnings") or []), *stale_index_warnings(reasons)]  # type: ignore[misc]
+    result["warnings"] = [*(result.get("warnings") or []), *stale_index_warnings(reasons), *_unopened_output_warnings(job)]  # type: ignore[misc]
 
 
 async def answer_count(store: RunJobStore, run_id: str, body: SearchCountBody, request: Request) -> Any:
@@ -176,7 +185,7 @@ async def answer_count(store: RunJobStore, run_id: str, body: SearchCountBody, r
             review_truncated=lambda: marks.truncated,
             hashset_resolver=hash_set_path,
         )
-        _add_stale_state(result, stale_reasons(meta, job.summary or {}, output_dir, ANALYSIS_RUNNER.load_state))
+        _add_index_state(result, job, meta, output_dir)
         return result
 
     slot = QUERY_LIMITER.acquire(run_id)
@@ -239,7 +248,7 @@ async def answer_hashes(store: RunJobStore, run_id: str, body: HashesBody, reque
         meta = load_meta(index_path)
         result = run_hashes(index_path, meta, pairs, budget=Budget(DEFAULT_BUDGET_SECONDS, cancel), docs_per_hash=body.docs_per_hash)
         payload = {**result, "index": {"build_id": meta.get("build_id")}}
-        _add_stale_state(payload, stale_reasons(meta, job.summary or {}, output_dir, ANALYSIS_RUNNER.load_state))
+        _add_index_state(payload, job, meta, output_dir)
         return payload
 
     slot = QUERY_LIMITER.acquire(run_id)

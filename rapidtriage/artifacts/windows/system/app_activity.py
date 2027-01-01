@@ -12,7 +12,7 @@ from ....core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from ....core.models import ArtifactRecord
 from ....core.unread_evidence import note_damaged_start
 from ..._shared import mapping_field
-from ..._walk import iter_evidence_paths
+from ..._walk import sorted_evidence_paths
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .profile_attribution import ProfileAttributions, windows_user_profile_attribution
 from .sqlite_inventory import TIMELINE_ROW_LIMIT, sqlite_schema_inventory
@@ -23,7 +23,7 @@ INVENTORY_SAMPLE_LIMIT = 10
 
 def collect_activity_notification_uwp_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     attributions = ProfileAttributions(root)
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+    for path in sorted_evidence_paths(root):
         name = path.name.lower()
         if path.is_file() and name == "activitiescache.db":
             yield from build_activity_style_records(path, "activities-cache-db", "connected-devices-activities", root)
@@ -280,7 +280,7 @@ def uwp_package_identity(package_name: str) -> dict[str, object]:
 
 def uwp_package_index(root: Path) -> list[dict[str, object]]:
     packages: list[dict[str, object]] = []
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+    for path in sorted_evidence_paths(root):
         if not path.is_dir() or path.parent.name.lower() != "packages" or "appdata" not in str(path).lower():
             continue
         identity = uwp_package_identity(path.name)

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import mimetypes
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -16,11 +18,15 @@ from ....core.archive_entry import (
     source_size,
 )
 from ....core.doc_text import decode_text_with, detect_and_decode_text
+from ....core.doc_text.ole import OleError
 from ....core.docs import (
     SUPPORTED_DOC_EXTS,
+    extract_document_text,
     extract_redacted_text,
     redact_document_text,
 )
+from ....core.docs.content_kind import content_kind
+from ....core.docs.formats import TextExtractionTooLarge
 from ....core.evidence_text import quote_path as quote
 from ....core.files.recorded_times import file_modified
 from ....core.hash_cache import compute_hashes_fresh, hash_cache_assessment
@@ -203,15 +209,41 @@ def _add_msg_preview(payload: dict[str, object], run_id: str, source: SourceFile
     return True
 
 
+ENCRYPTED_DOCUMENT_NOTE = "암호가 걸린 문서라 본문을 읽지 못했습니다."
+DISTRIBUTED_DOCUMENT_NOTE = "배포용이거나 암호가 걸린 문서라 본문을 읽지 못했습니다. 파일에 저장된 미리보기 글자만 보여 줍니다."
+LARGE_DOCUMENT_NOTE = "파일이 커서 여기서는 본문을 보여 주지 않습니다. 원본 받기로 내려받아 확인하세요."
+DAMAGED_DOCUMENT_NOTE = "파일이 잘렸거나 손상되어 본문을 읽지 못했습니다."
+
+
+def _content_note(source_path: Path, suffix: str, text: str) -> str:
+    """Why the text of a document is missing or not all of it, in Korean; empty when it was read."""
+    if text and suffix not in (".hwp", ".hwpx"):
+        return ""
+    try:
+        read = extract_document_text(source_path, suffix.lstrip("."))
+    except TextExtractionTooLarge:
+        return LARGE_DOCUMENT_NOTE
+    except (zipfile.BadZipFile, ET.ParseError, EOFError, OleError):
+        return DAMAGED_DOCUMENT_NOTE
+    except Exception:
+        return ""
+    if read.encrypted:
+        return DISTRIBUTED_DOCUMENT_NOTE if text else ENCRYPTED_DOCUMENT_NOTE
+    return ""
+
+
 def build_source_preview(run_id: str, source_path: Path, *, max_chars: int = 20000) -> dict[str, object]:
     stat = source_path.stat()
-    suffix = source_path.suffix.lower()
-    mime_type = mimetypes.guess_type(source_path.name)[0] or "application/octet-stream"
+    named = source_path.suffix.lower()
+    suffix = f".{content_kind(source_path, named.lstrip('.'))}" if stat.st_size else named
+    disguised = suffix not in (named, ".")
+    suffix = suffix if disguised else named
+    mime_type = mimetypes.guess_type(f"x{suffix}" if disguised else source_path.name)[0] or "application/octet-stream"
     quoted_path = quote(str(source_path))
     payload: dict[str, object] = {
         "path": str(source_path),
         "name": source_path.name,
-        "extension": suffix,
+        "extension": named,
         "is_directory": False,
         "size": stat.st_size,
         "modified_at": source_path.stat().st_mtime,
@@ -236,6 +268,9 @@ def build_source_preview(run_id: str, source_path: Path, *, max_chars: int = 200
             "parser_version": SOURCE_VIEWER_VERSION,
         },
     }
+    if disguised:
+        note = f"확장자는 {named or '없음'}, 내용은 {suffix} 형식입니다. 내용에 맞춰 보여 줍니다."
+        payload["viewer_limitations"] = [note, *payload["viewer_limitations"]]
     if mime_type.startswith("image/"):
         payload.update(build_image_preview(source_path, image_url=str(payload["download_url"]), run_id=run_id))
         return payload
@@ -274,7 +309,10 @@ def build_source_preview(run_id: str, source_path: Path, *, max_chars: int = 200
             )
         except Exception as exc:
             payload["message"] = f"Text extraction failed: {exc}"
+            payload["content_note"] = LARGE_DOCUMENT_NOTE if isinstance(exc, TextExtractionTooLarge) else _content_note(source_path, suffix, text)
             return payload
+        if note := _content_note(source_path, suffix, text):
+            payload["content_note"] = note
     elif stat.st_size <= 2_000_000 and not is_probably_binary(source_path):
         try:
             raw = source_path.read_text(encoding="utf-8", errors="ignore")

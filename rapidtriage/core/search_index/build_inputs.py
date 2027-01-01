@@ -29,7 +29,7 @@ from ..docs import (
 from ..evidence_text import stored_path
 from ..json_stream import iter_array_items
 from ..textnorm import normalize_nfc
-from .row_values import MAX_TIMES_PER_ROW, TEXT_MAX_CHARS, DocTime, doc_time
+from .row_values import DOCUMENT_TEXT_MAX_CHARS, MAX_TIMES_PER_ROW, DocTime, doc_time
 
 LOGGER = logging.getLogger("rapidtriage.core.search_index.build")
 
@@ -127,8 +127,26 @@ def iter_kind_output(path: Path) -> Iterator[tuple[int, dict[str, object] | None
         yield index, row, row.get("details") if isinstance(row.get("details"), Mapping) else {}
 
 
+def _timeline_sources(details: Mapping[str, object]) -> Iterator[tuple[str, int]]:
+    """A merged event can cite the same row both directly and in a key's value list."""
+    for name in ("source_record", "also_in", "key_rows", "detections"):
+        records = details.get(name)
+        if name == "source_record":
+            records = [records]
+        if not isinstance(records, list):
+            continue
+        for record in records:
+            if name == "detections" and isinstance(record, dict):
+                record = record.get("source_record")
+            if isinstance(record, dict) and isinstance(record.get("row_index"), int):
+                yield str(record.get("output") or ""), record["row_index"]
+
+
 def load_timeline_times(
-    timeline_path: Path | None, check_cancel: Callable[[], None], skipped: Counter[str] | None = None
+    timeline_path: Path | None,
+    check_cancel: Callable[[], None],
+    skipped: Counter[str] | None = None,
+    unlisted_paths: set[str] | None = None,
 ) -> dict[tuple[str, int], list[DocTime]]:
     """``(output, row_index) -> [DocTime]`` from the timeline output (streamed)."""
     times: dict[tuple[str, int], list[DocTime]] = {}
@@ -140,9 +158,12 @@ def load_timeline_times(
         if not isinstance(event, dict):
             continue
         details = event.get("details") if isinstance(event.get("details"), dict) else {}
-        source = details.get("source_record") if isinstance(details.get("source_record"), dict) else None
-        if source is None or not isinstance(source.get("row_index"), int):
+        # WHY: evidence: this event stands for a group of keys with one time; the index takes the time of each key from its own row.
+        if details.get("scope") == "inventory":
             continue
+        # WHY: provenance: an event of a file merges only with the MFT record of that file, which its list always names.
+        if unlisted_paths is not None and details.get("also_in_truncated") and event.get("source") == "artifacts":
+            unlisted_paths.add(str(event.get("path") or ""))
         labels = event.get("labels")
         time = doc_time(
             event.get("timestamp"),
@@ -153,11 +174,14 @@ def load_timeline_times(
         )
         if time is None:
             continue
-        bucket = times.setdefault((str(source.get("output") or ""), int(source["row_index"])), [])
-        if len(bucket) < MAX_TIMES_PER_ROW:
-            bucket.append(time)
-        elif skipped is not None:
-            skipped["times-capped"] += 1
+        for source in _timeline_sources(details):
+            bucket = times.setdefault(source, [])
+            if time in bucket:
+                continue
+            if len(bucket) < MAX_TIMES_PER_ROW:
+                bucket.append(time)
+            elif skipped is not None:
+                skipped["times-capped"] += 1
     return times
 
 
@@ -166,41 +190,54 @@ def unfiled_document_key(position: int, name: str) -> str:
     return f"{position}\0{normalize_nfc(name)}"
 
 
-def load_document_bodies(case_db: Path | None) -> dict[str, tuple[str, bool, bool]]:
-    """``normcase(path) -> (body, cut, legacy)`` from the run case DB ``indexed_document`` (read-only).
+class DocumentBodies:
+    """The text of each document in the run case DB, read when it is asked for: together they do not fit in memory."""
 
-    A document without a file record (an item of an Outlook mailbox) is under its :func:`unfiled_document_key`.
-
-    ``legacy`` marks an Office body stored without the current ``office_text_revision`` (flat text
-    without deleted-revision labels or unreferenced shared strings).
-    """
-    bodies: dict[str, tuple[str, bool, bool]] = {}
-    if case_db is None or not case_db.is_file():
-        return bodies
-    try:
-        connection = sqlite3.connect(f"{case_db.resolve().as_uri()}?mode=ro", uri=True)
-    except sqlite3.Error:
-        return bodies
-    try:
-        rows = connection.execute(
-            "SELECT f.path, f.normalized_path, d.title, d.id - (SELECT MIN(id) FROM indexed_document WHERE source_type = 'document'), substr(d.body, 1, ?), length(d.body) > ?, "
-            "d.field_name IN (?, ?, ?) AND s.value IS NOT ? "
-            "FROM indexed_document d LEFT JOIN file_record f ON f.id = d.file_record_id "
-            "LEFT JOIN schema_info s ON s.key = 'office_text_revision:' || d.evidence_source_id "
-            "WHERE d.source_type = 'document'",
-            (TEXT_MAX_CHARS, TEXT_MAX_CHARS, *OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION),
-        )
-        for path, path_key, title, position, body, cut, legacy in rows:
-            if body:
+    def __init__(self, case_db: Path | None) -> None:
+        self._connection: sqlite3.Connection | None = None
+        self._rows: dict[str, tuple[int, bool]] = {}
+        if case_db is None or not case_db.is_file():
+            return
+        try:
+            self._connection = sqlite3.connect(f"{case_db.resolve().as_uri()}?mode=ro", uri=True)
+            rows = self._connection.execute(
+                "SELECT f.path, f.normalized_path, d.title, d.id - (SELECT MIN(id) FROM indexed_document WHERE source_type = 'document'), d.id, "
+                "d.field_name IN (?, ?, ?) AND s.value IS NOT ? "
+                "FROM indexed_document d LEFT JOIN file_record f ON f.id = d.file_record_id "
+                "LEFT JOIN schema_info s ON s.key = 'office_text_revision:' || d.evidence_source_id "
+                "WHERE d.source_type = 'document' AND length(d.body) > 0",
+                (*OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION),
+            )
+            for path, path_key, title, position, row_id, legacy in rows:
                 key = os.path.normcase(stored_path(str(path), str(path_key))) if path else unfiled_document_key(position, title)
-                known = bodies.get(key)
-                if known is None or (known[2] and not legacy):
-                    bodies[key] = (str(body), bool(cut), bool(legacy))
-    except sqlite3.Error as exc:
-        LOGGER.warning("search index: document bodies unavailable from %s: %s", case_db, exc)
-    finally:
-        connection.close()
-    return bodies
+                known = self._rows.get(key)
+                if known is None or (known[1] and not legacy):
+                    self._rows[key] = (row_id, bool(legacy))
+        except sqlite3.Error as exc:
+            LOGGER.warning("search index: document bodies unavailable from %s: %s", case_db, exc)
+
+    def get(self, position: int, path: str) -> tuple[str, bool, bool] | None:
+        """``(body, cut, legacy)`` of the document at ``position`` of the docs output; one without a file record (an item of an
+        Outlook mailbox) is known by its :func:`unfiled_document_key`.
+
+        ``legacy`` marks an Office body stored without the current ``office_text_revision`` (flat text without deleted-revision
+        labels or unreferenced shared strings)."""
+        row = self._rows.get(os.path.normcase(path)) or self._rows.get(unfiled_document_key(position, Path(path).name))
+        if row is None or self._connection is None:
+            return None
+        try:
+            body, cut = self._connection.execute(
+                "SELECT substr(body, 1, ?), length(body) > ? FROM indexed_document WHERE id = ?",
+                (DOCUMENT_TEXT_MAX_CHARS, DOCUMENT_TEXT_MAX_CHARS, row[0]),
+            ).fetchone()
+        except sqlite3.Error as exc:
+            LOGGER.warning("search index: the text of document %s is unavailable: %s", row[0], exc)
+            return None
+        return str(body), bool(cut), row[1]
+
+    def close(self) -> None:
+        if self._connection is not None:
+            self._connection.close()
 
 
 def _legacy_empty_office_source(path: str, kind: str, status: object, summary: Mapping[str, object]) -> bool:
@@ -222,6 +259,7 @@ def _requires_office_text_rebuild(meta: Mapping[str, object], summary: Mapping[s
     return meta.get("office_text_revision") != OFFICE_SEARCH_TEXT_VERSION and "docs" in run_outputs(summary)
 
 
+DOC_BODY_UNAVAILABLE_SKIP = "doc-body-unavailable"
 OUTSIDE_ROOTS_DOC_SKIP = "doc-outside-allowed-roots"
 OUTSIDE_ROOTS_OUTPUT_SKIP = "output-outside-allowed-roots"
 LEGACY_OFFICE_BODY_SKIP = "doc-body-legacy-office-text"
@@ -252,7 +290,7 @@ def extract_document_body(path: str, kind: str) -> tuple[str, bool] | None:
         if split_member_path(path) is None and (not source.is_file() or source.stat().st_size > DOC_BODY_MAX_FILE_BYTES):
             return None
         text = extract_text(source, kind, max_input_bytes=DOC_BODY_MAX_FILE_BYTES)
-        return text[:TEXT_MAX_CHARS], len(text) > TEXT_MAX_CHARS
+        return text[:DOCUMENT_TEXT_MAX_CHARS], len(text) > DOCUMENT_TEXT_MAX_CHARS
     except Exception:  # extraction failures never stop the build
         return None
 

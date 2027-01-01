@@ -2,11 +2,13 @@ import type { ReactNode } from "react";
 import type { CollectionId } from "../../contracts/collection";
 import { useRunWithoutResults } from "../../state/hooks";
 import { emit, intakeCardOpened } from "../../telemetry/telemetry";
+import { useCaseDialogs } from "../case/dialogs";
 import { useSearchState } from "../case/searchState";
 import { Card, CardEmpty, CardError, type CardLayoutState, CardLoading } from "./Card";
 import { CARD_KIND, CARD_TITLE, type CardId } from "./cardCatalog";
 import { CaseNotesCard, EvidenceCard, KeywordCard } from "./cards";
 import { CaseEvidenceCard, CaseInfoCard, CaseMemoCard, NoCaseLink, UnanalyzedCard } from "./caseCards";
+import { PcInfoCard } from "./PcInfoCard";
 import type { IntakeOverview } from "./useIntakeOverview";
 
 export function IntakeCards({
@@ -21,6 +23,7 @@ export function IntakeCards({
   go: (collection: CollectionId, options?: { q?: string }) => void;
 }) {
   const applySaved = useSearchState((s) => s.applySaved);
+  const openDialog = useCaseDialogs((s) => s.openDialog);
   const { collapsed, setCollapsed } = cardLayout;
   const { completed, dashboard, notes, snapshot, runFinished, intake, caseDetail, counts, keywords } =
     overview;
@@ -43,6 +46,18 @@ export function IntakeCards({
   const linked = Boolean(intake.caseId);
   const casePending = snapshot.isPending || (linked && intake.detail.isPending);
   const noResults = useRunWithoutResults(runId);
+  const processPartition = (startSector: number | null) => {
+    const form = {
+      partitionSector: String(startSector),
+      ...(dashboard.data?.profile.mode ? { mode: dashboard.data.profile.mode } : {}),
+    };
+    const evidence = caseDetail?.evidence.find((item) => item.runs.some((run) => run.run_id === runId));
+    if (caseDetail && evidence) {
+      openDialog("run-add", { caseId: caseDetail.case_id, evidenceCitationId: evidence.citation_id, form });
+    } else {
+      openDialog("run", { form: { ...form, root: dashboard.data?.evidence_source.path ?? "" } });
+    }
+  };
   const unanalyzed = intake.problems.data?.unanalyzed;
   return (
     <div className="dash-grid">
@@ -78,12 +93,16 @@ export function IntakeCards({
           )
         : null}
 
+      {runFinished && !noResults
+        ? card("pc-info", undefined, <PcInfoCard runId={runId} enabled={!collapsed.includes("pc-info")} />)
+        : null}
+
       {runFinished
         ? card(
             "unanalyzed",
             unanalyzed && !noResults ? `${unanalyzed.total.toLocaleString("ko-KR")}건` : undefined,
             noResults ? (
-              <CardEmpty>처리가 실패해 세지 못했습니다. 아무것도 분석되지 않은 것으로 보세요.</CardEmpty>
+              <CardEmpty>처리가 끝나지 않아 세지 못했습니다. 아무것도 분석되지 않은 것으로 보세요.</CardEmpty>
             ) : intake.problems.isPending ? (
               <CardLoading />
             ) : intake.problems.isError || !intake.problems.data ? (
@@ -106,6 +125,7 @@ export function IntakeCards({
             source={dashboard.data.evidence_source}
             counts={counts}
             onOpenFiles={() => go("files")}
+            onProcess={(partition) => processPartition(partition.start_sector)}
           />
         ),
       )}

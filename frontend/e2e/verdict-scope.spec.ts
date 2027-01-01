@@ -222,14 +222,29 @@ test("Alt+Left: a verdict's refresh does not put the list's row back in the view
   expect(await judge(page, "i")).toEqual([locatorOf(first)]);
 });
 
+const NOT_DRAWN = "invoice-wire-transfer.txt";
+const DRAWN = "breach-summary.docx";
+const named = (page: Page, name: string) =>
+  rows(page).filter({ has: page.getByRole("gridcell", { name, exact: true }) });
+const tileOf = (page: Page, name: string) => page.locator(`[data-thumb-index][aria-label^="${name}"]`);
+
+async function openRow(page: Page, name: string) {
+  const row = named(page, name);
+  await row.getByRole("gridcell", { name, exact: true }).click();
+  await expect(scopeText(page)).toContainText("행");
+  return locatorOf((await row.getAttribute("data-row-key")) ?? "");
+}
+
 test("the picture view names and judges its picks, and Z takes back what its bar judged", async ({
   page,
 }) => {
   await openFiles(page);
+  await openRow(page, NOT_DRAWN);
   await page.keyboard.press("Alt+Shift+2");
   const tiles = page.locator("[data-thumb-index]");
   await expect(tiles.first()).toBeVisible();
-  // WHY: the viewer still shows a document; the picture view does not list that evidence row.
+  // WHY: evidence: the viewer still shows a text file, which the picture view does not list.
+  await expect(tileOf(page, NOT_DRAWN)).toHaveCount(0);
   await expect(scopeText(page)).toHaveText(`판정 대상 ${CHOOSE}`);
   expect(await judge(page)).toEqual([]);
   await tiles.first().click();
@@ -255,19 +270,59 @@ test("the picture view names and judges its picks, and Z takes back what its bar
 
 test("the picture chosen again after Alt+Left is the one judged", async ({ page }) => {
   await openFiles(page);
-  await cell(page, 5).click();
-  const [row] = await judge(page);
+  const row = await openRow(page, NOT_DRAWN);
+  expect(await judge(page)).toEqual([row]);
   await page.keyboard.press("Alt+Shift+2");
   const tile = page.locator("[data-thumb-index]").first();
   await tile.click();
   const [picture] = await judge(page);
   expect(picture).not.toBe(row);
   await page.keyboard.press("Alt+ArrowLeft");
-  // WHY: the viewer is back on a document the picture view does not list, so no evidence row is chosen.
+  // WHY: evidence: the viewer is back on a text file, which the picture view does not list, so no evidence row is chosen.
+  await expect(tileOf(page, NOT_DRAWN)).toHaveCount(0);
   await expect(scopeText(page)).toHaveText(`판정 대상 ${CHOOSE}`);
   expect(await judge(page, "i")).toEqual([]);
   await tile.click();
   expect(await judge(page, "i")).toEqual([picture]);
+});
+
+test("Alt+Left to a document that has a tile: shown, marked and judged are the same file", async ({
+  page,
+}) => {
+  await openFiles(page);
+  const row = await openRow(page, DRAWN);
+  await page.keyboard.press("Alt+Shift+2");
+  const title = page.getByRole("region", { name: "원본 뷰어" }).getByRole("heading", { level: 2 }).first();
+  const marked = page.locator("[data-thumb-index][data-active]");
+  const first = tileOf(page, DRAWN);
+  const other = page.locator(`[data-thumb-index]:not([aria-label^="${DRAWN}"])`).first();
+  await expect(first).toHaveAttribute("data-active", "true");
+  const otherName = ((await other.locator(".thumb-name").textContent()) ?? "").trim();
+  await other.click();
+  await expect(title).toContainText(otherName);
+  const [picture] = await judge(page);
+  expect(picture).not.toBe(row);
+
+  for (const [key, name, target, verdict] of [
+    ["Alt+ArrowLeft", DRAWN, row, "i"],
+    ["Alt+ArrowRight", otherName, picture, "x"],
+    ["Alt+ArrowLeft", DRAWN, row, "r"],
+  ] as const) {
+    await page.keyboard.press(key);
+    await expect(title).toContainText(name);
+    await expect(marked).toHaveCount(1);
+    await expect(marked).toHaveAttribute("aria-label", new RegExp(`^${name.replaceAll(".", "\\.")}`));
+    await expect(marked).toHaveAttribute("tabindex", "0");
+    const listed = page.waitForResponse((response) => /\/files\?/.test(response.url()));
+    expect(await judge(page, verdict)).toEqual([target]);
+    await listed;
+    // WHY: evidence: the list that is read again after a verdict must not move the mark or the next verdict.
+    await expect(title).toContainText(name);
+    await expect(marked).toHaveAttribute("aria-label", new RegExp(`^${name.replaceAll(".", "\\.")}`));
+  }
+  await page.keyboard.press("Space");
+  await expect(scopeText(page)).toHaveText(`판정 대상 선택 1건 · '${DRAWN}' 행`);
+  expect(await judge(page, "i")).toEqual([row]);
 });
 
 test("after Alt+Left the highlighted row is the one shown and judged", async ({ page }) => {

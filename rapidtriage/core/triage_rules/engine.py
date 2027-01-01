@@ -640,6 +640,11 @@ def coverage_block(coverage: Mapping[str, Mapping[str, object]]) -> dict[str, ob
     return {"complete": not incomplete, "incomplete": incomplete, "sources": {kind: dict(entry) for kind, entry in sorted(coverage.items())}}
 
 
+def flag_list(kind: str) -> str:
+    """The list that shows the flagged rows of ``kind``: ``artifacts``, one of the two file lists, or ``analysis``."""
+    return kind if kind.startswith("files:") else "analysis" if kind.startswith("analysis:") else "artifacts"
+
+
 def _write_outputs(
     out_dir: Path,
     *,
@@ -663,6 +668,7 @@ def _write_outputs(
     rows_by_best: Counter[str] = Counter()
     by_kind: dict[str, dict[str, int]] = {}
     by_kind_type: dict[str, dict[str, dict[str, int]]] = {}
+    rule_rows: dict[str, Counter[str]] = {}
     ordered = sorted(collector.flags.items(), key=lambda item: (order.get(item[0][0], len(order)), item[0][0], item[0][1]))
 
     def write_flags(handle) -> None:
@@ -680,6 +686,7 @@ def _write_outputs(
             type_counts[best] += 1
             for flag in items:
                 by_rule[str(flag["id"])] += 1
+                rule_rows.setdefault(str(flag["id"]), Counter())[flag_list(kind)] += 1
                 by_grade[str(flag["grade"])] += 1
             line = {"kind": kind, "record_index": index, "flags": items}
             handle.write(json.dumps(line, ensure_ascii=False, default=json_default) + "\n")
@@ -707,6 +714,7 @@ def _write_outputs(
         "rows_by_best_grade": {grade: rows_by_best.get(grade, 0) for grade in GRADES},
         "flags_by_grade": {grade: by_grade.get(grade, 0) for grade in GRADES},
         "by_rule": {rule_id: by_rule[rule_id] for rule_id in sorted(by_rule)},
+        "by_rule_list": {rule_id: dict(rule_rows[rule_id]) for rule_id in sorted(rule_rows)},
         "by_kind": by_kind,
         # kind -> artifact_type ("" = unknown: a cross-row flag) -> rows by strongest grade (tree domain badges).
         "by_kind_type": by_kind_type,

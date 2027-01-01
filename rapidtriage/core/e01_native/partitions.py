@@ -65,6 +65,39 @@ MBR_TYPE_DESCRIPTIONS = {
 
 SWAP_DESCRIPTIONS = ("swap",)
 NTFS_OEM_ID = b"NTFS    "
+DATA_PARTITION_BYTES = 2 << 30
+"""WHY: evidence: the boot and reserved partitions of a system are smaller, so what a user keeps is in a larger one."""
+RECOGNIZED_KEY = "filesystem_recognized"
+"""In a row of the partition table whose first sectors were looked at: whether they show a file system or an encrypted volume."""
+_OF_THE_SYSTEM = frozenset({
+    "EFI system partition", "Microsoft reserved partition", "Windows recovery environment", "Logical Disk Manager metadata partition",
+    "Linux swap", "Apple boot",
+})
+"""Descriptions of the partition types whose content is not what a user keeps."""
+_SIGNATURES = (
+    ("bitlocker", 3, b"-FVE-FS-"),
+    ("luks", 0, b"LUKS\xba\xbe"),
+    ("refs", 3, b"ReFS\0\0\0\0"),
+    ("ext", 1080, b"\x53\xef"),
+    ("hfs+", 1024, b"H+"),
+    ("hfs+", 1024, b"HX"),
+    ("apfs", 32, b"NXSB"),
+    ("xfs", 0, b"XFSB"),
+    ("btrfs", 65_600, b"_BHRfS_M"),
+    ("lvm", 512, b"LABELONE"),
+)
+"""Name, place and bytes of the volumes that no built-in reader reads."""
+READABLE_FILESYSTEMS = WALKED_FILESYSTEMS | {"ntfs"}
+ENCRYPTED_GUESSES = {"bitlocker": "BitLocker", "luks": "LUKS"}
+
+
+def encrypted_volume(boot: bytes) -> str:
+    """``BitLocker`` or ``LUKS`` by the first sector of a volume whose contents are encrypted; empty for anything else."""
+    return "BitLocker" if boot[3:11] == b"-FVE-FS-" else "LUKS" if boot[:6] == b"LUKS\xba\xbe" else ""
+
+
+def encryption_note(start_sector: object, name: str) -> str:
+    return f"시작 섹터 {start_sector}의 파티션은 {name}로 암호화되어 있어 파일을 읽지 못했습니다. 잠금을 풀어 마운트하거나 내보낸 폴더를 처리하세요."
 
 
 def _boot_sector_filesystem(boot: bytes) -> str:
@@ -86,6 +119,27 @@ def _partition_filesystem(reader: EwfSectorReader, row: Mapping[str, Any]) -> st
         return ""
 
 
+def _unread_volume(reader: EwfSectorReader, row: Mapping[str, Any]) -> str:
+    """The name of a file system or encryption that is there but cannot be read, else ``""``."""
+    try:
+        for name, place, signature in _SIGNATURES:
+            reader.seek(int(row["byte_offset"]) + place)
+            if reader.read(len(signature)) == signature:
+                return name
+    except OSError:
+        pass
+    return ""
+
+
+def is_large(row: Mapping[str, Any]) -> bool:
+    return int(row.get("size_bytes") or 0) >= DATA_PARTITION_BYTES
+
+
+def holds_data(row: Mapping[str, Any]) -> bool:
+    """Whether a partition that was left out can lack evidence: a large one with a file system, not one of the system itself."""
+    return is_large(row) and row.get("description") not in _OF_THE_SYSTEM and bool(row.get(RECOGNIZED_KEY))
+
+
 def identify_partition_filesystems(handle: Any, partitions: Iterable[dict[str, object]]) -> None:
     """Record in each row the filesystem its boot sector shows, which the partition type often misstates."""
     reader = EwfSectorReader(handle)
@@ -93,6 +147,11 @@ def identify_partition_filesystems(handle: Any, partitions: Iterable[dict[str, o
         filesystem = _partition_filesystem(reader, row)
         if filesystem:
             row.update(filesystem_guess=filesystem, filesystem_verified=True)
+        elif unread := _unread_volume(reader, row):
+            # WHY: evidence: the partition type calls an encrypted volume NTFS, and the report names what is there.
+            row["filesystem_guess"] = unread
+            filesystem = unread
+        row[RECOGNIZED_KEY] = bool(filesystem)
         if filesystem in WALKED_FILESYSTEMS:
             row["supported_filesystem_hint"] = True
 
@@ -333,7 +392,7 @@ def _volume_filesystem(sector0: bytes) -> str:
         return "exFAT"
     if sector0[0x52:0x5A] == b"FAT32   " or sector0[0x36:0x3E] in (b"FAT12   ", b"FAT16   ", b"FAT     "):
         return "FAT"
-    return fat_family_filesystem(sector0).upper()
+    return fat_family_filesystem(sector0).upper() or encrypted_volume(sector0)
 
 
 def native_partition_table(handle: Any) -> tuple[list[dict[str, object]], int]:
@@ -377,12 +436,14 @@ def native_partition_table(handle: Any) -> tuple[list[dict[str, object]], int]:
 
 
 def stated_media_end(handle: Any) -> tuple[int, str]:
-    """Where the partition table or the boot sector says that the image ends (0: neither does), and its Korean name."""
+    """Where the partition table, the boot sector or the superblock of ext2 to ext4 says that the image ends (0: none does), and its Korean name."""
     rows, sector_size = native_partition_table(handle)
-    if rows and rows[0].get("whole_media"):
-        handle.seek(0)
-        return volume_bytes(handle.read(512)), "부트 섹터"
     reader = EwfSectorReader(handle)
+    if not rows or rows[0].get("whole_media"):
+        handle.seek(0)
+        if stated := volume_bytes(handle.read(512)):
+            return stated, "부트 섹터"
+        return (_ext_volume_bytes(handle), "ext 파일 시스템의 정보(슈퍼블록)") if _unread_volume(reader, {"byte_offset": 0}) == "ext" else (0, "")
     reader.seek(0)
     gpt = read_gpt(reader, reader.read(sector_size), sector_size)
     ends = [int(row["byte_offset"]) + int(row["size_bytes"]) for row in rows]  # type: ignore[call-overload]
@@ -392,7 +453,7 @@ def stated_media_end(handle: Any) -> tuple[int, str]:
 
 
 def cut_media_note(handle: Any) -> str:
-    """Korean note when the partition table or the boot sector of a raw image names sectors behind its end, else ``""``.
+    """Korean note when a raw image itself says (:func:`stated_media_end`) that it had more than is there, else ``""``.
 
     A raw image states no size of its own, so nothing else tells that its last part is missing."""
     media = int(handle.get_media_size())
@@ -401,13 +462,14 @@ def cut_media_note(handle: Any) -> str:
         return ""
     return (
         f"{source}에는 {stated:,}바이트까지 있다고 적혀 있는데 이미지는 {media:,}바이트에서 끝납니다. "
-        "마지막 조각이 빠졌거나 이미지가 중간에 잘렸을 수 있습니다. 그 뒤에 있던 파일과 기록은 결과에 없거나 일부만 있습니다."
+        "마지막 조각이 빠졌거나 이미지가 중간에 잘렸다면, 그 뒤에 있던 파일과 기록은 결과에 없거나 일부만 있습니다. "
+        "이미지를 취득 기록의 크기나 해시와 비교하세요."
     )
 
 
 def volume_bytes(boot: bytes) -> int:
     """Size of the volume that an NTFS, exFAT or FAT boot sector states; 0 for another sector."""
-    if len(boot) < 512 or not _volume_filesystem(boot):
+    if len(boot) < 512 or encrypted_volume(boot) or not _volume_filesystem(boot):
         return 0
     if boot[3:11] == b"EXFAT   ":
         return struct.unpack_from("<Q", boot, 72)[0] << boot[108] if boot[108] <= 12 else 0
@@ -417,7 +479,27 @@ def volume_bytes(boot: bytes) -> int:
     return (struct.unpack_from("<H", boot, 19)[0] or struct.unpack_from("<I", boot, 32)[0]) * sector_size
 
 
+def _ext_volume_bytes(handle: Any) -> int:
+    """Size of the ext2, ext3 or ext4 volume that an image begins with, by its superblock; 0 when that cannot be right."""
+    handle.seek(1024)
+    block = handle.read(1024)
+    if len(block) < 1024:
+        return 0
+    blocks, shift, incompatible = (struct.unpack_from("<I", block, place)[0] for place in (4, 24, 96))
+    # WHY: File format: a block has 1024 << shift bytes, 64 KiB at most; the count has an upper half only with the feature 64bit.
+    if incompatible & 0x80:
+        blocks |= struct.unpack_from("<I", block, 336)[0] << 32
+    return blocks << 10 + shift if shift <= 6 else 0
+
+
 def _is_supported_partition(row: Mapping[str, Any]) -> bool:
+    if row.get("filesystem_guess") in ENCRYPTED_GUESSES:
+        # WHY: evidence: taken only to say that it is encrypted, when it is the largest one or the examiner names it.
+        return True
+    return _has_supported_type(row)
+
+
+def _has_supported_type(row: Mapping[str, Any]) -> bool:
     if row.get("filesystem_verified") and row.get("filesystem_guess") in WALKED_FILESYSTEMS:
         return True
     description = str(row.get("description") or "").lower()
@@ -442,6 +524,10 @@ def default_native_partition(partitions: Sequence[Mapping[str, Any]]) -> int | N
     supported = [row for row in partitions if _is_supported_partition(row)]
     if not supported:
         return None
+
+    # WHY: evidence: a partition of a type that only encryption uses is chosen to say so when there is no other. One of a Windows type
+    # is the Windows volume of the disk, and the small partitions beside it are no answer to its place.
+    supported = [row for row in supported if _has_supported_type(row)] or supported
 
     def size(row: Mapping[str, Any]) -> int:
         return int(row.get("sector_count") or 0)

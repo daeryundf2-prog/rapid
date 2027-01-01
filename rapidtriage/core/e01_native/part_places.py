@@ -37,8 +37,11 @@ _FIRST_SINGLE_RECORD = 4
 
 
 class _Mark(NamedTuple):
-    """Something that names itself or its place, which the volume records at ``position`` of the image; whether it is there."""
+    """Something that names itself or its place, which the volume records at ``position`` of the image; whether it is there.
 
+    ``volume`` is where the volume starts."""
+
+    volume: int
     position: int
     there: bool
     is_it: Callable[[bytes], bool]
@@ -69,7 +72,9 @@ def last_part_place(parts: Sequence[Path]) -> str:
         if stated > media:
             return SHORT
         # WHY: evidence: behind the partitions of a disk there is often free space, as long as what a cut part lost; behind a volume there is none.
-        return IN_PLACE if rows and rows[0].get("whole_media") and stated == media else UNKNOWN
+        # Of an ext volume nothing was looked at that names its place, so the right size does not tell that the parts have the right order.
+        whole = bool(rows) and rows[0].get("whole_media") and rows[0].get("filesystem_guess") != "ext"
+        return IN_PLACE if whole and stated == media else UNKNOWN
 
 
 def _marks(handle: Any, row: Mapping[str, Any], start: int) -> Iterator[_Mark]:
@@ -90,7 +95,7 @@ def _ntfs_marks(handle: Any, base: int, size: int) -> Iterator[_Mark]:
     boot = reader.read(_SECTOR)
     second = base + volume_bytes(boot)
     reader.seek(second)
-    yield _Mark(second, reader.read(_SECTOR) == boot, boot.__eq__)
+    yield _Mark(base, second, reader.read(_SECTOR) == boot, boot.__eq__)
     volume = NtfsVolumeFacts(EwfSectorReader(handle, base=base, size=min(size, handle.get_media_size() - base)))
     for number, offset in volume.mft_places(_FIRST_SINGLE_RECORD):
         reader.seek(base + offset)
@@ -98,7 +103,7 @@ def _ntfs_marks(handle: Any, base: int, size: int) -> Iterator[_Mark]:
         def is_record(sector: bytes, number: int = number) -> bool:
             return sector[:4] == b"FILE" and struct.unpack_from("<I", sector, 0x2C)[0] == number
 
-        yield _Mark(base + offset, is_record(reader.read(_SECTOR).ljust(_SECTOR, b"\0")), is_record)
+        yield _Mark(base, base + offset, is_record(reader.read(_SECTOR).ljust(_SECTOR, b"\0")), is_record)
 
 
 def _folder_marks(volume: FatVolume, base: int, start: int) -> Iterator[_Mark]:
@@ -117,12 +122,13 @@ def _folder_marks(volume: FatVolume, base: int, start: int) -> Iterator[_Mark]:
                 there = is_folder(volume.read(offset, _SECTOR))
                 if there or base + offset < start:
                     waiting.append(node)
-                yield _Mark(base + offset, there, is_folder)
+                yield _Mark(base, base + offset, there, is_folder)
 
 
 def _is_before(handle: Any, mark: _Mark, first_joint: int) -> bool:
     """Whether the thing lies earlier than recorded: bytes of a part before it are missing."""
-    begin = max(first_joint, mark.position - _SEARCHED_BYTES)
+    # WHY: evidence: the first boot sector equals the second one, and another volume before it can hold records with the same numbers.
+    begin = max(first_joint, mark.volume + _SECTOR, mark.position - _SEARCHED_BYTES)
     # WHY: bytes cut off a part need not be whole sectors, but a copy of evidence stops at one.
     begin += (mark.position - begin) % _SECTOR
     for offset in range(begin, min(mark.position, handle.get_media_size()), _BLOCK):

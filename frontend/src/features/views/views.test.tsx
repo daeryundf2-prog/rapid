@@ -6,6 +6,7 @@ import { ViewSwitch } from "../../app/ViewSwitch";
 import { resetCommandRegistry } from "../../commands/registry";
 import { verdictFlowCommands } from "../../commands/review";
 import { CHOOSE_ROW_REASON, reviewScope, runVerdict, useVerdictPrefs } from "../../commands/verdict";
+import type { GridRow } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
 import { parseHash, serializeRoute } from "../../router";
 import { dispatchShortcut } from "../../shortcuts";
@@ -26,6 +27,7 @@ import { THUMB_SIZES, useViewPrefs } from "../review/viewPrefs";
 import { effectiveView, viewAvailability, viewDisabledReason } from "./availability";
 import { ChatView } from "./ChatView";
 import { groupConversations, highlightParts, highlightTerms, isMessageRow } from "./chat";
+import { switchView } from "./commands";
 import { HistogramView } from "./HistogramView";
 import { barsFromRows, barsFromTree, rangeOf, rebucket, type TimelineHistogramPayload } from "./histogram";
 import { ThumbnailView } from "./ThumbnailView";
@@ -91,13 +93,21 @@ describe("view availability matrix", () => {
     expect(matrix("artifacts", "eventlog")).toBe("1001");
     expect(matrix("artifacts")).toBe("1001");
     expect(matrix("timeline")).toBe("1001");
-    expect(matrix("docs")).toBe("1001");
+    expect(matrix("docs")).toBe("1101");
     expect(matrix("search")).toBe("1001");
     expect(matrix("indicators")).toBe("1000");
     expect(matrix("review")).toBe("1000");
     expect(matrix("outputs")).toBe("1000");
     expect(matrix("intake")).toBe("1000");
     expect(matrix(null)).toBe("1000");
+  });
+
+  it("the photo node, which opens as pictures, can be shown as a list and back", () => {
+    useAppStore.getState().navigate({ runId: "r", collection: "artifacts", kind: "media-image" });
+    switchView("columns");
+    expect(useAppStore.getState().route.view).toBe("columns");
+    switchView("thumbnails");
+    expect(useAppStore.getState().route.view).toBeUndefined();
   });
 
   it("explains why a view is unavailable and falls back to the column view", () => {
@@ -378,7 +388,7 @@ describe("thumbnail model", () => {
 });
 
 describe("ThumbnailView", () => {
-  const names = ["a.jpg", "b.png", "c.gif", "d.jpeg", "e.bmp", "f.webp", "g.tif", "notes.txt"];
+  const names = ["a.jpg", "b.png", "c.gif", "d.jpeg", "e.bmp", "f.webp", "g.tif", "notes.log"];
   const pictures = {
     "/files": () =>
       jsonResponse({
@@ -387,6 +397,50 @@ describe("ThumbnailView", () => {
       }),
     "/source-thumbnail": () => new Response("thumb", { status: 200 }),
   };
+
+  it("the choice of documents counts in the list of files only, and a panel of pictures can be closed from one", async () => {
+    const shown = [
+      { path: "C:/case/a.jpg", name: "a.jpg", extension: "jpg", kind: "image" },
+      { path: "C:/case/b.csv", name: "b.csv", extension: "csv", kind: "csv" },
+    ];
+    const asked = installFetch({
+      "/files": () => jsonResponse({ candidates: shown, total: 2 }),
+      "/artifacts": () =>
+        jsonResponse({
+          artifacts: {
+            "media-image": {
+              total: 1,
+              artifacts: [{ artifact_type: "media-image", path: "C:/case/a.jpg", details: {} }],
+            },
+          },
+        }),
+      "/source-thumbnail": () => new Response("thumb", { status: 200 }),
+      "/source-document-look": () => jsonResponse({ shape: "none", kind_name: "CSV", reason: "빈 파일" }),
+      "/related-media": () => jsonResponse({ count: 1, items: [] }),
+    });
+    renderQ(<ThumbnailView />);
+    await screen.findByRole("grid", { name: /이미지 1개, 문서 1개/ });
+    act(() => screen.getByRole("gridcell", { name: /^a\.jpg/ }).focus());
+    const button = () => screen.getByTestId("media-panel-related");
+    fireEvent.click(button());
+    act(() => screen.getByRole("gridcell", { name: /^b\.csv/ }).focus());
+    await waitFor(() => expect(button().getAttribute("aria-disabled")).not.toBe("true"));
+    expect(screen.getByTestId("media-panel").textContent).toContain("문서에는 쓸 수 없습니다");
+    expect(asked.some((call) => /related-media.*b\.csv/.test(call.url))).toBe(false);
+    fireEvent.click(button());
+    expect(button().getAttribute("aria-pressed")).toBe("false");
+    expect(button().getAttribute("aria-disabled")).toBe("true");
+    await waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^b\.csv/));
+
+    fireEvent.change(screen.getByLabelText("볼 것"), { target: { value: "문서" } });
+    await screen.findByRole("grid", { name: /이미지 0개, 문서 1개/ });
+    act(() =>
+      useGridLocalStore.setState((state) => ({
+        route: { ...state.route, collection: { id: "artifacts", kind: "media-image" } },
+      })),
+    );
+    expect(await screen.findByRole("grid", { name: /이미지 1개$/ })).toBeTruthy();
+  });
 
   async function judgeTwoPictures() {
     installFetch({
@@ -655,7 +709,7 @@ describe("ThumbnailView", () => {
       "/files": (url) => {
         const offset = Number(url.searchParams.get("offset") ?? 0);
         const limit = Number(url.searchParams.get("limit") ?? 0);
-        const ext = offset >= lastAuto ? "jpg" : "txt";
+        const ext = offset >= lastAuto ? "jpg" : "log";
         return jsonResponse({
           candidates: Array.from({ length: limit }, (_, i) => ({
             path: `C:/case/f${offset + i}.${ext}`,
@@ -761,10 +815,10 @@ describe("ThumbnailView", () => {
 
   it("explains an empty node", async () => {
     installFetch({
-      "/files": () => jsonResponse({ candidates: [{ path: "C:/a.txt", name: "a.txt" }], total: 1 }),
+      "/files": () => jsonResponse({ candidates: [{ path: "C:/a.log", name: "a.log" }], total: 1 }),
     });
     renderQ(<ThumbnailView />);
-    expect(await screen.findByText("이 노드에는 썸네일로 표시할 이미지가 없습니다.")).toBeTruthy();
+    expect(await screen.findByText("이 노드에는 썸네일로 표시할 이미지나 문서가 없습니다.")).toBeTruthy();
   });
 
   it("a tile marked only by a 북마크 tag shows the bookmark glyph and names it (review #99 P3)", async () => {
@@ -1124,6 +1178,21 @@ describe("ChatView", () => {
       return el;
     });
     expect(glyph.closest("[data-chat-index]")?.getAttribute("aria-label")).toContain("북마크");
+  });
+
+  it("draws a message on the side that the words of an export state", () => {
+    const outgoing = (direction: string) =>
+      groupConversations([
+        {
+          id: direction,
+          artifactType: "mobile-message",
+          fields: { details: { direction, message_text: "글", counterpart: "가" } },
+        } as unknown as GridRow,
+      ])[0]?.messages[0]?.outgoing;
+    expect(["송신", "보냄", "보낸문자", "Outbound", "Sent", "sentbox"].map(outgoing)).toEqual(
+      Array(6).fill(true),
+    );
+    expect(["받은 메시지", "Inbox", "unknown", "수신확인"].map(outgoing)).toEqual(Array(4).fill(false));
   });
 
   it("reads Teams / Slack desktop messenger rows as conversations (r2 M1)", async () => {

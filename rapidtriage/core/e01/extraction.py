@@ -18,8 +18,16 @@ from ..e01_native import (
     ntfs_engine_label,
     open_ewf_segments,
 )
+from ..e01_native.media import starts_as_ewf, with_parts_problem
 from ..extraction_failures import StreamRunner
-from ..failures import DISK_FULL, explain_failure, missing_tools_error
+from ..failures import (
+    DISK_FULL,
+    NOT_AN_IMAGE,
+    explain_failure,
+    image_error,
+    incomplete_image_error,
+    missing_tools_error,
+)
 from ..image_parts import WHOLE_SET_NEEDED, ewf_image_parts
 from .checkpoint import (
     BUILT_IN_READER,
@@ -149,6 +157,7 @@ def extract_e01_to_directory(
         checkpoint_path=checkpoint_path,
         source_signature=source_signature,
         segment_set_profile=segment_set_profile,
+        image_parts=ewf_image_parts(discover_e01_segments(source_path)),
         requested_start_sector=partition_start_sector,
         tool_preflight=collect_tool_preflight(E01_REQUIRED_TOOLS, runner=runner, tool_resolver=tool_resolver),
         missing_tools=missing,
@@ -225,10 +234,11 @@ def extract_e01_to_directory(
                 }
             )
 
-    if fault := ewf_image_parts(discover_e01_segments(source_path)).fault:
+    if fault := context.image_parts.fault:
         # WHY: Sleuth Kit and ewfmount give zeros for the missing part of the evidence, or the bytes behind it, without an error.
         reason = str(native_failure) if native_failure else f"{fault} {WHOLE_SET_NEEDED}"
-        raise E01ExtractionError(f"{reason} 조각이 빠졌거나 온전하지 않은 E01 이미지는 내장 판독기로만 읽습니다.")
+        error = E01ExtractionError(f"{reason} 조각이 빠졌거나 온전하지 않은 E01 이미지는 내장 판독기로만 읽습니다.")
+        raise incomplete_image_error(error, fault) from native_failure
     context = replace(context, earlier_output=earlier)
     partition_probe = volume_probe = None
     if missing:
@@ -256,6 +266,8 @@ def extract_e01_to_directory(
         raise
     except E01ExtractionError as exc:
         if native_failure is None:
+            if said := context.image_parts.problem or context.image_parts.doubt:
+                raise E01ExtractionError(with_parts_problem(exc, said)) from exc
             raise
         # WHY: the built-in reader opened the image and knows why it stopped; the external tools' last error alone
         # ("ewfmount has no FUSE layer") names a wrong cause for the missing evidence.
@@ -311,6 +323,8 @@ def _resume_completed_extraction(
                 checkpoint_payload=checkpoint,
                 checkpoint_path=context.checkpoint_path,
                 command_history=list(checkpoint.get("command_history") or ()),
+                parts_problem=context.image_parts.problem,
+                parts_doubt=context.image_parts.doubt,
             )
         )
     else:
@@ -357,6 +371,8 @@ def _record_missing_tools(context: ExtractionContext, native_failure: E01Extract
     native_context = (
         f" In-process decoding is not available either: {native_problems}. {_NATIVE_INSTALL_HINT}." if native_problems else ""
     )
+    if said := context.image_parts.problem or context.image_parts.doubt:
+        native_context += f" {said}"
     if native_failure is not None:
         payload["mount_strategy"] = NATIVE_MOUNT_STRATEGY
         stages["native-filesystem-recovery"] = {
@@ -375,4 +391,8 @@ def _record_missing_tools(context: ExtractionContext, native_failure: E01Extract
     if native_failure is None:
         return missing_tools_error(error, context.missing_tools)
     error.__cause__ = native_failure
-    return error
+    try:
+        return error if starts_as_ewf(context.source_path) else image_error(error, NOT_AN_IMAGE)
+    except OSError as exc:
+        error.__cause__ = exc
+        return error

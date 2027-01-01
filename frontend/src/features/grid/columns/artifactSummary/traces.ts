@@ -1,7 +1,37 @@
-import { baseName, str, strOrNull } from "../common";
+import { baseName, formatBytes, str, strOrNull } from "../common";
 import { type ArtifactSummary, type Details, firstStr, num } from "./values";
 
 export function traceSummary(type: string, details: Details, name: string): ArtifactSummary | undefined {
+  if (type === "browser-search") {
+    return {
+      title: firstStr(details, ["term", "normalized_term", "title"]) ?? name,
+      detail: str(details.title),
+    };
+  }
+  if (type === "recycle-bin-entry") {
+    // WHY: provenance: $I… and $R… are names the Recycle Bin gave; the evidence records the one the file had.
+    const original = strOrNull(details.original_path);
+    return { title: original ? baseName(original) || original : name, detail: original ?? "" };
+  }
+  if (type === "thumbnail-cache-media-candidate" || type === "thumbcache-entry") {
+    const media = num(details.media_index);
+    const place = num(details.entry_index);
+    const entry =
+      firstStr(details, ["thumbnail_cache_id", "identifier_string"]) ??
+      (media === null ? (place === null ? "" : `항목 ${place + 1}`) : String(media + 1));
+    const kind = str(details.media_type ?? details.data_format).toUpperCase();
+    const size = num(details.length ?? details.data_size);
+    // WHY: evidence: only a recognised format is a picture, and only an entry that says so holds none; the rest is unread data.
+    const status = str(details.decode_status);
+    const what =
+      kind && (!status || status === "decoded")
+        ? `그림 ${entry} (${[kind, size ? formatBytes(size) : ""].filter(Boolean).join(", ")})`
+        : `${status === "no-data" ? "그림 없음" : "그림으로 읽지 못함"} ${entry}`;
+    return {
+      title: [what.trim(), firstStr(details, ["cache_name"]) ?? name].join(" · "),
+      detail: "",
+    };
+  }
   if (type === "registry-taskband-pin" || type === "execution-feature-usage") {
     return {
       title: firstStr(details, ["application", "target_path", "value_name"]) ?? name,

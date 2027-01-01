@@ -51,7 +51,7 @@ def build_e01_segment_set_profile(source_path: Path) -> dict[str, object]:
     segments = discover_e01_segments(source_path)
     numbers = [number for path in segments if (number := ewf_segment_number(path)) is not None]
     checked = ewf_image_parts(segments, max_sections=QUICK_LOOK_SECTIONS)
-    warnings = [checked.problem] if checked.problem else []
+    warnings = [note for note in (checked.problem, checked.doubt) if note]
     acquisition_errors = acquisition_error_facts(segments, max_sections=QUICK_LOOK_SECTIONS)
     if source_path.resolve() != segments[0].resolve():
         warnings.append(f"Selected segment is not the first discovered EWF segment: first={segments[0].name}")
@@ -249,8 +249,11 @@ def describe_source_integrity(path: Path, *, max_hash_bytes: int = DIRECT_IMAGE_
     if (stored := stored_acquisition_hashes(resolved)) is not None:
         payload["stored_acquisition_hashes"] = stored
     if stat_result.st_size <= max_hash_bytes:
-        payload["sha256"] = compute_sha256(resolved)
-        payload["hash_status"] = "computed"
+        try:
+            payload.update(sha256=compute_sha256(resolved), hash_status="computed")
+        except OSError as exc:
+            # WHY: evidence: a bad spot of the drive under the image costs its hash, not the files that were read from the rest.
+            payload.update(sha256=None, hash_status="unreadable-source", error=str(exc))
     else:
         payload["sha256"] = None
         payload["hash_status"] = "deferred-large-source"

@@ -65,6 +65,8 @@ export function ProcessingSummary({ runId, name, later }: { runId: string; name:
   });
   const image = data?.source?.recovered_root_manifest?.native_extraction_stats;
   const scope = scanScope(data?.root, data?.scan_scope_root);
+  // WHY: evidence: one partition of an image is processed, so its files are never called those of the whole image.
+  const whole = data?.source?.partition_start_sector == null ? "입력한 증거 전체" : "처리한 파티션 전체";
   const finished = data?.generated_at
     ? formatTimestamp(data.generated_at, timezone, { precision: "minute" })
     : "";
@@ -91,7 +93,7 @@ export function ProcessingSummary({ runId, name, later }: { runId: string; name:
         <li className="ps-step" data-testid="summary-processed">
           <Label name="processed" />
           <b>{count(body?.scanned_file_count, "개")}</b>
-          {scope ? <small>{scope === "전체 폴더" ? "이미지 전체" : `${scope}만`}</small> : null}
+          {scope ? <small>{scope === "전체 폴더" ? whole : `${scope}만`}</small> : null}
         </li>
         <li className="ps-step">
           <button

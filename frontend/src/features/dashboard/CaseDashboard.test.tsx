@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetAppStore, useAppStore } from "../../state/store";
+import { useCaseDialogs } from "../case/dialogs";
 import { mockFetch, type RecordedCall, renderWithQuery } from "../case/testUtils";
 import { CaseDashboard } from "./CaseDashboard";
 import { KEYWORD_COUNT_LIMIT } from "./cards";
@@ -108,6 +109,7 @@ function routes(overrides: Record<string, unknown> = {}) {
             byte_offset: 0,
             selected: false,
             recommended: false,
+            readable: true,
           },
           {
             number: 2,
@@ -157,6 +159,7 @@ function routes(overrides: Record<string, unknown> = {}) {
     }),
     "GET /api/runs/r1/search": (call: RecordedCall) => {
       const keyword = new URL(call.url, "http://x").searchParams.get("keyword");
+      if (keyword === "bank") return { summary: { match_count: 0 }, truncated: true };
       return { summary: { match_count: keyword === "invoice" ? KEYWORD_COUNT_LIMIT : 12 } };
     },
     ...overrides,
@@ -209,6 +212,7 @@ describe("CaseDashboard (접수)", () => {
     const keywords = card("키워드 일치");
     await waitFor(() => expect(keywords.textContent).toContain("12"));
     await waitFor(() => expect(keywords.textContent).toContain(`${KEYWORD_COUNT_LIMIT}+`));
+    await waitFor(() => expect(keywords.textContent).toMatch(/(?<!\d)0\+/));
     const searches = calls.filter((c) => c.url.startsWith("/api/runs/r1/search"));
     expect(searches.map((c) => new URL(c.url, "http://x").searchParams.get("keyword"))).toEqual([
       "fraud",
@@ -221,6 +225,16 @@ describe("CaseDashboard (접수)", () => {
     expect(window.location.hash).toBe("#/case/r1/explore/search?q=invoice");
     fireEvent.click(within(keywords).getByRole("button", { name: "계좌 검색 열기" }));
     expect(window.location.hash).toBe("#/case/r1/explore/search?q=bank");
+  });
+
+  it("starts another job for a partition that the run left out", async () => {
+    await renderDashboard();
+    const evidence = within(card("증거 소스"));
+    expect(evidence.queryByRole("button", { name: "파티션 2 처리" })).toBeNull();
+    fireEvent.click(evidence.getByRole("button", { name: "파티션 1 처리" }));
+    const dialog = useCaseDialogs.getState();
+    expect(dialog.open).toBe("run");
+    expect(dialog.target.form).toEqual({ root: "D:/ev/case1.E01", mode: "fraud", partitionSector: "63" });
   });
 
   it("saves the case notes through PUT /case-notes", async () => {

@@ -187,6 +187,12 @@ WINSCP_PASSWORD = "A35C7B9F00112233"
 SECRETS = ("222222", "QUJD", "c2VjcmV0cGFzcw", WINSCP_PASSWORD)
 
 
+def stands_in(secret: str, shown: str) -> bool:
+    """Whether ``secret`` is shown. The payload also holds hashes, a run id and a file time that differ in every run,
+    and any of them can contain the digits of a key group; a group of a key never touches another digit or letter."""
+    return re.search(rf"(?<![0-9a-f.]){secret}(?![0-9a-f])" if secret.isdigit() else secret, shown) is not None
+
+
 def escaped_json(text: str) -> str:
     return "".join(f"\\u{ord(char):04x}" for char in text)
 
@@ -222,6 +228,12 @@ PREVIEW_FILES = {
 class PreviewRedactionTests(unittest.TestCase):
     """Every textual source-preview path masks a BitLocker key, a PEM block and a saved password."""
 
+    def test_a_shown_key_group_is_told_from_the_digits_of_a_hash(self) -> None:
+        for leaked in (KEY, "111111-222222", '"222222"', "key=222222"):
+            self.assertTrue(stands_in("222222", leaked), leaked)
+        for other in ("ab222222cd", "1766222222.5", "1766222222", "1766973.222222"):
+            self.assertFalse(stands_in("222222", other), other)
+
     def test_no_preview_path_returns_a_secret(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "evidence"
@@ -246,7 +258,7 @@ class PreviewRedactionTests(unittest.TestCase):
                     self.assertEqual(payload["preview_type"], expected_types.get(Path(path).suffix, "text"))
                     self.assertTrue(payload["redacted"])
                     shown = json.dumps(payload, ensure_ascii=False)
-                    self.assertEqual([secret for secret in SECRETS if secret in shown], [])
+                    self.assertEqual([secret for secret in SECRETS if stands_in(secret, shown)], [])
                     self.assertIn("XXXX53", shown)
 
             raw = client.get(f"/api/runs/{run_id}/source-file", params={"path": "secrets.json"})

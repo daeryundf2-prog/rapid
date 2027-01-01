@@ -6,6 +6,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from rapidtriage.cli import main
 from rapidtriage.core.artifacts import run_artifact_collection
@@ -23,8 +24,11 @@ from tests.test_rapidtriage_run import build_run_fixture
 class RapidTriageInputRootTests(unittest.TestCase):
     def test_detect_input_root_kinds(self) -> None:
         self.assertEqual(resolve_input_root("/").kind, "live")
-        self.assertEqual(resolve_input_root("/Volumes/case-mount").kind, "mounted-image")
-        self.assertEqual(resolve_input_root("/Volumes/e01-case-mount").kind, "e01-derived")
+        with mock.patch("rapidtriage.core.input_root.is_connected_volume", return_value=True):
+            self.assertEqual(resolve_input_root("/Volumes/case-mount").kind, "mounted-image")
+            self.assertEqual(resolve_input_root("/Volumes/e01-case-mount").kind, "mounted-image")
+            self.assertEqual(resolve_input_root("/tmp/case-mount").kind, "folder")
+        self.assertEqual(resolve_input_root("/Volumes/no-such-mount").kind, "folder")
         self.assertEqual(resolve_input_root("/tmp/case.E01").kind, "e01-derived")
         self.assertEqual(resolve_input_root("/tmp/case.E02").kind, "e01-derived")
         self.assertEqual(resolve_input_root("/tmp/disk.raw").kind, "disk-image-derived")

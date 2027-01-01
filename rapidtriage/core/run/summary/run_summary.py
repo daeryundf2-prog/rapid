@@ -57,6 +57,7 @@ def build_run_summary(
     extra_steps: Sequence[Mapping[str, object]] = (),
     plan: Mapping[str, object] | None = None,
     case_db_record: Mapping[str, object] | None = None,
+    unread_partitions: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     provider_counts = {
         str(provider["name"]): manifest_provider_artifact_count(provider)
@@ -185,6 +186,7 @@ def build_run_summary(
                 image_extraction_notes=(source or {}).get("extraction_notes") or (),
                 image_reading_notes=(source or {}).get("extraction_reading_notes") or (),
                 image_damage_notes=(source or {}).get("damage_notes") or (),
+                unread_partitions=unread_partitions,
             ),
             # WHY: provenance of reused outputs that another build wrote (empty values: not recorded).
             "reused_from_other_builds": other_builds,

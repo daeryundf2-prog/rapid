@@ -51,11 +51,27 @@ import { MediaBlurToggle, RelatedMediaBadge } from "../review/MediaTools";
 import { useRowInViewer } from "../review/useChosenRow";
 import { THUMB_SIZES, type ThumbSizeName, useViewPrefs } from "../review/viewPrefs";
 import { errorText } from "../viewer/useAsync";
-import { isFolded, mergeImageRows, narrowedActiveIndex, narrowRows, tileIndexForPath } from "./mediaRows";
+import { CutCaches } from "./CutCaches";
+import { CACHED_PICTURE_KIND, cachedPicture } from "./cachedPicture";
+import {
+  isFolded,
+  isUnreadablePicture,
+  mergeImageRows,
+  narrowedActiveIndex,
+  narrowRows,
+  tileIndexForPath,
+} from "./mediaRows";
 import { SelectionBar } from "./SelectionBar";
 import { Tile } from "./ThumbTile";
 import { useThumbsOff } from "./thumbnailBlobs";
-import { gridMove, isTileRow, sortThumbs, THUMB_SORT_LABELS, type ThumbSort } from "./thumbnails";
+import {
+  gridMove,
+  isDocumentRow,
+  isTileRow,
+  sortThumbs,
+  THUMB_SORT_LABELS,
+  type ThumbSort,
+} from "./thumbnails";
 import { useThumbRowSource } from "./useThumbRowSource";
 import { useThumbScan } from "./useThumbScan";
 import { useElementWidth, useViewRows } from "./useViewRows";
@@ -65,6 +81,11 @@ import { EmptyState, ErrorState, LoadingCard } from "./ViewState";
 function tileHeightFor(tile: number): number {
   return tile + 20;
 }
+
+const DOCUMENT_REASON = "문서에는 쓸 수 없습니다. 사진을 고르면 쓸 수 있습니다";
+
+const TILE_KINDS = ["모두", "사진과 동영상", "문서"] as const;
+type TileKind = (typeof TILE_KINDS)[number];
 
 const MEDIA_IMAGE_REF: CollectionRef = { id: "artifacts", kind: "media-image" };
 
@@ -88,7 +109,17 @@ export function ThumbnailView() {
   const { selectedKeys, select } = useSelection();
   const { publishFocusedRow, requestFocus } = useViewerTarget();
   const [sort, setSort] = useState<ThumbSort>("name-asc");
-  const allSorted = useMemo(() => sortThumbs(rows, sort), [rows, sort]);
+  const [wanted, setWanted] = useState<TileKind>("모두");
+  // WHY: evidence: only the list of files offers the choice; elsewhere one made there would hide the rows without a word.
+  const kinds = route.collection.id === "files" ? wanted : "모두";
+  const allSorted = useMemo(
+    () =>
+      sortThumbs(
+        kinds === "모두" ? rows : rows.filter((row) => isDocumentRow(row) === (kinds === "문서")),
+        sort,
+      ),
+    [rows, sort, kinds],
+  );
   // 미디어 탐색기: panel mode and the result set the grid is narrowed to (null = every image).
   const [panel, setPanel] = useState<MediaPanelMode | null>(null);
   const [narrow, setNarrow] = useState<MediaSet | null>(null);
@@ -103,10 +134,21 @@ export function ThumbnailView() {
     [allSorted, showUnreadable],
   );
   const sorted = useMemo(() => narrowRows(shown, narrow), [shown, narrow]);
-  const loadedKeys = useMemo(
-    () => new Set(allSorted.map((row) => mediaPathKey(row.sourcePath ?? ""))),
-    [allSorted],
+  const loadedKeys = useMemo(() => new Set(rows.map((row) => mediaPathKey(row.sourcePath ?? ""))), [rows]);
+  const documents = useMemo(() => sorted.filter(isDocumentRow).length, [sorted]);
+  const pictures = useMemo(
+    () => sorted.filter((row) => !isUnreadablePicture(row)).length - documents,
+    [sorted, documents],
   );
+  const counted = [
+    pictures || !documents ? `이미지 ${pictures.toLocaleString("ko-KR")}건` : "",
+    documents ? `문서 ${documents.toLocaleString("ko-KR")}건` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  // WHY: provenance: the media tools go by the path of a picture file, and every picture of a cache has the cache's.
+  const inCache = route.collection.kind === CACHED_PICTURE_KIND;
+  const docsOnly = route.collection.id === "docs";
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const width = useElementWidth(scroller, 800);
   // 사진 크기: the examiner going through ten thousand pictures sets how big one is.
@@ -146,10 +188,15 @@ export function ThumbnailView() {
     if (!row || !runId) return;
     // WHY: Alt+← can put another evidence row in the viewer than the one last chosen here; the next verdict goes to the viewer's.
     const target = useAppStore.getState().viewerTarget;
+    const mode = cachedPicture(row) || isDocumentRow(row) ? undefined : "image";
     const same =
-      target?.runId === runId && target.preferredMode === "image" && sameEvidenceRow(target.ref, row.ref);
+      target?.runId === runId &&
+      target.preferredMode === mode &&
+      // WHY: provenance: a row restored from an address has no file yet, and choosing its picture gives it one.
+      target.sourcePath === row.sourcePath &&
+      sameEvidenceRow(target.ref, row.ref);
     if (same) return;
-    publishFocusedRow(row, buildViewerTarget(runId, row, "image"));
+    publishFocusedRow(row, buildViewerTarget(runId, row, mode));
   };
 
   // WHY: a new order or filter puts another picture at this position: the active tile is the evidence row in the viewer.
@@ -273,13 +320,13 @@ export function ThumbnailView() {
     );
   }
   if (cq.isLoading) return <LoadingCard label="썸네일을 불러오는 중…" />;
-  if (allSorted.length === 0) {
+  if (rows.length === 0) {
     if (paging) {
       return <LoadingCard label={`이미지를 찾는 중… (${scanned.toLocaleString("ko-KR")}행 검사)`} />;
     }
     return (
       <EmptyState
-        title="이 노드에는 썸네일로 표시할 이미지가 없습니다."
+        title="이 노드에는 썸네일로 표시할 이미지나 문서가 없습니다."
         hint="열 보기에서 전체 행을 확인하거나 필터를 조정하세요."
       >
         {capped ? (
@@ -298,15 +345,19 @@ export function ThumbnailView() {
       ? activeRef.locator.replace("/artifacts/", `/${activeRef.kind}/`)
       : (activeRef?.locator ?? null);
   const activeName = activeRow ? baseName(activeRow.sourcePath) || activeRow.title : "";
+  const activePicture = activeRow && !isDocumentRow(activeRow) ? activeRow : null;
   const togglePanel = (mode: MediaPanelMode) => {
     const next = panel === mode ? null : mode;
     setPanel(next);
+    // WHY: evidence: the button of a closed panel is off on a document, and would drop the focus with it.
+    if (!next && activeRow && !activePicture) focusTile(activeIndex);
     announce(
       next ? `${MEDIA_PANEL_LABELS[mode]} 패널을 엽니다` : `${MEDIA_PANEL_LABELS[mode]} 패널을 닫았습니다`,
     );
   };
   const narrowTo = (set: MediaSet | null) => {
     setNarrow(set);
+    if (set) setWanted("모두");
     // Keep the tile the examiner was on when it is part of the new set.
     setActive(narrowedActiveIndex(allSorted, set, activeRow?.sourcePath));
     announce(
@@ -338,7 +389,16 @@ export function ThumbnailView() {
     });
   };
   const panelButton = (mode: MediaPanelMode, needsImage: boolean) => (
-    <DisabledReason key={mode} reason={needsImage && !activeRow ? NO_ACTIVE_IMAGE_REASON : undefined}>
+    <DisabledReason
+      key={mode}
+      reason={
+        !needsImage || panel === mode || activePicture
+          ? undefined
+          : activeRow
+            ? DOCUMENT_REASON
+            : NO_ACTIVE_IMAGE_REASON
+      }
+    >
       <button
         type="button"
         className="button ghost"
@@ -359,7 +419,8 @@ export function ThumbnailView() {
     >
       <div className="view-toolbar">
         <span className="view-count" title={`${scanned.toLocaleString("ko-KR")}행 검사`}>
-          이미지 {sorted.length.toLocaleString("ko-KR")}건{fetching ? " · 불러오는 중…" : ""}
+          {counted}
+          {fetching ? " · 불러오는 중…" : ""}
         </span>
         {unreadable ? (
           <button
@@ -369,8 +430,8 @@ export function ThumbnailView() {
             aria-pressed={showUnreadable}
             onClick={() => setShowUnreadable(!showUnreadable)}
           >
-            아이콘·읽을 수 없는 이미지 {unreadable.toLocaleString("ko-KR")}개{" "}
-            {showUnreadable ? "숨기기" : "보기"}
+            {inCache ? "아이콘·그림이 없거나 읽지 못한 항목" : "아이콘·읽을 수 없는 이미지"}{" "}
+            {unreadable.toLocaleString("ko-KR")}개 {showUnreadable ? "숨기기" : "보기"}
           </button>
         ) : null}
         <label className="view-field">
@@ -383,8 +444,20 @@ export function ThumbnailView() {
             ))}
           </select>
         </label>
+        {route.collection.id === "files" ? (
+          <label className="view-field">
+            볼 것
+            <select value={wanted} onChange={(event) => setWanted(event.target.value as TileKind)}>
+              {TILE_KINDS.map((kind) => (
+                <option key={kind} value={kind}>
+                  {kind}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         <label className="view-field">
-          사진 크기
+          {docsOnly ? "크기" : "사진 크기"}
           <select
             data-testid="thumb-size"
             value={thumbSizeName}
@@ -403,9 +476,13 @@ export function ThumbnailView() {
           </button>
         ) : null}
         <MediaBlurToggle />
-        {panelButton("related", true)}
-        {panelButton("similar", true)}
-        {panelButton("groups", false)}
+        {inCache || docsOnly ? null : (
+          <>
+            {panelButton("related", true)}
+            {panelButton("similar", true)}
+            {panelButton("groups", false)}
+          </>
+        )}
         {narrow ? (
           <span className="media-narrow" data-testid="media-narrow">
             격자: {narrow.label} ({sorted.length.toLocaleString("ko-KR")}건 표시)
@@ -416,7 +493,7 @@ export function ThumbnailView() {
         ) : null}
         <RelatedMediaBadge
           runId={runId ?? null}
-          path={activeRow?.sourcePath ?? null}
+          path={inCache || !activeRow || isDocumentRow(activeRow) ? null : (activeRow.sourcePath ?? null)}
           name={activeRow ? baseName(activeRow.sourcePath) || activeRow.title : ""}
         />
       </div>
@@ -425,16 +502,24 @@ export function ThumbnailView() {
           {thumbsOff} 지금은 원본 이미지를 그대로 불러와 표시합니다.
         </p>
       ) : null}
-      {panel && runId ? (
+      {inCache ? (
+        <p className="explorer-note">
+          Windows가 만들어 둔 작은 그림입니다. 원본 파일이 지워져도 남을 수 있고, 어느 파일의 그림인지는
+          캐시에 적혀 있지 않습니다.
+          {runId ? <CutCaches runId={runId} /> : null}
+        </p>
+      ) : null}
+      {panel && !inCache && runId ? (
         <div id={panelId}>
           <MediaExplorerPanel
             // Another run: its camera / date groups and the picked group start over.
             key={runId}
             runId={runId}
             mode={panel}
-            activePath={activeRow?.sourcePath ?? null}
+            activePath={activePicture?.sourcePath ?? null}
             activeRefId={activeRefId}
             activeName={activeName}
+            noImageReason={activeRow && !activePicture ? DOCUMENT_REASON : NO_ACTIVE_IMAGE_REASON}
             loadedKeys={loadedKeys}
             onNarrow={narrowTo}
             onSelect={selectSet}
@@ -451,14 +536,22 @@ export function ThumbnailView() {
       />
       {sorted.length === 0 ? (
         <p className="explorer-note" data-testid="media-narrow-empty">
-          이 묶음의 이미지가 아직 격자에 불러와지지 않았습니다. "모두 보기"로 돌아가거나 더 불러오세요.
+          {narrow
+            ? '이 묶음의 이미지가 아직 격자에 불러와지지 않았습니다. "모두 보기"로 돌아가거나 더 불러오세요.'
+            : paging
+              ? "그림을 찾는 중…"
+              : capped
+                ? "여기까지는 그림으로 보여 줄 항목이 없습니다. 더 불러오기를 누르면 이어서 찾습니다."
+                : unreadable
+                  ? "그림으로 보여 줄 항목이 없습니다. 아이콘과 읽지 못한 항목은 위의 단추로 봅니다."
+                  : "그림으로 보여 줄 항목이 없습니다."}
         </p>
       ) : null}
       <div
         ref={setScroller}
         className="thumb-scroll"
         role="grid"
-        aria-label={`썸네일 격자, 이미지 ${sorted.length}개`}
+        aria-label={`썸네일 격자, 이미지 ${pictures}개${documents ? `, 문서 ${documents}개` : ""}`}
         aria-rowcount={rowCount}
         aria-colcount={columns}
         aria-multiselectable="true"

@@ -245,6 +245,10 @@ def _put_on_row(bookmark: dict[str, object], source_path: Path, source: dict[str
     new = fresh["bookmarks"][0]  # type: ignore[index]
     review = bookmark.get("review") if isinstance(bookmark.get("review"), Mapping) else {}
     history = bookmark.get("review_history")
+    before = bookmark.get("snapshot")
+    if isinstance(before, Mapping) and before.get("hash") and before.get("path") == new["snapshot"].get("path") and not new["snapshot"].get("hash"):
+        # WHY: evidence: this digest was taken at the review; without it the report cannot say that the file changed since.
+        new["snapshot"]["hash"] = before["hash"]
     bookmark.update(reference={**bookmark["reference"], **new["reference"]}, snapshot=new["snapshot"], summary=new["summary"])  # type: ignore[dict-item]
     bookmark["review_history"] = [
         *(history if isinstance(history, list) else []),

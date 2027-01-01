@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -21,15 +21,23 @@ from ..e01_lazy import (
     prepare_catalog_tree,
     project_catalog_tree,
 )
+from ..ewf_chunks import merged_ranges, sector_total
 from ..extraction_failures.deleted_listing import deleted_log_path
 from ..extraction_failures.existing_listing import existing_log_path
-from .damaged_files import DamagedContent, container_damage_report, lost_cause
+from ..failures import ENCRYPTED_VOLUME, UNSUPPORTED_FILESYSTEM, image_error
+from .damaged_files import (
+    DamagedContent,
+    container_damage_report,
+    files_with_data_on,
+    lost_cause,
+)
 from .fat_extraction import (
     DISC_FILESYSTEMS,
     WALKED_FILESYSTEMS,
     extract_fat_partition,
     open_fat_volume,
 )
+from .fat_volume import UNREAD_LISTS, UNREADABLE
 from .limits import (
     ExtractSpaceGuard,
     native_extract_file_limit,
@@ -46,6 +54,7 @@ from .media import (
     open_ewf_segments,
     reference_engine_problem,
     require_ntfs_engine,
+    require_present,
 )
 from .ntfs_existing import extract_usn_journal, write_ntfs_file_logs
 from .ntfs_named_streams import recover_named_streams
@@ -62,6 +71,8 @@ from .ntfs_walk import (
 )
 from .output_names import _OutputNames
 from .partitions import (
+    encrypted_volume,
+    encryption_note,
     identify_partition_filesystems,
     native_partition_table,
     partition_at,
@@ -72,6 +83,9 @@ from .vss_volume import write_vss_volume_copy
 NATIVE_MOUNT_STRATEGY = "python-native-ewf"
 FAT_READER_TOOL = "rapid-fat(python)"
 DISC_READER_TOOL = "rapid-disc(python)"
+_READ_ERROR_ROWS = 1000
+FIRST_USER_RECORD = 24
+"""NTFS keeps the MFT records before it for its own files."""
 
 
 def _new_extract_stats(mft_records: int, guard: ExtractSpaceGuard) -> dict[str, int]:
@@ -156,9 +170,10 @@ def _extract_with_python_walk(
     include_deleted: bool,
     on_progress: ExtractProgress | None,
     guard: ExtractSpaceGuard,
+    mft_size: int,
 ) -> _OutputNames:
     """Copy the volume with dissect.ntfs; returns the output names with their reports."""
-    _limit_mft_to_valid_data(fs)
+    _limit_mft_to_valid_data(fs, mft_size)
     root = fs.mft.get(5)
     done: set[int] = set()
     names = _OutputNames(extract_dir, stats, reserve_deleted_dir=include_deleted)
@@ -249,15 +264,15 @@ def _unsupported_filesystem(selected: Mapping[str, Any], boot: bytes, partitions
     readable = [
         f"{row['start_sector']}({row['filesystem_guess']})" for row in partitions if row.get("filesystem_verified")
     ]
-    return NativeImageError(
+    others = f" 이 이미지에서 읽을 수 있는 다른 파티션의 시작 섹터: {', '.join(readable)}." if readable else ""
+    if encrypted := encrypted_volume(boot):
+        return image_error(NativeImageError(f"{encryption_note(selected.get('start_sector'), encrypted)}{others}"), ENCRYPTED_VOLUME)
+    text = (
         f"unsupported filesystem: 시작 섹터 {selected.get('start_sector')}의 파티션({selected.get('description') or '형식 표시 없음'}, "
         f"서명 {signature!r})은 내장 판독기가 읽는 형식(NTFS, FAT12/16/32, exFAT, UDF, ISO 9660)이 아닙니다. "
-        + (
-            f"이 이미지에서 읽을 수 있는 파티션의 시작 섹터: {', '.join(readable)}. 시작 섹터를 지정해 다시 실행하십시오."
-            if readable
-            else "신뢰할 수 있는 도구로 마운트하거나 내보낸 폴더를 분석하십시오."
-        )
+        f"신뢰할 수 있는 도구로 마운트하거나 내보낸 폴더를 처리하세요.{others}"
     )
+    return image_error(NativeImageError(text), UNSUPPORTED_FILESYSTEM)
 
 
 def _starts_with_zeros(handle: Any, offset: int) -> bool:
@@ -297,6 +312,41 @@ def _damage_fields(
         return {}
     report = container_damage_report(handle, volume, byte_offset=byte_offset, sector_size=ewf_sector_size(handle), content=content, byte_size=byte_size)
     return {"container_damage": report}
+
+
+def _read_error_fields(handle: Any, lost: Callable[[list[tuple[int, int]]], tuple[int, int] | None]) -> dict[str, object]:
+    """``image_read_errors``: the parts of the image that could not be read and what they cost; nothing when there are none.
+
+    ``lost``: how many files and how many lists of files (folders, tables) lie on them, None when that cannot be told."""
+    require_present(handle)
+    failures = getattr(handle, "failures", None)
+    unread = merged_ranges(failures.ranges) if failures is not None else []
+    if not unread:
+        return {}
+    files, lists = lost(unread) or (None, None)
+    return {
+        "image_read_errors": {
+            "count": len(unread),
+            "byte_count": sector_total(unread),
+            "byte_count_is_at_most": failures.at_most,
+            "ranges": [{"offset": offset, "length": length} for offset, length in unread[:_READ_ERROR_ROWS]],
+            "lost_file_count": files,
+            "lost_list_count": lists,
+        }
+    }
+
+
+def _lost_of_ntfs(volume: NtfsMetadataStreams, byte_offset: int, unread: list[tuple[int, int]]) -> tuple[int, int] | None:
+    try:
+        rows, total = files_with_data_on(volume, [(offset - byte_offset, length) for offset, length in unread])
+    except (NativeImageError, OSError, ValueError):
+        # WHY: evidence: the list of files itself lies on the unreadable part, so what it costs cannot be counted.
+        return None
+    if total > len(rows):
+        return None
+    files = {row["mft_segment"] for row in rows if str(row["stream"]).startswith("$DATA") and int(str(row["mft_segment"])) >= FIRST_USER_RECORD}
+    lists = [row for row in rows if not str(row["stream"]).startswith("$DATA") or row["mft_segment"] == 0]
+    return len(files), len(lists)
 
 
 def extract_e01_native(
@@ -352,6 +402,7 @@ def extract_e01_native(
             )
             return {
                 **image_facts,
+                **_read_error_fields(handle, lambda _unread: (stats[UNREADABLE] - stats[UNREAD_LISTS], stats[UNREAD_LISTS])),
                 **_damage_fields(handle, None, byte_offset, partition_size, damaged),
                 "stats": stats,
                 "materialization": {"mode": "full", "reason": "only NTFS is served from the image"},
@@ -368,6 +419,8 @@ def extract_e01_native(
         except NativeImageError as exc:
             raise DamagedImageError(f"시작 섹터 {start_sector}의 NTFS 파티션에서 {exc}. 그 자리가 손상되었습니다.") from exc
         stats = _new_extract_stats(volume.mft_record_count, guard)
+        if volume.mft_records_not_there:
+            stats["mft_records_not_there"] = volume.mft_records_not_there
         extract_engine = e01_extract_engine_status()
         collisions: list[dict[str, object]] = []
         uninitialized: list[dict[str, object]] = []
@@ -412,7 +465,7 @@ def extract_e01_native(
             )
         ):
             names = _extract_with_python_walk(
-                NTFS(reader), extract_dir, stats, include_deleted=include_deleted, on_progress=on_progress, guard=guard
+                NTFS(reader), extract_dir, stats, include_deleted=include_deleted, on_progress=on_progress, guard=guard, mft_size=volume.mft_size
             )
             collisions, uninitialized = names.report, names.uninitialized
         system_artifacts: dict[str, str] = {}
@@ -431,6 +484,7 @@ def extract_e01_native(
             write_vss_volume_copy(extract_dir, lambda: contextlib.nullcontext(reader))
         named_streams = recover_named_streams(volume, extract_dir.parent)
         damage_fields = _damage_fields(handle, volume, byte_offset, partition_size)
+        read_errors = _read_error_fields(handle, lambda unread: _lost_of_ntfs(volume, byte_offset, unread))
         if lazy:
             # WHY: the on-demand tree lists and reads the evidence with the Rust engine, whatever was requested.
             extract_engine = {**extract_engine, "active": "rust"}
@@ -442,6 +496,7 @@ def extract_e01_native(
             **engine_fields,
             **image_facts,
             **damage_fields,
+            **read_errors,
             "stats": stats,
             # Records written under another name than their own (or not at all) because the name
             # was taken: source path and MFT identity per entry (first 1,000; stats count all).

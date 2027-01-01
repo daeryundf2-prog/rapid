@@ -134,6 +134,12 @@ def register_run_command(sub: argparse._SubParsersAction) -> None:
         help="Skip the persist step's run-local search index (rapidtriage-case.db); unified search then uses the bounded scan backend",
     )
     run.add_argument(
+        "--keyword",
+        action="append",
+        metavar="WORD",
+        help="Word to look for in documents (repeatable); replaces the words of the mode",
+    )
+    run.add_argument(
         "--skip-group",
         action="append",
         default=[],

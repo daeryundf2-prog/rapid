@@ -27,6 +27,11 @@ from ...core.jobs import RunJobStore
 from ...core.local_paths import path_within
 from ...core.moved_run import evidence_locator
 from ...core.pst.errors import PstError
+from ...core.recycled_folder import (
+    RecycledFolderUnclear,
+    content_state,
+    recycled_folder,
+)
 from ...core.sqlite_wal import SqliteWalPreviewError, build_sqlite_wal_preview
 from .analyses import AnalysisRowRef, analysis_row_ref
 from .archive_entries import (
@@ -36,6 +41,7 @@ from .archive_entries import (
     resolve_mailbox_item,
 )
 from .case_workspace import run_output_write_problem
+from .client_watch import watch_client
 from .constants import (
     HEX_RANGE_EXPORT_MAX_BYTES,
     IMAGE_GALLERY_DEFAULT_LIMIT,
@@ -52,10 +58,15 @@ from .email.attachment_file import (
     file_attachment,
     mailbox_attachment,
 )
+from .embedded_picture import MAX_BYTES as EMBEDDED_PICTURE_MAX_BYTES
+from .embedded_picture import MAX_SIZE as EMBEDDED_PICTURE_MAX_SIZE
+from .embedded_picture import embedded_picture_response
 from .evidence_response import EvidencePath
 from .helpers import (
+    allowed_source_roots,
     get_job,
     is_image_preview_candidate,
+    is_relative_to,
     is_sqlite_candidate,
     is_video_preview_candidate,
     resolve_allowed_source_file,
@@ -95,6 +106,7 @@ from .thumbnail import (
     THUMBNAIL_DEFAULT_SIZE,
     THUMBNAIL_MAX_SIZE,
     cached_thumbnail,
+    etag_matches,
     render_thumbnail_jpeg,
     render_video_poster_jpeg,
     source_identity,
@@ -127,15 +139,6 @@ def source_file_media_type(name: str) -> str:
     if guessed.startswith(("image/", "audio/", "video/")) or guessed in SOURCE_FILE_PASSIVE_TYPES:
         return guessed
     return "application/octet-stream"
-
-
-def etag_matches(if_none_match: str | None, etag: str) -> bool:
-    """Whether an ``If-None-Match`` header names ``etag`` (weak comparison, RFC 9110 §13.1.2)."""
-    if not if_none_match:
-        return False
-    if if_none_match.strip() == "*":
-        return True
-    return any(candidate.strip().removeprefix("W/") == etag for candidate in if_none_match.split(","))
 
 
 def stored_ocr_sidecar(store: RunJobStore, run_id: str, source_path: Path) -> dict[str, object] | None:
@@ -266,6 +269,24 @@ def _register_content_routes(router: APIRouter, store: RunJobStore) -> None:
         return thumbnail_response(store, run_id, path, row_ref, size, request.headers.get("if-none-match"))
 
 
+    @router.get("/api/runs/{run_id}/source-embedded-picture")
+    def source_embedded_picture(
+        request: Request,
+        run_id: str,
+        path: Annotated[EvidencePath, Query(min_length=1)],
+        offset: int = Query(..., ge=0, lt=2**63),
+        length: int = Query(..., ge=1, le=EMBEDDED_PICTURE_MAX_BYTES),
+        sha256: str = Query(..., pattern="^[0-9a-fA-F]{64}$"),
+        row_ref: AnalysisRowRef = Depends(analysis_row_ref),
+        size: int = Query(THUMBNAIL_DEFAULT_SIZE, ge=16, le=EMBEDDED_PICTURE_MAX_SIZE),
+    ) -> Response:
+        """A JPEG of a picture inside another file, by its place and hash there."""
+        source = resolve_allowed_source_target(store, run_id, path, **row_ref)
+        return embedded_picture_response(
+            source, offset=offset, length=length, sha256=sha256, size=size, if_none_match=request.headers.get("if-none-match")
+        )
+
+
     @router.get("/api/runs/{run_id}/source-preview")
     def preview_source_file(
         run_id: str,
@@ -331,6 +352,41 @@ def _register_content_routes(router: APIRouter, store: RunJobStore) -> None:
             )
         except ArchiveEntryError as exc:
             raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+
+def _register_recycle_routes(router: APIRouter, store: RunJobStore) -> None:
+    """The files of a recycled folder."""
+
+    @router.get("/api/runs/{run_id}/source-recycled-folder", dependencies=[Depends(watch_client)])
+    def source_recycled_folder(
+        run_id: str,
+        path: Annotated[EvidencePath, Query(min_length=1)],
+        offset: int = Query(0, ge=0),
+        limit: int = Query(100, ge=1, le=500),
+    ) -> dict[str, object]:
+        """A page of the files that were in the folder the ``$I`` record ``path`` is of, by their path below it."""
+        index = resolve_allowed_source_file(store, run_id, path)
+        try:
+            found = recycled_folder(index)
+        except RecycledFolderUnclear as exc:
+            raise HTTPException(status_code=409, detail="이름이 같은 삭제 폴더가 여럿이라 어느 폴더의 파일인지 정할 수 없습니다") from exc
+        job = get_job(store, run_id)
+        roots = allowed_source_roots(job.summary or {}, job=job)
+        # WHY: evidence: the deletion log is of the whole volume, and a run can be of one folder of it.
+        files = [(name, file) for name, file in found.files if any(is_relative_to(file, root) for root in roots)]
+        return {
+            "files": [{"name": name, "path": str(file), "size": _size_of(file), "content": content_state(file)} for name, file in files[offset : offset + limit]],
+            "total": len(files),
+            "recovered": found.recovered,
+            "skipped": found.skipped,
+        }
+
+
+def _size_of(path: Path) -> int | None:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return None
 
 
 def _register_sqlite_routes(router: APIRouter, store: RunJobStore) -> None:
@@ -604,6 +660,7 @@ def build_media_router(
 ) -> APIRouter:
     router = APIRouter()
     _register_content_routes(router, store)
+    _register_recycle_routes(router, store)
     _register_sqlite_routes(router, store)
     _register_media_routes(router, store)
     _register_ocr_routes(router, store)

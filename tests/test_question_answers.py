@@ -98,7 +98,9 @@ def image_run(tmp_path_factory: pytest.TempPathFactory) -> Run:
     )
     image = folder / "kim.dd"
     gen.build_disk_image(image, bulk_files=2, bulk_dirs=1, builder=volume)
-    run_triage_mode(image, mode="fraud", output_dir=folder / "out")
+    # WHY: format: the rows below are those of the built-in reader; an installed Sleuth Kit would be used instead of it.
+    with patch.dict(os.environ, {"PATH": ""}):
+        run_triage_mode(image, mode="fraud", output_dir=folder / "out")
     return Run(folder / "out")
 
 
@@ -180,8 +182,10 @@ def test_an_answer_spans_the_collectors_that_hold_it(folder_run: Run) -> None:
 def test_every_document_format_of_the_file_list_is_in_the_document_list(tmp_path: Path) -> None:
     formats = CATEGORY_RULES["documents"]["extensions"]
     assert set(formats) <= LISTED_DOC_EXTS
-    for suffix in (".docx", ".docm", ".dotx", ".xlsb"):
+    for suffix in (".docx", ".docm", ".dotx"):
         (tmp_path / f"문서{suffix}").write_bytes(docx("영업 비밀"))
+    with zipfile.ZipFile(tmp_path / "문서.xlsb", "w") as archive:
+        archive.writestr("xl/workbook.bin", b"\x83\x01\x00")
     listed = {row["kind"]: row for row in run_docs_search(tmp_path, ["영업"])["candidates"]}
     assert {kind: row["text_status"] for kind, row in listed.items()} == {
         "docx": "ok", "docm": "ok", "dotx": "ok", "xlsb": "unsupported",
@@ -225,7 +229,7 @@ def test_written_documents_and_mail_come_before_text_and_log_files() -> None:
 def test_an_image_that_could_not_be_copied_whole_is_never_reported_as_complete(tmp_path: Path) -> None:
     image = tmp_path / "kim.dd"
     gen.build_disk_image(image, bulk_files=2, bulk_dirs=1)
-    with patch.dict(os.environ, {"RAPIDTRIAGE_NATIVE_MIN_FREE_GB": "99999999"}):
+    with patch.dict(os.environ, {"RAPIDTRIAGE_NATIVE_MIN_FREE_GB": "99999999", "PATH": ""}):
         summary = run_triage_mode(image, mode="fraud", output_dir=tmp_path / "out")
     assert summary["plan"]["outcome"] == "partial"
     limits = "\n".join(finding.text for finding in collect_disclosures(summary).affecting)

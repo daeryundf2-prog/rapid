@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..artifacts.windows.filesystem.recycle_bin import parse_recycle_bin_i_file
 from .case import TIMESTAMP_KEYS, source_row_time, source_row_zone
 from .evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay, EvidencePath
 from .evidence_zone import field_time_zone
@@ -33,6 +35,7 @@ from .submission import (
     UNHASHED_READ_ERROR,
     cited_row,
 )
+from .timeline.time_kinds import time_kind_label
 from .triage_rules.catalog import load_catalog
 from .zip_members import ARCHIVED_SOURCE_SEPARATOR
 
@@ -45,6 +48,8 @@ _TITLE_KEYS = (
     "subject", "title", "conversation_title", "friendly_name", "target_name", "host_file_name", "original_name",
     "executable_hint", "application_name", "value_name", "entry_name", "display_name", "name", "url",
 )
+_TARGET_KEYS = ("executable_path", "target_path")
+_NAMED_BY_TARGET = frozenset({"browser-download"})
 _EXCERPT_KEYS = ("body_preview", "body_excerpt", "preview", "message_text")
 _ALWAYS_SHOWN = frozenset({"attachment", "person", "person_sender", "person_recipient"})
 _BARE_TIME = "시각"
@@ -91,12 +96,15 @@ class ReportItem:
     copy_time: bool = False
     state: str = ""
     deleted: bool = False
+    name_only: bool = False
+    """A deleted file of which no content was recovered: only its record is there."""
     recovered_record: bool = False
     size: object = None
     details: list[tuple[str, str]] = field(default_factory=list)
     excerpt: str = ""
     picture: bytes | None = None
     status: str = ""
+    judged: bool = False
     reviewer: str = ""
     reviewed_at: str = ""
     note: str = ""
@@ -104,6 +112,9 @@ class ReportItem:
     tags: tuple[str, ...] = ()
     hashes: Mapping[str, object] = field(default_factory=dict)
     hash_note: str = ""
+    file_warning: str = ""
+    unverified: bool = False
+    """No earlier digest of this file exists, and nothing says that it changed."""
     hash_limits: tuple[str, ...] = ()
     """Why the hash is missing, or why it is not that of the original file."""
     file_place: str = ""
@@ -140,12 +151,14 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
     subject = str(evidence.get("item_path") or stored)
     located = display.locate(subject)
     note, quotes = _note_parts(str(entry.get("note") or ""))
+    judged = review.get("status") not in (None, "", "unreviewed")
     item = ReportItem(
         citation=str(entry.get("bookmark_id") or ""),
         title=located.name if located else str(evidence.get("name") or file_name(subject)),
         place=_place(located, subject),
         size=evidence.get("size"),
-        status=label(REVIEW_LABELS, review.get("status") or "unreviewed"),
+        status=label(REVIEW_LABELS, review["status"]) if judged else "판정 기록 없음",
+        judged=judged,
         reviewer=str(mapping(reference.get("case_db")).get("reviewer") or ""),
         reviewed_at=str(review.get("reviewed_at") or ""),
         note=markdown_lines(note),
@@ -157,8 +170,12 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
     )
     if command in ("files", "docs"):
         _fill_file(item, row, evidence, stored)
+        check = mapping(reference.get("file_verification"))
+        item.file_warning = _file_warning(check, item)
+        item.unverified = check.get("status") == "unknown" and not item.file_warning
     elif command == "indicators":
         _fill_indicator(item, row, entry)
+        item.hash_note = f"이 지표가 나온 파일 {markdown_code(display.name(stored) or file_name(stored))}의 해시"
     else:
         _fill_record(item, row, command, display, subject, recorded_times=recorded_times)
         item.hash_note = _holder_note(str(evidence.get("item_path") or ""), stored, display)
@@ -170,12 +187,14 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
         recorded = comparison_text(event_text(entry.get("summary")))
         if not item.details and recorded and recorded != item.title:
             item.details.append(("내용", markdown_text(_shortened(recorded, VALUE_LIMIT))))
+    item.name_only = evidence.get("unhashed_reason") == UNHASHED_NOT_RECOVERED
     if located and located.recovered and not item.deleted:
         item.deleted = True
-        item.state = "삭제된 파일에서 복구한 사본 안의 기록"
+        item.state = "삭제된 파일의 기록이며 내용은 복구하지 못함" if item.name_only else "삭제된 파일에서 복구한 사본 안의 기록"
     if not item.time and snapshot.get("timestamp"):
         item.time = source_row_time(row) or snapshot["timestamp"]
-        item.time_label, item.time_zone = "기록 시각", source_row_zone(row) or snapshot.get("time_zone")
+        item.time_label = (_event_time_label(row) if command == "timeline" else "") or "기록 시각"
+        item.time_zone = source_row_zone(row) or snapshot.get("time_zone")
         details = mapping(row.get("details"))
         if any(details[key] == item.time and is_copy_time(details, key) for key in TIMESTAMP_KEYS if key in details):
             _mark_copy_time(item)
@@ -243,6 +262,34 @@ def _holder_note(item_path: str, stored: str, display: EvidenceDisplay) -> str:
     return f"이 기록이 들어 있는 파일 {markdown_code(display.name(stored) or file_name(stored))}의 해시"
 
 
+_READ_AGAIN = "발췌와 판정은 처리·검토 당시의 내용을 따른 것이므로, 현재 파일에 적용하려면 다시 검토해야 합니다."
+
+
+def _file_warning(check: Mapping[str, object], item: ReportItem) -> str:
+    """What differs between the file the examiner worked on and the file now; empty when nothing is known to differ."""
+    status, prior = check.get("status"), check.get("reviewed")
+    current = check.get("current") or item.hashes.get("sha256")
+    recorded_size = check.get("recorded_size")
+    sizes = ""
+    if isinstance(recorded_size, int) and isinstance(item.size, int) and recorded_size != item.size:
+        sizes = f"(처리할 때 {recorded_size:,}바이트, 현재 {item.size:,}바이트)"
+    if status == "changed" and prior and prior != current:
+        algorithm = {"sha1": "SHA-1", "md5": "MD5"}.get(str(check.get("algorithm")), "SHA-256")
+        return LINE_BREAK.join((
+            f"경고 — 파일이 바뀌었습니다{sizes}. {_READ_AGAIN}",
+            f"처리 또는 검토 때 기록한 {algorithm} {markdown_code(prior)}",
+            f"현재 {algorithm} {markdown_code(current) if current else '계산하지 못함'}",
+        ))
+    if status == "changed":
+        known = "검토할 때 계산한 해시는 현재 해시와 같으며, 처리할 때의 해시 기록은 없습니다." if prior else "이전 해시 기록은 없습니다."
+        return f"경고 — 처리한 뒤 파일이 바뀌었습니다{sizes}. {known} {_READ_AGAIN}"
+    if status == "unknown" and check.get("modified_differs"):
+        same = "내용은 검토할 때 계산한 해시와 같습니다. " if prior and prior == current else ""
+        when = "처리와 검토 사이에 내용이" if same else "내용이"
+        return f"주의 — 처리한 뒤 파일의 수정 시각이 달라졌습니다. {same}처리할 때의 해시 기록이 없어 {when} 바뀌었는지는 확인하지 못했습니다."
+    return ""
+
+
 def _fill_file(item: ReportItem, row: Mapping[str, object], evidence: Mapping[str, object], stored: str) -> None:
     deleted = mapping(evidence.get("deleted_file"))
     item.deleted = bool(deleted)
@@ -260,7 +307,7 @@ def _fill_file(item: ReportItem, row: Mapping[str, object], evidence: Mapping[st
         lost = evidence.get("unhashed_reason") == UNHASHED_NOT_RECOVERED
         found = "삭제된 파일이며 복구한 사본이 없습니다." if lost else "삭제된 파일이며 복구한 사본을 분석했습니다."
         item.state = markdown_text(f"{found} {limits}".strip())
-    elif row.get("is_deleted") is False:
+    elif not _mark_recycled(item, stored, str(evidence.get("item_path") or "")) and row.get("is_deleted") is False:
         item.state = "삭제되지 않은 파일"
     _fill_file_time(item, row, evidence)
     zone = row.get("fs_timezone") or evidence.get("original_modified_at_timezone")
@@ -268,6 +315,37 @@ def _fill_file(item: ReportItem, row: Mapping[str, object], evidence: Mapping[st
     if row.get("matched_keywords"):
         item.details.append(("일치한 검색어", markdown_text(", ".join(map(str, row["matched_keywords"])))))  # type: ignore[call-overload]
     item.excerpt = _excerpt(row)
+
+
+def _mark_recycled(item: ReportItem, stored: str, item_path: str = "") -> bool:
+    """Name a file of the Recycle Bin after its old place, as the ``$I`` file beside its ``$R`` file records it.
+
+    ``item_path`` names a document inside it, which keeps its own name."""
+    path = Path(stored)
+    held = next((part for part in (path, *path.parents) if part.name.upper().startswith("$R") and part.parent.parent.name.lower() == "$recycle.bin"), None)
+    if held is None:
+        return False
+    record: Mapping[str, object] = {}
+    with suppress(OSError):
+        if (index := held.with_name(f"$I{held.name[2:]}")).is_file():
+            record = parse_recycle_bin_i_file(index)
+    original = str(record.get("original_path") or "")
+    item.state = "삭제하여 휴지통에 있던 파일"
+    if not original:
+        item.state += "이며 원래 이름을 적은 기록($I)은 읽지 못함"
+        return True
+    inside = "".join(f"\\{part}" for part in path.relative_to(held).parts)
+    member = bool(item_path) and item_path != stored
+    if not member:
+        item.title = file_name(original + inside)
+    item.details.append(("담고 있는 파일의 원래 위치" if member else "원래 위치", markdown_code(original + inside)))
+    recorded = record.get("deleted_file_size")
+    with suppress(OSError):
+        if isinstance(recorded, int) and held.is_file() and held.stat().st_size != recorded:
+            item.state += f". 휴지통 기록의 크기({recorded:,}바이트)와 파일의 크기가 달라 내용이 원래와 다를 수 있음"
+    if record.get("deleted_at"):
+        item.details.append(("휴지통에 넣은 시각", time_cell(record["deleted_at"], None)))
+    return True
 
 
 def _fill_file_time(item: ReportItem, row: Mapping[str, object], evidence: Mapping[str, object]) -> None:
@@ -286,8 +364,6 @@ def _fill_indicator(item: ReportItem, row: Mapping[str, object], entry: Mapping[
     kind = str(row.get("type") or "")
     item.kind = markdown_text(f"지표 후보({_INDICATOR_KINDS.get(kind, kind.upper() or '종류 기록 없음')})")
     item.title = str(row.get("value") or event_text(entry.get("summary")))
-    if isinstance(row.get("count"), int):
-        item.details.append(("나온 횟수", f"{row['count']:,}회"))
 
 
 def record_heading(row: Mapping[str, object], kind: str) -> tuple[str, str]:
@@ -306,10 +382,20 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
     family = next((entry for entry in catalog.families if entry["id"] == family_id), None)
     item.kind = markdown_text(family["label"]) if family else ("타임라인 사건" if command == "timeline" else "수집한 기록")
     title = next((str(fields[key]) for key in _TITLE_KEYS if isinstance(fields.get(key), str) and fields[key].strip()), "")
+    target = next((str(fields[key]) for key in _TARGET_KEYS if isinstance(fields.get(key), str) and fields[key].strip()), "")
+    if fields.get("artifact_type") in _NAMED_BY_TARGET or not title:
+        title = file_name(target) or title
     if title:
         item.title = _shortened(title, 120)
     columns = _columns(family)
+    if command == "timeline" and (named := _event_time_label(row)):
+        # WHY: timestamp: an event is one time of its record; the record's first time column can be another one.
+        item.time, item.time_label, item.time_zone = source_row_time(row), named, _zone_of(row, "timestamp")
+        if is_copy_time(fields, "timestamp"):
+            _mark_copy_time(item)
     for name, column, value in _present(fields, columns):
+        if command == "timeline" and item.time and name == "timestamp":
+            continue
         if column.get("format") == "time":
             shown, zone = _time_label(column, name, family), _zone_of(row, name)
             if recorded_times and not is_copy_time(fields, name):
@@ -347,6 +433,19 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
     if command == "timeline" and fields.get("summary"):
         item.details.insert(0, ("내용", markdown_text(_shortened(event_text(fields["summary"]), VALUE_LIMIT))))
     item.excerpt = _excerpt(fields)
+
+
+_DOWNLOAD_KINDS = {"started": "download-start", "start": "download-start", "ended": "download-end", "end": "download-end"}
+
+
+def _event_time_label(row: Mapping[str, object]) -> str:
+    """What the time of a timeline event is of, by the kinds the event records."""
+    kinds = row.get("labels") or [row.get("timestamp_kind")]
+    if "download" in str(row.get("event_type") or ""):
+        kinds = [_DOWNLOAD_KINDS.get(str(kind), kind) for kind in kinds]  # type: ignore[union-attr]
+    named = list(dict.fromkeys(filter(None, (time_kind_label(str(kind or "")) for kind in kinds))))  # type: ignore[union-attr]
+    shown = ", ".join(named)
+    return shown if not shown or _BARE_TIME in shown else f"{shown} {_BARE_TIME}"
 
 
 def _original_path_state(fields: Mapping[str, object], kind: str) -> str:

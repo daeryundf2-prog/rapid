@@ -74,6 +74,15 @@ def thumbnail_etag(source_path: SourceFile, identity: str, size: int) -> str:
     return f'"{hashlib.sha256(material).hexdigest()[:32]}"'
 
 
+def etag_matches(if_none_match: str | None, etag: str) -> bool:
+    """Whether an ``If-None-Match`` header names ``etag`` (weak comparison, RFC 9110 §13.1.2)."""
+    if not if_none_match:
+        return False
+    if if_none_match.strip() == "*":
+        return True
+    return any(candidate.strip().removeprefix("W/") == etag for candidate in if_none_match.split(","))
+
+
 def thumbnail_cache_path(output_dir: Path, source_path: Path, size: int, identity: str) -> Path:
     digest = hashlib.sha256(str(source_path).encode("utf-8", errors="replace")).hexdigest()
     identity_digest = hashlib.sha256(identity.encode("utf-8", errors="replace")).hexdigest()[:16]

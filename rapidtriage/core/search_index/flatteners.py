@@ -7,10 +7,15 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ..docs.mail_text import UNTITLED_MAIL, document_title
+from ..filetime import is_date_only
+from ..timeline.detail_events import iter_artifact_detail_events
+from ..timeline.field_map import TIMELINE_FIELD_MAP, field_timezone
+from ..timeline.times import normalize_event_time
 from .row_values import (
     ACTOR_KEYS,
     CONTAINER_KINDS,
     CONTAINER_TYPES,
+    DOCUMENT_TEXT_MAX_CHARS,
     EMPTY_VALUES,
     EVENTLOG_TEXT_MAX_CHARS,
     FILE_SUBJECT_KINDS,
@@ -55,6 +60,13 @@ ANALYSIS_DOMAINS = {
 # ---------------------------------------------------------------------------
 
 
+def _add_time(doc: Doc, value: object, zone: str, label: str) -> None:
+    normalized = normalize_event_time(value, stats=None, event_type=doc.artifact_type, field_path="", timezone=zone)
+    time = doc_time(normalized[0], normalized[1], label, day_only=is_date_only(value)) if normalized else None
+    if time and all((time.millis, time.wall) != (known.millis, known.wall) for known in doc.times):
+        doc.times.append(time)
+
+
 def _base_doc(ctx: BuildContext, kind: str, record_index: int, row: Mapping[str, object]) -> tuple[Doc, Mapping[str, object]]:
     details = row.get("details") if isinstance(row.get("details"), Mapping) else {}
     artifact_type = str(row.get("artifact_type") or "artifact")
@@ -93,6 +105,15 @@ def _base_doc(ctx: BuildContext, kind: str, record_index: int, row: Mapping[str,
     if not include_source and (kind in CONTAINER_KINDS or artifact_type in CONTAINER_TYPES):
         doc.text_path = False
     doc.times = list(ctx.timeline.get((f"artifacts_{kind}", record_index), ()))
+    for field in TIMELINE_FIELD_MAP.get(artifact_type, ()):
+        # WHY: evidence: the timeline shows one event for the key and lists only its first rows; each row holds the key time itself.
+        if field.scope in ("inventory", "key"):
+            value = details.get(field.path)
+            _add_time(doc, value, field_timezone(field, details), field.label)
+    if str(row.get("path") or "") in ctx.unlisted_paths:
+        # WHY: evidence: a timeline event lists only its first merged rows; the others have the same time in their own details.
+        for event in iter_artifact_detail_events(artifact_type, details):
+            _add_time(doc, event["timestamp"], str(event.get("timezone") or ""), str(event["timestamp_kind"]))
     return doc, details
 
 
@@ -352,12 +373,12 @@ def flatten_file(ctx: BuildContext, scope: str, index: int, row: Mapping[str, ob
 
 
 def flatten_doc(ctx: BuildContext, index: int, row: Mapping[str, object], body: str | None, *, body_cut: bool = False) -> Doc:
-    """Document candidate: title + body (<= 64 KB) + metadata (author, last saved by, template, company)."""
+    """Document candidate: title + body (<= 20 million characters) + metadata (author, last saved by, template, company)."""
     raw_path = str(row.get("path") or "")
     doc = Doc(collection="docs", locator=f"/candidates/{index}", domain="media", artifact_type=f"document-{row.get('kind') or 'file'}", path=raw_path)
     doc.title = document_title(row)
     doc.size = _int_or_none(row.get("size"))
-    doc.text_cap = TEXT_MAX_CHARS
+    doc.text_cap = DOCUMENT_TEXT_MAX_CHARS
     if body_cut:
         doc.cuts["text-truncated:body"] += 1
     meta = ctx.doc_meta.get(os.path.normcase(raw_path), {})

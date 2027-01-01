@@ -8,7 +8,8 @@ dynamic = ["version"]
 description = "Local-first rapid forensic triage CLI with a local web console"
 readme = "README.md"
 requires-python = ">=3.10"
-authors = [{ name = "shinyoohag", email = "" }]
+license = { file = "LICENSE" }
+authors = [{ name = "yohak2" }]
 keywords = ["dashcam", "ocr", "rename", "forensics", "E01", "ewf"]
 classifiers = [
   "Programming Language :: Python :: 3",

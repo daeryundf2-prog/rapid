@@ -1,0 +1,128 @@
+name: Python tests
+
+# The whole test suite and the release checks. Called by rapidtriage-ci.yml and before-merge.yml, which say on what systems.
+on:
+  workflow_call:
+    inputs:
+      jobs:
+        description: 'JSON list of {"os": …, "python-version": …}'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }}, ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.jobs) }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Name the files that this run checks
+        # A pull request is checked as merged into the main of this moment. The job "Which checks run" compares the tree
+        # of that merge with the one that main gets later, so files that were not checked are never taken for checked.
+        id: files
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          echo "$tree" > "$RUNNER_TEMP/checked-tree.txt"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the name with the run
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: checked-tree-${{ steps.files.outputs.tree }}
+          path: ${{ runner.temp }}/checked-tree.txt
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install package
+        run: |
+          # WHY: pip-audit gates this job; the runner's bundled setuptools (79.x on Python 3.11) carries known advisories.
+          python -m pip install -U pip build setuptools
+          python -m pip install -e ".[web,test,native-e01]"
+          # The tests of E01 damage and stored hashes are skipped without pyewf, so it has to load.
+          python -c "import pyewf; pyewf.handle()"
+
+      - name: Build the Rust engines (Windows, Python 3.12)
+        # The suite below then runs on the default engines a Windows install gets (auto -> Rust),
+        # and the RAPIDTRIAGE_REQUIRE_* variables turn a missing or unusable engine into a failure
+        # (tests/test_native_engines.py, the per-engine differential suites, and
+        # tests/test_native_engines_parity.py: same run rows as the Python engines).
+        if: matrix.os == 'windows-latest' && matrix.python-version == '3.12'
+        run: python scripts/build-native-accel.py --json
+
+      - name: Run tests
+        env:
+          RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
+          RAPIDTRIAGE_REQUIRE_NATIVE_EVTX: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
+          RAPIDTRIAGE_REQUIRE_RUST_REGISTRY: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
+          RAPIDTRIAGE_REQUIRE_RAPID_NTFS: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
+          RAPIDTRIAGE_REQUIRE_RUST_MEMSCAN: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
+          RAPIDTRIAGE_REQUIRE_RUST_TEXTDUP: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
+        # Both kinds of tests: functions written for pytest never ran under `unittest discover`.
+        run: python scripts/run-tests.py
+
+      - name: Show the engines doctor reports
+        run: python -m rapidtriage doctor --no-write-probe
+
+      - name: Compile package
+        run: python -m compileall -q rapidtriage tests scripts
+
+      - name: Static analysis
+        run: |
+          python -m ruff check rapidtriage tests scripts .github/scripts
+          # 텍스트 파일을 encoding 없이 여는 것을 거부한다. 리눅스에서는 UTF-8 이
+          # 기본이라 통과하고 윈도우에서만 cp949 로 읽혀 한글이 조용히 깨진다 —
+          # 포렌식 결과가 틀리는데 예외도 경고도 없다. preview 규칙이라 따로 부른다
+          # (preview 를 통째로 켜면 관련 없는 수백 건이 따라온다).
+          python -m ruff check rapidtriage tests scripts .github/scripts --select PLW1514 --preview
+          # ruff 는 받는 쪽이 Path 임을 알아볼 때만 잡는다. (a / b).read_text() 처럼
+          # 괄호 식 위에서 부르면 놓친다 — 윈도우 CI 를 떨어뜨린 바로 그 모양이라
+          # 받는 쪽을 보지 않는 검사를 함께 둔다.
+          python -m unittest tests.test_text_encoding_is_explicit
+          python -m vulture rapidtriage tests scripts .github/scripts --min-confidence 80
+
+      - name: Audit Python dependencies
+        # Gate: fails the job when an installed dependency has a known
+        # vulnerability, except an advisory scripts/audit-dependencies.py names
+        # with no fixed release yet and a function the shipped code never calls.
+        run: python scripts/audit-dependencies.py
+
+      - name: Check doc path references
+        # Gate: fails on stale repo-path references in maintained markdown
+        # docs. Acknowledged historical docs carrying the
+        # "_Historical document — paths may reference pre-refactor layout._"
+        # banner are suppressed; other historical record docs are
+        # informational only.
+        run: python scripts/check-doc-refs.py
+
+      - name: Build release package
+        run: python scripts/build-release.py --output-dir release-ci --skip-build
+
+      - name: Verify release checksums
+        run: python scripts/build-release.py --output-dir release-ci --verify
+
+      - name: Build validation package
+        run: python -m rapidtriage validation --output-dir release-validation-ci --overwrite --json
+
+      - name: Build benchmark evidence
+        run: python -m rapidtriage benchmark --output-dir release-benchmark-ci --file-count 10 --search-iterations 1 --overwrite --json
+
+      - name: Verify release evidence
+        run: python scripts/verify-release-evidence.py --release-dir release-ci --validation-dir release-validation-ci --benchmark-dir release-benchmark-ci --minimum-smoke-count 0 --output-dir release-evidence-ci

@@ -81,8 +81,8 @@ class RawImageAdapter:
         else:
             message = "Raw/split image detected, but Sleuth Kit tools are missing. Mount/recover it first, then scan the folder."
             warnings = ["Direct raw/split extraction is disabled until Sleuth Kit tools are present."]
-        if parts_problem and not refusal:
-            warnings = [parts_problem, *warnings]
+        if not refusal:
+            warnings = [*(note for note in (parts_problem, checked_parts.doubt) if note), *warnings]
         native_capabilities = {
             "split_segment_discovery": True,
             "auto_extract_then_scan": ready,

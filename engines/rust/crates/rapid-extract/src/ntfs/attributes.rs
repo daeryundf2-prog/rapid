@@ -209,6 +209,20 @@ impl Attr {
 
     /// `AttributeHeader.dataruns()`.
     pub fn dataruns(&self) -> Res<Vec<Run>> {
+        self.runs_with_length(varint)
+    }
+
+    /// `decode_runlist` of the Python engine: a damaged length is a large number, never a negative one.
+    pub(super) fn dataruns_unsigned(&self) -> Res<Vec<Run>> {
+        self.runs_with_length(|bytes| {
+            varint(bytes).map(|length| match length < 0 {
+                true => length + (1i128 << (8 * bytes.len())),
+                false => length,
+            })
+        })
+    }
+
+    fn runs_with_length(&self, length: impl Fn(&[u8]) -> Res<i128>) -> Res<Vec<Run>> {
         if self.resident {
             return Err("Resident attributes don't have dataruns".into());
         }
@@ -226,7 +240,7 @@ impl Attr {
             let offset_len = (value >> 4) as usize;
             let size_bytes = &data[pos.min(data.len())..(pos + size_len).min(data.len())];
             pos += size_bytes.len();
-            let run_size = varint(size_bytes)?;
+            let run_size = length(size_bytes)?;
             if offset_len == 0 {
                 runs.push((None, run_size));
             } else {
@@ -539,5 +553,14 @@ mod tests {
             attr.dataruns().unwrap(),
             vec![(Some(256), 4), (Some(240), 2), (None, 5)]
         );
+        assert_eq!(attr.dataruns_unsigned(), attr.dataruns());
+        let mut damaged = (*attr.data).clone();
+        damaged[0x49] = 0xFE;
+        let attr = Attr {
+            data: Rc::new(damaged),
+            ..attr
+        };
+        assert_eq!(attr.dataruns().unwrap()[0], (Some(256), -2));
+        assert_eq!(attr.dataruns_unsigned().unwrap()[0], (Some(256), 254));
     }
 }

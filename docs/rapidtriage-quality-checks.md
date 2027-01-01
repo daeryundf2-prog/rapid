@@ -71,3 +71,47 @@ directly after its first heading; the scanner detects that marker and
 suppresses the file's findings entirely. CI runs the scanner as a real
 gate — it exits 1 on stale refs in maintained docs (see the "Check doc
 path references" step in `.github/workflows/rapidtriage-ci.yml`).
+
+## CI stages
+
+| Stage | When | What |
+| --- | --- | --- |
+| 1 | Each commit of a pull request that is no draft | All Python tests on Linux with Python 3.12, the frontend checks, the contract check; the Rust engines when `engines/` changed |
+| 2 | Before the merge, by the label `windows-check` | All Python tests on Windows with Python 3.12 and its Rust engines |
+| 3 | For a release, started by hand | All 23 checks: Python 3.11 and 3.12 on Linux and Windows, the frontend, the contracts, the Rust engines and the wheels; macOS when asked |
+
+Stages 1 and 3 are in `.github/workflows/rapidtriage-ci.yml`, stage 2 is in `.github/workflows/before-merge.yml`.
+A newer commit stops the older run of stages 1 and 2.
+
+The label counts for the commit that is the last one when it is added. For a newer commit the job "Windows tests before the
+merge" is shown as skipped, which is no pass. Take the label off and add it again:
+
+```bash
+gh pr edit <number> --remove-label windows-check
+gh pr edit <number> --add-label windows-check
+```
+
+Stage 3 runs on the head of a branch or tag. It refuses to start when that is not the commit that was named, so its results always
+stand on the commit they are for. For an older commit, point a branch or tag at it first.
+
+```bash
+gh workflow run rapidtriage-ci.yml --ref <branch or tag> -f commit=<full SHA>
+gh workflow run rapidtriage-ci.yml --ref <branch or tag> -f commit=<full SHA> -f macos=true
+```
+
+What passed, failed or did not run on a commit; the exit status is 0 only when stages 1 and 2 passed:
+
+```bash
+python .github/scripts/already-checked.py <full SHA>
+```
+
+After a merge into main only the frontend checks run when the merged files are exactly those that passed stages 1 and 2. When they
+differ, or when that cannot be told, both stages run again. The dependency audit runs every Monday.
+
+A pull request is checked as merged into the main of that moment, so a branch may be behind main. But when main changed after stage 1 or 2,
+both run again after the merge. To avoid that, bring the branch up to the new main right before the merge, and then add the label:
+
+```bash
+gh pr update-branch <number>
+gh pr edit <number> --add-label windows-check
+```

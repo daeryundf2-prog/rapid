@@ -18,7 +18,11 @@ from ..core.case import (
 )
 from ..core.case_catalog import CaseCatalog, CaseCatalogError
 from ..core.case_db import CaseDatabaseError, open_case_database
-from ..core.case_export import CaseExportError, export_case_uco_jsonld
+from ..core.case_export import (
+    CaseExportError,
+    check_case_export_path,
+    export_case_uco_jsonld,
+)
 from ..core.cross_case import (
     CrossCaseError,
     correlate_case_databases,
@@ -313,13 +317,16 @@ def handle_case_db(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
 
 def handle_case_search(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         database_path = resolved_path(args.database)
+        output = optional_path(args.output)
         try:
+            if output:
+                check_case_export_path(database_path, output)
             resolved_keywords = resolve_keyword_packs(
                 args.keyword,
                 pack_names=args.keyword_pack,
                 pack_files=[Path(path) for path in (args.keyword_pack_file or [])],
             )
-        except KeywordPackError as exc:
+        except (KeywordPackError, CaseExportError, OSError) as exc:
             parser.error(str(exc))
         try:
             database = open_case_database(database_path)
@@ -347,9 +354,9 @@ def handle_case_search(args: argparse.Namespace, parser: argparse.ArgumentParser
                 )
         except CaseDatabaseError as exc:
             parser.error(str(exc))
-        if args.output:
-            write_result(payload, resolved_path(args.output))
-        if args.json or args.output:
+        if output:
+            write_result(payload, output)
+        if args.json or output:
             print_json(payload)
         else:
             print(f"Case search matches: {payload['summary']['match_count']}")
@@ -403,16 +410,20 @@ def handle_case_review(args: argparse.Namespace, parser: argparse.ArgumentParser
 
 def handle_case_db_report(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
-            database = open_case_database(resolved_path(args.database))
+            database_path = resolved_path(args.database)
+            output = optional_path(args.output)
+            if output:
+                check_case_export_path(database_path, output)
+            database = open_case_database(database_path)
             payload = database.export_reviewed_items(
                 case_id=args.case_id,
                 include_all=args.include_all,
                 max_items=args.max_items,
             )
-        except CaseDatabaseError as exc:
+        except (CaseDatabaseError, CaseExportError, OSError) as exc:
             parser.error(str(exc))
-        if args.output:
-            write_result(payload, resolved_path(args.output))
+        if output:
+            write_result(payload, output)
         if args.json or args.output:
             print_json(payload)
         else:
@@ -433,12 +444,15 @@ def handle_case_export_uco(args: argparse.Namespace, parser: argparse.ArgumentPa
     database_path = resolved_path(args.database)
     if not database_path.is_file():
         parser.error(f"case database not found: {database_path}")
+    output = optional_path(args.output)
     try:
+        if output:
+            check_case_export_path(database_path, output)
         database = open_case_database(database_path)
         payload = export_case_uco_jsonld(
             database,
             case_id=args.case_id,
-            output=optional_path(args.output),
+            output=output,
             max_rows=args.max_rows,
         )
     except (CaseDatabaseError, CaseExportError, OSError) as exc:
@@ -457,19 +471,17 @@ def handle_case_export_uco(args: argparse.Namespace, parser: argparse.ArgumentPa
 
 def handle_cross_case_correlate(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
     try:
+        databases = [Path(path) for path in args.databases]
+        output = resolve_cross_case_output(databases, Path(args.output) if args.output else None)
+        for database in databases:
+            check_case_export_path(database, output)
         payload = correlate_case_databases(
-            [Path(path) for path in args.databases],
+            databases,
             case_ids=args.case_id or [],
             max_shared=args.max_shared,
         )
-        output_path = write_cross_case_report(
-            payload,
-            resolve_cross_case_output(
-                [Path(path) for path in args.databases],
-                Path(args.output) if args.output else None,
-            ),
-        )
-    except (CrossCaseError, OSError) as exc:
+        output_path = write_cross_case_report(payload, output)
+    except (CrossCaseError, CaseExportError, OSError) as exc:
         parser.error(str(exc))
     payload["output"] = str(output_path)
     if args.json:

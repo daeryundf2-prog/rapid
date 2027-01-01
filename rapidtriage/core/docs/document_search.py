@@ -3,14 +3,23 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from .. import collection_index
-from ..collector_errors import failed_read_reason, is_recycle_record
+from ..collector_errors import (
+    UNREAD_REASONS,
+    classify_collector_error,
+    failed_read_reason,
+    is_recycle_record,
+)
+from ..connected_volume import FAT_ZONE, stored_time
 from ..doc_text import DocumentText
 from ..files import file_time_origin_for_input_kind, is_tool_output_dir
+from ..files.candidates import TIME_ORIGIN_FILESYSTEM, TIME_ORIGIN_LISTING
+from ..files.recorded_times import FileTime, file_modified
 from ..input_root import InputRoot, resolve_input_root
 from ..link_safe_walk import RootLinkGuard
 from ..models import DocumentCandidate, DocumentMatch
@@ -23,7 +32,13 @@ from ..pst.mailbox import MAILBOX_SUFFIXES, split_item_path
 from ..read_ahead import READERS, read_ahead
 from ..rules import RuleSet, annotate_docs_payload
 from ..textnorm import locate_normalized, normalize_nfc, normalize_search_text
-from .archive_members import ArchiveScan, ContainerDocuments, split_member_path
+from .archive_members import (
+    CLOSED_ARCHIVE_SUFFIXES,
+    ArchiveScan,
+    ContainerDocuments,
+    split_member_path,
+)
+from .content_kind import content_kind
 from .extraction import DOCUMENT_READ_ERRORS, extract_document_text
 from .formats import (
     LISTED_DOC_EXTS,
@@ -87,9 +102,25 @@ def _scan_candidates(
             if on_progress is not None and seen % PROVIDER_SCAN_REPORT_EVERY == 0:
                 on_progress(0, f"문서 후보 찾는 중 · 파일 {seen:,}개 확인 · 후보 {len(candidates):,}개")
             path = Path(dirpath) / name
-            suffix = path.suffix.lower()
-            if suffix not in LISTED_DOC_EXTS and suffix != ".zip":
+            if not collection_index.is_regular_file(path):
                 continue
+            suffix = path.suffix.lower()
+            if suffix == ".001" and path.with_suffix("").suffix.lower() in CLOSED_ARCHIVE_SUFFIXES:
+                suffix = path.with_suffix("").suffix.lower()
+            if suffix in CLOSED_ARCHIVE_SUFFIXES or _LATER_ARCHIVE_PART.fullmatch(suffix):
+                if suffix in CLOSED_ARCHIVE_SUFFIXES and guard.allows(path) and not is_recycle_record(path):
+                    archive_scan.note_closed(path, input_root.root_path)
+                continue
+            named = suffix.lstrip(".")
+            # WHY: evidence: a document under the name of a picture, or of no document at all, is a document.
+            kind = content_kind(path, named) if guard.allows(path) else named
+            if f".{kind}" in CLOSED_ARCHIVE_SUFFIXES:
+                archive_scan.note_closed(path, input_root.root_path)
+                continue
+            if suffix not in LISTED_DOC_EXTS and suffix != ".zip" and kind == named:
+                continue
+            if kind != named and f".{named}" not in LISTED_DOC_EXTS:
+                suffix = f".{kind}"
             change_reason = ""
             try:
                 if not guard.allows(path):
@@ -126,13 +157,21 @@ def _scan_candidates(
                         return candidates
                 if mailbox_scan.unreadable_count == unreadable:
                     continue
+            own = dt.datetime.fromtimestamp(stat.st_mtime, tz=dt.timezone.utc).isoformat()
+            modified = FileTime(own, origin=origin)
+            if origin == TIME_ORIGIN_FILESYSTEM:
+                stored = stored_time(own, input_root.root_path, stat.st_dev)
+                modified = FileTime(stored, FAT_ZONE if stored != own else "", origin)
+            elif (recorded := file_modified(path, stat)).origin == TIME_ORIGIN_LISTING and recorded.text:
+                modified = recorded
             candidates.append(
                 DocumentCandidate(
                     path=str(path),
-                    kind=suffix.lstrip("."),
+                    kind=kind,
                     size=stat.st_size,
-                    modified_at=dt.datetime.fromtimestamp(stat.st_mtime, tz=dt.timezone.utc).isoformat(),
-                    modified_at_origin=origin,
+                    modified_at=modified.text,
+                    modified_at_origin=modified.origin,
+                    fs_timezone=modified.timezone,
                     text_status="error" if change_reason else "",
                     text_reason=change_reason,
                 )
@@ -174,6 +213,8 @@ def keyword_noise_hint(haystack: str, keywords: Sequence[str]) -> str:
             return hint
     return ""
 
+
+_LATER_ARCHIVE_PART = re.compile(r"\.(?:r\d\d|z\d\d)")
 
 CandidateText = tuple[DocumentText, str, dict[str, object] | None]
 
@@ -226,6 +267,7 @@ def run_docs_search(
     stay listed with ``text_status`` ``cancelled``."""
     input_root = resolve_input_root(root, kind=input_kind)
     normalized = [normalize_search_text(item) for item in keywords]
+    phrases = {keyword for keyword in normalized if " " in keyword}
     archives, archive_scan, mailbox_scan = ContainerDocuments(), ArchiveScan(), MailboxScan()
     candidates = scan_document_candidates(
         input_root,
@@ -286,7 +328,9 @@ def run_docs_search(
         if text_sink is not None:
             text_sink(candidate.path, text, extraction_error)
         haystack = normalize_search_text(text) if normalized else ""
-        matched = [keyword for keyword in normalized if keyword in haystack]
+        # WHY: evidence: the lines of a page part a phrase anywhere, so its words are looked for with any space between them.
+        joined = " ".join(haystack.split()) if phrases else ""
+        matched = [keyword for keyword in normalized if keyword in haystack or (keyword in phrases and keyword in joined)]
         candidate.matched = bool(matched)
         candidate.matched_keywords = list(matched)
         if not matched:
@@ -298,9 +342,9 @@ def run_docs_search(
                 path=candidate.path,
                 kind=candidate.kind,
                 matched_keywords=matched,
-                preview=build_preview(text, matched[0]),
+                preview=build_preview(text if matched[0] in haystack else " ".join(text.split()), matched[0]),
                 size=candidate.size,
-                noise_hint=keyword_noise_hint(haystack, matched),
+                noise_hint=keyword_noise_hint(haystack if matched[0] in haystack else joined, matched),
                 title=candidate.title,
                 item_kind=candidate.item_kind,
             )
@@ -328,7 +372,7 @@ def run_docs_search(
             "listing_contract": "candidates lists every document; matched=true rows are the keyword hits (results)",
             "size_caps": build_docs_size_cap_disclosure(candidates),
             "attachments": build_attachment_summary(candidates),
-            **({"archives": archive_scan.summary()} if archive_scan.archive_count else {}),
+            **({"archives": archive_scan.summary()} if archive_scan.archive_count or archive_scan.closed_count or archive_scan.closed_software_count else {}),
             **({"mailboxes": mailbox_scan.summary()} if mailbox_scan.mailbox_count else {}),
         },
         "manifest": build_manifest_summary(
@@ -341,6 +385,8 @@ def run_docs_search(
         payload["summary"]["extraction_error_count"] = len(extraction_errors)
         payload["summary"]["skipped_document_count"] = len(extraction_errors)
         payload["extraction_errors"] = extraction_errors
+        if not_opened := sum(row.get("read_reason") in UNREAD_REASONS for row in extraction_errors):
+            payload["summary"]["not_opened_count"] = not_opened
     if unread_count:
         payload["summary"]["unread_document_count"] = unread_count
     if listing_cancelled:
@@ -396,6 +442,7 @@ def document_extraction_error(
         "size": candidate.size,
         "reason": reason,
         "error_type": type(exc).__name__,
+        "read_reason": classify_collector_error(exc),
         "message": str(exc),
         "recoverable": recoverable,
         "effect": "document-skipped-search-continues",

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import codecs
 import csv
 import json
 from collections.abc import Iterable, Mapping
 from contextlib import nullcontext
 from pathlib import Path
-from typing import TextIO
+from typing import BinaryIO, TextIO
 
 from ...core.evidence_json import evidence_json
 from .._json_prefix import CUT_MARK, json_until_break
@@ -22,6 +23,36 @@ TELEGRAM_CHAT_TYPES = (
     "saved_messages", "replies", "verification_codes", "personal_chat", "bot_chat", "private_group",
     "private_supergroup", "public_supergroup", "private_channel", "public_channel",
 )
+
+
+def csv_encoding(stream: BinaryIO) -> str:
+    """The encoding of a CSV file, which is left at its start: what its mark says, else UTF-8 or, when that fails, CP949.
+
+    WHY: format: Excel and Korean tools write a CSV in the code page of a Korean Windows."""
+    if stream.read(2) in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE):
+        stream.seek(0)
+        return "utf-16"
+    try:
+        for encoding in ("utf-8-sig", "cp949"):
+            stream.seek(0)
+            decoder = codecs.getincrementaldecoder(encoding)()
+            try:
+                while chunk := stream.read(1024 * 1024):
+                    decoder.decode(chunk)
+                decoder.decode(b"", final=True)
+            except UnicodeDecodeError:
+                continue
+            return encoding
+        # WHY: evidence: one broken byte must not turn the headings, and with them every row, into signs that nobody can read.
+        stream.seek(0)
+        headings = stream.readline(64 * 1024)
+        try:
+            headings.decode("utf-8")
+        except UnicodeDecodeError:
+            return "cp949"
+        return "utf-8-sig"
+    finally:
+        stream.seek(0)
 
 
 def load_rows(path: Path, *, stream: TextIO | None = None, errors: list[str] | None = None) -> list[Mapping[str, object]]:

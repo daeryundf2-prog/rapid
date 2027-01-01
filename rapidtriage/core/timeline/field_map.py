@@ -384,7 +384,6 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "browser-login": (F("date_created", "login-created"), F("date_last_used", "last-used")),
     "browser-bookmark": (F("created_at", "bookmark-added"),),
     "browser-extension": (F("install_time", "installed"),),
-    # WHY: macOS browsers have no per-visit rows, so the profile summary row is the only evidence of these visits.
     "macos-browser-history-downloads": _BROWSER_FIELDS,
     "macos-quarantine-event": (F("timestamp", "quarantine-added"),),
     # --- apps / media ----------------------------------------------------
@@ -477,11 +476,12 @@ TIMELINE_EXCLUDED_TYPES: frozenset[str] = frozenset(
 # TIMELINE_FILE_AGGREGATE_TYPES is skipped only when those rows come from its own file.
 TIMELINE_AGGREGATE_TYPES: dict[str, tuple[str, ...]] = {
     "browser-history-downloads": ("browser-history", "browser-visit", "browser-download"),
+    "macos-browser-history-downloads": ("browser-history", "browser-visit", "browser-download"),
     # Logon/logoff of a correlated session are the 4624/4634 eventlog-event rows.
     "eventlog-logon-session": ("eventlog-event",),
 }
 # WHY: evidence: one payload holds every browser profile; the rows of one profile do not carry the visits of another.
-TIMELINE_FILE_AGGREGATE_TYPES = frozenset({"browser-history-downloads"})
+TIMELINE_FILE_AGGREGATE_TYPES = frozenset({"browser-history-downloads", "macos-browser-history-downloads"})
 # PE TimeDateStamp-like fields: kept as row fields, never events.
 TIMELINE_BUILD_STAMP_FIELDS: dict[str, tuple[str, ...]] = {
     "amcache-schema-row": ("link_date_raw", "link_date", "compile_time"),

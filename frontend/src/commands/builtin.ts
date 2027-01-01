@@ -156,6 +156,14 @@ function retryReason(state: ReturnType<typeof useAppStore.getState>, reason: str
   return RETRYABLE_RUN_STATUSES.has(normalizeRunStatus(currentRun(state)?.status)) ? undefined : reason;
 }
 
+/** WHY: verdict: the folder of such a run holds the results and verdicts of the run that went on in it. */
+function takenOverReason(state: ReturnType<typeof useAppStore.getState>): string | undefined {
+  const next = currentRun(state)?.superseded_by;
+  return next && state.runs.some((run) => run.run_id === next)
+    ? `이 작업은 처리 작업 ${next.slice(0, 8)}에서 이어서 처리했습니다. 그 작업을 여세요`
+    : undefined;
+}
+
 export function caseCommands(queryClient: QueryClient): Command[] {
   const store = useAppStore.getState;
   const refresh = () => queryClient.invalidateQueries({ queryKey: RUNS_QUERY_KEY });
@@ -222,7 +230,10 @@ export function caseCommands(queryClient: QueryClient): Command[] {
       group: "case",
       icon: "play",
       disabledReason: (ctx) =>
-        needsRun(ctx) ?? retryInFlightReason(ctx) ?? retryReason(store(), RESUME_REASON),
+        needsRun(ctx) ??
+        retryInFlightReason(ctx) ??
+        retryReason(store(), RESUME_REASON) ??
+        takenOverReason(store()),
       run: async (ctx) => {
         if (!ctx.runId) return;
         await submitRetry(

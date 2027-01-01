@@ -54,6 +54,7 @@ const WALL_CLOCK_FIELDS: ReadonlySet<string> = new Set([
   "download_time",
   "event_time",
   "normalized_time",
+  "last_visited_local_at",
 ]);
 
 /** WHY: `timezone_status` of a calendar row whose start / end text kept its local wall clock (artifacts/email_pst.py parse_ics_time). */

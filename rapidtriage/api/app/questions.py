@@ -38,15 +38,14 @@ TRACES_OF_DELETION = (
     "registry-key-recovery-candidate",
     "registry-value-recovery-candidate",
 )
+BROWSER_ROWS = ("browser-history", "browser-visit", "browser-download", "browser-search")
 QUESTIONS = (
+    # WHY: evidence: ShimCache and Amcache record a file that Windows has seen. Microsoft's incident response guide says that
+    # ShimCache cannot prove execution since Windows 10, and before that only its own flag speaks for it, so neither is counted.
     ArtifactQuestion(
         "exec",
         (
             "prefetch-file",
-            "amcache-schema-row",
-            "amcache-application-shortcut",
-            "amcache-driver-binary",
-            "shimcache-schema-entry",
             "bam-schema-entry",
             "userassist-schema-entry",
             "execution-pca",
@@ -93,7 +92,7 @@ QUESTIONS = (
     ),
     ArtifactQuestion(
         "download",
-        ("browser-download", "macos-browser-history-downloads", "zone-identifier"),
+        ("browser-download", "macos-quarantine-event", "zone-identifier"),
         ("artifacts_browser", "artifacts_macos-system", "artifacts_windows-filesystem", "artifacts_windows-system"),
     ),
 )
@@ -103,7 +102,7 @@ ANSWERED_FROM = {
     **{question.id: question.outputs for question in QUESTIONS},
     "docs": ("docs",),
     "mail": tuple(f"artifacts_{kind}" for kind in MAIL_KINDS),
-    "browser": ("artifacts_browser",),
+    "browser": ("artifacts_browser", "artifacts_macos-system"),
     "time": ("timeline",),
 }
 """question id -> the run outputs that can hold its answer."""
@@ -146,6 +145,30 @@ def _mail(counts: TypeCounts) -> dict[str, object]:
     }
 
 
+def _mac_browser_rows(counts: TypeCounts) -> int:
+    return _count({"macos-system": counts.get("macos-system", {})}, BROWSER_ROWS)
+
+
+def _browser(counts: TypeCounts, browser: int) -> dict[str, object]:
+    """``browser`` rows of the browser output, or those that a Mac's output holds."""
+    mac = _mac_browser_rows(counts)
+    if mac and not browser:
+        return {"id": "browser", "count": mac, "rows": {"collection": "artifacts", "kind": "macos-system", "types": list(BROWSER_ROWS)}}
+    remark = {"remark": f"Mac 브라우저 기록 {mac:,}건은 별도"} if mac else {}
+    return {"id": "browser", "count": browser, "rows": {"collection": "artifacts", "kind": "browser"}, **remark}
+
+
+def _with_mac_visits_unread(answer: dict[str, object], counts: TypeCounts) -> dict[str, object]:
+    """WHY: evidence: a Mac history of which only the summary was read holds visits and downloads that no row shows, so 0 would be wrong."""
+    held = counts.get("macos-system", {})
+    if answer["id"] not in ("browser", "download") or not held.get("macos-browser-history-downloads") or _mac_browser_rows(counts):
+        return answer
+    if answer["id"] == "download" and held.get("macos-quarantine-event"):
+        return answer
+    remarks = [str(answer["remark"])] if "remark" in answer else []
+    return {**answer, "count": answer["count"] or None, "remark": "; ".join([*remarks, "Mac 방문 기록을 한 건씩 읽지 못했거나 예전 버전으로 처리한 결과입니다"])}
+
+
 def _with_unread(answer: dict[str, object], unread: Mapping[str, str]) -> dict[str, object]:
     """``answer`` with the reason of its outputs that cannot be read; no row found is then no count, never 0."""
     lost = {name.removeprefix("artifacts_"): unread[name] for name in ANSWERED_FROM[str(answer["id"])] if name in unread}
@@ -180,7 +203,7 @@ def question_answers(
     answers += [
         {"id": "docs", "count": documents, "rows": {"collection": "docs"}},
         _mail(counts),
-        {"id": "browser", "count": browser, "rows": {"collection": "artifacts", "kind": "browser"}},
+        _browser(counts, browser),
         {"id": "time", "count": events, "rows": {"collection": "timeline"}},
     ]
-    return [_with_unread(answer, unread or {}) for answer in answers]
+    return [_with_unread(_with_mac_visits_unread(answer, counts), unread or {}) for answer in answers]

@@ -161,6 +161,23 @@ class LaterRunTests(unittest.TestCase):
         self.assertEqual(imported.plan_outcome, RERUN_STOPPED)
         self.assertTrue(self.first_limit(imported.summary or {}).startswith(EARLIER_RESULT_NOTICE))
 
+    def test_a_run_during_which_the_clock_was_set_back_is_no_later_run_of_itself(self) -> None:
+        path = self.output / "rapidtriage-run-summary.json"
+        with mock.patch.object(type(get_artifact_collector("browser")), "collect", side_effect=ValueError("synthetic")):
+            self.run_mode()
+            summary = {**json.loads(path.read_text(encoding="utf-8")), "generated_at": "2000-01-01T00:00:00+00:00"}
+            path.write_text(json.dumps(summary), encoding="utf-8")
+            listed = RunJobStore().import_completed_run(self.output)
+            for said in (str((listed.stated_failure or {})["cause"]), self.first_limit(summary)):
+                self.assertNotIn("다시 처리했고", said)
+            self.assertEqual(listed.plan_outcome, "partial")
+            self.run_mode(overwrite=True)
+        for said in (str((listed.stated_failure or {})["cause"]), self.first_limit(summary)):
+            self.assertIn("다시 처리했고", said)
+        with mock.patch.object(run_stages, "_run_docs_stage", side_effect=MemoryError()), self.assertRaises(MemoryError):
+            self.run_mode(overwrite=True)
+        self.assertEqual(listed.plan_outcome, RERUN_STOPPED)
+
     def test_a_cancelled_second_run_writes_its_own_summary_and_report(self) -> None:
         for module, stage in ((run_pipeline, "prepare_run_input_root"), (run_stages, "_run_docs_stage")):
             with self.subTest(stage):

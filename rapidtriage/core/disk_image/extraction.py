@@ -63,7 +63,12 @@ from ..e01_native import ExtractProgress, RawMediaHandle, partition_gap_facts
 from ..e01_native.vss_volume import image_volume, write_vss_volume_copy
 from ..extraction_failures import StreamRunner
 from ..extraction_failures.stage_files import RAW_IMAGE_STAGE_STATUS_NAME
-from ..failures import missing_tools_error
+from ..failures import (
+    ENCRYPTED_VOLUME,
+    image_error,
+    incomplete_image_error,
+    missing_tools_error,
+)
 from ..image_parts import raw_image_parts
 from ..vsc import build_vsc_image_workflow_handoff
 from .contract import (
@@ -75,6 +80,7 @@ from .contract import (
 )
 from .native_extraction import (
     damaged_start,
+    encrypted_start,
     is_disc_image_path,
     is_readable_disc,
     native_raw_filesystems,
@@ -249,7 +255,8 @@ def raw_image_source_signature(image_paths: Sequence[Path], source_state: str = 
         }
         for path in image_paths
     ]
-    if raw_image_parts(image_paths).problem:
+    checked = raw_image_parts(image_paths)
+    if checked.problem or checked.doubt:
         # WHY: versions without this mark joined what was left of an incomplete set of evidence parts; their copies are not reused.
         parts[0]["incomplete_set"] = True
     return {
@@ -386,11 +393,14 @@ def extract_raw_image_to_directory(
     image_parts = raw_image_parts(discover_split_image_parts(source_path))
     image_paths, readable = image_parts.found, image_parts.readable
     if refusal := raw_image_refusal(image_parts):
-        raise DiskImageExtractionError(refusal)
+        raise incomplete_image_error(DiskImageExtractionError(refusal), image_parts.problem)
     parts_problem = " ".join(filter(None, (media_note, raw_image_problem(image_parts))))
     if missing and not native_raw_filesystems(readable):
+        if encrypted := encrypted_start(image_paths, partition_start_sector):
+            raise image_error(DiskImageExtractionError(encrypted), ENCRYPTED_VOLUME)
         if parts_problem:
-            raise DiskImageExtractionError(f"{parts_problem} 읽을 수 있는 앞부분에는 내장 판독기로 읽을 수 있는 파티션이 없습니다.")
+            error = DiskImageExtractionError(f"{parts_problem} 읽을 수 있는 앞부분에는 내장 판독기로 읽을 수 있는 파티션이 없습니다.")
+            raise incomplete_image_error(error, image_parts.problem)
         joined = ", ".join(missing)
         error = DiskImageExtractionError(
             f"Raw/split image direct input requires external tools: {joined}. "
@@ -442,6 +452,7 @@ def extract_raw_image_to_directory(
                     extract_dir=extract_dir,
                     image_paths=readable,
                     parts_problem=parts_problem,
+                    parts_doubt=image_parts.doubt,
                     start_sector=checkpoint.get("partition_start_sector"),
                     sector_size=table_sector_size(checkpoint.get("partition_table") or ()),
                     runner=runner,
@@ -505,7 +516,7 @@ def extract_raw_image_to_directory(
             raise DiskImageExtractionError(str(exc)) from exc
         return resume()
 
-    if missing or image_parts.joined_by_name or is_readable_disc(readable):
+    if missing or is_readable_disc(readable):
         attempted = BUILT_IN_READER if earlier == BUILT_IN_READER or not holds_extracted_files(stage, extract_dir) else TOOL_UNKNOWN
         before = stage_listing(stage, extract_dir, checkpoint_name=RAW_IMAGE_STAGE_STATUS_NAME)
         start(
@@ -520,6 +531,7 @@ def extract_raw_image_to_directory(
                 stage,
                 extract_dir,
                 parts_problem=parts_problem,
+                parts_doubt=image_parts.doubt,
                 partition_start_sector=partition_start_sector,
                 on_progress=on_progress,
             )
@@ -655,6 +667,7 @@ def extract_raw_image_to_directory(
         extract_dir=extract_dir,
         image_paths=readable,
         parts_problem=parts_problem,
+        parts_doubt=image_parts.doubt,
         start_sector=start_sector,
         sector_size=sector_size,
         runner=runner,

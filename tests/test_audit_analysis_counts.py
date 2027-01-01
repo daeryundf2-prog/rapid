@@ -52,10 +52,14 @@ class TimelineCountTests(unittest.TestCase):
         )
 
     def test_every_reviewed_indicator_is_in_the_case_report(self) -> None:
-        """The appendix lists the examiner's own reviewed indicators: none may be missing without a word."""
+        """The appendix lists all submitted indicators and keeps unsubmitted reviews private."""
         bookmarks = [{"summary": f"ioc-{index}", "reference": {"command": "indicators"}, "review": {}} for index in range(25)]
-        text = self._report("legal-handoff", run_summary={"steps": []}, bookmarks=bookmarks, items=[])
-        self.assertEqual([index for index in range(25) if f"| ioc-{index} |" not in text], [])
+        omitted = self._report("legal-handoff", run_summary={"steps": []}, bookmarks=bookmarks, items=[])
+        self.assertNotIn("ioc-", omitted)
+        submitted = [{**row, "review": {"include_in_report": True}} for row in bookmarks]
+        text = self._report("legal-handoff", run_summary={"steps": []}, bookmarks=submitted, items=submitted)
+        appendix = text.split("### 검토한 지표와 파일 비교")[1]
+        self.assertEqual([index for index in range(25) if f"| ioc-{index} |" not in appendix], [])
 
     def test_expert_report_lists_every_item_with_its_hash(self) -> None:
         """The appraisal answers for all handed-over evidence; 60 items in the manifest are not 50."""

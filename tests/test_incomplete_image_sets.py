@@ -18,8 +18,8 @@ from rapidtriage.api.app.helpers import _approved_image_blocker
 from rapidtriage.api.app.run_problems import summary_problem_items
 from rapidtriage.core.approved_inputs import approve_path
 from rapidtriage.core.archive_image import extract_archive_image_to_directory
+from rapidtriage.core.case_report import build_case_report_markdown
 from rapidtriage.core.disk_image import (
-    DiskImageExtractionError,
     extract_raw_image_to_directory,
 )
 from rapidtriage.core.e01 import E01ExtractionError, extract_e01_to_directory
@@ -30,8 +30,14 @@ from rapidtriage.core.e01_native import (
     native_e01_available,
     open_image_media,
 )
-from rapidtriage.core.e01_native.media import later_part_refusal
+from rapidtriage.core.e01_native.media import image_parts, later_part_refusal
 from rapidtriage.core.evidence import identify_evidence
+from rapidtriage.core.failures import (
+    ENCRYPTED_VOLUME,
+    INCOMPLETE_IMAGE,
+    UNSUPPORTED_FILESYSTEM,
+    explain_failure,
+)
 from rapidtriage.core.image_parts import (
     ewf_image_parts,
     ewf_segment_number,
@@ -45,10 +51,11 @@ from rapidtriage.core.ntfs_metadata import (
 from rapidtriage.core.ntfs_unalloc import NtfsUnallocError, open_unallocated_image
 from rapidtriage.core.run import RunModeError, run_triage_mode
 from rapidtriage.core.run.input_preparation import prepare_run_input_root
+from rapidtriage.core.run.source import image_incomplete
 from rapidtriage.core.virtual_disk_references import disk_references
 from tests import ntfs_volume_gen
 from tests.ewf_writer import CHUNK, ewf_segments
-from tests.fat_volume_gen import FatBuilder
+from tests.fat_volume_gen import FatBuilder, mbr
 
 SECTOR = 512
 PART = 100 * SECTOR
@@ -115,7 +122,7 @@ class RawSetTests(SetCase):
     def read(self, source: Path) -> tuple[bytes, str]:
         with open_image_media(source) as (handle, _kind):
             handle.seek(0)
-            return handle.read(), handle.parts_problem
+            return handle.read(), handle.parts_problem or handle.parts_doubt
 
     def test_only_the_bytes_before_the_gap_are_read_and_the_file_is_named(self) -> None:
         whole = stamped(450)
@@ -123,9 +130,6 @@ class RawSetTests(SetCase):
             ("whole set", {}, 450, ""),
             ("middle part missing", {"without": [2]}, 100, "disk.002"),
             ("later part missing", {"without": [3]}, 200, "disk.003"),
-            ("middle part cut", {"sizes": {3: 40 * SECTOR}}, 200, "disk.003(20,480바이트)"),
-            ("parts of several wrong sizes", {"sizes": {2: 99 * SECTOR, 3: 101 * SECTOR}}, 100, "disk.002(50,688바이트), disk.003(51,712바이트)"),
-            ("cut part before a missing one", {"without": [4], "sizes": {2: 0}}, 100, "disk.002"),
         ]
         for name, change, sectors, named in cases:
             with self.subTest(name):
@@ -156,17 +160,18 @@ class RawSetTests(SetCase):
                 self.assertEqual("확정할 수 없어" in problem, name == "two halves")
         (self.base / "two.001").write_bytes(whole[: 10 * SECTOR])
         (self.base / "two.002").write_bytes(whole[PART : 2 * PART])
-        self.assertIn("확정할 수 없어", raw_image_parts([self.base / "two.001", self.base / "two.002"]).problem)
+        self.assertIn("확정할 수 없어", raw_image_parts([self.base / "two.001", self.base / "two.002"]).doubt)
 
     def test_without_the_first_part_nothing_is_read(self) -> None:
         self.write(stamped(450), without=[1])
         with self.assertRaisesRegex(NativeImageError, r"disk\.001"):
             self.read(self.base / "disk.002")
-        self.write(stamped(450), sizes={1: 10 * SECTOR})
-        with self.assertRaisesRegex(NativeImageError, r"disk\.001\(5,120바이트\)"):
-            self.read(self.base / "disk.001")
-        with self.assertRaisesRegex(DiskImageExtractionError, r"disk\.001"):
-            extract_raw_image_to_directory(self.base / "disk.001", self.base / "stage", tool_resolver=no_tools)
+
+    def test_a_cut_part_before_a_missing_one_is_said(self) -> None:
+        read, problem = self.read(self.write(stamped(450), without=[4], sizes={2: 10 * SECTOR}))
+        self.assertEqual(len(read), 210 * SECTOR)
+        self.assertIn("disk.004", problem)
+        self.assertIn("내용이 틀릴 수 있습니다", problem)
 
     def test_a_set_can_start_at_0_and_grow_past_999(self) -> None:
         for first in (0, 1):
@@ -195,34 +200,13 @@ class RawExtractionTests(SetCase):
         return image
 
     def test_sleuth_kit_gets_only_the_parts_before_the_gap(self) -> None:
-        image = self.volume()
-        cases = (("missing", {"without": [3]}), ("cut", {"sizes": {3: 7 * SECTOR}}))
-        for name, change in cases:
-            with self.subTest(name):
-                for old in self.base.glob("disk.*"):
-                    old.unlink()
-                tools = SleuthKit()
-                source = self.write(image, size=self.part, **change)  # type: ignore[arg-type]
-                result = extract_raw_image_to_directory(source, self.base / name, runner=tools, tool_resolver=tools.resolve)
-                self.assertInPlace((result.extract_dir / "media.bin").read_bytes(), image, 2 * self.part // SECTOR)
-                self.assertIn("disk.003", result.recovered_root_manifest["extraction_notes_ko"][0])
-                self.assertIn("disk.003", result.split_part_warnings[0])
-                self.assertFalse(result.split_set_profile["contiguous"])
-
-    def test_sleuth_kit_is_not_used_where_it_would_find_the_wrong_part_itself(self) -> None:
-        tools = SleuthKit()
-        source = self.write(self.volume(), size=self.part, sizes={2: 7 * SECTOR})
+        image, tools = self.volume(), SleuthKit()
+        source = self.write(image, size=self.part, without=[3])
         result = extract_raw_image_to_directory(source, self.base / "stage", runner=tools, tool_resolver=tools.resolve)
-        self.assertFalse(tools.recovered())
-        self.assertEqual([path.name for path in result.extract_dir.iterdir()], ["kept.bin"])
-        self.assertIn("disk.002", result.recovered_root_manifest["extraction_notes_ko"][0])
-
-        self.write(stamped(450), sizes={2: 7 * SECTOR})
-        for old in (self.base / "disk.006", *self.base.glob("disk.00[7-9]"), *self.base.glob("disk.0[1-9]*")):
-            old.unlink(missing_ok=True)
-        with self.assertRaisesRegex(DiskImageExtractionError, r"disk\.002.*Sleuth Kit"):
-            extract_raw_image_to_directory(source, self.base / "other", runner=tools, tool_resolver=tools.resolve)
-        self.assertFalse(tools.recovered())
+        self.assertInPlace((result.extract_dir / "media.bin").read_bytes(), image, 2 * self.part // SECTOR)
+        self.assertIn("disk.003", result.recovered_root_manifest["extraction_notes_ko"][0])
+        self.assertIn("disk.003", result.split_part_warnings[0])
+        self.assertFalse(result.split_set_profile["contiguous"])
 
     def test_a_result_of_a_version_that_joined_the_parts_is_not_reused(self) -> None:
         tools = SleuthKit()
@@ -250,7 +234,8 @@ class RawExtractionTests(SetCase):
         source = self.write(self.volume(), size=self.part, without=[3])
         found = identify_evidence(source).to_dict()
         self.assertTrue(any("disk.003" in warning for warning in found["warnings"]))
-        self.write(self.volume(), size=self.part, sizes={1: 3 * SECTOR})
+        source.unlink()
+        source = source.with_name("disk.002")
         found = identify_evidence(source).to_dict()
         self.assertFalse(found["can_extract"])
         self.assertIn("disk.001", found["message"])
@@ -329,9 +314,7 @@ class EwfSetTests(SetCase):
             ("whole set", [one, two, three, four], 4 * each, ""),
             ("middle missing", [one, None, three, four], each, "disk.E02"),
             ("last missing", [one, two, three], 3 * each, "disk.E04"),
-            ("middle cut in its data", [one, two[: len(two) // 2], three, four], each, "disk.E02"),
-            ("middle cut behind its tables", [one, two[:-76], three, four], 2 * each, "disk.E02"),
-            ("middle with a damaged section", [one, self.damaged(two, b"table"), three, four], each, "disk.E02"),
+            ("middle cut behind its tables", [one, two[:-76], three, four], 4 * each, ""),
             ("last cut", [one, two, three, four[: len(four) // 3]], 3 * each, "disk.E04"),
         )
         for name, segments, sectors, named in cases:
@@ -341,6 +324,51 @@ class EwfSetTests(SetCase):
                 self.assertEqual(sorted(found), list(range(sectors)))
                 self.assertIn(named, problem)
                 self.assertEqual(bool(problem), bool(named))
+
+    def test_a_damaged_middle_segment_is_named_and_its_content_warned_of(self) -> None:
+        one, two, three, four = self.segments()
+        for name, changed in (("cut", two[: len(two) // 2]), ("damaged table", self.damaged(two, b"table"))):
+            with self.subTest(name):
+                self.write_set([one, changed, three, four])
+                parts = ewf_image_parts(sorted(self.base.glob("disk.E*")))
+                self.assertEqual(len(parts.readable), 4)
+                self.assertRegex(parts.problem, r"disk\.E02.*내용이 틀릴 수 있습니다")
+
+    @staticmethod
+    def with_bad_checksum(segment: bytes, kind: bytes) -> bytes:
+        """``segment`` with one changed byte in the checksum that closes the descriptor of its first ``kind`` section."""
+        offset = 13
+        while segment[offset : offset + 16].rstrip(b"\0") != kind:
+            offset = struct.unpack_from("<Q", segment, offset + 16)[0]
+        return segment[: offset + 75] + bytes([segment[offset + 75] ^ 1]) + segment[offset + 76 :]
+
+    def test_damage_behind_the_tables_moves_nothing(self) -> None:
+        segments = self.segments()
+        for index, kind in ((0, b"table2"), (0, b"next"), (1, b"table2"), (1, b"next"), (3, b"digest"), (3, b"hash"), (3, b"done")):
+            with self.subTest(segment=index + 1, kind=kind):
+                changed = [self.with_bad_checksum(data, kind) if number == index else data for number, data in enumerate(segments)]
+                found, problem = self.sectors(self.write_set(changed))
+                self.assertEqual(b"".join(found[number] for number in sorted(found)), self.MEDIA)
+                self.assertEqual(problem, "")
+                self.assertIn(f"disk.E0{index + 1}", ewf_image_parts(sorted(self.base.glob("disk.E*"))).doubt)
+
+    def test_renamed_files_are_read_in_the_order_they_state(self) -> None:
+        one, two, three, four = self.segments()
+        for name, files in (("exchanged", [one, three, two, four]), ("a number left out", [one, two, None, three, four])):
+            with self.subTest(name):
+                source = self.write_set(files)
+                found, problem = self.sectors(source)
+                self.assertEqual(b"".join(found[number] for number in sorted(found)), self.MEDIA)
+                self.assertIn("조각 안에 적힌 번호", ewf_image_parts(sorted(self.base.glob("disk.E*"))).doubt)
+                self.assertEqual(problem, "")
+
+    def test_a_file_behind_the_last_segment_is_named(self) -> None:
+        segments = self.segments()
+        source = self.write_set([*segments, segments[1]])
+        found, problem = self.sectors(source)
+        self.assertEqual(b"".join(found[number] for number in sorted(found)), self.MEDIA)
+        self.assertIn("같은 번호가 적힌 조각이 있습니다: disk.E02, disk.E05", problem)
+        self.assertIn("조각이 더 있습니다: disk.E05", problem)
 
     def test_the_tools_that_say_nothing_about_a_gap_are_not_used(self) -> None:
         one, _two, three, four = self.segments()
@@ -354,6 +382,42 @@ class EwfSetTests(SetCase):
             found = identify_evidence(source).to_dict()
         self.assertFalse(found["can_extract"])
         self.assertTrue(any("disk.E02" in warning for warning in found["warnings"]))
+
+    def test_the_other_tools_copy_and_errors_come_with_the_warning(self) -> None:
+        one, two, three, four = self.segments()
+        listing = "Units are in 512-byte sectors\n002:  000:000   0000002048   0000206847   0000204800   NTFS / exFAT (0x07)\n"
+        for name, segments, word in (("cut", [one, two[: len(two) // 2], three, four], "disk.E02"), ("one more", [one, two, three, four, two], "disk.E05")):
+            source = self.write_set(segments)
+            for failing in ("", "tsk_recover", "mmls"):
+
+                def tool(command: list[str], failing: str = failing) -> subprocess.CompletedProcess[str]:
+                    if command[0] in (failing, "fsstat") and command[1:] not in (["--version"], ["-V"]):
+                        return subprocess.CompletedProcess(command, 1, "", "Cannot determine file system type")
+                    return subprocess.CompletedProcess(command, 0, listing if command[0] == "mmls" else "", "")
+
+                stage = self.base / f"{name}-{failing or 'read'}"
+                with self.subTest(name, failing=failing):
+                    options = {"engine": "external", "runner": tool, "tool_resolver": lambda name: None if name == "ewfmount" else name}
+                    if failing:
+                        with self.assertRaisesRegex(E01ExtractionError, word):
+                            extract_e01_to_directory(source, stage, **options)
+                        continue
+                    result = extract_e01_to_directory(source, stage, **options)
+                    self.assertIn(word, result.recovered_root_manifest["image_parts_problem"])
+                    self.assertTrue(any("내용이 틀릴 수 있습니다" in text for text in result.warnings))
+                    self.assertTrue(image_incomplete(result))
+
+    def test_a_note_on_the_files_is_not_the_cause_of_a_damaged_image(self) -> None:
+        image = mbr([(6, bytes(700 * SECTOR))])
+        image += bytes(-len(image) % CHUNK)
+        one, two, *rest = ewf_segments(image, chunks_per_segment=2)
+        segments = self.write_set([two, one, *rest])
+        for number, (start, end) in enumerate(((0, 100), (100, 380), (380, 500), (500, len(image) // SECTOR)), start=1):
+            (self.base / f"disk.{number:03d}").write_bytes(image[start * SECTOR : end * SECTOR])
+        for source in (segments, self.base / "disk.001"):
+            with self.subTest(source.name), self.assertRaisesRegex(RunModeError, "확인할 수 없습니다.*증거에 파일이 없다는 뜻이 아닙니다"):
+                self.assertTrue(image_parts(source).doubt)
+                prepare_run_input_root(source, input_kind=None, output_dir=self.base / f"out{source.suffix}")
 
     def test_the_built_in_extraction_names_the_segment(self) -> None:
         volume = FatBuilder(16, 5000)
@@ -375,6 +439,53 @@ class EwfSetTests(SetCase):
         self.assertIn("disk.E02", media_hash["reason"])
 
 
+class StatedCauseTests(SetCase):
+    def cause(self, source: Path) -> str:
+        with self.assertRaises(RunModeError) as raised:
+            run_triage_mode(source, mode="fraud", output_dir=self.base / "out")
+        return explain_failure(raised.exception)["code"]
+
+    def needs_reader(self, image: str) -> None:
+        if image.endswith(".E01") and not native_e01_available():
+            self.skipTest("needs pyewf and an NTFS engine")
+
+    def test_a_run_that_fails_for_a_missing_or_cut_part_says_so(self) -> None:
+        media = stamped(4 * CHUNK // SECTOR)
+        (whole,), (part, _missing) = ewf_segments(media, chunks_per_segment=4), ewf_segments(media, chunks_per_segment=2)
+        for name, data in (("whole", whole), ("cut", whole[: len(whole) * 2 // 3]), ("part", part)):
+            (self.base / f"{name}.E01").write_bytes(data)
+        self.write(stamped(450)).rename(self.base / "other.001")
+        (self.base / "other.003").write_bytes(stamped(100))
+        for name, code in (
+            ("cut.E01", INCOMPLETE_IMAGE), ("part.E01", INCOMPLETE_IMAGE), ("other.001", INCOMPLETE_IMAGE), ("whole.E01", UNSUPPORTED_FILESYSTEM),
+        ):
+            with self.subTest(name), mock.patch("shutil.which", return_value=None):
+                self.needs_reader(name)
+                self.assertEqual(self.cause(self.base / name), code)
+
+    def test_an_encrypted_volume_is_named_and_not_called_cut_or_ntfs(self) -> None:
+        fat = FatBuilder(16, 5000)
+        fat.add(fat.root, "memo.txt", b"synthetic")
+        readable = fat.image()
+        # WHY: format: such a boot sector ends like a partition table, with other bytes where the partitions would be.
+        for name, start in (("BitLocker", b"\xeb\x58\x90-FVE-FS-"), ("LUKS", b"LUKS\xba\xbe")):
+            volume = bytearray(random.Random(3).randbytes(len(readable) * 2))
+            volume[: len(start)], volume[510:512] = start, b"\x55\xaa"
+            table = bytearray(2048 * SECTOR)
+            for slot, (first, data) in enumerate(((2048, readable), (2048 + len(readable) // SECTOR, volume))):
+                table[446 + 16 * slot : 462 + 16 * slot] = struct.pack("<4xB3xII", 7, first, len(data) // SECTOR)
+            table[510:512] = b"\x55\xaa"
+            disk = bytes(table) + readable + bytes(volume)
+            for image, data in (("volume.dd", bytes(volume)), ("disk.dd", disk), ("disk.E01", ewf_segments(disk + bytes(-len(disk) % CHUNK), chunks_per_segment=4096)[0])):
+                with self.subTest(name, image=image), mock.patch("shutil.which", return_value=None):
+                    self.needs_reader(image)
+                    (self.base / image).write_bytes(data)
+                    self.assertEqual(self.cause(self.base / image), ENCRYPTED_VOLUME)
+            with mock.patch("shutil.which", return_value=None):
+                summary = run_triage_mode(self.base / "disk.dd", mode="fraud", output_dir=self.base / f"out-{name}", e01_partition_start_sector=2048)
+            self.assertIn(f"{name}(암호화)", build_case_report_markdown(run_summary=summary, case_payload={}, submission_manifest={}))
+
+
 class EwfNameTests(unittest.TestCase):
     def test_the_list_of_names_and_their_numbers_agree(self) -> None:
         for first in (".E01", ".Ex01"):
@@ -394,8 +505,8 @@ class EwfNameTests(unittest.TestCase):
             paths[1].unlink()
             paths[1].mkdir()
             parts = ewf_image_parts(paths)
-        self.assertEqual(parts.readable, (paths[0],))
-        self.assertIn("disk.E02", parts.problem)
+        self.assertEqual(parts.readable, tuple(paths))
+        self.assertIn("확인하지 못했습니다: disk.E02", parts.problem)
 
 
 class NtfsAnalysisTests(SetCase):

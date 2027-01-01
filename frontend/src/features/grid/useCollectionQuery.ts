@@ -18,6 +18,7 @@ import {
   TEXT_SERVER_COLLECTIONS,
 } from "../filters/filterModel";
 import { useFilterStore } from "../filters/filterStore";
+import { useSearchActivity } from "../search/activity";
 import { useSearchTotal } from "../search/counts";
 import { categoryLabel } from "../tree/categories";
 import { useRoute } from "./adapter";
@@ -403,6 +404,11 @@ export function useCollectionQuery(
   useEffect(() => {
     if (clientFiltering) requestPages(0, (FILTER_AUTOLOAD_PAGES - 1) * pageSize);
   }, [clientFiltering, requestPages, pageSize]);
+
+  const answer = firstData?.searchAnswer;
+  useEffect(() => {
+    if (!passive && runId && answer) useSearchActivity.getState().show(runId, answer);
+  }, [passive, runId, answer]);
 
   const lastData = pageData.filter((d): d is RawPage => !!d).at(-1);
   const canLoadMore =

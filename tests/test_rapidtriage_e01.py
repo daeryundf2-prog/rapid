@@ -435,6 +435,7 @@ Units are in 512-byte sectors
             Flags = 0  # in-use bit cleared: a deleted record
 
         class DeletedRecord:
+            segment = 30
             attributes = _RESIDENT_DATA
             header = Header()
             filename = "gone.docx"
@@ -450,7 +451,9 @@ Units are in 512-byte sectors
 
         class Mft:
             def get(self, index: int) -> DeletedRecord:
-                return DeletedRecord()
+                record = DeletedRecord()
+                record.segment = 30 + index
+                return record
 
         class Fs:
             mft = Mft()
@@ -950,6 +953,8 @@ Units are in 512-byte sectors
             self.assertFalse(guard.allows(1))  # stays stopped: no flapping near the reserve
 
             class Rec:
+                segment = 30
+
                 def size(self) -> int:
                     return 5
 
@@ -970,6 +975,7 @@ Units are in 512-byte sectors
             Flags = 0
 
         class DeletedRecord:
+            segment = 30
             attributes = _RESIDENT_DATA
             header = Header()
             filename = "gone.docx"
@@ -2752,7 +2758,9 @@ Units are in 512-byte sectors
             output_dir = root / "run-out"
             image_path.write_bytes(b"vmdk")
 
-            def fake_extract(source_path: Path, stage_dir: Path, *, source_state: str = "") -> VirtualDiskExtractionResult:
+            def fake_extract(
+                source_path: Path, stage_dir: Path, *, source_state: str = "", partition_start_sector: int | None = None
+            ) -> VirtualDiskExtractionResult:
                 raw_stage = stage_dir / "raw-extract"
                 extract_dir = raw_stage / "filesystem"
                 extract_dir.mkdir(parents=True, exist_ok=True)

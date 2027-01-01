@@ -533,7 +533,7 @@ def extract_ntfs_metadata_native(
         return number, volume.open_stream(number, USN_JOURNAL_DATA_STREAM)
 
     with open_image_media(source) as (handle, _kind):
-        parts_problem = handle.parts_problem
+        parts_problem = handle.parts_problem or handle.parts_doubt
         rows = _enrich_native_partitions(native_partition_table(handle)[0])
         partition["not_examined_start_sectors"] = [
             row["start_sector"]

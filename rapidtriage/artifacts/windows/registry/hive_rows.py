@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import contextlib
+import re
 import struct
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ....core.report_grade import as_mapping
+from ..antiforensics import redact_recovery_passwords
 from .constants import (
     HIVE_BIN_BASE_OFFSET,
     MAX_HIVE_STRING_SCAN_BYTES,
@@ -16,7 +18,7 @@ from .constants import (
     PARSER_VERSION,
     PROVIDER_NAME,
 )
-from .hive import NativeRegistryHive, NativeRegistryKey
+from .hive import NativeRegistryHive, NativeRegistryKey, NativeRegistryValue
 from .indicators import (
     registry_path_candidates,
     registry_url_candidates,
@@ -28,6 +30,7 @@ from .transaction_logs import (
     registry_transaction_log_evidence,
     registry_transaction_replay_profile,
 )
+from .values import registry_value_text
 
 
 def registry_hive_completeness(
@@ -343,11 +346,46 @@ class NativeHiveRowContext:
 # ---------------------------------------------------------------------------
 
 
+REGISTRY_TEXT_TYPES = frozenset({1, 2, 7})
+VALUE_WORDS_CHARS = 4096
+KEY_WORDS_CHARS = 64_000
+_SECRET_NAME = re.compile(
+    r"pass|pwd|secret|token|credential|cookie|psk|(?:api|private|access|account|encryption|shared|security).?key|(?<![a-z])pin(?![a-z])"
+    r"|auth(?!or)|비밀번호|비번|암호|인증", re.IGNORECASE)
+_HOLDS_A_SECRET = re.compile(
+    r"(?:pass(?:word|wd|phrase)?|pwd|secret|token|비밀번호|비번|암호)\s*[=:]|://[^/\s@]*:[^/\s@]*@|/user:|\bnet\s+use\b|(?:^|\s)[-/](?:p|pw|pass|password)[\s:=]"
+    r"|-----BEGIN|authorization:|bearer\s", re.IGNORECASE)
+
+
+def registry_value_words(hive: NativeRegistryHive, components: Sequence[str], values: Sequence[NativeRegistryValue]) -> list[str]:
+    """``name=text`` of the text values of a key, for the search.
+
+    WHY: evidence: a version, a path or a name in the registry is looked for by what the value holds, not by its name.
+    What is named like a password, or holds one, keeps its data out of every result."""
+    words: list[str] = []
+    if any(_SECRET_NAME.search(component) for component in components):
+        return words
+    left = KEY_WORDS_CHARS
+    for value in values:
+        if value.value_type not in REGISTRY_TEXT_TYPES or left <= 0 or _SECRET_NAME.search(str(value.name)):
+            continue
+        try:
+            whole = " ".join(registry_value_text(hive.value_data(value)).split())
+        except (OSError, ValueError, struct.error):
+            continue
+        if not whole or "\ufffd" in whole or not whole.isprintable() or _HOLDS_A_SECRET.search(whole) or redact_recovery_passwords(whole) != whole:
+            continue
+        words.append(f"{value.name or '(default)'}={whole[: min(left, VALUE_WORDS_CHARS)]}")
+        left -= len(words[-1])
+    return words
+
+
 def build_native_key_tree_record(
     context: NativeHiveRowContext,
     components: tuple[str, ...],
     key: NativeRegistryKey,
     value_names: Sequence[str],
+    value_words: Sequence[str] = (),
 ) -> ArtifactRecord:
     relative = "\\".join(components)
     key_path = context.key_path(relative)
@@ -380,6 +418,7 @@ def build_native_key_tree_record(
             "subkey_count": key.subkey_count,
             "value_count": key.value_count,
             "value_names": list(value_names),
+            **({"value_words": list(value_words)} if value_words else {}),
             "cell_offset": HIVE_BIN_BASE_OFFSET + int(key.offset or 0),
             "parent_cell_offset": HIVE_BIN_BASE_OFFSET + int(key.parent_offset or 0) if components else 0,
             "allocation_status": "allocated" if key.allocated else "free-cell-referenced",
