@@ -8,6 +8,7 @@ from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
 
+from ..case_db.constants import SCHEMA_VERSION
 from ..case_db.schema import apply_schema
 from ..sqlite_files import open_read_only
 
@@ -43,10 +44,14 @@ def database_problem(path: Path) -> str:
     try:
         with closing(open_read_only(path)) as connection:
             connection.execute("PRAGMA trusted_schema = OFF")
-            objects = connection.execute("SELECT type, sql FROM sqlite_master").fetchall()
+            objects = connection.execute("SELECT type, name, sql FROM sqlite_master").fetchall()
+            versioned = any((kind, name) == ("table", "schema_info") for kind, name, _sql in objects)
+            version = connection.execute("SELECT value FROM schema_info WHERE key = 'schema_version'").fetchone() if versioned else None
     except sqlite3.Error:
         return "데이터베이스를 읽을 수 없음"
-    for kind, sql in objects:
+    if version is not None and str(version[0]).isdecimal() and int(version[0]) > SCHEMA_VERSION:
+        return "더 새로운 Rapid가 만듦. 이 PC의 Rapid를 업데이트한 뒤 다시 하세요"
+    for kind, _name, sql in objects:
         text = str(sql or "")
         if kind in ("trigger", "view"):
             if text not in known_programs():

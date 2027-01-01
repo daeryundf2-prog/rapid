@@ -23,6 +23,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query
 
 from ...core.jobs import RunJobStore
+from ...core.run_summary_file import path_there
 from .analyses import ANALYSIS_RUNNER, RunScope, run_scope
 from .evidence_response import EvidencePath
 from .files_ntfs import latest_parsed_ntfs_analysis
@@ -126,7 +127,7 @@ def _volume_summary(
     if scope_info is not None:
         source = scope_info.source
         if str(source.get("type") or "") not in {"", "folder", "directory"}:
-            volume["source_image"] = source.get("source_path")
+            volume["source_image"] = path_there(scope_info.summary, source.get("source_path")) or None
         if ntfs_state is not None:
             summary = ntfs_state.get("summary") if isinstance(ntfs_state.get("summary"), Mapping) else {}
             partition = summary.get("partition") if isinstance(summary.get("partition"), Mapping) else {}

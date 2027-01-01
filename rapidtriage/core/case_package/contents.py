@@ -1,24 +1,28 @@
 """What a case package holds and which names may stand in it.
 
-``rapidcase.json`` is the first entry: the format, the version that wrote it, the case, and the path, size and SHA-256 of every other
-entry. ``case.json`` has the rows of the case, ``runs/N/`` the result folder of a run and ``images/N/`` an evidence image. Nothing else
-stands in it."""
+``rapidcase.json`` is the first entry: the format, the version that wrote it, the case, and the path, size, SHA-256 and time of every
+other entry. ``case.json`` has the rows of the case, ``runs/N/`` the result folder of a run and ``images/N/`` the files of an evidence
+image. Nothing else stands in it."""
 
 from __future__ import annotations
 
+import errno
 import os
+import re
 import shutil
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path, PurePosixPath
 
+from ..evidence_text import plain_text
 from ..sqlite_files import SIDECAR_SUFFIXES
 
 SUFFIX = ".rapidcase"
 KIND, FORMAT = "rapidtriage-case-package", 1
 MANIFEST_NAME, CASE_NAME = "rapidcase.json", "case.json"
-# WHY: format: an image of three million files needs a list of 750 MB; the rest of the manifest names runs and images only.
-MAX_MANIFEST_BYTES, MAX_HEAD_BYTES, MAX_CASE_BYTES = 1024**3, 4 * 1024**2, 64 * 1024**2
+MAX_CASE_BYTES = 64 * 1024**2
+# WHY: format: the list of files grows with the files of the ZIP, and everything else in the manifest stays below this size.
+_MAX_HEAD_BYTES, _LISTED_BYTES = 8 * 1024**2, 200
 MAX_LEFT_OUT = 1_000
 MAX_NAME_CHARS, MAX_PATH_CHARS = 255, 1_024
 CHUNK = 1024 * 1024
@@ -28,6 +32,7 @@ Progress = Callable[[str, int, int], None]
 
 # WHY: format: names that Windows opens as a device whatever stands behind the dot.
 _DEVICES = frozenset({"con", "prn", "aux", "nul", "conin$", "conout$", "clock$", *(f"{port}{number}" for port in ("com", "lpt") for number in "0123456789¹²³")})
+_PLACE = re.compile(r"case\.json|runs/[1-9][0-9]{0,8}/.+|images/[1-9][0-9]{0,8}/[^/]+", re.DOTALL)
 _FORBIDDEN = frozenset('<>:"|?*\\') | {chr(code) for code in range(32)}
 
 
@@ -37,6 +42,27 @@ class PackageError(ValueError):
 
 class PackageStopped(Exception):
     """The examiner cancelled."""
+
+
+def os_problem(exc: BaseException) -> str:
+    """Why a file could not be read or written, in words of the examiner."""
+    code = getattr(exc, "errno", None)
+    if code in (errno.ENOSPC, errno.EDQUOT if hasattr(errno, "EDQUOT") else errno.ENOSPC):
+        return "드라이브가 가득 찼습니다"
+    if code in (errno.EACCES, errno.EPERM, errno.EROFS):
+        return "파일을 읽거나 쓸 권한이 없습니다"
+    return str(getattr(exc, "strerror", None) or type(exc).__name__)
+
+
+def most_manifest_bytes(names: Iterable[str]) -> int:
+    """The largest manifest that is read for a ZIP with these entries: a small file must not fill the memory."""
+    return _MAX_HEAD_BYTES + sum(_LISTED_BYTES + len(name.encode("utf-8", "surrogatepass")) for name in names)
+
+
+def left_out(name: str, reason: str) -> dict[str, str]:
+    """What stays behind, by a name that can be written and shown also where the evidence has no valid text."""
+    shown = plain_text(name)
+    return {"name": shown if len(shown) <= MAX_PATH_CHARS else f"{shown[:MAX_PATH_CHARS]}…", "reason": reason}
 
 
 def name_problem(name: str) -> str:
@@ -58,7 +84,7 @@ def name_problem(name: str) -> str:
             part.encode("utf-8")
         except UnicodeEncodeError:
             return "글자가 깨진 이름"
-    return ""
+    return "" if _PLACE.fullmatch(name) else "사건 파일에 없는 자리"
 
 
 def one_spelling(name: str) -> str:
@@ -113,9 +139,12 @@ def remove_folder(folder: Path) -> None:
 
 
 def program_database(inside: str) -> bool:
-    """Whether the program itself keeps a database under this path below the folder of a run; any other one is a copy of evidence."""
+    """Whether the program itself keeps a database under this path below the folder of a run.
+
+    WHY: evidence: any other one is a copy of evidence, also one that Rapid wrote on the PC that is examined: it goes along byte for byte
+    and is only ever read as evidence (``confine_received_run`` takes no database of the program from a deeper folder)."""
     name = one_spelling(inside)
-    return name == "search/history.sqlite" or name.rpartition("/")[2].startswith("rapidtriage-")
+    return name == "search/history.sqlite" or "/" not in name and name.startswith("rapidtriage-")
 
 
 def named_as_database(inside: str) -> bool:

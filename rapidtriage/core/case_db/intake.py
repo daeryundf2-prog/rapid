@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 
-from ..evidence_text import json_text
+from ..evidence_text import json_text, plain_text
 from .base import CaseDatabaseError, normalize_identifier, now_iso
 from .constants import CITATION_KIND_PREFIXES, CITATION_WIDTH
 
@@ -143,9 +143,14 @@ _EVIDENCE_SELECT = """
         SELECT MAX(a.timestamp) FROM audit_event a
         WHERE a.action = 'evidence.hash' AND a.target_type = 'evidence_source' AND a.target_id = e.citation_id
           AND json_extract(a.params_json, '$.status') IN ('matched', 'computed', 'mismatched', 'failed', 'media-not-hashed')
-    ) AS hash_checked_at
+    ) AS hash_checked_at, (
+        SELECT json_extract(r.params_json, '$.hash_checked_at') FROM audit_event r
+        WHERE r.action = 'evidence.received' AND r.target_type = 'evidence_source' AND r.target_id = e.citation_id
+    ) AS hash_checked_there_at
     FROM evidence_source e
 """
+
+PLACE_NOT_HASHED = "이 위치의 파일은 아직 해시하지 않았습니다. 적힌 해시는 앞서 계산한 값입니다"
 
 CASES_DB_ENV = "RAPIDTRIAGE_CASES_DB"
 CASES_DB_NAME = "rapidtriage-cases.db"
@@ -250,18 +255,36 @@ def _row_dict(row: sqlite3.Row | None) -> dict[str, object]:
     return {key: row[key] for key in row.keys()} if row is not None else {}
 
 
-_MAX_RECEIVED_TEXT, _MAX_RECEIVED_ROWS = 190, 100_000
+_MAX_RECEIVED_TEXT, _MAX_RECEIVED_ROWS = 1_000_000, 100_000
 
 
 def _text_row(row: object) -> dict[str, str]:
-    """The values of a row that came from another PC, as text of a bounded length."""
+    """The values of a row that came from another PC, as text.
+
+    WHY: evidence: a note is never cut or dropped without a word; what is beyond any length that the program writes is refused."""
     if not isinstance(row, Mapping):
-        return {}
-    return {str(key): str(value)[:100_000] for key, value in row.items() if isinstance(value, (str, int)) and not isinstance(value, bool)}
+        raise CaseDatabaseError("사건 파일에 읽을 수 없는 줄이 있습니다")
+    values = {str(key): plain_text(str(value)) for key, value in row.items() if isinstance(value, (str, int)) and not isinstance(value, bool)}
+    if any(len(value) > _MAX_RECEIVED_TEXT for value in values.values()):
+        raise CaseDatabaseError("사건 파일에 지나치게 긴 글이 있습니다")
+    return values
 
 
 def _rows(rows: object) -> list[dict[str, str]]:
-    return [_text_row(row) for row in rows[:_MAX_RECEIVED_ROWS]] if isinstance(rows, list) else []
+    if not isinstance(rows, list):
+        return []
+    if len(rows) > _MAX_RECEIVED_ROWS:
+        raise CaseDatabaseError("사건 파일에 줄이 지나치게 많습니다")
+    return [_text_row(row) for row in rows]
+
+
+@dataclass(frozen=True)
+class RunOfCase:
+    """A run that came in a case file: its id here and on the other PC, and its evidence there."""
+
+    run_id: str
+    run_id_there: str
+    evidence_there: str
 
 
 def _insert(connection: sqlite3.Connection, table: str, values: Mapping[str, object]) -> None:
@@ -490,7 +513,7 @@ class CaseIntake:
     def case_rows(self, case_id: str) -> dict[str, object]:
         """Every row of this case, and of no other, for a case file."""
         tables = {
-            "evidence": "SELECT * FROM evidence_source WHERE case_id = ? ORDER BY id",
+            "evidence": f"{_EVIDENCE_SELECT} WHERE e.case_id = ? ORDER BY e.id",
             "notes": "SELECT * FROM case_note WHERE case_id = ? ORDER BY id",
             "note_history": "SELECT * FROM case_note_history WHERE case_id = ? ORDER BY id",
             "runs": "SELECT * FROM processing_snapshot WHERE case_id = ? ORDER BY captured_at, run_id",
@@ -506,73 +529,159 @@ class CaseIntake:
             _audit(connection, case_id, action, target_type="case", target_id=case_id, actor=actor, params=params)
 
     def receive_case(
-        self, *, case_id: str, rows: Mapping[str, object], case_root: str, actor: str, received: Mapping[str, object]
-    ) -> tuple[dict[str, object], dict[str, str]]:
-        """Add a case that came in a case file as a new one, and say which citation each evidence item has here.
+        self,
+        *,
+        case_id: str,
+        rows: Mapping[str, object],
+        case_root: str,
+        actor: str,
+        received: Mapping[str, object],
+        places: Mapping[str, str],
+        runs: Iterable[RunOfCase],
+        snapshot: Callable[[Mapping[str, object], Mapping[str, object], str, Mapping[str, object]], Mapping[str, object]],
+    ) -> dict[str, object]:
+        """Add a case that came in a case file as a new one, whole or not at all.
+
+        ``places`` names the images that came along by their citation on the other PC, ``snapshot(case, evidence, run_id, there)`` gives
+        the options of a run from those that the other PC had fixed for it.
 
         WHY: provenance: the evidence keeps the hashes of the other PC but no place: a path that someone else wrote is not opened on
-        this PC until the examiner names one. The history of the other PC stays in the case file; here begins a new one."""
+        this PC until the examiner names one. The audit trail of the other PC stays in the case file; here begins a new one.
+        WHY: evidence: all of it is one transaction, so a PC that stops halfway never shows a case with some of its runs missing."""
         case = _text_row(rows.get("case"))
-        wanted = case.get("case_number") or "번호 없음"
+        wanted = (case.get("case_number") or "번호 없음")[:200]
         with self.connect() as connection:
             _begin_immediate(connection)
             used = {str(row[0]).lower() for row in connection.execute("SELECT case_number FROM case_record")}
-            number, copy = wanted[:_MAX_RECEIVED_TEXT], 0
+            number, copy = wanted, 0
             while number.lower() in used:
                 copy += 1
-                number = f"{wanted[:_MAX_RECEIVED_TEXT]} (가져옴{'' if copy == 1 else f' {copy}'})"
-            created = now_iso()
-            values = {
+                number = f"{wanted} (가져옴{'' if copy == 1 else f' {copy}'})"
+            now = now_iso()
+            _insert(connection, "case_record", {
                 "case_id": case_id, "case_root": case_root, "citation_prefix": self._unique_prefix(connection, case.get("citation_prefix") or number),
-                "status": "open", "created_at": created, "updated_at": created, "case_number": number, "name": case.get("name") or number,
+                "status": "closed" if case.get("status") == "closed" else "open", "created_at": case.get("created_at") or now, "updated_at": now,
+                "case_number": number, "name": case.get("name") or number,
                 **{key: case.get(key, "") for key in ("description", "examiner", "organization", "case_type", "requester")},
-            }  # fmt: skip
-            _insert(connection, "case_record", values)
-            named: dict[str, str] = {}
-            numbers: set[str] = set()
-            for item in _rows(rows.get("evidence")):
-                citation_id = _next_citation(connection, case_id, "evidence")
-                named[item.get("citation_id", "")] = citation_id
-                evidence_number = item.get("evidence_number") or str(len(named))
-                evidence_number = f"{evidence_number} ({len(named)})" if evidence_number in numbers else evidence_number
-                numbers.add(evidence_number)
-                size = item.get("size_bytes", "")
-                _insert(connection, "evidence_source", {
-                    "citation_id": citation_id, "case_id": case_id, "display_name": item.get("display_name", ""), "original_path": "",
-                    "source_type": item["source_type"] if item.get("source_type") in EVIDENCE_TYPES else "export", "adapter_name": "case-file",
-                    "size_bytes": int(size) if size.isdecimal() and len(size) < 19 else None, "adapter_version": "1", "status": "registered",
-                    "added_at": item.get("added_at") or created, "evidence_number": evidence_number,
-                    "hash_status": item["hash_status"] if item.get("hash_status") in HASH_STATUS_LABELS else "not-requested",
-                    **{key: item.get(key) or None for key in ("hash_md5", "hash_sha1", "hash_sha256")},
-                    **{key: item.get(key, "") for key in ("detected_format", "hash_expected", "hash_message", "hash_algorithm", "hash_reference")},
-                })  # fmt: skip
-            for note in _rows(rows.get("notes")):
-                _insert(connection, "case_note", {
-                    "case_id": case_id, "author": note.get("author", ""), "created_at": note.get("created_at") or created, "text": note.get("text", ""),
-                    "updated_at": note.get("updated_at") or created, "deleted_at": note.get("deleted_at") or None, "deleted_by": note.get("deleted_by", ""),
-                })  # fmt: skip
+            })  # fmt: skip
+            named = self._receive_evidence(connection, case_id, _rows(rows.get("evidence")), places, actor=actor, now=now)
+            self._receive_notes(connection, case_id, _rows(rows.get("notes")), _rows(rows.get("note_history")), now=now)
             _audit(connection, case_id, "case.received", target_type="case", target_id=case_id, actor=actor,
                    params={**received, "case_number_there": wanted, "case_number": number, "evidence": named})
-            return self._case_payload(self._case_row(connection, case_id)), named
+            added = self._case_payload(self._case_row(connection, case_id))
+            fixed = {row.get("run_id", ""): row for row in _rows(rows.get("runs"))}
+            for run in runs:
+                if run.evidence_there not in named:
+                    raise CaseDatabaseError("어느 증거를 처리했는지 알 수 없는 처리 작업이 있습니다")
+                citation_id = named[run.evidence_there]
+                evidence = self._evidence_payload(connection.execute(f"{_EVIDENCE_SELECT} WHERE e.citation_id = ?", (citation_id,)).fetchone())
+                row = fixed.get(run.run_id_there, {})
+                try:
+                    there = json.loads(row.get("snapshot_json") or "{}")
+                except (ValueError, RecursionError):
+                    there = {}
+                _insert(connection, "processing_snapshot", {
+                    "run_id": run.run_id, "case_id": case_id, "evidence_citation_id": citation_id, "captured_at": row.get("captured_at") or now,
+                    "snapshot_json": json_text(dict(snapshot(added, evidence, run.run_id, there if isinstance(there, dict) else {})), sort_keys=True),
+                })  # fmt: skip
+                _audit(connection, case_id, "run.received", target_type="run", target_id=run.run_id, actor=actor,
+                       params={"evidence_citation_id": citation_id, "run_id_there": run.run_id_there})
+            return added
+
+    @staticmethod
+    def _receive_evidence(
+        connection: sqlite3.Connection, case_id: str, items: list[dict[str, str]], places: Mapping[str, str], *, actor: str, now: str
+    ) -> dict[str, str]:
+        """Add the evidence and say which citation each item has here."""
+        named: dict[str, str] = {}
+        numbers: set[str] = set()
+        for item in items:
+            there = item.get("citation_id", "")
+            if not there or there in named:
+                raise CaseDatabaseError("증거 목록에 번호가 없거나 겹치는 증거가 있습니다")
+            citation_id = named[there] = _next_citation(connection, case_id, "evidence")
+            evidence_number = item.get("evidence_number") or str(len(named))
+            evidence_number = f"{evidence_number} ({len(named)})" if evidence_number in numbers else evidence_number
+            numbers.add(evidence_number)
+            size, status = item.get("size_bytes", ""), item.get("hash_status", "")
+            # WHY: provenance: no hash runs here for a row that was being hashed there, and nothing would ever end it.
+            status = "interrupted" if status == "hashing" else status if status in HASH_STATUS_LABELS else "not-requested"
+            _insert(connection, "evidence_source", {
+                "citation_id": citation_id, "case_id": case_id, "display_name": item.get("display_name", ""), "original_path": "",
+                "source_type": item["source_type"] if item.get("source_type") in EVIDENCE_TYPES else "export", "adapter_name": "case-file",
+                "size_bytes": int(size) if size.isdecimal() and len(size) < 19 else None, "adapter_version": "1", "status": "registered",
+                "added_at": item.get("added_at") or now, "evidence_number": evidence_number, "hash_status": status,
+                "hash_verify": int(item.get("hash_verify") == "1"),
+                **{key: item.get(key) or None for key in ("hash_md5", "hash_sha1", "hash_sha256")},
+                **{key: item.get(key, "") for key in ("detected_format", "hash_expected", "hash_message", "hash_algorithm", "hash_reference")},
+            })  # fmt: skip
+            _audit(connection, case_id, "evidence.received", target_type="evidence_source", target_id=citation_id, actor=actor, params={
+                "citation_id_there": there, "hash_status": status, "hash_checked_at": item.get("hash_checked_at") or item.get("hash_checked_there_at") or None,
+            })  # fmt: skip
+            if there in places:
+                # The file that was hashed there came along and has the bytes it left with, so what its hash showed stays.
+                connection.execute("UPDATE evidence_source SET original_path = ? WHERE citation_id = ?", (places[there], citation_id))
+                _audit(connection, case_id, "evidence.located", target_type="evidence_source", target_id=citation_id, actor=actor,
+                       params={"path": places[there], "path_before": "", "from_case_file": True})
+        if missing := set(places) - set(named):
+            raise CaseDatabaseError(f"증거 목록에 없는 원본 이미지가 {len(missing)}개 있습니다")
+        return named
+
+    @staticmethod
+    def _receive_notes(
+        connection: sqlite3.Connection, case_id: str, notes: list[dict[str, str]], history: list[dict[str, str]], *, now: str
+    ) -> None:
+        here: dict[str, int] = {}
+        for note in notes:
+            cursor = connection.execute(
+                "INSERT INTO case_note (case_id, author, created_at, updated_at, deleted_at, deleted_by, text) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (case_id, note.get("author", ""), note.get("created_at") or now, note.get("updated_at") or now, note.get("deleted_at") or None,
+                 note.get("deleted_by", ""), note.get("text", "")),
+            )
+            here[note.get("id", "")] = int(cursor.lastrowid or 0)
+        for event in history:
+            _insert(connection, "case_note_history", {
+                "note_id": here.get(event.get("note_id", ""), 0), "case_id": case_id, "at": event.get("at") or now,
+                **{key: event.get(key, "") for key in ("action", "actor", "text")},
+            })  # fmt: skip
 
     def is_received(self, case_id: str) -> bool:
         with self.connect() as connection:
             return connection.execute("SELECT 1 FROM audit_event WHERE case_id = ? AND action = 'case.received'", (case_id,)).fetchone() is not None
 
-    def locate_evidence(self, case_id: str, citation_id: str, *, path: str, actor: str, found: Mapping[str, object] | None = None) -> dict[str, object]:
-        """Name the place of an evidence item of a received case, or another one; the size that came with it stays."""
+    def case_in_folder(self, case_root: str) -> bool:
+        """Whether a case came in with this folder (also one that was removed from the list since)."""
         with self.connect() as connection:
+            return connection.execute("SELECT 1 FROM case_record WHERE case_root = ?", (case_root,)).fetchone() is not None
+
+    def evidence_places(self) -> list[str]:
+        """Where the evidence of every case in the list lies."""
+        with self.connect() as connection:
+            return [str(row[0]) for row in connection.execute(
+                "SELECT e.original_path FROM evidence_source e JOIN case_record c ON c.case_id = e.case_id "
+                "WHERE e.original_path <> '' AND c.status <> ?", (REMOVED_CASE_STATUS,)
+            )]  # fmt: skip
+
+    def locate_evidence(self, case_id: str, citation_id: str, *, path: str, actor: str, found: Mapping[str, object] | None = None) -> dict[str, object]:
+        """Name the place of an evidence item of a received case, or another one; the size and the hashes that came with it stay."""
+        with self.connect() as connection:
+            _begin_immediate(connection)
             self._case_row(connection, case_id)
-            row = connection.execute(
-                "SELECT original_path FROM evidence_source WHERE case_id = ? AND citation_id = ?", (case_id, citation_id)
-            ).fetchone()
+            row = connection.execute("SELECT * FROM evidence_source WHERE case_id = ? AND citation_id = ?", (case_id, citation_id)).fetchone()
             if row is None:
                 raise CaseNotFoundError("증거를 찾을 수 없습니다")
+            if row["hash_status"] == "hashing":
+                raise CaseDatabaseError("이 증거의 해시를 계산하고 있습니다. 끝난 뒤 위치를 바꾸세요")
+            # WHY: evidence: a hash tells of the file that was read. Another file stands at the new place until it is hashed itself, and
+            # it may be another image of the same size; what was known before is kept in the audit.
+            finished = row["hash_status"] not in ("", "not-requested", "not-applicable")
             connection.execute(
-                "UPDATE evidence_source SET original_path = ? WHERE citation_id = ?", (path, citation_id)
+                "UPDATE evidence_source SET original_path = ?, hash_status = ?, hash_message = ? WHERE citation_id = ?",
+                (path, *(("not-requested", PLACE_NOT_HASHED) if finished else (row["hash_status"], row["hash_message"])), citation_id),
             )
+            before = {key: row[key] for key in ("hash_status", "hash_md5", "hash_sha1", "hash_sha256", "hash_expected") if row[key]}
             _audit(connection, case_id, "evidence.located", target_type="evidence_source", target_id=citation_id, actor=actor,
-                   params={"path": path, "path_before": row["original_path"] or "", **(found or {})})
+                   params={"path": path, "path_before": row["original_path"] or "", "hash_before": before, **(found or {})})
             return self._evidence_payload(connection.execute(f"{_EVIDENCE_SELECT} WHERE e.citation_id = ?", (citation_id,)).fetchone())
 
     # --- evidence ------------------------------------------------------------
@@ -617,7 +726,9 @@ class CaseIntake:
                 for key in ("md5", "sha1", "sha256")
                 if data.get(f"hash_{key}")
             },
-            "hash_checked_at": data.get("hash_checked_at"),
+            "hash_checked_at": data.get("hash_checked_at") or data.get("hash_checked_there_at"),
+            # WHY: provenance: a result that came in a case file was found on another PC; nothing was hashed here yet.
+            "hash_from_other_pc": bool(data.get("hash_checked_there_at") and not data.get("hash_checked_at")),
             "added_at": data.get("added_at"),
         }
 

@@ -14,11 +14,11 @@ from .evidence import register_evidence_routes
 from .moves import register_move_routes
 
 
-def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: RunWaits) -> APIRouter:
+def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: RunWaits, moves: CaseMoves) -> APIRouter:
     router = APIRouter()
     register_case_routes(router, store, workspace)
     register_evidence_routes(router, store, workspace)
     register_case_run_routes(router, store, workspace, run_waits)
     register_note_routes(router, workspace)
-    register_move_routes(router, workspace, CaseMoves(store, workspace))
+    register_move_routes(router, workspace, moves)
     return router

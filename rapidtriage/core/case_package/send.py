@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import stat
 import threading
 import uuid
@@ -16,12 +17,14 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing, suppress
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import BinaryIO, NamedTuple
 
 from ... import __version__
 from ..e01_lazy import PLAN_FILE_NAME, STATS_FILE_NAME
+from ..evidence_text import json_text
 from ..files import MOBILE_INNER_DIR_NAME
+from ..report_evidence import integrity_rows
 from ..run.output_claim import RUN_LOCK_NAME
 from ..run_summary_file import (
     RECEIVED_NAME,
@@ -29,22 +32,30 @@ from ..run_summary_file import (
     read_run_summary_bytes,
     recorded_path_here,
 )
-from ..sqlite_files import SIDECAR_SUFFIXES, copy_database
+from ..sqlite_files import copy_database
 from .contents import (
     CASE_NAME,
     CHUNK,
     FORMAT,
     KIND,
     MANIFEST_NAME,
+    MAX_CASE_BYTES,
+    MAX_LEFT_OUT,
     SUFFIX,
+    NamesInUse,
     PackageError,
     Progress,
+    beside_database,
+    left_out,
+    long_path,
+    most_manifest_bytes,
     name_problem,
+    named_as_database,
     program_database,
     remove_folder,
     stop_if,
 )
-from .databases import is_database
+from .databases import database_problem, is_database
 
 _PACKED_ALREADY = frozenset(
     [".7z", ".aac", ".avi", ".cab", ".docx", ".e01", ".ex01", ".gif", ".gz", ".heic", ".hwpx", ".jar", ".jpeg", ".jpg", ".m4a", ".mkv", ".mov", ".mp3", ".mp4", ".odp", ".ods", ".odt", ".ogg", ".png", ".pptx", ".rar", ".webm", ".webp", ".xlsx", ".xz", ".zip"]
@@ -61,6 +72,7 @@ class Member(NamedTuple):
     name: str
     source: Path
     size: int
+    mtime_ns: int
 
 
 class RunToSend(NamedTuple):
@@ -72,8 +84,8 @@ class RunToSend(NamedTuple):
 class ImageToSend(NamedTuple):
     evidence: str
     parts: tuple[Path, ...]
-    recorded: Mapping[str, object]
-    """What the run recorded of the first part: ``size``, ``sha256``, ``modified_at``."""
+    recorded: Mapping[str, Mapping[str, object]]
+    """:func:`recorded_parts` of the run that processed it."""
 
 
 @dataclass
@@ -97,19 +109,21 @@ def _is_link(entry: os.DirEntry[str]) -> bool:
     return entry.is_symlink() or bool(getattr(status, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
 
 
-def _files(folder: Path, below: str, left_out: list[dict[str, str]]) -> Iterator[tuple[str, os.DirEntry[str]]]:
-    waiting = [(str(folder), below)]
+def _files(folder: Path, below: str, stayed: list[dict[str, str]]) -> Iterator[tuple[str, os.DirEntry[str]]]:
+    waiting = [(long_path(folder), below)]
     while waiting:
         path, name = waiting.pop()
         with os.scandir(path) as entries:
             for entry in sorted(entries, key=lambda item: item.name):
                 inside = f"{name}/{entry.name}"
                 if _is_link(entry):
-                    left_out.append({"name": inside, "reason": "링크는 담지 않음"})
+                    stayed.append(left_out(inside, "링크는 담지 않음"))
                 elif entry.is_dir(follow_symlinks=False):
                     waiting.append((entry.path, inside))
                 elif entry.is_file(follow_symlinks=False):
                     yield inside, entry
+                else:
+                    stayed.append(left_out(inside, "파일이 아님"))
 
 
 def extracted_folder(run: Path) -> str:
@@ -129,51 +143,67 @@ def extracted_folder(run: Path) -> str:
 def plan_export(case: Mapping[str, object], runs: Sequence[RunToSend], images: Sequence[ImageToSend], *, extracted: bool) -> ExportPlan:
     """The files that go into the package, found without reading them."""
     plan = ExportPlan(case, runs, images, extracted)
-    seen: set[str] = set()
+    names = NamesInUse()
 
-    def add(into: list[Member], name: str, source: str | Path, size: int) -> None:
-        problem = name_problem(name) or ("대소문자만 다른 같은 이름" if name.lower() in seen else "")
+    def add(into: list[Member], name: str, source: str | Path, found: os.stat_result) -> None:
+        problem = name_problem(name) or names.take(name)
         if problem:
             # WHY: evidence: the receiving PC could not write such a file, so it is told here and not lost there without a word.
-            plan.left_out.append({"name": name, "reason": problem})
+            plan.left_out.append(left_out(name, problem))
             return
-        seen.add(name.lower())
-        into.append(Member(name, Path(source), size))
+        into.append(Member(name, Path(source), found.st_size, found.st_mtime_ns))
 
     for number, run in enumerate(runs, start=1):
         taken_out = extracted_folder(run.folder)
         for name, entry in _files(run.folder, f"runs/{number}", plan.left_out):
             inside = name.split("/", 2)[2]
-            size = entry.stat(follow_symlinks=False).st_size
+            found = entry.stat(follow_symlinks=False)
+            size = found.st_size
             if taken_out and (inside + "/").startswith(taken_out + "/"):
                 plan.extracted_bytes += size
                 if extracted:
-                    add(plan.members, name, entry.path, size)
+                    add(plan.members, name, entry.path, found)
                 continue
             if entry.name in _NOT_SENT or _TEMPORARY.fullmatch(entry.name):
                 continue
             if inside.startswith(MOBILE_INNER_DIR_NAME + "/"):
-                add(plan.members, name, entry.path, size)
+                add(plan.members, name, entry.path, found)
                 continue
-            own = next((inside.removesuffix(suffix) for suffix in SIDECAR_SUFFIXES if inside.endswith(suffix)), inside)
-            if own != inside and program_database(own) and os.path.exists(entry.path[: len(entry.path) - len(inside) + len(own)]):
+            if own := beside_database(inside):
+                # What it holds is in the copy of its database; without the database no one can read it.
+                if size and not os.path.exists(entry.path[: len(entry.path) - len(inside) + len(own)]):
+                    plan.left_out.append(left_out(name, "데이터베이스 없이 남은 변경 기록"))
                 continue
             # WHY: evidence: the backup of a database has other bytes than the file, so a copy of evidence goes along as it is.
-            add(plan.databases if size and program_database(inside) and is_database(Path(entry.path)) else plan.members, name, entry.path, size)
+            own_database = program_database(inside) and (named_as_database(inside) or is_database(Path(entry.path)))
+            add(plan.databases if size and own_database else plan.members, name, entry.path, found)
     for number, image in enumerate(images, start=1):
         for part in image.parts:
-            add(plan.members, f"images/{number}/{part.name}", part, part.stat().st_size)
+            add(plan.members, f"images/{number}/{part.name}", part, part.stat())
     return plan
 
 
-def image_note(image: ImageToSend, digest: str) -> str:
-    """Whether the image is the one that was processed, as far as the run recorded it."""
-    first, recorded = image.parts[0], image.recorded
-    if recorded.get("sha256"):
-        return "" if str(recorded["sha256"]).lower() == digest else f"{first.name}: 처리할 때와 SHA-256이 다름"
-    if recorded.get("size") is not None and int(str(recorded["size"])) != first.stat().st_size:
-        return f"{first.name}: 처리할 때와 크기가 다름"
-    return f"{first.name}: 처리할 때 파일의 SHA-256을 적지 않아 크기만 견줌"
+def recorded_parts(summary: Mapping[str, object]) -> dict[str, Mapping[str, object]]:
+    """What a run recorded of each file of its image (``size``, ``sha256``), by the name of the file."""
+    return {PureWindowsPath(str(row["path"])).name.casefold(): row for row in integrity_rows(summary) if row.get("path")}
+
+
+def image_notes(parts: Mapping[str, tuple[int, str]], recorded: Mapping[str, Mapping[str, object]]) -> list[str]:
+    """Where an image (size and SHA-256 by file name) differs from the one that was processed, as far as the run recorded it."""
+    notes, unread = [], []
+    for name, (size, digest) in parts.items():
+        then = recorded.get(name.casefold(), {})
+        if then.get("sha256"):
+            if str(then["sha256"]).lower() != digest:
+                notes.append(f"{name}: 처리할 때와 SHA-256이 다름")
+        elif then.get("size") is not None and str(then["size"]) != str(size):
+            notes.append(f"{name}: 처리할 때와 크기가 다름")
+        else:
+            unread.append(name)
+    if unread:
+        more = f" 외 {len(unread) - 1}개" if len(unread) > 1 else ""
+        notes.append(f"{unread[0]}{more}: 처리 기록에 SHA-256이 없어 처리한 파일과 같은지 확인하지 못함")
+    return notes
 
 
 class _Package:
@@ -213,6 +243,7 @@ class _Package:
         self._stream.close()
 
     def abandon(self) -> None:
+        self._zip.fp = None  # Nothing more is written to it, also not when it is collected.
         with suppress(OSError, ValueError):
             self._stream.close()
 
@@ -257,46 +288,63 @@ def _read_ahead(members: Sequence[Member]) -> Iterator[tuple[Member, Iterator[by
                     opened.result()[0].close()
 
 
-def write_package(plan: ExportPlan, destination: Path, *, actor: str, created_at: str, progress: Progress, cancelled: threading.Event) -> dict[str, object]:
-    """Write ``destination``; until it is complete it has another name, and nothing of it stays after a failure."""
+def write_package(
+    plan: ExportPlan, destination: Path, *, actor: str, created_at: str, progress: Progress, cancelled: threading.Event, work: Path | None = None
+) -> dict[str, object]:
+    """Write ``destination``; until it is complete it is in the new folder ``work`` beside it, and nothing of it stays after a failure."""
     if destination.suffix != SUFFIX or destination.exists():
         raise PackageError(f"이미 있는 파일이거나 이름이 {SUFFIX}로 끝나지 않습니다: {destination.name}")
-    work = destination.with_name(f".rapidcase-{uuid.uuid4().hex[:12]}")
+    work = work or destination.with_name(f".rapidcase-{uuid.uuid4().hex[:12]}")
     work.mkdir()
     package: _Package | None = None
     try:
         members = list(plan.members)
         copied = sum(member.size for member in plan.databases)
         total, done = copied + plan.size + plan.size // 3, 0
-        for number, (name, source, size) in enumerate(plan.databases):
+        for number, (name, source, size, mtime_ns) in enumerate(plan.databases):
             stop_if(cancelled)
             progress("데이터베이스 복사", done, total)
             copy = work / f"{number}.db"
-            copy_database(source, copy)
-            members.append(Member(name, copy, copy.stat().st_size))
+            try:
+                copy_database(source, copy)
+                problem = database_problem(copy)
+            except sqlite3.Error:
+                problem = "데이터베이스를 읽을 수 없음"
+            if problem:
+                # WHY: evidence: the other PC refuses such a database, and there the examiner can do nothing about it.
+                raise PackageError(f"다른 PC에서 받을 수 없는 데이터베이스가 있습니다({problem}): {name.split('/', 2)[2]}")
+            members.append(Member(name, copy, copy.stat().st_size, mtime_ns))
             done += size
         members.sort(key=lambda member: member.name)
-        case = json.dumps(plan.case, ensure_ascii=False, sort_keys=True).encode("utf-8")
-        entries = [{"path": CASE_NAME, "size": len(case), "sha256": hashlib.sha256(case).hexdigest()}]
-        entries += [{"path": member.name, "size": member.size, "sha256": _ZERO} for member in members]
+        case = json_text(plan.case, sort_keys=True).encode("utf-8")
+        if len(case) > MAX_CASE_BYTES:
+            raise PackageError(f"메모와 감사 기록이 {MAX_CASE_BYTES // 1024**2} MB를 넘어 사건 파일에 담을 수 없습니다")
+        entries: list[dict[str, object]] = [{"path": CASE_NAME, "size": len(case), "sha256": hashlib.sha256(case).hexdigest()}]
+        entries += [{"path": member.name, "size": member.size, "sha256": _ZERO, "mtime_ns": member.mtime_ns} for member in members]
+        packed = {member.name for member in members}
         head = {
             "kind": KIND, "format": FORMAT, "version": __version__, "created_at": created_at, "actor": actor, "extracted_files": plan.extracted,
             "case_number": str(plan.case["case"]["case_number"]),  # type: ignore[index]
             "evidence": len(plan.case["evidence"]),  # type: ignore[arg-type]
             "runs": [{"folder": f"runs/{number}", "run_id": run.run_id, "evidence": run.evidence} for number, run in enumerate(plan.runs, start=1)],
-            "images": [{"evidence": image.evidence, "path": f"images/{number}/{image.parts[0].name}"} for number, image in enumerate(plan.images, start=1)],
-            "left_out": plan.left_out,
+            "images": [
+                {"evidence": image.evidence, "path": place} for number, image in enumerate(plan.images, start=1)
+                if (place := f"images/{number}/{image.parts[0].name}") in packed
+            ],
+            "left_out": plan.left_out[:MAX_LEFT_OUT], "left_out_count": len(plan.left_out),
         }  # fmt: skip
 
         def manifest() -> bytes:
-            return json.dumps({**head, "files": entries}, ensure_ascii=False).encode("utf-8")
+            return json_text({**head, "files": entries}).encode("utf-8")
 
+        if len(manifest()) > most_manifest_bytes([MANIFEST_NAME, *(str(entry["path"]) for entry in entries)]):
+            raise PackageError("사건 파일의 목록이 너무 커서 만들 수 없습니다")
         temporary = work / "case.part"
         package = _Package(temporary, manifest())
         for _piece in package.add(CASE_NAME, [case], packed=False):
             pass
         done = copied
-        digests: dict[str, str] = {}
+        digests: dict[str, tuple[int, str]] = {}
         with closing(_read_ahead(members)) as ahead:
             for entry, (member, pieces) in zip(entries[1:], ahead, strict=True):
                 digest, size = hashlib.sha256(), 0
@@ -309,7 +357,8 @@ def write_package(plan: ExportPlan, destination: Path, *, actor: str, created_at
                     progress("파일 담기", done, total)
                 if size != member.size:
                     raise PackageError(f"담는 동안 파일이 바뀌었습니다: {member.name}. 처리나 분석이 끝난 뒤 다시 하세요")
-                entry["sha256"] = digests[member.name] = digest.hexdigest()
+                entry["sha256"] = digest.hexdigest()
+                digests[member.name] = size, digest.hexdigest()
         package.finish(manifest())
         whole, size = hashlib.sha256(), 0
         with temporary.open("rb") as stream:
@@ -319,8 +368,11 @@ def write_package(plan: ExportPlan, destination: Path, *, actor: str, created_at
                 whole.update(piece)
                 size += len(piece)
                 progress("파일 전체의 SHA-256 계산", done + plan.size // 3 * size // length, total)
-        os.link(temporary, destination) if _links(work) else os.rename(temporary, destination)
-        notes = [note for number, image in enumerate(plan.images, start=1) if (note := image_note(image, digests[f"images/{number}/{image.parts[0].name}"]))]
+        notes = [
+            note for number, image in enumerate(plan.images, start=1)
+            for note in image_notes({part.name: digests[f"images/{number}/{part.name}"] for part in image.parts if f"images/{number}/{part.name}" in digests}, image.recorded)
+        ]  # fmt: skip
+        _put_in_place(temporary, destination)
     except BaseException:
         if package is not None:
             package.abandon()
@@ -334,6 +386,21 @@ def write_package(plan: ExportPlan, destination: Path, *, actor: str, created_at
     return {"path": str(destination), "size": size, "sha256": whole.hexdigest(), "files": len(entries), "left_out": plan.left_out, "notes": notes}
 
 
-def _links(folder: Path) -> bool:
-    """WHY: evidence: a hard link never replaces a file that appeared under the name meanwhile, as a rename does outside Windows."""
-    return os.name != "nt" and hasattr(os, "link")
+def _put_in_place(made: Path, destination: Path) -> None:
+    """Give the complete file its name.
+
+    WHY: evidence: a file that appeared under the name meanwhile is never replaced. A rename does that outside Windows and a hard link
+    does not, but exFAT, which most USB sticks have, knows no links; there the name is looked at once more."""
+    try:
+        if os.name != "nt":
+            try:
+                os.link(made, destination)
+                return
+            except FileExistsError:
+                raise
+            except OSError:
+                if os.path.lexists(destination):
+                    raise FileExistsError from None
+        os.rename(made, destination)
+    except FileExistsError as exc:
+        raise PackageError(f"그사이 같은 이름의 파일이 생겼습니다: {destination.name}. 다른 이름으로 다시 하세요") from exc

@@ -11,7 +11,7 @@ import struct
 import threading
 import zipfile
 from collections.abc import Callable, Iterator
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 import pytest
@@ -31,9 +31,9 @@ from rapidtriage.core.case_package.contents import name_problem
 from rapidtriage.core.case_package.databases import database_problem
 from rapidtriage.core.case_package.send import (
     FAT32_LIMIT,
-    ImageToSend,
     RunToSend,
-    image_note,
+    image_notes,
+    recorded_parts,
 )
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.jobs.records import RunJob, RunRequest
@@ -57,15 +57,15 @@ TOKEN = "rapidtriage-test-token"
 Pc = Callable[[str], TestClient]
 
 
-@pytest.fixture
-def pc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Pc]:
+@contextmanager
+def pcs(base: Path, environment: pytest.MonkeyPatch) -> Iterator[Pc]:
     """A client of the console on the PC with the given name; each has its own cases, runs and documents."""
     opened: list[tuple[TestClient, RunJobStore]] = []
 
     def start(name: str) -> TestClient:
-        home = tmp_path / name
+        home = base / name
         (home / "results").mkdir(parents=True, exist_ok=True)
-        monkeypatch.setenv("RAPIDTRIAGE_CASES_DB", str(home / "cases.db"))
+        environment.setenv("RAPIDTRIAGE_CASES_DB", str(home / "cases.db"))
         store = RunJobStore(state_path=home / "runs.json")
         client = TestClient(create_app(store, auth_token=TOKEN), headers={"X-RapidTriage-Token": TOKEN})
         client.__enter__()
@@ -80,7 +80,25 @@ def pc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Pc]:
 
 
 @pytest.fixture
+def pc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Pc]:
+    with pcs(tmp_path, monkeypatch) as start:
+        yield start
+
+
+@pytest.fixture
 def sent(pc: Pc, tmp_path: Path) -> tuple[TestClient, str, str, Path]:
+    return _sending(pc, tmp_path)
+
+
+@pytest.fixture(scope="module")
+def given(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
+    """The case file of :func:`sent`, made once for the tests that only receive it."""
+    base = tmp_path_factory.mktemp("sending")
+    with pytest.MonkeyPatch.context() as environment, pcs(base, environment) as start:
+        yield _sending(start, base)[3]
+
+
+def _sending(pc: Pc, tmp_path: Path) -> tuple[TestClient, str, str, Path]:
     """``(the sending PC, case id, run id, the case file)``."""
     here = pc("sender")
     evidence = tmp_path / "evidence" / "Users" / "kim"
@@ -185,7 +203,7 @@ def test_the_case_is_the_same_on_the_other_pc(sent: tuple[TestClient, str, str, 
 
 
 @pytest.mark.parametrize("as_moved", [False, True])
-def test_a_received_run_reaches_no_file_of_this_pc(sent: tuple[TestClient, str, str, Path], pc: Pc, tmp_path: Path, as_moved: bool) -> None:
+def test_a_received_run_reaches_no_file_of_this_pc(given: Path, pc: Pc, tmp_path: Path, as_moved: bool) -> None:
     secret = tmp_path / "this-pc"
     secret.mkdir()
     (secret / "private.txt").write_text("이 PC의 파일", encoding="utf-8")
@@ -205,7 +223,7 @@ def test_a_received_run_reaches_no_file_of_this_pc(sent: tuple[TestClient, str, 
         files["runs/1/rapidtriage-received.json"] = b"{}"
 
     there = pc("receiver")
-    case_id = _import(there, _changed(sent[3], tmp_path / "bad.rapidcase", point_out))["result"]["case_id"]
+    case_id = _import(there, _changed(given, tmp_path / "bad.rapidcase", point_out))["result"]["case_id"]
     run_id = there.get(f"/api/cases/{case_id}/runs").json()["runs"][0]["run_id"]
 
     def reaches() -> list[str]:
@@ -235,18 +253,18 @@ def test_a_received_run_reaches_no_file_of_this_pc(sent: tuple[TestClient, str, 
         again._executor.shutdown()
 
 
-@pytest.mark.parametrize("name", ["../out.txt", "/abs.txt", "C:/x.txt", "runs/1/a:b", "runs/1/NUL.txt", "runs/1/end. ", "runs/1/end.", "runs\\1\\x", "a//b", "./a", "runs/1/" + "x" * 256, "runs/1/a\x07"])
-def test_a_name_that_leads_elsewhere_is_not_unpacked(sent: tuple[TestClient, str, str, Path], pc: Pc, tmp_path: Path, name: str) -> None:
+@pytest.mark.parametrize("name", ["../out.txt", "/abs.txt", "C:/x.txt", "runs/1/a:b", "runs/1/NUL.txt", "runs/1/end. ", "runs/1/end.", "runs\\1\\x", "a//b", "./a", "runs/1/" + "x" * 256, "runs/1/a\x07", "other/x", "runs/x", "runs/0/x", "images/1/a/b", "case.json/x"])
+def test_a_name_that_leads_elsewhere_is_not_unpacked(given: Path, pc: Pc, tmp_path: Path, name: str) -> None:
     assert name_problem(name)
     there = pc("receiver")
-    bad = _changed(sent[3], tmp_path / "bad.rapidcase", lambda files: files.update({name: b"x"}))
+    bad = _changed(given, tmp_path / "bad.rapidcase", lambda files: files.update({name: b"x"}))
     assert there.post("/api/case-files/inspect", json={"path": str(bad)}).status_code == 422
     _import(there, bad, "failed")
     assert _nothing_left(there)
 
 
-def test_what_does_not_fit_its_manifest_is_not_taken_in(sent: tuple[TestClient, str, str, Path], pc: Pc, tmp_path: Path) -> None:
-    there, path = pc("receiver"), sent[3]
+def test_what_does_not_fit_its_manifest_is_not_taken_in(given: Path, pc: Pc, tmp_path: Path) -> None:
+    there, path = pc("receiver"), given
     data = bytearray(path.read_bytes())
     flipped = tmp_path / "flipped.rapidcase"
     data[len(data) // 2] ^= 0xFF
@@ -276,9 +294,9 @@ def test_what_does_not_fit_its_manifest_is_not_taken_in(sent: tuple[TestClient, 
     assert _nothing_left(there)
 
 
-def test_a_database_with_a_program_of_someone_else_is_not_opened(sent: tuple[TestClient, str, str, Path], pc: Pc, tmp_path: Path) -> None:
+def test_a_database_with_a_program_of_someone_else_is_not_opened(given: Path, pc: Pc, tmp_path: Path) -> None:
     name = "runs/1/rapidtriage-case.db"
-    with zipfile.ZipFile(sent[3]) as archive:
+    with zipfile.ZipFile(given) as archive:
         archive.extract(name, tmp_path / "db")
     path = tmp_path / "db" / name
     assert database_problem(path) == ""
@@ -295,12 +313,12 @@ def test_a_database_with_a_program_of_someone_else_is_not_opened(sent: tuple[Tes
         assert database_problem(path)
     there = pc("receiver")
     changed = path.read_bytes()
-    _import(there, _changed(sent[3], tmp_path / "bad.rapidcase", lambda files: files.update({name: changed})), "failed")
+    _import(there, _changed(given, tmp_path / "bad.rapidcase", lambda files: files.update({name: changed})), "failed")
     assert _nothing_left(there)
 
 
-def test_a_file_that_grows_beyond_its_place_is_refused(sent: tuple[TestClient, str, str, Path], pc: Pc, tmp_path: Path) -> None:
-    bomb = _changed(sent[3], tmp_path / "bomb.rapidcase", lambda files: files.update({"runs/1/zeros": b"\0" * 5_000_000}))
+def test_a_file_that_grows_beyond_its_place_is_refused(given: Path, pc: Pc, tmp_path: Path) -> None:
+    bomb = _changed(given, tmp_path / "bomb.rapidcase", lambda files: files.update({"runs/1/zeros": b"\0" * 5_000_000}))
     data = bytearray(bomb.read_bytes())
     at = data.rfind(b"PK\x01\x02", 0, data.rfind(b"runs/1/zeros"))
     struct.pack_into("<I", data, at + 24, 100)
@@ -351,16 +369,22 @@ def test_the_original_image_goes_along_when_asked(pc: Pc, tmp_path: Path) -> Non
     assert placed.read_bytes() == image.read_bytes()
 
 
-def test_an_image_that_changed_since_the_processing_is_named(tmp_path: Path) -> None:
-    path = tmp_path / "disk.dd"
-    path.write_bytes(b"now")
+def test_an_image_file_that_changed_since_the_processing_is_named() -> None:
     now, then = (hashlib.sha256(data).hexdigest() for data in (b"now", b"then"))
-    assert image_note(ImageToSend("E-1", (path,), {"sha256": now}), now) == ""
-    assert "SHA-256이 다름" in image_note(ImageToSend("E-1", (path,), {"sha256": then}), now)
-    assert "크기가 다름" in image_note(ImageToSend("E-1", (path,), {"size": 4}), now)
+    parts = {"disk.dd": (3, now), "disk.002": (3, now)}
+
+    def notes(*recorded: dict[str, object]) -> list[str]:
+        rows = [{"path": rf"D:\evidence\{name}", **row} for name, row in zip(("DISK.dd", "disk.002"), recorded, strict=False)]
+        return image_notes(parts, recorded_parts({"source": {"source_integrity": rows}}))
+
+    assert notes({"sha256": now}, {"sha256": now}) == []
+    assert notes({"sha256": now}, {"sha256": then}) == ["disk.002: 처리할 때와 SHA-256이 다름"]
+    assert notes({"size": 4}, {"sha256": now}) == ["disk.dd: 처리할 때와 크기가 다름"]
+    [unknown] = notes()
+    assert unknown.startswith("disk.dd 외 1개") and "확인하지 못함" in unknown
 
 
-def test_a_stopped_export_and_import_leave_nothing(sent: tuple[TestClient, str, str, Path], pc: Pc, tmp_path: Path) -> None:
+def test_a_stopped_export_and_import_leave_nothing(given: Path, pc: Pc, tmp_path: Path) -> None:
     stopped = threading.Event()
     stopped.set()
     folder = tmp_path / "empty"
@@ -369,7 +393,7 @@ def test_a_stopped_export_and_import_leave_nothing(sent: tuple[TestClient, str, 
     with pytest.raises(PackageStopped):
         write_package(plan, folder / "a.rapidcase", actor="", created_at="", progress=lambda *_a: None, cancelled=stopped)
     with pytest.raises(PackageStopped):
-        unpack_package(sent[3], folder / "case", expected_sha256="", progress=lambda *_a: None, cancelled=stopped)
+        unpack_package(given, folder / "case", expected_sha256="", progress=lambda *_a: None, cancelled=stopped)
     assert list(folder.iterdir()) == []
 
 
@@ -521,7 +545,7 @@ def test_no_form_of_a_path_lets_a_received_run_out_of_its_folder(private: Path, 
 
 
 @pytest.mark.parametrize("form", PLACE_FORMS)
-def test_no_route_gives_a_file_of_this_pc_for_a_received_run(sent: tuple[TestClient, str, str, Path], pc: Pc, tmp_path: Path, private: Path, form: str) -> None:
+def test_no_route_gives_a_file_of_this_pc_for_a_received_run(given: Path, pc: Pc, tmp_path: Path, private: Path, form: str) -> None:
     place = PLACE_FORMS[form](private)
 
     def name_places(files: dict[str, bytes]) -> None:
@@ -529,7 +553,7 @@ def test_no_route_gives_a_file_of_this_pc_for_a_received_run(sent: tuple[TestCli
         files[name] = json.dumps(_name_everywhere(json.loads(files[name]), place)).encode()
 
     there = pc("receiver")
-    case_id = _import(there, _changed(sent[3], tmp_path / "bad.rapidcase", name_places))["result"]["case_id"]
+    case_id = _import(there, _changed(given, tmp_path / "bad.rapidcase", name_places))["result"]["case_id"]
     run_id = there.get(f"/api/cases/{case_id}/runs").json()["runs"][0]["run_id"]
     wanted = [str(private / "private.txt"), str(private / "work" / "private.txt"), f"{place}/private.txt", f"{place}\\private.txt", "private.txt", "work/private.txt", "~/private.txt"]
 
@@ -545,28 +569,31 @@ def test_no_route_gives_a_file_of_this_pc_for_a_received_run(sent: tuple[TestCli
     refused(pc("receiver"))
 
 
-def test_a_database_that_the_summary_names_is_looked_at_wherever_it_lies(sent: tuple[TestClient, str, str, Path], pc: Pc, tmp_path: Path) -> None:
+def test_every_database_that_the_program_opens_as_its_own_is_looked_at(given: Path, pc: Pc, tmp_path: Path) -> None:
     database = tmp_path / "made.db"
     with closing(sqlite3.connect(database)) as connection:
         connection.executescript("CREATE TABLE a(x); CREATE TRIGGER t AFTER INSERT ON a BEGIN DELETE FROM a; END;")
     there = pc("receiver")
-    for number, inside in enumerate(("_e01/rapidtriage-case.db", "a/b/c/d/e/f/g/rapidtriage-case.db", "mobile-inner/rapidtriage-search.db")):
-        bad = _changed(sent[3], tmp_path / f"{number}.rapidcase", lambda files, inside=inside: files.update({f"runs/1/{inside}": database.read_bytes()}))
+    for number, inside in enumerate(("rapidtriage-search.db", "RapidTriage-Other.DB", "Search/History.sqlite")):
+        bad = _changed(given, tmp_path / f"{number}.rapidcase", lambda files, inside=inside: files.update({f"runs/1/{inside}": database.read_bytes()}))
         assert "트리거" in _import(there, bad, "failed")["error"]
-    wal = _changed(sent[3], tmp_path / "wal.rapidcase", lambda files: files.update({"runs/1/rapidtriage-case.db-wal": b"x"}))
-    assert "변경 기록" in _import(there, wal, "failed")["error"]
+    for number, beside in enumerate(("rapidtriage-case.db-wal", "rapidtriage-none.db-journal")):
+        wal = _changed(given, tmp_path / f"wal{number}.rapidcase", lambda files, beside=beside: files.update({f"runs/1/{beside}": b"x"}))
+        assert "변경 기록" in _import(there, wal, "failed")["error"]
     assert _nothing_left(there)
 
     def copy_of_evidence(files: dict[str, bytes]) -> None:
         name = "runs/1/rapidtriage-run-summary.json"
         summary = json.loads(files[name])
-        files["runs/1/files-extract/places.sqlite"] = database.read_bytes()
-        summary["outputs"]["case_db"] = str(Path(summary["output_dir"]) / "files-extract" / "places.sqlite")
+        # WHY: evidence: the PC that was examined may have had Rapid on it, and its files are evidence under any name.
+        files["runs/1/files-extract/rapidtriage-case.db"] = database.read_bytes()
+        files["runs/1/files-extract/rapidtriage-case.db-wal"] = b"x"
+        summary["outputs"]["case_db"] = str(Path(summary["output_dir"]) / "files-extract" / "rapidtriage-case.db")
         files[name] = json.dumps(summary).encode()
 
-    result = _import(there, _changed(sent[3], tmp_path / "evidence.rapidcase", copy_of_evidence))["result"]
+    result = _import(there, _changed(given, tmp_path / "evidence.rapidcase", copy_of_evidence))["result"]
     summary = there.store.get(result["run_ids"][0]).summary  # type: ignore[attr-defined]
-    assert "case_db" not in summary["outputs"] and resolve_run_case_db(summary).name == "rapidtriage-case.db"
+    assert "case_db" not in summary["outputs"] and resolve_run_case_db(summary).parent.name == "1"
 
 
 def test_copies_of_evidence_go_along_byte_for_byte_and_nothing_is_dropped_in_silence(tmp_path: Path) -> None:
@@ -594,10 +621,10 @@ def test_copies_of_evidence_go_along_byte_for_byte_and_nothing_is_dropped_in_sil
     assert not any(f"runs/1/{name}" in names for name in own)
 
 
-def test_a_folder_that_cannot_be_removed_is_named(sent: tuple[TestClient, str, str, Path], pc: Pc, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_a_folder_that_cannot_be_removed_is_named(given: Path, pc: Pc, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     there = pc("receiver")
     monkeypatch.setattr(contents.shutil, "rmtree", lambda *_a, **_k: None)
-    bad = _changed(sent[3], tmp_path / "x.rapidcase", lambda files: files.update({"runs/1/rapidtriage-case.db-wal": b"x"}))
+    bad = _changed(given, tmp_path / "x.rapidcase", lambda files: files.update({"runs/1/rapidtriage-case.db-wal": b"x"}))
     error = _import(there, bad, "failed")["error"]
     assert "직접 지우세요" in error and str(there.home / "results") in error  # type: ignore[attr-defined]
 
@@ -619,7 +646,9 @@ def test_the_place_of_an_image_can_be_corrected_and_its_recorded_size_stays(sent
         files["case.json"] = json.dumps(case).encode()
 
     there = pc("receiver")
-    spaced = " ".join([hashlib.sha256((package := _changed(sent[3], tmp_path / "i.rapidcase", an_image)).read_bytes()).hexdigest()[at : at + 8] for at in range(0, 64, 8)])
+    package = _changed(sent[3], tmp_path / "i.rapidcase", an_image)
+    digest = hashlib.sha256(package.read_bytes()).hexdigest()
+    spaced = " ".join(digest[at : at + 8] for at in range(0, 64, 8))
     case_id = _import(there, package, expected_sha256=spaced)["result"]["case_id"]
     item = there.get(f"/api/cases/{case_id}/evidence").json()["evidence"][0]
     wrong, right = tmp_path / "wrong.dd", tmp_path / "right.dd"

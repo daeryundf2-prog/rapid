@@ -45,6 +45,8 @@ export interface CaseEvidence {
   hashes: Partial<Record<"md5" | "sha1" | "sha256", string>>;
   /** When the last hash finished (matched / computed / mismatched / failed), from the audit log. */
   hash_checked_at?: string | null;
+  /** WHY: provenance: the result came in a case file; nothing was hashed on this PC yet. */
+  hash_from_other_pc?: boolean;
   added_at: string | null;
   runs: CaseRunBrief[];
   /** The run gate: folders always run; a file only when an adapter reads it directly (else 등록만). */
