@@ -576,7 +576,7 @@ def test_every_database_that_the_program_opens_as_its_own_is_looked_at(given: Pa
     there = pc("receiver")
     for number, inside in enumerate(("rapidtriage-search.db", "RapidTriage-Other.DB", "Search/History.sqlite")):
         bad = _changed(given, tmp_path / f"{number}.rapidcase", lambda files, inside=inside: files.update({f"runs/1/{inside}": database.read_bytes()}))
-        assert "트리거" in _import(there, bad, "failed")["error"]
+        assert "만들지 않은" in _import(there, bad, "failed")["error"]
     for number, beside in enumerate(("rapidtriage-case.db-wal", "rapidtriage-none.db-journal")):
         wal = _changed(given, tmp_path / f"wal{number}.rapidcase", lambda files, beside=beside: files.update({f"runs/1/{beside}": b"x"}))
         assert "변경 기록" in _import(there, wal, "failed")["error"]

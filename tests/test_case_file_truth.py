@@ -15,8 +15,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from rapidtriage.api.app.case_moves import CaseMoves
+from rapidtriage.core.case_db.earlier_decisions import ANSWER_TABLE, record_answer
+from rapidtriage.core.case_db.run_search_rows import create_row_indexes
+from rapidtriage.core.case_db.schema import apply_schema
 from rapidtriage.core.case_package import stale_hash
-from rapidtriage.core.case_package.databases import database_problem
+from rapidtriage.core.case_package.databases import database_problem, known_shapes
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 from tests.fat_volume_gen import FatBuilder
 from tests.test_case_file_image import _ok, _tree
@@ -86,6 +89,71 @@ def test_a_trigger_is_found_however_the_database_names_it(given: Path, pc: Pc, t
     there = pc("receiver")
     _import(there, _changed(given, tmp_path / "bad.rapidcase", lambda files: files.update({name: database.read_bytes()})), "failed")
     assert _nothing_left(there)
+
+
+REVIEW_MARK = "WHERE name = 'review_mark'"
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        "sql = replace(sql, 'case_id TEXT NOT NULL', 'case_id TEXT NOT NULL UNIQUE ON CONFLICT REPLACE') " + REVIEW_MARK,
+        "sql = replace(sql, 'case_id TEXT NOT NULL', 'case_id TEXT NOT NULL ON CONFLICT IGNORE') " + REVIEW_MARK,
+        "sql = replace(sql, 'case_id TEXT NOT NULL', 'case_id TEXT NOT NULL CHECK (length(case_id))') " + REVIEW_MARK,
+        "sql = replace(sql, 'ON DELETE CASCADE', 'ON DELETE CASCADE ON UPDATE SET NULL') " + REVIEW_MARK,
+        "sql = replace(sql, 'note TEXT', 'note TEXT DEFAULT (hex(1))') " + REVIEW_MARK,
+        "sql = replace(sql, 'note TEXT', 'extra TEXT GENERATED ALWAYS AS (1), note TEXT') " + REVIEW_MARK,
+        "sql = rtrim(sql, ')') || ', UNIQUE (case_id) ON CONFLICT REPLACE)' " + REVIEW_MARK,
+        "sql = sql || ' STRICT' " + REVIEW_MARK,
+        "sql = replace(sql, 'CREATE UNIQUE INDEX idx_review_mark_case_target ON review_mark(case_id, target_type, target_id)', "
+        "'CREATE UNIQUE INDEX idx_review_mark_case_target ON review_mark(case_id, target_type)')",
+        "rootpage = (SELECT rootpage FROM sqlite_master WHERE name = 'review_mark_history') " + REVIEW_MARK,
+        "name = 'other', tbl_name = 'other' " + REVIEW_MARK,
+    ],
+)
+def test_a_rule_that_this_program_does_not_make_is_refused(given: Path, tmp_path: Path, edit: str) -> None:  # noqa: F811
+    database = tmp_path / "rapidtriage-case.db"
+    with zipfile.ZipFile(given) as archive:
+        database.write_bytes(archive.read("runs/1/rapidtriage-case.db"))
+    with closing(sqlite3.connect(database)) as connection:
+        before = connection.execute("SELECT type, name, sql, rootpage FROM sqlite_master").fetchall()
+        connection.execute("PRAGMA writable_schema = ON")
+        connection.execute(f"UPDATE sqlite_master SET {edit}")
+        assert connection.execute("SELECT type, name, sql, rootpage FROM sqlite_master").fetchall() != before
+        connection.commit()
+    assert database_problem(database)
+
+
+@pytest.mark.parametrize("statement", ["CREATE UNIQUE INDEX x ON review_mark(case_id)", "CREATE UNIQUE INDEX x ON review_mark(1) WHERE note <> ''", "CREATE TABLE x (a)", "CREATE TABLE x AS SELECT 1 AS a"])
+def test_something_more_in_the_database_is_refused(given: Path, tmp_path: Path, statement: str) -> None:  # noqa: F811
+    database = tmp_path / "rapidtriage-case.db"
+    with zipfile.ZipFile(given) as archive:
+        database.write_bytes(archive.read("runs/1/rapidtriage-case.db"))
+    with closing(sqlite3.connect(database)) as connection:
+        connection.execute(statement)
+        connection.commit()
+    assert "만들지 않은" in database_problem(database)
+
+
+def test_what_any_earlier_version_defined_is_known(tmp_path: Path) -> None:
+    """The fixture has every definition that the versions since 0.2.0 made, as SQLite kept it. One that is changed stays in it."""
+    definitions = json.loads((Path(__file__).parent / "fixtures" / "case_database_definitions.json").read_text(encoding="utf-8"))
+    assert len(definitions) > 100
+    assert [(name, problem) for kind, name, sql in definitions if (problem := known_shapes().problem(kind, name, sql))] == []
+
+
+def test_every_table_that_the_program_adds_later_is_known(tmp_path: Path) -> None:
+    database = tmp_path / "rapidtriage-case.db"
+    with closing(sqlite3.connect(database)) as connection:
+        connection.row_factory = sqlite3.Row
+        apply_schema(connection, compressed_artifacts=True)
+        record_answer(connection, "c", ("artifact", "1"), "kept", row_id="2", actor="a")
+        assert tuple(connection.execute("SELECT target_id, answer, row_id, actor FROM " + ANSWER_TABLE).fetchone()) == ("1", "kept", "2", "a")
+        for number in (1, 27):
+            create_row_indexes(connection, number)
+        connection.execute("ANALYZE")
+        connection.commit()
+    assert database_problem(database) == ""
 
 
 def test_files_of_the_evidence_that_are_called_like_those_of_rapid_arrive(pc: Pc, tmp_path: Path) -> None:  # noqa: F811
@@ -167,6 +235,30 @@ def test_a_result_that_someone_wrote_into_the_case_file_does_not_stand(pc: Pc, t
 
     result = _import(there, _changed(_sent(here, case, tmp_path)[0], tmp_path / "x.rapidcase", other))["result"]
     assert _ok(there.get(f"/api/cases/{result['case_id']}"))["case"]["evidence"][0]["hash_status"] == "not-requested"
+
+
+def test_a_match_from_before_the_algorithm_was_recorded_still_stands() -> None:
+    parts = {"a.raw": (1, "a" * 64)}
+    item = {"source_type": "raw", "original_path": "D:/a.raw", "hash_status": "matched", "hash_sha256": "a" * 64, "hash_md5": "b" * 32, "hash_algorithm": ""}
+    for expected in ("A" * 64, "b" * 32):
+        assert stale_hash({**item, "hash_expected": expected}, [], parts, "a" * 64, {}) == ""
+    assert "서로 다릅니다" in stale_hash({**item, "hash_expected": "c" * 32}, [], parts, "a" * 64, {})
+    for expected in ("", "d" * 40, "x"):
+        assert "확인하지 못했습니다" in stale_hash({**item, "hash_expected": expected}, [], parts, "a" * 64, {})
+
+
+def test_a_mismatch_stays_one_when_the_file_cannot_be_compared(pc: Pc, tmp_path: Path) -> None:  # noqa: F811
+    here, there = pc("sender"), pc("receiver")
+    case, _image = _case_with_image(here, tmp_path, run=False)
+
+    def differs(files: dict[str, bytes]) -> None:
+        rows = json.loads(files["case.json"])
+        rows["evidence"][0].update(hash_status="mismatched", hash_expected="ab" * 32, hash_message="값이 다름", hash_sha256="")
+        files["case.json"] = json.dumps(rows).encode()
+
+    result = _import(there, _changed(_sent(here, case, tmp_path)[0], tmp_path / "x.rapidcase", differs))["result"]
+    [item] = _ok(there.get(f"/api/cases/{result['case_id']}"))["case"]["evidence"]
+    assert item["hash_status"] == "mismatched" and item["hash_message"].startswith("값이 다름. ") and "확인하지 못했습니다" in item["hash_message"]
 
 
 def test_the_result_of_an_e01_stands_for_all_of_its_files() -> None:

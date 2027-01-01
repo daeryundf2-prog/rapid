@@ -626,8 +626,12 @@ class CaseIntake:
             status = "interrupted" if status == "hashing" else status if status in HASH_STATUS_LABELS else "not-requested"
             image, message, status_there = places.get(there), item.get("hash_message", ""), status
             if image is not None and image.stale_hash:
-                # WHY: evidence: a result of another file must not stand beside this one; what was recorded there stays in the audit.
-                status, message = "not-requested", image.stale_hash
+                # WHY: evidence: a match of another file must not stand beside this one; what was recorded there stays in the audit. A
+                # mismatch is no less one because the file cannot be compared with the one that was hashed.
+                if status == "mismatched":
+                    message = f"{message}. {image.stale_hash}" if message else image.stale_hash
+                else:
+                    status, message = "not-requested", image.stale_hash
             _insert(connection, "evidence_source", {
                 "citation_id": citation_id, "case_id": case_id, "display_name": item.get("display_name", ""), "original_path": "",
                 "source_type": item["source_type"] if item.get("source_type") in EVIDENCE_TYPES else "export", "adapter_name": "case-file",

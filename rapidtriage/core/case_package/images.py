@@ -6,6 +6,7 @@ import json
 from collections.abc import Mapping
 from pathlib import PureWindowsPath
 
+from ..case_db.intake import EVIDENCE_HASH_LENGTHS
 from ..report_evidence import integrity_rows
 
 Parts = Mapping[str, tuple[int, str]]
@@ -73,8 +74,12 @@ def stale_hash(item: Mapping[str, object], audit: object, parts: Parts, whole: s
         return "해시한 파일의 SHA-256이 기록에 없어, 함께 온 이미지가 그 파일인지 확인하지 못했습니다"
     if then != here:
         return "함께 온 이미지가 해시한 뒤에 바뀌었습니다. 적힌 해시는 바뀌기 전 파일의 값입니다"
-    algorithm = str(item.get("hash_algorithm") or "")
-    if item.get("source_type") != "e01" and item["hash_status"] == "matched" and str(item.get("hash_expected") or "").lower() != str(item.get(f"hash_{algorithm}") or "-").lower():
-        return "적힌 기대 해시와 계산한 해시가 서로 다릅니다"
+    if item.get("source_type") != "e01" and item["hash_status"] == "matched":
+        expected = str(item.get("hash_expected") or "").lower()
+        computed = str(item.get(f"hash_{EVIDENCE_HASH_LENGTHS.get(len(expected))}") or "").lower()
+        if not computed:
+            return "무엇과 견주어 일치했는지 기록에 없어 확인하지 못했습니다"
+        if expected != computed:
+            return "적힌 기대 해시와 계산한 해시가 서로 다릅니다"
     changed = [name for name, (_size, digest) in parts.items() if (known := recorded.get(name.casefold(), {}).get("sha256")) and str(known).lower() != digest]
     return f"함께 온 이미지의 파일이 처리할 때와 다릅니다: {', '.join(changed[:5])}" if changed else ""
