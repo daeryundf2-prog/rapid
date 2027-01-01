@@ -134,12 +134,15 @@ def _html(value: object) -> str:
     return "<br />".join(html.escape(visible_direction(plain_text(_text(value)))).splitlines())
 
 
-def copy_name(number: int, original_name: str) -> str:
-    """The name of a copy inside the ZIP: numbered, because files of several folders can have one name."""
+def copy_name(number: int, original_name: str, *, room: int = 255) -> str:
+    """The name of a copy inside the ZIP: numbered, because files of several folders can have one name.
+
+    ``room``: the characters that the folder leaves for a name; a shorter one than 30 is not made."""
     name = _NOT_IN_A_NAME.sub("_", visible_direction(plain_text(original_name))).rstrip(". ") or "파일"
-    if len(name) > _NAME_MAX or len(name.encode("utf-8")) > _NAME_MAX_BYTES:
+    longest = min(_NAME_MAX, max(room, 30) - len("00001_"))
+    if len(name) > longest or len(name.encode("utf-8")) > _NAME_MAX_BYTES:
         suffix = PurePosixPath(name).suffix[:20]
-        stem = name[: _NAME_MAX - len(suffix)].encode("utf-8")[: _NAME_MAX_BYTES - len(suffix.encode("utf-8"))]
+        stem = name[: longest - len(suffix)].encode("utf-8")[: _NAME_MAX_BYTES - len(suffix.encode("utf-8"))]
         name = (stem.decode("utf-8", "ignore") + suffix).rstrip(". ")
     return f"{number:05d}_{name}"
 
