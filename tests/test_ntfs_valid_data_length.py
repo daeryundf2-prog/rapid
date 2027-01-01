@@ -16,20 +16,29 @@ import tempfile
 import unittest
 from itertools import product
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 from rapidtriage.core import e01_native
+from rapidtriage.core.disk_image import extract_raw_image_to_directory
+from rapidtriage.core.e01 import extract_e01_to_directory
+from rapidtriage.core.e01.contract import E01_STAGE_CHECKPOINT_NAME
 from rapidtriage.core.e01.native_extraction import native_coverage_notes
 from rapidtriage.core.e01_extract_engine import load_extract_extension
 from rapidtriage.core.e01_native.ntfs_named_streams import recover_named_streams
 from rapidtriage.core.e01_native.ntfs_streams import NtfsMetadataStreams
+from rapidtriage.core.extraction_failures.stage_files import RAW_IMAGE_STAGE_STATUS_NAME
 from rapidtriage.core.ntfs_metadata import extract_ntfs_metadata_native
+from tests.ewf_writer import write_e01
 from tests.ntfs_volume_gen import (
     BASE_TIME,
     CLUSTER,
+    PARTITION_SECTOR,
     RECORD,
+    SECTOR,
     Link,
     VolumeBuilder,
+    build_disk_image,
     mft_record,
     nonresident_attr,
     resident_attr,
@@ -48,6 +57,14 @@ def limit_valid_length(volume: bytearray, size: int, valid: int, *, copies: int 
 
 
 @unittest.skipIf(e01_native.NTFS is None, "dissect.ntfs is not installed")
+def _without_the_warning(record: Any) -> Any:
+    if isinstance(record, dict):
+        return {key: _without_the_warning(value) for key, value in record.items() if key != "records_not_in_place"}
+    if isinstance(record, list):
+        return [_without_the_warning(value) for value in record if "그 자리에 없습니다" not in str(value)]
+    return record
+
+
 class ValidDataLengthTests(unittest.TestCase):
     FILES = (
         ("contiguous.bin", "contiguous", 40_001, 5_000),
@@ -298,6 +315,32 @@ class ValidDataLengthTests(unittest.TestCase):
                     self.assertGreater(result["existing_files"]["records_not_in_place"], 0)
                     self.assertTrue(any("그 자리에 없습니다" in text for text in e01_native.existing_file_notes(result["existing_files"], {})))
             self.image.write_bytes(whole)
+
+    def test_a_resumed_run_tells_what_an_earlier_version_did_not(self) -> None:
+        """The earlier run was complete and had no word about the files that the damaged table hides."""
+        disk = self.temp / "disk.dd"
+        build_disk_image(disk, bulk_files=10, bulk_dirs=1, seed=4)
+        media = bytearray(disk.read_bytes())
+        start = PARTITION_SECTOR * SECTOR
+        table = start + struct.unpack_from("<Q", media, start + 0x30)[0] * CLUSTER
+        data = table + media[table : table + RECORD].index(b"\x80\0\0\0")
+        struct.pack_into("<q", media, data + 0x38, 25 * RECORD)
+        disk.write_bytes(media)
+        write_e01(self.temp / "disk.E01", bytes(media))
+        for image, extract, status in (
+            (disk, extract_raw_image_to_directory, RAW_IMAGE_STAGE_STATUS_NAME),
+            (self.temp / "disk.E01", extract_e01_to_directory, E01_STAGE_CHECKPOINT_NAME),
+        ):
+            with self.subTest(image.name):
+                stage = self.temp / f"stage-{image.suffix}"
+                extract(image, stage, tool_resolver=lambda _tool: None)
+                checkpoint = stage / status
+                before = json.loads(checkpoint.read_text(encoding="utf-8"))
+                checkpoint.write_text(json.dumps(_without_the_warning(before)), encoding="utf-8")
+                resumed = extract(image, stage, tool_resolver=lambda _tool: None)
+                self.assertTrue(any("그 자리에 없습니다" in note for note in resumed.warnings), resumed.warnings)
+                again = json.loads(checkpoint.read_text(encoding="utf-8"))
+                self.assertEqual(again["recovered_inventory_fingerprint"], before["recovered_inventory_fingerprint"])
 
     def test_a_damaged_length_of_an_mft_run_is_read_alike_by_both_engines(self) -> None:
         if load_extract_extension()[0] is None:
