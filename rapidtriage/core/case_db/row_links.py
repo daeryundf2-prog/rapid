@@ -392,7 +392,7 @@ def _record(row: sqlite3.Row, templates: _Templates) -> _Record | None:
 def _agree(old: _Record, new: _Record) -> bool:
     """Whether every value the old row records is in the new one; one the older parser could not decode says nothing.
 
-    A text may stand under a name that is new. A value of a row that is not ``whole`` can be missing because all rows of its type share it."""
+    A text may stand under a name that is new; a number there can mean something else. A value of a row that is not ``whole`` can be missing because all rows of its type share it."""
     texts: set[str] | None = None
     for field, value in old.values.items():
         other = new.values.get(field)
@@ -403,7 +403,7 @@ def _agree(old: _Record, new: _Record) -> bool:
         if old.whole and new.whole:
             if texts is None:
                 texts = {text for name, text in new.values.items() if name not in old.values and isinstance(text, str)}
-            if not isinstance(value, str) or value not in texts:
+            if not isinstance(value, str) or value.isdecimal() or value not in texts:
                 return False
     return True
 

@@ -141,6 +141,10 @@ class MarksFollowTests(unittest.TestCase):
         new[1]["details"]["duplicates"] = None  # type: ignore[index]
         new[2]["details"]["author"] = new[2]["details"].pop("sender")  # type: ignore[index, attr-defined]
         self.assertEqual(self.follow(old, new), {2: 2})
+        new[2]["details"]["typed_count"] = new[2]["details"].pop("visit_count", "3")  # type: ignore[index, attr-defined]
+        old[2]["details"]["visit_count"] = "3"  # type: ignore[index]
+        self.assertEqual(self.follow(old, new), {})
+        del old[2]["details"]["visit_count"]  # type: ignore[attr-defined]
         # WHY: evidence: the same text in another field that was there before does not stand for the one that is gone.
         for row in old:
             row["details"]["display_name"] = row["details"]["sender"]  # type: ignore[index]
