@@ -26,6 +26,7 @@ from ..evidence_response import DEFAULT_RESPONSE, install_evidence_errors
 from ..helpers import (
     job_output_dir,
     resolve_case_db_path,
+    run_output_dir_or_none,
     server_actor,
     token_actor,
 )
@@ -52,6 +53,7 @@ from ..routes_search_index import build_search_index_router
 from ..routes_telemetry import build_telemetry_router
 from ..routes_user_activity import build_user_activity_router
 from ..run_wait import RunWaits, chain_stop_signals
+from ..runops.selection_export import remove_interrupted_copies
 from ..search_index_service import (
     auto_build_on_completion,
     auto_incremental_after_analysis,
@@ -82,6 +84,11 @@ def _lifespan(
             output_dir = job_output_dir(job)
             if output_dir is not None and output_dir.is_dir():
                 ensure_lazy_trees_below(output_dir)
+            served = run_output_dir_or_none(job)
+            for folder in remove_interrupted_copies(served) if served is not None else ():
+                store.add_notice(
+                    f"중단된 내보내기가 남긴 원본 파일의 사본을 지우지 못했습니다: {folder}. 이 폴더를 쓰는 프로그램을 닫고 Rapid를 다시 시작하거나 폴더를 직접 지우세요."
+                )
         case_moves.clear_up_after_a_stop()
         try:
             yield
@@ -113,7 +120,7 @@ def _include_routers(
     api.include_router(case_db_router)
     api.include_router(build_actions_router(store, case_db_router))
     api.include_router(build_memory_router(store, case_db_router, case_workspace))
-    api.include_router(build_runs_router(store, run_waits, case_workspace))
+    api.include_router(build_runs_router(store, run_waits, case_workspace, analysis_owner))
     api.include_router(build_run_plan_router(store))
     api.include_router(build_cases_router(store, case_workspace, run_waits, case_moves))
     api.include_router(build_flags_router())

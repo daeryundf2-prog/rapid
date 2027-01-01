@@ -2,7 +2,6 @@ export {
   type ApplyOptions,
   applyNote,
   applyReviewAction,
-  EXTRACT_LIMIT,
   type RestoreResult,
   restoreReviewState,
   storeNotice,
@@ -19,7 +18,7 @@ export {
   type UnmarkAction,
   unmarkActionOf,
 } from "./marks";
-export { bookmarkTarget, reviewLocatorTarget, reviewTargetOf } from "./rowTargets";
+export { bookmarkTarget, exportTargetOf, reviewLocatorTarget, reviewTargetOf } from "./rowTargets";
 export {
   BOOKMARK_FALLBACK_NOTICE,
   CASE_DB_PREPARING_NOTICE,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import zipfile
 from collections.abc import Mapping, Sequence
 from functools import partial
@@ -10,11 +11,17 @@ from pathlib import Path
 
 from ..audit import keep_previous_version
 from ..case import load_case_payload
-from ..case_report import build_case_report_markdown, write_case_report_exports
+from ..case_report import (
+    build_case_report_markdown,
+    template_items,
+    write_case_report_exports,
+)
 from ..docs import write_result
 from ..evidence_text import PLAIN_ERRORS
 from ..hash_cache import compute_hashes_fresh
 from ..moved_run import evidence_locator
+from ..report_run_record import mapping
+from ..reported_files import FileLookup, files_beside, list_bytes, reported_files
 from ..review_submission import split_earlier
 from ..run_summary_file import RECEIVED_KEY
 from ..submission import (
@@ -24,7 +31,7 @@ from ..submission import (
     case_identity,
     missing_submission_message,
 )
-from .constants import BUNDLE_CONTENT_NOTE, BUNDLE_MEMBERS, BundleError
+from .constants import BUNDLE_CONTENT_NOTE, BUNDLE_MEMBERS, FILE_LIST_CSV, BundleError
 from .court_exhibit import build_court_exhibit_index
 from .readiness import build_submission_readiness_matrix
 from .reviewer_html import render_reviewer_html
@@ -123,6 +130,7 @@ def build_submission_bundle(
     report_details: Mapping[str, object] | None = None,
     intake_evidence: Mapping[str, object] | None = None,
     acquisitions: Sequence[Mapping[str, object]] = (),
+    file_lookup: FileLookup | None = None,
 ) -> dict[str, object]:
     """Reviewer bundle of the case's report candidates.
 
@@ -134,6 +142,7 @@ def build_submission_bundle(
     ``run_summary`` and ``run_audit`` are the records of the run the evidence came from; without
     them the report states tool, source and processing limits as unknown. ``report_details``,
     ``intake_evidence`` and ``acquisitions`` fill the report cover and the evidence table (:func:`build_case_report_markdown`).
+    ``file_lookup`` finds the file list rows of the items; without it they are read from the file list of the run.
 
     ``generated_by`` (the web server's actor) is recorded in the bundle audit and
     manifests. With ``history_dir`` an existing bundle folder and archive move into
@@ -175,18 +184,26 @@ def build_submission_bundle(
     write_result(manifest, manifest_path)
     selected = build_selected_evidence_list(manifest)
     write_result(selected, selected_path)
+    details = {**(report_details or {}), "title": title}
+    items = template_items(manifest, run_summary or {}, None)
+    listed = reported_files(items, manifest, run_summary or {}, file_lookup or files_beside(_files_output(run_summary)))
+    file_lists = {suffix: list_bytes(listed, suffix, output_dir) for suffix in ("xlsx", "csv")}
+    csv_path = output_dir / FILE_LIST_CSV
+    csv_path.write_bytes(file_lists["csv"])
     report_markdown = build_case_report_markdown(
         run_summary=run_summary or {},
         run_audit=run_audit,
         case_payload=case_payload,
         submission_manifest=manifest,
-        metadata={**(report_details or {}), "title": title},
+        metadata=details,
         intake_evidence=intake_evidence,
         acquisitions=acquisitions,
         attachments=BUNDLE_MEMBERS,
         attachments_note=BUNDLE_CONTENT_NOTE,
+        items=items,
+        attachment_hashes={report_path.with_suffix(f".{suffix}").name: hashlib.sha256(data).hexdigest() for suffix, data in file_lists.items()},
     )
-    report_exports = write_case_report_exports(report_markdown, report_path, generated_by=generated_by)
+    report_exports = write_case_report_exports(report_markdown, report_path, generated_by=generated_by, file_list=file_lists["xlsx"])
     reviewer_path.write_text(render_reviewer_html(manifest, run_summary or {}), encoding="utf-8", errors=PLAIN_ERRORS)
     outputs = {
         "manifest": str(manifest_path),
@@ -195,6 +212,8 @@ def build_submission_bundle(
         "report_html": report_exports["html"],
         "report_docx": report_exports["docx"],
         "report_pdf": report_exports["pdf"],
+        "report_file_list": report_exports["xlsx"],
+        "report_file_list_csv": str(csv_path),
         "report_export_manifest": report_exports["manifest"],
         "reviewer": str(reviewer_path),
         "court_exhibit_index": str(court_exhibit_path),
@@ -219,6 +238,8 @@ def build_submission_bundle(
         ("report_html", Path(report_exports["html"])),
         ("report_docx", Path(report_exports["docx"])),
         ("report_pdf", Path(report_exports["pdf"])),
+        ("report_file_list", Path(report_exports["xlsx"])),
+        ("report_file_list_csv", csv_path),
         ("report_export_manifest", Path(report_exports["manifest"])),
         ("reviewer_html", reviewer_path),
     ]
@@ -306,6 +327,12 @@ def build_submission_bundle(
     if history_dir is not None:
         return {**bundle_manifest, "previous_version": str(previous_version) if previous_version else None}
     return bundle_manifest
+
+
+def _files_output(run_summary: Mapping[str, object] | None) -> Path | None:
+    recorded = mapping((run_summary or {}).get("outputs")).get("files")
+    path = Path(evidence_locator(run_summary)(str(recorded))) if run_summary and recorded else None
+    return path if path is not None and path.is_file() else None
 
 
 def build_selected_evidence_list(manifest: Mapping[str, object]) -> dict[str, object]:

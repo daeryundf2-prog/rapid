@@ -697,8 +697,16 @@ def default_reviewer_bundle_dir_path(store: RunJobStore, run_id: str) -> Path:
     return default_case_path(store, run_id).with_name("rapidtriage-reviewer-bundle")
 
 
+ARTIFACT_EXPORT_NAMES = frozenset(f"rapidtriage-artifact-export.{suffix}" for suffix in ("xlsx", "csv", "zip", "json"))
+
+
 def default_artifact_export_path(store: RunJobStore, run_id: str) -> Path:
-    return default_case_path(store, run_id).with_name("rapidtriage-artifact-export.xlsx")
+    """The whole export that is there now, as its hash list names it, else where the workbook goes."""
+    from ...core.artifact_export import ARTIFACT_EXPORT_MANIFEST_NAME, listed_export
+
+    workbook = default_case_path(store, run_id).with_name("rapidtriage-artifact-export.xlsx")
+    listed = listed_export(workbook.with_name(ARTIFACT_EXPORT_MANIFEST_NAME))
+    return workbook.with_name(listed) if listed in ARTIFACT_EXPORT_NAMES else workbook
 
 
 def extract_tool_preflight(summary: Mapping[str, object]) -> list[object]:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import shutil
 import sqlite3
@@ -388,3 +389,42 @@ def test_a_case_is_not_taken_in_beside_an_image(given: Path, pc: Pc, tmp_path: P
     assert answer.status_code == 422 and "증거" in answer.json()["detail"]
     assert there.post("/api/case-files/import", json={"path": str(given), "folder": str(folder / "results")}).status_code == 202
     _ended(there)
+
+
+def _exported(client: TestClient, run_id: str) -> tuple[dict, list[bytes]]:
+    """The first files of the run, exported as JSON with their originals."""
+    rows = [{"collection": "files", "locator": f"/candidates/{number}"} for number in range(3)]
+    url = f"/api/runs/{run_id}/selection-export"
+    state = _ok(client.post(url, json={"rows": rows, "format": "json", "include_files": True}))
+    deadline = time.monotonic() + 60
+    while state["status"] in ("queued", "running") and time.monotonic() < deadline:
+        time.sleep(0.05)
+        state = _ok(client.get(f"{url}/{state['export_id']}"))
+    assert state["status"] == "completed", state
+    answer = client.get(state["summary"]["download_url"])
+    with zipfile.ZipFile(io.BytesIO(answer.content)) as archive:
+        return state["summary"], [archive.read(name) for name in archive.namelist() if not name.endswith("/")]
+
+
+def test_ticked_files_of_a_received_run_are_its_own_and_never_those_of_this_pc(pc: Pc, tmp_path: Path) -> None:  # noqa: F811
+    here, there = pc("sender"), pc("receiver")
+    case, _image = _case_with_image(here, tmp_path)
+    path, _result = _sent(here, case, tmp_path)
+    [run_id] = _import(there, path)["result"]["run_ids"]
+    assert sum(b"evidence invoice" == data for data in _exported(there, run_id)[1]) == 3
+
+    secret = tmp_path / "this-pc"
+    shutil.copytree(tmp_path / "run" / "_disk_image" / "filesystem", secret)
+    for file in secret.rglob("*"):
+        if file.is_file():
+            file.write_bytes(b"PRIVATE-TEXT")
+    inside = json.dumps(str(tmp_path / "run" / "_disk_image" / "filesystem"), ensure_ascii=False)[1:-1].encode()
+
+    def point_out(files: dict[str, bytes]) -> None:
+        for name in files:
+            if name.startswith("runs/1/rapidtriage-") and name.endswith((".json", ".jsonl")):
+                files[name] = files[name].replace(inside, json.dumps(str(secret), ensure_ascii=False)[1:-1].encode())
+
+    [bad] = _import(there, _changed(path, tmp_path / "bad.rapidcase", point_out))["result"]["run_ids"]
+    assert str(secret) in json.dumps(_ok(there.get(f"/api/runs/{bad}/files")), ensure_ascii=False).replace("\\\\", "\\")
+    assert not any(b"PRIVATE-TEXT" in data or b"evidence invoice" == data for data in _exported(there, bad)[1])

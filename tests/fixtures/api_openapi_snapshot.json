@@ -334,6 +334,15 @@
     "/api/runs/{run_id}/search/query": {
       "post": "search_query_api_runs__run_id__search_query_post"
     },
+    "/api/runs/{run_id}/selection-export": {
+      "post": "create_selection_export_api_runs__run_id__selection_export_post"
+    },
+    "/api/runs/{run_id}/selection-export/{export_id}": {
+      "get": "get_selection_export_api_runs__run_id__selection_export__export_id__get"
+    },
+    "/api/runs/{run_id}/selection-export/{export_id}/cancel": {
+      "post": "cancel_selection_export_api_runs__run_id__selection_export__export_id__cancel_post"
+    },
     "/api/runs/{run_id}/source-archive-entries": {
       "get": "source_archive_entries_api_runs__run_id__source_archive_entries_get"
     },

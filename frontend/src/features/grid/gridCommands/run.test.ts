@@ -40,7 +40,7 @@ function hostWithHiddenTicks(): GridCommandHost {
     patchRows: () => () => {},
     toast: () => {},
     refetch: () => {},
-    showExtract: () => {},
+    openExport: () => {},
     openTagPrompt: () => {},
   };
 }
@@ -62,7 +62,7 @@ describe("batch tools skip selected rows a filter hides", () => {
     expect(keysOf(rows)).toEqual([fileRow(1).rowKey, fileRow(3).rowKey]);
   });
 
-  it("row-menu targets (extract / OCR) leave hidden ticks out", () => {
+  it("row-menu targets (export / OCR) leave hidden ticks out", () => {
     expect(keysOf(rowMenuTargets(hostWithHiddenTicks()))).toEqual([fileRow(1).rowKey, fileRow(3).rowKey]);
   });
 });

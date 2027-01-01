@@ -58,7 +58,7 @@ export function ExportHistory({ runId }: { runId: string }) {
   if (entries.length === 0) {
     return (
       <p className="analysis-desc">
-        아직 없습니다. 보고서를 내보내거나 목록에서 선택한 행을 추출하면 여기에 쌓입니다.
+        아직 없습니다. 보고서를 내보내거나 목록에서 선택한 항목을 내보내면 여기에 쌓입니다.
       </p>
     );
   }

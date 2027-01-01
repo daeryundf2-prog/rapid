@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from collections.abc import Mapping, Sequence
@@ -17,10 +18,16 @@ from ....core.case_db.case_memory import case_memory_markdown, case_memory_repor
 from ....core.case_db.intake import CaseIntake
 from ....core.case_db.reading import CaseDatabaseUnreadableError
 from ....core.case_db.run_locator import RunLocatorIndex, canonical_run_case
-from ....core.case_report import build_case_report_markdown, case_report_export_paths
+from ....core.case_report import (
+    CASE_REPORT_EXPORTS,
+    build_case_report_markdown,
+    case_report_export_paths,
+    template_items,
+)
 from ....core.jobs import RunJob, RunJobStore
 from ....core.moved_run import evidence_locator
 from ....core.report_run_record import load_run_audit
+from ....core.reported_files import list_bytes, reported_files
 from ....core.review_carryover import not_carried_by_replay
 from ....core.review_submission import (
     review_mark_bookmarks,
@@ -122,9 +129,10 @@ def build_run_submission_manifest(
 
 @dataclass(frozen=True, slots=True)
 class CaseReportDraft:
-    """Case report markdown and how many marked review items it carries."""
+    """Case report markdown, the list of the original files beside it (XLSX) and how many marked review items it carries."""
 
     markdown: str
+    file_list: bytes
     tagged_rows: int
 
 
@@ -196,11 +204,14 @@ def build_run_case_report(
     request: CaseReportCreateRequest,
     intake: CaseIntake,
 ) -> CaseReportDraft:
-    """Case report markdown of the run's review payload.
+    """Case report of the run's review payload.
 
     Refuses (409, Korean list of the items and reasons) while any report
     candidate cannot be carried: a report never leaves a marked item out.
     Empty request fields are filled from the linked case, then from the dashboard case notes."""
+    from ..analyses import run_scope
+    from .file_records import reported_file_rows
+
     job = get_finished_job(store, run_id)
     linked = linked_case(intake, run_id, job.summary, served_run_output_dir(job))
     case_path = default_case_path(store, run_id)
@@ -227,6 +238,9 @@ def build_run_case_report(
         raise HTTPException(status_code=409, detail=missing)
     asked = {key: value for key, value in dict(model_to_dict(request)).items() if value}
     metadata = apply_case_notes_to_report_metadata({**linked.details, **asked}, case_path.parent)
+    items = template_items(manifest, job.summary, metadata.get("template"))
+    listed = reported_files(items, manifest, job.summary, reported_file_rows(run_scope(store, run_id)))
+    file_list = list_bytes(listed, "xlsx", case_path.parent)
     markdown = build_case_report_markdown(
         run_summary=job.summary,
         case_payload=case_payload,
@@ -235,11 +249,13 @@ def build_run_case_report(
         run_audit=load_run_audit(served_run_output_dir(job)),
         intake_evidence=linked.evidence,
         acquisitions=linked.acquisitions,
+        items=items,
+        attachment_hashes={CASE_REPORT_EXPORTS["xlsx"]: hashlib.sha256(file_list).hexdigest()},
     )
     if request.include_case_memory:
         markdown = markdown.rstrip("\n") + "\n\n" + run_case_memory_appendix(store, run_id, job.summary) + "\n"
     bookmarks = case_payload.get("bookmarks")
-    return CaseReportDraft(markdown, len(bookmarks) if isinstance(bookmarks, list) else 0)
+    return CaseReportDraft(markdown, file_list, len(bookmarks) if isinstance(bookmarks, list) else 0)
 
 
 def run_case_memory_appendix(store: RunJobStore, run_id: str, summary: Mapping[str, object]) -> str:
@@ -312,6 +328,7 @@ def write_case_report_audit(
             ("case-report-html", exports["html"]),
             ("case-report-docx", exports["docx"]),
             ("case-report-pdf", exports["pdf"]),
+            ("case-report-xlsx", exports["xlsx"]),
             ("case-report-export-manifest", exports["manifest"]),
         ],
     )

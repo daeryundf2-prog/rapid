@@ -15,21 +15,10 @@ import { cachedSourceRow } from "../../viewer/sourceRecord";
 import { registerCommand, registerLocalCommand } from "../adapter";
 import { baseName, isRecord } from "../columns/common";
 import { type BatchAction, MARK_LABELS } from "../reviewActions";
-import {
-  extractDisabledReason,
-  type GridCommandHost,
-  NO_PATH,
-  NO_ROW,
-  NO_SELECTION,
-  shownSelectedRows,
-} from "./host";
+import { buildExportCommand, buildRowExportCommand } from "./export";
+import { type GridCommandHost, NO_PATH, NO_ROW, NO_SELECTION, shownSelectedRows } from "./host";
 import { buildRowOcrCommand, OCR_SELECTED_COMMAND, ocrCommand } from "./ocr";
-import {
-  buildRowExtractCommand,
-  buildRowMarkCommands,
-  buildRowTagCommand,
-  ROW_MARK_ACTIONS,
-} from "./rowMenu";
+import { buildRowMarkCommands, buildRowTagCommand, ROW_MARK_ACTIONS } from "./rowMenu";
 import { citationText } from "./rowTarget";
 import { gridScopeContext, runBatch, runGridVerdict } from "./run";
 
@@ -40,7 +29,6 @@ export const BATCH_ACTIONS: BatchAction[] = [
   "include-in-report",
   "bookmark",
   "tag",
-  "extract",
 ];
 
 export const OPEN_OTHER_CASE_COMMAND = "grid.openOtherCase";
@@ -65,8 +53,8 @@ function batchCommand(action: BatchAction, host: () => GridCommandHost): Command
   return {
     id: batchCommandId(action),
     label: MARK_LABELS[action],
-    group: action === "extract" ? "export" : "review",
-    icon: action === "extract" ? "download" : action,
+    group: "review",
+    icon: action,
     disabledReason: (ctx) => {
       const h = host();
       const rows = h.getSelectedRows();
@@ -76,9 +64,7 @@ function batchCommand(action: BatchAction, host: () => GridCommandHost): Command
         if ((h.getSelectedCount?.() ?? rows.length) < 2) return BATCH_NEEDS_TWO;
         return verdictDisabledReason(action as MarkAction, gridScopeContext(h, ctx));
       }
-      const shown = shownSelectedRows(h);
-      if (shown.length === 0) return NO_SELECTION;
-      return action === "extract" ? extractDisabledReason(h, shown) : undefined;
+      return shownSelectedRows(h).length === 0 ? NO_SELECTION : undefined;
     },
     run: async (ctx) => {
       const h = host();
@@ -236,12 +222,13 @@ export function buildGridCommands(hostRef: { current: GridCommandHost }): Comman
 
   // Palette / BatchBar: the ticked rows, else the focused row. The row menu has its own entry
   // (ROW_OCR_COMMAND) that targets the right-clicked row instead (review #99 P2).
-  const ocrRows = (): GridRow[] => {
+  const chosenRows = (): GridRow[] => {
     if (host().getSelectedRows().length) return shownSelectedRows(host());
     const row = focused();
     return row ? [row] : [];
   };
-  commands.push(ocrCommand(OCR_SELECTED_COMMAND, host, ocrRows, NO_SELECTION));
+  commands.push(ocrCommand(OCR_SELECTED_COMMAND, host, chosenRows, NO_SELECTION));
+  commands.push(buildExportCommand(host, chosenRows));
 
   for (const action of BATCH_ACTIONS) commands.push(batchCommand(action, host));
   // Pivots (viewer redesign §5): same list as the viewer "⋯" menu, on the focused row.
@@ -265,7 +252,7 @@ export function useGridCommands(host: GridCommandHost): void {
       ...buildGridCommands(hostRef).map(registerCommand),
       ...buildRowMarkCommands(hostRef).map(registerLocalCommand),
       registerLocalCommand(buildRowOcrCommand(hostRef)),
-      registerLocalCommand(buildRowExtractCommand(hostRef)),
+      registerLocalCommand(buildRowExportCommand(hostRef)),
       registerLocalCommand(buildRowTagCommand(hostRef)),
       ...buildReviewToolGridCommands(hostRef).map(registerCommand),
       // Shell review tools (verdict keys, tag propagation, digit keys) read the list through this.

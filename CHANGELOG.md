@@ -8,6 +8,13 @@
   `<name>.rapidcase`, on request with the original images, and shows the SHA-256 of the file. 사건 파일 가져오기 on the first screen takes
   it in as a case of its own once every file has the SHA-256 that the case file records; otherwise nothing is added. The case file has no
   password and says so. Evidence folders stay behind, and the place of evidence that did not go along is named again on the other PC.
+- Rows ticked in a list are exported from one dialog as XLSX, CSV, HTML or JSON, on request with the original files in one ZIP. Each row
+  says where its file was, its size, times and what they are the times of, whether it was deleted, and its hashes: those recorded by the run
+  apart from those computed at the export, with a warning when they differ. The dialog replaces 추출. Copies are not written into a folder that overlaps the evidence, and those
+  that an interrupted export left are removed at the next start.
+- 전체 아티팩트 is exported as CSV and JSON too, and each row says the same about its original file as the export of ticked rows, with
+  the hashes the run recorded. The case report has an Excel list of the original files of its items beside it, named in the report with its
+  SHA-256, and the reviewer bundle holds that list as Excel and CSV.
 - A document opened in the viewer is drawn above its text: a Word, Hancom, RTF or OpenDocument file as a page with its headings, bold words,
   alignment and tables, a presentation slide by slide in the order of the show, and a workbook or CSV file sheet by sheet. Hidden sheets and
   slides can be opened and are marked. The pane says where it ends, what the document hides and what it does not draw. A document opened

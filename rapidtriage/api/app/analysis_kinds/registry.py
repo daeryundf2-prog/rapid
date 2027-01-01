@@ -13,12 +13,15 @@ from .run_engines import (
     DerivedOptions,
     MemoryImportOptions,
     SearchIndexOptions,
+    SelectionExportOptions,
     TriageFlagsOptions,
     prepare_memory_import,
+    prepare_selection_export,
     run_artifact_export_kind,
     run_derived_kind,
     run_memory_import,
     run_search_index,
+    run_selection_export_kind,
     run_triage_flags_kind,
 )
 from .url_carve import UrlCarveOptions, prepare_url_carve, run_url_carve
@@ -70,6 +73,11 @@ _COMMON_LABELS = {
     "max_shared": "최대 공유 지표 수",
     "mode": "색인 방식",
     "analysis_ids": "분석 id",
+    "rows": "선택한 행",
+    "rows.collection": "목록",
+    "rows.locator": "행의 위치",
+    "format": "형식",
+    "include_files": "원본 파일 포함",
     "incident_start": "사건 시작 시각",
     "incident_end": "사건 종료 시각",
     "include_analyses": "분석 결과 포함",
@@ -98,7 +106,9 @@ KIND_RUNNERS: dict[str, AnalysisSpec] = {
         AnalysisSpec("derived", "통합 보기", "행 소스", DerivedOptions, run_derived_kind, None, _COMMON_LABELS),
         AnalysisSpec("url-carve", "URL 카빙", "파일", UrlCarveOptions, run_url_carve, prepare_url_carve, _COMMON_LABELS),
         AnalysisSpec("artifact-export", "전체 아티팩트 내보내기", "행", ArtifactExportOptions, run_artifact_export_kind, None, _COMMON_LABELS),
+        AnalysisSpec("selection-export", "선택 항목 내보내기", "행", SelectionExportOptions, run_selection_export_kind, prepare_selection_export, _COMMON_LABELS),
     )
 }
 
 ARTIFACT_EXPORT_KIND = "artifact-export"
+SELECTION_EXPORT_KIND = "selection-export"
