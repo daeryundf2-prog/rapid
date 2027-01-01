@@ -97,6 +97,11 @@ def _archive_digest(path: Path, maximum: int) -> str:
     return digest.hexdigest()
 
 
+def check_extract_size(folder: Path, *, max_bytes: int) -> None:
+    """Raise :class:`ExtractZipError` for an export that could not be downloaded later."""
+    _read_manifest(folder, max_bytes)
+
+
 def single_extract_file(folder: Path, *, max_bytes: int) -> Path | None:
     """The one file of an export without copies of originals, checked against its manifest; ``None`` when a ZIP is due."""
     raw, members = _read_manifest(folder, max_bytes)

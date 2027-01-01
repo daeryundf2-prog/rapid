@@ -9,6 +9,7 @@ import csv
 import hashlib
 import html
 import json
+import math
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import nullcontext
@@ -33,6 +34,8 @@ FILES_FOLDER = "원본 파일"
 _TITLE = "선택 항목 내보내기"
 _CHUNK = 1024 * 1024
 _NAME_MAX = 100
+_NAME_MAX_BYTES = 240
+"""Linux takes 255 bytes for a name, and a Korean letter is three of them; the rest is for the number."""
 _NOT_IN_A_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
 _WARNING_STYLE = ".warn th,.warn td{color:#b00020;font-weight:700}"
 
@@ -74,6 +77,22 @@ def _text(value: object) -> str:
     return "" if value is None else str(value).upper() if isinstance(value, bool) else str(value)
 
 
+def json_line(value: object) -> str:
+    try:
+        return json.dumps(value, ensure_ascii=False, allow_nan=False)
+    except ValueError:
+        # WHY: format: JSON has no number for NaN or infinity, which a record can hold; it is written as text.
+        return json.dumps(_finite(value), ensure_ascii=False, allow_nan=False)
+
+
+def _finite(value: object) -> object:
+    if isinstance(value, Mapping):
+        return {key: _finite(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_finite(item) for item in value]
+    return str(value) if isinstance(value, float) and not math.isfinite(value) else value
+
+
 def _write_csv(path: Path, table: SelectionTable, rows: Iterator[Row]) -> None:
     with path.open("w", encoding="utf-8-sig", errors=PLAIN_ERRORS, newline="") as handle:
         writer = csv.writer(handle)
@@ -83,14 +102,11 @@ def _write_csv(path: Path, table: SelectionTable, rows: Iterator[Row]) -> None:
 
 
 def _write_json(path: Path, table: SelectionTable, rows: Iterator[Row]) -> None:
-    def line(value: object) -> str:
-        return json.dumps(value, ensure_ascii=False)
-
     with path.open("w", encoding="utf-8", errors=JSON_ERRORS, newline="\n") as handle:
         columns = [{"key": key, "label": label} for key, label in table.pairs]
-        handle.write(f'{{"title": {line(_TITLE)},\n"cover": {line(dict(table.cover))},\n"columns": {line(columns)},\n"rows": [')
+        handle.write(f'{{"title": {json_line(_TITLE)},\n"cover": {json_line(dict(table.cover))},\n"columns": {json_line(columns)},\n"rows": [')
         for number, row in enumerate(rows):
-            handle.write((",\n" if number else "\n") + line({key: row.get(key) for key, _label in table.pairs}))
+            handle.write((",\n" if number else "\n") + json_line({key: row.get(key) for key, _label in table.pairs}))
         handle.write("\n]}\n")
 
 
@@ -121,9 +137,10 @@ def _html(value: object) -> str:
 def copy_name(number: int, original_name: str) -> str:
     """The name of a copy inside the ZIP: numbered, because files of several folders can have one name."""
     name = _NOT_IN_A_NAME.sub("_", visible_direction(plain_text(original_name))).rstrip(". ") or "파일"
-    if len(name) > _NAME_MAX:
+    if len(name) > _NAME_MAX or len(name.encode("utf-8")) > _NAME_MAX_BYTES:
         suffix = PurePosixPath(name).suffix[:20]
-        name = name[: _NAME_MAX - len(suffix)] + suffix
+        stem = name[: _NAME_MAX - len(suffix)].encode("utf-8")[: _NAME_MAX_BYTES - len(suffix.encode("utf-8"))]
+        name = (stem.decode("utf-8", "ignore") + suffix).rstrip(". ")
     return f"{number:05d}_{name}"
 
 
