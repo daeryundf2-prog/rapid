@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import tempfile
@@ -216,6 +217,25 @@ class RapidTriageCarvingTests(unittest.TestCase):
             self.assertEqual(payload["summary"]["candidate_count"], 1)
             self.assertTrue((output_dir / "rapidtriage-carve.json").is_file())
             self.assertTrue((output_dir / "rapidtriage-carve.audit.json").is_file())
+
+    def test_old_eml_checkpoint_keeps_completed_sources(self) -> None:
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root, output = Path(tmp_dir) / "case", Path(tmp_dir) / "carve"
+            root.mkdir()
+            (root / "memo.bin").write_bytes(b"plain")
+            first = run_bounded_carving(root, output, kinds=["eml"])
+            path = Path(first["resume"]["checkpoint_path"])
+            state = json.loads(path.read_bytes())
+            options = {**first["safety"], "signature_kinds": ["eml"] * 3}
+            options["max_scan_bytes"] = options.pop("max_scan_bytes_per_file")
+            state["config_fingerprint"] = hashlib.sha256(json.dumps(options, sort_keys=True).encode()).hexdigest()
+            path.write_text(json.dumps(state), encoding="utf-8")
+            with patch("rapidtriage.core.carving.run._scan_source", side_effect=AssertionError("rescanned")):
+                result = run_bounded_carving(root, output, kinds=["eml"], resume=True)
+            self.assertTrue(result["resume"]["resumed_from_checkpoint"])
+            self.assertEqual(result["resume"]["completed_source_count"], 1)
 
 
 if __name__ == "__main__":

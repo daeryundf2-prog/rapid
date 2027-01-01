@@ -38,7 +38,7 @@ CARVE_RESUME_AUDIT = "rapidtriage-carve.resume-audit.jsonl"
 _UNREAD_REASONS = ("read-error:", "stat-error:", "scan-io-error:")
 
 
-def _config_fingerprint(
+def _config_fingerprints(
     *,
     extract: bool,
     max_scan_bytes: int,
@@ -46,21 +46,25 @@ def _config_fingerprint(
     max_candidates: int,
     extensions: set[str],
     signatures: Sequence[CarvingSignature],
-) -> str:
-    material = json.dumps(
-        {
-            "extract": bool(extract),
-            "max_scan_bytes": max_scan_bytes,
-            "max_carve_bytes": max_carve_bytes,
-            "max_candidates": max_candidates,
-            "extensions": sorted(extensions),
-            "signature_kinds": [signature.kind for signature in signatures],
-            "scan_chunk_bytes": SCAN_CHUNK_BYTES,
-            "scan_overlap_bytes": SCAN_OVERLAP_BYTES,
-        },
-        sort_keys=True,
+) -> tuple[str, ...]:
+    """Current options digest, then the equivalent per-pattern digests of older checkpoints."""
+    options = {
+        "extract": bool(extract),
+        "max_scan_bytes": max_scan_bytes,
+        "max_carve_bytes": max_carve_bytes,
+        "max_candidates": max_candidates,
+        "extensions": sorted(extensions),
+        "scan_chunk_bytes": SCAN_CHUNK_BYTES,
+        "scan_overlap_bytes": SCAN_OVERLAP_BYTES,
+    }
+    patterns = [signature.kind for signature in signatures]
+    # WHY: provenance in the 0.2.1 checkpoint counted the three EML start patterns separately for one selected format.
+    legacy = [kind for kind in patterns for _ in range(3 if kind == "eml" else 1)]
+    variants = dict.fromkeys((tuple(dict.fromkeys(patterns)), tuple(patterns), tuple(legacy)))
+    return tuple(
+        hashlib.sha256(json.dumps({**options, "signature_kinds": kinds}, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
+        for kinds in variants
     )
-    return hashlib.sha256(material.encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def _audit_resume_refusal(output_dir: Path, root: Path, error: CarvingError, *, event_name: str = "resume-refused") -> None:
@@ -198,7 +202,7 @@ def _pending_directories(state: dict[str, Any], inventory: SourceInventory, foun
 
 
 def _load_checkpoint(
-    checkpoint_path: Path, fingerprint: str, root: Path, inventory: SourceInventory,
+    checkpoint_path: Path, fingerprints: tuple[str, ...], root: Path, inventory: SourceInventory,
     *, max_scan_bytes: int, extensions: set[str], max_candidates: int, extract: bool,
 ) -> dict[str, object]:
     source_stamps = inventory.stamps
@@ -214,7 +218,7 @@ def _load_checkpoint(
             "cannot resume: carve checkpoint schema mismatch; "
             "start a fresh carve in a new output directory"
         )
-    if state.get("config_fingerprint") != fingerprint:
+    if state.get("config_fingerprint") not in fingerprints:
         raise CarvingError(
             "cannot resume: carving options changed since the checkpoint was "
             "written; start a fresh carve in a new output directory"

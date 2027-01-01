@@ -117,6 +117,32 @@ def walk_jpeg(window: bytes) -> Boundary:
     return (end + 2 if end >= 0 else len(window)), STATUS_BOUNDED_NO_FOOTER, "signature-footer"
 
 
+_PNG_END = b"IEND\xaeB\x60\x82"
+
+
+def walk_png(window: bytes) -> Boundary:
+    """Follow the outer chunk stream, including each four-byte CRC, so the end of an image inside a chunk is not taken for its own."""
+    position = before = 8
+    while position + 12 <= len(window):
+        size, kind = struct.unpack_from(">I4s", window, position)
+        end = position + 12 + size
+        if end > len(window) or not kind.isalpha():
+            break
+        if kind == b"IEND" and size == 0:
+            if window[position + 4 : end] == _PNG_END:
+                return end, STATUS_FOOTER_VALIDATED, "png-chunks"
+            return end, STATUS_BOUNDED_NO_FOOTER, "png-chunks"
+        before, position = position, end
+    # WHY: evidence with one damaged chunk length still has its end; without it the rest of the window would be taken for the image.
+    # A wrong length also leads behind that end, and then the CRC of the chunk before does not hold.
+    if zlib.crc32(window[before + 4 : position - 4]) != int.from_bytes(window[position - 4 : position], "big"):
+        position = before
+    footer = window.find(_PNG_END, position)
+    if footer >= 0:
+        return footer + len(_PNG_END), STATUS_FOOTER_VALIDATED, "signature-footer"
+    return len(window), STATUS_BOUNDED_NO_FOOTER, "png-chunks"
+
+
 def _gif_sub_blocks(window: bytes, position: int) -> int | None:
     """Offset after the block terminator, ``None`` past the window."""
     while position < len(window):
@@ -187,11 +213,17 @@ def walk_pdf(window: bytes) -> Boundary:
 WAV_FORMATS = frozenset({0x0001, 0x0002, 0x0003, 0x0006, 0x0007, 0x0011, 0x0031, 0x0050, 0x0055, 0x0092, 0x0161, 0xFFFE})
 
 
-def validate_wav(probe: bytes) -> str | None:
+def wav_header(probe: bytes) -> str | None:
     if len(probe) < 12:
         return "truncated-riff-header"
     if probe[8:12] != b"WAVE":
         return "other-subtype:riff"
+    return None
+
+
+def validate_wav(probe: bytes) -> str | None:
+    if reason := wav_header(probe):
+        return reason
     position = 12
     while position + 8 <= len(probe):
         chunk_id = probe[position : position + 4]
@@ -208,24 +240,19 @@ def validate_wav(probe: bytes) -> str | None:
                 return "wav-implausible-fmt"
             if audio_format == 1 and (block_align != channels * ((bits + 7) // 8) or byte_rate != sample_rate * block_align):
                 return "wav-inconsistent-pcm-fmt"
+            if 8 + int.from_bytes(probe[4:8], "little") < position + 8 + chunk_size:
+                return "wav-riff-size-before-fmt-end"
             return None
-        if not chunk_id.isascii() or chunk_size > 64 * MIB:
-            break
+        if not all(32 <= byte <= 126 for byte in chunk_id):
+            return "wav-invalid-chunk-id"
         position += 8 + chunk_size + (chunk_size & 1)
-    return "wav-missing-fmt-chunk"
+    return "wav-fmt-beyond-window"
 
 
 def walk_wav(window: bytes) -> Boundary | str:
-    declared = 8 + int.from_bytes(window[4:8], "little")
-    position = 12
-    while position + 8 <= min(len(window), 64 * KIB):
-        chunk_size = int.from_bytes(window[position + 4 : position + 8], "little")
-        if window[position : position + 4] == b"fmt ":
-            if declared < position + 8 + chunk_size:
-                return "wav-riff-size-before-fmt-end"  # the RIFF size must cover the fmt chunk
-            break
-        position += 8 + chunk_size + (chunk_size & 1)
-    return _length_boundary(declared, window, "riff-size")
+    if reason := validate_wav(window):
+        return reason
+    return _length_boundary(8 + int.from_bytes(window[4:8], "little"), window, "riff-size")
 
 
 # --- mp3 ------------------------------------------------------------------------------
@@ -495,7 +522,7 @@ def _zip_walk(probe: bytes, limit: int = ZIP_MEMBER_LIMIT) -> tuple[list[str], d
         names.append(name)
         if name in ("[Content_Types].xml", "mimetype"):
             available = probe[data_start : data_start + (compressed or ZIP_INFLATE_LIMIT)]
-            contents[name] = _inflate(available, method, uncompressed)
+            contents[name] = None if flags & 8 and method == 0 and not compressed else _inflate(available, method, uncompressed)
         if flags & 0x08 and compressed == 0:
             # Sizes live in a data descriptor after the data: resync on the next header.
             following = [
@@ -532,6 +559,11 @@ def classify_zip(probe: bytes) -> tuple[str, str | None, str | None]:
 
 def _classify_zip(probe: bytes) -> tuple[str, str | None, str | None]:
     names, contents, complete, last_end, _cd = _zip_walk(probe)
+    if len(names) >= ZIP_MEMBER_LIMIT or any(value is None for value in contents.values()):
+        # WHY: evidence: an archive cut before its directory is still an Office file when the members seen so far say so.
+        central = classify_zip_window(probe)
+        seen = _classify_names(names, contents)
+        return central or (seen if _names_a_document(seen) else ("unknown", None, None))
     if (
         not complete
         and len(probe) >= ZIP_CONTAINER_PROBE
@@ -543,6 +575,10 @@ def _classify_zip(probe: bytes) -> tuple[str, str | None, str | None]:
         # is classified from its central directory on the carve window (walk_zip_container).
         return "unknown", None, None
     return _classify_names(names, contents)
+
+
+def _names_a_document(classified: tuple[str, str | None, str | None]) -> bool:
+    return classified[0] != "zip" and classified[1] is None
 
 
 ZIP_METHODS = frozenset({0, 8, 9, 12, 14, 93, 95, 98})
@@ -576,11 +612,18 @@ def _classify_names(names: list[str], contents: dict[str, bytes | None]) -> tupl
             return app_guess, "ooxml-missing-content-types", app_guess
         return "zip", None, None
     content_types = contents.get("[Content_Types].xml")
-    if content_types is None:
-        return app_guess or "docx", "ooxml-content-types-unreadable", app_guess or "docx"
-    lowered = content_types.decode("utf-8", "replace").lower()
+    # WHY: OPC part 2: the types are ASCII, so of all encodings a package can declare only UTF-16 needs decoding.
+    data = content_types or b""
+    encoding = "utf-8"
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        encoding = "utf-16"
+    elif data.startswith((b"<\0", b"\0<")):
+        encoding = "utf-16-le" if data[0] else "utf-16-be"
+    lowered = data.decode(encoding, "replace").lower()
     declared = next((kind for kind, markers in OOXML_MAIN_TYPES if any(marker in lowered for marker in markers)), None)
     if declared is None:
+        if "/content-types" not in lowered:
+            return app_guess or "docx", "ooxml-content-types-unreadable", app_guess or "docx"
         return "zip", None, None  # another OPC package (xps, vsdx, nupkg ...)
     if not any(name.startswith(OOXML_APP_PREFIX[declared]) for name in names):
         return declared, f"ooxml-missing-app-part:{OOXML_APP_PREFIX[declared]}", declared
@@ -622,25 +665,27 @@ def _zip_eocd(window: bytes) -> tuple[int, int, int] | None:
     return None
 
 
-def _central_directory(window: bytes, cd_offset: int, end: int) -> list[tuple[str, int]]:
-    """``(name, local header offset)`` of the central directory entries in ``[cd_offset, end)``."""
-    entries: list[tuple[str, int]] = []
+def _central_directory(window: bytes, cd_offset: int, end: int) -> list[tuple[str, int, int]]:
+    """``(name, local header offset, uncompressed size)`` of the central directory entries in ``[cd_offset, end)``."""
+    entries: list[tuple[str, int, int]] = []
     position = cd_offset
     while position + 46 <= end and window[position : position + 4] == b"PK\x01\x02" and len(entries) < 65_536:
         flags = struct.unpack_from("<H", window, position + 8)[0]
         name_length, extra_length, comment_length = struct.unpack_from("<HHH", window, position + 28)
         local = struct.unpack_from("<I", window, position + 42)[0]
         name = window[position + 46 : position + 46 + name_length].decode("utf-8" if flags & 0x800 else "cp437", "replace")
-        entries.append((name, local))
+        entries.append((name, local, struct.unpack_from("<I", window, position + 24)[0]))
         position += 46 + name_length + extra_length + comment_length
     return entries
 
 
-def _local_content(window: bytes, offset: int) -> bytes | None:
+def _local_content(window: bytes, offset: int, size: int) -> bytes | None:
     if window[offset : offset + 4] != b"PK\x03\x04" or offset + 30 > len(window):
         return None
-    _flags, method = struct.unpack_from("<HH", window, offset + 6)
+    flags, method = struct.unpack_from("<HH", window, offset + 6)
     compressed, uncompressed, name_length, extra_length = _local_sizes(window, offset)
+    if flags & 8 and not compressed and method == 0:
+        compressed = uncompressed = size
     start = offset + 30 + name_length + extra_length
     return _inflate(window[start : start + (compressed or ZIP_INFLATE_LIMIT)], method, uncompressed)
 
@@ -652,8 +697,8 @@ def classify_zip_window(window: bytes) -> tuple[str, str | None, str | None] | N
         return None
     position, cd_offset, _comment = eocd
     entries = _central_directory(window, cd_offset, position)
-    names = [name for name, _local in entries]
-    contents = {name: _local_content(window, local) for name, local in entries if name in ("[Content_Types].xml", "mimetype")}
+    names = [name for name, _local, _size in entries]
+    contents = {name: _local_content(window, local, size) for name, local, size in entries if name in ("[Content_Types].xml", "mimetype")}
     return _classify_names(names, contents)
 
 
@@ -684,7 +729,7 @@ def _starts_archive(window: bytes, cd_offset: int, end: int) -> bool:
         return True
     first_names, _contents, _complete, _end, _cd = _zip_walk(window[: 64 * KIB], 1)
     # WHY: ZIP format (APPNOTE 4.3.12, 4.4.16): the entries have no fixed order, only each local header offset counts.
-    return any(local == 0 and (not first_names or first_names[0] == name) for name, local in entries)
+    return any(local == 0 and (not first_names or first_names[0] == name) for name, local, _size in entries)
 
 
 def walk_zip_container(kind: str):
@@ -699,7 +744,10 @@ def walk_zip_container(kind: str):
         if classify_zip(window[:ZIP_CONTAINER_PROBE])[0] == "unknown":
             classified = classify_zip_window(window)
             if classified is None:
-                return "no-structure:zip-unclassified-without-central-directory"
+                names, contents, *_ = _zip_walk(window, ZIP_WALK_MEMBER_LIMIT)
+                classified = _classify_names(names, contents)
+                if not _names_a_document(classified):
+                    return "no-structure:zip-central-directory-beyond-window"
             subtype, rejection, reporter = classified
             if subtype != kind:
                 return f"other-subtype:{subtype}"
@@ -901,12 +949,15 @@ def walk_hwp(window: bytes) -> Boundary | str:
 _HEADER_NAME = re.compile(rb"^[!-9;-~]{1,76}:")
 EML_HEADER_MAX = 64 * KIB
 EML_MIN_FIELDS = 4
-# Next-message separators (searched after the header block). A message's own body may contain
-# "Return-Path:"/"Received:" lines (forwarded headers, DSN reports): only a blank line followed
-# by such a header, or an mbox ``From_`` line ("From addr Day Mon dd hh:mm:ss yyyy"), ends it.
-_EML_NEXT_MESSAGE = (b"\n\nReturn-Path:", b"\n\nReceived: from", b"\n\nDelivered-To:", b"\n\r\nReturn-Path:", b"\n\r\nReceived: from", b"\n\r\nDelivered-To:")
-_EML_HEADER_START = re.compile(rb"\n(?:Return-Path: |Received: from |Delivered-To: )")
+EML_START = re.compile(rb"(?:Return-Path:|Delivered-To:|Received:[ \t]*from\b)", re.IGNORECASE)
+EML_START_LITERALS = (b"return-path:", b"delivered-to:", b"received:")
+_EML_USUAL_START = (b"Return-Path: ", b"Received: from ", b"Delivered-To: ")
+# WHY: format: a message's own body may contain "Return-Path:"/"Received:" lines (forwarded headers, DSN reports): only a blank line followed
+# by such a header, or an mbox ``From_`` line ("From addr Day Mon dd hh:mm:ss yyyy"), ends it without a look at what follows.
+_EML_NEXT_MESSAGE = re.compile(rb"\n\r?\n(?=Return-Path:|Received: from|Delivered-To:)")
+_EML_HEADER_START = re.compile(b"^" + EML_START.pattern, re.IGNORECASE | re.MULTILINE)
 _MBOX_FROM_LINE = re.compile(rb"\nFrom \S+ +(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) +\d{1,2} \d\d:\d\d:\d\d")
+_ENCAPSULATED_MESSAGE = re.compile(rb"(?im)^content-type:[ \t]*(?:\r?\n[ \t]+)?(?:message/rfc822|text/rfc822-headers)(?=[; \t\r\n]|$)")
 _MIME_BOUNDARY = re.compile(rb"(?im)^content-type:[^\n]*multipart/[^\n]*(?:\n[ \t][^\n]*)*?boundary=\"?([^\"\r\n;]+)")
 
 
@@ -932,6 +983,14 @@ def _eml_header_names(probe: bytes) -> tuple[list[bytes], int] | str:
     return "eml-header-unterminated"
 
 
+def validate_eml_start(probe: bytes) -> str | None:
+    """:func:`validate_eml`; a header in another spelling is a row only when a message follows.
+
+    WHY: programs and logs hold such names in lower case, and their rows would use up the limit of candidates."""
+    reason = validate_eml(probe)
+    return reason if reason is None or probe.startswith(_EML_USUAL_START) else f"no-structure:{reason}"
+
+
 def validate_eml(probe: bytes) -> str | None:
     parsed = _eml_header_names(probe[:EML_HEADER_MAX])
     if isinstance(parsed, str):
@@ -949,27 +1008,33 @@ def walk_eml(window: bytes) -> Boundary | str:
     body_start = parsed[1] if not isinstance(parsed, str) else 0
     ends = [index for index in (window.find(b"\x00", body_start),) if index >= 0]
     search_from = body_start
-    boundary = _MIME_BOUNDARY.search(window[:body_start]) if body_start else None
+    header = window[:body_start]
+    while _ENCAPSULATED_MESSAGE.search(header):
+        inner = _eml_header_names(window[search_from : search_from + EML_HEADER_MAX])
+        if isinstance(inner, str) or not inner[0]:
+            break
+        header = window[search_from : search_from + inner[1]]
+        search_from += inner[1]
+    boundary = _MIME_BOUNDARY.search(header)
     if boundary is not None:
         # Multipart (DSN reports carry a message/rfc822 part with its own Received/Return-Path
         # headers): separators count only after the closing boundary.
-        closing = window.find(b"--" + boundary.group(1).strip() + b"--", body_start)
+        closing = window.find(b"--" + boundary.group(1).strip() + b"--", search_from)
         if closing >= 0:
             search_from = closing
-    for marker in _EML_NEXT_MESSAGE:
-        index = window.find(marker, search_from)
-        if index >= 0:
-            ends.append(index + 1 + (1 if marker.startswith(b"\n\r\n") else 0) + 1)
+    following = _EML_NEXT_MESSAGE.search(window, search_from)
+    if following is not None:
+        ends.append(following.end())
     mbox = _MBOX_FROM_LINE.search(window, search_from)
     if mbox is not None:
         ends.append(mbox.start() + 1)
     # Messages concatenated without a blank line: a header line right after a newline starts the
     # next message only when a whole valid header block follows (bounded number of checks).
     for checks, match in enumerate(_EML_HEADER_START.finditer(window, search_from)):
-        if checks >= 16 or match.start() + 1 >= min(ends, default=len(window)):
+        if checks >= 16 or match.start() >= min(ends, default=len(window)):
             break
-        if validate_eml(window[match.start() + 1 : match.start() + 1 + EML_HEADER_MAX]) is None:
-            ends.append(match.start() + 1)
+        if validate_eml(window[match.start() : match.start() + EML_HEADER_MAX]) is None:
+            ends.append(match.start())
             break
     if ends:
         return min(ends), STATUS_TEXT_BOUNDARY, "text-boundary"
