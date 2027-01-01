@@ -202,7 +202,7 @@ class DocumentBodies:
             self._connection = sqlite3.connect(f"{case_db.resolve().as_uri()}?mode=ro", uri=True)
             rows = self._connection.execute(
                 "SELECT f.path, f.normalized_path, d.title, d.id - (SELECT MIN(id) FROM indexed_document WHERE source_type = 'document'), d.id, "
-                "d.field_name IN (?, ?, ?) AND s.value IS NOT ? "
+                f"d.field_name IN ({', '.join('?' for _ in OFFICE_SEARCH_TEXT_KINDS)}) AND s.value IS NOT ? "
                 "FROM indexed_document d LEFT JOIN file_record f ON f.id = d.file_record_id "
                 "LEFT JOIN schema_info s ON s.key = 'office_text_revision:' || d.evidence_source_id "
                 "WHERE d.source_type = 'document' AND length(d.body) > 0",
