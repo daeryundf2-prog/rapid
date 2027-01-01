@@ -130,20 +130,26 @@ def _task_key(value: str) -> str:
 
 @register("accounts.task_mismatch")
 class TaskMismatch(Rule):
-    """TaskCache Tree key without its task file (or without the ``SD`` value: hidden task), or a task file without a TaskCache key."""
+    """TaskCache Tree key without its task file (or without the ``SD`` value: hidden task), or a task file without a TaskCache key.
+    A task file that is present but could not be read (damaged XML, I/O error) is told apart from a missing one."""
 
-    selector = select(types={"task-scheduler-task", "registry-key-tree-node"}, kinds={"windows-system", "windows-registry"})
+    selector = select(
+        types={"task-scheduler-task", "collection-error", "registry-key-tree-node"}, kinds={"windows-system", "windows-registry"}
+    )
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
         self.files: dict[str, RowRef] = {}
+        self.unreadable: set[str] = set()
         self.tree: dict[str, tuple[RowRef, bool]] = {}
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        if row.type == "task-scheduler-task":
+        if row.type in {"task-scheduler-task", "collection-error"}:
             uri = _task_key(row.text("task_uri"))
             if uri:
                 self.files[uri] = row.ref
+                if row.type == "collection-error":
+                    self.unreadable.add(uri)
             return None
         key = row.text("key_path")
         marker = key.lower().find("\\schedule\\taskcache\\tree\\")
@@ -163,6 +169,8 @@ class TaskMismatch(Rule):
                 yield ref, RuleResult(evidence(task=uri), note="TaskCache 키에 SD 값이 없음(숨김 작업 기법)")
             elif uri not in self.files:
                 yield ref, RuleResult(evidence(task=uri), note="TaskCache에는 있으나 작업 파일이 없음")
+            elif uri in self.unreadable:
+                yield ref, RuleResult(evidence(task=uri), note="작업 파일은 있으나 읽지 못함(손상 또는 읽기 오류): 삭제 아님, 파일 확인 필요")
         for uri, ref in self.files.items():
             if uri not in self.tree:
                 yield ref, RuleResult(evidence(task=uri), note="작업 파일은 있으나 TaskCache 키가 없음")
