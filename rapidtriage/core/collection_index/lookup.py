@@ -199,9 +199,10 @@ class _HeadFirstReader(io.RawIOBase):
 def head_first_stream(path: Path, open_file: Callable[[], BinaryIO]) -> BinaryIO | None:
     """A binary stream for ``path`` that reads its indexed head without opening the file, or None
     when the index holds no usable head for it."""
+    # WHY: provenance: the collector opened the file as much as one that was copied, so a damaged start of it is told too.
+    note_opened(path)
     index, record = _content(path)
     if record is None or record.head_error is not None:
-        note_opened(path)
         return None
     validate_content(path)
     head = index.prefix(record, record.length)
