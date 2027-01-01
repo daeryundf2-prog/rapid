@@ -286,7 +286,6 @@
           "items": {"type": "string"}
         },
         "copy_image_files": {
-          "description": "The examiner asked to copy every file out of the image instead of reading the image on demand.",
           "type": "boolean"
         },
         "memory_residue": {
