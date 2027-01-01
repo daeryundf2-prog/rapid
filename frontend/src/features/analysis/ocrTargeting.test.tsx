@@ -57,7 +57,7 @@ function host(
       patchRows: () => () => undefined,
       toast: () => undefined,
       refetch: () => undefined,
-      showExtract: () => undefined,
+      openExport: () => undefined,
       openTagPrompt: () => undefined,
       runIsActive: false,
     } as GridCommandHost,

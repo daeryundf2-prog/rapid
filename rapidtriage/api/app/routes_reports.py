@@ -9,6 +9,7 @@ import threading
 import time
 import weakref
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import (
@@ -79,6 +80,7 @@ from .runops import (
     write_run_validation_package_audit,
     write_submission_audit,
 )
+from .runops.file_records import reported_file_rows
 from .search import (
     normalize_bookmark_source,
     normalize_bookmark_tags,
@@ -96,6 +98,12 @@ REVIEWER_BUNDLE_HISTORY_DIR = "rapidtriage-reviewer-bundle-history"
 REVIEW_HASH_MAX_BYTES = 100 * 1024 * 1024
 """The largest file of which a new verdict keeps the digest; the report compares a larger one by its size."""
 ARTIFACT_EXPORT_HISTORY_DIR = "rapidtriage-artifact-export-history"
+EXPORT_MEDIA_TYPES = {
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".csv": "text/csv",
+    ".zip": "application/zip",
+    ".json": "application/json",
+}
 EXPORT_NOT_READY_MESSAGE = "아티팩트 내보내기가 아직 준비되지 않았습니다. POST로 작업을 시작하고 상태를 확인하세요"
 EXPORT_CONFLICT_MESSAGE = "아티팩트 내보내기 파일이 해시 목록과 맞지 않습니다. 내보내기를 다시 만드세요"
 
@@ -162,6 +170,7 @@ def _build_reviewer_bundle(
             report_details=linked.details,
             intake_evidence=linked.evidence,
             acquisitions=linked.acquisitions,
+            file_lookup=reported_file_rows(run_scope(store, run_id)),
         )
     except BundleError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
@@ -188,7 +197,7 @@ def generate_case_report(
                 [*case_report_export_paths(report_path).values(), audit_path_for(report_path)],
                 report_path.with_name(CASE_REPORT_HISTORY_DIR),
             )
-            exports = write_case_report_exports(draft.markdown, report_path, generated_by=generated_by)
+            exports = write_case_report_exports(draft.markdown, report_path, generated_by=generated_by, file_list=draft.file_list)
             write_case_report_audit(store, run_id, report_path, request, generated_by=generated_by)
             props.update(status="ok", tagged_row_count=draft.tagged_rows)
     finally:
@@ -212,6 +221,7 @@ def case_report_file(store: RunJobStore, run_id: str, format_name: str, workspac
         "html": "text/html",
         "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "pdf": "application/pdf",
+        "xlsx": EXPORT_MEDIA_TYPES[".xlsx"],
         "manifest": "application/json",
     }
     if normalized not in media_types:
@@ -225,13 +235,13 @@ def case_report_file(store: RunJobStore, run_id: str, format_name: str, workspac
             request = CaseReportCreateRequest()
             draft = build_run_case_report(store, run_id, request, workspace.intake)
             actor = recorded_actor()
-            write_case_report_exports(draft.markdown, report_path, generated_by=actor)
+            write_case_report_exports(draft.markdown, report_path, generated_by=actor, file_list=draft.file_list)
             write_case_report_audit(store, run_id, report_path, request, generated_by=actor)
         return verified_case_report_response(export_paths, normalized, media_types[normalized])
 
 
-def start_artifact_export(store: RunJobStore, run_id: str, owner: object | None) -> dict[str, object]:
-    """Queue the artifact export, keeping the workbook it replaces as a version."""
+def start_artifact_export(store: RunJobStore, run_id: str, owner: object | None, format_name: str) -> dict[str, object]:
+    """Queue the artifact export, keeping the one it replaces as a version."""
     generated_by = recorded_actor()
     with run_deliverable_lock(run_id):
         scope = run_scope(store, run_id)
@@ -244,7 +254,7 @@ def start_artifact_export(store: RunJobStore, run_id: str, owner: object | None)
             [output_path, manifest_path, audit_path_for(output_path)],
             output_path.with_name(ARTIFACT_EXPORT_HISTORY_DIR),
         )
-        state = ANALYSIS_RUNNER.submit(scope, ARTIFACT_EXPORT_KIND, {}, owner=owner, requested_by=generated_by)
+        state = ANALYSIS_RUNNER.submit(scope, ARTIFACT_EXPORT_KIND, {"format": format_name}, owner=owner, requested_by=generated_by)
     return {**public_state(state), "previous_version": str(previous) if previous else None}
 
 
@@ -485,14 +495,14 @@ def _register_artifact_export_routes(router: APIRouter, store: RunJobStore, owne
     """The background artifact export."""
 
     @router.post("/api/runs/{run_id}/artifact-export", status_code=202)
-    def create_artifact_export(run_id: str) -> dict[str, object]:
-        """전체 아티팩트 내보내기를 백그라운드 작업으로 시작합니다(워크북 1부 + 해시 매니페스트 CSV, core/artifact_export.py).
+    def create_artifact_export(run_id: str, format: Literal["xlsx", "csv", "json"] = "xlsx") -> dict[str, object]:
+        """전체 아티팩트 내보내기를 백그라운드 작업으로 시작합니다(XLSX·CSV·JSON 1부 + 해시 매니페스트 CSV, core/artifact_export.py).
 
         # WHY: a ~1M-row workbook took minutes to stream and blocked the request (N18 evidence:
         # the manual QA run that reported it); this now runs like the existing search-index job
         # (analysis_kinds.ARTIFACT_EXPORT_KIND) and returns at once with a pollable status.
         """
-        return start_artifact_export(store, run_id, owner)
+        return start_artifact_export(store, run_id, owner, format)
 
 
     @router.get("/api/runs/{run_id}/artifact-export/status")
@@ -515,7 +525,7 @@ def _register_artifact_export_routes(router: APIRouter, store: RunJobStore, owne
         return FileResponse(
             output_path,
             filename=output_path.name,
-            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            media_type=EXPORT_MEDIA_TYPES[output_path.suffix],
         )
 
 

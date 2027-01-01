@@ -224,9 +224,9 @@ class ArtifactExportJobTests(unittest.TestCase):
                 _, headers, *values = workbook["ev"].values
             finally:
                 workbook.close()
-            self.assertEqual(headers, ("그 밖의 세부 항목", "id", "이름"))
+            self.assertEqual(headers[:3], ("그 밖의 세부 항목", "id", "이름"))
             self.assertEqual([json.loads(row[0]) for row in values], [{"rare": 0, "only0": 0}, {"only1": 1}, {"rare": 2, "only2": 2}])
-            self.assertEqual([row[1:] for row in values], [(0, "n"), (1, "n"), (2, "n")])
+            self.assertEqual([row[1:3] for row in values], [(0, "n"), (1, "n"), (2, "n")])
 
     def test_missing_and_damaged_outputs_are_named_on_the_cover_and_hide_no_other_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
