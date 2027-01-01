@@ -75,7 +75,7 @@ class OnDemandPresenceTests(unittest.TestCase):
             root = Path(tmp)
             (root / "a.log").write_bytes(b"damaged")
             index = collect.CollectionIndex(root)
-            index.build(lambda _path: True, scan_root=root, known_good_limit=-1, media_hashes=False, files_enabled=True,
+            index.build(lambda _path: False, scan_root=root, known_good_limit=-1, media_hashes=False, files_enabled=True,
                         scratch_dir=Path(scratch))
             collect.publish(index)
             self.addCleanup(collect.remove, root)
