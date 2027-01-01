@@ -95,6 +95,32 @@ class FilterRetryTests(unittest.TestCase):
                     self.assertEqual(result.scanned, 3)
                     self.assertEqual(result.engine, engine)
 
+    def test_a_kept_warning_does_not_keep_the_rows_file_open(self):
+        opened = []
+
+        def tracked_open(*args, **kwargs):
+            opened.append(open(*args, **kwargs))
+            return opened[-1]
+
+        with tempfile.TemporaryDirectory() as temp, patch.dict(artifact_filter._KIND_MATCHES, clear=True):
+            path = Path(temp) / "rows.jsonl"
+            path.write_bytes(b'{broken}\n' + b'{"path":"a"}\n' * 6)
+            with (
+                patch("rapidtriage.api.app.jsonl_records.open", tracked_open, create=True),
+                self.assertLogs("rapidtriage.api.app.jsonl_records", level="WARNING") as kept,
+            ):
+                page = artifact_filter.filter_artifact_page(
+                    {"records_path": str(path)}, payload_path=path, path_contains="a", offset=0, limit=1, scan_cap=5,
+                    row_filter=lambda row: True, match_cache_key=("kept",),
+                )
+                still_open = [handle for handle in opened if not handle.closed]
+            for handle in still_open:
+                handle.close()
+        self.assertTrue(page["pagination"]["has_more"])
+        self.assertIn("line 1 of", kept.records[0].getMessage())
+        self.assertEqual(len(opened), 2)
+        self.assertEqual(still_open, [])
+
     def test_time_conditions_are_never_decided_by_the_native_scan(self):
         rows = [
             {"path": "wall", "details": {"timestamp": "2025-03-01T10:00:00", "timestamp_timezone": "local-unknown"}},
