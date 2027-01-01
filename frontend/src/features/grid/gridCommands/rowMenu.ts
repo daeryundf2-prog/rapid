@@ -2,8 +2,8 @@ import { verdictDisabledReason } from "../../../commands/verdict";
 import type { Command } from "../../../contracts/command";
 import type { MarkAction } from "../../../contracts/viewer";
 import { type BatchAction, MARK_LABELS } from "../reviewActions";
-import { extractDisabledReason, type GridCommandHost, NO_ROW, rowMenuTargets } from "./host";
-import { gridScopeContext, runExtractRows, runGridVerdict } from "./run";
+import type { GridCommandHost } from "./host";
+import { gridScopeContext, runGridVerdict } from "./run";
 
 /** Review items of the row menu (always listed; disabled with a reason when they cannot run). */
 export const ROW_MARK_ACTIONS: BatchAction[] = [
@@ -48,32 +48,6 @@ export function buildRowMarkCommands(hostRef: { current: GridCommandHost }): Com
       },
     }),
   );
-}
-
-/** Row menu "선택 행 추출": the right-clicked row, or every ticked row when it is one of them. */
-export const ROW_EXTRACT_COMMAND = "grid.row.extract";
-
-export function buildRowExtractCommand(hostRef: { current: GridCommandHost }): Command {
-  const host = () => hostRef.current;
-  // Right-clicking a ticked row extracts the ticks; right-clicking an unticked row extracts
-  // only that row, so earlier ticks never ride along unannounced (same rule as grid.row.ocr).
-  const targets = () => rowMenuTargets(host());
-  return {
-    id: ROW_EXTRACT_COMMAND,
-    label: "선택 행 추출",
-    group: "export",
-    icon: "download",
-    disabledReason: () => {
-      const h = host();
-      if (!h.runId) return "열린 케이스가 없습니다.";
-      const rows = targets();
-      if (rows.length === 0) return NO_ROW;
-      return extractDisabledReason(h, rows);
-    },
-    run: async () => {
-      await runExtractRows(host(), targets());
-    },
-  };
 }
 
 /** Row menu "태그": tags the right-clicked row (or the ticks that include it) through the prompt. */

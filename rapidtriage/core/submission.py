@@ -109,23 +109,24 @@ def build_submission_manifest(
         raw_path = snapshot_payload.get("path")
         holder_reference: Mapping[str, object] | None = None
         if not raw_path and isinstance(reference, Mapping) and reference.get("command") == "indicators":
-            raw_path, holder_reference = _indicator_file(reference, source_cache, locate)
+            raw_path, holder_reference = indicator_file(reference, source_cache, locate)
         if not isinstance(raw_path, str) or not raw_path:
             skipped.append(build_skip(bookmark, reason="no-source-path"))
             continue
+        recorded_path = raw_path
         raw_path = locate(raw_path)
 
         if names_remote_or_device(raw_path) and not any(lexically_within(raw_path, str(root)) for root in allowed):
             skipped.append(build_skip(bookmark, path=Path(raw_path), reason="outside-allowed-roots"))
             continue
         reference_payload = dict(reference) if isinstance(reference, Mapping) else {}
-        source_path = Path(raw_path).expanduser().resolve()
+        source_path = _place_on_disk(raw_path)
         item_path = ""
         withheld = verify_reference_row(reference_payload, source_cache)
         if not withheld and any(source_path.is_relative_to(root) for root in allowed) and not source_path.is_file():
             holder = holding_file(raw_path, holder_reference or reference_payload, source_cache, locate)
             if holder and not names_remote_or_device(holder):
-                source_path, item_path = Path(holder).expanduser().resolve(), raw_path
+                source_path, item_path = _place_on_disk(holder), raw_path
         if not any(source_path.is_relative_to(root) for root in allowed):
             skipped.append(build_skip(bookmark, path=source_path, reason="outside-allowed-roots"))
             continue
@@ -161,6 +162,8 @@ def build_submission_manifest(
                 "evidence": {
                     "path": str(source_path),
                     **({"item_path": item_path} if item_path else {}),
+                    # WHY: provenance: the cited row of an indicator does not name its file, and the file list knows it by the path of the run.
+                    **({"recorded_path": recorded_path} if holder_reference is not None and recorded_path != str(source_path) else {}),
                     "name": source_path.name,
                     **facts,
                 },
@@ -240,7 +243,32 @@ def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[
     }
 
 
-def _indicator_file(
+def _place_on_disk(path: str) -> Path:
+    try:
+        return Path(path).expanduser().resolve()
+    except RuntimeError:
+        # WHY: evidence: a file can be named "~$report.docx", which is no home of a user.
+        return Path(path).resolve()
+
+
+def indicator_source_row(reference: Mapping[str, object], item: Mapping[str, object]) -> dict[str, str]:
+    """The reference of the output row that one of the ``sources`` of the cited indicator names."""
+    # WHY: provenance: a moved run still names the folder of the original; its outputs lie beside the indicators output.
+    name = str(item.get("output_path") or "").replace("\\", "/").rsplit("/", 1)[-1]
+    folder = Path(str(reference.get("file"))).parent
+    output = next((path for path in (folder / "artifacts" / name, folder / name) if name and path.is_file()), None)
+    return {"file": str(output or ""), "pointer": "/".join(str(item.get("pointer") or "").split("/")[:3])}
+
+
+def is_readable_place(path: str) -> bool:
+    """Whether a file is at ``path``; not when this system refuses to look there."""
+    try:
+        return Path(path).is_file()
+    except (OSError, ValueError):
+        return False
+
+
+def indicator_file(
     reference: Mapping[str, object], cache: dict[str, object], locate: Callable[[str], str]
 ) -> tuple[str | None, Mapping[str, object]]:
     """``(path, reference of its row)`` of the first place of the cited indicator that is still there, else of its first place.
@@ -251,11 +279,7 @@ def _indicator_file(
     for item in sources if isinstance(sources, list) else ():
         if not isinstance(item, Mapping):
             continue
-        # WHY: provenance: a moved run still names the folder of the original; its outputs lie beside the indicators output.
-        name = str(item.get("output_path") or "").replace("\\", "/").rsplit("/", 1)[-1]
-        folder = Path(str(reference.get("file"))).parent
-        output = next((path for path in (folder / "artifacts" / name, folder / name) if name and path.is_file()), None)
-        source = {"file": str(output or ""), "pointer": "/".join(str(item.get("pointer") or "").split("/")[:3])}
+        source = indicator_source_row(reference, item)
         row = {} if item.get("source_path") or item.get("path") else cited_row(source, cache) or {}
         details = row.get("details")
         path = next((
@@ -265,7 +289,7 @@ def _indicator_file(
         if path is None:
             continue
         found = locate(path)
-        if not names_remote_or_device(found) and (Path(found).is_file() or Path(holding_file(found, source, cache, locate)).is_file()):
+        if not names_remote_or_device(found) and (is_readable_place(found) or is_readable_place(holding_file(found, source, cache, locate))):
             return path, source
         if first[0] is None:
             first = path, source
@@ -405,6 +429,11 @@ def holding_file(
     return locate(source) if isinstance(source, str) else ""
 
 
+def remember_row(reference: Mapping[str, str], row: Mapping[str, object] | None, cache: dict[str, object]) -> None:
+    """Let :func:`cited_row` answer ``row``, for a caller that reads many rows of one output in one pass."""
+    cache[f"{reference['file']}\0{reference['pointer']}"] = row
+
+
 def cited_row(reference: Mapping[str, object], cache: dict[str, object]) -> Mapping[str, object] | None:
     """The output row ``reference`` points at, or ``None`` when it cannot be read."""
     # WHY: function-local, because ``case`` imports the artifact collectors, which import this module.
@@ -413,6 +442,8 @@ def cited_row(reference: Mapping[str, object], cache: dict[str, object]) -> Mapp
     raw_file, pointer = reference.get("file"), reference.get("pointer")
     if not isinstance(raw_file, str) or not raw_file or not isinstance(pointer, str):
         return None
+    if (known := f"{raw_file}\0{pointer}") in cache:
+        return cache[known]  # type: ignore[return-value]
     payload = load_reference_document(raw_file, cache)
     if payload is None:
         return None
@@ -537,7 +568,7 @@ def recorded_file_times(reference: Mapping[str, object], source_path: Path, cach
         row_path = None
     # WHY: the output row of a moved run still names the place the evidence copy was written to.
     cited = isinstance(row_path, str) and (
-        row_path == reference.get("recorded_path") or Path(row_path).expanduser().resolve() == source_path
+        row_path == reference.get("recorded_path") or _place_on_disk(row_path) == source_path
     )
     if row is not None and cited:
         if "time_origin" not in row:

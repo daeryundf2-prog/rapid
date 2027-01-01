@@ -4,6 +4,13 @@
 
 ### Added
 
+- Rows ticked in a list are exported from one dialog as XLSX, CSV, HTML or JSON, on request with the original files in one ZIP. Each row
+  says where its file was, its size, times and what they are the times of, whether it was deleted, and its hashes: those recorded by the run
+  apart from those computed at the export, with a warning when they differ. The dialog replaces 추출. Copies are not written into a folder that overlaps the evidence, and those
+  that an interrupted export left are removed at the next start.
+- 전체 아티팩트 is exported as CSV and JSON too, and each row says the same about its original file as the export of ticked rows, with
+  the hashes the run recorded. The case report has an Excel list of the original files of its items beside it, named in the report with its
+  SHA-256, and the reviewer bundle holds that list as Excel and CSV.
 - A document opened in the viewer is drawn above its text: a Word, Hancom, RTF or OpenDocument file as a page with its headings, bold words,
   alignment and tables, a presentation slide by slide in the order of the show, and a workbook or CSV file sheet by sheet. Hidden sheets and
   slides can be opened and are marked. The pane says where it ends, what the document hides and what it does not draw. A document opened
@@ -60,6 +67,10 @@
   in 처리 문제 when their start was overwritten, and so is a known text file of up to 511 bytes that holds zeros only.
 - An NTFS image whose `$MFT` states a size larger than what is stored of it is read up to the last stored record, and 처리 문제 says so.
   The extraction went on over the stated size, or left files out as if the output drive were full.
+- The copy of a damaged `$MFT` never gets larger than what the image has of its volume, also when the boot sector or the partition table
+  states a huge size. A copy that does not fit on the output drive is not started, and 처리 문제 says so. It could fill the drive.
+- Files that a damaged run list, size or valid length of the `$MFT` hides are told: 처리 문제 says how many records its bitmap has in use that
+  are not in their place. Such a run named nothing.
 - A change of the evidence during a run is also told for more than 32 GB on a drive without change times, such as exFAT, and for more than
   200,000 files, by the names, sizes and modification times of the first 200,000. Such runs said nothing.
 - A search of an imported run names the results that lie outside its folder and were not read. It said nothing and found 0.
