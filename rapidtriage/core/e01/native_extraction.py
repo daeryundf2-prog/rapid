@@ -201,10 +201,10 @@ def native_recovered_manifest(
     else:
         missing, reading = native_coverage_notes(stats)
         notes.extend(missing)
+        reading.append(LOGFILE_UNREAD_NOTE)
     materialization = dict(result.get("materialization") or {})
     if materialization.get("mode") == "full" and not str(materialization["reason"]).startswith(COPY_REQUESTED):
         reading.append(f"이미지 안의 파일을 모두 결과 폴더로 꺼내 처리했습니다. 까닭: {materialization['reason']}.")
-        reading.append(LOGFILE_UNREAD_NOTE)
     deleted_files = dict(result.get("deleted_files") or {})
     existing_files, usn_journal = dict(result.get("existing_files") or {}), dict(result.get("usn_journal") or {})
     notes.extend([*deleted_file_notes(deleted_files), *existing_file_notes(existing_files, usn_journal)])

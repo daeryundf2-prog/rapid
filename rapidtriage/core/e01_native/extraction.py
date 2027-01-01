@@ -138,6 +138,7 @@ def _plan_on_demand_tree(
         include_deleted=include_deleted,
         on_progress=lambda files, read: _notify_progress(on_progress, {**stats, "files": files, "bytes": read}),
         mft_path=mft_path,
+        priority_paths=PRIORITY_RECOVERY_PATHS,
     )
     if not catalog["written"]:
         return {"mode": "full", "reason": f"이미지의 파일 목록을 만들지 못함: {catalog['reason']}"}

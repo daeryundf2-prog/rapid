@@ -32,13 +32,15 @@ fn open_catalog_ntfs(
 /// Threads that inflate the chunks of one large read of an on-demand tree's image.
 const DECODERS: usize = 4;
 
-/// The planning walk of every catalog call: relative paths, no caps and nothing written.
-fn catalog_options(include_deleted: bool) -> Options<'static> {
+/// The planning walk of every catalog call: relative paths, no caps and nothing written. The
+/// priority paths of an extraction are walked first here too: of two files whose names end up the
+/// same, the one that is reached first keeps the name.
+fn catalog_options(include_deleted: bool, priority_paths: Vec<String>) -> Options<'static> {
     Options {
         extract_dir: PathBuf::new(),
         limit: i128::MAX,
         include_deleted,
-        priority_paths: Vec::new(),
+        priority_paths,
         progress: Box::new(|_| Ok(())),
         progress_every: u64::MAX,
         threads: 1,
@@ -64,7 +66,7 @@ fn catalog_options(include_deleted: bool) -> Options<'static> {
 /// why the metadata was read where it lies ([`Ntfs::gather_metadata`]). `progress` is called with
 /// the files and bytes read so far; what it raises ends the pass.
 #[pyfunction]
-#[pyo3(signature = (segments, partition_offset, partition_size, out_path, threads=8, include_deleted=false, hash_limit=None, progress=None, mft_path=None))]
+#[pyo3(signature = (segments, partition_offset, partition_size, out_path, threads=8, include_deleted=false, hash_limit=None, progress=None, mft_path=None, priority_paths=Vec::new()))]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn catalog(
     py: Python<'_>,
@@ -77,13 +79,14 @@ pub(super) fn catalog(
     hash_limit: Option<u64>,
     progress: Option<Py<PyAny>>,
     mft_path: Option<PyPath>,
+    priority_paths: Vec<String>,
 ) -> PyResult<Py<PyDict>> {
     let segments = paths(segments);
     let (stats, plan, mft_bytes, unspooled) = py
         .allow_threads(move || {
             catch_panic(move || {
                 let ntfs = open_catalog_ntfs(&segments, partition_offset, partition_size, threads)?;
-                let mut options = catalog_options(include_deleted);
+                let mut options = catalog_options(include_deleted, priority_paths);
                 if let Some(progress) = progress {
                     options.progress_every = 256;
                     options.progress = Box::new(move |stats| {

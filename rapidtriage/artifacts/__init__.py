@@ -136,7 +136,6 @@ def collect_rows(provider: object, root_path: Path) -> Iterator[object]:
                 yield row
         except Exception as exc:
             failure = exc
-    name = str(getattr(provider, "name", ""))
     for source, reason_ko in notes:
         if os.path.normcase(str(source)) in named:
             continue

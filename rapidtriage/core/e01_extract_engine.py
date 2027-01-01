@@ -411,6 +411,7 @@ def run_e01_catalog(
     include_deleted: bool = False,
     on_progress: Callable[[int, int], None] | None = None,
     mft_path: Path | None = None,
+    priority_paths: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Write the Rust physical-order catalog pass (``rapid_extract_native.catalog``) of a volume to ``out_path``.
 
@@ -436,6 +437,7 @@ def run_e01_catalog(
             hash_limit=E01_CATALOG_HASH_LIMIT,
             progress=on_progress,
             mft_path=None if mft_path is None else str(mft_path),
+            priority_paths=list(priority_paths),
         )
     except BaseException as exc:  # WHY: the Rust catalog pass reports every failure, including a panic, as one exception over the JSONL write
         if not is_engine_failure(exc):
