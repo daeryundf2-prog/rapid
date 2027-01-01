@@ -32,7 +32,7 @@ def run(checkout, image, out, *, env=None, args=(), mode="fraud", watch=True):
     t=threading.Thread(target=look); t.start(); began=time.time()
     try:
         p=subprocess.run([sys.executable,"-m","rapidtriage","run",str(image),"--mode",mode,"--output-dir",str(out),*args],cwd=out.parent,
-            env={**os.environ,"RAPIDTRIAGE_NATIVE_MIN_FREE_GB":"1","RAPIDTRIAGE_NO_BROWSER":"1","PYTHONPATH":str(checkout),"PYTHONIOENCODING":"utf-8",**(env or {})},
+            env={**{k:x for k,x in os.environ.items() if not k.startswith("RAPIDTRIAGE_")},"RAPIDTRIAGE_NATIVE_MIN_FREE_GB":"1","RAPIDTRIAGE_NO_BROWSER":"1","PYTHONPATH":str(checkout),"PYTHONIOENCODING":"utf-8",**(env or {})},
             capture_output=True,text=True,encoding="utf-8",errors="replace")
     finally: done.set(); t.join()
     return {"code":p.returncode,"seconds":round(time.time()-began,1),"peak":free[0]-low[0],"kept":used(out) if out.exists() else 0,"out":p.stdout[-3000:],"err":p.stderr[-3000:]}

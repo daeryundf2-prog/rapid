@@ -693,7 +693,8 @@ class ResumedRunTests(unittest.TestCase):
         once = self._run(output)
         output.rename(self.base / "once")
         self._cut_off(output)
-        finished = {path.name: path.stat().st_mtime_ns for path in (output / "artifacts").glob("*.jsonl")}
+        # WHY: evidence: a collector is done once its .json is there; the rows of one that was cut off just before that are collected again.
+        finished = {path.name: path.stat().st_mtime_ns for path in (output / "artifacts").glob("*.jsonl") if path.with_suffix(".json").is_file()}
         self.assertGreaterEqual(len(finished), 3)
         self.assertTrue(list((output / "artifacts").glob("*windows-filesystem*.tmp")))
         plan = (output / "_e01" / "rapidtriage-lazy-tree.sqlite").stat().st_mtime_ns

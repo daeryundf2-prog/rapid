@@ -117,7 +117,7 @@ def cost():
 
 def start(image,out,*args,env=None,mode="fraud"):
     return subprocess.Popen([sys.executable,"-m","rapidtriage","run",str(image),"--mode",mode,"--output-dir",str(out),*args],cwd=WORK,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace",
-        env={**os.environ,"RAPIDTRIAGE_NATIVE_MIN_FREE_GB":"1","PYTHONPATH":str(HERE),"PYTHONIOENCODING":"utf-8",**(env or {})})
+        env={**{k:x for k,x in os.environ.items() if not k.startswith("RAPIDTRIAGE_")},"RAPIDTRIAGE_NATIVE_MIN_FREE_GB":"1","PYTHONPATH":str(HERE),"PYTHONIOENCODING":"utf-8",**(env or {})})
 def state(out):
     """What a run says of itself: the status of its tasks and its notes on what is missing."""
     try: s=json.loads((out/"rapidtriage-run-summary.json").read_text(encoding="utf-8"))
