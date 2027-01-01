@@ -30,7 +30,7 @@ DERIVED_VALUES = frozenset({
     "ios_keychain_report_grade_validation_plan_hash", "jumplist_destlist_depth_manifest_hash",
     "korean_ocr_translation_report_grade_validation_plan_hash", "lnk_metadata_depth_manifest_hash",
     "lnk_target_context_citation_profile_hash", "locator_sha256", "m365_export_parser_manifest_sha256",
-    "mailbox_parser_manifest_sha256", "manifest_hash", "mapper_manifest_sha256", "messenger_export_framework_manifest_hash",
+    "mailbox_parser_manifest_sha256", "manifest_hash", "manifest_sha256", "mapper_manifest_sha256", "messenger_export_framework_manifest_hash",
     "mft_parser_depth_manifest_hash", "mobile_actor_citation_manifest_hash", "mobile_actor_report_grade_validation_plan_hash",
     "mobile_correlation_citation_manifest_hash", "mobile_schema_report_grade_validation_plan_hash",
     "mobile_schema_version_manifest_hash", "mobile_timeline_report_grade_validation_plan_hash",

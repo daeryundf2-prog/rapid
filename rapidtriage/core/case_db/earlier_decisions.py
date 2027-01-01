@@ -23,7 +23,6 @@ from .row_links import (
     ROW_TABLES,
     RowLinks,
     follow_rows,
-    has_table,
     link_marked_rows,
 )
 from .run_attribution import (
@@ -32,6 +31,7 @@ from .run_attribution import (
     names_run_files,
     recorded_run_outputs,
 )
+from .schema import has_table
 
 ANSWER_TABLE = "earlier_decision_answer"
 CONFIRMED, SET_ASIDE = "confirmed", "set-aside"

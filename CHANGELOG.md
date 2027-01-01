@@ -40,6 +40,9 @@
 
 ### Fixed
 
+- A run that is resumed after a reader was corrected keeps the marks, notes and bookmarks on every record whose values did not change. One
+  corrected record, such as a photo with a damaged time, could take them from all others of its type. A mark no longer moves to a record
+  of which a value changed in every row or is gone; it is listed for the examiner.
 - 열 보기 works on 사진 again; the button did nothing there.
 - The picture beside a deleted one shows what is not certain about its own content, and about the folder both came from. Moving on dropped
   every such note.
