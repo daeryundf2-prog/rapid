@@ -289,7 +289,7 @@ class _CaseReport:
             appendices.append(("처리 설정", fact_table(settings_facts(self.summary))))
         if self.template == EXPERT_TEMPLATE:
             appendices.append(("법적 요건별 확인 사항", self._legal_table()))
-        appendices.append(("파일 위치", [*location_section(self.summary, self.audit, self.attachments, self.attachments_note), *(self._outputs() if technical else [])]))
+        appendices.append(("파일 위치", [*location_section(self.summary, self.audit, self.attachments, self.attachments_note, self.intake), *(self._outputs() if technical else [])]))
         return appendices
 
     def _outputs(self) -> list[str]:

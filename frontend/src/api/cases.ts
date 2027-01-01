@@ -69,6 +69,7 @@ export interface CaseInfo {
 }
 
 export interface CaseDetail extends CaseInfo {
+  received?: boolean;
   evidence_count: number;
   run_count: number;
   note_count: number;

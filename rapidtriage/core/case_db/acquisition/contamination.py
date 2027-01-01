@@ -7,6 +7,7 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ...run_summary_file import received_case_sha256
 from ...validation_state import move_unrecorded_slots
 from ..constants import (
     CONTAMINATION_WARNING_REPORT_GRADE_BLOCKERS,
@@ -334,7 +335,7 @@ def build_contamination_report_grade_validation_plan(
     return {**plan_core, "validation_plan_hash": stable_payload_sha256(plan_core)}
 
 
-def _source_warnings(row: sqlite3.Row, metadata: Mapping[str, object]) -> list[dict[str, object]]:
+def _source_warnings(row: sqlite3.Row, metadata: Mapping[str, object], *, received: bool) -> list[dict[str, object]]:
     """Contamination signs of one evidence source: its acquisition metadata, permissions and layout."""
     citation_id = str(row["citation_id"])
     original = Path(str(row["original_path"] or "")).expanduser()
@@ -356,6 +357,10 @@ def _source_warnings(row: sqlite3.Row, metadata: Mapping[str, object]) -> list[d
             original,
             metadata_citation_id=str(metadata.get("citation_id") or ""),
         )
+    if received:
+        # WHY: evidence: a database from another PC names places of that PC; what lies at such a place here says nothing of the evidence.
+        warn("source-path-stat-failed", original)
+        return warnings
     try:
         if str(row["original_path"] or ""):
             # WHY: exists() is False for an unplugged or deleted source, so without this stat the evidence would pass every check below unseen.
@@ -397,6 +402,8 @@ def build_evidence_contamination_warnings(
         (case_id,),
     ).fetchall()
     metadata_records = [acquisition_metadata_to_dict(row) for row in metadata_rows]
+    file = next((str(row[2]) for row in connection.execute("PRAGMA database_list") if row[1] == "main"), "")
+    received = bool(file and received_case_sha256(Path(file).parent))
     metadata_by_source = {
         str(record.get("evidence_source_citation_id") or ""): record
         for record in metadata_records
@@ -413,7 +420,7 @@ def build_evidence_contamination_warnings(
     warnings = [
         warning
         for row in rows
-        for warning in _source_warnings(row, metadata_by_source.get(str(row["citation_id"]), {}))
+        for warning in _source_warnings(row, metadata_by_source.get(str(row["citation_id"]), {}), received=received)
     ]
     if trusted_diff is None:
         trusted_diff = missing_contamination_warning_trusted_diff()

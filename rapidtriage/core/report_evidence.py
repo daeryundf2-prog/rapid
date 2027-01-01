@@ -13,7 +13,7 @@ from .report_markdown import LINE_BREAK, markdown_code, markdown_text
 from .report_run_record import HASH_STATUS_TEXT, UNKNOWN, mapping, rows
 from .report_text import SOURCE_KIND_LABELS
 from .report_times import time_cell
-from .run_summary_file import recorded_path_here
+from .run_summary_file import path_there, recorded_path_here
 from .windows_versions import windows_os_name
 
 PC_KINDS = {REGISTRY_KIND: "레지스트리", ACCOUNT_KIND: "계정"}
@@ -86,15 +86,20 @@ def image_output(run_summary: Mapping[str, object]) -> Mapping[str, object]:
     return {}
 
 
+def integrity_rows(run_summary: Mapping[str, object]) -> list[Mapping[str, object]]:
+    """What the run recorded of each image file, under the path it has in the run audit too."""
+    integrity = mapping(run_summary.get("source")).get("source_integrity")
+    recorded = rows(integrity if isinstance(integrity, list) else [integrity])
+    return [{**item, "path": path_there(run_summary, item.get("path"))} for item in recorded]
+
+
 def source_parts(run_summary: Mapping[str, object], run_audit: Mapping[str, object] | None) -> list[tuple[str, int | None, str]]:
     """``(path, size, SHA-256)`` of every file of the image, from the run summary and the run audit."""
-    source = mapping(run_summary.get("source"))
-    integrity = source.get("source_integrity")
     found: dict[str, tuple[str, int | None, str]] = {}
     provenance = mapping(run_audit.get("provenance")) if run_audit else {}
     inputs = [item for item in rows(provenance.get("input_files")) if item.get("label") == "image-source"]
     recorded_image = mapping(mapping(provenance.get("options")).get("source_image"))
-    for item in (*rows(integrity if isinstance(integrity, list) else [integrity]), *inputs, *([recorded_image] if recorded_image else [])):
+    for item in (*integrity_rows(run_summary), *inputs, *([recorded_image] if recorded_image else [])):
         path = str(item.get("path") or "")
         _path, size, digest = found.get(path.casefold(), (path, None, ""))
         stated = item.get("size")
@@ -195,8 +200,7 @@ def _hash_facts(
 ) -> list[tuple[str, str]]:
     if kind in ("folder", "directory") and not parts:
         return [("SHA-256", _NO_IMAGE_HASH), *_inventory_facts(run_audit)]
-    integrity = mapping(run_summary.get("source")).get("source_integrity")
-    recorded = rows(integrity if isinstance(integrity, list) else [integrity])
+    recorded = integrity_rows(run_summary)
     audited = rows(mapping(run_audit.get("provenance")).get("input_files")) if run_audit else []
     put_off = {str(item.get("path") or "").casefold(): item["hash_status"] for item in (*recorded, *audited) if item.get("hash_status")}
     facts = []

@@ -78,7 +78,13 @@ describe("landing card (visual-polish S10)", () => {
       .getAllByRole("button")
       .map((button) => button.textContent?.trim())
       .filter(Boolean);
-    expect(names.slice(0, 4)).toEqual(["케이스 만들기", "케이스 열기", "케이스 없이 바로 처리", "샘플"]);
+    expect(names.slice(0, 5)).toEqual([
+      "케이스 만들기",
+      "케이스 열기",
+      "케이스 없이 바로 처리",
+      "사건 파일 가져오기",
+      "샘플",
+    ]);
     unregister();
   });
 

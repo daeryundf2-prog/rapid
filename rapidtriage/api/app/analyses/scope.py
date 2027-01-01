@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from ....core.jobs import RunJob, RunJobStore
 from ....core.local_paths import ANALYSIS_OUTPUT_ROOTS_ENV
 from ....core.moved_run import evidence_locator
+from ....core.run_summary_file import confined_place
 from ..helpers import allowed_source_roots, get_job, served_run_output_dir
 from .path_policy import (
     _root_forms,
@@ -47,13 +48,16 @@ class RunScope:
 
     def source_path(self) -> Path | None:
         value = self.source.get("source_path") or self.summary.get("root")
-        return Path(self.locate(str(value))).expanduser().resolve() if value else None
+        return self._place(str(value)) if value else None
 
     def scan_root(self) -> Path:
         for value in (self.summary.get("scan_scope_root"), self.source.get("analysis_root"), self.summary.get("root")):
             if isinstance(value, str) and value:
-                return Path(self.locate(value)).expanduser().resolve()
+                return self._place(value)
         raise AnalysisFailure("처리 작업 요약에 스캔 루트가 없습니다")
+
+    def _place(self, recorded: str) -> Path:
+        return confined_place(self.summary, Path(self.locate(recorded)).expanduser().resolve())
 
     def input_roots(self) -> list[Path]:
         run_inputs = [self.summary.get(key) for key in ("root", "scan_scope_root")]
@@ -62,7 +66,8 @@ class RunScope:
         run_inputs = [self.locate(value) if isinstance(value, str) else None for value in run_inputs]
         run_outputs = [self.locate(value) if isinstance(value, str) else None for value in run_outputs]
         inputs, outputs = confine_run_roots(_root_forms(run_inputs), _root_forms(run_outputs))
-        roots = _root_forms([*inputs, *outputs, *allowed_source_roots(self.summary, job=self.job)])
+        named = [root for root in (*inputs, *outputs) if confined_place(self.summary, root.resolve()) == root.resolve()]
+        roots = _root_forms([*named, *allowed_source_roots(self.summary, job=self.job)])
         roots.extend(root for root in extra_analysis_roots() if root not in roots)
         return roots
 

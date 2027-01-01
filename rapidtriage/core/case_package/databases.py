@@ -1,0 +1,68 @@
+"""Which SQLite databases of a received case are opened: only those whose program parts this version knows."""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from contextlib import closing
+from functools import lru_cache
+from pathlib import Path
+
+from ..case_db.schema import apply_schema
+from ..sqlite_files import open_read_only
+
+SQLITE_HEADER = b"SQLite format 3\0"
+# WHY: evidence: such a trigger only refuses a change; those of older versions differ from today's in their text.
+_REFUSES_A_CHANGE = re.compile(
+    r"CREATE TRIGGER (?:IF NOT EXISTS )?\"?\w+\"? BEFORE (?:UPDATE|DELETE|INSERT)(?: OF [\w, ]+)? ON \"?\w+\"?(?: FOR EACH ROW)? "
+    r"BEGIN SELECT RAISE ?\( ?(?:ABORT|FAIL|ROLLBACK), ?'[^']*' ?\); END",
+    re.IGNORECASE,
+)
+_VIRTUAL = re.compile(r"CREATE VIRTUAL TABLE (?:IF NOT EXISTS )?\S+ USING (\w+)", re.IGNORECASE)
+
+
+def _plain(sql: object) -> str:
+    text = re.sub(r"\s+", " ", re.sub(r"--[^\n]*", " ", str(sql or ""))).strip().rstrip(";").strip()
+    return re.sub(r"(?i)^(CREATE (?:VIRTUAL )?\w+) IF NOT EXISTS ", r"\1 ", text)
+
+
+@lru_cache(maxsize=1)
+def _known_programs() -> frozenset[str]:
+    """The triggers and views that this version makes itself."""
+    known = set()
+    for compressed in (False, True):
+        with closing(sqlite3.connect(":memory:")) as connection:
+            connection.row_factory = sqlite3.Row
+            apply_schema(connection, compressed_artifacts=compressed)
+            known |= {_plain(row[0]) for row in connection.execute("SELECT sql FROM sqlite_master WHERE type IN ('trigger', 'view')")}
+    return frozenset(known)
+
+
+def is_database(path: Path) -> bool:
+    with path.open("rb") as stream:
+        return stream.read(16) == SQLITE_HEADER
+
+
+def database_problem(path: Path) -> str:
+    """Why the database is not opened, or an empty text.
+
+    WHY: evidence: a trigger or view of a database runs when the program reads or writes its tables, so one made by someone else could
+    change verdicts or show rows that no run found."""
+    try:
+        with closing(open_read_only(path)) as connection:
+            connection.execute("PRAGMA trusted_schema = OFF")
+            objects = connection.execute("SELECT type, name, sql FROM sqlite_master").fetchall()
+    except sqlite3.Error:
+        return "데이터베이스를 읽을 수 없음"
+    for kind, _name, sql in objects:
+        text = _plain(sql)
+        if kind in ("trigger", "view"):
+            if text not in _known_programs() and not (kind == "trigger" and _REFUSES_A_CHANGE.fullmatch(text)):
+                return "이 프로그램이 만들지 않은 트리거나 뷰가 있음"
+        elif text.upper().startswith("CREATE VIRTUAL TABLE"):
+            module = _VIRTUAL.match(text)
+            if module is None or module[1].lower() != "fts5":
+                return "이 프로그램이 쓰지 않는 가상 테이블이 있음"
+        elif re.search(r"\bGENERATED ALWAYS\b|\bAS \(", re.sub(r"'(?:[^']|'')*'", "", text), re.IGNORECASE) and kind == "table":
+            return "이 프로그램이 쓰지 않는 계산 칸이 있음"
+    return ""

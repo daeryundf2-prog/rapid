@@ -4,6 +4,10 @@
 
 ### Added
 
+- A case goes to another PC as one file. 사건 내보내기 writes the case, its evidence list, notes, results and verdicts into
+  `<name>.rapidcase`, on request with the original images, and shows the SHA-256 of the file. 사건 파일 가져오기 on the first screen takes
+  it in as a case of its own once every file has the SHA-256 that the case file records; otherwise nothing is added. The case file has no
+  password and says so. Evidence folders stay behind, and the place of the evidence is named again on the other PC.
 - A document opened in the viewer is drawn above its text: a Word, Hancom, RTF or OpenDocument file as a page with its headings, bold words,
   alignment and tables, a presentation slide by slide in the order of the show, and a workbook or CSV file sheet by sheet. Hidden sheets and
   slides can be opened and are marked. The pane says where it ends, what the document hides and what it does not draw. A document opened
