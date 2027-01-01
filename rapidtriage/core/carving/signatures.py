@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
@@ -150,7 +151,7 @@ def _validate_rar(probe: bytes) -> str | None:
 class CarvingSignature:
     kind: str
     extension: str
-    start: bytes
+    start: bytes | re.Pattern[bytes]
     end: bytes | None
     include_end: bool = True
     validator: Callable[[bytes], str | None] | None = None
@@ -172,6 +173,11 @@ class CarvingSignature:
     group: str | None = None
     claims_range: bool = True
     fallback: bool = False
+    # WHY: bytes in lower case, one of which begins every match of a pattern ``start``: they are searched, the pattern only confirms.
+    literals: tuple[bytes, ...] = ()
+    rejected_span: Callable[[bytes], int] | None = None
+    """Bytes of the probe that a candidate dropped without a row covers for its group (see ``formats.rejected_eml_span``)."""
+    minimum_walk_bytes: int = 0
 
 
 GIB = formats.GIB
@@ -180,7 +186,7 @@ ZIP_CONTAINER_PROBE_BYTES = 256 * 1024
 
 SIGNATURES: tuple[CarvingSignature, ...] = (
     CarvingSignature("jpeg", ".jpg", b"\xff\xd8\xff", None, validator=_validate_jpeg, walker=formats.walk_jpeg),
-    CarvingSignature("png", ".png", b"\x89PNG\r\n\x1a\n", b"IEND\xaeB`\x82", validator=_validate_png),
+    CarvingSignature("png", ".png", b"\x89PNG\r\n\x1a\n", None, validator=_validate_png, walker=formats.walk_png),
     CarvingSignature("pdf", ".pdf", b"%PDF-", None, validator=_validate_pdf, walker=formats.walk_pdf),
     CarvingSignature(
         "zip", ".zip", b"PK\x03\x04", None, validator=_validate_zip, group="zip", claims_range=False, fallback=True
@@ -198,8 +204,8 @@ SIGNATURES: tuple[CarvingSignature, ...] = (
     CarvingSignature("rar", ".rar", b"Rar!\x1a\x07", None, validator=_validate_rar),
     # R3: audio/video, Office/HWP, e-mail, executables, event logs (validators: carving_formats).
     CarvingSignature(
-        "wav", ".wav", b"RIFF", None, validator=formats.validate_wav, walker=formats.walk_wav,
-        probe_bytes=1024, max_bytes=4 * GIB + 8,
+        "wav", ".wav", b"RIFF", None, validator=formats.wav_header, walker=formats.walk_wav,
+        probe_bytes=12, minimum_walk_bytes=1024, max_bytes=4 * GIB + 8,
     ),
     CarvingSignature(
         "mp3", ".mp3", b"ID3", None, validator=formats.validate_mp3_id3, walker=formats.walk_mp3_id3,
@@ -232,12 +238,10 @@ SIGNATURES: tuple[CarvingSignature, ...] = (
         "hwp", ".hwp", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", None, validator=formats.validate_cfb,
         walker=formats.walk_hwp, max_bytes=2 * GIB,
     ),
-    *(
-        CarvingSignature(
-            "eml", ".eml", start, None, validator=formats.validate_eml, walker=formats.walk_eml,
-            probe_bytes=formats.EML_HEADER_MAX, max_bytes=64 * MIB, group="eml",
-        )
-        for start in (b"Return-Path: ", b"Received: from ", b"Delivered-To: ")
+    CarvingSignature(
+        "eml", ".eml", formats.EML_START, None, validator=formats.validate_eml_start, walker=formats.walk_eml,
+        probe_bytes=formats.EML_HEADER_MAX, max_bytes=64 * MIB, group="eml", literals=formats.EML_START_LITERALS,
+        rejected_span=formats.rejected_eml_span,
     ),
     CarvingSignature(
         "pe", ".exe", b"MZ", None, validator=formats.validate_pe, walker=formats.walk_pe,
@@ -249,7 +253,7 @@ SIGNATURES: tuple[CarvingSignature, ...] = (
     ),
 )
 
-# Several patterns may share a kind (mp3: ID3 + four frame syncs; eml: three header starts).
+# WHY: format: several patterns may share a kind (mp3: ID3 + four frame syncs).
 SIGNATURE_KINDS: tuple[str, ...] = tuple(dict.fromkeys(signature.kind for signature in SIGNATURES))
 
 # Where a carved candidate of each signature kind belongs in the evidence tree (plan

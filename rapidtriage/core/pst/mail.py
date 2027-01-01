@@ -10,6 +10,7 @@ from email import policy
 from email.message import EmailMessage
 from email.parser import HeaderParser
 from email.utils import format_datetime
+from functools import cached_property
 
 from ..filetime import filetime_to_datetime
 from ..mail_decoding import MAIL_HEADER_FACTORY, MAIL_POLICY, parse_mail_date
@@ -30,7 +31,7 @@ def header_text(headers: EmailMessage, name: str) -> str:
 
 
 def _address(name: str, address: str) -> str:
-    return f"{name} <{address}>" if name and address and name != address else address or name
+    return props.display_address(name, address)
 
 
 @dataclass(frozen=True)
@@ -54,9 +55,11 @@ class MailHeaders:
     in_reply_to: str
     references: str
 
-    @property
+    @cached_property
     def date(self) -> dt.datetime | None:
-        return self.submitted or self.delivered or parse_mail_date(header_text(self.parsed, "Date"))
+        written = parse_mail_date(header_text(self.parsed, "Date"))
+        # WHY: a Date header without an offset is a wall clock; the stored submit time is an instant.
+        return written if written is not None and written.tzinfo is not None else self.submitted or self.delivered or written
 
 
 def mail_headers(item: StoredItem) -> MailHeaders:

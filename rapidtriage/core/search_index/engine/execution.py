@@ -421,17 +421,18 @@ def _page_payload(
         group_ids = [rid for rid, _rep, _key in page_rows]
         marks = ", ".join("?" for _ in group_ids)
         if materialized:
-            sql = f"SELECT group_id, ts_kind FROM temp.m WHERE group_id IN ({marks}) AND ts_kind != '' ORDER BY ts"
+            sql = f"SELECT group_id, ts_kind, ts_labels FROM temp.m WHERE group_id IN ({marks}) AND ts_kind != '' ORDER BY ts"
             params: list[object] = list(group_ids)
         else:
             # The page's groups only: the row-mode predicate never materialises a subquery.
             where, where_params = (prepared.row_where, prepared.row_params) if prepared.row_where is not None else (prepared.where, prepared.params)
-            sql = f"SELECT d.group_id, d.ts_kind FROM search_doc d WHERE d.group_id IN ({marks}) AND d.ts_kind != '' AND ({where}) ORDER BY d.ts"
+            sql = f"SELECT d.group_id, d.ts_kind, d.ts_labels FROM search_doc d WHERE d.group_id IN ({marks}) AND d.ts_kind != '' AND ({where}) ORDER BY d.ts"
             params = [*group_ids, *where_params]
-        for group_id, ts_kind in connection.execute(sql, params):
+        for group_id, ts_kind, labels in connection.execute(sql, params):
             bucket = kinds.setdefault(int(group_id), [])
-            if ts_kind not in bucket:
-                bucket.append(str(ts_kind))
+            for label in (ts_kind, *labels.split(",")):
+                if label and label not in bucket:
+                    bucket.append(label)
     positive = [job for job in ctx.regex_jobs if job.positive]
     rows_payload: list[dict[str, object]] = []
     for rid, rep, _key in page_rows:

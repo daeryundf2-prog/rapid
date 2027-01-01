@@ -350,6 +350,8 @@ def upsert_bookmark(
         source_path=source_path,
         source_pointer=source_pointer,
         snapshot=snapshot,
+        row_sha256=row_sha256,
+        locate_output=locate_output,
     )
     _free_bookmark_id(bookmarks, waiting, (bookmark_id or "").strip() or stable_key)
     existing, bookmark_id, reassigned = _bookmark_target(
@@ -573,10 +575,12 @@ def find_existing_bookmark(
     source_path: Path,
     source_pointer: str,
     snapshot: Mapping[str, object],
+    row_sha256: str,
+    locate_output: Callable[[str], str],
 ) -> dict[str, object] | None:
     """The bookmark of this row: same stable key (row content
-    included), or a bookmark saved before row digests existed that points at the
-    same output row and recorded the same snapshot. A different row at the same
+    included), or one that points at the same output row, wherever its folder was then, with
+    the same row content. One saved before row digests existed must have recorded the same snapshot. A different row at the same
     pointer or instant never matches."""
     normalized_source_path = str(source_path)
     for item in bookmarks:
@@ -588,11 +592,14 @@ def find_existing_bookmark(
         if reference.get("stable_key") == stable_key:
             return item
         if (
-            not reference.get("row_sha256")
-            and reference.get("file") == normalized_source_path
-            and reference.get("pointer") == source_pointer
-            # WHY: format: snapshots saved before record_state and time_zone existed lack those keys.
-            and _without_record_state(item.get("snapshot")) == _without_record_state(snapshot)
+            reference.get("pointer") == source_pointer
+            and locate_output(str(reference.get("file") or "")) == normalized_source_path
+            and (
+                saved_digest == row_sha256
+                if (saved_digest := reference.get("row_sha256"))
+                # WHY: format: snapshots saved before record_state and time_zone existed lack those keys.
+                else _without_record_state(item.get("snapshot")) == _without_record_state(snapshot)
+            )
         ):
             return item
     return None

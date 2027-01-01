@@ -463,8 +463,9 @@ def register_file_routes(router: APIRouter, store: RunJobStore) -> None:
 
         특이사항: rows carry ``flags`` (kind ``files:<scope>``) and the page
         reports ``flags_join`` like ``GET /artifacts``; ``flag``/``flag_grade``
-        filter and ``sort=flags`` (the only sort here; others are a 422)
-        orders A, B, C, unflagged (``limit > 0``; composes with ``category``).
+        filter and ``sort=flags`` orders A, B, C, unflagged.
+        Legacy ``sort=name`` retains record order and reports this in
+        ``pagination.sort_warning``. Other unsupported sorts return 422.
 
         ``scope`` picks the files-output list: ``candidates`` (default; files
         of the selected categories) or ``inventory`` (every other scanned file,
@@ -500,9 +501,10 @@ def register_file_routes(router: APIRouter, store: RunJobStore) -> None:
         list_view = parse_view(view)
         categories = frozenset(item.strip() for item in category if item.strip())
         sort_flags = is_flags_sort(sort)
-        if sort and sort.strip() and not sort_flags:
-            # Only sort=flags exists here; other values are ignored (as before this parameter existed).
-            LOGGER.info("GET /files ignores unsupported sort=%r", sort[:64])
+        # WHY: Older clients request the original evidence order with "name".
+        legacy_order = (sort or "").strip() == "name"
+        if sort and sort.strip() and not (sort_flags or legacy_order):
+            raise HTTPException(status_code=422, detail="파일 목록 정렬은 sort=flags만 지원합니다")
         flag_query = parse_flag_query(flag, flag_grade, sort_flags=sort_flags)
         reject_geo(geo)
         conditions = row_conditions_or_422(
@@ -530,5 +532,7 @@ def register_file_routes(router: APIRouter, store: RunJobStore) -> None:
             cursor=cursor,
         )
         page = _deleted_page(store, run_id, query) if scope == DELETED_SCOPE else files_page(store, run_id, query)
+        if legacy_order:
+            page["pagination"]["sort_warning"] = "이름순 정렬을 지원하지 않아 파일 목록의 원래 순서로 표시합니다"
         page["applied_filters"] = applied_filters
         return project_page(page, scope) if list_view else page

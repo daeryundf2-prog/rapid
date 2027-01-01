@@ -210,12 +210,14 @@ def _render(template, args):
             width = str(int.from_bytes(args[arg][1], 'little', signed=True))
             arg += 1
         if arg < len(args) and args[arg][0] == 'count':
-            precision = f'.{max(args[arg][1], 0)}' if precision else ''
+            # WHY: format rule: C printf takes a negative precision as if none were given.
+            precision = f'.{args[arg][1]}' if precision and args[arg][1] >= 0 else ''
             arg += 1
         elif precision == '.*':
             if arg >= len(args) or args[arg][0] != 'int':
                 raise NotImplementedError('format-conversion')
-            precision = f".{max(int.from_bytes(args[arg][1], 'little', signed=True), 0)}"
+            number = int.from_bytes(args[arg][1], 'little', signed=True)
+            precision = f'.{number}' if number >= 0 else ''
             arg += 1
         if any(len(part or '') > 5 for part in (width, precision)):
             raise NotImplementedError('message-length')

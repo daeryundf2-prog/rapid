@@ -54,7 +54,7 @@ from ...core.vss_store import (
 from .system_extras import analysis_ntfs_folders, make_record, sha256_of
 
 PARSER = "windows-vss"
-PARSER_VERSION = "vss-discovery-v1"
+PARSER_VERSION = "vss-discovery-v2"
 CATALOG_TYPE = "vss-store-catalog"
 SHADOW_COPY_TYPE = "vss-shadow-copy"
 SOURCE_FORMAT = "vss-metadata"
@@ -157,7 +157,7 @@ def _is_boot_file(path: Path) -> bool:
 def _volume_key(header: dict[str, object]) -> str:
     """Identity of the volume a VSS volume header describes (empty when it was not decoded)."""
     identifier = str(header.get("vss_volume_identifier") or "")
-    return f"volume:{identifier}" if identifier else ""
+    return f"volume:{identifier}:{header.get('vss_catalog_offset')}" if identifier else ""
 
 
 def _header_only_rows(boot_files: list[Path], seen: set[str], provider: str) -> Iterable[ArtifactRecord]:
@@ -251,6 +251,8 @@ def _rows_for_directory(
     for index, entry in enumerate(result.shadow_copies, start=1):
         store_content = volume_copy.store_paths.get(entry.store_identifier) if volume_copy else None
         copy_row = _shadow_copy_row(group, provider, entry, index, len(result.shadow_copies), content_path, store_content)
+        if copy_row.details["store_information_status"] == "truncated-store-information":
+            notes.append(f"볼륨 쉐도 복사본(VSS) 스토어 {entry.store_identifier}: 선언된 정보 길이와 블록 범위에서 모든 필드를 읽지 못했습니다.")
         if copy_row.details["store_information_status"] == CONTENT_ZERO_STATUS:
             notes.append(f"볼륨 쉐도 복사본(VSS) 스토어 {entry.store_identifier}: {CONTENT_ZERO_NOTE}")
         yield replace(copy_row, details={**copy_row.details, **content})

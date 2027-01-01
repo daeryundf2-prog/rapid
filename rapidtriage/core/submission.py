@@ -255,10 +255,11 @@ def _place_on_disk(path: str) -> Path:
 
 def indicator_source_row(reference: Mapping[str, object], item: Mapping[str, object]) -> dict[str, str]:
     """The reference of the output row that one of the ``sources`` of the cited indicator names."""
-    # WHY: provenance: a moved run still names the folder of the original; its outputs lie beside the indicators output.
+    # WHY: provenance: a moved run still names the folder of the original; its outputs lie beside the indicators output. On Windows
+    # a name with a colon leads to another drive or to a hidden stream of a file.
     name = str(item.get("output_path") or "").replace("\\", "/").rsplit("/", 1)[-1]
     folder = Path(str(reference.get("file"))).parent
-    output = next((path for path in (folder / "artifacts" / name, folder / name) if name and path.is_file()), None)
+    output = next((path for path in (folder / "artifacts" / name, folder / name) if name and ":" not in name and path.is_file()), None)
     return {"file": str(output or ""), "pointer": "/".join(str(item.get("pointer") or "").split("/")[:3])}
 
 

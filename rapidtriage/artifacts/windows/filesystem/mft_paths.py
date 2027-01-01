@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from ....core.ntfs_volume import previous_mft_sequence
 from ..._shared import mapping_field
 from .values import count_values, mapping_items
 
@@ -12,7 +13,7 @@ def same_mft_generation(referenced: int, sequence: int, in_use: object) -> bool:
     """Whether a file reference with sequence number ``referenced`` names the file whose record has ``sequence``."""
     # WHY: Record format: the sequence number is incremented when a record is freed, so a free record is one ahead of
     # the references to the file it last held.
-    return sequence == referenced or (in_use is False and sequence == referenced + 1)
+    return sequence == referenced or (in_use is False and referenced == previous_mft_sequence(sequence))
 
 
 def build_mft_bounded_path_cache(records: Sequence[Mapping[str, object]]) -> dict[int, dict[str, object]]:
@@ -34,7 +35,7 @@ def build_mft_bounded_path_cache(records: Sequence[Mapping[str, object]]) -> dic
         if record_number < 0:
             continue
         sequence = int(record.get("sequence_number") or 0)
-        generation = sequence - 1 if record.get("in_use") is False else sequence
+        generation = previous_mft_sequence(sequence) if record.get("in_use") is False else sequence
         moved = extension_names.get(generation << 48 | record_number) or []
         file_name_entry = mft_preferred_file_name_entry({"file_name_entries": [*mapping_items(record, "file_name_entries"), *moved]})
         parent_reference = mapping_field(file_name_entry, "parent_reference")

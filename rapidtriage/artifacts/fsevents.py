@@ -10,8 +10,9 @@ from collections import Counter
 from ._shared import unpacked_prefix
 
 PAGE_HEADER = struct.Struct("<4s4xI")
-# WHY: record format after the path: event identifier and flags; version 2 (macOS 10.13) adds the node identifier.
-RECORD_TAILS = {b"1SLD": struct.Struct("<QI"), b"2SLD": struct.Struct("<QIQ")}
+# WHY: record format after the path: event identifier and flags; version 2 (macOS 10.13) adds the node identifier and
+# version 3 (macOS 14) a 4-byte value whose meaning is not published (mac_apt plugins/fsevents.py reads "<QIqi").
+RECORD_TAILS = {b"1SLD": struct.Struct("<QI"), b"2SLD": struct.Struct("<QIQ"), b"3SLD": struct.Struct("<QIQi")}
 MAX_RECORD_SAMPLES = 200
 FLAG_NAMES = {
     0x00000001: "Created",
@@ -52,14 +53,16 @@ def decode_fsevents(data: bytes, *, limit: int) -> tuple[dict[str, object], list
     """Summary fields of a gzip-compressed log and its first paths; None when ``data`` is not one.
 
     A record says that a path changed in a way (its flags) after the record with the next lower event identifier;
-    it holds no time."""
+    it holds no time. A log that does not unpack to pages has no records and no paths: text in compressed bytes is
+    chance, not evidence."""
     if data[:2] != b"\x1f\x8b":
         return None
     blob, error = unpacked_prefix(gzip.GzipFile(fileobj=io.BytesIO(data)), limit + 1)
     status = "damaged-compression" if error else "size-limit" if len(blob) > limit else "parsed"
     blob = blob[:limit]
     if blob[:4] not in RECORD_TAILS and blob[1:4] != b"SLD":
-        return None
+        status = "damaged-compression" if error else "unrecognized-content"
+        blob = b""
     counts: Counter[str] = Counter()
     samples: list[dict[str, object]] = []
     paths: dict[str, None] = {}
@@ -76,6 +79,9 @@ def decode_fsevents(data: bytes, *, limit: int) -> tuple[dict[str, object], list
             status = "unsupported-page" if tail is None and signature[1:] == b"SLD" else "damaged-page"
             break
         versions.add(signature[:1].decode("ascii"))
+        if page + size > len(blob) and status == "parsed":
+            # WHY: a short page can end exactly between records, so its missing bytes are noted here and not only at a cut record.
+            status = "truncated-page"
         position, page_end = page + PAGE_HEADER.size, min(page + size, len(blob))
         while position < page_end:
             end = blob.find(b"\0", position, page_end)
@@ -98,6 +104,7 @@ def decode_fsevents(data: bytes, *, limit: int) -> tuple[dict[str, object], list
                         "flags": f"0x{flags:08x}",
                         "flag_names": names,
                         "node_id": node[0] if node else None,
+                        **({"v3_unknown_value": node[1]} if len(node) > 1 else {}),
                         "unpacked_offset": position,
                     }
                 )

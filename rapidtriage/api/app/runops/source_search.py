@@ -269,7 +269,9 @@ def build_archived_source_search(
     searchable = preview.get("preview_type") == "text"
     matches: list[dict[str, object]] = []
     if searchable:
-        matches = search_text_content(str(preview.get("text") or ""), normalized, limit=limit, context=context)
+        matches = search_text_content(
+            str(preview.get("text") or ""), normalized, limit=limit, context=context, redaction_path=entry_path
+        )
         for match in matches:
             match["archive_entry_name"] = displayed_entry
             match["archive_entry_crc32"] = archive_entry.get("archive_entry_crc32", "")
@@ -301,10 +303,6 @@ def build_archived_source_search(
         item["source_name"] = entry_path.name
         item["container_path"] = str(archive_path)
         item["archive_entry"] = archive_entry
-        item["citation"] = (
-            f"{archive_path.name}::{displayed_entry} line {item.get('line')} "
-            f"offset {item.get('offset')} keyword {item.get('keyword')}"
-        )
         if isinstance(item.get("citation_profile"), MutableMapping):
             item["citation_profile"]["source_path"] = display_path
             item["citation_profile"]["source_name"] = entry_path.name

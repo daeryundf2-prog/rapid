@@ -36,7 +36,6 @@ from .values import (
     WEBKIT_UNIX_OFFSET_SECONDS,
     browser_database_citation,
     browser_unique_preserve_order,
-    sqlite_table_columns,
     windows_browser_user_profile,
 )
 
@@ -289,7 +288,7 @@ def sqlite_sync_schema_inventory(
             tables: list[dict[str, object]] = []
             total_rows = 0
             for table_name in table_names:
-                columns = sorted(sqlite_table_columns(connection, table_name))[:max_columns]
+                columns = sorted(str(row[1]) for row in connection.execute(f"PRAGMA table_info({table_name})"))[:max_columns]
                 row_count = sqlite_row_count_safe(connection, table_name)
                 if isinstance(row_count, int):
                     total_rows += row_count

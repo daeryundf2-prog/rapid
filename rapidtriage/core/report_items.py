@@ -14,6 +14,7 @@ from pathlib import Path
 
 from ..artifacts.windows.filesystem.recycle_bin import parse_recycle_bin_i_file
 from .case import TIMESTAMP_KEYS, source_row_time, source_row_zone
+from .docs.redaction import mask_shown_text
 from .evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay, EvidencePath
 from .evidence_zone import field_time_zone
 from .files.recorded_times import is_copy_time
@@ -436,6 +437,14 @@ def _fill_record(
         else:
             shown = str(column["label"])
             cell = _value_cell(value, column, display, subject)
+            if name == "attachment_count" and str(value).isdecimal():
+                if str((family or {}).get("id")) == "email" and int(str(value)) == 0:
+                    continue
+                listed = fields.get("attachments")
+                if isinstance(listed, list) and 0 < len(listed) <= LIST_LIMIT and str(len(listed)) == str(value):
+                    if all(_value_cell(part, column, display, subject) for part in listed):
+                        continue
+                cell += "개"
             if isinstance(value, (int, float)) and not isinstance(value, bool):
                 cell += next((unit for suffix, unit in _UNITS if name.endswith(suffix)), "")
         if cell:
@@ -492,17 +501,17 @@ def _columns(family: Mapping[str, object] | None) -> list[Mapping[str, object]]:
     if family is None:
         return []
     extra = [column for column in rows(family.get("aux_columns")) if column.get("semantic") in _ALWAYS_SHOWN]
-    # WHY: the listed attachments name the files; the count alone would hide which evidence was attached.
-    listed = {str(column["key"]) for column in extra if column.get("semantic") == "attachment"}
-    core = [column for column in rows(family.get("core_columns")) if not listed.intersection(column.get("aliases") or ())]  # type: ignore[arg-type]
-    return [*core, *extra]
+    return [*rows(family.get("core_columns")), *extra]
 
 
 def _present(fields: Mapping[str, object], columns: Sequence[Mapping[str, object]]) -> Iterator[tuple[str, Mapping[str, object], object]]:
     """``(field, column, value)`` of every column the record has a value for; one field is shown once."""
     used: set[str] = set()
+    own = {str(column["key"]) for column in columns}
     for column in columns:
         for name in (str(column["key"]), *(str(alias) for alias in column.get("aliases") or ())):  # type: ignore[union-attr]
+            if name != column["key"] and name in own:
+                continue
             value = _field(fields, name)
             if value in (None, "", [], {}) or name in used or name in _EXCERPT_KEYS:
                 continue
@@ -571,7 +580,8 @@ def _excerpt(fields: Mapping[str, object]) -> str:
 
 
 def _shortened(text: str, limit: int) -> str:
-    text = text.strip()
+    """``text`` with its secrets masked, cut at ``limit``."""
+    text = mask_shown_text(Path(), text).strip()
     return text if len(text) <= limit else f"{text[:limit].rstrip()}… (이하 생략)"
 
 

@@ -331,6 +331,14 @@ def flatten_artifact_row(
     """``text``: the detail values that feed ``search_doc.text`` (default: the row's details)."""
     if text is None:
         text = row.get("details") if isinstance(row.get("details"), Mapping) else {}
+    if row.get("artifact_type") == "ai-service-export-conversation" and isinstance(text.get("conversation_candidates"), list):
+        doc, _ = _base_doc(ctx, kind, record_index, row)
+        doc.text_cap = DOCUMENT_TEXT_MAX_CHARS
+        doc.body = [item["text"] for item in text["conversation_candidates"] if isinstance(item, Mapping) and isinstance(item.get("text"), str)]
+        remaining = max(0, doc.text_cap - sum(len(part) + 1 for part in doc.body))
+        walk_values(text, doc.body, set(doc.body), remaining, list_cap=doc.list_cap, cuts=doc.cuts)
+        doc.fields = _compact_fields(text)
+        return [doc]
     flattener = KIND_FLATTENERS.get(kind, flatten_generic)
     result = flattener(ctx, kind, record_index, row, text)
     return result if isinstance(result, list) else [result]

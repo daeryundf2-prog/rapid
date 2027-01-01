@@ -169,7 +169,7 @@ export function selectedEmailMessage(
     };
   }
   const differs = (recorded: string | undefined, shown: string | undefined) =>
-    Boolean(recorded?.trim() && shown?.trim() && recorded.trim() !== shown.trim());
+    Boolean(recorded?.trim() && recorded.trim() !== shown?.trim());
   if (differs(locator.subject, message.subject) || differs(locator.messageId, message.message_id)) {
     return {
       reason: `미리보기의 ${locator.index}번째 메시지가 선택한 레코드와 일치하지 않습니다(제목 또는 Message-ID).`,

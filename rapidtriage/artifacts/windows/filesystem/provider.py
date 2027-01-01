@@ -145,12 +145,13 @@ def collect_native_ntfs_artifacts(root: Path, notes: list[str] | None = None) ->
             yield inventory
             mft_records = mft_records_by_path.get(resolved) or parse_mft_record_headers(read_prefix(path, NATIVE_SCAN_LIMIT))
             bounded_path_cache = mft_path_caches_by_volume.get(resolved.parent) or build_mft_bounded_path_cache(mft_records)
-            set_back = set_back_mft_records(mft_records, usn_records_by_volume.get(resolved.parent, ()))
+            journal = usn_records_by_volume.get(resolved.parent, ())
+            set_back = set_back_mft_records(mft_records, journal)
             for index, record in enumerate(mft_records):
                 yield build_native_mft_record(
                     path, record, index, bounded_path_cache,
                     source_hashes=mft_source_hashes, resolved_source_path=str(resolved),
-                    set_back=set_back.get(mft_file_key(record)), journal_read=resolved.parent in usn_records_by_volume,
+                    set_back=set_back.get(mft_file_key(record)), journal_read=bool(journal),
                 )
             seen.add(resolved)
         elif is_native_usn_path(path):

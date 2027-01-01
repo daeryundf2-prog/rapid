@@ -535,5 +535,14 @@ class IsoTests(DiscCase):
         self.assertEqual(result.recovered_root_manifest["native_extraction_stats"]["deleted_files"], 1)
 
 
+class IsoNameTests(DiscCase):
+    def test_a_semicolon_in_a_name_is_kept_and_the_version_is_not(self) -> None:
+        disc = IsoDisc("NAMES")
+        files = {"예산;초안.xlsx": b"draft", "예산;확정.xlsx": b"final", "plain.txt": b"text", "폴더;2": {"안.txt": b"inner"}}
+        disc.session(files)
+        self.extract(disc.image())
+        self.assertEqual(self.files(), {"예산;초안.xlsx": b"draft", "예산;확정.xlsx": b"final", "plain.txt": b"text", "폴더;2/안.txt": b"inner"})
+
+
 if __name__ == "__main__":
     unittest.main()

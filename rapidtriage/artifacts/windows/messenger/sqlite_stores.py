@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -28,6 +29,8 @@ from .file_stores import read_encrypted_store
 from .files import SQLITE_HEADER, _snapshot_size
 from .vocabulary import CONTACT_STRONG_KEYS
 
+VIBER_UNLINKED_KO = "이벤트 번호가 없거나 한 행으로 정해지지 않아 Events 행과 Messages 행을 연결하지 않았습니다. 원래 값은 raw_fields에 있습니다."
+
 
 def read_sqlite_store(run: AppRun, path: Path) -> None:
     header = read_prefix(path, 16)
@@ -46,23 +49,34 @@ def read_sqlite_store(run: AppRun, path: Path) -> None:
     with open_sqlite_snapshot(path, provenance=provenance) as connection:
         # Probe the schema outside the helpers (which swallow errors): a damaged DB must become a parse-error row.
         connection.execute("SELECT name FROM sqlite_master LIMIT 1").fetchall()
-        tables = sqlite_table_names(connection)[: run.limits.max_sqlite_tables]
+        tables = sqlite_table_names(connection)
+        profile = chat_app_profile(run.spec.profile_service) or {}
+        profile_tables = tuple(str(item) for item in profile.get("message_tables", ()))
+        store = {"path": str(path), "kind": "sqlite", "encryption_state": "plaintext-sqlite", "status": "read"}
+        if len(tables) > run.limits.max_sqlite_tables:
+            run.cap("sqlite-table-cap")
+            store["tables_skipped"] = len(tables) - run.limits.max_sqlite_tables
+            priority = set(profile_tables)
+            if run.spec.app_id == "skype":
+                priority.update(("accounts", "transfers"))
+            elif run.spec.sqlite_mapper == "viber":
+                priority.update(("events", "contact", "chatinfo"))
+            elif run.spec.sqlite_mapper == "fb-msys":
+                priority.add("contacts")
+            tables.sort(key=lambda name: name.lower() not in priority)
+            tables = sorted(tables[:run.limits.max_sqlite_tables])
+        store["tables"] = len(tables)
         lowered = {table.lower(): table for table in tables}
         mapper = _SQLITE_MAPPERS.get(run.spec.sqlite_mapper)
         if mapper is not None and mapper(run, path, connection, lowered, provenance):
-            run.stores.append(
-                {"path": str(path), "kind": "sqlite", "encryption_state": "plaintext-sqlite", "tables": len(tables),
-                 "mapper": run.spec.sqlite_mapper, "status": "read"}
-            )
-            return
-        tables_read = _generic_tables(run, path, connection, lowered, tables, provenance)
-    run.stores.append(
-        {"path": str(path), "kind": "sqlite", "encryption_state": "plaintext-sqlite", "tables": len(tables), "tables_read": tables_read, "status": "read"}
-    )
+            store["mapper"] = run.spec.sqlite_mapper
+        else:
+            store["tables_read"] = _generic_tables(run, path, connection, lowered, tables, profile_tables, provenance)
+    run.stores.append(store)
 
 
 def _generic_tables(run: AppRun, path: Path, connection: sqlite3.Connection, lowered: Mapping[str, str], tables: list[str],
-                    provenance: Mapping[str, object]) -> int:
+                    profile_tables: tuple[str, ...], provenance: Mapping[str, object]) -> int:
     """Emit the rows of every table that looks like messages, contacts or files; returns how many were read."""
     if "accounts" in lowered:
         owner_row = _select(run, connection, lowered["accounts"], ("skypename", "fullname"), 1)
@@ -72,8 +86,6 @@ def _generic_tables(run: AppRun, path: Path, connection: sqlite3.Connection, low
     if "conversations" in lowered:
         for item in _select(run, connection, lowered["conversations"], ("id", "displayname", "identity"), run.limits.max_sqlite_rows):
             conversations[str(item.get("id"))] = str(item.get("displayname") or item.get("identity") or "")
-    profile = chat_app_profile(run.spec.profile_service) or {}
-    profile_tables = tuple(str(item) for item in profile.get("message_tables", ()))  # type: ignore[union-attr]
     tables_read = 0
     for table in tables:
         columns = sqlite_columns(connection, table)
@@ -106,6 +118,8 @@ def _generic_tables(run: AppRun, path: Path, connection: sqlite3.Connection, low
                 record["outgoing"] = {"1": False, "2": True}.get(transfer_type)
                 record.setdefault("to", record.get("partner_handle"))
             for candidate in classify_object(record, max_text_chars=run.limits.max_text_chars, owner=run.owner):
+                if run.owner and candidate.artifact_type == "chat-message":
+                    candidate.fields["account_owner"] = run.owner
                 if skype_transfer and candidate.artifact_type == "chat-attachment":
                     _apply_skype_transfer(candidate, record, run.owner, receiver_text.get(record.get("pk_id"), ""))
                 if candidate.artifact_type in ("chat-message", "chat-attachment"):
@@ -147,6 +161,24 @@ def _apply_skype_transfer(candidate: Candidate, record: Mapping[str, object], ow
         candidate.fields.update({"timestamp": start_iso, "timestamp_source": "field:starttime"})
 
 
+def _viber_id(value: object) -> str:
+    return str(value) if value is not None and str(value).strip() else ""
+
+
+def _unique_viber_rows(rows: list[dict[str, object]], column: str) -> dict[str, dict[str, object] | None]:
+    """An absent ID cannot join. A repeated one remains in the index as ambiguous."""
+    index: dict[str, dict[str, object] | None] = {}
+    for row in rows:
+        key = _viber_id(row.get(column))
+        if key:
+            index[key] = None if key in index else row
+    return index
+
+
+def _viber_contact_name(row: Mapping[str, object]) -> str:
+    return str(row.get("name") or row.get("clientname") or "").strip() or str(row.get("number") or "").strip()
+
+
 def _viber_store(run: AppRun, path: Path, connection: sqlite3.Connection, lowered: Mapping[str, str],
                  provenance: Mapping[str, object]) -> bool:
     """Viber PC ``viber.db``: ``Events`` (time, direction, contact, chat) joined with ``Messages`` (body, payload).
@@ -159,51 +191,57 @@ def _viber_store(run: AppRun, path: Path, connection: sqlite3.Connection, lowere
     owner = path.parent.name  # ViberPC\<phone number>\viber.db
     run.owner = owner
     snapshot = provenance.get("profile_version", "")
-    contacts: dict[str, str] = {}
+    contacts: dict[str, dict[str, object] | None] = {}
     if "contact" in lowered:
         table = lowered["contact"]
-        for index, row in enumerate(_lowered_rows(run, connection, table, ("ContactID", "Name", "ClientName", "Number"))):
-            name = str(row.get("name") or row.get("clientname") or "").strip()
+        rows = _lowered_rows(run, connection, table, ("ContactID", "Name", "ClientName", "Number"))
+        contacts = _unique_viber_rows(rows, "contactid")
+        for index, row in enumerate(rows):
+            name = _viber_contact_name(row)
             number = str(row.get("number") or "").strip()
-            contacts[str(row.get("contactid"))] = name or number
-            if not (name or number):
+            if not name:
                 continue
-            fields = {"contact_name": name or number, "display_name": name or number, "contact_id": number or str(row.get("contactid")),
-                      "email": "", "phone": number, "account": number or str(row.get("contactid"))}
+            fields = {"contact_name": name, "display_name": name, "contact_id": number or _viber_id(row.get("contactid")),
+                      "email": "", "phone": number, "account": number or _viber_id(row.get("contactid"))}
             run.emit(Candidate("chat-contact", fields), path, "sqlite", recovery_method="sqlite-table", offset=None,
                      extra={"source_table": table, "source_row": index, "sqlite_snapshot": snapshot}, raw=row)
-    chats: dict[str, str] = {}
+    chats = {}
     if "chatinfo" in lowered:
-        for row in _lowered_rows(run, connection, lowered["chatinfo"], ("ChatID", "Name")):
-            chats[str(row.get("chatid"))] = str(row.get("name") or "")
-    messages = {
-        str(row.get("eventid")): row
-        for row in _lowered_rows(run, connection, lowered["messages"], ("EventID", "Body", "Type", "PayloadPath", "Subject"))
-    }
+        chats = _unique_viber_rows(_lowered_rows(run, connection, lowered["chatinfo"], ("ChatID", "Name")), "chatid")
+    message_rows = _lowered_rows(run, connection, lowered["messages"], ("EventID", "Body", "Type", "PayloadPath", "Subject"))
+    messages = _unique_viber_rows(message_rows, "eventid")
     events = _lowered_rows(run, connection, lowered["events"], ("EventID", "TimeStamp", "Direction", "Type", "ContactID", "ChatID", "Number"))
+    event_counts = Counter(_viber_id(row.get("eventid")) for row in events)
     for index, event in enumerate(events):
-        message = messages.get(str(event.get("eventid")))
+        key = _viber_id(event.get("eventid"))
+        if not key or (key in messages and (event_counts[key] != 1 or messages[key] is None)):
+            run.emit(Candidate("chat-unlinked-row", {}), path, "sqlite", recovery_method="sqlite-table", offset=None,
+                     extra={"source_table": lowered["events"], "source_row": index, "sqlite_snapshot": snapshot,
+                            "event_link_status": "unresolved", "reason_ko": VIBER_UNLINKED_KO, "raw_fields": event})
+            continue
+        message = messages.pop(key, None)
         if message is None:
             continue  # calls and system events have no Messages row
         direction_raw = event.get("direction")
         outgoing = {"0": False, "1": True}.get(str(direction_raw))
-        counterpart = contacts.get(str(event.get("contactid")), "") or str(event.get("number") or "")
+        contact = contacts.get(_viber_id(event.get("contactid"))) or {}
+        chat = chats.get(_viber_id(event.get("chatid"))) or {}
+        counterpart = _viber_contact_name(contact) or str(event.get("number") or "")
         record: dict[str, object] = {
             "id": event.get("eventid"),
             "text": message.get("body") or message.get("subject") or "",
             "timestamp": event.get("timestamp"),
             "conversationid": event.get("chatid"),
-            "conversation_name": chats.get(str(event.get("chatid")), ""),
-            "sender": owner if outgoing else counterpart,
-            "to": counterpart if outgoing else owner,
+            "conversation_name": str(chat.get("name") or ""),
             "messagetype": message.get("type"),
         }
         if outgoing is not None:
-            record["outgoing"] = outgoing
+            record.update(outgoing=outgoing, sender=owner if outgoing else counterpart, to=counterpart if outgoing else owner)
         payload = str(message.get("payloadpath") or "")
         if payload:
             record["files"] = [{"filepath": payload}]
-        for candidate in classify_object(record, max_text_chars=run.limits.max_text_chars, owner=owner):
+        for candidate in classify_object(record, max_text_chars=run.limits.max_text_chars, owner=owner, known_message=True):
+            candidate.fields["account_owner"] = owner
             run.emit(
                 candidate, path, "sqlite", recovery_method="sqlite-table", offset=None,
                 extra={
@@ -211,10 +249,24 @@ def _viber_store(run: AppRun, path: Path, connection: sqlite3.Connection, lowere
                     "source_row": index,
                     "sqlite_snapshot": snapshot,
                     "viber_direction_raw": direction_raw,
+                    "viber_contact_id": event.get("contactid"),
+                    **({"viber_counterpart": counterpart} if outgoing is None and counterpart else {}),
                     "direction_basis": "viber-Events.Direction(0=수신·1=발신으로 해석, 공급사 문서 없음)",
                 },
                 raw=record,
             )
+    for index, message in enumerate(message_rows):
+        key = _viber_id(message.get("eventid"))
+        if key and key not in messages:
+            continue
+        record = {"text": message.get("body") or message.get("subject"), "id": message.get("eventid"),
+                  "messagetype": message.get("type"), "files": [{"filepath": message.get("payloadpath")}]}
+        candidates = classify_object(record, max_text_chars=run.limits.max_text_chars, known_message=True)
+        for candidate in candidates or [Candidate("chat-unlinked-row", {})]:
+            candidate.fields["account_owner"] = owner
+            run.emit(candidate, path, "sqlite", recovery_method="sqlite-table", offset=None,
+                     extra={"source_table": lowered["messages"], "source_row": index, "sqlite_snapshot": snapshot,
+                            "event_link_status": "unresolved", "reason_ko": VIBER_UNLINKED_KO, "raw_fields": message})
     return True
 
 
@@ -303,6 +355,6 @@ def _select(
         for column, value in zip(chosen, row):
             if isinstance(value, bytes):
                 continue  # BLOBs (thumbnails, encrypted columns) are not message text
-            record[column] = value
+            record[column.lower()] = value
         out.append(record)
     return out

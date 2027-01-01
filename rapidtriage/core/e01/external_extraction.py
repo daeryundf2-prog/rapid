@@ -40,7 +40,7 @@ from .recovered_root import (
     recovered_inventory_fingerprint,
 )
 from .result import E01ExtractionResult
-from .segments import describe_source_integrity, discover_e01_segments
+from .segments import describe_source_integrity
 from .stage_folder import refuse_other_partition, set_aside_earlier_output
 from .tools import (
     command_record,
@@ -162,7 +162,7 @@ def extract_e01_external(
         recover_result = _run_tsk_recover(
             context, checkpoint_payload, raw_image, start_sector, partition_table, runner
         )
-        container_damage = {"chunk_check": "not-checked", **acquisition_error_facts(discover_e01_segments(source_path))}
+        container_damage = {"chunk_check": "not-checked", **acquisition_error_facts(context.image_parts.acquisition)}
         recovered_manifest = {**build_recovered_root_manifest(extract_dir), "container_damage": container_damage}
         checkpoint_payload["completed"] = True
         checkpoint_payload["resume_ready"] = True

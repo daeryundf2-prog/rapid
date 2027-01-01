@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import replace
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .decoding import (
@@ -23,6 +23,7 @@ from .pdf_syntax import (
     _PDF_REF_RE,
     _pdf_dict_value,
     _pdf_literal_end,
+    _pdf_name,
     _pdf_number,
     _pdf_ref,
     _pdf_string_bytes,
@@ -105,7 +106,7 @@ def _pdf_content_tokens(contents: Iterable[bytes | None]) -> Iterator[bytes]:
         if content is None:
             in_text = True
             continue
-        if not in_text and b"BT" not in content and b"Tf" not in content:
+        if not in_text and b"BT" not in content and b"Tf" not in content and b"Do" not in content:
             continue
         position = unclosed = 0
         while match := _PDF_TOKEN_RE.search(content, position):
@@ -127,7 +128,8 @@ def _pdf_content_tokens(contents: Iterable[bytes | None]) -> Iterator[bytes]:
             yield token
 
 
-def _pdf_content_text(contents: Iterable[bytes | None], fonts: Mapping[bytes, _PdfFont], default_font: _PdfFont) -> str:
+def _pdf_content_text(contents: Iterable[bytes | None], fonts: Mapping[bytes, _PdfFont], default_font: _PdfFont,
+                      draw: Callable[[bytes], str] | None = None) -> str:
     layout = _TextLayout()
     font: object = default_font
     operands: list[bytes] = []
@@ -142,10 +144,16 @@ def _pdf_content_text(contents: Iterable[bytes | None], fonts: Mapping[bytes, _P
         numbers = [_pdf_number(item) for item in operands]
         if operator == b"BT":
             layout.begin_text()
+        elif operator == b"Do" and draw and operands:
+            form = draw(_pdf_name(operands[-1].lstrip(b"/")))
+            if form:
+                layout.newline()
+                layout.out.append(form)
+                layout.newline()
         elif operator == b"Tf" and len(operands) >= 2:
             # A resource-less page (minimal writers) uses a simple font; an
             # unknown name among known fonts is undecodable (likely CID).
-            font = fonts.get(operands[-2].lstrip(b"/")) or (_UNKNOWN_FONT if fonts else default_font)
+            font = fonts.get(_pdf_name(operands[-2].lstrip(b"/"))) or (_UNKNOWN_FONT if fonts else default_font)
             layout.font_size = numbers[-1] or 1.0
         elif operator in (b"Td", b"TD") and len(numbers) >= 2 and None not in numbers[-2:]:
             layout.move(float(numbers[-2]), float(numbers[-1]))  # type: ignore[arg-type]
@@ -193,31 +201,57 @@ def _pdf_stream_contents(doc: _PdfDocument, streams: Iterable[_PdfObject], unrea
 _PDF_NAMED_REF_RE = re.compile(rb"/([^\s/<>\[\]()]+)\s+(\d+)\s+\d+\s+R")
 
 
-def _pdf_form_texts(
-    doc: _PdfDocument,
-    resources: bytes,
-    fonts: Mapping[bytes, _PdfFont],
-    default_font: _PdfFont,
-    *,
-    depth: int,
-) -> list[str]:
-    """Text of Form XObjects drawn by a page, with their own font resources."""
-    if depth > 4:
-        return []
-    texts: list[str] = []
-    xobjects = doc.resolve_dict(_pdf_dict_value(resources, b"XObject"))
-    for _name, number in _PDF_NAMED_REF_RE.findall(xobjects):
-        obj = doc.get(int(number))
-        if obj is None or not re.search(rb"/Subtype\s*/Form", obj.dictionary):
-            continue
-        form_resources = doc.resolve_dict(_pdf_dict_value(obj.dictionary, b"Resources"))
-        form_fonts = {**fonts, **_pdf_font_map(doc, form_resources)}
-        content = doc.stream_bytes(obj)
-        if content and b"BT" in content:
-            texts.append(_pdf_content_text([content], form_fonts, default_font))
-        if form_resources:
-            texts.extend(_pdf_form_texts(doc, form_resources, form_fonts, default_font, depth=depth + 1))
+@dataclass
+class _Forms:
+    """The XObjects that resources of the document name, each with the resources and fonts around it, and the forms drawn."""
+
+    listed: dict[int, tuple[bytes, Mapping[bytes, _PdfFont]]] = field(default_factory=dict)
+    drawn: set[int] = field(default_factory=set)
+
+
+def _undrawn_form_texts(doc: _PdfDocument, forms: _Forms, default_font: _PdfFont, unread: set[int]) -> list[str]:
+    """Text of the forms that no content read so far draws: content lost from the file can have drawn them."""
+    texts = []
+    looked_at: set[int] = set()
+    while waiting := [number for number in forms.listed if number not in looked_at]:
+        for number in waiting:
+            looked_at.add(number)
+            obj = doc.get(number) if number not in forms.drawn else None
+            if obj is None or _pdf_dict_value(obj.dictionary, b"Subtype") != b"/Form":
+                continue
+            around, fonts = forms.listed[number]
+            resources = doc.resolve_dict(_pdf_dict_value(obj.dictionary, b"Resources")) or around
+            text = _draw_content(doc, [obj], resources, {**fonts, **_pdf_font_map(doc, resources)}, default_font, unread, forms, (number,))
+            if text.strip():
+                texts.append(text)
     return texts
+
+
+def _draw_content(
+    doc: _PdfDocument, streams: list[_PdfObject], resources: bytes, fonts: Mapping[bytes, _PdfFont],
+    default_font: _PdfFont, unread: set[int], forms: _Forms, active: tuple[int, ...] = (),
+) -> str:
+    xobjects = doc.resolve_dict(_pdf_dict_value(resources, b"XObject"))
+    refs = {_pdf_name(key): ref for key, ref in _PDF_NAMED_REF_RE.findall(xobjects)}
+    drawn: set[int] = set()
+    for ref in refs.values():
+        if int(ref) not in forms.listed:
+            forms.listed[int(ref)] = resources, fonts
+
+    def draw(name: bytes) -> str:
+        obj = doc.get(int(refs[name])) if name in refs else None
+        # WHY: Repeated PDF watermark tiles draw the same text thousands of times.
+        if obj is None or obj.number in drawn or _pdf_dict_value(obj.dictionary, b"Subtype") != b"/Form":
+            return ""
+        if obj.number in active or len(active) >= 5:
+            unread.add(obj.number)
+            return ""
+        drawn.add(obj.number)
+        forms.drawn.add(obj.number)
+        nested = doc.resolve_dict(_pdf_dict_value(obj.dictionary, b"Resources")) or resources
+        return _draw_content(doc, [obj], nested, {**fonts, **_pdf_font_map(doc, nested)}, default_font, unread, forms, (*active, obj.number))
+
+    return _pdf_content_text(_pdf_stream_contents(doc, streams, unread), fonts, default_font, draw if refs else None).strip("\n")
 
 
 def _pdf_has_older_text(doc: _PdfDocument, pages: Iterable[_PdfObject], fonts: Mapping[bytes, _PdfFont], default_font: _PdfFont, body: str) -> bool:
@@ -245,6 +279,9 @@ def _pdf_has_older_text(doc: _PdfDocument, pages: Iterable[_PdfObject], fonts: M
         if text and text not in shown:
             return True
     return False
+
+
+UNDRAWN_FORMS_HEADING = "[페이지에서 그리는 명령을 찾지 못한 양식의 글]"
 
 
 def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPRESSED_STREAM_BYTES) -> DocumentText:
@@ -276,14 +313,16 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
     removed_with_text = 0
     image_only_pages = 0
     unread_streams: set[int] = set()
+    missing: set[int] = set()
+    forms = _Forms()
     for page in pages:
         resources = doc.page_resources(page)
         fonts = {**global_fonts, **_pdf_font_map(doc, resources)}
-        streams = [obj for ref in _pdf_content_refs(doc, page.dictionary) if (obj := doc.get(ref)) is not None]
-        page_text = [_pdf_content_text(_pdf_stream_contents(doc, streams, unread_streams), fonts, default_font)]
-        page_text.extend(_pdf_form_texts(doc, resources, fonts, default_font, depth=0))
-        text = "\n".join(item for item in page_text if item)
-        if not text.strip() and b"/XObject" in resources and unread_streams.isdisjoint(obj.number for obj in streams):
+        refs = _pdf_content_refs(doc, page.dictionary)
+        streams = [obj for ref in refs if (obj := doc.get(ref)) is not None]
+        missing.update(ref for ref in refs if doc.get(ref) is None)
+        text = _draw_content(doc, streams, resources, fonts, default_font, unread_streams, forms)
+        if not text.strip() and b"/XObject" in resources and unread_streams.isdisjoint(refs) and missing.isdisjoint(refs):
             image_only_pages += 1
         if text.strip() and id(page) in removed_pages:
             removed_with_text += 1
@@ -296,6 +335,9 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
             content = doc.stream_bytes(obj)
             if content and b"BT" in content:
                 texts.append(_pdf_content_text([content], _pdf_font_map(doc, b""), default_font))
+    undrawn = _undrawn_form_texts(doc, forms, default_font, unread_streams)
+    if undrawn:
+        texts += [UNDRAWN_FORMS_HEADING, *undrawn]
     body = "\n".join(item for item in texts if item)
     glyph_only = sum(font.glyph_only for font in doc.fonts.values())
     glyph_note = (
@@ -309,6 +351,10 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
         if unread_streams
         else ""
     )
+    missing_note = (
+        f"페이지 내용 스트림 유실 (객체 {', '.join(map(str, sorted(missing)[:10]))}): {UNREAD_PART_NOTE}" if missing else ""
+    )
+    undrawn_note = f"페이지에서 그리는 명령을 찾지 못한 양식 {len(undrawn):,}개의 글을 본문 뒤에 따로 실음" if undrawn else ""
     warnings = doc.warnings[:5]
     older_note = (
         "이전 저장본의 텍스트가 파일에 남아 있음(증분 저장): 본문은 최신 저장본이며 이전 텍스트는 검색되지 않음"
@@ -323,13 +369,13 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
     # WHY: format: a PDF and each later change to it end with the marker %%EOF; other bytes can follow the last one, but no object.
     end = data.rfind(b"%%EOF")
     cut_note = f"PDF의 끝 표시가 없음: {CUT_SHORT_NOTE}" if end < 0 or re.search(rb"\d+ \d+ obj\b", data[end:]) else ""
-    notes = [note for note in (cut_note, glyph_note, unread_note, older_note, removed_note) if note]
+    notes = [note for note in (cut_note, glyph_note, unread_note, missing_note, undrawn_note, older_note, removed_note) if note]
     reason = ""
     if not clean_extracted_text(body):
         if not pages or cut_note:
             return DocumentText("", status="error", method="pdf-native", reason="PDF가 손상되어 본문을 읽지 못함", warnings=warnings + notes)
         image_note = f"텍스트 레이어 없음(이미지 전용 페이지 {image_only_pages}/{len(pages)}): OCR 필요" if image_only_pages else ""
-        reason = " · ".join(item for item in (glyph_note or image_note, unread_note) if item)
+        reason = " · ".join(item for item in (glyph_note or image_note, unread_note, missing_note) if item)
         reason = reason or "텍스트 객체 없음 또는 ToUnicode 없는 CID 글꼴"
         reason = f"{reason} · {older_note}" if older_note else reason
     result = finalize(body, method="pdf-native", empty_reason=reason, warnings=warnings + notes)

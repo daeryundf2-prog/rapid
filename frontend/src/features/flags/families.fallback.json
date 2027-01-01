@@ -1,5 +1,5 @@
 {
- "version": "0df0766432afb0ac",
+ "version": "4e0dac88b518feb5",
  "families": [
   {
    "id": "sam-account",
@@ -10523,6 +10523,58 @@
     {
      "key": "error",
      "label": "오류 원문"
+    },
+    {
+     "key": "source_path",
+     "label": "원본",
+     "format": "path"
+    },
+    {
+     "key": "parser_version",
+     "label": "파서 버전",
+     "format": "mono"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "messenger-unlinked",
+   "label": "연결되지 않은 메신저 행",
+   "types": [
+    "chat-unlinked-row"
+   ],
+   "core_columns": [
+    {
+     "key": "service",
+     "label": "앱",
+     "aliases": [
+      "app"
+     ]
+    },
+    {
+     "key": "source_table",
+     "label": "원본 테이블"
+    },
+    {
+     "key": "source_row",
+     "label": "원본 행",
+     "format": "number"
+    },
+    {
+     "key": "raw_fields",
+     "label": "원본 값",
+     "width": 360
+    },
+    {
+     "key": "reason_ko",
+     "label": "연결하지 못한 까닭",
+     "width": 360
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "user",
+     "label": "사용자 프로필"
     },
     {
      "key": "source_path",
@@ -21577,7 +21629,7 @@
     "https://www.forensicfocus.com/webinars/cracking-the-code-of-ios-messages-a-guide-to-storage-and-analysis-techniques-for-forensic-examiners/",
     "https://dfrws.org/wp-content/uploads/2025/03/Forensic-analysis-of-Telegram-Messeng_2025_Forensic-Science-International-D.pdf"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -21779,7 +21831,7 @@
     "https://www.magnetforensics.com/blog/android-messaging-forensics-sms-mms-and-beyond/",
     "https://epochconverter.com/coredata"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },

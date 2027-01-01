@@ -311,7 +311,7 @@ class EmailClientTests(unittest.TestCase):
         path = fx.write(self.root / "mbox", fx.mbox(fx._message("a", "a@x"), fx._message("b", "b@x", body="x\nFrom inside\ny")))
         messages = list(iter_mbox_messages(path, read_limit=1 << 20))
         self.assertEqual(len(messages), 2)
-        self.assertIn(b"From inside", messages[1][1])
+        self.assertIn(b"From inside", messages[1].raw)
         self.assertEqual(len(list(iter_mbox_messages(path, read_limit=40))), 1)  # bounded read
         prefs = parse_prefs_js('user_pref("mail.server.server1.password", "x");\nuser_pref("mail.identity.id1.useremail", "a@b.c");\n')
         self.assertEqual(prefs, {"mail.identity.id1.useremail": "a@b.c"})
@@ -323,7 +323,7 @@ class EmailClientTests(unittest.TestCase):
         path = fx.write(self.root / "Inbox", first + head + b"line 1\nline 2\n")
         for limit, expected in ((len(first), [False]), (len(first + head), [False, True]), (path.stat().st_size, [False, False])):
             with self.subTest(limit=limit):
-                self.assertEqual([truncated for _offset, _raw, truncated in iter_mbox_messages(path, read_limit=limit)], expected)
+                self.assertEqual([message.truncated for message in iter_mbox_messages(path, read_limit=limit)], expected)
 
     def test_thunderbird_profile(self) -> None:
         fx.thunderbird(self.home)

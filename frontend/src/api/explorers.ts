@@ -157,7 +157,8 @@ export interface RegistryValue {
   data_hex: string | null;
   data_truncated: boolean;
   decoded: string | number | string[] | null;
-  decoded_kind: "text" | "number" | "list" | "binary" | "empty" | "too-large" | "unavailable";
+  decoded_kind: "text" | "number" | "list" | "binary" | "empty" | "too-large" | "unavailable" | "partial";
+  data_bytes_read?: number;
   decoded_hex?: string;
   decoded_truncated?: boolean;
 }
@@ -176,7 +177,7 @@ export interface RegistryValues {
   key: RegistryKey;
   values: RegistryValue[];
   value_total: number;
-  values_status: "parsed" | "names-only";
+  values_status: "parsed" | "names-only" | "partial";
   reason?: string;
   citation: {
     text: string;

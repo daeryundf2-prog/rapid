@@ -99,7 +99,8 @@ def output_locator(summary: Mapping[str, object]) -> Callable[[str], str]:
     def locate(recorded: str) -> str:
         # WHY: evidence: the decision was written on another PC and can name any file of this one, or one on a server.
         name = recorded_path(recorded).name
-        return own.get(name) or str(nowhere / name)
+        # WHY: evidence: on Windows such a name leads to another drive or to a hidden stream of a file, not to one in this folder.
+        return own.get(name) or str(nowhere if ":" in name else nowhere / name)
 
     return locate
 

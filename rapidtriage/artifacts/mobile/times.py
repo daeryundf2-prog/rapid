@@ -19,6 +19,7 @@ from .helpers import csv_message_timestamp, first_value
 EXACT_KEYS = ("dateunixtime", "timestampunixtime")
 WHOLE_KEYS = ("timestamp", "datetime")
 SPLIT_KEYS = (("timestampdate", "timestamptime"), ("date", "time"), ("startdate", "starttime"))
+REPEATED_KEYS = ("time", "date", "timestamptime", "timestampdate")
 VISIT_KEYS = ("lastvisited", "visittime")
 INSTALL_KEYS = ("installed", "installedtime", "installdate")
 EDIT_KEYS = ("editedunixtime", "edited", "editedat", "lastedited", "updated")
@@ -76,14 +77,19 @@ class ExportTimes:
         return unread
 
     def _first_read(self, values: Iterable[object], unread: list[dict[str, str]]) -> dict[str, str]:
-        """The first of these cells that is a time; the cells passed over go to ``unread``."""
+        """Prefer instants, then clocks, then dates within a group of equivalent columns."""
+        best = {"timestamp": ""}
         for value in values:
             fields = self.cell(value)
-            if fields["timestamp"]:
+            if _is_instant(fields):
                 return fields
+            if fields["timestamp"]:
+                if not best["timestamp"] or (_has_clock(fields) and not _has_clock(best)):
+                    best = fields
+                continue
             if "timestamp_raw" in fields and fields not in unread:
                 unread.append(fields)
-        return {"timestamp": ""}
+        return best
 
     def _row_time(self, row: Mapping[str, object], extra_keys: tuple[str, ...], unread: list[dict[str, str]]) -> dict[str, str]:
         exact = self._first_read(_filled(row, (*EXACT_KEYS, *WHOLE_KEYS)), unread)
@@ -96,9 +102,15 @@ class ExportTimes:
             return exact
         if joined:
             unread.insert(0, joined)
-        cells = _filled(row, (*TIMESTAMP_KEYS, "timestamptime", "timestampdate", *extra_keys))
+        filled = [(key, value) for key in (*TIMESTAMP_KEYS, "timestamptime", "timestampdate", *extra_keys) for value in _filled(row, (key,))]
         # WHY: format: a clock alone is half of a timestamp; the date column beside it may hold the whole one.
-        return self._first_read([value for value in cells if not is_clock_only(optional_text(value).strip())] or cells[:1], unread)
+        cells = [(key, value) for key, value in filled if not is_clock_only(optional_text(value).strip())] or filled[:1]
+        # WHY: export format: these columns repeat one moment, so the most exact of them counts; each other one names an event of its own.
+        found = self._first_read([value for key, value in cells if key in REPEATED_KEYS], unread)
+        others = iter([value for key, value in cells if key not in REPEATED_KEYS])
+        while not found["timestamp"] and (value := next(others, None)) is not None:
+            found = self._first_read([value], unread)
+        return found
 
     def row(self, row: Mapping[str, object], extra_keys: tuple[str, ...] = ()) -> dict[str, str]:
         """The time of a row. An instant wins over a wall clock, and a time over a day: columns such as ``Date`` and ``Time``

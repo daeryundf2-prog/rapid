@@ -174,3 +174,28 @@ class SqliteTests(unittest.TestCase):
                     with contextlib.closing(sqlite3.connect(path)) as connection:
                         self.assertEqual(connection.execute("SELECT a FROM t").fetchall(), [("kept",)])
                 self.assertEqual(carve(old + SLACK, "sqlite"), [(0, len(old) + len(SLACK), "bounded-header-candidate")])
+
+
+@unittest.skipIf(Image is None, "Pillow is not installed")
+class PngTests(unittest.TestCase):
+    def test_thumbnail_does_not_end_the_outer_image(self):
+        from PIL.PngImagePlugin import PngInfo
+
+        inner = io.BytesIO()
+        noise_image(size=(16, 16)).save(inner, "PNG")
+        info = PngInfo()
+        info.add(b"thMb", inner.getvalue())
+        out = io.BytesIO()
+        noise_image().save(out, "PNG", pnginfo=info)
+        data = out.getvalue()
+        self.assertEqual(carve(data + SLACK, "png")[0], (0, len(data), "footer-validated"))
+        self.assertEqual(carve(data[:-12], "png")[0][2], "bounded-no-footer")
+
+    def test_a_damaged_chunk_does_not_run_past_the_end(self):
+        out = io.BytesIO()
+        noise_image().save(out, "PNG")
+        data = out.getvalue()
+        for name, at, new in (("length into the slack", 33, b"\0\0\x77\0"), ("length past the window", 33, b"\x7f\0\0\0"), ("type", 37, b"\0\0\0\0")):
+            with self.subTest(name):
+                damaged = data[:at] + new + data[at + len(new) :]
+                self.assertEqual(carve(damaged + bytes(100_000), "png")[0][:2], (0, len(data)))

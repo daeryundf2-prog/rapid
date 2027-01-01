@@ -55,7 +55,7 @@ export const EMPTY_FILTERS: FilterState = Object.freeze({
 }) as FilterState;
 
 export function normalizeExt(value: string): string {
-  return value.trim().replace(/^\.+/, "").toLowerCase();
+  return value.trim().replace(/^\.+/, "").normalize("NFC").toLowerCase();
 }
 
 export function filtersFromRoute(route: Route): FilterState {

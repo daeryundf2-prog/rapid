@@ -87,6 +87,16 @@ class IndexWriter:
         self._waiting_chars = 0
         self.by_domain: Counter[str] = Counter()
 
+    def _indexed_integer(self, name: str, value: int | None) -> int | None:
+        # WHY: the evidence can hold unsigned 64-bit values. Their original representation stays in the row, but they are
+        # never bound as rounded numbers.
+        if value is None or -(2**63) <= value < 2**63:
+            return value
+        reason = "integer-out-of-range"
+        self.ctx.skipped[reason] += 1
+        self.ctx.skipped_fields.setdefault(reason, Counter())[name] += 1
+        return None
+
     def add(self, doc: Doc) -> None:
         display_path = self.ctx.evidence_path(doc.path)
         body = "\n".join(part for part in doc.body if part)
@@ -112,7 +122,10 @@ class IndexWriter:
         # WHY: a time that names no UTC instant sorts after the instants, by the digits the evidence holds.
         times = sorted(set(doc.times), key=lambda item: (item.millis is None, item.millis or 0, item.wall, item.label)) or [DocTime(None, "")]
         primary = self.next_id
+        size = self._indexed_integer("size", doc.size)
         fields = doc.fields
+        if size is None and doc.size is not None:
+            fields = {**fields, "size_raw": str(doc.size), "size_status": "outside-integer-range"}
         if is_invalid_unicode(display_path):
             fields = {INVALID_UNICODE_FIELD: True, ORIGINAL_PATH_FIELD: display_path, **fields}
         fields_json = json_text(fields, default=str)[:FIELDS_MAX_CHARS] if fields else "{}"
@@ -136,7 +149,7 @@ class IndexWriter:
                     path2[:2048],
                     path2_fold[:2048],
                     ext[:16],
-                    doc.size,
+                    size,
                     millis,
                     wall[:64],
                     label,
@@ -160,7 +173,7 @@ class IndexWriter:
             self.row_count += 1
         if self.fts_inline:
             self.fts.append((primary, text))
-        self.fields.extend((primary, name, value, value_int) for name, value, value_int in doc.search_fields)
+        self.fields.extend((primary, name, value, self._indexed_integer(name, value_int)) for name, value, value_int in doc.search_fields)
         self.hashes.extend((alg, value, primary) for alg, value in doc.hashes)
         if doc.file_hashes:
             # WHY: provenance: every mail of a mailbox names the hash of that one file, and its rows follow each other.

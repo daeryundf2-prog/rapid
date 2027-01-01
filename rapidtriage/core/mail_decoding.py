@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import quopri
 import re
 from collections.abc import Iterable, Iterator
 from email import errors, policy
@@ -144,6 +145,26 @@ def part_text(part: EmailMessage) -> object:
 def is_enclosed_message(part: EmailMessage) -> bool:
     """A message as one attachment (RFC 2046 5.2.1); "message/global" is its UTF-8 form (RFC 6532)."""
     return part.get_content_type() in {"message/rfc822", "message/global"} and part.is_multipart()
+
+
+_NO_QUOTED_PRINTABLE = re.compile(rb"=(?![0-9A-Fa-f]{2}|[ \t]*\r?\n|\Z)")
+
+
+def enclosed_mail_bytes(part: EmailMessage, stored: bytes) -> bytes:
+    """The mail in ``stored``, the bytes of the enclosed message ``part``, without the transfer encoding of the part.
+
+    Some programs name an encoding and store the mail as it is; it is returned unchanged. Base64 with other characters in it
+    raises ``ValueError``.
+    """
+    encoding = str(part.get("Content-Transfer-Encoding") or "").strip().lower()
+    if encoding == "base64" and not part.get_payload(0).keys():
+        text = b"".join(stored.split())
+        # WHY: encoding: a mail that was cut ends inside a group of four characters; two or three of them still hold bytes.
+        text = text[:-1] if len(text) % 4 == 1 else text
+        return base64.b64decode(text + b"=" * (-len(text) % 4), validate=True)
+    if encoding == "quoted-printable" and not _NO_QUOTED_PRINTABLE.search(stored):
+        return quopri.decodestring(stored)
+    return stored
 
 
 def iter_attachment_parts(message: EmailMessage, parts: Iterable[EmailMessage]) -> Iterator[EmailMessage]:

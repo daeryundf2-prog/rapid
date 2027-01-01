@@ -18,8 +18,11 @@ from fastapi.testclient import TestClient
 from rapidtriage.api.app.analyses.runner import ANALYSIS_RUNNER, kind_registry
 from rapidtriage.api.app.runops.selection_export import remove_interrupted_copies
 from rapidtriage.core.local_paths import ANALYSIS_ROOTS_ENV
+from rapidtriage.core.moved_run import output_locator
 from rapidtriage.core.run.pipeline import run_triage_mode
 from rapidtriage.core.run.profiles import OutputFolderRefused
+from rapidtriage.core.run_summary_file import RECEIVED_KEY
+from rapidtriage.core.submission import indicator_source_row
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 from tests.test_case_file_image import (  # noqa: F401 - sent is a fixture
     Sent,
@@ -249,3 +252,23 @@ def test_a_bookmark_made_after_the_case_came_in_goes_along_when_it_is_sent_on(se
     assert Path(mark["reference"]["file"]) == Path(last["folder"]) / "runs" / "1" / "rapidtriage-files.json"
     listed = _ok(third.get(f"/api/runs/{run_id}/submission-manifest"))
     assert "받은 뒤에 표시함" in [item["note"] for item in listed["items"]]
+
+
+def test_a_change_of_a_bookmark_that_came_along_is_made_on_that_bookmark(sent: Sent, pc: Pc) -> None:  # noqa: F811
+    there = pc("receiver")
+    url = f"/api/runs/{_import(there, sent.path)['result']['run_ids'][0]}"
+    [came] = _ok(there.get(f"{url}/case"))["case"]["bookmarks"]
+    _ok(there.post(f"{url}/bookmarks", json={"source": "files", "pointer": "/candidates/0", "note": "고친 메모", "review_status": "not-relevant", "include_in_report": True}))
+    [now] = _ok(there.get(f"{url}/case"))["case"]["bookmarks"]
+    assert (now["bookmark_id"], now["note"], now["review"]["status"]) == (came["bookmark_id"], "고친 메모", "not-relevant")
+    assert len(now["review_history"]) == len(came["review_history"]) + 1
+
+
+@pytest.mark.parametrize("name", ["D:secret.json", "rapidtriage-files.json:stream"])
+def test_a_name_with_a_colon_names_no_output(tmp_path: Path, name: str) -> None:
+    summary = {RECEIVED_KEY: True, "output_dir": str(tmp_path), "outputs": {"files": str(tmp_path / "rapidtriage-files.json")}}
+    for recorded in (name, f"C:\\run\\{name}", f"/run/{name}"):
+        assert ":" not in output_locator(summary)(recorded).removeprefix(str(tmp_path))
+    if (tmp_path / name).parent == tmp_path:
+        (tmp_path / name).write_text("{}", encoding="utf-8")
+    assert indicator_source_row({"file": str(tmp_path / "rapidtriage-indicators.json")}, {"output_path": name, "pointer": "/candidates/0"})["file"] == ""

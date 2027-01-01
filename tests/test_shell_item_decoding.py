@@ -280,6 +280,27 @@ class ItemListTests(unittest.TestCase):
 
 
 class BagMruTests(unittest.TestCase):
+    def test_another_parents_child_cannot_supply_a_slot_or_timestamp(self) -> None:
+        def branch(number, name, slot):
+            value = GenValue("0", REG_BINARY, file_entry(0x31, name + b"\0", attributes=0x10) + b"\0\0")
+            return GenKey(number, values=[value], children=[GenKey("0", values=[
+                GenValue("NodeSlot", REG_DWORD, struct.pack("<I", slot)),
+            ])])
+        tree = GenKey("BagMRU", children=[branch("0", b"ALPHA", 11), branch("1", b"BETA", 22)])
+        builder = RegfBuilder()
+        blob = bytearray(builder.build(GenKey("ROOT", children=[GenKey("Shell", children=[tree])])))
+        a, b = builder.key_offsets[4], builder.key_offsets[6]
+        pointer = next(4096 + n + 8 for n in builder.list_offsets if struct.unpack_from("<I", blob, 4096 + n + 8)[0] == a)
+        struct.pack_into("<I", blob, pointer, b)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "UsrClass.dat"
+            path.write_bytes(blob)
+            rows = {r.details.get("item_name"): r.details for r in collect_native_shellbag_hive(path)}
+        self.assertEqual((rows["ALPHA"]["node_slot"], rows["ALPHA"]["key_last_written_at"]), (None, ""))
+        self.assertEqual(rows["ALPHA"]["conflicting_child_offsets"], [4096 + b])
+        self.assertEqual(rows["BETA"]["node_slot"], 22)
+        self.assertTrue(rows["BETA"]["key_last_written_at"])
+
     def test_slots_follow_their_value_and_not_the_key_order(self) -> None:
         """A BagMRU value ``N`` names child key ``N``; MRUListEx orders slots, newest first, up to 0xffffffff."""
 

@@ -41,7 +41,8 @@ is unknown (``null``) takes ``not ntfs.in_use``. The page serves either the
   parsed MFT records (``summary.mft_record_count > 0``) -- an extraction-only
   (``parse=false``) or unparsed run never hides an older parsed one.
 * **Volume prefix.** Determined once per (run, analysis, files output): the
-  run's scan root / stage dir when file paths directly under it start with an
+  selected $MFT folder for a partial copy unless system folders point
+  elsewhere. Without a selected $MFT, use the scan root when it holds an
   NTFS sentinel (``Windows``, ``Users``, ``$MFT``) present in the index, else
   the shallowest directory (depth ≤ ``MAX_PREFIX_DEPTH``) under those roots
   at which the sentinels match. Rows join only by their path relative to that
@@ -60,7 +61,7 @@ import os
 import struct
 import threading
 import unicodedata
-from collections import Counter, OrderedDict
+from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -88,6 +89,7 @@ TIME_FIELDS = (
 )
 SENTINELS = frozenset({"windows", "users", "$mft"})
 MAX_PREFIX_DEPTH = 3
+AMBIGUOUS_VOLUME = "ambiguous-volume-prefix"
 PREFIX_SAMPLE_ROWS = 200_000
 INDEX_CACHE_MAX_RUNS = 4
 INDEX_MAX_BYTES = 512 * 1024 * 1024
@@ -307,23 +309,45 @@ def _relative_parts(raw_path: object, root: Path) -> tuple[str, ...] | None:
         return None
 
 
-def detect_volume_prefix(roots: Sequence[Path], candidates: Sequence[object], top_level: frozenset[str]) -> tuple[str | None, str]:
+def detect_volume_prefix(
+    roots: Sequence[Path], candidates: Sequence[object], top_level: frozenset[str], *, mft_root: Path | None = None
+) -> tuple[str | None, str]:
     """``(prefix, method)``: the directory the volume's root maps to, or ``(None, reason)``."""
     if not top_level:
         return None, "no-sentinel-in-index"
     sample = [row for row in candidates[:PREFIX_SAMPLE_ROWS] if isinstance(row, Mapping)]
-    for root in roots:
-        if any((parts := _relative_parts(row.get("path"), root)) and parts[0].casefold() in top_level for row in sample):
-            return str(root), "scan-root"
-    for depth in range(1, MAX_PREFIX_DEPTH + 1):
-        counts: Counter[str] = Counter()
+    # WHY: A separate $MFT export can be the only evidence in a partial copy.
+    distinctive_names = top_level & (SENTINELS - {"$mft"})
+    if mft_root is not None and any(mft_root.is_relative_to(root) for root in roots):
+        beside = {parts[0].casefold() for row in sample if (parts := _relative_parts(row.get("path"), mft_root))}
+        if beside & distinctive_names:
+            return str(mft_root), "source-mft"
+        # WHY: A partial copy of the evidence may omit Users and Windows.
+        competing = any(
+            name.casefold() in distinctive_names and root.joinpath(*parts[:depth]) != mft_root
+            for root in roots for row in sample
+            if (parts := _relative_parts(row.get("path"), root))
+            for depth, name in enumerate(parts[:MAX_PREFIX_DEPTH + 1])
+        )
+        if not competing:
+            return str(mft_root), "source-mft"
+        if any(not name.startswith("$") for name in beside):
+            return None, "no-sentinel-at-mft-root"
+        # WHY: A separate $MFT export in the evidence does not establish another Windows installation.
+        top_level = distinctive_names
+    for depth in range(MAX_PREFIX_DEPTH + 1):
+        found: dict[Path, bool] = {}
         for root in roots:
             for row in sample:
                 parts = _relative_parts(row.get("path"), root)
-                if parts and len(parts) > depth and parts[depth].casefold() in top_level:
-                    counts[str(root.joinpath(*parts[:depth]))] += 1
-        if counts:
-            return counts.most_common(1)[0][0], f"sentinel-depth-{depth}"
+                if parts and len(parts) > depth and (name := parts[depth].casefold()) in top_level:
+                    candidate = root.joinpath(*parts[:depth])
+                    found[candidate] = found.get(candidate, False) or name in distinctive_names
+        prefixes = [prefix for prefix, distinctive in found.items() if distinctive] or list(found)
+        if len(prefixes) > 1:
+            return None, AMBIGUOUS_VOLUME
+        if prefixes:
+            return str(prefixes[0]), f"sentinel-depth-{depth}" if depth else "scan-root"
     return None, "no-sentinel-match"
 
 
@@ -337,13 +361,13 @@ def _files_stamp(scope: RunScope) -> tuple[object, ...]:
     return (str(raw), stat.st_size if stat else -1, stat.st_mtime_ns if stat else -1)
 
 
-def _volume_prefix(scope: RunScope, index: NtfsIndex, candidates: Sequence[object]) -> tuple[str | None, str]:
+def _volume_prefix(scope: RunScope, index: NtfsIndex, candidates: Sequence[object], mft_root: Path | None) -> tuple[str | None, str]:
     key = (scope.run_id, index.key, _files_stamp(scope))
     with _PREFIX_LOCK:
         cached = _PREFIX_CACHE.get(key)
         if cached is not None:
             return cached
-    result = detect_volume_prefix(_scan_roots(scope), candidates, index.top_level)
+    result = detect_volume_prefix(_scan_roots(scope), candidates, index.top_level, mft_root=mft_root)
     with _PREFIX_LOCK:
         _PREFIX_CACHE[key] = result
         while len(_PREFIX_CACHE) > INDEX_CACHE_MAX_RUNS * 2:
@@ -444,12 +468,17 @@ def _join_context(
                 )
             elif rows_path.is_file():
                 index = NTFS_INDEX_CACHE.get(scope.run_id, analysis_id, rows_path)
-                prefix, method = _volume_prefix(scope, index, prefix_rows)
+                mft = Path(source_image) if source_image and (summary.get("source") or options.get("source")) == "mft" else None
+                prefix, method = _volume_prefix(scope, index, prefix_rows, mft.parent if mft and mft.name.casefold() == "$mft" else None)
                 join["volume_prefix"] = prefix
                 join["prefix_method"] = method
                 if prefix is None:
                     join["status"] = "no_volume_prefix"
-                    join["reason"] = "파일 경로에서 NTFS 볼륨 루트(Windows·Users·$MFT)를 찾지 못했습니다"
+                    join["reason"] = (
+                        "NTFS 볼륨 루트로 볼 수 있는 폴더가 여럿이라 이 $MFT가 어느 볼륨의 것인지 정하지 못했습니다"
+                        if method == AMBIGUOUS_VOLUME
+                        else "파일 경로에서 NTFS 볼륨 루트(Windows·Users·$MFT)를 찾지 못했습니다"
+                    )
                     index = None
                 else:
                     join["status"] = "joined"

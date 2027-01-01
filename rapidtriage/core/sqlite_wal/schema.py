@@ -38,7 +38,7 @@ def sqlite_cell_schema_mapping(cell: dict[str, object], table: dict[str, object]
     # WHY: SQLite file format 2.3: only a sole INTEGER PRIMARY KEY is an alias of the rowid; in every other key a
     # NULL is the stored value.
     keys = [column for column in columns if isinstance(column, dict) and column.get("primary_key")]
-    rowid_alias = keys[0] if len(keys) == 1 and str(keys[0].get("type") or "").upper() == "INTEGER" else None
+    rowid_alias = keys[0] if not table.get("indexed_primary_key") and len(keys) == 1 and str(keys[0].get("type") or "").upper() == "INTEGER" else None
     mapped_columns = []
     for index, column in enumerate(columns):
         if not isinstance(column, dict):
@@ -149,6 +149,9 @@ def sqlite_schema_profile(database_path: Path) -> dict[str, object]:
                 }
                 if row["type"] == "table":
                     entry["columns"] = sqlite_table_columns(connection, row["name"])
+                    entry["indexed_primary_key"] = bool(connection.execute(
+                        "SELECT 1 FROM pragma_index_list(?) WHERE origin='pk'", (row["name"],)
+                    ).fetchone())
                     tables.append(entry)
                 elif row["type"] == "index":
                     indexes.append(entry)

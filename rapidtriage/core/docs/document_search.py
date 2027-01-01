@@ -51,6 +51,7 @@ from .formats import (
 )
 from .mailbox_members import MailboxScan
 from .manifest import build_manifest, build_manifest_summary
+from .redaction import MaskedText
 
 DocsProgress = Callable[[int, str], None]
 """``(documents extracted so far, Korean phase message)`` of a docs search (run progress)."""
@@ -447,6 +448,17 @@ def document_extraction_error(
         "recoverable": recoverable,
         "effect": "document-skipped-search-continues",
     }
+
+
+def build_masked_preview(text: str, keyword: str, *, hidden: str, radius: int = 80) -> str:
+    """:func:`build_preview` of a text that was not masked when it was read; ``hidden`` for a hit in a secret."""
+    located = locate_normalized(text, keyword)
+    masked = MaskedText(Path(), located[0] if located else text)
+    if located is None or not masked.changed:
+        return build_preview(masked.shown, keyword, radius)
+    display, begin, end = located
+    before, after = min(begin, radius), min(len(display) - end, radius)
+    return masked.snippet(begin, end, before=before, after=after, hidden=hidden).strip().replace("\n", " ")
 
 
 def build_preview(text: str, keyword: str, radius: int = 80) -> str:

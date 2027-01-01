@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import bisect
 import datetime as dt
 import lzma
 import os
@@ -142,7 +143,7 @@ def _row(path: Path, kind: str, offset: int, **details: object) -> ArtifactRecor
         provider=JournaldProvider.name, artifact_type="linux-journald-" + kind,
         path=str(path), supported=kind == "entry",
         details={
-            "parser": "linux-journald", "parser_version": "journald-v2",
+            "parser": "linux-journald", "parser_version": "journald-v3",
             "source_path": str(path), "source_offset": offset, "source_offset_unit": "byte",
             "reportability": "triage", "coverage_status": "partial", **details,
         },
@@ -392,13 +393,54 @@ class _Reader:
             raise index_error
 
     def index(self, path: Path, slots: list[tuple[int, int, int]]) -> Iterator[ArtifactRecord]:
-        """Fill ``slots`` with (array, slot, entry) offsets of the newest entries that the budget allows."""
+        """Fill ``slots`` with (array, slot, entry) offsets of the newest entries that the budget allows.
+
+        Entry offsets grow along the index. Slots that break that order are left out with an ``invalid-entry-order``
+        row, the fewest possible: one slot that points at a later valid entry costs that slot, not the entries
+        between."""
+        try:
+            yield from self._index(path, slots)
+        except JournalError:
+            yield from self._in_order(path, slots)
+            raise
+        yield from self._in_order(path, slots)
+
+    @staticmethod
+    def _in_order(path: Path, slots: list[tuple[int, int, int]]) -> Iterator[ArtifactRecord]:
+        # WHY: evidence completeness: the longest increasing run of offsets keeps every slot that agrees with its
+        # neighbours (patience sorting, the earliest slot of an equal offset is replaced by the later one).
+        tails: list[int] = []
+        tail_slots: list[int] = []
+        previous = [-1] * len(slots)
+        for index, (_, _, offset) in enumerate(slots):
+            place = bisect.bisect_left(tails, offset)
+            if place == len(tails):
+                tails.append(offset)
+                tail_slots.append(index)
+            else:
+                tails[place], tail_slots[place] = offset, index
+            previous[index] = tail_slots[place - 1] if place else -1
+        keep = set()
+        index = tail_slots[-1] if tail_slots else -1
+        while index >= 0:
+            keep.add(index)
+            index = previous[index]
+        if len(keep) == len(slots):
+            return
+        ordered = []
+        for index, (array, position, offset) in enumerate(slots):
+            if index in keep:
+                ordered.append((array, position, offset))
+            else:
+                yield _diagnostic(path, JournalError("invalid-entry-order", position, target_offset=offset))
+        slots[:] = ordered
+
+    def _index(self, path: Path, slots: list[tuple[int, int, int]]) -> Iterator[ArtifactRecord]:
         remaining = self.n_entries
         self.skipped_entries = max(0, remaining - self.budget.entries_left)
         skip = self.skipped_entries
         array = self.array_offset
         seen = set()
-        last_entry = 0
         slot = struct.Struct("<I" if self.compact else "<Q")
         while array and remaining:
             if array in seen:
@@ -419,11 +461,37 @@ class _Reader:
             contents = self.read(array + 24 + first * slot.size, (count - first) * slot.size)
             for index, (offset,) in enumerate(slot.iter_unpack(contents), first):
                 position = array + 24 + index * slot.size
-                if offset <= last_entry:
+                # WHY: a corrupt high offset must not disqualify every later slot, so a previous target is rechecked only when the
+                # offsets go backwards.
+                while slots and offset < slots[-1][2]:
+                    _, previous_slot, previous = slots[-1]
+                    try:
+                        self.object(previous, 3, 64)
+                    except JournalError as error:
+                        if error.details["reason"] == "byte-limit":
+                            raise
+                        slots.pop()
+                        self.budget.entries_left -= 1
+                        error.details["reference_offset"] = previous_slot
+                        yield _diagnostic(path, error)
+                    else:
+                        break
+                if not offset:
                     yield _diagnostic(path, JournalError("invalid-entry-order", position, target_offset=offset))
                     continue
+                if slots and offset < slots[-1][2]:
+                    # WHY: evidence completeness: a slot going backwards must point at an entry before it may join the
+                    # order run; a run of such slots at non-entries would otherwise outvote the intact entries before.
+                    try:
+                        self.object(offset, 3, 64)
+                    except JournalError as error:
+                        if error.details["reason"] == "byte-limit":
+                            raise
+                        self.budget.entries_left -= 1
+                        error.details["reference_offset"] = position
+                        yield _diagnostic(path, error)
+                        continue
                 slots.append((array, position, offset))
-                last_entry = offset
             remaining -= count
             array = next_array
         if remaining:

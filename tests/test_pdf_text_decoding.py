@@ -231,7 +231,7 @@ class DocumentStructureTests(unittest.TestCase):
                 self.assertEqual(alone.status, "no-text")
                 self.assertIn("스트림 1개", alone.reason)
         cut = base64.a85encode(b"BT /F1 10 Tf 72 720 Td (kept) Tj ET BT (lost) Tj ET")
-        found = extract(pdf({3: page, 4: b"<< /Filter /A85 >>\nstream\n" + cut[:45] + b"\xff" + cut[46:] + b"~>\nendstream", 5: WIN_FONT}))
+        found = extract(pdf({3: page.replace(b" 6 0 R]", b"]"), 4: b"<< /Filter /A85 >>\nstream\n" + cut[:45] + b"\xff" + cut[46:] + b"~>\nendstream", 5: WIN_FONT}))
         self.assertEqual((found.text, found.warnings), ("kept", ["A85 손상"]))
 
     def test_resources_are_inherited_from_the_nearest_parent(self) -> None:

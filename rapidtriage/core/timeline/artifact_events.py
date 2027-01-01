@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import sqlite3
 from collections.abc import Iterator, Mapping
+from contextlib import closing
 from pathlib import Path
 
 from ..artifact_profiles import iter_payload_records, payload_record_count
@@ -24,7 +27,7 @@ from .field_map import (
 from .file_events import ListedMftRecords
 from .inventory import MAX_SUMMARY_LENGTH, InventoryKeyTimes
 from .stats import TimelineStats
-from .times import DATE_ONLY_NOTE, normalize_event_time
+from .times import DATE_ONLY_NOTE, _instant_key, normalize_event_time
 from .timezones import detect_evidence_timezone
 
 _RECYCLE_BODY_TEXTS = {
@@ -63,6 +66,45 @@ def iter_artifact_events(
     *,
     stats: TimelineStats | None = None,
     mft_records: ListedMftRecords | None = None,
+) -> Iterator[dict[str, object]]:
+    if payload.get("kind") == "browser" and (
+        not (types := _payload_artifact_types(payload)) or {"browser-history", "browser-visit"} <= types
+    ):
+        # WHY: a history artifact may precede or follow its visits. Only the lookup keys are kept, on disk, not a second
+        # in-memory copy of a potentially JSONL-backed browser history.
+        with closing(sqlite3.connect("")) as visits:
+            visits.execute("CREATE TABLE visit (k BLOB PRIMARY KEY, source TEXT) WITHOUT ROWID")
+            for index, row in enumerate(iter_payload_records(payload, payload_path=input_path)):
+                if index % STAGE_CHECK_EVENTS == 0 and stage_tick("브라우저 방문 대조 중", index, payload_record_count(payload)):
+                    return
+                if row.get("artifact_type") != "browser-visit":
+                    continue
+                details = row.get("details")
+                if not isinstance(details, Mapping):
+                    continue
+                table, row_id = details.get("source_table"), details.get("source_row_id")
+                if table not in _VISIT_TABLES.values() or row_id is None or details.get("url_id") is None or not details.get("timestamp"):
+                    continue
+                key = _visit_key(row.get("path"), table, details["url_id"], details["timestamp"])
+                visits.execute(
+                    "INSERT INTO visit VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET source=NULL WHERE source != excluded.source",
+                    (key, f"{table}:{row_id}"),
+                )
+            yield from _artifact_events(payload, input_path, stats, mft_records, visits)
+    else:
+        yield from _artifact_events(payload, input_path, stats, mft_records, None)
+
+
+_VISIT_TABLES = {"urls": "visits", "moz_places": "moz_historyvisits"}
+
+
+def _visit_key(path: object, table: object, url_id: object, timestamp: object) -> bytes:
+    return json.dumps((path, table, url_id, _instant_key(timestamp))).encode("ascii")
+
+
+def _artifact_events(
+    payload: Mapping[str, object], input_path: Path, stats: TimelineStats | None,
+    mft_records: ListedMftRecords | None, visits: sqlite3.Connection | None,
 ) -> Iterator[dict[str, object]]:
     inventory = InventoryKeyTimes()
     kind = str(payload.get("kind", ""))
@@ -108,6 +150,14 @@ def iter_artifact_events(
             context = compact_event_context(detail_event["context"], event_path=artifact_path)
             record_identity = "" if artifact_type in ROW_RECORD_TYPES else _record_identity(details)
             identity = detail_event.get("identity") or record_identity or f"row={row_index}"
+            table, row_id = details.get("source_table"), details.get("source_row_id")
+            if artifact_type == "browser-visit" and row_id is not None and table in _VISIT_TABLES.values():
+                identity = f"visit={table}:{row_id}"
+            elif artifact_type == "browser-history" and visits is not None and isinstance(table, str) and table in _VISIT_TABLES and row_id is not None:
+                key = _visit_key(artifact_path, _VISIT_TABLES[table], row_id, timestamp)
+                match = visits.execute("SELECT source FROM visit WHERE k=?", (key,)).fetchone()
+                if match and match[0] is not None:
+                    identity = f"visit={match[0]}"
             element_identity = str(detail_event.get("element_identity") or "")
             event_details: dict[str, object] = {
                 "kind": kind,

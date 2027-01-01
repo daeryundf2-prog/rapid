@@ -123,11 +123,15 @@ describe("SqliteView", () => {
       fireEvent.click(screen.getByRole("button", { name: "WAL 프레임 미리보기" }));
       await waitFor(() => expect(container.querySelector(".sqlite-wal-frames")).toBeTruthy());
       const frames = container.querySelector(".sqlite-wal-frames") as HTMLElement;
-      const column = [...frames.querySelectorAll("th")].findIndex((th) => th.textContent === "체크섬 일치");
-      const cells = [...frames.querySelectorAll("tbody tr")].map((row) => row.children[column]?.textContent);
+      const cellsOf = (name: string) => {
+        const column = [...frames.querySelectorAll("th")].findIndex((th) => th.textContent === name);
+        return [...frames.querySelectorAll("tbody tr")].map((row) => row.children[column]?.textContent);
+      };
+      const cells = cellsOf("체크섬 일치");
+      const applied = cellsOf("SQLite 적용");
       const text = frames.textContent ?? "";
       unmount();
-      return { cells, text };
+      return { cells, applied, text };
     };
     const frame = (frame_index: number, checksum_valid?: boolean) => ({
       frame_index,
@@ -146,6 +150,19 @@ describe("SqliteView", () => {
     expect(header.text).toContain("WAL 헤더의 체크섬이 맞지 않아");
     const intact = await show({ header: { checksum_valid: true }, frames: [frame(1, true)] });
     expect(intact.text).not.toContain("체크섬이 맞지 않");
+    expect(intact.text).not.toContain("끝나지 않은 쓰기");
+    // WHY: SQLite file format 4.4: a valid frame after the last commit frame belongs to a write that never committed.
+    const unfinished = await show({
+      header: { checksum_valid: true },
+      frames: [
+        { ...frame(1, true), committed: true },
+        { ...frame(2, true), is_commit_frame: false, committed: false },
+        { ...frame(3, true), is_commit_frame: false, committed: null },
+      ],
+    });
+    expect(unfinished.cells).toEqual(["예", "예", "예"]);
+    expect(unfinished.applied).toEqual(["예", "아니오", "미확인"]);
+    expect(unfinished.text).toContain("마지막 커밋 프레임 뒤의 프레임은 끝나지 않은 쓰기라서");
   });
 
   it("shows the WAL banner and loads the WAL frame preview", async () => {

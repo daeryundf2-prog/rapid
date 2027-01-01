@@ -86,6 +86,8 @@ function decodedText(value: RegistryValue): ReactNode {
       return String(value.decoded ?? "") + (value.decoded_truncated ? " …" : "");
     case "binary":
       return <span className="explorer-muted">이진 데이터</span>;
+    case "partial":
+      return <span className="explorer-muted">일부만 읽음 ({n(value.data_bytes_read ?? 0)} B)</span>;
     case "empty":
       return <span className="explorer-muted">(비어 있음)</span>;
     case "too-large":
@@ -97,6 +99,7 @@ function decodedText(value: RegistryValue): ReactNode {
 
 function ValueTable({ data }: { data: RegistryValues }) {
   if (data.values.length === 0) {
+    if (data.values_status === "partial") return null; // WHY: the key panel shows the declared/read counts of the evidence.
     return (
       <p className="explorer-note">
         {data.values_status === "names-only"
@@ -280,7 +283,7 @@ function KeyDetails({ runId, hive, keyPath }: { runId: string; hive: RegistryHiv
       <p className="explorer-citation explorer-mono" title="인용">
         {data.citation.text}
       </p>
-      {data.values_status === "names-only" ? <p className="explorer-note">{data.reason}</p> : null}
+      {data.reason ? <p className="explorer-note">{data.reason}</p> : null}
       <ValueTable data={data} />
       <LinkedRows data={data} onJump={jump} />
     </div>

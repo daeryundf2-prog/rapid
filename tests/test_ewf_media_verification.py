@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import random
+import struct
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 from unittest import mock
 
@@ -13,8 +15,11 @@ from rapidtriage.core import e01_hash
 from rapidtriage.core.e01 import (
     build_e01_segment_set_profile,
     describe_source_integrity,
+    discover_e01_segments,
 )
 from rapidtriage.core.e01 import segments as e01_segments
+from rapidtriage.core.e01.segments import e01_source_signature
+from rapidtriage.core.image_parts import ewf_image_parts
 from tests.ewf_writer import CHUNK, ewf_segments
 
 MEDIA = random.Random(1).randbytes(CHUNK * 9 + 512 * 7)
@@ -93,6 +98,42 @@ class SegmentSetProfileTests(SegmentSetCase):
         cut = build_e01_segment_set_profile(self.root / "disk.E01")
         self.assertEqual((cut["contiguous"], cut["validation_status"], cut["segment_count"]), (False, "review-required", 3))
         self.assertIn("disk.E04", " ".join(cut["warnings"]))
+
+    def test_a_whole_image_with_a_stale_tail_is_read_and_can_go_to_the_external_tools(self) -> None:
+        first = ewf_segments(b"N" * 32768)[0]
+        stale = ewf_segments(b"O" * 98304, chunks_per_segment=1)
+        for left in ((2,), (2, 3), (3,)):
+            with self.subTest(left), tempfile.TemporaryDirectory(dir=self.root) as folder:
+                source = Path(folder) / "disk.E01"
+                source.write_bytes(first)
+                for number in left:
+                    source.with_suffix(f".E{number:02d}").write_bytes(stale[number - 1])
+                parts = ewf_image_parts(discover_e01_segments(source))
+                self.assertEqual([path.name for path in parts.readable], ["disk.E01"])
+                self.assertEqual(parts.fault, "")
+                # WHY: provenance: a copy that an earlier version made with the stale parts has no such mark in its checkpoint.
+                self.assertEqual(e01_source_signature(source)["segments"][0]["files_behind_the_end"], len(left))
+                self.assertIn("조각이 더 있습니다", parts.problem)
+
+    def test_an_end_mark_before_the_stated_data_leaves_nothing_out(self) -> None:
+        one, two = ewf_segments(b"N" * 65536, chunks_per_segment=1)
+        at = one.rindex(b"next")
+        section = one[at : at + 72].replace(b"next", b"done")
+        ended = one[:at] + section + struct.pack("<I", zlib.adler32(section))
+        parts = ewf_image_parts(discover_e01_segments(self.write([ended, two])))
+        self.assertEqual(len(parts.readable), 2)
+        self.assertEqual(parts.trailing, 0)
+        self.assertIn("조각이 더 있습니다", parts.problem)
+
+    def test_done_separates_the_error_map_and_digest_from_a_stale_tail(self) -> None:
+        first = ewf_segments(b"N" * 32768, read_errors=[(5, 2)])[0]
+        stale = ewf_segments(b"O" * 65536, chunks_per_segment=1, read_errors=[(90, 3)])[1]
+        source = self.write([first, stale])
+        profile = build_e01_segment_set_profile(source)
+        self.assertEqual(profile["acquisition_error_ranges"], [{"start_sector": 5, "sector_count": 2}])
+        self.assertTrue(profile["warnings"])
+        result = e01_hash.run_e01_streaming_hash(source_path=source, output_dir=self.root / "out")
+        self.assertEqual(result["digests"]["sha256"], hashlib.sha256(first).hexdigest())
 
 
 if __name__ == "__main__":
