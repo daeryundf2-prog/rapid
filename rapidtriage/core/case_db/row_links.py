@@ -462,7 +462,7 @@ class _Lookup:
         self._keys: dict[int, tuple[object, ...]] = {}
         for row_id, (record, parts) in records.items():
             values = seen.get(record.group, {})
-            # WHY: the values that differ most between the wanted rows tell most other rows apart, too.
+            # WHY: evidence rows can be many: the values that differ most between the wanted rows tell most other rows apart, too.
             best = sorted(singles[row_id], key=lambda field: (-len(values[field]), not _is_name(field), _field((parts[0], {}), field) is None, field))
             fields = tuple(best[:_LOOKUP_FIELDS])
             self._keys[row_id] = tuple(singles[row_id][field] for field in fields)

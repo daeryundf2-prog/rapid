@@ -229,7 +229,7 @@ def carry_marks(connection: sqlite3.Connection, case_id: str, current: int) -> d
             linked |= link_marked_rows(connection, case_id, source, current, linked_at=now_iso(), leave=answered, also=confirmed)
     left = [{"target_type": item.target_type, "target_id": item.target_id, "reason": item.reason} for item in earlier_decisions(connection, case_id)]
     links = RowLinks(connection)
-    # WHY: a row takes one mark, so a later link can push an earlier one off; that mark is in the list.
+    # WHY: evidence: a row takes one mark, so a later link can push an earlier one off; that mark is in the list.
     return {"linked": sum(_import_of(connection, table, links.current(table, one)) == current for table, one in linked), "not_linked": left}
 
 
