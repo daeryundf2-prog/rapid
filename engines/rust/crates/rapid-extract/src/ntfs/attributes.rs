@@ -207,6 +207,14 @@ impl Attr {
         }
     }
 
+    /// The bytes that this non-resident attribute says its clusters have.
+    pub(super) fn allocated_size(&self) -> i128 {
+        let at = self.offset + 0x28;
+        self.data
+            .get(at..at + 8)
+            .map_or(0, |bytes| u64_at(bytes, 0) as i128)
+    }
+
     /// `AttributeHeader.dataruns()`.
     pub fn dataruns(&self) -> Res<Vec<Run>> {
         self.runs_with_length(varint)
