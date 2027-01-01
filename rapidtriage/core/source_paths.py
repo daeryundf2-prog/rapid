@@ -48,7 +48,9 @@ def _rooted_tail(text: str) -> list[str]:
 
 
 def candidate_source_paths(raw_path: str, allowed_roots: Iterable[Path]) -> list[Path]:
-    """Return safe source-path candidates for absolute, relative, and Windows-style paths."""
+    """Return safe source-path candidates for absolute, relative, and Windows-style paths.
+
+    "~" is kept as recorded: it is the home of a user of the evidence or a part of a name, never the home of the examiner."""
     text = str(raw_path or "")
     if not text.strip():
         return []
@@ -56,13 +58,13 @@ def candidate_source_paths(raw_path: str, allowed_roots: Iterable[Path]) -> list
     given_roots = [Path(root).expanduser() for root in allowed_roots]
     roots = [root.resolve() for root in given_roots]
     candidates: list[Path] = []
-    requested = Path(text).expanduser()
+    requested = Path(text)
     # WHY: a path in an evidence row belongs to the source computer; only roots the run itself reads from are looked up.
     foreign = names_remote_or_device(text) and not any(lexically_within(text, str(root)) for root in (*given_roots, *roots))
 
     def add(path: Path) -> None:
         try:
-            resolved = path.expanduser().resolve()
+            resolved = path.resolve()
         except OSError:
             return
         if resolved not in candidates:
@@ -99,7 +101,7 @@ def resolve_source_path_in_roots(raw_path: str, allowed_roots: Iterable[Path]) -
         if any(is_relative_to(candidate, root) for root in roots):
             return candidate
     text = str(raw_path or "")
-    return Path(text) if names_remote_or_device(text) else Path(text).expanduser().resolve()
+    return Path(text) if names_remote_or_device(text) else Path(text).resolve()
 
 
 def source_path_resolution_diagnostics(
