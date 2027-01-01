@@ -211,7 +211,7 @@ class ValidDataLengthTests(unittest.TestCase):
         runs = data + struct.unpack_from("<H", volume, data + 0x20)[0]
         _length, *first = volume[runs + 1 : runs + 6]
         disk = bytearray(2048 * 512)
-        # The partition table states 512 MB as well.
+        # WHY: format: the partition table states 512 MB as well.
         struct.pack_into("<B3xB3xII", disk, 0x1BE, 0, 7, 2048, 1 << 20)
         disk[510:512] = b"\x55\xaa"
         module, _problem = load_extract_extension()
