@@ -87,6 +87,15 @@
 - A search of an imported run names the results that lie outside its folder and were not read. It said nothing and found 0.
 - The document list of an image gives the modification time that its file list gives, not that of the extracted copy. A resumed run makes
   the list again and keeps the decisions on it.
+- The registry explorer shows the values of the key that is open. In a hive with keys of the same name, such as `Parameters`, it could show the
+  values of another one.
+- One damaged value no longer costs the record that holds it or the records after it: a photo with an impossible GPS time, a chat message
+  with an oversized time, a line of a Linux log at the edge of the calendar, a file in the Recycle Bin of an image whose name only looks
+  like an index, a time zone that does not exist (`+24:00`), and a cut file name in an EGG archive. The value is left out or kept as
+  written, and the rest is read. Resuming a finished run of an earlier version keeps its photo times, messages and EGG lists; process the
+  evidence anew to read them.
+- `rapidtriage case-backup` refuses a database that is no case of Rapid and leaves it as it is. It could write into an evidence database that was named by mistake.
+- The files of one category open at once in a large case after the first page. Every page read the whole list of files again.
 
 ## 0.2.2
 

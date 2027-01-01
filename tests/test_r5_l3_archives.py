@@ -10,6 +10,7 @@ import struct
 import tempfile
 import unittest
 import zlib
+from hashlib import sha256
 from pathlib import Path
 
 from rapidtriage.artifacts.generic import collect_archive_inventory
@@ -173,6 +174,23 @@ class EggTests(unittest.TestCase):
         path = self.base / name
         path.write_bytes(data)
         return path
+
+    def test_a_cut_name_costs_only_the_name(self) -> None:
+        first, second, third = (egg_file(f"{number}.txt", str(number).encode(), file_id=number) for number in (1, 2, 3))
+        for flags, stored in ((0x10, 2), (0x20, 4), (0x30, 6)):
+            for length in range(stored + 1):
+                with self.subTest(flags=flags, length=length):
+                    cut = second.replace(extra(EGG_FILENAME, b"2.txt"), extra(EGG_FILENAME, bytes(length), flags))
+                    listing = list_egg(self.write("cut.egg", egg_archive(first, cut, third)))
+                    self.assertEqual([entry["name"] for entry in listing["entries"]], ["1.txt", "", "3.txt"])
+                    self.assertEqual([entry["sha256"] for entry in listing["entries"]], [sha256(str(number).encode()).hexdigest() for number in (1, 2, 3)])
+                    self.assertEqual((listing["analysis_status"], listing["notes"]), ("egg-partial", ["이름이 비었거나 잘려 읽지 못한 항목 1개(순서: 2)"]))
+
+    def test_many_cut_names_take_one_short_note(self) -> None:
+        unnamed = egg_file("", b"x")
+        listing = list_egg(self.write("unnamed.egg", egg_archive(*[unnamed] * 300)))
+        self.assertEqual(len(listing["entries"]), 300)
+        self.assertEqual(listing["notes"], ["이름이 비었거나 잘려 읽지 못한 항목 300개(순서: 1, 2, 3, 4, 5 등)"])
 
     def test_methods_extract_and_list(self) -> None:
         body = "고객 명단 synthetic ".encode() * 50

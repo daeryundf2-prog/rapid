@@ -19,6 +19,7 @@ except ModuleNotFoundError:  # pragma: no cover - optional dependency
 
 from rapidtriage.artifacts.windows.registry import NativeRegistryHive
 from rapidtriage.core.jobs import RunJobStore
+from tests.registry_hive_gen import GenKey, GenValue, RegfBuilder, utf16z
 from tests.test_parser_quality_registry import (
     REG_DWORD,
     REG_MULTI_SZ,
@@ -62,7 +63,7 @@ def key_tree_rows(hive_bytes: bytes, hive_path: str, mount: str) -> list[dict[st
                     "subkey_count": key.subkey_count,
                     "value_count": key.value_count,
                     "value_names": [str(value.name) for value in hive.values(key)],
-                    "cell_offset": key.offset,
+                    "cell_offset": 0x1000 + key.offset,
                 },
             }
         )
@@ -76,6 +77,29 @@ def file_row(root: Path, relative: str, size: int, **extra: object) -> dict[str,
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for explorer API tests")
 class ExplorersApiTests(unittest.TestCase):
+    def test_value_lookup_uses_the_selected_cell_not_one_bin_later(self) -> None:
+        def leaf(name: str, text: str, pad: int = 0) -> GenKey:
+            values = [GenValue("Marker", 1, utf16z(text))]
+            if pad:
+                values.append(GenValue("Pad", 3, b"p" * pad))
+            return GenKey(name, values=values)
+
+        root = leaf("ROOT", "ROOT", 3789)
+        root.children.append(leaf("Child", "CHILD"))
+        nested = GenKey("ROOT", children=[GenKey("A", children=[leaf("Parameters", "A", 3728)]),
+                                          GenKey("B" * 25, children=[leaf("Parameters", "B")])])
+        for tree, relative, expected in ((root, "", "ROOT"), (nested, r"\A\Parameters", "A")):
+            blob = RegfBuilder().build(tree)
+            self.hive_path.write_bytes(blob)
+            mount = r"HKLM\SYSTEM"
+            rows = key_tree_rows(blob, str(self.hive_path), mount)
+            index = registry_tree.build_registry_index(("r",), [(registry_tree.REGISTRY_KIND, {"artifacts": rows}, Path("test.json"))])
+            info, = index.hives.values()
+            node = registry_tree.require_key(index, info, mount + relative)
+            values, _, problem = registry_tree.read_key_values(index, info, node, self.hive_path, limit=10)
+            self.assertIsNone(problem)
+            self.assertEqual([v["decoded"] for v in values if v["name"] == "Marker"], [expected])
+
     def setUp(self) -> None:
         fs_tree.clear_fs_index_cache()
         registry_tree.clear_registry_index_cache()

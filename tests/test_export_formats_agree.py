@@ -178,17 +178,16 @@ def test_many_indicators_whose_files_are_gone_read_each_output_once(run: Run) ->
         return [{"output_path": output, "pointer": f"/artifacts/{at + number}/details/name"} for number in numbers]
 
     add_indicators(run, sources(0, 1, 2), sources(3, 4, 6), sources(5, 0))
-    read, opened = selection_export.iter_artifact_output_row_views, []
+    read, passes = selection_export.read_payload_records, []
 
-    def counted(path: Path) -> object:
-        opened.append(path)
-        return read(path)
+    def counted(payload: Mapping[str, object], indexes: set[int]) -> object:
+        passes.append(indexes)
+        return read(payload, indexes)
 
-    with patch.object(selection_export, "iter_artifact_output_row_views", counted):
+    with patch.object(selection_export, "read_payload_records", counted):
         rows = run.table([{"collection": "indicators", "locator": f"/indicators/{number}"} for number in range(3)])
     assert [row["원본 파일 이름"] for row in rows] == ["gone-0.txt", "계약서.txt", "gone-5.txt"]
-    first_places, other_places = 1, 1
-    assert len(opened) == first_places + other_places
+    assert len(passes) == 1
 
 
 def test_the_report_gives_the_size_of_a_file_that_the_list_lacks(run: Run) -> None:
@@ -199,6 +198,51 @@ def test_the_report_gives_the_size_of_a_file_that_the_list_lacks(run: Run) -> No
     docs_path.write_text(json.dumps(docs), encoding="utf-8")
     put_in_report(run, ("docs", "/results/0"))
     assert "| 크기 | 5바이트 |" in report(run)["md"].decode("utf-8")
+
+
+def test_the_report_and_its_list_give_the_size_recorded_for_a_document_that_the_file_list_lacks(run: Run) -> None:
+    (run.root / "unlisted.dat").write_bytes(b"12345")
+    docs_path = run.output / "rapidtriage-docs.json"
+    docs = json.loads(docs_path.read_text(encoding="utf-8"))
+    docs["results"] = [{"path": str(run.root / "unlisted.dat"), "name": "unlisted.dat", "kind": "txt", "size": 9}]
+    docs_path.write_text(json.dumps(docs), encoding="utf-8")
+    put_in_report(run, ("docs", "/results/0"))
+    written = report(run)
+    assert of_item(read_table(written["xlsx"], "xlsx"), "unlisted.dat", ["원본 크기(byte)"]) == {"원본 크기(byte)": "9"}
+    assert "| 크기 | 9바이트 |" in written["md"].decode("utf-8")
+
+
+def test_indicators_behind_a_damaged_record_find_their_files_in_one_pass(run: Run) -> None:
+    from rapidtriage.api.app.runops import selection_export
+
+    records_path = run.output / "rapidtriage-artifacts-big.records.jsonl"
+    lines = [json.dumps({"artifact_type": "x", "path": str(run.root / name), "details": {}}) for name in ("gone-1.txt", "x", "계약서.txt", "fat.txt")]
+    lines[1] = '{"artifact_type": "x", "pa'
+    records_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    output, summary_path = run.output / "rapidtriage-artifacts-big.json", run.output / "rapidtriage-run-summary.json"
+    output.write_text(json.dumps({"command": "artifacts", "kind": "big", "artifacts": [], "records_path": str(records_path), "record_count": 4}), encoding="utf-8")
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    summary["outputs"]["artifacts_big"] = str(output)
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+    add_indicators(run, *([{"output_path": str(output), "pointer": f"/artifacts/{at}/details/a"} for at in (0, last)] for last in (2, 3)))
+    read, passes = selection_export.read_payload_records, []
+
+    def counted(payload: Mapping[str, object], indexes: set[int]) -> object:
+        passes.append(sorted(indexes))
+        return read(payload, indexes)
+
+    with patch.object(selection_export, "read_payload_records", counted), patch("rapidtriage.core.case.read_payload_record", side_effect=AssertionError):
+        rows = run.table([{"collection": "indicators", "locator": f"/indicators/{number}"} for number in range(2)])
+    assert [row["원본 파일 이름"] for row in rows] == ["계약서.txt", "fat.txt"]
+    assert passes == [[0, 2, 3]]
+
+
+def test_a_reported_row_with_a_path_that_starts_with_a_tilde_is_named_and_not_an_error(run: Run) -> None:
+    add_files(run, {}, [{"artifact_type": "x", "path": "~$보고서.docx", "details": {"name": "n"}}])
+    put_in_report(run, ("artifacts-registry", f"/artifacts/{len(run.records) - 1}"))
+    for name in ("case-report", "reviewer-bundle"):
+        answer = run.client.post(f"/api/runs/{run.run_id}/{name}", json={})
+        assert answer.status_code == 409 and "~$보고서.docx" in answer.text, answer.text
 
 
 def test_a_damaged_file_list_stops_neither_report_nor_export_after_an_analysis_of_the_volume(tmp_path: Path) -> None:

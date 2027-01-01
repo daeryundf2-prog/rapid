@@ -58,6 +58,8 @@ def parse_chat_time(value: object) -> tuple[str, str]:
     raw = str(value).strip()
     number: float | None = None
     if isinstance(value, (int, float)):
+        if not SECONDS_2000 <= value <= SECONDS_2100 * 1_000_000:
+            return "", raw
         number = float(value)
     elif re.fullmatch(r"\d{9,17}(?:\.\d+)?", raw):
         number = float(raw)

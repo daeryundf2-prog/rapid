@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from itertools import islice
 from pathlib import Path, PureWindowsPath
 from typing import Any
@@ -123,30 +123,45 @@ def read_payload_record(
     payload_path: Path | str | None = None,
     expand: bool = True,
 ) -> dict[str, object] | None:
-    """The artifact row a ``/artifacts/<index>`` locator cites, or ``None`` when that record holds no row.
+    """The artifact row a ``/artifacts/<index>`` locator cites, or ``None`` when that record holds no row."""
+    return next((row for _index, row in read_payload_records(payload, {index}, payload_path=payload_path, expand=expand)), None)
+
+
+def read_payload_records(
+    payload: Mapping[str, object], indexes: Collection[int], *, payload_path: Path | str | None = None, expand: bool = True
+) -> Iterator[tuple[int, dict[str, object] | None]]:
+    """``(index, row)`` of each artifact row that ``/artifacts/<index>`` locators cite, in one pass; ``None`` for a record without a row.
 
     JSONL records are numbered as in ``api.app.jsonl_records``: only lines that start with ``{`` take an
-    index. The lines before the record are not parsed, so a damaged one neither shifts nor hides it.
+    index. The other records are not parsed, so a damaged one neither shifts nor hides a cited one.
     """
+    wanted = sorted({index for index in indexes if index >= 0})
     records_path = resolve_records_path(payload, payload_path)
-    row: object = None
+    profiles = payload.get(PROFILES_PAYLOAD_KEY) if expand else None
+    profiles = profiles if isinstance(profiles, Mapping) else None
+    native = payload_row_kernels(payload) if profiles else None
+
+    def shown(row: object) -> dict[str, object] | None:
+        if not isinstance(row, dict):
+            return None
+        return expand_profile(row, profiles, copy_templates=False, native=native) if profiles and row.get(PROFILE_REF_KEY) else row
+
     if records_path is None:
         inline = payload.get("artifacts")
-        if isinstance(inline, list) and 0 <= index < len(inline):
-            row = inline[index]
-    else:
-        with open(records_path, "rb") as handle:
-            records = (line for line in map(bytes.strip, handle) if line.startswith(b"{"))
+        for index in wanted if isinstance(inline, list) else ():
+            yield index, shown(inline[index]) if index < len(inline) else None
+        return
+    with open(records_path, "rb") as handle:
+        records = (line for line in map(bytes.strip, handle) if line.startswith(b"{"))
+        read = 0
+        for index in wanted:
+            line = next(islice(records, index - read, None), b"null")
+            read = index + 1
             try:
-                row = json.loads(next(islice(records, index, None), b"null")) if index >= 0 else None
+                row = json.loads(line)
             except ValueError:
-                return None
-    if not isinstance(row, dict):
-        return None
-    profiles = payload.get(PROFILES_PAYLOAD_KEY) if expand else None
-    if isinstance(profiles, Mapping) and profiles and row.get(PROFILE_REF_KEY):
-        return expand_profile(row, profiles, copy_templates=False, native=payload_row_kernels(payload))
-    return row
+                row = None
+            yield index, shown(row)
 
 
 def payload_record_count(payload: Mapping[str, object]) -> int:
