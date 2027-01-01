@@ -22,7 +22,11 @@ from rapidtriage.core.case_db.row_templates import keep_row_templates
 from rapidtriage.core.case_db.run_search_rows import create_row_indexes
 from rapidtriage.core.case_db.schema import apply_schema
 from rapidtriage.core.case_package import PackageStopped, stale_hash
-from rapidtriage.core.case_package.databases import database_problem, is_database, known_shapes
+from rapidtriage.core.case_package.databases import (
+    database_problem,
+    is_database,
+    known_shapes,
+)
 from rapidtriage.core.run.pipeline import run_triage_mode
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 from tests.earlier_decision_support import LIVE, SKIPPED, stick
