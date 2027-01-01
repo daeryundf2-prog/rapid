@@ -20,6 +20,11 @@ def resolved_path(value: str | Path) -> Path:
     return Path(value).expanduser().resolve()
 
 
+def typed_evidence_path(value: str) -> str:
+    """A path of the evidence as the examiner typed it: "~/" is the own home, a name such as "~$report.docx" stays."""
+    return value if value.startswith("~$") else os.path.expanduser(value)
+
+
 def optional_path(value: str | None) -> Path | None:
     """The resolved path of an optional path argument, ``None`` when it is unset or empty."""
     return resolved_path(value) if value else None
