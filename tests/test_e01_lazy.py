@@ -729,7 +729,7 @@ class SameRecordTests(unittest.TestCase):
             volume.dump_mft.return_value = False
             stats = {"errors": 0, "time_restore_skips": 0}
             with self.subTest(written=written):
-                self.assertTrue(e01_native.extraction._dump_mft(volume, Path("MFT.bin"), stats, written_bytes=written))
+                self.assertTrue(e01_native.extraction._dump_mft(volume, Path("MFT.bin"), stats, mock.Mock(), written_bytes=written))
                 self.assertEqual(stats["errors"], errors)
 
 

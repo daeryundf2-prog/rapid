@@ -56,6 +56,13 @@ from .output_names import _safe_component
 
 BITMAP_RECORD = 6
 _IN_USE, _DIRECTORY = 1, 2
+_ATTR_BITMAP = 0xB0
+_MFT_BITMAP_MAX_BYTES = 1 << 26
+"""One bit per record: more than 500 million of them."""
+_NUMBERED_RECORD_OFFSET = 0x30
+"""Records of NTFS 3.1 and later have their update sequence here and their own number, 4 bytes, before it."""
+FIRST_USER_RECORD = 24
+"""NTFS keeps the records before it for its own files and does not fill all of them."""
 _BITMAP_CHUNK_BYTES = 1 << 20
 _BITMAP_CHUNKS = 32
 PARENT_CACHE_RECORDS = 65_536
@@ -184,6 +191,7 @@ class DeletedFiles:
         self.folder = lru_cache(maxsize=PARENT_CACHE_RECORDS)(self._read_folder)
         self._written = dict(scan_deleted_folder(extract_dir))
         self.counts: Counter[str] = Counter()
+        self._in_place = bytearray()
 
     def _records(self) -> Iterator[tuple[int, bytes]]:
         step = max(_COPY_BYTES // self._record_size, 1) * self._record_size
@@ -191,12 +199,37 @@ class DeletedFiles:
         while True:
             self._mft.seek(start)
             chunk = self._mft.read(step)
+            self._in_place.extend(bytes(max((start + len(chunk)) // self._record_size // 8 + 1 - len(self._in_place), 0)))
             for offset in range(0, len(chunk) - self._record_size + 1, self._record_size):
                 if chunk[offset : offset + 4] == b"FILE":
-                    yield (start + offset) // self._record_size, chunk[offset : offset + self._record_size]
+                    number = (start + offset) // self._record_size
+                    if chunk[offset + 4] < _NUMBERED_RECORD_OFFSET or chunk[offset + 0x2C : offset + 0x30] == number.to_bytes(4, "little"):
+                        self._in_place[number >> 3] |= 1 << (number & 7)
+                    yield number, chunk[offset : offset + self._record_size]
             if len(chunk) < step:
                 return
             start += step
+
+    def records_not_in_place(self) -> tuple[int, bool]:
+        """How many records the ``$BITMAP`` of the ``$MFT`` has in use that :meth:`rows` did not find in their place, and whether it was read whole.
+
+        WHY: format: the bitmap is stored apart from the run list, the size and the valid length of the table. When one of those is damaged,
+        records are read as zeros or from another place, and only the bitmap still tells that files are missing."""
+        parts = [part for part in self.all_attributes(0, self._volume.mft_record)[0] if part.type_code == _ATTR_BITMAP and not part.named]
+        if not parts:
+            return 0, False
+        try:
+            if parts[0].resident:
+                bitmap = parts[0].value()
+                size = len(bitmap)
+            else:
+                parts.sort(key=_Attribute.first_cluster)
+                size = min(parts[0].data_size(), parts[0].valid_data_length(), _MFT_BITMAP_MAX_BYTES)
+                bitmap = self._volume._read_runs([run for part in parts for run in part.runs()], 0, size)
+        except (NtfsUnallocError, NativeImageError, OSError):
+            return 0, False
+        missing = int.from_bytes(bitmap, "little") & ~int.from_bytes(self._in_place, "little")
+        return (missing >> FIRST_USER_RECORD).bit_count(), len(bitmap) == size
 
     def _record(self, number: int) -> bytes | None:
         self._mft.seek(number * self._record_size)

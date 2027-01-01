@@ -23,7 +23,7 @@ for folder, dirs, names in os.walk(base):
         tree.update(f"{os.path.relpath(p,base)}|{s.st_size}|{s.st_mtime_ns}|{d.hexdigest()}\n".encode("utf-8","surrogatepass")); count+=1
 e=r["existing_files"]; st=r["stats"]
 print("FACTS"+json.dumps({"engine": (r.get("extract_engine") or {}).get("active","python"), "files": st["files"], "errors": st["errors"], "records": st["mft_record_count"],
- "not_there": st.get("mft_records_not_there",0), "not_in_place": e.get("records_not_in_place",0), "no_room": st.get("mft_without_room_bytes",0), "error": e.get("error"),
+ "not_there": st.get("mft_records_not_there",0), "not_in_place": e.get("records_not_in_place",0) or int(bool(e.get("records_in_use_unread"))), "no_room": st.get("mft_without_room_bytes",0), "error": e.get("error"),
  "deleted": r["deleted_files"].get("counts",{}).get("listed"), "mft": hashlib.sha256((out/"system/MFT.bin").read_bytes()).hexdigest()[:16], "tree": tree.hexdigest()[:16], "count": count}))
 '''
 here=Path.cwd(); reference=Path(sys.argv[1]).resolve(); work=Path(sys.argv[2]).resolve(); work.mkdir(parents=True,exist_ok=True)
@@ -131,7 +131,7 @@ class Device(io.RawIOBase):
         a=s.at&~4095; e=-(-(s.at+n)//4096)*4096; s.f.seek(a); d=s.f.read(e-a)[s.at-a:][:n]; s.at+=len(d); return d
 d=Device(sys.argv[1]); vol=NtfsMetadataStreams(d); t=Path(tempfile.mkdtemp())/"MFT.bin"; ok=vol.dump_mft(t); seen=[0]
 with t.open("rb") as mft:
-    f=DeletedFiles(vol,mft,t.parent,lambda n,r: seen.__setitem__(0,seen[0]+1)); n=sum(1 for _ in f._records()); lost=f.records_not_in_place()
+    f=DeletedFiles(vol,mft,t.parent,lambda n,r: seen.__setitem__(0,seen[0]+1)); n=sum(1 for _ in f._records()); lost,checked=f.records_not_in_place(); lost=lost or int(not checked)
 t.unlink(); print("FACTS"+json.dumps({"records":vol.mft_record_count,"with a record":n,"not_there":vol.mft_records_not_there,"not_in_place":lost,"whole":ok,"runs":len(vol._runs)}))
 '''
     global rows

@@ -370,6 +370,11 @@ def native_coverage_notes(stats: Mapping[str, object]) -> tuple[list[str], list[
             f"파일 목록($MFT)의 크기가 손상되어 실제로 있는 것보다 크게 적혀 있습니다. 기록이 있는 {count('mft_record_count'):,}개까지만 읽었습니다. "
             "빠진 파일이 있을 수 있으니 이미지를 다른 도구로도 확인하세요."
         )
+    if count("mft_without_room_bytes"):
+        missing.append(
+            f"파일 목록($MFT)의 사본 {count('mft_without_room_bytes') / (1 << 30):,.1f} GB가 들어갈 공간이 출력 드라이브에 없어 만들지 않았습니다. "
+            "지운 파일의 목록과 변경 기록이 결과에 없습니다. 공간을 비우거나 다른 드라이브를 출력 폴더로 정해 다시 처리하세요."
+        )
     if count("refused_reads"):
         missing.append(
             f"손상된 NTFS 메타데이터가 비정상적으로 큰 읽기를 {count('refused_reads'):,}번 요구해 그 항목을 읽지 않았습니다. "

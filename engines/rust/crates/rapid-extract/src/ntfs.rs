@@ -181,17 +181,19 @@ impl<M: Media> Ntfs<M> {
         }
         let declared = u64_at(&boot, 0x28) as i128 * sector_size;
         ntfs.mft_stated_size = ntfs.mft.size;
-        ntfs.end_mft_with_its_clusters(&stored, declared);
+        ntfs.end_mft_with_its_clusters(&stored, data[0].allocated_size(), declared);
         Ok(ntfs)
     }
 
     /// `NtfsVolumeFacts._stored_mft_bytes`: a damaged record can state any size and any length of a
-    /// run, and nothing is stored behind the clusters of the `$MFT` or the end of the volume.
-    fn end_mft_with_its_clusters(&mut self, stored: &[Run], declared: i128) {
+    /// run, the boot sector any size of the volume, and nothing is stored behind the clusters of the
+    /// `$MFT` or the end of the image.
+    fn end_mft_with_its_clusters(&mut self, stored: &[Run], allocated: i128, declared: i128) {
         let Kind::Runlist { runs, .. } = &self.mft.kind else {
             return;
         };
-        let volume = declared.max(self.vol.borrow().size() as i128) / self.cluster_size;
+        let held = self.vol.borrow().size() as i128;
+        let volume = declared.max(held) / self.cluster_size;
         let (mut start, mut end) = (0, 0);
         for (lcn, count) in stored {
             let first = lcn.unwrap_or(0);
@@ -200,7 +202,14 @@ impl<M: Media> Ntfs<M> {
             }
             start += count;
         }
-        let end = end.min(volume) * self.cluster_size;
+        // An image that ends early can lack a piece of the table and have the ones behind it, so its
+        // size does not end a table whose allocated size, run lengths and size agree.
+        let most = if allocated == start * self.cluster_size && allocated >= self.mft.size {
+            volume
+        } else {
+            (held + self.cluster_size - 1) / self.cluster_size
+        };
+        let end = end.min(most) * self.cluster_size;
         if end < self.mft.size {
             let valid = self.mft.valid.min(end);
             self.mft = Stream::runlist(runs.clone(), end, self.cluster_size)

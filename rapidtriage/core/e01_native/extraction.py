@@ -219,9 +219,13 @@ def _run_rust_engine(
     return True
 
 
-def _dump_mft(volume: NtfsVolumeFacts, mft_path: Path, stats: dict[str, int], *, written_bytes: int | None) -> bool:
+def _dump_mft(volume: NtfsVolumeFacts, mft_path: Path, stats: dict[str, int], guard: ExtractSpaceGuard, *, written_bytes: int | None) -> bool:
     """Write the ``$MFT`` stream, unless ``written_bytes`` of it are there, with its record's times to ``mft_path``; an incomplete one counts as
     an error."""
+    if written_bytes is None and not guard.has_room(volume.mft_size, replacing=mft_path):
+        # WHY: evidence: a copy that cannot be whole must not take the last space from the files and the analysis.
+        stats["mft_without_room_bytes"] = volume.mft_size
+        return False
     try:
         if not (volume.dump_mft(mft_path) if written_bytes is None else written_bytes == volume.mft_size):
             stats["errors"] += 1
@@ -413,7 +417,9 @@ def extract_e01_native(
                 "reader_tool": DISC_READER_TOOL if filesystem in DISC_FILESYSTEMS else FAT_READER_TOOL,
                 **extracted,
             }
-        reader = EwfSectorReader(handle, base=byte_offset, size=partition_size)
+        # WHY: format: a damaged partition table can state more than the image has.
+        held_size = min(partition_size, max(int(handle.get_media_size()) - byte_offset, 0))
+        reader = EwfSectorReader(handle, base=byte_offset, size=held_size)
         if filesystem != "ntfs":
             check_start(handle, sector_size, start_sector, byte_offset)
             raise _unsupported_filesystem(selected, reader.read(512), partitions)
@@ -435,6 +441,7 @@ def extract_e01_native(
         else:
             lazy, lazy_reason = lazy_materialization_choice(extract_dir)
         materialization: dict[str, object] = {"mode": "full", "reason": lazy_reason}
+        mft_path = system_dir / "MFT.bin" if system_dir is not None else None
         if lazy:
             materialization = _plan_on_demand_tree(
                 extract_dir,
@@ -442,9 +449,9 @@ def extract_e01_native(
                 lazy_reason,
                 segments=segments,
                 byte_offset=byte_offset,
-                partition_size=partition_size,
+                partition_size=held_size,
                 include_deleted=include_deleted,
-                mft_path=system_dir / "MFT.bin" if system_dir is not None else None,
+                mft_path=mft_path if mft_path is not None and guard.has_room(volume.mft_size, replacing=mft_path) else None,
                 collisions=collisions,
                 uninitialized=uninitialized,
                 on_progress=on_progress,
@@ -458,7 +465,7 @@ def extract_e01_native(
                 handle=handle,
                 segments=segments,
                 byte_offset=byte_offset,
-                size=partition_size,
+                size=held_size,
                 extract_dir=extract_dir,
                 collisions=collisions,
                 uninitialized=uninitialized,
@@ -476,12 +483,11 @@ def extract_e01_native(
             collisions, uninitialized = names.report, names.uninitialized
         system_artifacts: dict[str, str] = {}
         file_logs: dict[str, dict[str, object]] = {"deleted_files": {}}
-        if system_dir is not None:
+        if mft_path is not None:
             # Dump $MFT (record 0) outside the recovered tree so reference-diff
             # tooling can compare the native view with ils/fls -rp output.
-            mft_path = system_dir / "MFT.bin"
             # WHY: the on-demand plan already wrote the $MFT stream through the Rust EWF reader.
-            if _dump_mft(volume, mft_path, stats, written_bytes=cast("int | None", materialization.get("mft_bytes"))):
+            if _dump_mft(volume, mft_path, stats, guard, written_bytes=cast("int | None", materialization.get("mft_bytes"))):
                 system_artifacts["mft"] = str(mft_path)
                 file_logs = _log_files(
                     volume, mft_path, extract_dir, system_artifacts, collisions, guard, include_deleted=include_deleted

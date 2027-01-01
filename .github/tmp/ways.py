@@ -218,5 +218,7 @@ def both():
     c.show("one of two runs at the same time",c.difference(kept[0],c.tables(out),c.varying(*kept)))
     other=c.tables(WORK/"run2"); print("   the other one, tables with another number of rows:",[(n,len(x),len(other.get(n,[]))) for n,x in kept[0].items() if len(x)!=len(other.get(n,[]))][:10])
 
+def intact():
+    print(subprocess.run([sys.executable,str(Path(__file__).parent/'intact.py'),str(Path(sys.argv[1]).resolve()),str(WORK)],cwd=HERE).returncode)
 for body in map(globals().__getitem__,sys.argv[3].split(",")): part(body)
 print("DISK LEFT GB",shutil.disk_usage(WORK).free>>30)
