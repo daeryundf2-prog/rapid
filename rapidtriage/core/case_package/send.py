@@ -321,11 +321,17 @@ def write_package(plan: ExportPlan, destination: Path, *, actor: str, created_at
                 progress("파일 전체의 SHA-256 계산", done + plan.size // 3 * size // length, total)
         os.link(temporary, destination) if _links(work) else os.rename(temporary, destination)
         notes = [note for number, image in enumerate(plan.images, start=1) if (note := image_note(image, digests[f"images/{number}/{image.parts[0].name}"]))]
-        return {"path": str(destination), "size": size, "sha256": whole.hexdigest(), "files": len(entries), "left_out": plan.left_out, "notes": notes}
-    finally:
+    except BaseException:
         if package is not None:
             package.abandon()
         remove_folder(work)
+        raise
+    try:
+        remove_folder(work)
+    except PackageError as exc:
+        # WHY: evidence: the case file is complete here; the copies of its databases that stayed are named, not taken for a failure.
+        notes.append(str(exc))
+    return {"path": str(destination), "size": size, "sha256": whole.hexdigest(), "files": len(entries), "left_out": plan.left_out, "notes": notes}
 
 
 def _links(folder: Path) -> bool:

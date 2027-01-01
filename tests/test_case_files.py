@@ -45,8 +45,10 @@ from rapidtriage.core.moved_run import (
 from rapidtriage.core.report_evidence import evidence_facts, source_parts
 from rapidtriage.core.run_summary_file import (
     PATHS_THERE_KEY,
+    RECEIVED_KEY,
     confine_imported_output_dir,
     confine_received_run,
+    confined_place,
 )
 from rapidtriage.core.search_fts import resolve_run_case_db
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
@@ -645,3 +647,20 @@ def test_marked_files_of_folder_evidence_are_named_on_both_pcs(sent: tuple[TestC
     received = _import(there, path)["result"]["run_ids"][0]
     answer = there.post(f"/api/runs/{received}/case-report", json={})
     assert answer.status_code == 409 and "보낸 PC에서 만드세요" in answer.json()["detail"]
+
+
+def test_a_complete_case_file_is_no_failure_when_a_folder_stays(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(contents.shutil, "rmtree", lambda *_a, **_k: None)
+    plan = plan_export({"case": {"case_number": "1"}, "evidence": []}, [], [], extracted=True)
+    target = tmp_path / "a.rapidcase"
+    result = write_package(plan, target, actor="", created_at="", progress=lambda *_a: None, cancelled=threading.Event())
+    left = next(entry for entry in tmp_path.iterdir() if entry.is_dir())
+    assert result["sha256"] == hashlib.sha256(target.read_bytes()).hexdigest()
+    assert len(result["notes"]) == 1 and str(left) in result["notes"][0]  # type: ignore[arg-type, index]
+
+
+def test_a_received_run_without_a_folder_opens_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    summary = {RECEIVED_KEY: True, "output_dir": ""}
+    assert confined_place(summary, tmp_path / "x") != tmp_path / "x"
+    assert allowed_source_roots(summary, job=None) == []

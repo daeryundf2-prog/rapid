@@ -200,8 +200,9 @@ def confined_place(summary: Mapping[str, object], place: Path) -> Path:
     """``place`` (resolved); of a run that came from another PC only when it lies in the folder of the run, else a place that does not exist."""
     if not summary.get(RECEIVED_KEY):
         return place
-    folder = Path(str(summary.get("output_dir") or "")).resolve()
-    return place if place.is_relative_to(folder) else folder / NOT_INCLUDED_NAME
+    own = str(summary.get("output_dir") or "")
+    folder = Path(own).resolve()
+    return place if own and place.is_relative_to(folder) else folder / NOT_INCLUDED_NAME
 
 
 def path_there(summary: Mapping[str, object], path: object) -> str:

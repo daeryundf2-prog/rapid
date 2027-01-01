@@ -114,7 +114,8 @@ describe("landing card (visual-polish S10)", () => {
           run_id: "run-loose001",
           status: "completed",
           created_at: "2026-10-01T00:00:00Z",
-          request: { root: "C:/b" },
+          request: { root: "C:/received/runs/1/원본 없음/b" },
+          received_sha256: "ab",
         },
       ] as unknown as RunWithProgress[],
     });
@@ -139,6 +140,10 @@ describe("landing card (visual-polish S10)", () => {
     expect(screen.getAllByRole("link")[1]?.querySelector(".landing-case-title")?.textContent).toBe(
       "케이스 미지정b",
     );
+    expect(first.querySelector(".landing-case-evidence")?.textContent).toContain("C:/a");
+    const received = screen.getAllByRole("link")[1] as HTMLElement;
+    expect(received.querySelector(".landing-case-evidence")?.textContent).toBe("b (이 PC에 없음)");
+    expect(received.outerHTML).not.toContain("원본 없음");
   });
 
   it("recentCaseRow: a case named like its number shows the evidence folder; the last update orders", () => {
