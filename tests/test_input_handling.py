@@ -120,7 +120,7 @@ class LookupTests(unittest.TestCase):
     def test_tree_server_process(self) -> None:
         (self.folder / "stage").mkdir()
         with mock.patch("rapidtriage.core.e01_lazy.subprocess.Popen") as started:
-            e01_lazy._Server(self.folder / "stage" / ".." / "tree")
+            e01_lazy._Server(self.folder / "stage" / ".." / "tree", reviewing=True)
         command, options = started.call_args.args[0], started.call_args.kwargs
         self.assertEqual((Path(options["cwd"]), Path(command[3])), (REPO_ROOT, self.folder / "tree"))
 

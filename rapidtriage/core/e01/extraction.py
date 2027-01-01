@@ -310,7 +310,7 @@ def _resume_completed_extraction(
 ) -> E01ExtractionResult:
     """Reuse the recovered tree of a completed checkpoint, adding only a missing coverage-gap stage."""
     # WHY: a resumed run reads the planned tree's files again, so the image-backed evidence provider must be serving.
-    ensure_lazy_tree(context.extract_dir)
+    ensure_lazy_tree(context.extract_dir, reviewing=False)
     partition_selection = dict(checkpoint.get("partition_selection") or {})
     selected_start_sector = int(partition_selection.get("selected_start_sector") or 0)
     warnings = [
