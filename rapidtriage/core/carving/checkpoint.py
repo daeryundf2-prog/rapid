@@ -8,7 +8,7 @@ import json
 import os
 import stat
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -33,6 +33,9 @@ from .sources import (
 )
 
 CARVE_CHECKPOINT_SCHEMA = "carve-checkpoint-v3"
+CARVE_RESULT_REVISION = 2
+"""What carving finds in the same bytes: raised when a format is read differently (2: EML header names in any letter case, MIME
+boundaries). A checkpoint of another revision, or without one (1), is not continued."""
 CARVE_CHECKPOINT_NAME = "rapidtriage-carve.checkpoint.json"
 CARVE_RESUME_AUDIT = "rapidtriage-carve.resume-audit.jsonl"
 _UNREAD_REASONS = ("read-error:", "stat-error:", "scan-io-error:")
@@ -291,7 +294,8 @@ def _load_checkpoint(
     found.raise_changed(state, root)
     if found.unverified:
         raise CarvingError(f"cannot resume: {found.unverified}")
-    for entry in state.get("entries", []):
+    # WHY: evidence extracts of another revision are moved aside, not reused; an interrupted start may have moved them already.
+    for entry in state.get("entries", []) if result_revision(state) == CARVE_RESULT_REVISION else ():
         if entry.get("extracted_path"):
             # WHY: Moving the output directory changes an extract's absolute path but preserves its filename and digest.
             target = checkpoint_path.parent / "carved" / Path(entry["extracted_path"]).name
@@ -301,6 +305,10 @@ def _load_checkpoint(
                 raise CarvingError(f"cannot resume: cannot verify carved extract {target}: {exc}") from exc
             entry["extracted_path"] = str(target)
     return state
+
+
+def result_revision(state: Mapping[str, Any]) -> object:
+    return state.get("result_revision", 1)
 
 
 def _validate_progress(
@@ -448,9 +456,11 @@ def _write_checkpoint(
     generation: str,
     producers: Sequence[dict[str, str]],
     restarted: dict[str, object] | None = None,
+    read_again: dict[str, object] | None = None,
 ) -> None:
     state = {
         "schema": CARVE_CHECKPOINT_SCHEMA,
+        "result_revision": CARVE_RESULT_REVISION,
         "generation": generation,
         "config_fingerprint": fingerprint,
         "producers": list(producers),
@@ -468,6 +478,7 @@ def _write_checkpoint(
         "scanned_files": scanned_files,
         "scanned_bytes": scanned_bytes,
         **({"restarted": restarted} if restarted else {}),
+        **({"read_again": read_again} if read_again else {}),
     }
     with _atomic_output(checkpoint_path) as tmp:
         tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8", errors="backslashreplace")

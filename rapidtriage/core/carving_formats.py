@@ -991,6 +991,26 @@ def validate_eml_start(probe: bytes) -> str | None:
     return reason if reason is None or probe.startswith(_EML_USUAL_START) else f"no-structure:{reason}"
 
 
+def rejected_eml_span(probe: bytes) -> int:
+    """How many bytes of a ``probe`` that :func:`validate_eml_start` passed over hold no message either.
+
+    WHY: a log may hold such a header name in every line of an evidence file of any size; each of them would read the same block
+    again. The lines up to the one that ended the block belong to a header that is no message. A usual start is left out of
+    it, and so is the second half of a block without an end: the header of a message there ends beyond the probe."""
+    position = 0
+    while 0 <= (newline := probe.find(b"\n", position)):
+        line = probe[position:newline].rstrip(b"\r")
+        if line and (b"\x00" in line or line[:1] not in (b" ", b"\t") and _HEADER_NAME.match(line) is None):
+            break
+        position = newline + 1
+        if not line:
+            break
+    else:
+        position = len(probe) if len(probe) < EML_HEADER_MAX else len(probe) // 2
+    usual = (probe.find(start, 1, position) for start in _EML_USUAL_START)
+    return min((at for at in usual if at >= 0), default=max(position, 1))
+
+
 def validate_eml(probe: bytes) -> str | None:
     parsed = _eml_header_names(probe[:EML_HEADER_MAX])
     if isinstance(parsed, str):

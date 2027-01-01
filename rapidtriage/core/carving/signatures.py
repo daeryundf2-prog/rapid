@@ -175,6 +175,8 @@ class CarvingSignature:
     fallback: bool = False
     # WHY: bytes in lower case, one of which begins every match of a pattern ``start``: they are searched, the pattern only confirms.
     literals: tuple[bytes, ...] = ()
+    rejected_span: Callable[[bytes], int] | None = None
+    """Bytes of the probe that a candidate dropped without a row covers for its group (see ``formats.rejected_eml_span``)."""
     minimum_walk_bytes: int = 0
 
 
@@ -239,6 +241,7 @@ SIGNATURES: tuple[CarvingSignature, ...] = (
     CarvingSignature(
         "eml", ".eml", formats.EML_START, None, validator=formats.validate_eml_start, walker=formats.walk_eml,
         probe_bytes=formats.EML_HEADER_MAX, max_bytes=64 * MIB, group="eml", literals=formats.EML_START_LITERALS,
+        rejected_span=formats.rejected_eml_span,
     ),
     CarvingSignature(
         "pe", ".exe", b"MZ", None, validator=formats.validate_pe, walker=formats.walk_pe,

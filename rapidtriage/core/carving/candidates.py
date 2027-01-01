@@ -91,8 +91,12 @@ class _Claims:
             return
         start = int(entry["offset"])  # type: ignore[arg-type]
         end = int(explicit) if explicit is not None else int(entry.get("end_offset") or 0)  # type: ignore[arg-type]
-        if end > start:
-            self.ranges.setdefault(signature.group, []).append((start, end))
+        self.add(signature.group, start, end)
+
+    def add(self, group: str | None, start: int, end: int) -> None:
+        """Claim ``[start, end)``; matches come in offset order, so a range that ends before ``start`` is over."""
+        if group is not None and end > start:
+            self.ranges[group] = [item for item in self.ranges.get(group, ()) if item[1] > start] + [(start, end)]
 
     def prune(self, below: int) -> None:
         for group, ranges in self.ranges.items():
