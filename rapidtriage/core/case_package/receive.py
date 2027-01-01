@@ -197,7 +197,7 @@ def unpack_package(path: Path, folder: Path, *, expected_sha256: str, progress: 
                 stop_if(cancelled)
                 done = _unpack(package, name, folder, done, total, progress, cancelled)
             case = package.case()
-            _check_databases(folder, package, progress, total)
+            _check_databases(folder, package, progress, total, cancelled)
         except BaseException:
             remove_folder(folder)
             raise
@@ -241,7 +241,7 @@ def _unpack(package: Package, name: str, folder: Path, done: int, total: int, pr
     return done + read
 
 
-def _check_databases(folder: Path, package: Package, progress: Progress, total: int) -> None:
+def _check_databases(folder: Path, package: Package, progress: Progress, total: int, cancelled: threading.Event) -> None:
     """Look at every database that the program would open as its own; a copy of evidence is only ever read as evidence."""
     for name in package.entries:
         parts = name.split("/", 2)
@@ -251,7 +251,7 @@ def _check_databases(folder: Path, package: Package, progress: Progress, total: 
         if not path.is_file() or not (named_as_database(parts[2]) or is_database(path)):
             continue
         progress("데이터베이스 확인", total, total)
-        if problem := database_problem(path):
+        if problem := database_problem(path, cancelled):
             raise PackageError(f"받을 수 없는 데이터베이스가 있습니다({problem})")
 
 

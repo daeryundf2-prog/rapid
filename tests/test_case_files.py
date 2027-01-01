@@ -601,7 +601,8 @@ def test_copies_of_evidence_go_along_byte_for_byte_and_nothing_is_dropped_in_sil
     (run / "files-extract").mkdir(parents=True)
     (run / "rapidtriage-run-summary.json").write_text("{}", encoding="utf-8")
     evidence = {"files-extract/a.tmp": b"1", "files-extract/b.part": b"2", "files-extract/c.lock": b"3", "unknown/d.tmp": b"4"}
-    own = [".rapidtriage-run.lock", "rapidtriage-files.json.tmp", f".rapidtriage-docs.json.{'a' * 32}.tmp", f".{'b' * 12}.part"]
+    own = [".rapidtriage-run.lock", "rapidtriage-files.json.tmp", f".rapidtriage-docs.json.{'a' * 32}.tmp", f".{'b' * 12}.part",
+           "rapidtriage-timeline-events.tmp.sqlite3", "rapidtriage-timeline-events.tmp.sqlite3-journal"]  # fmt: skip
     (run / "unknown").mkdir()
     for name, data in [*evidence.items(), *((name, b"x") for name in own)]:
         (run / name).write_bytes(data)

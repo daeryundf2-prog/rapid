@@ -6,6 +6,7 @@ import hashlib
 import json
 import shutil
 import sqlite3
+import threading
 import time
 import zipfile
 from contextlib import closing
@@ -18,7 +19,7 @@ from rapidtriage.api.app.case_moves import CaseMoves
 from rapidtriage.core.case_db.earlier_decisions import ANSWER_TABLE, record_answer
 from rapidtriage.core.case_db.run_search_rows import create_row_indexes
 from rapidtriage.core.case_db.schema import apply_schema
-from rapidtriage.core.case_package import stale_hash
+from rapidtriage.core.case_package import PackageStopped, stale_hash
 from rapidtriage.core.case_package.databases import database_problem, known_shapes
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 from tests.fat_volume_gen import FatBuilder
@@ -105,6 +106,8 @@ REVIEW_MARK = "WHERE name = 'review_mark'"
         "sql = replace(sql, 'note TEXT', 'extra TEXT GENERATED ALWAYS AS (1), note TEXT') " + REVIEW_MARK,
         "sql = rtrim(sql, ')') || ', UNIQUE (case_id) ON CONFLICT REPLACE)' " + REVIEW_MARK,
         "sql = sql || ' STRICT' " + REVIEW_MARK,
+        "sql = replace(sql, 'PRIMARY KEY', 'PRIMARY' || char(160) || 'KEY') " + REVIEW_MARK,
+        "sql = replace(sql, ' TEXT NOT NULL', char(160) || 'TEXT NOT NULL') " + REVIEW_MARK,
         "sql = replace(sql, 'CREATE UNIQUE INDEX idx_review_mark_case_target ON review_mark(case_id, target_type, target_id)', "
         "'CREATE UNIQUE INDEX idx_review_mark_case_target ON review_mark(case_id, target_type)')",
         "rootpage = (SELECT rootpage FROM sqlite_master WHERE name = 'review_mark_history') " + REVIEW_MARK,
@@ -133,6 +136,26 @@ def test_something_more_in_the_database_is_refused(given: Path, tmp_path: Path, 
         connection.execute(statement)
         connection.commit()
     assert "만들지 않은" in database_problem(database)
+
+
+def test_the_check_of_a_large_database_can_be_stopped(tmp_path: Path) -> None:
+    class Soon(threading.Event):
+        asked = 0
+
+        def is_set(self) -> bool:
+            self.asked += 1
+            return self.asked > 3
+
+    database, soon = tmp_path / "rapidtriage-case.db", Soon()
+    with closing(sqlite3.connect(database)) as connection:
+        connection.row_factory = sqlite3.Row
+        apply_schema(connection)
+        connection.executemany("INSERT INTO schema_info VALUES (?, ?)", ((f"k{number}", "x" * 50) for number in range(30_000)))
+        connection.commit()
+    assert database_problem(database) == ""
+    with pytest.raises(PackageStopped):
+        database_problem(database, soon)
+    assert soon.asked > 3
 
 
 def test_what_any_earlier_version_defined_is_known(tmp_path: Path) -> None:

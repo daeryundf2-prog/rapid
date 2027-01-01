@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import threading
 from collections import defaultdict
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -27,12 +28,15 @@ from ..search_index.schema import (
     create_schema,
 )
 from ..sqlite_files import open_read_only
+from .contents import stop_if
 
 SQLITE_HEADER = b"SQLite format 3\0"
 # WHY: format: SQLite writes the types in small letters and the text in this form. It runs an edited schema by the text alone, whatever
 # the type beside it says, so both have to fit; the indexes that it makes itself have no text.
-_KIND = re.compile(r"CREATE (?:(?:VIRTUAL )?(TABLE)|(?:UNIQUE )?(INDEX)|(TRIGGER)|(VIEW))\s")
-_TOKEN = re.compile(r"\s+|--[^\n]*|/\*.*?\*/|('(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|\w+|.)", re.DOTALL)
+_KIND = re.compile(r"CREATE (?:(?:VIRTUAL )?(TABLE)|(?:UNIQUE )?(INDEX)|(TRIGGER)|(VIEW))[ \t\n\f\r]")
+# WHY: format: only these five are blanks for SQLite; any other, like U+00A0, is a letter of a name, and a rule behind it is none.
+_TOKEN = re.compile(r"[ \t\n\f\r]+|--[^\n]*|/\*.*?\*/|('(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|\w+|.)", re.DOTALL)
+_OPERATIONS_UNASKED = 10_000
 _TABLE_RULES = ("PRIMARY", "UNIQUE", "FOREIGN", "CHECK", "CONSTRAINT")
 # WHY: format: SQLite makes these itself, for AUTOINCREMENT and for ANALYZE.
 _OWN_TABLES = (
@@ -147,10 +151,12 @@ def is_database(path: Path) -> bool:
         return stream.read(16) == SQLITE_HEADER
 
 
-def database_problem(path: Path) -> str:
+def database_problem(path: Path, cancelled: threading.Event | None = None) -> str:
     """Why the database is not opened, or an empty text."""
     try:
         with closing(open_read_only(path)) as connection:
+            if cancelled is not None:
+                connection.set_progress_handler(cancelled.is_set, _OPERATIONS_UNASKED)
             connection.execute("PRAGMA trusted_schema = OFF")
             objects = connection.execute("SELECT type, name, sql FROM sqlite_master").fetchall()
             versioned = any((kind, name) == ("table", "schema_info") for kind, name, _sql in objects)
@@ -171,4 +177,5 @@ def database_problem(path: Path) -> str:
             # WHY: format: an edited schema can also let two tables share their pages, so that one is written over by the other.
             return "" if connection.execute("PRAGMA quick_check(1)").fetchone()[0] == "ok" else "데이터베이스가 손상됨"
     except sqlite3.Error:
+        stop_if(cancelled)
         return "데이터베이스를 읽을 수 없음"

@@ -62,7 +62,10 @@ _PACKED_ALREADY = frozenset(
     [".7z", ".aac", ".avi", ".cab", ".docx", ".e01", ".ex01", ".gif", ".gz", ".heic", ".hwpx", ".jar", ".jpeg", ".jpg", ".m4a", ".mkv", ".mov", ".mp3", ".mp4", ".odp", ".ods", ".odt", ".ogg", ".png", ".pptx", ".rar", ".webm", ".webp", ".xlsx", ".xz", ".zip"]
 )
 # WHY: evidence: only names that the program gives its own unfinished files; the evidence may hold others that end like them.
-_TEMPORARY = re.compile(r"\.?rapidtriage[-.].*\.(?:tmp|part|lock)|\..+\.[0-9a-f]{32}\.(?:tmp|part)|\.[0-9a-f]{12}\.part", re.DOTALL)
+_TEMPORARY = re.compile(
+    r"\.?rapidtriage[-.].*\.(?:tmp|part|lock)|\..+\.[0-9a-f]{32}\.(?:tmp|part)|\.[0-9a-f]{12}\.part"
+    r"|rapidtriage-.+\.tmp\.sqlite3(?:-wal|-shm|-journal)?", re.DOTALL
+)
 FAT32_LIMIT = 4 * 1024**3 - 1
 _ZERO = "0" * 64
 _OPENED_AHEAD, _OPENERS = 64, 8
@@ -320,7 +323,7 @@ def write_package(
             copy = work / f"{number}.db"
             try:
                 copy_database(source, copy)
-                problem = database_problem(copy)
+                problem = database_problem(copy, cancelled)
             except OSError as exc:
                 raise _unreadable(name, exc) from exc
             except sqlite3.Error:
