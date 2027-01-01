@@ -18,7 +18,6 @@ export interface GridCommandHost {
   patchRows: (keys: string[], patch: (row: GridRow) => GridRow) => () => void;
   toast: (message: string, tone?: "error" | "info") => void;
   refetch: () => void;
-  /** Open the export dialog on these rows. */
   openExport: (rows: GridRow[]) => void;
   openTagPrompt: (row?: string) => void;
   /** Visible column specs in display order (CSV export of the selection, AXIOM E3). */

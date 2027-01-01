@@ -2,7 +2,6 @@ import { api } from "./client";
 
 export type SelectionFormat = "xlsx" | "csv" | "html" | "json";
 
-/** `POST /api/runs/{id}/selection-export` body. */
 export interface SelectionExportBody {
   rows: Array<{ collection: string; kind: string; locator: string }>;
   format: SelectionFormat;
@@ -24,7 +23,6 @@ export interface SelectionExportJob {
   status: "queued" | "running" | "completed" | "failed" | "cancelled";
   error: string | null;
   progress: { message: string; percent: number | null };
-  /** Empty until the job is completed. */
   summary: Partial<SelectionExportResult>;
 }
 

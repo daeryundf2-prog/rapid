@@ -3736,7 +3736,7 @@
       "context": "features/viewer/views/ArchiveView.tsx#ArchiveView"
     },
     "batch-bar.button.export": {
-      "label": "batch-bar.button.export",
+      "label": "내보내기…",
       "kind": "action",
       "selector": {
         "testId": "batch-bar.button.export"

@@ -2,9 +2,7 @@ import type { GridRow } from "../../../contracts/collection";
 import type { Command } from "../../../contracts/command";
 import { type GridCommandHost, NO_ROW, NO_SELECTION, rowMenuTargets } from "./host";
 
-/** Batch bar and palette: the ticked rows, else the focused row. */
 export const EXPORT_SELECTED_COMMAND = "grid.exportSelection";
-/** Row menu: the right-clicked row, or every ticked row when it is one of them. */
 export const ROW_EXPORT_COMMAND = "grid.row.export";
 
 export function exportCommand(
