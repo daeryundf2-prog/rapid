@@ -87,6 +87,10 @@ class ExtractSpaceGuard:
         except OSError:
             return -1  # unknown: the guard does not block
 
+    def has_room(self, size: int) -> bool:
+        """Whether ``size`` bytes fit on the drive at all, the reserve included; also when it does not say how much is free."""
+        return not 0 <= self._probe() < size
+
     def allows(self, size: int) -> bool:
         if self.tripped:
             return False
