@@ -206,22 +206,19 @@ def follow_rows(
     folders = {source: _folder_texts(connection, source) for source in (previous, current)}
     moved = folders[previous] != folders[current]
 
-    def digest_of(row: sqlite3.Row, level: int) -> str | None:
-        keys = keys_of(row)
-        if level >= len(keys):
-            return None
-        key = keys[level]
+    def digests_of(row: sqlite3.Row, levels: range) -> list[str]:
         # WHY: provenance: the files taken out of an image lie in the output folder, whose path changes when the folder is moved.
         texts = folders[row["evidence_source_id"]] if moved else ()
-        return stable_payload_sha256([level, _without_folder(key() if callable(key) else key, texts)])
+        keys = [*enumerate(keys_of(row))][levels.start : levels.stop]
+        return [stable_payload_sha256([level, _without_folder(key() if callable(key) else key, texts)]) for level, key in keys]
 
     marked: list[int] = []
     titles: set[str] = set()
     named: set[str | None] = set()
-    digests: dict[int, str] = {}
+    digests: dict[int, list[str]] = {}
     for row in _rows(connection, table, previous, artifact_types, ids=targets):
         marked.append(int(row["id"]))
-        digests[marked[-1]] = str(digest_of(row, 0))
+        digests[marked[-1]] = digests_of(row, range(1))
         if table == "artifact" and row["parser_name"] != _INDICATOR_PARSER:
             titles.add(row["title"])
             path = json.loads(artifact_row_data_json(row)).get("path")
@@ -230,29 +227,31 @@ def follow_rows(
     chosen = table == "artifact" and not moved
     paths = _written_paths(named) if chosen else None
 
-    def holders(source_id: int, level: int, wanted: Collection[str]) -> dict[str, list[int]]:
+    def holders(source_id: int, levels: range, wanted: Collection[str]) -> dict[str, list[int]]:
         held: dict[str, list[int]] = {}
         for row in _rows(connection, table, source_id, artifact_types, titles=titles if chosen else None):
             if paths is not None and row["parser_name"] != _INDICATOR_PARSER and not _names_a_path(artifact_row_data_json(row), paths):
                 continue
-            digest = digest_of(row, level)
-            if digest is not None and digest in wanted:
-                held.setdefault(digest, []).append(int(row["id"]))
+            for digest in digests_of(row, levels):
+                if digest in wanted:
+                    held.setdefault(digest, []).append(int(row["id"]))
         return held
 
     found: dict[int, int] = {}
-    for level in range(_KEY_LEVELS[table]):
-        if level:
+    # WHY: evidence: most rows are the same in both imports; the other comparisons cost more and are made for the rest alone.
+    for levels in (range(1), range(1, _KEY_LEVELS[table])):
+        if levels.start:
             left = _rows(connection, table, previous, artifact_types, ids=[row_id for row_id in marked if row_id not in found])
-            digests = {int(row["id"]): digest for row in left if (digest := digest_of(row, level)) is not None}
-        if not digests:
-            break
-        wanted = set(digests.values())
-        before, after = holders(previous, level, wanted), holders(current, level, wanted)
-        for row_id, digest in digests.items():
-            old, new = before[digest], after.get(digest, [])
-            if new and len(old) == len(new):
-                found[row_id] = new[old.index(row_id)]
+            digests = {int(row["id"]): digests_of(row, levels) for row in left}
+        wanted = {digest for row_digests in digests.values() for digest in row_digests}
+        after = holders(current, levels, wanted) if wanted else {}
+        before = holders(previous, levels, after) if after else {}
+        for row_id, row_digests in digests.items():
+            for digest in row_digests:
+                old, new = before.get(digest, []), after.get(digest, [])
+                if new and len(old) == len(new):
+                    found[row_id] = new[old.index(row_id)]
+                    break
     found = {row_id: found[row_id] for row_id in marked if row_id in found}
     if table == "artifact" and len(found) < len(marked):
         found.update(_follow_reread_rows(connection, [row_id for row_id in marked if row_id not in found], previous, current, artifact_types))
@@ -319,23 +318,36 @@ def _written_paths(paths: Iterable[object]) -> set[str] | None:
     return {text for path in known for text in (json.dumps(path), json_text(path))}
 
 
+_FEW_PATHS = 16
+
+
 def _names_a_path(text: str, paths: AbstractSet[str]) -> bool:
+    """Whether the JSON ``text`` of a row can be of one of ``paths``; the caller compares the path itself."""
     # WHY: evidence rows can be many: reading the JSON of every row takes most of the time, and few rows are of a file that is asked for.
+    if len(paths) <= _FEW_PATHS:
+        return any(path in text for path in paths)
     return not paths.isdisjoint(_PATH_MEMBER.findall(text))
 
 
-def _record(row: sqlite3.Row, groups: Collection[_Group] | None = None, paths: AbstractSet[str] | None = None) -> _Record | None:
-    """The record of an artifact row; ``None`` for a row outside ``groups``, whose values are not read."""
-    from ..review_carryover.comparison import _without_engine_provenance
-
+def _in_groups(row: sqlite3.Row, groups: Collection[_Group] | None, paths: AbstractSet[str] | None) -> tuple[_Group, dict[str, object]] | None:
+    """The group and the data of an artifact row; ``None`` for a row outside ``groups``."""
     text = artifact_row_data_json(row)
     if paths is not None and not _names_a_path(text, paths):
         return None
     data = json.loads(text)
     output = (data.get("source_locator") or {}).get("output_name")
     group = (str(output), str(row["artifact_type"]), str(data.get("path")))
-    if row["parser_name"] == _INDICATOR_PARSER or (groups is not None and group not in groups):
+    return None if row["parser_name"] == _INDICATOR_PARSER or (groups is not None and group not in groups) else (group, data)
+
+
+def _record(row: sqlite3.Row, groups: Collection[_Group] | None = None, paths: AbstractSet[str] | None = None) -> _Record | None:
+    """The record of an artifact row; ``None`` for a row outside ``groups``, whose values are not read."""
+    from ..review_carryover.comparison import _without_engine_provenance
+
+    found = _in_groups(row, groups, paths)
+    if found is None:
         return None
+    group, data = found
     kept = _without_engine_provenance({"details": _artifact_details(data)})
     return _Record(group, str(row["title"]), dict(_leaves(kept["details"])))  # type: ignore[index]
 
@@ -454,10 +466,14 @@ def _follow_rows_with_file_times(
     if not groups:
         return {}
 
+    paths = _written_paths(path for _output, _type, path in groups)
+
     def only_rows(source_id: int) -> dict[_Group, tuple[int, _Record]]:
-        rows = [(int(row["id"]), record) for row in _rows(connection, "artifact", source_id, artifact_types) if (record := _record(row, groups))]
-        count = Counter(record.group for _row_id, record in rows)
-        return {record.group: (row_id, record) for row_id, record in rows if count[record.group] == 1}
+        only: dict[_Group, sqlite3.Row | None] = {}
+        for row in _rows(connection, "artifact", source_id, artifact_types):
+            if (member := _in_groups(row, groups, paths)) is not None:
+                only[member[0]] = None if member[0] in only else row
+        return {group: (int(row["id"]), record) for group, row in only.items() if row is not None and (record := _record(row)) is not None}
 
     before, after = only_rows(previous), only_rows(current)
     file_time = "SELECT modified_at FROM file_record WHERE evidence_source_id = ? AND normalized_path = ?"

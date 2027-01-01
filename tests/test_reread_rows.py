@@ -117,7 +117,9 @@ class RereadRowTests(unittest.TestCase):
     def test_a_path_that_is_not_valid_unicode_is_followed_as_the_case_database_writes_it(self) -> None:
         rows = [(1, "C:/x/doc\ud800가.txt", "doc\ud800가.txt", 0), (2, 'C:/x/a "q"\\b.txt', "가격.hwp", 0), (3, "C:/x/other.txt", "other.txt", 0)]
         for write in (json.dumps, json_text):
-            self.assertEqual(followed_by_path(rows, {1, 2}, write), [(1, 1), (2, 2)])
+            for few in (0, 16):
+                with self.subTest(few=few), mock.patch.object(row_links, "_FEW_PATHS", few):
+                    self.assertEqual(followed_by_path(rows, {1, 2}, write), [(1, 1), (2, 2)])
 
     def test_indicators_and_rows_of_one_type_do_not_hide_each_other(self) -> None:
         connection = sqlite3.connect(":memory:")
