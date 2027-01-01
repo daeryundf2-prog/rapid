@@ -59,7 +59,7 @@ def in_root(root: Path, path: Path, listings: dict[Path, frozenset[str] | None] 
             hops += 1
             if hops > MAX_LINK_HOPS:
                 return None
-            target = os.readlink(candidate)
+            target = _link_target(candidate)
             if target.startswith("/"):
                 current = root
             parts = [*target.split("/"), *parts]
@@ -80,7 +80,11 @@ def _named(folder: Path, name: str, listings: dict[Path, frozenset[str] | None])
         except OSError:
             listings[folder] = None
     names = listings[folder]
-    return name in names if names is not None else os.path.lexists(folder / name)
+    if names is not None:
+        return name in names
+    entry = folder / name
+    # WHY: evidence identity: on Windows a target with a drive letter replaces the folder and names a file of the analysis machine.
+    return entry.parent == folder and os.path.lexists(entry)
 
 
 def system_units(root: Path) -> Iterator[tuple[str, list[Unit]]]:
@@ -95,7 +99,15 @@ def home_units(root: Path, home: Path) -> list[Unit]:
 
 
 def _link_target(path: Path) -> str:
-    return os.readlink(path) if path.is_symlink() else ""
+    """The path that the link ``path`` names, as it was written; empty for anything else."""
+    if not path.is_symlink():
+        return ""
+    target = os.readlink(path)
+    if os.name == "nt" and target.startswith("\\\\?\\"):
+        # WHY: path format: Windows puts this mark before an absolute target; the link of the evidence does not hold it.
+        target = target[4:]
+        target = "\\\\" + target[4:] if target.upper().startswith("UNC\\") else target
+    return target
 
 
 def _units(root: Path, directories: list[Path]) -> list[Unit]:

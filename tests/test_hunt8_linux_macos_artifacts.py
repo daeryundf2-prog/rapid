@@ -9,6 +9,7 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from rapidtriage.artifacts.journald import JournaldProvider
 from rapidtriage.artifacts.linux import (
@@ -42,12 +43,20 @@ class _Evidence(unittest.TestCase):
         ]
 
     def lock(self, folder: Path) -> None:
+        """Refuse the listing of ``folder``, as the system does without the right to read it; Windows knows no mode 0."""
         write(folder / "x", "x")
-        os.chmod(folder, 0)
-        self.addCleanup(os.chmod, folder, 0o755)
+        scandir, locked = os.scandir, folder.resolve()
+
+        def refused(path="."):
+            if Path(os.fsdecode(path)).resolve() == locked:
+                raise PermissionError(13, "Permission denied", str(folder))
+            return scandir(path)
+
+        patcher = mock.patch("os.scandir", refused)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
 
-@unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads a folder without permissions")
 class UnifiedLogUnreadableFolderTests(_Evidence):
     """H8-01: an unreadable folder costs that folder only, with a row that names it."""
 

@@ -4,6 +4,7 @@ import plistlib
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,7 +17,7 @@ class BackupCollectionTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name).resolve() / name
         root.mkdir()
-        with sqlite3.connect(root / "Manifest.db") as db:
+        with closing(sqlite3.connect(root / "Manifest.db")) as db, db:
             db.execute("CREATE TABLE Files(fileID TEXT, domain TEXT, relativePath TEXT, flags INTEGER)")
             db.execute("INSERT INTO Files VALUES ('abc', 'HomeDomain', 'Documents/note.txt', 1)")
         (root / "Info.plist").write_bytes(plistlib.dumps({"Device Name": "Fixture"}))
