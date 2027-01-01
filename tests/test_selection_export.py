@@ -31,13 +31,14 @@ from rapidtriage.api.app import create_app
 from rapidtriage.api.app.analyses import runner
 from rapidtriage.api.app.runops import selection_export
 from rapidtriage.core import artifact_export
+from rapidtriage.core.extraction_failures.stage_files import windows_path_length
 from rapidtriage.core.files.candidates import (
     MFT_DELETED_SOURCE_ID,
     NAME_TIMES_NOTE,
 )
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.run.plan import boot_id
-from rapidtriage.core.selection_export import copy_name
+from rapidtriage.core.selection_export import SHORTEST_ROOM, copy_name
 from rapidtriage.core.source_file_info import (
     ACCESS_MAY_HAVE_CHANGED,
     HASH_DIFFERS,
@@ -356,6 +357,9 @@ def test_a_copy_name_is_one_windows_can_write() -> None:
         # WHY: format: ext4 and most Linux file systems refuse a name of more than 255 bytes.
         assert len(made.encode("utf-8")) <= 255 and not made.endswith((".", " ")), name
     assert copy_name(1, "가" * 90 + ".docx", room=40) == "00001_" + "가" * 29 + ".docx"
+    for room in range(SHORTEST_ROOM, 60):
+        made = copy_name(1, "\U0001f600" * 40 + ".docx", room=room)
+        assert windows_path_length(made) in (room - 1, room) and made.endswith("\U0001f600.docx")
 
 
 def add_files(run: Run, contents: Mapping[str, bytes], records: list[dict[str, object]]) -> None:
@@ -446,14 +450,14 @@ def test_only_the_analysis_that_read_a_file_gives_its_hash_in_any_order(run: Run
             assert [name for name in order if said[name][header] == known] == [reader], (index, order)
 
 
+@pytest.mark.parametrize("name", ["a" * 110 + ".docx", "\U0001f600" + "a" * 100 + ".docx", "\U0001f600" * 10 + "a" * 90 + ".docx"])
 @pytest.mark.parametrize("length", [103, 104, 130])
-def test_the_finished_copy_has_a_path_that_windows_opens(tmp_path: Path, length: int) -> None:
+def test_the_finished_copy_has_a_path_that_windows_opens(tmp_path: Path, length: int, name: str) -> None:
     folder = tmp_path.resolve()
     room = length - len(str(folder)) - 1
     if room < 1:
         pytest.skip("the temporary folder is longer than the case")
     run = Run(folder, output="o" * room)
-    name = "a" * 110 + ".docx"
     with run.client, patch.object(selection_export, "os", SimpleNamespace(name="nt")):
         try:
             add_files(run, {name: b"data"}, [])
@@ -462,21 +466,21 @@ def test_the_finished_copy_has_a_path_that_windows_opens(tmp_path: Path, length:
         summary = run.export([run.file_row(name)], include_files=True)
         assert run.client.get(str(summary["download_url"])).status_code == 200
     (copy,) = (run.output / "extract" / str(summary["name"]) / "원본 파일").iterdir()
-    assert len(str(copy)) <= 259 and copy.name.endswith(".docx")
+    assert windows_path_length(str(copy)) <= 259 and copy.name.endswith(".docx")
 
 
-def test_an_export_whose_finished_files_cannot_be_opened_is_not_called_complete(run: Run) -> None:
-    def lose(work: Path, folder: Path) -> None:
-        work.rename(folder)
-        next((folder / "원본 파일").iterdir()).unlink()
-
+@pytest.mark.parametrize("include_files", [True, False])
+def test_a_folder_that_leaves_no_room_for_a_name_is_refused_before_anything_is_written(run: Run, include_files: bool) -> None:
+    extract = str(run.output / "extract")
+    deep = Path(extract, "s" * (230 - len(extract)))
     ended = threading.Event()
-    with patch.object(runner, "TERMINAL_HOOKS", [lambda _context: ended.set()]), patch.object(selection_export, "replace_path", lose):
-        answer = run.client.post(run.url, json={"rows": [run.file_row("계약서.txt")], "include_files": True})
+    with patch.object(runner, "TERMINAL_HOOKS", [lambda _context: ended.set()]), patch.object(selection_export, "os", SimpleNamespace(name="nt")), \
+            patch.object(selection_export, "_finished_folder", lambda _ctx: deep):
+        answer = run.client.post(run.url, json={"rows": [run.file_row("계약서.txt")], "include_files": include_files})
         assert ended.wait(30)
     state = run.client.get(f"{run.url}/{answer.json()['export_id']}").json()
     assert state["status"] == "failed" and "경로가 너무 길어" in state["error"]
-    assert not list((run.output / "extract").glob("selection-*"))
+    assert not (run.output / "extract").exists()
 
 
 def test_a_text_stored_in_part_is_marked_beside_very_many_details(run: Run) -> None:
@@ -499,12 +503,15 @@ def test_no_path_of_this_computer_is_in_a_name_or_in_the_place_of_a_result(run: 
     path.write_text(json.dumps({"command": "indicators", "indicators": [{"type": "url", "value": "http://x", "sources": [source]}]}), encoding="utf-8")
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     summary["outputs"]["indicators"] = str(path)
+    event = {"timestamp": "2026-01-01T00:00:00+00:00", "event_type": "x", "details": {"source_record": {"input_file": source["output_path"], "row_index": 2}}}
+    (run.output / "rapidtriage-timeline.json").write_text(json.dumps({"command": "timeline", "events": [event]}), encoding="utf-8")
+    summary["outputs"]["timeline"] = str(run.output / "rapidtriage-timeline.json")
     summary_path.write_text(json.dumps(summary), encoding="utf-8")
     run.run_id = run.store.import_completed_run(run.output).run_id
     run.url = f"/api/runs/{run.run_id}/selection-export"
-    (found,) = run.table([{"collection": "indicators", "locator": "/indicators/0"}])
-    texts = " ".join(found.values())
-    assert "rapidtriage-artifacts-registry.json" in texts and run.output.name + "/" not in texts.replace("\\", "/")
+    for found in run.table([{"collection": "indicators", "locator": "/indicators/0"}, {"collection": "timeline", "locator": "/events/0"}]):
+        texts = " ".join(found.values())
+        assert "rapidtriage-artifacts-registry.json" in texts and run.output.name + "/" not in texts.replace("\\", "/")
 
 
 def test_every_verdict_is_read_however_many_there_are(run: Run, monkeypatch: pytest.MonkeyPatch) -> None:

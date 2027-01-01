@@ -23,6 +23,7 @@ from .artifact_export import (
     with_shortened_marks,
 )
 from .evidence_text import JSON_ERRORS, PLAIN_ERRORS, plain_text, visible_direction
+from .extraction_failures.stage_files import windows_path_length
 from .hash_cache import HASH_ALGORITHMS
 from .report_html import page_head
 from .source_file_info import HASH_DIFFERS, NOT_APPLICABLE, NOT_RECORDED, UNREADABLE
@@ -39,6 +40,7 @@ EMPTY_VALUES_NOTE = (
 )
 _CHUNK = 1024 * 1024
 _NAME_MAX = 100
+SHORTEST_ROOM = 30
 _NAME_MAX_BYTES = 240
 """Linux takes 255 bytes for a name, and a Korean letter is three of them; the rest is for the number."""
 _NOT_IN_A_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
@@ -150,15 +152,20 @@ def _html(value: object) -> str:
     return "<br />".join(html.escape(visible_direction(plain_text(_text(value)))).splitlines())
 
 
+def _first_characters(text: str, count: int) -> str:
+    """The start of ``text`` that Windows counts as at most ``count`` characters: an emoji is two of them."""
+    return text.encode("utf-16-le")[: 2 * count].decode("utf-16-le", "ignore")
+
+
 def copy_name(number: int, original_name: str, *, room: int = 255) -> str:
     """The name of a copy inside the ZIP: numbered, because files of several folders can have one name.
 
-    ``room``: the characters that the folder leaves for a name; a shorter one than 30 is not made."""
+    ``room``: the characters that the folder leaves for a name, as Windows counts them; at least :data:`SHORTEST_ROOM`."""
     name = _NOT_IN_A_NAME.sub("_", visible_direction(plain_text(original_name))).rstrip(". ") or "파일"
-    longest = min(_NAME_MAX, max(room, 30) - len("00001_"))
-    if len(name) > longest or len(name.encode("utf-8")) > _NAME_MAX_BYTES:
-        suffix = PurePosixPath(name).suffix[:20]
-        stem = name[: longest - len(suffix)].encode("utf-8")[: _NAME_MAX_BYTES - len(suffix.encode("utf-8"))]
+    longest = min(_NAME_MAX, room - len("00001_"))
+    if windows_path_length(name) > longest or len(name.encode("utf-8")) > _NAME_MAX_BYTES:
+        suffix = _first_characters(PurePosixPath(name).suffix, 20)
+        stem = _first_characters(name, longest - windows_path_length(suffix)).encode("utf-8")[: _NAME_MAX_BYTES - len(suffix.encode("utf-8"))]
         name = (stem.decode("utf-8", "ignore") + suffix).rstrip(". ")
     return f"{number:05d}_{name}"
 

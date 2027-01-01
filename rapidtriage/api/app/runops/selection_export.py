@@ -50,6 +50,10 @@ from ....core.extract_zip import (
     ExtractZipError,
     check_extract_size,
 )
+from ....core.extraction_failures.stage_files import (
+    WINDOWS_MAX_PATH,
+    windows_path_length,
+)
 from ....core.json_stream import JsonStreamError, iter_array_items
 from ....core.link_safe_walk import lstat_is_link
 from ....core.local_paths import overlapping_roots, path_within
@@ -75,6 +79,7 @@ from ....core.selection_export import (
     LIST_NAME,
     REVIEW_FIELDS,
     SELECTION_COMMAND,
+    SHORTEST_ROOM,
     SelectionTable,
     SourceUnreadableError,
     copy_name,
@@ -209,9 +214,6 @@ def _publish(ctx: AnalysisContext, work: Path, made: dict[str, object]) -> dict[
     folder = _finished_folder(ctx)
     folder.parent.mkdir(exist_ok=True)
     replace_path(work, folder)
-    if not (folder / str(made.pop("longest_name"))).is_file():
-        shutil.rmtree(folder, ignore_errors=True)
-        raise AnalysisFailure("처리 결과 폴더의 경로가 너무 길어 내보낸 파일을 열 수 없습니다. 더 짧은 경로의 폴더에서 다시 처리한 뒤 내보내세요.")
     read_files = made.pop("read_files")
     write_audit_record(
         audit_path_for(folder),
@@ -241,8 +243,8 @@ class _Export:
         self.copied_bytes = 0
         # WHY: format: Windows refuses a path of 260 characters or more unless its long paths are switched on.
         # The finished folder has another name than the one the copies are written in, and both have to fit.
-        longest = max(len(str(folder / FILES_FOLDER)) for folder in (work, _finished_folder(ctx)))
-        self.name_room = 258 - longest if os.name == "nt" else 255
+        longest = max(windows_path_length(str(folder / FILES_FOLDER)) for folder in (work, _finished_folder(ctx)))
+        self.name_room = WINDOWS_MAX_PATH - 2 - longest if os.name == "nt" else 255
         self.unread_rows = 0
         self.fields: Counter[str] = Counter()
         self.catalog = load_catalog()
@@ -259,6 +261,9 @@ class _Export:
         self.evidence_side = evidence_side_text(self.evidence.display)
 
     def build(self) -> dict[str, object]:
+        manifest = windows_path_length(str(_finished_folder(self.ctx) / DEFAULT_EXTRACT_MANIFEST_NAME))
+        if os.name == "nt" and (manifest >= WINDOWS_MAX_PATH or self.include_files and self.name_room < SHORTEST_ROOM):
+            raise AnalysisFailure("처리 결과 폴더의 경로가 너무 길어 내보낸 파일을 열 수 없습니다. 더 짧은 경로의 폴더에서 다시 처리한 뒤 내보내세요.")
         self.ctx.set_total(2 * len(self.selected), message="선택한 행을 읽는 중")
         self._read_rows()
         self.ctx.set_message("원본 파일의 기록을 찾는 중")
@@ -300,8 +305,7 @@ class _Export:
             if exc.status != 413:
                 raise
             raise AnalysisFailure("내보낸 파일이 내려받을 수 있는 크기(2 GB)를 넘습니다. 행을 나누어 여러 번 내보내세요.") from exc
-        longest = max((str(entry["relative_path"]) for entry in (listed, *self.entries)), key=len)
-        return {**made, "longest_name": longest, "read_files": self.read_files}
+        return {**made, "read_files": self.read_files}
 
     def _read_rows(self) -> None:
         groups: defaultdict[tuple[str, str, str], dict[int, int]] = defaultdict(dict)
@@ -680,10 +684,12 @@ def _shown_fields(collection: str, row: Mapping[str, object]) -> dict[str, objec
         return {key: ", ".join(CATEGORY_LABELS.get(str(item), str(item)) for item in value) if isinstance(value, list) else value for key, value in fields.items()}
     path = str(row.get("path") or "")
     top = {key: value for key, value in row.items() if key not in _NOT_SHOWN and key != DETAILS_KEY}
+    details = mapping(row.get(DETAILS_KEY))
     inside = {"item_path": path} if ARCHIVED_SOURCE_SEPARATOR in path else {}
     if collection in ("timeline", "indicators"):
         top = {key: _result_files_by_name(value) for key, value in top.items()}
-    return {**inside, **top, **{f"{DETAILS_KEY}.{key}": value for key, value in mapping(row.get(DETAILS_KEY)).items() if value is not None and not _SELF_CHECK.search(key)}}
+        details = {key: _result_files_by_name(value) for key, value in details.items()}
+    return {**inside, **top, **{f"{DETAILS_KEY}.{key}": value for key, value in details.items() if value is not None and not _SELF_CHECK.search(key)}}
 
 
 def _result_files_by_name(value: object) -> object:
