@@ -126,6 +126,7 @@ class ExifMeaningTests(unittest.TestCase):
         profile = rows["b_gps.jpg"]["exif_gps_profile"]
         self.assertEqual((profile["latitude"], profile["gps_time_of_day"], profile["gps_timestamp"]), (37.5, "", ""))
         self.assertIn("gps-timestamp-unreadable", profile["parse_notes"])
+        self.assertIn("4294967295", profile["gps_timestamp_raw"])
 
     def test_coordinates(self) -> None:
         """Degrees, minutes, seconds as rationals; S and W are negative; 0/0 means unknown (Exif 4.6.6)."""

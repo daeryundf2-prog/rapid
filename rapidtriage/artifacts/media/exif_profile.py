@@ -166,6 +166,7 @@ def apply_gps_fields(profile: dict[str, object], gps: Mapping[str, object], *, l
     gps_time_text = gps_timestamp_to_text(gps.get("timestamp"))
     if gps.get("timestamp") is not None and not gps_time_text:
         profile["parse_notes"] = [*(profile.get("parse_notes") or []), "gps-timestamp-unreadable"]
+        profile["gps_timestamp_raw"] = str(gps["timestamp"])[:200]
     gps_date_text = exif_text(gps.get("datestamp"))
     gps_datetime_utc = f"{gps_date_text} {gps_time_text}Z" if gps_date_text and gps_time_text else ""
     has_gps = latitude is not None and longitude is not None

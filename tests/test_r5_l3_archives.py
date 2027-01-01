@@ -10,6 +10,7 @@ import struct
 import tempfile
 import unittest
 import zlib
+from hashlib import sha256
 from pathlib import Path
 
 from rapidtriage.artifacts.generic import collect_archive_inventory
@@ -174,15 +175,16 @@ class EggTests(unittest.TestCase):
         path.write_bytes(data)
         return path
 
-    def test_short_filename_metadata_keeps_verified_preceding_entries(self):
-        first = egg_file("first.txt", b"paid")
-        second = egg_file("next.txt", b"next", file_id=2)
-        for flags in (0x10, 0x20, 0x30):
-            broken = second.replace(extra(EGG_FILENAME, b"next.txt"), extra(EGG_FILENAME, b"x", flags))
-            listing = list_egg(self.write("short.egg", egg_archive(first, broken)))
-            self.assertEqual(listing["analysis_status"], "egg-partial")
-            self.assertEqual(len(listing["entries"]), 1)
-            self.assertTrue(listing["entries"][0]["sha256"])
+    def test_a_cut_name_costs_only_the_name(self) -> None:
+        first, second, third = (egg_file(f"{number}.txt", str(number).encode(), file_id=number) for number in (1, 2, 3))
+        for flags, stored in ((0x10, 2), (0x20, 4), (0x30, 6)):
+            for length in range(stored + 1):
+                with self.subTest(flags=flags, length=length):
+                    cut = second.replace(extra(EGG_FILENAME, b"2.txt"), extra(EGG_FILENAME, bytes(length), flags))
+                    listing = list_egg(self.write("cut.egg", egg_archive(first, cut, third)))
+                    self.assertEqual([entry["name"] for entry in listing["entries"]], ["1.txt", "", "3.txt"])
+                    self.assertEqual([entry["sha256"] for entry in listing["entries"]], [sha256(str(number).encode()).hexdigest() for number in (1, 2, 3)])
+                    self.assertEqual((listing["analysis_status"], listing["notes"]), ("egg-partial", ["항목 2: 이름이 비었거나 잘려 읽지 못했습니다"]))
 
     def test_methods_extract_and_list(self) -> None:
         body = "고객 명단 synthetic ".encode() * 50

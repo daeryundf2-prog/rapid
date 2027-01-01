@@ -61,6 +61,7 @@ MAX_RATIO = 1000
 MAX_NAME_BYTES = 4096
 FILETIME_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
 PARSER_VERSION = "egg-alz-listing-v2"
+NAME_CUT = "cut"
 
 
 class ArchiveFormatError(ValueError):
@@ -237,6 +238,9 @@ def list_egg(path: Path, *, extract: bool = True, check_cancel: Callable[[], Non
                     break
                 entry, hashed = _egg_file(reader, archive, extract=extract, hashed=hashed)
                 entries.append(entry)
+                if entry["name_encoding"] == NAME_CUT:
+                    status = "egg-partial"
+                    notes.append(f"항목 {len(entries)}: 이름이 비었거나 잘려 읽지 못했습니다")
         except ArchiveFormatError as exc:
             status = "egg-partial"
             notes.append(f"corrupt: {exc}"[:200])
@@ -259,20 +263,13 @@ def _egg_file(reader: _Reader, archive: dict[str, object], *, extract: bool, has
         flag, data = _extra(reader)
         if signature == EGG_FILENAME:
             name_encrypted = bool(flag & 0x08)
-            required = (2 if flag & 0x10 else 0) + (4 if flag & 0x20 else 0)
-            if len(data) < required:
-                raise ArchiveFormatError("EGG 파일 이름에 필요한 언어 또는 상위 경로 정보가 잘렸습니다")
-            position = 0
-            locale = None
-            if flag & 0x10:
-                locale = struct.unpack_from("<H", data, position)[0]
-                position += 2
-            if flag & 0x20:
-                position += 4  # parent path id
+            start = (2 if flag & 0x10 else 0) + (4 if flag & 0x20 else 0)
             if name_encrypted:
                 name, name_encoding = "", "encrypted"
+            elif len(data) <= start:
+                name, name_encoding = "", NAME_CUT
             else:
-                name, name_encoding = _decode_name(data[position:], locale)
+                name, name_encoding = _decode_name(data[start:], struct.unpack_from("<H", data)[0] if flag & 0x10 else None)
         elif signature == EGG_WINDOWS_INFO and len(data) >= 9:
             modified = _filetime(struct.unpack_from("<Q", data, 0)[0])
             attributes = data[8]

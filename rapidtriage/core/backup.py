@@ -216,22 +216,24 @@ def _refuse_other_database(source: Path) -> None:
     WHY: an evidence database can be named here; a writable connection checkpoints its ``-wal`` into it when it closes."""
     reason = "케이스 정보 표가 없습니다"
     try:
-        if _stored_schema_version(source) > 0:
+        if _stored_case_version(source) > 0:
             return
     except sqlite3.DatabaseError as exc:
         reason = str(exc)
+    except (TypeError, ValueError):
+        reason = "케이스 DB의 판 번호가 숫자가 아닙니다"
     raise BackupError(
         f"케이스 DB가 아니라 백업하지 않았습니다: {source} (원인: {reason}). 파일은 바꾸지 않았습니다. "
         "Rapid가 만든 케이스 DB(rapidtriage-case.db 등)를 지정하세요."
     )
 
 
-def _stored_schema_version(source: Path) -> int:
+def _stored_case_version(source: Path) -> int:
     """The case DB version in ``source``, read without creating a ``-shm`` beside it; 0 for a database of another kind."""
     wal = sidecar(source, "-wal")
     try:
         with contextlib.closing(sqlite3.connect(sqlite_file_uri(source, "mode=ro&immutable=1"), uri=True)) as connection:
-            version = get_schema_version(connection)
+            version = _case_version(connection)
     except sqlite3.DatabaseError:
         if not wal.exists():
             raise
@@ -240,7 +242,14 @@ def _stored_schema_version(source: Path) -> int:
         return version
     # WHY: SQLite format: what a new case DB holds can still be only in its ``-wal``.
     with open_sqlite_snapshot(source) as connection:
-        return get_schema_version(connection)
+        return _case_version(connection)
+
+
+def _case_version(connection: sqlite3.Connection) -> int:
+    """WHY: an evidence database of another program can have a ``schema_info`` table too; only a case DB has ``case_record`` beside it."""
+    if connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'case_record'").fetchone() is None:
+        return 0
+    return get_schema_version(connection)
 
 
 def _record_backup_audit_heads(source: Path) -> list[dict[str, object]]:

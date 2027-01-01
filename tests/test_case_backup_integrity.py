@@ -144,16 +144,27 @@ def test_a_backup_that_does_not_match_its_manifest_replaces_nothing(tmp_path: Pa
     assert _notes(target) == ["first"]
 
 
-@pytest.mark.parametrize("tables", [True, False])
-def test_backup_of_a_database_that_is_no_case_db_is_refused_unchanged(tmp_path: Path, tables: bool) -> None:
+NUMBERED = ("CREATE TABLE schema_info (key TEXT PRIMARY KEY, value)", "INSERT INTO schema_info VALUES ('schema_version', 3)")
+
+
+@pytest.mark.parametrize(
+    "tables",
+    [
+        (),
+        ("CREATE TABLE messages (id INTEGER PRIMARY KEY, body TEXT)", "INSERT INTO messages (body) VALUES ('a')"),
+        NUMBERED,
+        (*NUMBERED, "CREATE TABLE case_record (case_id TEXT)", "UPDATE schema_info SET value = '1.2.3'"),
+        (*NUMBERED, "CREATE TABLE case_record (case_id TEXT)", "UPDATE schema_info SET value = NULL"),
+    ],
+)
+def test_backup_of_a_database_that_is_no_case_db_is_refused_unchanged(tmp_path: Path, tables: tuple[str, ...]) -> None:
     """An evidence database whose rows are only in its ``-wal``, or one without tables, is no case DB."""
     live, evidence = tmp_path / "live.db", tmp_path / "evidence.db"
     with contextlib.closing(sqlite3.connect(live)) as connection:
         connection.execute("PRAGMA journal_mode = WAL")
         connection.execute("PRAGMA wal_autocheckpoint = 0")
-        if tables:
-            connection.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, body TEXT)")
-            connection.executemany("INSERT INTO messages (body) VALUES (?)", [(f"msg {n}",) for n in range(50)])
+        for statement in tables:
+            connection.execute(statement)
         connection.commit()
         shutil.copy(live, evidence)
         if tables:
@@ -177,6 +188,7 @@ def test_a_case_whose_tables_are_only_in_its_wal_is_backed_up(tmp_path: Path) ->
             writer.execute("PRAGMA wal_autocheckpoint = 0")
             writer.execute("CREATE TABLE schema_info (key TEXT PRIMARY KEY, value TEXT)")
             writer.execute("INSERT INTO schema_info VALUES ('schema_version', ?)", (str(backup.SCHEMA_VERSION),))
+            writer.execute("CREATE TABLE case_record (case_id TEXT PRIMARY KEY)")
             writer.commit()
             shutil.copy(live, copied)
             shutil.copy(tmp_path / "live.db-wal", tmp_path / "case.db-wal")
