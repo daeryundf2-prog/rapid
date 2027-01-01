@@ -115,5 +115,98 @@ def cost():
         system_files(root); documents(root)
     image=windows_volume("cost",4500,make); ways(image,"4.4 GB",repeat=3)
 
+def start(image,out,*args,env=None,mode="fraud"):
+    return subprocess.Popen([sys.executable,"-m","rapidtriage","run",str(image),"--mode",mode,"--output-dir",str(out),*args],cwd=WORK,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace",
+        env={**os.environ,"RAPIDTRIAGE_NATIVE_MIN_FREE_GB":"1","PYTHONPATH":str(HERE),"PYTHONIOENCODING":"utf-8",**(env or {})})
+def state(out):
+    """What a run says of itself: the status of its tasks and its notes on what is missing."""
+    try: s=json.loads((out/"rapidtriage-run-summary.json").read_text(encoding="utf-8"))
+    except (OSError,ValueError) as e: return f"no summary: {type(e).__name__}"
+    plan=json.loads((out/"rapidtriage-run-plan.json").read_text(encoding="utf-8")); found=[]
+    def look(v):
+        if isinstance(v,dict):
+            if "status" in v and "id" in v and v["status"] not in ("completed","pending","skipped"): found.append((v["id"],v["status"],v.get("reason") or v.get("message")))
+            for x in v.values(): look(x)
+        elif isinstance(v,list):
+            for x in v: look(x)
+    look(plan); return json.dumps({"tasks":found[:14],"notes":(s["source"].get("extraction_notes") or [])[-3:]},ensure_ascii=False)[:2500]
+def stops():
+    import volumes as v
+    image=windows_volume("stops",400,lambda r:(documents(r),v.fill(r,1500,seed=2)),e01=True); out=WORK/"run"; stage=out/"_e01"
+    kept={}
+    for label in ("whole","whole again"):
+        c.rmtree(out); r=c.run(HERE,image,out); print("RAN",label,c.mode_of(out),r["code"],r["seconds"]); t=WORK/("kept "+label); c.rmtree(t); os.rename(out,t); kept[label]=c.tables(t)
+    whole=r["seconds"]; noise=c.varying(*kept.values())
+    points={"while the image is read first":lambda:(stage/"catalog.jsonl").exists() or (stage/"catalog.metadata.tmp").exists(),
+        "while the places of the files are made":lambda:(stage/"rapidtriage-lazy-tree.sqlite").exists(),
+        "after the image was prepared":lambda:(stage/"rapidtriage-e01-stage-status.json").exists(),
+        "with 3 collectors done":lambda:len(list((out/"artifacts").glob("*.jsonl")))>=3,
+        "with 25 collectors done":lambda:len(list((out/"artifacts").glob("*.jsonl")))>=25,
+        "after the documents":lambda:(out/"rapidtriage-docs.json").exists(),
+        "while the case database is written":lambda:(out/"rapidtriage-case.db").exists()}
+    for whole_tree in (False,True):
+        for name,reached in points.items():
+            c.rmtree(out); p=start(image,out); began=time.time()
+            while p.poll() is None and not reached() and time.time()-began<300: time.sleep(.005)
+            stopped=p.poll() is None
+            if whole_tree: subprocess.run(["taskkill","/T","/F","/PID",str(p.pid)],capture_output=True)
+            else: p.kill()
+            p.communicate(); time.sleep(1)
+            if not stopped: print("STOP",name,"ended before it could be stopped"); continue
+            r=c.run(HERE,image,out,args=("--resume",)); print("STOP",name,"| all its processes" if whole_tree else "| the main process only","| stopped after",round(time.time()-began-r["seconds"],1),"s | resumed:",r["code"],r["seconds"],"s")
+            if r["code"]: print("   SAYS",(r["out"]+r["err"]).strip()[-700:]); continue
+            c.show("resumed after a stop "+name,c.difference(kept["whole"],c.tables(out),noise))
+def changed():
+    import volumes as v
+    good=windows_volume("changed",300,lambda r:(documents(r),v.fill(r,800,seed=2)),e01=True); out=WORK/"run"; image=WORK/"evidence.E01"; first=good.read_bytes()
+    def stopped():
+        c.rmtree(out); shutil.copy2(good,image); p=start(image,out)
+        while p.poll() is None and len(list((out/"artifacts").glob("*.jsonl")))<3: time.sleep(.01)
+        p.kill(); p.communicate(); time.sleep(1)
+    def touch(): os.utime(image,(time.time(),time.time()))
+    def inside():
+        """Sector data of the same length, with the times of the file put back: what a checksum in the image tells."""
+        s=os.stat(image); data=bytearray(first)
+        for at in range(len(data)//4,len(data)//4*3,1<<20): data[at]^=255
+        image.write_bytes(data); os.utime(image,ns=(s.st_atime_ns,s.st_mtime_ns))
+    def other():
+        s=os.stat(image); raw=WORK/"o.raw"; raw.write_bytes(random.Random(1).randbytes(1<<20)*30); write_e01(image,raw.read_bytes()); os.utime(image,ns=(s.st_atime_ns,s.st_mtime_ns))
+    for name,change in {"another time":touch,"sector data changed, size and time as before":inside,"another image in its place":other,"image gone":lambda:image.unlink()}.items():
+        stopped(); before={p.name:p.stat().st_mtime_ns for p in (out/"artifacts").glob("*.jsonl")}; change(); r=c.run(HERE,image,out,args=("--resume",))
+        print("CHANGED",name,"| resumed:",r["code"],"|",(r["out"]+r["err"]).strip()[-500:]); print("   STATE",state(out)); print("   earlier results untouched:",all((out/"artifacts"/n).stat().st_mtime_ns==m for n,m in before.items()))
+    # The image changes while a run that nobody stopped reads it.
+    c.rmtree(out); shutil.copy2(good,image); p=start(image,out)
+    while p.poll() is None and not (out/"_e01/rapidtriage-e01-stage-status.json").exists(): time.sleep(.01)
+    try: inside(); print("CHANGED while it was read")
+    except OSError as e: print("CHANGED while it was read: the system refused it",e)
+    text=p.communicate()[0]; print("   ended",p.returncode,text[-600:]); print("   STATE",state(out))
+def full():
+    """Output drives that are too small, and one that cannot hold places without content."""
+    import volumes as v
+    def make(r):
+        documents(r); v.fill(r,600,seed=2); rng=random.Random(3)
+        for n in range(4): (r/f"video{n}.mp4").write_bytes(struct.pack(">I",24)+b"ftypisom"+bytes(12)+struct.pack(">I",70<<20)+b"mdat"+rng.randbytes((70<<20)-8))
+        (r/"archive.zip").write_bytes(rng.randbytes(90<<20)); (r/"archive copy.zip").write_bytes((r/"archive.zip").read_bytes())
+    image=windows_volume("full",900,make)
+    c.rmtree(WORK/"run"); r=c.run(HERE,image,WORK/"run"); print("RAN enough room",c.mode_of(WORK/"run"),r["code"],"peak MB",r["peak"]>>20,"kept MB",r["kept"]>>20); print("   STATE",state(WORK/"run")); whole=c.tables(WORK/"run")
+    for mb,fs in ((60,"ntfs"),(90,"ntfs"),(130,"ntfs"),(200,"ntfs"),(400,"ntfs"),(1500,"exfat")):
+        vol=v.WinVolume(WORK,f"out{mb}",mb,fs=fs)
+        try:
+            out=vol.root/"run"; r=c.run(HERE,image,out,env={"RAPIDTRIAGE_NATIVE_MIN_FREE_GB":"0"}); print("FULL",mb,"MB",fs,"| ended:",r["code"],"|",(r["out"]+r["err"]).strip()[-700:])
+            print("   STATE",state(out))
+            try:
+                got=c.tables(out); lost=[(n,len(x),len(got.get(n,[]))) for n,x in whole.items() if n.endswith(".jsonl") and len(got.get(n,[]))!=len(x)]; print("   TABLES WITH ANOTHER NUMBER OF ROWS",lost[:25])
+            except Exception as e: print("   tables not readable",type(e).__name__,str(e)[:200])
+        finally: vol.close(); vol.file.unlink(missing_ok=True)
+def both():
+    import volumes as v
+    image=windows_volume("both",300,lambda r:(documents(r),v.fill(r,1000,seed=2)),e01=True); out=WORK/"run"; kept=[]
+    for label in "ab":
+        c.rmtree(out); c.run(HERE,image,out); t=WORK/("kept "+label); c.rmtree(t); os.rename(out,t); kept.append(c.tables(t))
+    c.rmtree(out); c.rmtree(WORK/"run2"); a=start(image,out); b=start(image,WORK/"run2"); third=start(image,out,"--resume"); told=third.communicate()[0]
+    a_text,b_text=a.communicate()[0],b.communicate()[0]; print("TOGETHER",a.returncode,b.returncode,c.mode_of(out),c.mode_of(WORK/"run2")); print("   a third run in the folder of the first:",third.returncode,told[-500:])
+    c.show("one of two runs at the same time",c.difference(kept[0],c.tables(out),c.varying(*kept)))
+    other=c.tables(WORK/"run2"); print("   the other one, tables with another number of rows:",[(n,len(x),len(other.get(n,[]))) for n,x in kept[0].items() if len(x)!=len(other.get(n,[]))][:10])
+
 for body in map(globals().__getitem__,sys.argv[3].split(",")): part(body)
 print("DISK LEFT GB",shutil.disk_usage(WORK).free>>30)
