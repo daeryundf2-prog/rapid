@@ -50,7 +50,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -y -q ntfs-3g exfatprogs dosfstools sleuthkit
       - if: startsWith(matrix.part, 'tests')
-        run: python -m pytest -q -x --maxfail=40 tests/test_e01_lazy.py tests/test_e01_catalog.py tests/test_e01_catalog_stage.py tests/test_collection_index_e01_catalog.py tests/test_collection_index_head_first.py tests/test_collect_packed_listing.py tests/test_ntfs_valid_data_length.py tests/test_moved_run_sources.py tests/test_run_output_check.py tests/test_input_handling.py
+        run: python -m pytest -q -x --maxfail=40 tests/test_e01_lazy.py tests/test_e01_catalog.py tests/test_e01_catalog_stage.py tests/test_collection_index_e01_catalog.py tests/test_collection_index_head_first.py tests/test_collect_packed_listing.py tests/test_ntfs_valid_data_length.py tests/test_moved_run_sources.py tests/test_run_output_check.py tests/test_input_handling.py tests/test_run_row_spools.py tests/test_parallel_fts.py
         working-directory: new
       - if: ${{ !startsWith(matrix.part, 'tests') }}
         run: python .github/tmp/ways.py ../before ../work ${{ matrix.part }}

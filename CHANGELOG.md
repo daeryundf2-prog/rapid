@@ -50,6 +50,7 @@
 ### Fixed
 
 - A run whose output drive gets full while the search index of its case is written ends and says so. It could stand still without an end.
+- A run whose output drive gets full while the timeline is written names the full drive. It said that another program uses the file.
 - 열 보기 works on 사진 again; the button did nothing there.
 - The picture beside a deleted one shows what is not certain about its own content, and about the folder both came from. Moving on dropped
   every such note.

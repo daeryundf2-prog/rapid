@@ -47,6 +47,7 @@ class EventSpool:
             """
         )
         self._count = 0
+        self._reads: list[sqlite3.Cursor] = []
         self._recent: OrderedDict[bytes, tuple[int, dict[str, object]]] = OrderedDict()
 
     def __enter__(self) -> EventSpool:
@@ -56,6 +57,9 @@ class EventSpool:
         self.close()
 
     def close(self) -> None:
+        # WHY: provenance: a reader that an error stopped keeps the file open, and on Windows the failed removal would hide that error.
+        for cursor in self._reads:
+            cursor.close()
         self._connection.close()
         self._remove_file()
 
@@ -115,6 +119,7 @@ class EventSpool:
         cursor = self._connection.execute(
             "SELECT id, body FROM event ORDER BY time_group, ticks, timestamp, source, path, id"
         )
+        self._reads.append(cursor)
         while rows := cursor.fetchmany(READ_ROWS):
             yield from rows
 
