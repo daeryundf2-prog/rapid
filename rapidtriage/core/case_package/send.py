@@ -13,7 +13,7 @@ import uuid
 import zipfile
 import zlib
 from collections import deque
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing, suppress
 from dataclasses import dataclass, field
@@ -170,7 +170,7 @@ def plan_export(case: Mapping[str, object], runs: Sequence[RunToSend], images: S
                 add(plan.members, name, entry.path, found)
                 continue
             if own := beside_database(inside):
-                # What it holds is in the copy of its database; without the database no one can read it.
+                # WHY: evidence: what it holds is in the copy of its database; without the database no one can read it.
                 if size and not os.path.exists(entry.path[: len(entry.path) - len(inside) + len(own)]):
                     plan.left_out.append(left_out(name, "데이터베이스 없이 남은 변경 기록"))
                 continue
@@ -243,7 +243,7 @@ class _Package:
         self._stream.close()
 
     def abandon(self) -> None:
-        self._zip.fp = None  # Nothing more is written to it, also not when it is collected.
+        self._zip.fp = None
         with suppress(OSError, ValueError):
             self._stream.close()
 
@@ -289,9 +289,12 @@ def _read_ahead(members: Sequence[Member]) -> Iterator[tuple[Member, Iterator[by
 
 
 def write_package(
-    plan: ExportPlan, destination: Path, *, actor: str, created_at: str, progress: Progress, cancelled: threading.Event, work: Path | None = None
+    plan: ExportPlan, destination: Path, *, actor: str, created_at: str, progress: Progress, cancelled: threading.Event, work: Path | None = None,
+    complete: Callable[[str, int], None] = lambda _sha256, _size: None,
 ) -> dict[str, object]:
-    """Write ``destination``; until it is complete it is in the new folder ``work`` beside it, and nothing of it stays after a failure."""
+    """Write ``destination``; until it is complete it is in the new folder ``work`` beside it, and nothing of it stays after a failure.
+
+    ``complete`` hears the SHA-256 and the size before the file gets its name."""
     if destination.suffix != SUFFIX or destination.exists():
         raise PackageError(f"이미 있는 파일이거나 이름이 {SUFFIX}로 끝나지 않습니다: {destination.name}")
     work = work or destination.with_name(f".rapidcase-{uuid.uuid4().hex[:12]}")
@@ -372,6 +375,7 @@ def write_package(
             note for number, image in enumerate(plan.images, start=1)
             for note in image_notes({part.name: digests[f"images/{number}/{part.name}"] for part in image.parts if f"images/{number}/{part.name}" in digests}, image.recorded)
         ]  # fmt: skip
+        complete(whole.hexdigest(), size)
         _put_in_place(temporary, destination)
     except BaseException:
         if package is not None:

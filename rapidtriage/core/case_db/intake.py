@@ -528,6 +528,13 @@ class CaseIntake:
             self._case_row(connection, case_id)
             _audit(connection, case_id, action, target_type="case", target_id=case_id, actor=actor, params=params)
 
+    def export_recorded(self, case_id: str, sha256: str) -> bool:
+        with self.connect() as connection:
+            return connection.execute(
+                "SELECT 1 FROM audit_event WHERE case_id = ? AND action = 'case.exported' AND json_extract(params_json, '$.sha256') = ?",
+                (case_id, sha256),
+            ).fetchone() is not None
+
     def receive_case(
         self,
         *,
@@ -619,7 +626,7 @@ class CaseIntake:
                 "citation_id_there": there, "hash_status": status, "hash_checked_at": item.get("hash_checked_at") or item.get("hash_checked_there_at") or None,
             })  # fmt: skip
             if there in places:
-                # The file that was hashed there came along and has the bytes it left with, so what its hash showed stays.
+                # WHY: evidence: the file that was hashed there came along and has the bytes it left with, so what its hash showed stays.
                 connection.execute("UPDATE evidence_source SET original_path = ? WHERE citation_id = ?", (places[there], citation_id))
                 _audit(connection, case_id, "evidence.located", target_type="evidence_source", target_id=citation_id, actor=actor,
                        params={"path": places[there], "path_before": "", "from_case_file": True})

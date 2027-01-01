@@ -171,6 +171,25 @@ test("what became of an import that the PC stopped is told, and not as the resul
   expect(screen.queryByText(/더해지지 않았습니다/)).toBeNull();
 });
 
+test("a case without a run says where it is instead of a button that opens nothing", async () => {
+  vi.mocked(files.importCaseFile).mockResolvedValue({
+    move: {
+      id: "n",
+      kind: "import",
+      status: "completed",
+      result: { sha256: "ab".repeat(32), case_id: "c", case_number: "1", run_ids: [] },
+    },
+  });
+  shown(<ImportCaseFileDialog onClose={() => {}} />);
+  fireEvent.change(screen.getByRole("textbox", { name: /사건 파일/ }), {
+    target: { value: "C:\\a.rapidcase" },
+  });
+  await screen.findByTestId("case-file-contents");
+  fireEvent.click(screen.getByRole("button", { name: "가져오기" }));
+  expect(await screen.findByText(/처리 작업이 없는 사건입니다/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "사건 열기" })).toBeNull();
+});
+
 test("evidence of another size is named before it is placed", async () => {
   vi.mocked(files.placeEvidence).mockRejectedValueOnce(new ApiError("적힌 크기와 다릅니다", 409, null));
   vi.mocked(files.placeEvidence).mockResolvedValueOnce({ evidence_number: "1" } as never);

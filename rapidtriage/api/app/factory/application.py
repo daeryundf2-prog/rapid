@@ -181,6 +181,7 @@ def create_app(
     api.state.analysis_owner = analysis_owner
     api.state.run_waits = run_waits
     api.state.case_workspace = case_workspace
+    api.state.case_moves = case_moves
     if auto_search_index:
         # WHY: a finished analysis's persisted checkpoint contributes its confirmed evidence rows.
         store.set_completion_hook(

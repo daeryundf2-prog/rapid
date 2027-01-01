@@ -183,7 +183,7 @@ def test_a_full_drive_leaves_nothing_on_either_pc(sent: Sent, pc: Pc, tmp_path: 
         opened.append(arguments[0])
         if len(opened) > 20:
             raise OSError(errno.ENOSPC, "No space left on device")
-        return open(*arguments, **more)  # type: ignore[call-overload] # noqa: SIM115
+        return open(*arguments, **more)  # type: ignore[call-overload]
 
     monkeypatch.setattr(receive, "open", full, raising=False)
     assert "가득 찼습니다" in _refused(there, path) and len(opened) == 21
@@ -207,6 +207,32 @@ def test_no_case_file_stays_without_an_entry_in_the_audit(sent: Sent, tmp_path: 
     assert here.post(f"/api/cases/{case_id}/file", json={"path": str(usb / "b.rapidcase")}).status_code == 202
     _ended(here, "failed")
     assert list(usb.iterdir()) == []
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+def test_a_file_that_was_named_just_before_a_stop_gets_its_entry_in_the_audit(pc: Pc, tmp_path: Path, recorded: bool) -> None:  # noqa: F811
+    here, usb = pc("sender"), _usb(tmp_path)
+    case = here.post("/api/cases", json={"case_number": "1"}).json()["case"]["case_id"]
+    journal = here.home / "rapidtriage-case-file.json"  # type: ignore[attr-defined]
+    moves, kept = type(here.app.state.case_moves), []  # type: ignore[attr-defined]
+    with pytest.MonkeyPatch.context() as patched:
+        # WHY: provenance: the PC stops between the name of the complete file and its entry, or right after the entry.
+        patched.setattr(moves, "_forget_folder", lambda _self: kept.append(journal.read_bytes()))
+        assert here.post(f"/api/cases/{case}/file", json={"path": str(usb / "a.rapidcase")}).status_code == 202
+        made = _ended(here)
+    with closing(sqlite3.connect(here.home / "cases.db")) as connection:  # type: ignore[attr-defined]
+        if not recorded:
+            connection.execute("DROP TRIGGER audit_event_no_delete")
+            connection.execute("DELETE FROM audit_event WHERE action = 'case.exported'")
+            connection.commit()
+    journal.write_bytes(kept[0])
+    again = pc("sender")
+    error = _ended(again, "failed")["error"]  # type: ignore[index]
+    digest = hashlib.sha256(made.read_bytes()).hexdigest()  # type: ignore[attr-defined]
+    assert digest in error and list(usb.iterdir()) == [made] and not journal.exists()
+    with closing(sqlite3.connect(again.home / "cases.db")) as connection:  # type: ignore[attr-defined]
+        [row] = connection.execute("SELECT params_json FROM audit_event WHERE action = 'case.exported'").fetchall()
+    assert json.loads(row[0])["sha256"] == digest
 
 
 @pytest.mark.parametrize("with_a_run", [False, True])
