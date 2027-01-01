@@ -34,6 +34,28 @@ class MailboxIdentityTests(unittest.TestCase):
                 self.assertEqual(_mbox_message(io.BytesIO(raw), 2), second)
                 self.assertEqual([m["Subject"] for m in iter_mail_messages(self.path, "mbox")], ["A", "B"])
 
+    def test_an_envelope_without_a_full_date_starts_a_message_before_a_mail_header(self):
+        for envelope in (b"From joe Sat Jan  3 01:05:34 96\n", b"From joe Sat Jan  3 1996\n"):
+            with self.subTest(envelope=envelope):
+                self.path.write_bytes(b"From a@x.org\nSubject: A\n\none\n\n" + envelope + b"Subject: B\n\ntwo\n\n" + envelope + b"and so on\n")
+                self.assertEqual([m["Subject"] for m in iter_mail_messages(self.path, "mbox")], ["A", "B"])
+
+    def test_a_message_covered_by_a_declared_length_is_named(self):
+        hidden = b"one\n\nFrom b@x.org Mon Jan  1 00:00:00 2024\nSubject: B\n\ntwo\n\n"
+        last = b"From c@x.org Mon Jan  1 00:00:00 2024\nSubject: C\n\nthree\n"
+        self.path.write_bytes(b"From a@x.org\nSubject: A\nContent-Length: %d\n\n" % len(hidden) + hidden + last)
+        rows = [row.details for row in collect_mbox(self.path) if row.artifact_type == "email-message"]
+        self.assertEqual([(row["subject"], row.get("enclosed_mail_start_count")) for row in rows], [("A", 1), ("C", None)])
+        self.assertIn("1군데", rows[0]["incomplete_note_ko"])
+
+    def test_mail_client_splits_a_folder_like_the_mail_collector(self):
+        from rapidtriage.artifacts.email_clients.mail_stores import iter_mbox_messages
+
+        raw = b"From - Mon Jan  1 00:00:00 2024\nSubject: A\n\none\n\nFrom Monday we serve tea\n\nFrom b@x.org\nSubject: B\n\ntwo\n"
+        self.path.write_bytes(raw)
+        self.assertEqual(sum(row.artifact_type == "email-message" for row in collect_mbox(self.path)), 2)
+        self.assertEqual(len(list(iter_mbox_messages(self.path, read_limit=len(raw)))), 2)
+
     def test_separator_newline_is_never_part_of_a_saved_file(self):
         header = b"Content-Type: application/octet-stream; name=a.bin\n\n"
         for index in range(1, 11):

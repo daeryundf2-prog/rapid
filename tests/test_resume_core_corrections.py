@@ -14,7 +14,7 @@ from rapidtriage.core.run import RUN_PROFILES, run_triage_mode
 from rapidtriage.core.run.stage_reuse import STAGE_REVISIONS, run_stage_reuse_bindings
 
 
-def _previous_separator(line: bytes) -> bool:
+def _previous_separator(line: bytes, following: bytes = b"") -> bool:
     return line.startswith(b"From ") and len(line) > 6 and line.endswith(b"\n")
 
 
