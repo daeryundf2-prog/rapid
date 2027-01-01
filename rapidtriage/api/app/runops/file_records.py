@@ -124,8 +124,9 @@ class FileRecords:
             if any(lexically_within(here, root) for root in self.roots) and not Path(here).is_dir():
                 return False
             return resolve_allowed_source_file(self.scope.store, self.scope.run_id, path, allow_directory=True, **row).is_dir()
-        except (HTTPException, OSError, ValueError):
-            # WHY: evidence: a record can name a place that this system refuses to open or has no way to write; its row stays.
+        except (HTTPException, OSError, RuntimeError, ValueError):
+            # WHY: evidence: a record can name a place that this system refuses to open, has no way to write or takes for the
+            # home of a user ("~$report.docx"); its row stays.
             return False
 
 
