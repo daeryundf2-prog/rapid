@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import email
 import html
+import io
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from email.message import EmailMessage
 from pathlib import Path
 
+from ...artifacts._mbox import MboxReader
 from .. import collection_index
 from ..doc_text import decode_text_bytes, read_document_bytes
 from ..mail_decoding import MAIL_POLICY, part_content, unknown_charset
@@ -68,12 +70,9 @@ def iter_mail_messages(path: Path, kind: str) -> Iterator[EmailMessage]:
     if kind == "eml":
         yield email.message_from_bytes(data, policy=MAIL_POLICY)
         return
-    for chunk in re.split(rb"\n(?=From [^\n]+\n)", data):
-        if chunk.startswith(b"From "):
-            chunk = chunk.split(b"\n", 1)[1] if b"\n" in chunk else b""
-        if not chunk.strip():
-            continue
-        yield email.message_from_bytes(chunk, policy=MAIL_POLICY)
+    # WHY: The document has passed the input limit. A hit may occur in the final byte of a message.
+    for record in MboxReader(io.BytesIO(data), message_limit=None, max_bytes=len(data)):
+        yield email.message_from_bytes(record.raw, policy=MAIL_POLICY)
 
 
 def _extract_bounded_container_text(path: Path, *, scan_limit: int = BOUNDED_MAIL_CONTAINER_SCAN_LIMIT) -> str:
