@@ -7,7 +7,7 @@ What a kind of record shows comes from the family catalogue the console's record
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -369,14 +369,17 @@ def _fill_indicator(item: ReportItem, row: Mapping[str, object], entry: Mapping[
 
 
 def record_item(
-    row: Mapping[str, object], step: str, command: str = "", *, recorded_times: bool = False, catalog: Catalog | None = None
+    row: Mapping[str, object], step: str, command: str = "", *, recorded_times: bool = False, catalog: Catalog | None = None,
+    shown: Callable[[str], str] = str,
 ) -> ReportItem:
-    """A row outside a report with the title, the kind and the time the report would give it. ``catalog``: read once for many rows."""
+    """A row outside a report with the title, the kind and the time the report would give it. ``catalog``: read once for many rows.
+
+    ``shown``: how the title is written, before it is shortened."""
     item = ReportItem(citation="", title="", place="", step=step)
     if command == "indicators":
         _fill_indicator(item, row, {})
     else:
-        _fill_record(item, row, command, EvidenceDisplay("", ()), "", recorded_times=recorded_times, catalog=catalog)
+        _fill_record(item, row, command, EvidenceDisplay("", ()), "", recorded_times=recorded_times, catalog=catalog, shown=shown)
     return item
 
 
@@ -389,7 +392,7 @@ def record_heading(row: Mapping[str, object], kind: str) -> tuple[str, str]:
 
 def _fill_record(
     item: ReportItem, row: Mapping[str, object], command: str, display: EvidenceDisplay, subject: str,
-    *, recorded_times: bool = False, catalog: Catalog | None = None,
+    *, recorded_times: bool = False, catalog: Catalog | None = None, shown: Callable[[str], str] = str,
 ) -> None:
     """``recorded_times``: a file time in the row is the one the evidence records, unless the row says that it is the copy's."""
     fields = {**{key: value for key, value in row.items() if key not in ("details", "artifact_record")}, **mapping(row.get("details"))}
@@ -402,7 +405,7 @@ def _fill_record(
     if fields.get("artifact_type") in _NAMED_BY_TARGET or not title:
         title = file_name(target) or title
     if title:
-        item.title = _shortened(title, 120)
+        item.title = _shortened(shown(title), 120)
     columns = _columns(family)
     if command == "timeline" and (named := _event_time_label(row)):
         # WHY: timestamp: an event is one time of its record; the record's first time column can be another one.

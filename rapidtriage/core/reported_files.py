@@ -6,9 +6,10 @@ import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
+from .artifact_export import evidence_side_text
 from .json_stream import JsonStreamError
 from .report_document import plain_text
-from .report_items import ReportItem
+from .report_items import ReportItem, record_item
 from .report_run_record import mapping
 from .report_sections import lacking_evidence
 from .row_source_files import (
@@ -91,13 +92,19 @@ def reported_files(items: Sequence[ReportItem], manifest: Mapping[str, object], 
     for item, path, file_row in zip(items, paths, file_rows, strict=True):
         item.file_info = _info(item, path, file_row, evidence, missing)
 
+    shown = evidence_side_text(evidence.display)
+
+    def title_of(item: ReportItem) -> str:
+        title = "" if item.command in FILE_COLLECTIONS else record_item(item.row, item.step, item.command, shown=shown).title
+        return title or shown(item.title)
+
     def rows() -> Iterator[Mapping[str, object]]:
         for number, item in enumerate(items, start=1):
             time = exact_time(item.time, item.time_zone)
             yield {
                 "number": number,
                 "kind": plain_text(item.kind),
-                "title": item.title,
+                "title": title_of(item),
                 "time": time or NOT_RECORDED,
                 "time_label": item.time_label if time else NOT_APPLICABLE,
                 "citation": item.citation,

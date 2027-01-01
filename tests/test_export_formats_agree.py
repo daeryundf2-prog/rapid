@@ -150,6 +150,15 @@ def test_the_report_keeps_files_apart_that_differ_only_in_case(run: Run) -> None
     assert [sorted((row["원본 파일 이름"], row["원본 크기(byte)"]) for row in rows) for rows in lists] == [[("Twin.txt", "3"), ("twin.txt", "6")]] * 5
 
 
+def test_a_name_that_is_a_path_of_this_computer_starts_at_the_evidence_in_every_list(run: Run) -> None:
+    add_files(run, {}, [{"artifact_type": "x", "path": str(run.root / "copy.txt"), "details": {"name": str(run.root / "my copy.txt")}}])
+    at = len(run.records) - 1
+    put_in_report(run, ("artifacts-registry", f"/artifacts/{at}"))
+    lists = [read_table(report(run)["xlsx"], "xlsx"), run.table([record(at)]), *bundled(bundle(run))]
+    (title,) = {of_item(rows, "copy.txt", ["이름·내용"])["이름·내용"] for rows in lists}
+    assert title.startswith("kim.E01 › ") and title.endswith("my copy.txt")
+
+
 def test_the_report_names_its_list_with_the_hash_and_a_changed_list_is_found(run: Run) -> None:
     put_in_report(run, ("files", "/candidates/0"))
     written = report(run)
