@@ -36,15 +36,33 @@ def moved(a, b):
         try: os.rename(a,b); return
         except PermissionError: time.sleep(1)
     os.rename(a,b)
+def watched(command, **options):
+    """The finished run; after 12 minutes the stacks of every Python process are printed and the run is ended."""
+    import tempfile
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        p=subprocess.Popen(command,stdout=out,stderr=err,**options)
+        try: p.wait(720)
+        except subprocess.TimeoutExpired:
+            print("STUCK",command[-3:],flush=True)
+            import psutil
+            for q in psutil.process_iter(["pid","cmdline"]):
+                line=" ".join(q.info["cmdline"] or [])
+                if "python" in line.lower() and q.pid!=os.getpid():
+                    print("PROCESS",q.pid,line[:300],flush=True)
+                    if "ways.py" not in line: print(subprocess.run(["py-spy","dump","--pid",str(q.pid)],capture_output=True,text=True,encoding="utf-8",errors="replace").stdout[-6000:],flush=True)
+            subprocess.run(["taskkill","/F","/T","/PID",str(p.pid)]) if os.name=="nt" else p.kill(); p.wait()
+        texts=[]
+        for f in (out,err): f.seek(0); texts.append(f.read().decode("utf-8","replace"))
+        return subprocess.CompletedProcess(command,p.returncode,*texts)
 def run(checkout, image, out, *, env=None, args=(), mode="fraud", watch=True):
     free=[shutil.disk_usage(out.parent).free]; low=[free[0]]; done=threading.Event()
     def look():
         while not done.wait(.1): low[0]=min(low[0],shutil.disk_usage(out.parent).free)
     t=threading.Thread(target=look); t.start(); began=time.time()
     try:
-        p=subprocess.run([sys.executable,"-m","rapidtriage","run",str(image),"--mode",mode,"--output-dir",str(out),*args],cwd=out.parent,
+        p=watched([sys.executable,"-m","rapidtriage","run",str(image),"--mode",mode,"--output-dir",str(out),*args],cwd=out.parent,
             env={**{k:x for k,x in os.environ.items() if not k.startswith("RAPIDTRIAGE_")},"RAPIDTRIAGE_NATIVE_MIN_FREE_GB":"1","RAPIDTRIAGE_NO_BROWSER":"1","PYTHONPATH":str(checkout),"PYTHONIOENCODING":"utf-8",**(env or {})},
-            capture_output=True,text=True,encoding="utf-8",errors="replace")
+            )
     finally: done.set(); t.join()
     return {"code":p.returncode,"seconds":round(time.time()-began,1),"peak":free[0]-low[0],"kept":given_back(out),"out":p.stdout[-3000:],"err":p.stderr[-3000:]}
 
