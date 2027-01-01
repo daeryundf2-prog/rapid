@@ -261,14 +261,15 @@ def write_text_atomic(path: Path, text: str, *, owner_only: bool = False) -> Non
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
-        _replace_file(temporary, path)
+        replace_path(temporary, path)
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
     _flush_folder_entry(path)
 
 
-def _replace_file(temporary: Path, path: Path) -> None:
+def replace_path(temporary: Path, path: Path) -> None:
+    """``os.replace`` for a file or a finished folder, tried again while another program holds it open."""
     for attempt in range(REPLACE_ATTEMPTS):
         try:
             os.replace(temporary, path)
@@ -329,7 +330,7 @@ def _replace_together(staged: Sequence[Path], targets: Sequence[Path], folder: P
     replaced: list[tuple[Path, Path | None]] = []
     try:
         for path, target, kept in zip(staged, targets, previous, strict=True):
-            _replace_file(path, target)
+            replace_path(path, target)
             replaced.append((target, kept))
     except BaseException:
         for target, kept in reversed(replaced):
@@ -337,7 +338,7 @@ def _replace_together(staged: Sequence[Path], targets: Sequence[Path], folder: P
                 if kept is None:
                     target.unlink()
                 else:
-                    _replace_file(kept, target)
+                    replace_path(kept, target)
             except OSError as exc:
                 LOGGER.error("the previous %s could not be put back: %s", target, exc)
         raise

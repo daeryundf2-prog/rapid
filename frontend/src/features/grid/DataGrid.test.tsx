@@ -12,7 +12,7 @@ import { useFilterStore } from "../filters/filterStore";
 import { getRegisteredCommand, useGridLocalStore } from "./adapter";
 import { DataGrid } from "./DataGrid";
 import { GridEmptyFilters } from "./GridEmpty";
-import { OCR_SELECTED_COMMAND } from "./gridCommands";
+import { OCR_COLLECTION_REASON, OCR_SELECTED_COMMAND } from "./gridCommands";
 import { ROW_MENU_PIVOT_IDS } from "./RowMenu";
 import { applyReviewAction } from "./reviewActions";
 import {
@@ -404,8 +404,7 @@ describe("DataGrid keyboard", () => {
       "grid.copyPath",
       "grid.showInTimeline",
       "grid.row.ocr",
-      // 한 행만 추출: 떠 있는 막대는 두 행 이상일 때만 나오므로 여기가 유일한 길이다.
-      "grid.row.extract",
+      "grid.row.export",
     ]);
     const ocr = within(advanced)
       .getAllByRole("menuitem")
@@ -624,15 +623,7 @@ describe("DataGrid batch commands", () => {
   it("hides the batch bar with 0 selection and every grid.batch.* command is disabled with a reason", async () => {
     await renderFiles();
     expect(screen.queryByRole("toolbar", { name: "선택 항목 일괄 처리" })).toBeNull();
-    for (const action of [
-      "relevant",
-      "needs-review",
-      "excluded",
-      "include-in-report",
-      "bookmark",
-      "tag",
-      "extract",
-    ]) {
+    for (const action of ["relevant", "needs-review", "excluded", "include-in-report", "bookmark", "tag"]) {
       const command = getRegisteredCommand(`grid.batch.${action}`);
       expect(command, action).toBeDefined();
       expect(command?.disabledReason?.(ctx())).toBe("선택된 행이 없습니다.");
@@ -703,53 +694,48 @@ describe("DataGrid batch commands", () => {
     await waitFor(() => expect(rows().length).toBe(2));
     fireEvent.keyDown(rowAt(0), { key: " " });
     fireEvent.keyDown(rowAt(0), { key: "ArrowDown", shiftKey: true });
-    const extract = screen.getByRole("button", { name: "추출" });
-    expect(extract.getAttribute("aria-disabled")).toBe("true");
-    expect(extract.getAttribute("title")).toBe("원본 경로가 없는 행입니다.");
-    fireEvent.click(extract);
-    expect(useToastStore.getState().toasts.at(-1)?.text).toBe("원본 경로가 없는 행입니다.");
+    const ocr = screen.getByRole("button", { name: "선택 행 OCR 실행" });
+    expect(ocr.getAttribute("aria-disabled")).toBe("true");
+    expect(ocr.getAttribute("title")).toBe(OCR_COLLECTION_REASON);
+    fireEvent.click(ocr);
+    expect(useToastStore.getState().toasts.at(-1)?.text).toBe(OCR_COLLECTION_REASON);
   });
 
   it("speaks a notice when it appears and not again when a list opens later", async () => {
     installFetch({ "/docs": () => jsonResponse({ results: [{ kind: "pdf" }, { kind: "pdf" }], total: 2 }) });
     useGridLocalStore.getState().setRoute({ collection: { id: "docs" } });
     announceMock.mockClear();
-    const spoken = () => announceMock.mock.calls.filter(([text]) => text === "원본 경로가 없는 행입니다.");
+    const spoken = () => announceMock.mock.calls.filter(([text]) => text === OCR_COLLECTION_REASON);
     const first = renderWithClient(<DataGrid />);
     await waitFor(() => expect(rows().length).toBe(2));
     fireEvent.keyDown(rowAt(0), { key: " " });
     fireEvent.keyDown(rowAt(0), { key: "ArrowDown", shiftKey: true });
-    fireEvent.click(screen.getByRole("button", { name: "추출" }));
-    await waitFor(() => expect(spoken()).toEqual([["원본 경로가 없는 행입니다.", { politeness: "polite" }]]));
+    fireEvent.click(screen.getByRole("button", { name: "선택 행 OCR 실행" }));
+    await waitFor(() => expect(spoken()).toEqual([[OCR_COLLECTION_REASON, { politeness: "polite" }]]));
     first.unmount();
     renderWithClient(<DataGrid />);
     await waitFor(() => expect(rows().length).toBe(2));
     expect(spoken()).toHaveLength(1);
   });
 
-  it("추출 shows the manifest summary with a ZIP download button", async () => {
+  it("opens the export dialog on the ticked rows and sends their places in the results", async () => {
     const calls = installFetch({
       "/files": filesHandler(5),
-      "/extract/extract-1/file": () => new Response("zip", { status: 200 }),
-      "/extract": () =>
-        jsonResponse({
-          summary: { input_count: 1, selected_count: 1, extracted_count: 1, skipped_count: 1 },
-          entries: [],
-          skipped: [{ original_path: "C:/x", reason: "missing" }],
-          name: "extract-1",
-          download_url: "/api/runs/run-1/extract/extract-1/file",
-        }),
+      "/selection-export": () => new Promise<Response>(() => {}),
     });
     renderWithClient(<DataGrid />);
     await waitFor(() => expect(rows().length).toBe(5));
     fireEvent.keyDown(rowAt(0), { key: " " });
     fireEvent.keyDown(rowAt(0), { key: "ArrowDown", shiftKey: true });
-    fireEvent.click(screen.getByRole("button", { name: "추출" }));
-    const panel = await screen.findByRole("region", { name: "추출 결과" });
-    expect(panel.textContent).toContain("추출 1건 / 선택 1건");
-    expect(panel.textContent).toContain("건너뜀 1건");
-    expect(within(panel).getByRole("button", { name: "ZIP 내려받기" })).toBeTruthy();
-    expect(calls.some((c) => c.url === "/api/runs/run-1/extract" && c.method === "POST")).toBe(true);
+    fireEvent.click(screen.getByTestId("batch-bar.button.export"));
+    const dialog = await screen.findByRole("dialog", { name: "선택 항목 내보내기" });
+    fireEvent.click(within(dialog).getByTestId("selection-export-start"));
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith("/selection-export"))).toBe(true));
+    expect(calls.find((c) => c.url.endsWith("/selection-export"))?.body).toEqual({
+      rows: [0, 1].map((n) => ({ collection: "files", kind: "", locator: `/candidates/${n}` })),
+      format: "xlsx",
+      include_files: false,
+    });
   });
 
   it("the row menu tags the right-clicked row and leaves the ticks as they were", async () => {

@@ -94,6 +94,23 @@ class RunExtractRequest(BaseModel):
     output_name: str | None = Field(default=None, max_length=64)
 
 
+MAX_SELECTED_ROWS = 50_000
+
+
+class SelectionExportRow(BaseModel):
+    """Where a selected row is in the results; the server reads the row and its file itself."""
+
+    collection: str = Field(..., max_length=32)
+    kind: str = Field("", max_length=128)
+    locator: str = Field(..., max_length=128)
+
+
+class SelectionExportRequest(BaseModel):
+    rows: list[SelectionExportRow] = Field(..., min_length=1, max_length=MAX_SELECTED_ROWS)
+    format: Literal["xlsx", "csv", "html", "json"] = "xlsx"
+    include_files: bool = False
+
+
 class RunImportRequest(BaseModel):
     output_dir: str = Field(..., min_length=1)
 

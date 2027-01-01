@@ -65,9 +65,11 @@ export function getValidationPackage(runId: string) {
 
 export const validationPackageFile = (runId: string) => `${run(runId)}/validation-package/file`;
 
+export type ArtifactExportFormat = "xlsx" | "csv" | "json";
+
 // WHY: the workbook export job runs in the background now (N18 evidence: a ~1M-row export blocked the request); poll with getArtifactExportStatus.
-export function createArtifactExport(runId: string) {
-  return api<Record<string, unknown>>(`${run(runId)}/artifact-export`, { method: "POST" });
+export function createArtifactExport(runId: string, format: ArtifactExportFormat) {
+  return api<Record<string, unknown>>(`${run(runId)}/artifact-export?format=${format}`, { method: "POST" });
 }
 
 export interface ArtifactExportStatus {

@@ -650,42 +650,6 @@
       "api": [],
       "context": "features/review/ReviewConflictDialog.tsx#CurrentMark"
     },
-    "DataGrid.button.ZIP 내려받기": {
-      "label": "ZIP 내려받기",
-      "kind": "action",
-      "selector": {
-        "role": "button",
-        "name": "ZIP 내려받기"
-      },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
-      "shortcut": null,
-      "api": ["GET /api/runs/{runId}/extract/{name}/file"],
-      "context": "features/grid/DataGrid.tsx#DataGrid"
-    },
-    "DataGrid.button.닫기": {
-      "label": "닫기",
-      "kind": "action",
-      "selector": {
-        "role": "button",
-        "name": "닫기"
-      },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
-      "shortcut": null,
-      "api": [],
-      "context": "features/grid/DataGrid.tsx#DataGrid"
-    },
-    "DataGrid.region.추출 결과": {
-      "label": "추출 결과",
-      "kind": "panel",
-      "selector": {
-        "role": "region",
-        "name": "추출 결과"
-      },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
-      "shortcut": null,
-      "api": [],
-      "context": "features/grid/DataGrid.tsx#DataGrid"
-    },
     "DeleteCaseDialog.button.삭제": {
       "label": "삭제",
       "kind": "action",
@@ -2832,6 +2796,54 @@
       "api": [],
       "context": "features/views/SelectionBar.tsx#SelectionBar"
     },
+    "SelectionExportDialog.button.내보내기 취소": {
+      "label": "내보내기 취소",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "내보내기 취소"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/SelectionExportDialog.tsx#SelectionExportDialog"
+    },
+    "SelectionExportDialog.button.다시 내려받기": {
+      "label": "다시 내려받기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "다시 내려받기"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/SelectionExportDialog.tsx#SelectionExportDialog"
+    },
+    "SelectionExportDialog.button.닫기": {
+      "label": "닫기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "닫기"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/SelectionExportDialog.tsx#SelectionExportDialog"
+    },
+    "SelectionExportDialog.dialog.선택 항목 내보내기": {
+      "label": "선택 항목 내보내기",
+      "kind": "dialog",
+      "selector": {
+        "role": "dialog",
+        "name": "선택 항목 내보내기"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/SelectionExportDialog.tsx#SelectionExportDialog"
+    },
     "SetActions.button.격자에 이 묶음만": {
       "label": "격자에 이 묶음만",
       "kind": "action",
@@ -3723,6 +3735,17 @@
       "api": ["GET /api/runs/{runId}/source-archive-entries"],
       "context": "features/viewer/views/ArchiveView.tsx#ArchiveView"
     },
+    "batch-bar.button.export": {
+      "label": "내보내기…",
+      "kind": "action",
+      "selector": {
+        "testId": "batch-bar.button.export"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/BatchBar.tsx#BatchBar"
+    },
     "batch-bar.button.run-command": {
       "label": "batch-bar.button.run-command",
       "kind": "action",
@@ -4581,6 +4604,28 @@
       "shortcut": null,
       "api": []
     },
+    "command.export.artifact-export-csv": {
+      "kind": "action",
+      "label": "전체 아티팩트(CSV) 내보내기",
+      "selector": {
+        "testId": "palette-export.artifact-export-csv"
+      },
+      "route": "/v2/#/case/{runId}/explore/files",
+      "prerequisite": "command-palette",
+      "shortcut": null,
+      "api": []
+    },
+    "command.export.artifact-export-json": {
+      "kind": "action",
+      "label": "전체 아티팩트(JSON) 내보내기",
+      "selector": {
+        "testId": "palette-export.artifact-export-json"
+      },
+      "route": "/v2/#/case/{runId}/explore/files",
+      "prerequisite": "command-palette",
+      "shortcut": null,
+      "api": []
+    },
     "command.export.open": {
       "kind": "action",
       "label": "보고서 내보내기…",
@@ -4624,17 +4669,6 @@
       "prerequisite": "command-palette",
       "shortcut": null,
       "api": ["GET /api/runs/{runId}/validation-package", "GET /api/runs/{runId}/validation-package/file"]
-    },
-    "command.grid.batch.extract": {
-      "kind": "action",
-      "label": "추출",
-      "selector": {
-        "testId": "palette-grid.batch.extract"
-      },
-      "route": "/v2/#/case/{runId}/explore/files",
-      "prerequisite": "command-palette",
-      "shortcut": null,
-      "api": ["POST /api/runs/{runId}/extract"]
     },
     "command.grid.batch.tag": {
       "kind": "action",
@@ -4680,9 +4714,20 @@
       "shortcut": null,
       "api": []
     },
+    "command.grid.exportSelection": {
+      "kind": "action",
+      "label": "선택 항목 내보내기…",
+      "selector": {
+        "testId": "palette-grid.exportSelection"
+      },
+      "route": "/v2/#/case/{runId}/explore/files",
+      "prerequisite": "command-palette",
+      "shortcut": null,
+      "api": []
+    },
     "command.grid.exportSelectionCsv": {
       "kind": "action",
-      "label": "선택 행 CSV 내보내기",
+      "label": "화면에 보이는 열을 CSV로 저장",
       "selector": {
         "testId": "palette-grid.exportSelectionCsv"
       },
@@ -10888,6 +10933,61 @@
       "shortcut": null,
       "api": [],
       "context": "features/views/SelectionBar.tsx#SelectionBar"
+    },
+    "selection-export-dialog.checkbox.include-files": {
+      "label": "includeFiles",
+      "kind": "action",
+      "selector": {
+        "testId": "selection-export-dialog.checkbox.include-files"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/SelectionExportDialog.tsx#SelectionExportDialog"
+    },
+    "selection-export-dialog.radio.group": {
+      "label": "group",
+      "kind": "action",
+      "selector": {
+        "testId": "selection-export-dialog.radio.group"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/SelectionExportDialog.tsx#SelectionExportDialog"
+    },
+    "selection-export-done": {
+      "label": "selection-export-done",
+      "kind": "panel",
+      "selector": {
+        "testId": "selection-export-done"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/SelectionExportDialog.tsx#ExportResult"
+    },
+    "selection-export-progress": {
+      "label": "selection-export-progress",
+      "kind": "panel",
+      "selector": {
+        "testId": "selection-export-progress"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/SelectionExportDialog.tsx#SelectionExportDialog"
+    },
+    "selection-export-start": {
+      "label": "내보내기",
+      "kind": "action",
+      "selector": {
+        "testId": "selection-export-start"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/SelectionExportDialog.tsx#SelectionExportDialog"
     },
     "settings-button": {
       "label": "설정",
