@@ -14,7 +14,10 @@ import threading
 from collections.abc import Callable, Iterable
 from pathlib import Path, PurePosixPath
 
+from ..e01_lazy import PLAN_FILE_NAME, STATS_FILE_NAME
 from ..evidence_text import plain_text
+from ..run.output_claim import RUN_LOCK_NAME
+from ..run_summary_file import RECEIVED_NAME
 from ..sqlite_files import SIDECAR_SUFFIXES
 
 SUFFIX = ".rapidcase"
@@ -136,6 +139,15 @@ def remove_folder(folder: Path) -> None:
     shutil.rmtree(long_path(folder), ignore_errors=True)
     if os.path.lexists(long_path(folder)):
         raise PackageError(f"만들던 폴더를 다 지우지 못했습니다. 증거에서 나온 파일이 남아 있을 수 있으니 직접 지우세요: {folder}")
+
+
+def only_for_one_pc(inside: str) -> bool:
+    """Whether the program itself reads this file below the folder of a run as its own, and it is of use on the PC that made it alone.
+
+    WHY: format: the plan of an image that is read on demand names files of that PC, and a program is started for it.
+    WHY: evidence: the program looks for them at these places only; a file with such a name anywhere else is evidence."""
+    *folders, name = one_spelling(inside).split("/")
+    return not folders and name in (RUN_LOCK_NAME, RECEIVED_NAME) or len(folders) < 2 and name in (PLAN_FILE_NAME, STATS_FILE_NAME)
 
 
 def program_database(inside: str) -> bool:

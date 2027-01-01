@@ -285,6 +285,17 @@ class RunOfCase:
     run_id: str
     run_id_there: str
     evidence_there: str
+    earlier_there: list[dict[str, str]]
+
+
+@dataclass(frozen=True)
+class ImageOfCase:
+    """An image that came in a case file."""
+
+    path: str
+    stale_hash: str
+    """Why the hash result of its evidence says nothing of this file; empty when the file is the one that was hashed."""
+    container_sha256: str
 
 
 def _insert(connection: sqlite3.Connection, table: str, values: Mapping[str, object]) -> None:
@@ -543,7 +554,7 @@ class CaseIntake:
         case_root: str,
         actor: str,
         received: Mapping[str, object],
-        places: Mapping[str, str],
+        places: Mapping[str, ImageOfCase],
         runs: Iterable[RunOfCase],
         snapshot: Callable[[Mapping[str, object], Mapping[str, object], str, Mapping[str, object]], Mapping[str, object]],
     ) -> dict[str, object]:
@@ -592,12 +603,12 @@ class CaseIntake:
                     "snapshot_json": json_text(dict(snapshot(added, evidence, run.run_id, there if isinstance(there, dict) else {})), sort_keys=True),
                 })  # fmt: skip
                 _audit(connection, case_id, "run.received", target_type="run", target_id=run.run_id, actor=actor,
-                       params={"evidence_citation_id": citation_id, "run_id_there": run.run_id_there})
+                       params={"evidence_citation_id": citation_id, "run_id_there": run.run_id_there, "earlier_runs_there": run.earlier_there})
             return added
 
     @staticmethod
     def _receive_evidence(
-        connection: sqlite3.Connection, case_id: str, items: list[dict[str, str]], places: Mapping[str, str], *, actor: str, now: str
+        connection: sqlite3.Connection, case_id: str, items: list[dict[str, str]], places: Mapping[str, ImageOfCase], *, actor: str, now: str
     ) -> dict[str, str]:
         """Add the evidence and say which citation each item has here."""
         named: dict[str, str] = {}
@@ -613,6 +624,10 @@ class CaseIntake:
             size, status = item.get("size_bytes", ""), item.get("hash_status", "")
             # WHY: provenance: no hash runs here for a row that was being hashed there, and nothing would ever end it.
             status = "interrupted" if status == "hashing" else status if status in HASH_STATUS_LABELS else "not-requested"
+            image, message, status_there = places.get(there), item.get("hash_message", ""), status
+            if image is not None and image.stale_hash:
+                # WHY: evidence: a result of another file must not stand beside this one; what was recorded there stays in the audit.
+                status, message = "not-requested", image.stale_hash
             _insert(connection, "evidence_source", {
                 "citation_id": citation_id, "case_id": case_id, "display_name": item.get("display_name", ""), "original_path": "",
                 "source_type": item["source_type"] if item.get("source_type") in EVIDENCE_TYPES else "export", "adapter_name": "case-file",
@@ -620,16 +635,18 @@ class CaseIntake:
                 "added_at": item.get("added_at") or now, "evidence_number": evidence_number, "hash_status": status,
                 "hash_verify": int(item.get("hash_verify") == "1"),
                 **{key: item.get(key) or None for key in ("hash_md5", "hash_sha1", "hash_sha256")},
-                **{key: item.get(key, "") for key in ("detected_format", "hash_expected", "hash_message", "hash_algorithm", "hash_reference")},
+                **{key: item.get(key, "") for key in ("detected_format", "hash_expected", "hash_algorithm", "hash_reference")},
+                "hash_message": message,
             })  # fmt: skip
             _audit(connection, case_id, "evidence.received", target_type="evidence_source", target_id=citation_id, actor=actor, params={
-                "citation_id_there": there, "hash_status": status, "hash_checked_at": item.get("hash_checked_at") or item.get("hash_checked_there_at") or None,
+                "citation_id_there": there, "hash_status": status, "hash_status_there": status_there, "hash_message": message,
+                **({"container_digests": {"sha256": image.container_sha256}} if image is not None and image.container_sha256 else {}),
+                "hash_checked_at": item.get("hash_checked_at") or item.get("hash_checked_there_at") or None,
             })  # fmt: skip
-            if there in places:
-                # WHY: evidence: the file that was hashed there came along and has the bytes it left with, so what its hash showed stays.
-                connection.execute("UPDATE evidence_source SET original_path = ? WHERE citation_id = ?", (places[there], citation_id))
+            if image is not None:
+                connection.execute("UPDATE evidence_source SET original_path = ? WHERE citation_id = ?", (image.path, citation_id))
                 _audit(connection, case_id, "evidence.located", target_type="evidence_source", target_id=citation_id, actor=actor,
-                       params={"path": places[there], "path_before": "", "from_case_file": True})
+                       params={"path": image.path, "path_before": "", "from_case_file": True})
         if missing := set(places) - set(named):
             raise CaseDatabaseError(f"증거 목록에 없는 원본 이미지가 {len(missing)}개 있습니다")
         return named

@@ -13,6 +13,9 @@ from ..case_db.schema import apply_schema
 from ..sqlite_files import open_read_only
 
 SQLITE_HEADER = b"SQLite format 3\0"
+# WHY: format: SQLite writes the types in small letters and the text in this form. It runs an edited schema by the text alone, whatever
+# the type beside it says, so both have to fit; the indexes that it makes itself have no text.
+_KIND = re.compile(r"CREATE (?:(?:VIRTUAL )?(TABLE)|(?:UNIQUE )?(INDEX)|(TRIGGER)|(VIEW))\s")
 _VIRTUAL = re.compile(r"CREATE VIRTUAL TABLE\s+\S+\s+USING\s+(\w+)", re.IGNORECASE)
 
 
@@ -51,8 +54,12 @@ def database_problem(path: Path) -> str:
         return "데이터베이스를 읽을 수 없음"
     if version is not None and str(version[0]).isdecimal() and int(version[0]) > SCHEMA_VERSION:
         return "더 새로운 Rapid가 만듦. 이 PC의 Rapid를 업데이트한 뒤 다시 하세요"
-    for kind, _name, sql in objects:
+    for kind, name, sql in objects:
         text = str(sql or "")
+        named = _KIND.match(text)
+        own_index = kind == "index" and sql is None and str(name).startswith("sqlite_autoindex_")
+        if not own_index and (named is None or str(named[named.lastindex or 0]).lower() != kind):
+            return "이 프로그램이 만들지 않은 항목이 있음"
         if kind in ("trigger", "view"):
             if text not in known_programs():
                 return "이 프로그램이 만들지 않은 트리거나 뷰가 있음"

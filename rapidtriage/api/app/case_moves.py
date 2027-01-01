@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 import threading
@@ -16,32 +17,35 @@ from fastapi import HTTPException
 
 from ...core.audit import write_text_atomic
 from ...core.case_db.base import CaseDatabaseError
-from ...core.case_db.intake import RunOfCase
+from ...core.case_db.intake import ImageOfCase, RunOfCase
 from ...core.case_package import (
     SUFFIX,
     ExportPlan,
     Package,
     PackageError,
     PackageStopped,
+    container_sha256,
+    image_notes,
     inspect_package,
     plan_export,
     received_images,
     received_runs,
+    recorded_parts,
+    stale_hash,
     unpack_package,
     write_package,
 )
 from ...core.case_package.contents import left_out, os_problem, remove_folder
+from ...core.case_package.receive import ReceivedImage
 from ...core.case_package.send import (
     FAT32_LIMIT,
     ImageToSend,
     RunToSend,
-    image_notes,
-    recorded_parts,
 )
 from ...core.e01.segments import discover_e01_segments
 from ...core.evidence.raw_and_iso import discover_raw_parts_for_guidance
 from ...core.evidence_state import drive_file_system
-from ...core.jobs import ACTIVE_JOB_STATUSES, RunJobStore
+from ...core.jobs import ACTIVE_JOB_STATUSES, RunJob, RunJobStore
 from ...core.jobs.output_dirs import default_output_parent
 from ...core.jobs.steps import now_iso
 from ...core.local_paths import path_within
@@ -149,7 +153,11 @@ class CaseMoves:
 
     def _forget_folder(self) -> None:
         """A folder that could not be removed is named to the examiner; the journal is for a stop that nobody saw."""
-        self._journal().unlink(missing_ok=True)
+        try:
+            self._journal().unlink(missing_ok=True)
+        except OSError as exc:
+            # WHY: evidence: the next start finds the case or the case file complete, and removes the journal then.
+            _LOG.warning("the note of a case file stays: %s", os_problem(exc))
 
     def clear_up_after_a_stop(self) -> None:
         """Remove what an export or import left behind when the program or the PC stopped in the middle of it.
@@ -203,8 +211,8 @@ class CaseMoves:
 
     def plan(self, case_id: str, *, extracted: bool, images: bool) -> ExportPlan:
         rows = self._workspace.intake.case_rows(case_id)
-        runs: list[RunToSend] = []
         missing: list[dict[str, str]] = []
+        sharing: dict[str, list[tuple[RunJob, str]]] = {}
         for link in rows["runs"]:  # type: ignore[attr-defined]
             run_id = str(link["run_id"])
             try:
@@ -218,7 +226,20 @@ class CaseMoves:
             if job.summary is None or folder is None or not folder.is_dir():
                 missing.append(left_out(f"처리 작업 {run_id}", "끝나지 않았거나 결과 폴더가 없는 처리 작업"))
                 continue
-            runs.append(RunToSend(run_id, folder, str(link["evidence_citation_id"])))
+            sharing.setdefault(os.path.normcase(os.path.realpath(folder)), []).append((job, str(link["evidence_citation_id"])))
+        runs: list[RunToSend] = []
+        for jobs in sharing.values():
+            # WHY: evidence: a run that goes on from another one writes into the folder of that one, and both share one database of
+            # verdicts. Sent twice, a verdict that is given on one of them would be missing on the other.
+            ids = {job.run_id for job, _evidence in jobs}
+            last, evidence = max(jobs, key=lambda item: (item[0].superseded_by not in ids, item[0].created_at))
+            earlier = [job for job, _evidence in jobs if job is not last]
+            folder = last.output_dir()
+            assert folder is not None
+            runs.append(RunToSend(last.run_id, folder, evidence, tuple(
+                {"run_id": job.run_id, "status": job.status, "started_at": job.started_at, "completed_at": job.completed_at} for job in earlier
+            )))  # fmt: skip
+            missing += [left_out(f"처리 작업 {job.run_id}", f"결과 폴더가 나중 작업 {last.run_id}과 같아 기록만 담음") for job in earlier]
         chosen: list[ImageToSend] = []
         for item in rows["evidence"] if images else ():  # type: ignore[attr-defined]
             if item["source_type"] not in _IMAGES:
@@ -227,7 +248,10 @@ class CaseMoves:
                 chosen.append(image)
             else:
                 missing.append(left_out(f"증거 {item['evidence_number']}의 원본 이미지", "이 PC에서 찾을 수 없는 파일"))
-        plan = plan_export(rows, runs, chosen, extracted=extracted)
+        try:
+            plan = plan_export(rows, runs, chosen, extracted=extracted)
+        except PackageError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         plan.left_out[:0] = missing
         return plan
 
@@ -301,7 +325,8 @@ class CaseMoves:
         if not folder.is_dir():
             raise HTTPException(status_code=422, detail=f"폴더가 없습니다: {folder}")
         for place in self._workspace.intake.evidence_places():
-            if Path(place).is_dir() and path_within(str(folder), place):
+            beside = str(Path(place).parent)
+            if path_within(str(folder), place) if Path(place).is_dir() else path_within(str(folder), beside) and path_within(beside, str(folder)):
                 raise HTTPException(status_code=422, detail="증거가 있는 폴더에는 저장하지 않습니다. 다른 폴더를 고르세요")
         for job in self._store.list():
             output = job.output_dir()
@@ -383,7 +408,9 @@ class CaseMoves:
         for run in runs:
             job = self._store.import_completed_run(run.folder, owner=actor or None)
             jobs.append(job.run_id)
-            named.append(RunOfCase(job.run_id, run.run_id, run.evidence))
+            named.append(RunOfCase(job.run_id, run.run_id, run.evidence, run.earlier))
+        places, notes = self._checked_images(images, named, rows)
+        notes += [f"{left_out(name, '')['name']}: 보낸 PC에서만 쓰는 기록의 이름이라 풀지 않음" for name in package.not_taken[:50]]
 
         def snapshot(case: Mapping[str, object], evidence: Mapping[str, object], run_id: str, there: Mapping[str, object]) -> Mapping[str, object]:
             job = self._store.get(run_id)
@@ -395,20 +422,35 @@ class CaseMoves:
         case_id = f"case-{uuid.uuid4().hex[:12]}"
         case = self._workspace.intake.receive_case(
             case_id=case_id, rows=rows, case_root=str(target), actor=actor, runs=named, snapshot=snapshot,
-            places={image.evidence: str(image.path) for image in images},
+            places=places,
             received={
                 "case_file": source.name, "case_file_sha256": digest, "written_by": written["actor"], "written_at": written["created_at"],
                 "version": written["version"], "left_out": stayed if isinstance(stayed, int) else 0,
+                "not_taken": package.not_taken[:50], "not_taken_count": len(package.not_taken),
             },
         )  # fmt: skip
-        notes = []
-        for image in images:
-            recorded: dict[str, Mapping[str, object]] = {}
-            for run in named:
-                if run.evidence_there == image.evidence:
-                    recorded.update(recorded_parts(self._store.get(run.run_id).summary or {}))
-            notes += image_notes(image.parts, recorded)
         return {
             "case_id": case_id, "case_number": case["case_number"], "name": case["name"], "sha256": digest, "runs": len(jobs), "run_ids": jobs,
             "folder": str(target), "extracted_files": package.manifest.get("extracted_files") is True, "images": len(images), "notes": notes,
         }  # fmt: skip
+
+    def _checked_images(
+        self, images: list[ReceivedImage], runs: list[RunOfCase], rows: Mapping[str, object]
+    ) -> tuple[dict[str, ImageOfCase], list[str]]:
+        """The images by their evidence, and where they differ from what was processed and hashed on the other PC."""
+        listed, audit = rows.get("evidence"), rows.get("audit")
+        items = {str(item.get("citation_id")): item for item in listed if isinstance(item, Mapping)} if isinstance(listed, list) else {}
+        places: dict[str, ImageOfCase] = {}
+        notes: list[str] = []
+        for image in images:
+            recorded: dict[str, Mapping[str, object]] = {}
+            for run in runs:
+                if run.evidence_there == image.evidence:
+                    recorded.update(recorded_parts(self._store.get(run.run_id).summary or {}))
+            notes += image_notes(image.parts, recorded)
+            item = items.get(image.evidence, {})
+            stale = stale_hash(item, audit, image.parts, image.whole, recorded)
+            if stale:
+                notes.append(f"증거 {str(item.get('evidence_number') or '')[:50]}: {stale}")
+            places[image.evidence] = ImageOfCase(str(image.path), stale, container_sha256(item, audit))
+        return places, notes
