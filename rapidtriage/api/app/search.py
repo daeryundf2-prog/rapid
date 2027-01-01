@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from ...core.docs.redaction import MaskedText
 from .models import (
     BookmarkCreateRequest,
 )
@@ -64,6 +65,17 @@ def snippet_around(text: str, index: int, length: int, *, context: int) -> str:
     prefix = "..." if start > 0 else ""
     suffix = "..." if end < len(text) else ""
     return f"{prefix}{text[start:end].strip()}{suffix}"
+
+
+def masked_snippet_around(masked: MaskedText, begin: int, end: int, *, context: int, hidden: str) -> str:
+    """:func:`snippet_around` of ``masked.text[begin:end]`` with secrets masked; ``hidden`` for a hit in a secret."""
+    if not masked.changed:
+        return snippet_around(masked.text, begin, end - begin, context=context)
+    before, after = min(begin, context), min(len(masked.text) - end, context)
+    snippet = masked.snippet(begin, end, before=before, after=after, hidden=hidden)
+    if snippet is hidden:
+        return hidden
+    return f"{'...' if before < begin else ''}{snippet.strip()}{'...' if end + after < len(masked.text) else ''}"
 
 
 def normalize_bookmark_source(source: str) -> str:

@@ -167,6 +167,8 @@ def render_source_read_text(payload: Mapping[str, object]) -> str:
         f"Source: {payload.get('relative_path') or payload.get('path')}",
         f"Type: {preview.get('preview_type')}  Size: {payload.get('size')} bytes",
     ]
+    if preview.get("redacted"):
+        lines.append("비밀 값을 가렸습니다. 가린 내용은 원본 파일에서 확인하세요.")
     hashes = payload.get("hashes") if isinstance(payload.get("hashes"), Mapping) else {}
     if hashes:
         lines.extend(f"{name.upper()}: {value}" for name, value in sorted(hashes.items()))

@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
+from ..docs.redaction import redact_document_text
 from ..evidence_json import decimal_number
 from ..evidence_text import JSON_ERRORS, PLAIN_ERRORS
 from ..filetime import LOCAL_TIMEZONE_LABELS
@@ -147,7 +148,7 @@ def _event_line(event: Mapping[str, object]) -> str:
     kind_text = f" [{kind}]" if kind else ""
     return (
         f"- `{event.get('timestamp')}`{kind_text} `{event.get('source')}` `{event.get('event_type')}` "
-        f"{markdown_code(event.get('path'))}: {markdown_line(event_text(event.get('summary')))}{suffix}"
+        f"{markdown_code(event.get('path'))}: {markdown_line(redact_document_text(Path(), event_text(event.get('summary'))))}{suffix}"
     )
 
 

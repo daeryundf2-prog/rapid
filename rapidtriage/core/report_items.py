@@ -547,11 +547,12 @@ def _scalar_cell(value: object, kind: str, display: EvidenceDisplay, subject: st
 
 def _excerpt(fields: Mapping[str, object]) -> str:
     text = next((str(fields[key]) for key in _EXCERPT_KEYS if isinstance(fields.get(key), str) and str(fields[key]).strip()), "")
-    return markdown_lines(_shortened(redact_document_text(Path(), text), EXCERPT_LIMIT))
+    return markdown_lines(_shortened(text, EXCERPT_LIMIT))
 
 
 def _shortened(text: str, limit: int) -> str:
-    text = text.strip()
+    """``text`` with its secrets masked, cut at ``limit``."""
+    text = redact_document_text(Path(), text).strip()
     return text if len(text) <= limit else f"{text[:limit].rstrip()}… (이하 생략)"
 
 

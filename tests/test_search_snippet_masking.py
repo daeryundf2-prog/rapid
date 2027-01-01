@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 import sqlite3
@@ -11,22 +12,29 @@ import zipfile
 from contextlib import closing
 from email.message import EmailMessage
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.core import case
 from rapidtriage.core.docs import extract_document_text
 from rapidtriage.core.docs.redaction import (
     MASKED_CELL_SNIPPET,
+    MASKED_FILE_SNIPPET,
     MASKED_HIT_SNIPPET,
+    MASKED_IMAGE_SNIPPET,
+    MASKED_ROW_SNIPPET,
     MaskedText,
     redact_document_text,
 )
 from rapidtriage.core.report_items import included_items
 from rapidtriage.core.search import run_unified_search
+from rapidtriage.core.search_index.engine.rows import _row_payload
 from rapidtriage.core.source_reader import run_source_read
 from rapidtriage.core.source_reader.search import (
     run_source_search,
     search_plain_text_source_stream,
 )
+from rapidtriage.core.text_edits import EditedText
+from rapidtriage.core.timeline.report import build_timeline_report
 from tests.test_source_text_redaction import KEY, MASKED, PEM, WINSCP_PASSWORD
 
 HAS_FASTAPI = True
@@ -121,7 +129,7 @@ class CommandLineMaskingTests(MaskingCase):
                 self.assertIn(MASKED, payload["matches"][0]["snippet"])
                 inside = run_source_search(self.summary, path, [KEY_GROUPS[1]])["matches"]
                 self.assertEqual(inside[0]["offset"], NOTES.index(KEY_GROUPS[1]))
-                self.assertEqual({match["snippet"] for match in inside}, {MASKED_HIT_SNIPPET})
+                self.assertEqual({match["snippet"] for match in inside}, {MASKED_FILE_SNIPPET})
 
     def test_a_window_that_cuts_a_secret_shows_no_part_of_it(self) -> None:
         for codec in ("utf-8", "utf-16-le"):
@@ -187,7 +195,7 @@ class ConsoleMaskingTests(MaskingCase):
     def test_binary_search_masks_secret_bytes_in_text_and_hex(self) -> None:
         from rapidtriage.api.app.runops import build_source_search
 
-        secret = f"mark {KEY} mark {PEM} mark"
+        secret = f"mark {KEY} mark -----BEGIN DSA PRIVATE KEY----- {PEM} mark"
         for name, data, width in (("bytes", secret.encode(), 1), ("utf-16", b"mark" + secret.encode("utf-16-le"), 2)):
             with self.subTest(name):
                 path = self.write(f"{name}.dat", b"\0" * 64 + data + b"\0" * 64)
@@ -198,6 +206,20 @@ class ConsoleMaskingTests(MaskingCase):
                 self.assertEqual([secret for secret in spaced if secret in text], [])
                 self.assertNotIn(" ".join(f"{byte:02x}" for byte in KEY_GROUPS[1].encode("utf-16-le" if width == 2 else "ascii")), text)
                 self.assertEqual(len(matches[0]["snippet"]), len(matches[0]["hex_snippet"].split()))
+
+        wrapped = self.write("wrapped.dat", b"\0mark " + KEY.replace("-444444", "-\r\n444444").encode() + b"\0")
+        self.assertEqual(shown_secrets(build_source_search(wrapped, ["mark"])["matches"]), [])
+
+    def test_sqlite_search_masks_a_key_that_names_the_row(self) -> None:
+        from rapidtriage.api.app.runops import build_source_search
+
+        path = self.root / "keys.sqlite"
+        with closing(sqlite3.connect(path)) as connection:
+            connection.execute("CREATE TABLE keys (password TEXT PRIMARY KEY, note TEXT)")
+            connection.execute("INSERT INTO keys VALUES (?, 'mark')", (KEY,))
+            connection.commit()
+        (match,) = build_source_search(path, ["mark"])["matches"]
+        self.assertEqual(shown_secrets(match), [])
 
     def test_values_that_only_look_like_secrets_are_shown(self) -> None:
         from rapidtriage.api.app.runops import (
@@ -211,7 +233,7 @@ class ConsoleMaskingTests(MaskingCase):
         (match,) = build_source_search(self.write_database(ORDINARY), ["표식"], context=2000)["matches"]
         self.assertEqual(match["snippet"], ORDINARY)
         # WHY: evidence: a program holds the first line of a key block as a constant; what stands behind it is no key.
-        constant = b"\0" + ORDINARY.encode() + b"\0-----BEGIN RSA PRIVATE KEY-----\0mark 0123456789\0"
+        constant = b"\0" + ORDINARY.encode() + b"\0-----BEGIN RSA PRIVATE KEY-----\0mark 0123456789\0-----END RSA PRIVATE KEY-----\0"
         (match,) = build_source_search(self.write("tool.exe", constant), ["mark"], context=500)["matches"]
         self.assertEqual(match["hex_snippet"].replace(" ", ""), constant[: 256].hex())
         self.assertIn("-----BEGIN RSA PRIVATE KEY-----.mark 0123456789.", match["snippet"])
@@ -238,7 +260,7 @@ class RowMaskingTests(MaskingCase):
     """A mail row keeps the first lines of its body in the run's output; results and reports show them masked."""
 
     def rows(self, text: str) -> tuple[Path, dict[str, object]]:
-        row = {"artifact_type": "email-message", "provider": "email", "supported": True, "path": "a.eml", "details": {"subject": "config", "body_preview": " ".join(text.split())}}
+        row = {"artifact_type": "email-message", "provider": "email", "supported": True, "path": "a.eml", "details": {"subject": f"config {text[:70]}", "body_preview": " ".join(text.split())}}
         payload = {
             "command": "artifacts",
             "kind": "email",
@@ -263,6 +285,39 @@ class RowMaskingTests(MaskingCase):
         (match,) = run_unified_search(summary, ["표식"], include_ocr=False)["matches"]
         self.assertEqual(match["metadata"]["details"]["body_preview"], " ".join(ORDINARY.split()))
 
+    def test_image_text_is_masked_and_still_found(self) -> None:
+        picture = self.write("shot.png", b"\x89PNG")
+        self.write("shot.png.ocr.txt", f"복구 키 {KEY} 끝".encode())
+        listing = self.write("files.json", json.dumps({"command": "files", "candidates": [{"path": str(picture), "name": "shot.png"}]}).encode())
+        summary = {"outputs": {"files": str(listing)}}
+        (match,) = run_unified_search(summary, ["복구"], sources=["ocr"])["matches"]
+        self.assertEqual(match["preview"], f"복구 키 {MASKED} 끝")
+        (inside,) = run_unified_search(summary, [KEY_GROUPS[1]], sources=["ocr"])["matches"]
+        self.assertEqual(inside["preview"], MASKED_IMAGE_SNIPPET)
+
+    def test_index_row_masks_title_snippet_and_fields(self) -> None:
+        columns = dict.fromkeys(
+            ("doc_id", "group_id", "size", "ts", "deleted", "sig_mismatch", "in_archive", "truncated"), 0
+        ) | dict.fromkeys(
+            ("kind", "locator", "analysis_id", "domain", "artifact_type", "path", "path2", "ts_wall", "ts_kind", "actor", "computer", "md5", "sha1", "sha256"), ""
+        )
+        columns |= {"collection": "artifacts", "title": f"key {KEY}", "ptext": f"제목\nkey {KEY} 끝", "pfields": json.dumps({"ocr": KEY})}
+        with closing(sqlite3.connect(":memory:")) as connection:
+            connection.row_factory = sqlite3.Row
+            names = ", ".join(f"? AS {name}" for name in columns)
+            row = connection.execute(f"SELECT {names}", list(columns.values())).fetchone()
+        for word, shown in (("끝", {"text": f"제목 key {MASKED} 끝"}), (KEY_GROUPS[1], {"text": MASKED_ROW_SNIPPET, "marks": []})):
+            payload = _row_payload(row, tz=dt.timezone.utc, terms=[("text", word)], regexes=[], highlight=True, ts_kinds=None)
+            self.assertEqual(payload["snippet"] | shown, payload["snippet"])
+            self.assertEqual(shown_secrets([payload["title"], payload["snippet"], payload["fields"]]), [])
+            self.assertEqual([item["term"] for item in payload["matched"]], [word])
+            for start, end in payload["snippet"]["marks"]:
+                self.assertEqual(payload["snippet"]["text"][start:end], word)
+
+    def test_timeline_report_masks_what_an_event_says(self) -> None:
+        event = {"timestamp": "2026-01-05T00:00:00Z", "source": "email", "event_type": "mail", "path": "a.eml", "summary": f"key {KEY}"}
+        self.assertEqual(shown_secrets(build_timeline_report({"events": [event]})), [])
+
     def test_report_excerpt_is_masked(self) -> None:
         for text, shown in ((NOTES, MASKED), ("표식 010-1234-5678", "010-1234-5678")):
             source, _ = self.rows(text)
@@ -271,24 +326,64 @@ class RowMaskingTests(MaskingCase):
             )
             (item,) = included_items({"items": bookmarked["bookmarks"]}, {})
             self.assertIn(shown, item.excerpt)
-            self.assertEqual(shown_secrets(item.excerpt), [])
+            self.assertEqual(shown_secrets([item.title, item.excerpt, item.details]), [])
+
+
+class KeyBlockTests(unittest.TestCase):
+    """A first line of a private key without its last line hides the key that follows it, and nothing else."""
+
+    def shown(self, text: str, name: str = "a.txt") -> str:
+        return redact_document_text(Path(name), text)
+
+    def test_evidence_behind_a_first_line_alone_is_shown(self) -> None:
+        digest = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        for text in (
+            '$m = "-----BEGIN RSA PRIVATE KEY-----"\nCopy-Item \\\\10.0.0.5\\drop\nhttp://evil.example/up\n',
+            'findstr /s "-----BEGIN RSA PRIVATE KEY-----" C:\\Users\\kim\\*.pem > C:\\temp\\out.txt',
+            f"-----BEGIN PRIVATE KEY-----\n{digest}\nplain words",
+            "-----BEGIN RSA PRIVATE KEY----- done",
+            "Private-Lines: 8\nplain words\n",
+        ):
+            self.assertEqual(self.shown(text), text)
+
+    def test_a_key_without_its_last_line_is_masked_as_far_as_it_goes(self) -> None:
+        line, mask = "MIIEpAIBAAKCAQEA" * 4, "[RSA PRIVATE KEY — 본문 저장하지 않음]"
+        head = "-----BEGIN RSA PRIVATE KEY-----"
+        for gap in ("\n", "\r\n", " ", "\\n", '"\n  "'):
+            for fields in ("", f"Proc-Type: 4,ENCRYPTED{gap}DEK-Info: AES-128-CBC,00112233445566778899AABBCCDDEEFF{gap}{gap}"):
+                with self.subTest(gap=gap, fields=fields):
+                    text = f"a {head}{gap}{fields}{line}{gap}{line}{gap}MIIEpA9= then evidence"
+                    self.assertEqual(self.shown(text), f"a {mask} then evidence")
+        self.assertEqual(self.shown(f"{head}\n{line[:20]}"), mask)
+        self.assertEqual(self.shown(f"{head}\n\nx {PEM}\nend"), f"{head}\n\nx {mask}\nend")
+        self.assertEqual(self.shown(f"Private-Lines: 2\n{line}\n{line}\nwords"), "Private-Lines: (본문 저장하지 않음)\nwords")
+
+    def test_zeros_of_a_hex_dump_are_no_key(self) -> None:
+        for text in ("ff" + "0" * 48 + "ff", "0000000" + " 000000" * 8):
+            self.assertEqual(self.shown(text), text)
 
 
 class MaskedTextTests(unittest.TestCase):
-    def test_every_hit_is_placed_on_its_own_text_or_hidden(self) -> None:
+    def snippet(self, masked: MaskedText, begin: int, end: int, around: int = 0) -> str:
+        before, after = min(begin, around), min(len(masked.text) - end, around)
+        return masked.snippet(begin, end, before=before, after=after, hidden="hidden")
+
+    def test_every_hit_shows_its_own_text_or_is_hidden(self) -> None:
         text = f"a {KEY} b\n{PEM} c {KEY} d\n"
         masked = MaskedText(Path("notes.txt"), text)
-        self.assertEqual(masked.shown, redact_document_text(Path("notes.txt"), text))
-        shown_places = {}
-        for begin in range(len(text) - 1):
-            place = masked.place(begin, begin + 1)
-            if place is not None:
-                self.assertEqual(masked.shown[place], text[begin])
-                shown_places[text[begin]] = place
-        for letter in "abcd":
-            self.assertEqual(shown_places[letter], masked.shown.rindex(letter), letter)
-        self.assertIsNone(masked.place(text.index("222222"), text.index("222222") + 6))
-        self.assertIsNone(masked.place(text.index("QUJD"), text.index("QUJD") + 4))
+        secret = {place for part in (KEY, PEM) for place in range(text.index(part), text.index(part) + len(part))}
+        secret |= set(range(text.rindex(KEY), text.rindex(KEY) + len(KEY)))
+        for begin in range(len(text)):
+            self.assertEqual(self.snippet(masked, begin, begin + 1), "hidden" if begin in secret else text[begin])
+        self.assertEqual(self.snippet(masked, 0, 1, len(text)), masked.shown)
+        self.assertEqual(self.snippet(masked, text.index("c "), text.index("c ") + 1, 4), "[RSA PRIVATE KEY — 본문 저장하지 않음] c " + MASKED)
+
+    def test_many_hits_mask_the_text_once(self) -> None:
+        masked = MaskedText(Path("notes.txt"), f"word {KEY} {PEM}\n" * 50)
+        with patch("rapidtriage.core.docs.redaction.EditedText", wraps=EditedText) as made:
+            for begin in range(0, len(masked.text), 3):
+                self.snippet(masked, begin, begin + 2)
+        self.assertEqual(made.call_count, 1)
 
 
 if __name__ == "__main__":

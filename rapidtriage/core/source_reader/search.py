@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import BinaryIO, NamedTuple
 
 from ..doc_text import detect_and_decode_text
-from ..docs.redaction import MASKED_CELL_SNIPPET, MASKED_HIT_SNIPPET, MaskedText
+from ..docs.redaction import MASKED_CELL_SNIPPET, MASKED_FILE_SNIPPET, MaskedText
 from ..sqlite_snapshot import open_sqlite_snapshot
 from ..textnorm import FoldedText, first_hits, normalize_nfc
 from ..zip_members import SourceReadError
@@ -436,7 +436,7 @@ def search_preview_text(
     stop: int | None = None,
     masked: MaskedText | None = None,
     shift: int = 0,
-    masked_hit: str = MASKED_HIT_SNIPPET,
+    masked_hit: str = MASKED_FILE_SNIPPET,
 ) -> list[dict[str, object]]:
     """Matches of ``keywords`` in ``text`` that start before ``stop`` (``None``: anywhere).
 
@@ -453,9 +453,10 @@ def search_preview_text(
         line = text.count("\n", 0, offset) + 1
         line_start = text.rfind("\n", 0, offset) + 1
         before, after = min(offset, normalized_context), min(len(text) - end, normalized_context)
-        source, place = text, offset
-        if masked is not None and masked.shown is not masked.text:
-            source, place = masked.shown, masked.place(offset + shift, end + shift)
+        if masked is None or not masked.changed:
+            snippet = text[offset - before : end + after]
+        else:
+            snippet = masked.snippet(offset + shift, end + shift, before=before, after=after, hidden=masked_hit)
         matches.append(
             {
                 "match_id": _match_id(relative_path, keyword, offset),
@@ -463,9 +464,7 @@ def search_preview_text(
                 "line": line,
                 "offset": offset,
                 "line_offset": offset - line_start,
-                "snippet": masked_hit
-                if place is None
-                else source[max(0, place - before) : place + end - offset + after].replace("\n", "\\n"),
+                "snippet": snippet.replace("\n", "\\n"),
                 "citation": f"{relative_path} line {line} offset {offset} keyword {keyword}",
                 "source_path": relative_path,
             }

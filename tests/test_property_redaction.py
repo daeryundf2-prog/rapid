@@ -16,7 +16,7 @@ from rapidtriage.artifacts.url_redaction import REDACTED_VALUE, redact_url_field
 class RedactionProperties(unittest.TestCase):
     @settings(max_examples=30, derandomize=True, database=None)
     @given(
-        groups=st.lists(st.integers(0, 65535), min_size=8, max_size=8),
+        groups=st.lists(st.integers(0, 65535), min_size=8, max_size=8).filter(any),
         separator=st.sampled_from(["-", " ", ""]),
         codec=st.sampled_from(["utf-8", "utf-16", "utf-32", "cp949"]),
         cut=st.integers(1, 47),

@@ -23,7 +23,7 @@ from ....core.textnorm import (
 )
 from ..constants import SOURCE_TEXT_MAX_BYTES, SOURCE_TEXT_REDACTION_MARGIN_BYTES
 from ..helpers import optional_int_for_api
-from ..search import snippet_around
+from ..search import masked_snippet_around, snippet_around
 
 # WHY: evidence logs can be many GB; one step (plus margins) of source bytes is in memory at a time.
 TEXT_SCAN_STEP_BYTES = 1024 * 1024
@@ -50,7 +50,7 @@ def search_text_content(
                 "offset": begin,
                 "snippet": snippet_around(text, begin, end - begin, context=context)
                 if masked is None
-                else _masked_snippet(masked, begin, end, context=context),
+                else masked_snippet_around(masked, begin, end, context=context, hidden=MASKED_HIT_SNIPPET),
             }
         )
     return matches
@@ -231,12 +231,6 @@ def _text_window(handle: BinaryIO, encoding: _Encoding, start: int, stop: int, *
     return _Window(codec, before + inside + after, len(before), len(before) + len(inside), start, end)
 
 
-def _masked_snippet(masked: MaskedText, begin: int, end: int, *, context: int) -> str:
-    """The context of ``masked.text[begin:end]`` with secrets masked."""
-    place = masked.place(begin, end)
-    return MASKED_HIT_SNIPPET if place is None else snippet_around(masked.shown, place, end - begin, context=context)
-
-
 def _encoding_diagnostics(encoding: _Encoding, codecs_used: set[str], damaged: int, first_damaged: int | None) -> dict[str, object]:
     return {
         "file_text_encodings": sorted(codecs_used),
@@ -316,7 +310,7 @@ def search_large_byte_window_file(
                         "offset": offset,
                         "offset_hex": f"0x{offset:08x}",
                         "byte_length": byte_length,
-                        "snippet": _masked_snippet(masked, begin, end, context=context),
+                        "snippet": masked_snippet_around(masked, begin, end, context=context, hidden=MASKED_HIT_SNIPPET),
                     }
                 )
                 if len(matches) >= limit:

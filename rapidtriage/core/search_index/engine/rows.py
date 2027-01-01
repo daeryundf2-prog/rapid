@@ -5,8 +5,11 @@ from __future__ import annotations
 import datetime as dt
 import json
 import sqlite3
+from itertools import islice
+from pathlib import Path
 
 from ...docs.mail_text import attachment_at, indexed_attachments
+from ...docs.redaction import MASKED_ROW_SNIPPET, MaskedText, redact_json_value
 from ...evidence_text import INVALID_UNICODE_FIELD, flagged
 from ..regex_guard import GuardedRegex
 from ..row_values import ORIGINAL_PATH_FIELD
@@ -75,6 +78,26 @@ def build_snippet(
     return {"text": prefix + window.replace("\n", " ") + suffix, "marks": [[a + shift, b + shift] for a, b in marks]}, matched, first
 
 
+def _masked_row_snippet(masked: MaskedText, terms: list[tuple[str, str]], first: int | None, *, highlight: bool) -> dict[str, object]:
+    """The snippet of :func:`build_snippet` for a row that holds a secret; marks are those of the words searched for."""
+    if first is None:
+        return build_snippet(masked.shown, [], [], highlight=False)[0]
+    length = len(masked.text)
+    before, after = min(first, SNIPPET_BEFORE), min(length - first - 1, SNIPPET_AFTER - 1)
+    window = masked.snippet(first, first + 1, before=before, after=after, hidden=MASKED_ROW_SNIPPET)
+    if window is MASKED_ROW_SNIPPET:
+        return {"text": window, "marks": []}
+    prefix = "…" if before < first else ""
+    found = (
+        [found.start() + len(prefix), found.end() + len(prefix)]
+        for field_name, literal in (terms if highlight else ())
+        for found in (_word_regex(literal) if field_name == "word" else _literal_regex(literal)).finditer(window)
+        if found.end() > found.start()
+    )
+    marks = sorted(islice(found, MAX_MARKS))
+    return {"text": prefix + window.replace("\n", " ") + ("…" if first + 1 + after < length else ""), "marks": marks}
+
+
 def _row_payload(
     row: sqlite3.Row,
     *,
@@ -86,6 +109,12 @@ def _row_payload(
 ) -> dict[str, object]:
     text = str(row["ptext"] or "")
     snippet, matched, first = build_snippet(text, terms, regexes, highlight=highlight)
+    title = row["title"]
+    masked = MaskedText(Path(), text)
+    # WHY: evidence: the text of a document is masked before it is indexed; a row of another kind is indexed as it was collected.
+    unmasked = row["collection"] != "docs"
+    if unmasked and masked.changed:
+        snippet = _masked_row_snippet(masked, terms, first, highlight=highlight)
     try:
         fields = json.loads(row["pfields"] or "{}")
     except ValueError:
@@ -105,7 +134,7 @@ def _row_payload(
         "analysis_id": row["analysis_id"],
         "domain": row["domain"],
         "artifact_type": row["artifact_type"],
-        "title": row["title"],
+        "title": redact_json_value(Path(), title) if unmasked else title,
         "path": path,
         "target_path": row["path2"] or None,
         "size": row["size"],
@@ -122,7 +151,7 @@ def _row_payload(
         "snippet": snippet,
         "matched": matched,
         "matched_attachment": attachment_at(text, first, names) or None if names else None,
-        "fields": fields,
+        "fields": redact_json_value(Path(), fields) if unmasked else fields,
         "review": None,
         "pii": None,
         "masked_preview": [],

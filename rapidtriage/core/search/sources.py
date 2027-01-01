@@ -9,7 +9,9 @@ from pathlib import Path
 from ..client_waiting import ClientGone
 from ..doc_text.decoding import decode_text_bytes
 from ..docs import build_preview, extract_text
+from ..docs.document_search import build_masked_preview
 from ..docs.mail_text import document_hit
+from ..docs.redaction import MASKED_IMAGE_SNIPPET
 from ..files import CATEGORY_RULES
 from ..image_io import imread_unicode_safe
 from ..search_budget import SourceScan
@@ -440,7 +442,7 @@ def _match_ocr_sidecars(
                     "path": str(path),
                     "title": f"{path.name} OCR sidecar",
                     "matched_keywords": matched,
-                    "preview": build_preview(text, matched[0]),
+                    "preview": build_masked_preview(text, matched[0], hidden=MASKED_IMAGE_SNIPPET),
                     "search_match": build_search_match_metadata(text, keywords, search_options=search_options),
                     "pointer": f"/candidates/{index}",
                     "metadata": {
@@ -528,7 +530,7 @@ def search_ocr(
                 "path": str(path),
                 "title": path.name,
                 "matched_keywords": matched,
-                "preview": build_preview(text, matched[0]),
+                "preview": build_masked_preview(text, matched[0], hidden=MASKED_IMAGE_SNIPPET),
                 "search_match": build_search_match_metadata(text, keywords, search_options=search_options),
                 "pointer": f"/candidates/{index}",
                 "metadata": dict(candidate),
