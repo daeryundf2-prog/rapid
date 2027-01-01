@@ -14,11 +14,11 @@ import json
 import re
 import sqlite3
 from collections import Counter
-from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
-from functools import lru_cache
 from typing import NamedTuple
 
+from ..artifact_profiles import PROFILE_REF_KEY, _merge_shared
 from ..evidence_text import json_text, stored_path
 from .helpers import (
     SHARED_DETAILS_KEY,
@@ -32,7 +32,8 @@ from .row_fields import (
     RECORD_NAMES,
     RECORD_NUMBERS,
 )
-from .schema import artifact_data_select_sql, artifact_row_data_json
+from .row_templates import row_templates
+from .schema import artifact_data_select_sql, artifact_row_data_json, has_table
 
 ROW_LINK_TABLE = "proven_row_link"
 # WHY: provenance: versions before 2026-12-27 linked rows in this table without proof that the evidence is the same.
@@ -40,10 +41,6 @@ UNPROVEN_LINK_TABLE = "evidence_row_link"
 _TARGET_TABLES = ("review_mark", "review_mark_history", "report_item", "case_memory_source")
 ROW_TABLES = ("file_record", "indexed_document", "artifact", "event")
 _INDICATOR_PARSER = "rapidtriage-indicators"
-
-
-def has_table(connection: sqlite3.Connection, name: str) -> bool:
-    return connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone() is not None
 
 
 class RowLinks:
@@ -70,30 +67,63 @@ class RowLinks:
         return self._id("target_id", "current_id", target_type, current_id)
 
 
-def _artifact_details(data: Mapping[str, object]) -> dict[str, object]:
-    shared, own = data.get(SHARED_DETAILS_KEY), data.get("details")
-    details = {**(shared if isinstance(shared, Mapping) else {}), **(own if isinstance(own, Mapping) else {})}
-    details.pop("parser_version", None)
-    return details
+class _ArtifactReader:
+    """Reads artifact rows of two imports so that their values can be compared."""
+
+    def __init__(self, connection: sqlite3.Connection, previous: int, current: int, *, proposing: bool) -> None:
+        self._templates = row_templates(connection, (previous, current))
+        self._folders = _moved_folders(connection, previous, current)
+        self._proposing = proposing
+        self.moved = bool(self._folders)
+
+    def group(self, row: sqlite3.Row, data: Mapping[str, object]) -> _Group:
+        path = self._without_folder(row, data.get("path"))
+        return _output_name(data), str(row["artifact_type"]), str(path)
+
+    def parts(self, row: sqlite3.Row, data: Mapping[str, object]) -> _Parts | None:
+        """The ``details`` the import wrote of the row itself, and those all rows of its type share; ``None`` when the shared ones are not known."""
+        own = data.get("details")
+        own = own if isinstance(own, Mapping) else {}
+        if PROFILE_REF_KEY not in data:
+            return own, {}
+        shared = self._templates.get((row["evidence_source_id"], _output_name(data), str(row["artifact_type"])))
+        if shared is None and self._proposing:
+            known = data.get(SHARED_DETAILS_KEY)
+            shared = known if isinstance(known, Mapping) else {}
+        return None if shared is None else (own, shared)
+
+    def record(self, row: sqlite3.Row, data: Mapping[str, object], parts: _Parts) -> _Record:
+        details: dict[str, object] = _merge_shared(parts[1], parts[0])  # type: ignore[assignment]
+        details.pop("parser_version", None)
+        values = self._without_folder(row, _evidence_values(details))
+        return _Record(self.group(row, data), str(row["title"]), values)  # type: ignore[arg-type]
+
+    def fields(self, row: sqlite3.Row, parts: _Parts, names: Iterable[str]) -> tuple[object, ...]:
+        """The single values at ``names``, read without putting the whole row together; ``None`` for one that is not there."""
+        return tuple(self._without_folder(row, _field(parts, name)) for name in names)
+
+    def _without_folder(self, row: sqlite3.Row, value: object) -> object:
+        # WHY: provenance: the files taken out of an image lie in the output folder, whose path changes when the folder is moved.
+        return _without_folder(value, self._folders[row["evidence_source_id"]]) if self._folders else value
 
 
-def _artifact_keys(row: sqlite3.Row) -> list[object]:
-    """Each key as a function: the later ones cost more and are seldom asked for."""
-    data = json.loads(artifact_row_data_json(row))
-    details = _artifact_details(data)
-    if row["parser_name"] == _INDICATOR_PARSER:
-        raw = details.get("raw") if isinstance(details.get("raw"), Mapping) else {}
-        return [lambda: ["indicator", row["artifact_type"], raw.get("type"), raw.get("value"), raw.get("rule_id")]]
-    from ..review_carryover.comparison import _without_engine_provenance
+def _output_name(data: Mapping[str, object]) -> str:
+    locator = data.get("source_locator")
+    return str(locator.get("output_name") if isinstance(locator, Mapping) else None)
 
-    locator = data.pop("source_locator", None)
-    named = [(locator or {}).get("output_name"), row["artifact_type"], data.get("path"), row["title"]]
-    # WHY: imports of older versions stored only the varying evidence values of a row, not those its type shares.
-    return [
-        lambda: [*named, data.get("indexed_row_sha256") or stable_payload_sha256(data)],
-        lambda: [*named, _without_engine_provenance({"details": details})],
-        lambda: [*named, data.get("details")],
-    ]
+
+def _row_digest(data: Mapping[str, object]) -> str:
+    """The digest of the whole row; empty for a row of which the import kept neither the shared values nor their digest."""
+    if digest := data.get("indexed_row_sha256"):
+        return str(digest)
+    return "" if PROFILE_REF_KEY in data else stable_payload_sha256({key: value for key, value in data.items() if key != "source_locator"})
+
+
+def _indicator_keys(row: sqlite3.Row) -> list[object]:
+    details = json.loads(artifact_row_data_json(row)).get("details")
+    raw = details.get("raw") if isinstance(details, Mapping) else None
+    raw = raw if isinstance(raw, Mapping) else {}
+    return [["indicator", row["artifact_type"], raw.get("type"), raw.get("value"), raw.get("rule_id")]]
 
 
 def _file_keys(row: sqlite3.Row) -> list[object]:
@@ -113,32 +143,34 @@ def _document_keys(row: sqlite3.Row) -> list[object]:
 
 
 def _event_keys(row: sqlite3.Row) -> list[object]:
-    named = [row[name] for name in ("event_type", "timestamp", "timestamp_kind", "timezone", "source")]
-    named.append(_linked_file_path(row, str(row["target"])))
+    named = _event_place(row)
     return [[*named, row["description"]], named]
 
 
+def _event_place(row: sqlite3.Row) -> list[object]:
+    return [*(row[name] for name in ("event_type", "timestamp", "timestamp_kind", "timezone", "source")), _linked_file_path(row, str(row["target"]))]
+
+
 _KEYS: dict[str, Callable[[sqlite3.Row], list[object]]] = {
-    "file_record": _file_keys, "indexed_document": _document_keys, "artifact": _artifact_keys, "event": _event_keys,
+    "file_record": _file_keys, "indexed_document": _document_keys, "artifact": _indicator_keys, "event": _event_keys,
 }
-_KEY_LEVELS = {"file_record": 2, "indexed_document": 2, "artifact": 3, "event": 2}
 
 
 def _rows(
-    connection: sqlite3.Connection, table: str, source_id: int, artifact_types: set[str],
-    *, titles: Collection[str] | None = None, ids: Collection[int] | None = None,
-) -> Iterator[sqlite3.Row]:
-    """The rows of an import, or those of ``ids``; of artifacts those of ``artifact_types``, and of ``titles`` besides the indicators."""
+    connection: sqlite3.Connection, table: str, source_id: int, artifact_types: Collection[str] = (),
+    *, titles: Collection[str] | None = None, ids: Collection[int] | None = None, indicators: bool = False,
+) -> sqlite3.Cursor:
+    """The rows of an import, or those of ``ids``; of artifacts those of ``artifact_types`` and ``titles``, and either the indicators or the others."""
     where, params = "r.evidence_source_id = ?", [source_id]
     columns = "r.*"
     join = ""
     if table == "artifact":
         columns = f"r.id, r.evidence_source_id, r.artifact_type, r.parser_name, r.title, {artifact_data_select_sql(connection, 'r')}"
-        where += f" AND r.artifact_type IN ({', '.join('?' for _ in artifact_types)})"
-        params.extend(sorted(artifact_types))  # type: ignore[arg-type]
+        where += f" AND r.artifact_type IN ({', '.join('?' for _ in artifact_types)}) AND r.parser_name {'=' if indicators else '<>'} ?"
+        params.extend([*sorted(artifact_types), _INDICATOR_PARSER])  # type: ignore[list-item]
         if titles is not None:
-            where += " AND (r.parser_name = ? OR r.title IN (SELECT value FROM json_each(?)))"
-            params.extend([_INDICATOR_PARSER, json.dumps(sorted(titles))])  # type: ignore[list-item]
+            where += " AND r.title IN (SELECT value FROM json_each(?))"
+            params.append(json.dumps(sorted(titles)))  # type: ignore[arg-type]
     elif table in ("indexed_document", "event"):
         columns = "r.*, COALESCE(f.path, '') AS file_path, COALESCE(f.normalized_path, '') AS file_key"
         join = " LEFT JOIN file_record f ON f.id = r.file_record_id"
@@ -159,11 +191,11 @@ def named_targets(connection: sqlite3.Connection, case_id: str) -> list[tuple[st
 def link_marked_rows(
     connection: sqlite3.Connection, case_id: str, previous: int, current: int, *, linked_at: str, leave: Collection[tuple[str, str]] = (),
     also: Iterable[tuple[str, str]] = (),
-) -> int:
+) -> set[tuple[str, str]]:
     """Link every row of import ``previous`` that a mark, report item or note names to the same row of ``current``.
 
     Both imports were made from the same evidence. A row is followed when the same number of rows hold its identity in both imports (copies keep their order).
-    ``also`` names more rows, ``leave`` rows that are not followed. Returns the number of links.
+    ``also`` names more rows, ``leave`` rows that are not followed. Returns the targets that were linked.
     """
     links = RowLinks(connection)
     named: dict[str, dict[int, str]] = {}
@@ -172,9 +204,10 @@ def link_marked_rows(
             row_id = int(links.current(target_type, target_id))
             if connection.execute(f"SELECT 1 FROM {target_type} WHERE id = ? AND evidence_source_id = ?", (row_id, previous)).fetchone():
                 named.setdefault(target_type, {})[row_id] = target_id
-    linked = 0
+    linked = set()
+    records = follow_rows(connection, "artifact", {*named.get("artifact", ()), *_event_records(connection, named.get("event", ()))}, previous, current)
     for table, targets in named.items():
-        found = follow_rows(connection, table, targets, previous, current)
+        found = records if table == "artifact" else follow_rows(connection, table, targets, previous, current, records=records)
         for row_id, target_id in targets.items():
             new_id = found.get(row_id)
             if new_id is None:
@@ -187,75 +220,105 @@ def link_marked_rows(
                 f"INSERT OR REPLACE INTO {ROW_LINK_TABLE} (target_type, target_id, current_id, linked_at) VALUES (?, ?, ?, ?)",
                 (table, target_id, str(new_id), linked_at),
             )
-            linked += 1
+            linked.add((table, target_id))
     return linked
 
 
 def follow_rows(
     connection: sqlite3.Connection, table: str, targets: Collection[int], previous: int, current: int,
+    *, proposing: bool = False, records: Mapping[int, int] | None = None,
 ) -> dict[int, int]:
     """``{row id in previous: row id in current}`` of the targets whose identity both imports hold equally often.
 
-    An artifact row a newer parser reads differently is followed too (:func:`_follow_reread_rows`)."""
-    keys_of = _KEYS[table]
-    artifact_types: set[str] = set()
+    An artifact row that a newer parser reads differently is followed too (:func:`_follow_artifacts`), and an event with the record it is made from.
+    ``proposing``: the examiner looks at the rows before a mark goes along, so an event at the same time and place may be of another record.
+    ``records`` is the answer for the records of the events, where it is known."""
+    if not targets:
+        return {}
     if table == "artifact":
-        types = "SELECT DISTINCT artifact_type FROM artifact WHERE id IN (SELECT value FROM json_each(?))"
-        artifact_types = {str(row[0]) for row in connection.execute(types, (json.dumps(list(targets)),))}
+        types = "SELECT artifact_type, parser_name = ?, id FROM artifact WHERE id IN (SELECT value FROM json_each(?))"
+        rows = connection.execute(types, (_INDICATOR_PARSER, json.dumps([*targets]))).fetchall()
+        types_of = [{str(row[0]) for row in rows if bool(row[1]) is indicators} for indicators in (False, True)]
+        found = _follow_artifacts(connection, targets, previous, current, types_of[0], proposing=proposing) if types_of[0] else {}
+        if types_of[1]:
+            found.update(_follow_equal_rows(connection, table, targets, previous, current, types_of[1]))
+    elif table == "event" and not proposing:
+        if records is None:
+            records = follow_rows(connection, "artifact", _event_records(connection, targets), previous, current)
+        found = _follow_events(connection, targets, previous, current, records)
+    else:
+        found = _follow_equal_rows(connection, table, targets, previous, current)
+    return {row_id: found[row_id] for row_id in sorted(found)}
 
-    folders = {source: _folder_texts(connection, source) for source in (previous, current)}
-    moved = folders[previous] != folders[current]
 
-    def digests_of(row: sqlite3.Row, levels: range) -> list[str]:
-        # WHY: provenance: the files taken out of an image lie in the output folder, whose path changes when the folder is moved.
-        texts = folders[row["evidence_source_id"]] if moved else ()
-        keys = [*enumerate(keys_of(row))][levels.start : levels.stop]
-        return [stable_payload_sha256([level, _without_folder(key() if callable(key) else key, texts)]) for level, key in keys]
+def _follow_equal_rows(
+    connection: sqlite3.Connection, table: str, targets: Collection[int], previous: int, current: int, indicator_types: Collection[str] = ()
+) -> dict[int, int]:
+    """The rows with an equal key of :data:`_KEYS`, the earlier keys first."""
+    folders = _moved_folders(connection, previous, current)
 
-    marked: list[int] = []
-    titles: set[str] = set()
-    named: set[str | None] = set()
-    digests: dict[int, list[str]] = {}
-    for row in _rows(connection, table, previous, artifact_types, ids=targets):
-        marked.append(int(row["id"]))
-        digests[marked[-1]] = digests_of(row, range(1))
-        if table == "artifact" and row["parser_name"] != _INDICATOR_PARSER:
-            titles.add(row["title"])
-            path = json.loads(artifact_row_data_json(row)).get("path")
-            named.add(path if isinstance(path, str) else None)
-    # WHY: provenance: a title or a path can name the folder of the run, so after a move the rows are not chosen by them.
-    chosen = table == "artifact" and not moved
-    paths = _written_paths(named) if chosen else None
+    def rows(source_id: int, ids: Collection[int] | None = None) -> Iterator[tuple[int, list[str]]]:
+        for row in _rows(connection, table, source_id, indicator_types, ids=ids, indicators=True):
+            keys = [_without_folder(key, folders[source_id]) if folders else key for key in _KEYS[table](row)]
+            yield int(row["id"]), [stable_payload_sha256([level, key]) for level, key in enumerate(keys)]
 
-    def holders(source_id: int, levels: range, wanted: Collection[str]) -> dict[str, list[int]]:
-        held: dict[str, list[int]] = {}
-        for row in _rows(connection, table, source_id, artifact_types, titles=titles if chosen else None):
-            if paths is not None and row["parser_name"] != _INDICATOR_PARSER and not _names_a_path(artifact_row_data_json(row), paths):
-                continue
-            for digest in digests_of(row, levels):
-                if digest in wanted:
-                    held.setdefault(digest, []).append(int(row["id"]))
-        return held
-
-    found: dict[int, int] = {}
-    # WHY: evidence: most rows are the same in both imports; the other comparisons cost more and are made for the rest alone.
-    for levels in (range(1), range(1, _KEY_LEVELS[table])):
-        if levels.start:
-            left = _rows(connection, table, previous, artifact_types, ids=[row_id for row_id in marked if row_id not in found])
-            digests = {int(row["id"]): digests_of(row, levels) for row in left}
-        wanted = {digest for row_digests in digests.values() for digest in row_digests}
-        after = holders(current, levels, wanted) if wanted else {}
-        before = holders(previous, levels, after) if after else {}
-        for row_id, row_digests in digests.items():
-            for digest in row_digests:
-                old, new = before.get(digest, []), after.get(digest, [])
-                if new and len(old) == len(new):
-                    found[row_id] = new[old.index(row_id)]
-                    break
-    found = {row_id: found[row_id] for row_id in marked if row_id in found}
-    if table == "artifact" and len(found) < len(marked):
-        found.update(_follow_reread_rows(connection, [row_id for row_id in marked if row_id not in found], previous, current, artifact_types))
+    marked = dict(rows(previous, targets))
+    wanted = {digest for digests in marked.values() for digest in digests}
+    after, before = ({digest: [] for digest in wanted} for _source in range(2))
+    for source_id, held in ((current, after), (previous, before)):
+        for row_id, digests in rows(source_id):
+            for digest in digests:
+                if digest in held:
+                    held[digest].append(row_id)
+    found = {}
+    for row_id, digests in marked.items():
+        for digest in digests:
+            if after[digest] and len(before[digest]) == len(after[digest]):
+                found[row_id] = after[digest][before[digest].index(row_id)]
+                break
     return found
+
+
+def _event_records(connection: sqlite3.Connection, events: Collection[int]) -> set[int]:
+    """The artifact rows that events were made from."""
+    rows = connection.execute("SELECT artifact_id FROM event WHERE artifact_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))", (json.dumps([*events]),))
+    return {int(row[0]) for row in rows}
+
+
+def _follow_events(
+    connection: sqlite3.Connection, targets: Collection[int], previous: int, current: int, records: Mapping[int, int]
+) -> dict[int, int]:
+    """Events at the same time and place that are made from the same record, or say the same where the import names no record.
+
+    WHY: evidence: the text has words of the program and values of the record in one, so it cannot say whether a value changed."""
+    folders = _moved_folders(connection, previous, current)
+
+    def key(row: sqlite3.Row) -> str:
+        source_id, record = row["evidence_source_id"], row["artifact_id"]
+        if record is not None and source_id == previous:
+            record = records.get(int(record), f"gone {record}")
+        place = [*_event_place(row), record, row["description"] if record is None else ""]
+        return stable_payload_sha256(_without_folder(place, folders[source_id]) if folders else place)
+
+    marked = {int(row["id"]): key(row) for row in _rows(connection, "event", previous, ids=targets)}
+    held: dict[int, dict[str, list[tuple[int, str]]]] = {}
+    for source_id in (previous, current):
+        held[source_id] = {wanted: [] for wanted in marked.values()}
+        for row in _rows(connection, "event", source_id):
+            if (wanted := key(row)) in held[source_id]:
+                held[source_id][wanted].append((int(row["id"]), str(row["description"] or "")))
+    found = {}
+    for row_id, wanted in marked.items():
+        old, new = held[previous][wanted], held[current][wanted]
+        if len(old) == len(new) and (len(old) == 1 or [text for _id, text in old] == [text for _id, text in new]):
+            found[row_id] = new[[one for one, _text in old].index(row_id)][0]
+    return found
+
+
+def _moved_folders(connection: sqlite3.Connection, previous: int, current: int) -> dict[int, tuple[str, ...]]:
+    """The output folder of each import when it is not the same; empty when it is."""
+    folders = {source_id: _folder_texts(connection, source_id) for source_id in (previous, current)}
+    return folders if folders[previous] != folders[current] else {}
 
 
 def _folder_texts(connection: sqlite3.Connection, source_id: int) -> tuple[str, ...]:
@@ -273,11 +336,9 @@ def _without_folder(value: object, texts: tuple[str, ...]) -> object:
     return {key: _without_folder(item, texts) for key, item in value.items()} if texts and isinstance(value, Mapping) else value
 
 
-_TIME = re.compile(r"(^|_)(timestamp|time|date|at|filetime)(_utc|_100ns)?$")
-# WHY: every row of the evidence file has to be read; above this number the marks are reported, not searched for.
-REREAD_GROUP_ROWS_MAX = 200_000
-
 _Group = tuple[str, str, str]
+"""Output name, artifact type and path."""
+_Parts = tuple[Mapping[str, object], Mapping[str, object]]
 
 
 class _Record(NamedTuple):
@@ -301,6 +362,13 @@ def _leaves(value: object, path: str = "") -> Iterator[tuple[str, object]]:
                 yield from _leaves(item, f"{path}.{key}" if path else str(key))
     else:
         yield path, value
+
+
+def _evidence_values(details: Mapping[str, object]) -> dict[str, object]:
+    from ..review_carryover.comparison import _without_engine_provenance
+
+    kept = _without_engine_provenance({"details": details})
+    return {field: value for field, value in _leaves(kept["details"]) if not _is_empty(value)}  # type: ignore[index]
 
 
 def _is_empty(value: object) -> bool:
@@ -329,161 +397,245 @@ def _names_a_path(text: str, paths: AbstractSet[str]) -> bool:
     return not paths.isdisjoint(_PATH_MEMBER.findall(text))
 
 
-def _in_groups(row: sqlite3.Row, groups: Collection[_Group] | None, paths: AbstractSet[str] | None) -> tuple[_Group, dict[str, object]] | None:
-    """The group and the data of an artifact row; ``None`` for a row outside ``groups``."""
-    text = artifact_row_data_json(row)
-    if paths is not None and not _names_a_path(text, paths):
-        return None
-    data = json.loads(text)
-    output = (data.get("source_locator") or {}).get("output_name")
-    group = (str(output), str(row["artifact_type"]), str(data.get("path")))
-    return None if row["parser_name"] == _INDICATOR_PARSER or (groups is not None and group not in groups) else (group, data)
-
-
-def _record(row: sqlite3.Row, groups: Collection[_Group] | None = None, paths: AbstractSet[str] | None = None) -> _Record | None:
-    """The record of an artifact row; ``None`` for a row outside ``groups``, whose values are not read."""
-    from ..review_carryover.comparison import _without_engine_provenance
-
-    found = _in_groups(row, groups, paths)
-    if found is None:
-        return None
-    group, data = found
-    kept = _without_engine_provenance({"details": _artifact_details(data)})
-    return _Record(group, str(row["title"]), dict(_leaves(kept["details"])))  # type: ignore[index]
-
-
 def _agree(old: Mapping[str, object], new: Mapping[str, object]) -> bool:
-    """Whether every value both rows record is equal; one the older parser could not decode says nothing."""
-    for field, value in old.items():
-        other = new.get(field)
-        if other != value and not _is_empty(value) and not _is_empty(other) and not (isinstance(value, str) and "\ufffd" in value):
-            return False
-    return True
+    """Whether the new row records every value of the old one; a text the older parser could not decode says nothing."""
+    return all(new.get(field) == value or _is_undecoded(value) for field, value in old.items())
 
 
-@lru_cache(maxsize=4096)
-def _kind(field: str) -> str:
-    """``name`` (record numbers too), ``time`` or ``""`` for the last part of a field path."""
-    name = field.rsplit(".", 1)[-1]
-    if name in RECORD_NAMES or name in RECORD_NUMBERS:
-        return "name"
-    return "time" if _TIME.search(name) else ""
+def _is_undecoded(value: object) -> bool:
+    return isinstance(value, str) and "\ufffd" in value
 
 
-def _named(record: _Record, kind: str) -> list[tuple[str, object]]:
-    """The recorded names and numbers, or times, that say which record of its file a row is."""
+def _has_a_name(record: _Record) -> bool:
+    """Whether the row records a name or number that says which record of its file it is."""
     path = record.group[2].replace("\\", "/").casefold()
     container = (path, path.rsplit("/", 1)[-1])
-    return [
-        (field, value)
+    return any(
+        _is_name(field) and isinstance(value, (str, int, float)) and not isinstance(value, bool) and not _is_undecoded(value)
+        and str(value).replace("\\", "/").casefold() not in container
         for field, value in record.values.items()
-        if _kind(field) == kind and isinstance(value, (str, int, float)) and not isinstance(value, bool)
-        and value != "" and str(value).replace("\\", "/").casefold() not in container and "\ufffd" not in str(value)
-    ]
+    )
 
 
-def _same_record(old: _Record, new: _Record, *, only_rows: bool) -> bool:
-    """A shared name or number of the record itself, and a shared time if both record times.
-
-    Rows that share none are the same only when each is the one row of its type for the file and both record the same
-    evidence fields with the same values."""
-    times = [{str(value) for _field, value in _named(record, "time")} for record in (old, new)]
-    if all(times) and times[0].isdisjoint(times[1]):
-        return False
-    if any(new.values.get(field) == value for field, value in _named(old, "name")):
-        return True
-    return only_rows and old.title == new.title and old.values == new.values
+def _is_name(field: str) -> bool:
+    name = field.rsplit(".", 1)[-1]
+    return name in RECORD_NAMES or name in RECORD_NUMBERS
 
 
-def _candidates(
-    connection: sqlite3.Connection, source_id: int, artifact_types: set[str], wanted: Mapping[int, _Record], *, wanted_is_old: bool
-) -> tuple[dict[int, dict[int, _Record]], Counter[_Group]]:
-    """The rows of an import that no value tells apart from each ``wanted`` record (two at most), and the rows of its group."""
-    by_value: dict[_Group, dict[str, dict[object, list[int]]]] = {}
+_ABSENT = object()
+
+
+def _field(parts: _Parts, field: str) -> object:
+    """A single value of ``details`` by its field path; ``None`` for a list, a mapping or nothing."""
+    names = field.split(".")
+    for part in parts:
+        value: object = part
+        for name in names:
+            if not isinstance(value, Mapping):
+                return None
+            value = value.get(name, _ABSENT)
+            if value is _ABSENT:
+                break
+        else:
+            return value if isinstance(value, (str, int, float)) else None
+    return None
+
+
+_LOOKUP_FIELDS = 6
+
+
+class _Lookup:
+    """Finds the wanted records that a row can be, by a few of their values in place of all.
+
+    WHY: evidence rows can be many and hold hundreds of values each: putting every row together takes most of the time."""
+
+    def __init__(self, records: Mapping[int, tuple[_Record, _Parts]], reader: _ArtifactReader, rows: Mapping[int, sqlite3.Row]) -> None:
+        seen: dict[_Group, dict[str, set[object]]] = {}
+        singles: dict[int, dict[str, object]] = {}
+        for row_id, (record, parts) in records.items():
+            held = {field: value for field, value in record.values.items() if isinstance(value, (str, int, float)) and not _is_undecoded(value)}
+            found = reader.fields(rows[row_id], parts, held)
+            singles[row_id] = {field: value for (field, value), one in zip(held.items(), found, strict=True) if one == value}
+            for field, value in singles[row_id].items():
+                seen.setdefault(record.group, {}).setdefault(field, set()).add(value)
+        self._tables: dict[_Group, dict[tuple[str, ...], dict[tuple[int, ...], dict[tuple[object, ...], list[int]]]]] = {}
+        self._keys: dict[int, tuple[object, ...]] = {}
+        for row_id, (record, parts) in records.items():
+            values = seen.get(record.group, {})
+            # WHY: evidence rows can be many: the values that differ most between the wanted rows tell most other rows apart, too.
+            best = sorted(singles[row_id], key=lambda field: (-len(values[field]), not _is_name(field), _field((parts[0], {}), field) is None, field))
+            fields = tuple(best[:_LOOKUP_FIELDS])
+            self._keys[row_id] = tuple(singles[row_id][field] for field in fields)
+            every = self._tables.setdefault(record.group, {}).setdefault(fields, {}).setdefault((*range(len(fields)),), {})
+            every.setdefault(self._keys[row_id], []).append(row_id)
+        self.groups = self._tables.keys()
+
+    def near(self, row: sqlite3.Row, group: _Group, parts: _Parts, reader: _ArtifactReader, *, older: bool) -> list[int]:
+        """The wanted records whose values the row shares; an ``older`` row can lack some, or hold them undecoded."""
+        found: list[int] = []
+        for fields, by_places in self._tables[group].items():
+            key = reader.fields(row, parts, fields)
+            places = (*range(len(fields)),)
+            if older:
+                places = tuple(place for place in places if not _is_empty(key[place]) and not _is_undecoded(key[place]))
+                if places not in by_places:
+                    some = by_places[places] = {}
+                    for row_ids in by_places[(*range(len(fields)),)].values():
+                        for row_id in row_ids:
+                            some.setdefault(tuple(self._keys[row_id][place] for place in places), []).append(row_id)
+                key = tuple(key[place] for place in places)
+            found += by_places[places].get(key, ())
+        return found
+
+
+class _Held:
+    """What one import holds of the wanted records."""
+
+    def __init__(self, wanted: Iterable[int]) -> None:
+        self.rows: Counter[_Group] = Counter()
+        self.last: dict[_Group, int] = {}
+        self.unknown: set[_Group] = set()
+        """Groups with a row whose shared values are not known, so that nobody can say how many rows hold a value."""
+        self.equal: dict[int, list[tuple[int, str]]] = {row_id: [] for row_id in wanted}
+        """The rows with the same values, each with its digest."""
+        self.other: dict[int, dict[int, _Record]] = {row_id: {} for row_id in wanted}
+        """Two rows at most that agree and have other values besides."""
+
+
+_ROW_DIGEST = re.compile(r'"indexed_row_sha256":\s*"([0-9a-f]{64})"')
+
+
+def _follow_artifacts(
+    connection: sqlite3.Connection, targets: Collection[int], previous: int, current: int, types: Collection[str], *, proposing: bool
+) -> dict[int, int]:
+    """Artifact rows that hold the same evidence values in both imports, whatever parser version read them.
+
+    Followed: a row that is the same as a whole; a row whose evidence values are equal, when both imports hold them equally often
+    (copies keep their order); and a row with a name or record number whose values are all in one row only, which a newer
+    parser read more from. A row about the file itself, the only one of its type for the file, may differ in the time of that file.
+    What the program derives, counts or states about a row does not count (:mod:`.row_fields`). Of a row whose shared values are
+    not known, only the digest of the whole row is compared: a value that changed in every row would not show."""
+    reader = _ArtifactReader(connection, previous, current, proposing=proposing)
+    marked = {int(row["id"]): row for row in _rows(connection, "artifact", previous, types, ids=targets)}
+    found = _follow_same_digests(connection, marked, previous, current)
+    records: dict[int, tuple[_Record, _Parts]] = {}
+    for row_id, row in marked.items():
+        data = json.loads(artifact_row_data_json(row)) if row_id not in found else {}
+        if data and (parts := reader.parts(row, data)) is not None:
+            records[row_id] = (reader.record(row, data, parts), parts)
+    if not records:
+        return found
+    lookup = _Lookup(records, reader, marked)
+    wanted = {row_id: record for row_id, (record, _parts) in records.items()}
+    types = {group[1] for group in lookup.groups}
+    # WHY: provenance: a path can name the folder of the run, so after a move the rows are not chosen by the text of it.
+    paths = None if reader.moved else _written_paths(path for _output, _type, path in lookup.groups)
+
+    def held(source_id: int, later: _Held | None = None) -> _Held:
+        result = _Held(wanted)
+        for row in _rows(connection, "artifact", source_id, types):
+            text = artifact_row_data_json(row)
+            if paths is not None and not _names_a_path(text, paths):
+                continue
+            data = json.loads(text)
+            group = reader.group(row, data)
+            if group not in lookup.groups:
+                continue
+            row_id = int(row["id"])
+            result.rows[group] += 1
+            result.last[group] = row_id
+            parts = reader.parts(row, data)
+            if parts is None:
+                result.unknown.add(group)
+                continue
+            near = lookup.near(row, group, parts, reader, older=later is not None)
+            record = reader.record(row, data, parts) if near else None
+            for one in near:
+                assert record is not None
+                if record.values == wanted[one].values:
+                    result.equal[one].append((row_id, _row_digest(data)))
+                elif later is None:
+                    if len(result.other[one]) < 2 and _agree(wanted[one].values, record.values):
+                        result.other[one][row_id] = record
+                elif len(result.other[one]) < 2 and any(_agree(record.values, new.values) for new in later.other[one].values()):
+                    result.other[one][row_id] = record
+        return result
+
+    after = held(current)
+    before = held(previous, after)
+    only: dict[int, int] = {}
     for row_id, record in wanted.items():
-        # WHY: a row of the evidence file that disagrees in this value is no candidate, so most rows need no comparison.
-        field, value = next(iter([*_named(record, "name"), *_named(record, "time")]), ("", ""))
-        by_value.setdefault(record.group, {}).setdefault(field, {}).setdefault(value, []).append(row_id)
-    found: dict[int, dict[int, _Record]] = {row_id: {} for row_id in wanted}
-    rows: Counter[_Group] = Counter()
-    paths = _written_paths(path for _output, _type, path in by_value)
-    for row in _rows(connection, "artifact", source_id, artifact_types):
-        record = _record(row, by_value, paths)
-        if record is None:
+        group = record.group
+        if group in after.unknown or group in before.unknown:
             continue
-        rows[record.group] += 1
-        for field, values in by_value[record.group].items():
-            value = record.values.get(field)
-            undecoded = not wanted_is_old and isinstance(value, str) and "\ufffd" in value
-            if _is_empty(value) or undecoded:
-                near = [row_id for ids in values.values() for row_id in ids]
-            else:
-                near = values.get(value, []) if isinstance(value, Hashable) else []
-            for row_id in near:
-                old, new = (wanted[row_id], record) if wanted_is_old else (record, wanted[row_id])
-                if len(found[row_id]) < 2 and _agree(old.values, new.values):
-                    found[row_id][int(row["id"])] = record
-    return found, rows
+        old, new = before.equal[row_id], after.equal[row_id]
+        if new:
+            if len(old) == len(new):
+                found[row_id] = _pairs(old, new)[row_id]
+        elif len(after.other[row_id]) == 1 and len(old) == 1 and not before.other[row_id] and _has_a_name(record):
+            (found[row_id],) = after.other[row_id]
+        if row_id not in found and before.rows[group] == after.rows[group] == 1:
+            only[row_id] = after.last[group]
+    for row in _rows(connection, "artifact", current, types, ids=only.values()).fetchall() if only else ():
+        data = json.loads(artifact_row_data_json(row))
+        parts = reader.parts(row, data)
+        assert parts is not None
+        new_record = reader.record(row, data, parts)
+        for row_id, new_id in only.items():
+            if new_id == row["id"] and _differs_in_file_time(connection, wanted[row_id], new_record, current):
+                found[row_id] = new_id
+    return found
 
 
-def _follow_reread_rows(
-    connection: sqlite3.Connection, targets: Collection[int], previous: int, current: int, artifact_types: set[str]
-) -> dict[int, int]:
-    """Artifact rows whose recorded values a newer parser version reads differently, on unchanged evidence.
+def _pairs(old: list[tuple[int, str]], new: list[tuple[int, str]]) -> dict[int, int]:
+    """Rows with equal values, paired in their order; those that are the same as a whole first."""
+    left: dict[str, list[int]] = {}
+    for row_id, digest in new:
+        left.setdefault(digest, []).append(row_id)
+    pairs = {row_id: left[digest].pop(0) for row_id, digest in old if digest and left.get(digest)}
+    rest = iter(sorted(row_id for row_ids in left.values() for row_id in row_ids))
+    return {row_id: pairs[row_id] if row_id in pairs else next(rest) for row_id, _digest in old}
 
-    Followed: a row and the only row of the same output, type and path that agrees with it in every evidence value both
-    record, when they share a name or a record number, and a time if both record times. A row about the file itself, which
-    records no name, is followed when it is the only one of its type for the file in both imports.
-    May differ: values only one of them records, values the older parser could not decode, what the program derives,
-    counts or states about the row (``_DERIVED_NAME``), and in a row about the file itself the time of that file.
-    Not followed: a row with another corrected evidence value, a row with a second candidate on either side, and a row of
-    a file with more than ``REREAD_GROUP_ROWS_MAX`` rows. The position of a row in its file never decides."""
-    wanted = {
-        int(row["id"]): record
-        for row in _rows(connection, "artifact", previous, artifact_types, ids=targets)
-        if (record := _record(row)) is not None
+
+def _follow_same_digests(connection: sqlite3.Connection, marked: Mapping[int, sqlite3.Row], previous: int, current: int) -> dict[int, int]:
+    """The rows that are the same as a whole, which most are: this reads the values of almost no row."""
+    wanted: dict[int, tuple[str, str]] = {}
+    paths = []
+    for row_id, row in marked.items():
+        data = json.loads(artifact_row_data_json(row))
+        paths.append(data.get("path"))
+        if digest := _row_digest(data):
+            wanted[row_id] = (_output_name(data), digest)
+    written = _written_paths(paths)
+    types, titles = ({str(marked[row_id][name]) for row_id in wanted} for name in ("artifact_type", "title"))
+
+    def holders(source_id: int, keys: Collection[tuple[str, str]]) -> dict[tuple[str, str], list[int]]:
+        held: dict[tuple[str, str], list[int]] = {}
+        digests = {digest for _output, digest in keys}
+        for row in _rows(connection, "artifact", source_id, types, titles=titles) if keys else ():
+            text = artifact_row_data_json(row)
+            named = _ROW_DIGEST.search(text)
+            if named[1] not in digests if named else written is not None and not _names_a_path(text, written):
+                continue
+            data = json.loads(text)
+            if (key := (_output_name(data), _row_digest(data))) in keys:
+                held.setdefault(key, []).append(int(row["id"]))
+        return held
+
+    after = holders(current, {*wanted.values()})
+    before = holders(previous, after.keys())
+    return {
+        row_id: after[key][before[key].index(row_id)]
+        for row_id, key in wanted.items() if key in after and len(before[key]) == len(after[key])
     }
-    after, rows_after = _candidates(connection, current, artifact_types, wanted, wanted_is_old=True)
-    single = {row_id: next(iter(rows.items())) for row_id, rows in after.items() if len(rows) == 1}
-    before, rows_before = _candidates(connection, previous, artifact_types, dict(single.values()), wanted_is_old=False)
-    found: dict[int, int] = {}
-    for row_id, (other, record) in single.items():
-        rows = max(rows_after[record.group], rows_before[record.group])
-        if rows <= REREAD_GROUP_ROWS_MAX and list(before[other]) == [row_id]:
-            if _same_record(wanted[row_id], record, only_rows=rows == 1):
-                found[row_id] = other
-    rest = {record.group: row_id for row_id, record in wanted.items() if row_id not in found}
-    return {**found, **_follow_rows_with_file_times(connection, rest, wanted, previous, current, artifact_types)}
 
 
-def _follow_rows_with_file_times(
-    connection: sqlite3.Connection, groups: Mapping[_Group, int], wanted: Mapping[int, _Record], previous: int, current: int,
-    artifact_types: set[str],
-) -> dict[int, int]:
-    """Rows that are the only one of their type for a file in both imports and differ in the time of that file alone.
+def _differs_in_file_time(connection: sqlite3.Connection, old: _Record, new: _Record, current: int) -> bool:
+    """Whether the rows differ in the time of their file alone.
 
     WHY: provenance: versions before 2026-12-27 gave the time of the extracted copy, or that of a FAT volume as UTC."""
-    if not groups:
-        return {}
-
-    paths = _written_paths(path for _output, _type, path in groups)
-
-    def only_rows(source_id: int) -> dict[_Group, tuple[int, _Record]]:
-        only: dict[_Group, sqlite3.Row | None] = {}
-        for row in _rows(connection, "artifact", source_id, artifact_types):
-            if (member := _in_groups(row, groups, paths)) is not None:
-                only[member[0]] = None if member[0] in only else row
-        return {group: (int(row["id"]), record) for group, row in only.items() if row is not None and (record := _record(row)) is not None}
-
-    before, after = only_rows(previous), only_rows(current)
-    file_time = "SELECT modified_at FROM file_record WHERE evidence_source_id = ? AND normalized_path = ?"
-    found: dict[int, int] = {}
-    for group, row_id in groups.items():
-        old, new = before.get(group), after.get(group)
-        if old is None or new is None or old[1].title != new[1].title:
-            continue
-        file = connection.execute(file_time, (current, normalize_path_for_db(group[2]))).fetchone()
-        own = {field for field, value in new[1].values.items() if file is not None and value and value == file[0]}
-        if own and _agree({field: value for field, value in old[1].values.items() if field not in own}, new[1].values):
-            found[row_id] = new[0]
-    return found
+    file = connection.execute(
+        "SELECT modified_at FROM file_record WHERE evidence_source_id = ? AND normalized_path = ?", (current, normalize_path_for_db(new.group[2]))
+    ).fetchone()
+    own = {field for field, value in new.values.items() if file is not None and value == file[0]}
+    return bool(own) and old.title == new.title and _agree({field: value for field, value in old.values.items() if field not in own}, new.values)
