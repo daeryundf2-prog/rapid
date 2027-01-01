@@ -44,6 +44,7 @@ from rapidtriage.core.source_file_info import (
     EvidenceFacts,
     source_file_info,
 )
+from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 TOKEN = "selection-export-test-token"
 FORMATS = ("xlsx", "csv", "html", "json")
