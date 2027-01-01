@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -224,6 +225,8 @@ class _Export:
         self.skipped: list[dict[str, object]] = []
         self.read_files: list[dict[str, object]] = []
         self.copied_bytes = 0
+        # WHY: format: Windows refuses a path of 260 characters or more unless its long paths are switched on.
+        self.name_room = 258 - len(str(work / FILES_FOLDER)) if os.name == "nt" else 255
         self.unread_rows = 0
         self.fields: Counter[str] = Counter()
         self.catalog = load_catalog()
@@ -494,7 +497,7 @@ class _Export:
         try:
             left_out = self._no_copy(source) if self.include_files else ""
             if self.include_files and not left_out:
-                copy = f"{FILES_FOLDER}/{copy_name(len(self.entries) + 1, self.evidence.display.name(path))}"
+                copy = f"{FILES_FOLDER}/{copy_name(len(self.entries) + 1, self.evidence.display.name(path), room=self.name_room)}"
             size, digests = read_original(source, self.work / copy if copy else None, self.ctx.check_cancel)
         except SourceUnreadableError as exc:
             if copy:
