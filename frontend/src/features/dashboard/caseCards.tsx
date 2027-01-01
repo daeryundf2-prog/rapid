@@ -107,6 +107,7 @@ export function CaseInfoCard({ detail }: { detail: CaseDetail }) {
   ];
   return (
     <div className="dash-case-info" data-testid="case-info">
+      {detail.received ? <span className="badge info">가져온 사건</span> : null}
       <dl className="detail-grid">
         {rows
           .filter(([, value]) => value)
@@ -123,6 +124,7 @@ export function CaseInfoCard({ detail }: { detail: CaseDetail }) {
       </dl>
       <div className="dash-row">
         <CommandButton command="case.edit" label="편집" showReason />
+        <CommandButton command="case.export" label="내보내기" showReason />
       </div>
     </div>
   );
@@ -161,12 +163,27 @@ export function CaseEvidenceCard({ detail, currentRunId }: { detail: CaseDetail;
                   <span className="dash-note">
                     {EVIDENCE_TYPE_LABEL[item.source_type] ?? item.source_type}
                   </span>
-                  <div className="dash-note mono break-all" title={item.path}>
-                    {item.path}
+                  <div className={item.path ? "dash-note mono break-all" : "dash-note"} title={item.path}>
+                    {item.path || "위치 지정 안 됨"}
                     {item.size_bytes !== null ? ` (${formatBytes(item.size_bytes)})` : ""}
                   </div>
                 </td>
                 <td>
+                  {item.path && !detail.received ? null : (
+                    <button
+                      type="button"
+                      data-testid="evidence-place"
+                      className="button"
+                      onClick={() =>
+                        openDialog("evidence-place", {
+                          caseId: detail.case_id,
+                          evidenceCitationId: item.citation_id,
+                        })
+                      }
+                    >
+                      {item.path ? "위치 바꾸기" : "위치 지정"}
+                    </button>
+                  )}
                   <ItemSealChip item={item} />
                   <EvidenceHashButton caseId={detail.case_id} item={item} />
                 </td>

@@ -68,6 +68,7 @@ from pathlib import Path
 
 from ...core.files import deletion_state_for
 from ...core.ntfs_timestamps import FULL_PATH_STATUS
+from ...core.run_summary_file import path_there
 from .analyses import ANALYSIS_RUNNER, ROWS_FILE_NAME, RunScope, analyses_root
 from .jsonl_records import parse_record_line
 
@@ -441,7 +442,7 @@ def _join_context(
     else:
         if str(scope.source.get("type") or "") not in {"", "folder", "directory"}:
             value = scope.source.get("source_path")
-            source_image = str(value) if value else None
+            source_image = path_there(scope.summary, value) if value else None
         state = latest_parsed_ntfs_analysis(scope)
         if state is not None:
             analysis_id = str(state.get("analysis_id"))

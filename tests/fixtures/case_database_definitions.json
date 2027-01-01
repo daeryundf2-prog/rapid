@@ -1,0 +1,797 @@
+[
+[
+"index",
+"idx_acquisition_metadata_case_source",
+"CREATE INDEX idx_acquisition_metadata_case_source ON acquisition_metadata(case_id, evidence_source_citation_id)"
+],
+[
+"index",
+"idx_artifact_case_type",
+"CREATE INDEX idx_artifact_case_type ON artifact(case_id, artifact_type)"
+],
+[
+"index",
+"idx_audit_event_case_time",
+"CREATE INDEX idx_audit_event_case_time ON audit_event(case_id, timestamp)"
+],
+[
+"index",
+"idx_case_memory_entry_case",
+"CREATE INDEX idx_case_memory_entry_case ON case_memory_entry(case_id, state, kind, id)"
+],
+[
+"index",
+"idx_case_memory_event_case",
+"CREATE INDEX idx_case_memory_event_case ON case_memory_event(case_id, id)"
+],
+[
+"index",
+"idx_case_memory_event_entry",
+"CREATE INDEX idx_case_memory_event_entry ON case_memory_event(entry_id)"
+],
+[
+"index",
+"idx_case_memory_source_target",
+"CREATE INDEX idx_case_memory_source_target ON case_memory_source(target_type, target_id)"
+],
+[
+"index",
+"idx_case_note_case",
+"CREATE INDEX idx_case_note_case ON case_note(case_id, created_at)"
+],
+[
+"index",
+"idx_case_note_history_case",
+"CREATE INDEX idx_case_note_history_case ON case_note_history(case_id, id)"
+],
+[
+"index",
+"idx_case_record_case_number",
+"CREATE UNIQUE INDEX idx_case_record_case_number\n    ON case_record(case_number) WHERE case_number <> ''"
+],
+[
+"index",
+"idx_case_record_case_number_nocase",
+"CREATE UNIQUE INDEX idx_case_record_case_number_nocase ON case_record(lower(case_number)) WHERE case_number <> ''"
+],
+[
+"index",
+"idx_case_record_citation_prefix",
+"CREATE UNIQUE INDEX idx_case_record_citation_prefix ON case_record(citation_prefix)"
+],
+[
+"index",
+"idx_case_tag_live_name",
+"CREATE UNIQUE INDEX idx_case_tag_live_name\n    ON case_tag(case_id, name COLLATE NOCASE) WHERE deleted_at = ''"
+],
+[
+"index",
+"idx_case_tag_live_shortcut",
+"CREATE UNIQUE INDEX idx_case_tag_live_shortcut\n    ON case_tag(case_id, shortcut) WHERE deleted_at = '' AND shortcut IS NOT NULL"
+],
+[
+"index",
+"idx_event_case_time",
+"CREATE INDEX idx_event_case_time ON event(case_id, timestamp)"
+],
+[
+"index",
+"idx_evidence_source_case",
+"CREATE INDEX idx_evidence_source_case ON evidence_source(case_id)"
+],
+[
+"index",
+"idx_evidence_source_number",
+"CREATE UNIQUE INDEX idx_evidence_source_number\n    ON evidence_source(case_id, evidence_number) WHERE evidence_number <> ''"
+],
+[
+"index",
+"idx_file_record_case_path",
+"CREATE INDEX idx_file_record_case_path ON file_record(case_id, normalized_path)"
+],
+[
+"index",
+"idx_hash_record_case_scope",
+"CREATE INDEX idx_hash_record_case_scope ON hash_record(case_id, hash_scope, algorithm)"
+],
+[
+"index",
+"idx_indexed_document_case_source",
+"CREATE INDEX idx_indexed_document_case_source ON indexed_document(case_id, source_type)"
+],
+[
+"index",
+"idx_job_case_status",
+"CREATE INDEX idx_job_case_status ON job(case_id, status)"
+],
+[
+"index",
+"idx_processing_snapshot_case",
+"CREATE INDEX idx_processing_snapshot_case ON processing_snapshot(case_id, captured_at)"
+],
+[
+"index",
+"idx_report_item_case_section",
+"CREATE INDEX idx_report_item_case_section ON report_item(case_id, section, order_index)"
+],
+[
+"index",
+"idx_review_mark_case_status",
+"CREATE INDEX idx_review_mark_case_status ON review_mark(case_id, status, verification_status)"
+],
+[
+"index",
+"idx_review_mark_case_target",
+"CREATE INDEX idx_review_mark_case_target ON review_mark(case_id, target_type, target_id)"
+],
+[
+"index",
+"idx_review_mark_case_target",
+"CREATE UNIQUE INDEX idx_review_mark_case_target ON review_mark(case_id, target_type, target_id)"
+],
+[
+"index",
+"idx_review_mark_history_target",
+"CREATE INDEX idx_review_mark_history_target ON review_mark_history(case_id, target_type, target_id, version)"
+],
+[
+"index",
+"idx_saved_search_case_name",
+"CREATE INDEX idx_saved_search_case_name ON saved_search(case_id, name)"
+],
+[
+"index",
+"search_doc_actor",
+"CREATE INDEX search_doc_actor ON search_doc(actor)"
+],
+[
+"index",
+"search_doc_analysis_id",
+"CREATE INDEX search_doc_analysis_id ON search_doc(analysis_id)"
+],
+[
+"index",
+"search_doc_artifact_type",
+"CREATE INDEX search_doc_artifact_type ON search_doc(artifact_type)"
+],
+[
+"index",
+"search_doc_computer",
+"CREATE INDEX search_doc_computer ON search_doc(computer)"
+],
+[
+"index",
+"search_doc_domain_ts",
+"CREATE INDEX search_doc_domain_ts ON search_doc(domain, ts)"
+],
+[
+"index",
+"search_doc_file_path",
+"CREATE INDEX search_doc_file_path ON search_doc(path_fold) WHERE collection = 'files'"
+],
+[
+"index",
+"search_doc_group",
+"CREATE INDEX search_doc_group ON search_doc(group_id)"
+],
+[
+"index",
+"search_doc_locator",
+"CREATE INDEX search_doc_locator ON search_doc(locator, collection, kind)"
+],
+[
+"index",
+"search_doc_path2_fold",
+"CREATE INDEX search_doc_path2_fold ON search_doc(path2_fold)"
+],
+[
+"index",
+"search_doc_path_fold",
+"CREATE INDEX search_doc_path_fold ON search_doc(path_fold)"
+],
+[
+"index",
+"search_doc_ts",
+"CREATE INDEX search_doc_ts ON search_doc(ts)"
+],
+[
+"index",
+"search_doc_ts_wall",
+"CREATE INDEX search_doc_ts_wall ON search_doc(ts_wall) WHERE ts_wall > ''"
+],
+[
+"index",
+"search_field_doc",
+"CREATE INDEX search_field_doc ON search_field(doc_id)"
+],
+[
+"index",
+"search_field_name_int",
+"CREATE INDEX search_field_name_int ON search_field(name, value_int)"
+],
+[
+"index",
+"search_field_name_value",
+"CREATE INDEX search_field_name_value ON search_field(name, value_fold)"
+],
+[
+"index",
+"search_hash_doc",
+"CREATE INDEX search_hash_doc ON search_hash(doc_id)"
+],
+[
+"index",
+"search_hash_value",
+"CREATE INDEX search_hash_value ON search_hash(algorithm, value)"
+],
+[
+"table",
+"acquisition_metadata",
+"CREATE TABLE acquisition_metadata (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    citation_id TEXT NOT NULL UNIQUE,\n    case_id TEXT NOT NULL,\n    evidence_source_citation_id TEXT NOT NULL DEFAULT '',\n    operator TEXT NOT NULL DEFAULT '',\n    acquisition_started_at TEXT NOT NULL DEFAULT '',\n    acquisition_completed_at TEXT NOT NULL DEFAULT '',\n    source_identifier TEXT NOT NULL DEFAULT '',\n    write_blocker TEXT NOT NULL DEFAULT '',\n    acquisition_tool TEXT NOT NULL DEFAULT '',\n    acquisition_tool_version TEXT NOT NULL DEFAULT '',\n    whole_source_sha256 TEXT NOT NULL DEFAULT '',\n    notes TEXT NOT NULL DEFAULT '',\n    created_at TEXT NOT NULL,\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"artifact",
+"CREATE TABLE artifact (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    citation_id TEXT NOT NULL UNIQUE,\n    case_id TEXT NOT NULL,\n    evidence_source_id INTEGER,\n    file_record_id INTEGER,\n    artifact_type TEXT NOT NULL,\n    parser_name TEXT NOT NULL,\n    parser_version TEXT NOT NULL DEFAULT '',\n    title TEXT NOT NULL DEFAULT '',\n    summary TEXT NOT NULL DEFAULT '',\n    data_json TEXT NOT NULL DEFAULT '{}',\n    confidence REAL,\n    created_at TEXT NOT NULL,\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE,\n    FOREIGN KEY (evidence_source_id) REFERENCES evidence_source(id) ON DELETE SET NULL,\n    FOREIGN KEY (file_record_id) REFERENCES file_record(id) ON DELETE SET NULL\n)"
+],
+[
+"table",
+"artifact",
+"CREATE TABLE artifact (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    citation_id TEXT NOT NULL UNIQUE,\n    case_id TEXT NOT NULL,\n    evidence_source_id INTEGER,\n    file_record_id INTEGER,\n    artifact_type TEXT NOT NULL,\n    parser_name TEXT NOT NULL,\n    parser_version TEXT NOT NULL DEFAULT '',\n    title TEXT NOT NULL DEFAULT '',\n    summary TEXT NOT NULL DEFAULT '',\n    data_json TEXT NOT NULL DEFAULT '{}',\n    confidence REAL,\n    created_at TEXT NOT NULL,\n    data_blob BLOB,\n    data_codec TEXT NOT NULL DEFAULT '',\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE,\n    FOREIGN KEY (evidence_source_id) REFERENCES evidence_source(id) ON DELETE SET NULL,\n    FOREIGN KEY (file_record_id) REFERENCES file_record(id) ON DELETE SET NULL\n)"
+],
+[
+"table",
+"artifact_fts",
+"CREATE VIRTUAL TABLE artifact_fts USING fts5(\n    title,\n    summary,\n    metadata\n)"
+],
+[
+"table",
+"artifact_fts",
+"CREATE VIRTUAL TABLE artifact_fts USING fts5(\n    title,\n    summary,\n    metadata,\n    content='artifact_fts_source',\n    content_rowid='id'\n)"
+],
+[
+"table",
+"artifact_fts_config",
+"CREATE TABLE 'artifact_fts_config'(k PRIMARY KEY, v) WITHOUT ROWID"
+],
+[
+"table",
+"artifact_fts_content",
+"CREATE TABLE 'artifact_fts_content'(id INTEGER PRIMARY KEY, c0, c1, c2)"
+],
+[
+"table",
+"artifact_fts_data",
+"CREATE TABLE 'artifact_fts_data'(id INTEGER PRIMARY KEY, block BLOB)"
+],
+[
+"table",
+"artifact_fts_docsize",
+"CREATE TABLE 'artifact_fts_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
+],
+[
+"table",
+"artifact_fts_idx",
+"CREATE TABLE 'artifact_fts_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
+],
+[
+"table",
+"audit_event",
+"CREATE TABLE audit_event (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    citation_id TEXT NOT NULL UNIQUE,\n    case_id TEXT NOT NULL,\n    actor TEXT NOT NULL DEFAULT '',\n    action TEXT NOT NULL,\n    target_type TEXT NOT NULL DEFAULT '',\n    target_id TEXT NOT NULL DEFAULT '',\n    timestamp TEXT NOT NULL,\n    tool_name TEXT NOT NULL DEFAULT '',\n    tool_version TEXT NOT NULL DEFAULT '',\n    params_json TEXT NOT NULL DEFAULT '{}',\n    result TEXT NOT NULL DEFAULT '',\n    error TEXT NOT NULL DEFAULT '',\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"case_memory_entry",
+"CREATE TABLE case_memory_entry (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        case_id TEXT NOT NULL,\n        citation_id TEXT NOT NULL UNIQUE,\n        kind TEXT NOT NULL CHECK (kind IN ('fact', 'decision', 'open_item', 'hypothesis')),\n        claim_level TEXT NOT NULL DEFAULT 'observed'\n            CHECK (claim_level IN ('observed', 'heuristic', 'analyst-judgement')),\n        text TEXT NOT NULL CHECK (length(text) BETWEEN 1 AND 1000),\n        state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'superseded', 'withdrawn', 'done')),\n        supersedes_id INTEGER REFERENCES case_memory_entry(id),\n        valid_from TEXT NOT NULL DEFAULT '',\n        valid_to TEXT NOT NULL DEFAULT '',\n        author TEXT NOT NULL,\n        author_kind TEXT NOT NULL CHECK (author_kind IN ('human', 'agent')),\n        session_ref TEXT NOT NULL DEFAULT '',\n        created_at TEXT NOT NULL,\n        closed_at TEXT NOT NULL DEFAULT '',\n        closed_by TEXT NOT NULL DEFAULT '',\n        close_reason TEXT NOT NULL DEFAULT '',\n        FOREIGN KEY (case_id) REFERENCES case_record(case_id)\n    )"
+],
+[
+"table",
+"case_memory_event",
+"CREATE TABLE case_memory_event (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        entry_id INTEGER NOT NULL,\n        case_id TEXT NOT NULL,\n        action TEXT NOT NULL\n            CHECK (action IN ('created', 'superseded', 'withdrawn', 'done', 'reopened', 'source-relinked')),\n        actor TEXT NOT NULL,\n        at TEXT NOT NULL,\n        reason TEXT NOT NULL DEFAULT '',\n        payload_json TEXT NOT NULL DEFAULT '{}'\n    )"
+],
+[
+"table",
+"case_memory_fts",
+"CREATE VIRTUAL TABLE case_memory_fts USING fts5(text, content='case_memory_entry', content_rowid='id', tokenize='trigram')"
+],
+[
+"table",
+"case_memory_fts_config",
+"CREATE TABLE 'case_memory_fts_config'(k PRIMARY KEY, v) WITHOUT ROWID"
+],
+[
+"table",
+"case_memory_fts_data",
+"CREATE TABLE 'case_memory_fts_data'(id INTEGER PRIMARY KEY, block BLOB)"
+],
+[
+"table",
+"case_memory_fts_docsize",
+"CREATE TABLE 'case_memory_fts_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
+],
+[
+"table",
+"case_memory_fts_idx",
+"CREATE TABLE 'case_memory_fts_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
+],
+[
+"table",
+"case_memory_source",
+"CREATE TABLE case_memory_source (\n        entry_id INTEGER NOT NULL REFERENCES case_memory_entry(id),\n        ordinal INTEGER NOT NULL,\n        collection TEXT NOT NULL,\n        kind TEXT NOT NULL DEFAULT '',\n        locator TEXT NOT NULL,\n        target_type TEXT NOT NULL,\n        target_id TEXT NOT NULL,\n        row_sha256 TEXT NOT NULL,\n        event_type TEXT NOT NULL DEFAULT '',\n        row_time TEXT NOT NULL DEFAULT '',\n        verdict_status TEXT NOT NULL DEFAULT '',\n        verdict_version INTEGER NOT NULL DEFAULT 0,\n        PRIMARY KEY (entry_id, ordinal)\n    )"
+],
+[
+"table",
+"case_note",
+"CREATE TABLE case_note (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    case_id TEXT NOT NULL,\n    author TEXT NOT NULL DEFAULT '',\n    created_at TEXT NOT NULL,\n    updated_at TEXT NOT NULL,\n    deleted_at TEXT,\n    deleted_by TEXT NOT NULL DEFAULT '',\n    text TEXT NOT NULL,\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"case_note_history",
+"CREATE TABLE case_note_history (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    note_id INTEGER NOT NULL,\n    case_id TEXT NOT NULL,\n    action TEXT NOT NULL,\n    actor TEXT NOT NULL DEFAULT '',\n    at TEXT NOT NULL,\n    text TEXT NOT NULL DEFAULT ''\n)"
+],
+[
+"table",
+"case_record",
+"CREATE TABLE case_record (\n    case_id TEXT PRIMARY KEY,\n    name TEXT NOT NULL,\n    description TEXT NOT NULL DEFAULT '',\n    examiner TEXT NOT NULL DEFAULT '',\n    organization TEXT NOT NULL DEFAULT '',\n    case_root TEXT NOT NULL DEFAULT '',\n    citation_prefix TEXT NOT NULL,\n    status TEXT NOT NULL DEFAULT 'open',\n    created_at TEXT NOT NULL,\n    updated_at TEXT NOT NULL\n)"
+],
+[
+"table",
+"case_record",
+"CREATE TABLE case_record (\n    case_id TEXT PRIMARY KEY,\n    name TEXT NOT NULL,\n    description TEXT NOT NULL DEFAULT '',\n    examiner TEXT NOT NULL DEFAULT '',\n    organization TEXT NOT NULL DEFAULT '',\n    case_root TEXT NOT NULL DEFAULT '',\n    citation_prefix TEXT NOT NULL,\n    status TEXT NOT NULL DEFAULT 'open',\n    created_at TEXT NOT NULL,\n    updated_at TEXT NOT NULL\n, case_number TEXT NOT NULL DEFAULT '', case_type TEXT NOT NULL DEFAULT '', requester TEXT NOT NULL DEFAULT '')"
+],
+[
+"table",
+"case_tag",
+"CREATE TABLE case_tag (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    case_id TEXT NOT NULL,\n    name TEXT NOT NULL,\n    kind TEXT NOT NULL DEFAULT 'user',\n    color_token TEXT NOT NULL DEFAULT 'tag-5',\n    shortcut INTEGER,\n    description TEXT NOT NULL DEFAULT '',\n    created_by TEXT NOT NULL DEFAULT '',\n    created_at TEXT NOT NULL,\n    updated_at TEXT NOT NULL,\n    deleted_at TEXT NOT NULL DEFAULT '',\n    deleted_by TEXT NOT NULL DEFAULT '',\n    CHECK (kind IN ('user', 'system')),\n    CHECK (shortcut IS NULL OR shortcut BETWEEN 1 AND 9),\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"citation_sequence",
+"CREATE TABLE citation_sequence (\n    case_id TEXT NOT NULL,\n    kind TEXT NOT NULL,\n    next_value INTEGER NOT NULL DEFAULT 1,\n    PRIMARY KEY (case_id, kind),\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"event",
+"CREATE TABLE event (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    citation_id TEXT NOT NULL UNIQUE,\n    case_id TEXT NOT NULL,\n    evidence_source_id INTEGER,\n    artifact_id INTEGER,\n    file_record_id INTEGER,\n    event_type TEXT NOT NULL,\n    timestamp TEXT NOT NULL,\n    timestamp_kind TEXT NOT NULL DEFAULT '',\n    timezone TEXT NOT NULL DEFAULT '',\n    actor TEXT NOT NULL DEFAULT '',\n    action TEXT NOT NULL DEFAULT '',\n    target TEXT NOT NULL DEFAULT '',\n    description TEXT NOT NULL DEFAULT '',\n    source TEXT NOT NULL DEFAULT '',\n    confidence REAL,\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE,\n    FOREIGN KEY (evidence_source_id) REFERENCES evidence_source(id) ON DELETE SET NULL,\n    FOREIGN KEY (artifact_id) REFERENCES artifact(id) ON DELETE SET NULL,\n    FOREIGN KEY (file_record_id) REFERENCES file_record(id) ON DELETE SET NULL\n)"
+],
+[
+"table",
+"event_fts",
+"CREATE VIRTUAL TABLE event_fts USING fts5(\n    event_type,\n    timestamp,\n    target,\n    description,\n    source\n)"
+],
+[
+"table",
+"event_fts_config",
+"CREATE TABLE 'event_fts_config'(k PRIMARY KEY, v) WITHOUT ROWID"
+],
+[
+"table",
+"event_fts_content",
+"CREATE TABLE 'event_fts_content'(id INTEGER PRIMARY KEY, c0, c1, c2, c3, c4)"
+],
+[
+"table",
+"event_fts_data",
+"CREATE TABLE 'event_fts_data'(id INTEGER PRIMARY KEY, block BLOB)"
+],
+[
+"table",
+"event_fts_docsize",
+"CREATE TABLE 'event_fts_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
+],
+[
+"table",
+"event_fts_idx",
+"CREATE TABLE 'event_fts_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
+],
+[
+"table",
+"evidence_source",
+"CREATE TABLE evidence_source (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    citation_id TEXT NOT NULL UNIQUE,\n    case_id TEXT NOT NULL,\n    display_name TEXT NOT NULL,\n    source_type TEXT NOT NULL,\n    original_path TEXT NOT NULL,\n    staged_path TEXT NOT NULL DEFAULT '',\n    size_bytes INTEGER,\n    hash_md5 TEXT,\n    hash_sha1 TEXT,\n    hash_sha256 TEXT,\n    detected_format TEXT NOT NULL DEFAULT '',\n    adapter_name TEXT NOT NULL DEFAULT '',\n    adapter_version TEXT NOT NULL DEFAULT '',\n    status TEXT NOT NULL DEFAULT 'pending',\n    added_at TEXT NOT NULL,\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"evidence_source",
+"CREATE TABLE evidence_source (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    citation_id TEXT NOT NULL UNIQUE,\n    case_id TEXT NOT NULL,\n    display_name TEXT NOT NULL,\n    source_type TEXT NOT NULL,\n    original_path TEXT NOT NULL,\n    staged_path TEXT NOT NULL DEFAULT '',\n    size_bytes INTEGER,\n    hash_md5 TEXT,\n    hash_sha1 TEXT,\n    hash_sha256 TEXT,\n    detected_format TEXT NOT NULL DEFAULT '',\n    adapter_name TEXT NOT NULL DEFAULT '',\n    adapter_version TEXT NOT NULL DEFAULT '',\n    status TEXT NOT NULL DEFAULT 'pending',\n    added_at TEXT NOT NULL, evidence_number TEXT NOT NULL DEFAULT '', hash_verify INTEGER NOT NULL DEFAULT 0, hash_expected TEXT NOT NULL DEFAULT '', hash_status TEXT NOT NULL DEFAULT '', hash_message TEXT NOT NULL DEFAULT '',\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"evidence_source",
+"CREATE TABLE evidence_source (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    citation_id TEXT NOT NULL UNIQUE,\n    case_id TEXT NOT NULL,\n    display_name TEXT NOT NULL,\n    source_type TEXT NOT NULL,\n    original_path TEXT NOT NULL,\n    staged_path TEXT NOT NULL DEFAULT '',\n    size_bytes INTEGER,\n    hash_md5 TEXT,\n    hash_sha1 TEXT,\n    hash_sha256 TEXT,\n    detected_format TEXT NOT NULL DEFAULT '',\n    adapter_name TEXT NOT NULL DEFAULT '',\n    adapter_version TEXT NOT NULL DEFAULT '',\n    status TEXT NOT NULL DEFAULT 'pending',\n    added_at TEXT NOT NULL, evidence_number TEXT NOT NULL DEFAULT '', hash_verify INTEGER NOT NULL DEFAULT 0, hash_expected TEXT NOT NULL DEFAULT '', hash_status TEXT NOT NULL DEFAULT '', hash_message TEXT NOT NULL DEFAULT '', hash_algorithm TEXT NOT NULL DEFAULT '',\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"evidence_source",
+"CREATE TABLE evidence_source (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    citation_id TEXT NOT NULL UNIQUE,\n    case_id TEXT NOT NULL,\n    display_name TEXT NOT NULL,\n    source_type TEXT NOT NULL,\n    original_path TEXT NOT NULL,\n    staged_path TEXT NOT NULL DEFAULT '',\n    size_bytes INTEGER,\n    hash_md5 TEXT,\n    hash_sha1 TEXT,\n    hash_sha256 TEXT,\n    detected_format TEXT NOT NULL DEFAULT '',\n    adapter_name TEXT NOT NULL DEFAULT '',\n    adapter_version TEXT NOT NULL DEFAULT '',\n    status TEXT NOT NULL DEFAULT 'pending',\n    added_at TEXT NOT NULL, evidence_number TEXT NOT NULL DEFAULT '', hash_verify INTEGER NOT NULL DEFAULT 0, hash_expected TEXT NOT NULL DEFAULT '', hash_status TEXT NOT NULL DEFAULT '', hash_message TEXT NOT NULL DEFAULT '', hash_algorithm TEXT NOT NULL DEFAULT '', hash_reference TEXT NOT NULL DEFAULT '',\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"file_record",
+"CREATE TABLE file_record (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    citation_id TEXT NOT NULL UNIQUE,\n    case_id TEXT NOT NULL,\n    evidence_source_id INTEGER,\n    path TEXT NOT NULL,\n    normalized_path TEXT NOT NULL DEFAULT '',\n    extension TEXT NOT NULL DEFAULT '',\n    mime_type TEXT NOT NULL DEFAULT '',\n    size_bytes INTEGER,\n    created_at TEXT,\n    modified_at TEXT,\n    accessed_at TEXT,\n    changed_at TEXT,\n    hash_md5 TEXT,\n    hash_sha1 TEXT,\n    hash_sha256 TEXT,\n    is_deleted INTEGER NOT NULL DEFAULT 0,\n    is_recovered INTEGER NOT NULL DEFAULT 0,\n    source_offset INTEGER,\n    parent_id INTEGER,\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE,\n    FOREIGN KEY (evidence_source_id) REFERENCES evidence_source(id) ON DELETE SET NULL,\n    FOREIGN KEY (parent_id) REFERENCES file_record(id) ON DELETE SET NULL\n)"
+],
+[
+"table",
+"file_record_fts",
+"CREATE VIRTUAL TABLE file_record_fts USING fts5(\n    path,\n    extension,\n    hashes\n)"
+],
+[
+"table",
+"file_record_fts_config",
+"CREATE TABLE 'file_record_fts_config'(k PRIMARY KEY, v) WITHOUT ROWID"
+],
+[
+"table",
+"file_record_fts_content",
+"CREATE TABLE 'file_record_fts_content'(id INTEGER PRIMARY KEY, c0, c1, c2)"
+],
+[
+"table",
+"file_record_fts_data",
+"CREATE TABLE 'file_record_fts_data'(id INTEGER PRIMARY KEY, block BLOB)"
+],
+[
+"table",
+"file_record_fts_docsize",
+"CREATE TABLE 'file_record_fts_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
+],
+[
+"table",
+"file_record_fts_idx",
+"CREATE TABLE 'file_record_fts_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
+],
+[
+"table",
+"hash_record",
+"CREATE TABLE hash_record (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    citation_id TEXT NOT NULL UNIQUE,\n    case_id TEXT NOT NULL,\n    target_type TEXT NOT NULL,\n    target_id TEXT NOT NULL,\n    hash_scope TEXT NOT NULL,\n    algorithm TEXT NOT NULL,\n    value TEXT NOT NULL,\n    calculated_at TEXT NOT NULL,\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"histogram_baseline",
+"CREATE TABLE histogram_baseline (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    case_id TEXT NOT NULL,\n    name TEXT NOT NULL,\n    run_id TEXT NOT NULL DEFAULT '',\n    created_by TEXT NOT NULL DEFAULT '',\n    created_at TEXT NOT NULL,\n    counts_json TEXT NOT NULL DEFAULT '{}',\n    UNIQUE(case_id, name),\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"indexed_document",
+"CREATE TABLE indexed_document (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    citation_id TEXT NOT NULL UNIQUE,\n    case_id TEXT NOT NULL,\n    evidence_source_id INTEGER,\n    file_record_id INTEGER,\n    artifact_id INTEGER,\n    source_type TEXT NOT NULL,\n    field_name TEXT NOT NULL DEFAULT '',\n    title TEXT NOT NULL DEFAULT '',\n    body TEXT NOT NULL DEFAULT '',\n    language TEXT NOT NULL DEFAULT '',\n    ocr_confidence REAL,\n    indexed_at TEXT NOT NULL,\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE,\n    FOREIGN KEY (evidence_source_id) REFERENCES evidence_source(id) ON DELETE SET NULL,\n    FOREIGN KEY (file_record_id) REFERENCES file_record(id) ON DELETE SET NULL,\n    FOREIGN KEY (artifact_id) REFERENCES artifact(id) ON DELETE SET NULL\n)"
+],
+[
+"table",
+"indexed_document_fts",
+"CREATE VIRTUAL TABLE indexed_document_fts USING fts5(\n    title,\n    body,\n    content='indexed_document',\n    content_rowid='id'\n)"
+],
+[
+"table",
+"indexed_document_fts_config",
+"CREATE TABLE 'indexed_document_fts_config'(k PRIMARY KEY, v) WITHOUT ROWID"
+],
+[
+"table",
+"indexed_document_fts_data",
+"CREATE TABLE 'indexed_document_fts_data'(id INTEGER PRIMARY KEY, block BLOB)"
+],
+[
+"table",
+"indexed_document_fts_docsize",
+"CREATE TABLE 'indexed_document_fts_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
+],
+[
+"table",
+"indexed_document_fts_idx",
+"CREATE TABLE 'indexed_document_fts_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
+],
+[
+"table",
+"indexed_document_trigram",
+"CREATE VIRTUAL TABLE indexed_document_trigram USING fts5(title, body, content='indexed_document', content_rowid='id', tokenize='trigram')"
+],
+[
+"table",
+"indexed_document_trigram_config",
+"CREATE TABLE 'indexed_document_trigram_config'(k PRIMARY KEY, v) WITHOUT ROWID"
+],
+[
+"table",
+"indexed_document_trigram_data",
+"CREATE TABLE 'indexed_document_trigram_data'(id INTEGER PRIMARY KEY, block BLOB)"
+],
+[
+"table",
+"indexed_document_trigram_docsize",
+"CREATE TABLE 'indexed_document_trigram_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
+],
+[
+"table",
+"indexed_document_trigram_idx",
+"CREATE TABLE 'indexed_document_trigram_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
+],
+[
+"table",
+"job",
+"CREATE TABLE job (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    citation_id TEXT NOT NULL UNIQUE,\n    case_id TEXT NOT NULL,\n    job_type TEXT NOT NULL,\n    status TEXT NOT NULL DEFAULT 'pending',\n    params_json TEXT NOT NULL DEFAULT '{}',\n    created_at TEXT NOT NULL,\n    updated_at TEXT NOT NULL,\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"job_step",
+"CREATE TABLE job_step (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    job_id INTEGER NOT NULL,\n    step_name TEXT NOT NULL,\n    status TEXT NOT NULL DEFAULT 'pending',\n    retry_count INTEGER NOT NULL DEFAULT 0,\n    started_at TEXT,\n    completed_at TEXT,\n    error TEXT NOT NULL DEFAULT '',\n    FOREIGN KEY (job_id) REFERENCES job(id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"processing_snapshot",
+"CREATE TABLE processing_snapshot (\n    run_id TEXT PRIMARY KEY,\n    case_id TEXT NOT NULL,\n    evidence_citation_id TEXT NOT NULL DEFAULT '',\n    captured_at TEXT NOT NULL,\n    snapshot_json TEXT NOT NULL DEFAULT '{}',\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"report_item",
+"CREATE TABLE report_item (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    citation_id TEXT NOT NULL UNIQUE,\n    case_id TEXT NOT NULL,\n    target_type TEXT NOT NULL,\n    target_id TEXT NOT NULL,\n    section TEXT NOT NULL,\n    title TEXT NOT NULL DEFAULT '',\n    narrative TEXT NOT NULL DEFAULT '',\n    order_index INTEGER NOT NULL DEFAULT 0,\n    created_at TEXT NOT NULL,\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"review_mark",
+"CREATE TABLE review_mark (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    citation_id TEXT NOT NULL UNIQUE,\n    case_id TEXT NOT NULL,\n    target_type TEXT NOT NULL,\n    target_id TEXT NOT NULL,\n    status TEXT NOT NULL DEFAULT 'unreviewed',\n    verification_status TEXT NOT NULL DEFAULT 'unverified',\n    tags_json TEXT NOT NULL DEFAULT '[]',\n    note TEXT NOT NULL DEFAULT '',\n    include_in_report INTEGER NOT NULL DEFAULT 0,\n    reviewer TEXT NOT NULL DEFAULT '',\n    assignee TEXT NOT NULL DEFAULT '',\n    priority TEXT NOT NULL DEFAULT 'normal',\n    due_at TEXT NOT NULL DEFAULT '',\n    source_citation_package_json TEXT NOT NULL DEFAULT '{}',\n    created_at TEXT NOT NULL,\n    updated_at TEXT NOT NULL,\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"review_mark",
+"CREATE TABLE review_mark (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    citation_id TEXT NOT NULL UNIQUE,\n    case_id TEXT NOT NULL,\n    target_type TEXT NOT NULL,\n    target_id TEXT NOT NULL,\n    status TEXT NOT NULL DEFAULT 'unreviewed',\n    verification_status TEXT NOT NULL DEFAULT 'unverified',\n    tags_json TEXT NOT NULL DEFAULT '[]',\n    note TEXT NOT NULL DEFAULT '',\n    include_in_report INTEGER NOT NULL DEFAULT 0,\n    reviewer TEXT NOT NULL DEFAULT '',\n    assignee TEXT NOT NULL DEFAULT '',\n    priority TEXT NOT NULL DEFAULT 'normal',\n    due_at TEXT NOT NULL DEFAULT '',\n    source_citation_package_json TEXT NOT NULL DEFAULT '{}',\n    created_at TEXT NOT NULL,\n    updated_at TEXT NOT NULL, status_by TEXT NOT NULL DEFAULT '', status_at TEXT NOT NULL DEFAULT '', tag_ids_json TEXT,\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"review_mark",
+"CREATE TABLE review_mark (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    citation_id TEXT NOT NULL UNIQUE,\n    case_id TEXT NOT NULL,\n    target_type TEXT NOT NULL,\n    target_id TEXT NOT NULL,\n    status TEXT NOT NULL DEFAULT 'unreviewed',\n    verification_status TEXT NOT NULL DEFAULT 'unverified',\n    tags_json TEXT NOT NULL DEFAULT '[]',\n    note TEXT NOT NULL DEFAULT '',\n    include_in_report INTEGER NOT NULL DEFAULT 0,\n    reviewer TEXT NOT NULL DEFAULT '',\n    assignee TEXT NOT NULL DEFAULT '',\n    priority TEXT NOT NULL DEFAULT 'normal',\n    due_at TEXT NOT NULL DEFAULT '',\n    source_citation_package_json TEXT NOT NULL DEFAULT '{}',\n    created_at TEXT NOT NULL,\n    updated_at TEXT NOT NULL, tag_ids_json TEXT,\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"review_mark_history",
+"CREATE TABLE review_mark_history (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    case_id TEXT NOT NULL,\n    review_citation_id TEXT NOT NULL,\n    target_type TEXT NOT NULL,\n    target_id TEXT NOT NULL,\n    version INTEGER NOT NULL,\n    changed_at TEXT NOT NULL,\n    actor TEXT NOT NULL DEFAULT '',\n    changed_fields_json TEXT NOT NULL DEFAULT '[]',\n    previous_json TEXT NOT NULL DEFAULT '{}',\n    current_json TEXT NOT NULL DEFAULT '{}',\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"review_mark_history",
+"CREATE TABLE review_mark_history (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    case_id TEXT NOT NULL,\n    review_citation_id TEXT NOT NULL,\n    target_type TEXT NOT NULL,\n    target_id TEXT NOT NULL,\n    version INTEGER NOT NULL,\n    changed_at TEXT NOT NULL,\n    actor TEXT NOT NULL DEFAULT '',\n    changed_fields_json TEXT NOT NULL DEFAULT '[]',\n    previous_json TEXT NOT NULL DEFAULT '{}',\n    current_json TEXT NOT NULL DEFAULT '{}', kind TEXT NOT NULL DEFAULT '', undone_version INTEGER, undone_reviewer TEXT NOT NULL DEFAULT '',\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"review_mark_history",
+"CREATE TABLE review_mark_history (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    case_id TEXT NOT NULL,\n    review_citation_id TEXT NOT NULL,\n    target_type TEXT NOT NULL,\n    target_id TEXT NOT NULL,\n    version INTEGER NOT NULL,\n    changed_at TEXT NOT NULL,\n    actor TEXT NOT NULL DEFAULT '',\n    changed_fields_json TEXT NOT NULL DEFAULT '[]',\n    previous_json TEXT NOT NULL DEFAULT '{}',\n    current_json TEXT NOT NULL DEFAULT '{}', kind TEXT NOT NULL DEFAULT '', undone_version INTEGER, undone_reviewer TEXT NOT NULL DEFAULT '', restored_version INTEGER, restored_reviewer TEXT NOT NULL DEFAULT '', restored_at TEXT NOT NULL DEFAULT '',\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"saved_search",
+"CREATE TABLE saved_search (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    citation_id TEXT NOT NULL UNIQUE,\n    case_id TEXT NOT NULL,\n    name TEXT NOT NULL,\n    keywords_json TEXT NOT NULL DEFAULT '[]',\n    filters_json TEXT NOT NULL DEFAULT '{}',\n    created_by TEXT NOT NULL DEFAULT '',\n    created_at TEXT NOT NULL,\n    updated_at TEXT NOT NULL,\n    last_run_at TEXT NOT NULL DEFAULT '',\n    UNIQUE(case_id, name),\n    FOREIGN KEY (case_id) REFERENCES case_record(case_id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"schema_info",
+"CREATE TABLE schema_info (\n    key TEXT PRIMARY KEY,\n    value TEXT NOT NULL\n)"
+],
+[
+"table",
+"search_doc",
+"CREATE TABLE search_doc (\n    doc_id INTEGER PRIMARY KEY,\n    group_id INTEGER NOT NULL,\n    collection TEXT NOT NULL,\n    kind TEXT NOT NULL DEFAULT '',\n    locator TEXT NOT NULL,\n    analysis_id TEXT NOT NULL DEFAULT '',\n    domain TEXT NOT NULL DEFAULT '',\n    artifact_type TEXT NOT NULL DEFAULT '',\n    title TEXT NOT NULL DEFAULT '',\n    path TEXT NOT NULL DEFAULT '',\n    path_fold TEXT NOT NULL DEFAULT '',\n    path2 TEXT NOT NULL DEFAULT '',\n    path2_fold TEXT NOT NULL DEFAULT '',\n    ext TEXT NOT NULL DEFAULT '',\n    size INTEGER,\n    ts INTEGER,\n    ts_kind TEXT NOT NULL DEFAULT '',\n    ts_family TEXT NOT NULL DEFAULT '',\n    ts_labels TEXT NOT NULL DEFAULT '',\n    actor TEXT NOT NULL DEFAULT '',\n    actor_sid TEXT NOT NULL DEFAULT '',\n    computer TEXT NOT NULL DEFAULT '',\n    md5 TEXT NOT NULL DEFAULT '',\n    sha1 TEXT NOT NULL DEFAULT '',\n    sha256 TEXT NOT NULL DEFAULT '',\n    text TEXT,\n    fields_json TEXT NOT NULL DEFAULT '{}',\n    deleted INTEGER NOT NULL DEFAULT 0,\n    sig_mismatch INTEGER NOT NULL DEFAULT 0,\n    in_archive INTEGER NOT NULL DEFAULT 0,\n    pii_count INTEGER NOT NULL DEFAULT 0,\n    truncated INTEGER NOT NULL DEFAULT 0\n)"
+],
+[
+"table",
+"search_doc",
+"CREATE TABLE search_doc (\n    doc_id INTEGER PRIMARY KEY,\n    group_id INTEGER NOT NULL,\n    collection TEXT NOT NULL,\n    kind TEXT NOT NULL DEFAULT '',\n    locator TEXT NOT NULL,\n    analysis_id TEXT NOT NULL DEFAULT '',\n    domain TEXT NOT NULL DEFAULT '',\n    artifact_type TEXT NOT NULL DEFAULT '',\n    title TEXT NOT NULL DEFAULT '',\n    path TEXT NOT NULL DEFAULT '',\n    path_fold TEXT NOT NULL DEFAULT '',\n    path2 TEXT NOT NULL DEFAULT '',\n    path2_fold TEXT NOT NULL DEFAULT '',\n    ext TEXT NOT NULL DEFAULT '',\n    size INTEGER,\n    ts INTEGER,\n    ts_wall TEXT NOT NULL DEFAULT '',\n    ts_kind TEXT NOT NULL DEFAULT '',\n    ts_family TEXT NOT NULL DEFAULT '',\n    ts_labels TEXT NOT NULL DEFAULT '',\n    actor TEXT NOT NULL DEFAULT '',\n    actor_sid TEXT NOT NULL DEFAULT '',\n    computer TEXT NOT NULL DEFAULT '',\n    md5 TEXT NOT NULL DEFAULT '',\n    sha1 TEXT NOT NULL DEFAULT '',\n    sha256 TEXT NOT NULL DEFAULT '',\n    text TEXT,\n    fields_json TEXT NOT NULL DEFAULT '{}',\n    deleted INTEGER NOT NULL DEFAULT 0,\n    sig_mismatch INTEGER NOT NULL DEFAULT 0,\n    in_archive INTEGER NOT NULL DEFAULT 0,\n    pii_count INTEGER NOT NULL DEFAULT 0,\n    truncated INTEGER NOT NULL DEFAULT 0\n)"
+],
+[
+"table",
+"search_field",
+"CREATE TABLE search_field (\n    doc_id INTEGER NOT NULL,\n    name TEXT NOT NULL,\n    value_fold TEXT NOT NULL DEFAULT '',\n    value_int INTEGER\n)"
+],
+[
+"table",
+"search_geo",
+"CREATE TABLE search_geo (\n    doc_id INTEGER NOT NULL,\n    lat REAL,\n    lon REAL,\n    make TEXT NOT NULL DEFAULT '',\n    model TEXT NOT NULL DEFAULT '',\n    taken_ts INTEGER,\n    phash INTEGER\n)"
+],
+[
+"table",
+"search_hash",
+"CREATE TABLE search_hash (\n    algorithm TEXT NOT NULL,\n    value TEXT NOT NULL,\n    doc_id INTEGER NOT NULL\n)"
+],
+[
+"table",
+"search_ident",
+"CREATE TABLE search_ident (\n    doc_id INTEGER NOT NULL,\n    kind TEXT NOT NULL,\n    value_fold TEXT NOT NULL DEFAULT '',\n    masked TEXT NOT NULL DEFAULT '',\n    hmac TEXT NOT NULL DEFAULT ''\n)"
+],
+[
+"table",
+"search_meta",
+"CREATE TABLE search_meta (\n    key TEXT PRIMARY KEY,\n    value TEXT NOT NULL\n)"
+],
+[
+"table",
+"search_text",
+"CREATE VIRTUAL TABLE search_text USING fts5(text, content='search_doc', content_rowid='doc_id', tokenize='trigram', detail=none)"
+],
+[
+"table",
+"search_text",
+"CREATE VIRTUAL TABLE search_text USING fts5(text, content='search_doc', content_rowid='doc_id', tokenize='unicode61 remove_diacritics 0')"
+],
+[
+"table",
+"search_text_config",
+"CREATE TABLE 'search_text_config'(k PRIMARY KEY, v) WITHOUT ROWID"
+],
+[
+"table",
+"search_text_data",
+"CREATE TABLE 'search_text_data'(id INTEGER PRIMARY KEY, block BLOB)"
+],
+[
+"table",
+"search_text_docsize",
+"CREATE TABLE 'search_text_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
+],
+[
+"table",
+"search_text_idx",
+"CREATE TABLE 'search_text_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
+],
+[
+"table",
+"sqlite_sequence",
+"CREATE TABLE sqlite_sequence(name,seq)"
+],
+[
+"table",
+"sqlite_stat1",
+"CREATE TABLE sqlite_stat1(tbl,idx,stat)"
+],
+[
+"trigger",
+"artifact_fts_ad",
+"CREATE TRIGGER artifact_fts_ad AFTER DELETE ON artifact BEGIN\n    DELETE FROM artifact_fts WHERE rowid = old.id;\nEND"
+],
+[
+"trigger",
+"artifact_fts_ad",
+"CREATE TRIGGER artifact_fts_ad AFTER DELETE ON artifact BEGIN\n    INSERT INTO artifact_fts(artifact_fts, rowid, title, summary, metadata)\n    VALUES (\n        'delete',\n        old.id,\n        rt_nfc(old.title),\n        rt_nfc(old.summary),\n        rt_artifact_fts_text(old.data_json, old.data_blob, old.data_codec)\n    );\nEND"
+],
+[
+"trigger",
+"artifact_fts_ai",
+"CREATE TRIGGER artifact_fts_ai AFTER INSERT ON artifact BEGIN\n    INSERT INTO artifact_fts(rowid, title, summary, metadata)\n    VALUES (\n        new.id,\n        new.title,\n        new.summary,\n        new.data_json\n    );\nEND"
+],
+[
+"trigger",
+"artifact_fts_ai",
+"CREATE TRIGGER artifact_fts_ai AFTER INSERT ON artifact BEGIN\n    INSERT INTO artifact_fts(rowid, title, summary, metadata)\n    VALUES (\n        new.id,\n        rt_nfc(new.title),\n        rt_nfc(new.summary),\n        rt_artifact_fts_text(new.data_json, new.data_blob, new.data_codec)\n    );\nEND"
+],
+[
+"trigger",
+"artifact_fts_au",
+"CREATE TRIGGER artifact_fts_au AFTER UPDATE ON artifact BEGIN\n    DELETE FROM artifact_fts WHERE rowid = old.id;\n    INSERT INTO artifact_fts(rowid, title, summary, metadata)\n    VALUES (\n        new.id,\n        new.title,\n        new.summary,\n        new.data_json\n    );\nEND"
+],
+[
+"trigger",
+"artifact_fts_au",
+"CREATE TRIGGER artifact_fts_au AFTER UPDATE ON artifact BEGIN\n    INSERT INTO artifact_fts(artifact_fts, rowid, title, summary, metadata)\n    VALUES (\n        'delete',\n        old.id,\n        rt_nfc(old.title),\n        rt_nfc(old.summary),\n        rt_artifact_fts_text(old.data_json, old.data_blob, old.data_codec)\n    );\n    INSERT INTO artifact_fts(rowid, title, summary, metadata)\n    VALUES (\n        new.id,\n        rt_nfc(new.title),\n        rt_nfc(new.summary),\n        rt_artifact_fts_text(new.data_json, new.data_blob, new.data_codec)\n    );\nEND"
+],
+[
+"trigger",
+"audit_event_no_delete",
+"CREATE TRIGGER audit_event_no_delete\nBEFORE DELETE ON audit_event\nBEGIN\n    SELECT RAISE(ABORT, 'audit_event is append-only');\nEND"
+],
+[
+"trigger",
+"audit_event_no_replace",
+"CREATE TRIGGER audit_event_no_replace\n    BEFORE INSERT ON audit_event\n    WHEN EXISTS (SELECT 1 FROM audit_event WHERE id = NEW.id OR citation_id = NEW.citation_id)\n    BEGIN\n        SELECT RAISE(ABORT, 'audit_event is append-only');\n    END"
+],
+[
+"trigger",
+"audit_event_no_update",
+"CREATE TRIGGER audit_event_no_update\nBEFORE UPDATE ON audit_event\nBEGIN\n    SELECT RAISE(ABORT, 'audit_event is append-only');\nEND"
+],
+[
+"trigger",
+"case_memory_entry_closed_is_frozen",
+"CREATE TRIGGER case_memory_entry_closed_is_frozen\n    BEFORE UPDATE ON case_memory_entry\n    WHEN OLD.state IN ('superseded', 'withdrawn')\n    BEGIN\n        SELECT RAISE(ABORT, 'case_memory_entry is closed');\n    END"
+],
+[
+"trigger",
+"case_memory_entry_fts_insert",
+"CREATE TRIGGER case_memory_entry_fts_insert\n    AFTER INSERT ON case_memory_entry\n    BEGIN\n        INSERT INTO case_memory_fts(rowid, text) VALUES (new.id, new.text);\n    END"
+],
+[
+"trigger",
+"case_memory_entry_immutable",
+"CREATE TRIGGER case_memory_entry_immutable\n    BEFORE UPDATE ON case_memory_entry\n    WHEN NEW.id IS NOT OLD.id OR NEW.case_id IS NOT OLD.case_id OR NEW.citation_id IS NOT OLD.citation_id OR NEW.kind IS NOT OLD.kind OR NEW.claim_level IS NOT OLD.claim_level OR NEW.text IS NOT OLD.text OR NEW.supersedes_id IS NOT OLD.supersedes_id OR NEW.valid_from IS NOT OLD.valid_from OR NEW.valid_to IS NOT OLD.valid_to OR NEW.author IS NOT OLD.author OR NEW.author_kind IS NOT OLD.author_kind OR NEW.session_ref IS NOT OLD.session_ref OR NEW.created_at IS NOT OLD.created_at\n    BEGIN\n        SELECT RAISE(ABORT, 'case_memory_entry is append-only');\n    END"
+],
+[
+"trigger",
+"case_memory_entry_no_delete",
+"CREATE TRIGGER case_memory_entry_no_delete\n    BEFORE DELETE ON case_memory_entry\n    BEGIN\n        SELECT RAISE(ABORT, 'case_memory_entry is append-only');\n    END"
+],
+[
+"trigger",
+"case_memory_entry_no_replace",
+"CREATE TRIGGER case_memory_entry_no_replace\n    BEFORE INSERT ON case_memory_entry\n    WHEN EXISTS (SELECT 1 FROM case_memory_entry WHERE id = NEW.id OR citation_id = NEW.citation_id)\n    BEGIN\n        SELECT RAISE(ABORT, 'case_memory_entry is append-only');\n    END"
+],
+[
+"trigger",
+"case_memory_event_no_delete",
+"CREATE TRIGGER case_memory_event_no_delete\n    BEFORE DELETE ON case_memory_event\n    BEGIN\n        SELECT RAISE(ABORT, 'case_memory_event is append-only');\n    END"
+],
+[
+"trigger",
+"case_memory_event_no_replace",
+"CREATE TRIGGER case_memory_event_no_replace\n    BEFORE INSERT ON case_memory_event\n    WHEN EXISTS (SELECT 1 FROM case_memory_event WHERE id = NEW.id)\n    BEGIN\n        SELECT RAISE(ABORT, 'case_memory_event is append-only');\n    END"
+],
+[
+"trigger",
+"case_memory_event_no_update",
+"CREATE TRIGGER case_memory_event_no_update\n    BEFORE UPDATE ON case_memory_event\n    BEGIN\n        SELECT RAISE(ABORT, 'case_memory_event is append-only');\n    END"
+],
+[
+"trigger",
+"case_memory_source_no_delete",
+"CREATE TRIGGER case_memory_source_no_delete\n    BEFORE DELETE ON case_memory_source\n    BEGIN\n        SELECT RAISE(ABORT, 'case_memory_source is append-only');\n    END"
+],
+[
+"trigger",
+"case_memory_source_no_replace",
+"CREATE TRIGGER case_memory_source_no_replace\n    BEFORE INSERT ON case_memory_source\n    WHEN EXISTS (SELECT 1 FROM case_memory_source WHERE entry_id = NEW.entry_id AND ordinal = NEW.ordinal)\n        OR EXISTS (SELECT 1 FROM case_memory_event WHERE entry_id = NEW.entry_id)\n    BEGIN\n        SELECT RAISE(ABORT, 'case_memory_source is append-only');\n    END"
+],
+[
+"trigger",
+"case_memory_source_no_update",
+"CREATE TRIGGER case_memory_source_no_update\n    BEFORE UPDATE ON case_memory_source\n    BEGIN\n        SELECT RAISE(ABORT, 'case_memory_source is append-only');\n    END"
+],
+[
+"trigger",
+"case_note_history_no_delete",
+"CREATE TRIGGER case_note_history_no_delete\nBEFORE DELETE ON case_note_history\nBEGIN\n    SELECT RAISE(ABORT, 'case_note_history is append-only');\nEND"
+],
+[
+"trigger",
+"case_note_history_no_update",
+"CREATE TRIGGER case_note_history_no_update\nBEFORE UPDATE ON case_note_history\nBEGIN\n    SELECT RAISE(ABORT, 'case_note_history is append-only');\nEND"
+],
+[
+"trigger",
+"event_fts_ad",
+"CREATE TRIGGER event_fts_ad AFTER DELETE ON event BEGIN\n    DELETE FROM event_fts WHERE rowid = old.id;\nEND"
+],
+[
+"trigger",
+"event_fts_ai",
+"CREATE TRIGGER event_fts_ai AFTER INSERT ON event BEGIN\n    INSERT INTO event_fts(rowid, event_type, timestamp, target, description, source)\n    VALUES (\n        new.id,\n        new.event_type,\n        new.timestamp,\n        new.target,\n        new.description,\n        new.source\n    );\nEND"
+],
+[
+"trigger",
+"event_fts_au",
+"CREATE TRIGGER event_fts_au AFTER UPDATE ON event BEGIN\n    DELETE FROM event_fts WHERE rowid = old.id;\n    INSERT INTO event_fts(rowid, event_type, timestamp, target, description, source)\n    VALUES (\n        new.id,\n        new.event_type,\n        new.timestamp,\n        new.target,\n        new.description,\n        new.source\n    );\nEND"
+],
+[
+"trigger",
+"file_record_fts_ad",
+"CREATE TRIGGER file_record_fts_ad AFTER DELETE ON file_record BEGIN\n    DELETE FROM file_record_fts WHERE rowid = old.id;\nEND"
+],
+[
+"trigger",
+"file_record_fts_ai",
+"CREATE TRIGGER file_record_fts_ai AFTER INSERT ON file_record BEGIN\n    INSERT INTO file_record_fts(rowid, path, extension, hashes)\n    VALUES (\n        new.id,\n        new.path,\n        new.extension,\n        trim(COALESCE(new.hash_md5, '') || ' ' || COALESCE(new.hash_sha1, '') || ' ' || COALESCE(new.hash_sha256, ''))\n    );\nEND"
+],
+[
+"trigger",
+"file_record_fts_au",
+"CREATE TRIGGER file_record_fts_au AFTER UPDATE ON file_record BEGIN\n    DELETE FROM file_record_fts WHERE rowid = old.id;\n    INSERT INTO file_record_fts(rowid, path, extension, hashes)\n    VALUES (\n        new.id,\n        new.path,\n        new.extension,\n        trim(COALESCE(new.hash_md5, '') || ' ' || COALESCE(new.hash_sha1, '') || ' ' || COALESCE(new.hash_sha256, ''))\n    );\nEND"
+],
+[
+"trigger",
+"review_mark_history_no_delete",
+"CREATE TRIGGER review_mark_history_no_delete\nBEFORE DELETE ON review_mark_history\nBEGIN\n    SELECT RAISE(ABORT, 'review_mark_history is append-only');\nEND"
+],
+[
+"trigger",
+"review_mark_history_no_update",
+"CREATE TRIGGER review_mark_history_no_update\nBEFORE UPDATE ON review_mark_history\nBEGIN\n    SELECT RAISE(ABORT, 'review_mark_history is append-only');\nEND"
+],
+[
+"view",
+"artifact_fts_source",
+"CREATE VIEW artifact_fts_source AS\nSELECT\n    id,\n    rt_nfc(title) AS title,\n    rt_nfc(summary) AS summary,\n    rt_artifact_fts_text(data_json, data_blob, data_codec) AS metadata\nFROM artifact"
+]
+]

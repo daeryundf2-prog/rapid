@@ -55,6 +55,7 @@ from .report_text import (
 )
 from .report_times import UNKNOWN_TIME, instant, korean_date, short_time, time_cell
 from .run.own_keywords import keyword_changes
+from .run_summary_file import RECEIVED_KEY, path_there, recorded_path_here
 from .submission import SKIP_REASON_LABELS
 from .unread_partitions import chosen_by_examiner, recorded_unread_partitions
 
@@ -570,16 +571,25 @@ def hash_section(items: Sequence[ReportItem], number: str) -> list[str]:
 
 
 def location_section(
-    run_summary: Mapping[str, object], run_audit: Mapping[str, object] | None, attachments: Sequence[tuple[str, str]], note: str
+    run_summary: Mapping[str, object], run_audit: Mapping[str, object] | None, attachments: Sequence[tuple[str, str]], note: str,
+    intake: Mapping[str, object] | None = None,
 ) -> list[str]:
-    """Where the evidence and the result are on the examiner's computer; no other section prints such a path."""
+    """Where the evidence and the result are on the examiner's computer; no other section prints such a path.
+
+    Of a run from another PC the evidence is named as it was there, with the place that ``intake`` has for it here."""
     source = mapping(run_summary.get("source"))
     images = [path for path, _size, _digest in source_parts(run_summary, run_audit) if path] or [
-        str(source.get("source_path") or run_summary.get("root") or "")
+        path_there(run_summary, source.get("source_path") or run_summary.get("root"))
     ]
     analysis = str(source.get("analysis_root") or "")
+    places = [markdown_code(path) for path in images if path]
+    if run_summary.get(RECEIVED_KEY):
+        analysis = recorded_path_here(run_summary, analysis)
+        places = [f"{place} (처리한 PC에서의 위치)" for place in places]
+        if intake is not None:
+            places.append(f"이 PC에서 지정한 위치: {markdown_code(intake['path'])}" if intake.get("path") else "이 PC에 없음")
     facts = [
-        ("증거 원본", LINE_BREAK.join(markdown_code(path) for path in images if path) or UNKNOWN),
+        ("증거 원본", LINE_BREAK.join(places) or UNKNOWN),
         ("추출한 사본", markdown_code(analysis) if analysis and analysis not in images else ""),
         ("처리 결과", markdown_code(run_summary.get("output_dir") or "") or UNKNOWN),
     ]

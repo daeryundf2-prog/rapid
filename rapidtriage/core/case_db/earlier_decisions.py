@@ -313,6 +313,12 @@ def original_decisions(connection: sqlite3.Connection, case_id: str, present: in
     return {target: waiting.get(target) or answered[target][0] for target in targets}
 
 
+ANSWER_TABLE_SQL = (
+    f"CREATE TABLE IF NOT EXISTS {ANSWER_TABLE} (case_id TEXT NOT NULL, target_type TEXT NOT NULL, target_id TEXT NOT NULL, "
+    "answer TEXT NOT NULL, row_id TEXT NOT NULL, actor TEXT NOT NULL, answered_at TEXT NOT NULL, PRIMARY KEY (case_id, target_type, target_id))"
+)
+
+
 def not_attached(connection: sqlite3.Connection, case_id: str, present: int | None = None) -> set[tuple[str, str]]:
     """The rows of earlier results whose notes no report cites: those that wait and those that the examiner set aside."""
     targets = set(earlier_targets(connection, case_id, present))
@@ -324,10 +330,8 @@ def not_attached(connection: sqlite3.Connection, case_id: str, present: int | No
 
 def record_answer(connection: sqlite3.Connection, case_id: str, target: tuple[str, str], answer: str, *, row_id: str, actor: str) -> None:
     """The examiner's answer to one listed decision; the decision itself stays as it was made."""
+    connection.execute(ANSWER_TABLE_SQL)
     connection.execute(
-        f"CREATE TABLE IF NOT EXISTS {ANSWER_TABLE} (case_id TEXT NOT NULL, target_type TEXT NOT NULL, target_id TEXT NOT NULL, "
-        "answer TEXT NOT NULL, row_id TEXT NOT NULL, actor TEXT NOT NULL, answered_at TEXT NOT NULL, PRIMARY KEY (case_id, target_type, target_id))"
-    )
-    connection.execute(
-        f"INSERT OR REPLACE INTO {ANSWER_TABLE} VALUES (?, ?, ?, ?, ?, ?, ?)", (case_id, *target, answer, row_id, actor, now_iso())
+        f"INSERT OR REPLACE INTO {ANSWER_TABLE} (case_id, target_type, target_id, answer, row_id, actor, answered_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (case_id, *target, answer, row_id, actor, now_iso())
     )

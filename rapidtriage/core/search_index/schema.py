@@ -117,6 +117,11 @@ CREATE TABLE IF NOT EXISTS search_ident (
 );
 """
 
+HISTORY_TABLE_SQL = (
+    "CREATE TABLE IF NOT EXISTS search_history (id INTEGER PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL, "
+    "q TEXT NOT NULL, params_json TEXT NOT NULL, result TEXT NOT NULL)"
+)
+
 SCHEMA_INDEXES = """
 CREATE INDEX IF NOT EXISTS search_doc_ts ON search_doc(ts);
 CREATE INDEX IF NOT EXISTS search_doc_ts_wall ON search_doc(ts_wall) WHERE ts_wall > '';

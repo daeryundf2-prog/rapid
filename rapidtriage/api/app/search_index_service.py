@@ -38,7 +38,7 @@ from ...core.search_index.build import (
     stale_reasons,
 )
 from ...core.search_index.query import QueryError
-from ...core.search_index.schema import INDEX_FILE_NAME
+from ...core.search_index.schema import HISTORY_TABLE_SQL, INDEX_FILE_NAME
 from .analyses import (
     ACTIVE_STATUSES,
     ANALYSIS_RUNNER,
@@ -498,10 +498,7 @@ class SearchHistory:
             return
         try:
             with connection:
-                connection.execute(
-                    "CREATE TABLE IF NOT EXISTS search_history (id INTEGER PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL, "
-                    "q TEXT NOT NULL, params_json TEXT NOT NULL, result TEXT NOT NULL)"
-                )
+                connection.execute(HISTORY_TABLE_SQL)
                 connection.executemany(
                     "INSERT INTO search_history (at, actor, q, params_json, result) VALUES (?, ?, ?, ?, ?)", entries
                 )

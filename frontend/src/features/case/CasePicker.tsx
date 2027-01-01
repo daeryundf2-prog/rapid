@@ -92,10 +92,19 @@ export function CasePicker({ currentRunId, onClose }: { currentRunId: string | n
               <div className="case-tree-head">
                 <p className="case-tree-case">
                   <strong>{item.case_number}</strong> {item.name !== item.case_number ? item.name : ""}
+                  {item.received ? <span className="badge info">가져온 사건</span> : null}
                   <span className="case-reason">
                     증거 {item.evidence_count} · 처리 작업 {item.run_count}
                   </span>
                 </p>
+                <button
+                  type="button"
+                  className="button ghost"
+                  aria-label={`케이스 ${item.case_number} 내보내기`}
+                  onClick={() => openDialog("case-export", { caseId: item.case_id })}
+                >
+                  내보내기
+                </button>
                 <ReasonButton
                   className="button ghost"
                   aria-label={`케이스 ${item.case_number} 지우기`}

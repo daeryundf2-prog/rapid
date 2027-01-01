@@ -36,6 +36,10 @@ from .row_templates import row_templates
 from .schema import artifact_data_select_sql, artifact_row_data_json, has_table
 
 ROW_LINK_TABLE = "proven_row_link"
+ROW_LINK_TABLE_SQL = (
+    f"CREATE TABLE IF NOT EXISTS {ROW_LINK_TABLE} (target_type TEXT NOT NULL, target_id TEXT NOT NULL, "
+    "current_id TEXT NOT NULL, linked_at TEXT NOT NULL, PRIMARY KEY (target_type, target_id), UNIQUE (target_type, current_id))"
+)
 # WHY: provenance: versions before 2026-12-27 linked rows in this table without proof that the evidence is the same.
 UNPROVEN_LINK_TABLE = "evidence_row_link"
 _TARGET_TABLES = ("review_mark", "review_mark_history", "report_item", "case_memory_source")
@@ -212,10 +216,7 @@ def link_marked_rows(
             new_id = found.get(row_id)
             if new_id is None:
                 continue
-            connection.execute(
-                f"CREATE TABLE IF NOT EXISTS {ROW_LINK_TABLE} (target_type TEXT NOT NULL, target_id TEXT NOT NULL, "
-                "current_id TEXT NOT NULL, linked_at TEXT NOT NULL, PRIMARY KEY (target_type, target_id), UNIQUE (target_type, current_id))"
-            )
+            connection.execute(ROW_LINK_TABLE_SQL)
             connection.execute(
                 f"INSERT OR REPLACE INTO {ROW_LINK_TABLE} (target_type, target_id, current_id, linked_at) VALUES (?, ?, ?, ?)",
                 (table, target_id, str(new_id), linked_at),

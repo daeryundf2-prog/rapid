@@ -232,6 +232,13 @@ if sys.platform == "win32":
         return name.value.upper() if found else ""
 
 
+def drive_file_system(path: Path) -> str:
+    """The type of the file system that ``path`` lies on (``NTFS``, ``FAT32``); empty where it is not known."""
+    if os.name == "nt":
+        return _windows_file_system(Path(os.path.realpath(path)).anchor)
+    return _posix_file_system(os.stat(path).st_dev)
+
+
 @lru_cache(maxsize=64)
 def _posix_file_system(device: int) -> str:
     """The type of the mounted file system with this device number; empty where the system does not say (macOS)."""

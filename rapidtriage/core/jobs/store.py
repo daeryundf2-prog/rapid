@@ -23,6 +23,7 @@ from ..audit import write_text_atomic
 from ..failures import explain_failure
 from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
 from ..local_paths import one_spelling
+from ..moved_run import opened_place
 from ..private_files import restrict_to_owner
 from ..run.plan import (
     MESSAGE_REPORT_STARTED,
@@ -36,10 +37,14 @@ from ..run.plan import (
 from ..run.progress import load_run_progress_view
 from ..run_summary_file import (
     OUTPUTS_LEFT_OUT,
+    PATHS_THERE_KEY,
+    RECEIVED_KEY,
     confine_imported_output_dir,
+    confine_received_run,
     imported_run_id,
     leave_out_outside_outputs,
     read_run_summary_bytes,
+    received_case_sha256,
 )
 from .execution import (
     RunControlConflict,
@@ -414,13 +419,19 @@ class RunJobStore:
         declared_output_dir = summary.get("output_dir")
         if not isinstance(summary.get("recorded_output_dir"), str):
             summary.pop("recorded_output_dir", None)
+        for own in (RECEIVED_KEY, PATHS_THERE_KEY):
+            summary.pop(own, None)
         # WHY: the summary's output_dir and outputs are bytes of an imported artifact, not authority; served
         # files are confined to the folder the summary file was read from (already checked against the roots).
         output_dir_replaced = confine_imported_output_dir(summary, summary_path.parent)
         leave_out_outside_outputs(summary, follow_links=True)
+        if received := received_case_sha256(summary_path.parent):
+            confine_received_run(summary)
 
         run_id = imported_run_id(str(summary_path.resolve()))
         request = _imported_run_request(summary)
+        if received:
+            request = replace(request, root=str(opened_place(summary, request.root)))
         imported_at = now_iso()
         job = RunJob(
             run_id=run_id,
@@ -433,6 +444,7 @@ class RunJobStore:
             completed_at=imported_at,
             summary=summary,
             owner=owner,
+            received_sha256=received or None,
         )
         details: dict[str, object] = {
             "actor": owner,
