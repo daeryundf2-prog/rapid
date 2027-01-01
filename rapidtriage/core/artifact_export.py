@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
 from openpyxl.cell.cell import ERROR_CODES, ILLEGAL_CHARACTERS_RE
+from openpyxl.styles import Font
 
 from .. import __version__
 from .evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay
@@ -51,11 +52,13 @@ __all__ = [
     "artifact_type_label",
     "build_artifact_export_workbook",
     "build_cover_fields",
+    "evidence_side_text",
     "infer_header_pairs",
     "rows_with_detail_columns",
     "rows_with_evidence_paths",
     "unique_sheet_title",
     "with_evidence_paths",
+    "with_shortened_marks",
     "write_artifact_export_manifest",
     "xlsx_cell_value",
 ]
@@ -193,6 +196,12 @@ def _inert_cell(sheet: WriteOnlyWorksheet | Worksheet, text: str) -> WriteOnlyCe
     return cell
 
 
+def _warning_cell(sheet: WriteOnlyWorksheet | Worksheet, text: str) -> WriteOnlyCell:
+    cell = WriteOnlyCell(sheet, text)
+    cell.font = Font(bold=True, color="C00000")
+    return cell
+
+
 class ArtifactTypeSource:
     """One artifact type's sheet(s) worth of data for :func:`build_artifact_export_workbook`.
 
@@ -201,7 +210,7 @@ class ArtifactTypeSource:
     total (used for the title's "N건" count and to size sheet continuations).
     """
 
-    __slots__ = ("header_pairs", "row_count", "rows", "type_id")
+    __slots__ = ("header_pairs", "row_count", "rows", "type_id", "warned")
 
     def __init__(
         self,
@@ -209,7 +218,11 @@ class ArtifactTypeSource:
         rows: Iterable[Mapping[str, object]],
         row_count: int,
         header_pairs: Sequence[tuple[str, str]],
+        *,
+        warned: Mapping[str, str] | None = None,
     ) -> None:
+        """``warned``: the text of a field whose cell stands out."""
+        self.warned = warned or {}
         self.type_id = type_id
         self.rows = rows
         self.row_count = row_count
@@ -226,6 +239,7 @@ def build_cover_fields(
     time_zone_label: str,
     evidence_name: str,
     evidence_integrity_state: str,
+    scope: str = "전체 아티팩트",
 ) -> dict[str, object]:
     """The 표지 sheet's labeled fields (document number, scope, time basis, tool version...)."""
     document_number = hashlib.sha256(
@@ -236,7 +250,7 @@ def build_cover_fields(
         "사건/처리 작업": case_id or run_id,
         "내보낸 시각": generated_at,
         "내보낸 사람": generated_by or "미기재",
-        "범위": f"전체 아티팩트 ({total_rows}건)",
+        "범위": f"{scope} ({total_rows}건)",
         "시간 기준": (
             f"{time_zone_label}. 시각은 각 행에 기록된 표기 그대로이며, "
             "시간대가 확정되지 않은 현지 시각은 환산하지 않았습니다."
@@ -248,9 +262,9 @@ def build_cover_fields(
 
 
 def _cover_rows(
-    sheet: WriteOnlyWorksheet, cover: Mapping[str, object], altered: Counter[str], cut: Counter[str]
+    sheet: WriteOnlyWorksheet, title: str, cover: Mapping[str, object], altered: Counter[str], cut: Counter[str]
 ) -> Iterator[list[object]]:
-    yield ["전체 아티팩트 내보내기 표지"]
+    yield [title]
     for key, value in cover.items():
         yield [key, xlsx_cell_value(sheet, value, altered, cut)]
 
@@ -281,6 +295,15 @@ def _shortened_fields(row: Mapping[str, object]) -> set[str] | None:
     return {*names, *(f"{name}_preview" for name in names)} if flags else None
 
 
+def with_shortened_marks(row: Mapping[str, object]) -> Mapping[str, object] | None:
+    """``row`` with a mark after each text the collector stored in part; ``None`` when it stored all of them."""
+    names = _shortened_fields(row)
+    if names is None:
+        return None
+    texts = {name: text for name in names if isinstance(text := row.get(name), str) and text and not text.endswith(_SHORTENED_MARK)}
+    return {**row, **{name: f"{text}{_SHORTENED_MARK}" for name, text in texts.items()}}
+
+
 def _shortened_note(cut: Counter[str], shortened: Counter[str]) -> str:
     """The cover's word on long texts: those this workbook cut, and those the results already hold only in part."""
     note = _changed_cells_note(cut, f"엑셀 셀 한도({EXCEL_CELL_TEXT_MAX:,}자)를 넘어 앞부분만 넣은 값입니다.")
@@ -299,6 +322,7 @@ def build_artifact_export_workbook(
     cover: Mapping[str, object],
     type_sources: Sequence[ArtifactTypeSource],
     progress: Callable[[int], None] | None = None,
+    title: str = "전체 아티팩트 내보내기 표지",
 ) -> dict[str, object]:
     """Stream ``output_path`` as one .xlsx: the 표지 cover sheet, then one worksheet per
     artifact type (further split into "<label> (2)", "<label> (3)"... past
@@ -322,7 +346,7 @@ def build_artifact_export_workbook(
     cut: Counter[str] = Counter()
     shortened: Counter[str] = Counter()
     cover_sheet = workbook.create_sheet(unique_sheet_title(COVER_SHEET_NAME, used_titles))
-    for row in _cover_rows(cover_sheet, cover, altered, cut):
+    for row in _cover_rows(cover_sheet, title, cover, altered, cut):
         cover_sheet.append(row)
 
     sheet_stats: list[dict[str, object]] = []
@@ -342,13 +366,16 @@ def build_artifact_export_workbook(
             sheet.append([xlsx_cell_value(sheet, header, altered, cut) for header in headers])
             written = 0
             for row in row_iter:
-                partial_fields = _shortened_fields(row)
-                if partial_fields is not None:
+                marked = with_shortened_marks(row)
+                if marked is not None:
                     shortened[sheet.title] += 1
-                    row = {**row, **{name: f"{text}{_SHORTENED_MARK}" for name in partial_fields if isinstance(text := row.get(name), str) and text}}
+                    row = marked
                 cells = [None if (value := row.get(field)) is None else xlsx_cell_value(sheet, value, altered, cut) for field in fields]
                 if row.get(INVALID_UNICODE_FIELD) and INVALID_UNICODE_FIELD not in fields:
                     cells.append(INVALID_UNICODE_FIELD)
+                for field, text in source.warned.items():
+                    if row.get(field) == text:
+                        cells[fields.index(field)] = _warning_cell(sheet, text)
                 sheet.append(cells)
                 written += 1
                 total_rows += 1
@@ -450,6 +477,8 @@ def infer_header_pairs(
     labels = {**FIELD_LABELS, **(_file_time_labels(detail_rows or {}) if recorded_times else {})}
     keys = [key for key in sample_row.keys() if not key.startswith("_")]
     split = [key for key, _ in Counter(detail_rows or {}).most_common(MAX_DETAIL_COLUMNS)]
+    # WHY: evidence: a text that the collector stored in part is marked only when its flag is in the row beside it.
+    split += [flag for key in split if (flag := f"{key.removesuffix('_preview')}{_CUT_FLAG}") in (detail_rows or {}) and flag not in split]
     if len(split) < len(detail_rows or {}) and DETAILS_KEY not in keys:
         keys.append(DETAILS_KEY)
     # WHY: format: a detail can have the name of a field of the row itself ("path", "artifact_type"); its header then says which it is.
@@ -509,6 +538,12 @@ def rows_with_evidence_paths(rows: Iterable[Mapping[str, object]], display: Evid
                 shown[key] = places.nested_text(key, value)
         shown[EVIDENCE_PATH_KEY] = display.show(str(row["path"])) if row.get("path") else ""
         yield shown
+
+
+def evidence_side_text(display: EvidenceDisplay) -> Callable[[str], str]:
+    """A function that lets a text which is a path on this computer start at the evidence."""
+    places = _Places(display)
+    return lambda text: places.shown("path", text)
 
 
 # WHY: provenance: the names under which the readers store the place of a file; "evidence_refs" holds "source_path:<path>".

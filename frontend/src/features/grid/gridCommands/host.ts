@@ -1,8 +1,6 @@
-import type { RunExtractResult } from "../../../api/extract";
 import type { CollectionRef, GridRow } from "../../../contracts/collection";
 import type { ViewerMode } from "../../../contracts/viewer";
 import type { RowFocusRequest, RowFocusResult } from "../../review/rowSource";
-import { EXTRACT_LIMIT } from "../reviewActions";
 import type { ColumnSpec } from "../types";
 
 /** Everything the grid commands need from the live grid; read through a ref so commands stay stable. */
@@ -20,8 +18,7 @@ export interface GridCommandHost {
   patchRows: (keys: string[], patch: (row: GridRow) => GridRow) => () => void;
   toast: (message: string, tone?: "error" | "info") => void;
   refetch: () => void;
-  /** Show the extract manifest summary + download button. */
-  showExtract: (result: RunExtractResult) => void;
+  openExport: (rows: GridRow[]) => void;
   openTagPrompt: (row?: string) => void;
   /** Visible column specs in display order (CSV export of the selection, AXIOM E3). */
   getExportColumns?: () => ColumnSpec[];
@@ -52,12 +49,4 @@ export function rowMenuTargets(host: GridCommandHost): GridRow[] {
   if (!row) return [];
   const ticked = shownSelectedRows(host);
   return ticked.some((r) => r.rowKey === row.rowKey) ? ticked : [row];
-}
-
-export function extractDisabledReason(host: GridCommandHost, rows: readonly GridRow[]): string | undefined {
-  if (host.exportIssue) return host.exportIssue;
-  const paths = new Set(rows.map((r) => r.sourcePath).filter(Boolean));
-  if (paths.size === 0) return NO_PATH;
-  if (paths.size > EXTRACT_LIMIT) return `한 번에 ${EXTRACT_LIMIT}건까지 추출할 수 있습니다.`;
-  return undefined;
 }

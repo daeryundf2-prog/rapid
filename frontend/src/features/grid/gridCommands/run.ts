@@ -34,20 +34,6 @@ export async function runGridVerdict(
   }
 }
 
-/** Copy the given rows out of the evidence tree and hand the manifest to the shell. */
-export async function runExtractRows(host: GridCommandHost, rows: GridRow[]): Promise<boolean> {
-  if (rows.length === 0 || !host.runId) return false;
-  try {
-    const result = await applyReviewAction(host.runId, rows, "extract");
-    if (result.extract) host.showExtract(result.extract);
-    return true;
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    host.toast(`${MARK_LABELS.extract} 처리에 실패했습니다. ${reason}`, "error");
-    return false;
-  }
-}
-
 /** Apply a batch mark with optimistic update + rollback and a Korean error toast. */
 export async function runBatch(host: GridCommandHost, action: BatchAction, tag?: string): Promise<boolean> {
   return runMark(host, shownSelectedRows(host), action, tag);
@@ -60,18 +46,13 @@ async function runMark(
   tag?: string,
 ): Promise<boolean> {
   if (rows.length === 0 || !host.runId) return false;
-  const rollback =
-    action === "extract"
-      ? () => {}
-      : host.patchRows(
-          rows.map((r) => r.rowKey),
-          optimisticPatch(action, tag),
-        );
+  const rollback = host.patchRows(
+    rows.map((r) => r.rowKey),
+    optimisticPatch(action, tag),
+  );
   try {
     const result = await applyReviewAction(host.runId, rows, action, { tag });
-    if (result.extract) host.showExtract(result.extract);
-    else
-      host.toast(`${MARK_LABELS[action]}: ${result.applied}건 처리했습니다.${storeNotice(result)}`, "info");
+    host.toast(`${MARK_LABELS[action]}: ${result.applied}건 처리했습니다.${storeNotice(result)}`, "info");
     return true;
   } catch (error) {
     rollback();

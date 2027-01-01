@@ -30,6 +30,7 @@ from ...core.case_report import case_report_export_paths
 from ...core.e01_native.partitions import READABLE_FILESYSTEMS, RECOGNIZED_KEY
 from ...core.jobs import RunJob, RunJobStore, read_output_json
 from ...core.run.profiles import RUN_PROFILES
+from ...core.selection_export import SELECTION_COMMAND
 from ...core.textnorm import normalize_search_text
 from .helpers import (
     default_artifact_export_path,
@@ -318,6 +319,16 @@ def _file_entry(path: Path, *, kind: str, label: str, download_url: str, status:
     }
 
 
+def _selection_entry(folder: Path, manifest: Mapping[str, Any], download_url: str) -> dict[str, Any]:
+    listed = folder / str(manifest.get("list_file") or "")
+    alone = manifest.get("list_only") is True
+    entry = _file_entry(
+        listed, kind=SELECTION_COMMAND, label=f"선택 항목 ({listed.suffix[1:].upper()}{'' if alone else ', 원본 파일 포함'})", download_url=download_url
+    )
+    name = f"{folder.name}{listed.suffix if alone else '.zip'}"
+    return {**entry, "name": name, "size": entry["size"] if alone else None, "item_count": _int_or_none(manifest.get("row_count"))}
+
+
 def build_export_history(store: RunJobStore, run_id: str, job: RunJob) -> list[dict[str, Any]]:
     if job.summary is None:
         return []
@@ -372,14 +383,19 @@ def build_export_history(store: RunJobStore, run_id: str, job: RunJob) -> list[d
             if not folder.is_dir() or not EXTRACT_NAME_PATTERN.fullmatch(folder.name):
                 continue
             archive = extract_root / f"{folder.name}.zip"
-            extracted = None
+            extracted, selection = None, None
             try:
                 manifest_payload = json.loads((folder / "rapidtriage-extract-manifest.json").read_text(encoding="utf-8"))
                 summary = manifest_payload.get("summary") if isinstance(manifest_payload, dict) else None
                 if isinstance(summary, dict):
                     extracted = _int_or_none(summary.get("extracted_count"))
+                elif isinstance(manifest_payload, dict) and manifest_payload.get("command") == SELECTION_COMMAND:
+                    selection = manifest_payload
             except (OSError, json.JSONDecodeError):
                 pass
+            if selection is not None:
+                entries.append(_selection_entry(folder, selection, f"{base}/extract/{folder.name}/file"))
+                continue
             entries.append(
                 {
                     "name": f"{folder.name}.zip",

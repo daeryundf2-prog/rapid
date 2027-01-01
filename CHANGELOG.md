@@ -4,6 +4,9 @@
 
 ### Added
 
+- Rows ticked in a list are exported from one dialog as XLSX, CSV, HTML or JSON, on request with the original files in one ZIP. Each row
+  says where its file was, its size, times and what they are the times of, whether it was deleted, and its hashes: those recorded by the run
+  apart from those computed at the export, with a warning when they differ. The dialog replaces 추출.
 - A document opened in the viewer is drawn above its text: a Word, Hancom, RTF or OpenDocument file as a page with its headings, bold words,
   alignment and tables, a presentation slide by slide in the order of the show, and a workbook or CSV file sheet by sheet. Hidden sheets and
   slides can be opened and are marked. The pane says where it ends, what the document hides and what it does not draw. A document opened

@@ -1,12 +1,16 @@
 """Ordinary synthetic requests conform to a server-administered permissions matrix."""
+import io
 import json
 import os
+import threading
+import zipfile
 from concurrent.futures import wait
 
 import pytest
 from fastapi.testclient import TestClient
 
 from rapidtriage.api.app import case_access, create_app
+from rapidtriage.api.app.analyses import runner
 from rapidtriage.api.app.case_workspace import build_processing_snapshot, path_keys
 from rapidtriage.api.app.routes_cases.case_runs import case_link_of
 from rapidtriage.core.artifact_export import ARTIFACT_EXPORT_MANIFEST_NAME
@@ -321,6 +325,33 @@ def test_a_run_summary_never_opens_the_evidence_of_another_case(fixture):
         finally:
             job.summary = summary
     assert reader.get(f"/api/runs/{runs[OWN]}/source-text", params=own).status_code == 200
+
+
+def test_an_export_of_rows_never_opens_the_evidence_of_another_case(fixture, monkeypatch):
+    runs, raw, _, _, app, _ = fixture
+    job = app.state.case_workspace._store.get(runs[OWN])
+    output = raw[OWN].parent.with_name(f"{OWN}-output")
+    files = output / "rapidtriage-files.json"
+    files.write_text(json.dumps({"candidates": [{"path": str(raw[case]), "name": "fixture.txt", "size": 1} for case in (OWN, OTHER)]}), encoding="utf-8")
+    foreign = str(raw[OTHER].parent)
+    monkeypatch.setattr(job, "summary", {**job.summary, "scan_scope_root": foreign, "outputs": {**job.summary["outputs"], "files": str(files)}})
+    ended = threading.Event()
+    monkeypatch.setattr(runner, "TERMINAL_HOOKS", [lambda _context: ended.set()])
+    url, body = f"/api/runs/{runs[OWN]}/selection-export", {"format": "json", "include_files": True}
+    rows = [{"collection": "files", "locator": f"/candidates/{index}"} for index in range(2)]
+    exporter = client_for(app, "exporter")
+    assert client_for(app, "reader").post(url, json={**body, "rows": rows}).status_code == 403
+    assert exporter.post(url.replace(runs[OWN], runs[OTHER]), json={**body, "rows": rows}).status_code == 403
+    assert exporter.post(url, json={**body, "rows": [{"collection": "analysis", "kind": "a", "locator": "/rows/0"}]}).status_code == 403
+    started = exporter.post(url, json={**body, "rows": rows})
+    assert started.status_code == 202, started.text
+    assert ended.wait(30)
+    made = exporter.get(f"{url}/{started.json()['export_id']}").json()["summary"]
+    assert (made["row_count"], made["file_count"]) == (2, 1)
+    with zipfile.ZipFile(io.BytesIO(exporter.get(made["download_url"]).content)) as archive:
+        contents = b"".join(archive.read(name) for name in archive.namelist())
+    assert f"synthetic contents: {OWN}".encode() in contents
+    assert f"synthetic contents: {OTHER}".encode() not in contents
 
 
 def test_an_artifact_output_never_serves_the_rows_of_another_case(fixture):
