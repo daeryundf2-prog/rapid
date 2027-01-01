@@ -6,10 +6,12 @@ import json
 import random
 import sqlite3
 import unittest
+from collections.abc import Callable
 from unittest import mock
 
 from rapidtriage.core.case_db import row_links
 from rapidtriage.core.case_db.helpers import artifact_title
+from rapidtriage.core.evidence_text import json_text, plain_text
 
 Rows = list[dict[str, object]]
 
@@ -28,6 +30,23 @@ def follow(old: Rows, new: Rows, *, kind: str = "shimcache-entry") -> dict[int, 
     found = row_links.follow_rows(connection, "artifact", range(len(old)), 1, 2)
     connection.close()
     return {place: row_id - 1000 for place, row_id in found.items()}
+
+
+def followed_by_path(rows: list[tuple[int, str, str, int]], targets: set[int], write: Callable[[object], str]) -> list[tuple[int, int]]:
+    """What is followed between two imports that hold the same ``(id, path, name, order)``, in the order of the answer."""
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    connection.execute("CREATE TABLE artifact (id INTEGER PRIMARY KEY, evidence_source_id, artifact_type, parser_name, title, data_json)")
+    connection.execute("CREATE TABLE file_record (evidence_source_id, normalized_path, modified_at)")
+    for source in (1, 2):
+        for row_id, path, name, order in rows:
+            # WHY: provenance: the second import names another parser version in the rows whose order is 1, so they are found by a later comparison.
+            more = {"parser_version": "v2"} if order == 1 and source == 2 else {}
+            data = {"path": path, "details": {"entry_name": name, "cache_order": order, **more}, "source_locator": {"output_name": "artifacts_x"}}
+            connection.execute("INSERT INTO artifact VALUES (?, ?, 'shimcache-entry', 'p', ?, ?)", (row_id + 1000 * source, source, plain_text(name), write(data)))
+    found = row_links.follow_rows(connection, "artifact", {1000 + row_id for row_id in targets}, 1, 2)
+    connection.close()
+    return [(old - 1000, new - 2000) for old, new in found.items()]
 
 
 def entry(name: str, order: int, **more: object) -> dict[str, object]:
@@ -94,6 +113,28 @@ class RereadRowTests(unittest.TestCase):
             self.assertEqual(follow([undecoded], [decoded]), {})
             self.assertEqual(follow([{**undecoded, "cell_offset": 64}], [{**decoded, "cell_offset": 64}]), {0: 0})
             self.assertEqual(follow([{**shared, "data_text": "a"}], [{**shared, "decoded_text": "b"}]), {})
+
+    def test_a_path_that_is_not_valid_unicode_is_followed_as_the_case_database_writes_it(self) -> None:
+        rows = [(1, "C:/x/doc\ud800가.txt", "doc\ud800가.txt", 0), (2, 'C:/x/a "q"\\b.txt', "가격.hwp", 0), (3, "C:/x/other.txt", "other.txt", 0)]
+        for write in (json.dumps, json_text):
+            self.assertEqual(followed_by_path(rows, {1, 2}, write), [(1, 1), (2, 2)])
+
+    def test_indicators_and_rows_of_one_type_do_not_hide_each_other(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("CREATE TABLE artifact (id INTEGER PRIMARY KEY, evidence_source_id, artifact_type, parser_name, title, data_json)")
+        raw = json.dumps({"details": {"raw": {"type": "url", "value": "http://x"}}})
+        for row_id, source, parser, title, data in (
+            (1, 1, "rapidtriage-indicators", "old title", raw), (2, 1, "p", "a.exe", json.dumps({"path": "C:/a", "details": {"entry_name": "a.exe"}})),
+            (11, 2, "rapidtriage-indicators", "new title", raw), (12, 2, "p", "a.exe", json.dumps({"path": "C:/a", "details": {"entry_name": "a.exe"}})),
+        ):
+            connection.execute("INSERT INTO artifact VALUES (?, ?, 'url', ?, ?, ?)", (row_id, source, parser, title, data))
+        self.assertEqual(row_links.follow_rows(connection, "artifact", {1, 2}, 1, 2), {1: 11, 2: 12})
+        connection.close()
+
+    def test_followed_rows_come_in_the_order_of_the_rows(self) -> None:
+        rows = [(1, "C:/a", "a.exe", 1), (2, "C:/b", "b.exe", 0), (3, "C:/c", "c.exe", 0)]
+        self.assertEqual(followed_by_path(rows, {3, 1, 2}, json.dumps), [(1, 1), (2, 2), (3, 3)])
 
     def test_reordered_rows_and_copies(self) -> None:
         names = ["a.exe", "bb.exe", "ccc.exe"]
