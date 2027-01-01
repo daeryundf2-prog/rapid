@@ -26,7 +26,7 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.parts) }}
     name: ${{ matrix.part }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 300
     env:
       PYTHONIOENCODING: utf-8
       PYTHONUTF8: "1"

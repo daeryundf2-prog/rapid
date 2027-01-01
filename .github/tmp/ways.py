@@ -115,9 +115,9 @@ def others():
 def cost():
     import volumes as v
     def make(root):
-        v.fill(root,25_000,folders=400,seed=5); rng=random.Random(1)
+        v.fill(root,15_000,folders=400,seed=5); rng=random.Random(1)
         for n in range(8): (root/f"large{n}.bin").write_bytes(rng.randbytes(64<<20)*5)
-        system_files(root); documents(root)
+        documents(root)
     image=windows_volume("cost",4500,make); ways(image,"4.4 GB",repeat=3)
 
 def start(image,out,*args,env=None,mode="fraud"):

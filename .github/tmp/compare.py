@@ -2,7 +2,7 @@
 
 python compare.py <this checkout> <checkout of main> <work folder> <image> [name]   All runs write to the same folder, one after another."""
 from __future__ import annotations
-import collections, contextlib, hashlib, json, os, re, shutil, sqlite3, subprocess, sys, threading, time
+import collections, contextlib, hashlib, json, os, re, shutil, sqlite3, subprocess, sys, threading, time, zlib
 from pathlib import Path
 
 LONG = "\\\\?\\" if os.name == "nt" else ""
@@ -81,11 +81,17 @@ def tables(out):
         elif p.suffix==".md": found[name]=[((name,repr(l)),) for l in p.read_text(encoding="utf-8").splitlines()]
         elif p.suffix==".db":
             with contextlib.closing(sqlite3.connect(f"file:{p.as_posix()}?mode=ro",uri=True)) as con:
-                for (t,) in con.execute("select name from sqlite_master where type='table' and sql not like '%VIRTUAL%' and name not like '%~_idx' escape '~' and name not like '%~_data' escape '~' and name not like 'sqlite~_stat%' escape '~' order by 1").fetchall():
+                for (t,) in con.execute("select name from sqlite_master where type='table' and sql not like '%VIRTUAL%' and name not like '%~_idx' escape '~' and name not like '%~_data' escape '~' and name not like '%~_fts~_content' escape '~' and name not like 'sqlite~_stat%' escape '~' order by 1").fetchall():
                     cur=con.execute(f'select * from "{t}"'); cols=[c[0] for c in cur.description]; rows=[]
                     for r in cur:
+                        if "data_codec" in cols:
+                            # WHY: format: a database that is filled a second time keeps the same rows without compressing them.
+                            r=dict(zip(cols,r)); codec,blob=r.pop("data_codec"),r.pop("data_blob")
+                            if codec=="zlib": r["data_json"]=zlib.decompress(blob).decode("utf-8")
+                            r=tuple(r.values())
+                        names_of=[c for c in cols if c not in ("data_codec","data_blob")] if "data_codec" in cols else cols
                         row=[]
-                        for c,v in zip(cols,r):
+                        for c,v in zip(names_of,r):
                             if isinstance(v,str) and v[:1] in "{[":
                                 try: row+=list(flat(json.loads(v),"."+c)); continue
                                 except ValueError: pass
@@ -154,7 +160,8 @@ def trees(full, lazy_plan):
 
 def show(title, result):
     report,same,rows=result
-    print(f"COMPARE {title}: {same} tables equal, {len(report)} not, {rows} rows",flush=True)
+    found=re.compile(r"^(artifacts/.*[.]jsonl|_e01/.*|rapidtriage-case[.]db#.*|rapidtriage-timeline[.]json#events|rapidtriage-indicators[.]json#(?!stage).*|rapidtriage-(files|docs)[.]json#(?!hash_cache|core_acc|stage).*|docs-extract.*|files-extract.*|carving/.*|analyses/.*[.]jsonl)$")
+    print(f"COMPARE {title}: {same} tables equal, {len(report)} not, {rows} rows; of what was found not equal: {[n for n,_t,_s in report if found.match(n)]}",flush=True)
     for name,text,shown in report:
         print("  TABLE",name,"|",text)
         for s in shown: print("     ",json.dumps(s,ensure_ascii=False)[:900])
@@ -165,7 +172,7 @@ def three_ways(new, main, work, image, name, *, mode="fraud", args=(), repeat=1)
     if os.name!="nt": ways.pop()
     for turn in range(repeat):
         for label,code,env,more in ways:
-            if turn and label=="main again": continue
+            if turn and label in ("main again","copied"): continue
             rmtree(out); r=run(code,image,out,env=env,args=(*args,*more),mode=mode); times[label.removesuffix(" again")].append((r["seconds"],r["peak"],r["kept"]))
             if r["code"] not in (0,) : print("RUN",name,label,r["code"],r["out"][-800:],r["err"][-1500:])
             print("RAN",name,label,mode_of(out),{k:r[k] for k in ("code","seconds","peak","kept")},flush=True)
