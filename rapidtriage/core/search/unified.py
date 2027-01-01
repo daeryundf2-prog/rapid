@@ -6,6 +6,7 @@ import datetime as dt
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ..docs.redaction import redact_json_value
 from ..run_summary_file import unopened_row_outputs
 from ..search_backend import build_search_backend_contract
 from ..search_budget import SearchBudget, resolve_scan_budget_seconds
@@ -152,6 +153,12 @@ def run_unified_search(
     limit_cut = bool(limit) and len(matches) > limit
     if limit:
         matches = matches[:limit]
+    # WHY: evidence: a result row keeps what its source holds (a mail's first lines), which can be a secret. It is found
+    # by that text and shown without it, as the documents are.
+    matches = [
+        {**match, **{key: redact_json_value(Path(), match[key]) for key in ("title", "metadata") if key in match}}
+        for match in matches
+    ]
     matches = enrich_unified_search_matches(matches, search_options=search_options)
     query_hit_manifest = build_advanced_search_query_hit_manifest(
         matches=matches,

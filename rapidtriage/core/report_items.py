@@ -14,6 +14,7 @@ from pathlib import Path
 
 from ..artifacts.windows.filesystem.recycle_bin import parse_recycle_bin_i_file
 from .case import TIMESTAMP_KEYS, source_row_time, source_row_zone
+from .docs.redaction import redact_document_text
 from .evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay, EvidencePath
 from .evidence_zone import field_time_zone
 from .files.recorded_times import is_copy_time
@@ -546,7 +547,7 @@ def _scalar_cell(value: object, kind: str, display: EvidenceDisplay, subject: st
 
 def _excerpt(fields: Mapping[str, object]) -> str:
     text = next((str(fields[key]) for key in _EXCERPT_KEYS if isinstance(fields.get(key), str) and str(fields[key]).strip()), "")
-    return markdown_lines(_shortened(text, EXCERPT_LIMIT))
+    return markdown_lines(_shortened(redact_document_text(Path(), text), EXCERPT_LIMIT))
 
 
 def _shortened(text: str, limit: int) -> str:

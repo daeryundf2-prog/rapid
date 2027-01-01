@@ -5,7 +5,6 @@ from __future__ import annotations
 import codecs
 import contextlib
 import datetime as dt
-import functools
 import hashlib
 import re
 import sqlite3
@@ -16,6 +15,7 @@ from pathlib import Path
 from typing import BinaryIO, NamedTuple
 
 from ..doc_text import detect_and_decode_text
+from ..docs.redaction import MASKED_CELL_SNIPPET, MASKED_HIT_SNIPPET, MaskedText
 from ..sqlite_snapshot import open_sqlite_snapshot
 from ..textnorm import FoldedText, first_hits, normalize_nfc
 from ..zip_members import SourceReadError
@@ -25,6 +25,8 @@ from .constants import (
     MAX_SOURCE_READ_TEXT_CHARS,
     MAX_SOURCE_SEARCH_BYTES,
 )
+from .locate import parse_archived_source_request
+from .previews import build_archived_source_preview
 from .read import run_source_read
 from .sqlite_tables import (
     decode_sqlite_text,
@@ -44,6 +46,9 @@ from .values import (
 _CHARACTER_LOOKBACK_BYTES = 4096
 _ESCAPED_BYTE = re.compile("[\udc80-\udcff]")
 _MAX_CHARACTER_BYTES = 12  # WHY: evidence from macOS holds a Hangul syllable as up to three characters of three bytes; UTF-32 needs 3 x 4.
+# WHY: evidence: a secret the window cuts (a key block without its first line, half a recovery password) is only recognised
+# with the bytes around it, so this much is read on both sides, as the console does.
+_REDACTION_MARGIN_BYTES = 64 * 1024
 
 
 def run_source_search(
@@ -105,12 +110,25 @@ def run_source_search(
     else:
         searchable = preview.get("preview_type") == "text"
         text = str(preview.get("text") or "") if searchable else ""
+        masked = None
+        archive_request = parse_archived_source_request(raw_path) if preview.get("redacted") else None
+        if archive_request:
+            # WHY: evidence: hits and their offsets are those of the member's own text; only the snippets are masked.
+            own, entry = build_archived_source_preview(
+                source_path,
+                entry_name=archive_request["entry_name"],
+                max_chars=int(source_payload["size"]),
+                hex_bytes=DEFAULT_MAX_HEX_BYTES,
+            )
+            text = str(own["text"])
+            masked = MaskedText(Path(str(entry["archive_entry_name"])), text)
         matches = search_preview_text(
             text,
             normalized,
             relative_path=str(source_payload.get("relative_path") or raw_path),
             limit=limit,
             context=context,
+            masked=masked,
         ) if searchable else []
         sqlite_summary = {}
         search_mode = "bounded-source-read-preview"
@@ -253,8 +271,16 @@ def _read_mixed_line(raw: bytes) -> _MixedLine:
     return _MixedLine(raw, text, codec, other, other_codec)
 
 
+class _Surroundings(NamedTuple):
+    """The file a window is read from, and its text on both sides of the window."""
+
+    path: Path
+    before: str
+    after: str
+
+
 def _search_mixed_text(
-    blob: bytes, following: bytes, keywords: Sequence[str], *, relative_path: str, limit: int, context: int
+    blob: bytes, following: bytes, keywords: Sequence[str], *, around: _Surroundings, relative_path: str, limit: int, context: int
 ) -> tuple[list[dict[str, object]], int, str]:
     """``(matches that start in blob, bytes of blob read, encodings)`` of a window no single encoding reads.
 
@@ -268,7 +294,13 @@ def _search_mixed_text(
     starts = list(accumulate((len(line.text) + 1 for line in lines), initial=0))
     other_starts = list(accumulate((len(line.other) + 1 for line in lines), initial=0))
     stop = starts[last] + len(inside)
-    search = functools.partial(search_preview_text, keywords=keywords, relative_path=relative_path, limit=limit, context=context)
+
+    def search(text: str, *, stop: int) -> list[dict[str, object]]:
+        masked = MaskedText(around.path, around.before + text + around.after)
+        return search_preview_text(
+            text, keywords, relative_path=relative_path, limit=limit, context=context, stop=stop, masked=masked, shift=len(around.before)
+        )
+
     matches = search("\n".join(line.text for line in lines), stop=stop)
     found = {(match["keyword"], match["offset"]) for match in matches}
     current = -1
@@ -298,6 +330,7 @@ def search_plain_text_source_stream(
     byte_offset: int,
     max_search_bytes: int,
 ) -> tuple[list[dict[str, object]], dict[str, object]]:
+    """Matches in one byte window of a text file; secrets are masked in their snippets as in the file's text."""
     normalized_offset = max(0, int_or_default(byte_offset, 0))
     normalized_bytes = normalize_limit(
         max_search_bytes,
@@ -311,6 +344,11 @@ def search_plain_text_source_stream(
             normalized_offset, blob, following, codec, damaged = _read_text_window(
                 handle, head, min(normalized_offset, total_size), normalized_bytes, _MAX_CHARACTER_BYTES * max(map(len, keywords), default=0)
             )
+            left = max(0, normalized_offset - _REDACTION_MARGIN_BYTES)
+            handle.seek(left)
+            before = handle.read(normalized_offset - left).decode(codec, "replace")
+            handle.seek(normalized_offset + len(blob) + len(following))
+            after = handle.read(_REDACTION_MARGIN_BYTES)
     except OSError as exc:
         return [], {
             "plain_text_stream_search": True,
@@ -339,13 +377,15 @@ def search_plain_text_source_stream(
         if following and b"\n" in blob:
             cut = blob.rindex(b"\n") + 1
             blob, following = blob[:cut], blob[cut:] + following
+        around = _Surroundings(source_path, before, after.decode(codec, "replace"))
         matches, length, codec = _search_mixed_text(
-            blob, following, keywords, relative_path=relative_path, limit=limit, context=context
+            blob, following, keywords, around=around, relative_path=relative_path, limit=limit, context=context
         )
         blob = blob[:length]
     else:
         decoder = codecs.getincrementaldecoder(codec)(errors="replace")
         inside = decoder.decode(blob, not following)
+        masked = MaskedText(source_path, before + (blob + following + after).decode(codec, "replace"))
         blob = blob[: len(blob) - len(decoder.getstate()[0])]
         matches = search_preview_text(
             inside + decoder.decode(following, final=True),
@@ -354,6 +394,8 @@ def search_plain_text_source_stream(
             limit=limit,
             context=context,
             stop=len(inside),
+            masked=masked,
+            shift=len(before),
         )
     for match in matches:
         local_offset = int_or_default(match.get("offset"), 0)
@@ -392,8 +434,15 @@ def search_preview_text(
     limit: int,
     context: int,
     stop: int | None = None,
+    masked: MaskedText | None = None,
+    shift: int = 0,
+    masked_hit: str = MASKED_HIT_SNIPPET,
 ) -> list[dict[str, object]]:
-    """Matches of ``keywords`` in ``text`` that start before ``stop`` (``None``: anywhere)."""
+    """Matches of ``keywords`` in ``text`` that start before ``stop`` (``None``: anywhere).
+
+    ``masked`` holds ``text`` from its place ``shift`` on, with what the file has around it: the snippets are taken
+    from its masked form, and ``masked_hit`` stands for one that a secret covers or crosses. Everything else of a
+    match is that of ``text``."""
     normalized_limit = normalize_limit(limit, default=100, maximum=10_000)
     normalized_context = normalize_limit(context, default=120, maximum=2_000)
     folded = FoldedText(text)
@@ -403,8 +452,10 @@ def search_preview_text(
             break
         line = text.count("\n", 0, offset) + 1
         line_start = text.rfind("\n", 0, offset) + 1
-        snippet_start = max(0, offset - normalized_context)
-        snippet_end = min(len(text), end + normalized_context)
+        before, after = min(offset, normalized_context), min(len(text) - end, normalized_context)
+        source, place = text, offset
+        if masked is not None and masked.shown is not masked.text:
+            source, place = masked.shown, masked.place(offset + shift, end + shift)
         matches.append(
             {
                 "match_id": _match_id(relative_path, keyword, offset),
@@ -412,7 +463,9 @@ def search_preview_text(
                 "line": line,
                 "offset": offset,
                 "line_offset": offset - line_start,
-                "snippet": text[snippet_start:snippet_end].replace("\n", "\\n"),
+                "snippet": masked_hit
+                if place is None
+                else source[max(0, place - before) : place + end - offset + after].replace("\n", "\\n"),
                 "citation": f"{relative_path} line {line} offset {offset} keyword {keyword}",
                 "source_path": relative_path,
             }
@@ -505,6 +558,9 @@ def search_sqlite_source(
                             relative_path=relative_path,
                             limit=normalized_limit - len(matches),
                             context=normalized_context,
+                            # WHY: evidence: the value is masked by what it holds, not by the name of the database file.
+                            masked=MaskedText(Path(), text),
+                            masked_hit=MASKED_CELL_SNIPPET,
                         ):
                             match.update(
                                 {

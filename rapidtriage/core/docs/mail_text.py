@@ -15,6 +15,7 @@ from ..mail_decoding import MAIL_POLICY, part_content, unknown_charset
 from ..pst.mailbox import MAIL_KINDS
 from ..text_runs import ascii_runs, utf16le_runs
 from ..textnorm import locate_normalized
+from .redaction import redact_document_text
 
 BOUNDED_MAIL_CONTAINER_SCAN_LIMIT = 2 * 1024 * 1024
 UNTITLED_MAIL = "제목 없는 메일"
@@ -100,6 +101,9 @@ def email_message_to_text(message: EmailMessage) -> str:
             if part.get_content_maintype() == "multipart":
                 continue
             body = _email_part_to_text(part)
+            if name := part.get_filename():
+                # WHY: evidence: the saved passwords of an attached WinSCP.ini are told by its own name, not the mail's.
+                body = redact_document_text(Path(name), body)
             if body:
                 body_parts.append(body)
     else:

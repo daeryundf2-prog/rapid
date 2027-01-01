@@ -14,6 +14,7 @@ from typing import BinaryIO, NamedTuple
 
 from ....core.doc_text import decode_text_bytes, detect_and_decode_text
 from ....core.docs import redact_document_text
+from ....core.docs.redaction import MASKED_HIT_SNIPPET, MaskedText, secret_spans
 from ....core.textnorm import (
     FoldedText,
     first_hits,
@@ -30,11 +31,16 @@ TEXT_SCAN_STEP_BYTES = 1024 * 1024
 _CHARACTER_BREAK = re.compile(rb"[\x00-\x40]")
 _REPLACED = re.compile("\ufffd")
 _LONE_SURROGATE = re.compile("[\ud800-\udfff]")
-MASKED_HIT_SNIPPET = "(가린 비밀 값과 겹치는 일치입니다. 내용은 이 위치의 헥스에서 확인하세요)"
+# WHY: evidence bytes around a binary hit, in which a whole private key block (3 KB for RSA-4096) is recognised.
+_BINARY_SECRET_MARGIN_BYTES = 16 * 1024
 
 
-def search_text_content(text: str, keywords: Sequence[str], *, limit: int, context: int) -> list[dict[str, object]]:
+def search_text_content(
+    text: str, keywords: Sequence[str], *, limit: int, context: int, redaction_path: Path | None = None
+) -> list[dict[str, object]]:
+    """Matches in ``text``; with ``redaction_path`` their snippets are masked as the text of that file is."""
     matches: list[dict[str, object]] = []
+    masked = None if redaction_path is None else MaskedText(redaction_path, text)
     folded = FoldedText(text)
     for begin, end, keyword in islice(first_hits(folded, keywords), limit):
         matches.append(
@@ -42,7 +48,9 @@ def search_text_content(text: str, keywords: Sequence[str], *, limit: int, conte
                 "keyword": keyword,
                 "line": text.count("\n", 0, begin) + 1,
                 "offset": begin,
-                "snippet": snippet_around(text, begin, end - begin, context=context),
+                "snippet": snippet_around(text, begin, end - begin, context=context)
+                if masked is None
+                else _masked_snippet(masked, begin, end, context=context),
             }
         )
     return matches
@@ -75,17 +83,32 @@ def search_plain_text_file(
     return matches, truncated
 
 
+def _secret_bytes(data: bytes, start: int, stop: int) -> set[int]:
+    """Places in ``data[start:stop]`` that belong to a secret, in one-byte or UTF-16 text."""
+    left = max(0, start - _BINARY_SECRET_MARGIN_BYTES)
+    window = data[left : stop + _BINARY_SECRET_MARGIN_BYTES]
+    found: set[int] = set()
+    for step, first in ((1, 0), (2, 0), (2, 1)):
+        for begin, end in secret_spans(window[first::step].decode("latin-1")):
+            found.update(range(max(start, left + first + begin * step), min(stop, left + first + end * step)))
+    return found
+
+
 def _byte_match(data: bytes, offset: int, keyword: str, needle: bytes, *, context: int) -> dict[str, object]:
-    """The match of ``needle`` at ``data[offset]``."""
-    snippet = data[max(0, offset - context) : min(len(data), offset + len(needle) + context)]
+    """The match of ``needle`` at ``data[offset]``; bytes of a secret are ``X`` in its text and ``**`` in its hex."""
+    start = max(0, offset - context)
+    snippet = data[start : min(len(data), offset + len(needle) + context)]
+    secret = _secret_bytes(data, start, start + len(snippet))
     return {
         "keyword": keyword,
         "line": f"byte:{offset}",
         "offset": offset,
         "offset_hex": f"0x{offset:08x}",
         "byte_length": len(needle),
-        "snippet": "".join(chr(byte) if 32 <= byte < 127 else "." for byte in snippet),
-        "hex_snippet": " ".join(f"{byte:02x}" for byte in snippet[:256]),
+        "snippet": "".join(
+            "X" if place in secret else chr(byte) if 32 <= byte < 127 else "." for place, byte in enumerate(snippet, start)
+        ),
+        "hex_snippet": " ".join("**" if place in secret else f"{byte:02x}" for place, byte in enumerate(snippet[:256], start)),
     }
 
 
@@ -208,18 +231,10 @@ def _text_window(handle: BinaryIO, encoding: _Encoding, start: int, stop: int, *
     return _Window(codec, before + inside + after, len(before), len(before) + len(inside), start, end)
 
 
-def _masked_snippet(source_path: Path, text: str, masked: str, begin: int, end: int, *, context: int) -> str:
-    """The context of ``text[begin:end]`` as :func:`redact_document_text` leaves it in ``masked``.
-
-    Text up to the match is masked on its own: when the result is how ``masked`` starts, the match
-    sits at its end; when the two part, a secret covers or crosses the match."""
-    if masked == text:
-        return snippet_around(text, begin, end - begin, context=context)
-    shown = redact_document_text(source_path, text[:end])
-    place = len(shown) - (end - begin)
-    if place < 0 or shown[place:] != text[begin:end] or not masked.startswith(shown):
-        return MASKED_HIT_SNIPPET
-    return snippet_around(masked, place, end - begin, context=context)
+def _masked_snippet(masked: MaskedText, begin: int, end: int, *, context: int) -> str:
+    """The context of ``masked.text[begin:end]`` with secrets masked."""
+    place = masked.place(begin, end)
+    return MASKED_HIT_SNIPPET if place is None else snippet_around(masked.shown, place, end - begin, context=context)
 
 
 def _encoding_diagnostics(encoding: _Encoding, codecs_used: set[str], damaged: int, first_damaged: int | None) -> dict[str, object]:
@@ -280,7 +295,7 @@ def search_large_byte_window_file(
             if window.end == window.start:
                 break
             shown = _LONE_SURROGATE.sub("\ufffd", window.text)
-            masked: str | None = None
+            masked = MaskedText(source_path, shown)
             measured, offset, last, position = window.first, window.start, window.last, window.end
             folded = FoldedText(shown)
             previous = window.first - 1
@@ -294,8 +309,6 @@ def search_large_byte_window_file(
                 offset += _source_length(window.text[measured:begin], window.codec)
                 measured = begin
                 byte_length = _source_length(window.text[begin:end], window.codec)
-                if masked is None:
-                    masked = redact_document_text(source_path, shown)
                 matches.append(
                     {
                         "keyword": terms[(found.lastindex or 1) - 1],
@@ -303,7 +316,7 @@ def search_large_byte_window_file(
                         "offset": offset,
                         "offset_hex": f"0x{offset:08x}",
                         "byte_length": byte_length,
-                        "snippet": _masked_snippet(source_path, shown, masked, begin, end, context=context),
+                        "snippet": _masked_snippet(masked, begin, end, context=context),
                     }
                 )
                 if len(matches) >= limit:
