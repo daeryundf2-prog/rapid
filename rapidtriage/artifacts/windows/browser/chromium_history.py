@@ -16,6 +16,7 @@ from ..common import (
 )
 from .row_records import (
     BrowserRowContext,
+    browser_parse_error_record,
     browser_row_record,
     readable_downloads,
     unreadable_part_records,
@@ -64,11 +65,13 @@ CHROMIUM_DOWNLOAD_DANGER = {
 }
 
 
-def collect_sqlite_deleted_record_rows(*, provider: str, source_path: Path) -> Iterable[ArtifactRecord]:
+def collect_sqlite_deleted_record_rows(*, provider: str, source_path: Path, notes: list[str]) -> Iterable[ArtifactRecord]:
     """``sqlite-deleted-record`` rows carved from this database's own freelist pages.
 
     WHY: a History-like SQLite file this provider already opened is read a second time (its own
     bytes, not another provider's data) as evidence of rows a DELETE left behind without VACUUM.
+    What the reading limits left out is in every row (``recovery_limits``) and in ``notes``; so is what a damaged
+    freelist kept from being read (``freelist_damage``), which is no reading limit.
     """
     # WHY: a module-level import of the SQLite freelist reader would cycle back through core.docs into this package.
     from ....core.sqlite_wal import (
@@ -76,10 +79,24 @@ def collect_sqlite_deleted_record_rows(*, provider: str, source_path: Path) -> I
         sqlite_freelist_deleted_table_rows,
     )
 
+    limits: dict[str, int] = {}
+    damage: dict[str, object] = {}
     try:
-        candidates = sqlite_freelist_deleted_table_rows(source_path)
+        candidates = sqlite_freelist_deleted_table_rows(source_path, limits=limits, damage=damage)
     except (OSError, ValueError):
         return
+    if limits:
+        notes.append(
+            f"{source_path}: 지운 SQLite 행 복구가 읽기 상한에서 멈췄습니다 — {len(candidates)}행을 꺼냈고, "
+            f"살펴보지 않은 빈 페이지 {limits.get('freelist_pages_not_examined', 0)}쪽과 읽지 않은 칸 "
+            f"{limits.get('cells_not_read', 0)}개가 남았습니다. 신뢰 도구로 전체를 복구해 확인하세요."
+        )
+    if damage:
+        notes.append(
+            f"{source_path}: 지운 SQLite 행 복구에서 빈 페이지 목록이 손상되어 빈 페이지 "
+            f"{damage['freelist_pages_unreachable']}쪽에 닿지 못했습니다({', '.join(map(str, damage['freelist_anomalies']))}). "
+            f"{len(candidates)}행을 꺼냈습니다. 도구의 상한이 아니라 파일 손상 때문이므로 신뢰 도구로 파일 무결성과 전체 복구를 확인하세요."
+        )
     for candidate in candidates:
         yield ArtifactRecord(
             provider=provider,
@@ -100,6 +117,8 @@ def collect_sqlite_deleted_record_rows(*, provider: str, source_path: Path) -> I
                 "recovered_values_preview": candidate.get("values_preview", []),
                 "schema_mapping": candidate.get("schema_mapping", {}),
                 "payload_sha256": candidate.get("payload_sha256", ""),
+                **({"recovery_limits": dict(limits)} if limits else {}),
+                **({"freelist_damage": dict(damage)} if damage else {}),
                 "evidence_strength": "carve-candidate",
                 "validation_required": True,
                 "validation_guidance": (
@@ -230,7 +249,7 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
             {
                 "source_table": "downloads",
                 "source_row_id": download_id,
-                "source_url": url_chain[0] if url_chain else row["tab_url"] or row["url"] or "",
+                "source_url": url_chain[0] if url_chain else row["url"] or "",
                 "target_path": str(target_path),
                 "tab_url": row["tab_url"] or "",
                 "total_bytes": numbers["total_bytes"],
@@ -242,7 +261,7 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
                 "state_name": CHROMIUM_DOWNLOAD_STATES.get(numbers["state"], ""),
                 "danger_type": danger_type,
                 "danger_type_name": (
-                    CHROMIUM_DOWNLOAD_DANGER.get(danger_type or 0, "") if row["danger_type"] is not None else ""
+                    CHROMIUM_DOWNLOAD_DANGER.get(danger_type, "") if danger_type is not None else ""
                 ),
                 "interrupt_reason": browser_int(row["interrupt_reason"]),
                 "referrer": str(row["referrer"] or ""),
@@ -251,7 +270,7 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
                 "url_chain": url_chain,
                 "mime_type": str(row["mime_type"] or ""),
                 "original_mime_type": str(row["original_mime_type"] or ""),
-                "opened": bool(row["opened"]) if row["opened"] is not None else None,
+                "opened": {0: False, 1: True}.get(browser_int(row["opened"])),
                 "last_accessed_at": isoformat_from_webkit_micros(row["last_access_time"]),
                 "guid": str(row["guid"] or ""),
                 "by_extension_id": str(row["by_ext_id"] or ""),
@@ -266,10 +285,13 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
 
 def chromium_history_row_reader(context: BrowserRowContext):
     def reader(connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
-        if not sqlite_table_exists(connection, "urls"):
-            return []
         urls: dict[int, tuple[str, str, str]] = {}
-        records = chromium_url_rows(context, connection, source, urls)
+        if sqlite_table_exists(connection, "urls"):
+            records = chromium_url_rows(context, connection, source, urls)
+        elif sqlite_table_exists(connection, "visits"):
+            records = [browser_parse_error_record(context, source, reason="urls 표가 없어 방문 URL을 확인할 수 없습니다.")]
+        else:
+            return []
         records.extend(chromium_visit_rows(context, connection, source, urls))
         records.extend(chromium_search_rows(context, connection, source, urls))
         unreadable: list[Exception] = []
@@ -393,7 +415,7 @@ def chromium_search_rows(
     last_visit = {
         row_number(row["id"]): browser_int(row["last_visit_time"])
         for row in connection.execute("SELECT id, last_visit_time FROM urls")
-    }
+    } if urls else {}
     records: list[ArtifactRecord] = []
     for index, row in enumerate(connection.execute(f"SELECT rowid AS source_rowid, {term_select} FROM keyword_search_terms ORDER BY rowid")):
         url_id = browser_int(row["url_id"])

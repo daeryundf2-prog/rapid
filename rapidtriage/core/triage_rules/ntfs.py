@@ -15,7 +15,7 @@ from ..ntfs_set_back import (
     SI_BEFORE_FN_MIN_DELTA_SECONDS,
     JournalHistory,
 )
-from ..ntfs_volume import volume_folder
+from ..ntfs_volume import previous_mft_sequence, volume_folder
 from .base import (
     FlagContext,
     RowRef,
@@ -125,7 +125,7 @@ class _UsnMftJoin(Rule):
             # WHY: Record format: the sequence number is incremented when a record is freed, so the file that was
             # deleted from a free record had the number before it.
             freed = row.flag("in_use") is False or row.flag("deleted_hint") is True
-            self.add_mft(row, key, sequence - 1 if sequence and freed else sequence)
+            self.add_mft(row, key, previous_mft_sequence(int(sequence)) if sequence and freed else sequence)
         elif source == "usn":
             moment = row.time("timestamp")
             if moment is not None:

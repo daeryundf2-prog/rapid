@@ -11,7 +11,19 @@ import unittest
 from datetime import datetime, timezone
 
 from rapidtriage.artifacts.windows.recent_files import parse_destlist_metadata
+from rapidtriage.artifacts.windows.recent_files.cfb import parse_ole_compound_streams
+from rapidtriage.artifacts.windows.recent_files.destlist import (
+    enrich_destinations_with_destlist_candidates,
+)
+from rapidtriage.artifacts.windows.recent_files.jumplist import (
+    extract_jumplist_destinations,
+    jumplist_entry_payloads,
+)
 from tests.test_parser_quality_prefetch_lnk import destlist_v3_entry
+from tests.windows_artifact_fixtures import (
+    build_minimal_lnk,
+    build_minimal_ole_jumplist_streams,
+)
 
 
 def entry(number: int, *, property_store: bytes = b"") -> bytes:
@@ -36,6 +48,23 @@ def parse(entries: list[bytes], *, version: int = 6, declared: int | None = None
 
 
 class DestListLayoutTests(unittest.TestCase):
+    def test_only_the_shortcut_at_the_stream_start_gets_the_destlist_time(self) -> None:
+        first, second = (build_minimal_lnk(path, datetime(2023, 6, 1, tzinfo=timezone.utc))
+                         for path in (r"C:\d\1.txt", r"C:\old\B.txt"))
+        data = build_minimal_ole_jumplist_streams([
+            ("DestList", struct.pack("<II", 3, 1).ljust(32, b"\0") + entry(1)), ("1", first + second),
+        ])
+        streams = parse_ole_compound_streams(data)
+        entries = parse_destlist_metadata(streams)["destlist_entries_all"]
+        destinations = extract_jumplist_destinations(data, streams)
+        enrich_destinations_with_destlist_candidates(destinations, entries)
+        self.assertEqual(destinations[0]["destlist_path_candidate"], r"C:\d\1.txt")
+        self.assertNotIn("destlist_entry_citation", destinations[1])
+        rows = jumplist_entry_payloads("jumplist-automatic", entries, destinations)
+        self.assertEqual([(r["target_path"], r["lnk_offset"], r["timestamp"]) for r in rows], [
+            (r"C:\d\1.txt", 0, "2024-01-01T00:00:00+00:00"), (r"C:\old\B.txt", len(first), ""),
+        ])
+
     def test_entries_after_a_property_store_are_read(self) -> None:
         store = struct.pack("<I4s16sI", 28, b"1SPS", bytes(range(16)), 0) + bytes(4)
         for version in (2, 3, 4, 5, 6):
@@ -71,6 +100,25 @@ class DestListLayoutTests(unittest.TestCase):
         [candidate] = parse([entry(16)], version=0, streams=("10", "16"))["destlist_entry_candidates"]
         self.assertEqual((candidate["entry_id_candidate"], candidate["pin_status_candidate"]), (16, 16))
         self.assertEqual({item["stream_name_candidate"] for item in candidate["matched_lnk_stream_candidates"]}, {"10"})
+
+    def test_multiple_offsets_in_one_legacy_candidate_are_one_link(self) -> None:
+        matches = [{"field_offset": offset, "stream_name_candidate": "1"} for offset in (80, 100)]
+        candidate = {"matched_lnk_stream_candidates": matches, "destlist_entry_citation": {"offsets": [80, 100]}}
+        destinations = [{"stream_name": "1", "lnk_offset": 0}, {"stream_name": "1", "lnk_offset": 128}]
+        enrich_destinations_with_destlist_candidates(destinations, [candidate])
+        self.assertEqual(destinations[0]["destlist_entry_citation"], {"offsets": [80, 100]})
+        self.assertNotIn("destlist_entry_citation", destinations[1])
+
+    def test_ambiguous_stream_numbers_keep_links_and_entries_separate(self) -> None:
+        for numbers, names in (((10, 10), ("A",)), ((10,), ("A", "a"))):
+            with self.subTest(numbers=numbers, names=names):
+                entries = parse([entry(n) for n in numbers], streams=names)["destlist_entries_all"]
+                destinations = [{"stream_name": name, "lnk_offset": 0, "target_path": name} for name in names]
+                enrich_destinations_with_destlist_candidates(destinations, entries)
+                rows = jumplist_entry_payloads("jumplist-automatic", entries, destinations)
+                self.assertTrue(all("destlist_entry_citation" not in d for d in destinations))
+                self.assertEqual([r.get("target_path") for r in rows], [None] * len(numbers) + list(names))
+                self.assertEqual([bool(r["timestamp"]) for r in rows], [True] * len(numbers) + [False] * len(names))
 
 
 if __name__ == "__main__":

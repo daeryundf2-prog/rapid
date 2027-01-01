@@ -639,6 +639,7 @@ The `manifest-windows-artifacts.json` sample also fixes the current artifact row
   - `chat-attachment`
   - `chat-contact`
   - `chat-app-inventory`
+  - `chat-unlinked-row` (a Viber `Events` or `Messages` row whose event id names no single row of the other table: `source_table`, `source_row`, `raw_fields`, `reason_ko`)
   - `chat-parse-error`
 - `kakaotalk-windows-correlation` (R2 M2 rows)
   - `kakaotalk-message`
@@ -944,6 +945,8 @@ What a collector could not read, or read only in part, is stated in the output. 
 - `registry-usb`: `install_at` is the last installation (property 0064), `first_install_at` the first one (0065). Earlier versions had the two the wrong way round.
 - `task-scheduler-task`: `enabled` is the state of the task, `trigger_details[].enabled` that of a trigger; `trigger_details[].repetition_interval`, `user_id`, `run_level`, `class_id` of a COM action.
 - `defender-policy-artifact`: `exclusion_entry_count`, `disabled_protection_entry_count`, `policy_entry_count`, `entries_truncated`, `scan_truncated`.
+- `defender-mplog-file` (one per MPLog): `coverage_status` (`parsed`, `no-mplog-lines-recognized`), `text_encoding`, `decode_notes[]` (`odd-trailing-byte-left-out:<hex>`, `invalid-utf16-replaced`), `line_count`, `event_count`, `unrecognized_line_count`. `defender-mplog-event`: `line_decode_status: invalid-utf16-replaced` on a line that holds a replaced character.
+- Pre-Vista `.evt` events: `evt_string_status: invalid-utf16-replaced` and `evt_invalid_utf16_strings_hex` (stored bytes of each such string by `Insertion<N>`, `SourceName` or `ComputerName`), kept in the default (`triage`) event rows too; `eventlog-file`: `native_invalid_utf16_record_count`.
 - Hosts file: `private-address`, `unrecognized-address`. Shell items: `decode_method` `uri-host`. Prefetch: `run_count_cross_check`.
 - Web logs: `unparsed_line_count`. Web shell rows: `source_ip_count`, `same_name_other_path_request_count`, `first_seen` / `last_seen` over all matching requests, `match_basis` (`web-log-request-path`), `scan_truncated`.
 - Antivirus logs: `date_order` (order of day and month found in the log), `rule_name`, `blocked_operation`, `log_read_truncated`.

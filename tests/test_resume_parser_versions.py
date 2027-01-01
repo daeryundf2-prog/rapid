@@ -255,6 +255,54 @@ class ParserVersionReuseTests(unittest.TestCase):
             self.assertEqual(corrected, "드라이버 차단(Driver was blocked)")
             self.assertIn("setup1.exe", line)
 
+    def test_resume_reads_windows_records_again_after_their_readers_were_corrected(self) -> None:
+        """The readers of this list were complete in their older version and gave another result for the same evidence."""
+        older = {
+            "browser": ("browser.constants.PARSER_VERSION", "windows-browser-v11"),
+            "eventlog": ("eventlog.constants.PARSER_VERSION", "eventlog-normalized-v23"),
+            "windows-execution": ("execution.constants.PARSER_VERSION", "windows-execution-v18"),
+            "windows-filesystem": ("filesystem.constants.PARSER_VERSION", "windows-filesystem-v12"),
+            "windows-messenger": ("messenger.app_run.PARSER_VERSION", "windows-messenger-v3"),
+            "windows-phone-link": ("phone_link.PARSER_VERSION", "windows-phone-link-v2"),
+            "windows-prefetch": ("prefetch.constants.PARSER_VERSION", "prefetch-inventory-v13"),
+            "recent-files": ("recent_files.constants.PARSER_VERSION", "windows-recent-files-v11"),
+            "windows-registry": ("registry.constants.PARSER_VERSION", "registry-native-walk-v16"),
+            "windows-search-index": ("search_index.index_rows.ROWS_PARSER_VERSION", "windows-search-index-rows-v4"),
+            "windows-shellbags": ("shellbags.constants.PARSER_VERSION", "windows-shellbags-native-v5"),
+            "windows-system": ("system.constants.PARSER_VERSION", "windows-system-v9"),
+        }
+        current = bindings(list(older))
+        for kind, (constant, version) in older.items():
+            with self.subTest(kind=kind), mock.patch(f"rapidtriage.artifacts.windows.{constant}", version):
+                self.assertNotEqual(bindings(list(older))[f"artifacts-{kind}"], current[f"artifacts-{kind}"])
+
+        skip = [kind for kind in RUN_PROFILES["seizure"].artifacts_kinds if kind != "windows-system"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root, output = Path(tmp) / "source", Path(tmp) / "out"
+            log = root / "inetpub/logs/LogFiles/W3SVC1/access.log"
+            log.parent.mkdir(parents=True)
+            log.write_text(
+                '192.0.2.1 - - [10/Oct/2024:13:55:36 +0000] "GET /a.php HTTP/1.1" 200 1 "-" "x"\n'
+                '{"method": "GET", "uri": "/b.php", "status": "200"}\n', encoding="utf-8",
+            )
+
+            def run(resume: bool) -> tuple[list[int], list[str]]:
+                result = run_triage_mode(root, mode="seizure", output_dir=output, resume=resume, case_db=False, skip_tasks=skip)
+                path = Path(result["outputs"]["artifacts_windows-system"])
+                rows = iter_payload_records(json.loads(path.read_text(encoding="utf-8")), payload_path=path)
+                counts = [row["details"]["parsed_row_count"] for row in rows if row["artifact_type"] == "web-server-log"]
+                return counts, [name for name in result["safety"]["reused_outputs"] if name.startswith("artifacts-")]
+
+            with mock.patch("rapidtriage.artifacts.windows.system.constants.PARSER_VERSION", "windows-system-v9"):
+                run(resume=False)
+            # WHY: provenance: the count as the older reader wrote it for a log that holds two formats.
+            records = output / "artifacts/rapidtriage-artifacts-windows-system.jsonl"
+            text = records.read_text(encoding="utf-8")
+            self.assertIn('"parsed_row_count": 2', text.replace('":2', '": 2'))
+            records.write_text(text.replace('"parsed_row_count": 2', '"parsed_row_count": 1').replace('"parsed_row_count":2', '"parsed_row_count":1'), encoding="utf-8")
+            self.assertEqual(run(resume=True), ([2], []))
+            self.assertEqual(run(resume=True), ([2], ["artifacts-windows-system"]))
+
     def test_resume_replaces_the_rows_of_an_older_parser(self) -> None:
         skip = [kind for kind in RUN_PROFILES["seizure"].artifacts_kinds if kind not in ("windows-execution", "windows-shellbags")]
         with tempfile.TemporaryDirectory() as tmp:

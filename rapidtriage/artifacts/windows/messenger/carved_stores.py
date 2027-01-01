@@ -115,9 +115,9 @@ def _carve_blob(run: AppRun, path: Path, source_format: str, blob: bytes, *, off
     """Carve one value/body; returns the rows it added (not the merged duplicates)."""
     limits = run.limits
     added: list[ArtifactRecord] = []
-    objects: list[tuple[int, Mapping[object, object], str]] = []
+    objects: list[tuple[int, Mapping[object, object], str, int]] = []
     for position, group in v8_key_objects(blob):
-        objects.append((position, group, "v8-key-run"))
+        objects.append((position, group, "v8-key-run", 0))
     if local_storage:
         text = localstorage_text(blob)
     elif source_format == "chromium-cache" or blob[:1] != b"\xff":
@@ -127,9 +127,9 @@ def _carve_blob(run: AppRun, path: Path, source_format: str, blob: bytes, *, off
         text = blob.decode("latin-1")
     if "\"" in text:
         for position, value in json_fragments(text, max_attempts=limits.max_json_attempts, max_window=limits.max_json_window):
-            for record in walk_dicts(value):
-                objects.append((position, record, "json-fragment"))
-    for position, record, method in objects:
+            for index, record in enumerate(walk_dicts(value)):
+                objects.append((position, record, "json-fragment", index))
+    for position, record, method, index in objects:
         for candidate in classify_object(record, max_text_chars=limits.max_text_chars, owner=run.owner):
             row = run.emit(
                 candidate,
@@ -137,7 +137,8 @@ def _carve_blob(run: AppRun, path: Path, source_format: str, blob: bytes, *, off
                 source_format,
                 recovery_method="carved",
                 offset=offset,
-                extra={**extra, "carve_method": method, "carve_value_offset": position},
+                extra={**extra, "carve_method": method, "carve_value_offset": position,
+                       **({"carve_object_index": index} if index else {})},
                 raw=record,
             )
             if row is not None:

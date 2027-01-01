@@ -81,22 +81,30 @@ def _bounds(blob: mmap.mmap | bytes) -> tuple[int, int, int, int]:
     return found
 
 
-def _strings(record: bytes, offset: int, end: int, count: int) -> list[str]:
+def _strings(record: bytes, offset: int, end: int, count: int) -> tuple[list[str], list[tuple[int, str]]]:
+    """``count`` NUL-terminated UTF-16LE strings and ``(index, raw hex)`` of each that was not valid UTF-16.
+
+    WHY: an unpaired surrogate in one string (file names and application data may hold one) is no framing
+    error: the string is shown with U+FFFD, its stored bytes are kept, and the walk goes on.
+    """
     if offset % 2:
         raise EvtFormatError("unaligned-string")
     result = []
-    for _ in range(count):
+    invalid: list[tuple[int, str]] = []
+    for index in range(count):
         terminator = offset
         while terminator + 2 <= end and record[terminator : terminator + 2] != b"\0\0":
             terminator += 2
         if terminator + 2 > end:
             raise EvtFormatError("unterminated-string")
+        raw = record[offset:terminator]
         try:
-            result.append(record[offset:terminator].decode("utf-16-le"))
-        except UnicodeDecodeError as exc:
-            raise EvtFormatError("invalid-utf16") from exc
+            result.append(raw.decode("utf-16-le"))
+        except UnicodeDecodeError:
+            result.append(raw.decode("utf-16-le", errors="replace"))
+            invalid.append((index, raw.hex()))
         offset = terminator + 2
-    return result
+    return result, invalid
 
 
 def _decode(record: bytes) -> dict[str, object]:
@@ -111,12 +119,14 @@ def _decode(record: bytes) -> dict[str, object]:
             raise EvtFormatError("invalid-data-range")
         next_field = data
     insertions = []
+    invalid_strings: dict[str, str] = {}
     if count:
         if count > 256:
             raise EvtFormatError("invalid-string-count")
         if not RECORD_HEADER_SIZE <= strings < next_field:
             raise EvtFormatError("invalid-strings-range")
-        insertions = _strings(record, strings, next_field, count)
+        insertions, invalid = _strings(record, strings, next_field, count)
+        invalid_strings.update((f"Insertion{index + 1}", raw) for index, raw in invalid)
         next_field = strings
     user_sid = ""
     if sid_len:
@@ -132,7 +142,8 @@ def _decode(record: bytes) -> dict[str, object]:
         sub_authorities = struct.unpack_from(f"<{sub_count}I", record, sid + 8)
         user_sid = "-".join(("S-1", authority_text, *map(str, sub_authorities)))
         next_field = sid
-    source, computer = _strings(record, RECORD_HEADER_SIZE, next_field, 2)
+    (source, computer), invalid = _strings(record, RECORD_HEADER_SIZE, next_field, 2)
+    invalid_strings.update((("SourceName", "ComputerName")[index], raw) for index, raw in invalid)
     generated = dt.datetime.fromtimestamp(created, dt.timezone.utc)
     timestamp = generated.isoformat()
     time_status = plausibility(generated)
@@ -152,6 +163,11 @@ def _decode(record: bytes) -> dict[str, object]:
         "computer": computer,
         "user_sid": user_sid,
         "data": {f"Insertion{i}": s for i, s in enumerate(insertions, 1)},
+        **(
+            {"evt_string_status": "invalid-utf16-replaced", "evt_invalid_utf16_strings_hex": invalid_strings}
+            if invalid_strings
+            else {}
+        ),
     }
 
 

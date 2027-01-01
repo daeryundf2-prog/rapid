@@ -18,7 +18,7 @@ from .classify import Candidate, raw_field_sample
 from .vocabulary import FILE_URL_KEYS
 
 PARSER = "windows-messenger"
-PARSER_VERSION = "windows-messenger-v3"
+PARSER_VERSION = "windows-messenger-v4"
 # URL-like emitted fields: token query values are redacted, the raw URL's sha256 is kept beside them.
 URL_FIELDS = ("url", "leveldb_key_preview")
 
@@ -64,7 +64,7 @@ class AppRun:
                 details = self.rows[index].details
                 details["duplicate_count"] = int(details.get("duplicate_count") or 0) + 1
                 return True
-        data_rows = sum(self.counts.get(kind, 0) for kind in ("chat-message", "chat-attachment", "chat-contact"))
+        data_rows = sum(self.counts.get(kind, 0) for kind in ("chat-message", "chat-attachment", "chat-contact", "chat-unlinked-row"))
         if record.artifact_type != "chat-parse-error" and data_rows >= self.limits.max_rows_per_app:
             self.cap("row-cap")
             return False
@@ -115,7 +115,7 @@ class AppRun:
         redact_url_fields(details, URL_FIELDS)
         if source_format in ("leveldb-log", "leveldb-table", "leveldb-raw", "chromium-cache"):
             details["store_path"] = str(path.parent)
-        fingerprint = _fingerprint(self.spec.app_id, self.user, candidate, extra)
+        fingerprint = None if candidate.artifact_type == "chat-unlinked-row" else _fingerprint(self.spec.app_id, self.user, candidate, extra)
         if candidate.artifact_type == "chat-message":
             fingerprint = self._message_fingerprint(fingerprint, candidate, path, extra or {})
         record = ArtifactRecord(provider=PARSER, artifact_type=candidate.artifact_type, path=str(path), supported=True, details=details)
@@ -141,7 +141,7 @@ class AppRun:
         elif not message_id and not (fields.get("timestamp") or fields.get("local_timestamp")):
             record = extra.get("leveldb_sequence")
             source = f"{extra.get('leveldb_key_preview')}|{record}" if record is not None else str(path)
-            return f"{content}|{source}|{extra.get('carve_value_offset')}"
+            return f"{content}|{source}|{extra.get('carve_value_offset')}|{extra.get('carve_object_index', 0)}"
         known = self.message_ids.setdefault(content, {})
         # WHY: a fragment of a carved record can lack the id; the same text, sender and timestamp name the record.
         if table is None and known and not message_id:
@@ -231,7 +231,7 @@ def _fingerprint(app_id: str, user: str, candidate: Candidate, extra: Mapping[st
     extra = extra or {}
     if candidate.artifact_type == "chat-message":
         parts = (fields.get("conversation_id"), fields.get("timestamp") or fields.get("local_timestamp"), fields.get("sender"),
-                 fields.get("message_text_sha256"))
+                 fields.get("message_text_sha256"), fields.get("account_owner"))
     elif candidate.artifact_type == "chat-attachment":
         # The same file sent to two people (or at two times, or received back) is two transfers.
         parts = (fields.get("file_name"), fields.get("file_size"), fields.get("url"), fields.get("file_path"),

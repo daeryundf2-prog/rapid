@@ -123,6 +123,11 @@ export const MESSAGING_DOMAIN: DomainDef = {
           target: a("windows-messenger", ["chat-attachment"]),
         },
         {
+          id: "msg-desktop-unlinked",
+          label: "연결되지 않은 행",
+          target: a("windows-messenger", ["chat-unlinked-row"]),
+        },
+        {
           id: "msg-desktop-by-app",
           label: "앱별 보기",
           target: a("windows-messenger", DESKTOP_MESSENGER_EVIDENCE_TYPES),
