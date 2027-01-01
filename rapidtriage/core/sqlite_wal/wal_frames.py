@@ -40,6 +40,9 @@ def parse_sqlite_wal_file(
 
     ``checksum_valid`` is SQLite's own test for a frame: the salts match the header and the running checksum
     holds from the header up to this frame. SQLite ignores the first frame that fails it and all later ones.
+    ``committed`` says whether SQLite applies the frame: only valid frames up to the last valid commit frame are
+    part of a transaction (file format 4.4); a valid frame after it belongs to a write that never committed.
+    ``None`` when the preview stops before the end of the WAL, where a later commit frame may still come.
     """
     database_header = header_profile or {}
     size = wal_path.stat().st_size
@@ -96,6 +99,13 @@ def parse_sqlite_wal_file(
             )
     frame_size = SQLITE_WAL_FRAME_HEADER_SIZE + page_size
     estimated_frame_count = max(0, (size - SQLITE_WAL_HEADER_SIZE) // frame_size) if valid_page_size else 0
+    last_commit = max((frame["frame_index"] for frame in frames if frame["is_commit_frame"] and frame["checksum_valid"]), default=0)
+    read_to_end = estimated_frame_count <= len(frames) or any(not frame["checksum_valid"] for frame in frames)
+    for frame in frames:
+        if frame["checksum_valid"] and frame["frame_index"] > last_commit and not read_to_end:
+            frame["committed"] = None
+        else:
+            frame["committed"] = bool(frame["checksum_valid"]) and frame["frame_index"] <= last_commit
     return {
         **file_row(wal_path),
         "status": "unknown-magic" if endian == "unknown" else "parsed" if valid_page_size else "invalid-page-size",
@@ -113,6 +123,7 @@ def parse_sqlite_wal_file(
         },
         "estimated_frame_count": estimated_frame_count,
         "preview_frame_count": len(frames),
+        "last_commit_frame_index": last_commit or None,
         "frames": frames,
     }
 

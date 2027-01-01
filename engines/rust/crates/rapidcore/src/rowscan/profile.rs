@@ -11,7 +11,7 @@ use super::Defer;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum Owned {
+pub(super) enum Owned {
     Null,
     Bool(bool),
     Int(String),
@@ -27,16 +27,10 @@ struct Level {
 }
 
 #[derive(Deserialize)]
-pub(super) struct Code {
-    length: usize,
-    // Only values the requested sort projects need to cross the Python boundary.
-    values: Option<Vec<Owned>>,
-}
-
-#[derive(Deserialize)]
 pub(super) struct TypeEntry {
     details: Option<Slots>,
-    pub(super) codes: HashMap<usize, Code>,
+    /// The labels of each projected coded member.
+    pub(super) codes: HashMap<usize, Vec<Owned>>,
     contexts: HashMap<String, Level>,
 }
 
@@ -97,7 +91,7 @@ pub(super) struct Resolver<'a> {
     details_is_object: bool,
     /// False when the expanded row has no `details` mapping (`sort_value` returns `None`).
     pub(super) details_is_mapping: bool,
-    codes: Option<&'a HashMap<usize, Code>>,
+    codes: Option<&'a HashMap<usize, Vec<Owned>>>,
     context: Option<&'a Slots>,
     type_level: Option<&'a Slots>,
 }
@@ -129,13 +123,6 @@ impl<'a> Resolver<'a> {
         };
         if details_is_object {
             resolver.codes = Some(&entry.codes);
-            // expand_profile decodes every code, even ones outside the requested key.
-            // A bad index in an unrelated field must raise Python's same IndexError.
-            for (slot, code) in &entry.codes {
-                if let Some(raw) = slots[*slot] {
-                    code_index(raw, code.length)?;
-                }
-            }
         }
         if !entry.contexts.is_empty() && truthy(row.context_ref)? {
             let path = path_text(row.path)?;
@@ -161,9 +148,15 @@ impl<'a> Resolver<'a> {
             Some(raw) if self.details_is_object => raw_scalar(raw)?,
             _ => Scalar::Missing,
         };
-        if let (Some(code), Some(raw)) = (self.codes.and_then(|c| c.get(&slot)), self.slots[slot]) {
-            if let (Some(values), Some(index)) = (&code.values, code_index(raw, code.length)?) {
-                value = values.get(index).ok_or(Defer)?.scalar()?;
+        if let (Some(labels), Some(raw)) = (self.codes.and_then(|c| c.get(&slot)), self.slots[slot])
+        {
+            if is_integer(raw) {
+                let index = raw.get().parse::<i64>().ok();
+                value = match index.and_then(|index| labels.get(usize::try_from(index).ok()?)) {
+                    Some(label) => label.scalar()?,
+                    // `expand_profile` puts `{"raw_code": …, "decode_error": …}` here.
+                    None => Scalar::Container,
+                };
             }
         }
         for level in [self.context, self.type_level].into_iter().flatten() {
@@ -175,19 +168,10 @@ impl<'a> Resolver<'a> {
     }
 }
 
-/// Python list indexing applies only to JSON integers (not booleans).
-fn code_index(raw: &RawValue, length: usize) -> Result<Option<usize>, Defer> {
+/// Only JSON integers (not booleans) are codes.
+fn is_integer(raw: &RawValue) -> bool {
     let value = raw.get();
-    if !matches!(value.as_bytes()[0], b'-' | b'0'..=b'9') || value.contains(['.', 'e', 'E']) {
-        return Ok(None);
-    }
-    let index = value.parse::<i64>().map_err(|_| Defer)?;
-    let length = length as i64;
-    let position = if index < 0 { index + length } else { index };
-    if position < 0 || position >= length {
-        return Err(Defer);
-    }
-    Ok(Some(position as usize))
+    matches!(value.as_bytes()[0], b'-' | b'0'..=b'9') && !value.contains(['.', 'e', 'E'])
 }
 
 /// `str(ref)` of a truthy `profile_ref`; `None` when falsy. Non-string references go to Python.

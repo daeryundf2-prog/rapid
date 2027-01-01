@@ -70,6 +70,18 @@ def _merge_profile_level(
         expanded[ENVELOPE_KEY] = merge(envelope_template, expanded.get(ENVELOPE_KEY) or {})
 
 
+def decoded_details(details: Mapping[str, object], codes: Mapping[str, object]) -> dict[str, object]:
+    """``details`` with each coded label in place of its index; a number outside the labels of its key is kept as an error record.
+
+    The native viewer scans (``rowscan/profile.rs``) read codes the same way."""
+    decoded = dict(details)
+    for key, values in codes.items():
+        index = decoded.get(key)
+        if isinstance(index, int) and not isinstance(index, bool) and isinstance(values, list):
+            decoded[key] = values[index] if 0 <= index < len(values) else {"raw_code": index, "decode_error": "out-of-range"}
+    return decoded
+
+
 def expand_profile(
     record: Mapping[str, object],
     profiles: Mapping[str, Mapping[str, object]] | None,
@@ -99,12 +111,7 @@ def expand_profile(
         return expanded
     codes = profile.get("codes")
     if isinstance(codes, Mapping) and isinstance(expanded.get("details"), Mapping):
-        details = dict(expanded["details"])  # type: ignore[arg-type]
-        for key, values in codes.items():
-            index = details.get(key)
-            if isinstance(index, int) and not isinstance(index, bool) and isinstance(values, list):
-                details[key] = values[index]
-        expanded["details"] = details
+        expanded["details"] = decoded_details(expanded["details"], codes)  # type: ignore[arg-type]
     contexts = profile.get("contexts")
     if context_ref and isinstance(contexts, Mapping):
         # Contexts are keyed by the row's source file (path).

@@ -40,7 +40,7 @@ from ...core.case_report import (
 from ...core.hash_cache import hash_stream
 from ...core.jobs import RunJobStore
 from ...core.local_paths import names_remote_or_device
-from ...core.moved_run import evidence_locator
+from ...core.moved_run import evidence_locator, output_locator
 from ...core.report_run_record import load_run_audit
 from ...core.review_submission import split_earlier
 from ...core.submission import REPORT_MAX_ITEMS, bookmarks_here
@@ -299,6 +299,7 @@ def save_run_bookmark(store: RunJobStore, run_id: str, request: BookmarkCreateRe
                     include_in_report=request.include_in_report,
                     actor=actor,
                     review_hash=review_hash,
+                    locate_output=output_locator(get_job(store, run_id).summary or {}),
                 )
             except (FileNotFoundError, CaseBookmarkError) as exc:
                 raise HTTPException(status_code=400, detail=str(exc))
@@ -370,7 +371,7 @@ def _register_submission_routes(router: APIRouter, store: RunJobStore) -> None:
         if not case_path.is_file():
             return {"exists": False, "case_path": str(case_path), "case": None}
         try:
-            case = bookmarks_here(load_case_payload(case_path), evidence_locator(get_job(store, run_id).summary or {}))
+            case = bookmarks_here(load_case_payload(case_path), get_job(store, run_id).summary or {})
             return {"exists": True, "case_path": str(case_path), "case": split_earlier(case)}
         except CaseBookmarkError as exc:
             raise HTTPException(status_code=409, detail=str(exc))

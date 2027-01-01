@@ -197,10 +197,12 @@ def remove_interrupted_copies(output_dir: Path) -> list[str]:
     for state in ANALYSIS_RUNNER.list_states(output_dir):
         if state.get("kind") != SELECTION_COMMAND or state.get("status") in ACTIVE_STATUSES or state.get("interrupted_reason") in _MAY_STILL_RUN:
             continue
-        directory = analyses_root(output_dir) / str(state["analysis_id"])
-        work = directory / "work"
+        root = analyses_root(output_dir)
+        analysis_id = str(state["analysis_id"])
+        work = root / analysis_id / "work"
         try:
-            if any(map(lstat_is_link, (directory.parent, directory, work))):
+            # WHY: evidence: what is deleted is the folder of one analysis of this run; a link or another name could lead to any folder.
+            if not ANALYSIS_ID_PATTERN.fullmatch(analysis_id) or any(map(lstat_is_link, (root, work.parent, work))):
                 continue
             shutil.rmtree(work)
         except FileNotFoundError:
@@ -547,7 +549,9 @@ class _Export:
                 source = None
             if source is None:
                 why = {403: "이 처리 작업의 증거 밖에 있는 경로라 읽지 않음", 409: "같은 경로의 파일이 두 곳에 있어 읽지 않음", 423: _NO_ACCESS}
-                return self._left_out(path, why.get(exc.status_code, "증거에서 파일을 찾지 못함"), unread=True)
+                # WHY: evidence: such an answer has the message alone: the file is known, and its image does not give it.
+                known = str(exc.detail["message"]) if isinstance(exc.detail, dict) and exc.detail.keys() == {"message"} else ""
+                return self._left_out(path, known or why.get(exc.status_code, "증거에서 파일을 찾지 못함"), unread=True)
         if source not in self.read_sources:
             self.read_sources[source] = self._read_source(path, source)
         return self.read_sources[source]

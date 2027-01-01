@@ -219,7 +219,7 @@ class TriageFlagsApiTests(unittest.TestCase):
         self.assertIn("특이사항", response.json()["detail"])
         self.assertNotIn("flags", self.get("/tree"))
 
-    def test_newest_completed_set_wins_and_running_or_crafted_ids_are_ignored(self) -> None:
+    def test_newest_completed_set_wins_and_is_read_from_its_own_folder_whatever_id_it_names(self) -> None:
         self.standard_flags()
         self.write_flag_set("flags-0", [{"kind": "eventlog", "record_index": 0, "flags": [flag(CLEARED, "A")]}], finished_at="2023-01-01T00:00:00+00:00")
         evil = self.write_flag_set("flags-9", [{"kind": "eventlog", "record_index": 0, "flags": [flag(CLEARED, "A")]}], finished_at="2030-01-01T00:00:00+00:00")
@@ -227,8 +227,8 @@ class TriageFlagsApiTests(unittest.TestCase):
         state["analysis_id"] = "../flags-1"  # a state file never chooses the directory read
         (evil / "analysis.json").write_text(json.dumps(state), encoding="utf-8")
         page = self.get("/artifacts", kind="eventlog", limit=10)
-        self.assertEqual(page["flags_join"]["analysis_id"], "flags-1")
-        self.assertEqual(page["artifacts"]["eventlog"]["artifacts"][1]["flags"][0]["id"], CLEARED)
+        self.assertEqual(page["flags_join"]["analysis_id"], "flags-9")
+        self.assertEqual([bool(row["flags"]) for row in page["artifacts"]["eventlog"]["artifacts"]], [True, False, False, False])
 
     def test_index_is_built_once_and_rebuilt_when_the_set_changes(self) -> None:
         self.standard_flags()

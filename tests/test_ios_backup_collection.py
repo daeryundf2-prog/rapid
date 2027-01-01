@@ -1,0 +1,132 @@
+"""Collection of synthetic iOS backup manifests and their companion files."""
+
+import plistlib
+import sqlite3
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+
+from rapidtriage.artifacts.mobile.collector.provider import MobileExportProvider
+
+
+class BackupCollectionTests(unittest.TestCase):
+    def backup(self, name: str) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve() / name
+        root.mkdir()
+        with closing(sqlite3.connect(root / "Manifest.db")) as db, db:
+            db.execute("CREATE TABLE Files(fileID TEXT, domain TEXT, relativePath TEXT, flags INTEGER)")
+            db.execute("INSERT INTO Files VALUES ('abc', 'HomeDomain', 'Documents/note.txt', 1)")
+        (root / "Info.plist").write_bytes(plistlib.dumps({"Device Name": "Fixture"}))
+        (root / "Status.plist").write_bytes(plistlib.dumps({"SnapshotState": "finished"}))
+        return root
+
+    def check_manifest(self, root: Path):
+        rows = list(MobileExportProvider().collect(root))
+        self.assertEqual([r.details['relative_path'] for r in rows if r.artifact_type == 'ios-backup-file'], ['Documents/note.txt'])
+        self.assertEqual([r.details['row_count'] for r in rows if r.artifact_type == 'ios-backup-source'], [1])
+        return rows
+
+    def test_backup_rows_cite_the_discovered_spelling(self):
+        root = self.backup("B")
+        for path in root.iterdir():
+            path.rename(path.with_name(path.name.lower()))
+        rows = self.check_manifest(root)
+        self.assertEqual({Path(r.path).name for r in rows}, {"manifest.db", "info.plist", "status.plist"})
+        profile = next(r.details["ios_backup_root_profile"] for r in rows if r.artifact_type == "ios-backup-source")
+        self.assertEqual(profile["device_name"], "Fixture")
+        self.assertEqual(profile["snapshot_state"], "finished")
+        self.assertEqual({Path(f["path"]).name for f in profile["required_files"].values()},
+                         {"manifest.db", "info.plist", "status.plist"})
+
+    def test_case_colliding_companion_names_are_not_a_device_identification(self):
+        from rapidtriage.artifacts.mobile.ios.backup import (
+            build_ios_backup_root_profile,
+        )
+
+        root = self.backup("B")
+        other = root / "info.plist"
+        if not other.exists():
+            other.write_bytes(plistlib.dumps({"Device Name": "Other"}))
+        entries = [root / "Info.plist", other, root / "Status.plist"]
+        # WHY: a case-insensitive host cannot itself enumerate both names of a case-sensitive evidence backup.
+        with patch.object(Path, "glob", return_value=iter(entries)):
+            profile = build_ios_backup_root_profile(root / "Manifest.db", [], {"opened_readonly": True})
+        self.assertCountEqual(profile["required_files"]["Info.plist"]["candidate_paths"], [str(p) for p in entries[:2]])
+        self.assertEqual(profile["device_name"], "")
+        self.assertEqual(profile["snapshot_state"], "finished")
+
+    def test_unreadable_companion_does_not_fail_the_manifest(self):
+        root = self.backup("Backup")
+        read = Path.open
+
+        def open_except_info(path, *args, **kwargs):
+            if path == root / "Info.plist":
+                raise PermissionError(13, "Permission denied", str(path))
+            return read(path, *args, **kwargs)
+
+        with patch.object(Path, "open", open_except_info):
+            rows = self.check_manifest(root)
+        self.assertEqual([Path(r.path).name for r in rows if r.artifact_type == "collection-error"], ["Info.plist"])
+        source = next(r.details for r in rows if r.artifact_type == "ios-backup-source")
+        profile = source["ios_backup_root_profile"]
+        info = profile["required_files"]["Info.plist"]
+        self.assertTrue(info["present"])
+        self.assertTrue(info["read_error"])
+        self.assertNotIn("sha256", info)
+        self.assertEqual(profile["snapshot_state"], "finished")
+        self.assertEqual(profile["validation_status"], "review-required")
+        ready = source["ios_backup_report_grade_validation_plan"]["ready_slot_ids"]
+        self.assertNotIn("backup-root-required-files", ready)
+        self.assertNotIn("plist-device-status-metadata", ready)
+
+    def source(self, root: Path) -> dict:
+        return next(r.details for r in MobileExportProvider().collect(root) if r.artifact_type == "ios-backup-source")
+
+    def test_companion_stat_failure_is_not_a_missing_file_or_a_failed_manifest(self):
+        from rapidtriage.artifacts.mobile.ios.backup import (
+            build_ios_backup_root_profile,
+        )
+
+        root = self.backup("B")
+        real = Path.lstat
+
+        def denied(path):
+            if path.name == "Info.plist":
+                raise PermissionError(13, "denied")
+            return real(path)
+
+        with patch.object(Path, "lstat", denied):
+            profile = build_ios_backup_root_profile(root / "Manifest.db", [], {"opened_readonly": True})
+        info = profile["required_files"]["Info.plist"]
+        self.assertIsNone(info["present"])
+        self.assertIn("denied", info["read_error"])
+        self.assertNotIn("Info.plist", profile["missing_required_files"])
+        self.assertEqual(profile["snapshot_state"], "finished")
+        self.assertEqual(profile["validation_status"], "review-required")
+
+    def test_unreadable_encryption_flag_cannot_clear_authority_check(self):
+        root = self.backup("B")
+        (root / "Manifest.plist").write_bytes(b"<plist>")
+        source = self.source(root)
+        profile = source["ios_backup_root_profile"]
+        self.assertTrue(profile["manifest_plist"]["metadata_error"])
+        self.assertEqual(profile["encrypted_backup_state"], "encrypted-or-unknown")
+        ready = source["ios_backup_report_grade_validation_plan"]["ready_slot_ids"]
+        self.assertNotIn("encrypted-backup-authority", ready)
+
+    def test_status_plist_that_is_not_readable_is_not_complete(self):
+        root = self.backup("B")
+        self.assertIsNone(self.source(root)["ios_backup_root_profile"]["is_full_backup"])
+        (root / "Status.plist").write_bytes(b"<plist><dict>")
+        source = self.source(root)
+        profile = source["ios_backup_root_profile"]
+        self.assertIsNone(profile["is_full_backup"])
+        self.assertTrue(profile["required_files"]["Status.plist"]["metadata_error"])
+        self.assertEqual((profile["device_name"], profile["validation_status"]), ("Fixture", "review-required"))
+        ready = source["ios_backup_report_grade_validation_plan"]["ready_slot_ids"]
+        self.assertNotIn("plist-device-status-metadata", ready)
+        self.assertIn("backup-root-required-files", ready)

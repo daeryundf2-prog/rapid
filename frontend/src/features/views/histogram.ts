@@ -40,6 +40,8 @@ export interface TimelineHistogramPayload {
   max_bucket_count?: number;
   /** WHY: With `instants=1`, wall-clock timestamps without a known zone are counted here, not in the buckets. */
   zone_undetermined_events?: number;
+  /** WHY: with `instants=1`, evidence days recorded without a time of day are counted here, not in the buckets. */
+  date_only_events?: number;
   sources: Array<{ name: string; count: number }>;
   /** WHY: The `group=kind` schema retains folded artifact keys so `__other__` can be opened as a timeline filter. */
   group?: string;

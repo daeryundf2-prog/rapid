@@ -86,7 +86,7 @@ def execute_run_request(
         dry_run=request.dry_run,
         read_only=request.read_only,
         allow_output_in_evidence=request.allow_output_in_evidence,
-        copy_image_files=request.copy_image_files,
+        read_image_on_demand=request.read_image_on_demand,
         max_extract_size_bytes=request.max_extract_size_bytes,
         max_file_count=request.max_file_count,
         memory_cap_bytes=request.memory_cap_bytes,

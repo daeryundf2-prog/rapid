@@ -389,3 +389,15 @@ class JournalTests(unittest.TestCase):
         self.path.unlink()
         self.path.write_bytes(data)
         self.assertEqual(list(provider.collect(other_root)), [])
+
+    def test_high_invalid_entry_offset_does_not_hide_later_entries(self):
+        for compact in (False, True):
+            data, offsets = make_journal([[b"MESSAGE=bad"], [b"MESSAGE=two"], [b"MESSAGE=three"]], compact=compact)
+            slot = offsets["arrays"][0] + 24
+            for target, reason in ((2**32 - 1, "invalid-object-offset"), (offsets["arrays"][-1], "unexpected-object-type")):
+                with self.subTest(compact=compact, target=target):
+                    struct.pack_into("<I" if compact else "<Q", data, slot, target)
+                    rows = self.rows(data)
+                    self.assertEqual([row["fields"]["MESSAGE"] for row in rows if "fields" in row], ["two", "three"])
+                    issue, = [row for row in rows if "reason" in row]
+                    self.assertEqual((issue["reason"], issue["source_offset"], issue["reference_offset"]), (reason, target, slot))

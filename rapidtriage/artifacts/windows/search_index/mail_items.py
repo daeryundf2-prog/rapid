@@ -67,18 +67,19 @@ def _message_class(item: IndexItem) -> str:
 
 def mail_index_rows(messages: Iterable[IndexItem], base: Mapping[str, object]) -> tuple[list[ArtifactRecord], dict[str, int]]:
     """``(mail rows, counts)`` of the items :func:`is_mail_item` accepted."""
-    mails: list[IndexItem] = []
-    attachments: dict[str, list[IndexItem]] = {}
-    other_items: set[str] = set()
+    mails: list[tuple[tuple[str, str], IndexItem]] = []
+    attachments: dict[tuple[str, str], list[IndexItem]] = {}
+    other_items: set[tuple[str, str]] = set()
     for item in messages:
         url = item.text("System_ItemUrl")
+        table = str(item.locator["table"])
         outlook = is_outlook_url(url)
         if outlook and _ATTACHMENT_URL.search(url):
-            attachments.setdefault(_ATTACHMENT_URL.sub("", url), []).append(item)
+            attachments.setdefault((table, _ATTACHMENT_URL.sub("", url)), []).append(item)
         elif outlook and item_kind(_message_class(item)) not in ("message", "meeting"):
-            other_items.add(url)
+            other_items.add((table, url))
         else:
-            mails.append(item)
+            mails.append(((table, url), item))
     records = list(_rows(mails, attachments, other_items, base))
     mail_rows = sum(record.artifact_type == "email-message" for record in records)
     return records, {
@@ -89,11 +90,18 @@ def mail_index_rows(messages: Iterable[IndexItem], base: Mapping[str, object]) -
 
 
 def _rows(
-    messages: Iterable[IndexItem], attachments: dict[str, list[IndexItem]], other_items: set[str], base: Mapping[str, object]
+    messages: list[tuple[tuple[str, str], IndexItem]], attachments: dict[tuple[str, str], list[IndexItem]],
+    other_items: set[tuple[str, str]], base: Mapping[str, object]
 ) -> Iterator[ArtifactRecord]:
-    for item in messages:
-        url = item.text("System_ItemUrl")
-        indexed = attachments.pop(url, [])
+    parents: dict[tuple[str, str], list[IndexItem]] = {}
+    for key, item in messages:
+        if key in attachments:
+            parents.setdefault(key, []).append(item)
+    # WHY: Record format: an updated item leaves its deleted older version in the table; the one kept is the parent.
+    parents = {key: [item for item in found if not item.record_deleted] or found for key, found in parents.items()}
+    for key, item in messages:
+        url = key[1]
+        indexed = attachments.pop(key) if key in attachments and len(parents[key]) == 1 and parents[key][0] is item else []
         message = {**_message_fields(item), **_mail_item_fields(item, url)}
         own = [_attachment_fields(found) for found in indexed]
         stored = {entry["filename"] for entry in own}
@@ -106,8 +114,11 @@ def _rows(
             yield _attachment_row(record, indexed[index] if index < len(indexed) else item, own_item=index < len(indexed))
     for parent, indexed in attachments.items():
         for found in indexed:
-            record = attachment_record(_attachment_fields(found), _message_fields(found), base=base)
-            record.details["parent_message_missing"] = parent not in other_items
+            candidates = parents.get(parent)
+            record = attachment_record(_attachment_fields(found), {} if candidates else _message_fields(found), base=base)
+            record.details["parent_message_missing"] = not candidates and parent not in other_items
+            if candidates:
+                record.details["parent_candidates"] = [candidate.locator for candidate in candidates]
             yield _attachment_row(record, found, own_item=True)
 
 
@@ -152,12 +163,13 @@ def _message_fields(item: IndexItem) -> dict[str, object]:
     excerpt = item.text("System_Search_AutoSummary")
     names = item.texts("System_Message_FromName") or item.texts("System_Message_SenderName")
     addresses = item.texts("System_Message_FromAddress") or item.texts("System_Message_SenderAddress")
+    own_pair = item.texts("System_Message_FromName") and item.texts("System_Message_FromAddress")
     flags = item.integer("System_Message_Flags")
     fields: dict[str, object] = {
-        "from": _people(names, addresses) or item.text("System_ItemAuthors"),
-        "to": _people(item.texts("System_Message_ToName"), item.texts("System_Message_ToAddress")),
-        "cc": _people(item.texts("System_Message_CcName"), item.texts("System_Message_CcAddress")),
-        "bcc": _people(item.texts("System_Message_BccName"), item.texts("System_Message_BccAddress")),
+        "from": (_recipients(item, "From") if own_pair else _people(names, addresses)) or item.text("System_ItemAuthors"),
+        "to": _recipients(item, "To"),
+        "cc": _recipients(item, "Cc"),
+        "bcc": _recipients(item, "Bcc"),
         "sender_smtp_address": next((address for address in addresses if "@" in address), ""),
         "sender_x500_address": next((address for address in addresses if "@" not in address), ""),
         "subject": item.text("System_Subject") or item.text("System_Title") or item.text("System_ItemName"),
@@ -179,12 +191,24 @@ def _message_fields(item: IndexItem) -> dict[str, object]:
     return fields
 
 
+def _recipients(item: IndexItem, role: str) -> str:
+    names = item.texts(f"System_Message_{role}Name", keep_empty=True)
+    addresses = item.texts(f"System_Message_{role}Address", keep_empty=True)
+    while len(names) > len(addresses) and not names[-1]:
+        names.pop()
+    while len(addresses) > len(names) and not addresses[-1]:
+        addresses.pop()
+    return _people(names, addresses)
+
+
 def _people(names: list[str], addresses: list[str]) -> str:
     """``name <address>`` pairs; an Exchange directory name without ``@`` is no mail address and is left out."""
     if len(names) != len(addresses):
-        return ", ".join(dict.fromkeys([*names, *(address for address in addresses if "@" in address)]))
-    pairs = zip(names, addresses)
-    return ", ".join(f"{name} <{address}>" if "@" in address and name != address else name for name, address in pairs)
+        return ", ".join(filter(None, dict.fromkeys([*names, *(address for address in addresses if "@" in address)])))
+    return ", ".join(
+        f"{name} <{address}>" if name and "@" in address and name != address else name or address
+        for name, address in zip(names, addresses) if name or "@" in address
+    )
 
 
 def _attachment_fields(item: IndexItem) -> dict[str, object]:

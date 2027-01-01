@@ -28,7 +28,7 @@ from ..core.source_reader import (
 )
 from ..core.timeline import TimelineError, build_timeline_report, run_timeline
 from ..core.timeline_export import TimelineExportError, build_unified_timeline_export
-from .helpers import optional_path, print_json, resolved_path
+from .helpers import optional_path, print_json, resolved_path, typed_evidence_path
 
 
 def _run_summary_file(run_output: Path) -> Path:
@@ -218,7 +218,7 @@ def handle_source_read(args: argparse.Namespace, parser: argparse.ArgumentParser
         try:
             payload = run_source_read(
                 run_output,
-                args.path,
+                typed_evidence_path(args.path),
                 include_hashes=args.hash,
                 max_chars=args.max_chars,
                 hex_bytes=args.hex_bytes,
@@ -266,7 +266,7 @@ def handle_source_search(args: argparse.Namespace, parser: argparse.ArgumentPars
         try:
             payload = run_source_search(
                 run_output,
-                args.path,
+                typed_evidence_path(args.path),
                 args.keyword,
                 limit=args.limit,
                 context=args.context,

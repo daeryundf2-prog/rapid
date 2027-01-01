@@ -166,7 +166,12 @@ describe("M2: 데스크톱 메신저 › 앱별 보기 lists one server-filtered
     ]);
     const slack = byApp?.children?.find((node) => node.label === "Slack");
     expect(slack?.target?.fields).toEqual({ service: ["Slack"] });
-    expect(slack?.target?.types).toEqual(["chat-message", "chat-contact", "chat-attachment"]);
+    expect(slack?.target?.types).toEqual([
+      "chat-message",
+      "chat-unlinked-row",
+      "chat-contact",
+      "chat-attachment",
+    ]);
     expect(slack?.note).toBe("서버 필터: service=Slack");
   });
 

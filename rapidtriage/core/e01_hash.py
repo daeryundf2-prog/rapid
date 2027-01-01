@@ -91,6 +91,7 @@ def compute_ewf_media_hash(
         return _media_hash_unavailable("pyewf가 설치되지 않아 EWF 매체를 읽을 수 없습니다")
     if (parts := ewf_image_parts(segment_paths)).fault:
         return _media_hash_unavailable(f"매체 해시를 계산하지 못했습니다. {parts.problem}")
+    segment_paths = parts.acquisition
     try:
         handle = pyewf.handle()
         handle.open([str(path) for path in segment_paths])
@@ -224,8 +225,11 @@ def run_e01_streaming_hash(
     json_path = output_dir / "e01-streaming-hash.json"
     markdown_path = output_dir / "e01-streaming-hash.md"
     is_e01 = is_e01_path(source_path)
-    segment_profile = build_e01_segment_set_profile(source_path) if is_e01 else {}
+    segment_profile = build_e01_segment_set_profile(source_path, max_sections=None) if is_e01 else {}
     segment_paths = tuple(discover_e01_segments(source_path)) if is_e01 else (source_path,)
+    trailing = int(segment_profile.get("trailing_segment_count") or 0)
+    if trailing:
+        segment_paths = ewf_image_parts(segment_paths).acquisition
     states = {path: _file_state(path) for path in segment_paths}
     segment_sizes = {path: size for path, (size, _modified) in states.items()}
     segment_set_size = sum(segment_sizes.values())
@@ -289,8 +293,9 @@ def run_e01_streaming_hash(
             "claims_decoded_media_hash": False,
             "claims_acquisition_media_hash": False,
             "segment_count": len(segment_paths),
-            "coverage": "all-discovered-segments" if len(segment_paths) > 1 else "single-file",
+            "coverage": "through-terminal-segment" if trailing else "all-discovered-segments" if len(segment_paths) > 1 else "single-file",
             "aggregate_definition": (
+                "digests cover the acquisition through its terminal segment, excluding trailing files" if trailing else
                 "digests cover every discovered segment's container bytes concatenated in "
                 "discovered segment order"
             ),

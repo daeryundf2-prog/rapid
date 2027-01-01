@@ -163,6 +163,26 @@ class MessageFieldTests(unittest.TestCase):
 
 
 class ShortcutTimeTests(unittest.TestCase):
+    def test_zero_target_times_use_the_header_for_local_and_network_links(self) -> None:
+        from rapidtriage.artifacts.windows.recent_files import (
+            parse_lnk_metadata_from_bytes,
+        )
+        from tests.test_d19_formats import lnk_header
+        from tests.test_parser_quality_prefetch_lnk import (
+            link_info_local,
+            link_info_network,
+        )
+
+        local = link_info_local(1, "L", "C:\\Lab\\", "notes.txt")
+        network = link_info_network(r"\\lab\share", "notes.txt")
+        rows = []
+        for info, ticks in ((local, 0), (network, 0), (b"", 0), (network, 2**64 - 1), (local, 2**64 - 1)):
+            header = bytearray(lnk_header(2 if info else 0))
+            struct.pack_into("<Q", header, 0x24, ticks)
+            rows.append({"artifact_type": "recent-shortcut", "details": parse_lnk_metadata_from_bytes(bytes(header) + info + bytes(4))})
+        flags, _ = run_rows({"recent-files": rows})
+        self.assertEqual([r["index"] for r in flags["lnk.timestamp_anomaly"]], [0, 1])
+
     def test_shortcut_file_times_come_from_the_image_listing(self) -> None:
         """MS-SHLLINK holds no time of the link file itself; $STANDARD_INFORMATION of the listing does. A copy's time is none."""
         folder = r"C:\Users\kim\Recent"
@@ -285,3 +305,9 @@ class MobileExportScopeTests(unittest.TestCase):
         busan = [self.row("b", "mobile-location", i, latitude=35.1, longitude=129.0) for i in range(25)]
         self.assertEqual(self.flagged("mobile.location_outlier", seoul + busan), set())
         self.assertEqual(self.flagged("mobile.location_outlier", [*seoul, busan[0] | {"details": {**seoul[0]["details"], "latitude": 35.1, "longitude": 129.0}}]), {"a"})  # type: ignore[dict-item]
+
+    def test_a_deleted_column_is_read_as_a_flag(self) -> None:
+        """Vendor exports write the Deleted column as Yes/true/1 or as words; "Not deleted" and "Intact" are no deletion."""
+        values = ["Yes", "true", "1", "Deleted", "freelist", "Not deleted", "Intact", "No", "0", "Undeleted"]
+        rows = [self.row(value, "mobile-message", i, deleted_state=value, timestamp="2024-01-01T00:00:00Z") for i, value in enumerate(values)]
+        self.assertEqual(self.flagged("mobile.deleted_calls_sms", rows), {"Yes", "true", "1", "Deleted", "freelist"})

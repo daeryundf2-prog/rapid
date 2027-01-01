@@ -31,6 +31,7 @@ from .deliverable_files import (
     ZipFiles,
     safe_relative,
 )
+from .e01_lazy import FILLED_FILE_NAME, PLAN_FILE_NAME, SERVER_LOG_NAME, STATS_FILE_NAME
 from .report_run_record import RUN_AUDIT_NAME, mapping, rows
 from .run.persist import CASE_DB_FILE_NAME
 from .run.progress import RUN_PROGRESS_FILE_NAME
@@ -388,6 +389,12 @@ def _read_run_folder(check: _Verification) -> None:
         if check.files.size(name) is not None:
             check.records.setdefault(name, "")
             check.notes.append(f"{name}: 이 파일의 해시는 감사 기록에 없어 바뀌었는지 확인할 수 없습니다")
+    for plan in [name for name in check.files.names() if name.rpartition("/")[2] == PLAN_FILE_NAME and name.count("/") <= 1]:
+        # WHY: provenance: the process that reads the image writes these whenever someone looks at a file, so the audit has no hash of them.
+        for name in (plan.removesuffix(PLAN_FILE_NAME) + own for own in (STATS_FILE_NAME, SERVER_LOG_NAME, FILLED_FILE_NAME)):
+            if check.files.size(name) is not None:
+                check.records.setdefault(name, "")
+                check.notes.append(f"{name}: 이미지에서 파일을 읽을 때마다 바뀌는 실행 기록이라 해시가 없습니다. 증거의 내용은 들어 있지 않습니다")
 
 
 def _read_bundle(check: _Verification, prefix: str) -> None:

@@ -107,13 +107,14 @@ class ParallelTextIndex:
             path.unlink(missing_ok=True)
 
     def _index(self, path: Path) -> None:
-        """Thread body. After a failure it still takes rows, so :meth:`add` never waits for a dead worker, up to its one ``None``."""
+        """Thread body. After a failure it still takes rows, so :meth:`add` never waits for a dead worker."""
+        # WHY: each worker of the evidence index gets one sentinel; its iterator stays exhausted if finalizing the index fails.
         batches = iter(self._rows.get, None)
         try:
             self._index_rows(path, batches)
         except Exception as exc:
             self._errors.append(exc)
-            for _rows in batches:
+            for _ in batches:
                 pass
 
     def _index_rows(self, path: Path, batches: Iterator[Sequence[tuple[object, ...]]]) -> None:

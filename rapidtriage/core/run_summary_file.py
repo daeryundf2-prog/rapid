@@ -8,13 +8,14 @@ whatever the size reported before the open.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
 import stat
 import uuid
 from collections.abc import Mapping
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from .zip_members import ARCHIVED_SOURCE_SEPARATOR
 
@@ -118,6 +119,108 @@ def confine_imported_output_dir(summary: dict[str, object], import_dir: Path, *,
     return True
 
 
+NOT_INCLUDED_NAME = "원본 없음"
+RECEIVED_KEY = "received_from_another_pc"
+PATHS_THERE_KEY = "paths_on_the_other_pc"
+RECEIVED_NAME = "rapidtriage-received.json"
+"""Stands in the folder of a run that came in a case file from another PC, with the SHA-256 of that file."""
+_PLACE = re.compile(r"\s*(?:[A-Za-z]:|[\\/~%]|\.{1,2}(?:[\\/]|$)|file:)", re.IGNORECASE)
+_DATABASE_OUTPUTS = frozenset({"case_db", "previous_case_db", "summary"})
+_RUN_PLACES = frozenset({"root", "scan_scope_root", "analysis_root", "stage_dir"})
+_EVIDENCE_PLACES = frozenset({"source_path", "original_path", "staged_path", "path"})
+
+
+def confine_received_run(summary: dict[str, object]) -> None:
+    """Let a run that came from another PC name no place outside its own folder.
+
+    WHY: evidence: the summary was written by someone else, and the viewer serves files below the evidence folders that a summary names.
+    A place that does not exist stands for each of them, and :data:`PATHS_THERE_KEY` keeps which one, only to be shown and compared
+    (:func:`path_there`): two images may have one name. What a reader then opens is checked again by :func:`confined_place`, because a
+    text can name a place in more ways than one can list."""
+    folder = str(summary.get("output_dir") or "")
+    nowhere = str(Path(folder) / NOT_INCLUDED_NAME)
+    kept = summary.get(PATHS_THERE_KEY)
+    there = {str(place): str(recorded) for place, recorded in kept.items()} if isinstance(kept, Mapping) else {}
+    places = {recorded: place for place, recorded in there.items()}
+
+    def stand_in(recorded: str) -> str:
+        if recorded not in places:
+            name, number = PureWindowsPath(recorded).name, 1
+            name = "" if name in (".", "..") else name
+            place = Path(nowhere) / name
+            while str(place) in there:
+                number += 1
+                place = Path(nowhere) / str(number) / name
+            places[recorded], there[str(place)] = str(place), recorded
+        return places[recorded]
+
+    def here(recorded: object) -> object:
+        """A place of the run: as recorded when it lies below the folder of the run, else a stand-in."""
+        if recorded is None or recorded == "" or str(recorded) in there:
+            return recorded
+        moved = recorded_path_here(summary, str(recorded)).partition(ARCHIVED_SOURCE_SEPARATOR)[0]
+        return recorded if isinstance(recorded, str) and _inside(moved, folder) is not None else stand_in(str(recorded))
+
+    def away(recorded: object) -> object:
+        """A place of the evidence, which never lies in the folder of the run."""
+        return recorded if recorded is None or recorded == "" or str(recorded) in there else stand_in(str(recorded))
+
+    def looked_through(value: object, key: str = "", depth: int = 0) -> object:
+        if key in _RUN_PLACES and depth < 2:
+            return here(value)
+        if key in _EVIDENCE_PLACES and depth < 2:
+            return away(value)
+        if isinstance(value, Mapping) and depth < 8:
+            return {name: looked_through(item, str(name), depth + (key != "source_integrity")) for name, item in value.items()}
+        if isinstance(value, list) and depth < 8:
+            return [looked_through(item, key, depth) for item in value]
+        if isinstance(value, str) and _PLACE.match(value):
+            return here(value)
+        return None if isinstance(value, (Mapping, list)) else value
+
+    for key, value in summary.items():
+        if key in ("source", "sources", "inputs") or key in _RUN_PLACES or isinstance(value, str) and key not in ("output_dir", "recorded_output_dir"):
+            summary[key] = looked_through(value, key)
+    summary["root"] = summary.get("root") or nowhere
+    outputs = summary.get("outputs")
+    if isinstance(outputs, Mapping):
+        # WHY: evidence: only the databases of the program that stand in the folder of the run were looked at before they came in.
+        summary["outputs"] = {
+            name: path for name, path in outputs.items()
+            if name not in _DATABASE_OUTPUTS or len(own := _inside(str(path), folder) or []) == 1 and own[0].lower().startswith("rapidtriage-")
+        }  # fmt: skip
+    safety = summary.get("safety")
+    if isinstance(safety, Mapping):
+        summary["safety"] = {**safety, "known_good_hash_feeds": []}
+    summary[RECEIVED_KEY] = True
+    summary[PATHS_THERE_KEY] = there
+
+
+def confined_place(summary: Mapping[str, object], place: Path) -> Path:
+    """``place`` (resolved); of a run that came from another PC only when it lies in the folder of the run, else a place that does not exist."""
+    if not summary.get(RECEIVED_KEY):
+        return place
+    own = str(summary.get("output_dir") or "")
+    folder = Path(own).resolve()
+    return place if own and place.is_relative_to(folder) else folder / NOT_INCLUDED_NAME
+
+
+def path_there(summary: Mapping[str, object], path: object) -> str:
+    """``path`` as the PC that processed the evidence recorded it; only text to show and compare, never a place to open."""
+    there = summary.get(PATHS_THERE_KEY)
+    return str(there.get(str(path), path) if isinstance(there, Mapping) else path or "")
+
+
+def received_case_sha256(folder: Path) -> str:
+    """The case file that the run in ``folder`` came in; empty for every other run."""
+    try:
+        with (folder / RECEIVED_NAME).open("rb") as stream:
+            found = json.loads(stream.read(4_096))
+    except (OSError, ValueError):
+        return ""
+    return str(found.get("case_file_sha256") or "unknown") if isinstance(found, dict) else "unknown"
+
+
 def leave_out_outside_outputs(summary: dict[str, object], *, follow_links: bool) -> None:
     """Keep only the outputs that lie in the ``output_dir`` of an imported summary; the others are named in
     :data:`OUTPUTS_LEFT_OUT`. ``follow_links`` reads the folder: also a link in it that leads out is left out,
@@ -162,9 +265,16 @@ def localize_run_outputs(summary: dict[str, object], run_dir: Path) -> None:
     The import rule (:func:`confine_imported_output_dir`) applied to a run read by its folder. An output that
     then lies outside ``run_dir`` raises :class:`RunSummaryFileError`; the original run's files are never read
     in its place. Where no folder was moved such an output is left out (:func:`leave_out_outside_outputs`).
-    The evidence paths (``root``, ``source``) stay as recorded.
+    The evidence paths (``root``, ``source``) stay as recorded, but for a run that came from another PC.
     """
     declared = summary.get("output_dir")
+    for own in (RECEIVED_KEY, PATHS_THERE_KEY):
+        summary.pop(own, None)
+    if received_case_sha256(run_dir):
+        confine_imported_output_dir(summary, run_dir)
+        leave_out_outside_outputs(summary, follow_links=True)
+        confine_received_run(summary)
+        return
     if not confine_imported_output_dir(summary, run_dir) or not declared:
         leave_out_outside_outputs(summary, follow_links=True)
         return

@@ -25,6 +25,9 @@ from .cloud import distance_km
 
 CALLS_MESSAGES = select(types={"mobile-call", "mobile-message"})
 DELETED_STATES = frozenset({"deleted", "recovered", "freelist", "free-page", "journal", "wal", "unallocated", "carved"})
+# WHY: in the export formats "Not deleted", "Non-deleted", "No" deny the state they name ("Intact" names none).
+_NEGATIONS = frozenset({"not", "non", "no", "never"})
+_WORD = re.compile(r"[a-z]+")
 
 
 def phone_key(value: str) -> str:
@@ -56,6 +59,23 @@ class BackupUnencrypted(Rule):
         return RuleResult(evidence(backup=row.text("device_name", "source_path"), encrypted=False), note="비암호화 백업은 건강·키체인·Safari 일부를 담지 않음")
 
 
+def deletion_flag(row: RowView) -> bool:
+    return any(row.flag(key) is True for key in ("deleted", "is_deleted"))
+
+
+def state_says_deleted(state: str) -> bool:
+    """A deletion state or flag of an export: ``deleted``, ``freelist`` …, or a yes flag (``Yes``, ``true``, ``1``) in
+    the Deleted column; ``Not deleted``, ``Undeleted`` and ``Intact`` are not deleted."""
+    flag = as_bool(state)
+    if flag is not None:
+        return flag
+    words = _WORD.findall(state)
+    if _NEGATIONS.intersection(words):
+        return False
+    return bool(DELETED_STATES.intersection(words) or "freepage" in words or "free" in words and "page" in words
+                or any("deleted" in word and not word.startswith("un") for word in words))
+
+
 @register("mobile.deleted_calls_sms")
 class DeletedCallsSms(Rule):
     """Call/SMS row recovered from free pages/journal or marked deleted."""
@@ -64,7 +84,7 @@ class DeletedCallsSms(Rule):
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         state = row.text("deleted_state", "recovery_source", "record_state", "deletion_state").lower()
-        if state not in DELETED_STATES and "deleted" not in state and as_bool(row.get("deleted", "is_deleted")) is not True:
+        if not (state_says_deleted(state) or deletion_flag(row)):
             return None
         return RuleResult(evidence(state=state or "deleted", counterpart=counterpart(row), timestamp=row.text("timestamp")))
 

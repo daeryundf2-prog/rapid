@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -92,6 +93,7 @@ def build_logon_session_records(root: Path, records: Sequence[ArtifactRecord]) -
     (state, source file, offset) and never change status, end time or duration.
     """
     groups: dict[str, tuple[str, list[_LogonSessionEntry], list[_LogonSessionEntry]]] = {}
+    display_keys: dict[str, str] = {}
     counted: set[tuple[str, str, str, int]] = set()
     for record in records:
         if record.artifact_type != "eventlog-event" or not isinstance(record.details, Mapping):
@@ -100,6 +102,8 @@ def build_logon_session_records(root: Path, records: Sequence[ArtifactRecord]) -
         if not is_logon_session_event(details):
             continue
         key, key_basis = logon_session_key_and_basis(details)
+        original, _basis = logon_session_key_and_basis(details, canonical=False)
+        key = display_keys.setdefault(key, original)
         if not key:
             continue
         if is_active_event_record(details) and _is_second_copy(details, counted):
@@ -294,10 +298,14 @@ def build_logon_session_record(
     )
 
 
-def logon_session_key_and_basis(details: Mapping[str, object]) -> tuple[str, str]:
+def logon_session_key_and_basis(details: Mapping[str, object], *, canonical: bool = True) -> tuple[str, str]:
     data = mapping_field(details, "data")
     logon_id = str(details.get("logon_id") or "") or first_data_text(data, "TargetLogonId", "LogonId", "SubjectLogonId")
     computer = str(details.get("computer") or "")
+    if canonical:
+        computer = computer.casefold()
+    if canonical and re.fullmatch(r"0[xX][a-fA-F0-9]+", logon_id):
+        logon_id = hex(int(logon_id, 16))
     user = str(details.get("user_name") or details.get("target_user_name") or details.get("subject_user_name") or "")
     if logon_id:
         return "|".join(item for item in (computer, user.casefold(), logon_id.lower()) if item), "user-and-logon-id"

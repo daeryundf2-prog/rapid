@@ -200,7 +200,7 @@ describe("CaseWizard (Q-X1)", () => {
       mode: "fraud",
       read_only: true,
       overwrite: false,
-      copy_image_files: false,
+      read_image_on_demand: false,
     });
     expect(posts[2]?.body).toMatchObject({ case_number: "2026-고단-1234", examiner: "홍길동" });
     expect(posts[3]?.body).toMatchObject({ evidence_number: "E-01", source_type: "e01", verify_hash: true });

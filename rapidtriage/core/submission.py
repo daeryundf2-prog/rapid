@@ -15,6 +15,7 @@ from .collector_errors import (
 from .filetime import unix_ns_to_iso
 from .hash_cache import compute_hashes_cached, hash_stream
 from .local_paths import lexically_within, names_remote_or_device
+from .moved_run import evidence_locator, output_locator
 from .zip_members import ARCHIVED_SOURCE_SEPARATOR
 
 HASH_ALGORITHMS = ("md5", "sha1", "sha256")
@@ -28,13 +29,14 @@ def bookmark_in_report(bookmark: Mapping[str, object]) -> bool:
     return isinstance(review, Mapping) and bool(review.get("include_in_report"))
 
 
-def bookmarks_here(case_payload: Mapping[str, object], locate: Callable[[str], str]) -> Mapping[str, object]:
-    """``case_payload`` with the evidence and output files of its bookmarks where ``locate`` says they are now.
+def bookmarks_here(case_payload: Mapping[str, object], run_summary: Mapping[str, object]) -> Mapping[str, object]:
+    """``case_payload`` with the evidence and output files of its bookmarks where they are now.
 
     A bookmark whose evidence moved keeps the path its output row names as ``reference.recorded_path``."""
     bookmarks = case_payload.get("bookmarks")
     if not isinstance(bookmarks, list):
         return case_payload
+    locate, locate_output = evidence_locator(run_summary), output_locator(run_summary)
 
     def moved(bookmark: object) -> object:
         if not isinstance(bookmark, Mapping):
@@ -43,13 +45,13 @@ def bookmarks_here(case_payload: Mapping[str, object], locate: Callable[[str], s
         snapshot = dict(snapshot) if isinstance(snapshot, Mapping) else {}
         reference = dict(reference) if isinstance(reference, Mapping) else {}
         path, file = str(snapshot.get("path") or ""), str(reference.get("file") or "")
-        if locate(path) == path and locate(file) == file:
+        if locate(path) == path and (not file or locate_output(file) == file):
             return bookmark
         if locate(path) != path:
             reference["recorded_path"] = path
             snapshot["path"] = locate(path)
         if file:
-            reference["file"] = locate(file)
+            reference["file"] = locate_output(file)
         return {**bookmark, "snapshot": snapshot, "reference": reference}
 
     return {**case_payload, "bookmarks": [moved(bookmark) for bookmark in bookmarks]}
@@ -120,15 +122,18 @@ def build_submission_manifest(
             skipped.append(build_skip(bookmark, path=Path(raw_path), reason="outside-allowed-roots"))
             continue
         reference_payload = dict(reference) if isinstance(reference, Mapping) else {}
-        source_path = _place_on_disk(raw_path)
+        # WHY: evidence: "~" in a recorded path is the home of a user of the evidence ("~/.ssh/id_rsa") or a file name
+        # ("~$report.docx"), never the home of the examiner.
+        source_path = Path(raw_path).resolve()
         item_path = ""
         withheld = verify_reference_row(reference_payload, source_cache)
         if not withheld and any(source_path.is_relative_to(root) for root in allowed) and not source_path.is_file():
             holder = holding_file(raw_path, holder_reference or reference_payload, source_cache, locate)
             if holder and not names_remote_or_device(holder):
-                source_path, item_path = _place_on_disk(holder), raw_path
+                source_path, item_path = Path(holder).resolve(), raw_path
         if not any(source_path.is_relative_to(root) for root in allowed):
-            skipped.append(build_skip(bookmark, path=source_path, reason="outside-allowed-roots"))
+            named = source_path if Path(raw_path).is_absolute() else Path(raw_path)
+            skipped.append(build_skip(bookmark, path=named, reason="outside-allowed-roots"))
             continue
         folder = source_path.is_dir()
         lost = not folder and not source_path.is_file()
@@ -243,20 +248,13 @@ def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[
     }
 
 
-def _place_on_disk(path: str) -> Path:
-    try:
-        return Path(path).expanduser().resolve()
-    except RuntimeError:
-        # WHY: evidence: a file can be named "~$report.docx", which is no home of a user.
-        return Path(path).resolve()
-
-
 def indicator_source_row(reference: Mapping[str, object], item: Mapping[str, object]) -> dict[str, str]:
     """The reference of the output row that one of the ``sources`` of the cited indicator names."""
-    # WHY: provenance: a moved run still names the folder of the original; its outputs lie beside the indicators output.
+    # WHY: provenance: a moved run still names the folder of the original; its outputs lie beside the indicators output. On Windows
+    # a name with a colon leads to another drive or to a hidden stream of a file.
     name = str(item.get("output_path") or "").replace("\\", "/").rsplit("/", 1)[-1]
     folder = Path(str(reference.get("file"))).parent
-    output = next((path for path in (folder / "artifacts" / name, folder / name) if name and path.is_file()), None)
+    output = next((path for path in (folder / "artifacts" / name, folder / name) if name and ":" not in name and path.is_file()), None)
     return {"file": str(output or ""), "pointer": "/".join(str(item.get("pointer") or "").split("/")[:3])}
 
 
@@ -568,7 +566,7 @@ def recorded_file_times(reference: Mapping[str, object], source_path: Path, cach
         row_path = None
     # WHY: the output row of a moved run still names the place the evidence copy was written to.
     cited = isinstance(row_path, str) and (
-        row_path == reference.get("recorded_path") or _place_on_disk(row_path) == source_path
+        row_path == reference.get("recorded_path") or Path(row_path).resolve() == source_path
     )
     if row is not None and cited:
         if "time_origin" not in row:
@@ -630,8 +628,8 @@ SKIP_REASON_LABELS = {
 }
 
 
-def missing_submission_message(manifest: Mapping[str, object]) -> str | None:
-    """Korean refusal naming every report candidate the manifest could not carry, or ``None``."""
+def missing_submission_message(manifest: Mapping[str, object], *, received: bool = False) -> str | None:
+    """Korean refusal naming every report candidate the manifest could not carry, or ``None``. ``received``: the run came from another PC."""
     skipped = [item for item in manifest.get("skipped") or [] if isinstance(item, Mapping)]
     if not skipped:
         return None
@@ -650,4 +648,6 @@ def missing_submission_message(manifest: Mapping[str, object]) -> str | None:
         if item.get("path"):
             line += f" — {item.get('path')}"
         lines.append(line)
+    if received and any(item.get("reason") in ("outside-allowed-roots", "missing-or-not-file") for item in skipped):
+        lines.append("다른 PC에서 가져온 사건입니다. 폴더 증거의 원본은 사건 파일에 담기지 않으므로, 이 항목이 든 보고서는 보낸 PC에서 만드세요.")
     return "\n".join(lines)

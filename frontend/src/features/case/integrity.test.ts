@@ -61,6 +61,15 @@ describe("evidence hash reference label (E01 embedded vs entered value)", () => 
     expect(itemSealWord(item)).toBe("불일치");
   });
 
+  it("says that a result came from the PC that sent the case, and only while there is one", () => {
+    const item = evidence({ hash_status: "matched", hash_from_other_pc: true, hashes: { sha256: SHA } });
+    expect(itemSealWord(item)).toBe("대조 일치 (보낸 PC에서) · 입력한 기대값");
+    expect(sealMeta(sealState([item]))?.label).toBe("대조 일치 (보낸 PC에서)");
+    const placed = { ...item, hash_status: "not-requested" };
+    expect(itemSealWord(placed)).toBe("검증 안 함");
+    expect(sealMeta(sealState([placed]))?.label).toBe("해시 미검증");
+  });
+
   it("has no reference before a hash finishes", () => {
     expect(comparedReference(evidence({ hash_status: "computed" }))).toBeUndefined();
     expect(referenceLabel(evidence({ hash_status: "computed" }))).toBe("");

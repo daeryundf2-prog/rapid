@@ -12,7 +12,7 @@ from ...artifacts import clear_collect_cache
 from ...artifacts.media import MEDIA_HASH_PROFILES
 from .. import collection_index, on_demand_open, telemetry
 from ..approved_inputs import FileIdentity
-from ..e01_lazy import copying_image_files
+from ..e01_lazy import finish_run_reading, reading_images_on_demand
 from ..evidence_state import LIVE, OUTPUT_INSIDE, EvidenceState, evidence_state
 from ..files import (
     DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
@@ -111,7 +111,7 @@ def run_triage_mode(
     replay_of: Mapping[str, object] | None = None,
     run_id: str | None = None,
     allow_output_in_evidence: bool = False,
-    copy_image_files: bool = False,
+    read_image_on_demand: bool = False,
 ) -> dict[str, object]:
     """Run every triage stage for ``root`` into ``output_dir``.
 
@@ -290,7 +290,7 @@ def run_triage_mode(
             if not evidence_before.digest and not (resume and RunPaths(output_dir).fingerprint.is_file()):
                 set_unproven_copy_aside(output_dir)
             try:
-                with copying_image_files(copy_image_files):
+                with reading_images_on_demand(read_image_on_demand):
                     input_root, image_result = prepare_run_input_root(
                         root,
                         input_kind=input_kind,
@@ -347,7 +347,7 @@ def run_triage_mode(
                         keywords=keywords,
                         e01_partition_start_sector=e01_partition_start_sector,
                         source_image=source_image,
-                        copy_image_files=copy_image_files,
+                        read_image_on_demand=read_image_on_demand,
                         evidence_state=evidence_before,
                         image_partition=getattr(image_result, "partition_start_sector", None),
                         unread_partitions=left_partitions,
@@ -362,6 +362,8 @@ def run_triage_mode(
             control_watcher.stop()
             progress.fail(exc)
             raise
+        finally:
+            finish_run_reading(output_dir)
         control_watcher.stop()
         # The status follows plan.outcome (a cancel_all after the report stage started is rejected).
         progress.finish()

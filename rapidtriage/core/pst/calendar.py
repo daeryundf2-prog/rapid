@@ -64,7 +64,12 @@ def read_recurrence(data: bytes) -> Recurrence:
             raise PstError(f"지원하지 않는 반복 형식 0x{kind:X}")
         if period > 1:
             parts.insert(1, f"INTERVAL={period}")
-        end_type, count, _first_day, deleted = struct.unpack_from("<4I", data, position)
+        end_type, count, first_day, deleted = struct.unpack_from("<4I", data, position)
+        # WHY: RFC 5545 defaults to Monday. Only Sunday crosses the boundary when the week starts on Sunday.
+        if kind == _BY_WEEK and period > 1 and (first_day != 0 or mask & 1):
+            if first_day >= len(_WEEKDAYS):
+                raise PstError("잘못된 주 시작 요일")
+            parts.append(f"WKST={_WEEKDAYS[first_day]}")
         position += 16
         if deleted > _MAX_DATES:
             raise PstError("손상된 반복 규칙")

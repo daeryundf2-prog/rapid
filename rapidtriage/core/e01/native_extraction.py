@@ -13,7 +13,7 @@ from ..e01_extract_engine import (
     E01_RUST_EXTRACT_ENGINE_LABEL,
     extract_engine_metadata,
 )
-from ..e01_lazy import COPY_REQUESTED
+from ..e01_lazy import on_demand_asked
 from ..e01_native import (
     DISC_READER_TOOL,
     FAT_READER_TOOL,
@@ -200,7 +200,7 @@ def native_recovered_manifest(
         notes.extend(missing)
         reading.append(LOGFILE_UNREAD_NOTE)
     materialization = dict(result.get("materialization") or {})
-    if materialization.get("mode") == "full" and not str(materialization["reason"]).startswith(COPY_REQUESTED):
+    if materialization.get("mode") == "full" and on_demand_asked():
         reading.append(f"이미지 안의 파일을 모두 결과 폴더로 꺼내 처리했습니다. 까닭: {materialization['reason']}.")
     deleted_files = dict(result.get("deleted_files") or {})
     existing_files, usn_journal = dict(result.get("existing_files") or {}), dict(result.get("usn_journal") or {})

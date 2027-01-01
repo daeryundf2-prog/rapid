@@ -34,7 +34,7 @@ MAX_DIRECTORY_BYTES = 8 * 1024 * 1024
 MAX_TOTAL_DIRECTORY_BYTES = 64 * 1024 * 1024
 JOLIET_ESCAPES = (b"%/@", b"%/C", b"%/E")
 UDF_IDENTIFIERS = (b"BEA01", b"NSR02", b"NSR03", b"TEA01")
-PARSER_VERSION = "iso9660-listing-v1"
+PARSER_VERSION = "iso9660-listing-v2"
 
 
 class IsoFormatError(ValueError):
@@ -82,11 +82,14 @@ def _text(raw: bytes, joliet: bool) -> str:
     return raw.decode("ascii", errors="replace").rstrip(" \x00")
 
 
-def _name(raw: bytes, joliet: bool) -> str:
-    name = _text(raw, joliet)
-    if ";" in name:
-        name = name.rsplit(";", 1)[0]
-    return name.rstrip(".") if "." in name and name.endswith(".") else name
+def file_name(raw: bytes, joliet: bool) -> str:
+    """The name of a file without its version number; a ``;`` that no number follows belongs to the name."""
+    identifier = _text(raw, joliet)
+    base, _, version = identifier.rpartition(";")
+    if base and version.isascii() and version.isdecimal() and int(version) <= 32767:
+        return base.removesuffix(".")
+    # WHY: ISO 9660 7.5.1: a name of the primary tree has its "." even without an extension.
+    return identifier if joliet else identifier.removesuffix(".")
 
 
 def _records(data: bytes) -> tuple[list[tuple[int, int, int, str | None, bytes]], bool]:
@@ -211,7 +214,8 @@ def list_iso(path: Path, *, check_cancel: Callable[[], None] | None = None) -> d
                         open_sections = None
                     continue
                 open_sections = None
-                name = _name(raw_name, is_joliet)
+                identifier = _text(raw_name, is_joliet)
+                name = identifier if flags & 0x02 else file_name(raw_name, is_joliet)
                 full = f"{parent}/{name}" if parent else name
                 is_dir = bool(flags & 0x02)
                 if len(entries) >= MAX_ENTRIES:
@@ -221,6 +225,7 @@ def list_iso(path: Path, *, check_cancel: Callable[[], None] | None = None) -> d
                 entries.append(
                     {
                         "name": full[:500],
+                        "identifier": identifier,
                         "name_encoding": "utf-16-be(joliet)" if is_joliet else "ascii(iso9660)",
                         "is_dir": is_dir,
                         "compressed_size": 0 if is_dir else child_size,

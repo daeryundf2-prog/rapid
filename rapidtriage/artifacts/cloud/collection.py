@@ -22,7 +22,7 @@ from .._coverage import (
     truncated_source_record,
     unreadable_path_record,
 )
-from .._mbox import MESSAGE_PARSE_ERRORS, MboxReader
+from .._mbox import MESSAGE_PARSE_ERRORS, MboxReader, enclosed_mail_fields
 from .._shared import (
     SNAPSHOT_HASH_ALGORITHMS,
     SNAPSHOT_MEMORY_LIMIT,
@@ -439,6 +439,7 @@ def collect_mbox_rows(
                     source_hashes=source_hashes,
                     details=normalize_scoped_row("cloud-mail", row, source_path=source_path, scope=scope),
                 )
+                record.details.update(enclosed_mail_fields(message.enclosed))
                 if end_missing:
                     record.details.update(INCOMPLETE_MESSAGE)
                 if message.truncated:

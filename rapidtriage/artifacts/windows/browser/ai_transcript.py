@@ -52,14 +52,23 @@ def ai_transcript_evidence(
     }
 
 
+def _thread(row: Mapping[str, object]) -> tuple[object, ...]:
+    if row.get("conversation_id"):
+        return ("id", row["conversation_id"])
+    if row.get("container_pointer") is not None:
+        return ("container", row.get("source_path"), row.get("document_index"), row["container_pointer"])
+    # WHY: browser evidence can hold a question and its answer in different files; such a pair is rated lower, not dropped.
+    return ("storage",)
+
+
 def build_ai_transcript_summary(conversation_rows: Sequence[Mapping[str, object]]) -> dict[str, object]:
     pairs: list[dict[str, object]] = []
-    pending: dict[str, Mapping[str, object]] = {}
+    pending: dict[tuple[object, ...], Mapping[str, object]] = {}
     orphan_questions = 0
     orphan_answers = 0
     for row in conversation_rows:
         direction = str(row.get("direction") or "")
-        conversation_id = str(row.get("conversation_id") or "")
+        conversation_id = _thread(row)
         if direction == "question":
             if conversation_id in pending:
                 orphan_questions += 1

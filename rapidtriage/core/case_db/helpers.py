@@ -55,7 +55,7 @@ def safe_extract_text(path: Path, kind: str) -> tuple[str, str]:
 def hash_existing_file(path: str) -> dict[str, str]:
     if not path:
         return {}
-    resolved = Path(path).expanduser()
+    resolved = Path(path)
     try:
         if not resolved.is_file():
             return {}
@@ -68,7 +68,7 @@ def path_size(path: str) -> int | None:
     if not path:
         return None
     try:
-        resolved = Path(path).expanduser()
+        resolved = Path(path)
         return resolved.stat().st_size if resolved.is_file() else None
     except OSError:
         return None

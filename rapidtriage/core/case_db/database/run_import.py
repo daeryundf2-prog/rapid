@@ -15,7 +15,7 @@ from ...docs import OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION
 from ...docs.archive_members import split_member_path
 from ...evidence_text import json_text
 from ...local_paths import names_remote_or_device
-from ...moved_run import evidence_locator
+from ...moved_run import evidence_locator, received_filter
 from ...recovery import (
     is_deleted_candidate_kind,
     is_recovered_candidate_kind,
@@ -252,6 +252,7 @@ class RunImports:
         outputs = summary.get("outputs")
         if not isinstance(outputs, Mapping):
             raise CaseDatabaseError("run summary does not include outputs")
+        source_allowed = source_allowed or received_filter(summary)
         if self._import_connection is None and self.path.is_file():
             # WHY: provenance: a SQLite file of the evidence given by mistake must not get the tables of a case.
             assert_supported_existing_schema_version(self.path)

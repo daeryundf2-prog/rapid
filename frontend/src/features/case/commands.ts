@@ -87,6 +87,24 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
       },
     },
     {
+      id: "case.export",
+      label: "사건 내보내기…",
+      group: "case",
+      icon: "download",
+      disabledReason: (ctx) => caseOfRunReason(ctx.runId),
+      run: (ctx) => {
+        const link = caseLinkOf(ctx.runId);
+        if (link) dialogs().openDialog("case-export", { caseId: link.caseId });
+      },
+    },
+    {
+      id: "case.file.import",
+      label: "사건 파일 가져오기…",
+      group: "case",
+      icon: "inbox",
+      run: () => dialogs().openDialog("case-file-import"),
+    },
+    {
       id: "case.evidence.add",
       label: "증거 추가…",
       group: "case",

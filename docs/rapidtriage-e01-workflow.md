@@ -21,7 +21,9 @@ When you select an E01/Ex01 directly:
 
 For split EWF sets, the output records `segment_set_profile`: selected segment, discovered segment count,
 segment numbers, contiguous/missing-segment warnings, selected-is-first status, total segment bytes, and a
-commercial note that this is filename/sequence provenance rather than native EWF segment-table decoding.
+note describing the filename and sequence checks. When an EWF terminal section precedes extra
+segments and the image has all its stated data, those segments are left out and the warning names them. Acquisition errors and the streaming container hash
+cover the acquisition through its terminal segment.
 
 If any required tool is missing, direct E01 processing is blocked and the UI/API tells you to mount or export first.
 

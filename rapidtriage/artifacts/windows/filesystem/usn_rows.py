@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ....core.files.recorded_times import file_modified
+from ....core.filetime import filetime_to_iso_7
 from ....core.models import ArtifactRecord
 from ....core.recovery import (
     CANDIDATE_KIND_DELETED_ENTRY,
@@ -251,6 +252,7 @@ def build_native_usn_record(
         "file_name": file_name,
         "file_path": file_path,
         "timestamp": str(record.get("timestamp") or ""),
+        "timestamp_100ns": (filetime_to_iso_7(record.get("timestamp_filetime")) or "") if record.get("timestamp") else "",
         "timestamp_source": "usn_filetime" if record.get("timestamp") else "invalid_or_missing_filetime",
         "deleted_hint": bool(record.get("deleted_hint")),
         "recovery": usn_recovery_record(record),

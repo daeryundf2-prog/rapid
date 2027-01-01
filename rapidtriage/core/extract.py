@@ -145,6 +145,13 @@ def run_extract(
         if reason:
             skipped_entries.append({"original_path": str(source_path), "reason": reason})
             continue
+        try:
+            with source_path.open("rb") as stream:
+                stream.read(1)
+        except OSError as exc:
+            # WHY: evidence: one file that does not open does not keep the others from the examiner; it is listed with its reason.
+            skipped_entries.append({"original_path": str(source_path), "reason": "unreadable", "detail": exc.strerror or type(exc).__name__})
+            continue
         if holds_secret(source_path):
             skipped_entries.append(
                 {
@@ -406,7 +413,7 @@ def resolve_payload_root(root_value: object, base_dir: Path) -> InputRoot | None
 
 
 def resolve_source_path(path_value: str, root: InputRoot | None, base_dir: Path) -> Path:
-    source_path = Path(path_value).expanduser()
+    source_path = Path(path_value)
     if source_path.is_absolute():
         return source_path.resolve()
     if root is not None:

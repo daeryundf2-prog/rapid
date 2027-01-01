@@ -15,9 +15,9 @@ from ..e01_lazy import (
     FILLED_FILE_NAME,
     SERVER_LOG_NAME,
     STATS_FILE_NAME,
+    plans_below,
     read_plan_meta,
 )
-from ..e01_lazy import PLAN_FILE_NAME as LAZY_PLAN_FILE_NAME
 from ..mediascan_engine import summarize_builds
 from ..native_engines import PYTHON, RUST, engine_statuses, package_source_identity
 from .output_claim import RUN_LOCK_NAME
@@ -42,7 +42,7 @@ def audited_run_outputs(
     # WHY: provenance: the process that serves an on-demand E01 tree writes these three after the audit too.
     served = [
         plan.with_name(name)
-        for plan in _on_demand_plans(output_dir)
+        for plan in plans_below(output_dir)
         for name in (FILLED_FILE_NAME, STATS_FILE_NAME, SERVER_LOG_NAME)
     ]
     left_out = (*live_files, output_dir / RUN_LOCK_NAME, *served)
@@ -54,15 +54,11 @@ def audited_run_outputs(
     return [*listed, *swept]
 
 
-def _on_demand_plans(output_dir: Path) -> list[Path]:
-    return [*output_dir.glob(LAZY_PLAN_FILE_NAME), *output_dir.glob(f"*/{LAZY_PLAN_FILE_NAME}")]
-
-
 def on_demand_tree_roots(output_dir: Path) -> set[str]:
     """Extraction folders under ``output_dir`` served on demand from their E01 image: no bytes of
     theirs were written by the run, and the catalog and plan beside each bind every file to it."""
     roots: set[str] = set()
-    for plan in _on_demand_plans(output_dir):
+    for plan in plans_below(output_dir):
         roots.add(os.path.normcase(os.path.abspath(str(read_plan_meta(plan)["extract_dir"]))))
     return roots
 

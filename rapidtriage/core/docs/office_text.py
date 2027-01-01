@@ -324,8 +324,7 @@ def _office_layout(
 
 class _OfficeRun(NamedTuple):
     text: str
-    deleted: bool
-    """A ``w:delText`` run: labelled as a tracked deletion in the preview."""
+    revision: str
     group: int | None
     """Search-text deletion span within the paragraph (a ``w:del`` element or a stray ``w:delText``); ``None``: live text."""
 
@@ -333,17 +332,17 @@ class _OfficeRun(NamedTuple):
 def _office_runs(node: ET.Element) -> list[_OfficeRun]:
     """The paragraph's text runs in source order, without inventing spaces between formatting changes."""
     runs: list[_OfficeRun] = []
-    groups = 0
+    groups: list[str] = []
     stack: list[tuple[ET.Element, int | None]] = [(child, None) for child in reversed(node)]
     while stack:
         child, group = stack.pop()
         tag = child.tag.rsplit("}", 1)[-1]
         if tag == "p":
             continue  # WHY: A nested paragraph supplies its own evidence text, not its anchor's.
-        if group is None and tag in {"del", "delText"}:
+        if group is None and tag in {"del", "delText", "moveFrom"}:
             # WHY: Keep deleted evidence separate for search, without splitting its formatting runs.
-            group = groups
-            groups += 1
+            group = len(groups)
+            groups.append("이동 전" if tag == "moveFrom" else "추적 삭제")
         stack.extend((item, group) for item in reversed(child))
         match tag:
             case "t" | "delText":
@@ -355,7 +354,7 @@ def _office_runs(node: ET.Element) -> list[_OfficeRun]:
             case _:
                 continue
         if text:
-            runs.append(_OfficeRun(text, tag == "delText", group))
+            runs.append(_OfficeRun(text, groups[group] if group is not None else "", group))
     return runs
 
 
@@ -382,13 +381,16 @@ def _docx_text(root: ET.Element) -> _OfficeText:
     lines: list[str] = []
     for paragraph in paragraphs:
         pieces: list[str] = []
-        in_deletion = False
+        revision = ""
         for run in paragraph:
-            if run.deleted != in_deletion:
-                in_deletion = run.deleted
-                pieces.append("[추적 삭제: " if in_deletion else "]")
+            if run.revision != revision:
+                if revision:
+                    pieces.append("]")
+                revision = run.revision
+                if revision:
+                    pieces.append(f"[{revision}: ")
             pieces.append(run.text)
-        if in_deletion:
+        if revision:
             pieces.append("]")
         if (line := "".join(pieces)).strip():
             lines.append(line)

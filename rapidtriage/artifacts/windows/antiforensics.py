@@ -23,10 +23,11 @@ from __future__ import annotations
 import hashlib
 import re
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
+from ...core.text_edits import Edit, EditedText, Stage
 from .._walk import sorted_evidence_paths
 
 BITLOCKER_PARSER = "windows-bitlocker-recovery-key-file"
@@ -73,22 +74,45 @@ def redact_recovery_key_text(file_name: str, text: str) -> str:
     too). A recognised key file name additionally masks any 8x6-digit hyphenated value
     even when its checksum fails.
     """
-    redacted = _redact_passwords_in_parts(redact_recovery_passwords(text))
-    if redacted and is_recovery_key_text_name(file_name):
-        # A recognised key file: every 8x6-digit group is masked, checksum or not.
-        redacted = RECOVERY_PASSWORD.sub(lambda match: mask_recovery_password(match.group(1)), redacted)
-    return redacted
+    return EditedText(text, recovery_key_stages(file_name)).shown
 
 
-def _redact_passwords_in_parts(text: str) -> str:
-    pieces: list[str] = []
+def recovery_key_stages(file_name: str) -> tuple[Stage, ...]:
+    """The replacements of :func:`redact_recovery_key_text`, in their order."""
+    # A recognised key file: every 8x6-digit group is masked, checksum or not.
+    return (recovery_password_edits, _edits_in_parts, *((_every_group_edits,) if is_recovery_key_text_name(file_name) else ()))
+
+
+def recovery_password_edits(text: str) -> list[Edit]:
+    """Every checksum-valid recovery password written in one piece, with its mask."""
+    if len(text) < 48:
+        return []
+    return [
+        (match.start(), match.end(), mask_recovery_password("-".join(_recovery_groups(match.group(0)))))
+        for match in RECOVERY_PASSWORD_LOOSE.finditer(text)
+        if recovery_password_candidate_valid(match.group(0))
+    ]
+
+
+def _edits_in_parts(text: str) -> list[Edit]:
+    edits: list[Edit] = []
     done = 0
     for match in _RECOVERY_PASSWORD_IN_PARTS.finditer(text):
         candidate = match.group(0) + match.group(1)
         if match.start() >= done and recovery_password_candidate_valid(candidate):
-            pieces += [text[done : match.start()], mask_recovery_password("-".join(_recovery_groups(candidate)))]
             done = match.end(1)
-    return "".join([*pieces, text[done:]]) if pieces else text
+            edits.append((match.start(), done, mask_recovery_password("-".join(_recovery_groups(candidate)))))
+    return edits
+
+
+def _every_group_edits(text: str) -> list[Edit]:
+    return [(match.start(), match.end(), mask_recovery_password(match.group(1))) for match in RECOVERY_PASSWORD.finditer(text)]
+
+
+def recovery_password_spans(text: str) -> Iterator[tuple[int, int]]:
+    """Places of the checksum-valid recovery passwords in ``text``, whole or in parts."""
+    for stage in (recovery_password_edits, _edits_in_parts):
+        yield from ((start, end) for start, end, _mask in stage(text))
 
 
 def _recovery_groups(candidate: str) -> list[str]:
@@ -105,18 +129,7 @@ def recovery_password_candidate_valid(candidate: str) -> bool:
 def redact_recovery_passwords(text: str) -> str:
     """Every checksum-valid BitLocker recovery password in ``text`` masked as
     ``XXXXXX-…-XXXXNN`` (whatever separator the text used)."""
-    if not text or len(text) < 48:
-        return text
-
-    def replace(match: re.Match[str]) -> str:
-        candidate = match.group(0)
-        groups = _recovery_groups(candidate)
-        if not groups or not recovery_password_candidate_valid(candidate):
-            return candidate
-        return mask_recovery_password("-".join(groups))
-
-    redacted = RECOVERY_PASSWORD_LOOSE.sub(replace, text)
-    return text if redacted == text else redacted
+    return EditedText(text, (recovery_password_edits,)).shown
 
 
 def contains_recovery_password(text: str) -> bool:

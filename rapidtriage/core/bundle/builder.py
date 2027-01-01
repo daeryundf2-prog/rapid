@@ -23,6 +23,7 @@ from ..moved_run import evidence_locator
 from ..report_run_record import mapping
 from ..reported_files import FileLookup, files_beside, list_bytes, reported_files
 from ..review_submission import split_earlier
+from ..run_summary_file import RECEIVED_KEY
 from ..submission import (
     REPORT_MAX_ITEMS,
     bookmarks_here,
@@ -150,8 +151,7 @@ def build_submission_bundle(
     case_json = case_json.expanduser().resolve()
     output_dir = output_dir.expanduser().resolve()
     if case_payload is None:
-        locate = evidence_locator(run_summary) if run_summary else str
-        case_payload = split_earlier(bookmarks_here(load_case_payload(case_json), locate))
+        case_payload = split_earlier(bookmarks_here(load_case_payload(case_json), run_summary or {}))
     manifest = build_submission_manifest(
         case_payload,
         allowed_roots=allowed_roots,
@@ -160,7 +160,7 @@ def build_submission_bundle(
         locate=evidence_locator(run_summary) if run_summary else str,
         case=case_identity(report_details, intake_evidence),
     )
-    missing = missing_submission_message(manifest)
+    missing = missing_submission_message(manifest, received=bool(run_summary and run_summary.get(RECEIVED_KEY)))
     if missing:
         raise BundleError(missing)
     zip_path = output_dir.with_name(f"{output_dir.name}.zip")

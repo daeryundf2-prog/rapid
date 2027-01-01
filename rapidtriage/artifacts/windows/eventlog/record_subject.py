@@ -7,6 +7,7 @@ its EventData.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 
 NULL_SID = "S-1-0-0"
@@ -21,6 +22,7 @@ SID_FIELDS_BY_NAME_SOURCE = {
 
 def event_user_sid(pick: Callable[..., str], user_name: str, name_source: str, header_sid: str) -> dict[str, str]:
     """``user_sid`` of the named account, and ``record_user_sid`` when another account logged the event."""
+    header_sid = _account_sid(header_sid)
     if user_name:
         sid = _first_sid(pick, SID_FIELDS_BY_NAME_SOURCE.get(name_source, ("UserSid",)))
         if not sid:
@@ -28,12 +30,17 @@ def event_user_sid(pick: Callable[..., str], user_name: str, name_source: str, h
             sid = header_sid if SERVICE_ACCOUNT_BY_SID.get(header_sid, account) == account else ""
     else:
         sid = header_sid or _first_sid(pick, ("TargetUserSid", "SubjectUserSid", "UserSid"))
-    sid = "" if sid == NULL_SID else sid
     return {"user_sid": sid, **({"record_user_sid": header_sid} if header_sid and header_sid != sid else {})}
 
 
+def _account_sid(value: str) -> str:
+    # WHY: export format: the cell is the bare SID, "%{S-1-...}" as the record stores it, or the SID with its name in brackets.
+    match = re.fullmatch(r"\s*(?:%?\{)?(S-1-(?:[0-9]+|0x[0-9a-f]+)(?:-[0-9]+)+)\}?(?:\s*\(.*\))?\s*", value, re.IGNORECASE)
+    return "" if match is None or match[1].upper() == NULL_SID else match[1]
+
+
 def _first_sid(pick: Callable[..., str], names: tuple[str, ...]) -> str:
-    return next((sid for sid in map(pick, names) if sid not in ("", "-", NULL_SID)), "")
+    return next((sid for name in names if (sid := _account_sid(pick(name)))), "")
 
 
 def event_process_id(

@@ -4,6 +4,43 @@
 
 ### Added
 
+- On Windows, an E01 or raw image with an NTFS volume can be processed without copying its files out: 이미지의 파일을 꺼내지 않고 처리 in the advanced
+  options, or `--read-image-on-demand`. The image is read once, and the content of a file is read from it when something opens the file,
+  compared with the digest of that first pass and given back after a minute. The results are those of the copied files. The output folder
+  takes less space by about the size of the files in the image, and the run takes somewhat longer. The content of a file can be seen later
+  only while the image is there, and the output folder cannot be copied with Explorer; 사건 내보내기 puts the content into the case file. The
+  files are copied out all the same into a FAT32 or exFAT drive, for a split raw image, for an image with a part that cannot be read, for a FAT,
+  exFAT or UDF volume and without the Rust engine; the report says why.
+- Such a run that was cut off goes on with the files where they are. When the image, the chosen partition or the prepared list does not fit
+  any more, it stops and says why, and deletes nothing.
+- A file that the image does not give while such a run reads it is named in 처리 문제 and in the report, and the run ends as partly done.
+
+### Changed
+
+- 파일 추출 of several files goes on past one that cannot be read, and lists it with the reason. One such file stopped it with an error.
+
+### Fixed
+
+- A run whose output drive gets full while the timeline is written names the full drive. It said that another program uses the file.
+- A `$MFT` bitmap that cannot be read whole is told: 처리 문제 says that missing files could not be looked for. Nothing was said.
+
+## 0.2.3
+
+### What you will notice first
+
+- A case that is processed again keeps the marks, bookmarks and notes on every record whose values did not change. The others are listed to be looked at again.
+- A whole case goes to another PC as one file and goes on there. The file has no password.
+- A file named with `~` in the evidence no longer opens the one in the home folder of the examiner.
+- Many records that were left out or read wrongly are there: mail, documents, phones, messengers, the registry and the event logs. Resume a case of an
+  earlier version, or process it anew, to read them.
+- Ticked rows, all results and the report carry the information of the original files, as Excel, CSV or JSON.
+
+### Added
+
+- A case goes to another PC as one file. 사건 내보내기 writes the case, its evidence list, notes, results and verdicts into
+  `<name>.rapidcase`, on request with the original images, and shows the SHA-256 of the file. 사건 파일 가져오기 on the first screen takes
+  it in as a case of its own once every file has the SHA-256 that the case file records; otherwise nothing is added. The case file has no
+  password and says so. Evidence folders stay behind, and the place of evidence that did not go along is named again on the other PC.
 - Rows ticked in a list are exported from one dialog as XLSX, CSV, HTML or JSON, on request with the original files in one ZIP. Each row
   says where its file was, its size, times and what they are the times of, whether it was deleted, and its hashes: those recorded by the run
   apart from those computed at the export, with a warning when they differ. The dialog replaces 추출. Copies are not written into a folder that overlaps the evidence, and those
@@ -33,15 +70,6 @@
 
 ### Changed
 
-- On Windows, an E01 or raw image with an NTFS volume is processed without copying its files out. The image is read once, and the content of a
-  file is read from it when something opens the file, compared with the digest of that first pass and given back after a minute. The results are
-  those of the copied files. The output folder takes less space by about the size of the files in the image; reviewing the content of a
-  file later needs the image. 이미지 안의 파일을 모두 꺼내 두기 in the advanced options, or `--copy-image-files`, copies them as before. So does
-  a run into a FAT32 or exFAT drive, of a split raw image, of an image with a part that cannot be read, of a FAT, exFAT or UDF volume, and
-  one without the Rust engine; the report says why.
-- A run of such an image that was cut off goes on with the files where they are. When the image, the chosen partition or the prepared list
-  does not fit any more, it stops and says why, and deletes nothing.
-- A file that the image does not give while a run reads it is named in 처리 문제 and in the report, and the run ends as partly done.
 - A run of a PC with millions of files needs several gigabytes less memory while it collects artifacts: the list of every path is kept once
   and packed, where the mail, memory, macOS, KakaoTalk and Windows collectors each made their own.
 - 항목 names what a row is about: the term of a search, the original name of a file in the Recycle Bin, and the number, format and
@@ -53,11 +81,14 @@
 - A search that ran out of time says that few or no results do not mean that there are none, and one press goes on: 색인 만들기
   without an index, or the same words in the index without the options that only the slow search has. A pattern has no such button.
 - The tree calls the list of all times 타임라인, like the rest of the console.
+- The list of earlier verdicts to look at again opens faster in a large case.
 
 ### Fixed
 
-- A run whose output drive gets full while the search index of its case is written ends and says so. It could stand still without an end.
-- A run whose output drive gets full while the timeline is written names the full drive. It said that another program uses the file.
+- A run that is resumed after a reader was corrected keeps the marks, notes and bookmarks on every record whose values did not change. One
+  corrected record, such as a photo with a damaged time, could take them from all others of its type. A mark no longer moves to a record
+  of which a value changed in every row or is gone; it is listed for the examiner. A mark on the timeline follows the record that the
+  entry is made from, not the wording of the entry. Results with many marks are matched faster.
 - 열 보기 works on 사진 again; the button did nothing there.
 - The picture beside a deleted one shows what is not certain about its own content, and about the folder both came from. Moving on dropped
   every such note.
@@ -81,7 +112,7 @@
 - The copy of a damaged `$MFT` never gets larger than what the image has of its volume, also when the boot sector or the partition table
   states a huge size. A copy that does not fit on the output drive is not started, and 처리 문제 says so. It could fill the drive.
 - Files that a damaged run list, size or valid length of the `$MFT` hides are told: 처리 문제 says how many records its bitmap has in use that
-  are not in their place, or that the bitmap could not be read whole. Such a run named nothing.
+  are not in their place. Such a run named nothing.
 - A change of the evidence during a run is also told for more than 32 GB on a drive without change times, such as exFAT, and for more than
   200,000 files, by the names, sizes and modification times of the first 200,000. Such runs said nothing.
 - A search of an imported run names the results that lie outside its folder and were not read. It said nothing and found 0.
@@ -92,10 +123,22 @@
 - One damaged value no longer costs the record that holds it or the records after it: a photo with an impossible GPS time, a chat message
   with an oversized time, a line of a Linux log at the edge of the calendar, a file in the Recycle Bin of an image whose name only looks
   like an index, a time zone that does not exist (`+24:00`), and a cut file name in an EGG archive. The value is left out or kept as
-  written, and the rest is read. Resuming a finished run of an earlier version keeps its photo times, messages and EGG lists; process the
-  evidence anew to read them.
+  written, and the rest is read.
 - `rapidtriage case-backup` refuses a database that is no case of Rapid and leaves it as it is. It could write into an evidence database that was named by mistake.
 - The files of one category open at once in a large case after the first page. Every page read the whole list of files again.
+- A path in the evidence that begins with `~`, such as `~/.ssh/id_rsa`, is never looked up in the home folder of the examiner. When that folder was
+  part of the evidence, the file of the examiner was opened, hashed and copied in its place. Make reports and exports with such records again.
+- A search for a path on one drive no longer shows the same path on another, and finds it in the drive folders of collection tools too. Lists, preview,
+  saving and search divide an mbox file at the same places, and the answers of one conversation stay together.
+- Two visits of a browser at one moment stay two, the creation time of a volume in a Prefetch file is in the timeline, and a day without a time
+  is not taken for midnight. Rules with a date read the time a mail was sent. One event is marked once.
+- Recovery does not end at the small picture inside a PNG, and recognises large ZIP and Office files.
+- BitLocker recovery keys and private keys are masked in the excerpts of reading, search and reports; the number and the place of the hits stay. The
+  original views and the stored results still hold them (`docs/rapidtriage-known-limitations.md`).
+- 62 kinds of values are read that were missing or wrong in mail, PST, PDF, Hancom and Word files, EGG, ISO and E01 segments, Linux, macOS, memory dumps, phones,
+  KakaoTalk, cloud exports and photos.
+- Windows records: an intact record beside a damaged one is kept, and what could not be read is not called absent. An account, a time or an
+  attachment is given only when the records name a single one. Rows of Viber that belong to no chat are listed as such.
 
 ## 0.2.2
 

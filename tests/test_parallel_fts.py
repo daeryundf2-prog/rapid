@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import queue
 import sqlite3
 import tempfile
 import threading
@@ -122,6 +123,51 @@ class ParallelDocumentIndexTests(unittest.TestCase):
         reference = self.build("serial", workers=1)
         with mock.patch.object(parallel_fts, "FTS5_FORMAT_VERSION", 99):
             self.assert_same_search(reference, self.build("rebuilt", workers=3))
+
+    def assert_worker_error(self, operation: str) -> None:
+        failure = sqlite3.OperationalError("database or disk is full")
+
+        def execute(sql: str) -> None:
+            if operation in sql:
+                raise failure
+
+        worker = mock.Mock()
+        worker.execute.side_effect = execute
+        if operation == "executemany":
+            worker.executemany.side_effect = failure
+        with closing(sqlite3.connect(":memory:")) as connection:
+            connection.execute("CREATE VIRTUAL TABLE docs USING fts5(body)")
+            index = parallel_fts.ParallelTextIndex(connection, ["docs"], scratch=self.root / "index", workers=1)
+            # WHY: both sides of the queue of evidence rows are bounded so a missing consumer or a second wait for None fails the test.
+            get = index._rows.get
+            timed_out = False
+
+            def bounded_get():
+                nonlocal timed_out
+                try:
+                    return get(timeout=2)
+                except queue.Empty:
+                    timed_out = True
+                    return None
+
+            with (
+                mock.patch.object(parallel_fts.sqlite3, "connect", return_value=worker),
+                mock.patch.object(index._rows, "get", bounded_get),
+                mock.patch.object(index._rows, "put", partial(index._rows.put, timeout=2)),
+                index,
+            ):
+                for rowid in range(1, 5):
+                    index.add([(rowid, "text")])
+                with self.assertRaises(sqlite3.OperationalError) as raised:
+                    index.finish()
+            self.assertFalse(timed_out, "worker waited for a second sentinel")
+            self.assertIs(raised.exception, failure)
+            worker.close.assert_called_once()
+
+    def test_finalize_disk_error_does_not_wait_for_second_sentinel(self) -> None:
+        for operation in ("optimize", "COMMIT"):
+            with self.subTest(operation=operation):
+                self.assert_worker_error(operation)
 
 
 class RunRowIndexTests(unittest.TestCase):

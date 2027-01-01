@@ -43,7 +43,7 @@ from ..artifact_sort_merged import (
 from ..helpers import get_output_path, run_not_finished_message
 from ..jsonl_records import jsonl_records_path, payload_profiles
 from ..list_view import project_artifact_row, project_page
-from ..pagination import paginate_artifact_output
+from ..pagination import decode_pagination_cursor, paginate_artifact_output
 from ..row_conditions import MATCH_CACHE, RowConditions, output_stamp
 from ..text_filter import combine_predicates, nfc_fold, row_matches_text
 from ..tree import live_run_block
@@ -448,13 +448,19 @@ def artifact_kind_pages(
             elif filters.selects_rows:
                 pages[kind] = _filtered_kind_page(store, run_id, kind, payload, filters, offset=offset, limit=limit)
             else:
-                pages[kind] = paginate_artifact_output(
-                    payload,
-                    payload_path=get_output_path(store, run_id, name),
-                    offset=offset,
-                    limit=limit,
-                    cursor=cursor,
-                )
+                path = get_output_path(store, run_id, name)
+                try:
+                    pages[kind] = paginate_artifact_output(payload, payload_path=path, offset=offset, limit=limit, cursor=cursor)
+                except FileNotFoundError as exc:
+                    records = jsonl_records_path(payload, path)
+                    if len(wanted_kinds) == 1 or records is None or exc.filename != str(records):
+                        raise
+                    # WHY: a stored preview has no verified JSONL positions; keep it apart from citable rows.
+                    pages[kind] = {
+                        **payload, "artifacts": [], "preview": payload.get("artifacts") or [], "records_status": "missing-record-stream",
+                        "pagination": {"offset": decode_pagination_cursor(cursor) if cursor else offset, "limit": limit,
+                                       "total": payload_record_count(payload), "returned": 0, "has_more": False, "truncated": True},
+                    }
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
         except PermissionError as exc:

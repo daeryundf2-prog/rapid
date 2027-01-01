@@ -8,6 +8,7 @@ from typing import BinaryIO
 
 from .encoding import CRYPT_NAMES
 from .errors import (
+    FOLDER_PARENT_MISMATCH,
     FOLDER_UNREADABLE,
     ITEM_LISTED_TWICE,
     ProblemLog,
@@ -27,6 +28,7 @@ PR_PST_PASSWORD = 0x67FF
 PR_CONTAINER_CLASS = 0x3613
 STATE_ORPHAN = "orphan"
 STATE_UNLISTED = "folder-table-damaged"
+STATE_PARENT_CONFLICT = "folder-parent-conflict"
 _PAGE_BITS = 16
 
 
@@ -53,9 +55,12 @@ class _NidSet:
 
 @dataclass(frozen=True)
 class Folder:
+    """``hierarchy_name``: a name in ``path`` comes from the folder list of its parent, not from the folder itself."""
+
     nid: int
     path: tuple[str, ...]
     container_class: str = ""
+    hierarchy_name: bool = False
 
 
 @dataclass
@@ -63,12 +68,15 @@ class ItemEntry:
     """An item of a folder's contents table (``state`` empty) or one that only the node index still has.
 
     ``orphan``: its folder's table is intact and does not list it. ``folder-table-damaged``: it may well be listed there.
+    ``folder-parent-conflict``: only folder ``listed_in`` lists it, but the node index names folder ``index_parent``.
     """
 
     nid: int
     folder: Folder
     state: str = ""
     row: TableRow | None = field(default=None, repr=False)
+    listed_in: int = 0
+    index_parent: int = 0
 
 
 class PstStore:
@@ -82,7 +90,8 @@ class PstStore:
         self.unlinked_folder_count = 0
         self.associated_item_count = 0
         self.has_password = False
-        self._damaged_tables: set[int] = set()
+        self._complete_tables: set[int] = set()
+        self._conflicting_items: dict[int, int] = {}
         self.display_name, number = "", 0
         try:
             node = self.ndb.node(STORE_NID)
@@ -113,51 +122,68 @@ class PstStore:
 
         ``with_rows`` adds the contents table row (subject, times, size) without opening the item itself.
         """
-        seen_folders, seen_items = _NidSet(), _NidSet()
+        seen_items = _NidSet()
         parents: dict[int, Folder] = {}
-        yield from self._folder_entries(ROOT_FOLDER_NID, (), seen_folders, seen_items, parents, with_rows)
+        yield from self._folder_entries(ROOT_FOLDER_NID, None, seen_items, parents, with_rows)
         # WHY: the format also keeps every folder in the node index with its parent's id, which survives a damaged table.
-        for node in self.ndb.nodes():
-            if node.nid & 0x1F == NID_FOLDER and node.nid not in seen_folders:
-                parent = parents.get(node.parent_nid)
-                self.unlinked_folder_count += 1
-                yield from self._folder_entries(
-                    node.nid, parent.path if parent else (), seen_folders, seen_items, parents, with_rows
-                )
+        unlinked = {node.nid: node.parent_nid for node in self.ndb.nodes() if node.nid & 0x1F == NID_FOLDER and node.nid not in parents}
+        for start in unlinked:
+            nid = start
+            chain: dict[int, int] = {}
+            while nid in unlinked and nid not in parents and nid not in chain:
+                chain[nid] = unlinked[nid]
+                nid = chain[nid]
+            for folder_id in reversed(chain):
+                if folder_id not in parents:
+                    self.unlinked_folder_count += 1
+                    yield from self._folder_entries(folder_id, parents.get(chain[folder_id]), seen_items, parents, with_rows)
         for node in self.ndb.nodes():
             if node.nid & 0x1F == NID_MESSAGE and seen_items.add(node.nid):
-                state = STATE_UNLISTED if node.parent_nid in self._damaged_tables else STATE_ORPHAN
+                if node.nid in self._conflicting_items:
+                    yield ItemEntry(node.nid, Folder(0, ()), STATE_PARENT_CONFLICT,
+                                    listed_in=self._conflicting_items[node.nid], index_parent=node.parent_nid)
+                    continue
+                # WHY: A missing child proves an orphan only after reading every source record in the parent index.
+                state = STATE_ORPHAN if node.parent_nid in self._complete_tables else STATE_UNLISTED
                 yield ItemEntry(node.nid, parents.get(node.parent_nid) or Folder(node.parent_nid, ()), state)
 
     def _folder_entries(
-        self, root: int, path: tuple[str, ...], seen_folders: _NidSet, seen_items: _NidSet, parents: dict[int, Folder], with_rows: bool
+        self, root: int, above: Folder | None, seen_items: _NidSet, parents: dict[int, Folder], with_rows: bool
     ) -> Iterator[ItemEntry]:
-        stack = [(root, path)]
+        stack: list[tuple[int, Folder | None, TableRow | None]] = [(root, above, None)]
         while stack:
-            nid, parent_path = stack.pop()
-            if not seen_folders.add(nid):
+            nid, parent, listed = stack.pop()
+            if nid in parents:
                 self.problems.note(FOLDER_UNREADABLE, f"폴더 0x{nid:X}이 두 번 나옴")
                 continue
-            folder = self._folder(nid, parent_path)
+            folder = self._folder(nid, parent, listed)
+            if folder is None:
+                continue
             parents[nid] = folder
             yield from self._contents(folder, seen_items, with_rows)
-            children = [child for child in self._table_ids(folder, NID_HIERARCHY) if child & 0x1F == NID_FOLDER]
-            stack.extend((child, folder.path) for child in reversed(children))
+            stack.extend((child, folder, row) for child, row in reversed(self._children(folder)) if child & 0x1F == NID_FOLDER)
 
-    def _folder(self, nid: int, parent_path: tuple[str, ...]) -> Folder:
-        self.folder_count += 1
+    def _folder(self, nid: int, parent: Folder | None, listed: TableRow | None) -> Folder | None:
         name = container_class = ""
         try:
             node = self.ndb.node(nid)
             if node is None:
                 raise PstError("노드가 없음")
+            if parent and node.parent_nid and node.parent_nid != parent.nid:
+                # WHY: A stale Trash link cannot establish deletion of a live subtree in the evidence.
+                # The other parent or the unlinked-folder pass can still recover it.
+                self.problems.note(FOLDER_PARENT_MISMATCH, f"폴더 0x{nid:X}: 목록 0x{parent.nid:X}, 부모 0x{node.parent_nid:X}")
+                return None
             values = PropertyContext(self.ndb, node, f"폴더 0x{nid:X}", self.code_page)
             name, container_class = values.text(PR_DISPLAY_NAME), values.text(PR_CONTAINER_CLASS)
         except PstError as exc:
             self.problems.note(FOLDER_UNREADABLE, f"폴더 0x{nid:X}: {exc}")
+        self.folder_count += 1
         if nid == ROOT_FOLDER_NID:
             return Folder(nid, (), container_class)
-        return Folder(nid, (*parent_path, name or f"0x{nid:X}"), container_class)
+        fallback = listed.text(PR_DISPLAY_NAME) if not name and listed is not None else ""
+        parent = parent or Folder(0, ())
+        return Folder(nid, (*parent.path, name or fallback or f"0x{nid:X}"), container_class, bool(fallback) or parent.hierarchy_name)
 
     def _table(self, folder: Folder, table_type: int) -> TableContext | None:
         node = self.ndb.node(folder.nid & ~0x1F | table_type)
@@ -165,13 +191,13 @@ class PstStore:
             return None
         return TableContext(self.ndb, node, f"폴더 0x{folder.nid:X}", self.code_page)
 
-    def _table_ids(self, folder: Folder, table_type: int) -> list[int]:
-        """Row ids of a folder's table; the ones before a damaged part are kept."""
-        found: list[int] = []
+    def _children(self, folder: Folder) -> list[tuple[int, TableRow | None]]:
+        """Hierarchy rows read before any damaged part, including ids whose cells could not be read."""
+        found: list[tuple[int, TableRow | None]] = []
         try:
-            table = self._table(folder, table_type)
+            table = self._table(folder, NID_HIERARCHY)
             if table is not None:
-                found.extend(table.row_ids())
+                found.extend(table.rows(require_row_id=True))
         except PstError as exc:
             self._note_table(folder, exc)
         return found
@@ -187,13 +213,29 @@ class PstStore:
             table = self._table(folder, NID_CONTENTS)
             if table is None:
                 return
-            for nid, cells in table.rows() if with_rows else ((nid, None) for nid in table.row_ids()):
+            complete = True
+            rows = table.rows(require_row_id=True) if with_rows else ((nid, None) for nid in table.row_ids())
+            for nid, cells in rows:
+                if nid & 0x1F != NID_MESSAGE:
+                    complete = False
+                    self.problems.note(FOLDER_UNREADABLE, f"폴더 0x{folder.nid:X} 목록의 0x{nid:X}은 메시지 노드가 아님")
+                    continue
+                try:
+                    node = self.ndb.node(nid)
+                except PstError as exc:
+                    self._note_table(folder, exc)
+                    node = None
+                if node is not None and node.parent_nid and node.parent_nid != folder.nid:
+                    self.problems.note(FOLDER_PARENT_MISMATCH, f"항목 0x{nid:X}: 목록 0x{folder.nid:X}, 부모 0x{node.parent_nid:X}")
+                    self._conflicting_items.setdefault(nid, folder.nid)
+                    continue
                 if not seen_items.add(nid):
                     self.problems.note(ITEM_LISTED_TWICE, f"항목 0x{nid:X}(폴더 0x{folder.nid:X})")
                     continue
                 yield ItemEntry(nid, folder, "", cells)
+            if complete:
+                self._complete_tables.add(folder.nid)
         except PstError as exc:
-            self._damaged_tables.add(folder.nid)
             self._note_table(folder, exc)
 
     def _note_table(self, folder: Folder, exc: PstError) -> None:

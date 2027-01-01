@@ -15,8 +15,8 @@ from ..iso9660 import (
     FIRST_DESCRIPTOR_SECTOR,
     JOLIET_ESCAPES,
     SECTOR,
-    _name,
     _text,
+    file_name,
     volume_time,
 )
 from .disc_volume import (
@@ -198,7 +198,8 @@ class IsoVolume(DiscVolume):
                 parts = (*(parts if name == opened else ()), (extent + record[1], size))
                 opened = name
                 if not flags & _MORE_EXTENTS:
-                    yield self._node(record, _name(name, self._joliet), parts, folder.first_cluster * SECTOR + position)
+                    named = (_text if flags & _DIRECTORY else file_name)(name, self._joliet)
+                    yield self._node(record, named, parts, folder.first_cluster * SECTOR + position)
                     parts = ()
             position += length
 

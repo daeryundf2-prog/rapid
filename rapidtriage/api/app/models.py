@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from ...core.case_report import DEFAULT_TEMPLATE, checked_template
 from ...core.files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
 from ...core.sample_case import (
     DEFAULT_SAMPLE_MODE,
@@ -37,7 +38,7 @@ class RunCreateRequest(BaseModel):
     skip_tasks: list[str] = Field(default_factory=list, max_length=256)
     keywords: list[str] | None = Field(None, max_length=1_000, description="Words to look for in documents instead of those of the mode.")
     memory_residue: bool | None = None
-    copy_image_files: bool = Field(False, description="Copy every file out of an E01 or raw image instead of reading the image on demand.")
+    read_image_on_demand: bool = Field(False, description="Leave the files of an E01 or raw image in it and read them when they are needed, instead of copying every file out.")
     allow_output_in_evidence: bool = Field(
         False, description="Accept an output folder inside the evidence folder; ignored with read_only."
     )
@@ -54,7 +55,7 @@ class RunOutputCheckRequest(BaseModel):
     mode: str | None = Field(None, max_length=64)
     allow_output_in_evidence: bool = False
     overwrite: bool = False
-    copy_image_files: bool = False
+    read_image_on_demand: bool = False
 
 
 class RunRetryRequest(BaseModel):
@@ -137,7 +138,8 @@ class BookmarkCreateRequest(BaseModel):
 
 
 class CaseReportCreateRequest(BaseModel):
-    template: str = "legal-handoff"
+    template: str = DEFAULT_TEMPLATE
+    _check_template = field_validator("template")(checked_template)
     title: str | None = None
     case_number: str | None = None
     investigator: str | None = None
@@ -297,6 +299,33 @@ class CaseRunLinkRequest(BaseModel):
     #: Link to an evidence item whose path differs from the run root (recorded in the audit).
     force: bool = False
     force_reason: str = Field("", max_length=500)
+
+
+class CaseFileExportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(..., min_length=1, max_length=4096)
+    extracted: bool = True
+    images: bool = False
+    actor: str = Field("", max_length=200)
+
+
+class CaseFileInspectRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(..., min_length=1, max_length=4096)
+
+
+class CaseFileImportRequest(CaseFileInspectRequest):
+    folder: str = Field("", max_length=4096)
+    expected_sha256: str = Field("", max_length=200)
+    actor: str = Field("", max_length=200)
+
+
+class EvidenceLocateRequest(CaseFileInspectRequest):
+    actor: str = Field("", max_length=200)
+    confirmed: bool = False
+    """The examiner saw that the size is another one than the case file records."""
 
 
 class CaseNoteCreateRequest(BaseModel):

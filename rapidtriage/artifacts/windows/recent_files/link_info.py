@@ -150,8 +150,9 @@ def join_lnk_base_suffix(base: str, suffix: str) -> str:
     share_root = base.startswith("\\\\") and len(base_parts) <= 2
     if (
         not share_root
+        and not base.endswith(("\\", "/"))
         and len(base_parts) > len(suffix_parts)
         and [part.lower() for part in base_parts[-len(suffix_parts) :]] == [part.lower() for part in suffix_parts]
     ):
         return base
-    return base.rstrip("\\") + "\\" + suffix.lstrip("\\")
+    return base.rstrip("\\/") + "\\" + suffix.lstrip("\\/")

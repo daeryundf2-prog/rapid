@@ -181,7 +181,7 @@ def run_report_stage(
             "search_coverage": results.carve["search_coverage"],
             "partly_searched": results.carve["partly_searched"],
             "skipped_links": results.carve["skipped_links"],
-            **({"restarted": restarted} if (restarted := results.carve["resume"].get("restarted")) else {}),
+            **{key: value for key in ("restarted", "read_again") if (value := results.carve["resume"].get(key))},
             "summary": results.carve.get("summary", {}),
             "limitation": (
                 "Signature carving over the scan root is a bounded triage aid; "
@@ -278,7 +278,7 @@ def _safety_settings(
         "overwrite": options.overwrite,
         "resume": options.resume,
         "extract": options.extract_enabled,
-        "copy_image_files": options.copy_image_files,
+        "read_image_on_demand": options.read_image_on_demand,
         "resume_effective": proof.resume,
         "resume_disabled_reason": proof.resume_disabled_reason,
         "known_good_hash_feeds": [str(path) for path in options.known_good_hash_feeds],
@@ -451,7 +451,7 @@ def _audit_options(
         "memory_cap_bytes": options.effective_memory_cap,
         "memory_cap_bytes_requested": options.memory_cap_bytes,
         "e01_partition_start_sector": options.e01_partition_start_sector,
-        "copy_image_files": options.copy_image_files,
+        "read_image_on_demand": options.read_image_on_demand,
         "overwrite": options.overwrite,
         "resume": options.resume,
         "resume_effective": proof.resume,

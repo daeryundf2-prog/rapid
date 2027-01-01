@@ -19,6 +19,7 @@ from ...core.moved_run import evidence_locator
 from ...core.report_disclosures import stopped_tasks
 from ...core.report_run_record import mapping
 from ...core.report_text import step_label
+from ...core.run_summary_file import confined_place
 from ...core.task_labels import TASK_LABELS
 from ...core.unread_partitions import partition_label, recorded_unread_partitions
 
@@ -79,7 +80,7 @@ def _unclaimed_app_data_counts(summary: Mapping[str, object] | None) -> dict[str
     if not root:
         return {}
     try:
-        return scan_unclaimed_app_data(Path(evidence_locator(summary)(str(root))))
+        return scan_unclaimed_app_data(confined_place(summary, Path(evidence_locator(summary)(str(root))).resolve()))
     except OSError:
         # WHY: a request-time scan must never fail the problems endpoint on evidence it cannot read.
         return {}

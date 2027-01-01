@@ -14,7 +14,7 @@ from ..doc_text import finalize as finalize_document_text
 from ..filetime import filetime_to_iso
 from ..models import DocumentCandidate
 from ..provider_progress import stage_cancelled
-from ..pst.errors import PstError
+from ..pst.errors import VALUE_UNREADABLE, PstError
 from ..pst.items import (
     PR_DELIVERY_TIME,
     PR_DISPLAY_NAME,
@@ -64,6 +64,11 @@ class MailboxScan:
                 listed += 1
                 self.item_count += 1
                 row = entry.row
+                if row is None:
+                    try:
+                        row = store.item(entry.nid).values
+                    except PstError as exc:
+                        store.problems.note(VALUE_UNREADABLE, f"항목 0x{entry.nid:X}: {exc}")
                 ticks = (row.filetime(PR_MODIFICATION_TIME) or row.filetime(PR_DELIVERY_TIME)) if row is not None else 0
                 yield DocumentCandidate(
                     path=f"{path}{ARCHIVED_SOURCE_SEPARATOR}{entry_name(entry)}",

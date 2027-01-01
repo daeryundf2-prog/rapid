@@ -82,17 +82,23 @@ def _changed(name: str) -> CaseDatabaseError:
     return CaseDatabaseError(f"{name} output no longer holds the rows that were imported; the search index was left as it was")
 
 
-def index_run_rows(connection: sqlite3.Connection, evidence_source_id: int, outputs: Mapping[str, object]) -> None:
-    """(Re)index the whole file and event rows of an import.
-
-    Runs in the caller's transaction. Raises when an output does not hold the imported rows in their order.
-    """
+def create_row_indexes(connection: sqlite3.Connection, evidence_source_id: int) -> None:
+    """Empty tables for the file and event rows of an import, in place of earlier ones."""
     files, events, chunks = file_row_index(evidence_source_id), event_row_index(evidence_source_id), _event_chunks(evidence_source_id)
     for table in (files, events, chunks):
         connection.execute(f"DROP TABLE IF EXISTS {table}")
     for table in (files, events):
         connection.execute(f"CREATE VIRTUAL TABLE {table} USING fts5(row, content='')")
     connection.execute(f"CREATE TABLE {chunks} (first_event_id INTEGER PRIMARY KEY, data BLOB NOT NULL)")
+
+
+def index_run_rows(connection: sqlite3.Connection, evidence_source_id: int, outputs: Mapping[str, object]) -> None:
+    """(Re)index the whole file and event rows of an import.
+
+    Runs in the caller's transaction. Raises when an output does not hold the imported rows in their order.
+    """
+    files, events, chunks = file_row_index(evidence_source_id), event_row_index(evidence_source_id), _event_chunks(evidence_source_id)
+    create_row_indexes(connection, evidence_source_id)
     digest = hashlib.sha256()
 
     def text_of(row: Mapping[str, object]) -> str:

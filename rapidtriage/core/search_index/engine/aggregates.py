@@ -197,6 +197,14 @@ def build_aggregates(
                 f"SELECT COUNT(*) FROM temp.m x WHERE {after_hours_of('x.ts')} AND " + repeat.format(same=after_hours_of("y.ts"))
             ).fetchone()
             after_hours -= int(dup_after[0]) if dup_after else 0
+    if facets:
+        # WHY: A secondary label may already be primary on another timestamp of the same event.
+        key = "group_id" if collapse else "doc_id"
+        for primary, labels in connection.execute(
+            f"SELECT group_concat(ts_kind), group_concat(ts_labels) FROM temp.m "
+            f"WHERE {key} IN (SELECT {key} FROM temp.m WHERE ts_labels != '') GROUP BY {key}"
+        ):
+            ts_kinds.update(set(labels.split(",")) - set(primary.split(",")) - {""})
     facet_payload = _facet_payload(counters, ts_kinds, exact=exact) if facets else None
     histogram: dict[str, object] | None = None
     if histogram_spec is not None:

@@ -22,7 +22,7 @@ def nfc_fold(value: object) -> str:
 
 
 def normalize_extension(value: object) -> str:
-    return str(value or "").strip().lstrip(".").casefold()
+    return nfc_fold(str(value or "").strip().lstrip("."))
 
 
 def parse_text_query(q: str | None) -> tuple[str, ...] | None:

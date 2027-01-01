@@ -100,6 +100,18 @@ class PathQueryTests(IndexedRowsCase):
         self.build([{"path": "/ev/a.txt"}, {"path": "/ev-copy/b.txt"}])
         self.assertEqual([row["path"] for row in self.query("type:sample-row")["rows"]], ["/a.txt", "/ev-copy/b.txt"])
 
+    def test_a_literal_drive_path_does_not_match_another_drive_or_folder(self) -> None:
+        self.build([
+            {"path": r"C:\logs\current.txt"},
+            {"path": "/ev/logs/current.txt"},
+            {"path": r"D:\logs\current.txt"},
+            {"path": "/ev/old/logs/current.txt"},
+        ])
+        for aggregates in (True, False):
+            with self.subTest(aggregates=aggregates):
+                self.assertEqual(self.found(r"path:C:\logs\current.txt", aggregates=aggregates), [0, 1])
+                self.assertEqual(self.found("path:logs/current.txt", aggregates=aggregates), [0, 1, 2, 3])
+
 
 class DisclosureTests(IndexedRowsCase):
     def warnings(self, q: str) -> str:

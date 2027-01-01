@@ -39,6 +39,8 @@ def collect_memory_dump_indicators(path: Path) -> ArtifactRecord:
     minidump = parse_minidump(path)
     if minidump and minidump.get("status") == "parsed":
         flags.append("minidump-header-parsed")
+        if minidump.get("unreadable_streams"):
+            flags.append("minidump-stream-unreadable")
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type=memory_artifact_type(memory_file_kind),
