@@ -43,7 +43,7 @@ _RUN_READ = frozenset(_RUN + suffix for suffix in (
     "/source-recycled-folder", "/source-embedded-picture",
     "/source-document-look", "/source-document-pane", "/source-document-picture",
     "/source-sqlite-table", "/source-sqlite-wal-preview", "/source-metadata",
-    "/processing-snapshot", "/problems", "/export-context",
+    "/processing-snapshot", "/problems", "/export-context", "/selection-export/{export_id}",
 ))
 _RUN_EXPORT = frozenset(_RUN + suffix for suffix in (
     "/source-file", "/source-email-attachment", "/source-hex-range",
@@ -55,7 +55,9 @@ _RUN_EXPORT = frozenset(_RUN + suffix for suffix in (
 RUN_DOWNLOADS = (_RUN_EXPORT - {_RUN + "/artifact-export/status"}) | {
     _RUN + "/submission-manifest/file", _RUN + "/validation-package/file",
 }
-_RUN_EXPORT_POST = frozenset(_RUN + suffix for suffix in ("/extract", "/case-report", "/reviewer-bundle", "/artifact-export"))
+_RUN_EXPORT_POST = frozenset(_RUN + suffix for suffix in (
+    "/extract", "/case-report", "/reviewer-bundle", "/artifact-export", "/selection-export", "/selection-export/{export_id}/cancel",
+))
 
 
 def _deny() -> HTTPException:

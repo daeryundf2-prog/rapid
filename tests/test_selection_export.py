@@ -1,0 +1,332 @@
+"""POST /api/runs/{id}/selection-export: selected rows with their original file information, in four formats and as a ZIP."""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import html
+import io
+import json
+import re
+import threading
+import zipfile
+from collections.abc import Iterator, Mapping
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+pytest.importorskip("fastapi")
+
+from fastapi.testclient import TestClient
+from openpyxl import load_workbook
+
+from rapidtriage.api.app import create_app
+from rapidtriage.api.app.analyses import runner
+from rapidtriage.core import artifact_export
+from rapidtriage.core.files.candidates import (
+    MFT_DELETED_SOURCE_ID,
+    NAME_TIMES_NOTE,
+)
+from rapidtriage.core.jobs import RunJobStore
+from rapidtriage.core.selection_export import copy_name
+from rapidtriage.core.source_file_info import (
+    ACCESS_MAY_HAVE_CHANGED,
+    HASH_DIFFERS,
+    NOT_APPLICABLE,
+    NOT_RECORDED,
+    UNREADABLE,
+)
+
+TOKEN = "selection-export-test-token"
+FORMATS = ("xlsx", "csv", "html", "json")
+FORMULA = '=HYPERLINK("http://x","y")'
+SI_TIME = "2026-03-01T01:02:03.1234567+00:00"
+SI_TEXT = "2026-03-01 10:02:03.1234567 (KST, UTC+09:00) / 2026-03-01 01:02:03.1234567 (UTC)"
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+class Run:
+    """A finished run of an NTFS image with one row for each case an export has to tell apart."""
+
+    def __init__(self, folder: Path, *, source_type: str = "e01") -> None:
+        self.root, self.output, self.outside = folder / "evidence", folder / "run", folder / "outside.txt"
+        self.root.mkdir()
+        self.output.mkdir()
+        self.outside.write_bytes(b"not evidence")
+        self.contents = {
+            "계약서.txt": "계약 내용".encode(),
+            "changed.txt": b"now",
+            "deleted/7-old.txt": b"half",
+            "fat.txt": b"fat",
+            "name-times.txt": b"fn",
+            "live.txt": b"live",
+            "copy.txt": b"copy",
+            "same.zip": b"PK-not-a-zip",
+            "folder/NTUSER.DAT": b"hive",
+        }
+        for name, data in self.contents.items():
+            path = self.root / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(data)
+        si = {"fs_modified_at": SI_TIME, "fs_created_at": SI_TIME, "fs_accessed_at": SI_TIME, "modified_at_origin": "listing", "is_deleted": False}
+        self.files = [
+            self.file("계약서.txt", **si, sha256=sha256(self.contents["계약서.txt"]).upper(), recovery={"mft_ref": 41}, categories=["documents"]),
+            self.file("changed.txt", **si, sha256=sha256(b"before")),
+            self.file(
+                "deleted/7-old.txt", **{**si, "is_deleted": True},
+                recovery={"source_id": MFT_DELETED_SOURCE_ID, "original_size": 9, "recovered_size": 4, "mft_ref": 7},
+            ),
+            self.file("fat.txt", fs_modified_at="2026-03-01T10:02:04", fs_timezone="local-unknown", modified_at_origin="listing"),
+            self.file("name-times.txt", **si, recovery={"limitations": [NAME_TIMES_NOTE]}),
+            self.file("live.txt", **{**si, "modified_at_origin": "filesystem"}),
+            self.file("copy.txt", modified_at="2026-05-05T00:00:00+00:00", source_file_mtime="2026-05-05T00:00:00+00:00", modified_at_origin="acquisition-copy"),
+            self.file("gone.txt", **si),
+            self.file("same.zip", **si, sha256=sha256(self.contents["same.zip"])),
+            self.file("folder/NTUSER.DAT", **si, recovery={"content_status": "read-error", "listing_size": 400}),
+        ]
+        hive, folder_path = str(self.root / "folder" / "NTUSER.DAT"), str(self.root / "folder")
+        self.records = [
+            {"artifact_type": "windows-registry-value", "path": hive, "details": {"value_name": FORMULA, "flag": True, "wide": 2**60, "body_truncated": True, "body": "앞"}},
+            {"artifact_type": "x", "path": str(self.outside), "details": {"name": "밖"}},
+            {"artifact_type": "x", "path": folder_path, "details": {"name": "폴더"}},
+            {"artifact_type": "x", "details": {"name": "경로 없음"}},
+            {"artifact_type": "x", "path": str(self.root / "unlisted.dat"), "details": {"name": "목록에 없음"}},
+        ]
+        docs = [{"path": f"{self.root / 'same.zip'}::안/메모.txt", "kind": "txt", "size": 12, "modified_at": "2026-02-02T03:04:06", "modified_at_origin": "zip-entry-local-time"}]
+        partitions = [{"filesystem_guess": "ntfs", "start_sector": 2048, "selected_for_recovery": True}]
+        outputs = {
+            "files": {"command": "files", "candidates": self.files, "inventory": []},
+            "docs": {"command": "docs", "candidates": docs, "results": []},
+            "artifacts_registry": {"command": "artifacts", "kind": "registry", "artifacts": self.records},
+            "e01": {"partition_table": partitions},
+        }
+        paths = {}
+        for name, payload in outputs.items():
+            paths[name] = str(self.output / f"rapidtriage-{name.replace('_', '-')}.json")
+            Path(paths[name]).write_text(json.dumps(payload), encoding="utf-8")
+        summary = {
+            "mode": "fraud", "root": str(self.root), "output_dir": str(self.output), "outputs": paths,
+            "source": {"type": source_type, "source_path": "C:/증거/kim.E01", "analysis_root": str(self.root), "file_times": "v1"},
+        }
+        (self.output / "rapidtriage-run-summary.json").write_text(json.dumps(summary), encoding="utf-8")
+        store = RunJobStore()
+        self.run_id = store.import_completed_run(self.output).run_id
+        self.client = TestClient(create_app(store, auth_token=TOKEN), headers={"X-RapidTriage-Token": TOKEN})
+        self.url = f"/api/runs/{self.run_id}/selection-export"
+
+    def file(self, name: str, **row: object) -> dict[str, object]:
+        path = self.root / name
+        size = path.stat().st_size if path.exists() else 0
+        return {"path": str(path), "name": path.name, "extension": path.suffix, "size": size, **row}
+
+    def file_row(self, name: str) -> dict[str, str]:
+        index = next(index for index, row in enumerate(self.files) if row["path"] == str(self.root / name))
+        return {"collection": "files", "locator": f"/candidates/{index}"}
+
+    def export(self, rows: list[dict[str, str]], format_name: str = "json", *, include_files: bool = False) -> dict[str, object]:
+        ended = threading.Event()
+        with patch.object(runner, "TERMINAL_HOOKS", [lambda _context: ended.set()]):
+            answer = self.client.post(self.url, json={"rows": rows, "format": format_name, "include_files": include_files})
+            assert answer.status_code == 202, answer.text
+            assert ended.wait(30)
+        state = self.client.get(f"{self.url}/{answer.json()['export_id']}").json()
+        assert state["status"] == "completed", state["error"]
+        return state["summary"]
+
+    def table(self, rows: list[dict[str, str]], format_name: str = "json", *, include_files: bool = False) -> list[dict[str, str]]:
+        answer = self.client.get(self.export(rows, format_name, include_files=include_files)["download_url"])
+        assert answer.status_code == 200, answer.text
+        if not include_files:
+            return read_table(answer.content, format_name)
+        with zipfile.ZipFile(io.BytesIO(answer.content)) as archive:
+            return read_table(archive.read(f"선택 목록.{format_name}"), format_name)
+
+
+def record(index: int) -> dict[str, str]:
+    return {"collection": "artifacts", "kind": "registry", "locator": f"/artifacts/{index}"}
+
+
+def read_table(data: bytes, format_name: str) -> list[dict[str, str]]:
+    """Header and text of every filled cell, by row."""
+    if format_name == "json":
+        payload = json.loads(data)
+        labels = {column["key"]: column["label"] for column in payload["columns"]}
+        rows: list[Mapping[str, object]] = [{labels[key]: value for key, value in row.items()} for row in payload["rows"]]
+    elif format_name == "csv":
+        assert data.startswith(b"\xef\xbb\xbf")
+        rows = list(csv.DictReader(io.StringIO(data.decode("utf-8-sig"), newline="")))
+    elif format_name == "xlsx":
+        sheet = load_workbook(io.BytesIO(data)).worksheets[1]
+        _title, headers, *cells = sheet.iter_rows(values_only=True)
+        rows = [dict(zip(headers, row, strict=True)) for row in cells]
+    else:
+        sections = data.decode("utf-8").split("<h2>")[1:]
+        rows = [dict(re.findall(r'<th scope="row">(.*?)</th><td>(.*?)</td>', section)) for section in sections]
+        rows = [{html.unescape(str(key)): html.unescape(str(value)) for key, value in row.items()} for row in rows]
+    return [{key: str(value).upper() if isinstance(value, bool) else str(value) for key, value in row.items() if value not in (None, "")} for row in rows]
+
+
+@pytest.fixture
+def run(tmp_path: Path) -> Iterator[Run]:
+    made = Run(tmp_path.resolve())
+    with made.client:
+        yield made
+
+
+def test_the_four_formats_give_the_same_values(run: Run) -> None:
+    rows = [*({"collection": "files", "locator": f"/candidates/{index}"} for index in range(len(run.files))), *(record(index) for index in range(5)),
+            {"collection": "docs", "locator": "/candidates/0"}]
+    tables = {name: run.table(rows, name, include_files=True) for name in FORMATS}
+    guarded = [{key: value.removeprefix("'") for key, value in row.items()} for row in tables["csv"]]
+    assert len(tables["json"]) == len(rows)
+    assert guarded == tables["json"] == tables["xlsx"] == tables["html"]
+
+
+def test_a_text_that_starts_a_formula_stays_text_and_korean_is_kept(run: Run) -> None:
+    (row,) = run.table([record(0)], "csv")
+    assert row["이름·내용"] == f"'{FORMULA}"
+    summary = run.export([record(0)], "xlsx")
+    sheet = load_workbook(io.BytesIO(run.client.get(str(summary["download_url"])).content)).worksheets[1]
+    assert {cell.data_type for line in sheet.iter_rows() for cell in line} <= {"s", "inlineStr", "n", "b"}
+    (row,) = run.table([run.file_row("계약서.txt")], "csv")
+    assert row["원본 파일 이름"] == "계약서.txt"
+    assert row["원본 전체 경로"].startswith("kim.E01 › ")
+
+
+def test_html_holds_no_script_and_loads_nothing(run: Run) -> None:
+    text = run.client.get(str(run.export([record(0)], "html")["download_url"])).content.decode("utf-8")
+    assert "<script" not in text and "src=" not in text and "href=" not in text
+    assert html.escape(FORMULA) in text
+
+
+def test_each_time_says_what_it_is_the_time_of(run: Run) -> None:
+    def times(name: str) -> tuple[str, str]:
+        (row,) = run.table([run.file_row(name)])
+        return row["수정한 시각"], row["위 시각들의 출처"]
+
+    assert times("계약서.txt") == (SI_TEXT, "$SI(NTFS의 $STANDARD_INFORMATION)")
+    assert times("name-times.txt") == (SI_TEXT, "$FN(NTFS의 $FILE_NAME)")
+    assert times("fat.txt") == ("2026-03-01 10:02:04 (증거에 적힌 현지 시각, 시간대 미확정)", "FAT·exFAT의 폴더 항목")
+    (copy,) = run.table([run.file_row("copy.txt")])
+    assert copy["수정한 시각"] == copy["위 시각들의 출처"] == NOT_RECORDED
+    assert copy["분석한 사본의 수정 시각(원본의 시각 아님)"].startswith("2026-05-05 09:00:00")
+    (live,) = run.table([run.file_row("live.txt")])
+    assert live["접근한 시각"] == f"{SI_TEXT} ({ACCESS_MAY_HAVE_CHANGED})"
+    (member,) = run.table([{"collection": "docs", "locator": "/candidates/0"}])
+    assert (member["수정한 시각"], member["위 시각들의 출처"]) == ("2026-02-02 03:04:06 (증거에 적힌 현지 시각, 시간대 미확정)", "압축 파일 안에 적힌 시각")
+    assert member["원본 크기(byte)"] == "12"
+    assert member["해시 설명"] == "이 항목이 들어 있는 파일 same.zip의 해시"
+
+
+def test_recorded_and_computed_hashes_are_apart_and_a_difference_stands_out(run: Run) -> None:
+    same, differs = run.table([run.file_row("계약서.txt"), run.file_row("changed.txt")])
+    assert same["두 해시 비교"] == "같음"
+    assert differs["처리할 때 기록한 SHA-256"] == sha256(b"before")
+    assert differs["내보낼 때 계산한 SHA-256"] == sha256(b"now")
+    assert differs["두 해시 비교"] == HASH_DIFFERS
+    summary = run.export([run.file_row("changed.txt")], "xlsx")
+    assert summary["hash_mismatch_count"] == 1
+    sheet = load_workbook(io.BytesIO(run.client.get(str(summary["download_url"])).content)).worksheets[1]
+    warned = [cell for line in sheet.iter_rows() for cell in line if cell.font and cell.font.bold]
+    assert [cell.value for cell in warned] == [HASH_DIFFERS]
+
+
+def test_the_hash_of_recovered_or_partly_read_content_is_not_called_that_of_the_original(run: Run) -> None:
+    deleted, partial = run.table([run.file_row("deleted/7-old.txt"), run.file_row("folder/NTUSER.DAT")])
+    assert "원본 전체의 해시가 아님" in deleted["해시 설명"]
+    assert deleted["삭제·복구 상태"].startswith("삭제된 파일")
+    assert deleted["원본 크기(byte)"] == "9"
+    assert "일부만 읽은" in partial["해시 설명"]
+    assert partial["원본 크기(byte)"] == "400"
+
+
+def test_not_recorded_not_applicable_and_unreadable_are_told_apart(run: Run) -> None:
+    folder, unlisted, no_path = run.table([record(2), record(4), record(3)])
+    assert folder["원본 크기(byte)"] == NOT_APPLICABLE
+    assert unlisted["원본 크기(byte)"] == NOT_RECORDED
+    assert no_path["원본 전체 경로"] == NOT_RECORDED
+    (gone, row) = run.table([run.file_row("gone.txt"), {"collection": "files", "locator": "/candidates/999"}])
+    assert gone["내보낼 때 계산한 SHA-256"] == UNREADABLE
+    assert gone["두 해시 비교"].startswith(UNREADABLE)
+    assert row["이름·내용"] == UNREADABLE
+
+
+def test_a_row_about_a_file_outside_the_run_is_listed_but_the_file_is_not_read(run: Run) -> None:
+    opened: list[Path] = []
+    from rapidtriage.api.app.runops import selection_export
+
+    read = selection_export.read_original
+
+    def noted(source: Path, *rest: object) -> object:
+        opened.append(source)
+        return read(source, *rest)
+
+    with patch.object(selection_export, "read_original", noted):
+        rows = run.table([record(1), record(0)], include_files=True)
+    assert opened == [run.root / "folder" / "NTUSER.DAT"]
+    assert rows[0]["ZIP에 넣은 원본 파일"].startswith(f"{UNREADABLE}: ")
+    assert rows[0]["내보낼 때 계산한 SHA-256"] == UNREADABLE
+
+
+def test_rows_alone_carry_recorded_hashes_only(run: Run) -> None:
+    (row,) = run.table([record(0)])
+    assert not [header for header in row if header.startswith("내보낼 때") or header == "두 해시 비교"]
+
+
+def test_the_zip_holds_the_list_the_files_and_their_hashes_and_no_path_of_this_computer(run: Run) -> None:
+    names = ["계약서.txt", "deleted/7-old.txt", "gone.txt"]
+    summary = run.export([*map(run.file_row, names), run.file_row("계약서.txt")], "csv", include_files=True)
+    assert (summary["row_count"], summary["file_count"]) == (3, 2)
+    assert summary["left_out"] == [{"reason": "증거에서 파일을 찾지 못함", "count": 1}]
+    with zipfile.ZipFile(io.BytesIO(run.client.get(str(summary["download_url"])).content)) as archive:
+        manifest = json.loads(archive.read("rapidtriage-extract-manifest.json"))
+        assert {name for name in archive.namelist()} == {"rapidtriage-extract-manifest.json", *(entry["relative_path"] for entry in manifest["entries"])}
+        for entry in manifest["entries"]:
+            assert sha256(archive.read(entry["relative_path"])) == entry["sha256"]
+        assert archive.read("원본 파일/00001_계약서.txt") == run.contents["계약서.txt"]
+        listed = read_table(archive.read("선택 목록.csv"), "csv")
+        assert [row["ZIP에 넣은 원본 파일"] for row in listed] == ["원본 파일/00001_계약서.txt", "원본 파일/00002_7-old.txt", f"{UNREADABLE}: 증거에서 파일을 찾지 못함"]
+        for name in archive.namelist():
+            assert str(run.root.parent).encode() not in archive.read(name).replace(b"\\\\", b"\\")
+
+
+def test_the_export_is_in_the_history_and_has_an_audit_record(run: Run) -> None:
+    summary = run.export([run.file_row("계약서.txt")], "html")
+    (entry,) = run.client.get(f"/api/runs/{run.run_id}/dashboard").json()["exports"]
+    assert (entry["type"], entry["label"], entry["item_count"]) == ("selection-export", "선택 항목 (HTML)", 1)
+    assert entry["download_url"] == summary["download_url"]
+    audit = json.loads((run.output / "extract" / f"{summary['name']}.audit.json").read_text(encoding="utf-8"))
+    assert audit["provenance"]["input_files"][0]["sha256"] == sha256(run.contents["계약서.txt"])
+    assert audit["integrity"]["generated_outputs"][0]["sha256"]
+    assert not [path for path in (run.output / "analyses").rglob("*") if path.is_file() and path.name not in ("analysis.json", "rows.jsonl")]
+
+
+def test_a_changed_list_is_not_handed_out(run: Run) -> None:
+    summary = run.export([run.file_row("계약서.txt")], "csv")
+    path = run.output / "extract" / str(summary["name"]) / "선택 목록.csv"
+    path.write_bytes(path.read_bytes() + b"x")
+    assert run.client.get(str(summary["download_url"])).status_code == 409
+
+
+def test_a_place_that_is_no_result_row_is_refused(run: Run) -> None:
+    for row in ({"collection": "files", "locator": "/../x"}, {"collection": "outputs", "locator": "/files/0"}, {"collection": "artifacts", "locator": "/artifacts/0"}):
+        assert run.client.post(run.url, json={"rows": [row]}).status_code == 422, row
+    assert run.client.post(run.url, json={"rows": []}).status_code == 422
+    assert run.client.get(f"{run.url}/20261231T000000-00000000").status_code == 404
+
+
+def test_rows_past_the_sheet_limit_go_to_a_further_sheet(run: Run) -> None:
+    with patch.object(artifact_export, "MAX_SHEET_DATA_ROWS", 2):
+        summary = run.export([record(index) for index in range(5)], "xlsx")
+    workbook = load_workbook(io.BytesIO(run.client.get(str(summary["download_url"])).content))
+    assert [sheet.max_row - 2 for sheet in workbook.worksheets[1:]] == [2, 2, 1]
+
+
+def test_a_copy_name_is_one_windows_can_write() -> None:
+    assert copy_name(3, "a:b?.txt. ") == "00003_a_b_.txt"
+    long = copy_name(1, "가" * 300 + ".docx")
+    assert long.endswith(".docx") and len(long) < 110
