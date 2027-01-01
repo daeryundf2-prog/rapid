@@ -14,6 +14,11 @@ URL_RE = re.compile(
     r"|(?<!<http://)(?<!<https://)[^\s\]\[\)\(\}\{\"'<>]+)",
     re.IGNORECASE,
 )
+# WHY: URL_RE stops at "(" and ")" so that a URL in parentheses ends before them; a pair inside the path
+# (invoice(1).exe, Foo_(bar)) is part of the URL in the evidence and continues it.
+URL_PAREN_TAIL_RE = re.compile(r"\([^\s\]\[\)\(\}\{\"'<>]*\)[^\s\]\[\)\(\}\{\"'<>]*")
+# WHY: a chat link "<https://host/Foo_(bar)|label>" ends at "|" after its parentheses too, like URL_RE after "<".
+URL_LABELLED_PAREN_TAIL_RE = re.compile(r"\([^\s\]\[\)\(\}\{\"'<>|]*\)[^\s\]\[\)\(\}\{\"'<>|]*")
 IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 HASH_RE = re.compile(r"\b(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})\b")
 
@@ -65,6 +70,8 @@ NON_INDICATOR_URL_HOSTS = frozenset(
 
 
 LOOPBACK_URL_HOSTS = frozenset({"localhost", "localhost.localdomain", "ip6-localhost"})
+# WHY: "%d0%bf" (percent-encoded UTF-8) and "%u0441" (IIS %u encoding) are encoded characters, not printf conversions.
+PRINTF_URL_CONVERSION_RE = re.compile(r"%(?![0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4})[sdux]")
 
 
 def url_indicator_status(url: str) -> str:
@@ -84,7 +91,7 @@ def url_indicator_status(url: str) -> str:
             return "loopback-host"
     except ValueError:
         pass
-    if "%" in host or "{" in url[:16] or re.search(r"%[sdux]", url):
+    if "%" in host or "{" in url[:16] or PRINTF_URL_CONVERSION_RE.search(url):
         return "format-template"
     if host in NON_INDICATOR_URL_HOSTS:
         return "xml-namespace"
@@ -131,7 +138,10 @@ def is_version_like_ipv4(text: str, start: int, end: int) -> bool:
     if (len(before) == 2 and before[1] == "." and before[0].isdigit()) or (after[:1] == "." and after[1:2].isdigit()):
         return True  # part of a longer dotted sequence (10.0.19041.1)
     previous = text[start - 1] if start > 0 else ""
-    if previous and (previous.isalnum() or previous in "-_@+~"):
+    # WHY: in evidence text "@" before an address is the target host of ssh/scp and of URLs with credentials
+    # (root@203.0.113.50); a version after "@" (pkg@1.2.3.4) is still caught by the octet shape checks of
+    # ipv4_indicator_status.
+    if previous and (previous.isalnum() or previous in "-_+~"):
         return True  # app-1.0.0.30, v1.2.3.4
     following = text[end] if end < len(text) else ""
     if following and (following.isalnum() or following in "-_"):
@@ -242,10 +252,21 @@ def indicator_risk_flags(indicator_type: str, value: str) -> list[str]:
     return flags
 
 
+def url_end(text: str, start: int, end: int) -> int:
+    """End of the URL that a URL_RE match ``start:end`` starts, past each balanced pair of parentheses."""
+    tail = URL_LABELLED_PAREN_TAIL_RE if start > 0 and text[start - 1] == "<" else URL_PAREN_TAIL_RE
+    while match := tail.match(text, end):
+        end = match.end()
+    return end
+
+
 def normalize_url(value: str) -> str:
-    """Trim trailing punctuation; the original case is kept (paths and
+    """Trim trailing punctuation and an unpaired closing parenthesis; the original case is kept (paths and
     queries are case-sensitive). :func:`indicator_compare_key` folds."""
-    return value.strip().rstrip(".,);]")
+    text = value.strip()
+    while text and (text[-1] in ".,;]" or (text[-1] == ")" and text.count(")") > text.count("("))):
+        text = text[:-1]
+    return text
 
 
 def indicator_compare_key(indicator_type: str, value: str) -> str:

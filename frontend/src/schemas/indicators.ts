@@ -176,6 +176,10 @@ feed_path?: string
 feed_row_hash?: string
 matched_on?: string
 note?: string
+other_feed_rows?: {
+[k: string]: unknown | undefined
+}[]
+feed_conflict?: boolean
 commercial_gap_ids?: string[]
 validation_status?: string
 }

@@ -90,7 +90,7 @@ class PairingMismatch(Rule):
         else:
             return None
         moment = row.time("timestamp", "time_created")
-        if moment is not None and not row.is_duplicate():
+        if moment is not None:
             bucket.append((moment, row.ref, rdp_user(row), rdp_ip(row)))
         return None
 
@@ -127,7 +127,7 @@ class SessionHijack(Rule):
         event_id = row.event_id()
         channel = row.channel()
         moment = row.time("timestamp", "time_created")
-        if moment is None or row.is_duplicate():
+        if moment is None:
             return None
         if (event_id == "4624" and logon_type(row) == "10") or (event_id == "1149" and channel == RCM_CHANNEL):
             ip = logon_ip(row) if event_id == "4624" else rdp_ip(row)
@@ -221,7 +221,7 @@ class MultiHost(Rule):
         self.logons: dict[str, list[tuple[dt.datetime, RowRef, str]]] = defaultdict(list)
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        if row.event_id() != "4624" or logon_type(row) != "10" or row.is_duplicate():
+        if row.event_id() != "4624" or logon_type(row) != "10":
             return None
         moment = row.time("timestamp", "time_created")
         computer = row.text("computer").lower()

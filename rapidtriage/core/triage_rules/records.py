@@ -2,7 +2,7 @@
 
 Artifact records follow ``api.app.jsonl_records``: blank lines and lines
 whose first non-blank byte is not ``{`` consume no index; every ``{``-line
-consumes one index, invalid JSON yields no row. Files rows are numbered by
+consumes one index, invalid JSON yields an unread marker. Files rows are numbered by
 their position in the files output's ``candidates`` / ``inventory`` list;
 analysis rows by their line in ``rows.jsonl`` (only the flushed
 ``row_count`` records).
@@ -23,7 +23,7 @@ from ..artifact_profiles import (
 from ..search_index.build import iter_jsonl_rows
 
 
-def iter_artifact_rows(payload: Mapping[str, object], payload_path: Path | None) -> Iterator[tuple[int, dict[str, object]]]:
+def iter_artifact_rows(payload: Mapping[str, object], payload_path: Path | None) -> Iterator[tuple[int, dict[str, object] | None]]:
     """``(record_index, expanded row)`` of a per-kind artifacts payload (JSONL stream or inline)."""
     profiles = payload.get(PROFILES_PAYLOAD_KEY)
     profiles = profiles if isinstance(profiles, Mapping) else None
@@ -38,6 +38,7 @@ def iter_artifact_rows(payload: Mapping[str, object], payload_path: Path | None)
         rows = iter_jsonl_rows(records_path)
     for index, row in rows:
         if not isinstance(row, dict):
+            yield index, None
             continue
         if profiles and row.get(PROFILE_REF_KEY):
             row = expand_profile(row, profiles, copy_templates=False, native=native)

@@ -1,5 +1,5 @@
 {
- "version": "0df0766432afb0ac",
+ "version": "42c064822f9041cb",
  "families": [
   {
    "id": "sam-account",
@@ -21779,7 +21779,7 @@
     "https://www.magnetforensics.com/blog/android-messaging-forensics-sms-mms-and-beyond/",
     "https://epochconverter.com/coredata"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },

@@ -285,3 +285,9 @@ class MobileExportScopeTests(unittest.TestCase):
         busan = [self.row("b", "mobile-location", i, latitude=35.1, longitude=129.0) for i in range(25)]
         self.assertEqual(self.flagged("mobile.location_outlier", seoul + busan), set())
         self.assertEqual(self.flagged("mobile.location_outlier", [*seoul, busan[0] | {"details": {**seoul[0]["details"], "latitude": 35.1, "longitude": 129.0}}]), {"a"})  # type: ignore[dict-item]
+
+    def test_a_deleted_column_is_read_as_a_flag(self) -> None:
+        """Vendor exports write the Deleted column as Yes/true/1 or as words; "Not deleted" and "Intact" are no deletion."""
+        values = ["Yes", "true", "1", "Deleted", "freelist", "Not deleted", "Intact", "No", "0", "Undeleted"]
+        rows = [self.row(value, "mobile-message", i, deleted_state=value, timestamp="2024-01-01T00:00:00Z") for i, value in enumerate(values)]
+        self.assertEqual(self.flagged("mobile.deleted_calls_sms", rows), {"Yes", "true", "1", "Deleted", "freelist"})
