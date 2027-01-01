@@ -84,7 +84,8 @@ class PdfTests(ReaderCase):
         def stream(text: str, meta: str = "") -> str:
             return f"<<{meta} /Length {len(text)}>>\nstream\n{text}\nendstream"
 
-        resources = "<< /Font << /F 4 0 R >> /XObject << /Fm 6 0 R >> >>"
+        drawn = " /XObject << /Fm 6 0 R >>" if " Do" in body else ""
+        resources = f"<< /Font << /F 4 0 R >>{drawn} >>"
         objects = [
             "<< /Type /Catalog /Pages 2 0 R >>",
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
