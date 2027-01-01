@@ -229,7 +229,7 @@ class CollectionIndex:
             self.on_demand = bool(self._plans)
             stream = selection.jobs()
             while batch := list(islice(stream, BATCH_SIZE)):
-                # WHY: a file of an on-demand E01 tree skips the open/read pass below: the catalog pass over the
+                # WHY: provenance: a file of an on-demand E01 tree skips the open/read pass below: the catalog pass over the
                 # image already kept its hashes and head.
                 pending = []
                 for path, full, info in batch:

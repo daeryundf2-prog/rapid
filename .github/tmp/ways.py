@@ -25,7 +25,7 @@ def documents(root):
             z.writestr("docProps/core.xml",'<?xml version="1.0"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>tester</dc:creator></cp:coreProperties>')
         (docs/f"note{n}.txt").write_text((text+"\n")*rng.randrange(1,3000),encoding=("utf-8","cp949","utf-16")[n%3],errors="replace")
         (docs/f"mail{n}.eml").write_text(f"From: a{n}@example.com\r\nTo: b@example.com\r\nSubject: transfer {n}\r\nDate: Mon, 1 Jan 2024 10:00:00 +0900\r\n\r\n{text}\r\n",encoding="utf-8")
-        (docs/f"paper{n}.pdf").write_bytes(b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/Contents 4 0 R>>endobj\n4 0 obj<</Length 44>>stream\nBT /F1 12 Tf (transfer money %d) Tj ET\nendstream endobj\n5 0 obj<</Author(tester)>>endobj\ntrailer<</Root 1 0 R/Info 5 0 R>>\n%%%%EOF\n"%n)
+        (docs/f"paper{n}.pdf").write_bytes(b"%%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/Contents 4 0 R>>endobj\n4 0 obj<</Length 44>>stream\nBT /F1 12 Tf (transfer money %d) Tj ET\nendstream endobj\n5 0 obj<</Author(tester)>>endobj\ntrailer<</Root 1 0 R/Info 5 0 R>>\n%%%%EOF\n"%n)
     pictures=root/"Users"/"kim"/"Pictures"; pictures.mkdir(exist_ok=True)
     for n in range(60):
         im=Image.frombytes("RGB",(160,120),rng.randbytes(160*120*3) if n%3 else bytes([n*4%256,40,90])*(160*120))

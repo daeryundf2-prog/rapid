@@ -514,7 +514,7 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
             entry = scope.index.entry_for(path)
             if entry is not None and entry.visible and entry.info is not None:
                 if not follow_symlinks or not info_is_link(entry.info):
-                    # WHY: a path retained by a provider before unlink must report ENOENT even
+                    # WHY: provenance: a path retained by a provider before unlink must report ENOENT even
                     # if its original directory entry is cached.
                     if stat_module.S_ISREG(entry.info.st_mode):
                         live = os.lstat(self)

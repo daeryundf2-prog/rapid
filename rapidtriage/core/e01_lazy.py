@@ -412,7 +412,7 @@ def create_placeholders(plan_path: Path, extract_dir: Path) -> None:
             os.makedirs(os.path.join(root, *relpath.split("/")), exist_ok=True)
         files = map(PlanEntry._make, con.execute(f"SELECT {_ENTRY_COLUMNS} FROM entries WHERE NOT is_dir"))
         with ThreadPoolExecutor(_CREATE_THREADS) as pool:
-            # WHY: a row stream of millions of files is handed out piecewise, so the whole plan is never in memory.
+            # WHY: evidence: a row stream of millions of files is handed out piecewise, so the whole plan is never in memory.
             while group := [part for _ in range(_CREATE_THREADS * 4) if (part := list(islice(files, 500)))]:
                 list(pool.map(create, group))
 
@@ -539,7 +539,7 @@ class OnDemandTree:
             self._not_ahead(filled)
             self._filled.move_to_end(entry.relpath)
             filled.asked += 1
-        # A reader waits for its own file, not for a page file that another one asked for.
+        # WHY: provenance: a reader waits for its own file, not for a page file that another one asked for.
         with filled.filling:
             problem = "" if filled.there else self._fill_or_problem(filled)
         with self._lock:
@@ -583,7 +583,7 @@ class OnDemandTree:
                     with filled.filling:
                         problem = "" if filled.there else self._fill_or_problem(filled)
                     if problem:
-                        # The loop asks for the file itself and is told the problem then.
+                        # WHY: provenance: the loop asks for the file itself and is told the problem then.
                         with self._lock:
                             self._not_ahead(filled)
                             self._forget_unfilled(filled)
@@ -602,7 +602,7 @@ class OnDemandTree:
         for relpath in relpaths:
             with self._lock:
                 entry = _planned_entry(self._plan, relpath)
-            # What is known by its head and digests alone is small enough to be read whole at once.
+            # WHY: provenance: what is known by its head and digests alone is small enough to be read whole at once.
             if entry is None or entry.is_dir or not entry.md5:
                 continue
             group.append(entry)
@@ -1035,7 +1035,7 @@ def main(extract_dir: Path, pipe: str, *, stops_when_idle: bool) -> int:
             stopping.set()
             tree.close()
             _write_stats(tree, base)
-            # WHY: client threads may still wait in the image reader (Rust); every file is given back, so nothing is lost.
+            # WHY: provenance: client threads may still wait in the image reader (Rust); every file is given back, so nothing is lost.
             os._exit(0)
 
     threading.Thread(target=report, name="rapidtriage-lazy-tree-stats", daemon=True).start()

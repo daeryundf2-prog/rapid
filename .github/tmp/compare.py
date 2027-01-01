@@ -38,8 +38,10 @@ def run(checkout, image, out, *, env=None, args=(), mode="fraud", watch=True):
     return {"code":p.returncode,"seconds":round(time.time()-began,1),"peak":free[0]-low[0],"kept":used(out) if out.exists() else 0,"out":p.stdout[-3000:],"err":p.stderr[-3000:]}
 
 def mode_of(out):
-    s=json.loads((out/"rapidtriage-run-summary.json").read_text(encoding="utf-8"))
-    return s["source"].get("recovered_root_manifest",{}).get("e01_materialization",{}).get("mode") or "full"
+    try: found=re.findall(r'"e01_materialization": \{[^{}]*?"mode": "(\w+)"',(out/"rapidtriage-run-summary.json").read_text(encoding="utf-8"))
+    except OSError: return "no results"
+    return found[0] if found else "full"
+def stage_of(out): return next((out/n for n in ("_e01","_disk_image") if (out/n).is_dir()),out/"_e01")
 
 STAMP=re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|\+00:00)|\d{8}T\d{12}")
 HEX=re.compile(r"\b[0-9a-f]{32}\b|\b[0-9a-f]{8}-[0-9a-f-]{27}\b")
@@ -55,8 +57,8 @@ def flat(value, path=""):
 def tables(out):
     """name -> list of rows (each a tuple of (field, value))."""
     found={}
-    skip=out/"_e01"
-    for p in sorted(out.rglob("*")) if not LONG else sorted(Path(t)/n for t,d,ns in os.walk(out) if "_e01" not in t for n in ns):
+    skip=stage_of(out)
+    for p in sorted(out.rglob("*")) if not LONG else sorted(Path(t)/n for t,d,ns in os.walk(out) if not t.startswith(str(skip)) for n in ns):
         if skip in p.parents or not p.is_file(): continue
         name=STAMP.sub("T",p.relative_to(out).as_posix())
         if p.suffix==".jsonl": found[name]=[tuple(flat(json.loads(l))) for l in p.read_text(encoding="utf-8").splitlines()]
@@ -163,7 +165,7 @@ def three_ways(new, main, work, image, name, *, mode="fraud", args=(), repeat=1)
     if "on demand" in kept:
         show(f"{name}: copied and on demand, both of the branch",difference(read["copied"],read["on demand"],noise))
         show(f"{name}: main and on demand",difference(read["main"],read["on demand"],noise))
-        print("TREE",name,trees(kept["main"]/"_e01/fs",kept["on demand"]/"_e01/rapidtriage-lazy-tree.sqlite"))
+        print("TREE",name,trees(stage_of(kept["main"])/"fs",stage_of(kept["on demand"])/"rapidtriage-lazy-tree.sqlite"))
     for k,v in times.items(): print("COST",name,k,"seconds",[x[0] for x in v],"most space taken MB",[x[1]>>20 for x in v],"kept MB",[x[2]>>20 for x in v])
     return kept
 

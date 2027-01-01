@@ -129,7 +129,7 @@ def _hold_named(name: object) -> None:
         try:
             _hold_paths([os.fsdecode(name)])
         except OSError as exc:
-            # The open ends here, before anything else can see that the collector asked for the file.
+            # WHY: provenance: the open ends here, before anything else can see that the collector asked for the file.
             note_unread(os.fsdecode(name), exc)
             raise
 
@@ -172,7 +172,7 @@ def _filled(path: str, tree: tuple[str, str, str], inner: str) -> Handle | None:
     except FileNotFoundError:
         return None
     except PermissionError:
-        # WHY: the server has the file alone while it fills or empties it, and it answers when that is done.
+        # WHY: provenance: the server has the file alone while it fills or empties it, and it answers when that is done.
         if os.path.isdir(path):
             return None
     else:
