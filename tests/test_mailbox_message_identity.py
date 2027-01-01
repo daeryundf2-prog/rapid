@@ -4,12 +4,15 @@ import hashlib
 import io
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 from rapidtriage.api.app.email.attachment_file import _mbox_message, file_attachment
 from rapidtriage.api.app.email.messages import parse_mbox_messages_with_diagnostics
 from rapidtriage.api.app.email.preview import build_email_preview
+from rapidtriage.artifacts.cloud import CloudExportProvider
 from rapidtriage.artifacts.email.sources import collect_mbox
+from rapidtriage.artifacts.email_clients import EmailClientsProvider
 from rapidtriage.core.docs.mail_text import iter_mail_messages
 
 
@@ -43,10 +46,26 @@ class MailboxIdentityTests(unittest.TestCase):
     def test_a_message_covered_by_a_declared_length_is_named(self):
         hidden = b"one\n\nFrom b@x.org Mon Jan  1 00:00:00 2024\nSubject: B\n\ntwo\n\n"
         last = b"From c@x.org Mon Jan  1 00:00:00 2024\nSubject: C\n\nthree\n"
-        self.path.write_bytes(b"From a@x.org\nSubject: A\nContent-Length: %d\n\n" % len(hidden) + hidden + last)
-        rows = [row.details for row in collect_mbox(self.path) if row.artifact_type == "email-message"]
-        self.assertEqual([(row["subject"], row.get("enclosed_mail_start_count")) for row in rows], [("A", 1), ("C", None)])
-        self.assertIn("1군데", rows[0]["incomplete_note_ko"])
+        raw = b"From a@x.org\nSubject: A\nContent-Length: %d\n\n" % len(hidden) + hidden + last
+        self.path.write_bytes(raw)
+        root = self.path.parent
+        store = root / "pc/Users/kim/AppData/Roaming/Thunderbird/Profiles/x.default/Mail/Local Folders"
+        store.mkdir(parents=True)
+        (store / "Inbox").write_bytes(raw)
+        (store / "Inbox.msf").touch()
+        (root / "cloud").mkdir()
+        with zipfile.ZipFile(root / "cloud/takeout-1.zip", "w") as archive:
+            archive.writestr("Takeout/archive_browser.html", "<html>Takeout</html>")
+            archive.writestr("Takeout/Mail/All mail.mbox", raw)
+        for name, records in (
+            ("file", collect_mbox(self.path)),
+            ("thunderbird", EmailClientsProvider().collect(root / "pc")),
+            ("cloud", CloudExportProvider().collect(root / "cloud")),
+        ):
+            with self.subTest(name):
+                rows = [row.details for row in records if row.artifact_type in ("email-message", "cloud-mail")]
+                self.assertEqual([(row["subject"], row.get("enclosed_mail_start_count")) for row in rows], [("A", 1), ("C", None)])
+                self.assertIn("1군데", rows[0]["incomplete_note_ko"])
 
     def test_mail_client_splits_a_folder_like_the_mail_collector(self):
         from rapidtriage.artifacts.email_clients.mail_stores import iter_mbox_messages

@@ -20,6 +20,7 @@ from .._coverage import (
     unread_page_rows,
     unreadable_path_record,
 )
+from .._mbox import enclosed_mail_fields
 from ..email_pst import (
     HEADER_POLICY,
     base_details,
@@ -341,15 +342,19 @@ class EmailClientsProvider:
         digest = hashlib.sha256()
         produced: list[ArtifactRecord] = []
         parsed = 0
-        for index, (offset, raw, truncated) in enumerate(iter_mbox_messages(path, read_limit=budget, digest=digest)):
+        for index, message in enumerate(iter_mbox_messages(path, read_limit=budget, digest=digest)):
             if run.messages >= MAX_MESSAGES_PER_ROOT:
                 run.cap("message-cap")
                 break
             run.messages += 1
             parsed += 1
-            produced.extend(self._message(run, raw, store=path, source_format="thunderbird-mbox", folder=folder,
-                                          account=account, recovery_method="mbox-parse", offset=offset, index=index,
-                                          truncated=truncated, source_sha256=""))
+            rows = self._message(run, message.raw, store=path, source_format="thunderbird-mbox", folder=folder,
+                                 account=account, recovery_method="mbox-parse", offset=message.offset, index=index,
+                                 truncated=message.truncated, source_sha256="")
+            for row in rows:
+                if row.artifact_type == "email-message":
+                    row.details.update(enclosed_mail_fields(message.enclosed))
+            produced.extend(rows)
         read = min(size, budget)
         run.mbox_bytes += read
         complete = read >= size and run.messages < MAX_MESSAGES_PER_ROOT
@@ -361,7 +366,7 @@ class EmailClientsProvider:
             record.details["source_sha256_status"] = "full-file" if sha256 else "not-computed-partial-read"
             self._add(run, record)
         if complete:
-            self._note_cut_end(run, path, produced, whole_headers=not parsed or headers_end(raw))
+            self._note_cut_end(run, path, produced, whole_headers=not parsed or headers_end(message.raw))
         run.folders.append({"folder": folder, "account": account, "path": str(path), "bytes": size, "messages": parsed,
                             "msf_present": path.with_name(path.name + ".msf").is_file(), "complete": complete})
 
