@@ -116,6 +116,10 @@ resume_effective?: boolean
  * Run-plan groups skipped before the run started (r4 run plan).
  */
 skip_groups?: string[]
+/**
+ * The examiner asked to copy every file out of the image instead of reading the image on demand.
+ */
+copy_image_files?: boolean
 memory_residue?: boolean
 keywords?: string[]
 /**

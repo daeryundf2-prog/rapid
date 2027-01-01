@@ -15,6 +15,7 @@ export interface RunForm {
   dryRun: boolean;
   overwrite: boolean;
   extract: boolean;
+  copyImageFiles: boolean;
   memoryResidue?: boolean;
   /** Skippable processing groups the examiner unchecked (R4 V1 "처리 그룹"; sent as `skip_groups`). */
   skipGroups: string[];
@@ -39,6 +40,7 @@ export const DEFAULT_RUN_FORM: RunForm = {
   dryRun: false,
   overwrite: false,
   extract: false,
+  copyImageFiles: false,
   skipGroups: [],
   keywords: {},
   keywordsTyped: null,
@@ -103,6 +105,7 @@ export function buildRunBody(form: RunForm): RunCreateBody {
   return {
     ...buildBaseRunBody(form),
     ...(form.memoryResidue !== undefined ? { memory_residue: form.memoryResidue } : {}),
+    ...(form.copyImageFiles ? { copy_image_files: true } : {}),
     ...(skipGroups.length ? { skip_groups: skipGroups } : {}),
     ...(keywords ? { keywords } : {}),
   };

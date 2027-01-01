@@ -38,6 +38,7 @@ export function RunDialog({
     mode: form.mode,
     readOnly: form.readOnly,
     overwrite: form.overwrite,
+    copyImageFiles: form.copyImageFiles,
   });
   const blockedReason = output.verdict?.level === "block" ? OUTPUT_BLOCKED_REASON : undefined;
   const submitReason = invalidReason ?? blockedReason;
