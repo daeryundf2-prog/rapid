@@ -56,7 +56,7 @@ from .source_paths import recorded_path
 from .sqlite_files import sqlite_file_uri
 
 PLAN_FILE_NAME = "rapidtriage-lazy-tree.sqlite"
-_TREE_NAMES = (E01_EXTRACT_DIR_NAME, *E01_LEGACY_EXTRACT_DIR_NAMES)
+TREE_NAMES = (E01_EXTRACT_DIR_NAME, *E01_LEGACY_EXTRACT_DIR_NAMES)
 STATS_FILE_NAME = "rapidtriage-lazy-tree-stats.json"
 FILLED_FILE_NAME = "rapidtriage-lazy-tree.filled"
 UNREAD_FILE_NAME = "rapidtriage-lazy-tree-unread.jsonl"
@@ -899,7 +899,7 @@ def _served_beside(plan: Path) -> Path:
 
 def on_demand_problem(path: Path) -> str:
     """Why the bytes of an on-demand evidence file cannot be read here, in Korean; empty for any other file."""
-    tree = next((folder for folder in path.parents if folder.name in _TREE_NAMES and plan_path_for(folder).is_file()), None)
+    tree = next((folder for folder in path.parents if folder.name in TREE_NAMES and plan_path_for(folder).is_file()), None)
     if tree is None or path.is_dir():
         return ""
     try:

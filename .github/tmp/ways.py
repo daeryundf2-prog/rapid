@@ -4,7 +4,7 @@ from pathlib import Path
 HERE=Path.cwd(); sys.path[:0]=[str(Path(__file__).parent),str(HERE)]
 import compare as c
 MAIN=Path(sys.argv[1]).resolve(); WORK=Path(sys.argv[2]).resolve(); WORK.mkdir(parents=True,exist_ok=True)
-from tests.ewf_writer import write_e01
+from tests.ewf_writer import ewf_segments, write_e01
 
 def part(body):
     try: body()
@@ -78,12 +78,17 @@ def generated():
         raw=WORK/"g.raw"; image=WORK/f"generated{seed}.E01"; builder=VolumeBuilder(seed)
         build_disk_image(raw,bulk_files=300,bulk_dirs=6,seed=seed,collisions=True,case_twins=True,pe_fixture=True,builder=builder)
         data=raw.read_bytes(); write_e01(image,data); ways(image,f"generated {seed}")
-    chunk=32768
+    damaged(data)
+def damaged(data=None):
+    if data is None:
+        from tests.ntfs_volume_gen import VolumeBuilder, build_disk_image
+        build_disk_image(WORK/"g.raw",bulk_files=300,bulk_dirs=6,seed=11,collisions=True,case_twins=True,builder=VolumeBuilder(11)); data=(WORK/"g.raw").read_bytes()
+    image=WORK/"damaged.E01"; chunk=32768
     # A chunk of the image that does not hold its checksum, sectors the acquisition could not read, and an image that lacks its end.
     for name,options in (("damaged chunk",{"damaged_chunk":len(data)//chunk*2//3}),("unread sectors",{"read_errors":[(len(data)//512//2,64)]})):
-        write_e01(image,data,**options); ways(image,f"generated, {name}")
+        image.write_bytes(ewf_segments(data,**options)[0]); ways(image,f"generated, {name}")
     write_e01(image,data); ways(image,"generated, mode recovery and carving",mode="recovery",args=("--carve",))
-    short=WORK/"short.dd"; short.write_bytes(data[:len(data)*3//4//512*512]); ways(short,"generated, end missing")
+    short=WORK/"short.dd"; short.write_bytes(data[:len(data)*97//100//512*512]); ways(short,"generated, end missing")
 def real():
     import volumes as v
     def make(root): v.fill(root,4000,folders=120,seed=3); v.sparse_and_compressed(root,big=600<<20)
@@ -135,7 +140,7 @@ def stops():
     image=windows_volume("stops",400,lambda r:(documents(r),v.fill(r,1500,seed=2)),e01=True); out=WORK/"run"; stage=out/"_e01"
     kept={}
     for label in ("whole","whole again"):
-        c.rmtree(out); r=c.run(HERE,image,out); print("RAN",label,c.mode_of(out),r["code"],r["seconds"]); t=WORK/("kept "+label); c.rmtree(t); os.rename(out,t); kept[label]=c.tables(t)
+        c.rmtree(out); r=c.run(HERE,image,out); print("RAN",label,c.mode_of(out),r["code"],r["seconds"]); t=WORK/("kept "+label); c.moved(out,t); kept[label]=c.tables(t)
     whole=r["seconds"]; noise=c.varying(*kept.values())
     points={"while the image is read first":lambda:(stage/"catalog.jsonl").exists() or (stage/"catalog.metadata.tmp").exists(),
         "while the places of the files are made":lambda:(stage/"rapidtriage-lazy-tree.sqlite").exists(),
@@ -189,7 +194,7 @@ def full():
         (r/"archive.zip").write_bytes(rng.randbytes(90<<20)); (r/"archive copy.zip").write_bytes((r/"archive.zip").read_bytes())
     image=windows_volume("full",900,make)
     c.rmtree(WORK/"run"); r=c.run(HERE,image,WORK/"run"); print("RAN enough room",c.mode_of(WORK/"run"),r["code"],"peak MB",r["peak"]>>20,"kept MB",r["kept"]>>20); print("   STATE",state(WORK/"run")); whole=c.tables(WORK/"run")
-    for mb,fs in ((60,"ntfs"),(90,"ntfs"),(130,"ntfs"),(200,"ntfs"),(400,"ntfs"),(1500,"exfat")):
+    for mb,fs in ((100,"ntfs"),(300,"ntfs"),(450,"ntfs"),(520,"ntfs"),(600,"ntfs"),(700,"ntfs"),(1500,"exfat")):
         vol=v.WinVolume(WORK,f"out{mb}",mb,fs=fs)
         try:
             out=vol.root/"run"; r=c.run(HERE,image,out,env={"RAPIDTRIAGE_NATIVE_MIN_FREE_GB":"0"}); print("FULL",mb,"MB",fs,"| ended:",r["code"],"|",(r["out"]+r["err"]).strip()[-700:])
@@ -202,7 +207,7 @@ def both():
     import volumes as v
     image=windows_volume("both",300,lambda r:(documents(r),v.fill(r,1000,seed=2)),e01=True); out=WORK/"run"; kept=[]
     for label in "ab":
-        c.rmtree(out); c.run(HERE,image,out); t=WORK/("kept "+label); c.rmtree(t); os.rename(out,t); kept.append(c.tables(t))
+        c.rmtree(out); c.run(HERE,image,out); t=WORK/("kept "+label); c.moved(out,t); kept.append(c.tables(t))
     c.rmtree(out); c.rmtree(WORK/"run2"); a=start(image,out); b=start(image,WORK/"run2"); third=start(image,out,"--resume"); told=third.communicate()[0]
     a_text,b_text=a.communicate()[0],b.communicate()[0]; print("TOGETHER",a.returncode,b.returncode,c.mode_of(out),c.mode_of(WORK/"run2")); print("   a third run in the folder of the first:",third.returncode,told[-500:])
     c.show("one of two runs at the same time",c.difference(kept[0],c.tables(out),c.varying(*kept)))

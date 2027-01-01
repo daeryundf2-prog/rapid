@@ -133,12 +133,9 @@ def _extract_e01_native_fallback(
         recovery_scope=recovery_scope,
         tool_inputs=_native_tool_inputs(context, engine_note, engine_label, recovery_scope),
     )
-    materialization = dict(result.get("materialization") or {})
     recovered_manifest = {
         **native_recovered_manifest(extract_dir, result, marked, parts_problem=parts.problem, parts_doubt=parts.doubt),
         "engine": engine_label,
-        # WHY: provenance: how the files got into the folder, and the counts of the pass that read an on-demand tree's image.
-        "e01_materialization": {key: materialization.get(key) for key in ("mode", "reason", "catalog", "seconds") if key in materialization},
     }
     command_history.append(
         {"stage": "native-filesystem-recovery", "engine": engine_label, **native_recovery_counts(stats)}
@@ -210,6 +207,8 @@ def native_recovered_manifest(
     notes.extend([*deleted_file_notes(deleted_files), *existing_file_notes(existing_files, usn_journal)])
     return {
         **build_recovered_root_manifest(extract_dir),
+        # WHY: provenance: how the files got into the folder, and the counts of the pass that read an on-demand tree's image.
+        "e01_materialization": {key: materialization[key] for key in ("mode", "reason", "catalog", "seconds") if key in materialization},
         "native_extraction_stats": stats,
         **({"extract_engine": extract_engine} if extract_engine else {}),
         # native_e01_extract_engine* (engine used, requested, version, fallback reason, notice).

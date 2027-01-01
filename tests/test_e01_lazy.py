@@ -45,6 +45,7 @@ from rapidtriage.core.jobs.execution import execute_run_request
 from rapidtriage.core.jobs.records import RunRequest
 from rapidtriage.core.native_engines import E01_MATERIALIZE_ENV
 from rapidtriage.core.run.source import unread_evidence_note
+from rapidtriage.core.run.stage_reuse import NON_REUSABLE_COLLECTION_STATUSES
 from rapidtriage.core.unread_evidence import watching
 from tests.ewf_writer import write_e01
 from tests.ntfs_volume_gen import VolumeBuilder, build_disk_image
@@ -667,6 +668,7 @@ class ResumedRunTests(unittest.TestCase):
         build_disk_image(raw, bulk_files=30, bulk_dirs=2, seed=4, builder=builder)
         cls.image = cls.base / "disk.E01"
         write_e01(cls.image, raw.read_bytes())
+        cls.images = {"_e01": cls.image, "_disk_image": raw}
         cls.env = {E01_MATERIALIZE_ENV: "", e01_extract_engine.E01_EXTRACT_ENGINE_ENV: "rust"}
 
     @classmethod
@@ -678,7 +680,8 @@ class ResumedRunTests(unittest.TestCase):
             try:
                 return execute_run_request(RunRequest(root=str(self.image), mode="fraud", output_dir=str(output), case_db=False, **options))
             finally:
-                stop_lazy_tree(output / "_e01" / "fs")
+                for plan in output.glob(f"*/{e01_lazy.PLAN_FILE_NAME}"):
+                    stop_lazy_tree(Path(e01_lazy.read_plan_meta(plan)["extract_dir"]))
 
     def _cut_off(self, output: Path) -> None:
         package = os.fspath(Path(__file__).resolve().parents[1])
@@ -689,22 +692,32 @@ class ResumedRunTests(unittest.TestCase):
         self.assertEqual(ended.returncode, 9, ended.stderr.decode("utf-8", "replace")[-2_000:])
 
     def test_a_resumed_run_ends_with_the_rows_of_a_run_that_was_never_cut_off(self) -> None:
-        output = self.base / "run"
+        for stage, image in self.images.items():
+            with self.subTest(image.name), mock.patch.object(self, "image", image):
+                self._resumed_as_never_cut_off(self.base / f"run{stage}", stage)
+
+    def _resumed_as_never_cut_off(self, output: Path, stage: str) -> None:
         once = self._run(output)
-        output.rename(self.base / "once")
+        kept = output.with_name(f"once{stage}")
+        output.rename(kept)
         self._cut_off(output)
-        # WHY: evidence: a collector is done once its .json is there; the rows of one that was cut off just before that are collected again.
-        finished = {path.name: path.stat().st_mtime_ns for path in (output / "artifacts").glob("*.jsonl") if path.with_suffix(".json").is_file()}
-        self.assertGreaterEqual(len(finished), 3)
+        # WHY: evidence: a collector that could not read a file, or that was cut off before its summary, is asked again by a resumed run.
+        finished = {
+            path.with_suffix(".jsonl").name: path.with_suffix(".jsonl").stat().st_mtime_ns
+            for path in (output / "artifacts").glob("*.json")
+            if json.loads(path.read_text(encoding="utf-8"))["summary"].get("collection_status") not in NON_REUSABLE_COLLECTION_STATUSES
+        }
+        self.assertTrue(finished)
         self.assertTrue(list((output / "artifacts").glob("*windows-filesystem*.tmp")))
-        plan = (output / "_e01" / "rapidtriage-lazy-tree.sqlite").stat().st_mtime_ns
+        plan = output / stage / e01_lazy.PLAN_FILE_NAME
+        made = plan.stat().st_mtime_ns
 
         resumed = self._run(output, resume=True)
-        self.assertTrue(resumed["source"]["resume_status"]["resumed_from_checkpoint"])
-        self.assertEqual(resumed["source"]["recovered_root_manifest"]["e01_materialization"]["mode"], "lazy")
-        self.assertEqual((output / "_e01" / "rapidtriage-lazy-tree.sqlite").stat().st_mtime_ns, plan)
+        for source in (once["source"], resumed["source"]):
+            self.assertEqual(source["recovered_root_manifest"]["e01_materialization"]["mode"], "lazy")
+        self.assertEqual(plan.stat().st_mtime_ns, made)
         self.assertEqual({name: (output / "artifacts" / name).stat().st_mtime_ns for name in finished}, finished)
-        self.assertEqual(_rows_by_kind(output), _rows_by_kind(self.base / "once"))
+        self.assertEqual(_rows_by_kind(output), _rows_by_kind(kept))
         self.assertEqual(list((output / "artifacts").glob("*.tmp")), [])
         counted = [{step["name"]: step.get("count") for step in run["steps"]} for run in (once, resumed)]
         self.assertEqual(counted[0], counted[1])

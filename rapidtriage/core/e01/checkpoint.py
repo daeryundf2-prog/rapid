@@ -161,9 +161,10 @@ def e01_on_demand_resume_problem(
     source_signature: Mapping[str, object],
     requested_start_sector: int | None,
     extract_dir: Path,
+    profile_version: str = E01_STAGE_CHECKPOINT_VERSION,
 ) -> str:
     """Why the on-demand tree of an earlier run cannot be read again, or an empty text; the tree is served then."""
-    if checkpoint.get("profile_version") != E01_STAGE_CHECKPOINT_VERSION or not checkpoint.get("completed") or not checkpoint.get("resume_ready"):
+    if checkpoint.get("profile_version") != profile_version or not checkpoint.get("completed") or not checkpoint.get("resume_ready"):
         return "앞 처리가 이미지 준비를 마치기 전에 멈췄습니다"
     if checkpoint.get("source_signature") != dict(source_signature):
         return "원본 이미지가 앞 처리 때와 다릅니다"

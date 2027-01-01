@@ -17,8 +17,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ..collect_engine import ENGINE_ENV, selected_module
-from ..e01_lazy import StoredHead, TreePlan, plan_path_for
-from ..extraction_failures import E01_EXTRACT_DIR_NAME
+from ..e01_lazy import TREE_NAMES, StoredHead, TreePlan, plan_path_for
 from ..link_safe_walk import info_is_link
 from .checked_read import (
     CHANGED_DURING_COLLECTION,
@@ -224,7 +223,7 @@ class CollectionIndex:
             self._plans = [
                 TreePlan(Path(directory))
                 for directory in self.directories
-                if os.path.basename(directory) == E01_EXTRACT_DIR_NAME and plan_path_for(Path(directory)).is_file()
+                if os.path.basename(directory) in TREE_NAMES and plan_path_for(Path(directory)).is_file()
             ]
             self.on_demand = bool(self._plans)
             stream = selection.jobs()

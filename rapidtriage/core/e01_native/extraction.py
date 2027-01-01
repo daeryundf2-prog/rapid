@@ -352,9 +352,11 @@ def extract_e01_native(
     system_dir: Path | None = None,
     on_progress: ExtractProgress | None = None,
     raw: bool = False,
+    converted: bool = False,
 ) -> dict[str, Any]:
     """Open an EWF segment set (``raw``: a raw image's parts), select a partition, and recover its files.
 
+    ``converted``: the raw image was made from another one and is no evidence of its own, so its files are copied out.
     Returns a result payload with partition table, selection, and extraction
     statistics; the caller is responsible for checkpoint provenance.
     """
@@ -417,7 +419,12 @@ def extract_e01_native(
         extract_engine = e01_extract_engine_status()
         collisions: list[dict[str, object]] = []
         uninitialized: list[dict[str, object]] = []
-        lazy, lazy_reason = (False, "나뉜 raw 이미지는 바로 읽지 못함") if raw and len(segments) > 1 else lazy_materialization_choice(extract_dir)
+        if converted:
+            lazy, lazy_reason = False, "다른 형식에서 바꾼 이미지는 바로 읽지 못함"
+        elif raw and len(segments) > 1:
+            lazy, lazy_reason = False, "나뉜 raw 이미지는 바로 읽지 못함"
+        else:
+            lazy, lazy_reason = lazy_materialization_choice(extract_dir)
         materialization: dict[str, object] = {"mode": "full", "reason": lazy_reason}
         if lazy:
             materialization = _plan_on_demand_tree(
