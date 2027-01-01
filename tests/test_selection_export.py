@@ -36,6 +36,8 @@ from rapidtriage.core.source_file_info import (
     NOT_APPLICABLE,
     NOT_RECORDED,
     UNREADABLE,
+    EvidenceFacts,
+    source_file_info,
 )
 
 TOKEN = "selection-export-test-token"
@@ -221,6 +223,15 @@ def test_each_time_says_what_it_is_the_time_of(run: Run) -> None:
     assert (member["수정한 시각"], member["위 시각들의 출처"]) == ("2026-02-02 03:04:06 (증거에 적힌 현지 시각, 시간대 미확정)", "압축 파일 안에 적힌 시각")
     assert member["원본 크기(byte)"] == "12"
     assert member["해시 설명"] == "이 항목이 들어 있는 파일 same.zip의 해시"
+
+
+def test_the_two_ntfs_times_of_a_file_stay_apart() -> None:
+    evidence = EvidenceFacts.for_run({"root": "C:/evidence", "source": {"type": "folder"}}, {"evidence_number": "E-1"})
+    ntfs = {"si_modified_at": SI_TIME, "fn_modified_at": "2020-01-01T00:00:00+00:00", "entry_number": 5}
+    info = source_file_info(evidence, "C:/evidence/a.txt", {"size": 1, "ntfs": ntfs}, row_source="파일 목록")
+    assert (info["modified_at"], info["time_basis"]) == (SI_TEXT, "$SI(NTFS의 $STANDARD_INFORMATION)")
+    assert info["name_times"] == "수정한 시각 2020-01-01 09:00:00 (KST, UTC+09:00) / 2020-01-01 00:00:00 (UTC)"
+    assert (info["record_number"], info["evidence_number"]) == ("5", "E-1")
 
 
 def test_recorded_and_computed_hashes_are_apart_and_a_difference_stands_out(run: Run) -> None:
