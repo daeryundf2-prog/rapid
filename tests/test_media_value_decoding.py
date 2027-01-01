@@ -32,6 +32,7 @@ from tests.test_parser_quality_apps_media import (
     bmff_box,
     build_tiff,
     camera_tiff,
+    jpeg_with_exif,
 )
 
 MP4_S = 3_782_844_800
@@ -110,6 +111,21 @@ class ExifMeaningTests(unittest.TestCase):
             with self.subTest(date=date, time=time):
                 self.assertEqual(gps(date, time), "")
         self.assertEqual(exif_profile.gps_timestamp_to_text([(1, 1), (2, 1), (10, 1)]), "01:02:10")
+
+    def test_damaged_gps_time_is_unread_and_the_next_photos_stay(self) -> None:
+        """An hour of 4294967295/1 is no time of day; the photo keeps its row and so do the photos after it."""
+        damaged = [(4294967295, 1), (22, 1), (33, 1)]
+        self.assertEqual((exif_profile.gps_iso_timestamp("2024:01:15", damaged), exif_profile.gps_timestamp_to_text(damaged)), ("", ""))
+        gps = [(1, 2, "N"), (2, 5, [(37, 1), (30, 1), (0, 1)]), (3, 2, "E"), (4, 5, [(127, 1), (0, 1), (0, 1)]), (7, 5, damaged), (29, 2, "2024:01:15")]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for name, tiff_bytes in (("a.jpg", camera_tiff()), ("b_gps.jpg", build_tiff("<", [(0x010F, 2, "Cam")], None, gps)), ("c.jpg", camera_tiff())):
+                (root / name).write_bytes(jpeg_with_exif(tiff_bytes))
+            rows = {Path(row.path).name: row.details for row in media.MediaImageProvider().collect(root)}
+        self.assertEqual(sorted(rows), ["a.jpg", "b_gps.jpg", "c.jpg"])
+        profile = rows["b_gps.jpg"]["exif_gps_profile"]
+        self.assertEqual((profile["latitude"], profile["gps_time_of_day"], profile["gps_timestamp"]), (37.5, "", ""))
+        self.assertIn("gps-timestamp-unreadable", profile["parse_notes"])
 
     def test_coordinates(self) -> None:
         """Degrees, minutes, seconds as rationals; S and W are negative; 0/0 means unknown (Exif 4.6.6)."""

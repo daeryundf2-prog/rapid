@@ -13,6 +13,11 @@ from pathlib import Path, PureWindowsPath
 
 from .case_db import SCHEMA_VERSION, CaseDatabase, CaseDatabaseError
 from .case_db.audit_trail import record_audit_heads
+from .case_db.schema import (
+    CaseDatabaseVersionError,
+    assert_supported_existing_schema_version,
+    get_schema_version,
+)
 from .evidence_text import json_sha256
 from .forensic_accuracy import build_accuracy_gate
 from .hash_cache import compute_hashes_fresh
@@ -131,6 +136,7 @@ def build_case_backup(
     destination = destination_dir / source.name
     if _same_file(source, destination):
         raise BackupError(f"백업 폴더가 원본 DB가 있는 폴더입니다: {destination_dir}. 다른 폴더를 지정하세요.")
+    _refuse_other_database(source)
     audit_heads = _record_backup_audit_heads(source)
     destination_dir.mkdir(parents=True, exist_ok=True)
     probe_write(destination_dir)
@@ -204,6 +210,29 @@ def build_case_backup(
     )
     (destination_dir / BACKUP_MANIFEST_NAME).write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", errors="backslashreplace")
     return manifest
+
+
+def _refuse_other_database(source: Path) -> None:
+    """Refuse a file that is no case DB before anything opens it for writing.
+
+    WHY: an evidence database can be named here; a writable connection checkpoints its ``-wal`` into it when it closes.
+    A DB of a newer Rapid is still copied as it is (its audit heads are not written)."""
+    try:
+        assert_supported_existing_schema_version(source)
+        with contextlib.closing(open_read_only(source)) as connection:
+            version = get_schema_version(connection)
+    except CaseDatabaseVersionError:
+        return
+    except (sqlite3.DatabaseError, CaseDatabaseError) as exc:
+        reason = str(exc)
+    else:
+        if version > 0:
+            return
+        reason = "unsupported case DB schema version: unversioned database"
+    raise BackupError(
+        f"케이스 DB가 아니라 백업하지 않았습니다: {source} (원인: {reason}). 파일은 바꾸지 않았습니다. "
+        "Rapid가 만든 케이스 DB(rapidtriage-case.db 등)를 지정하세요."
+    )
 
 
 def _record_backup_audit_heads(source: Path) -> list[dict[str, object]]:
