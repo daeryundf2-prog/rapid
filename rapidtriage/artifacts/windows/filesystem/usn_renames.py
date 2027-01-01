@@ -98,11 +98,11 @@ def _walk(
             # WHY: Record format: records start at multiples of 8 bytes.
             offset = len(blob) if padding is None else max(padding.start() & ~7, offset + 8)
             continue
-        if length % 8 or not 60 <= length <= _MAX_RECORD_BYTES or major not in (2, 3, 4):
+        if length % 8 or not 60 <= length <= _MAX_RECORD_BYTES or major not in (2, 3, 4) or offset + length > len(blob):
             offset += 8
             continue
         layout = _LAYOUTS.get(major)
-        if layout is not None and offset + length <= len(blob):
+        if layout is not None:
             (reason,) = struct.unpack_from("<I", blob, offset + layout["reason_offset"])
             if reason & (_RENAME_OLD | _RENAME_NEW) and not reason & _CLOSE:
                 record = (base + offset, blob[offset : offset + length])

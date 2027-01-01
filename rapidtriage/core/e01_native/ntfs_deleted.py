@@ -32,7 +32,7 @@ from ..extraction_failures.deleted_listing import (
 from ..extraction_failures.stage_files import DELETED_SWEEP_DIR, extended_length_path
 from ..filetime import FILETIME_UNIX_OFFSET_TICKS, unix_ns_to_iso
 from ..ntfs_unalloc import NtfsUnallocError
-from ..ntfs_volume import apply_fixups, ntfs_name
+from ..ntfs_volume import apply_fixups, ntfs_name, previous_mft_sequence
 from .media import NativeImageError
 from .ntfs_streams import (
     _DOS_NAMESPACE,
@@ -80,7 +80,7 @@ class _Folder(NamedTuple):
 
 def _was_freed_from(sequence: int, reference: int) -> bool:
     """Whether a freed record with ``sequence`` is the one ``reference`` named; 0 is never a sequence number."""
-    return sequence in (reference, reference + 1 if reference < 0xFFFF else 1)
+    return reference in (sequence, previous_mft_sequence(sequence))
 
 
 def _reference(raw: bytes, offset: int) -> tuple[int, int]:
