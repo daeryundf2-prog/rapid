@@ -133,11 +133,11 @@ def run_search_index(ctx: AnalysisContext) -> None:
 
 
 class ArtifactExportOptions(_Options):
-    pass
+    format: Literal["xlsx", "csv", "json"] = "xlsx"
 
 
 def run_artifact_export_kind(ctx: AnalysisContext) -> None:
-    """Build the run's artifact-export workbook + hash manifest in the background (N18).
+    """Build the run's artifact export + hash manifest in the background (N18).
 
     Previously this ran synchronously inside the POST handler, blocking the request for the
     minutes a ~1M-row workbook takes to stream; it now runs here like ``search-index``, with
@@ -158,6 +158,7 @@ def run_artifact_export_kind(ctx: AnalysisContext) -> None:
         ctx.scope.run_id,
         generated_by=ctx.state.get("requested_by") if isinstance(ctx.state.get("requested_by"), str) else None,
         progress=progress,
+        format_name=ctx.options.format,  # type: ignore[attr-defined]
     )
     ctx.summary.update(result)
 

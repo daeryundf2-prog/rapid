@@ -11,10 +11,11 @@ import html
 import json
 import math
 import re
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import TextIO
 
 from .artifact_export import (
     ArtifactTypeSource,
@@ -25,14 +26,18 @@ from .evidence_text import JSON_ERRORS, PLAIN_ERRORS, plain_text, visible_direct
 from .extraction_failures.stage_files import windows_path_length
 from .hash_cache import HASH_ALGORITHMS
 from .report_html import page_head
-from .source_file_info import HASH_DIFFERS
+from .source_file_info import HASH_DIFFERS, NOT_APPLICABLE, NOT_RECORDED, UNREADABLE
 from .spreadsheet_cells import spreadsheet_csv_cell
 
 SELECTION_COMMAND = "selection-export"
 SELECTION_FORMATS = ("xlsx", "csv", "html", "json")
 LIST_NAME = "선택 목록"
 FILES_FOLDER = "원본 파일"
-_TITLE = "선택 항목 내보내기"
+LEADING_FIELDS = {"number": "번호", "kind": "종류", "title": "이름·내용", "time": "기록의 시각", "time_label": "기록의 시각이 뜻하는 것"}
+REVIEW_FIELDS = {"review_status": "판정", "review_tags": "태그", "review_note": "메모"}
+EMPTY_VALUES_NOTE = (
+    f"‘{NOT_RECORDED}’은 증거나 처리 결과에 기록이 없음, ‘{NOT_APPLICABLE}’은 이 항목에 없는 정보, ‘{UNREADABLE}’은 읽으려 했으나 읽지 못했음을 뜻합니다."
+)
 _CHUNK = 1024 * 1024
 _NAME_MAX = 100
 SHORTEST_ROOM = 30
@@ -52,6 +57,8 @@ class SelectionTable:
     pairs: Sequence[tuple[str, str]]
     row_count: int
     rows: Callable[[], Iterator[Row]]
+    title: str = "선택 항목 내보내기"
+    name: str = "선택한 항목"
 
 
 class SourceUnreadableError(OSError):
@@ -61,8 +68,8 @@ class SourceUnreadableError(OSError):
 def write_selection(path: Path, format_name: str, table: SelectionTable, progress: Callable[[int], None]) -> None:
     """Write ``table`` to ``path``; ``progress`` gets the number of rows written and may raise to stop."""
     if format_name == "xlsx":
-        source = ArtifactTypeSource("선택한 항목", table.rows(), table.row_count, table.pairs, warned={"hash_check": HASH_DIFFERS})
-        build_artifact_export_workbook(path, cover=table.cover, type_sources=[source], progress=progress, title=_TITLE)
+        source = ArtifactTypeSource(table.name, table.rows(), table.row_count, table.pairs, warned={"hash_check": HASH_DIFFERS})
+        build_artifact_export_workbook(path, cover=table.cover, type_sources=[source], progress=progress, title=table.title)
         return
     writer = {"csv": _write_csv, "html": _write_html, "json": _write_json}[format_name]
     writer(path, table, _shown_rows(table, progress))
@@ -77,6 +84,13 @@ def _shown_rows(table: SelectionTable, progress: Callable[[int], None]) -> Itera
 def _text(value: object) -> str:
     """A value as the spreadsheet shows it."""
     return "" if value is None else str(value).upper() if isinstance(value, bool) else str(value)
+
+
+def csv_table(handle: TextIO, headers: Iterable[object], keys: Sequence[str], rows: Iterable[Row]) -> None:
+    writer = csv.writer(handle)
+    writer.writerow([spreadsheet_csv_cell(header) for header in headers])
+    for row in rows:
+        writer.writerow([spreadsheet_csv_cell(_text(row.get(key))) for key in keys])
 
 
 def json_line(value: object) -> str:
@@ -95,27 +109,29 @@ def _finite(value: object) -> object:
     return str(value) if isinstance(value, float) and not math.isfinite(value) else value
 
 
+def json_table(handle: TextIO, columns: Iterable[tuple[str, str]], keys: Sequence[str], rows: Iterable[Row]) -> None:
+    """The members ``columns`` and ``rows`` of a JSON object, one row per line."""
+    handle.write(f'"columns": {json_line([{"key": key, "label": label} for key, label in columns])},\n"rows": [')
+    handle.writelines((",\n" if number else "\n") + json_line({key: row.get(key) for key in keys}) for number, row in enumerate(rows))
+    handle.write("\n]")
+
+
 def _write_csv(path: Path, table: SelectionTable, rows: Iterator[Row]) -> None:
     with path.open("w", encoding="utf-8-sig", errors=PLAIN_ERRORS, newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow([spreadsheet_csv_cell(header) for _key, header in table.pairs])
-        for row in rows:
-            writer.writerow([spreadsheet_csv_cell(_text(row.get(key))) for key, _header in table.pairs])
+        csv_table(handle, [header for _key, header in table.pairs], [key for key, _header in table.pairs], rows)
 
 
 def _write_json(path: Path, table: SelectionTable, rows: Iterator[Row]) -> None:
     with path.open("w", encoding="utf-8", errors=JSON_ERRORS, newline="\n") as handle:
-        columns = [{"key": key, "label": label} for key, label in table.pairs]
-        handle.write(f'{{"title": {json_line(_TITLE)},\n"cover": {json_line(dict(table.cover))},\n"columns": {json_line(columns)},\n"rows": [')
-        for number, row in enumerate(rows):
-            handle.write((",\n" if number else "\n") + json_line({key: row.get(key) for key, _label in table.pairs}))
-        handle.write("\n]}\n")
+        handle.write(f'{{"title": {json_line(table.title)},\n"cover": {json_line(dict(table.cover))},\n')
+        json_table(handle, table.pairs, [key for key, _header in table.pairs], rows)
+        handle.write("}\n")
 
 
 def _write_html(path: Path, table: SelectionTable, rows: Iterator[Row]) -> None:
     with path.open("w", encoding="utf-8", errors=PLAIN_ERRORS, newline="\n") as handle:
-        handle.write("\n".join(page_head(_TITLE, _WARNING_STYLE)))
-        handle.write(f"\n<h1>{_TITLE}</h1>\n")
+        handle.write("\n".join(page_head(table.title, _WARNING_STYLE)))
+        handle.write(f"\n<h1>{table.title}</h1>\n")
         _write_facts(handle.write, table.cover.items())
         for row in rows:
             handle.write(f"<h2>{_html(row.get('number'))}. {_html(row.get('title'))}</h2>\n")

@@ -14,7 +14,7 @@ import shutil
 import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from contextlib import closing
+from contextlib import closing, suppress
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -33,7 +33,6 @@ from ....core.audit import (
     replace_path,
     write_audit_record,
 )
-from ....core.case_db.helpers import normalize_path_for_db
 from ....core.case_db.run_locator import parse_ordinal
 from ....core.collector_errors import (
     REASON_LOCKED,
@@ -62,9 +61,23 @@ from ....core.report_document import plain_text as markdown_as_text
 from ....core.report_items import record_item
 from ....core.report_run_record import mapping
 from ....core.report_text import CATEGORY_LABELS, REVIEW_LABELS, label
+from ....core.row_source_files import (
+    FILE_COLLECTIONS,
+    LIST_LABELS,
+    artifact_kind,
+    hashes_in_record,
+    holders,
+    indicator_source,
+    row_file_info,
+    row_label,
+    row_path,
+)
 from ....core.selection_export import (
+    EMPTY_VALUES_NOTE,
     FILES_FOLDER,
+    LEADING_FIELDS,
     LIST_NAME,
+    REVIEW_FIELDS,
     SELECTION_COMMAND,
     SHORTEST_ROOM,
     SelectionTable,
@@ -76,18 +89,19 @@ from ....core.selection_export import (
 from ....core.source_file_info import (
     COMPUTED_FIELDS,
     HASH_DIFFERS,
-    HASH_NAMES,
     NOT_APPLICABLE,
     NOT_RECORDED,
     SOURCE_FILE_FIELDS,
     UNREADABLE,
     ComputedHashes,
-    EvidenceFacts,
     exact_time,
-    source_file_info,
 )
-from ....core.submission import case_identity
-from ....core.task_labels import TASK_LABELS
+from ....core.submission import (
+    indicator_file,
+    indicator_source_row,
+    is_readable_place,
+    remember_row,
+)
 from ....core.triage_rules.catalog import load_catalog
 from ....core.zip_members import ARCHIVED_SOURCE_SEPARATOR
 from ..analyses import (
@@ -100,35 +114,21 @@ from ..analyses import (
     RunScope,
     analyses_root,
 )
-from ..files_ntfs import join_files_page, latest_parsed_ntfs_analysis
 from ..helpers import default_case_path, resolve_allowed_source_file
-from ..json_rows import JsonLayoutError, LazyRows, large_output_index
+from ..json_rows import JsonLayoutError, large_output_index
 from ..jsonl_records import iter_jsonl_records
 from .artifact_export import run_export_cover
-from .submission import case_of_run, load_case_payload_or_empty
+from .file_records import BATCH, FileRecords
+from .submission import load_case_payload_or_empty
 
 SelectedRow = tuple[str, str, str]
 """``(collection, kind, locator)`` of a row in the results."""
-FILE_COLLECTIONS = frozenset({"files", "docs"})
 _ALL_MARKS = 2**62
 ZIP_FILES_MAX_BYTES = EXTRACT_ZIP_MAX_BYTES - 128 * 1024 * 1024
 """Room for the list beside the copies in a ZIP that may be downloaded."""
-_ARTIFACT_OUTPUT = "rapidtriage-artifacts-"
-_BATCH = 500
 # WHY: provenance: these records do not prove that the process which writes the copies has ended.
 _MAY_STILL_RUN = frozenset({"owner-missing", "owner-invalid", "heartbeat-stale"})
-_LIST_LABELS = {
-    ("files", "candidates"): "파일 목록(분석 후보)",
-    ("files", "inventory"): "파일 목록(후보 외)",
-    ("docs", "candidates"): "문서 목록",
-    ("docs", "results"): "문서 목록(검색어 일치)",
-    ("timeline", "events"): "타임라인",
-    ("indicators", "indicators"): "지표 목록",
-    ("indicators", "ioc_scanner_hits"): "지표 규칙 일치 목록",
-}
-_LEADING = {"number": "번호", "kind": "종류", "title": "이름·내용", "time": "기록의 시각", "time_label": "기록의 시각이 뜻하는 것"}
 _COPY = {"copied_as": "ZIP에 넣은 원본 파일"}
-_REVIEW = {"review_status": "판정", "review_tags": "태그", "review_note": "메모"}
 _FILE_FIELDS = {
     "extension": "확장자", "categories": "분류", "attributes": "파일 속성", "matched_keywords": "일치한 검색어", "title": "제목", "kind": "문서 종류",
     "text_length": "본문 글자 수", "encrypted": "암호화됨", "attachment_count": "첨부 파일 수",
@@ -143,6 +143,7 @@ _SELF_CHECK = re.compile(
     r"|^recommended_validation|^artifact_record_contract$|_ready$|^ready_for_|_assessment$|^required_before_report$|^next_validation_step$"
 )
 _RECORD = "record."
+_NO_ACCESS = "다른 프로그램이 쓰는 중이거나 권한이 없음"
 _LEFT_OUT = {
     "max-file-count": "처리할 때 정한 추출 파일 수 한도를 넘음",
     "max-extract-size": "추출 크기 한도를 넘음",
@@ -234,13 +235,8 @@ class _Export:
         self.format_name, self.include_files = format_name, include_files
         self.scope: RunScope = ctx.scope
         self.compute = include_files or any(collection in FILE_COLLECTIONS for collection, _kind, _locator in rows)
-        case = case_of_run(self.scope.store, self.scope.run_id, self.scope.job)
-        self.evidence = EvidenceFacts.for_run(self.scope.summary, case_identity(case.details, case.evidence))
-        self.evidence_side = evidence_side_text(self.evidence.display)
-        self.file_list_missing = NOT_RECORDED
         self.originals: dict[tuple[str, str, str], tuple[ComputedHashes, str]] = {}
         self.read_sources: dict[Path, tuple[ComputedHashes, str]] = {}
-        self.folders: dict[tuple[str, str], bool] = {}
         self.entries: list[dict[str, object]] = []
         self.skipped: list[dict[str, object]] = []
         self.read_files: list[dict[str, object]] = []
@@ -258,9 +254,11 @@ class _Export:
         db.executescript(
             "PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;"
             "CREATE TABLE source (n INTEGER PRIMARY KEY, record TEXT, varying TEXT, path TEXT, label TEXT);"
-            "CREATE TABLE file (key TEXT, path TEXT, record TEXT, PRIMARY KEY (key, path)) WITHOUT ROWID;"
             "CREATE TABLE done (n INTEGER PRIMARY KEY, base TEXT, record TEXT);"
         )
+        self.files = FileRecords(self.scope, db, ctx.check_cancel)
+        self.evidence = self.files.evidence
+        self.evidence_side = evidence_side_text(self.evidence.display)
 
     def build(self) -> dict[str, object]:
         manifest = windows_path_length(str(_finished_folder(self.ctx) / DEFAULT_EXTRACT_MANIFEST_NAME))
@@ -268,7 +266,8 @@ class _Export:
             raise AnalysisFailure("처리 결과 폴더의 경로가 너무 길어 내보낸 파일을 열 수 없습니다. 더 짧은 경로의 폴더에서 다시 처리한 뒤 내보내세요.")
         self.ctx.set_total(2 * len(self.selected), message="선택한 행을 읽는 중")
         self._read_rows()
-        self._find_files()
+        self.ctx.set_message("원본 파일의 기록을 찾는 중")
+        self.files.find()
         self.marks = self._review_marks()
         if self.include_files:
             (self.work / FILES_FOLDER).mkdir()
@@ -314,37 +313,86 @@ class _Export:
             member, index = split_locator(locator)
             groups[collection, kind, member][index] = number
         followed: defaultdict[str, dict[int, list[int]]] = defaultdict(lambda: defaultdict(list))
+        in_several_files: list[int] = []
         for (collection, kind, member), wanted in groups.items():
-            file_rows: dict[tuple[str, str], dict[str, object]] = {}
-            listed = self._list_label(collection, kind, member)
+            file_rows: list[tuple[str, dict[str, object]]] = []
             for index, row, varying in self._rows_of(collection, kind, member, wanted):
                 self.ctx.check_cancel()
                 number = wanted[index]
-                path = _row_path(row)
+                path = row_path(row)
                 if not path and collection == "indicators":
-                    path, output_kind, at = _indicator_source(row)
+                    path, output_kind, at = indicator_source(row)
                     if output_kind:
                         followed[output_kind][at].append(number)
+                    if len(row["sources"] if isinstance(row.get("sources"), list) else ()) > 1:
+                        in_several_files.append(number)
                 self.db.execute(
                     "INSERT INTO source VALUES (?, ?, ?, ?, ?)",
-                    (number, json_text(row), json_text(varying) if varying is not row else None, _db_text(path), f"{listed} {index + 1:,}번째 행"),
+                    (number, json_text(row), json_text(varying) if varying is not row else None, _db_text(path), self._row_label(collection, kind, member, index)),
                 )
                 if collection == "files":
-                    file_rows[f"row:{number}", ""] = row
-                if len(file_rows) >= _BATCH:
-                    self._join_files(file_rows)
-            self._join_files(file_rows)
+                    file_rows.append((f"row:{number}", row))
+                elif path:
+                    self.files.want(path)
+                if len(file_rows) >= BATCH:
+                    self.files.add(file_rows)
+                    file_rows.clear()
+            self.files.add(file_rows)
         for kind, wanted_by in followed.items():
             for index, row, _varying in self._rows_of("artifacts", kind, "artifacts", wanted_by):
-                self.db.executemany("UPDATE source SET path = ? WHERE n = ?", [(_db_text(_row_path(row)), number) for number in wanted_by[index]])
+                if path := row_path(row):
+                    self.files.want(path)
+                self.db.executemany("UPDATE source SET path = ? WHERE n = ?", [(_db_text(path), number) for number in wanted_by[index]])
+        self._name_a_file_that_is_there(in_several_files)
 
-    def _list_label(self, collection: str, kind: str, member: str) -> str:
-        if collection == "artifacts":
-            return f"아티팩트 목록({TASK_LABELS.get(kind, kind)})"
-        if collection == "analysis":
-            state = ANALYSIS_RUNNER.load_state(self.scope.output_dir, kind) or {}
-            return f"추가 분석 결과({state.get('label') or state.get('kind') or kind})"
-        return _LIST_LABELS[collection, member]
+    def _name_a_file_that_is_there(self, numbers: Sequence[int]) -> None:
+        """Let an indicator whose first file is gone name the next one that is still there, as the report does."""
+        cache: dict[str, object] = {}
+        gone: list[tuple[int, dict[str, str]]] = []
+        wanted: defaultdict[str, set[int]] = defaultdict(set)
+        for number in numbers:
+            self.ctx.check_cancel()
+            stored, record = self.db.execute("SELECT path, record FROM source WHERE n = ?", (number,)).fetchone()
+            if stored and is_readable_place(self.files.locate(holders(json.loads(stored))[-1])):
+                continue
+            reference = {"command": "indicators", "file": str(self.scope.store.output_path(self.scope.run_id, "indicators")), "pointer": self.selected[number - 1][2]}
+            row = json.loads(record)
+            remember_row(reference, {"sources": row["sources"]}, cache)
+            gone.append((number, reference))
+            for item in row["sources"]:
+                source = indicator_source_row(reference, item) if isinstance(item, Mapping) else {"file": "", "pointer": ""}
+                member, at = source["pointer"].rpartition("/")[::2]
+                if source["file"] and member == "/artifacts" and (index := parse_ordinal(at)) is not None:
+                    wanted[source["file"]].add(index)
+        for file, indexes in wanted.items():
+            self._remember_places(file, indexes, cache)
+        for number, reference in gone:
+            self.ctx.check_cancel()
+            path, _row = indicator_file(reference, cache, self.files.locate)
+            if path:
+                self.files.want(path)
+                self.db.execute("UPDATE source SET path = ? WHERE n = ?", (_db_text(path), number))
+
+    def _remember_places(self, file: str, indexes: set[int], cache: dict[str, object]) -> None:
+        """Read the paths in the rows ``indexes`` of an artifacts output in one pass."""
+        for index in indexes:
+            remember_row({"file": file, "pointer": f"/artifacts/{index}"}, None, cache)
+        last = max(indexes)
+        with suppress(JsonStreamError, UnicodeDecodeError, OSError):
+            for index, row, _varying in iter_artifact_output_row_views(Path(file)):
+                if index % 5000 == 0:
+                    self.ctx.check_cancel()
+                if index in indexes:
+                    places = {"path": row.get("path"), "details": {"source_path": mapping(row.get("details")).get("source_path")}}
+                    remember_row({"file": file, "pointer": f"/artifacts/{index}"}, places, cache)
+                if index >= last:
+                    return
+
+    def _row_label(self, collection: str, kind: str, member: str, index: int) -> str:
+        if collection != "analysis":
+            return row_label(collection, kind, member, index)
+        state = ANALYSIS_RUNNER.load_state(self.scope.output_dir, kind) or {}
+        return f"추가 분석 결과({state.get('label') or state.get('kind') or kind}) {index + 1:,}번째 행"
 
     def _rows_of(
         self, collection: str, kind: str, member: str, wanted: Mapping[int, object]
@@ -372,59 +420,6 @@ class _Export:
         except (KeyError, PermissionError, FileNotFoundError, JsonStreamError, JsonLayoutError, UnicodeDecodeError, OSError):
             # WHY: evidence: the rows after damage in a result file are in the list as rows that could not be read.
             return
-
-    def _join_files(self, rows: dict[tuple[str, str], dict[str, object]]) -> None:
-        """Store the file records of ``rows`` (by key and path) with the NTFS times of the newest analysis of the volume."""
-        if not rows:
-            return
-        joined: Sequence[object] = list(rows.values())
-        if latest_parsed_ntfs_analysis(self.scope) is not None:
-            joined = join_files_page(self.scope, {"candidates": joined}, self._candidates())["candidates"]  # type: ignore[assignment]
-        self.db.executemany("INSERT OR IGNORE INTO file VALUES (?, ?, ?)", [(*place, json_text(row)) for place, row in zip(rows, joined, strict=True)])
-        rows.clear()
-
-    def _candidates(self) -> Sequence[object]:
-        path = self.scope.store.output_path(self.scope.run_id, "files")
-        large = large_output_index(path)
-        if large is not None and large.count("candidates") is not None:
-            return LazyRows(large, "candidates")
-        found = self.scope.store.read_output(self.scope.run_id, "files").get("candidates")
-        return found if isinstance(found, list) else []
-
-    def _find_files(self) -> None:
-        """Look up the file list for the files that the other rows name."""
-        wanted = {
-            _path_key(path)
-            for number, stored in self.db.execute("SELECT n, path FROM source WHERE path != ''")
-            if self.selected[number - 1][0] != "files"
-            for path in _holders(json.loads(stored))
-        }
-        if not wanted:
-            return
-        self.ctx.set_message("원본 파일의 기록을 찾는 중")
-        found: dict[tuple[str, str], dict[str, object]] = {}
-        try:
-            path = self.scope.store.output_path(self.scope.run_id, "files")
-        except (KeyError, FileNotFoundError):
-            return
-        except PermissionError:
-            self.file_list_missing = UNREADABLE
-            return
-        try:
-            for member in ("candidates", "inventory"):
-                for at, row in enumerate(iter_array_items(path, member)):
-                    if at % 5000 == 0:
-                        self.ctx.check_cancel()
-                    path_of_row = str(row.get("path") or "") if isinstance(row, dict) else ""
-                    key = _path_key(path_of_row)
-                    if key not in wanted:
-                        continue
-                    found.setdefault((key, _db_text(path_of_row)), row)
-                    if len(found) >= _BATCH:
-                        self._join_files(found)
-        except (JsonStreamError, UnicodeDecodeError, OSError):
-            self.file_list_missing = UNREADABLE
-        self._join_files(found)
 
     def _review_marks(self) -> dict[SelectedRow, tuple[str, str, str]] | None:
         """Verdict, tags and note by row; ``None`` when they cannot be read."""
@@ -468,28 +463,19 @@ class _Export:
         if not row:
             self.unread_rows += 1
             member, index = split_locator(locator)
-            unread = dict.fromkeys((*_LEADING, *SOURCE_FILE_FIELDS, *_COPY, *_REVIEW), UNREADABLE)
-            return {**unread, "number": number, "row_source": f"{self._list_label(collection, kind, member)} {index + 1:,}번째 행"}
-        container, archived, _member = path.partition(ARCHIVED_SOURCE_SEPARATOR)
+            unread = dict.fromkeys((*LEADING_FIELDS, *SOURCE_FILE_FIELDS, *_COPY, *REVIEW_FIELDS), UNREADABLE)
+            return {**unread, "number": number, "row_source": self._row_label(collection, kind, member, index)}
+        container = path.partition(ARCHIVED_SOURCE_SEPARATOR)[0]
         is_record = collection not in FILE_COLLECTIONS
-        member = bool(archived) and collection == "docs"
-        holder_row = self._stored(f"row:{number}", "") if collection == "files" else self._file_row(path) or self._file_row(container)
-        if holder_row is None and path and self._is_folder(container, collection, kind, locator):
-            holder_row = {"entry_type": "folder"}
-        file_row = row if member or (holder_row is None and collection == "docs") else holder_row
+        analysis_row = (kind, locator) if collection == "analysis" else None
+        file_row = self.files.get(f"row:{number}") if collection == "files" else self.files.of_path(path, analysis_row)
         computed, copied = None, NOT_APPLICABLE
-        if path and (self.include_files or not is_record) and mapping(holder_row).get("entry_type") != "folder":
-            computed, copied = self._original(container, holder_row or {}, collection, kind, locator)
-        info = source_file_info(
-            self.evidence,
-            container if is_record else path,
-            file_row,
-            row_source=listed,
-            holder_row=(holder_row or {}) if member else None,
-            recorded_hashes=_hashes_in_record(row) if is_record else None,
-            computed=computed,
-            is_record=is_record,
-            missing=NOT_APPLICABLE if not path and collection == "analysis" else self.file_list_missing if path else NOT_RECORDED,
+        if path and (self.include_files or not is_record) and mapping(file_row).get("entry_type") != "folder":
+            computed, copied = self._original(container, file_row or {}, collection, kind, locator)
+        info = row_file_info(
+            self.evidence, collection, row, path, listed, file_row, computed=computed,
+            recorded_hashes=hashes_in_record(row) if is_record else None,
+            missing=NOT_APPLICABLE if not path and collection == "analysis" else self.files.missing if path else NOT_RECORDED,
         )
         if info["hash_check"] == HASH_DIFFERS:
             self.differing.add(container)
@@ -522,36 +508,19 @@ class _Export:
 
     def _review(self, collection: str, kind: str, locator: str) -> dict[str, object]:
         if self.marks is None:
-            return dict.fromkeys(_REVIEW, UNREADABLE)
+            return dict.fromkeys(REVIEW_FIELDS, UNREADABLE)
         said = self.marks.get((collection, kind, locator), ("", "", ""))
-        return {name: text or NOT_RECORDED for name, text in zip(_REVIEW, said, strict=True)}
+        return {name: text or NOT_RECORDED for name, text in zip(REVIEW_FIELDS, said, strict=True)}
 
-    def _file_row(self, path: str) -> dict[str, object] | None:
-        """The record of the file at ``path``. A path written in another case counts only when it can mean one file."""
-        # WHY: evidence: on ext4 and APFS "a.txt" and "A.txt" can be two files, and one must not get the size and hash of the other.
-        key = _path_key(path)
-        exact = self._stored(key, _db_text(path))
-        if exact is not None:
-            return exact
-        alike = self.db.execute("SELECT record FROM file WHERE key = ? LIMIT 2", (key,)).fetchall()
-        return json.loads(alike[0][0]) if len(alike) == 1 else None
-
-    def _stored(self, key: str, path: str) -> dict[str, object] | None:
-        found = self.db.execute("SELECT record FROM file WHERE key = ? AND path = ?", (key, path)).fetchone()
-        return json.loads(found[0]) if found else None
-
-    def _resolve(self, path: str, collection: str, kind: str, locator: str, *, folder: bool = False) -> Path:
+    def _resolve(self, path: str, collection: str, kind: str, locator: str) -> Path:
         row = {"analysis_id": kind, "locator": locator} if collection == "analysis" else {}
-        return resolve_allowed_source_file(self.scope.store, self.scope.run_id, path, allow_directory=folder, **row)
-
-    def _is_folder(self, path: str, collection: str, kind: str, locator: str) -> bool:
-        key = (path, kind if collection == "analysis" else "")
-        if key not in self.folders:
-            try:
-                self.folders[key] = self._resolve(path, collection, kind, locator, folder=True).is_dir()
-            except HTTPException:
-                self.folders[key] = False
-        return self.folders[key]
+        try:
+            return resolve_allowed_source_file(self.scope.store, self.scope.run_id, path, **row)
+        except PermissionError as exc:
+            raise HTTPException(status_code=423, detail=str(exc)) from exc
+        except (OSError, ValueError) as exc:
+            # WHY: evidence: a record can name a place that this system has no way to open; its row stays in the list.
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     def _original(self, path: str, file_row: Mapping[str, object], collection: str, kind: str, locator: str) -> tuple[ComputedHashes, str]:
         """The digests of the file at ``path`` as it is now, and its copy in the ZIP or why there is none; read once per file."""
@@ -576,7 +545,7 @@ class _Export:
             except HTTPException:
                 source = None
             if source is None:
-                why = {403: "이 처리 작업의 증거 밖에 있는 경로라 읽지 않음", 409: "같은 경로의 파일이 두 곳에 있어 읽지 않음"}
+                why = {403: "이 처리 작업의 증거 밖에 있는 경로라 읽지 않음", 409: "같은 경로의 파일이 두 곳에 있어 읽지 않음", 423: _NO_ACCESS}
                 return self._left_out(path, why.get(exc.status_code, "증거에서 파일을 찾지 못함"), unread=True)
         if source not in self.read_sources:
             self.read_sources[source] = self._read_source(path, source)
@@ -593,7 +562,7 @@ class _Export:
             if copy:
                 (self.work / copy).unlink(missing_ok=True)
             refused = classify_collector_error(exc.__cause__ or exc) in (REASON_LOCKED, REASON_PERMISSION)  # type: ignore[arg-type]
-            return self._left_out(path, "다른 프로그램이 쓰는 중이거나 권한이 없음" if refused else "파일을 끝까지 읽지 못함", unread=True)
+            return self._left_out(path, _NO_ACCESS if refused else "파일을 끝까지 읽지 못함", unread=True)
         self.read_files.append({"label": "exported-original" if copy else "hashed-original", "path": str(source), "size": size, "sha256": digests["sha256"]})
         computed = ComputedHashes(digests)
         if copy is None:
@@ -621,7 +590,7 @@ class _Export:
         details = Counter({key.removeprefix(f"{DETAILS_KEY}."): count for key, count in self.fields.items() if key.startswith(f"{DETAILS_KEY}.")})
         plain = {key: None for key in self.fields if not key.startswith(f"{DETAILS_KEY}.")}
         info = {key: header for key, header in SOURCE_FILE_FIELDS.items() if self.compute or key not in COMPUTED_FIELDS}
-        leading = [*{**_LEADING, **info, **(_COPY if self.include_files else {}), **_REVIEW}.items()]
+        leading = [*{**LEADING_FIELDS, **info, **(_COPY if self.include_files else {}), **REVIEW_FIELDS}.items()]
         used = {header for _key, header in leading}
         pairs = leading
         for key, header in infer_header_pairs(plain, details, recorded_times=self.scope.job.file_times_recorded):
@@ -653,7 +622,7 @@ class _Export:
             "현지 시각은 환산하지 않았습니다. 그 뒤의 세부 항목은 기록된 표기 그대로입니다."
         )
         cover["넣지 않은 값"] = "프로그램이 자기 처리를 스스로 점검한 값은 증거가 아니므로 넣지 않았습니다."
-        cover["빈 값의 뜻"] = f"‘{NOT_RECORDED}’은 증거나 처리 결과에 기록이 없음, ‘{NOT_APPLICABLE}’은 이 항목에 없는 정보, ‘{UNREADABLE}’은 읽으려 했으나 읽지 못했음을 뜻합니다."
+        cover["빈 값의 뜻"] = EMPTY_VALUES_NOTE
         cover["읽지 못한 행"] = f"{self.unread_rows}개" if self.unread_rows else "없음"
         if self.compute:
             cover["해시가 처리할 때와 다른 파일"] = f"경고: {len(self.differing)}개" if self.differing else "없음"
@@ -681,7 +650,7 @@ def split_locator(locator: str) -> tuple[str, int]:
 def check_selected_row(collection: str, kind: str, locator: str) -> None:
     """422 unless the three name a row of a result list."""
     member, _index = split_locator(locator)
-    known = member == "rows" and ANALYSIS_ID_PATTERN.fullmatch(kind) if collection == "analysis" else member == "artifacts" if collection == "artifacts" else (collection, member) in _LIST_LABELS
+    known = member == "rows" and ANALYSIS_ID_PATTERN.fullmatch(kind) if collection == "analysis" else member == "artifacts" if collection == "artifacts" else (collection, member) in LIST_LABELS
     if not known or bool(kind) != (collection in ("analysis", "artifacts")):
         raise HTTPException(status_code=422, detail=f"내보낼 수 없는 목록의 행입니다: {collection} {locator}")
 
@@ -690,16 +659,8 @@ def _as_spreadsheets_show(value: object) -> object:
     return int(value) if isinstance(value, float) and value.is_integer() else value
 
 
-def _path_key(path: str) -> str:
-    return normalize_path_for_db(path)
-
-
 def _db_text(path: str) -> str:
     return json_text(path) if path else ""
-
-
-def _holders(path: str) -> tuple[str, ...]:
-    return tuple(dict.fromkeys((path, path.partition(ARCHIVED_SOURCE_SEPARATOR)[0])))
 
 
 def _size_of(path: Path) -> int:
@@ -714,33 +675,6 @@ def _holds_secret(path: Path) -> bool:
         return holds_secret(path)
     except OSError as exc:
         raise SourceUnreadableError(str(exc)) from exc
-
-
-def _row_path(row: Mapping[str, object]) -> str:
-    return str(row.get("path") or mapping(row.get("details")).get("source_path") or "")
-
-
-def _indicator_source(row: Mapping[str, object]) -> tuple[str, str, int]:
-    """``(path, "", 0)`` of the first file an indicator was found in, or the kind and index of the artifact row that names it."""
-    sources = row.get("sources")
-    for source in sources if isinstance(sources, list) else ():
-        if not isinstance(source, Mapping):
-            continue
-        if path := source.get("source_path") or source.get("path"):
-            return str(path), "", 0
-        name = str(source.get("output_path") or "").replace("\\", "/").rpartition("/")[2]
-        parts = str(source.get("pointer") or "").split("/")
-        index = parse_ordinal(parts[2]) if len(parts) > 2 and parts[1] == "artifacts" else None
-        if name.startswith(_ARTIFACT_OUTPUT) and index is not None:
-            return "", name.removeprefix(_ARTIFACT_OUTPUT).removesuffix(".json"), index
-    return "", "", 0
-
-
-def _hashes_in_record(row: Mapping[str, object]) -> dict[str, str]:
-    """The digests of the file a record was read from, as its reader recorded them."""
-    details = mapping(row.get("details"))
-    named = {name: details.get(f"source_{name}") or mapping(details.get("source_hashes")).get(name) for name in HASH_NAMES}
-    return {name: str(value).lower() for name, value in named.items() if isinstance(value, str) and value}
 
 
 def _shown_fields(collection: str, row: Mapping[str, object]) -> dict[str, object]:
@@ -776,10 +710,10 @@ def _bookmark_marks(scope: RunScope) -> Iterator[dict[str, object]]:
     """The verdicts of a run without a case database, which the console keeps as bookmarks of the output rows."""
     for bookmark in load_case_payload_or_empty(default_case_path(scope.store, scope.run_id)).get("bookmarks") or ():  # type: ignore[union-attr]
         reference, review = mapping(bookmark.get("reference")), mapping(bookmark.get("review"))
-        command, name = str(reference.get("command") or ""), Path(str(reference.get("file") or "")).name
+        command = str(reference.get("command") or "")
         yield {
             "collection": command,
-            "kind": name.removeprefix(_ARTIFACT_OUTPUT).removesuffix(".json") if command == "artifacts" else "",
+            "kind": artifact_kind(reference.get("file")) if command == "artifacts" else "",
             "locator": str(reference.get("pointer") or ""),
             "status": str(review.get("status") or ""),
             "include_in_report": bool(review.get("include_in_report")),
