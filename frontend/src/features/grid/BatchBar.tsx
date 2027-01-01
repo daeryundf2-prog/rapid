@@ -23,8 +23,6 @@ const REVIEW_ACTIONS = BATCH_ACTIONS.filter((a) => a !== "tag");
 /** Bar wording (review #2): the primary mark reads "관련 있음" like the status chip it sets. */
 const BAR_LABELS: Partial<Record<BatchAction, string>> = { relevant: "관련 있음" };
 
-const EXPORT_LABEL = "내보내기…";
-
 export interface BatchBarState {
   visible: boolean;
   /** Selected rows (the actions apply to all of them). */
@@ -72,7 +70,7 @@ export interface BatchBarProps {
  * (visual-polish S6, review #2). It floats over the bottom of the grid, so its appearance never
  * shifts the rows. Every button is a `grid.batch.*` Command; the ones that cannot run stay
  * focusable with `aria-disabled` and a reason. One row: nowrap; below 900px the tools
- * (태그 · 내보내기 · OCR · 메모) fold into a ⋯ menu.
+ * (태그 · OCR · 메모) fold into a ⋯ menu.
  */
 export function BatchBar({
   selectedCount,
@@ -178,14 +176,6 @@ export function BatchBar({
       disabledReason: reasonOf(batchCommandId("tag")).reason,
       onSelect: () => runCommand(batchCommandId("tag")),
     },
-    {
-      id: "export",
-      label: EXPORT_LABEL,
-      command: EXPORT_SELECTED_COMMAND,
-      icon: "download" as const,
-      disabledReason: exportReason,
-      onSelect: () => runCommand(EXPORT_SELECTED_COMMAND),
-    },
     ...(ocr
       ? [
           {
@@ -211,17 +201,6 @@ export function BatchBar({
         <span className="grid-batch-divider" aria-hidden="true" />
         <div className="grid-batch-group grid-batch-tools">
           {actionButton("tag")}
-          <button
-            data-testid="batch-bar.button.export"
-            type="button"
-            className="button ghost"
-            data-command={EXPORT_SELECTED_COMMAND}
-            aria-disabled={exportReason ? true : undefined}
-            title={exportReason}
-            onClick={() => runCommand(EXPORT_SELECTED_COMMAND)}
-          >
-            {EXPORT_LABEL}
-          </button>
           {ocr ? (
             <button
               data-testid="batch-bar.button.run-command-2"
@@ -247,6 +226,17 @@ export function BatchBar({
             </button>
           ) : null}
         </div>
+        <button
+          data-testid="batch-bar.button.export"
+          type="button"
+          className="button ghost"
+          data-command={EXPORT_SELECTED_COMMAND}
+          aria-disabled={exportReason ? true : undefined}
+          title={exportReason}
+          onClick={() => runCommand(EXPORT_SELECTED_COMMAND)}
+        >
+          내보내기…
+        </button>
         <span className="grid-batch-more">
           <MenuButton label="도구 더보기" items={toolItems} align="end" onDisabled={onDisabled}>
             <Icon name="more" />
