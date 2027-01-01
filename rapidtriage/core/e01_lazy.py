@@ -77,8 +77,10 @@ _KEY_ENV = "RAPIDTRIAGE_ON_DEMAND_KEY"
 _CREATE_THREADS = 8
 _READ_CHUNK = 8 << 20
 AHEAD_BYTES = 512 << 20
+AHEAD_FILE_BYTES = 16 << 20
 _AHEAD_FILES = 4000
-"""How much :meth:`OnDemandTree.fill_ahead` keeps filled before its turn, and how many files it puts in image order at once."""
+"""How much :meth:`OnDemandTree.fill_ahead` keeps filled before its turn, and how many files it puts in image order at once.
+A file of more than ``AHEAD_FILE_BYTES`` waits for its turn, so that it does not hold up the small ones."""
 FILLED_LIMIT_BYTES = 4 << 30
 """Filled files beyond this are given back, the longest unused first; one larger file may exceed it alone."""
 REVIEW_IDLE_SECONDS = 600
@@ -230,8 +232,8 @@ def _path_length(extract_dir: Path, relpath: str) -> int:
 class PlanEntry(NamedTuple):
     """A planned file or folder, with what the catalog pass found in it.
 
-    ``digest`` is the SHA-256 of its first ``digest_length`` bytes: all of them, or only the head of a file past the hash
-    limit, which has no ``md5`` and ``sha1`` then. The head is ``head_length`` bytes, kept in the catalog file.
+    ``digest`` is the SHA-256 of its first ``digest_length`` bytes: all of them, or only the head of a file that states
+    more than its volume holds, which has no ``md5`` and ``sha1`` then. The head is ``head_length`` bytes, kept in the catalog file.
     """
 
     relpath: str
@@ -388,7 +390,7 @@ class PlannedContent(NamedTuple):
     head: StoredHead
     head_length: int
     hashes: tuple[str, str, str] | None
-    """MD5, SHA-1 and SHA-256 of the whole file; None for one past the hash limit."""
+    """MD5, SHA-1 and SHA-256 of the whole file; None for one that states more than its volume holds."""
 
 
 class TreePlan:
@@ -626,8 +628,7 @@ class OnDemandTree:
         for relpath in relpaths:
             with self._lock:
                 entry = _planned_entry(self._plan, relpath)
-            # WHY: provenance: what is known by its head and digests alone is small enough to be read whole at once.
-            if entry is None or entry.is_dir or not entry.md5:
+            if entry is None or entry.is_dir or entry.size > AHEAD_FILE_BYTES:
                 continue
             group.append(entry)
             size += entry.size

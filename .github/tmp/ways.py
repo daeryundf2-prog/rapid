@@ -87,6 +87,11 @@ def damaged(data=None):
     # A chunk of the image that does not hold its checksum, sectors the acquisition could not read, and an image that lacks its end.
     for name,options in (("damaged chunk",{"damaged_chunk":len(data)//chunk*2//3}),("unread sectors",{"read_errors":[(len(data)//512//2,64)]})):
         image.write_bytes(ewf_segments(data,**options)[0]); ways(image,f"generated, {name}")
+    import random
+    from tests.ntfs_volume_gen import VolumeBuilder, build_disk_image
+    large=random.Random(9).randbytes(20<<20); b=VolumeBuilder(12); b.add_file(5,"large.bin",large)
+    build_disk_image(WORK/"g.raw",bulk_files=300,bulk_dirs=6,seed=12,builder=b); big=(WORK/"g.raw").read_bytes()
+    image.write_bytes(ewf_segments(big,damaged_chunk=big.index(large[18<<20:][:512])//chunk)[0]); ways(image,"generated, damage past 16 MiB of a file")
     write_e01(image,data); ways(image,"generated, mode recovery and carving",mode="recovery",args=("--carve",))
     short=WORK/"short.dd"; short.write_bytes(data[:len(data)*97//100//512*512]); ways(short,"generated, end missing")
 def real():

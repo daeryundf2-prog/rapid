@@ -3,6 +3,7 @@
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 
 use pyo3::exceptions::PyRuntimeError;
@@ -63,7 +64,8 @@ fn catalog_options(include_deleted: bool, priority_paths: Vec<String>) -> Option
 /// under `report` what the walk counted and reported, with the keys of [`extract_tree`]'s result:
 /// every file is counted as copied, so what the pass could not read is still to add. With
 /// `mft_path` the `$MFT` stream is written there first (`mft_bytes`); `metadata_not_gathered` says
-/// why the metadata was read where it lies ([`Ntfs::gather_metadata`]). `progress` is called with
+/// why the metadata was read where it lies ([`Ntfs::gather_metadata`]), and `failed_reads` counts the
+/// reads of files and metadata that the image refused. `progress` is called with
 /// the files and bytes read so far; what it raises ends the pass.
 #[pyfunction]
 #[pyo3(signature = (segments, partition_offset, partition_size, out_path, threads=8, include_deleted=false, hash_limit=None, progress=None, mft_path=None, priority_paths=Vec::new()))]
@@ -82,7 +84,7 @@ pub(super) fn catalog(
     priority_paths: Vec<String>,
 ) -> PyResult<Py<PyDict>> {
     let segments = paths(segments);
-    let (stats, plan, mft_bytes, unspooled) = py
+    let (stats, plan, mft_bytes, unspooled, failed_reads) = py
         .allow_threads(move || {
             catch_panic(move || {
                 let ntfs = open_catalog_ntfs(&segments, partition_offset, partition_size, threads)?;
@@ -109,7 +111,13 @@ pub(super) fn catalog(
                     threads,
                     hash_limit.map(i128::from),
                 )?;
-                Ok((stats, plan, mft_bytes, unspooled))
+                let failed_reads = ntfs
+                    .vol
+                    .borrow()
+                    .media()
+                    .failed_reads
+                    .load(Ordering::Relaxed);
+                Ok((stats, plan, mft_bytes, unspooled, failed_reads))
             })
         })
         .map_err(PyRuntimeError::new_err)?;
@@ -120,6 +128,7 @@ pub(super) fn catalog(
     dict.set_item("seconds", stats.seconds)?;
     dict.set_item("mft_bytes", mft_bytes)?;
     dict.set_item("metadata_not_gathered", unspooled)?;
+    dict.set_item("failed_reads", failed_reads)?;
     // The extraction root itself has an empty path and is not a listed folder.
     let folders: Vec<String> = (plan.dirs.iter())
         .map(|dir| dir.to_string_lossy().replace('\\', "/"))

@@ -143,6 +143,10 @@ def _plan_on_demand_tree(
     )
     if not catalog["written"]:
         return {"mode": "full", "reason": f"이미지의 파일 목록을 만들지 못함: {catalog['reason']}"}
+    if catalog["failed_reads"] or catalog["errors"]:
+        # WHY: evidence: a copy of a damaged file keeps what can be read, has zeros for the rest and names the damage.
+        catalog_path.unlink()
+        return {"mode": "full", "reason": "이미지에 읽지 못하는 부분이 있어, 읽은 만큼이라도 남기려고 파일을 꺼냄"}
     try:
         planned = project_catalog_tree(
             extract_dir, catalog_path, catalog,
@@ -155,7 +159,7 @@ def _plan_on_demand_tree(
     collisions.extend(report["output_name_collisions"])
     uninitialized.extend(report["uninitialized_tails"])
     _notify_progress(on_progress, stats)
-    passed = {key: catalog[key] for key in ("written", "files", "bytes", "errors", "seconds", "metadata_not_gathered")}
+    passed = {key: catalog[key] for key in ("written", "files", "bytes", "errors", "failed_reads", "seconds", "metadata_not_gathered")}
     return {**planned, "reason": reason, "catalog": passed}
 
 

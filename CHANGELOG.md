@@ -30,7 +30,8 @@
   file is read from it when something opens the file, compared with the digest of that first pass and given back after a minute. The results are
   those of the copied files. The output folder takes less space by about the size of the files in the image; reviewing the content of a
   file later needs the image. 이미지 안의 파일을 모두 꺼내 두기 in the advanced options, or `--copy-image-files`, copies them as before. So does
-  a run into a FAT32 or exFAT drive, of a split raw image, of a FAT, exFAT or UDF volume, and one without the Rust engine; the report says why.
+  a run into a FAT32 or exFAT drive, of a split raw image, of an image with a part that cannot be read, of a FAT, exFAT or UDF volume, and
+  one without the Rust engine; the report says why.
 - A run of such an image that was cut off goes on with the files where they are. When the image, the chosen partition or the prepared list
   does not fit any more, it stops and says why, and deletes nothing.
 - A file that the image does not give while a run reads it is named in 처리 문제 and in the report, and the run ends as partly done.

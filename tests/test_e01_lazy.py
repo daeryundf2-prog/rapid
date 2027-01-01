@@ -30,7 +30,6 @@ from rapidtriage.core import (
     placeholder_files,
     read_log,
 )
-from rapidtriage.core.e01_extract_engine import E01_CATALOG_HASH_LIMIT
 from rapidtriage.core.e01_lazy import (
     CatalogRow,
     OnDemandTree,
@@ -54,7 +53,7 @@ from rapidtriage.core.native_engines import E01_MATERIALIZE_ENV
 from rapidtriage.core.run.source import unread_evidence_note
 from rapidtriage.core.run.stage_reuse import NON_REUSABLE_COLLECTION_STATUSES
 from rapidtriage.core.unread_evidence import watching
-from tests.ewf_writer import write_e01
+from tests.ewf_writer import CHUNK, ewf_segments, write_e01
 from tests.ntfs_volume_gen import VolumeBuilder, build_disk_image
 
 _TICKS_2020 = 132_223_104_000_000_000
@@ -83,7 +82,7 @@ class PlanEntryTests(unittest.TestCase):
         system = entries[4]
         self.assertEqual((system.size, system.atime_ns, system.mtime_ns, system.digest_length), (64, _NS_2020, _NS_2020, 64))
 
-    def test_a_file_past_the_hash_limit_is_known_by_its_head(self) -> None:
+    def test_a_file_that_states_more_than_its_volume_holds_is_known_by_its_head(self) -> None:
         head = base64.b64encode(zlib.compress(b"head")).decode()
         row = _row("big.bin", b"", size=1 << 30, head_len=4, head_z=head, hash_skipped=True)
         (entry,) = plan_entries([], [row])
@@ -430,6 +429,12 @@ class OnDemandTreeTests(unittest.TestCase):
             ahead.result(30)
         self.assertEqual(sorted(read), [0, 1])
 
+    def test_a_large_file_is_not_filled_ahead(self) -> None:
+        tree = self.serve()
+        self.addCleanup(tree.close)
+        with mock.patch.object(e01_lazy, "AHEAD_FILE_BYTES", len(self.files["docs/a.txt"])):
+            self.assertEqual([[entry.relpath for entry in group] for group in tree._groups(list(self.files))], [["docs/a.txt", "empty"]])
+
     def test_size_and_times_never_change_while_a_file_is_filled_and_emptied(self) -> None:
         tree = self.serve()
         self.addCleanup(tree.close)
@@ -660,6 +665,45 @@ class OnDemandExtractionTests(unittest.TestCase):
 
 
 @WINDOWS
+class DamagedImageTests(unittest.TestCase):
+    def setUp(self) -> None:
+        missing = e01_extract_engine.load_extract_extension()[1]
+        if missing:
+            self.skipTest(missing)
+
+    def test_an_image_with_an_unreadable_part_is_copied_out_with_what_can_be_read(self) -> None:
+        large = random.Random(4).randbytes((16 << 20) + 65_536)
+        small = random.Random(5).randbytes(40_000)
+        builder = VolumeBuilder(4)
+        builder.add_file(5, "large.bin", large)
+        builder.add_file(5, "small.bin", small)
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            build_disk_image(base / "disk.raw", bulk_files=10, bulk_dirs=1, seed=4, builder=builder)
+            media = (base / "disk.raw").read_bytes()
+            for name, content, before in (("small.bin", small, 0), ("large.bin", large, 40_000)):
+                with self.subTest(name):
+                    image = base / f"{name}.E01"
+                    damaged = (media.index(content[-before - 512 :][:512]) if before else media.index(content[:512])) // CHUNK
+                    image.write_bytes(ewf_segments(media, damaged_chunk=damaged)[0])
+                    found = {}
+                    for way in ("full", "lazy"):
+                        environment = {e01_extract_engine.E01_EXTRACT_ENGINE_ENV: "rust", E01_MATERIALIZE_ENV: "full"}
+                        on_demand = mock.patch.object(e01_native.extraction, "lazy_materialization_choice", return_value=(way == "lazy", "test"))
+                        root = base / f"{name}-{way}" / "fs"
+                        with mock.patch.dict(os.environ, environment), on_demand:
+                            result = e01_native.extract_e01_native(image, [image], root, include_deleted=True)
+                        listed = _listing(root)
+                        found[way] = (listed, _digests(root, listed), result["damage_notes"], result["stats"])
+                    self.assertEqual(found["lazy"], found["full"])
+                    self.assertTrue(found["lazy"][2])
+                    self.assertEqual((root / name).stat().st_size, len(content))
+                    self.assertNotEqual((root / name).read_bytes(), content)
+                    self.assertEqual(result["materialization"]["mode"], "full")
+                    self.assertIn("읽지 못하는 부분", result["materialization"]["reason"])
+                    self.assertFalse((root.parent / "catalog.jsonl").exists())
+
+
 class ExaminerChoiceTests(unittest.TestCase):
     def test_a_run_copies_the_files_out_only_when_the_examiner_asked(self) -> None:
         missing = _serving_missing()
@@ -736,8 +780,6 @@ class ResumedRunTests(unittest.TestCase):
         cls.base = Path(cls.temp.name).resolve()
         raw = cls.base / "disk.raw"
         builder = VolumeBuilder(4)
-        # WHY: provenance: the catalog holds no hash of a file past its limit, so the resume check reads such a file from the image.
-        builder.add_file(5, "larger than the hash limit.bin", random.Random(4).randbytes(E01_CATALOG_HASH_LIMIT + 4_096))
         # WHY: provenance: the change journal is a named stream, which the extraction puts into the tree as a file beside the plan.
         builder.add_file(EXTEND_RECORD, "$UsnJrnl", b"", layout="streams-only", ads={"$J": bytes(range(256)) * 64})
         build_disk_image(raw, bulk_files=30, bulk_dirs=2, seed=4, builder=builder)

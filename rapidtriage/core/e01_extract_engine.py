@@ -82,11 +82,6 @@ LOGGER = logging.getLogger(__name__)
 # WHY: catalog.jsonl sits next to the extraction root (its parent), never inside the tree
 # collectors walk, so it is never mistaken for recovered evidence.
 E01_CATALOG_FILE_NAME = "catalog.jsonl"
-# WHY: a run reads a file's digest up to the fingerprint limit (16 MiB, collection_index
-# FINGERPRINT_HASH_LIMIT) for most files; past it the catalog pass reads just the head bytes, which
-# skips most of the image read on a Windows volume whose bytes sit mostly in a few large files.
-# A larger file a collector does hash (a size-duplicate, a video) is read on demand instead.
-E01_CATALOG_HASH_LIMIT = 16 * 1024 * 1024
 
 _extension: tuple[ModuleType | None, str] | None = None
 
@@ -417,7 +412,7 @@ def run_e01_catalog(
 
     ``on_progress`` is told the files and bytes read so far. Never raises on a failed pass: it returns
     ``{"written": False, "reason": ...}`` (any partial ``out_path`` is removed) and the caller copies the
-    files instead; otherwise ``{"written": True, "files", "bytes", "errors", "seconds"}`` with the ``folders`` of the
+    files instead; otherwise ``{"written": True, "files", "bytes", "errors", "failed_reads", "seconds"}`` with the ``folders`` of the
     tree, the ``report`` of the walk and, for the ``$MFT`` copy at ``mft_path``, its ``mft_bytes``.
     """
     module, problem = load_extract_extension()
@@ -434,7 +429,9 @@ def run_e01_catalog(
             out_path=str(out_path),
             threads=e01_extract_threads(),
             include_deleted=include_deleted,
-            hash_limit=E01_CATALOG_HASH_LIMIT,
+            # WHY: evidence: damage is found only by reading, so every file is read whole. A file that states more than its
+            # volume holds is mostly a hole, and hashing what it states could take for ever: its head alone is read.
+            hash_limit=int(size),
             progress=on_progress,
             mft_path=None if mft_path is None else str(mft_path),
             priority_paths=list(priority_paths),
@@ -452,6 +449,7 @@ def run_e01_catalog(
         "files": int(stats["files"]),
         "bytes": int(stats["bytes"]),
         "errors": int(stats["errors"]),
+        "failed_reads": int(stats["failed_reads"]),
         "seconds": round(float(stats["seconds"]), 3),
         **{key: stats[key] for key in ("folders", "report", "mft_bytes", "metadata_not_gathered")},
     }
