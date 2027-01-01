@@ -24,7 +24,13 @@ from rapidtriage.core.source_file_info import (
     SOURCE_FILE_FIELDS,
     UNREADABLE,
 )
-from tests.test_selection_export import Run, read_table, record, sha256
+from tests.test_selection_export import (
+    Run,
+    add_files,
+    read_table,
+    record,
+    sha256,
+)
 from tests.test_whole_export_formats import whole_export, whole_rows
 
 RECORDED = [header for key, header in SOURCE_FILE_FIELDS.items() if key not in COMPUTED_FIELDS]
@@ -54,7 +60,7 @@ def put_in_report(run: Run, *places: tuple[str, str]) -> None:
         _root, member, index = pointer.split("/")
         row = payload[member][int(index)]
         bookmarks.append({
-            "bookmark_id": f"B-{number}", "summary": "s", "tags": [], "note": "확인함", "snapshot": {"path": row["path"]},
+            "bookmark_id": f"B-{number}", "summary": "s", "tags": [], "note": "확인함", "snapshot": {"path": row.get("path")},
             "reference": {"command": payload["command"], "file": str(file), "pointer": pointer, "row_sha256": source_row_sha256(row)},
             "review": {"status": "relevant", "include_in_report": True},
         })
@@ -116,6 +122,32 @@ def test_files_have_the_same_hashes_and_sizes_in_the_report_and_its_lists(run: R
         assert UNREADABLE not in first.values()
     assert of_item(lists["report"], "changed.txt", ALL)["두 해시 비교"] == HASH_DIFFERS
     assert "| 크기 | 9바이트 |" in text
+
+
+def test_an_indicator_names_the_same_file_in_the_report_and_the_export(run: Run) -> None:
+    # WHY: evidence: the first file the indicator was found in is gone, so both have to name the next one.
+    sources = [{"source_path": str(run.root / name)} for name in ("gone.txt", "계약서.txt")]
+    path, summary_path = run.output / "rapidtriage-indicators.json", run.output / "rapidtriage-run-summary.json"
+    path.write_text(json.dumps({"command": "indicators", "indicators": [{"type": "url", "value": "http://x", "sources": sources}]}), encoding="utf-8")
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    summary["outputs"]["indicators"] = str(path)
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+    run.run_id = run.store.import_completed_run(run.output).run_id
+    run.url = f"/api/runs/{run.run_id}/selection-export"
+    put_in_report(run, ("indicators", "/indicators/0"))
+    row = {"collection": "indicators", "locator": "/indicators/0"}
+    lists = [read_table(report(run)["xlsx"], "xlsx"), run.table([row]), *bundled(bundle(run))]
+    assert [of_item(rows, "계약서.txt", RECORDED) for rows in lists] == [of_item(lists[0], "계약서.txt", RECORDED)] * 4
+
+
+def test_the_report_keeps_files_apart_that_differ_only_in_case(run: Run) -> None:
+    paths = [str(run.root / name) for name in ("Twin.txt", "twin.txt")]
+    add_files(run, {"Twin.txt": b"one", "twin.txt": b"second"}, [{"artifact_type": "x", "path": path, "details": {"name": path[-8:]}} for path in paths])
+    at = len(run.records) - 2
+    put_in_report(run, ("artifacts-registry", f"/artifacts/{at}"), ("artifacts-registry", f"/artifacts/{at + 1}"))
+    whole = [row for row in whole_rows(whole_export(run, "json")[1], "json") if row.get("원본 파일 이름", "").lower() == "twin.txt"]
+    lists = [read_table(report(run)["xlsx"], "xlsx"), whole, run.table([record(at), record(at + 1)]), *bundled(bundle(run))]
+    assert [sorted((row["원본 파일 이름"], row["원본 크기(byte)"]) for row in rows) for rows in lists] == [[("Twin.txt", "3"), ("twin.txt", "6")]] * 5
 
 
 def test_the_report_names_its_list_with_the_hash_and_a_changed_list_is_found(run: Run) -> None:

@@ -13,10 +13,14 @@ from .report_run_record import mapping
 from .report_sections import lacking_evidence
 from .row_source_files import (
     FILE_COLLECTIONS,
+    FileRow,
     artifact_kind,
     file_keys,
     hashes_in_record,
+    holders,
     listed_files,
+    only_one_meant,
+    path_key,
     row_file_info,
     row_label,
     row_path,
@@ -43,7 +47,6 @@ from .submission import (
     UNHASHED_READ_ERROR,
 )
 
-FileRow = Mapping[str, object]
 FileLookup = Callable[[Sequence[tuple[str, FileRow | None]]], tuple[Sequence[FileRow | None], str]]
 """``(path, its own row of the file list if the item is one)`` of each item -> the file rows, and what a missing one means."""
 REPORTED_FILES_TEXT = "보고한 항목의 원본 파일 정보"
@@ -60,15 +63,19 @@ def files_beside(files_output: Path | None) -> FileLookup:
 
     def look_up(wanted: Sequence[tuple[str, FileRow | None]]) -> tuple[Sequence[FileRow | None], str]:
         keys = {key for path, own in wanted if own is None for key in file_keys(path)}
-        found: dict[str, FileRow] = {}
+        found: dict[str, dict[str, FileRow]] = {}
         missing = NOT_RECORDED
         if keys and files_output is not None:
             try:
                 for key, row in listed_files(files_output, keys.__contains__):
-                    found.setdefault(key, row)
+                    found.setdefault(key, {}).setdefault(str(row["path"]), row)
             except (JsonStreamError, UnicodeDecodeError, OSError):
                 missing = UNREADABLE
-        return [own or next((found[key] for key in file_keys(path) if key in found), None) for path, own in wanted], missing
+
+        def row_of(path: str) -> FileRow | None:
+            return next(filter(None, (only_one_meant(name, found.get(path_key(name), {})) for name in holders(path))), None)
+
+        return [own or row_of(path) for path, own in wanted], missing
 
     return look_up
 

@@ -39,6 +39,8 @@ EMPTY_VALUES_NOTE = (
 )
 _CHUNK = 1024 * 1024
 _NAME_MAX = 100
+_NAME_MAX_BYTES = 240
+"""Linux takes 255 bytes for a name, and a Korean letter is three of them; the rest is for the number."""
 _NOT_IN_A_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
 _WARNING_STYLE = ".warn th,.warn td{color:#b00020;font-weight:700}"
 
@@ -151,9 +153,10 @@ def _html(value: object) -> str:
 def copy_name(number: int, original_name: str) -> str:
     """The name of a copy inside the ZIP: numbered, because files of several folders can have one name."""
     name = _NOT_IN_A_NAME.sub("_", visible_direction(plain_text(original_name))).rstrip(". ") or "파일"
-    if len(name) > _NAME_MAX:
+    if len(name) > _NAME_MAX or len(name.encode("utf-8")) > _NAME_MAX_BYTES:
         suffix = PurePosixPath(name).suffix[:20]
-        name = name[: _NAME_MAX - len(suffix)] + suffix
+        stem = name[: _NAME_MAX - len(suffix)].encode("utf-8")[: _NAME_MAX_BYTES - len(suffix.encode("utf-8"))]
+        name = (stem.decode("utf-8", "ignore") + suffix).rstrip(". ")
     return f"{number:05d}_{name}"
 
 

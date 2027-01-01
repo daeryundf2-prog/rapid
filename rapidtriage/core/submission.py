@@ -109,7 +109,7 @@ def build_submission_manifest(
         raw_path = snapshot_payload.get("path")
         holder_reference: Mapping[str, object] | None = None
         if not raw_path and isinstance(reference, Mapping) and reference.get("command") == "indicators":
-            raw_path, holder_reference = _indicator_file(reference, source_cache, locate)
+            raw_path, holder_reference = indicator_file(reference, source_cache, locate)
         if not isinstance(raw_path, str) or not raw_path:
             skipped.append(build_skip(bookmark, reason="no-source-path"))
             continue
@@ -240,7 +240,7 @@ def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[
     }
 
 
-def _indicator_file(
+def indicator_file(
     reference: Mapping[str, object], cache: dict[str, object], locate: Callable[[str], str]
 ) -> tuple[str | None, Mapping[str, object]]:
     """``(path, reference of its row)`` of the first place of the cited indicator that is still there, else of its first place.

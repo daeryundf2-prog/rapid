@@ -15,8 +15,15 @@ from ....core.evidence_text import json_text
 from ....core.json_stream import JsonStreamError
 from ....core.local_paths import lexically_within
 from ....core.moved_run import evidence_locator
-from ....core.reported_files import FileLookup, FileRow
-from ....core.row_source_files import file_keys, listed_files
+from ....core.reported_files import FileLookup
+from ....core.row_source_files import (
+    FileRow,
+    file_keys,
+    holders,
+    listed_files,
+    only_one_meant,
+    path_key,
+)
 from ....core.source_file_info import NOT_RECORDED, UNREADABLE, EvidenceFacts
 from ....core.submission import case_identity
 from ....core.zip_members import ARCHIVED_SOURCE_SEPARATOR
@@ -44,7 +51,7 @@ class FileRecords:
         self.want = lru_cache(_REMEMBERED)(self._want)
         self.is_folder = lru_cache(_REMEMBERED)(self._is_folder)
         db.executescript(
-            "CREATE TABLE file (key TEXT PRIMARY KEY, record TEXT) WITHOUT ROWID;"
+            "CREATE TABLE file (key TEXT, path TEXT, record TEXT, PRIMARY KEY (key, path)) WITHOUT ROWID;"
             "CREATE TABLE wanted (key TEXT PRIMARY KEY) WITHOUT ROWID;"
         )
 
@@ -55,11 +62,14 @@ class FileRecords:
         return self.db.execute("SELECT 1 FROM wanted WHERE key = ?", (key,)).fetchone() is not None
 
     def add(self, records: Sequence[tuple[str, dict[str, object]]]) -> None:
-        """Keep rows of the file list by key; the first row of a key stays."""
+        """Keep rows of the file list by key and path; the first row of a path stays."""
         if not records:
             return
         joined = joined_files(self.scope, [row for _key, row in records])
-        self.db.executemany("INSERT OR IGNORE INTO file VALUES (?, ?)", [(key, json_text(row)) for (key, _row), row in zip(records, joined, strict=True)])
+        self.db.executemany(
+            "INSERT OR IGNORE INTO file VALUES (?, ?, ?)",
+            [(key, json_text(str(row.get("path") or "")), json_text(row)) for (key, _row), row in zip(records, joined, strict=True)],
+        )
 
     def find(self) -> None:
         """Look up the file list for the wanted paths."""
@@ -92,19 +102,20 @@ class FileRecords:
             self.missing = UNREADABLE
         self.add(found)
 
-    def get(self, *keys: str) -> dict[str, object] | None:
-        for key in keys:
-            found = self.db.execute("SELECT record FROM file WHERE key = ?", (key,)).fetchone()
-            if found:
-                return json.loads(found[0])
-        return None
+    def get(self, key: str, path: str = "") -> dict[str, object] | None:
+        """The record kept as ``key``; of several with one key, that of ``path``."""
+        alike = self.db.execute("SELECT path, record FROM file WHERE key = ?", (key,)).fetchall()
+        found = only_one_meant(json_text(path), dict(alike))
+        return json.loads(found) if found else None
 
     def of_path(self, path: str, analysis_row: tuple[str, str] | None = None) -> dict[str, object] | None:
         """The record of the file at ``path`` or of the file that holds it; a folder is known by what is on the disk."""
         if not path:
             return None
-        folder = path.partition(ARCHIVED_SOURCE_SEPARATOR)[0]
-        return self.get(*file_keys(path)) or ({"entry_type": "folder"} if self.is_folder(folder, analysis_row) else None)
+        for name in holders(path):
+            if record := self.get(path_key(name), name):
+                return record
+        return {"entry_type": "folder"} if self.is_folder(path.partition(ARCHIVED_SOURCE_SEPARATOR)[0], analysis_row) else None
 
     def _is_folder(self, path: str, analysis_row: tuple[str, str] | None) -> bool:
         here = self.locate(path)

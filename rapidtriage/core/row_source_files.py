@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
+from typing import TypeVar
 
 from .case_db.helpers import normalize_path_for_db as path_key
 from .case_db.run_locator import parse_ordinal
@@ -23,6 +24,8 @@ from .source_file_info import (
 from .task_labels import TASK_LABELS
 from .zip_members import ARCHIVED_SOURCE_SEPARATOR
 
+FileRow = Mapping[str, object]
+_Record = TypeVar("_Record")
 FILE_COLLECTIONS = frozenset({"files", "docs"})
 LIST_LABELS = {
     ("files", "candidates"): "파일 목록(분석 후보)",
@@ -77,11 +80,22 @@ def hashes_in_record(row: Mapping[str, object]) -> dict[str, str]:
 
 def file_keys(path: str) -> tuple[str, ...]:
     """The lookup keys of the file at ``path`` and of the file that holds it."""
-    return tuple(dict.fromkeys(map(path_key, (path, path.partition(ARCHIVED_SOURCE_SEPARATOR)[0]))))
+    return tuple(dict.fromkeys(map(path_key, holders(path))))
+
+
+def only_one_meant(path: str, alike: Mapping[str, _Record]) -> _Record | None:
+    """The record of ``path`` among the records by path that have its key. A path written in another case counts only when it can mean one file."""
+    # WHY: evidence: on ext4 and APFS "a.txt" and "A.txt" can be two files, and one must not get the size and hash of the other.
+    return alike.get(path) or (next(iter(alike.values())) if len(alike) == 1 else None)
+
+
+def holders(path: str) -> tuple[str, ...]:
+    """``path`` and the path of the file that holds it."""
+    return tuple(dict.fromkeys((path, path.partition(ARCHIVED_SOURCE_SEPARATOR)[0])))
 
 
 def listed_files(files_output: Path, is_wanted: Callable[[str], bool]) -> Iterator[tuple[str, dict[str, object]]]:
-    """``(key, row)`` of the wanted files in the file list, the candidates before the others; a key can come twice."""
+    """``(key, row)`` of the wanted files in the file list, the candidates before the others; a key and a path can come twice."""
     for member in ("candidates", "inventory"):
         for row in iter_array_items(files_output, member):
             key = path_key(str(row.get("path") or "")) if isinstance(row, dict) else ""
