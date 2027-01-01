@@ -802,9 +802,9 @@ def sudo_event(message: str) -> dict[str, object]:
 def utc_from_rfc3339(stamp: str) -> str:
     try:
         value = dt.datetime.fromisoformat(re.sub(r"[Zz]$", "+00:00", stamp))
-    except ValueError:
+        return value.astimezone(dt.timezone.utc).isoformat() if value.tzinfo else ""
+    except (ValueError, OverflowError):
         return ""
-    return value.astimezone(dt.timezone.utc).isoformat() if value.tzinfo else ""
 
 
 def auth_log_risk_flags(parsed: dict[str, object]) -> list[str]:

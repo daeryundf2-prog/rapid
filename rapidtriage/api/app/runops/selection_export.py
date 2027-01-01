@@ -25,7 +25,10 @@ from ....core.artifact_export import (
     infer_header_pairs,
     rows_with_evidence_paths,
 )
-from ....core.artifact_profiles import iter_artifact_output_row_views
+from ....core.artifact_profiles import (
+    iter_artifact_output_row_views,
+    read_payload_records,
+)
 from ....core.artifact_profiles.hoist_rules import PROFILE_REF_KEY
 from ....core.audit import (
     audit_path_for,
@@ -100,6 +103,7 @@ from ....core.submission import (
     indicator_file,
     indicator_source_row,
     is_readable_place,
+    load_reference_document,
     remember_row,
 )
 from ....core.triage_rules.catalog import load_catalog
@@ -375,18 +379,15 @@ class _Export:
 
     def _remember_places(self, file: str, indexes: set[int], cache: dict[str, object]) -> None:
         """Read the paths in the rows ``indexes`` of an artifacts output in one pass."""
-        for index in indexes:
+        payload = load_reference_document(file, cache)
+        unread = set(indexes)
+        with suppress(OSError):
+            for index, row in read_payload_records(payload or {}, indexes):
+                places = {"path": row.get("path"), "details": {"source_path": mapping(row.get("details")).get("source_path")}} if row else None
+                remember_row({"file": file, "pointer": f"/artifacts/{index}"}, places, cache)
+                unread.discard(index)
+        for index in unread:
             remember_row({"file": file, "pointer": f"/artifacts/{index}"}, None, cache)
-        last = max(indexes)
-        with suppress(JsonStreamError, UnicodeDecodeError, OSError):
-            for index, row, _varying in iter_artifact_output_row_views(Path(file)):
-                if index % 5000 == 0:
-                    self.ctx.check_cancel()
-                if index in indexes:
-                    places = {"path": row.get("path"), "details": {"source_path": mapping(row.get("details")).get("source_path")}}
-                    remember_row({"file": file, "pointer": f"/artifacts/{index}"}, places, cache)
-                if index >= last:
-                    return
 
     def _row_label(self, collection: str, kind: str, member: str, index: int) -> str:
         if collection != "analysis":
@@ -518,7 +519,7 @@ class _Export:
             return resolve_allowed_source_file(self.scope.store, self.scope.run_id, path, **row)
         except PermissionError as exc:
             raise HTTPException(status_code=423, detail=str(exc)) from exc
-        except (OSError, ValueError) as exc:
+        except (OSError, RuntimeError, ValueError) as exc:
             # WHY: evidence: a record can name a place that this system has no way to open; its row stays in the list.
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
