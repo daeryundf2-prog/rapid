@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import sqlite3
 import tempfile
@@ -12,6 +13,8 @@ from rapidtriage.artifacts.windows.messenger.app_run import AppRun
 from rapidtriage.artifacts.windows.messenger.apps import APPS, MessengerLimits
 from rapidtriage.artifacts.windows.messenger.classify import classify_object
 from rapidtriage.artifacts.windows.messenger.provider import WindowsMessengerProvider
+from tests.messenger_fixtures import leveldb_log, write_batch
+from tests.r5_l1_fixtures import viber
 
 
 class MessengerMessageIdentityTests(unittest.TestCase):
@@ -44,6 +47,49 @@ class MessengerMessageIdentityTests(unittest.TestCase):
         shutil.copy(path, copy / "main.db")
         self.assertEqual([(row["message_id"], row.get("duplicate_count")) for row in self.messages()], [("1", 1), ("2", 1)])
 
+    def test_identical_incoming_records_in_distinct_accounts(self) -> None:
+        for account in ("A", "B"):
+            path = self.store("id INTEGER, convo_id INTEGER, author TEXT, timestamp INTEGER, body_xml TEXT",
+                              [(1, 5, "peer", 1705282200, "확인")], account=account)
+            with sqlite3.connect(path) as db:
+                db.execute("CREATE TABLE Accounts (skypename TEXT, fullname TEXT)")
+                db.execute("INSERT INTO Accounts VALUES (?, ?)", (account, account))
+            db.close()
+        self.assertCountEqual([(r["recipient"], r["account_owner"]) for r in self.messages()], [("A", "A"), ("B", "B")])
+
+    def test_viber_missing_and_repeated_ids_leave_the_two_tables_unlinked(self) -> None:
+        path = viber(self.root / "Users/kim")
+        db = sqlite3.connect(path)
+        with db:
+            for key, body in ((None, "A"), (None, "B"), (200, "C"), (200, "D")):
+                db.execute("INSERT INTO Messages VALUES (?, 1, ?, NULL)", (key, body))
+                db.execute("INSERT INTO Events VALUES (?, 1705282200000, 0, 1, 1, 20)", (key,))
+        db.close()
+        rows = list(WindowsMessengerProvider().collect(self.root))
+        messages = {r.details["message_text"]: r.details for r in rows if r.artifact_type == "chat-message"}
+        self.assertEqual(messages["hello from viber"]["sender"], "Bob Example")
+        for body in "ABCD":
+            row = messages[body]
+            self.assertEqual((row["source_table"], row["sender"], row["conversation_id"], row["timestamp"]), ("Messages", "", "", ""))
+        events = [r.details for r in rows if r.artifact_type == "chat-unlinked-row"]
+        self.assertEqual([(e["source_table"], e["source_row"]) for e in events], [("Events", i) for i in range(4, 8)])
+
+    def test_message_table_at_and_after_the_schema_limit(self) -> None:
+        path = self.store("id INTEGER PRIMARY KEY, author TEXT, body_xml TEXT", [(1, "peer", "last table")])
+        db = sqlite3.connect(path)
+        self.addCleanup(db.close)
+        for index in range(199):
+            db.execute(f"CREATE TABLE A{index:03d}(x)")
+        for skipped in (0, 1):
+            if skipped:
+                db.execute("CREATE TABLE A199(x)")
+            db.commit()
+            rows = list(WindowsMessengerProvider().collect(self.root))
+            inventory, = [r.details for r in rows if r.artifact_type == "chat-app-inventory"]
+            self.assertEqual([r.details["message_text"] for r in rows if r.artifact_type == "chat-message"], ["last table"])
+            self.assertEqual(inventory["stores"][0].get("tables_skipped", 0), skipped)
+            self.assertEqual("sqlite-table-cap" in inventory["caps_hit"], bool(skipped))
+
     def test_rows_without_an_id_are_counted_by_row(self) -> None:
         self.store("chat_id TEXT, author TEXT, timestamp INTEGER, body TEXT", [("r1", "lee", 1705282200, "네")] * 3)
         self.assertEqual(len(self.messages()), 3)
@@ -63,6 +109,16 @@ class MessengerMessageIdentityTests(unittest.TestCase):
                 run.emit(candidate, self.root / "1.ldb", "leveldb-table", recovery_method="carved", offset=0, extra={"leveldb_key_preview": key, "leveldb_sequence": sequence, "carve_value_offset": offset})
         return [row.details.get("duplicate_count", 0) for row in run.rows]
 
+    def test_untimed_objects_in_one_value_keep_their_positions(self) -> None:
+        store = self.root / "Users/kim/AppData/Roaming/Slack/IndexedDB/test.indexeddb.leveldb"
+        store.mkdir(parents=True)
+        value = [{"user": "U", "text": "안내", "to": recipient} for recipient in ("A", "B", "A")]
+        log = leveldb_log([write_batch(1, [(b"k", json.dumps(value).encode())])])
+        for name in ("000001.log", "000002.log"):
+            (store / name).write_bytes(log)
+        self.assertEqual([(m["recipient"], m.get("duplicate_count")) for m in self.messages()],
+                         [("A", 1), ("B", 1), ("A", 1)])
+
     def test_carved_records(self) -> None:
         message = {"channel": "C1", "user": "U1", "text": "ok"}
         timed = {**message, "ts": "1705282200.000100"}
@@ -73,7 +129,6 @@ class MessengerMessageIdentityTests(unittest.TestCase):
         self.assertEqual(self.carved((timed, "a", 1, 0), ({**timed, "client_msg_id": "x"}, "a", 1, 5), ({**timed, "client_msg_id": "y"}, "a", 1, 9), (timed, "b", 2, 0)), [2, 0])
         # WHY: evidence identity: with neither id nor time, only the same place of the same record is the same message.
         self.assertEqual(self.carved((message, "a", 1, 0), (message, "a", 1, 50), (message, "b", 2, 0), (message, "a", 1, 0)), [1, 0, 0])
-
 
     def test_a_message_of_the_table_and_of_the_leveldb_is_one(self) -> None:
         run = AppRun(next(spec for spec in APPS if spec.app_id == "slack"), "kim", self.root, MessengerLimits())
@@ -109,6 +164,28 @@ class MessengerMessageIdentityTests(unittest.TestCase):
         run.message_ids.setdefault("same", Looked())
         prints = {run._message_fingerprint("same", candidate, self.root / "a.db", {"source_table": "m"}) for _ in range(3000)}
         self.assertEqual((len(prints), Looked.visited), (3000, 0))
+
+    def test_viber_missing_or_duplicate_foreign_keys_do_not_name_a_person_or_chat(self) -> None:
+        path = viber(self.root / "Users/kim")
+        db = sqlite3.connect(path)
+        self.addCleanup(db.close)
+        with db:
+            db.execute("INSERT INTO Contact VALUES (NULL, 'Other', '', ''), (1, 'Another', '', '')")
+            db.execute("INSERT INTO ChatInfo VALUES (NULL, 'Other room'), (50, 'Another room')")
+            db.execute("UPDATE Events SET ContactID = NULL, ChatID = NULL WHERE EventID = 100")
+        rows = self.messages()
+        self.assertEqual([(r["sender"], r["recipient"], r["conversation_title"]) for r in rows],
+                         [("", path.parent.name, ""), (path.parent.name, "", "")])
+        self.assertEqual({r["message_text"] for r in rows}, {"hello from viber", "reply from owner"})
+
+    def test_viber_identical_orphans_belong_to_distinct_accounts(self) -> None:
+        for account in ("100", "200"):
+            db = sqlite3.connect(viber(self.root / "Users/kim", number=account))
+            self.addCleanup(db.close)
+            with db:
+                db.execute("DELETE FROM Events")
+        self.assertCountEqual([(m["account_owner"], m["message_text"]) for m in self.messages()],
+                              [(account, body) for account in ("100", "200") for body in ("hello from viber", "reply from owner")])
 
 
 if __name__ == "__main__":

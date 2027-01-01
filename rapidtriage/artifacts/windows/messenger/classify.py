@@ -241,7 +241,7 @@ def _direction(lower: Mapping[str, object], owner: str = "") -> str:
     return "unknown"
 
 
-def classify_object(record: Mapping[object, object], *, max_text_chars: int, owner: str = "", _depth: int = 0) -> list[Candidate]:
+def classify_object(record: Mapping[object, object], *, max_text_chars: int, owner: str = "", known_message: bool = False, _depth: int = 0) -> list[Candidate]:
     """Message / attachment / contact candidates of one object (JSON dict, V8 run group or SQLite row).
 
     Nested ``properties`` objects are followed ``MAX_CLASSIFY_DEPTH`` levels deep at most.
@@ -273,7 +273,7 @@ def classify_object(record: Mapping[object, object], *, max_text_chars: int, own
         for item in classify_object(properties, max_text_chars=max_text_chars, owner=owner, _depth=_depth + 1):
             if item.artifact_type == "chat-attachment":
                 files.append(item.fields)
-    message_like = text_value is not None and (bool(text_value.strip()) or deleted) and bool(iso or local_time or sender or conversation)
+    message_like = text_value is not None and (bool(text_value.strip()) or deleted) and bool(known_message or iso or local_time or sender or conversation)
     if message_like and text_value is not None:
         text, text_format, truncated = clean_message_text(text_value, max_text_chars)
         direction = _direction(lower, owner)
