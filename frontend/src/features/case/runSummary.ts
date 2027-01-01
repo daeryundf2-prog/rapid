@@ -89,7 +89,7 @@ const FIELDS: Record<string, { label: string; format: (value: unknown) => string
     label: "문서에서 찾을 키워드",
     format: (v) => (Array.isArray(v) && v.length ? v.join(", ") : "없음"),
   },
-  copy_image_files: { label: "이미지 안의 파일을 모두 꺼내 두기", format: yesNo },
+  read_image_on_demand: { label: "이미지의 파일을 꺼내지 않고 처리", format: yesNo },
   memory_residue: { label: "메모리 잔류 흔적 분석", format: (v) => (v == null ? "모드 기본값" : yesNo(v)) },
   skip_tasks: {
     label: "건너뛸 항목",

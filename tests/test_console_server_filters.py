@@ -286,6 +286,16 @@ class ServerFilterApiTests(unittest.TestCase):
         zero = self.client.get(f"{self.url}/files?limit=0&q=file")
         self.assertEqual(zero.status_code, 422, zero.text)
 
+    def test_equivalent_extensions_keep_both_original_paths(self) -> None:
+        import unicodedata
+
+        paths = ["자료.한글", unicodedata.normalize("NFD", "자료.한글")]
+        rows = [{"path": paths[0]}, {"path": paths[1], "extension": paths[1].split(".")[1]}]
+        (self.run_dir / "rapidtriage-files.json").write_text(json.dumps({"candidates": rows}), encoding="utf-8")
+        for path in paths:
+            page = self.client.get(f"{self.url}/files", params={"extension": path.split(".")[1]}).json()
+            self.assertEqual([row["path"] for row in page["candidates"]], paths)
+
 
 if __name__ == "__main__":
     unittest.main()

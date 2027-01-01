@@ -43,6 +43,8 @@ class EvidenceReader:
         return self._allowed is None or self._allowed(path)
 
     def _stamp(self, path: str) -> _Stamp:
+        if not self.allowed(path):
+            return None
         member = split_member_path(path)
         try:
             info = Path(self._locate(str(member[0]) if member else path)).stat()

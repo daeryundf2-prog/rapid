@@ -23,7 +23,6 @@ from .row_links import (
     ROW_TABLES,
     RowLinks,
     follow_rows,
-    has_table,
     link_marked_rows,
 )
 from .run_attribution import (
@@ -32,6 +31,7 @@ from .run_attribution import (
     names_run_files,
     recorded_run_outputs,
 )
+from .schema import has_table
 
 ANSWER_TABLE = "earlier_decision_answer"
 CONFIRMED, SET_ASIDE = "confirmed", "set-aside"
@@ -223,12 +223,18 @@ def carry_marks(connection: sqlite3.Connection, case_id: str, current: int) -> d
     links = RowLinks(connection)
     rows = {(table, one) for table, row_id in confirmed for one in (row_id, links.current(table, row_id))}
     sources |= {row[0] for table, row_id in rows for row in connection.execute(f"SELECT evidence_source_id FROM {table} WHERE id = ?", (row_id,))} - {current}
-    linked = 0
+    linked: set[tuple[str, str]] = set()
     for source in sorted(sources):
         if not why_not_same(import_evidence(connection, case_id, source), now):
-            linked += link_marked_rows(connection, case_id, source, current, linked_at=now_iso(), leave=answered, also=confirmed)
+            linked |= link_marked_rows(connection, case_id, source, current, linked_at=now_iso(), leave=answered, also=confirmed)
     left = [{"target_type": item.target_type, "target_id": item.target_id, "reason": item.reason} for item in earlier_decisions(connection, case_id)]
-    return {"linked": linked, "not_linked": left}
+    links = RowLinks(connection)
+    # WHY: evidence: a row takes one mark, so a later link can push an earlier one off; that mark is in the list.
+    return {"linked": sum(_import_of(connection, table, links.current(table, one)) == current for table, one in linked), "not_linked": left}
+
+
+def _import_of(connection: sqlite3.Connection, table: str, row_id: str) -> int:
+    return int(connection.execute(f"SELECT evidence_source_id FROM {table} WHERE id = ?", (row_id,)).fetchone()[0])
 
 
 def earlier_decisions(connection: sqlite3.Connection, case_id: str, present: int | None = None) -> list[EarlierDecision]:
@@ -279,7 +285,7 @@ def rows_to_confirm(connection: sqlite3.Connection, decisions: Iterable[EarlierD
         groups.setdefault((item.target_type, item.source_id, item.present_import), {}).setdefault(row_id, []).append((item.target_type, item.target_id))
     found: dict[tuple[str, str], str] = {}
     for (table, source, present), rows in groups.items():
-        for row_id, new_id in follow_rows(connection, table, rows, source, present).items():
+        for row_id, new_id in follow_rows(connection, table, rows, source, present, proposing=True).items():
             found.update(dict.fromkeys(rows[row_id], str(new_id)))
     return found
 
@@ -307,6 +313,12 @@ def original_decisions(connection: sqlite3.Connection, case_id: str, present: in
     return {target: waiting.get(target) or answered[target][0] for target in targets}
 
 
+ANSWER_TABLE_SQL = (
+    f"CREATE TABLE IF NOT EXISTS {ANSWER_TABLE} (case_id TEXT NOT NULL, target_type TEXT NOT NULL, target_id TEXT NOT NULL, "
+    "answer TEXT NOT NULL, row_id TEXT NOT NULL, actor TEXT NOT NULL, answered_at TEXT NOT NULL, PRIMARY KEY (case_id, target_type, target_id))"
+)
+
+
 def not_attached(connection: sqlite3.Connection, case_id: str, present: int | None = None) -> set[tuple[str, str]]:
     """The rows of earlier results whose notes no report cites: those that wait and those that the examiner set aside."""
     targets = set(earlier_targets(connection, case_id, present))
@@ -318,10 +330,8 @@ def not_attached(connection: sqlite3.Connection, case_id: str, present: int | No
 
 def record_answer(connection: sqlite3.Connection, case_id: str, target: tuple[str, str], answer: str, *, row_id: str, actor: str) -> None:
     """The examiner's answer to one listed decision; the decision itself stays as it was made."""
+    connection.execute(ANSWER_TABLE_SQL)
     connection.execute(
-        f"CREATE TABLE IF NOT EXISTS {ANSWER_TABLE} (case_id TEXT NOT NULL, target_type TEXT NOT NULL, target_id TEXT NOT NULL, "
-        "answer TEXT NOT NULL, row_id TEXT NOT NULL, actor TEXT NOT NULL, answered_at TEXT NOT NULL, PRIMARY KEY (case_id, target_type, target_id))"
-    )
-    connection.execute(
-        f"INSERT OR REPLACE INTO {ANSWER_TABLE} VALUES (?, ?, ?, ?, ?, ?, ?)", (case_id, *target, answer, row_id, actor, now_iso())
+        f"INSERT OR REPLACE INTO {ANSWER_TABLE} (case_id, target_type, target_id, answer, row_id, actor, answered_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (case_id, *target, answer, row_id, actor, now_iso())
     )

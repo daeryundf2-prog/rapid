@@ -8,6 +8,7 @@ from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ....core.docs.redaction import MASKED_CELL_SNIPPET, MaskedText, mask_shown_value
 from ....core.source_reader.sqlite_tables import (
     decode_sqlite_text,
     is_sqlite_text_type,
@@ -20,7 +21,7 @@ from ....core.textnorm import (
     normalize_search_text,
 )
 from ..helpers import optional_int_for_api, stable_payload_sha256
-from ..search import snippet_around
+from ..search import masked_snippet_around
 from .database import (
     list_sqlite_tables,
     select_sqlite_rows,
@@ -142,8 +143,10 @@ def _row_matches(
             if needle not in folded:
                 continue
             offset, end = next(FoldedText(text).find(needle))
+            # WHY: evidence: the value is masked by what it holds, not by the name of the database file.
+            masked = MaskedText(Path(), text)
             rowid = row["__rapid_source_rowid"] if rowid_available else ""
-            primary_key_values = {name: sqlite_preview_value(row[name]) for name in primary_key_columns}
+            primary_key_values = {name: mask_shown_value(sqlite_preview_value(row[name])) for name in primary_key_columns}
             query_hash = stable_payload_sha256(
                 {
                     "table": table,
@@ -170,7 +173,7 @@ def _row_matches(
                 "keyword": keyword,
                 "line": f"{table}:{row_number}",
                 "offset": offset,
-                "snippet": snippet_around(text, offset, end - offset, context=context),
+                "snippet": masked_snippet_around(masked, offset, end, context=context, hidden=MASKED_CELL_SNIPPET),
                 "table": table,
                 "column": column,
                 "row_number": row_number,

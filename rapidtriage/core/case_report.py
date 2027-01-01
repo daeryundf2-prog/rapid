@@ -96,6 +96,12 @@ OPINION_HINT = "> {}이 확인한 내용과 의견을 적는 곳입니다."
 _TOOL_NAME = re.compile(r"(?:rapidtriage[- ](?:case|run)\b.*|처리 작업 .+|run-.+|local-user|web-ui)", re.IGNORECASE)
 
 
+def checked_template(value: str) -> str:
+    if value not in TEMPLATES:
+        raise ValueError(f"알 수 없는 보고서 양식입니다 ({value})")
+    return value
+
+
 def report_templates() -> list[dict[str, object]]:
     """The report templates an examiner can pick, each with what it holds and its limits."""
     return [
@@ -126,9 +132,9 @@ def build_case_report_markdown(
     ``attachments_note`` where; ``attachment_hashes`` holds the SHA-256 of those written with it, by name. ``items``: the
     included items (:func:`template_items`) when the caller has them."""
     metadata = metadata or {}
-    template = str(metadata.get("template") or DEFAULT_TEMPLATE)
+    template = checked_template(str(metadata.get("template", DEFAULT_TEMPLATE)))
     report = _CaseReport(
-        template=template if template in TEMPLATES else DEFAULT_TEMPLATE,
+        template=template,
         run_summary=run_summary,
         case_payload=case_payload,
         manifest=submission_manifest,
@@ -307,7 +313,7 @@ class _CaseReport:
             appendices.append(("처리 설정", fact_table(settings_facts(self.summary))))
         if self.template == EXPERT_TEMPLATE:
             appendices.append(("법적 요건별 확인 사항", self._legal_table()))
-        appendices.append(("파일 위치", [*location_section(self.summary, self.audit, attachments, self.attachments_note), *(self._outputs() if technical else [])]))
+        appendices.append(("파일 위치", [*location_section(self.summary, self.audit, attachments, self.attachments_note, self.intake), *(self._outputs() if technical else [])]))
         return appendices
 
     def _outputs(self) -> list[str]:

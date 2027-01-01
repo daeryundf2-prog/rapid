@@ -262,6 +262,17 @@ class EggTests(unittest.TestCase):
         ids = {item[0] for item in CATEGORY_MAGICS}
         self.assertTrue({"egg", "alz"} <= ids)
 
+    def test_entry_crc_requires_every_block_and_the_declared_length(self):
+        first = egg_file("a", b"paid", "store")
+        extra_block = egg_file("b", b"two", "azo")
+        extra_block = extra_block[extra_block.index(struct.pack("<I", EGG_BLOCK)):]
+        for size, tail, reason in ((18, b"", "size-mismatch"), (7, extra_block, "list-only-method:azo")):
+            item = first[:8] + struct.pack("<Q", size) + first[16:] + tail
+            entry = list_egg(self.write("blocks.egg", egg_archive(item)))["entries"][0]
+            self.assertIsNone(entry["crc_ok"])
+            self.assertIsNone(entry["sha256"])
+            self.assertEqual(entry["extract_note"], reason)
+
 
 class IsoTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -356,6 +367,26 @@ class IsoTests(unittest.TestCase):
         path = self.base / "damaged.iso"
         path.write_bytes(bytes(image))
         self.assertEqual([entry["name"] for entry in list_iso(path)["entries"]], ["A.TXT", "C.TXT"])
+
+    def test_joliet_semicolon_only_separates_a_version(self) -> None:
+        image = bytearray(iso_image())
+        names = ["예산;초안.xlsx", "예산;확정.xlsx", "목록;서식.pdf;1"]
+        records = b"".join(dir_record(name.encode("utf-16-be"), i, 5, directory=False) for i, name in enumerate(names, 30))
+        image[22 * 2048 + 68 : 23 * 2048] = records.ljust(2048 - 68, bytes(1))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "test.iso"
+            path.write_bytes(image)
+            entries = list_iso(path)["entries"]
+        self.assertEqual([e["identifier"] for e in entries], names)
+        self.assertEqual([e["name"] for e in entries], [*names[:2], "목록;서식.pdf"])
+
+    def test_the_dot_of_a_primary_name_without_extension_is_dropped(self) -> None:
+        image = bytearray(iso_image(joliet=False))
+        records = b"".join(dir_record(name, 30, 5, directory=False) for name in (b"README.", b"NOTES.;1", b"A;B"))
+        image[20 * 2048 + 68 : 21 * 2048] = records.ljust(2048 - 68, bytes(1))
+        path = self.base / "dots.iso"
+        path.write_bytes(image)
+        self.assertEqual([e["name"] for e in list_iso(path)["entries"]], ["README", "NOTES", "A;B"])
 
 
 class InventoryHookTests(unittest.TestCase):

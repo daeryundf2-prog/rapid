@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import tempfile
@@ -8,7 +9,7 @@ import unittest
 from pathlib import Path
 
 from rapidtriage.cli import build_parser, main
-from rapidtriage.core.carving import run_bounded_carving
+from rapidtriage.core.carving import CarvingError, run_bounded_carving
 
 
 class RapidTriageCarvingTests(unittest.TestCase):
@@ -216,6 +217,88 @@ class RapidTriageCarvingTests(unittest.TestCase):
             self.assertEqual(payload["summary"]["candidate_count"], 1)
             self.assertTrue((output_dir / "rapidtriage-carve.json").is_file())
             self.assertTrue((output_dir / "rapidtriage-carve.audit.json").is_file())
+
+    def test_header_names_in_every_line_are_read_once(self) -> None:
+        from unittest.mock import patch
+
+        from rapidtriage.core import carving_formats
+
+        mail = b"return-path: <a@example.org>\nfrom: a@example.org\nto: b@example.org\nsubject: x\ndate: Mon, 1 Jan 2024 00:00:00 +0000\n\nhello\n\x00"
+        usual = mail.replace(b"return-path", b"Return-Path")
+        for line in (b"received: from x\n", b"delivered-to: user@example.org\n", b"received: from x\n\n"):
+            for name, tail, found in (("log", b"", 0), ("mail", b"\n" + mail, 1), ("usual", b"no header here\n" + usual, 1)):
+                with self.subTest(line=line, tail=name), tempfile.TemporaryDirectory() as tmp_dir:
+                    root = Path(tmp_dir) / "case"
+                    root.mkdir()
+                    size = 400_000
+                    (root / "x.log").write_bytes(line * (size // len(line)) + tail)
+                    read = []
+
+                    def names(probe, parse=carving_formats._eml_header_names, read=read):
+                        result = parse(probe)
+                        read.append(result[1] if not isinstance(result, str) else len(probe))
+                        return result
+
+                    with patch.object(carving_formats, "_eml_header_names", names):
+                        result = run_bounded_carving(root, Path(tmp_dir) / "carve", kinds=["eml"])
+                    self.assertEqual(result["summary"]["candidate_count"], found)
+                    self.assertLess(sum(read), 4 * size)
+
+    def test_results_of_an_earlier_version_are_read_again(self) -> None:
+        for extract in (False, True):
+            with self.subTest(extract=extract), tempfile.TemporaryDirectory() as tmp_dir:
+                root, output = Path(tmp_dir) / "case", Path(tmp_dir) / "carve"
+                root.mkdir()
+                (root / "memo.bin").write_bytes(b"%PDF-1.4\nA\n%%EOF")
+                first = run_bounded_carving(root, output, kinds=["pdf"], extract=extract)
+                checkpoint = Path(first["resume"]["checkpoint_path"])
+                state = json.loads(checkpoint.read_bytes())
+                # WHY: an earlier format of the checkpoint had no revision; here it also missed the end of the candidate.
+                del state["result_revision"]
+                row = state["entries"][0]
+                row["sha256"] = "0" * 64
+                checkpoint.write_text(json.dumps(state), encoding="utf-8")
+                extracted = [path.name for path in (output / "carved").iterdir()] if extract else []
+                second = run_bounded_carving(root, output, kinds=["pdf"], extract=extract, resume=True)
+                self.assertEqual([item["sha256"] for item in second["entries"]], [item["sha256"] for item in first["entries"]])
+                self.assertFalse(second["resume"]["resumed_from_checkpoint"])
+                facts = second["resume"]["read_again"]
+                self.assertEqual((facts["earlier_candidate_count"], facts["missing_candidate_count"]), (1, 1))
+                self.assertEqual([path.name for folder in facts["previous_extracts"] for path in Path(folder).iterdir()], extracted)
+                third = run_bounded_carving(root, output, kinds=["pdf"], extract=extract, resume=True)
+                self.assertTrue(third["resume"]["resumed_from_checkpoint"])
+                self.assertEqual(third["resume"]["read_again"], facts)
+
+    def test_extracts_of_an_earlier_version_inside_the_input_are_not_moved(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir) / "case"
+            root.mkdir()
+            (root / "memo.bin").write_bytes(b"%PDF-1.4\nA\n%%EOF")
+            first = run_bounded_carving(root, root / "carve", kinds=["pdf"], extract=True)
+            checkpoint = Path(first["resume"]["checkpoint_path"])
+            state = json.loads(checkpoint.read_bytes())
+            del state["result_revision"]
+            checkpoint.write_text(json.dumps(state), encoding="utf-8")
+            with self.assertRaisesRegex(CarvingError, "new output directory"):
+                run_bounded_carving(root, root / "carve", kinds=["pdf"], extract=True, resume=True)
+            self.assertTrue(Path(first["entries"][0]["extracted_path"]).is_file())
+
+    def test_old_eml_checkpoint_is_read_again_without_an_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root, output = Path(tmp_dir) / "case", Path(tmp_dir) / "carve"
+            root.mkdir()
+            (root / "memo.bin").write_bytes(b"plain")
+            first = run_bounded_carving(root, output, kinds=["eml"])
+            path = Path(first["resume"]["checkpoint_path"])
+            state = json.loads(path.read_bytes())
+            options = {**first["safety"], "signature_kinds": ["eml"] * 3}
+            options["max_scan_bytes"] = options.pop("max_scan_bytes_per_file")
+            state["config_fingerprint"] = hashlib.sha256(json.dumps(options, sort_keys=True).encode()).hexdigest()
+            del state["result_revision"]
+            path.write_text(json.dumps(state), encoding="utf-8")
+            result = run_bounded_carving(root, output, kinds=["eml"], resume=True)
+            self.assertEqual(result["resume"]["read_again"]["earlier_candidate_count"], 0)
+            self.assertEqual(result["resume"]["completed_source_count"], 1)
 
 
 if __name__ == "__main__":

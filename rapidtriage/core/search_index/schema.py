@@ -35,7 +35,7 @@ INDEX_FILE_NAME = "rapidtriage-search.db"
 BUILDING_SUFFIX = ".building"
 INDEX_VERSION = "search-index-v3"
 # Bump when the flattening rules change: an index of an older rule set is stale.
-FLATTEN_VERSION = "flatten-v6"
+FLATTEN_VERSION = "flatten-v7"
 
 TOKENIZER_TRIGRAM = "trigram"
 TOKENIZER_FALLBACK = "unicode61"
@@ -116,6 +116,11 @@ CREATE TABLE IF NOT EXISTS search_ident (
     hmac TEXT NOT NULL DEFAULT ''
 );
 """
+
+HISTORY_TABLE_SQL = (
+    "CREATE TABLE IF NOT EXISTS search_history (id INTEGER PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL, "
+    "q TEXT NOT NULL, params_json TEXT NOT NULL, result TEXT NOT NULL)"
+)
 
 SCHEMA_INDEXES = """
 CREATE INDEX IF NOT EXISTS search_doc_ts ON search_doc(ts);

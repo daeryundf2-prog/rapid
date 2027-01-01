@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 
+from ..moved_run import opened_place
 from ..search import SearchError, load_run_summary
 from ..source_paths import resolve_source_path_in_roots
 from ..zip_members import ARCHIVED_SOURCE_SEPARATOR, SourceReadError
@@ -24,11 +25,12 @@ def summary_source(summary: Mapping[str, object]) -> Mapping[str, object]:
     return source
 
 
-def source_analysis_root(source: Mapping[str, object]) -> Path:
+def source_analysis_root(summary: Mapping[str, object]) -> Path:
+    source = summary_source(summary)
     raw = source.get("analysis_root") or source.get("root")
     if not isinstance(raw, str) or not raw:
         raise SourceReadError("run source does not include analysis_root")
-    root = Path(raw).expanduser().resolve()
+    root = opened_place(summary, raw)
     if not root.is_dir():
         raise SourceReadError(f"run analysis root does not exist: {root}")
     return root

@@ -15,14 +15,15 @@ from typing import TypeVar
 from ..disk_image import is_raw_image_path
 from ..e01 import discover_e01_segments, is_e01_path
 from ..e01_lazy import (
-    COPY_REQUESTED,
-    copying_image_files,
     lazy_materialization_choice,
+    on_demand_asked,
+    reading_images_on_demand,
 )
 from ..e01_native.limits import native_min_free_bytes
 from ..e01_native.media import NativeImageError, open_image_media
 from ..evidence import discover_raw_parts_for_guidance
 from ..local_paths import path_within
+from ..run_summary_file import received_case_sha256
 from ..write_probe import probe_write
 from .output_claim import other_evidence_problem
 
@@ -217,7 +218,7 @@ def check_run_output(
     *,
     allow_in_evidence: bool = False,
     read_only: bool = False,
-    copy_image_files: bool = False,
+    read_image_on_demand: bool = False,
     measure_space: bool = True,
     place: str | None = None,
 ) -> OutputCheck:
@@ -228,6 +229,9 @@ def check_run_output(
     """
 
     def check() -> OutputCheck:
+        if received_case_sha256(output_dir):
+            # WHY: evidence: a run into it would read records that someone else wrote as its own, and its results would be taken for theirs.
+            return blocked(output_dir, f"다른 PC에서 받은 처리 결과가 있는 폴더입니다: {output_dir}. 이 폴더에서는 처리하거나 이어서 실행할 수 없습니다. 다른 폴더를 지정하세요.")
         problem = _placement_problem(source, output_dir, allow_in_evidence=allow_in_evidence, read_only=read_only)
         if problem is not None:
             return blocked(output_dir, problem)
@@ -245,12 +249,13 @@ def check_run_output(
         if problem is not None:
             return OutputCheck(str(output_dir), usage.free, usage.total, False, BLOCK, problem)
         saved_to = f"{place or output_dir}에 저장합니다."
-        with copying_image_files(copy_image_files):
+        with reading_images_on_demand(read_image_on_demand):
             copy_reason = _copy_reason(source, folder) if measure_space else ""
-        if copy_reason and not copy_reason.startswith(COPY_REQUESTED):
+            refused = copy_reason if on_demand_asked() else ""
+        if refused:
             notes.append(
                 "이 폴더에서는 이미지 안의 파일을 모두 결과 폴더로 꺼내 처리하므로 공간이 더 필요합니다 "
-                f"(까닭: {copy_reason}). NTFS로 포맷한 드라이브의 폴더를 고르면 꺼내지 않고 처리합니다."
+                f"(까닭: {refused}). NTFS로 포맷한 드라이브의 폴더를 고르면 꺼내지 않고 처리합니다."
             )
         wanted = _wanted_free_bytes(source, copies=bool(copy_reason)) if measure_space else 0
         reserved = _reserved_free_bytes(source) if measure_space else 0

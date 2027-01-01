@@ -91,6 +91,7 @@ class ArchiveEntry:
     compressed_size: int
     modified_at: str
     member_index: int | None = None
+    display_name: str = ""
 
     @property
     def entry_path(self) -> Path:
@@ -98,7 +99,7 @@ class ArchiveEntry:
 
     @property
     def name(self) -> str:
-        return PurePosixPath(self.entry_name).name
+        return PurePosixPath(self.display_name or self.entry_name).name
 
     @property
     def suffix(self) -> str:
@@ -187,14 +188,15 @@ def open_zip_archive(archive_path: Path) -> Iterator[zipfile.ZipFile]:
 
 def resolve_archive_entry(archive_path: Path, entry_name: str) -> ArchiveEntry:
     """The member named exactly ``entry_name`` (no case folding, no path joining), guarded."""
-    if ARCHIVED_SOURCE_SEPARATOR in entry_name:
-        raise ArchiveEntryError(NESTED_ENTRY_MESSAGE, status=422)
-    if is_unsafe_entry_name(entry_name):
+    nested = ARCHIVED_SOURCE_SEPARATOR in entry_name
+    if not nested and is_unsafe_entry_name(entry_name):
         raise ArchiveEntryError(UNSAFE_NAME_MESSAGE, status=400)
     with open_zip_archive(archive_path) as archive:
         try:
             index, info = find_zip_entry(archive, entry_name, exact_only=True)
         except KeyError as exc:
+            if nested:
+                raise ArchiveEntryError(NESTED_ENTRY_MESSAGE, status=422) from exc
             raise ArchiveEntryError(MISSING_ENTRY_MESSAGE, status=404) from exc
         except SourceReadError as exc:
             raise ArchiveEntryError(str(exc), status=422) from exc
@@ -208,6 +210,7 @@ def resolve_archive_entry(archive_path: Path, entry_name: str) -> ArchiveEntry:
         compressed_size=info.compress_size,
         modified_at=zip_datetime_iso(info),
         member_index=index,
+        display_name=zip_entry_name(info)[0],
     )
 
 

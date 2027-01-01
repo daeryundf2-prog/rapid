@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import datetime as dt
 import plistlib
+import stat
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ....core.independent_reference import not_validated
+from ....core.link_safe_walk import info_is_link
 from ....core.report_grade import as_mapping
 from ..._shared import PLIST_READ_ERRORS, optional_text, plist_date_text, plist_text
 from ..constants import (
@@ -27,7 +29,6 @@ from ..helpers import (
     first_truthy,
     ios_backup_file_risk_flags,
     is_message_store_name,
-    looks_like_ios_backup_path,
     normalize_timestamp,
     sha256_text,
     source_record_id,
@@ -71,18 +72,25 @@ def build_ios_backup_root_profile(
     validation: Mapping[str, object],
 ) -> dict[str, object]:
     backup_root = manifest_path.parent
-    required = ("Manifest.db", "Info.plist", "Status.plist")
-    root_files = {name: ios_backup_root_file_profile(backup_root / name) for name in required}
-    keychain_profile = ios_backup_root_file_profile(backup_root / "keychain-2.db")
-    info_metadata = load_ios_plist_metadata(backup_root / "Info.plist")
-    status_metadata = load_ios_plist_metadata(backup_root / "Status.plist")
-    # WHY: the iOS backup format records IsEncrypted in Manifest.plist, not in Info.plist or Status.plist.
+    companions = _backup_companions(backup_root)
+    info_profile, info_metadata = companions["Info.plist"]
+    status_profile, status_metadata = companions["Status.plist"]
+    root_files = {
+        "Manifest.db": ios_backup_root_file_profile(manifest_path),
+        "Info.plist": info_profile,
+        "Status.plist": status_profile,
+    }
+    keychain_profile, _ = companions["keychain-2.db"]
+    # WHY: An unreadable Manifest.plist leaves the encryption state of the backup evidence unknown.
+    manifest_profile, manifest_metadata = companions["Manifest.plist"]
     encrypted_hint = first_truthy(
+        manifest_profile.get("read_error"),
+        manifest_profile.get("metadata_error"),
         *(
             metadata.get(key)
-            for metadata in (load_ios_plist_metadata(backup_root / "Manifest.plist"), info_metadata, status_metadata)
+            for metadata in (manifest_metadata, info_metadata, status_metadata)
             for key in ("is_encrypted", "encrypted")
-        )
+        ),
     )
     domain_counts: dict[str, int] = {}
     category_counts: dict[str, int] = {}
@@ -93,13 +101,14 @@ def build_ios_backup_root_profile(
             domain_counts[domain] = domain_counts.get(domain, 0) + 1
         category = build_ios_backup_file_profile(domain, relative_path, optional_text(row.get("fileID")), row.get("flags"))["category"]
         category_counts[category] = category_counts.get(category, 0) + 1
-    missing_required = [name for name, profile in root_files.items() if not profile.get("present")]
+    missing_required = [name for name, profile in root_files.items() if profile.get("present") is False]
     return {
         "profile_version": "ios-backup-root-profile-v1",
         "backup_root": str(backup_root.resolve()),
         "required_files": root_files,
         "keychain_file": keychain_profile,
-        "required_files_present": not missing_required,
+        **({"manifest_plist": manifest_profile} if manifest_profile.get("present") or manifest_profile.get("read_error") else {}),
+        "required_files_present": all(profile.get("present") for profile in root_files.values()),
         "missing_required_files": missing_required,
         "manifest_opened_readonly": bool(validation.get("opened_readonly")),
         "files_table_present": bool(validation.get("files_table_present")),
@@ -114,10 +123,13 @@ def build_ios_backup_root_profile(
         "product_version": optional_text(info_metadata.get("product_version")),
         "last_backup_date": normalize_timestamp(info_metadata.get("last_backup_date", "")),
         "snapshot_state": optional_text(status_metadata.get("snapshot_state")),
-        "is_full_backup": bool(status_metadata.get("is_full_backup")),
+        "is_full_backup": bool(status_metadata["is_full_backup"]) if "is_full_backup" in status_metadata else None,
         "encrypted_backup_state": "encrypted-or-unknown" if encrypted_hint else "not-indicated",
         "encrypted_backup_unlock": "authority-required-if-encrypted",
-        "validation_status": "inventory-ready" if not missing_required and validation.get("opened_readonly") else "review-required",
+        "validation_status": "inventory-ready"
+        if all(file.get("sha256") and not file.get("metadata_error") for file in root_files.values())
+        and validation.get("opened_readonly") and validation.get("file_mapping_columns_present")
+        else "review-required",
         "reporting_status": "backup-root-inventory-not-content-decode",
     }
 
@@ -196,7 +208,7 @@ def build_ios_backup_deep_parser_manifest(
             "product_version": optional_text(root_profile.get("product_version")),
             "last_backup_date": optional_text(root_profile.get("last_backup_date")),
             "snapshot_state": optional_text(root_profile.get("snapshot_state")),
-            "is_full_backup": bool(root_profile.get("is_full_backup")),
+            "is_full_backup": root_profile.get("is_full_backup"),
             "encrypted_backup_state": optional_text(root_profile.get("encrypted_backup_state")),
         },
         "domain_and_category_summary": {
@@ -254,7 +266,7 @@ def build_ios_backup_report_grade_validation_plan(
     deep_parser_manifest: Mapping[str, object],
 ) -> dict[str, object]:
     backup_root = manifest_path.parent
-    output_root = backup_root / "ios-backup-rapidtriage-validation"
+    output_root = Path("<absolute-work-directory-outside-evidence>")
     encrypted_state = optional_text(root_profile.get("encrypted_backup_state"))
     encrypted_or_unknown = encrypted_state not in {"", "not-indicated"}
     required_files = as_mapping(root_profile.get("required_files"))
@@ -267,7 +279,7 @@ def build_ios_backup_report_grade_validation_plan(
             ["rapidtriage", "manifest", str(backup_root), "--output", str(output_root / "source-backup-manifest.json")],
             purpose="Hash the authorized iOS backup root and preserve Manifest.db/plist/keychain source inventory.",
             expected_output=str(output_root / "source-backup-manifest.json"),
-            status="ready",
+            status="work-directory-required",
         ),
         _mobile_vendor_export_validation_command(
             "ios-backup-import",
@@ -282,7 +294,7 @@ def build_ios_backup_report_grade_validation_plan(
             ],
             purpose="Regenerate RapidTriage iOS backup Manifest.db, plist, and keychain inventory rows.",
             expected_output=str(output_root / "rapidtriage-ios-backup.json"),
-            status="ready",
+            status="work-directory-required",
         ),
         _mobile_vendor_export_validation_command(
             "encrypted-backup-authority-review",
@@ -349,7 +361,9 @@ def build_ios_backup_report_grade_validation_plan(
         {
             "id": "backup-root-required-files",
             "label": "Manifest.db, Info.plist, and Status.plist presence and hashes",
-            "status": "complete" if root_profile.get("required_files_present") else "missing-required-files",
+            "status": "missing-required-files" if root_profile.get("missing_required_files")
+            else "review-required" if any(as_mapping(file).get("read_error") for file in required_files.values())
+            else "complete",
             "required_before_report": True,
             "required_files": dict(required_files),
             "missing_required_files": list(root_profile.get("missing_required_files") or []),
@@ -359,17 +373,22 @@ def build_ios_backup_report_grade_validation_plan(
             "label": "Info/Status plist device and backup status metadata",
             "status": "complete"
             if validation.get("info_plist_present") and validation.get("status_plist_present")
+            and not any(
+                as_mapping(required_files.get(name)).get(key)
+                for name in ("Info.plist", "Status.plist") for key in ("read_error", "metadata_error")
+            )
             else "review-required",
             "required_before_report": True,
             "device_name": optional_text(root_profile.get("device_name")),
             "product_version": optional_text(root_profile.get("product_version")),
             "snapshot_state": optional_text(root_profile.get("snapshot_state")),
-            "is_full_backup": bool(root_profile.get("is_full_backup")),
+            "is_full_backup": root_profile.get("is_full_backup"),
         },
         {
             "id": "keychain-linkage-inventory",
             "label": "keychain-2.db presence recorded without secret reveal",
-            "status": "complete" if keychain_file.get("present") else "not-present-or-not-exported",
+            "status": "review-required" if keychain_file.get("read_error")
+            else "complete" if keychain_file.get("present") else "not-present-or-not-exported",
             "required_before_report": False,
             "keychain_file": dict(keychain_file),
             "secret_values_revealed": False,
@@ -452,6 +471,7 @@ def build_ios_backup_report_grade_validation_plan(
         ),
         "commercial_grade_blockers": list(IOS_BACKUP_REPORT_GRADE_BLOCKERS),
         "operator_next_steps": [
+            "Replace the work-directory placeholder in all commands with an absolute directory outside the evidence.",
             "Preserve the original iOS backup folder and hash Manifest.db before import.",
             "Regenerate RapidTriage iOS backup rows from the backup root.",
             "Run trusted iLEAPP/Cellebrite/AXIOM diff for Manifest.db file/domain/path rows.",
@@ -462,26 +482,62 @@ def build_ios_backup_report_grade_validation_plan(
     return seal_manifest(payload)
 
 
+def _backup_companions(root: Path) -> dict[str, tuple[dict[str, object], dict[str, object]]]:
+    """Use the spelling on disk. Never pick a device or encryption flag by directory order."""
+    names = ("Info.plist", "Status.plist", "Manifest.plist", "keychain-2.db")
+    matches: dict[str, list[Path]] = {name.lower(): [] for name in names}
+    for entry in root.glob("*"):
+        candidates = matches.get(entry.name.lower())
+        if candidates is not None:
+            candidates.append(entry)
+
+    result = {}
+    for name in names:
+        paths = matches[name.lower()]
+        metadata: dict[str, object] = {}
+        if len(paths) > 1:
+            profile = {"name": name, "present": True, "read_error": "ambiguous-name",
+                       "candidate_paths": sorted(map(str, paths))}
+        else:
+            path = paths[0] if paths else root / name
+            profile = ios_backup_root_file_profile(path)
+            if name.endswith(".plist") and profile.get("sha256"):
+                metadata, problem = _read_ios_plist(path)
+                if problem:
+                    profile["metadata_error"] = problem
+        result[name] = profile, metadata
+    return result
+
+
 def ios_backup_root_file_profile(path: Path) -> dict[str, object]:
-    profile: dict[str, object] = {
-        "path": str(path.resolve()),
-        "name": path.name,
-        "present": path.is_file(),
-    }
-    if path.is_file():
-        stat = path.stat()
-        profile.update({"size": stat.st_size, "sha256": compute_file_sha256(path)})
+    profile: dict[str, object] = {"path": str(path.absolute()), "name": path.name, "present": False}
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return profile
+    except OSError as error:
+        profile.update(present=None, read_error=str(error))
+        return profile
+    if info_is_link(info) or not stat.S_ISREG(info.st_mode):
+        profile["read_error"] = "not-a-regular-file"
+        return profile
+    profile.update(present=True, size=info.st_size)
+    try:
+        profile["sha256"] = compute_file_sha256(path)
+    except OSError as error:
+        profile["read_error"] = str(error)
     return profile
 
 
-def load_ios_plist_metadata(path: Path) -> dict[str, object]:
-    if not path.is_file():
-        return {}
+def _read_ios_plist(path: Path) -> tuple[dict[str, object], str]:
+    """Return selected fields and any problem reading the plist."""
     try:
         payload = plistlib.loads(path.read_bytes())
-        return sanitize_ios_plist(payload) if isinstance(payload, Mapping) else {}
-    except PLIST_READ_ERRORS:
-        return {}
+    except PLIST_READ_ERRORS as error:
+        return {}, f"{type(error).__name__}: {error}"
+    if not isinstance(payload, Mapping):
+        return {}, "not-a-dictionary"
+    return sanitize_ios_plist(payload), ""
 
 
 def build_ios_backup_file_profile(
@@ -596,6 +652,8 @@ def build_ios_backup_parser_manifest(
         "source_index": source_index,
         "source_path": str(source_path.resolve()),
         "source_sha256": source_hashes.get("sha256", ""),
+        # WHY: the digest above is of Manifest.db alone; rows of its WAL need the files read together.
+        **({"source_snapshot": details["source_snapshot"]} if details.get("source_snapshot") else {}),
         "source_record_id": source_record_id(details, source_index),
         "source_viewer_locator": {
             "viewer": viewer,
@@ -615,14 +673,14 @@ def build_ios_backup_parser_manifest(
             "manifest_row_count": scope_profile.get("manifest_row_count"),
             "domain_count": scope_profile.get("domain_count"),
             "top_domains": scope_profile.get("top_domains", []),
-            "risk_flag_counts": scope_profile.get("risk_flag_counts", {}),
+            "risk_flag_counts": scope_profile.get("risk_counts", {}),
         },
         "backup_root": {
             "required_files_present": bool(root_profile.get("required_files_present")),
             "device_name": optional_text(root_profile.get("device_name")),
             "product_version": optional_text(root_profile.get("product_version")),
             "snapshot_state": optional_text(root_profile.get("snapshot_state")),
-            "is_full_backup": bool(root_profile.get("is_full_backup")),
+            "is_full_backup": root_profile.get("is_full_backup"),
             "root_file_present": bool(root_file_profile.get("present")),
         },
         "keychain_inventory": {
@@ -656,4 +714,4 @@ def build_ios_backup_parser_manifest(
 
 
 def is_ios_backup_metadata_file(path: Path) -> bool:
-    return path.name in {"Manifest.db", "Info.plist", "Status.plist"} and looks_like_ios_backup_path(path)
+    return path.name.lower() in {"manifest.db", "info.plist", "status.plist"}

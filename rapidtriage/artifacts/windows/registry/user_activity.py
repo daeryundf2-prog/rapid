@@ -52,9 +52,11 @@ def classify_user_activity_key(value: str) -> dict[str, str] | None:
 def decode_user_activity_values(key: str, values: Mapping[str, str]) -> dict[str, object]:
     decoded: dict[str, object] = {}
     lowered_key = key.lower()
-    positions = export_mru_positions(lowered_key, values)
+    # WHY: evidence: the value names of a Run key are free text, so "MRUList" there is a command like any other.
+    commands = (classify_user_activity_key(key) or {}).get("category") == "persistence"
+    positions = {} if commands else export_mru_positions(lowered_key, values)
     for name, raw_value in sorted(values.items()):
-        if name.casefold() in MRU_LIST_NAMES:
+        if not commands and name.casefold() in MRU_LIST_NAMES:
             continue
         cleaned = clean_reg_value(raw_value)
         payload_bytes = reg_export_hex_to_bytes(cleaned)

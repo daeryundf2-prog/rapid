@@ -130,7 +130,7 @@ def file_inventory_record(candidate: FileCandidate, *, reason: str) -> dict[str,
         record["mft_ref"] = mft_ref
     if candidate.fs_timezone:
         record["fs_timezone"] = candidate.fs_timezone
-    if candidate.recovery.get("source_id") in DELETED_FILE_SOURCE_IDS or "content_status" in candidate.recovery:
+    if candidate.recovery.get("source_id") == LONG_PATH_SOURCE_ID or candidate.recovery.get("source_id") in DELETED_FILE_SOURCE_IDS or "content_status" in candidate.recovery:
         record["recovery"] = candidate.recovery
     return flagged(record, candidate.path)
 
@@ -306,8 +306,8 @@ def build_file_candidate(
         except ValueError:
             candidate.relative_path = ""
     candidate.attributes = file_attribute_names(entry_stat)
-    if "sparse" in candidate.attributes and on_demand_open.serves(path):
-        # WHY: provenance: the run itself made this file sparse, with a mark while it is empty; a copy of the evidence file is neither.
+    if {"sparse", "reparse-point"} & {*candidate.attributes} and on_demand_open.serves(path):
+        # WHY: provenance: the run itself gave the file these: a mark while it has no content, and no storage for that time.
         candidate.attributes = [name for name in candidate.attributes if name not in ("sparse", "reparse-point")]
     candidate.time_origin = time_origin
     if time_origin == TIME_ORIGIN_FILESYSTEM:

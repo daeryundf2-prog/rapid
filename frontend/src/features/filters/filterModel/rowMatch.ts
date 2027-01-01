@@ -11,8 +11,8 @@ export function rowExtension(row: GridRow): string {
   const field = row.fields.extension;
   if (typeof field === "string" && field) return normalizeExt(field);
   const name = row.sourcePath ?? row.title;
-  const match = /\.([A-Za-z0-9]{1,8})$/.exec(name);
-  return match?.[1] ? match[1].toLowerCase() : "";
+  const match = /\.([^./\\]+)$/.exec(name);
+  return normalizeExt(match?.[1] ?? "");
 }
 
 function pathHolds(path: string, text: string): boolean {
@@ -53,7 +53,10 @@ export function rowMatchesFilters(row: GridRow, filters: FilterState, tz = "utc"
   }
   if (filters.tags.length && !filters.tags.some((t) => row.tags.includes(t))) return false;
   if (filters.notes && !(typeof row.fields.note === "string" && row.fields.note.trim() !== "")) return false;
-  if (filters.ext.length && !filters.ext.includes(rowExtension(row))) return false;
+  if (filters.ext.length) {
+    const extension = rowExtension(row);
+    if (!filters.ext.some((value) => normalizeExt(value) === extension)) return false;
+  }
   if (filters.path && !pathHolds(row.sourcePath ?? "", filters.path)) return false;
   if (!rowMatchesFlagFilter(row, filters.flags ?? [], filters.flagGrade)) return false;
   return rowMatchesConditions(row, filters, tz);

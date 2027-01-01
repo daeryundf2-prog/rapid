@@ -84,6 +84,12 @@ partly_searched?: {
 [k: string]: unknown | undefined
 }[]
 skipped_links?: string[]
+restarted?: {
+[k: string]: unknown | undefined
+}
+read_again?: {
+[k: string]: unknown | undefined
+}
 summary: {
 [k: string]: unknown | undefined
 }
@@ -116,7 +122,7 @@ resume_effective?: boolean
  * Run-plan groups skipped before the run started (r4 run plan).
  */
 skip_groups?: string[]
-copy_image_files?: boolean
+read_image_on_demand?: boolean
 memory_residue?: boolean
 keywords?: string[]
 /**

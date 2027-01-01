@@ -54,6 +54,7 @@ class RecordContext:
     extension: str = ""
     artifact_type: str = ""
     timestamp: str | None = None
+    timestamp_zone_unknown: bool = False
     text_values: tuple[str, ...] = ()
     url_values: tuple[str, ...] = ()
     domain_values: tuple[str, ...] = ()

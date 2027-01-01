@@ -303,9 +303,14 @@ class ViewerSortScanParityTests(unittest.TestCase):
                 self.assertEqual([1], list(index.invalid))
                 self.assertIn("line 4502", logged.output[0])
 
-    def test_bad_profile_code_outside_the_sort_key_still_raises(self):
-        self.records.write_bytes(b'{"profile_ref":"eventlog-event","details":{"file_path":3}}')
-        self.assert_same_error("timestamp", IndexError, _PROFILES)
+    def test_a_code_without_a_label_is_no_time_and_no_other_label(self):
+        stamps = ["2024-01-02T00:00:00Z", "2024-01-01T00:00:00Z"]
+        profiles = {"eventlog-event": {"codes": {"file_path": ["one", "two"], "timestamp": stamps}}}
+        rows = [{"timestamp": code, "file_path": other} for code in (0, 1, -1, 2, 2**70, True) for other in (1, -1, 3)]
+        self.records.write_bytes(b"\n".join(json.dumps({"profile_ref": "eventlog-event", "details": row}).encode() for row in rows))
+        self.assert_same_index("timestamp", profiles)
+        self.assertEqual(list(build(self.records, "timestamp", profiles, "rust").ascending)[:6], [3, 4, 5, 0, 1, 2])
+        self.assert_same_error("details.file_path", artifact_sort.SortUnsupported, profiles)
 
     def test_nonempty_nonobject_details_preserve_profile_expansion_error(self):
         self.records.write_bytes(b'{"profile_ref":"eventlog-event","details":"x"}')

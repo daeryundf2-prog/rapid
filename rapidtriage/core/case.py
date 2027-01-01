@@ -172,6 +172,7 @@ def create_or_update_case_payload(
     include_in_report: bool | None = None,
     actor: str | None = None,
     review_hash: Callable[[str], str | None] | None = None,
+    locate_output: Callable[[str], str] = str,
 ) -> dict[str, object]:
     resolved_case_path = case_path.expanduser().resolve()
     payload = (
@@ -202,6 +203,7 @@ def create_or_update_case_payload(
             include_in_report=include_in_report,
             actor=actor,
             review_hash=review_hash,
+            locate_output=locate_output,
         )
     elif source_pointer or bookmark_id or tags or remove_tags or note or review_status or include_in_report is not None:
         raise CaseBookmarkError("--source is required when using bookmark-specific options")
@@ -293,11 +295,13 @@ def upsert_bookmark(
     include_in_report: bool | None,
     actor: str | None = None,
     review_hash: Callable[[str], str | None] | None = None,
+    locate_output: Callable[[str], str] = str,
 ) -> None:
     """Add the row's bookmark or update it, appending to its ``review_history``.
 
     ``actor`` (the server's actor for web writes) is recorded as the bookmark's ``created_by``
     / ``updated_by`` and on each history entry; ``None`` (CLI) records no name.
+    ``locate_output`` says where the output file is now that a bookmark names.
     """
     # WHY: evidence: the case DB package imports the collectors, which import this module, so this import is function-local.
     from .bookmark_state import bookmark_waits
@@ -339,13 +343,15 @@ def upsert_bookmark(
         time_zone=source_row_zone(item),
     )
     # WHY: evidence: a bookmark of earlier results keeps its verdict and note for itself; the present row gets a new one.
-    waiting = [item for item in bookmarks if isinstance(item, dict) and bookmark_waits(item)]
+    waiting = [item for item in bookmarks if isinstance(item, dict) and bookmark_waits(item, locate_output)]
     existing = find_existing_bookmark(
         [item for item in bookmarks if item not in waiting],
         stable_key=stable_key,
         source_path=source_path,
         source_pointer=source_pointer,
         snapshot=snapshot,
+        row_sha256=row_sha256,
+        locate_output=locate_output,
     )
     _free_bookmark_id(bookmarks, waiting, (bookmark_id or "").strip() or stable_key)
     existing, bookmark_id, reassigned = _bookmark_target(
@@ -569,26 +575,28 @@ def find_existing_bookmark(
     source_path: Path,
     source_pointer: str,
     snapshot: Mapping[str, object],
+    row_sha256: str,
+    locate_output: Callable[[str], str],
 ) -> dict[str, object] | None:
     """The bookmark of this row: same stable key (row content
-    included), or a bookmark saved before row digests existed that points at the
-    same output row and recorded the same snapshot. A different row at the same
+    included), or only without one, a bookmark that points at the same output row, wherever its folder was then, with
+    the same row content. One saved before row digests existed must have recorded the same snapshot. A different row at the same
     pointer or instant never matches."""
     normalized_source_path = str(source_path)
-    for item in bookmarks:
-        if not isinstance(item, dict):
-            continue
-        reference = item.get("reference")
-        if not isinstance(reference, Mapping):
-            continue
+    cited = [(item, item["reference"]) for item in bookmarks if isinstance(item, dict) and isinstance(item.get("reference"), Mapping)]
+    for item, reference in cited:
         if reference.get("stable_key") == stable_key:
             return item
+    for item, reference in cited:
         if (
-            not reference.get("row_sha256")
-            and reference.get("file") == normalized_source_path
-            and reference.get("pointer") == source_pointer
-            # WHY: format: snapshots saved before record_state and time_zone existed lack those keys.
-            and _without_record_state(item.get("snapshot")) == _without_record_state(snapshot)
+            reference.get("pointer") == source_pointer
+            and locate_output(str(reference.get("file") or "")) == normalized_source_path
+            and (
+                saved_digest == row_sha256
+                if (saved_digest := reference.get("row_sha256"))
+                # WHY: format: snapshots saved before record_state and time_zone existed lack those keys.
+                else _without_record_state(item.get("snapshot")) == _without_record_state(snapshot)
+            )
         ):
             return item
     return None

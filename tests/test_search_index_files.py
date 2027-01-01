@@ -100,6 +100,14 @@ class SearchIndexFileTests(unittest.TestCase):
         self.assertEqual(summary["items_without_row"], {"csc": 1})
         self.assertTrue(any("7개를 읽음, 그중 1개는 지금 증거에 없음" in note for note in notes), notes)
 
+    def test_drive_root_does_not_stop_the_index(self) -> None:
+        rows, _summary, _notes = collect([ITEMS[0], indexed("file:C:/", "folder"), ITEMS[1]], held=HELD)
+        self.assertEqual(presence(rows), {
+            "C:\\Users\\kim\\Desktop\\계획.docx": True,
+            "C:\\": True,
+            "C:\\Users\\kim\\Desktop\\temp\\unit price.xlsx": False,
+        })
+
     def test_only_missing_files_reach_the_timeline(self) -> None:
         rows, _summary, _notes = collect(ITEMS[:2], held=HELD)
         events = {

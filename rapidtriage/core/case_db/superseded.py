@@ -20,6 +20,10 @@ from .run_attribution import replaced_stopped_imports
 from .schema import artifact_data_select_sql, artifact_row_data_json, list_tables
 
 SUPERSEDED_TABLE = "superseded_row"
+SUPERSEDED_TABLE_SQL = (
+    f"CREATE TABLE IF NOT EXISTS {SUPERSEDED_TABLE} (target_type TEXT NOT NULL, row_id INTEGER NOT NULL, "
+    "PRIMARY KEY (target_type, row_id)) WITHOUT ROWID"
+)
 _Row = TypeVar("_Row", bound=Mapping[str, object] | sqlite3.Row)
 _FILE_PATH = "COALESCE(f.normalized_path, '') AS linked_file"
 _FILE_JOIN = "LEFT JOIN file_record f ON f.id = r.file_record_id"
@@ -124,10 +128,7 @@ def record_superseded_rows(connection: sqlite3.Connection, case_id: str, current
     ]
     if not earlier:
         return 0
-    connection.execute(
-        f"CREATE TABLE IF NOT EXISTS {SUPERSEDED_TABLE} (target_type TEXT NOT NULL, row_id INTEGER NOT NULL, "
-        "PRIMARY KEY (target_type, row_id)) WITHOUT ROWID"
-    )
+    connection.execute(SUPERSEDED_TABLE_SQL)
     recorded = 0
     for table in ("file_record", "indexed_document", "artifact", "event"):
         held = Counter(digest for _row_id, digest in _row_digests(connection, table, current))

@@ -4,17 +4,20 @@ from __future__ import annotations
 
 import email
 import html
+import io
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from email.message import EmailMessage
 from pathlib import Path
 
+from ...artifacts._mbox import MboxReader
 from .. import collection_index
 from ..doc_text import decode_text_bytes, read_document_bytes
 from ..mail_decoding import MAIL_POLICY, part_content, unknown_charset
 from ..pst.mailbox import MAIL_KINDS
 from ..text_runs import ascii_runs, utf16le_runs
 from ..textnorm import locate_normalized
+from .redaction import redact_document_text
 
 BOUNDED_MAIL_CONTAINER_SCAN_LIMIT = 2 * 1024 * 1024
 UNTITLED_MAIL = "제목 없는 메일"
@@ -68,12 +71,9 @@ def iter_mail_messages(path: Path, kind: str) -> Iterator[EmailMessage]:
     if kind == "eml":
         yield email.message_from_bytes(data, policy=MAIL_POLICY)
         return
-    for chunk in re.split(rb"\n(?=From [^\n]+\n)", data):
-        if chunk.startswith(b"From "):
-            chunk = chunk.split(b"\n", 1)[1] if b"\n" in chunk else b""
-        if not chunk.strip():
-            continue
-        yield email.message_from_bytes(chunk, policy=MAIL_POLICY)
+    # WHY: The document has passed the input limit. A hit may occur in the final byte of a message.
+    for record in MboxReader(io.BytesIO(data), message_limit=None, max_bytes=len(data)):
+        yield email.message_from_bytes(record.raw, policy=MAIL_POLICY)
 
 
 def _extract_bounded_container_text(path: Path, *, scan_limit: int = BOUNDED_MAIL_CONTAINER_SCAN_LIMIT) -> str:
@@ -100,6 +100,9 @@ def email_message_to_text(message: EmailMessage) -> str:
             if part.get_content_maintype() == "multipart":
                 continue
             body = _email_part_to_text(part)
+            if name := part.get_filename():
+                # WHY: evidence: the saved passwords of an attached WinSCP.ini are told by its own name, not the mail's.
+                body = redact_document_text(Path(name), body)
             if body:
                 body_parts.append(body)
     else:

@@ -286,9 +286,10 @@ def build_bam_dam_schema_entry_record(
     )
     control_set = str(row.get("control_set") or "")
     service = str(row.get("service") or "bam")
+    user_settings_key = str(row.get("user_settings_key") or "")
     source_key = (
-        f"SYSTEM\\{control_set}\\Services\\{service}\\State\\UserSettings\\{user_sid}"
-        if control_set
+        f"SYSTEM\\{control_set}\\{user_settings_key}\\{user_sid}"
+        if control_set and user_settings_key
         else f"SYSTEM\\ControlSet*\\Services\\{service}\\*\\UserSettings\\{user_sid}"
     )
     return ArtifactRecord(
@@ -350,8 +351,9 @@ def build_bam_dam_schema_entry_record(
     )
 
 
-def iter_user_settings_sid_keys(hive: object) -> Iterator[tuple[str, str, object]]:
-    """``(control set, service, SID key)`` below every BAM/DAM ``UserSettings`` key of the hive."""
+def iter_user_settings_sid_keys(hive: object) -> Iterator[tuple[str, str, str, object]]:
+    """``(control set, service, UserSettings key below the control set, SID key)`` below every BAM/DAM
+    ``UserSettings`` key of the hive: ``State\\UserSettings`` (1809+) and ``UserSettings`` (1709-1803)."""
     for control_set in native_control_sets(hive):
         for service in ("bam", "dam"):
             for relative in (f"Services\\{service}\\State\\UserSettings", f"Services\\{service}\\UserSettings"):
@@ -360,13 +362,13 @@ def iter_user_settings_sid_keys(hive: object) -> Iterator[tuple[str, str, object
                     continue
                 for sid_key in hive.subkeys(user_settings):  # type: ignore[attr-defined]
                     if str(sid_key.name).startswith("S-1-"):
-                        yield str(control_set.name), service, sid_key  # type: ignore[attr-defined]
+                        yield str(control_set.name), service, relative, sid_key  # type: ignore[attr-defined]
 
 
 def decode_bam_dam_schema_native(hive: object) -> tuple[list[dict[str, object]], dict[str, object]]:
     profile: dict[str, object] = {"decode_status": "no-key", "sid_keys_seen": 0, "reader": "native-regf-tree-walk"}
     rows: list[dict[str, object]] = []
-    for control_set, service, sid_key in iter_user_settings_sid_keys(hive):
+    for control_set, service, user_settings_key, sid_key in iter_user_settings_sid_keys(hive):
         profile["sid_keys_seen"] = int(profile["sid_keys_seen"]) + 1
         values = hive.values(sid_key)  # type: ignore[attr-defined]
         meta = {str(v.name).lower(): hive.value_data(v) for v in values}  # type: ignore[attr-defined]
@@ -379,6 +381,7 @@ def decode_bam_dam_schema_native(hive: object) -> tuple[list[dict[str, object]],
                 {
                     "service": service,
                     "control_set": control_set,
+                    "user_settings_key": user_settings_key,
                     "user_sid": str(sid_key.name),  # type: ignore[attr-defined]
                     "sid_key_cell_offset": 4096 + int(sid_key.offset or 0),  # type: ignore[attr-defined]
                     "value_cell_offset": 4096 + int(value.offset or 0),

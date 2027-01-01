@@ -541,6 +541,16 @@
               "note": {
                 "type": "string"
               },
+              "other_feed_rows": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              },
+              "feed_conflict": {
+                "type": "boolean"
+              },
               "commercial_gap_ids": {
                 "type": "array",
                 "items": {

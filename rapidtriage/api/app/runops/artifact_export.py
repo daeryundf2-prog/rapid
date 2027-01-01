@@ -13,13 +13,16 @@ from typing import TYPE_CHECKING
 from ....core.audit import audit_path_for, staged_files, write_audit_record
 from ....core.evidence_display import EvidenceDisplay
 from ....core.jobs import RunJob, RunJobStore
-from ....core.report_evidence import evidence_timezone, file_name, source_parts
+from ....core.report_evidence import (
+    evidence_timezone,
+    file_name,
+    integrity_rows,
+    source_parts,
+)
 from ....core.report_run_record import (
     HASH_STATUS_TEXT,
     UNKNOWN,
     load_run_audit,
-    mapping,
-    rows,
 )
 from ....core.row_source_files import (
     hashes_in_record,
@@ -48,10 +51,9 @@ def _integrity_state(summary: Mapping[str, object], audit: Mapping[str, object] 
     parts = source_parts(summary, audit)
     if not parts:
         return "미확인"
-    integrity = mapping(summary.get("source")).get("source_integrity")
     reasons = {
         str(part.get("path") or "").casefold(): HASH_STATUS_TEXT.get(str(part.get("hash_status")), UNKNOWN)
-        for part in rows(integrity if isinstance(integrity, list) else [integrity])
+        for part in integrity_rows(summary)
     }
     listed = "; ".join(f"{file_name(path)} {digest or f'({reasons.get(path.casefold(), UNKNOWN)})'}" for path, _size, digest in parts)
     computed = sum(bool(digest) for _path, _size, digest in parts)

@@ -15,6 +15,7 @@ from email.message import EmailMessage
 from pathlib import Path
 
 from rapidtriage.api.app.email.messages import (
+    parse_mbox_messages_with_diagnostics,
     read_email_messages_with_diagnostics,
     summarize_email_message,
 )
@@ -336,6 +337,18 @@ class MailboxTests(unittest.TestCase):
         self.assertEqual((second["body"].strip(), second["attachmentCount"]), ("two", 0))
         self.assertEqual(second["gmailThreadProfile"]["thread_root_id"], "<0@example.com>")
         self.assertEqual(second["gmailThreadProfile"]["references"], ["<0@example.com>", "<1@example.com>"])
+
+    def test_blank_lines_after_the_separator_do_not_hide_the_headers(self) -> None:
+        for blank in (b"\n", b"\r\n", b" \n\n"):
+            with self.subTest(blank=blank), tempfile.TemporaryDirectory() as tmp:
+                data = b"From a\n" + blank + b"Subject: A\nMessage-ID: <m1@x>\n\nfirst\n\nFrom b\nSubject: B\n\nsecond\n"
+                messages = list(MboxReader(io.BytesIO(data), message_limit=10))
+                self.assertEqual([m.offset for m in messages], [data.index(b"Subject: A"), data.index(b"Subject: B")])
+                self.assertEqual([mbox_message_row(m.raw)["subject"] for m in messages], ["A", "B"])
+                path = Path(tmp) / "a.mbox"
+                path.write_bytes(data)
+                shown, _ = parse_mbox_messages_with_diagnostics(path)
+                self.assertEqual([(m.raw, m.raw_offset) for m in shown], [(m.raw, m.offset) for m in messages])
 
 
 class EmlxTests(unittest.TestCase):

@@ -9,6 +9,7 @@ from pathlib import Path
 from ....core.case import CaseBookmarkError
 from ....core.hash_cache import compute_hashes_fresh
 from ....core.jobs import is_relative_to
+from ....core.moved_run import opened_place
 from ....core.review_submission import present_case
 from ..helpers import (
     dt_from_epoch,
@@ -19,7 +20,7 @@ from ..helpers import (
 
 def build_run_validation_source_integrity(summary: Mapping[str, object]) -> dict[str, object]:
     raw_root = summary.get("root") or summary.get("scan_scope_root")
-    root = Path(str(raw_root)).expanduser().resolve() if raw_root else None
+    root = opened_place(summary, str(raw_root)) if raw_root else None
     result: dict[str, object] = {
         "path": str(root) if root else "",
         "exists": bool(root and root.exists()),

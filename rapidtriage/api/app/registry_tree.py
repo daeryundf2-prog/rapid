@@ -147,7 +147,7 @@ class RegistryIndex:
 
     def find(self, hive: HiveInfo, key: str) -> int | None:
         """Node of ``key`` (full key path, mount included; ``""`` = the hive root)."""
-        text = key.strip().strip("\\")
+        text = key.strip("\\")
         if not text:
             return hive.root
         mount = hive.mount.strip("\\")
@@ -447,7 +447,7 @@ def require_hive(index: RegistryIndex, value: str | None) -> HiveInfo:
 
 
 def require_key(index: RegistryIndex, hive: HiveInfo, value: str | None) -> int:
-    text = (value or "").strip()
+    text = value or ""
     if len(text) > KEY_PATH_MAX_CHARS:
         raise HTTPException(status_code=422, detail=f"key(키 경로)는 {KEY_PATH_MAX_CHARS:,}자 이하여야 합니다")
     if any(ord(char) < 0x20 for char in text):
@@ -541,7 +541,10 @@ def _value_entry(hive: NativeRegistryHive, value: object) -> dict[str, object]:
         return entry
     raw = hive.value_bytes(value)  # type: ignore[arg-type]
     entry["data_hex"] = raw[:VALUE_HEX_PREVIEW_BYTES].hex(" ")
-    entry["data_truncated"] = len(raw) > VALUE_HEX_PREVIEW_BYTES
+    entry["data_truncated"] = len(raw) > VALUE_HEX_PREVIEW_BYTES or len(raw) < size
+    if len(raw) < size:
+        entry.update(decoded=None, decoded_kind="partial" if raw else "unavailable", data_bytes_read=len(raw))
+        return entry
     if not raw:
         entry.update(decoded=None, decoded_kind="empty")
         return entry
@@ -579,7 +582,9 @@ def read_key_values(
         if key is None:
             return [], 0, "하이브 파일에서 이 키를 다시 찾지 못했습니다(셀 오프셋·경로 불일치)"
         values = hive.values(key)
-        return [_value_entry(hive, value) for value in values[:limit]], len(values), None
+        declared = int(key.value_count or 0)
+        problem = f"선언된 값 {declared:,}개 중 {len(values):,}개의 값 레코드를 읽었습니다." if len(values) < declared else None
+        return [_value_entry(hive, value) for value in values[:limit]], declared, problem
 
 
 def collected_value_names(

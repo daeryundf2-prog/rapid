@@ -31,6 +31,8 @@ _SQLITE_COMPANIONS = ("-wal", "-shm", "-journal")
 _trees: dict[str, tuple[str, str, str]] = {}
 _starters: dict[str, Callable[[], object]] = {}
 """Per tree root, what starts its server at the first file that is opened."""
+_cut_off: dict[str, Path] = {}
+"""Per tree root without a server, the file that is there when the last server was cut off with content in the tree."""
 _local = threading.local()
 _held: dict[int, list[tuple[str, Handle]]] = {}
 """Per thread, the files it named last, as (tree root, handle)."""
@@ -62,15 +64,19 @@ def attach(root: Path, pipe: str, key: str) -> None:
     _install()
 
 
-def attach_when_needed(root: Path, start: Callable[[], object]) -> None:
-    """Have ``start`` attach the tree when a file below ``root`` is first opened, and again after its server ended."""
+def attach_when_needed(root: Path, start: Callable[[], object], *, cut_off: Path) -> None:
+    """Have ``start`` attach the tree when a file below ``root`` is first opened, and again after its server ended.
+
+    While ``cut_off`` is there, nothing of the tree is opened before the server emptied what the last one left."""
     _starters[os.fspath(root)] = start
+    _cut_off[os.fspath(root)] = cut_off
     _remember(os.fspath(root), "", "")
     _install()
 
 
 def detach(root: Path) -> None:
     _starters.pop(os.fspath(root), None)
+    _cut_off.pop(os.fspath(root), None)
     for prefix in [prefix for prefix, tree in _trees.items() if tree[0] == os.fspath(root)]:
         del _trees[prefix]
     _publish()
@@ -168,6 +174,11 @@ def _hold_paths(paths: Iterable[str | os.PathLike[str]]) -> None:
 def _filled(path: str, tree: tuple[str, str, str], inner: str) -> Handle | None:
     """A handle on the file with its content in place; None for a folder, or a name that is not there."""
     path = path[:2] + path[2:].split(":")[0] if not path.startswith("\\\\?\\") else path
+    if not tree[1] and tree[0] in _cut_off and _cut_off[tree[0]].exists():
+        # WHY: evidence: after a power cut a filled file can hold zeros where its content never reached the disk, and nothing on it says so.
+        if not os.path.lexists(path) or os.path.isdir(path):
+            return None
+        tree = _started(tree)
     try:
         handle = open_shared(path)
     except FileNotFoundError:
@@ -213,14 +224,24 @@ def _asked(tree: tuple[str, str, str], inner: str) -> tuple[Connection, str]:
             raise
     if start is None:
         raise EOFError(root)
+    connection = _connection(_started(tree))
+    connection.send(inner)
+    return connection, connection.recv()
+
+
+def _started(tree: tuple[str, str, str]) -> tuple[str, str, str]:
+    """The tree with a server that runs, unlike that of ``tree``; ``OSError`` with the reason in Korean when none starts."""
+    root, pipe, _key = tree
     with _start_lock:
         current = next((known for known in _trees.values() if known[0] == root), tree)
         if current[1] == pipe:
-            start()
+            before, _local.asking = getattr(_local, "asking", False), True
+            try:
+                _starters[root]()
+            finally:
+                _local.asking = before
             current = next(known for known in _trees.values() if known[0] == root)
-    connection = _connection(current)
-    connection.send(inner)
-    return connection, connection.recv()
+    return current
 
 
 def _connections() -> dict[str, Connection]:

@@ -145,6 +145,13 @@ def run_extract(
         if reason:
             skipped_entries.append({"original_path": str(source_path), "reason": reason})
             continue
+        try:
+            with source_path.open("rb") as stream:
+                stream.read(1)
+        except OSError as exc:
+            # WHY: evidence: one file that does not open does not keep the others from the examiner; it is listed with its reason.
+            skipped_entries.append({"original_path": str(source_path), "reason": "unreadable", "detail": exc.strerror or type(exc).__name__})
+            continue
         if holds_secret(source_path):
             skipped_entries.append(
                 {

@@ -444,12 +444,18 @@ def _add_carving(found: RunDisclosures, carving: Mapping[str, object], display: 
             f"새로 생기거나 달라진 것 {restarted.get('changed_count', 0):,}개, 없어진 것 {restarted.get('gone_count', 0):,}개(예: {examples}). "
             "내용이 같아도 파일을 다시 복사했으면 맞지 않는 것으로 봅니다."
         )
-        if missing := restarted.get("missing_candidate_count"):
-            places = ", ".join(display.show(str(place)) for place in (restarted.get("missing_candidates") or [])[:3])  # type: ignore[index]
-            found.add(f"앞 카빙이 찾은 후보 {missing:,}건은 같은 내용이 이 결과에 없습니다(파일@위치, 예: {places}).", "carve")
+        _add_missing_candidates(found, restarted, display)
         if unread := [display.show(str(name)) for name in restarted.get("unread_and_replaced") or []]:  # type: ignore[attr-defined]
             named = ", ".join(unread[:10]) + (f" 외 {len(unread) - 10:,}개" if len(unread) > 10 else "")
             found.add(f"앞 카빙에서 내용을 확인하지 못한 {len(unread):,}개가 그 뒤 없어지거나 다른 것으로 바뀌어, 원래 내용에서는 찾지 못했습니다: {named}.", "carve")
+    if again := mapping(carving.get("read_again")):
+        folders = ", ".join(Path(str(path)).name for path in again.get("previous_extracts") or [])  # type: ignore[attr-defined]
+        found.reading.append(
+            "카빙이 찾는 방법이 바뀌어, 앞 버전의 카빙 결과를 잇지 않고 처음부터 다시 찾았습니다. "
+            f"앞 버전이 찾은 후보는 {again.get('earlier_candidate_count', 0):,}건입니다."
+            + (f" 그때 꺼낸 파일은 {folders} 폴더에 그대로 있습니다." if folders else "")
+        )
+        _add_missing_candidates(found, again, display)
     not_reached = sum(row.get("reason") == "candidate-cap-reached" for row in skipped)
     if skipped_count := len(skipped) - not_reached:
         found.add(f"읽지 못한 파일 {skipped_count:,}개는 카빙에서 건너뛰었습니다.", "carve")
@@ -463,6 +469,12 @@ def _add_carving(found: RunDisclosures, carving: Mapping[str, object], display: 
     if links:
         found.add(f"입력 폴더 밖을 가리키는 링크 {len(links):,}개는 따라가지 않아 그 내용은 보지 않았습니다.", "carve")  # type: ignore[arg-type]
         found.skipped_links = [display.show(str(path)) for path in links]  # type: ignore[attr-defined]
+
+
+def _add_missing_candidates(found: RunDisclosures, facts: Mapping[str, object], display: EvidenceDisplay) -> None:
+    if missing := facts.get("missing_candidate_count"):
+        places = ", ".join(display.show(str(place)) for place in (facts.get("missing_candidates") or [])[:3])  # type: ignore[index]
+        found.add(f"앞 카빙이 찾은 후보 {missing:,}건은 같은 내용이 이 결과에 없습니다(파일@위치, 예: {places}).", "carve")
 
 
 def _add_checks(found: RunDisclosures, run_summary: Mapping[str, object]) -> None:

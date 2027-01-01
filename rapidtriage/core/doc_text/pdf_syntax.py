@@ -10,16 +10,35 @@ from dataclasses import dataclass
 
 # WHY: PDF format: a number starts where its first digit is; trying every digit of a long run made hexadecimal data slow.
 _PDF_OBJ_START_RE = re.compile(rb"(?<!\d)(\d+)\s+(\d+)\s+obj\b")
+# WHY: Some PDF writers place the next object number or xref immediately after the token.
 _PDF_OBJ_END_RE = re.compile(rb"\bendobj")
+_PDF_STREAM_AND_OBJ_END_RE = re.compile(rb"\bendstream\s+endobj")
 _PDF_REF_RE = re.compile(rb"(?<!\d)(\d+)\s+(\d+)\s+R\b")
 _PDF_STREAM_SPLIT_RE = re.compile(rb"\bstream\r?\n", re.DOTALL)
 _PDF_ENDSTREAM_RE = re.compile(rb"\r?\n?endstream\s*$", re.DOTALL)
+
+
+def _pdf_name(name: bytes) -> bytes:
+    """PDF name bytes after a single pass over hexadecimal escapes (ISO 32000-1, 7.3.5)."""
+    return re.sub(rb"#([0-9A-Fa-f]{2})", lambda match: bytes([int(match[1], 16)]), name) if b"#" in name else name
 
 
 def pdf_objects(data: bytes) -> Iterator[tuple[int, int, bytes, int]]:
     """``(number, generation, body, offset)`` of every ``n g obj … endobj``, each object up to the next ``endobj``."""
     position = 0
     while (start := _PDF_OBJ_START_RE.search(data, position)) and (end := _PDF_OBJ_END_RE.search(data, start.end())):
+        stream = _PDF_STREAM_SPLIT_RE.search(data, start.end(), end.start())
+        if stream:
+            length = _pdf_dict_value(data[start.end() : stream.start()], b"Length") or b""
+            # WHY: The PDF stream terminator confirms the declared byte length.
+            stop = stream.end() + int(length) if length.isdigit() and len(length) < 16 else -1
+            if stop >= 0 and data[stop : stop + 12].lstrip().startswith(b"endstream"):
+                end = _PDF_OBJ_END_RE.search(data, stop) or end
+            elif b"endstream" not in data[stream.end() : end.start()]:
+                following = _PDF_OBJ_START_RE.search(data, end.start())
+                terminator = _PDF_STREAM_AND_OBJ_END_RE.search(data, end.start(), following.start() if following else len(data))
+                if terminator:
+                    end = _PDF_OBJ_END_RE.search(data, terminator.start()) or end
         yield int(start[1]), int(start[2]), data[start.end() : end.start()], start.start()
         position = end.end()
 

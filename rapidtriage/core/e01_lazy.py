@@ -99,10 +99,6 @@ _HELD_ELSEWHERE = (
     "다른 프로그램이 결과 폴더의 이 파일을 잠그고 있어 내용을 채우지 못했습니다. "
     "백신, 백업, 동기화 프로그램의 검사 대상에서 결과 폴더를 빼십시오."
 )
-_NO_PLACEHOLDERS = (
-    "이 파일의 내용은 사본을 두지 않고 원본 이미지에서 바로 읽는데, 결과 폴더가 있는 드라이브에서는 그렇게 할 수 없습니다. "
-    "결과 폴더를 NTFS 드라이브로 옮기십시오."
-)
 _ANOTHER_IMAGE = (
     "처리할 때와 다른 이미지가 그 위치에 있어 읽지 않았습니다: {image}. 조각의 크기, 표, 이미지에 저장된 취득 해시 가운데 다른 것이 있습니다. "
     "처리한 이미지를 그 위치에 다시 두고 Rapid을 다시 시작하십시오."
@@ -118,25 +114,33 @@ def plan_path_for(extract_dir: Path) -> Path:
     return extract_dir.parent / PLAN_FILE_NAME
 
 
-COPY_REQUESTED = "전부 꺼내도록 설정함"
-
-
-_copies_asked: contextvars.ContextVar[bool] = contextvars.ContextVar("rapidtriage_copy_image_files", default=False)
+_asked: contextvars.ContextVar[bool] = contextvars.ContextVar("rapidtriage_read_image_on_demand", default=False)
 
 
 @contextlib.contextmanager
-def copying_image_files(asked: bool) -> Iterator[None]:
-    """Copy every file out of the images that are prepared or checked meanwhile, when the examiner asked for it."""
-    token = _copies_asked.set(asked)
+def reading_images_on_demand(asked: bool) -> Iterator[None]:
+    """Leave the files of the images that are prepared or checked meanwhile where they are, when the examiner asked for it."""
+    token = _asked.set(asked)
     try:
         yield
     finally:
-        _copies_asked.reset(token)
+        _asked.reset(token)
+
+
+def on_demand_asked() -> bool:
+    """Whether the examiner, or ``RAPIDTRIAGE_E01_MATERIALIZE=lazy``, wants the files read from the image."""
+    return _asked.get() or _materialize_setting() == "lazy"
+
+
+def _materialize_setting() -> str:
+    return (os.environ.get(E01_MATERIALIZE_ENV) or "").strip().lower()
 
 
 def lazy_materialization_choice(extract_dir: Path) -> tuple[bool, str]:
-    """``(lazy, reason)``: every file is copied when the examiner, ``RAPIDTRIAGE_E01_MATERIALIZE=full`` or the Python engine asks for it, the output drive
-    keeps no placeholders, the Rust extension is missing or the output folder is not empty."""
+    """``(lazy, reason)``: every file is copied unless the examiner asked for the other way, and also then when the output drive keeps no
+    placeholders, the Rust extension is missing or the output folder is not empty."""
+    if not on_demand_asked():
+        return False, "이미지에서 바로 읽기를 고르지 않음"
     if problem := _cannot_serve():
         return False, problem
     if extract_dir.exists() and any(extract_dir.iterdir()):
@@ -149,13 +153,11 @@ def lazy_materialization_choice(extract_dir: Path) -> tuple[bool, str]:
 
 
 def _cannot_serve() -> str:
-    """Why this process copies every file of an image out, or an empty text."""
-    if _copies_asked.get():
-        return COPY_REQUESTED
-    if (os.environ.get(E01_MATERIALIZE_ENV) or "").strip().lower() == "full":
-        return f"{COPY_REQUESTED} ({E01_MATERIALIZE_ENV}=full)"
+    """Why this process cannot read the files of an image on demand, or an empty text."""
+    if _materialize_setting() == "full":
+        return f"전부 꺼내도록 설정함 ({E01_MATERIALIZE_ENV}=full)"
     if (os.environ.get(E01_EXTRACT_ENGINE_ENV) or "").strip().lower() == PYTHON:
-        return f"{COPY_REQUESTED} ({E01_EXTRACT_ENGINE_ENV}=python)"
+        return f"전부 꺼내는 엔진으로 설정함 ({E01_EXTRACT_ENGINE_ENV}=python)"
     if getattr(sys, "frozen", False):
         return "이 설치본은 이미지를 읽는 프로세스를 따로 띄울 수 없음"
     module, problem = load_extract_extension()
@@ -195,9 +197,9 @@ def tree_resume_problem(extract_dir: Path, recorded_files: object, added: Sequen
     if len(own) != len(added) or _placed_files(extract_dir) != (files + len(own), size + sum(own)):
         return "준비한 자리 파일의 수나 크기가 앞 처리 때와 다릅니다"
     try:
-        ensure_lazy_tree(extract_dir)
+        ensure_lazy_tree(extract_dir, reviewing=False)
     except OSError as exc:
-        return str(exc)
+        return exc.strerror or str(exc)
     return ""
 
 
@@ -476,8 +478,9 @@ class _Filled:
 class OnDemandTree:
     """Fills and empties the files of one tree. Every change of a file's content goes through here."""
 
-    def __init__(self, extract_dir: Path, image: Callable[[], Any], *, limit_bytes: int = FILLED_LIMIT_BYTES) -> None:
+    def __init__(self, extract_dir: Path, image: Callable[[], Any], *, limit_bytes: int = FILLED_LIMIT_BYTES, reviewing: bool = False) -> None:
         self.extract_dir = extract_dir
+        self._reviewing = reviewing
         self.stats = dict.fromkeys(("files_read", "bytes_read", "read_errors", "filled_bytes_peak"), 0)
         self._root = placeholder_files.extended_path(extract_dir)
         self._image = image
@@ -648,7 +651,8 @@ class OnDemandTree:
                 self.stats["read_errors"] += 1
                 _LOG.warning("%s was not filled", entry.relpath, exc_info=True)
             problem = self.problem(exc)
-            if filled.ahead_for is None:
+            # WHY: provenance: the list is a result of the run with a hash in its audit; what a later look at the file meets is told there.
+            if filled.ahead_for is None and not self._reviewing:
                 with self._lock, (self.extract_dir.parent / UNREAD_FILE_NAME).open("a", encoding="utf-8") as unread:
                     unread.write(json.dumps({"path": entry.relpath, "reason": problem}) + "\n")
             return problem
@@ -823,14 +827,16 @@ def _in_background(function: Callable[[], Any], name: str) -> Future:
 class _Server:
     """The process that owns the image of one tree."""
 
-    def __init__(self, extract_dir: Path, *, stops_when_idle: bool = True) -> None:
+    def __init__(self, extract_dir: Path, *, reviewing: bool) -> None:
+        """``reviewing``: the server shows files of a finished run, ends when it is idle and adds nothing to the results."""
         package_root = os.fspath(Path(__file__).resolve().parents[2])
         self.extract_dir = extract_dir
+        self.reviewing = reviewing
         self.pipe = rf"\\.\pipe\rapidtriage-{uuid.uuid4().hex}"
         self.key = secrets.token_hex(32)
         env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, (package_root, os.environ.get("PYTHONPATH")))), _KEY_ENV: self.key}
         env.pop(on_demand_open.TREES_ENV, None)
-        command = [sys.executable, "-m", "rapidtriage.core.e01_lazy", os.path.abspath(extract_dir), self.pipe, str(int(stops_when_idle))]
+        command = [sys.executable, "-m", "rapidtriage.core.e01_lazy", os.path.abspath(extract_dir), self.pipe, str(int(reviewing))]
         with (extract_dir.parent / SERVER_LOG_NAME).open("ab") as log:
             self.process = subprocess.Popen(
                 command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, env=env, cwd=package_root,
@@ -841,10 +847,10 @@ class _Server:
         """The server's next line; ``OSError`` with its reason when it cannot go on."""
         assert self.process.stdout is not None
         line = self.process.stdout.readline().decode("utf-8", "replace").strip()
-        answer = json.loads(line) if line else {"problem": "no answer"}
+        answer = json.loads(line) if line else {"problem": "읽는 프로세스가 답하지 않음"}
         if "problem" in answer:
             self.stop()
-            raise OSError(f"on-demand tree server for {self.extract_dir} did not start: {answer['problem']}")
+            raise OSError(errno.EIO, f"원본 이미지에서 파일을 읽을 준비를 하지 못했습니다: {answer['problem']}", os.fspath(self.extract_dir))
         return answer
 
     def serve(self) -> None:
@@ -892,17 +898,20 @@ def project_catalog_tree(
     }
     planned = _lay_out(extract_dir, meta, catalog_path, catalog)
     with _SERVERS_LOCK:
-        _Server(extract_dir, stops_when_idle=False).serve()
+        _Server(extract_dir, reviewing=False).serve()
     return {"mode": "lazy", "plan": os.fspath(plan_path_for(extract_dir)), "version": PLAN_VERSION, **planned}
 
 
-def ensure_lazy_tree(extract_dir: Path) -> bool:
+def ensure_lazy_tree(extract_dir: Path, *, reviewing: bool) -> bool:
     if not plan_path_for(extract_dir).is_file():
         return False
     with _SERVERS_LOCK:
         running = _SERVERS.get(os.fspath(extract_dir))
+        if running is not None and running.reviewing and not reviewing:
+            # WHY: evidence: it ends while a long step reads other files, and does not note what the run could not read.
+            running.stop()
         if running is None or running.process.poll() is not None:
-            _Server(extract_dir).serve()
+            _Server(extract_dir, reviewing=reviewing).serve()
     return True
 
 
@@ -913,7 +922,9 @@ def serve_when_needed(extract_dir: Path) -> bool:
     with _SERVERS_LOCK:
         running = _SERVERS.get(os.fspath(extract_dir))
         if running is None or running.process.poll() is not None:
-            on_demand_open.attach_when_needed(extract_dir, lambda: ensure_lazy_tree(extract_dir))
+            on_demand_open.attach_when_needed(
+                extract_dir, lambda: ensure_lazy_tree(extract_dir, reviewing=True), cut_off=extract_dir.parent / FILLED_FILE_NAME
+            )
     return True
 
 
@@ -937,17 +948,48 @@ def on_demand_problem(path: Path) -> str:
             if _planned_entry(con, path.relative_to(tree).as_posix()) is None:
                 return ""
         missing = missing_segment(read_plan_meta(plan))
-        return _IMAGE_MOVED.format(image=missing) if missing else exc.strerror or _NO_PLACEHOLDERS
+        return _IMAGE_MOVED.format(image=missing) if missing else exc.strerror or str(exc)
+
+
+def plans_below(output_dir: Path) -> list[Path]:
+    """The plans of the on-demand trees in the results of a run."""
+    return [*output_dir.glob(PLAN_FILE_NAME), *output_dir.glob(f"*/{PLAN_FILE_NAME}")]
+
+
+def trees_unreadable(output_dir: Path) -> str:
+    """Why the files of the on-demand trees in ``output_dir`` cannot all be read here, or an empty text; they are served then."""
+    for plan in plans_below(output_dir):
+        try:
+            meta = read_plan_meta(plan)
+            if missing := missing_segment(meta):
+                return _IMAGE_MOVED.format(image=missing)
+            if not _is_the_image(segments := image_segments(meta), meta):
+                return _ANOTHER_IMAGE.format(image=segments[0])
+            serve_when_needed(_served_beside(plan))
+        except (OSError, sqlite3.Error, ValueError, KeyError) as exc:
+            return f"이미지에서 바로 읽는 파일의 목록을 읽을 수 없습니다({type(exc).__name__})"
+    return ""
 
 
 def ensure_lazy_trees_below(output_dir: Path) -> int:
     started = 0
-    for plan in (*output_dir.glob(PLAN_FILE_NAME), *output_dir.glob(f"*/{PLAN_FILE_NAME}")):
+    for plan in plans_below(output_dir):
         try:
             started += serve_when_needed(_served_beside(plan))
         except Exception as exc:
             _LOG.warning("on-demand tree for %s is not served: %s", plan.parent, exc)
     return started
+
+
+def finish_run_reading(output_dir: Path) -> None:
+    """Show the trees of a run that ended from now on with servers that leave its results alone and end when nobody looks."""
+    for plan in plans_below(output_dir):
+        try:
+            tree = _served_beside(plan)
+            stop_lazy_tree(tree)
+            serve_when_needed(tree)
+        except Exception as exc:
+            _LOG.warning("on-demand tree for %s is not served for review: %s", plan.parent, exc)
 
 
 def lazy_tree_stats(extract_dir: Path) -> dict[str, int] | None:
@@ -1034,17 +1076,17 @@ def _lay_out(extract_dir: Path, meta: Mapping[str, object], catalog_path: Path, 
     return {"entries": planned, "mft_bytes": catalog["mft_bytes"], "seconds": seconds, "report": {**report, "stats": stats}}
 
 
-def main(extract_dir: Path, pipe: str, *, stops_when_idle: bool) -> int:
+def main(extract_dir: Path, pipe: str, *, reviewing: bool) -> int:
     """Serve one planned tree until standard input closes (the parent stopped it or exited)."""
     meta = read_plan_meta(plan_path_for(extract_dir))
     image = _in_background(lambda: open_catalog_image(extract_dir, meta), "rapidtriage-lazy-tree-image")
     try:
         listener = Listener(pipe, authkey=bytes.fromhex(os.environ.pop(_KEY_ENV)))
-        tree = OnDemandTree(extract_dir, image.result)
+        tree = OnDemandTree(extract_dir, image.result, reviewing=reviewing)
     except Exception as exc:
         # WHY: the parent copies the evidence or reports the reason; a traceback in the server log alone would hide it.
         _LOG.exception("the on-demand tree is not served")
-        _say({"problem": f"{type(exc).__name__}: {exc}"})
+        _say({"problem": getattr(exc, "strerror", None) or f"{type(exc).__name__}: {exc}"})
         return 1
     threading.Thread(target=_listen, args=(listener, tree), name="rapidtriage-lazy-tree-listener", daemon=True).start()
     _say({})
@@ -1057,7 +1099,7 @@ def main(extract_dir: Path, pipe: str, *, stops_when_idle: bool) -> int:
         while not stopping.wait(_STATS_INTERVAL_SECONDS):
             _write_stats(tree, base)
             tree.give_back_idle()
-            if stops_when_idle and tree.idle_seconds > REVIEW_IDLE_SECONDS:
+            if reviewing and tree.idle_seconds > REVIEW_IDLE_SECONDS:
                 finish()
 
     finishing = threading.Lock()
@@ -1078,4 +1120,4 @@ def main(extract_dir: Path, pipe: str, *, stops_when_idle: bool) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(Path(sys.argv[1]), sys.argv[2], stops_when_idle=sys.argv[3] == "1"))
+    raise SystemExit(main(Path(sys.argv[1]), sys.argv[2], reviewing=sys.argv[3] == "1"))

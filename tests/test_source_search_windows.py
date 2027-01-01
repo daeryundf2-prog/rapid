@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 import tempfile
 import tracemalloc
+import unicodedata
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -171,6 +172,22 @@ class SourceSearchWindowTests(unittest.TestCase):
         self.assertFalse(payload["truncated"])
         self.assertEqual(payload["summary"]["file_scanned_bytes"], path.stat().st_size)
         self.assertLess(peak, 20 * 1024 * 1024)
+
+    def test_equivalent_terms_share_one_resume_position(self) -> None:
+        for codec in ("utf-8", "utf-16", "cp949"):
+            text = "결재기록 Blue 결재 BLUE " + "본문 " * 50
+            path = self.write("note.txt", text.encode(codec))
+            words = ["결재", unicodedata.normalize("NFD", "결재"), "결재기록", "Blue", "BLUE"]
+            token = None
+            hits = []
+            while True:
+                page = build_source_search(path, words, max_plain_text_bytes=60, limit=1, file_resume_token=token)
+                hits.extend((item["keyword"], item["offset"]) for item in page["matches"])
+                token = page["summary"].get("file_resume_token")
+                if not token:
+                    break
+            self.assertEqual([word for word, _ in hits], ["결재", "결재기록", "blue", "결재", "blue"])
+            self.assertEqual(len(set(hits)), 5)
 
 
 def _places(text: str, keyword: str) -> list[int]:

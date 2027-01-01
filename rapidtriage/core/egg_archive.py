@@ -60,7 +60,7 @@ MAX_HASH_MEMBERS = 200
 MAX_RATIO = 1000
 MAX_NAME_BYTES = 4096
 FILETIME_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
-PARSER_VERSION = "egg-alz-listing-v1"
+PARSER_VERSION = "egg-alz-listing-v2"
 NAME_CUT = "cut"
 
 
@@ -245,6 +245,9 @@ def list_egg(path: Path, *, extract: bool = True, check_cancel: Callable[[], Non
         except ArchiveFormatError as exc:
             status = "egg-partial"
             notes.append(f"corrupt: {exc}"[:200])
+    if uneven := [f"size-mismatch:{entry['name']}" for entry in entries if entry["extract_note"] == "size-mismatch"]:
+        notes += uneven[:5] + ([f"size-mismatch: 외 {len(uneven) - 5}개"] if len(uneven) > 5 else [])
+        status = "egg-partial"
     if cut_names:
         shown = ", ".join(map(str, cut_names[:5])) + (" 등" if len(cut_names) > 5 else "")
         notes.append(f"이름이 비었거나 잘려 읽지 못한 항목 {len(cut_names)}개(순서: {shown})")
@@ -284,6 +287,7 @@ def _egg_file(reader: _Reader, archive: dict[str, object], *, extract: bool, has
         elif signature == EGG_ENCRYPT and data:
             encryption = EGG_ENCRYPTION.get(data[0], f"unknown-{data[0]}")
     compressed = 0
+    block_bytes = 0
     crc_ok: bool | None = None
     digest = None
     methods: list[str] = []
@@ -304,6 +308,7 @@ def _egg_file(reader: _Reader, archive: dict[str, object], *, extract: bool, has
         if reader.u32() != EGG_END:
             raise ArchiveFormatError("블록 헤더 끝 표시가 없습니다")
         compressed += block_compressed
+        block_bytes += block_size
         if method not in methods:
             methods.append(method)
         if can_extract and method in ("store", "deflate", "bzip2", "lzma"):
@@ -327,12 +332,19 @@ def _egg_file(reader: _Reader, archive: dict[str, object], *, extract: bool, has
             except (ValueError, OSError, EOFError, zlib.error, lzma.LZMAError) as exc:
                 can_extract, extract_note = False, f"decompress-failed:{exc}"[:120]
                 continue
+            if len(out) != block_size:
+                can_extract, extract_note = False, "size-mismatch"
+                continue
             crc_ok = (zlib.crc32(out) & 0xFFFFFFFF) == block_crc and (crc_ok is not False)
             collected.extend(out)
         else:
             if can_extract and method not in ("store", "deflate", "bzip2", "lzma"):
                 can_extract, extract_note = False, f"list-only-method:{method}"
             reader.skip(block_compressed)
+    if block_bytes != uncompressed and not archive.get("solid") and not archive.get("split"):
+        can_extract, extract_note = False, "size-mismatch"
+    if not can_extract and crc_ok is True:
+        crc_ok = None
     if can_extract and len(collected) == uncompressed and crc_ok is not None:
         digest = hashlib.sha256(bytes(collected)).hexdigest()
         hashed += 1

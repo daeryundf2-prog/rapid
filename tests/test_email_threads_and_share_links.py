@@ -232,6 +232,77 @@ class ReviewFindingTests(unittest.TestCase):
             ["https://drive.google.com/drive/folders/%EC%9E%90%EB%A3%8C?usp=sharing"],
         )
 
+    def test_reciprocal_references_do_not_split_on_storage_order(self) -> None:
+        from rapidtriage.api.app.email.conversation import build_email_threads
+
+        rows = [
+            {"index": i, "message_id": f"<{name}@x>", "in_reply_to": f"<{parent}@x>"}
+            for i, (name, parent) in enumerate((("a", "b"), ("b", "a"), ("c", "a")), start=1)
+        ]
+        forward, = build_email_threads(rows)
+        reverse, = build_email_threads(rows[::-1])
+        self.assertEqual(forward["thread_id"], reverse["thread_id"])
+        self.assertEqual(sorted(forward["message_indices"]), [1, 2, 3])
+
+    def test_long_reply_chain_and_a_tail_before_a_cycle(self) -> None:
+        from rapidtriage.api.app.email.conversation import build_email_threads
+
+        rows = [{"index": i, "message_id": f"<{i}>", "in_reply_to": f"<{i-1}>" if i else ""}
+                for i in range(2000)]
+        for order in (rows, rows[::-1]):
+            thread, = build_email_threads(order)
+            self.assertEqual(sorted(thread["message_indices"]), list(range(2000)))
+        # WHY: An earlier ID can enter a cycle without providing evidence of its root.
+        cycle = [{"index": 1, "message_id": "b", "in_reply_to": "c"},
+                 {"index": 2, "message_id": "c", "in_reply_to": "b"}]
+        tail = {"index": 3, "message_id": "a", "in_reply_to": "b"}
+        first = {"index": 4, "message_id": "0", "in_reply_to": "a"}
+        expected, = build_email_threads(cycle)
+        thread, = build_email_threads([first, tail, *cycle])
+        self.assertEqual(thread["thread_id"], expected["thread_id"])
+        self.assertEqual(thread["message_count"], 4)
+
+    def test_blind_recipients_stay_with_the_message_that_recorded_them(self) -> None:
+        letters = [
+            message(subject="Report", sender=f"a{i}@example.test", to=f"b{i}@example.test",
+                    bcc=f"z{i}@example.test", message_id=f"<m{i}@example.test>",
+                    in_reply_to=f"<m{i-1}@example.test>" if i else "", body="Report")
+            for i in range(10)
+        ]
+        payload = self.preview_of(*letters)
+        thread, = payload["conversation_view"]["threads"]
+        self.assertEqual(set(thread["participants"]), {str(m[field]) for m in letters for field in ("From", "To", "Bcc")})
+        self.assertEqual(thread["bcc_participants"], [str(m["Bcc"]) for m in letters])
+        original = payload["email_conversation_manifest"]["messages"]
+        self.assertEqual([m["bcc"] for m in original], thread["bcc_participants"])
+        for i in (0, 1):
+            letters[i].replace_header("Bcc", f"z{1-i}@example.test")
+        changed = self.preview_of(*letters)["email_conversation_manifest"]["messages"]
+        self.assertNotEqual(original[0]["message_hash"], changed[0]["message_hash"])
+        self.assertEqual(original[2:], changed[2:])
+
+    def test_replies_follow_parents_across_more_than_one_generation(self) -> None:
+        from rapidtriage.api.app.email.conversation import build_email_threads
+
+        for count in range(1, 11):
+            with self.subTest(count=count):
+                rows = [{"index": i, "message_id": f"<m{i}@example.test>", "in_reply_to": f"<m{i-1}@example.test>" if i > 1 else ""} for i in range(1, count + 1)]
+                threads = build_email_threads(rows[::-1])
+                self.assertEqual([sorted(thread["message_indices"]) for thread in threads], [list(range(1, count + 1))])
+
+    def test_thread_includes_bcc_only_when_recorded(self) -> None:
+        from rapidtriage.api.app.email.conversation import build_email_threads
+
+        for n in range(6):
+            row = {"from": f"{n}@example.test", "to": "to@example.test", "cc": "cc@example.test"}
+            expected = set(row.values())
+            if n == 5:
+                row["bcc"] = "blind@example.test"
+                expected.add(row["bcc"])
+            thread, = build_email_threads([row])
+            self.assertEqual(set(thread["participants"]), expected)
+            self.assertEqual(thread.get("bcc_participants", []), [row["bcc"]] if n == 5 else [])
+
 
 if __name__ == "__main__":
     unittest.main()

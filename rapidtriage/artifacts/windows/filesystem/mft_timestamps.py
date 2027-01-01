@@ -10,6 +10,7 @@ from ....core.filetime import (
     parse_iso_utc,
 )
 from ....core.ntfs_set_back import JournalHistory, SetBack
+from ....core.ntfs_volume import previous_mft_sequence
 from ..._shared import mapping_field
 from .mft_attributes import MFT_TIMESTAMP_STOMPING_FIELDS
 from .values import _FILETIME_TICKS_MAX
@@ -77,7 +78,8 @@ def set_back_mft_records(
 def mft_file_key(record: Mapping[str, object]) -> tuple[int, int]:
     """Record number and sequence number of the file in ``record``."""
     # WHY: Record format: the sequence number is incremented when a record is freed, so a deleted file had the number before it.
-    return int(record.get("record_number_candidate") or 0), int(record.get("sequence_number") or 0) - (not record.get("in_use"))
+    sequence = int(record.get("sequence_number") or 0)
+    return int(record.get("record_number_candidate") or 0), sequence if record.get("in_use") else previous_mft_sequence(sequence)
 
 
 def mft_timestamp_stomping_analysis(

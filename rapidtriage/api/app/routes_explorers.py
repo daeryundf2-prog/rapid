@@ -23,6 +23,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query
 
 from ...core.jobs import RunJobStore
+from ...core.run_summary_file import path_there
 from .analyses import ANALYSIS_RUNNER, RunScope, run_scope
 from .evidence_response import EvidencePath
 from .files_ntfs import latest_parsed_ntfs_analysis
@@ -126,7 +127,7 @@ def _volume_summary(
     if scope_info is not None:
         source = scope_info.source
         if str(source.get("type") or "") not in {"", "folder", "directory"}:
-            volume["source_image"] = source.get("source_path")
+            volume["source_image"] = path_there(scope_info.summary, source.get("source_path")) or None
         if ntfs_state is not None:
             summary = ntfs_state.get("summary") if isinstance(ntfs_state.get("summary"), Mapping) else {}
             partition = summary.get("partition") if isinstance(summary.get("partition"), Mapping) else {}
@@ -276,7 +277,9 @@ def registry_key_values(
             values, value_total, reason = read_key_values(index, hive_info, node, hive_file, limit=page_limit)
         except OSError as exc:
             reason = f"하이브 파일을 읽지 못했습니다: {exc.__class__.__name__}"
-    if hive_file is None or reason is not None:
+    if reason is not None and value_total:
+        status = "partial"
+    elif hive_file is None or reason is not None:
         status = "names-only"
         names = collected_value_names(store, run_id, index, node)
         value_total = len(names)

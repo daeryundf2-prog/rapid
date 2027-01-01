@@ -3119,6 +3119,33 @@ class AnalysisApiTests(unittest.TestCase):
         self.assertFalse(unnamed["in_use"])
         self.assertEqual(analysis_kinds.analysis_row_title("ntfs-meta", {"details": unnamed}, 0), "MFT 엔트리 #70 (이름 없음) (삭제됨)")
 
+    def test_partial_volume_keeps_mft_facts_without_windows_or_users_in_the_copy(self) -> None:
+        # WHY: The run stores the resolved evidence root. macOS reaches the temporary directory through a link.
+        folder = self.base.resolve() / "partial"
+        folder.mkdir()
+        paths = [folder / name for name in ("$MFT", "ProgramData/x.txt", "inetpub/y.log")]
+        for path in paths:
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(b"sample")
+
+        def record(name, parent, directory=False, in_use=True):
+            return mft_record(name=name, parent=parent, in_use=in_use, directory=directory, created="2024-01-01T00:00:00Z")
+
+        paths[0].write_bytes(synthetic_mft({
+            0: record("$MFT", 5), 67: record("ProgramData", 5, True), 68: record("x.txt", 67),
+            69: record("inetpub", 5, True), 70: record("y.log", 69, in_use=False),
+        }))
+        files = {"candidates": [{"path": str(path), "name": path.name} for path in paths]}
+        run = write_run(self.base, "partial-run", folder, extra_outputs={"files": files})
+        self.run_id = self.store.import_completed_run(run).run_id
+        state = self.wait(self.submit("ntfs-meta", {"image_path": str(paths[0])})["analysis_id"])
+        self.assertEqual(state["status"], "completed", state)
+        page = self.client.get(f"/api/runs/{self.run_id}/files").json()
+        self.assertEqual(page["ntfs_join"]["status"], "joined", page["ntfs_join"])
+        self.assertEqual(page["ntfs_join"]["prefix_method"], "source-mft")
+        self.assertEqual([(r["ntfs"]["entry_number"], r["is_deleted"]) for r in page["candidates"]],
+                         [(0, False), (68, False), (70, True)])
+
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for analysis API tests")
 class StateReadRetryTests(unittest.TestCase):

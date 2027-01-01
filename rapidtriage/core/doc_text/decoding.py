@@ -129,6 +129,12 @@ def detect_and_decode_text(data: bytes, *, final: bool = True) -> tuple[str, str
         if data.startswith(bom):
             return decode_text_with(data, codec, final=final), codec
     sample = data[:8192]
+    if 4 <= len(sample) < 16 and len(sample) % 2 == 0:
+        for lane, codec in ((1, "utf-16-le"), (0, "utf-16-be")):
+            if sample[lane::2].count(0) >= max(2, len(sample) // 4) and 0 not in sample[1-lane::2]:
+                text = decode_text_with(data, codec, final=final)
+                if "\ufffd" not in text and printable_ratio(text) == 1:
+                    return text, codec
     if len(sample) >= 16:
         even_nul = sample[0::2].count(0) / max(1, len(sample[0::2]))
         odd_nul = sample[1::2].count(0) / max(1, len(sample[1::2]))

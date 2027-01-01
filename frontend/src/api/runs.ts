@@ -59,6 +59,7 @@ export interface RunListItem {
   updated_at?: string;
   request?: RunRequest;
   origin?: string;
+  received_sha256?: string;
   transition_log_profile?: { head_hash?: string };
   /** The run this one retries (이어서 실행 / 처음부터 다시), when it is a retry. */
   retry_of_run_id?: string | null;
@@ -404,7 +405,7 @@ export interface RunCreateBody {
   keywords?: string[];
   skip_tasks?: string[];
   memory_residue?: boolean;
-  copy_image_files?: boolean;
+  read_image_on_demand?: boolean;
   media_hash_profile?: "evidence" | "full";
 }
 
@@ -427,7 +428,7 @@ export interface RunOutputCheckBody {
   mode: string;
   read_only: boolean;
   overwrite: boolean;
-  copy_image_files: boolean;
+  read_image_on_demand: boolean;
 }
 
 export function checkRunOutput(body: RunOutputCheckBody): Promise<RunOutputCheck> {

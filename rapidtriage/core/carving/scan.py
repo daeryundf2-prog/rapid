@@ -151,8 +151,10 @@ def _scan_source(
                     )
                 finally:
                     handle.seek(position)
-                if entry is None:
-                    continue  # silently not this format
+                if entry is None:  # silently not this format
+                    if signature.rejected_span is not None:
+                        claims.add(signature.group, offset, offset + signature.rejected_span(probe))
+                    continue
                 claims.claim(signature, entry)
                 if signature.group == "zip" and entry.get("status") != STATUS_REJECTED:
                     zip_members.cover(int(entry["end_offset"]))  # type: ignore[call-overload]

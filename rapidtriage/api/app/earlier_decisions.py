@@ -34,7 +34,6 @@ from ...core.case_db.earlier_decisions import (
 from ...core.case_db.review import load_review_target_match
 from ...core.case_db.run_locator import RunLocatorIndex, canonical_run_case
 from ...core.jobs import RunJob, RunJobStore
-from ...core.moved_run import evidence_locator
 from ...core.review_carryover import not_carried_by_replay
 from ...core.review_carryover.resume_bookmarks import (
     confirm_bookmark,
@@ -177,7 +176,7 @@ def _database_entries(connection: sqlite3.Connection, run: _Run) -> list[dict[st
 
 def _waiting_bookmarks(payload: Mapping[str, Any], run: _Run) -> list[dict[str, Any]]:
     """The bookmarks of the case JSON that wait, each with its files where they are now."""
-    here = bookmarks_here(payload, evidence_locator(run.job.summary))
+    here = bookmarks_here(payload, run.job.summary or {})
     return [item for item in here.get("bookmarks") or [] if isinstance(item, dict) and bookmark_waits(item) and not set_aside(item)]  # type: ignore[union-attr]
 
 

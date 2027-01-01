@@ -138,6 +138,10 @@ rule_set?: {
 path: string
 format: string
 rule_count: number
+date_undecided?: {
+rule: string
+count: number
+}[]
 skipped_rules?: {
 rule: string
 reason: string

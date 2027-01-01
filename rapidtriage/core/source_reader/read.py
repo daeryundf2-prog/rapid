@@ -53,7 +53,7 @@ def run_source_read(
 ) -> dict[str, object]:
     summary = load_summary_or_raise(run_summary)
     source = summary_source(summary)
-    analysis_root = source_analysis_root(source)
+    analysis_root = source_analysis_root(summary)
     item = split_item_path(raw_path)
     mailbox_path, mailbox_member = split_mailbox_path(item[0]) if item else ("", "")
     mailbox_item = raw_path[len(str(item[0])) + len(ARCHIVED_SOURCE_SEPARATOR) :] if item else ""
@@ -83,6 +83,7 @@ def run_source_read(
             entry_name=str(archive_request["entry_name"]),
             max_chars=max_chars,
             hex_bytes=hex_bytes,
+            masked=True,
         )
     elif sqlite_table:
         if bool(sqlite_where_column) != bool(sqlite_where_contains):
@@ -166,6 +167,8 @@ def render_source_read_text(payload: Mapping[str, object]) -> str:
         f"Source: {payload.get('relative_path') or payload.get('path')}",
         f"Type: {preview.get('preview_type')}  Size: {payload.get('size')} bytes",
     ]
+    if preview.get("redacted"):
+        lines.append("비밀 값을 가렸습니다. 가린 내용은 원본 파일에서 확인하세요.")
     hashes = payload.get("hashes") if isinstance(payload.get("hashes"), Mapping) else {}
     if hashes:
         lines.extend(f"{name.upper()}: {value}" for name, value in sorted(hashes.items()))

@@ -250,26 +250,24 @@ class ImagePlaceTests(unittest.TestCase):
 
 
 class LazyChoiceTests(unittest.TestCase):
-    def test_every_file_is_copied_on_request(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {E01_MATERIALIZE_ENV: "full"}):
-            self.assertEqual(lazy_materialization_choice(Path(tmp) / "fs"), (False, f"{e01_lazy.COPY_REQUESTED} ({E01_MATERIALIZE_ENV}=full)"))
-
-    def test_every_file_is_copied_when_the_examiner_asks_for_it(self) -> None:
+    def test_every_file_is_copied_unless_the_examiner_asks_for_the_other_way(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {E01_MATERIALIZE_ENV: ""}), mock.patch.object(
             e01_lazy, "load_extract_extension", return_value=(mock.Mock(CatalogImage=object), "")
         ), mock.patch.object(placeholder_files, "unsupported_reason", return_value=""):
-            with e01_lazy.copying_image_files(True):
-                self.assertEqual(lazy_materialization_choice(Path(tmp) / "fs"), (False, e01_lazy.COPY_REQUESTED))
-            self.assertTrue(lazy_materialization_choice(Path(tmp) / "fs")[0])
+            self.assertEqual(lazy_materialization_choice(Path(tmp) / "fs"), (False, "이미지에서 바로 읽기를 고르지 않음"))
+            with e01_lazy.reading_images_on_demand(True):
+                self.assertTrue(lazy_materialization_choice(Path(tmp) / "fs")[0])
+                with mock.patch.dict(os.environ, {E01_MATERIALIZE_ENV: "full"}):
+                    self.assertFalse(lazy_materialization_choice(Path(tmp) / "fs")[0])
 
     def test_full_when_the_output_drive_keeps_no_placeholders(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {E01_MATERIALIZE_ENV: ""}), mock.patch.object(
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {E01_MATERIALIZE_ENV: "lazy"}), mock.patch.object(
             e01_lazy, "load_extract_extension", return_value=(mock.Mock(CatalogImage=object), "")
         ), mock.patch.object(placeholder_files, "unsupported_reason", return_value="FAT32"):
             self.assertEqual(lazy_materialization_choice(Path(tmp) / "fs"), (False, "FAT32"))
 
     def test_full_when_the_extension_cannot_serve_a_tree(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {E01_MATERIALIZE_ENV: ""}), mock.patch.object(
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {E01_MATERIALIZE_ENV: "lazy"}), mock.patch.object(
             e01_lazy, "load_extract_extension", return_value=(None, "missing")
         ):
             lazy, reason = lazy_materialization_choice(Path(tmp) / "fs")
@@ -277,7 +275,7 @@ class LazyChoiceTests(unittest.TestCase):
         self.assertIn("missing", reason)
 
     def test_full_when_the_output_folder_already_holds_files(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {E01_MATERIALIZE_ENV: ""}), mock.patch.object(
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {E01_MATERIALIZE_ENV: "lazy"}), mock.patch.object(
             e01_lazy, "load_extract_extension", return_value=(mock.Mock(CatalogImage=object), "")
         ):
             out = Path(tmp) / "fs"
@@ -549,7 +547,7 @@ class OnDemandExtractionTests(unittest.TestCase):
         with mock.patch.object(e01_native.extraction, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])):
             with mock.patch.dict(os.environ, {**rust, E01_MATERIALIZE_ENV: "full"}):
                 cls.full = e01_native.extract_e01_native(image, [image], cls.full_root, include_deleted=True)
-            with mock.patch.dict(os.environ, {**rust, E01_MATERIALIZE_ENV: ""}):
+            with mock.patch.dict(os.environ, {**rust, E01_MATERIALIZE_ENV: "lazy"}):
                 cls.lazy = e01_native.extract_e01_native(image, [image], cls.lazy_root, include_deleted=True)
         # WHY: provenance: copied while nothing else has had the evidence file filled.
         cls.copied = base / "copied"
@@ -729,6 +727,7 @@ class SameRecordTests(unittest.TestCase):
             for attributes, on_demand, expected in (
                 (archive | sparse | marked, True, ["archive"]),
                 (archive | sparse, True, ["archive"]),
+                (archive | marked, True, ["archive"]),
                 (archive | sparse, False, ["archive", "sparse"]),
             ):
                 info = SimpleNamespace(st_size=1, st_mtime=0.0, st_atime=0.0, st_ctime=0.0, st_dev=0, st_file_attributes=attributes)
@@ -748,7 +747,7 @@ class SameRecordTests(unittest.TestCase):
 
 @WINDOWS
 class ExaminerChoiceTests(unittest.TestCase):
-    def test_a_run_copies_the_files_out_only_when_the_examiner_asked(self) -> None:
+    def test_a_run_leaves_the_files_in_the_image_only_when_the_examiner_asked(self) -> None:
         missing = _serving_missing()
         if missing:
             self.skipTest(missing)
@@ -760,13 +759,13 @@ class ExaminerChoiceTests(unittest.TestCase):
             build_disk_image(raw, bulk_files=3, bulk_dirs=1, seed=4)
             image = base / "disk.E01"
             write_e01(image, raw.read_bytes())
-            for asked, mode in ((True, "full"), (False, "lazy")):
+            for asked, mode in ((False, "full"), (True, "lazy")):
                 output = base / mode
-                saved = RunRequest(root=str(image), mode="fraud", output_dir=str(output), case_db=False, copy_image_files=asked).to_dict()
+                saved = RunRequest(root=str(image), mode="fraud", output_dir=str(output), case_db=False, read_image_on_demand=asked).to_dict()
                 try:
                     summary = execute_run_request(RunRequest.from_dict(saved))
                     self.assertEqual(summary["source"]["recovered_root_manifest"]["e01_materialization"]["mode"], mode)
-                    self.assertIs(summary["safety"]["copy_image_files"], asked)
+                    self.assertIs(summary["safety"]["read_image_on_demand"], asked)
                 finally:
                     stop_lazy_tree(output / "_e01" / "fs")
 
@@ -829,14 +828,16 @@ class ResumedRunTests(unittest.TestCase):
         cls.image = cls.base / "disk.E01"
         write_e01(cls.image, raw.read_bytes())
         cls.images = {"_e01": cls.image, "_disk_image": raw}
-        cls.env = {E01_MATERIALIZE_ENV: "", e01_extract_engine.E01_EXTRACT_ENGINE_ENV: "rust"}
+        cls.env = {E01_MATERIALIZE_ENV: "lazy", e01_extract_engine.E01_EXTRACT_ENGINE_ENV: "rust"}
 
     @classmethod
     def tearDownClass(cls) -> None:
         cls.temp.cleanup()
 
     def _run(self, output: Path, **options: object) -> dict:
-        with mock.patch.dict(os.environ, self.env):
+        # WHY: provenance: a resumed run goes on the way its evidence was prepared, whether it is asked for that again or not.
+        way = {E01_MATERIALIZE_ENV: ""} if options.get("resume") and self.env[E01_MATERIALIZE_ENV] == "lazy" else {}
+        with mock.patch.dict(os.environ, {**self.env, **way}):
             try:
                 return execute_run_request(RunRequest(root=str(self.image), mode="fraud", output_dir=str(output), case_db=False, **options))
             finally:

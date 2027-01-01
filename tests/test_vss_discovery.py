@@ -217,6 +217,18 @@ class CatalogParsingTests(unittest.TestCase):
 
 
 class StoreInformationTests(unittest.TestCase):
+    def test_store_names_cannot_extend_past_information_size(self):
+        block = bytearray(fx.store_file(copy_identifier=fx.STORE_A, copy_set_identifier=fx.STORE_B))
+        for length in (64, 72, 999999):
+            block[48:56] = fx.u64(length)
+            fields = parse_vss_store_information(bytes(block))
+            self.assertEqual(fields["store_information_status"], "truncated-store-information")
+            if length <= 72:
+                self.assertFalse(fields["operating_machine"] or fields["service_machine"])
+        block[48:56] = fx.u64(0)
+        fields = parse_vss_store_information(bytes(block))
+        self.assertEqual((fields["store_information_status"], fields["operating_machine"]), ("parsed", "DESKTOP-증거"))
+
     def test_machine_names_and_flags_of_a_store_header(self) -> None:
         block = fx.store_file(
             copy_identifier=fx.STORE_A,
@@ -448,6 +460,15 @@ class BootOnlyVolumeTests(unittest.TestCase):
         details = by_type(rows, CATALOG_TYPE)[0].details
         self.assertEqual(details["catalog_parse_status"], "vss-enabled-no-catalog")
         self.assertNotIn("vss-catalog-not-collected", details["risk_flags"])
+
+    def test_same_volume_with_different_catalog_locations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for folder, offset in (("A", 0), ("B", 65536)):
+                root = Path(tmp) / folder
+                root.mkdir()
+                (root / "$Boot").write_bytes(fx.boot_file_with_vss_header(catalog_offset=offset))
+            rows = by_type(rows_of(Path(tmp)), CATALOG_TYPE)
+            self.assertEqual([row.details["vss_catalog_offset"] for row in rows], [0, 65536])
 
     def test_boot_without_a_vss_volume_header_writes_no_row(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

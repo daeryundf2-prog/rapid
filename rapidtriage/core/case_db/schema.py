@@ -488,7 +488,19 @@ def get_schema_version(connection: sqlite3.Connection) -> int:
     if row is None:
         return 0
     version = connection.execute("SELECT value FROM schema_info WHERE key = 'schema_version'").fetchone()
-    return int(version[0]) if version is not None else 0
+    if version is None:
+        return 0
+    value = version[0]
+    # WHY: int() also takes " 2", "+2" or "٢"; a stored schema version Rapid never writes is refused, not read as another number.
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.isascii() and value.isdigit():
+        return int(value)
+    raise CaseDatabaseError(f"unsupported case DB schema version: {value!r}")
+
+
+def has_table(connection: sqlite3.Connection, name: str) -> bool:
+    return connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone() is not None
 
 
 def list_tables(connection: sqlite3.Connection) -> list[str]:

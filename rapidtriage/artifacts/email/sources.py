@@ -23,7 +23,7 @@ from .._coverage import (
     failed_source_record,
     truncated_source_record,
 )
-from .._mbox import MESSAGE_PARSE_ERRORS, MboxReader
+from .._mbox import MESSAGE_PARSE_ERRORS, MboxReader, enclosed_mail_fields
 from .._shared import (
     SNAPSHOT_MEMORY_LIMIT,
     hashed_source_or_refusal,
@@ -225,7 +225,7 @@ def mbox_rows(
             message.raw,
             source_format="mbox",
             raw_offset=message.offset,
-            extra_details={**extra_details, **cut},
+            extra_details={**extra_details, **cut, **enclosed_mail_fields(message.enclosed)},
         ):
             last = None if message.truncated else record
             whole_headers = headers_end(message.raw)

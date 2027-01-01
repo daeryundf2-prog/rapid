@@ -234,13 +234,13 @@ class LevelTests(OutputCheckCase):
         image = self.source / "disk.dd"
         image.touch()
         output = self.base / "결과"
-        for on_demand, reason, wanted, told in (
-            (True, "", 58.4, False), (False, "NTFS가 아님", 116.0, True), (False, output_check.COPY_REQUESTED, 116.0, False),
+        for asked, on_demand, reason, wanted, told in (
+            (True, True, "", 58.4, False), (True, False, "NTFS가 아님", 116.0, True), (False, False, "고르지 않음", 116.0, False),
         ):
             with self.subTest(reason=reason), self.disk(500 * GIB), mock.patch.object(
                 output_check, "evidence_size_bytes", return_value=64 * GIB
             ), mock.patch.object(output_check, "lazy_materialization_choice", return_value=(on_demand, reason)):
-                check = check_run_output(image, output)
+                check = check_run_output(image, output, read_image_on_demand=asked)
                 self.assertEqual((check.level, "모두 결과 폴더로 꺼내" in check.message), ("warn" if told else "ok", told))
                 self.assertIn(f"권장 {wanted} GB 이상", check.message)
 

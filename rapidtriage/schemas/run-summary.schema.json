@@ -164,6 +164,8 @@
         "search_coverage": {"type": "string", "enum": ["complete", "partial"]},
         "partly_searched": {"type": "array", "items": {"type": "object", "additionalProperties": true}},
         "skipped_links": {"type": "array", "items": {"type": "string"}},
+        "restarted": {"type": "object", "additionalProperties": true},
+        "read_again": {"type": "object", "additionalProperties": true},
         "summary": {"type": "object", "additionalProperties": true},
         "limitation": {"type": "string"}
       }
@@ -285,7 +287,7 @@
           "description": "Run-plan groups skipped before the run started (r4 run plan).",
           "items": {"type": "string"}
         },
-        "copy_image_files": {
+        "read_image_on_demand": {
           "type": "boolean"
         },
         "memory_residue": {

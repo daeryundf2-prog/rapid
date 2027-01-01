@@ -88,10 +88,10 @@ def register_run_command(sub: argparse._SubParsersAction) -> None:
     run.add_argument("--memory-cap-bytes", type=int, default=0, help="Stop the run at safe stage boundaries if RSS exceeds this value (0 also honors RAPIDTRIAGE_MEMORY_CAP_BYTES when set)")
     run.add_argument("--e01-partition-start-sector", type=int, help="Use this mmls partition start sector for direct E01/Ex01 or raw/split recovery instead of the automatic recommendation")
     run.add_argument(
-        "--copy-image-files",
+        "--read-image-on-demand",
         action="store_true",
-        help="Copy every file out of an E01 or raw image into the output folder instead of reading the image on demand; "
-        "takes more time and space, and the files stay readable without the image",
+        help="On Windows, leave the files of an E01 or raw image with an NTFS volume in the image and read them when they are needed. Takes less space "
+        "and somewhat more time; the content of a file can be seen later only while the image is there (default: copy every file out)",
     )
     run.add_argument("--overwrite", action="store_true", help="Process into a folder that holds the results of an earlier run, and replace them. Without this or --resume such a folder is refused")
     run.add_argument(

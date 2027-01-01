@@ -13,6 +13,7 @@ from typing import NamedTuple
 
 from ...artifacts import all_providers, clear_collect_cache
 from ..carving import CarvingError, run_bounded_carving
+from ..case_db.row_templates import keep_templates_before_resume
 from ..connected_volume import fat_clock_shift
 from ..derived.stage import run_derived_stage
 from ..docs import (
@@ -125,6 +126,7 @@ def _run_triage_stages(
     # same output-affecting options (e.g. --max-file-count).
     bindings = _stage_bindings(input_root, options, proof)
 
+    keep_templates_before_resume(paths.case_db, paths.artifacts_dir)
     artifacts = _run_artifacts_stage(input_root, options, state, proof, bindings)
     _require_evidence(input_root)
     # Stage outputs (manifest .. indicators) are reused only after a run whose
