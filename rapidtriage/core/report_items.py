@@ -29,6 +29,7 @@ from .report_text import (
     label,
 )
 from .report_times import instant, time_cell, time_lines
+from .source_file_info import zeroed_files
 from .submission import (
     UNHASHED_LOCKED,
     UNHASHED_NOT_RECOVERED,
@@ -36,7 +37,7 @@ from .submission import (
     cited_row,
 )
 from .timeline.time_kinds import time_kind_label
-from .triage_rules.catalog import load_catalog
+from .triage_rules.catalog import Catalog, load_catalog
 from .zip_members import ARCHIVED_SOURCE_SEPARATOR
 
 EXCERPT_LIMIT = 400
@@ -205,13 +206,6 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
     return item
 
 
-def zeroed_files(run_summary: Mapping[str, object]) -> frozenset[str]:
-    """The files of the evidence that hold zeros where the image is damaged or was never read."""
-    manifest = mapping(mapping(run_summary.get("source")).get("recovered_root_manifest"))
-    streams = rows(mapping(manifest.get("container_damage")).get("affected_streams"))
-    return frozenset(str(row.get("path") or "").strip("/").casefold() for row in streams if row.get("stream") == "$DATA")
-
-
 def _hash_limits(
     item: ReportItem, evidence: Mapping[str, object], row: Mapping[str, object], located: EvidencePath | None, cache: Mapping[str, object]
 ) -> Iterator[str]:
@@ -366,13 +360,15 @@ def _fill_indicator(item: ReportItem, row: Mapping[str, object], entry: Mapping[
     item.title = str(row.get("value") or event_text(entry.get("summary")))
 
 
-def record_item(row: Mapping[str, object], step: str, command: str = "", *, recorded_times: bool = False) -> ReportItem:
-    """A row outside a report with the title, the kind and the time the report would give it."""
+def record_item(
+    row: Mapping[str, object], step: str, command: str = "", *, recorded_times: bool = False, catalog: Catalog | None = None
+) -> ReportItem:
+    """A row outside a report with the title, the kind and the time the report would give it. ``catalog``: read once for many rows."""
     item = ReportItem(citation="", title="", place="", step=step)
     if command == "indicators":
         _fill_indicator(item, row, {})
     else:
-        _fill_record(item, row, command, EvidenceDisplay("", ()), "", recorded_times=recorded_times)
+        _fill_record(item, row, command, EvidenceDisplay("", ()), "", recorded_times=recorded_times, catalog=catalog)
     return item
 
 
@@ -383,10 +379,13 @@ def record_heading(row: Mapping[str, object], kind: str) -> tuple[str, str]:
     return item.title, str(item.time) if own_time else ""
 
 
-def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, display: EvidenceDisplay, subject: str, *, recorded_times: bool = False) -> None:
+def _fill_record(
+    item: ReportItem, row: Mapping[str, object], command: str, display: EvidenceDisplay, subject: str,
+    *, recorded_times: bool = False, catalog: Catalog | None = None,
+) -> None:
     """``recorded_times``: a file time in the row is the one the evidence records, unless the row says that it is the copy's."""
     fields = {**{key: value for key, value in row.items() if key not in ("details", "artifact_record")}, **mapping(row.get("details"))}
-    catalog = load_catalog()
+    catalog = catalog or load_catalog()
     family_id = catalog.family_for(str(fields.get("artifact_type") or ""), item.step.removeprefix("artifacts-"))
     family = next((entry for entry in catalog.families if entry["id"] == family_id), None)
     item.kind = markdown_text(family["label"]) if family else ("타임라인 사건" if command == "timeline" else "수집한 기록")

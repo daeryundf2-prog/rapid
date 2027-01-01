@@ -90,7 +90,7 @@ class Run:
         ]
         hive, folder_path = str(self.root / "folder" / "NTUSER.DAT"), str(self.root / "folder")
         self.records = [
-            {"artifact_type": "windows-registry-value", "path": hive, "details": {"value_name": FORMULA, "flag": True, "wide": 2**60, "body_truncated": True, "body": "앞"}},
+            {"artifact_type": "windows-registry-value", "path": hive, "details": {"value_name": FORMULA, "flag": True, "ratio": 1.0, "wide": 2**60, "validation_matrix": ["x"], "body_truncated": True, "body": "앞"}},
             {"artifact_type": "x", "path": str(self.outside), "details": {"name": "밖"}},
             {"artifact_type": "x", "path": folder_path, "details": {"name": "폴더"}},
             {"artifact_type": "x", "details": {"name": "경로 없음"}},
@@ -183,6 +183,7 @@ def test_the_four_formats_give_the_same_values(run: Run) -> None:
     tables = {name: run.table(rows, name, include_files=True) for name in FORMATS}
     guarded = [{key: value.removeprefix("'") for key, value in row.items()} for row in tables["csv"]]
     assert len(tables["json"]) == len(rows)
+    assert not [header for row in guarded for header in row if "validation" in header]
     assert guarded == tables["json"] == tables["xlsx"] == tables["html"]
 
 
