@@ -27,6 +27,7 @@ from openpyxl import load_workbook
 
 from rapidtriage.api.app import create_app
 from rapidtriage.api.app.analyses import runner
+from rapidtriage.api.app.runops import selection_export
 from rapidtriage.core import artifact_export
 from rapidtriage.core.files.candidates import (
     MFT_DELETED_SOURCE_ID,
@@ -276,8 +277,6 @@ def test_not_recorded_not_applicable_and_unreadable_are_told_apart(run: Run) -> 
 
 def test_a_row_about_a_file_outside_the_run_is_listed_but_the_file_is_not_read(run: Run) -> None:
     opened: list[Path] = []
-    from rapidtriage.api.app.runops import selection_export
-
     read = selection_export.read_original
 
     def noted(source: Path, *rest: object) -> object:
@@ -332,7 +331,8 @@ def test_a_changed_list_is_not_handed_out(run: Run) -> None:
 
 
 def test_a_place_that_is_no_result_row_is_refused(run: Run) -> None:
-    for row in ({"collection": "files", "locator": "/../x"}, {"collection": "outputs", "locator": "/files/0"}, {"collection": "artifacts", "locator": "/artifacts/0"}):
+    for row in ({"collection": "files", "locator": "/../x"}, {"collection": "outputs", "locator": "/files/0"}, {"collection": "artifacts", "locator": "/artifacts/0"},
+                {"collection": "analysis", "kind": "a/b", "locator": "/rows/0"}, {"collection": "analysis", "kind": "..", "locator": "/rows/0"}):
         assert run.client.post(run.url, json={"rows": [row]}).status_code == 422, row
     assert run.client.post(run.url, json={"rows": []}).status_code == 422
     assert run.client.get(f"{run.url}/20261231T000000-00000000").status_code == 404
@@ -349,6 +349,85 @@ def test_a_copy_name_is_one_windows_can_write() -> None:
     assert copy_name(3, "a:b?.txt. ") == "00003_a_b_.txt"
     long = copy_name(1, "가" * 300 + ".docx")
     assert long.endswith(".docx") and len(long) < 110
+    for name in ("가" * 300 + ".docx", "가" * 90, "\U0001f4c4" * 99 + ".pdf", "a" * 98 + ". .b"):
+        made = copy_name(50_000, name)
+        # WHY: format: ext4 and most Linux file systems refuse a name of more than 255 bytes.
+        assert len(made.encode("utf-8")) <= 255 and not made.endswith((".", " ")), name
+
+
+def add_files(run: Run, contents: Mapping[str, bytes], records: list[dict[str, object]]) -> None:
+    """Put more files and records into the results, and the files into the evidence."""
+    for name, data in contents.items():
+        (run.root / name).write_bytes(data)
+        run.files.append({**run.file(name), "size": len(data), "sha256": sha256(data)})
+    run.records.extend(records)
+    for name, member, rows in (("files", "candidates", run.files), ("artifacts-registry", "artifacts", run.records)):
+        path = run.output / f"rapidtriage-{name}.json"
+        path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), member: rows}), encoding="utf-8")
+
+
+def test_an_original_with_a_very_long_korean_name_is_copied(run: Run) -> None:
+    name = "가" * 83 + ".txt"
+    try:
+        add_files(run, {name: b"long"}, [])
+    except OSError:
+        pytest.skip("this file system has no room for the name")
+    assert run.export([run.file_row(name)], include_files=True)["file_count"] == 1
+
+
+def test_two_files_that_differ_only_in_case_keep_their_own_size_and_hash(run: Run) -> None:
+    paths = [str(run.root / name) for name in ("Twin.txt", "twin.txt")]
+    other = str(run.root / "TWIN.txt")
+    add_files(run, {"Twin.txt": b"one", "twin.txt": b"second"}, [{"artifact_type": "x", "path": path, "details": {"name": "n"}} for path in (*paths, other)])
+    upper, lower, unknown = run.table([record(len(run.records) - 3 + index) for index in range(3)])
+    assert (upper["원본 크기(byte)"], lower["원본 크기(byte)"]) == ("3", "6")
+    assert (upper["처리할 때 기록한 SHA-256"], lower["처리할 때 기록한 SHA-256"]) == (sha256(b"one"), sha256(b"second"))
+    assert unknown["원본 크기(byte)"] == NOT_RECORDED
+    if (run.root / "Twin.txt").read_bytes() != b"one":
+        return  # this file system keeps one file under both names
+    rows = run.table([run.file_row("Twin.txt"), run.file_row("twin.txt")], include_files=True)
+    assert [row["두 해시 비교"] for row in rows] == ["같음", "같음"]
+    assert [row["ZIP에 넣은 원본 파일"] for row in rows] == ["원본 파일/00001_Twin.txt", "원본 파일/00002_twin.txt"]
+
+
+def test_a_path_written_in_another_case_still_finds_the_only_file_of_that_name(run: Run) -> None:
+    add_files(run, {}, [{"artifact_type": "x", "path": str(run.root / "CHANGED.TXT"), "details": {"name": "n"}}])
+    (row,) = run.table([record(len(run.records) - 1)])
+    assert row["처리할 때 기록한 SHA-256"] == sha256(b"before")
+
+
+def test_json_stays_valid_with_a_number_that_json_does_not_have(run: Run) -> None:
+    add_files(run, {}, [{"artifact_type": "x", "details": {"name": "n", "ratio": float("nan"), "list": [float("inf")]}}])
+
+    def refuse(name: str) -> None:
+        raise AssertionError(name)
+
+    rows = [record(len(run.records) - 1)]
+    json.loads(run.client.get(str(run.export(rows)["download_url"])).content, parse_constant=refuse)
+    assert "nan" in run.table(rows)[0].values()
+
+
+def test_every_verdict_is_read_however_many_there_are(run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    # WHY: a verdict past a limit was written as "기록 없음", as if nobody had looked at the row.
+    monkeypatch.setattr(selection_export, "MARKS_READ", 1, raising=False)
+    case = run.client.post(f"/api/runs/{run.run_id}/case-db/ensure", json={}).json()
+    rows = [run.file_row("계약서.txt"), run.file_row("changed.txt")]
+    for number, row in enumerate(rows):
+        mark = {"database": case["database"], "case_id": case["case_id"], "run_id": run.run_id, "status": "relevant", "note": f"메모 {number}", "targets": [row]}
+        answer = run.client.post("/api/case-db/review-batch", json=mark)
+        assert answer.status_code == 200, answer.text
+    assert [row["메모"] for row in run.table(rows)] == ["메모 0", "메모 1"]
+
+
+def test_an_export_too_large_to_download_says_so_at_once(run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(selection_export, "EXTRACT_ZIP_MAX_BYTES", 100)
+    ended = threading.Event()
+    with patch.object(runner, "TERMINAL_HOOKS", [lambda _context: ended.set()]):
+        answer = run.client.post(run.url, json={"rows": [record(0)], "format": "csv"})
+        assert ended.wait(30)
+    state = run.client.get(f"{run.url}/{answer.json()['export_id']}").json()
+    assert state["status"] == "failed" and "나누어" in state["error"]
+    assert not list((run.output / "extract").glob("selection-*"))
 
 
 @pytest.mark.parametrize("read_only", [False, True])
