@@ -106,7 +106,8 @@ def attach_inherited() -> None:
 def _before_open(event: str, arguments: tuple[Any, ...]) -> None:
     if not _trees:
         return
-    if event == "open":
+    # WHY: provenance: shutil.copy2 has Windows copy the file, which opens it without Python.
+    if event in ("open", "_winapi.CopyFile2"):
         _hold_named(arguments[0])
     elif event == "sqlite3.connect":
         database = _database_path(arguments[0])

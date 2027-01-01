@@ -104,6 +104,21 @@ def rich():
     def make(root): documents(root); system_files(root)
     image=windows_volume("rich",1500,make); ways(image,"documents and system files")
     ways(image,"documents and system files, hacking mode, memory files and copies of the hits",mode="hacking",args=("--memory-residue","--extract"))
+def extract():
+    def make(root): documents(root); system_files(root)
+    ways(windows_volume("rich",1500,make),"hacking mode, memory files and copies of the hits",mode="hacking",args=("--memory-residue","--extract"))
+def posters():
+    import cv2, numpy
+    def make(root):
+        root=Path(root); w=cv2.VideoWriter(str(root/"clip.avi"),cv2.VideoWriter_fourcc(*"MJPG"),5,(160,120))
+        for n in range(20): w.write(numpy.full((120,160,3),n*10,numpy.uint8))
+        w.release()
+    image=windows_volume("posters",60,make); out=WORK/"run"; c.rmtree(out); c.run(HERE,image,out)
+    from rapidtriage.core.e01_lazy import ensure_lazy_trees_below
+    from rapidtriage.api.app.thumbnail import render_video_poster_jpeg
+    print("SERVED",ensure_lazy_trees_below(out)); clip=next(out.rglob("clip.avi")); time.sleep(3)
+    print("POSTER passed",len(render_video_poster_jpeg(clip,100)))
+    import shutil as s; s.copy2(clip,WORK/"copy.avi"); print("COPY passed",(WORK/"copy.avi").stat().st_size)
 def others():
     import volumes as v
     if os.name=="nt":
@@ -220,5 +235,5 @@ def both():
 
 def intact():
     print(subprocess.run([sys.executable,str(Path(__file__).parent/'intact.py'),str(Path(sys.argv[1]).resolve()),str(WORK)],cwd=HERE).returncode)
-for body in map(globals().__getitem__,sys.argv[3].split(",")): part(body)
+for body in map(globals().__getitem__,sys.argv[3].removeprefix("quick-").split(",")): part(body)
 print("DISK LEFT GB",shutil.disk_usage(WORK).free>>30)

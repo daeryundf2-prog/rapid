@@ -43,6 +43,9 @@ jobs:
           python -m pip install -q -U pip
           python -m pip install -q -e "./new[web,test,native-e01,native-e01-reference]"
           python -m pip install -q numpy pillow opencv-python-headless py-spy psutil
+      - if: startsWith(matrix.part, 'quick-')
+        shell: bash
+        run: sed -i 's/^IDLE_SECONDS = 60/IDLE_SECONDS = 0/; s/^_STATS_INTERVAL_SECONDS = .*/_STATS_INTERVAL_SECONDS = 0.05/' new/rapidtriage/core/e01_lazy.py && grep -n "IDLE_SECONDS = \|INTERVAL_SECONDS = " new/rapidtriage/core/e01_lazy.py
       - run: python scripts/build-native-accel.py --json
         working-directory: new
       - run: python scripts/build-native-accel.py --json

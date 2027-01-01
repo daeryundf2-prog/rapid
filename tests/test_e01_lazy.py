@@ -9,6 +9,7 @@ import io
 import json
 import os
 import random
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -526,6 +527,7 @@ def _serving_missing() -> str:
 
 
 class OnDemandExtractionTests(unittest.TestCase):
+    COPIED = "Windows/System32/config/SYSTEM"
     temp: tempfile.TemporaryDirectory
     full_root: Path
     lazy_root: Path
@@ -547,6 +549,10 @@ class OnDemandExtractionTests(unittest.TestCase):
                 cls.full = e01_native.extract_e01_native(image, [image], cls.full_root, include_deleted=True)
             with mock.patch.dict(os.environ, {**rust, E01_MATERIALIZE_ENV: ""}):
                 cls.lazy = e01_native.extract_e01_native(image, [image], cls.lazy_root, include_deleted=True)
+        # WHY: provenance: copied while nothing else has had the evidence file filled.
+        cls.copied = base / "copied"
+        with contextlib.suppress(OSError):
+            shutil.copy2(cls.lazy_root / cls.COPIED, cls.copied)
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -578,6 +584,11 @@ class OnDemandExtractionTests(unittest.TestCase):
             # WHY: format: a registry hive is no database; SQLite says so only after it read the content.
             with self.assertRaisesRegex(sqlite3.DatabaseError, "not a database"):
                 connection.execute("SELECT * FROM sqlite_master")
+
+    def test_a_file_is_copied_as_from_a_full_copy(self) -> None:
+        full = self.full_root / self.COPIED
+        self.assertEqual(self.copied.read_bytes(), full.read_bytes())
+        self.assertEqual(self.copied.stat().st_mtime_ns, full.stat().st_mtime_ns)
 
     def test_programs_that_open_a_path_without_python_are_given_whole_files(self) -> None:
         with mock.patch.dict(os.environ, {"RAPIDTRIAGE_MEMSCAN_ENGINE": "rust"}):
