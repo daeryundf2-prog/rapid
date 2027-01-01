@@ -118,7 +118,7 @@ class MarksFollowTests(unittest.TestCase):
             for earlier in (False, True):
                 with self.subTest(make=make.__name__, earlier=earlier):
                     self.assertEqual(self.follow(old, new, earlier_version=earlier), {n: n for n in (0, 1, 3, 4, 5)})
-                    # WHY: the corrected row can as well be the one that had moved the values of the others out of the shared ones.
+                    # WHY: evidence: the corrected row can as well be the one that had moved the values of the others out of the shared ones.
                     self.assertEqual(self.follow(read_again(new), old, earlier_version=earlier), {n: n for n in (0, 1, 3, 4, 5)})
 
     def test_a_value_that_changed_in_every_row_moves_no_mark(self) -> None:
