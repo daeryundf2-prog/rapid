@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import sqlite3
 import tempfile
+import threading
 import unicodedata
 import unittest
 from contextlib import closing
+from functools import partial
 from pathlib import Path
 from unittest import mock
 
@@ -88,6 +90,33 @@ class ParallelDocumentIndexTests(unittest.TestCase):
                 connection.execute(f"INSERT INTO {table}({table}, rank) VALUES('integrity-check', 1)")
                 self.assertEqual(connection.execute(f"SELECT count(*) FROM {table} WHERE {table} MATCH '계약서'").fetchone()[0],
                                  10 if table == "indexed_document_trigram" else 1)
+
+    def test_a_drive_that_is_full_when_the_workers_end_is_told(self) -> None:
+        class FullDrive(sqlite3.Connection):
+            def execute(self, statement: str, *parameters: object) -> sqlite3.Cursor:
+                if statement == "COMMIT":
+                    raise sqlite3.OperationalError("database or disk is full")
+                return super().execute(statement, *parameters)
+
+        connect = partial(sqlite3.connect, factory=FullDrive)
+        told: list[str] = []
+
+        def index() -> None:
+            with closing(sqlite3.connect(":memory:")) as connection:
+                connection.execute("CREATE VIRTUAL TABLE found USING fts5(body)")
+                try:
+                    with parallel_fts.ParallelTextIndex(connection, ["found"], scratch=self.root / "index", workers=3) as rows:
+                        rows.add([(1, "invoice")])
+                        rows.finish()
+                except sqlite3.OperationalError as exc:
+                    told.append(str(exc))
+
+        thread = threading.Thread(target=index, daemon=True)
+        with mock.patch.object(parallel_fts, "sqlite3", mock.Mock(connect=connect)):
+            thread.start()
+            thread.join(30)
+        self.assertEqual(told, ["database or disk is full"])
+        self.assertEqual(list(self.root.iterdir()), [])
 
     def test_an_unknown_index_layout_is_indexed_by_sqlite_itself(self) -> None:
         reference = self.build("serial", workers=1)
