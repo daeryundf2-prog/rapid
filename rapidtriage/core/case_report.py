@@ -55,6 +55,7 @@ from .report_sections import (
 )
 from .report_text import step_label
 from .report_times import korean_date
+from .reported_files import REPORTED_FILES_TEXT
 from .source_handling import acquisition_facts
 
 CASE_REPORT_EXPORTS = {
@@ -62,9 +63,11 @@ CASE_REPORT_EXPORTS = {
     "html": "rapidtriage-case-report.html",
     "docx": "rapidtriage-case-report.docx",
     "pdf": "rapidtriage-case-report.pdf",
+    "xlsx": "rapidtriage-case-report.xlsx",
     "manifest": "rapidtriage-case-report.exports.json",
 }
 RUN_FOLDER_FILES = (
+    (CASE_REPORT_EXPORTS["xlsx"], f"{REPORTED_FILES_TEXT}(Excel)"),
     ("rapidtriage-case.db", "판정·메모 기록"),
     ("rapidtriage-case.json", "명령줄에서 만든 북마크 기록"),
     ("rapidtriage-submission-manifest.json", "제출 증거 해시 목록"),
@@ -93,6 +96,12 @@ OPINION_HINT = "> {}이 확인한 내용과 의견을 적는 곳입니다."
 _TOOL_NAME = re.compile(r"(?:rapidtriage[- ](?:case|run)\b.*|처리 작업 .+|run-.+|local-user|web-ui)", re.IGNORECASE)
 
 
+def checked_template(value: str) -> str:
+    if value not in TEMPLATES:
+        raise ValueError(f"알 수 없는 보고서 양식입니다 ({value})")
+    return value
+
+
 def report_templates() -> list[dict[str, object]]:
     """The report templates an examiner can pick, each with what it holds and its limits."""
     return [
@@ -112,17 +121,20 @@ def build_case_report_markdown(
     acquisitions: Sequence[Mapping[str, object]] = (),
     attachments: Sequence[tuple[str, str]] = RUN_FOLDER_FILES,
     attachments_note: str = RUN_FOLDER_NOTE,
+    items: list[ReportItem] | None = None,
+    attachment_hashes: Mapping[str, str] | None = None,
 ) -> str:
     """The report of one run in the template named by ``metadata``.
 
     ``run_audit`` (:func:`~rapidtriage.core.report_run_record.load_run_audit`) names the tool build,
     engines and source hashes; ``intake_evidence`` is the registered evidence of the case with the result
     of its hash check; ``acquisitions`` are its acquisition records. ``attachments`` lists the files delivered or kept beside the report,
-    ``attachments_note`` where."""
+    ``attachments_note`` where; ``attachment_hashes`` holds the SHA-256 of those written with it, by name. ``items``: the
+    included items (:func:`template_items`) when the caller has them."""
     metadata = metadata or {}
-    template = str(metadata.get("template") or DEFAULT_TEMPLATE)
+    template = checked_template(str(metadata.get("template", DEFAULT_TEMPLATE)))
     report = _CaseReport(
-        template=template if template in TEMPLATES else DEFAULT_TEMPLATE,
+        template=template,
         run_summary=run_summary,
         case_payload=case_payload,
         manifest=submission_manifest,
@@ -132,8 +144,15 @@ def build_case_report_markdown(
         acquisitions=acquisitions,
         attachments=attachments,
         attachments_note=attachments_note,
+        items=items,
+        attachment_hashes=attachment_hashes or {},
     )
     return report.markdown()
+
+
+def template_items(manifest: Mapping[str, object], run_summary: Mapping[str, object], template: object) -> list[ReportItem]:
+    """The included items, with their pictures when ``template`` shows them."""
+    return included_items(manifest, run_summary, pictures=template not in ("executive-summary", "hash-only"))
 
 
 class _CaseReport:
@@ -150,6 +169,8 @@ class _CaseReport:
         acquisitions: Sequence[Mapping[str, object]],
         attachments: Sequence[tuple[str, str]],
         attachments_note: str,
+        items: list[ReportItem] | None,
+        attachment_hashes: Mapping[str, str],
     ) -> None:
         self.template = template
         self.summary = run_summary
@@ -162,10 +183,10 @@ class _CaseReport:
         self.write_blocker = any(item.get("write_blocker") for item in acquisitions)
         folder = Path(str(run_summary.get("output_dir") or ""))
         here = attachments is RUN_FOLDER_FILES and run_summary.get("output_dir") and folder.is_dir()
-        self.attachments = [row for row in attachments if (folder / row[0]).is_file()] if here else attachments
+        self.attachments = [row for row in attachments if row[0] in attachment_hashes or (folder / row[0]).is_file()] if here else attachments
+        self.attachment_hashes = attachment_hashes
         self.attachments_note = attachments_note
-        with_pictures = template not in ("executive-summary", "hash-only")
-        self.items: list[ReportItem] = included_items(manifest, run_summary, pictures=with_pictures)
+        self.items = template_items(manifest, run_summary, template) if items is None else items
         self.disclosures: RunDisclosures = collect_disclosures(run_summary, for_report=True)
         self.limits = [*evidence_limits(case_payload, run_summary), *key_limits(self.disclosures, self.items, run_summary, run_audit)]
         self.pictures: list[bytes] = []
@@ -177,7 +198,7 @@ class _CaseReport:
 
     def _written(self, number: str, day: str) -> str:
         self.pictures = []
-        chapters, appendices = self._chapters(), self._appendices()
+        chapters, appendices = self._chapters(), self._appendices(final=bool(number))
         title = self._given("title") or (_own_name(self.case.get("title"))) or DEFAULT_TITLE
         case_number = self._case_number()
         lines = [meta_line(title="감정서" if self.template == EXPERT_TEMPLATE else title, case_number=case_number, report_id=number), ""]
@@ -275,8 +296,11 @@ class _CaseReport:
             )
         )
 
-    def _appendices(self) -> list[tuple[str, list[str]]]:
+    def _appendices(self, *, final: bool) -> list[tuple[str, list[str]]]:
         technical = self.template == "technical-appendix"
+        # WHY: provenance: a workbook records when it was written, so its hash is no content of the report number.
+        hashes = self.attachment_hashes if final else {}
+        attachments = [(name, f"{text}, SHA-256 {hashes[name]}" if name in hashes else text) for name, text in self.attachments]
         record = [*step_table(self.summary, self.disclosures), "### 검토 현황", "", *fact_table(review_facts(self.case, self.manifest))]
         appendices = [
             ("처리 기록", [*record, *([] if self.template == "hash-only" else reviewed_pivots(self.manifest))]),
@@ -289,7 +313,7 @@ class _CaseReport:
             appendices.append(("처리 설정", fact_table(settings_facts(self.summary))))
         if self.template == EXPERT_TEMPLATE:
             appendices.append(("법적 요건별 확인 사항", self._legal_table()))
-        appendices.append(("파일 위치", [*location_section(self.summary, self.audit, self.attachments, self.attachments_note), *(self._outputs() if technical else [])]))
+        appendices.append(("파일 위치", [*location_section(self.summary, self.audit, attachments, self.attachments_note), *(self._outputs() if technical else [])]))
         return appendices
 
     def _outputs(self) -> list[str]:
@@ -330,15 +354,22 @@ def _own_name(value: object) -> str:
     return "" if _TOOL_NAME.fullmatch(text) else text
 
 
-def write_case_report_exports(markdown: str, markdown_path: Path, *, generated_by: str | None = None) -> dict[str, str]:
-    """Write markdown plus portable HTML, DOCX, PDF, and hash manifest variants.
+def write_case_report_exports(
+    markdown: str, markdown_path: Path, *, generated_by: str | None = None, file_list: bytes | None = None
+) -> dict[str, str]:
+    """Write markdown plus portable HTML, DOCX, PDF, and hash manifest variants, and ``file_list`` (XLSX) beside them.
 
     ``generated_by`` (the web server's actor) is recorded in the hash manifest."""
     paths = case_report_export_paths(markdown_path)
-    with staged_files([paths[variant] for variant in ("md", "html", "docx", "pdf", "manifest")]) as (*staged, staged_manifest):
-        written = dict(zip(("md", "html", "docx", "pdf"), staged, strict=True))
+    if file_list is None:
+        del paths["xlsx"]
+    with staged_files([*paths.values()]) as (*staged, staged_manifest):
+        written = dict(zip(paths, staged, strict=False))
         for variant, path in written.items():
-            write_case_report_variant(markdown, path, variant)
+            if variant == "xlsx":
+                path.write_bytes(file_list or b"")
+            else:
+                write_case_report_variant(markdown, path, variant)
         manifest = build_case_report_export_manifest(paths, written)
         if generated_by:
             manifest["generated_by"] = generated_by
@@ -364,14 +395,8 @@ def write_case_report_variant(markdown: str, path: Path, variant: str) -> None:
 
 
 def case_report_export_paths(markdown_path: Path) -> dict[str, Path]:
-    base_dir = markdown_path.parent
-    return {
-        "md": markdown_path,
-        "html": base_dir / CASE_REPORT_EXPORTS["html"],
-        "docx": base_dir / CASE_REPORT_EXPORTS["docx"],
-        "pdf": base_dir / CASE_REPORT_EXPORTS["pdf"],
-        "manifest": base_dir / CASE_REPORT_EXPORTS["manifest"],
-    }
+    """The path of each file of the report; the hash list of the others comes last."""
+    return {variant: markdown_path.with_name(name) for variant, name in CASE_REPORT_EXPORTS.items()} | {"md": markdown_path}
 
 
 def build_case_report_export_manifest(paths: Mapping[str, Path], written: Mapping[str, Path]) -> dict[str, object]:

@@ -69,6 +69,16 @@ def registry_hive_completeness(
                 "hbin_size_invalid": int(allocator_stats.get("hbin-size-invalid", 0)),
             }
         )
+    unread_hbins = int(allocator_stats.get("cell-walk-unread-hbins", 0))
+    if unread_hbins:
+        losses.append(
+            {
+                "kind": "cell-walk-break",
+                "unread_hbins": unread_hbins,
+                "first_unread_offset": int(allocator_stats["cell-walk-first-unread-offset"]),
+                "unread_bytes": int(allocator_stats["cell-walk-unread-bytes"]),
+            }
+        )
     if not root_resolved:
         losses.append(
             {
@@ -107,8 +117,9 @@ _READ_ANYWAY = frozenset({"free-cell-referenced"})
 """WHY: format: a key that the tree still lists in a cell marked free is read like any other and its row says so."""
 
 
-def _only_read_from_free_cells(losses: Sequence[Mapping[str, object]]) -> bool:
-    return all(loss["kind"] == "hbin-not-walked" or not set(loss.get("errors") or {"?"}) - _READ_ANYWAY for loss in losses)  # type: ignore[call-overload]
+def _every_key_was_read(losses: Sequence[Mapping[str, object]]) -> bool:
+    # WHY: unread bytes of a bin hide deleted cells only, so they are no sign of a key or value missing from the evidence.
+    return all(loss["kind"] in {"hbin-not-walked", "cell-walk-break"} or not set(loss.get("errors") or {"?"}) - _READ_ANYWAY for loss in losses)  # type: ignore[call-overload]
 
 
 def hive_state(hive: NativeRegistryHive, completeness: Mapping[str, object], evidence: Mapping[str, object]) -> str:
@@ -117,7 +128,7 @@ def hive_state(hive: NativeRegistryHive, completeness: Mapping[str, object], evi
     WHY: provenance: Windows writes a change first to LOG1/LOG2 and later to the hive, so the hive of a running computer can
     point to cells it does not hold yet. With the entries of the logs such a hive is whole and a damaged one is not. Without
     the logs only its two different sequence numbers (regf header at 4 and 8) tell of a change that was not written."""
-    if completeness["status"] == "complete" or _only_read_from_free_cells(completeness["loss_locations"]):  # type: ignore[arg-type]
+    if completeness["status"] == "complete" or _every_key_was_read(completeness["loss_locations"]):  # type: ignore[arg-type]
         return ""
     if not evidence.get("hive_dirty"):
         return DAMAGED
@@ -188,7 +199,9 @@ def registry_hive_coverage(completeness: Mapping[str, object], include_key_tree:
     if not include_key_tree:
         return "native-hive-inventory", 0.72 if status == "complete" else 0.5, "not-run"
     if status == "incomplete":
-        return "native-hive-partial-walk", 0.5, "partial"
+        # WHY: unread bytes of a bin hide deleted cells only; the live keys are read by their references.
+        only_cells = all(loss["kind"] == "cell-walk-break" for loss in completeness["loss_locations"])
+        return "native-hive-partial-walk", 0.5, "walked" if only_cells else "partial"
     return "native-hive-full-walk", 0.9, "walked"
 
 

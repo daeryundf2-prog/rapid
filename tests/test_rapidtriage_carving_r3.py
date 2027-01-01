@@ -215,6 +215,19 @@ class R3FalsePositiveTests(unittest.TestCase):
         no_chunk = fx.evtx(chunks=1)[:4096] + b"\x00" * 65536
         self.assert_rejected(no_chunk, "evtx", "evtx-no-valid-chunk")
 
+    def test_wav_header_check_can_look_beyond_the_extract_limit(self) -> None:
+        plain = fx.wav(1600)
+        for name, size in ((b"bext", 602), (b"JUNK", 800)):
+            chunk = name + size.to_bytes(4, "little") + bytes(size)
+            body = plain[8:12] + chunk + plain[12:]
+            data = b"RIFF" + len(body).to_bytes(4, "little") + body
+            entries, _ = scan_entries(data, ("wav",), max_carve_bytes=512, count_rejected=True)
+            (hit,) = entries
+            self.assertEqual((hit["size"], hit["end_offset"]), (512, 512))
+            self.assertEqual((hit["status"], hit["confidence"]), ("length-field-truncated", "medium"))
+            (complete,) = carve(data, ("wav",))
+            self.assertEqual((complete["size"], complete["confidence"]), (len(data), "high"))
+
 
 def scan_entries(data: bytes, kinds: tuple[str, ...] | None = None, **kwargs: object) -> tuple[list[dict[str, object]], dict]:
     """``_scan_source`` over ``data`` written to a temporary file (API path: ``count_rejected=False``)."""
@@ -452,6 +465,30 @@ class R3CarvingReviewTests(unittest.TestCase):
         self.assertEqual(carve(fx.slack(fx.wav()) + b"ID3\x03", ("mp3",)), [])
         self.assertEqual([e for e in carve(fx.slack(fx.wav()) + b"RIFF\x00\x00", ("wav",)) if e["status"] == STATUS_REJECTED], [])
         self.assertEqual([e for e in carve(fx.slack(b"x") + b"MZ\x90\x00", ("pe",)) if e["status"] == STATUS_REJECTED], [])
+
+    def test_header_names_inside_a_program_are_no_rows(self) -> None:
+        self.assertEqual(carve(b'names = ["return-path:", "delivered-to:"]; log("received: from ")\n' * 20, ("eml",)), [])
+
+    def test_a_blank_line_and_an_unreadable_next_header_end_a_message(self) -> None:
+        for following in (b"Return-Path: <c@x.test>\r\nFrom: c@x.test\r\n\r\nrest", b"Received: from x\r\n\x80\x81 broken\r\n"):
+            hits = accepted(carve(fx.EML + b"\r\n" + following * 3, ("eml",)))
+            self.assertEqual([(e["offset"], e["size"]) for e in hits], [(0, len(fx.EML) + 2)])
+
+    def test_mail_starts_at_the_first_byte_after_an_empty_body(self):
+        header = b"return-path:<x@example.test>\r\nFrom: x@example.test\r\nSubject: first\r\nMessage-ID: <x@y.test>\r\n\r\n"
+        for marker in (b"Return-path: ", b"DELIVERED-to:\t", b"received:from "):
+            second = header.replace(b"return-path:", marker) + b"OK"
+            hits = accepted(carve(header + second, ("eml",)))
+            self.assertEqual([(e["offset"], e["size"]) for e in hits], [(0, len(header)), (len(header), len(second))])
+
+    def test_encapsulated_mail_and_the_next_independent_message(self) -> None:
+        header = b"Return-Path: <x@example.test>\r\nFrom: x@example.test\r\nSubject: enclosed\r\nMessage-ID: <x@y.test>\r\n"
+        wrapper = header + b"Content-Type: message/rfc822\r\n\r\n"
+        inner = header.lower() + b"\r\nBody\r\n"
+        returned = wrapper.replace(b"message/rfc822", b"text/rfc822-headers")
+        for forwarded in (wrapper + inner, wrapper * 2 + inner, returned + inner):
+            hits = accepted(carve(forwarded + inner + b"\0", ("eml",)))
+            self.assertEqual([(hit["offset"], hit["size"]) for hit in hits], [(0, len(forwarded)), (len(forwarded), len(inner))])
 
 
 if __name__ == "__main__":

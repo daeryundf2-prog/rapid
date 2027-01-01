@@ -148,6 +148,15 @@ class WavWalkTests(unittest.TestCase):
         self.assertEqual(formats.validate_wav(wav(0x1234, 2, 44100, 176400, 4, 16)), "wav-unknown-format:0x1234")
         self.assertEqual(formats.validate_wav(wav(1, 2, 44100, 176400, 4, 16)[:34]), "wav-truncated-fmt-chunk")
 
+    def test_long_padding_before_format_chunk(self):
+        from tests.test_carving_boundaries import carve
+
+        for size in (982, 4096, 65536):
+            plain = fx.wav()
+            chunk = b"JUNK" + struct.pack("<I", size) + bytes(size)
+            data = b"RIFF" + struct.pack("<I", len(plain) + size) + plain[8:12] + chunk + plain[12:]
+            self.assertEqual(carve(data, "wav"), [(0, len(data), "length-field")])
+
 
 class Mp3FrameTests(unittest.TestCase):
     """ISO/IEC 11172-3 2.4.2.3 and 13818-3 2.4.2.3 (header fields), 2.4.3.1 (Layer III slot count)."""

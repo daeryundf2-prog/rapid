@@ -34,13 +34,19 @@ export const DESKTOP_MESSENGER_TYPE_LABELS: Readonly<Record<string, string>> = {
   "chat-app-inventory": "메신저 앱 목록",
   "chat-contact": "메신저 연락처",
   "chat-parse-error": "메신저 처리 오류",
+  "chat-unlinked-row": "연결되지 않은 메신저 행",
   "chat-attachment": "메신저 첨부",
 };
 /**
  * Evidence types of the group node: 앱 목록 (per-app inventory, r2 console fix m4) and 처리 오류
  * are detail children, never in the total.
  */
-export const DESKTOP_MESSENGER_EVIDENCE_TYPES = ["chat-message", "chat-contact", "chat-attachment"];
+export const DESKTOP_MESSENGER_EVIDENCE_TYPES = [
+  "chat-message",
+  "chat-unlinked-row",
+  "chat-contact",
+  "chat-attachment",
+];
 
 /** KakaoTalk (Windows) row types (kakaotalk_windows.py / kakaotalk_messages.py) → Korean. */
 export const KAKAOTALK_WINDOWS_TYPE_LABELS: Readonly<Record<string, string>> = {

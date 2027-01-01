@@ -31,8 +31,27 @@ def skipped_rules_message(rule_set: RuleSet | None) -> str:
     )
 
 
+def date_undecided_message(*payloads: Mapping[str, object]) -> str:
+    """Korean warning about the records of ``payloads`` whose unknown time zone decides a dated rule; empty when there are none."""
+    counts: Counter[str] = Counter()
+    for payload in payloads:
+        rule_set = payload.get("rule_set")
+        for entry in rule_set.get("date_undecided") or () if isinstance(rule_set, Mapping) else ():
+            counts[str(entry["rule"])] += int(entry["count"])
+    if not counts:
+        return ""
+    named = "; ".join(f"{rule}: {count:,}건" for rule, count in counts.most_common(MAX_NAMED_SKIPPED_RULES))
+    return f"시간대를 알 수 없어 날짜 규칙에 맞는지 정하지 못한 기록이 있어 표시하지 않음 — {named}" + (
+        f"; 외 규칙 {len(counts) - MAX_NAMED_SKIPPED_RULES}개" if len(counts) > MAX_NAMED_SKIPPED_RULES else ""
+    )
+
+
 def apply_annotation_summary(payload: MutableMapping[str, object], annotation_summary: Mapping[str, object], rule_set: RuleSet) -> None:
     payload["rule_set"] = rule_set_record(rule_set)
+    if undecided := annotation_summary.get("date_undecided"):
+        payload["rule_set"]["date_undecided"] = [  # type: ignore[index]
+            {"rule": rule, "count": count} for rule, count in sorted(undecided.items())  # type: ignore[attr-defined]
+        ]
     if annotation_summary["matched_rules"]:
         payload["matched_rules"] = annotation_summary["matched_rules"]
     if annotation_summary["ioc_hits"]:

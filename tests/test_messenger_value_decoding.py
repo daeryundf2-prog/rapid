@@ -160,6 +160,12 @@ class ClassificationTests(unittest.TestCase):
         (candidate,) = classify.classify_object(record, max_text_chars=200, **options)
         return {"kind": candidate.artifact_type, **candidate.fields}
 
+    def test_oversized_epoch_does_not_cost_the_message(self) -> None:
+        huge = 10**400
+        self.assertEqual(classify.parse_chat_time(huge), ("", str(huge)))
+        row = self.one({"body": "kept", "author": "sender", "ts": huge})
+        self.assertEqual((row["message_text"], row["timestamp"]), ("kept", ""))
+
     def test_direction_from_flag_id_or_owner(self) -> None:
         """WhatsApp Web ids are ``<fromMe>_<chat jid>_<id>``; otherwise a flag or the account owner decides."""
         base = {"body": "hi", "t": 1_700_000_000}

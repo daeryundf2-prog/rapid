@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import itertools
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -15,12 +16,14 @@ from ..native_engines import running_build
 from ..recovery import count_candidate_kinds
 from .checkpoint import (
     CARVE_CHECKPOINT_NAME,
+    CARVE_RESULT_REVISION,
     CARVE_RESUME_AUDIT,
     _append_progress,
     _audit_resume_refusal,
-    _config_fingerprint,
+    _config_fingerprints,
     _load_checkpoint,
     _write_checkpoint,
+    result_revision,
 )
 from .publication import _atomic_output
 from .scan import SCAN_OVERLAP_BYTES, _scan_source
@@ -47,6 +50,7 @@ DEFAULT_MAX_SCAN_BYTES = 256 * 1024 * 1024
 DEFAULT_MAX_CARVE_BYTES = 50 * 1024 * 1024
 DEFAULT_MAX_CANDIDATES = 250
 CARVE_REPORT_NAME = "rapidtriage-carve.json"
+PREVIOUS_EXTRACTS = "carved-previous"
 
 
 @dataclass
@@ -64,6 +68,8 @@ class _Progress:
     other_builds: list[dict[str, str]] = field(default_factory=list)
     # WHY: provenance: why a resume started over, kept in the reports of the later resumes too.
     restarted: dict[str, object] | None = None
+    # WHY: provenance: the candidates of an earlier version whose results were not continued, kept like ``restarted``.
+    read_again: dict[str, object] | None = None
 
 
 def run_bounded_carving(
@@ -93,7 +99,7 @@ def run_bounded_carving(
 
     allowed_extensions = normalize_extensions(extensions)
     signatures = _select_signatures(kinds)
-    fingerprint = _config_fingerprint(
+    fingerprints = _config_fingerprints(
         extract=extract,
         max_scan_bytes=max_scan_bytes,
         max_carve_bytes=max_carve_bytes,
@@ -121,7 +127,7 @@ def run_bounded_carving(
     )
     progress = _prior_progress(
         output_dir,
-        fingerprint,
+        fingerprints,
         source_root,
         inventory,
         max_scan_bytes=max_scan_bytes,
@@ -142,11 +148,12 @@ def run_bounded_carving(
 
     def save_progress(*, complete: bool = False) -> None:
         _write_checkpoint(
-            checkpoint_path, fingerprint, root=source_root, inventory=inventory,
+            checkpoint_path, fingerprints[0], root=source_root, inventory=inventory,
             scanned_hashes=progress.scanned_hashes, completed_sources=progress.completed_sources,
             entries=progress.entries, skipped=list(progress.failed.values()), scanned_files=progress.scanned_files,
             scanned_bytes=progress.scanned_bytes, complete=complete, generation=generation,
             producers=[*progress.other_builds, running_build()], restarted=progress.restarted,
+            read_again=progress.read_again,
         )
 
     def save_file(key: str, rows: list, scanned: int, failure=None) -> None:
@@ -201,7 +208,7 @@ def run_bounded_carving(
             "max_carve_bytes": max_carve_bytes,
             "max_candidates": max_candidates,
             "extensions": sorted(allowed_extensions),
-            "signature_kinds": [signature.kind for signature in signatures],
+            "signature_kinds": list(dict.fromkeys(signature.kind for signature in signatures)),
             "scan_chunk_bytes": SCAN_CHUNK_BYTES,
             "scan_overlap_bytes": SCAN_OVERLAP_BYTES,
         },
@@ -216,6 +223,7 @@ def run_bounded_carving(
             "completed_source_count": len(progress.completed_sources),
             **({"other_builds": progress.other_builds} if progress.other_builds else {}),
             **({"restarted": _restart_facts(progress, inventory, source_root)} if progress.restarted else {}),
+            **({"read_again": _read_again_facts(progress, output_dir)} if progress.read_again else {}),
         },
         "entries": progress.entries,
         "skipped": report_skipped,
@@ -246,14 +254,51 @@ def _restart_facts(progress: _Progress, inventory: SourceInventory, source_root:
     # WHY: evidence: the next resume starts from this record, and a file searched here that goes later was not unread.
     progress.restarted = kept
     facts = {name: value for name, value in kept.items() if name != "unread_before"}
+    return {**facts, **_missing_candidates(facts.pop("earlier_candidates"), progress)}
+
+
+def _missing_candidates(earlier: Any, progress: _Progress) -> dict[str, object]:
     here = {row.get("sha256") for row in progress.entries}
-    missing = [f"{path}@{offset}" for path, offset, digest in facts.pop("earlier_candidates") if digest not in here]  # type: ignore[attr-defined,misc]
-    return {**facts, "missing_candidate_count": len(missing), "missing_candidates": missing[:20]}
+    missing = [f"{path}@{offset}" for path, offset, digest in earlier if digest not in here]
+    return {"missing_candidate_count": len(missing), "missing_candidates": missing[:20]}
+
+
+def _read_again_facts(progress: _Progress, output_dir: Path) -> dict[str, object]:
+    """What an earlier version had found here, and the folders that hold its extracted files now."""
+    earlier: Any = (progress.read_again or {})["earlier_candidates"]
+    return {
+        "earlier_candidate_count": len(earlier),
+        "previous_extracts": sorted(str(path) for path in output_dir.glob(f"{PREVIOUS_EXTRACTS}-*") if path.is_dir()),
+        **_missing_candidates(earlier, progress),
+    }
+
+
+def _read_from_start(
+    state: Mapping[str, Any], output_dir: Path, source_root: Path, *, existing_extracts: bool
+) -> _Progress:
+    """A start with the verified input digests of a checkpoint whose version found other candidates in the same bytes."""
+    carved_dir = output_dir / "carved"
+    if existing_extracts:
+        if output_dir.is_relative_to(source_root):
+            raise CarvingError(
+                "cannot resume: another version carved here and its extracts lie inside the input; start a fresh carve in a new output directory"
+            )
+        used = {path.name for path in output_dir.iterdir()}
+        number = next(number for number in itertools.count(1) if f"{PREVIOUS_EXTRACTS}-{number}" not in used)
+        carved_dir.rename(output_dir / f"{PREVIOUS_EXTRACTS}-{number}")
+    _audit_resume_refusal(
+        output_dir, source_root, CarvingError("the checkpoint is of a version that found other candidates"), event_name="read-again-new-version"
+    )
+    found = {(row["source_path"], row["offset"], row["sha256"]) for row in state["entries"] if row.get("sha256")}
+    found |= {tuple(row) for row in (state.get("read_again") or {}).get("earlier_candidates") or []}
+    return _Progress(
+        scanned_hashes=state["scanned_sha256"], restarted=state.get("restarted"), read_again={"earlier_candidates": sorted(found)}
+    )
 
 
 def _prior_progress(
     output_dir: Path,
-    fingerprint: str,
+    fingerprints: tuple[str, ...],
     source_root: Path,
     inventory: SourceInventory,
     *,
@@ -273,9 +318,11 @@ def _prior_progress(
     try:
         if checkpoint_path.is_file():
             state = _load_checkpoint(
-                checkpoint_path, fingerprint, source_root, inventory, max_scan_bytes=max_scan_bytes,
+                checkpoint_path, fingerprints, source_root, inventory, max_scan_bytes=max_scan_bytes,
                 extensions=extensions, max_candidates=max_candidates, extract=extract,
             )
+            if result_revision(state) != CARVE_RESULT_REVISION:
+                return _read_from_start(state, output_dir, source_root, existing_extracts=existing_extracts)
             return _progress_from_checkpoint(state, source_root, resume=resume)
         if existing_extracts or (output_dir / CARVE_REPORT_NAME).exists():
             raise CarvingError("cannot resume: existing carving output has no input checkpoint")
@@ -364,6 +411,7 @@ def _progress_from_checkpoint(state: Mapping[str, Any], source_root: Path, *, re
     progress.scanned_bytes = int(state["scanned_bytes"])
     progress.resumed = True
     progress.restarted = state.get("restarted")
+    progress.read_again = state.get("read_again")
     if progress.completed_sources:
         current = running_build()
         recorded = state.get("producers") or [dict.fromkeys(current, "")]

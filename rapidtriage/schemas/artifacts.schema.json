@@ -506,6 +506,25 @@
         "rule_count": {
           "type": "integer"
         },
+        "date_undecided": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "rule",
+              "count"
+            ],
+            "properties": {
+              "rule": {
+                "type": "string"
+              },
+              "count": {
+                "type": "integer"
+              }
+            }
+          }
+        },
         "skipped_rules": {
           "type": "array",
           "items": {

@@ -62,22 +62,29 @@ def render_report_html(markdown: str) -> str:
     report = read_report(markdown)
     return "\n".join(
         [
-            "<!doctype html>",
-            '<html lang="ko">',
-            "<head>",
-            '<meta charset="utf-8" />',
-            '<meta name="viewport" content="width=device-width, initial-scale=1" />',
-            '<meta name="referrer" content="no-referrer" />',
-            f'<meta http-equiv="Content-Security-Policy" content="{html.escape(report_export_csp(), quote=True)}" />',
-            f"<title>{html.escape(report.title)}</title>",
-            f"<style>{_STYLE}{_page_rule(report)}</style>",
-            "</head>",
-            "<body><main>",
+            *page_head(report.title, _page_rule(report)),
             *_block_lines(report.blocks),
             "</main></body></html>",
             "",
         ]
     )
+
+
+def page_head(title: str, extra_style: str = "") -> list[str]:
+    """The lines before the content of a page that loads nothing and runs nothing; ``</main></body></html>`` closes it."""
+    return [
+        "<!doctype html>",
+        '<html lang="ko">',
+        "<head>",
+        '<meta charset="utf-8" />',
+        '<meta name="viewport" content="width=device-width, initial-scale=1" />',
+        '<meta name="referrer" content="no-referrer" />',
+        f'<meta http-equiv="Content-Security-Policy" content="{html.escape(report_export_csp(), quote=True)}" />',
+        f"<title>{html.escape(title)}</title>",
+        f"<style>{_STYLE}{extra_style}</style>",
+        "</head>",
+        "<body><main>",
+    ]
 
 
 def _page_rule(report: ReportDocument) -> str:

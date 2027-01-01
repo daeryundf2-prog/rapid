@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from ...core.evidence_volumes import windows_volumes
 from ...core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
+from .._mbox import MboxBoundaries, MboxMessage, lines_with_next
 from ..windows.common import iter_windows_user_homes
 from .constants import (
     _SECRET_MARKERS,
@@ -198,35 +199,36 @@ def _account_row(account_key: str, server_key: str, server: Mapping[str, object]
 
 
 def iter_mbox_messages(path: Path, *, read_limit: int, message_limit: int = MAX_MESSAGE_BYTES,
-                       digest: hashlib._Hash | None = None) -> Iterator[tuple[int, bytes, bool]]:
-    """``(offset, message bytes, truncated)`` of an mbox, streaming; ``From `` after a blank line starts a message."""
-    offset = 0
+                       digest: hashlib._Hash | None = None) -> Iterator[MboxMessage]:
+    """Messages of an mbox, streaming; a separator after a blank line starts one. ``offset`` is that of its separator."""
+    offset = size = 0
     start = -1
     buffer = bytearray()
-    truncated = False
-    previous_blank = True
+    previous_blank = line_start = True
     with path.open("rb") as handle:
-        for line in handle:
+        boundaries = MboxBoundaries(handle, read_limit=read_limit)
+        for line, following in lines_with_next(handle):
+            separator = line_start and boundaries.separator(line, offset, following, allowed=previous_blank)
             if offset >= read_limit:
                 # WHY: evidence: this unread line belongs to the open message unless it is the ``From `` line of the next one (mbox, RFC 4155).
-                if start >= 0 and not (line.startswith(b"From ") and previous_blank):
-                    truncated = True
+                if start >= 0 and not separator:
+                    size += len(line)
                 break
             if digest is not None:
                 digest.update(line)
-            if line.startswith(b"From ") and previous_blank:
+            if separator:
                 if start >= 0:
-                    yield start, bytes(buffer), truncated
-                start, buffer, truncated = offset, bytearray(), False
+                    yield MboxMessage(bytes(buffer), start, size, boundaries.enclosed)
+                start, buffer, size, boundaries.enclosed = offset, bytearray(), 0, 0
             elif start >= 0:
+                size += len(line)
                 if len(buffer) + len(line) <= message_limit:
                     buffer += line
-                else:
-                    truncated = True
-            previous_blank = line in (b"\n", b"\r\n")
+            previous_blank = line_start and line in (b"\n", b"\r\n")
+            line_start = line.endswith(b"\n")
             offset += len(line)
     if start >= 0:
-        yield start, bytes(buffer), truncated
+        yield MboxMessage(bytes(buffer), start, size, boundaries.enclosed)
 
 
 def mozilla_status(message: email.message.Message) -> int | None:

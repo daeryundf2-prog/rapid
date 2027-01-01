@@ -470,6 +470,20 @@ def resolve_allowed_source_file(
             raise HTTPException(status_code=404, detail={"message": unreadable})
         if candidate.is_file() or (allow_directory and candidate.is_dir()):
             return candidate
+    if scoped_candidates and not analysis_id:
+        from ...core.jobs.output_cache import open_file_revision
+        from .recovered_paths import recovered_paths
+
+        try:
+            report = store.output_path(run_id, "files")
+            copied = recovered_paths(report, open_file_revision(report)).get(raw_path)
+        except (KeyError, OSError, ValueError):
+            copied = None
+        if copied:
+            output = run_output_dir_or_none(job)
+            copy = Path(evidence_locator(job.summary)(copied)).resolve()
+            if output and is_relative_to(copy, output) and any(is_relative_to(copy, root) for root in allowed_roots) and copy.is_file():
+                return copy
     if analysis_id:
         from .analyses import resolve_analysis_row_source
 
@@ -695,8 +709,16 @@ def default_reviewer_bundle_dir_path(store: RunJobStore, run_id: str) -> Path:
     return default_case_path(store, run_id).with_name("rapidtriage-reviewer-bundle")
 
 
+ARTIFACT_EXPORT_NAMES = frozenset(f"rapidtriage-artifact-export.{suffix}" for suffix in ("xlsx", "csv", "zip", "json"))
+
+
 def default_artifact_export_path(store: RunJobStore, run_id: str) -> Path:
-    return default_case_path(store, run_id).with_name("rapidtriage-artifact-export.xlsx")
+    """The whole export that is there now, as its hash list names it, else where the workbook goes."""
+    from ...core.artifact_export import ARTIFACT_EXPORT_MANIFEST_NAME, listed_export
+
+    workbook = default_case_path(store, run_id).with_name("rapidtriage-artifact-export.xlsx")
+    listed = listed_export(workbook.with_name(ARTIFACT_EXPORT_MANIFEST_NAME))
+    return workbook.with_name(listed) if listed in ARTIFACT_EXPORT_NAMES else workbook
 
 
 def extract_tool_preflight(summary: Mapping[str, object]) -> list[object]:

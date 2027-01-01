@@ -184,7 +184,7 @@ class RowView:
 
     def is_duplicate(self) -> bool:
         """A second row of a counted event: a recovered EVTX copy of a live record, or the row a built-in
-        detection rule adds beside its event (counted once by aggregate rules)."""
+        detection rule adds beside its event. The rule pass skips it: the event is judged once, on its own row."""
         return as_bool(self.details.get("duplicate_of_live_record")) is True or (
             self.type == "eventlog-detection" and self.details.get("parser") == BUILTIN_DETECTION_PARSER
         )
@@ -516,7 +516,7 @@ def evidence(**values: object) -> dict[str, object]:
 
 # --- network / mail helpers --------------------------------------------------------------
 
-_IP_PORT = re.compile(r"^\[?([0-9a-fA-F:.]+?)\]?(?::(\d+))?$")
+_IP_PORT = re.compile(r"(?:\[([0-9a-fA-F:.%\w]+)\](?::\d+)?|((?:::ffff:)?[0-9.]+):\d*)", re.IGNORECASE)
 
 
 def clean_ip(value: object) -> str:
@@ -524,15 +524,14 @@ def clean_ip(value: object) -> str:
     text = str(value or "").strip()
     if not text or text == "-":
         return ""
-    if text.count(":") == 1 and "." in text:
-        text = text.split(":", 1)[0]
-    match = _IP_PORT.match(text)
-    candidate = match.group(1) if match else text
     try:
-        address = ipaddress.ip_address(candidate)
+        address = ipaddress.ip_address(text)
     except ValueError:
+        match = _IP_PORT.fullmatch(text)
+        if not match:
+            return ""
         try:
-            address = ipaddress.ip_address(text)
+            address = ipaddress.ip_address(match.group(1) or match.group(2))
         except ValueError:
             return ""
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
@@ -593,7 +592,21 @@ _DRIVE = re.compile(r"^([a-z]):\\", re.IGNORECASE)
 
 
 def split_windows_path(raw: object) -> tuple[str, str]:
-    """``(drive, rest)``: drive letter (lowercase), ``"unc"``, ``"volume"`` or ``""``; ``rest`` casefolded, ``\\``-joined."""
+    """``(drive, rest)``: drive letter (lowercase), ``"unc"``, ``"volume"`` or ``""``; ``rest`` casefolded, ``\\``-joined.
+
+    ``%APPDATA%``, ``%LOCALAPPDATA%``, ``%TEMP%``, ``%PUBLIC%`` and the other user-folder variables in ``rest`` are the
+    folders they name (``users\\%username%\\appdata\\local\\…``)."""
+    drive, rest = _split_windows_path(raw)
+    if "%" in rest:
+        # WHY: one expansion for every reader: the catalogue exclusions (\appdata\local\microsoft\) and the user-writable markers
+        # must see the same evidence text, else a REG_EXPAND_SZ autostart passed the markers and missed the exclusions.
+        for variable, folder in _USER_FOLDER_VARIABLES:
+            rest = rest.replace(variable, folder)
+        rest = rest.lstrip("\\")
+    return drive, rest
+
+
+def _split_windows_path(raw: object) -> tuple[str, str]:
     text = str(raw or "").strip().strip('"').replace("/", "\\")
     if not text:
         return "", ""
@@ -633,9 +646,25 @@ USER_WRITABLE_MARKERS = (
 )
 
 
+# WHY: artifacts (task actions, services and Run values) store these unexpanded; each always names a folder below a user
+# profile, Public or ProgramData, so it carries the marker its expanded path would.
+_USER_FOLDER_VARIABLES = (
+    ("%appdata%\\", "\\users\\%username%\\appdata\\roaming\\"),
+    ("%localappdata%\\", "\\users\\%username%\\appdata\\local\\"),
+    ("%temp%\\", "\\users\\%username%\\appdata\\local\\temp\\"),
+    ("%tmp%\\", "\\users\\%username%\\appdata\\local\\temp\\"),
+    ("%userprofile%\\", "\\users\\%username%\\"),
+    ("%homepath%\\", "\\users\\%username%\\"),
+    ("%public%\\", "\\users\\public\\"),
+    ("%programdata%\\", "\\programdata\\"),
+    ("%allusersprofile%\\", "\\programdata\\"),
+)
+
+
 def user_writable_marker(raw: object, markers: Iterable[str] = USER_WRITABLE_MARKERS) -> str:
-    """The user-writable path marker in ``raw`` (``""`` when none)."""
-    drive, rest = split_windows_path(raw)
+    """The user-writable path marker in ``raw`` (``""`` when none); ``%APPDATA%``, ``%TEMP%``, ``%PUBLIC%`` and the
+    other user-folder variables count as the folders they name."""
+    _drive, rest = split_windows_path(raw)
     if not rest:
         return ""
     probe = "\\" + rest

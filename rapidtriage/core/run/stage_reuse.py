@@ -31,6 +31,10 @@ NON_REUSABLE_COLLECTION_STATUSES = frozenset(
 )
 
 
+# WHY: evidence: a stage whose reading of the same evidence was corrected is made again on resume, and so is what reads it.
+STAGE_REVISIONS = {"docs": 2, "files": 2, "timeline": 2, "indicators": 2, "dated_rules": 2}
+
+
 def artifact_output_ref(artifact_path: Path) -> dict[str, str]:
     """Plan task ``output`` block of a per-kind artifacts output."""
     return {"path": str(artifact_path), "records_path": str(artifact_records_path(artifact_path))}
@@ -79,6 +83,9 @@ def run_stage_reuse_bindings(
         if rule_set is not None
         else None
     )
+    if rule_set is not None and any(rule.date_on or rule.date_before or rule.date_after for rule in rule_set.rules):
+        # WHY: evidence rows keep the rules they matched; only a rule with a date reads the timestamp of a row.
+        rules = f"dated-v{STAGE_REVISIONS['dated_rules']}:{rules}"
     options_by_kind = {str(kind): dict(value) for kind, value in (collector_options or {}).items()}
     media_options = options_by_kind.get("media-image", {})
     if media_options.get("media_hash_profile") == "full":
@@ -95,12 +102,12 @@ def run_stage_reuse_bindings(
     docs = {**common, "max_file_count": max_file_count}
     if MEMORY_RESIDUE_TASK not in artifact_kinds:
         docs["memory_residue"] = False  # WHY: the document manifest includes memory-residue evidence counts.
-    files = {**docs, "known_good": dict(known_good), "fuzzy_comparison_version": 2}
+    files = {**docs, "known_good": dict(known_good), "fuzzy_comparison_version": 2, "revision": STAGE_REVISIONS["files"]}
     # WHY: only checkpoints that consume document search evidence depend on its text recipe.
     office_search_semantics = {"office_search_text_version": OFFICE_SEARCH_TEXT_VERSION}
     # WHY: evidence: a resumed run must not keep the hits of other words; one with the words of its mode keeps its key.
     words = {} if keywords is None else {"keywords": list(keywords)}
-    doc_search = {**docs, **office_search_semantics, **words}
+    doc_search = {**docs, **office_search_semantics, **words, "revision": STAGE_REVISIONS["docs"]}
     if input_kind in IMAGE_COPY_INPUT_KINDS:
         # WHY: timestamp: lists made before gave these documents the times of the extracted copies.
         doc_search["document_times"] = "file-list"
@@ -135,8 +142,8 @@ def run_stage_reuse_bindings(
             "files": files,
             "docs-extract": {**doc_search, "extract": dict(extract)},
             "files-extract": {**files, "extract": dict(extract)},
-            "timeline": downstream,
-            "indicators": downstream,
+            "timeline": {**downstream, "timeline_revision": STAGE_REVISIONS["timeline"]},
+            "indicators": {**downstream, "indicator_revision": STAGE_REVISIONS["indicators"]},
         }
     )
     return {

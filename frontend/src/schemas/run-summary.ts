@@ -84,6 +84,12 @@ partly_searched?: {
 [k: string]: unknown | undefined
 }[]
 skipped_links?: string[]
+restarted?: {
+[k: string]: unknown | undefined
+}
+read_again?: {
+[k: string]: unknown | undefined
+}
 summary: {
 [k: string]: unknown | undefined
 }

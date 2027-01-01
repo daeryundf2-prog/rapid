@@ -39,15 +39,28 @@ def exif_datetime_iso(value: object, *, subsec: object = "", offset: object = ""
     return text
 
 
+def gps_time_of_day(timestamp: object) -> tuple[float, float, float] | None:
+    """Hour, minute and second of GPSTimeStamp, or None when they are not a time of day.
+
+    WHY: Exif 2.32 4.6.6: GPSTimeStamp is three RATIONALs of a UTC time (hour, minute, second); a damaged value such as
+    4294967295/1 hours is no time, and a leap second is 60.
+    """
+    if not isinstance(timestamp, Sequence) or isinstance(timestamp, (str, bytes, bytearray)) or len(timestamp) < 3:
+        return None
+    hour, minute, second = (rational_to_float(part) for part in timestamp[:3])
+    if hour is None or minute is None or second is None:
+        return None
+    if not (0 <= hour < 24 and 0 <= minute < 60 and 0 <= second < 61):
+        return None
+    return hour, minute, second
+
+
 def gps_iso_timestamp(datestamp: object, timestamp: object) -> str:
     date_match = re.match(r"^\s*(\d{4})[:\-](\d{2})[:\-](\d{2})", exif_text(datestamp))
-    if not date_match or not isinstance(timestamp, Sequence) or isinstance(timestamp, (str, bytes)) or len(timestamp) < 3:
+    time_of_day = gps_time_of_day(timestamp)
+    if not date_match or time_of_day is None:
         return ""
-    hour = rational_to_float(timestamp[0])
-    minute = rational_to_float(timestamp[1])
-    second = rational_to_float(timestamp[2])
-    if hour is None or minute is None or second is None:
-        return ""
+    hour, minute, second = time_of_day
     whole = int(second)
     micro = int(round((second - whole) * 1_000_000))
     try:
@@ -159,6 +172,9 @@ def apply_gps_fields(profile: dict[str, object], gps: Mapping[str, object], *, l
     altitude = gps_altitude_to_meters(exif_scalar(gps.get("altitude")), exif_scalar(gps.get("altitude_ref")))
     direction = rational_to_float(exif_scalar(gps.get("img_direction")))
     gps_time_text = gps_timestamp_to_text(gps.get("timestamp"))
+    if gps.get("timestamp") is not None and not gps_time_text:
+        profile["parse_notes"] = [*(profile.get("parse_notes") or []), "gps-timestamp-unreadable"]
+        profile["gps_timestamp_raw"] = str(gps["timestamp"])[:200]
     gps_date_text = exif_text(gps.get("datestamp"))
     gps_datetime_utc = f"{gps_date_text} {gps_time_text}Z" if gps_date_text and gps_time_text else ""
     has_gps = latitude is not None and longitude is not None
@@ -278,13 +294,10 @@ def gps_altitude_to_meters(value: object, ref: object) -> float | None:
 
 
 def gps_timestamp_to_text(value: object) -> str:
-    if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)) or len(value) < 3:
+    time_of_day = gps_time_of_day(value)
+    if time_of_day is None:
         return ""
-    hour = rational_to_float(value[0])
-    minute = rational_to_float(value[1])
-    second = rational_to_float(value[2])
-    if hour is None or minute is None or second is None:
-        return ""
+    hour, minute, second = time_of_day
     return f"{int(hour):02d}:{int(minute):02d}:{second:06.3f}".rstrip("0").rstrip(".")
 
 

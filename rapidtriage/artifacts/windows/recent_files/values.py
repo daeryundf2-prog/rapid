@@ -109,8 +109,8 @@ def read_c_string(data: bytes, offset: int, encoding: str) -> str:
             break
         end += step
     if encoding == "lnk-ansi":
-        return decode_lnk_ansi(data[offset:end])
-    return decode_text(data[offset:end], encoding)
+        return decode_lnk_ansi_exact(data[offset:end])
+    return data[offset:end].decode(encoding, errors="replace")
 
 
 def decode_lnk_ansi(data: bytes) -> str:

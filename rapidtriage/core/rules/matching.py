@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import re
+from collections import Counter
 from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 
@@ -24,6 +25,8 @@ class _RuleEvaluator:
     def __init__(self, rule_set: RuleSet) -> None:
         self.rule_set = rule_set
         self._hash_cache: dict[str, str | None] = {}
+        self.date_undecided: Counter[str] = Counter()
+        """Records per rule that meet every other condition but have a time whose unknown zone decides the date."""
 
     def annotate_items(self, items: Sequence[MutableMapping[str, object]], contexts: Iterable[RecordContext]) -> dict[str, object]:
         """Annotate ``items`` in place; ``contexts`` is consumed one row at a time and may read the row's file.
@@ -41,7 +44,7 @@ class _RuleEvaluator:
                 item["matched_rules"] = matched_rules
             if ioc_hits:
                 item["ioc_hits"] = ioc_hits
-        return summarize_annotated_items(items)
+        return {**summarize_annotated_items(items), "date_undecided": self.date_undecided}
 
     def evaluate_context(self, context: RecordContext) -> tuple[list[str], list[dict[str, object]]]:
         matched_rules: list[str] = []
@@ -80,7 +83,8 @@ class _RuleEvaluator:
             return None
         if rule.artifact_types and artifact_type not in rule.artifact_types:
             return None
-        if not matches_timestamp(context.timestamp, rule):
+        in_time = matches_timestamp(context.timestamp, rule, zone_unknown=context.timestamp_zone_unknown)
+        if in_time is False:
             return None
 
         rule_hits: list[dict[str, object]] = []
@@ -105,6 +109,9 @@ class _RuleEvaluator:
             return None
         rule_hits.extend(build_ioc_hits(rule.id, "url", url_hits))
 
+        if in_time is None:
+            self.date_undecided[rule.id] += 1
+            return None
         return rule_hits
 
     def _resolve_hash(self, path: str | None) -> str | None:
@@ -135,6 +142,7 @@ def build_context(
     extension: str,
     artifact_type: str = "",
     timestamp: str | None = None,
+    timestamp_zone_unknown: bool = False,
     text_values: Sequence[str] = (),
     hash_path: str | None = None,
 ) -> RecordContext:
@@ -146,6 +154,7 @@ def build_context(
         extension=extension.lower(),
         artifact_type=artifact_type,
         timestamp=timestamp,
+        timestamp_zone_unknown=timestamp_zone_unknown,
         text_values=normalized_text_values,
         url_values=tuple(urls),
         domain_values=tuple(domains),

@@ -615,6 +615,35 @@ class WalFrameTests(DatabaseCase):
         wal.write_bytes(write_wal_header()[:31])
         self.assertEqual(parse_sqlite_wal_file(wal, max_frames=5)["status"], "invalid-short-header")
 
+    def test_frames_after_the_last_commit_are_not_applied(self) -> None:
+        """4.4: a transaction ends at a commit frame; frames a cache spill wrote after the last one are valid by checksum
+        but SQLite reads only the committed rows. A preview that stops early cannot tell yet."""
+        with contextlib.closing(sqlite3.connect(self.path, isolation_level=None)) as connection:
+            if connection.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
+                self.skipTest("no WAL support on this file system")
+            connection.execute("PRAGMA wal_autocheckpoint=0")
+            connection.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, a TEXT)")
+            connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            connection.execute("PRAGMA cache_size=1")
+            connection.execute("INSERT INTO t VALUES(1, 'committed')")
+            connection.execute("BEGIN")
+            for number in range(2, 200):
+                connection.execute("INSERT INTO t VALUES(?, ?)", (number, "never committed " + "x" * 100))
+            copy = self.root / "copy"
+            copy.write_bytes(self.path.read_bytes())
+            wal = self.root / "copy-wal"
+            wal.write_bytes(Path(f"{self.path}-wal").read_bytes())
+            connection.execute("ROLLBACK")
+        frames = parse_sqlite_wal_file(wal, max_frames=500)["frames"]
+        last_commit = max(frame["frame_index"] for frame in frames if frame["is_commit_frame"])
+        self.assertGreater(len(frames), last_commit)
+        self.assertTrue(all(frame["checksum_valid"] for frame in frames))
+        self.assertEqual([frame["committed"] for frame in frames], [frame["frame_index"] <= last_commit for frame in frames])
+        cut = parse_sqlite_wal_file(wal, max_frames=last_commit + 1)
+        self.assertEqual([frame["committed"] for frame in cut["frames"]], [True] * last_commit + [None])
+        with contextlib.closing(sqlite3.connect(copy)) as connection:
+            self.assertEqual(connection.execute("SELECT id FROM t").fetchall(), [(1,)])
+
 
 class TrustedRowMatchTests(unittest.TestCase):
     """A trusted export confirms a carved row only when table and content agree."""

@@ -15,7 +15,7 @@ import os
 import queue
 import sqlite3
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
@@ -108,14 +108,16 @@ class ParallelTextIndex:
 
     def _index(self, path: Path) -> None:
         """Thread body. After a failure it still takes rows, so :meth:`add` never waits for a dead worker."""
+        # WHY: each worker of the evidence index gets one sentinel; its iterator stays exhausted if finalizing the index fails.
+        batches = iter(self._rows.get, None)
         try:
-            self._index_rows(path)
+            self._index_rows(path, batches)
         except Exception as exc:
             self._errors.append(exc)
-            while self._rows.get() is not None:
+            for _ in batches:
                 pass
 
-    def _index_rows(self, path: Path) -> None:
+    def _index_rows(self, path: Path, batches: Iterator[Sequence[tuple[object, ...]]]) -> None:
         connection = sqlite3.connect(path, isolation_level=None)
         try:
             connection.execute("PRAGMA journal_mode = OFF")
@@ -125,7 +127,7 @@ class ParallelTextIndex:
             for table, schema in self._schemas.items():
                 connection.execute(schema)
                 connection.execute(f"INSERT INTO {table}({table}, rank) VALUES('automerge', 0)")
-            while (rows := self._rows.get()) is not None:
+            for rows in batches:
                 for insert in self._inserts:
                     connection.executemany(insert, rows)
             for table in self._schemas:

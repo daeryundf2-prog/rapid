@@ -415,7 +415,6 @@ class FirefoxProviderEndToEndTests(unittest.TestCase):
         self.assertEqual({row["profile"] for row in cookies}, {"abc.default-release"})
         self.assertNotIn(SESSION_VALUE, json.dumps([record.details for record in records], ensure_ascii=False, default=str))
 
-
     def test_profile_summary_has_the_downloads_and_the_timeline_has_each_time_once(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -435,6 +434,23 @@ class FirefoxProviderEndToEndTests(unittest.TestCase):
             {name: events[f"artifact-browser-{name}"] for name in ("history-last-visited", "visit-visited", "download-started", "download-ended")},
             {"history-last-visited": 2, "visit-visited": 2, "download-started": 1, "download-ended": 1},
         )
+
+
+class MissingVisitDictionaryTests(unittest.TestCase):
+    def test_visits_survive_a_missing_url_table_in_either_browser(self) -> None:
+        for path, table, columns, dictionary in (
+            ("Local/Google/Chrome/User Data/Default/History", "visits", "url, visit_time, transition", "urls"),
+            ("Roaming/Mozilla/Firefox/Profiles/a.default/places.sqlite", "moz_historyvisits", "place_id, visit_date, visit_type", "moz_places"),
+        ):
+            with self.subTest(table=table), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                sqlite_file(root / "Users/kim/AppData" / path, f"CREATE TABLE {table}(id INTEGER PRIMARY KEY, {columns});",
+                            {table: [(41, 7, 13348540800000000 if table == "visits" else 1700000000000000, 1)]})
+                rows = list(WindowsBrowserArtifactsProvider().collect(root))
+                visit, = [r.details for r in rows if r.artifact_type == "browser-visit"]
+                self.assertEqual((visit["source_row_id"], visit["url_id"], visit["url"]), (41, 7, ""))
+                self.assertTrue(visit["timestamp"])
+                self.assertTrue(any(dictionary in r.details["reason"] for r in rows if r.artifact_type == "browser-parse-error"))
 
 
 class FirefoxChromiumKeyParityTests(unittest.TestCase):

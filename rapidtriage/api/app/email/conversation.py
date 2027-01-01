@@ -17,33 +17,46 @@ from ..helpers import stable_payload_sha256
 from .messages import parsed_message_date
 
 
+def _thread_root(key: str, parents: Mapping[str, str | None], roots: dict[str, str]) -> str:
+    """Resolve each unambiguous parent once. Only cycle members can name the cycle."""
+    path: dict[str, int] = {}
+    while key not in roots and (parent := parents.get(key)) and parent != key:
+        if key in path:
+            key = min(node for node, index in path.items() if index >= path[key])
+            break
+        path[key] = len(path)
+        key = parent
+    root = roots.get(key, key)
+    for node in path:
+        roots[node] = root
+    return root
+
+
 def build_email_threads(messages: list[dict[str, object]]) -> list[dict[str, object]]:
+    keys = [email_thread_key(message) for message in messages]
+    parents: dict[str, str | None] = {}
+    for message, key in zip(messages, keys):
+        identifier = str(message.get("message_id") or "").strip()
+        if identifier:
+            parents[identifier] = key if identifier not in parents else None
+    roots: dict[str, str] = {}
     buckets: dict[str, list[dict[str, object]]] = {}
-    for message in messages:
-        buckets.setdefault(email_thread_key(message), []).append(message)
+    for message, key in zip(messages, keys):
+        buckets.setdefault(_thread_root(key, parents, roots), []).append(message)
     threads = []
     # Mailbox order is storage order (a Sent folder exported first puts the reply before the
     # original); a conversation's first → last and its message order follow the parsed Date header.
     buckets = {key: sorted(rows, key=message_date_sort_key) for key, rows in buckets.items()}
     for key, rows in sorted(buckets.items(), key=lambda item: (thread_sort_date(item[1]), item[0])):
         root = next((row for row in rows if str(row.get("message_id") or "").strip() == key), rows[0])
+        blind = sorted({str(row["bcc"]) for row in rows if row.get("bcc")})
         threads.append(
             {
                 "thread_id": hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()[:16],
                 "subject": root.get("subject") or "(no subject)",
                 "message_count": len(rows),
-                "participants": sorted(
-                    {
-                        value
-                        for row in rows
-                        for value in (
-                            str(row.get("from") or ""),
-                            str(row.get("to") or ""),
-                            str(row.get("cc") or ""),
-                        )
-                        if value
-                    }
-                )[:20],
+                "participants": sorted({str(row[k]) for row in rows for k in ("from", "to", "cc", "bcc") if row.get(k)}),
+                **({"bcc_participants": blind} if blind else {}),
                 "message_indices": [int(row["index"]) for row in rows if isinstance(row.get("index"), int)],
                 "first_date": rows[0].get("date") or "",
                 "last_date": rows[-1].get("date") or "",
@@ -68,6 +81,7 @@ def build_email_conversation_viewer(
                 "subject": thread.get("subject"),
                 "message_count": len(rows),
                 "participants": thread.get("participants", []),
+                **({"bcc_participants": thread["bcc_participants"]} if thread.get("bcc_participants") else {}),
                 "first_date": thread.get("first_date", ""),
                 "last_date": thread.get("last_date", ""),
                 "attachment_count": thread.get("attachment_count", 0),
@@ -128,6 +142,7 @@ def build_email_conversation_manifest(
             "from": str(message.get("from") or ""),
             "to": str(message.get("to") or ""),
             "cc": str(message.get("cc") or ""),
+            **({"bcc": str(message["bcc"])} if message.get("bcc") else {}),
             "date": str(message.get("date") or ""),
             "message_id": str(message.get("message_id") or ""),
             "in_reply_to": str(message.get("in_reply_to") or ""),
@@ -147,6 +162,7 @@ def build_email_conversation_manifest(
             "subject": str(thread.get("subject") or ""),
             "message_count": int(thread.get("message_count") or 0),
             "participants": list(thread.get("participants") or []),
+            **({"bcc_participants": thread["bcc_participants"]} if thread.get("bcc_participants") else {}),
             "first_date": str(thread.get("first_date") or ""),
             "last_date": str(thread.get("last_date") or ""),
             "attachment_count": int(thread.get("attachment_count") or 0),

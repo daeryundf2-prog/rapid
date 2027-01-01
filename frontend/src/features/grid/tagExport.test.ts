@@ -7,7 +7,7 @@ import { csvCell } from "../review/csv";
 import { resetCaseTagStore, useCaseTagStore } from "../review/tagStore";
 import { reviewCollection } from "./columns/review";
 import { draftRow } from "./reportDraft";
-import { applyReviewAction, notifyReviewApplied } from "./reviewActions";
+import { exportTargetOf, notifyReviewApplied } from "./reviewActions";
 import { installFetch, jsonResponse } from "./testSupport";
 
 const raw = {
@@ -144,25 +144,16 @@ describe("tagged exports", () => {
     expect(rec.output).toContain(raw.locator);
     expect(JSON.stringify(rec)).not.toContain("NEVER_EXPORT");
   });
-  it("retains both locators for one whole original, rejects partial inputs", async () => {
-    const calls = installFetch({ "/extract": () => jsonResponse({ summary: { extracted_count: 1 } }) });
-    const second = row({ target_id: "15", locator: "/artifacts/3" });
-    await applyReviewAction("r", [row(), second], "extract");
-    expect(calls[0]?.body).toMatchObject({
-      rows: [
-        {
-          path: raw.path,
-          requested_records: [
-            { item_id: row().rowKey, locator: raw.locator },
-            { item_id: second.rowKey, locator: "/artifacts/3" },
-          ],
-        },
-      ],
+  it("names the source record of a board row, not the board row, when it is exported", () => {
+    expect(exportTargetOf(row())).toEqual({
+      collection: "artifacts",
+      kind: row().ref.kind,
+      locator: raw.locator,
     });
-    await expect(
-      applyReviewAction("r", [row(), row({ target_id: "14", path: null })], "extract"),
-    ).rejects.toThrow();
-    expect(calls).toHaveLength(1);
+    const document = row({ collection: "docs", kind: "", locator: "/candidates/3" });
+    expect(exportTargetOf(document)).toEqual({ collection: "docs", kind: "", locator: "/candidates/3" });
+    const analysis = row({ collection: "analysis", kind: "a1", locator: "/rows/3" });
+    expect(exportTargetOf(analysis)).toEqual({ collection: "analysis", kind: "a1", locator: "/rows/3" });
   });
   it("does not let a pending mark refresh replace another run's tags", async () => {
     vi.useFakeTimers();

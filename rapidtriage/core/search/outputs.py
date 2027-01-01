@@ -9,6 +9,7 @@ from typing import Any
 
 from .. import run_summary_file
 from ..artifact_profiles import iter_artifact_output_rows
+from ..docs.redaction import mask_shown_value
 from ..json_stream import JsonStreamError, iter_array_items
 from ..search_budget import SourceScan
 
@@ -83,5 +84,6 @@ def iter_path_array(path: Path, member: str, *, scan: SourceScan | None = None):
 
 
 def compact_json_preview(value: Any, *, limit: int = 240) -> str:
-    text = json.dumps(value, ensure_ascii=False, sort_keys=True)
+    """The start of ``value`` as JSON, its secrets masked before the cut."""
+    text = json.dumps(mask_shown_value(value), ensure_ascii=False, sort_keys=True)
     return text[:limit] + ("..." if len(text) > limit else "")

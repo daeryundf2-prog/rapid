@@ -60,7 +60,8 @@ MAX_HASH_MEMBERS = 200
 MAX_RATIO = 1000
 MAX_NAME_BYTES = 4096
 FILETIME_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
-PARSER_VERSION = "egg-alz-listing-v1"
+PARSER_VERSION = "egg-alz-listing-v2"
+NAME_CUT = "cut"
 
 
 class ArchiveFormatError(ValueError):
@@ -219,6 +220,7 @@ def list_egg(path: Path, *, extract: bool = True, check_cancel: Callable[[], Non
             elif signature == EGG_SOLID:
                 archive["solid"] = True
         hashed = 0
+        cut_names: list[int] = []
         try:
             while reader.tell() < min(size, MAX_SCAN_BYTES):
                 if check_cancel is not None and len(entries) % 200 == 0:
@@ -237,12 +239,18 @@ def list_egg(path: Path, *, extract: bool = True, check_cancel: Callable[[], Non
                     break
                 entry, hashed = _egg_file(reader, archive, extract=extract, hashed=hashed)
                 entries.append(entry)
+                if entry["name_encoding"] == NAME_CUT:
+                    status = "egg-partial"
+                    cut_names.append(len(entries))
         except ArchiveFormatError as exc:
             status = "egg-partial"
             notes.append(f"corrupt: {exc}"[:200])
     if uneven := [f"size-mismatch:{entry['name']}" for entry in entries if entry["extract_note"] == "size-mismatch"]:
-        notes += uneven
+        notes += uneven[:5] + ([f"size-mismatch: 외 {len(uneven) - 5}개"] if len(uneven) > 5 else [])
         status = "egg-partial"
+    if cut_names:
+        shown = ", ".join(map(str, cut_names[:5])) + (" 등" if len(cut_names) > 5 else "")
+        notes.append(f"이름이 비었거나 잘려 읽지 못한 항목 {len(cut_names)}개(순서: {shown})")
     return _profile("egg", status, entries, notes, archive)
 
 
@@ -262,17 +270,13 @@ def _egg_file(reader: _Reader, archive: dict[str, object], *, extract: bool, has
         flag, data = _extra(reader)
         if signature == EGG_FILENAME:
             name_encrypted = bool(flag & 0x08)
-            position = 0
-            locale = None
-            if flag & 0x10:
-                locale = struct.unpack_from("<H", data, position)[0]
-                position += 2
-            if flag & 0x20:
-                position += 4  # parent path id
+            start = (2 if flag & 0x10 else 0) + (4 if flag & 0x20 else 0)
             if name_encrypted:
                 name, name_encoding = "", "encrypted"
+            elif len(data) <= start:
+                name, name_encoding = "", NAME_CUT
             else:
-                name, name_encoding = _decode_name(data[position:], locale)
+                name, name_encoding = _decode_name(data[start:], struct.unpack_from("<H", data)[0] if flag & 0x10 else None)
         elif signature == EGG_WINDOWS_INFO and len(data) >= 9:
             modified = _filetime(struct.unpack_from("<Q", data, 0)[0])
             attributes = data[8]

@@ -14,6 +14,7 @@ from ..artifact_filter import (
     FILES_COLLECTIONS,
     files_page_base,
     filter_files_by_category,
+    filter_indexed_files_by_category,
 )
 from ..deleted_files import DELETED_SCOPE, deleted_file_rows
 from ..evidence_response import EvidencePath
@@ -265,13 +266,15 @@ def _files_listing(
     store: RunJobStore, run_id: str, query: FilesQuery, join: FlagsJoin, *, use_index: bool
 ) -> dict[str, object]:
     """A ``GET /files`` page other than the unfiltered row-index page; with ``use_index`` a
-    folder / special node of a large output reads its rows through the row index (a row index
-    gone stale meanwhile raises :class:`StaleIndexError`: the caller retries without it)."""
+    folder / special node or a category-only filter of a large output reads its rows through the
+    row index (a row index gone stale meanwhile raises :class:`StaleIndexError`: the caller retries
+    without it)."""
     collection, offset, limit = query.collection, query.offset, query.limit
-    # A folder / special node of a large output: its rows are read through the row index.
+    # WHY: A large output keeps the row positions of each category beside its byte offsets, so such a page reads only its own rows.
+    category_only = bool(query.categories) and not query.by_folder
     big = (
         large_output_index(get_output_path(store, run_id, "files"))
-        if use_index and limit > 0 and query.by_folder and not query.filters_rows
+        if use_index and limit > 0 and (query.by_folder or category_only) and not query.filters_rows
         else None
     )
     if big is not None and big.count(collection) is None:
@@ -299,7 +302,7 @@ def _files_listing(
     prefetch = restrict
     if big is not None and restrict is not None and not query.categories:
         prefetch = restrict[offset : offset + limit]
-    if big is not None and (prefetch is None or len(prefetch) > PREFETCH_ROWS_MAX):
+    if big is not None and not category_only and (prefetch is None or len(prefetch) > PREFETCH_ROWS_MAX):
         current, payload = stable_files_payload(store, run_id)
         if current != key:
             raise StaleIndexError("files changed while applying a folder filter")
@@ -315,7 +318,11 @@ def _files_listing(
         _echo_conditions(page, query.conditions)
     elif query.categories or row_filter is not None:
         page = _echo_conditions(
-            filter_files_by_category(
+            filter_indexed_files_by_category(
+                payload, query.categories, index=big, offset=offset, limit=limit, collection=collection
+            )
+            if big is not None and row_filter is None
+            else filter_files_by_category(
                 payload, query.categories, offset=offset, limit=limit, collection=collection, row_filter=row_filter
             ),
             query.conditions,
@@ -456,8 +463,9 @@ def register_file_routes(router: APIRouter, store: RunJobStore) -> None:
 
         특이사항: rows carry ``flags`` (kind ``files:<scope>``) and the page
         reports ``flags_join`` like ``GET /artifacts``; ``flag``/``flag_grade``
-        filter and ``sort=flags`` (the only sort here; others are a 422)
-        orders A, B, C, unflagged (``limit > 0``; composes with ``category``).
+        filter and ``sort=flags`` orders A, B, C, unflagged.
+        Legacy ``sort=name`` retains record order and reports this in
+        ``pagination.sort_warning``. Other unsupported sorts return 422.
 
         ``scope`` picks the files-output list: ``candidates`` (default; files
         of the selected categories) or ``inventory`` (every other scanned file,
@@ -493,9 +501,10 @@ def register_file_routes(router: APIRouter, store: RunJobStore) -> None:
         list_view = parse_view(view)
         categories = frozenset(item.strip() for item in category if item.strip())
         sort_flags = is_flags_sort(sort)
-        if sort and sort.strip() and not sort_flags:
-            # Only sort=flags exists here; other values are ignored (as before this parameter existed).
-            LOGGER.info("GET /files ignores unsupported sort=%r", sort[:64])
+        # WHY: Older clients request the original evidence order with "name".
+        legacy_order = (sort or "").strip() == "name"
+        if sort and sort.strip() and not (sort_flags or legacy_order):
+            raise HTTPException(status_code=422, detail="파일 목록 정렬은 sort=flags만 지원합니다")
         flag_query = parse_flag_query(flag, flag_grade, sort_flags=sort_flags)
         reject_geo(geo)
         conditions = row_conditions_or_422(
@@ -523,5 +532,7 @@ def register_file_routes(router: APIRouter, store: RunJobStore) -> None:
             cursor=cursor,
         )
         page = _deleted_page(store, run_id, query) if scope == DELETED_SCOPE else files_page(store, run_id, query)
+        if legacy_order:
+            page["pagination"]["sort_warning"] = "이름순 정렬을 지원하지 않아 파일 목록의 원래 순서로 표시합니다"
         page["applied_filters"] = applied_filters
         return project_page(page, scope) if list_view else page

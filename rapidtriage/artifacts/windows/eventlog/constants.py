@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 EVENT_LOG_ROOT = ("Windows", "System32", "winevt", "Logs")
-PARSER_VERSION = "eventlog-normalized-v23"
+PARSER_VERSION = "eventlog-normalized-v24"
 PROVIDER_NAME = "windows-eventlog"
 EVENT_EXPORT_SUFFIXES = {".xml", ".json", ".jsonl", ".ndjson", ".csv"}
 ETL_SUFFIXES = {".etl"}
@@ -14,7 +14,7 @@ EVENTLOG_SUFFIXES = EVENT_EXPORT_SUFFIXES | ETL_SUFFIXES | {".evtx", ".evt"}
 MPLOG_FILENAME_RE = re.compile(r"^mplog-.*\.log$", re.IGNORECASE)
 MPLOG_LINE_RE = re.compile(r"^(?P<time>\d{4}-\d{2}-\d{2}T[0-9:.]+Z?)\s+(?P<body>.+)$")
 MPLOG_PATH_RE = re.compile(r"[A-Za-z]:\\[^\s]+")
-MPLOG_PARSER_VERSION = "defender-mplog-v1"
+MPLOG_PARSER_VERSION = "defender-mplog-v2"
 ETL_SCAN_LIMIT = 4 * 1024 * 1024
 ETL_PROVIDER_HINTS = (
     "Microsoft-Windows-Kernel-PnP",
@@ -162,6 +162,9 @@ EVENTLOG_TRIAGE_IDENTITY_KEYS = (
     "event_data_duplicate_names",
     "evtx_lone_surrogate_references",
     "export_lone_surrogate_escapes",
+    # WHY: a replaced .evt string must say so and keep its stored bytes also in the default (triage) collection.
+    "evt_string_status",
+    "evt_invalid_utf16_strings_hex",
 )
 # Pivot fields kept only when non-empty (consumers read them with .get()).
 EVENTLOG_TRIAGE_PIVOT_KEYS = (

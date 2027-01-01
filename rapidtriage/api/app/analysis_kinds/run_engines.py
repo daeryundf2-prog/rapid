@@ -1,8 +1,10 @@
-"""Kinds that run one core engine over a run: memory-import, search-index, artifact-export, triage-flags, derived."""
+"""Kinds that run one core engine over a run: memory-import, search-index, artifact-export, selection-export, triage-flags, derived."""
 
 from __future__ import annotations
 
+import json
 import re
+import uuid
 from collections import Counter
 from collections.abc import Collection, Mapping
 from pathlib import Path
@@ -21,7 +23,8 @@ from ..analyses import (
     RunScope,
     analyses_root,
 )
-from ..helpers import run_source_filter
+from ..helpers import CASE_GRANTS_APPLY, run_source_filter
+from ..models import MAX_SELECTED_ROWS, SelectionExportRow
 from .base import _Options, iter_evidence_files
 
 # --- memory import --------------------------------------------------------------------
@@ -130,11 +133,11 @@ def run_search_index(ctx: AnalysisContext) -> None:
 
 
 class ArtifactExportOptions(_Options):
-    pass
+    format: Literal["xlsx", "csv", "json"] = "xlsx"
 
 
 def run_artifact_export_kind(ctx: AnalysisContext) -> None:
-    """Build the run's artifact-export workbook + hash manifest in the background (N18).
+    """Build the run's artifact export + hash manifest in the background (N18).
 
     Previously this ran synchronously inside the POST handler, blocking the request for the
     minutes a ~1M-row workbook takes to stream; it now runs here like ``search-index``, with
@@ -155,8 +158,54 @@ def run_artifact_export_kind(ctx: AnalysisContext) -> None:
         ctx.scope.run_id,
         generated_by=ctx.state.get("requested_by") if isinstance(ctx.state.get("requested_by"), str) else None,
         progress=progress,
+        format_name=ctx.options.format,  # type: ignore[attr-defined]
     )
     ctx.summary.update(result)
+
+
+class SelectionExportOptions(_Options):
+    format: Literal["xlsx", "csv", "html", "json"] = "xlsx"
+    include_files: bool = False
+    rows: list[SelectionExportRow] = Field(default_factory=list, max_length=MAX_SELECTED_ROWS)
+    # WHY: provenance: set by the server; the rows wait in a file, because the state of the job is written every half second.
+    rows_file: str = ""
+    case_grants: bool = False
+
+
+def prepare_selection_export(options: SelectionExportOptions, scope: RunScope) -> dict[str, object]:
+    from ..runops.selection_export import check_selected_row, copies_refused
+
+    rows = list(dict.fromkeys((row.collection, row.kind, row.locator) for row in options.rows))
+    if not rows:
+        raise HTTPException(status_code=422, detail="내보낼 행이 없습니다")
+    for row in rows:
+        check_selected_row(*row)
+    grants = CASE_GRANTS_APPLY.get()
+    if grants and any(collection == "analysis" for collection, _kind, _locator in rows):
+        # WHY: provenance: an analysis can read files of another case, and case grants do not cover its rows.
+        raise HTTPException(status_code=403, detail="사건별 권한을 쓰는 서버에서는 추가 분석 결과의 행을 내보낼 수 없습니다")
+    if options.include_files and (refused := copies_refused(scope)):
+        raise HTTPException(status_code=409, detail=refused)
+    root = analyses_root(scope.output_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    name = f"selection-{uuid.uuid4().hex}.json"
+    (root / name).write_text(json.dumps(rows), encoding="utf-8")
+    return {"format": options.format, "include_files": options.include_files, "rows_file": name, "case_grants": grants}
+
+
+def run_selection_export_kind(ctx: AnalysisContext) -> None:
+    """The rows an examiner selected as one list, with copies of the original files when asked for."""
+    from ..runops.selection_export import build_selection_export
+
+    options: SelectionExportOptions = ctx.options  # type: ignore[assignment]
+    waiting = analyses_root(ctx.scope.output_dir) / options.rows_file
+    rows = [(collection, kind, locator) for collection, kind, locator in json.loads(waiting.read_text(encoding="utf-8"))]
+    waiting.unlink()
+    applied = CASE_GRANTS_APPLY.set(options.case_grants)
+    try:
+        ctx.summary.update(build_selection_export(ctx, rows, options.format, include_files=options.include_files))
+    finally:
+        CASE_GRANTS_APPLY.reset(applied)
 
 
 # --- triage-flags ---------------------------------------------------------------------------
