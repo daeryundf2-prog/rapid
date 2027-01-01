@@ -16,7 +16,6 @@ from .constants import (
     M365_COPILOT_CHAT_HOST,
     M365_COPILOT_CHAT_PATH,
     QUERY_HINT_KEYS,
-    SEARCH_HOST_HINTS,
     SEARCH_PAGES,
     SOCIAL_HOST_HINTS,
 )
@@ -127,14 +126,14 @@ def classify_url(parsed, title: str, ai_service: str) -> str:
     lowered = f"{host} {parsed.path} {parsed.query} {title}".lower()
     if ai_service:
         return "ai"
-    if any(token in host for token in SEARCH_HOST_HINTS):
-        return "search"
     if any(host_matches(host, token) for token in EMAIL_HOST_HINTS):
         return "email"
     if any(host_matches(host, token) for token in SOCIAL_HOST_HINTS):
         return "social"
     if any(host_matches(host, token) for token in CLOUD_HOST_HINTS):
         return "cloud"
+    if _search_query_field(parsed):
+        return "search"
     if any(token in lowered for token in ("download", ".zip", ".exe", ".dmg", ".pkg", ".msi")):
         return "download"
     return "web"
@@ -165,11 +164,16 @@ def _query_fields(text: str) -> dict[str, list[str]]:
         return parse_qs(text, encoding="cp949", errors="replace")
 
 
+def _search_query_field(parts) -> str:
+    """The query field with the search words when ``parts`` is a page of a web search engine, else empty."""
+    host, folder = normalize_host(parts.netloc), parts.path.strip("/").partition("/")[0].lower()
+    return next((name for hosts, folders, name in SEARCH_PAGES if folder in folders and hosts.fullmatch(host)), "")
+
+
 def search_term(url: str) -> str:
     """What was searched for at a search engine, by the address of its result page; empty for any other address."""
     parts = safe_parse_url(url)
-    host, folder = normalize_host(parts.netloc), parts.path.strip("/").partition("/")[0].lower()
-    key = next((name for hosts, folders, name in SEARCH_PAGES if folder in folders and hosts.fullmatch(host)), "")
+    key = _search_query_field(parts)
     if not key:
         return ""
     # WHY: format: a page that changes its search in place keeps the first one in the query and puts the last behind "#".
@@ -194,7 +198,11 @@ def safe_parse_url(url: str):
 
 
 def normalize_host(host: str) -> str:
-    return host.lower().split("@")[-1].split(":")[0].strip(".")
+    host = host.lower().split("@")[-1]
+    # WHY: URL format: an IPv6 address is written in brackets because it holds colons itself.
+    if host.startswith("["):
+        return host[1:].partition("]")[0]
+    return host.split(":")[0].strip(".")
 
 
 def host_matches(host: str, domain: str) -> bool:

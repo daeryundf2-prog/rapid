@@ -115,7 +115,11 @@ def _walk_trunk_pages(
 
 
 def sqlite_freelist_deleted_table_rows(
-    database_path: Path, *, max_rows: int = SQLITE_DELETED_RECORD_ROW_CAP
+    database_path: Path,
+    *,
+    max_rows: int = SQLITE_DELETED_RECORD_ROW_CAP,
+    limits: dict[str, int] | None = None,
+    damage: dict[str, object] | None = None,
 ) -> list[dict[str, object]]:
     """Recover readable table-leaf cells still sitting in this database's freelist pages.
 
@@ -123,6 +127,15 @@ def sqlite_freelist_deleted_table_rows(
     bookkeeping; SQLite never zeroes the bytes, so a table-leaf page freed by a DELETE
     without a VACUUM keeps its old cells readable until the page is reused.
     A long or damaged trunk chain still gives the rows of the trunks read before it stopped.
+
+    ``limits`` (optional) receives what the reading limits left out: ``max_rows`` when the row limit
+    stopped the scan, ``freelist_pages_not_examined`` (freed pages beyond the trunk and leaf limits
+    or after the row limit) and ``cells_not_read`` (cells of examined pages past the per-page limit
+    or after the row limit). It stays empty when nothing was left out.
+    ``damage`` (optional) receives what a damaged freelist kept from being read, not a limit:
+    ``freelist_pages_unreachable`` (freed pages the header counts that the trunk chain does not reach) and
+    ``freelist_anomalies`` (loop, page out of range, a leaf count larger than its page, a header count larger
+    than the chain). It stays empty when the freelist is whole.
     """
     header_profile = sqlite_database_header_profile(database_path)
     freelist_profile = sqlite_freelist_profile(database_path, header_profile)
@@ -133,15 +146,42 @@ def sqlite_freelist_deleted_table_rows(
         return []
     rootpage_map = sqlite_schema_rootpage_map(sqlite_schema_profile(database_path))
     leaf_pages: list[int] = []
-    for trunk in freelist_profile.get("trunk_pages", []):
+    trunk_pages = freelist_profile.get("trunk_pages", [])
+    for trunk in trunk_pages:
         # WHY: by the SQLite format a leaf count larger than the page is no trunk page; its numbers may name live pages.
         if isinstance(trunk, dict) and "freelist-leaf-count-exceeds-page" not in trunk.get("anomalies", []):
             leaf_pages.extend(int(leaf) for leaf in trunk.get("leaf_pages_preview", []) or [])
+    cut: dict[str, int] = {}
     try:
         with database_path.open("rb") as handle:
-            return _deleted_rows_of_pages(handle, leaf_pages, header_profile, rootpage_map, max_rows=max_rows)
+            rows = _deleted_rows_of_pages(handle, leaf_pages, header_profile, rootpage_map, max_rows=max_rows, cut=cut)
     except OSError:
         return []
+    anomalies = [str(item) for item in freelist_profile.get("anomalies", []) if item != "freelist-trunk-preview-limit-reached"]
+    # WHY: in the SQLite freelist a trunk itself is a freed page that was read, so only leaves beyond the limit are cut.
+    leaf_cut = 0
+    for trunk in trunk_pages:
+        if isinstance(trunk, dict) and "freelist-leaf-count-exceeds-page" not in trunk.get("anomalies", []):
+            leaf_cut += int(trunk.get("leaf_pointer_count") or 0) - len(trunk.get("leaf_pages_preview", []) or [])
+    remaining = int(freelist_profile.get("total_freelist_pages") or 0) - len(trunk_pages) - len(leaf_pages) - leaf_cut
+    # WHY: only the trunk limit stops the SQLite chain early on purpose; else the pages the header counts beyond the chain are
+    # lost to damage (a wrong header count, a loop, a page out of range), which is no reading limit.
+    stopped_by_limit = "freelist-trunk-preview-limit-reached" in freelist_profile.get("anomalies", [])
+    unreachable = 0 if stopped_by_limit else max(0, remaining)
+    if unreachable and not anomalies:
+        anomalies.append("freelist-page-count-exceeds-chain")
+    if damage is not None and (unreachable or anomalies):
+        damage["freelist_pages_unreachable"] = unreachable
+        damage["freelist_anomalies"] = anomalies
+    if limits is not None:
+        not_examined = cut.get("pages_after_row_limit", 0) + leaf_cut + (max(0, remaining) if stopped_by_limit else 0)
+        if cut.get("row_limit_reached"):
+            limits["max_rows"] = max_rows
+        if not_examined:
+            limits["freelist_pages_not_examined"] = not_examined
+        if cut.get("cells_not_read"):
+            limits["cells_not_read"] = cut["cells_not_read"]
+    return rows
 
 
 def _deleted_rows_of_pages(
@@ -151,12 +191,16 @@ def _deleted_rows_of_pages(
     rootpage_map: Mapping[int, dict[str, object]],
     *,
     max_rows: int,
+    cut: dict[str, int],
 ) -> list[dict[str, object]]:
+    """Rows of the freed table-leaf pages; ``cut`` counts the pages and cells the limits left unread."""
     page_size = int(header_profile["page_size"])
     file_size = handle.seek(0, os.SEEK_END)
     rows: list[dict[str, object]] = []
-    for page_number in leaf_pages:
+    for index, page_number in enumerate(leaf_pages):
         if len(rows) >= max_rows:
+            cut["row_limit_reached"] = 1
+            cut["pages_after_row_limit"] = len(leaf_pages) - index
             break
         page_offset = (page_number - 1) * page_size
         if page_offset < 0 or page_offset + page_size > file_size:
@@ -174,8 +218,12 @@ def _deleted_rows_of_pages(
         if page_profile.get("page_type") != "leaf-table-btree-page" or not isinstance(cell_profile, dict):
             continue
         table = rootpage_map.get(page_number)
-        for cell in cell_profile.get("cells", []):
+        cells = cell_profile.get("cells", [])
+        cut["cells_not_read"] = cut.get("cells_not_read", 0) + max(0, int(cell_profile.get("cell_count") or 0) - len(cells))
+        for cell_index, cell in enumerate(cells):
             if len(rows) >= max_rows:
+                cut["row_limit_reached"] = 1
+                cut["cells_not_read"] += len(cells) - cell_index
                 break
             # WHY: a row that continues on overflow pages is still evidence of its leading values; the cut one is marked truncated.
             if not isinstance(cell, dict) or (cell.get("status") != "parsed" and not cell.get("overflow_page")):

@@ -17,6 +17,7 @@ from .cookies import firefox_cookie_reader
 from .form_values import browser_pii_value
 from .row_records import (
     BrowserRowContext,
+    browser_parse_error_record,
     browser_row_record,
     browser_sqlite_rows,
     readable_downloads,
@@ -141,11 +142,16 @@ def extract_firefox_history_and_downloads(
 def firefox_places_reader(context: BrowserRowContext):
     def reader(connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
         records: list[ArtifactRecord] = []
-        if not sqlite_table_exists(connection, "moz_places"):
-            return records
         places: dict[int, tuple[str, str, str]] = {}
-        select = select_columns(connection, "moz_places", ("id", "url", "title", "visit_count", "typed", "hidden", "last_visit_date"))
-        for row in connection.execute(f"SELECT {select} FROM moz_places ORDER BY id"):
+        if sqlite_table_exists(connection, "moz_places"):
+            select = select_columns(connection, "moz_places", ("id", "url", "title", "visit_count", "typed", "hidden", "last_visit_date"))
+            place_rows = connection.execute(f"SELECT {select} FROM moz_places ORDER BY id")
+        elif sqlite_table_exists(connection, "moz_historyvisits"):
+            records.append(browser_parse_error_record(context, source, reason="moz_places 표가 없어 방문 URL을 확인할 수 없습니다."))
+            place_rows = ()
+        else:
+            return records
+        for row in place_rows:
             place_id = row_number(row["id"])
             numbers, unread = read_numbers(visit_count=row["visit_count"])
             typed = browser_int(row["typed"])
@@ -385,7 +391,8 @@ def extract_firefox_downloads(
                     "state_name": FIREFOX_DOWNLOAD_STATES.get(state, "") if payload.get("state") is not None else "",
                     "ended_at": unix_millis_to_iso(payload.get("endTime")),
                     "url_chain": [url] if url else [],
-                    "file_name": title or target_path.replace("/", "\\").rsplit("\\", 1)[-1],
+                    "file_name": target_path.replace("/", "\\").rsplit("\\", 1)[-1],
+                    "page_title": title,
                     "destination_file_uri": str(destination["content"] or "") if destination is not None else "",
                     "deleted": bool(payload.get("deleted")) if "deleted" in payload else None,
                     "place_id": place_id,

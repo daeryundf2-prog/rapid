@@ -19,6 +19,7 @@ from .ai_storage import role_to_direction, useful_conversation_text
 from .constants import MAX_AI_CONVERSATION_ROWS
 from .urls import detect_ai_service
 
+MESSAGE_TEXT_KEYS = ("content", "text", "message", "body", "parts")
 CONVERSATION_CHILD_KEYS = ("mapping", "messages", "chat_messages", "turns", "items", "conversations", "conversation")
 
 
@@ -65,10 +66,12 @@ def extract_ai_export_rows(
     source_size: int,
     source_modified: FileTime,
     service_hint: str,
+    document_index: int = 0,
 ) -> list[dict[str, object]]:
     context = {
         "service_hint": service_hint or infer_ai_service_from_payload(payload) or "AI service",
         "conversation_id": "",
+        "document_index": document_index,
         "conversation_title": "",
         "timestamp": None,
         "export_schema_profile": infer_ai_export_schema_profile(payload, service_hint=service_hint),
@@ -108,6 +111,8 @@ def walk_ai_export_payload(
         )
     elif isinstance(value, Mapping):
         context = ai_export_context_for(value, context)
+        if any(key in value for key in ("mapping", "messages", "chat_messages", "turns", "items")):
+            context["container_pointer"] = json_pointer
         if CUT_MARK not in value:
             node_rows = ai_export_node_rows(value, source_fields=source_fields, context=context, json_pointer=json_pointer)
             rows.extend(node_rows[: MAX_AI_CONVERSATION_ROWS - len(rows)])
@@ -161,7 +166,10 @@ def ai_export_children(value: Mapping[str, object], json_pointer: str) -> Iterat
             continue
         for token, item in members:
             yield join_json_pointer(join_json_pointer(json_pointer, key), str(token)), item
+    has_role = bool(normalize_ai_export_role(value))
     for key, child in value.items():
+        if isinstance(child, Mapping) and (key == "message" or (has_role and key in MESSAGE_TEXT_KEYS)) and normalize_ai_export_role(child):
+            continue  # WHY: the evidence row of this object already holds the text of the nested message.
         if key not in CONVERSATION_CHILD_KEYS and isinstance(child, (Mapping, list)):
             yield join_json_pointer(json_pointer, key), child
 
@@ -266,7 +274,7 @@ def ai_export_message_row(
     role = normalize_ai_export_role(value)
     if not role:
         return None
-    text, text_key = first_ai_export_text_with_key(value, ("content", "text", "message", "body", "parts"))
+    text, text_key = first_ai_export_text_with_key(value, MESSAGE_TEXT_KEYS)
     if not useful_conversation_text(text):
         return None
     return build_ai_export_row(
@@ -309,6 +317,7 @@ def build_ai_export_row(
         "source_sha256": source_sha256,
         "source_json_pointer": source_json_pointer,
         "source_offset": offset,
+        **({"document_index": context["document_index"]} if context.get("document_index") else {}),
         "text_sha256": text_sha256,
         "conversation_id": conversation_id,
     }
@@ -316,7 +325,10 @@ def build_ai_export_row(
         "ai_service": service,
         "direction": direction,
         "role": role,
-        "text": text[:1500],
+        "text": text,
+        "text_length": len(text),
+        "text_preview": text[:1500],
+        "preview_truncated": len(text) > 1500,
         "text_sha256": text_sha256,
         "confidence": confidence,
         "storage_area": "service-export",
@@ -331,6 +343,8 @@ def build_ai_export_row(
         "source_path": source_path,
         "source_sha256": source_sha256,
         "conversation_id": conversation_id,
+        "container_pointer": context.get("container_pointer"),
+        "document_index": context.get("document_index", 0),
         "conversation_id_hash": hashlib.sha256(conversation_id.encode("utf-8", "surrogatepass")).hexdigest() if conversation_id else "",
         "conversation_title": str(context.get("conversation_title") or ""),
         "timestamp": context.get("timestamp"),
@@ -373,12 +387,12 @@ def normalize_ai_export_text(value: object) -> str:
     if value is None:
         return ""
     if isinstance(value, str):
-        return re.sub(r"\s+", " ", value).strip()[:1500]
+        return re.sub(r"\s+", " ", value).strip()
     if isinstance(value, (int, float, bool)):
         return str(value)
     if isinstance(value, list):
         parts = [normalize_ai_export_text(item) for item in value]
-        return re.sub(r"\s+", " ", " ".join(part for part in parts if part)).strip()[:1500]
+        return re.sub(r"\s+", " ", " ".join(part for part in parts if part)).strip()
     if isinstance(value, Mapping):
         if isinstance(value.get("parts"), list):
             return normalize_ai_export_text(value["parts"])

@@ -12,11 +12,12 @@ from contextlib import closing
 from pathlib import Path
 
 from rapidtriage.artifacts.windows import browser
+from rapidtriage.artifacts.windows.browser.constants import PARSER_VERSION
 from tests.windows_artifact_fixtures import build_windows_artifact_fixture
 
 LONG_URL = "https://long.example/" + "a" * 100_000 + "?q=" + "가" * 20_000 + "#" + "%41" * 500
 
-# (stored URL, domain the unoptimized reader produced for it)
+# WHY: evidence of a browser history: (stored URL, its domain).
 ODD_URL_DOMAINS = (
     ("", ""),
     ("https://bücher.example/straße?q=ä", "bücher.example"),
@@ -25,10 +26,10 @@ ODD_URL_DOMAINS = (
     ("https://한국.example/경로?q=검색어#조각", "한국.example"),
     ("https://%ED%95%9C%EA%B5%AD.example/%ED%95%9C?q=%EA%B2%80", "%ed%95%9c%ea%b5%ad.example"),
     ("https://user:pa%40ss@Host.Invalid:8080/p?x=1", "host.invalid"),
-    ("https://user@[::1]:443/path", "["),
+    ("https://user@[::1]:443/path", "::1"),
     ("http://[::1", ""),
-    ("http://[v1.fe]/", "[v1.fe]"),
-    ("http://[2001:db8::1]:8443/x", "[2001"),
+    ("http://[v1.fe]/", "v1.fe"),
+    ("http://[2001:db8::1]:8443/x", "2001:db8::1"),
     ("http://a@b@c.example:99/", "c.example"),
     ("http://exa\uff0fmple.com/", ""),
     ("http://example.com\u2100/", ""),
@@ -56,6 +57,11 @@ READERS = (
     ("chromium", "urls", "visits", "url", "visit_time", browser.chromium_history_row_reader),
     ("firefox", "moz_places", "moz_historyvisits", "place_id", "visit_date", browser.firefox_places_reader),
 )
+
+
+def as_first_read(rows: bytes) -> bytes:
+    """``rows`` with the reader version the digests below were taken with: a newer version alone changes no other field."""
+    return rows.replace(f'"{PARSER_VERSION}"'.encode(), b'"windows-browser-v11"')
 
 
 class BrowserVisitParityTests(unittest.TestCase):
@@ -129,7 +135,7 @@ class BrowserVisitParityTests(unittest.TestCase):
                 data = json.dumps(
                     [vars(r) for r in rows], ensure_ascii=True, separators=(",", ":")
                 ).encode("ascii")
-                self.assertEqual(hashlib.sha256(data).hexdigest(), expected)
+                self.assertEqual(hashlib.sha256(as_first_read(data)).hexdigest(), expected)
 
 
 class BrowserOddUrlParityTests(unittest.TestCase):
@@ -138,8 +144,8 @@ class BrowserOddUrlParityTests(unittest.TestCase):
         domains = [domain for _, domain in ODD_URL_DOMAINS]
         count = len(urls)
         expected_hashes = {  # captured from the unoptimized readers
-            "chromium": "1286ab2047617751705047ce702b31fc719f008e51e958b546de76e13d28c777",
-            "firefox": "ca0ebc34eecf651f36fcf582dabd49b8ae499db9772bc6604452955721b3465c",
+            "chromium": "e161477184ff88a27268c5b04c967a4565d63a99f4d9078a8b531945c3ddc8b9",
+            "firefox": "c191dc86d74fd8eba521d3a71dc4802aead5e34f691c652fb0916b1541e231f9",
         }
         for family, url_table, visit_table, url_id, stamp, reader in READERS:
             with self.subTest(browser=family), closing(sqlite3.connect(":memory:")) as db:
@@ -175,7 +181,7 @@ class BrowserOddUrlParityTests(unittest.TestCase):
                     domains if family == "chromium" else [],
                 )
                 data = json.dumps([vars(r) for r in rows], ensure_ascii=True, separators=(",", ":")).encode("ascii")
-                self.assertEqual(hashlib.sha256(data).hexdigest(), expected_hashes[family])
+                self.assertEqual(hashlib.sha256(as_first_read(data)).hexdigest(), expected_hashes[family])
 
 
 class BrowserDamagedStoreParityTests(unittest.TestCase):
