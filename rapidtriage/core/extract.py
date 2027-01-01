@@ -406,7 +406,7 @@ def resolve_payload_root(root_value: object, base_dir: Path) -> InputRoot | None
 
 
 def resolve_source_path(path_value: str, root: InputRoot | None, base_dir: Path) -> Path:
-    source_path = Path(path_value).expanduser()
+    source_path = Path(path_value)
     if source_path.is_absolute():
         return source_path.resolve()
     if root is not None:

@@ -44,7 +44,6 @@ def _projection(profiles, key):
     times = reference.value_names(key) if reference.is_time_key(key) else ()
     names = [*times, *(f"{name}_100ns" for name in times)] if times else [key[len(reference.DETAILS_PREFIX):]]
     slots = {name: index for index, name in enumerate(names)}
-    projected = slots.copy()
     table = {}
     for ref, profile in (profiles or {}).items():
         if not isinstance(ref, str) or not isinstance(profile, Mapping):
@@ -53,21 +52,14 @@ def _projection(profiles, key):
         code_lists = profile.get("codes")
         if isinstance(code_lists, Mapping):
             for name, values in code_lists.items():
-                if not isinstance(name, str) or not isinstance(values, list):
-                    continue
-                if name not in slots:
-                    slots[name] = len(names)
-                    names.append(name)
-                codes[slots[name]] = {
-                    "length": len(values),
-                    "values": [_describe(v) for v in values] if name in projected else None,
-                }
+                if name in slots and isinstance(values, list):
+                    codes[slots[name]] = [_describe(v) for v in values]
         contexts = profile.get("contexts")
         table[ref] = {
-            "details": _templates(profile, projected),
+            "details": _templates(profile, slots),
             "codes": codes,
             "contexts": {
-                path: {"details": _templates(context, projected)}
+                path: {"details": _templates(context, slots)}
                 for path, context in contexts.items()
                 if isinstance(path, str) and isinstance(context, Mapping)
             } if isinstance(contexts, Mapping) else {},

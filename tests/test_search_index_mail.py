@@ -6,7 +6,7 @@ import sqlite3
 import struct
 import tempfile
 import unittest
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
@@ -280,7 +280,7 @@ class SearchIndexMailTests(unittest.TestCase):
                     self.assertEqual(summary["unreadable_values"][name], 1)
 
     def test_invalid_property_name_keeps_other_indexed_messages(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, sqlite3.connect(Path(tmp) / "Windows.db") as db:
+        with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(Path(tmp) / "Windows.db")) as db:
             db.executescript("""
                 CREATE TABLE SystemIndex_1_PropertyStore_Metadata(Id INTEGER, Name TEXT);
                 CREATE TABLE SystemIndex_1_PropertyStore(WorkId INTEGER, ColumnId INTEGER, Value TEXT);
