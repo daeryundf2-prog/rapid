@@ -120,13 +120,13 @@ def build_submission_manifest(
             skipped.append(build_skip(bookmark, path=Path(raw_path), reason="outside-allowed-roots"))
             continue
         reference_payload = dict(reference) if isinstance(reference, Mapping) else {}
-        source_path = Path(raw_path).expanduser().resolve()
+        source_path = _place_on_disk(raw_path)
         item_path = ""
         withheld = verify_reference_row(reference_payload, source_cache)
         if not withheld and any(source_path.is_relative_to(root) for root in allowed) and not source_path.is_file():
             holder = holding_file(raw_path, holder_reference or reference_payload, source_cache, locate)
             if holder and not names_remote_or_device(holder):
-                source_path, item_path = Path(holder).expanduser().resolve(), raw_path
+                source_path, item_path = _place_on_disk(holder), raw_path
         if not any(source_path.is_relative_to(root) for root in allowed):
             skipped.append(build_skip(bookmark, path=source_path, reason="outside-allowed-roots"))
             continue
@@ -241,6 +241,14 @@ def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[
         "hash_source": "none-unreadable" if unhashed else "fresh-file-read",
         **unhashed,
     }
+
+
+def _place_on_disk(path: str) -> Path:
+    try:
+        return Path(path).expanduser().resolve()
+    except RuntimeError:
+        # WHY: evidence: a file can be named "~$report.docx", which is no home of a user.
+        return Path(path).resolve()
 
 
 def indicator_source_row(reference: Mapping[str, object], item: Mapping[str, object]) -> dict[str, str]:
@@ -560,7 +568,7 @@ def recorded_file_times(reference: Mapping[str, object], source_path: Path, cach
         row_path = None
     # WHY: the output row of a moved run still names the place the evidence copy was written to.
     cited = isinstance(row_path, str) and (
-        row_path == reference.get("recorded_path") or Path(row_path).expanduser().resolve() == source_path
+        row_path == reference.get("recorded_path") or _place_on_disk(row_path) == source_path
     )
     if row is not None and cited:
         if "time_origin" not in row:

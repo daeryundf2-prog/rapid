@@ -237,6 +237,14 @@ def test_indicators_behind_a_damaged_record_find_their_files_in_one_pass(run: Ru
     assert passes == [[0, 2, 3]]
 
 
+def test_a_reported_row_with_a_path_that_starts_with_a_tilde_is_named_and_not_an_error(run: Run) -> None:
+    add_files(run, {}, [{"artifact_type": "x", "path": "~$보고서.docx", "details": {"name": "n"}}])
+    put_in_report(run, ("artifacts-registry", f"/artifacts/{len(run.records) - 1}"))
+    for name in ("case-report", "reviewer-bundle"):
+        answer = run.client.post(f"/api/runs/{run.run_id}/{name}", json={})
+        assert answer.status_code == 409 and "~$보고서.docx" in answer.text, answer.text
+
+
 def test_a_damaged_file_list_stops_neither_report_nor_export_after_an_analysis_of_the_volume(tmp_path: Path) -> None:
     run = Run(tmp_path.resolve())
     with run.client, patch("rapidtriage.api.app.runops.file_records.latest_parsed_ntfs_analysis", lambda _scope: {"analysis_id": "a"}):
