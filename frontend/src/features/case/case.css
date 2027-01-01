@@ -118,6 +118,12 @@
   font: inherit;
 }
 
+.case-check {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+}
+
 .case-output-check {
   margin: 0;
   color: var(--text-muted);

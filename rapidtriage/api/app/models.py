@@ -280,6 +280,33 @@ class CaseRunLinkRequest(BaseModel):
     force_reason: str = Field("", max_length=500)
 
 
+class CaseFileExportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(..., min_length=1, max_length=4096)
+    extracted: bool = True
+    images: bool = False
+    actor: str = Field("", max_length=200)
+
+
+class CaseFileInspectRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(..., min_length=1, max_length=4096)
+
+
+class CaseFileImportRequest(CaseFileInspectRequest):
+    folder: str = Field("", max_length=4096)
+    expected_sha256: str = Field("", max_length=200)
+    actor: str = Field("", max_length=200)
+
+
+class EvidenceLocateRequest(CaseFileInspectRequest):
+    actor: str = Field("", max_length=200)
+    confirmed: bool = False
+    """The examiner saw that the size is another one than the case file records."""
+
+
 class CaseNoteCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

@@ -90,4 +90,4 @@ def case_detail(store: RunJobStore, workspace: CaseWorkspace, case: dict[str, ob
     counts = workspace.intake.case_counts([case_id])[case_id]
     if visible_runs is not None:
         counts["run_count"] = len(visible_snapshots(workspace, case_id, visible_runs))
-    return {**case, **counts, "evidence": evidence}
+    return {**case, **counts, "received": workspace.intake.is_received(case_id), "evidence": evidence}

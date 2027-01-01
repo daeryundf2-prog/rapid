@@ -169,7 +169,7 @@ function RecentCases() {
                 <a
                   className="landing-case"
                   href={serializeRoute({ runId: run.run_id, collection: "intake" })}
-                  title={run.request?.root ?? run.run_id}
+                  title={(!run.received_sha256 && run.request?.root) || run.run_id}
                 >
                   <span className="landing-case-title">
                     {row.number ? <span className="landing-case-number">{row.number}</span> : null}
@@ -188,7 +188,11 @@ function RecentCases() {
                   {run.request?.root ? (
                     <span className="landing-case-evidence">
                       {row.evidence ? <span className="landing-case-evidence-no">{row.evidence}</span> : null}
-                      <MiddlePath path={run.request.root} whole className="landing-case-path" />
+                      {run.received_sha256 ? (
+                        <span>{runDisplayName(run)} (이 PC에 없음)</span>
+                      ) : (
+                        <MiddlePath path={run.request.root} whole className="landing-case-path" />
+                      )}
                     </span>
                   ) : null}
                 </a>
@@ -280,6 +284,13 @@ export function Landing({
                   variant="ghost"
                   className="roomy"
                   testId="landing-run"
+                />
+                <CommandButton
+                  command="case.file.import"
+                  label="사건 파일 가져오기"
+                  variant="ghost"
+                  className="roomy"
+                  testId="landing-case-file"
                 />
                 <CommandButton
                   command="case.sample"

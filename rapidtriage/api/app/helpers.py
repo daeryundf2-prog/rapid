@@ -58,6 +58,7 @@ from ...core.review_submission import present_case
 from ...core.run.approved_image import approved_image, check_approved_root
 from ...core.run.plan import plan_counts_brief
 from ...core.run.summary import derive_counts
+from ...core.run_summary_file import RECEIVED_KEY, confined_place
 from ...core.source_paths import (
     AmbiguousEvidencePathError,
     candidate_source_paths,
@@ -561,6 +562,7 @@ def allowed_source_roots(summary: dict[str, object], *, job: RunJob | None, evid
             ordered.append((run_output_dir(summary), True))
     except RuntimeError:
         pass
+    ordered = [item for item in ordered if confined_place(summary, item[0]) == item[0]]
     if job is not None and CASE_GRANTS_APPLY.get():
         linked = [Path(job.request.approved_root or job.request.root).expanduser().resolve(), run_output_dir_or_none(job)]
         ordered = [item for item in ordered if any(own is not None and is_relative_to(item[0], own) for own in linked)]
@@ -580,9 +582,9 @@ def run_source_filter(summary: Mapping[str, object]) -> Callable[[str], bool] | 
     Guards what a case-DB import opens on the summary's word (output files, docs
     candidates it extracts, files and the evidence source it hashes): a summary
     planted in an output folder must not pull server files outside the roots into
-    the index. ``None`` (no filter) when neither server root list is set.
+    the index. ``None`` (no filter) when neither server root list is set, but for a run that came from another PC.
     """
-    if not server_roots_configured():
+    if not server_roots_configured() and not summary.get(RECEIVED_KEY):
         return None
     roots = allowed_source_roots(dict(summary), job=None)
     locate = evidence_locator(summary)

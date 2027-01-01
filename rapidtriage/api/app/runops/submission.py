@@ -222,7 +222,7 @@ def build_run_case_report(
         include_all=request.include_all,
         max_items=request.max_items,
     )
-    missing = missing_submission_message(manifest)
+    missing = missing_submission_message(manifest, received=bool(job.received_sha256))
     if missing:
         raise HTTPException(status_code=409, detail=missing)
     asked = {key: value for key, value in dict(model_to_dict(request)).items() if value}

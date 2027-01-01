@@ -60,9 +60,16 @@ export function itemSeal(item: CaseEvidence): SealKind {
   return ITEM_KIND[item.hash_status] ?? "unverified";
 }
 
+export function timeLeft(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined) return "";
+  return seconds < 60 ? ", 1분 안에 끝남" : `, 약 ${Math.round(seconds / 60)}분 남음`;
+}
+
 export function itemSealWord(item: CaseEvidence): string {
   if (!isHashable(item)) return item.size_bytes === null ? "해당 없음 (폴더)" : "해당 없음";
-  const word = ITEM_WORD[item.hash_status] ?? item.hash_status_label ?? item.hash_status;
+  const own = ITEM_WORD[item.hash_status] ?? item.hash_status_label ?? item.hash_status;
+  // WHY: provenance: a result that came in a case file says nothing of a file on this PC.
+  const word = item.hash_from_other_pc && itemSeal(item) !== "unverified" ? `${own} (보낸 PC에서)` : own;
   // WHY: a match names the digest reference it was checked against; a mismatch stays plain.
   if (item.hash_status === "matched") {
     const reference = referenceLabel(item);
@@ -70,8 +77,7 @@ export function itemSealWord(item: CaseEvidence): string {
   }
   if (item.hash_status === "hashing" && item.hash_progress) {
     const { percent, remaining_seconds: left } = item.hash_progress;
-    const time = left === null ? "" : left < 60 ? ", 1분 안에 끝남" : `, 약 ${Math.round(left / 60)}분 남음`;
-    return `계산 중 ${percent}%${time}`;
+    return `계산 중 ${percent}%${timeLeft(left)}`;
   }
   return word;
 }
@@ -289,7 +295,14 @@ export function sealMeta(seal: Seal): SealMeta | null {
   if (seal.kind === "na") return null;
   if (seal.kind === "broken" && !seal.items.some((item) => item.hash_status === "mismatched"))
     return HASH_FAILED_META;
-  return SEAL_META[seal.kind];
+  const meta = SEAL_META[seal.kind];
+  if (seal.kind !== "matched" || !seal.items.some((item) => item.hash_from_other_pc)) return meta;
+  return {
+    ...meta,
+    label: `${meta.label} (보낸 PC에서)`,
+    description:
+      "사건을 보낸 PC에서 증거의 해시가 등록한 기대값과 일치했습니다. 이 PC에서는 아직 해시하지 않았습니다.",
+  };
 }
 
 /** Why folder evidence keeps the seal at 미검증 ("" when there is none). */

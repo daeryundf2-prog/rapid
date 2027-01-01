@@ -1082,6 +1082,66 @@
       "api": [],
       "context": "features/tree/EvidenceTree.tsx#EvidenceTree"
     },
+    "ExportCaseDialog.button.내보내기": {
+      "label": "내보내기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "내보내기"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#ExportCaseDialog"
+    },
+    "ExportCaseDialog.button.내보내기 취소": {
+      "label": "내보내기 취소",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "내보내기 취소"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#ExportCaseDialog"
+    },
+    "ExportCaseDialog.button.닫기": {
+      "label": "닫기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "닫기"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#ExportCaseDialog"
+    },
+    "ExportCaseDialog.button.확인": {
+      "label": "확인",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "확인"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#ExportCaseDialog"
+    },
+    "ExportCaseDialog.dialog.사건 내보내기": {
+      "label": "사건 내보내기",
+      "kind": "dialog",
+      "selector": {
+        "role": "dialog",
+        "name": "사건 내보내기"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#ExportCaseDialog"
+    },
     "ExportHistory.table.내보내기 이력": {
       "label": "내보내기 이력",
       "kind": "panel",
@@ -1598,6 +1658,66 @@
       "shortcut": null,
       "api": [],
       "context": "features/viewer/views/ImageView.tsx#ImageView"
+    },
+    "ImportCaseFileDialog.button.가져오기": {
+      "label": "가져오기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "가져오기"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#ImportCaseFileDialog"
+    },
+    "ImportCaseFileDialog.button.가져오기 취소": {
+      "label": "가져오기 취소",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "가져오기 취소"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#ImportCaseFileDialog"
+    },
+    "ImportCaseFileDialog.button.닫기": {
+      "label": "닫기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "닫기"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#ImportCaseFileDialog"
+    },
+    "ImportCaseFileDialog.button.사건 열기": {
+      "label": "사건 열기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "사건 열기"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#ImportCaseFileDialog"
+    },
+    "ImportCaseFileDialog.dialog.사건 파일 가져오기": {
+      "label": "사건 파일 가져오기",
+      "kind": "dialog",
+      "selector": {
+        "role": "dialog",
+        "name": "사건 파일 가져오기"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#ImportCaseFileDialog"
     },
     "ImportDialog.button.불러오기": {
       "label": "불러오기",
@@ -2155,6 +2275,42 @@
       "shortcut": null,
       "api": [],
       "context": "features/viewer/views/DocumentPane.tsx#PaneBelow"
+    },
+    "PathInput.button.찾아보기": {
+      "label": "찾아보기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "찾아보기"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#PathInput"
+    },
+    "PlaceEvidenceDialog.button.취소": {
+      "label": "취소",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "취소"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#PlaceEvidenceDialog"
+    },
+    "PlaceEvidenceDialog.dialog.증거 위치 지정": {
+      "label": "증거 위치 지정",
+      "kind": "dialog",
+      "selector": {
+        "role": "dialog",
+        "name": "증거 위치 지정"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#PlaceEvidenceDialog"
     },
     "PopoutApp.main.뷰어 창": {
       "label": "뷰어 창",
@@ -3965,6 +4121,61 @@
       "api": [],
       "context": "features/dashboard/caseCards.tsx#CaseEvidenceCard"
     },
+    "case-file-contents": {
+      "label": "case-file-contents",
+      "kind": "panel",
+      "selector": {
+        "testId": "case-file-contents"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#ImportCaseFileDialog"
+    },
+    "case-file-done": {
+      "label": "case-file-done",
+      "kind": "panel",
+      "selector": {
+        "testId": "case-file-done"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#ExportCaseDialog"
+    },
+    "case-file-private": {
+      "label": "case-file-private",
+      "kind": "panel",
+      "selector": {
+        "testId": "case-file-private"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#ExportCaseDialog"
+    },
+    "case-file-progress": {
+      "label": "case-file-progress",
+      "kind": "panel",
+      "selector": {
+        "testId": "case-file-progress"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#MoveProgress"
+    },
+    "case-file-stopped": {
+      "label": "case-file-stopped",
+      "kind": "panel",
+      "selector": {
+        "testId": "case-file-stopped"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#StoppedBefore"
+    },
     "case-info": {
       "label": "case-info",
       "kind": "panel",
@@ -3985,6 +4196,17 @@
       "route": "/v2/#/case/{runId}/intake",
       "shortcut": null,
       "api": ["GET /api/cases/{caseId}"],
+      "context": "features/dashboard/caseCards.tsx#CaseInfoCard"
+    },
+    "case-info-card.button.case-export": {
+      "label": "내보내기",
+      "kind": "action",
+      "selector": {
+        "testId": "case-info-card.button.case-export"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
       "context": "features/dashboard/caseCards.tsx#CaseInfoCard"
     },
     "case-kept": {
@@ -4151,6 +4373,17 @@
       "shortcut": null,
       "api": [],
       "context": "shell/CasePickerCombobox.tsx#CasePickerCombobox"
+    },
+    "case-picker.button.open-dialog": {
+      "label": "케이스 {case_number} 내보내기",
+      "kind": "action",
+      "selector": {
+        "testId": "case-picker.button.open-dialog"
+      },
+      "route": "/v2/",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CasePicker.tsx#CasePicker"
     },
     "case-picker.region.case-tree-loose": {
       "label": "case-tree-loose",
@@ -4465,6 +4698,28 @@
       "label": "증거 추가…",
       "selector": {
         "testId": "palette-case.evidence.add"
+      },
+      "route": "/v2/#/case/{runId}/explore/files",
+      "prerequisite": "command-palette",
+      "shortcut": null,
+      "api": []
+    },
+    "command.case.export": {
+      "kind": "action",
+      "label": "사건 내보내기…",
+      "selector": {
+        "testId": "palette-case.export"
+      },
+      "route": "/v2/#/case/{runId}/explore/files",
+      "prerequisite": "command-palette",
+      "shortcut": null,
+      "api": []
+    },
+    "command.case.file.import": {
+      "kind": "action",
+      "label": "사건 파일 가져오기…",
+      "selector": {
+        "testId": "palette-case.file.import"
       },
       "route": "/v2/#/case/{runId}/explore/files",
       "prerequisite": "command-palette",
@@ -6308,6 +6563,17 @@
       "api": [],
       "context": "features/viewer/views/meta/EvidenceTail.tsx#EvidenceTail"
     },
+    "evidence-place": {
+      "label": "evidence-place",
+      "kind": "action",
+      "selector": {
+        "testId": "evidence-place"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/caseCards.tsx#CaseEvidenceCard"
+    },
     "evidence-register-only": {
       "label": "evidence-register-only",
       "kind": "panel",
@@ -6388,6 +6654,28 @@
         "GET /api/runs/{runId}/registry-values"
       ],
       "context": "features/explorers/ExplorerTree.tsx#ExplorerTree"
+    },
+    "export-case-dialog.checkbox.extracted": {
+      "label": "extracted",
+      "kind": "action",
+      "selector": {
+        "testId": "export-case-dialog.checkbox.extracted"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#ExportCaseDialog"
+    },
+    "export-case-dialog.checkbox.images": {
+      "label": "images",
+      "kind": "action",
+      "selector": {
+        "testId": "export-case-dialog.checkbox.images"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#ExportCaseDialog"
     },
     "export-history.button.download-file": {
       "label": "{name} 내려받기",
@@ -7572,6 +7860,17 @@
       "api": [],
       "context": "features/viewer/views/ImageStage.tsx#ImageStage"
     },
+    "import-case-file-dialog.textbox.hash-id": {
+      "label": "hashId",
+      "kind": "action",
+      "selector": {
+        "testId": "import-case-file-dialog.textbox.hash-id"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#ImportCaseFileDialog"
+    },
     "import-dialog.textbox.import-dir": {
       "label": "import-dir",
       "kind": "action",
@@ -7726,6 +8025,17 @@
       "api": [],
       "context": "features/case/Landing.tsx#Landing"
     },
+    "landing-case-file": {
+      "label": "사건 파일 가져오기",
+      "kind": "action",
+      "selector": {
+        "testId": "landing-case-file"
+      },
+      "route": "/v2/",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/Landing.tsx#Landing"
+    },
     "landing-create": {
       "label": "케이스 만들기",
       "kind": "action",
@@ -7813,6 +8123,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/case/Landing.tsx#Landing"
+    },
+    "left-out.button.summary": {
+      "label": "summary",
+      "kind": "action",
+      "selector": {
+        "testId": "left-out.button.summary"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#LeftOut"
     },
     "link-case-dialog.combobox.case-id": {
       "label": "caseId",
@@ -8614,6 +8935,17 @@
       "api": [],
       "context": "shell/CommandPalette.tsx#PaletteDialog"
     },
+    "path-input.textbox.id": {
+      "label": "id",
+      "kind": "action",
+      "selector": {
+        "testId": "path-input.textbox.id"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#PathInput"
+    },
     "pc-info": {
       "label": "pc-info",
       "kind": "panel",
@@ -8646,6 +8978,28 @@
       "shortcut": null,
       "api": [],
       "context": "features/viewer/PivotStrip.tsx#PivotStrip"
+    },
+    "place-evidence-dialog.button.save-mutate": {
+      "label": "save.mutate",
+      "kind": "action",
+      "selector": {
+        "testId": "place-evidence-dialog.button.save-mutate"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#PlaceEvidenceDialog"
+    },
+    "place-evidence-dialog.checkbox.folders": {
+      "label": "folders",
+      "kind": "action",
+      "selector": {
+        "testId": "place-evidence-dialog.checkbox.folders"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CaseFileDialogs.tsx#PlaceEvidenceDialog"
     },
     "popout-return": {
       "label": "메인 창으로 되돌리기",

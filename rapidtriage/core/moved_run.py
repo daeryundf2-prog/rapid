@@ -16,7 +16,8 @@ from .extraction_failures.stage_files import (
     E01_STAGE_STATUS_NAME,
     RAW_IMAGE_STAGE_STATUS_NAME,
 )
-from .run_summary_file import recorded_path_here
+from .local_paths import names_remote_or_device
+from .run_summary_file import RECEIVED_KEY, confined_place, recorded_path_here
 
 
 def _source(summary: Mapping[str, object]) -> Mapping[str, object]:
@@ -69,7 +70,8 @@ def foreign_extraction(summary: Mapping[str, object]) -> str:
 def evidence_locator(summary: Mapping[str, object]) -> Callable[[str], str]:
     """Where a path the run recorded is now. Extracted files of another run are left at the recorded path."""
     stage = str(_source(summary).get("stage_dir") or "")
-    foreign = bool(foreign_extraction(summary))
+    # WHY: evidence: a case file from another PC must not name a folder of this one, so its paths are only ever looked for below the run.
+    foreign = bool(foreign_extraction(summary)) and not summary.get(RECEIVED_KEY)
 
     def locate(recorded: str) -> str:
         here = recorded_path_here(summary, recorded)
@@ -78,6 +80,28 @@ def evidence_locator(summary: Mapping[str, object]) -> Callable[[str], str]:
         return here
 
     return locate
+
+
+def opened_place(summary: Mapping[str, object], recorded: str) -> Path:
+    """The file or folder that a reader opens for ``recorded``, resolved; see :func:`confined_place` for a run from another PC."""
+    place = recorded_path_here(summary, recorded) if summary.get(RECEIVED_KEY) else recorded
+    return confined_place(summary, Path(place).expanduser().resolve())
+
+
+def received_filter(summary: Mapping[str, object]) -> Callable[[str], bool] | None:
+    """Whether a path that the rows of a run from another PC name may be read; ``None`` for every other run."""
+    if not summary.get(RECEIVED_KEY):
+        return None
+    locate = evidence_locator(summary)
+
+    def allowed(raw: str) -> bool:
+        try:
+            place = Path(locate(raw))
+            return not names_remote_or_device(str(place)) and confined_place(summary, place.resolve()) == place.resolve()
+        except (OSError, RuntimeError, ValueError):
+            return False
+
+    return allowed
 
 
 def moved_folder_note(summary: Mapping[str, object], recorded: str) -> str:

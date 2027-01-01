@@ -17,6 +17,11 @@ const ProblemsDialog = lazyFeature(() => import("./CaseDialogs").then((m) => m.P
 const CasePicker = lazyFeature(() => import("./CasePicker").then((m) => m.CasePicker));
 const DeleteCaseDialog = lazyFeature(() => import("./CasePicker").then((m) => m.DeleteCaseDialog));
 const RemoveCaseDialog = lazyFeature(() => import("./RemoveCaseDialog").then((m) => m.RemoveCaseDialog));
+const ExportCaseDialog = lazyFeature(() => import("./CaseFileDialogs").then((m) => m.ExportCaseDialog));
+const ImportCaseFileDialog = lazyFeature(() =>
+  import("./CaseFileDialogs").then((m) => m.ImportCaseFileDialog),
+);
+const PlaceEvidenceDialog = lazyFeature(() => import("./CaseFileDialogs").then((m) => m.PlaceEvidenceDialog));
 const CaseWizard = lazyFeature(() => import("./CaseWizard").then((m) => m.CaseWizard));
 const ImportDialog = lazyFeature(() => import("./ImportDialog").then((m) => m.ImportDialog));
 const RunDialog = lazyFeature(() => import("./RunDialog").then((m) => m.RunDialog));
@@ -59,6 +64,16 @@ export function CaseFeature({ runId }: { runId: string | null }) {
       )}
       {open === "case-remove" && target.caseId && (
         <RemoveCaseDialog caseId={target.caseId} onClose={close} onNotice={setNotice} />
+      )}
+      {open === "case-export" && target.caseId && <ExportCaseDialog caseId={target.caseId} onClose={close} />}
+      {open === "case-file-import" && <ImportCaseFileDialog onClose={close} />}
+      {open === "evidence-place" && target.caseId && target.evidenceCitationId && (
+        <PlaceEvidenceDialog
+          caseId={target.caseId}
+          citationId={target.evidenceCitationId}
+          onClose={close}
+          onNotice={setNotice}
+        />
       )}
       {open === "evidence-add" && target.caseId && (
         <AddEvidenceDialog caseId={target.caseId} onClose={close} onNotice={setNotice} />
