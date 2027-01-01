@@ -15,6 +15,7 @@ from ..e01_extract_engine import (
     run_rust_extraction,
 )
 from ..e01_lazy import (
+    SameNameError,
     lazy_materialization_choice,
     project_catalog_tree,
 )
@@ -142,10 +143,13 @@ def _plan_on_demand_tree(
     )
     if not catalog["written"]:
         return {"mode": "full", "reason": f"이미지의 파일 목록을 만들지 못함: {catalog['reason']}"}
-    planned = project_catalog_tree(
-        extract_dir, catalog_path, catalog,
-        segments=segments, byte_offset=byte_offset, partition_size=partition_size, mft_path=mft_path,
-    )
+    try:
+        planned = project_catalog_tree(
+            extract_dir, catalog_path, catalog,
+            segments=segments, byte_offset=byte_offset, partition_size=partition_size, mft_path=mft_path,
+        )
+    except SameNameError:
+        return {"mode": "full", "reason": "결과 드라이브가 이미지 안의 두 파일을 같은 이름으로 봄"}
     report: dict[str, Any] = planned.pop("report")  # type: ignore[assignment]
     stats.update((name, count) for name, count in report["stats"].items() if name != "file_limit")
     collisions.extend(report["output_name_collisions"])

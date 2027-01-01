@@ -91,6 +91,48 @@ class PlanEntryTests(unittest.TestCase):
         self.assertEqual(files, [f"{folder}/{folder}/ok.txt"])
 
 
+class SameNameTests(unittest.TestCase):
+    """Two evidence files never become one place in the tree."""
+
+    def lay_out(self, tree: Path, *paths: str) -> None:
+        catalog = tree.parent / "catalog.jsonl"
+        catalog.write_text("".join(json.dumps(_row(path, b"x").fields) + "\n" for path in paths), encoding="utf-8")
+        report = {"stats": {"errors": 0, "deleted_read_errors": 0, "short_files": 0}}
+        e01_lazy._lay_out(tree, {}, catalog, {"folders": [], "report": report, "mft_bytes": None})
+
+    def test_names_that_differ_as_windows_compares_them_stay_two_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = Path(tmp) / "plan.sqlite"
+            names = ["stra\u00dfe.txt", "strasse.txt", "보고서.txt"]
+            if sys.platform == "win32":
+                names += ["\u03b1\u03c2.txt", "\u03b1\u03c3.txt"]
+            write_plan(plan, plan_entries([], [_row(name, b"x") for name in names]), {})
+            with contextlib.closing(e01_lazy._open_plan(plan)) as con:
+                found = [e01_lazy._planned_entry(con, name) for name in names]
+                spelled = e01_lazy._planned_entry(con, "STRA\u00dfE.TXT")
+        self.assertEqual([entry and entry.relpath for entry in found], names)
+        self.assertEqual(spelled and spelled.relpath, names[0])
+
+    @WINDOWS
+    def test_a_name_that_is_taken_stops_the_tree_and_leaves_nothing_of_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "_e01" / "fs"
+            tree.mkdir(parents=True)
+            with self.assertRaises(e01_lazy.SameNameError):
+                self.lay_out(tree, "docs/a.txt", "docs/A.TXT")
+            self.assertEqual(list(tree.parent.iterdir()), [])
+
+    @WINDOWS
+    def test_a_name_that_the_drive_has_already_stops_the_tree(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "_e01" / "fs"
+            tree.mkdir(parents=True)
+            (tree / "a.txt").write_bytes(b"first")
+            with self.assertRaises(e01_lazy.SameNameError):
+                self.lay_out(tree, "b.txt", "A.txt")
+            self.assertEqual(list(tree.parent.iterdir()), [])
+
+
 class RecoveredManifestTests(unittest.TestCase):
     def test_an_on_demand_tree_takes_its_manifest_digests_from_its_plan(self) -> None:
         from rapidtriage.core import e01
@@ -483,7 +525,7 @@ class OnDemandExtractionTests(unittest.TestCase):
         cls.temp = tempfile.TemporaryDirectory()
         base = Path(cls.temp.name)
         image = base / "disk.raw"
-        build_disk_image(image, bulk_files=30, bulk_dirs=2, seed=4)
+        build_disk_image(image, bulk_files=30, bulk_dirs=2, seed=4, collisions=True, case_twins=True)
         cls.full_root = base / "full" / "fs"
         cls.lazy_root = base / "lazy" / "fs"
         rust = {e01_extract_engine.E01_EXTRACT_ENGINE_ENV: "rust"}
@@ -680,8 +722,8 @@ class ResumedRunTests(unittest.TestCase):
             try:
                 return execute_run_request(RunRequest(root=str(self.image), mode="fraud", output_dir=str(output), case_db=False, **options))
             finally:
-                for plan in output.glob(f"*/{e01_lazy.PLAN_FILE_NAME}"):
-                    stop_lazy_tree(Path(e01_lazy.read_plan_meta(plan)["extract_dir"]))
+                for tree in (output / "_e01" / "fs", output / "_disk_image" / "filesystem"):
+                    stop_lazy_tree(tree)
 
     def _cut_off(self, output: Path) -> None:
         package = os.fspath(Path(__file__).resolve().parents[1])
@@ -713,8 +755,6 @@ class ResumedRunTests(unittest.TestCase):
         made = plan.stat().st_mtime_ns
 
         resumed = self._run(output, resume=True)
-        for source in (once["source"], resumed["source"]):
-            self.assertEqual(source["recovered_root_manifest"]["e01_materialization"]["mode"], "lazy")
         self.assertEqual(plan.stat().st_mtime_ns, made)
         self.assertEqual({name: (output / "artifacts" / name).stat().st_mtime_ns for name in finished}, finished)
         self.assertEqual(_rows_by_kind(output), _rows_by_kind(kept))

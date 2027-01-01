@@ -16,12 +16,14 @@ import contextlib
 import contextvars
 import ctypes
 import errno
+import functools
 import hashlib
 import json
 import logging
 import os
 import posixpath
 import secrets
+import shutil
 import sqlite3
 import string
 import subprocess
@@ -314,6 +316,22 @@ def plan_entries(folders: Iterable[str], catalog: Iterable[CatalogRow], *, extra
             yield entry._replace(digest=bytes.fromhex(row["sha256"]), digest_length=size, **digests)
 
 
+@functools.lru_cache(maxsize=1)
+def _upper_case_table() -> dict[int, int]:
+    """The characters that Windows compares as another one. WHY: format: NTFS compares each UTF-16 unit on its own, so ``str.upper``, which
+    makes one letter of ``\u03c2`` and ``\u03c3`` and two of ``\u00df``, took two evidence files for one."""
+    if sys.platform == "win32":
+        upper = ctypes.WinDLL("ntdll").RtlUpcaseUnicodeChar
+        upper.argtypes, upper.restype = [ctypes.c_uint16], ctypes.c_uint16
+        return {unit: found for unit in range(0x10000) if (found := upper(unit)) != unit}
+    return {unit: ord(found) for unit in range(0x10000) if len(found := chr(unit).upper()) == 1 and ord(found) != unit}
+
+
+def folded_name(relpath: str) -> str:
+    """The spelling by which the output drive finds a file."""
+    return relpath.upper() if relpath.isascii() else relpath.translate(_upper_case_table())
+
+
 def write_plan(path: Path, entries: Iterable[PlanEntry], meta: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.unlink(missing_ok=True)
@@ -328,7 +346,7 @@ def write_plan(path: Path, entries: Iterable[PlanEntry], meta: Mapping[str, obje
         )
         con.executemany("INSERT INTO meta VALUES (?, ?)", [(key, json.dumps(value)) for key, value in meta.items()])
         con.executemany(
-            f"INSERT OR IGNORE INTO entries VALUES (?{', ?' * len(PlanEntry._fields)})", ((entry.relpath.upper(), *entry) for entry in entries)
+            f"INSERT INTO entries VALUES (?{', ?' * len(PlanEntry._fields)})", ((folded_name(entry.relpath), *entry) for entry in entries)
         )
         con.commit()
 
@@ -346,7 +364,7 @@ _ENTRY_COLUMNS = ", ".join(PlanEntry._fields)
 
 
 def _planned_entry(con: sqlite3.Connection, relpath: str) -> PlanEntry | None:
-    row = con.execute(f"SELECT {_ENTRY_COLUMNS} FROM entries WHERE folded = ?", (relpath.upper(),)).fetchone()
+    row = con.execute(f"SELECT {_ENTRY_COLUMNS} FROM entries WHERE folded = ?", (folded_name(relpath),)).fetchone()
     return None if row is None else PlanEntry(*row)
 
 
@@ -415,6 +433,12 @@ def create_placeholders(plan_path: Path, extract_dir: Path) -> None:
             # WHY: evidence: a row stream of millions of files is handed out piecewise, so the whole plan is never in memory.
             while group := [part for _ in range(_CREATE_THREADS * 4) if (part := list(islice(files, 500)))]:
                 list(pool.map(create, group))
+
+
+class SameNameError(OSError):
+    """The output drive has one name for two planned files, by a short name of its own for example. Nothing is left of the tree.
+
+    WHY: evidence: the second file would be missing without a word; a full extraction sees each name on the drive and gives it another one."""
 
 
 class ImageChangedError(OSError):
@@ -982,9 +1006,15 @@ def _lay_out(extract_dir: Path, meta: Mapping[str, object], catalog_path: Path, 
             read["short_files"] += "declared_size" in row.fields
             yield row
 
-    write_plan(plan_path, plan_entries(catalog["folders"], counted(catalog_rows(catalog_path)), extract_dir=extract_dir), meta)
-    planned_at = time.monotonic()
-    create_placeholders(plan_path, extract_dir)
+    try:
+        write_plan(plan_path, plan_entries(catalog["folders"], counted(catalog_rows(catalog_path)), extract_dir=extract_dir), meta)
+        planned_at = time.monotonic()
+        create_placeholders(plan_path, extract_dir)
+    except (sqlite3.IntegrityError, FileExistsError) as exc:
+        plan_path.unlink(missing_ok=True)
+        catalog_path.unlink(missing_ok=True)
+        shutil.rmtree(placeholder_files.extended_path(extract_dir), ignore_errors=True)
+        raise SameNameError(f"the output drive takes two evidence files for one: {exc}") from exc
     placed_at = time.monotonic()
     with contextlib.closing(_open_plan(plan_path)) as con:
         planned, files, size, deleted = con.execute(

@@ -135,7 +135,10 @@ pub struct Plan {
 }
 
 pub(crate) fn plan<'a, M: Media>(ntfs: &'a Ntfs<M>, options: &Options<'a>) -> Result<Plan, String> {
-    let names = OutputNames::new(&options.extract_dir, options.include_deleted, true);
+    let mut names = OutputNames::new(&options.extract_dir, options.include_deleted, true);
+    if cfg!(windows) {
+        names.fold_case();
+    }
     let mut walker = new_walker(
         ntfs,
         Box::new(|_| Ok(())),

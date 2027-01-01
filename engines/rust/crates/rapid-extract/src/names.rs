@@ -7,8 +7,10 @@
 //! directory written for another record (checked before writing). A planning walk has no drive to
 //! ask; the parallel copy checks that no two planned paths meet on the drive.
 
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -44,6 +46,37 @@ pub fn windows_long_path_blocked(path: &Path, floor: usize) -> bool {
 #[cfg(not(windows))]
 pub fn windows_long_path_blocked(_path: &Path, _floor: usize) -> bool {
     false
+}
+
+/// The path as Windows compares names: each UTF-16 unit on its own, by the system's own table.
+#[cfg(windows)]
+fn folded_units(path: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "ntdll", kind = "raw-dylib")]
+    extern "system" {
+        fn RtlUpcaseUnicodeChar(unit: u16) -> u16;
+    }
+    // SAFETY: takes a number and returns one.
+    path.as_os_str()
+        .encode_wide()
+        .map(|unit| unsafe { RtlUpcaseUnicodeChar(unit) })
+        .collect()
+}
+
+#[cfg(not(windows))]
+fn folded_units(path: &Path) -> Vec<u16> {
+    path.to_string_lossy()
+        .encode_utf16()
+        .map(|unit| {
+            let mut upper = char::from_u32(unit.into())
+                .into_iter()
+                .flat_map(char::to_uppercase);
+            match (upper.next(), upper.next()) {
+                (Some(one), None) => u16::try_from(one as u32).unwrap_or(unit),
+                _ => unit,
+            }
+        })
+        .collect()
 }
 
 /// The `OSError` Python's `mkdir`/`open` would raise for a path [`windows_long_path_blocked`]
@@ -236,7 +269,10 @@ pub struct OutputNames {
     /// No drive: names are only checked against each other (the parallel copy's plan).
     planning: bool,
     root_made: bool,
-    paths: HashMap<Arc<Path>, u32>,
+    /// The owner of every name handed out, by [`OutputNames::key`]: a volume holds millions of paths.
+    paths: HashMap<[u64; 2], u32>,
+    /// Names that differ in case only are the same name, as on a Windows drive.
+    folds_case: bool,
     live: HashMap<FileId, usize>,
     /// Directories handed out, in walk order (the root first).
     pub dirs: Vec<PathBuf>,
@@ -253,17 +289,43 @@ impl OutputNames {
             planning,
             root_made: false,
             paths: HashMap::new(),
+            folds_case: false,
             live: HashMap::new(),
             dirs: Vec::new(),
             report: Vec::new(),
             uninitialized: Vec::new(),
         };
         if reserve_deleted_dir {
-            names
-                .paths
-                .insert(root.join(DELETED_SWEEP_DIR).into(), index(DELETED_DIR));
+            let key = names.key(&root.join(DELETED_SWEEP_DIR));
+            names.paths.insert(key, index(DELETED_DIR));
         }
         names
+    }
+
+    /// Plan for a drive that opens one file by every spelling of its name: two records whose names
+    /// differ in case only get two names, as [`OutputNames::taken`] finds on the drive itself.
+    pub fn fold_case(&mut self) {
+        let reserved = std::mem::take(&mut self.paths);
+        self.folds_case = true;
+        if !reserved.is_empty() {
+            let root = self.entries[ROOT].path().cloned().unwrap_or_default();
+            let key = self.key(&root.join(DELETED_SWEEP_DIR));
+            self.paths.insert(key, index(DELETED_DIR));
+        }
+    }
+
+    /// 128 bits of hash stand for a path; equal ones of two paths would only tag a name.
+    fn key(&self, path: &Path) -> [u64; 2] {
+        let folded = self.folds_case.then(|| folded_units(path));
+        [0u8, 1].map(|half| {
+            let mut hasher = DefaultHasher::new();
+            half.hash(&mut hasher);
+            match &folded {
+                Some(units) => units.hash(&mut hasher),
+                None => path.hash(&mut hasher),
+            }
+            hasher.finish()
+        })
     }
 
     /// `_OutputEntry.child`: the entry of MFT record `segment` below directory `parent` (one per
@@ -316,11 +378,12 @@ impl OutputNames {
     }
 
     fn taken(&mut self, path: &Path, id: usize) -> bool {
-        match self.paths.get(path) {
+        let key = self.key(path);
+        match self.paths.get(&key) {
             Some(&owner) if owner as usize != id => return true,
             Some(_) => {}
             None => {
-                self.paths.insert(path.into(), index(id));
+                self.paths.insert(key, index(id));
             }
         }
         if self.planning {
@@ -470,10 +533,7 @@ impl OutputNames {
                 attempt,
             ));
             if !self.taken(&path, id) && self.claim(id, &path, None, "file", attempt, renamed) {
-                return self
-                    .paths
-                    .get_key_value(path.as_path())
-                    .map(|(path, _)| path.clone());
+                return Some(path.into());
             }
         }
         None
@@ -527,7 +587,27 @@ impl OutputNames {
 
 #[cfg(test)]
 mod tests {
-    use super::tagged_name;
+    use super::{tagged_name, OutputNames, ROOT};
+    use std::path::Path;
+
+    #[test]
+    fn a_plan_for_windows_gives_names_that_differ_in_case_only_two_names() {
+        for (folds, second) in [(false, "foo.txt"), (true, "foo~mft8.txt")] {
+            let mut names = OutputNames::new(Path::new(""), true, true);
+            if folds {
+                names.fold_case();
+            }
+            let mut renamed = 0;
+            let mut planned = Vec::new();
+            for (segment, name) in [(7, "Foo.txt"), (8, "foo.txt"), (9, "보고서.txt")] {
+                let id = names.child(ROOT, name.into(), segment, 1, name);
+                planned.push(names.plan_file(id, Path::new(""), &mut renamed).unwrap());
+            }
+            let planned: Vec<_> = planned.iter().map(|path| path.to_str().unwrap()).collect();
+            assert_eq!(planned, ["Foo.txt", second, "보고서.txt"]);
+            assert_eq!(renamed, i128::from(folds));
+        }
+    }
 
     #[test]
     fn tagged_names_match_python() {
