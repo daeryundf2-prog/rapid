@@ -851,6 +851,15 @@ class SeveralVolumesTests(unittest.TestCase):
                 self.assertEqual(row["usn_bounded_mft_path"]["path_candidate"], path)
                 self.assertEqual(flagged_paths(rows, "ntfs.usn_basic_info_change"), flagged)
 
+    def test_a_deleted_file_joins_its_journal_when_the_sequence_started_again(self) -> None:
+        """NTFS: the sequence number of a freed record goes from 65535 to 1, as 0 is never used."""
+        old = (synth.ticks(-400 * 86_400),) * 4
+        for stored, referenced, flagged in ((1, 65535, ["\\gone.txt"]), (8, 7, ["\\gone.txt"]), (1, 1, [])):
+            with self.subTest(stored=stored, referenced=referenced):
+                mft = synth.build_mft([ROOT_RECORD, synth.MftSpec(40, sequence=stored, in_use=False, names=[("gone.txt", synth.WIN32, ROOT)], si_times=old)])
+                journal = synth.usn_v2("gone.txt", 0x8000_8000, synth.reference(40, referenced), ROOT, 8, synth.ticks(1))
+                self.assertEqual(flagged_paths(collected({"C/$MFT": mft, "C/$J": journal}), "ntfs.usn_basic_info_change"), flagged)
+
     def test_burst_is_counted_in_one_journal(self) -> None:
         """$UsnJrnl belongs to one volume; the evidence of a run can hold several."""
         journal = b"".join(synth.usn_v2(f"{index}.txt", 0x8000_0200, synth.reference(40 + index, 1), ROOT, 8, synth.ticks(1)) for index in range(3))

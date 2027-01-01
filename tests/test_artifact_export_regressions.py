@@ -34,6 +34,13 @@ class ExportRegressionTests(unittest.TestCase):
     def test_zoom_without_installation(self):
         self.assertEqual(len(self.zoom()), 2)
 
+    def test_the_folder_of_the_evidence_is_no_zoom_user(self):
+        top = self.root
+        for folder, user in (("filesystem", ""), ("Users/kim", "kim")):
+            with self.subTest(folder=folder):
+                self.root = top / folder
+                self.assertEqual({row["user"] for row in self.zoom()}, {user})
+
     def test_zoom_folder_at_the_root_does_not_hide_the_profiles(self):
         log = self.root / "Users/kim/Documents/Zoom/2025-06-10 23.00.00 Call/meeting_saved_chat.txt"
         log.parent.mkdir(parents=True)

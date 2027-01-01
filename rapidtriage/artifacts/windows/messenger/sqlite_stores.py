@@ -217,7 +217,7 @@ def _viber_store(run: AppRun, path: Path, connection: sqlite3.Connection, lowere
         if not key or (key in messages and (event_counts[key] != 1 or messages[key] is None)):
             run.emit(Candidate("chat-unlinked-row", {}), path, "sqlite", recovery_method="sqlite-table", offset=None,
                      extra={"source_table": lowered["events"], "source_row": index, "sqlite_snapshot": snapshot,
-                            "event_link_status": "unresolved", "reason_ko": VIBER_UNLINKED_KO}, raw=event)
+                            "event_link_status": "unresolved", "reason_ko": VIBER_UNLINKED_KO, "raw_fields": event})
             continue
         message = messages.pop(key, None)
         if message is None:
@@ -266,7 +266,7 @@ def _viber_store(run: AppRun, path: Path, connection: sqlite3.Connection, lowere
             candidate.fields["account_owner"] = owner
             run.emit(candidate, path, "sqlite", recovery_method="sqlite-table", offset=None,
                      extra={"source_table": lowered["messages"], "source_row": index, "sqlite_snapshot": snapshot,
-                            "event_link_status": "unresolved", "reason_ko": VIBER_UNLINKED_KO}, raw=message)
+                            "event_link_status": "unresolved", "reason_ko": VIBER_UNLINKED_KO, "raw_fields": message})
     return True
 
 

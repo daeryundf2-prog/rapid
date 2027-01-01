@@ -74,6 +74,26 @@ class MessengerMessageIdentityTests(unittest.TestCase):
         events = [r.details for r in rows if r.artifact_type == "chat-unlinked-row"]
         self.assertEqual([(e["source_table"], e["source_row"]) for e in events], [("Events", i) for i in range(4, 8)])
 
+    def test_an_unlinked_viber_row_keeps_every_value_it_was_read_with(self) -> None:
+        folder = self.root / "Users/kim/AppData/Roaming/ViberPC/821011112222"
+        folder.mkdir(parents=True)
+        db = sqlite3.connect(folder / "viber.db")
+        with db:
+            db.execute("CREATE TABLE Events(EventID, TimeStamp, Direction, Type, ContactID, ChatID, Number)")
+            db.execute("CREATE TABLE Messages(EventID, Body, Type, PayloadPath, Subject)")
+            db.executemany("INSERT INTO Events VALUES (77, ?, ?, 1, ?, 9, ?)", [(1700000000000, 1, 5, "+821099998888"), (1700000000001, 0, 6, "+821077776666")])
+            db.executemany("INSERT INTO Messages VALUES (?, ?, 1, NULL, NULL)", [(77, "송금 확인"), (88, None)])
+        db.close()
+        rows = [r for r in WindowsMessengerProvider().collect(self.root) if r.details.get("event_link_status") == "unresolved"]
+        event = {"eventid": 77, "type": 1, "chatid": 9}
+        message = {"type": 1, "payloadpath": None, "subject": None}
+        self.assertEqual([(r.artifact_type, r.details["raw_fields"]) for r in rows], [
+            ("chat-unlinked-row", {**event, "timestamp": 1700000000000, "direction": 1, "contactid": 5, "number": "+821099998888"}),
+            ("chat-unlinked-row", {**event, "timestamp": 1700000000001, "direction": 0, "contactid": 6, "number": "+821077776666"}),
+            ("chat-message", {**message, "eventid": 77, "body": "송금 확인"}),
+            ("chat-unlinked-row", {**message, "eventid": 88, "body": None}),
+        ])
+
     def test_message_table_at_and_after_the_schema_limit(self) -> None:
         path = self.store("id INTEGER PRIMARY KEY, author TEXT, body_xml TEXT", [(1, "peer", "last table")])
         db = sqlite3.connect(path)

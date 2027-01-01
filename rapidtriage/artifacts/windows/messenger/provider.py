@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._coverage import isolated_rows
-from ..common import collect_user_homes
+from ..common import collect_user_homes, evidence_profile_folder
 from .app_run import PARSER, AppRun
 from .apps import APPS, DEFAULT_LIMITS, AppSpec, MessengerLimits
 from .carved_stores import read_cache_store, read_leveldb_store
@@ -50,7 +50,9 @@ class WindowsMessengerProvider:
         homes = collect_user_homes(self.name, root, self._collect_user)
         if (root / "Documents" / "Zoom").is_dir() and not (root / "AppData").is_dir() and not (root / "Application Data").is_dir():
             # WHY: A data drive can hold chat artifacts under Documents beside the user profiles.
-            homes = chain(homes, self._collect_user(root))
+            # WHY: provenance: the folder of an extracted image names no user; a profile exported without its AppData does.
+            named = evidence_profile_folder(root / "Documents" / "Zoom", root) == root
+            homes = chain(homes, self._collect_user(root, user=root.name if named else ""))
         for record in homes:
             found_any = True
             yield record
@@ -60,19 +62,20 @@ class WindowsMessengerProvider:
                 "앱 폴더가 사용자 프로필에서 발견되지 않았습니다."
             )
 
-    def _collect_user(self, user_home: Path) -> Iterator[ArtifactRecord]:
+    def _collect_user(self, user_home: Path, *, user: str | None = None) -> Iterator[ArtifactRecord]:
+        name = user_home.name if user is None else user
         for spec in APPS:
             yield from isolated_rows(
-                self.name, user_home, lambda spec=spec: self._collect_spec(user_home, spec), subject_ko=f"{spec.label_ko} 폴더를"
+                self.name, user_home, lambda spec=spec: self._collect_spec(user_home, spec, name), subject_ko=f"{spec.label_ko} 폴더를"
             )
 
-    def _collect_spec(self, user_home: Path, spec: AppSpec) -> Iterator[ArtifactRecord]:
+    def _collect_spec(self, user_home: Path, spec: AppSpec, user: str) -> Iterator[ArtifactRecord]:
         roots = list(_existing_roots(user_home, spec))
         if not roots:
             for parts in spec.chat_logs:
                 directory = user_home.joinpath(*parts)
                 if directory.is_dir():
-                    run = AppRun(spec=spec, user=user_home.name, root=directory, limits=self.limits)
+                    run = AppRun(spec=spec, user=user, root=directory, limits=self.limits)
                     run.guard(directory, "text-log", read_zoom_chat_logs)
                     yield from run.rows
                     if run.capped:
@@ -80,10 +83,10 @@ class WindowsMessengerProvider:
         for index, app_root in enumerate(roots):
             # Home-relative stores (Downloads, Documents\Zoom) belong to the user, not to one app root:
             # read them with the first root only so a second root (Store build) never repeats them.
-            yield from self._collect_app(user_home, spec, app_root, home_stores=index == 0)
+            yield from self._collect_app(user_home, spec, app_root, user=user, home_stores=index == 0)
 
-    def _collect_app(self, user_home: Path, spec: AppSpec, app_root: Path, *, home_stores: bool = True) -> Iterator[ArtifactRecord]:
-        run = AppRun(spec=spec, user=user_home.name, root=app_root, limits=self.limits)
+    def _collect_app(self, user_home: Path, spec: AppSpec, app_root: Path, *, user: str, home_stores: bool = True) -> Iterator[ArtifactRecord]:
+        run = AppRun(spec=spec, user=user, root=app_root, limits=self.limits)
         inventory = _inventory_counts(app_root, self.limits.max_inventory_files)
         for pattern in spec.sqlite:
             for path in _glob_files(app_root, pattern, self.limits.max_store_files):

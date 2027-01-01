@@ -149,7 +149,8 @@ def ai_export_node_rows(
         messages.insert(0, (message, ai_export_context_for(message, context), join_json_pointer(json_pointer, "message")))
     for node, node_context, pointer in messages:
         row = ai_export_message_row(node, source_fields=source_fields, context=node_context, source_json_pointer=pointer)
-        if row:
+        # WHY: export schemas can state the role on the message and on the object around it; the same words there are one turn.
+        if row and (row["direction"], row["text"]) not in {(known["direction"], known["text"]) for known in rows}:
             rows.append(row)
     return rows
 
@@ -303,8 +304,8 @@ def build_ai_export_row(
     confidence: float,
     source_json_pointer: str,
 ) -> dict[str, object]:
-    found = source_text.find(text[:120]) if text else -1
-    offset = found if found >= 0 else None
+    found = source_text.find(text) if text else -1
+    offset = found if found >= 0 and source_text.find(text, found + 1) < 0 else None
     service = str(context.get("service_hint") or "AI service")
     conversation_id = str(context.get("conversation_id") or "")
     export_schema_profile = context.get("export_schema_profile")
