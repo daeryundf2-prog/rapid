@@ -84,9 +84,10 @@ _CHARSET_PAGES = {
 
 
 class _Group:
-    __slots__ = ("font", "hidden", "in_fonts", "markup", "skip_after_unicode", "starred")
+    __slots__ = ("font", "hidden", "in_fonts", "markup", "skip_after_unicode", "starred", "vanished")
 
     def __init__(self, parent: _Group | None = None) -> None:
+        self.vanished = parent.vanished if parent else False
         self.hidden = parent.hidden if parent else False
         self.in_fonts = parent.in_fonts if parent else False
         self.markup = parent.markup if parent else False
@@ -150,7 +151,7 @@ class _RtfReader:
         return "".join(self._out)
 
     def _visible(self) -> bool:
-        return not self._group.hidden and (not self._rtf_only or self._group.markup)
+        return not self._group.hidden and not self._group.vanished and (not self._rtf_only or self._group.markup)
 
     def _add(self, text: str) -> None:
         if self._visible():
@@ -189,7 +190,10 @@ class _RtfReader:
             group.font = number
         elif word == b"deff" and number is not None:
             self._default_font = group.font = number
+        elif word == b"v":
+            group.vanished = number != 0
         elif word == b"plain":
+            group.vanished = False
             group.font = self._default_font
         elif word == b"fcharset" and group.in_fonts and number in _CHARSET_PAGES:
             self._font_pages[group.font] = _CHARSET_PAGES[number]

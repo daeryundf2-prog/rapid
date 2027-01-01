@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import binascii
 import email
 import hashlib
 import re
@@ -16,6 +17,7 @@ from ...core.mail_decoding import (
     ATTACHMENT_INCOMPLETE_KO,
     MAIL_POLICY,
     MESSAGE_INCOMPLETE_KO,
+    enclosed_mail_bytes,
     is_enclosed_message,
     iter_attachment_parts,
     missing_end,
@@ -67,8 +69,8 @@ def message_body_summary(message: EmailMessage) -> tuple[str, str, bool]:
         if isinstance(text, str):
             parts.append(strip_html(text) if part.get_content_type() == "text/html" else text)
     body = "\n".join(item.strip() for item in parts if item.strip())
-    preview = " ".join(body.split())[:4000]
-    return preview, sha256_text(body) if body else "", len(body) > len(preview)
+    normalized = " ".join(body.split())
+    return normalized[:4000], sha256_text(body) if body else "", len(normalized) > 4000
 
 
 def unknown_body_charsets(message: EmailMessage) -> dict[str, list[str]]:
@@ -196,7 +198,16 @@ def _attachment_summaries(
             "export_warning": "Attachment export is bounded metadata/content evidence; validate against the original mailbox and trusted parser before report-grade use.",
         }
         if is_enclosed_message(part):
-            entry.update(enclosed_message_summary(part.get_payload(0), raw, raw_offset, stored, depth=depth))
+            try:
+                decoded = enclosed_mail_bytes(part, payload)
+                if decoded == payload:
+                    entry.update(enclosed_message_summary(part.get_payload(0), raw, raw_offset, stored, depth=depth))
+                elif depth >= MAX_ENCLOSURE_DEPTH:
+                    entry["enclosed_message_depth_limited"] = True
+                else:
+                    entry.update(enclosed_message_summary(email.message_from_bytes(decoded, policy=MAIL_POLICY), None, 0, {}, depth=depth))
+            except binascii.Error:
+                entry["enclosed_message_decode_error"] = "base64"
         elif PurePath(str(entry["filename"])).suffix.lower() in MSG_SUFFIXES and 0 < len(payload) <= MAX_ATTACHED_MSG_BYTES:
             entry.update(enclosed_msg(str(entry["filename"]), payload))
         attachments.append(entry)

@@ -407,6 +407,187 @@ class DamageTests(PstCase):
         self.assertEqual(self.of(rows, "collection-error")[0]["rows_read"], 10)
         self.assertTrue(rows[-1].details["export_truncated"])
 
+    def test_a_folder_in_the_contents_table_does_not_make_a_message(self) -> None:
+        builder, inbox, nids = self.mailbox()
+        misplaced = builder.folder("subfolder", inbox)
+        builder._subjects[misplaced] = {}
+        builder._folders[inbox][2].append(misplaced)
+        rows = self.rows(builder.build())
+        messages = self.of(rows, "email-message")
+        self.assertEqual({r["node_id"] for r in messages}, {f"0x{nid:X}" for nid in nids})
+        self.assertIn(f"0x{misplaced:X}", str(rows[-1].details["damage_samples"]))
+
+    def test_a_stale_hierarchy_row_cannot_move_a_child_to_trash(self) -> None:
+        for linked in (True, False):
+            with self.subTest(linked=linked):
+                builder = PstBuilder()
+                trash, inbox = builder.folder("Trash"), builder.folder("Inbox")
+                child = builder.folder("Child", inbox)
+                builder._children[trash].append(child)
+                if not linked:
+                    builder._children[inbox].remove(child)
+                builder.message(child, mail("Keep"))
+                rows = self.rows(builder.build())
+                [message] = self.of(rows, "email-message")
+                self.assertEqual((message["folder"], message["deleted_state"]), ("Inbox/Child", ""))
+                self.assertEqual(rows[-1].details["damage_counts"], {"folder-parent-mismatch": 1})
+
+    def test_absent_contents_table_is_not_an_intact_empty_table(self) -> None:
+        builder = PstBuilder()
+        missing = builder.folder("missing")
+        builder.message(missing, mail("unverified"))
+        for n in range(5):
+            folder = builder.folder(f"intact {n}")
+            builder.message(folder, mail(f"orphan {n}"), listed=False)
+        write_table = builder._folder_table
+        with mock.patch.object(builder, "_folder_table", side_effect=lambda f, k, c, r: None if (f, k) == (missing, 0x0E) else write_table(f, k, c, r)):
+            rows = self.rows(builder.build())
+        messages = self.of(rows, "email-message")
+        self.assertEqual({r["subject"] for r in messages if r["deleted_state"] == "orphan"}, {f"orphan {n}" for n in range(5)})
+        self.assertEqual([r["subject"] for r in messages if r.get("folder_table_damaged")], ["unverified"])
+
+    def test_conflicting_contents_row_does_not_claim_or_delete_the_message(self) -> None:
+        for listed in (True, False):
+            with self.subTest(listed=listed):
+                builder = PstBuilder()
+                trash, inbox = builder.folder("Trash"), builder.folder("Inbox")
+                nid = builder.message(inbox, mail("KEEP", "body"))
+                builder._folders[trash][2].append(nid)
+                if not listed:
+                    builder._folders[inbox][2].remove(nid)
+                rows = self.rows(builder.build())
+                message, = self.of(rows, "email-message")
+                self.assertEqual((message["subject"], message["deleted_state"]), ("KEEP", ""))
+                if listed:
+                    self.assertEqual(message["folder"], "Inbox")
+                else:
+                    self.assertNotIn(message["folder"], ("Trash", "Inbox"))
+                self.assertEqual(rows[-1].details["damage_counts"], {"folder-parent-mismatch": 1})
+                self.assertNotIn("folder_table_damaged", message)
+                self.assertEqual(message.get("folder_parent_conflict"), None if listed else {
+                    "listed_in_node_id": f"0x{trash:X}", "index_parent_node_id": f"0x{inbox:X}"})
+
+    def test_contents_index_pointing_at_another_row_cannot_supply_item_properties(self) -> None:
+        builder = PstBuilder()
+        inbox = builder.folder("Inbox")
+        first, second = [builder.message(inbox, mail(title, "needle", props={(0x0E08, INT32): size}))
+                         for title, size in (("AAA", 111), ("BBB", 222))]
+        build_index = builder._btree
+
+        def swap(items, header, key_size, value_size, records):
+            if records == [struct.pack("<II", first, 0), struct.pack("<II", second, 1)]:
+                records = [struct.pack("<II", first, 1), records[1]]
+            return build_index(items, header, key_size, value_size, records)
+
+        with mock.patch.object(builder, "_btree", swap):
+            self.write(builder.build())
+        result = run_docs_search(self.root, ["needle"])
+        self.assertEqual([(c["title"], c["size"]) for c in result["candidates"] if "::" in c["path"]],
+                         [("AAA", 111), ("BBB", 222)])
+        self.assertEqual(result["summary"]["mailboxes"]["damaged"][0]["counts"]["value-unreadable"], 1)
+
+    def test_listing_without_id_column_cannot_override_message_size(self) -> None:
+        builder = PstBuilder()
+        nid = builder.message(builder.folder("Inbox"), mail("Keep", "needle", props={(0x0E08, INT32): 123}))
+        builder._subjects[nid][0x0E08, INT32] = 999
+        heap = builder._heap
+
+        def omit_id(client, items, root):
+            if client == 0x7C and items[-1].startswith(struct.pack("<I", nid)):
+                # WHY: Removing only the descriptor preserves the ID bytes and neighboring columns.
+                header = bytearray(items[0])
+                header[1] -= 1
+                del header[22:30]
+                items[0] = bytes(header)
+            return heap(client, items, root)
+
+        with mock.patch.object(builder, "_heap", omit_id):
+            self.write(builder.build())
+        result = run_docs_search(self.root, ["needle"])
+        self.assertEqual([(r["title"], r["size"]) for r in result["results"]], [("Keep", 123)])
+        self.assertEqual(result["summary"]["mailboxes"]["damaged"][0]["counts"]["value-unreadable"], 1)
+
+    def test_missing_id_bit_cannot_hide_another_messages_matrix_row(self) -> None:
+        builder = PstBuilder()
+        folder = builder.folder("Inbox")
+        first, second = [builder.message(folder, mail(title, "needle", props={(0x0E08, INT32): size}))
+                         for title, size in (("first", 111), ("second", 222))]
+        heap = builder._heap
+
+        def overwrite(client, items, root):
+            if client == 0x7C and items[-1].startswith(struct.pack("<I", first)):
+                # WHY: The duplicate source record lacks its row ID presence bit.
+                bits, size = struct.unpack_from("<HH", items[0], 6)
+                matrix = bytearray(items[-1])
+                self.assertEqual(struct.unpack_from("<I", matrix, size)[0], second)
+                matrix[:size] = matrix[size:]
+                matrix[bits] &= 0x7F
+                items[-1] = bytes(matrix)
+            return heap(client, items, root)
+
+        with mock.patch.object(builder, "_heap", overwrite):
+            self.write(builder.build())
+        result = run_docs_search(self.root, ["needle"])
+        self.assertEqual({c["title"]: c["size"] for c in result["candidates"] if "::" in c["path"]},
+                         {"first": 111, "second": 222})
+        self.assertEqual(result["summary"]["mailboxes"]["damaged"][0]["counts"]["value-unreadable"], 1)
+
+    def test_orphan_requires_a_complete_listing_of_the_index_parent(self) -> None:
+        builder = PstBuilder()
+        folder = builder.folder("Incomplete")
+        missing = builder.message(folder, mail("Unknown parent"), listed=False)
+        data, subnodes, _ = builder._nodes[missing]
+        builder._nodes[missing] = data, subnodes, 0x19002
+        wrong = builder.folder("Not a message", folder)
+        builder._subjects[wrong] = {}
+        builder._folders[folder][2].append(wrong)
+        builder.message(folder, mail("Bad index"), listed=False)
+        builder.message(builder.folder("Intact"), mail("Unlisted"), listed=False)
+        rows = self.rows(builder.build())
+        messages = self.of(rows, "email-message")
+        self.assertEqual({m["subject"] for m in messages if m.get("folder_table_damaged")}, {"Unknown parent", "Bad index"})
+        self.assertEqual([m["subject"] for m in messages if m["deleted_state"]], ["Unlisted"])
+        self.assertEqual(rows[-1].details["orphan_item_count"], 1)
+
+    def test_recovered_child_created_before_parent_keeps_folder_path(self) -> None:
+        builder, inbox, nids = self.mailbox()
+        child, trash = builder.folder("Child"), builder.folder("Trash")
+        name, root, items = builder._folders[child]
+        builder._children[root].remove(child)
+        builder._children[root].remove(trash)
+        builder._children[trash].append(child)
+        builder._folders[child] = (name, trash, items)
+        builder.message(child, mail("Recovered"))
+        rows = self.of(self.rows(builder.build()), "email-message")
+        self.assertEqual([r["folder"] for r in rows if r["node_id"] in {f"0x{n:X}" for n in nids}], [f"{TOP}/{INBOX}"] * len(nids))
+        self.assertEqual([(r["folder"], r["deleted_state"]) for r in rows if r["subject"] == "Recovered"], [("Trash/Child", "deleted-folder")])
+
+    def test_the_source_of_a_folder_name_is_kept_below_that_folder(self) -> None:
+        builder, _, _ = self.mailbox()
+        trash = builder.folder("Trash")
+        builder.message(builder.folder("Child", trash), mail("InChild"))
+        data = bytearray(builder.build())
+        start, size = self.block_of(bytes(data), trash)
+        data[start:start + size] = bytes(size)
+        messages = self.of(self.rows(bytes(data)), "email-message")
+        [child] = [r for r in messages if r["subject"] == "InChild"]
+        self.assertEqual((child["folder"], child["deleted_state"], child["folder_name_source"]),
+                         ("Trash/Child", "deleted-folder", "parent-hierarchy-table"))
+        self.assertFalse([r for r in messages if r["folder"] == f"{TOP}/{INBOX}" and "folder_name_source" in r])
+
+    def test_unreadable_folder_uses_its_verified_hierarchy_name(self) -> None:
+        builder, _, _ = self.mailbox()
+        trash = builder.folder("Trash")
+        builder.message(trash, mail("Discarded"))
+        data = bytearray(builder.build())
+        start, size = self.block_of(bytes(data), trash)
+        data[start:start + size] = bytes(size)
+        rows = self.of(self.rows(bytes(data)), "email-message")
+        self.assertEqual(sum(r["folder"] == f"{TOP}/{INBOX}" for r in rows), 40)
+        [discarded] = [r for r in rows if r["subject"] == "Discarded"]
+        self.assertEqual((discarded["folder"], discarded["deleted_state"]), ("Trash", "deleted-folder"))
+        self.assertEqual(discarded["folder_name_source"], "parent-hierarchy-table")
+
 
 class IntegrationTests(PstCase):
     def build(self) -> bytes:
@@ -557,6 +738,15 @@ class IntegrationTests(PstCase):
         self.assertIn("010-9999-0000", card["email"]["messages"][0]["body_preview"])
         with self.assertRaises(HTTPException):
             mailbox_items.mailbox_item_file(path, "x/0x99")
+
+    def test_delivery_survives_when_neither_source_has_a_modification_time(self) -> None:
+        builder = PstBuilder()
+        item = mail("Only delivery", submitted="2026-02-05T10:00:00")
+        del item.props[0x3008, TIME]
+        builder.message(builder.folder("Inbox"), item, listed=False)
+        self.write(builder.build())
+        [candidate] = run_docs_search(self.root, ["delivery"])["candidates"]
+        self.assertEqual(candidate["modified_at"], "2026-02-05T10:00:00+00:00")
 
 
 if __name__ == "__main__":

@@ -7,9 +7,12 @@ import re
 import uuid
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from email.errors import HeaderParseError
+from email.headerregistry import Address
 from functools import cached_property
 from typing import Protocol
 
+from ..html_tags import TAG_REST
 from .errors import (
     ATTACHMENT_UNREADABLE,
     TABLE_UNREADABLE,
@@ -61,6 +64,25 @@ _FLAG_RENDERED_IN_BODY = 0x4
 _SMTP_SHAPE = re.compile(r"[^\s<>@]+@[^\s<>@]+")
 
 
+def display_address(name: str, address: str) -> str:
+    if not name or not address or name == address:
+        return address or name
+    local, separator, domain = address.rpartition("@")
+    if separator and local and domain:
+        try:
+            stored = Address(addr_spec=address.strip())
+            if stored.addr_spec == address.strip():
+                return str(Address(display_name=name, username=stored.username, domain=stored.domain))
+        except (HeaderParseError, ValueError, AttributeError, IndexError):
+            # WHY: evidence: the standard library also fails with the last two on stored text that is no address.
+            pass
+        try:
+            return str(Address(display_name=name, username=local, domain=domain))
+        except ValueError:
+            pass
+    return f"{name} <{address}>"
+
+
 @dataclass(frozen=True)
 class Recipient:
     kind: str
@@ -74,7 +96,7 @@ class Recipient:
 
     def __str__(self) -> str:
         address = self.best_address
-        return f"{self.name} <{address}>" if self.name and address and self.name != address else address or self.name
+        return display_address(self.name, address)
 
 
 class StoredData(Protocol):
@@ -261,7 +283,7 @@ class StoredItem:
             return ""
         number = self.values.integer(PR_INTERNET_CODE_PAGE)
         page = CodePage(number, "internet") if number > 0 else self.values.code_page
-        if data.isascii():
+        if data.isascii() and page.number not in (1200, 1201):
             return data.decode("ascii").rstrip("\0")
         text, codec = page.decode(data)
         self.values.text_codecs.add(codec)
@@ -342,16 +364,21 @@ class PstItem(StoredItem):
 
 
 _INVISIBLE = re.compile(r"<(script|style|title)\b.*?</\1\s*>|<!--.*?-->", re.IGNORECASE | re.DOTALL)
-_LINE_ENDS = re.compile(r"<(?:br|/p|/div|/tr|/li|/h[1-6])\b[^>]*>", re.IGNORECASE)
+_LINE_ENDS = re.compile(
+    r"<(?:[bh]r|/?(?:p|div|tr|li|h[1-6]|section|blockquote|ul|ol|dl|dt|dd|table|caption|thead|tbody|tfoot|pre|address|article|aside|center"
+    r"|header|footer|main|nav|figure|figcaption|form|fieldset|legend|option|details|summary))\b" + TAG_REST,
+    re.IGNORECASE,
+)
+_CELLS = re.compile(r"</?t[dh]\b" + TAG_REST, re.IGNORECASE)
 # WHY: the HTML specification (13.2.5.6, tag open state) starts a tag only at a letter, "/", "!" or "?"; any other "<" is text.
-_TAGS = re.compile(r"<(?=[A-Za-z/!?])[^>]*>")
+_TAGS = re.compile(r"<(?=[A-Za-z/!?])" + TAG_REST)
 
 
 def html_text(content: str) -> str:
     """Visible text of an HTML body, one line per paragraph or table row."""
     if not content:
         return ""
-    text = _INVISIBLE.sub(" ", content)
+    text = _INVISIBLE.sub("", content)
     text = _LINE_ENDS.sub("\n", " ".join(text.split()))
-    lines = (" ".join(line.split()) for line in html.unescape(_TAGS.sub(" ", text)).splitlines())
+    lines = (" ".join(line.split()) for line in html.unescape(_TAGS.sub("", _CELLS.sub(" ", text))).splitlines())
     return "\n".join(line for line in lines if line)

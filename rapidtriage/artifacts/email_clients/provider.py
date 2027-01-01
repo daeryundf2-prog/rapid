@@ -492,8 +492,17 @@ class EmailClientsProvider:
                     if not key[1]:
                         continue
                     text = str(row.get("icalstring") or row.get("attendee_id") or "")
-                    match = re.search(r"mailto:([^\s;:\r\n]+)", text, re.IGNORECASE)
-                    attendees.setdefault(key, []).append(match.group(1) if match else text[:200])
+                    # WHY: In the vCard format a colon inside a quoted parameter belongs to the parameter.
+                    text = re.sub(r"\r?\n[ \t]", "", text)
+                    if text.lower().startswith("attendee"):
+                        quoted = False
+                        for index, char in enumerate(text):
+                            if char == '"':
+                                quoted = not quoted
+                            elif char == ":" and not quoted:
+                                text = text[index + 1 :]
+                                break
+                    attendees.setdefault(key, []).append(re.sub("^mailto:", "", text, flags=re.IGNORECASE).strip())
             base = self._store_base(run, path, "thunderbird-calendar", "sqlite-table")
             if "cal_events" in tables:
                 for row in self._table_rows(run, connection, tables["cal_events"]):
@@ -519,7 +528,7 @@ class EmailClientsProvider:
                         "location": extra.get("LOCATION", ""),
                         "description": extra.get("DESCRIPTION", ""),
                         "organizer": extra.get("ORGANIZER", ""),
-                        "attendees": attendees.get(key, [])[:100],
+                        "attendees": attendees.get(key, []),
                         "uid": key[1],
                         "status": str(row.get("ical_status") or ""),
                         "created": prtime_iso(row.get("time_created")),
