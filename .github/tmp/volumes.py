@@ -33,7 +33,7 @@ class WinVolume:
         self.file = Path(folder)/f"{name}.{'vhdx' if sector==4096 else 'vhd'}"; self.letter=free_letter()
         if sector==4096: create_4k(self.file, mb)
         else: diskpart(f'create vdisk file="{self.file}" maximum={mb} type=fixed')
-        diskpart(f'select vdisk file="{self.file}"\nattach vdisk\ncreate partition primary\nassign letter={self.letter}')
+        diskpart(f'select vdisk file="{self.file}"\nattach vdisk\ncreate partition primary align=2048\nassign letter={self.letter}')
         command=["cmd","/c","format",f"{self.letter}:",f"/fs:{fs}","/q","/y","/v:"]+([f"/a:{unit}"] if unit else [])+extra.split()
         run(*command, input="\n"); self.root=Path(f"{self.letter}:\\")
     def image(self, out, *, live=False):
@@ -62,11 +62,20 @@ class WinVolume:
                 n=min(step,left)
                 if not k.ReadFile(h,buffer,n,ctypes.byref(got),None) or not got.value: raise ctypes.WinError(ctypes.get_last_error())
                 f.write(buffer.raw[:got.value]); left-=got.value
-        k.CloseHandle(h); return out
+        k.CloseHandle(h); self.volume=out; return out
     def close(self):
         diskpart(f'select vdisk file="{self.file}"\ndetach vdisk'); self.disk=self.file
     def whole_disk(self, out):
         """A fixed VHD is the raw disk and a 512 byte footer."""
+        with open(self.file,"rb") as f:
+            f.seek(446); entry=f.read(16); start=int.from_bytes(entry[8:12],"little")*512; f.seek(start); boot=f.read(512); f.seek(0); wrong=first=0; at=start
+            with open(self.volume,"rb") as v:
+                f.seek(start)
+                while a:=v.read(1<<16):
+                    b=f.read(len(a))
+                    if a!=b: wrong+=1; first=first or at
+                    at+=len(a)
+        print("DISK FILE",self.file.name,"partition at",start,"boot sector there:",boot[3:11],"blocks of 64 KB that differ from the volume:",wrong,"first at",first,flush=True)
         os.replace(self.file,out); os.truncate(out, os.path.getsize(out)-512); return out
 
 KOREAN=["보고서","계약서 최종","사진첩","회의록","견적서","가나다라마바사"]
