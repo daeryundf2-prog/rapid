@@ -1,13 +1,14 @@
 //! The walk over the volume: priority paths, the directory tree and the deleted-record sweep.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::Arc;
 
 use super::component::safe_component;
 use super::copy::{copy_into, restore_times};
 use super::{Options, ProgressFn, SpaceReserve, Stats, SPACE_RESERVE_ERROR};
 use crate::names::{OutputNames, DELETED_DIR, ROOT};
-use crate::ntfs::{Media, Ntfs, Record, RecordTimes, Stream};
+use crate::ntfs::{Media, Ntfs, PackedStream, Record, RecordTimes};
 
 const MAX_DEPTH: u32 = 64;
 const MAX_CONSECUTIVE_MISSING: u64 = 100_000;
@@ -21,13 +22,6 @@ const SPACE_CHECK_EVERY_BYTES: i128 = 1 << 30;
 // and the allocation unit each file is rounded up to.
 pub(super) const SPACE_MARGIN: i128 = SPACE_CHECK_EVERY_BYTES;
 const SPACE_BLOCK: i128 = 4096;
-/// Files `Options::skip_extensions` never withholds, whatever their extension: the disk-backed
-/// memory files that `rapidtriage.artifacts.memory`, `kakaotalk_residue_memory` and the
-/// indicators/media collectors scan by walking the extracted output tree directly (not through
-/// `collection_index`'s catalog-aware reads), so a catalog-only (unwritten) copy is invisible to
-/// them. Keep in sync with `rapidtriage/core/e01_extract_engine.py:SELECTIVE_EXTRACT_NEVER_SKIP_NAMES`.
-const NEVER_SKIP_NAMES: [&str; 3] = ["pagefile.sys", "hiberfil.sys", "swapfile.sys"];
-
 struct SpaceState {
     reserve: SpaceReserve,
     /// Estimated free bytes above `min_free + SPACE_MARGIN`.
@@ -40,12 +34,12 @@ struct SpaceState {
 /// (target, record). The directories it needs are [`OutputNames::dirs`].
 pub(crate) struct Job {
     pub(crate) key: JobKey,
-    pub(crate) stream: Stream,
+    pub(crate) stream: PackedStream,
     pub(crate) size: i128,
     pub(crate) times: Option<RecordTimes>,
 }
 
-pub(crate) type JobKey = (PathBuf, u64);
+pub(crate) type JobKey = (Arc<Path>, u64);
 
 /// One step of a priority path: (name, MFT segment, sequence).
 type Link = (String, u64, u16);
@@ -80,7 +74,6 @@ pub struct Walker<'a, M: Media> {
     /// Whether an output path Python could not write fails the walk; off for the catalog,
     /// which never writes the paths it computes.
     pub(super) check_paths: bool,
-    skip_extensions: HashSet<String>,
     /// [`Options::count_refused_reads`].
     count_refused: bool,
 }
@@ -135,19 +128,6 @@ impl<'a, M: Media> Walker<'a, M> {
         (self.progress)(&self.stats).map_err(Raised::Fatal)
     }
 
-    /// Whether selective extraction keeps the entry's file out of the output tree.
-    fn withheld(&self, entry: usize) -> bool {
-        if self.skip_extensions.is_empty() {
-            return false;
-        }
-        let base_name = self.names.base(entry).to_lowercase();
-        !NEVER_SKIP_NAMES.contains(&base_name.as_str())
-            && Path::new(&base_name).extension().is_some_and(|ext| {
-                self.skip_extensions
-                    .contains(ext.to_string_lossy().as_ref())
-            })
-    }
-
     fn count_unresolved(&mut self, entry: usize) {
         self.names
             .unresolved(entry, &mut self.stats.name_collisions_unresolved);
@@ -167,7 +147,7 @@ impl<'a, M: Media> Walker<'a, M> {
         // Not run yet: planned as copied, with the times restored when the record has them.
         let known = self.known.get(&job.key).copied();
         if !matches!(known, Some(JobOutcome::ReadFailed)) {
-            self.count_uninitialized(entry, job.size, job.stream.valid);
+            self.count_uninitialized(entry, job.size, job.stream.valid());
         }
         match known {
             None => {
@@ -208,11 +188,6 @@ impl<'a, M: Media> Walker<'a, M> {
                 return Ok(());
             }
         };
-        if self.withheld(entry) {
-            self.stats.skipped_files += 1;
-            self.stats.skipped_bytes += size;
-            return Ok(());
-        }
         self.reserve_space(size).map_err(Raised::Fatal)?;
         let parent = self
             .names
@@ -246,7 +221,7 @@ impl<'a, M: Media> Walker<'a, M> {
             };
             let job = Job {
                 key: (path, record.segment),
-                stream,
+                stream: stream.pack(),
                 size,
                 times,
             };
@@ -531,7 +506,6 @@ pub(super) fn new_walker<'a, M: Media>(
     every: u64,
     space: Option<&SpaceReserve>,
     names: OutputNames,
-    skip_extensions: HashSet<String>,
     count_refused: bool,
 ) -> Walker<'a, M> {
     Walker {
@@ -556,7 +530,6 @@ pub(super) fn new_walker<'a, M: Media>(
             }),
         names,
         check_paths: true,
-        skip_extensions,
         count_refused,
     }
 }

@@ -122,7 +122,7 @@ fn copy_job<V: VolRead>(
             owned.len() - 1
         }
     };
-    let copied = copy_into(&job.stream, job.size, &mut file, reader);
+    let copied = copy_into(&job.stream.unpack(), job.size, &mut file, reader);
     owned[slot].ok = copied.is_ok();
     Ok(match copied {
         Ok(n) => JobOutcome::Copied(n, restore_times(&file, job.times)),

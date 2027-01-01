@@ -133,6 +133,7 @@ def _imported_run_request(summary: Mapping[str, object]) -> RunRequest:
         max_file_count=int(safety_options.get("max_file_count") or 0),
         memory_cap_bytes=int(safety_options.get("memory_cap_bytes") or 0),
         overwrite=bool(safety_options.get("overwrite", False)),
+        copy_image_files=bool(safety_options.get("copy_image_files", False)),
         known_good_hash_feeds=string_tuple(safety_options.get("known_good_hash_feeds", [])),
         hide_known_good=bool(safety_options.get("hide_known_good", False)),
         known_good_max_hash_bytes=int_or_default(

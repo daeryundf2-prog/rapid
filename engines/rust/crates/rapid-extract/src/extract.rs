@@ -2,7 +2,7 @@
 //! `_walk_ntfs_dir`, `_sweep_deleted_mft_records`, `_dump_ntfs_record`) over [`crate::ntfs`]:
 //! same visiting order, output paths, counters, caps and error accounting.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -43,16 +43,12 @@ pub struct Stats {
     /// Files with a valid data length below their size (the copy holds zeros behind it).
     pub uninitialized_tail_files: i128,
     pub file_limit: i128,
-    /// Files `Options::skip_extensions` kept out of the output tree (never written, never
-    /// counted as an error): selective extraction's catalog-only files.
-    pub skipped_files: i128,
-    pub skipped_bytes: i128,
     /// Reads refused for their size and counted ([`Options::count_refused_reads`]).
     pub refused_reads: i128,
 }
 
 impl Stats {
-    pub fn pairs(&self) -> [(&'static str, i128); 17] {
+    pub fn pairs(&self) -> [(&'static str, i128); 15] {
         [
             ("files", self.files),
             ("bytes", self.bytes),
@@ -71,8 +67,6 @@ impl Stats {
             ("short_files", self.short_files),
             ("uninitialized_tail_files", self.uninitialized_tail_files),
             ("file_limit", self.file_limit),
-            ("skipped_files", self.skipped_files),
-            ("skipped_bytes", self.skipped_bytes),
             ("refused_reads", self.refused_reads),
         ]
     }
@@ -106,12 +100,6 @@ pub struct Options<'a> {
     /// Worker threads for copying file data; 1 copies inline during the walk (no speculation).
     pub threads: usize,
     pub space: Option<SpaceReserve>,
-    /// Selective extraction (empty by default = identical behavior to before this field existed):
-    /// lowercase extensions, without the leading dot, whose files are never written to the output
-    /// tree and never counted as errors (`Stats::skipped_files`/`skipped_bytes` instead). A row for
-    /// every file, skipped or not, still comes from the separate catalog pass ([`crate::catalog]),
-    /// whose own `Options` never sets this field.
-    pub skip_extensions: HashSet<String>,
     /// With no Python engine to redo the image: a read refused for its size (corrupt metadata, see
     /// [`crate::ntfs::MAX_READ`]) costs that record only and is counted in `Stats::refused_reads`.
     pub count_refused_reads: bool,
@@ -136,12 +124,21 @@ pub fn catch_panic<T>(body: impl FnOnce() -> Result<T, String>) -> Result<T, Str
 /// it would create ([`OutputNames::dirs`], the root first, each one before any file below it).
 /// [`crate::catalog`] reuses this so its file list, directory list and paths are exactly
 /// `extract`'s, without writing anything.
-/// [`plan`]'s result: every [`Job`], every planned directory ([`OutputNames::dirs`]), the
-/// walk's stats and its name-collision report.
-pub(crate) type Plan = (Vec<Job>, Vec<PathBuf>, Stats, Vec<Collision>);
+pub struct Plan {
+    pub(crate) jobs: Vec<Job>,
+    /// Every planned directory ([`OutputNames::dirs`]).
+    pub dirs: Vec<PathBuf>,
+    /// The walk's counters, each file counted as copied; its bytes are not known yet.
+    pub stats: Stats,
+    pub collisions: Vec<Collision>,
+    pub uninitialized: Vec<UninitializedTail>,
+}
 
 pub(crate) fn plan<'a, M: Media>(ntfs: &'a Ntfs<M>, options: &Options<'a>) -> Result<Plan, String> {
-    let names = OutputNames::new(&options.extract_dir, options.include_deleted, true);
+    let mut names = OutputNames::new(&options.extract_dir, options.include_deleted, true);
+    if cfg!(windows) {
+        names.fold_case();
+    }
     let mut walker = new_walker(
         ntfs,
         Box::new(|_| Ok(())),
@@ -150,13 +147,18 @@ pub(crate) fn plan<'a, M: Media>(ntfs: &'a Ntfs<M>, options: &Options<'a>) -> Re
         options.progress_every,
         options.space.as_ref(),
         names,
-        options.skip_extensions.clone(),
         options.count_refused_reads,
     );
     walker.check_paths = false;
     walk_all(&mut walker, ntfs, options)?;
     let jobs = walker.plan.take().unwrap_or_default();
-    Ok((jobs, walker.names.dirs, walker.stats, walker.names.report))
+    Ok(Plan {
+        jobs,
+        dirs: walker.names.dirs,
+        stats: walker.stats,
+        collisions: walker.names.report,
+        uninitialized: walker.names.uninitialized,
+    })
 }
 
 /// What one `extract` call did, besides the stats.
@@ -190,7 +192,6 @@ pub fn extract<'a, M: Media>(
     let (options_limit, options_every) = (options.limit, options.progress_every);
     let space = options.space.clone();
     let (extract_dir, include_deleted) = (options.extract_dir.clone(), options.include_deleted);
-    let skip_extensions = options.skip_extensions.clone();
     let count_refused = options.count_refused_reads;
     let fresh = |progress: ProgressFn<'a>, planning: bool, known: HashMap<JobKey, JobOutcome>| {
         let mut walker = new_walker(
@@ -201,7 +202,6 @@ pub fn extract<'a, M: Media>(
             options_every,
             space.as_ref(),
             OutputNames::new(&extract_dir, include_deleted, planning),
-            skip_extensions.clone(),
             count_refused,
         );
         walker.known = known;

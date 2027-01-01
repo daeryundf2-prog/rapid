@@ -5,7 +5,6 @@ from __future__ import annotations
 import errno
 import fnmatch
 import glob
-import io
 import os
 import re
 import stat as stat_module
@@ -15,9 +14,8 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
-from .. import collection_index
+from .. import collection_index, on_demand_open
 from ..collection_scope import CollectionScope, current_scope, scopes
-from ..e01_lazy import lazy_requested
 from ..link_safe_walk import (
     RootLinkGuard,
     entry_is_directory_link,
@@ -26,6 +24,7 @@ from ..link_safe_walk import (
     note_unopened_folder,
 )
 from ..native_engines import collection_index_enabled
+from ..packed_stat import PackedStat, packed_stat
 from ..read_ahead import read_ahead
 from .categories import (
     _KNOWN_CATEGORY_EXTENSIONS,
@@ -35,7 +34,6 @@ from .categories import (
 )
 from .output_dirs import _relative_has_tool_output_dir, is_tool_output_dir
 from .packed_paths import PackedPaths
-from .packed_stat import PackedStat, packed_stat
 from .scan_filters import normalize_text_filters, normalized_path_mismatch
 from .signatures import _signature_skip_reason
 
@@ -56,7 +54,7 @@ def iter_evidence_paths(root: Path, pattern: str = "*") -> Iterable[Path]:
     if scope is not None and _evidence_pattern_is_cacheable(pattern):
         cached = _cached_evidence_paths(root, pattern)
         if cached is not None:
-            if scope.index is None or lazy_requested():
+            if scope.index is None or scope.index.on_demand:
                 # WHY: an on-demand EWF tree is read-only evidence: a file listed once stays present
                 # for the whole run, so the per-path presence re-check (millions of calls) is skipped.
                 yield from cached
@@ -170,7 +168,7 @@ def _sorted_once(listing: str, root: Path, scope: CollectionScope, paths: Iterab
                     if scope.active:
                         scope.sorted_files[key] = kept
     # WHY: evidence: a folder can lose files while a run reads it; an image on demand cannot, and asking for each of its files takes long.
-    if scope.index is None or lazy_requested():
+    if scope.index is None or scope.index.on_demand:
         return kept
     return kept.kept(collection_index.present) if isinstance(kept, PackedPaths) else tuple(filter(collection_index.present, kept))
 
@@ -375,7 +373,8 @@ def enable_evidence_path_cache(
     ``private_scratch`` is the folder in the run's output for a run with no directory outside its evidence.
     """
     root = root.absolute() if root is not None and root.is_dir() else None
-    scope = CollectionScope(root, legacy=not collection_index_enabled())
+    indexed = collection_index_enabled() or (root is not None and on_demand_open.serves(root))
+    scope = CollectionScope(root, legacy=not indexed)
     scope.build_options = {
         "scan_root": scan_root, "known_good_limit": known_good_limit, "media_hashes": media_hashes,
         "files_enabled": files_enabled, "scratch_parent": scratch_parent, "scratch_root": scratch_root,
@@ -484,7 +483,8 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
     __slots__ = ()
 
     def open(self, mode="r", buffering=-1, encoding=None, errors=None, newline=None):
-        if mode in ("rb", "br") and lazy_requested():
+        scope = current_scope()
+        if mode in ("rb", "br") and scope is not None and scope.index is not None and scope.index.on_demand:
             # WHY: on an on-demand E01 tree opening a file reads all of it from the image, while most
             # collectors only sniff a few signature bytes the index already holds.
             stream = collection_index.head_first_stream(
@@ -496,14 +496,6 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
 
     def _open_checked(self, mode, buffering, encoding, errors, newline):
         if mode in ("r", "rb", "br", "rt", "tr"):
-            # WHY: a catalog-only file (RAPIDTRIAGE_E01_SELECTIVE) has no real path to open; its
-            # bytes come from the E01 image on demand instead.
-            data = collection_index.catalog_only_bytes(self)
-            if data is not None:
-                stream = io.BytesIO(data)
-                if mode in ("rb", "br"):
-                    return stream
-                return io.TextIOWrapper(stream, encoding=encoding, errors=errors, newline=newline)
             actual, expected = collection_index.read_expectation(self)
             if expected is not None:
                 return collection_index.checked_open(
@@ -522,11 +514,9 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
             entry = scope.index.entry_for(path)
             if entry is not None and entry.visible and entry.info is not None:
                 if not follow_symlinks or not info_is_link(entry.info):
-                    # WHY: a path retained by a provider before unlink must report ENOENT even
-                    # if its original directory entry is cached. A catalog-only file
-                    # (RAPIDTRIAGE_E01_SELECTIVE) has no real NTFS path to lstat against; its
-                    # catalog JSONL row is the final answer.
-                    if stat_module.S_ISREG(entry.info.st_mode) and scope.index.key(path) not in scope.index.catalog_only:
+                    # WHY: provenance: a path retained by a provider before unlink must report ENOENT even
+                    # if its original directory entry is cached.
+                    if stat_module.S_ISREG(entry.info.st_mode):
                         live = os.lstat(self)
                         try:
                             collection_index.check_version(self, live, entry.info)
@@ -584,9 +574,12 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
         if scope is None:
             return super().resolve(strict=strict)
         key = (str(self), strict)
+        # WHY: evidence: kept for each file of a large image, the answers would need more memory than their texts take to join.
+        if (indexed := _on_demand_tree_path(self)) is not None:
+            return type(self)(indexed)
         cached = scope.resolves.get(key)
         if cached is None:
-            cached = _on_demand_tree_path(self) or str(super().resolve(strict=strict))
+            cached = str(super().resolve(strict=strict))
             scope.resolves[key] = cached
         return type(self)(cached)
 
@@ -642,10 +635,8 @@ def guarded_evidence_root(root: Path) -> Path:
 def _on_demand_tree_path(path: Path) -> str | None:
     """The resolved spelling of an indexed path on an on-demand E01 tree, without asking the file
     system: the image tree holds no links, so it is the index's real root joined to the path."""
-    if not lazy_requested():
-        return None
     index = collection_index.index_for(path)
-    if index is None:
+    if index is None or not index.on_demand:
         return None
     absolute = os.path.abspath(path)
     if index.entry_for(absolute) is None:

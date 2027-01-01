@@ -27,6 +27,7 @@ from ...core.image_thumbnail import (
     ThumbnailTooLargeError,
     jpeg_thumbnail,
 )
+from ...core.on_demand_open import hold
 
 THUMBNAIL_DEFAULT_SIZE = 160
 THUMBNAIL_MAX_SIZE = 512
@@ -143,7 +144,8 @@ def render_video_poster_jpeg(source_path: SourceFile, size: int) -> bytes:
     if not _poster_slots.acquire(timeout=VIDEO_POSTER_QUEUE_SECONDS):
         raise HTTPException(status_code=503, detail="video poster frames are busy; try again shortly")
     try:
-        frame = _read_poster_frame(cv2, source_path, size)
+        with hold(source_path):
+            frame = _read_poster_frame(cv2, source_path, size)
     finally:
         _poster_slots.release()
 

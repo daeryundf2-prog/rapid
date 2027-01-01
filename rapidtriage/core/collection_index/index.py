@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import errno
-import json
 import logging
 import os
 import stat
 import sys
 import tempfile
 import threading
-from collections import Counter, deque
+from collections import Counter, OrderedDict, deque
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
@@ -19,36 +17,31 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ..collect_engine import ENGINE_ENV, selected_module
-from ..e01_extract_engine import (
-    E01_CATALOG_FILE_NAME,
-    e01_catalog_enabled,
-    e01_selective_enabled,
-)
-from ..extraction_failures import E01_EXTRACT_DIR_NAME
+from ..e01_lazy import TREE_NAMES, StoredHead, TreePlan, plan_path_for
 from ..link_safe_walk import info_is_link
 from .checked_read import (
     CHANGED_DURING_COLLECTION,
     ChangedDuringCollectionError,
     _scan_file,
 )
-from .image_sources import _E01_IMAGE_SOURCES, _load_extract_module
 from .listing import (
     Entry,
     _absolute,
     _below,
     _data_reparse_directory,
     _DirectoryEntries,
+    _DirectoryListing,
     _inventory_dirents,
     _JunctionEntries,
     _list_dir,
-    _synthetic_stat_result,
+    forget_opened,
 )
 
 LOGGER = logging.getLogger(__name__)
 
 BATCH_SIZE = 256
+_RECENT_CONTENTS = 4096
 MEMORY_HEAD_LIMIT = 8 * 1024 * 1024
-_CATALOG_LINE = "_catalog_line"
 SCRATCH_HEAD_LIMIT = 64 * 1024 * 1024
 DUPLICATE_HASH_LIMIT = 50 * 1024 * 1024
 FINGERPRINT_FILE_LIMIT = 5000
@@ -63,20 +56,44 @@ def _worker_count() -> int:
     return min(64, max(1, count))
 
 
-class CatalogHead(NamedTuple):
-    """A head kept in the E01 catalog JSONL itself: the row starts at ``offset`` of ``path``."""
-
-    path: str
-    offset: int
-
-
 class Content(NamedTuple):
-    head: bytes | int | CatalogHead | None  # WHY: head bytes live in memory, at a scratch-file offset, or in a catalog JSONL row
+    head: bytes | int | StoredHead | None  # WHY: head bytes live in memory, at a scratch-file offset, or in the catalog of an E01 tree
     length: int
     hashes: tuple[str, str, str] | None
     head_error: int | None
     hash_error: int | None
     info: os.stat_result
+
+
+class _Contents(dict[str, Content]):
+    """The content by path; of a file that the plan of an on-demand tree describes, asked for when it is needed."""
+
+    def __init__(self, index: CollectionIndex) -> None:
+        super().__init__()
+        self._index = index
+        self._recent: OrderedDict[str, Content] = OrderedDict()
+
+    def get(self, key: str, default: Content | None = None) -> Content | None:  # type: ignore[override]
+        found = super().get(key)
+        if found is not None or not self._index.on_demand:
+            return found or default
+        with self._index.lock:
+            if key in self._recent:
+                return self._recent[key]
+        entry = self._index.entry_for(key)
+        if entry is None or not entry.visible or entry.info is None or not stat.S_ISREG(entry.info.st_mode):
+            return default
+        planned = self._index._planned_content(Path(key), entry.info)
+        if planned is None:
+            return default
+        with self._index.lock:
+            self._recent[key] = planned
+            while len(self._recent) > _RECENT_CONTENTS:
+                self._recent.popitem(last=False)
+        return planned
+
+    def __contains__(self, key: object) -> bool:
+        return isinstance(key, str) and self.get(key) is not None
 
 
 class CollectionIndex:
@@ -85,7 +102,7 @@ class CollectionIndex:
         self.root_text = str(self.root)
         self.real_root = os.path.realpath(self.root)
         self.directories: dict[str, tuple[_DirectoryEntries | _JunctionEntries, int | None]] = {}
-        self.content: dict[str, Content] = {}
+        self.content = _Contents(self)
         self.link_paths: set[str] = set()
         self.alias_targets: dict[str, str] = {}
         self.changed_paths: set[str] = set()
@@ -94,11 +111,9 @@ class CollectionIndex:
         self.spill_failed = False
         self.lock = threading.Lock()
         self.head_bytes = 0
-        # WHY: {key: (relative_path, size)} of every catalog JSONL row with no real file under
-        # ``root`` to back it (RAPIDTRIAGE_E01_SELECTIVE); its listing/content all come from the
-        # row, and a full read uses register_e01_image_source's image.
-        self.catalog_only: dict[str, tuple[str, int]] = {}
-        self.image_source = _E01_IMAGE_SOURCES.get(self.real_root)
+        self._plans: list[TreePlan] = []
+        self.on_demand = False
+        """The evidence is an on-demand E01 tree: opening a file reads all of it from the image."""
 
     def key(self, path: str) -> str:
         # Providers use both the spelling supplied by the operator and resolved paths.
@@ -142,6 +157,10 @@ class CollectionIndex:
             if self.scratch is not None:
                 self.scratch.close()
                 self.scratch = None
+            for plan in self._plans:
+                plan.close()
+            self._plans = []
+        forget_opened()
 
     def build(
         self,
@@ -201,25 +220,24 @@ class CollectionIndex:
                     pending.extend(selection.add_directory(directory, names, directory_error))
             selection.add_junction_files()
 
-            catalog_rows = self._catalog_rows_for_run()
-            if catalog_rows and e01_selective_enabled():
-                # WHY: only selective extraction leaves cataloged files out of fs/ on purpose; any
-                # other catalog row without a file is one the extraction could not write either
-                # (an NTFS long path, for example), and must stay absent as it is without a catalog.
-                self._register_catalog_only_files(catalog_rows, scratch_dir)
+            self._plans = [
+                TreePlan(Path(directory))
+                for directory in self.directories
+                if os.path.basename(directory) in TREE_NAMES and plan_path_for(Path(directory)).is_file()
+            ]
+            self.on_demand = bool(self._plans)
             stream = selection.jobs()
             while batch := list(islice(stream, BATCH_SIZE)):
-                # WHY: a file a catalog JSONL row covers (same size, no error) skips the open/read
-                # pass below: its hashes and head come from that row's bytes instead
-                # (`_catalog_content`), for exactly the jobs the scan would otherwise make, so
-                # memory stays bounded the same.
+                # WHY: provenance: a file of an on-demand E01 tree skips the open/read pass below: the catalog pass over the
+                # image already kept its hashes and head.
                 pending = []
                 for path, full, info in batch:
-                    record = self._catalog_content(catalog_rows, path, info, scratch_dir)
+                    record = self._planned_content(path, info)
                     if record is None:
                         pending.append((path, full, info))
                         continue
-                    selection.publish(path, info, record)
+                    if selection.link_names:
+                        selection.publish(path, info, record)
                 if not pending:
                     continue
                 requests = [
@@ -240,137 +258,13 @@ class CollectionIndex:
                         self.changed_paths.add(str(path))
                     selection.publish(path, info, record)
 
-    def _catalog_rows_for_run(self) -> dict[str, dict]:
-        """``{absolute file path: catalog row}`` from every ``catalog.jsonl`` written next to an
-        extraction root (``E01_EXTRACT_DIR_NAME``) found under this index, when
-        ``e01_catalog_enabled()`` (the catalog, selective or on-demand flag). Empty by default: a
-        build that never looks for a catalog file behaves exactly as before the flags existed.
-        """
-        if not e01_catalog_enabled():
-            return {}
-        rows: dict[str, dict] = {}
-        seen: set[str] = set()
-        for directory in list(self.directories):
-            if os.path.basename(directory) != E01_EXTRACT_DIR_NAME:
-                continue
-            catalog_path = os.path.join(os.path.dirname(directory), E01_CATALOG_FILE_NAME)
-            if catalog_path in seen:
-                continue
-            seen.add(catalog_path)
-            try:
-                with open(catalog_path, "rb") as handle:
-                    offset = 0
-                    for number, line in enumerate(handle, start=1):
-                        start, offset = offset, offset + len(line)
-                        line = line.strip()
-                        if not line:
-                            continue
-                        try:
-                            row = json.loads(line)
-                        except ValueError:
-                            row = None
-                        if not isinstance(row, dict):
-                            # WHY: a malformed catalog JSONL row must fall back to reading, never break the build.
-                            LOGGER.warning("%s: line %d is no catalog row and was skipped", catalog_path, number)
-                            continue
-                        relative = row.get("path")
-                        if relative:
-                            row[_CATALOG_LINE] = CatalogHead(catalog_path, start)
-                            rows[os.path.join(directory, *relative.split("/"))] = row
-            except OSError:
-                continue  # WHY: no catalog JSONL exists for this extraction root; its files keep the read path.
-        return rows
-
-    def _catalog_content(self, catalog_rows: dict[str, dict], path: Path, info: os.stat_result,
-                          scratch_dir: Path | None) -> Content | None:
-        """The file's ``Content`` from its catalog row, or None to keep the read path: a missing
-        row, a reported error, a size mismatch (the row is stale), or an ``MZ`` head without
-        ``pe_head: true`` all fall through. ``pe_head`` marks a row written by a catalog pass that
-        applies the same PE extended-head rule as the read path (`_scan_file`: an MZ head is
-        extended past HEAD_BYTES to `e_lfanew + 4` when that end is in (HEAD_BYTES, 65540]); a row
-        from an older catalog JSONL has no such field and its MZ head is never trusted, so it keeps
-        falling through to the read path instead of serving a truncated head."""
-        row = catalog_rows.get(str(path))
-        if row is None or row.get("error") is not None or int(row.get("size", -1)) != info.st_size:
-            return None
-        try:
-            head = bytes.fromhex(row.get("head_hex") or "")
-        except ValueError:
-            return None
-        if head.startswith(b"MZ") and row.get("pe_head") is not True:
-            return None
-        # WHY: the catalog pass already hashed every byte extraction writes; keeping its digests even
-        # where this build asked for none lets later readers (indexed_hashes) skip a full re-read.
-        hashes = None if row.get("hash_skipped") else (row["md5"], row["sha1"], row["sha256"])
-        location = self._store_head(head, scratch_dir)
-        if location is None:
-            # WHY: the head store is bounded (MEMORY_HEAD_LIMIT, SCRATCH_HEAD_LIMIT) and a volume's
-            # heads outgrow it; the catalog JSONL already holds every head byte on disk, and a
-            # head left unstored makes its reader open the file (on an on-demand tree, hydrate it).
-            location = row.get(_CATALOG_LINE)
-        return Content(location, len(head), hashes, None, None, info)
-
-    def _register_catalog_only_files(self, catalog_rows: dict[str, dict], scratch_dir: Path | None) -> None:
-        """Give every catalog row with no real file under this index (selective extraction never
-        wrote it to ``fs/``) a synthetic directory entry and ``Content`` record, so listings,
-        hashes and heads see it exactly as a real file the walk found -- built from the row alone,
-        touching no filesystem path that does not exist."""
-        for absolute, row in catalog_rows.items():
-            if row.get("error") is not None or self.entry_for(absolute) is not None:
-                continue  # WHY: an error catalog JSONL row has nothing to synthesize; an existing entry was extracted
-            relative = row.get("path")
-            if not relative:
-                continue
-            size = int(row.get("size") or 0)
-            info = _synthetic_stat_result(
-                is_dir=False, size=size,
-                modified_ticks=row.get("modified_ticks"), accessed_ticks=row.get("accessed_ticks"),
-            )
-            parent_entries = self._ensure_synthetic_directory(os.path.dirname(absolute))
-            name = os.path.basename(absolute)
-            if parent_entries.get(name) is not None:
-                continue
-            parent_entries.add(name, Entry(absolute, info, None, True))
-            key = self.key(absolute)
-            self.catalog_only[key] = (relative, size)
-            record = self._catalog_content({absolute: row}, Path(absolute), info, scratch_dir)
-            if record is not None:
-                self.content[absolute] = record
-
-    def _ensure_synthetic_directory(self, path: str) -> _DirectoryEntries:
-        """The ``_DirectoryEntries`` at ``path``, creating it (and any missing ancestor, up to a
-        directory this index already has) as a synthetic, never-written directory."""
-        key = self.key(path)
-        existing = self.directories.get(key)
-        if existing is not None:
-            return existing[0]
-        entries = _DirectoryEntries(key)
-        self.directories[key] = (entries, None)
-        parent = os.path.dirname(key)
-        if parent and parent != key:
-            parent_entries = self._ensure_synthetic_directory(parent)
-            name = os.path.basename(key)
-            if parent_entries.get(name) is None:
-                parent_info = _synthetic_stat_result(is_dir=True, size=0, modified_ticks=None, accessed_ticks=None)
-                parent_entries.add(name, Entry(key, parent_info, None, True))
-        return entries
-
-    def read_catalog_only(self, key: str) -> bytes:
-        """Full bytes of the catalog-only file ``key``, read on demand from the E01 image
-        ``register_e01_image_source`` recorded for this index's root."""
-        relative, size = self.catalog_only[key]
-        if self.image_source is None:
-            raise OSError(errno.EIO, "no E01 image source registered for a catalog-only read", key)
-        segments, partition_offset, partition_size = self.image_source
-        module, problem = _load_extract_module()
-        if module is None:
-            raise OSError(errno.EIO, f"E01 extraction extension unavailable for a catalog-only read: {problem}", key)
-        return bytes(
-            module.read_cataloged(
-                segments=segments, partition_offset=partition_offset, partition_size=partition_size,
-                relative_path=relative, offset=0, length=size,
-            )
-        )
+    def _planned_content(self, path: Path, info: os.stat_result) -> Content | None:
+        """The ``Content`` of a file from the plan of its on-demand tree; None to read the file itself."""
+        for plan in self._plans:
+            found = plan.content(path)
+            if found is not None and found.size == info.st_size:
+                return Content(found.head, found.head_length, found.hashes, None, None, info)
+        return None
 
     def _junction_entries(self, targets: dict[str, str]):
         """Share physical directory listings under each acyclic, in-scope junction spelling."""
@@ -461,11 +355,8 @@ class CollectionIndex:
     def prefix(self, record: Content, length: int):
         if isinstance(record.head, bytes):
             return record.head[:length]
-        if isinstance(record.head, CatalogHead):
-            with open(record.head.path, "rb") as handle:
-                handle.seek(record.head.offset)
-                row = json.loads(handle.readline())
-            return bytes.fromhex(row.get("head_hex") or "")[: min(record.length, length)]
+        if isinstance(record.head, StoredHead):
+            return record.head.read()[: min(record.length, length)]
         if record.head is not None:
             with self.lock:
                 if self.scratch is None:
@@ -507,38 +398,50 @@ class _FileSelection:
 
     def add_directory(self, directory: Path, names, directory_error: int | None) -> list[Path]:
         """Index one listed directory and return the directories below it still to list."""
-        index = self.index
+        subdirectories: list[Path] = []
+        listed = names.entries if isinstance(names, _DirectoryListing) else self._listed_by_the_engine(directory, names)
+        hidden = {entry.name for entry in listed if not self._add_entry(directory / entry.name, entry, subdirectories)}
+        if hidden:
+            entries = _DirectoryEntries(str(directory))
+            for entry in listed:
+                entries.add(entry.name, entry._replace(visible=entry.name not in hidden))
+            listed = entries.finished()
+        self.index.directories[str(directory)] = listed, directory_error
+        return subdirectories
+
+    @staticmethod
+    def _listed_by_the_engine(directory: Path, names) -> _DirectoryEntries:
         entries = _DirectoryEntries(str(directory))
         dirents = _inventory_dirents(directory, names)
-        index.directories[str(directory)] = entries, directory_error
-        subdirectories: list[Path] = []
         for name, info, error in names:
-            path = directory / name
-            visible = not self.prune(path)
-            if info is None:
-                entry = Entry(str(path), None, error, visible, dirents.get(name))
-                entries.add(name, entry)
-                try:
-                    if visible and entry.dirent is not None and entry.is_dir():
-                        subdirectories.append(path)
-                except OSError:
-                    pass
-                continue
-            is_link = info_is_link(info)
-            if visible and is_link:
-                visible = self._admit_link(path, info, subdirectories)
-            entries.add(name, Entry(str(path), info, None, visible, dirents.get(name)))
-            if visible and not is_link:
-                if stat.S_ISDIR(info.st_mode):
+            entries.add(name, Entry(str(directory / name), info, error if info is None else None, True, dirents.get(name)))
+        return entries.finished()
+
+    def _add_entry(self, path: Path, entry: Entry, subdirectories: list[Path]) -> bool:
+        """Note what the index build needs of one listed entry; whether consumers see it."""
+        visible = not self.prune(path)
+        info = entry.info
+        if info is None:
+            try:
+                if visible and entry.dirent is not None and entry.is_dir():
                     subdirectories.append(path)
-                elif (
-                    self.prefetch_hashes and self.files_enabled
-                    and stat.S_ISREG(info.st_mode)
-                    and self._in_scan_root(path)
-                    and self._may_hash(path)
-                ):
-                    self.sizes[info.st_size] += 1
-        return subdirectories
+            except OSError:
+                pass
+            return visible
+        is_link = info_is_link(info)
+        if visible and is_link:
+            visible = self._admit_link(path, info, subdirectories)
+        if visible and not is_link:
+            if stat.S_ISDIR(info.st_mode):
+                subdirectories.append(path)
+            elif (
+                self.prefetch_hashes and self.files_enabled
+                and stat.S_ISREG(info.st_mode)
+                and self._in_scan_root(path)
+                and self._may_hash(path)
+            ):
+                self.sizes[info.st_size] += 1
+        return visible
 
     def _admit_link(self, path: Path, info: os.stat_result, subdirectories: list[Path]) -> bool:
         """Record where a link leads; whether its target lies inside the evidence root."""

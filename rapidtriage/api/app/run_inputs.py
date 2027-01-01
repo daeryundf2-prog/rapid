@@ -109,6 +109,7 @@ def run_output_check(request: RunOutputCheckRequest) -> OutputCheck:
         Path(explicit) if explicit else output_dir,
         allow_in_evidence=request.allow_output_in_evidence,
         read_only=request.read_only,
+        copy_image_files=request.copy_image_files,
         place=str(explicit) if explicit else f"{output_dir.parent} 아래 새 폴더",
     )
     # WHY: overwriting is no way out of a folder that holds another evidence source, so that reason comes first.
@@ -346,6 +347,7 @@ def run_request_from_body(request: RunCreateRequest, *, root: str | None = None,
         skip_tasks=skip_tasks,
         keywords=keywords,
         memory_residue=request.memory_residue,
+        copy_image_files=request.copy_image_files,
         allow_output_in_evidence=request.allow_output_in_evidence,
     )
 

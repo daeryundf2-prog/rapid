@@ -10,6 +10,7 @@ use pyo3::types::PyBytes;
 
 use crate::ewf::EwfImage;
 use crate::ntfs::{Media, Res};
+use crate::pread::{pread, read_file};
 
 /// A Python object with `seek(offset)` / `read(n)` (a pyewf handle or `RawMediaHandle`). Calls
 /// are serialised: pyewf releases the GIL inside `read`, and one libewf handle must not see
@@ -37,33 +38,6 @@ impl Media for PyMedia {
             Ok(bytes.as_bytes().to_vec())
         })
     }
-}
-
-fn pread(file: &File, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::FileExt;
-        file.read_at(buf, offset)
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::FileExt;
-        file.seek_read(buf, offset)
-    }
-}
-
-/// Up to `len` bytes at `offset`, short only at the end of the file.
-fn read_file(file: &File, offset: u64, len: usize) -> std::io::Result<Vec<u8>> {
-    let mut buf = vec![0u8; len];
-    let mut done = 0;
-    while done < len {
-        match pread(file, offset + done as u64, &mut buf[done..])? {
-            0 => break,
-            n => done += n,
-        }
-    }
-    buf.truncate(done);
-    Ok(buf)
 }
 
 /// Media reads served in Rust when the container is understood, else by the Python handle.
@@ -149,9 +123,10 @@ pub(super) fn open_catalog_source(
     segments: &[PathBuf],
     base: u64,
     size: u64,
+    threads: usize,
 ) -> Result<crate::ntfs::Volume<CatalogMedia>, String> {
-    let media = match EwfImage::open(segments, 1) {
-        Ok(image) if image.media_size() >= base + size => CatalogMedia::Ewf(image),
+    let source = match EwfImage::open(segments, threads) {
+        Ok(image) if image.media_size() >= base + size => CatalogSource::Ewf(image),
         _ => {
             let [path] = segments else {
                 return Err(
@@ -159,22 +134,36 @@ pub(super) fn open_catalog_source(
                 );
             };
             let file = File::open(path).map_err(|e| e.to_string())?;
-            CatalogMedia::Raw(file)
+            CatalogSource::Raw(file)
         }
+    };
+    let media = CatalogMedia {
+        source,
+        failed_reads: AtomicU64::new(0),
     };
     Ok(crate::ntfs::Volume::new(media, base, size))
 }
 
-pub(super) enum CatalogMedia {
+enum CatalogSource {
     Ewf(EwfImage),
     Raw(File),
 }
 
+pub(super) struct CatalogMedia {
+    source: CatalogSource,
+    /// Reads that the container refused: a damaged chunk, a bad sector of the drive it is on.
+    pub(super) failed_reads: AtomicU64,
+}
+
 impl Media for CatalogMedia {
     fn read_at(&self, offset: u64, len: usize) -> Res<Vec<u8>> {
-        match self {
-            CatalogMedia::Ewf(image) => image.read_at(offset, len),
-            CatalogMedia::Raw(file) => read_file(file, offset, len).map_err(|e| e.to_string()),
+        let read = match &self.source {
+            CatalogSource::Ewf(image) => image.read_at(offset, len),
+            CatalogSource::Raw(file) => read_file(file, offset, len).map_err(|e| e.to_string()),
+        };
+        if read.is_err() {
+            self.failed_reads.fetch_add(1, Ordering::Relaxed);
         }
+        read
     }
 }

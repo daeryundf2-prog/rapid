@@ -8,7 +8,13 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ..e01_extract_engine import E01_CATALOG_FILE_NAME
-from ..e01_lazy import PLAN_FILE_NAME, SERVER_LOG_NAME, STATS_FILE_NAME, stop_lazy_tree
+from ..e01_lazy import (
+    FILLED_FILE_NAME,
+    PLAN_FILE_NAME,
+    SERVER_LOG_NAME,
+    STATS_FILE_NAME,
+    stop_lazy_tree,
+)
 from ..extraction_failures import (
     ADS_MAP_NAME,
     LONG_PATH_MAP_NAME,
@@ -31,7 +37,7 @@ from .checkpoint import BUILT_IN_READER, SLEUTH_KIT, TOOL_UNKNOWN, recorded_tool
 from .contract import E01ExtractionError
 from .partitions import default_mmls_partition
 
-_BUILT_IN_RECORDS = (E01_CATALOG_FILE_NAME, PLAN_FILE_NAME, STATS_FILE_NAME, SERVER_LOG_NAME)
+_BUILT_IN_RECORDS = (E01_CATALOG_FILE_NAME, PLAN_FILE_NAME, STATS_FILE_NAME, SERVER_LOG_NAME, FILLED_FILE_NAME)
 # WHY: they describe the evidence copies of the folder, whichever tool wrote both, so they go where the copies go.
 _STAGE_RECORDS = (
     SYSTEM_DIR_NAME, ADS_MAP_NAME, ADS_DIR_NAME, LONG_PATH_MAP_NAME, LONG_PATH_DIR_NAME, ZERO_BYTE_LISTING_NAME,

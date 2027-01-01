@@ -116,6 +116,7 @@ resume_effective?: boolean
  * Run-plan groups skipped before the run started (r4 run plan).
  */
 skip_groups?: string[]
+copy_image_files?: boolean
 memory_residue?: boolean
 keywords?: string[]
 /**

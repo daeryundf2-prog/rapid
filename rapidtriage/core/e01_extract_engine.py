@@ -32,12 +32,14 @@ leaves the forensic sources that are recovered first (``e01_native.extraction``)
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import importlib
 import logging
 import os
 import shutil
 import sys
+import zlib
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import MappingProxyType, ModuleType
@@ -45,7 +47,6 @@ from typing import Any
 
 from .native_engines import (
     AUTO,
-    E01_MATERIALIZE_ENV,
     ENGINE_CHOICES,
     capture_native_import,
     is_engine_failure,
@@ -62,7 +63,7 @@ E01_EXTRACT_READER_ENV = "RAPIDTRIAGE_E01_EXTRACT_READER"
 E01_EXTRACT_ENGINES = ENGINE_CHOICES
 E01_EXTRACT_NATIVE_MODULE = "rapid_extract_native"
 # Must equal ABI_VERSION in engines/rust/crates/rapid-extract/src/lib.rs.
-E01_EXTRACT_NATIVE_ABI_VERSION = 8
+E01_EXTRACT_NATIVE_ABI_VERSION = 9
 # engines/rust/crates/rapid-extract version this package was checked against
 # (tests/test_e01_extract_rust_parity.py). A build reporting another version is stale and refused:
 # bump the crate version and this constant together.
@@ -78,34 +79,9 @@ E01_EXTRACT_SPACE_RESERVE_ERROR = "free-space-reserve"
 NATIVE_DIR = Path(__file__).resolve().parents[1] / "native"
 LOGGER = logging.getLogger(__name__)
 
-# WHY: RAPIDTRIAGE_E01_CATALOG (opt-in) is the only switch for writing the catalog JSONL; unset
-# (the default) leaves the prepare stage and collection_index's read path exactly as before.
-E01_CATALOG_ENV = "RAPIDTRIAGE_E01_CATALOG"
 # WHY: catalog.jsonl sits next to the extraction root (its parent), never inside the tree
 # collectors walk, so it is never mistaken for recovered evidence.
 E01_CATALOG_FILE_NAME = "catalog.jsonl"
-# WHY: a run reads a file's digest up to the fingerprint limit (16 MiB, collection_index
-# FINGERPRINT_HASH_LIMIT) for most files; past it the catalog pass reads just the head bytes, which
-# skips most of the image read on a Windows volume whose bytes sit mostly in a few large files.
-# A larger file a collector does hash (a size-duplicate, a video) is read on demand instead.
-E01_CATALOG_HASH_LIMIT = 16 * 1024 * 1024
-
-# WHY: RAPIDTRIAGE_E01_SELECTIVE (opt-in, implies E01_CATALOG_ENV) is the only switch that keeps
-# SELECTIVE_EXTRACT_SKIP_EXTENSIONS out of the NTFS tree extraction writes; unset (the default)
-# leaves extraction and collection_index exactly as before this stage (S2/S3) existed.
-E01_SELECTIVE_ENV = "RAPIDTRIAGE_E01_SELECTIVE"
-# WHY: these are read only from the catalog (size/hashes/times/first 4096 bytes); collectors that
-# need a Windows system binary's full bytes (signature verification tooling, say) read it back
-# on demand through collection_index's cataloged-file helper instead of from fs/.
-SELECTIVE_EXTRACT_SKIP_EXTENSIONS: frozenset[str] = frozenset(
-    {".exe", ".dll", ".sys", ".mui", ".cat", ".mum", ".manifest", ".winmd", ".pyc"}
-)
-# WHY: disk-backed memory files that rapidtriage.artifacts.memory, kakaotalk_memory and the
-# indicator/media collectors scan by walking fs/ directly (not through collection_index's
-# catalog-aware reads), so a catalog-only copy is invisible to them; extract.rs's Walker never
-# withholds these names regardless of SELECTIVE_EXTRACT_SKIP_EXTENSIONS. Keep in sync with
-# engines/rust/crates/rapid-extract/src/extract.rs:NEVER_SKIP_NAMES.
-SELECTIVE_EXTRACT_NEVER_SKIP_NAMES: frozenset[str] = frozenset({"pagefile.sys", "hiberfil.sys", "swapfile.sys"})
 
 _extension: tuple[ModuleType | None, str] | None = None
 
@@ -301,7 +277,6 @@ def run_rust_extraction(
     free_at_start: int = -1,
     min_free_bytes: int = 0,
     free_space_probe: Callable[[], int] | None = None,
-    skip_extensions: frozenset[str] = frozenset(),
     reference_engine: bool = True,
 ) -> bool:
     """Run the Rust walk into ``stats``, ``collisions`` (``output_name_collisions``) and
@@ -341,7 +316,6 @@ def run_rust_extraction(
             free_at_start=int(free_at_start),
             min_free_bytes=int(min_free_bytes),
             free_space=free_space_probe,
-            skip_extensions=sorted(skip_extensions),
             count_refused_reads=not reference_engine,
         )
     except BaseException as exc:  # the Rust engine reports every failure as one exception
@@ -418,45 +392,36 @@ def _fallback(requested: str, notice: str, reason: str) -> dict[str, str]:
     return {"requested": requested, "active": "python", "notice_ko": notice, "fallback_reason": reason}
 
 
-def e01_selective_enabled() -> bool:
-    """``RAPIDTRIAGE_E01_SELECTIVE=1``: ``SELECTIVE_EXTRACT_SKIP_EXTENSIONS`` files are never
-    written to ``fs/`` (catalog-only). Unset/any other value keeps today's behavior exactly
-    (stage S2/S3 opt-in flag)."""
-    return (os.environ.get(E01_SELECTIVE_ENV) or "").strip() == "1"
-
-
-def e01_catalog_enabled() -> bool:
-    """``RAPIDTRIAGE_E01_CATALOG=1`` (or ``RAPIDTRIAGE_E01_SELECTIVE=1``, which implies it: a
-    catalog-only file's listing/content comes from the catalog row): the prepare stage also
-    writes a catalog, and ``collection_index`` reads it instead of opening files it covers.
-    Unset/any other value keeps today's behavior exactly (stage S1 opt-in flag)."""
-    return (
-        (os.environ.get(E01_CATALOG_ENV) or "").strip() == "1"
-        or e01_selective_enabled()
-        or (os.environ.get(E01_MATERIALIZE_ENV) or "").strip().lower() == "lazy"
-    )
+def catalog_head(row: Mapping[str, Any]) -> bytes:
+    """The first bytes of a file as its catalog row keeps them."""
+    return zlib.decompress(base64.b64decode(row["head_z"])) if row.get("head_z") else b""
 
 
 def run_e01_catalog(
-    *, segments: list[Path], byte_offset: int, size: int, out_path: Path, include_deleted: bool = False
+    *,
+    segments: list[Path],
+    byte_offset: int,
+    size: int,
+    out_path: Path,
+    include_deleted: bool = False,
+    on_progress: Callable[[int, int], None] | None = None,
+    mft_path: Path | None = None,
+    priority_paths: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    """Write the Rust physical-order catalog pass (``rapid_extract_native.catalog``) to
-    ``out_path``, alongside the extraction ``run_rust_extraction`` already performed on the same
-    segments/partition. Never raises: a catalog failure must never fail the run, so the caller
-    records ``reason`` and the run continues without a catalog (``collection_index`` then reads
-    every file as before).
+    """Write the Rust physical-order catalog pass (``rapid_extract_native.catalog``) of a volume to ``out_path``.
 
-    Returns ``{"written": False, "reason": ...}`` when the flag is off, the extension is
-    unavailable, or the pass itself fails (any partial ``out_path`` is removed); otherwise
-    ``{"written": True, "files", "bytes", "errors", "seconds"}`` (the module's own stats).
+    ``on_progress`` is told the files and bytes read so far. Never raises on a failed pass: it returns
+    ``{"written": False, "reason": ...}`` (any partial ``out_path`` is removed) and the caller copies the
+    files instead; otherwise ``{"written": True, "files", "bytes", "errors", "failed_reads", "seconds"}`` with the ``folders`` of the
+    tree, the ``report`` of the walk and, for the ``$MFT`` copy at ``mft_path``, its ``mft_bytes``.
     """
-    if not e01_catalog_enabled():
-        return {"written": False, "reason": "disabled"}
     module, problem = load_extract_extension()
     if module is None:
         return {"written": False, "reason": f"extension-unavailable: {problem}"}
     try:
         out_path.parent.mkdir(parents=True, exist_ok=True)
+        if mft_path is not None:
+            mft_path.parent.mkdir(parents=True, exist_ok=True)
         stats = module.catalog(
             segments=[str(path) for path in segments],
             partition_offset=int(byte_offset),
@@ -464,7 +429,12 @@ def run_e01_catalog(
             out_path=str(out_path),
             threads=e01_extract_threads(),
             include_deleted=include_deleted,
-            hash_limit=E01_CATALOG_HASH_LIMIT,
+            # WHY: evidence: damage is found only by reading, so every file is read whole. A file that states more than its
+            # volume holds is mostly a hole, and hashing what it states could take for ever: its head alone is read.
+            hash_limit=int(size),
+            progress=on_progress,
+            mft_path=None if mft_path is None else str(mft_path),
+            priority_paths=list(priority_paths),
         )
     except BaseException as exc:  # WHY: the Rust catalog pass reports every failure, including a panic, as one exception over the JSONL write
         if not is_engine_failure(exc):
@@ -479,5 +449,7 @@ def run_e01_catalog(
         "files": int(stats["files"]),
         "bytes": int(stats["bytes"]),
         "errors": int(stats["errors"]),
+        "failed_reads": int(stats["failed_reads"]),
         "seconds": round(float(stats["seconds"]), 3),
+        **{key: stats[key] for key in ("folders", "report", "mft_bytes", "metadata_not_gathered")},
     }

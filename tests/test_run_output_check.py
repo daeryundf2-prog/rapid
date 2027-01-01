@@ -226,9 +226,23 @@ class LevelTests(OutputCheckCase):
                     mock.patch.object(output_check, "evidence_size_bytes", return_value=int(size * GIB)),
                     mock.patch.object(output_check, "open_image_media", **opened),
                 ):
-                    wanted = output_check._wanted_free_bytes(self.base / "a.E01")
+                    wanted = output_check._wanted_free_bytes(self.base / "a.E01", copies=True)
                     self.assertGreaterEqual(wanted, (20 + results) * GIB)
                     self.assertLessEqual(wanted, (20 + 1.6 * results + 1) * GIB)
+
+    def test_the_drive_that_makes_a_run_copy_the_image_is_named_before_the_run(self) -> None:
+        image = self.source / "disk.dd"
+        image.touch()
+        output = self.base / "결과"
+        for on_demand, reason, wanted, told in (
+            (True, "", 58.4, False), (False, "NTFS가 아님", 116.0, True), (False, output_check.COPY_REQUESTED, 116.0, False),
+        ):
+            with self.subTest(reason=reason), self.disk(500 * GIB), mock.patch.object(
+                output_check, "evidence_size_bytes", return_value=64 * GIB
+            ), mock.patch.object(output_check, "lazy_materialization_choice", return_value=(on_demand, reason)):
+                check = check_run_output(image, output)
+                self.assertEqual((check.level, "모두 결과 폴더로 꺼내" in check.message), ("warn" if told else "ok", told))
+                self.assertIn(f"권장 {wanted} GB 이상", check.message)
 
     def test_a_path_too_long_for_the_results_is_refused_with_its_reason(self) -> None:
         too_long = OSError(22, "too long", None, 206) if os.name == "nt" else OSError(36, "too long")

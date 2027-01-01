@@ -10016,6 +10016,17 @@
       "api": [],
       "context": "features/case/RunOptionsFields.tsx#RunOptionsFields"
     },
+    "run-options-fields.checkbox.form-copy-image-files": {
+      "label": "form.copyImageFiles",
+      "kind": "action",
+      "selector": {
+        "testId": "run-options-fields.checkbox.form-copy-image-files"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/RunOptionsFields.tsx#RunOptionsFields"
+    },
     "run-options-fields.checkbox.form-dry-run": {
       "label": "form.dryRun",
       "kind": "action",

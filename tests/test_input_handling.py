@@ -120,9 +120,9 @@ class LookupTests(unittest.TestCase):
     def test_tree_server_process(self) -> None:
         (self.folder / "stage").mkdir()
         with mock.patch("rapidtriage.core.e01_lazy.subprocess.Popen") as started:
-            e01_lazy._launch(self.folder / "stage" / ".." / "tree")
+            e01_lazy._Server(self.folder / "stage" / ".." / "tree")
         command, options = started.call_args.args[0], started.call_args.kwargs
-        self.assertEqual((Path(options["cwd"]), Path(command[-1])), (REPO_ROOT, self.folder / "tree"))
+        self.assertEqual((Path(options["cwd"]), Path(command[3])), (REPO_ROOT, self.folder / "tree"))
 
     @unittest.skipUnless(sys.version_info >= (3, 11), "-P")
     def test_dashcam_commands(self) -> None:
@@ -402,10 +402,10 @@ class CaseFolderNameTests(unittest.TestCase):
             with self.assertRaisesRegex(Exception, "99999"):
                 _open_readonly(path)
             plan = folder / "plan.db"
-            e01_lazy.write_plan(plan, [(0, None, "", "", 1, "", 0, None, None), (1, 0, "a", "A", 0, "a", 3, None, None)], {"k": 1})
+            e01_lazy.write_plan(plan, [e01_lazy.PlanEntry("a", False, 3, None, None, b"", 0)], {"k": 1})
             self.assertEqual(e01_lazy.read_plan_meta(plan), {"k": 1})
-            tree = e01_lazy.PlanTree(plan, lambda: None)
-            self.assertEqual(tree._by_name[(0, "A")].size, 3)
+            with contextlib.closing(e01_lazy._open_plan(plan)) as opened:
+                self.assertEqual(e01_lazy._planned_entry(opened, "A").size, 3)
             self.assertEqual(sorted(item.name for item in folder.parent.iterdir()), [folder.name])
 
 

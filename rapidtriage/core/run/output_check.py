@@ -14,6 +14,11 @@ from typing import TypeVar
 
 from ..disk_image import is_raw_image_path
 from ..e01 import discover_e01_segments, is_e01_path
+from ..e01_lazy import (
+    COPY_REQUESTED,
+    copying_image_files,
+    lazy_materialization_choice,
+)
 from ..e01_native.limits import native_min_free_bytes
 from ..e01_native.media import NativeImageError, open_image_media
 from ..evidence import discover_raw_parts_for_guidance
@@ -37,6 +42,10 @@ docs/field-report-windows-c-drive-2026-11-28.md (0.6 %), plus the case DB and se
 # them copies, from a disk of 20 GiB). E01 is compressed, so the file is the smaller measure; the disk inside is the limit.
 E01_OUTPUT_RATIO = 4.0
 MEDIA_OUTPUT_RATIO = 1.5
+# WHY: an on-demand run fills files of the evidence for a while and gives them back. Its results with the most it had filled
+# at once, measured 2026-12-27: 8.0 GB for the NIST data leakage PC (7.8 GB of E01, a disk of 21 GB).
+ON_DEMAND_E01_RATIO = 1.5
+ON_DEMAND_MEDIA_RATIO = 0.6
 _WINDOWS_NAME_CHARACTERS = frozenset('<>:"|?*')
 
 T = TypeVar("T")
@@ -115,18 +124,28 @@ def _folder_size_bytes(root: Path) -> int:
     return total
 
 
-def _wanted_free_bytes(source: Path) -> int:
+def _wanted_free_bytes(source: Path, *, copies: bool) -> int:
     try:
         if source.is_dir():
             return max(MIN_FREE_BYTES, int(_folder_size_bytes(source) * FOLDER_FREE_RATIO))
-        return max(MIN_FREE_BYTES, _reserved_free_bytes(source) + _image_output_bytes(source))
+        return max(MIN_FREE_BYTES, _reserved_free_bytes(source) + _image_output_bytes(source, copies=copies))
     except OSError:
         return MIN_FREE_BYTES
 
 
-def _image_output_bytes(source: Path) -> int:
+def _copy_reason(source: Path, folder: Path) -> str:
+    """Why a run into ``folder`` copies the files out of the image ``source``; empty when it reads them where they are."""
+    if not is_e01_path(source) and not is_raw_image_path(source):
+        return ""
+    on_demand, reason = lazy_materialization_choice(folder / "rapidtriage-output-check")
+    return "" if on_demand else reason
+
+
+def _image_output_bytes(source: Path, *, copies: bool) -> int:
     """What the results of the image ``source`` take at most, as far as its size says."""
     size = evidence_size_bytes(source)
+    if not copies and (is_e01_path(source) or is_raw_image_path(source)):
+        return int(size * (ON_DEMAND_E01_RATIO if is_e01_path(source) else ON_DEMAND_MEDIA_RATIO))
     if not is_e01_path(source):
         return int(size * MEDIA_OUTPUT_RATIO)
     try:
@@ -198,6 +217,7 @@ def check_run_output(
     *,
     allow_in_evidence: bool = False,
     read_only: bool = False,
+    copy_image_files: bool = False,
     measure_space: bool = True,
     place: str | None = None,
 ) -> OutputCheck:
@@ -225,7 +245,14 @@ def check_run_output(
         if problem is not None:
             return OutputCheck(str(output_dir), usage.free, usage.total, False, BLOCK, problem)
         saved_to = f"{place or output_dir}에 저장합니다."
-        wanted = _wanted_free_bytes(source) if measure_space else 0
+        with copying_image_files(copy_image_files):
+            copy_reason = _copy_reason(source, folder) if measure_space else ""
+        if copy_reason and not copy_reason.startswith(COPY_REQUESTED):
+            notes.append(
+                "이 폴더에서는 이미지 안의 파일을 모두 결과 폴더로 꺼내 처리하므로 공간이 더 필요합니다 "
+                f"(까닭: {copy_reason}). NTFS로 포맷한 드라이브의 폴더를 고르면 꺼내지 않고 처리합니다."
+            )
+        wanted = _wanted_free_bytes(source, copies=bool(copy_reason)) if measure_space else 0
         reserved = _reserved_free_bytes(source) if measure_space else 0
         if reserved and usage.free <= reserved:
             return OutputCheck(

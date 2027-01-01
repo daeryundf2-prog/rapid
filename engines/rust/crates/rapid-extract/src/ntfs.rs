@@ -14,6 +14,7 @@ mod image_stream;
 mod index;
 mod paths;
 mod raw;
+mod spool;
 mod stream;
 mod volume;
 
@@ -23,6 +24,7 @@ pub use attributes::{
 };
 pub use index::{DirEntry, Index, IndexEntry};
 pub use raw::{apply_fixup, utf16_name};
+pub(crate) use stream::{PackedRun, PackedStream};
 pub use stream::{Run, Stream};
 pub use volume::{DirectReader, Volume};
 

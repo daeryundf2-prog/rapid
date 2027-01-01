@@ -56,7 +56,6 @@ def limit_valid_length(volume: bytearray, size: int, valid: int, *, copies: int 
     volume[:] = volume.replace(states, allocated + struct.pack("<qq", size, valid))
 
 
-@unittest.skipIf(e01_native.NTFS is None, "dissect.ntfs is not installed")
 def _without_the_warning(record: Any) -> Any:
     if isinstance(record, dict):
         return {key: _without_the_warning(value) for key, value in record.items() if key != "records_not_in_place"}
@@ -65,6 +64,7 @@ def _without_the_warning(record: Any) -> Any:
     return record
 
 
+@unittest.skipIf(e01_native.NTFS is None, "dissect.ntfs is not installed")
 class ValidDataLengthTests(unittest.TestCase):
     FILES = (
         ("contiguous.bin", "contiguous", 40_001, 5_000),
@@ -251,6 +251,34 @@ class ValidDataLengthTests(unittest.TestCase):
         self.assertNotIn("mft", result["system_artifacts"])
         self.assertTrue(any("$MFT" in text and "공간" in text for text in native_coverage_notes(result["stats"])[0]))
 
+    def test_an_earlier_mft_copy_makes_room_for_the_new_one(self) -> None:
+        out = self.temp / "again"
+        self.extract("python", 1, out)
+        with patch.object(e01_native.limits.ExtractSpaceGuard, "_probe", return_value=0):
+            result = self.extract("python", 1, out)
+        self.assertIn("mft", result["system_artifacts"])
+
+    def test_an_unreadable_list_of_the_records_in_use_is_told(self) -> None:
+        whole = self.image.read_bytes()
+        start = struct.unpack_from("<Q", whole, 0x30)[0] * CLUSTER
+        bitmap = start + whole[start : start + RECORD].index(b"\xb0\0\0\0")
+        self.assertEqual(whole[bitmap + 8], 1)
+        runs = bitmap + struct.unpack_from("<H", whole, bitmap + 0x20)[0]
+        size = struct.unpack_from("<I", whole, bitmap + 4)[0]
+        damages = {"behind the end": b"\x21\x01\xff\x7f\0", "no runs": b"\0", "no list": None}
+        for name, run in damages.items():
+            with self.subTest(name):
+                volume = bytearray(whole)
+                if run is None:
+                    volume[bitmap : bitmap + 4] = b"\xe0\0\0\0"
+                else:
+                    volume[runs : bitmap + size] = run.ljust(bitmap + size - runs, b"\0")
+                self.image.write_bytes(bytes(volume))
+                result = self.extract("python", 1, self.temp / name)
+                notes = e01_native.existing_file_notes(result["existing_files"], {})
+                self.assertTrue(any("확인하지 못했습니다" in text for text in notes), notes)
+        self.image.write_bytes(whole)
+
     def test_a_missing_piece_of_the_table_does_not_hide_the_pieces_behind_it(self) -> None:
         """An image that ends early and is smaller than its $MFT, whose last piece lies before that end."""
         volume = bytearray(self.image.read_bytes())
@@ -306,6 +334,7 @@ class ValidDataLengthTests(unittest.TestCase):
         for engine in ("python", "rust") if module is not None else ("python",):
             healthy = self.extract(engine, 1, self.temp / f"{engine}-healthy")
             self.assertNotIn("records_not_in_place", healthy["existing_files"])
+            self.assertNotIn("records_in_use_unread", healthy["existing_files"])
             for name, damage in damages.items():
                 with self.subTest(engine=engine, damage=name):
                     volume = bytearray(whole)
@@ -374,12 +403,11 @@ class ValidDataLengthTests(unittest.TestCase):
         size = self.image.stat().st_size
         module.catalog([str(self.image)], 0, size, str(catalog), 2, True, None)
         rows = {row["path"].replace("\\", "/"): row for row in map(json.loads, catalog.read_text(encoding="utf-8").splitlines())}
+        image = module.CatalogImage([str(self.image)], 0, size)
         for name, expected in self.content.items():
             with self.subTest(name=name):
                 self.assertEqual(rows[name]["sha256"], hashlib.sha256(expected).hexdigest())
-                if not name.startswith("_deleted"):
-                    data = module.read_cataloged([str(self.image)], 0, size, name, 2_990, 9_020)
-                    self.assertEqual(data, expected[2_990 : 2_990 + 9_020])
+                self.assertEqual(image.read(rows[name]["record"], 2_990, 9_020), expected[2_990 : 2_990 + 9_020])
 
 
 if __name__ == "__main__":

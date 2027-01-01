@@ -8,11 +8,12 @@ report it, so the chunk is read again here. Formats: libyal, "Expert Witness Com
 from __future__ import annotations
 
 import bz2
+import hashlib
 import itertools
 import struct
 import zlib
 from bisect import bisect_right
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import BinaryIO, NamedTuple
@@ -24,12 +25,14 @@ _V2_SIGNATURE = b"EVF2\r\n\x81\x00"
 _V1_DESCRIPTOR = 76
 _V2_DESCRIPTOR = 64
 _V1_COMPRESSED = 0x8000_0000
-_V2_SECTOR_TABLE, _V2_ERROR_TABLE = 0x04, 0x05
+_V2_SECTOR_DATA, _V2_SECTOR_TABLE, _V2_ERROR_TABLE = 0x03, 0x04, 0x05
+_V2_STORED_HASHES = (0x08, 0x09)
 _V2_ENCRYPTED = 0x02
 _V2_COMPRESSED, _V2_PATTERN_FILL = 0x01, 0x04
 _MAX_TABLE_ENTRIES = 1 << 24
 _MAX_ERROR_ENTRIES = 1 << 20
 _TABLES_IN_MEMORY = 8
+_MAX_STRUCTURE_SECTION = 64 << 20
 
 
 class EwfDamageError(ValueError):
@@ -323,3 +326,77 @@ def sector_range_rows(ranges: Sequence[SectorRange], *, limit: int = 1000) -> li
 
 def sector_total(ranges: Iterable[SectorRange]) -> int:
     return sum(count for _start, count in ranges)
+
+
+def structure_digest(segments: Sequence[Path], *, tick: Callable[[], None] = lambda: None) -> dict[str, object]:
+    """``{"sha256", "stored_hash", "read_bytes"}`` over everything an EWF set holds beside its sector data.
+
+    That is the headers, the volume, every section descriptor, the chunk tables and the hash the acquisition tool stored. The tables
+    hold the place, so also the stored length, of every chunk. WHY: evidence: this is not a hash of the evidence: sector data that
+    was changed in place, with a chunk of the same length, leaves it equal. Raises ``OSError`` or :class:`EwfDamageError`."""
+    digest, read_bytes, stored = hashlib.sha256(), 0, False
+    for path in segments:
+        with Path(path).open("rb") as handle:
+            signature = handle.read(8)
+            if signature not in (_V1_SIGNATURE, _V2_SIGNATURE):
+                raise EwfDamageError("not an EWF segment file")
+            for kind, start, size in (_sections_v1 if signature == _V1_SIGNATURE else _sections_v2)(handle):
+                tick()
+                if size > _MAX_STRUCTURE_SECTION:
+                    raise EwfDamageError("a section beside the sector data is too large to read")
+                handle.seek(start)
+                data = handle.read(size)
+                if len(data) != size:
+                    raise EwfDamageError("a section ends outside its segment file")
+                digest.update(len(data).to_bytes(8, "little") + data)
+                read_bytes += len(data)
+                stored = stored or kind in (b"hash", b"digest", *_V2_STORED_HASHES)
+    return {"sha256": digest.hexdigest(), "stored_hash": stored, "read_bytes": read_bytes}
+
+
+def _sections_v1(handle: BinaryIO) -> Iterator[tuple[object, int, int]]:
+    """``(kind, offset, size)`` of the file header, of every section descriptor and of every section but the sector data."""
+    length = handle.seek(0, 2)
+    yield "file header", 0, 13
+    offset = 13
+    while True:
+        handle.seek(offset)
+        descriptor = handle.read(_V1_DESCRIPTOR)
+        if len(descriptor) < _V1_DESCRIPTOR:
+            raise EwfDamageError("the section list ends before its last section")
+        name, following = struct.unpack_from("<16sQ", _checked(descriptor))
+        kind = name.rstrip(b"\0")
+        yield "descriptor", offset, _V1_DESCRIPTOR
+        if kind in (b"done", b"next"):
+            return
+        if following > length:
+            raise EwfDamageError("a section starts outside its segment file")
+        if following <= offset:
+            raise EwfDamageError("the section list does not go forward")
+        body, size = offset + _V1_DESCRIPTOR, following - offset - _V1_DESCRIPTOR
+        if kind == b"table":
+            handle.seek(body)
+            entries = int.from_bytes(_checked(handle.read(24))[:4], "little")
+            # WHY: EWF: the first writers put the sector data behind the entries of the table section.
+            size = min(size, 24 + 4 * entries + 4)
+        if kind != b"sectors":
+            yield kind, body, size
+        offset = following
+
+
+def _sections_v2(handle: BinaryIO) -> Iterator[tuple[object, int, int]]:
+    """:func:`_sections_v1` for version 2, whose section list goes back from the end of the file."""
+    yield "file header", 0, 32
+    offset = handle.seek(0, 2) - _V2_DESCRIPTOR
+    while offset > 0:
+        handle.seek(offset)
+        descriptor = _checked(handle.read(_V2_DESCRIPTOR))
+        kind, _flags, previous, size = struct.unpack_from("<IIQQ", descriptor)
+        yield "descriptor", offset, _V2_DESCRIPTOR
+        if kind != _V2_SECTOR_DATA and size:
+            if size > offset:
+                raise EwfDamageError("a section starts before its segment file")
+            yield kind, offset - size, size
+        if previous >= offset:
+            raise EwfDamageError("the section list does not go backward")
+        offset = previous

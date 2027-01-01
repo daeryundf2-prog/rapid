@@ -174,6 +174,19 @@ export function RunOptionsFields({
             />{" "}
             파일 추출
           </label>
+          <label htmlFor={id("copy-image-files")}>
+            <input
+              id={id("copy-image-files")}
+              type="checkbox"
+              checked={form.copyImageFiles}
+              onChange={(e) => onChange("copyImageFiles", e.target.checked)}
+              aria-describedby={id("copy-image-files-note")}
+            />{" "}
+            이미지 안의 파일을 모두 꺼내 두기
+          </label>
+          <p id={id("copy-image-files-note")} className="case-reason">
+            켜면 공간을 더 쓰지만, 처리한 뒤 이미지가 없어도 파일 내용을 볼 수 있습니다.
+          </p>
           {errors.extract && <p className="error-text">{errors.extract}</p>}
         </fieldset>
       )}

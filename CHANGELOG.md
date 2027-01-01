@@ -33,6 +33,15 @@
 
 ### Changed
 
+- On Windows, an E01 or raw image with an NTFS volume is processed without copying its files out. The image is read once, and the content of a
+  file is read from it when something opens the file, compared with the digest of that first pass and given back after a minute. The results are
+  those of the copied files. The output folder takes less space by about the size of the files in the image; reviewing the content of a
+  file later needs the image. 이미지 안의 파일을 모두 꺼내 두기 in the advanced options, or `--copy-image-files`, copies them as before. So does
+  a run into a FAT32 or exFAT drive, of a split raw image, of an image with a part that cannot be read, of a FAT, exFAT or UDF volume, and
+  one without the Rust engine; the report says why.
+- A run of such an image that was cut off goes on with the files where they are. When the image, the chosen partition or the prepared list
+  does not fit any more, it stops and says why, and deletes nothing.
+- A file that the image does not give while a run reads it is named in 처리 문제 and in the report, and the run ends as partly done.
 - A run of a PC with millions of files needs several gigabytes less memory while it collects artifacts: the list of every path is kept once
   and packed, where the mail, memory, macOS, KakaoTalk and Windows collectors each made their own.
 - 항목 names what a row is about: the term of a search, the original name of a file in the Recycle Bin, and the number, format and
@@ -47,6 +56,8 @@
 
 ### Fixed
 
+- A run whose output drive gets full while the search index of its case is written ends and says so. It could stand still without an end.
+- A run whose output drive gets full while the timeline is written names the full drive. It said that another program uses the file.
 - 열 보기 works on 사진 again; the button did nothing there.
 - The picture beside a deleted one shows what is not certain about its own content, and about the folder both came from. Moving on dropped
   every such note.
@@ -70,7 +81,7 @@
 - The copy of a damaged `$MFT` never gets larger than what the image has of its volume, also when the boot sector or the partition table
   states a huge size. A copy that does not fit on the output drive is not started, and 처리 문제 says so. It could fill the drive.
 - Files that a damaged run list, size or valid length of the `$MFT` hides are told: 처리 문제 says how many records its bitmap has in use that
-  are not in their place. Such a run named nothing.
+  are not in their place, or that the bitmap could not be read whole. Such a run named nothing.
 - A change of the evidence during a run is also told for more than 32 GB on a drive without change times, such as exFAT, and for more than
   200,000 files, by the names, sizes and modification times of the first 200,000. Such runs said nothing.
 - A search of an imported run names the results that lie outside its folder and were not read. It said nothing and found 0.

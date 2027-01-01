@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use super::spool::Spool;
 use super::{Media, Res, VolRead};
 
 fn clamp_read<M: Media>(media: &M, base: u64, size: u64, offset: i128, len: i128) -> Res<Vec<u8>> {
@@ -48,6 +49,8 @@ pub struct Volume<M: Media> {
     order: Vec<u64>,
     refused: Option<String>,
     refused_count: u64,
+    /// Metadata gathered beforehand ([`super::Ntfs::gather_metadata`]).
+    pub(super) spool: Option<Spool>,
 }
 
 impl<M: Media> Volume<M> {
@@ -60,6 +63,7 @@ impl<M: Media> Volume<M> {
             order: Vec::new(),
             refused: None,
             refused_count: 0,
+            spool: None,
         }
     }
 
@@ -99,6 +103,13 @@ impl<M: Media> Volume<M> {
             return self.read(offset, len);
         }
         let start = offset as u64;
+        if let Some(bytes) = self
+            .spool
+            .as_ref()
+            .and_then(|s| s.read(start, len as usize))
+        {
+            return Ok(bytes);
+        }
         let block = start - start % META_BLOCK;
         if start + len as u64 > block + META_BLOCK {
             return self.read(offset, len);

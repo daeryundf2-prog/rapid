@@ -25,7 +25,7 @@ from multiprocessing.context import SpawnContext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import collection_index, files, hash_cache
+from .. import files, hash_cache
 from ..collection_scope import current_scope
 from .memory import (
     available_memory_bytes,
@@ -119,7 +119,6 @@ class WorkerState:
     build_options: dict[str, object] = field(default_factory=dict)
     tool_output_dirs: dict[str, int] = field(default_factory=dict)
     run_output_dirs: dict[str, int] = field(default_factory=dict)
-    image_sources: dict[str, tuple[list[str], int, int]] = field(default_factory=dict)
 
 
 def worker_state() -> WorkerState:
@@ -131,7 +130,6 @@ def worker_state() -> WorkerState:
         build_options=dict(scope.build_options) if scope is not None else {},
         tool_output_dirs=tool_dirs,
         run_output_dirs=run_dirs,
-        image_sources=collection_index.e01_image_sources(),
     )
 
 
@@ -163,7 +161,6 @@ def init_worker(state: WorkerState, cancel: Mapping[str, Any] | None = None, rep
     # WHY: a run that is ended from outside must not leave workers that go on writing artifacts to its folder.
     threading.Thread(target=_end_with_parent, name="rapidtriage-parent-watch", daemon=True).start()
     files.restore_output_dir_registrations(state.tool_output_dirs, state.run_output_dirs)
-    collection_index.restore_e01_image_sources(state.image_sources)
     if state.scope_root is not None:
         files.enable_evidence_path_cache(Path(state.scope_root), **state.build_options)  # type: ignore[arg-type]
     elif state.build_options.get("scratch_root") is not None:

@@ -458,6 +458,7 @@ export function AddRunDialog({
     mode: form.mode,
     readOnly: form.readOnly,
     overwrite: form.overwrite,
+    copyImageFiles: form.copyImageFiles,
   });
   const reason = !evidenceId
     ? "증거를 고르세요"
