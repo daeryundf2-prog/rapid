@@ -353,6 +353,7 @@ def test_a_copy_name_is_one_windows_can_write() -> None:
         made = copy_name(50_000, name)
         # WHY: format: ext4 and most Linux file systems refuse a name of more than 255 bytes.
         assert len(made.encode("utf-8")) <= 255 and not made.endswith((".", " ")), name
+    assert copy_name(1, "가" * 90 + ".docx", room=40) == "00001_" + "가" * 29 + ".docx"
 
 
 def add_files(run: Run, contents: Mapping[str, bytes], records: list[dict[str, object]]) -> None:
@@ -383,11 +384,10 @@ def test_two_files_that_differ_only_in_case_keep_their_own_size_and_hash(run: Ru
     assert (upper["원본 크기(byte)"], lower["원본 크기(byte)"]) == ("3", "6")
     assert (upper["처리할 때 기록한 SHA-256"], lower["처리할 때 기록한 SHA-256"]) == (sha256(b"one"), sha256(b"second"))
     assert unknown["원본 크기(byte)"] == NOT_RECORDED
-    if (run.root / "Twin.txt").read_bytes() != b"one":
-        return  # this file system keeps one file under both names
-    rows = run.table([run.file_row("Twin.txt"), run.file_row("twin.txt")], include_files=True)
-    assert [row["두 해시 비교"] for row in rows] == ["같음", "같음"]
-    assert [row["ZIP에 넣은 원본 파일"] for row in rows] == ["원본 파일/00001_Twin.txt", "원본 파일/00002_twin.txt"]
+    if (run.root / "Twin.txt").read_bytes() == b"one":
+        rows = run.table([run.file_row("Twin.txt"), run.file_row("twin.txt")], include_files=True)
+        assert [row["두 해시 비교"] for row in rows] == ["같음", "같음"]
+        assert [row["ZIP에 넣은 원본 파일"] for row in rows] == ["원본 파일/00001_Twin.txt", "원본 파일/00002_twin.txt"]
 
 
 def test_a_path_written_in_another_case_still_finds_the_only_file_of_that_name(run: Run) -> None:
