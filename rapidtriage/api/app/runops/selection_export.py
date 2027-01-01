@@ -375,8 +375,6 @@ class _Export:
 
     def _remember_places(self, file: str, indexes: set[int], cache: dict[str, object]) -> None:
         """Read the paths in the rows ``indexes`` of an artifacts output in one pass."""
-        for index in indexes:
-            remember_row({"file": file, "pointer": f"/artifacts/{index}"}, None, cache)
         last = max(indexes)
         with suppress(JsonStreamError, UnicodeDecodeError, OSError):
             for index, row, _varying in iter_artifact_output_row_views(Path(file)):
@@ -518,7 +516,7 @@ class _Export:
             return resolve_allowed_source_file(self.scope.store, self.scope.run_id, path, **row)
         except PermissionError as exc:
             raise HTTPException(status_code=423, detail=str(exc)) from exc
-        except (OSError, ValueError) as exc:
+        except (OSError, RuntimeError, ValueError) as exc:
             # WHY: evidence: a record can name a place that this system has no way to open; its row stays in the list.
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 

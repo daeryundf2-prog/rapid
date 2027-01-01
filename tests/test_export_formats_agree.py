@@ -201,6 +201,38 @@ def test_the_report_gives_the_size_of_a_file_that_the_list_lacks(run: Run) -> No
     assert "| 크기 | 5바이트 |" in report(run)["md"].decode("utf-8")
 
 
+def test_the_report_and_its_list_give_the_size_recorded_for_a_document_that_the_file_list_lacks(run: Run) -> None:
+    (run.root / "unlisted.dat").write_bytes(b"12345")
+    docs_path = run.output / "rapidtriage-docs.json"
+    docs = json.loads(docs_path.read_text(encoding="utf-8"))
+    docs["results"] = [{"path": str(run.root / "unlisted.dat"), "name": "unlisted.dat", "kind": "txt", "size": 9}]
+    docs_path.write_text(json.dumps(docs), encoding="utf-8")
+    put_in_report(run, ("docs", "/results/0"))
+    written = report(run)
+    assert of_item(read_table(written["xlsx"], "xlsx"), "unlisted.dat", ["원본 크기(byte)"]) == {"원본 크기(byte)": "9"}
+    assert "| 크기 | 9바이트 |" in written["md"].decode("utf-8")
+
+
+def test_an_indicator_finds_its_file_when_one_pass_over_the_records_fails(run: Run) -> None:
+    from rapidtriage.api.app.runops import selection_export
+
+    records = [{"artifact_type": "x", "path": str(run.root / name), "details": {"name": "n"}} for name in ("gone-1.txt", "계약서.txt")]
+    add_files(run, {}, records)
+    at, output = len(run.records) - 2, str(run.output / "rapidtriage-artifacts-registry.json")
+    add_indicators(run, [{"output_path": output, "pointer": f"/artifacts/{at + number}/details/name"} for number in range(2)])
+    read, passes = selection_export.iter_artifact_output_row_views, []
+
+    def fails_the_second_time(path: Path) -> object:
+        passes.append(path)
+        if len(passes) > 1:
+            raise OSError("read error")
+        return read(path)
+
+    with patch.object(selection_export, "iter_artifact_output_row_views", fails_the_second_time):
+        (row,) = run.table([{"collection": "indicators", "locator": "/indicators/0"}])
+    assert row["원본 파일 이름"] == "계약서.txt"
+
+
 def test_a_damaged_file_list_stops_neither_report_nor_export_after_an_analysis_of_the_volume(tmp_path: Path) -> None:
     run = Run(tmp_path.resolve())
     with run.client, patch("rapidtriage.api.app.runops.file_records.latest_parsed_ntfs_analysis", lambda _scope: {"analysis_id": "a"}):

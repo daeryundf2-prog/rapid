@@ -89,9 +89,9 @@ def test_the_three_formats_give_the_same_values_and_the_information_of_the_origi
     assert not [header for header in hive if header.startswith("내보낼 때")]
 
 
-@pytest.mark.parametrize("name", ["C:\\사건\\kim\ud800.txt", "C:\\a\x00b", "가" * 300, "c/" * 2500])
+@pytest.mark.parametrize("name", ["C:\\사건\\kim\ud800.txt", "C:\\a\x00b", "~$보고서.docx", "가" * 300, "c/" * 2500])
 def test_a_place_that_this_system_cannot_open_does_not_stop_an_export(run: Run, name: str) -> None:
-    path = name if name.startswith("C:") else str(run.root / name)
+    path = name if name.startswith(("C:", "~")) else str(run.root / name)
     add_files(run, {}, [{"artifact_type": "x", "path": path, "details": {"name": "n"}}])
     rows = whole_rows(whole_export(run, "json")[1], "json")
     assert len(rows) == len(run.records) and rows[-1]["원본 크기(byte)"] == NOT_RECORDED

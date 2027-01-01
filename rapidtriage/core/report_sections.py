@@ -169,7 +169,8 @@ def _item_facts(item: ReportItem, detail: str) -> list[Fact]:
 
 
 def _size(item: ReportItem) -> str:
-    size = item.file_info.get("size") if item.file_listed else item.size
+    listed = item.file_info.get("size")
+    size = listed if item.file_listed or isinstance(listed, int) else item.size
     return size if isinstance(size, str) else size_text(size)
 
 
