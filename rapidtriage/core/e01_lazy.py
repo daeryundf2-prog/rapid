@@ -1006,11 +1006,13 @@ def _lay_out(extract_dir: Path, meta: Mapping[str, object], catalog_path: Path, 
             read["short_files"] += "declared_size" in row.fields
             yield row
 
+    rows = catalog_rows(catalog_path)
     try:
-        write_plan(plan_path, plan_entries(catalog["folders"], counted(catalog_rows(catalog_path)), extract_dir=extract_dir), meta)
+        write_plan(plan_path, plan_entries(catalog["folders"], counted(rows), extract_dir=extract_dir), meta)
         planned_at = time.monotonic()
         create_placeholders(plan_path, extract_dir)
     except (sqlite3.IntegrityError, FileExistsError) as exc:
+        rows.close()  # type: ignore[attr-defined]
         plan_path.unlink(missing_ok=True)
         catalog_path.unlink(missing_ok=True)
         shutil.rmtree(placeholder_files.extended_path(extract_dir), ignore_errors=True)

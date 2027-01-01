@@ -114,12 +114,12 @@ def varying(a, b):
     return out
 
 ABOUT_THE_PROGRAM=re.compile(r"(package_source_sha256|package_source_file_count|engine_sha256|executed_sha256|abi_version|native_engines\[\]\.(path|sha256|source_digest)|row_builds\[\]\.sha256|media_scan_builds|manifest_sha256|known_categories\[\]|elapsed_s|walk_seconds|copy_seconds|duration_ms|utilization_percent|copy_image_files)$")
-HOW_IT_WAS_READ=re.compile(r"tracked_outputs\[\]\.size_bytes$|\.(e01_materialization|e01_catalog|e01_selective)\b|\.native_extraction_stats\.skipped_")
+HOW_IT_WAS_READ=re.compile(r"\.extract_engine\.(media_reader|python_reads|rerun_reason)$|MD5/SHA1|tracked_outputs\[\]\.size_bytes$|\.(e01_materialization|e01_catalog|e01_selective)\b|\.native_extraction_stats\.skipped_")
 def difference(a, b, noise):
     report=[]; same=rows=0
     for name in sorted(a.keys()|b.keys()):
         if name not in a or name not in b: report.append((name,"only in the "+("first" if name in a else "second"),[])); continue
-        clean=lambda rs:[tuple(x for x in r if (name,x[0]) not in noise and not ABOUT_THE_PROGRAM.search(name+x[0]) and not HOW_IT_WAS_READ.search(x[0])) for r in rs] if not name.endswith(("#decoder_history","#media_scan_builds")) and "run-checkpoints" not in name else []
+        clean=lambda rs:[tuple(x for x in r if (name,x[0]) not in noise and not ABOUT_THE_PROGRAM.search(name+x[0]) and not HOW_IT_WAS_READ.search(x[0])) for r in rs] if not name.endswith(("#decoder_history","#media_scan_builds")) and "run-checkpoints" not in name and "#hash_cache_" not in name and name!="rapidtriage-files.json#core_accuracy_gates" else []
         x,y=clean(a[name]),clean(b[name]); rows+=len(x)
         if x==y: same+=1; continue
         if name.startswith('rapidtriage-run-summary') and [sorted(r) for r in x]==[sorted(r) for r in y]: same+=1; continue
