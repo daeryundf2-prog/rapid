@@ -12,8 +12,8 @@ class EvidenceTests(unittest.TestCase):
             image = Path(d) / "scan.png"
             image.touch()
             image.with_suffix(".jpg").touch()
-            image.with_suffix(".png.ocr.txt").write_text("종결")
-            image.with_suffix(".ocr.json").write_text('{"language":"en"}')
+            image.with_suffix(".png.ocr.txt").write_text("종결", encoding="utf-8")
+            image.with_suffix(".ocr.json").write_text('{"language":"en"}', encoding="utf-8")
             self.assertEqual(load_ocr_sidecar_with_metadata(image)["metadata"], {})
 
     def test_metadata_bom_and_unreadable_candidate(self):

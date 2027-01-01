@@ -26,7 +26,7 @@ class PartialValueTests(unittest.TestCase):
         root = self.run_dir()
         output = root / "files.json"
         paths = [prefix + r"\부서\문서.txt" for prefix in (r"\??\C:", r"\\?\C:", r"\\.\C:", "C:", "", r"\\?\D:", r"C:\임시")]
-        output.write_text(json.dumps({"candidates": [{"path": path, "name": "문서.txt"} for path in paths]}))
+        output.write_text(json.dumps({"candidates": [{"path": path, "name": "문서.txt"} for path in paths]}), encoding="utf-8")
         query = self.query_rows(root, {"files": output})
         for term in (r"path:C:\부서", r"under:C:\부서", r"path:\\?\C:\부서", r"under:\??\C:\부서"):
             self.assertEqual({row["path"] for row in query(term)}, set(paths[:5]), term)
