@@ -9,7 +9,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from email.errors import HeaderParseError
 from email.headerregistry import Address
-from functools import cached_property
+from functools import cached_property, lru_cache
 from typing import Protocol
 
 from ..html_tags import TAG_REST, replace_tags
@@ -70,10 +70,15 @@ MAX_ADDRESS_LENGTH = 64 + 1 + 255
 def display_address(name: str, address: str) -> str:
     if not name or not address or name == address:
         return address or name
-    local, separator, domain = address.rpartition("@")
     # WHY: format: no mail address is longer (RFC 5321 4.5.3.1); the standard parser needs minutes or ends in a recursion error for
     # a long damaged one of the evidence.
-    if separator and local and domain and len(address) <= MAX_ADDRESS_LENGTH:
+    return _quoted_address(name, address) if len(address) <= MAX_ADDRESS_LENGTH else f"{name} <{address}>"
+
+
+@lru_cache(maxsize=1024)
+def _quoted_address(name: str, address: str) -> str:
+    local, separator, domain = address.rpartition("@")
+    if separator and local and domain:
         try:
             stored = Address(addr_spec=address.strip())
             if stored.addr_spec == address.strip():

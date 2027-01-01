@@ -10,6 +10,7 @@ from email import policy
 from email.message import EmailMessage
 from email.parser import HeaderParser
 from email.utils import format_datetime
+from functools import cached_property
 
 from ..filetime import filetime_to_datetime
 from ..mail_decoding import MAIL_HEADER_FACTORY, MAIL_POLICY, parse_mail_date
@@ -54,7 +55,7 @@ class MailHeaders:
     in_reply_to: str
     references: str
 
-    @property
+    @cached_property
     def date(self) -> dt.datetime | None:
         written = parse_mail_date(header_text(self.parsed, "Date"))
         # WHY: a Date header without an offset is a wall clock; the stored submit time is an instant.
