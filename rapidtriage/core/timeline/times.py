@@ -107,16 +107,19 @@ def normalize_event_time(
     local = tz_label in LOCAL_TIMEZONE_LABELS and not has_offset and bool(text)
     applied_offset: dt.timedelta | None = None
     if not local and _OFFSET_LABEL_RE.match(tz_label):
+        source_timezone = tz_label
         if not has_offset and text:
             applied_offset = _parse_offset_label(tz_label)
-            try:
-                parsed = parsed.replace(tzinfo=dt.timezone(applied_offset)).astimezone(dt.timezone.utc)
-            except OverflowError:
-                if stats is not None:
-                    stats.unparseable[field_path] += 1
-                return None
-        source_timezone = tz_label
-        tz_label = "UTC"
+            if applied_offset is None:
+                local = True
+            else:
+                try:
+                    parsed = parsed.replace(tzinfo=dt.timezone(applied_offset)).astimezone(dt.timezone.utc)
+                except OverflowError:
+                    if stats is not None:
+                        stats.unparseable[field_path] += 1
+                    return None
+        tz_label = UNDECLARED_WALL_CLOCK_TIMEZONE if local else "UTC"
         if stats is not None:
             stats.timezone_relabelled += 1
     elif tz_label in LOCAL_TIMEZONE_LABELS and has_offset:
@@ -163,10 +166,13 @@ def _has_explicit_offset(text: str) -> bool:
     return len(text) >= 19 and text[10:11] in ("T", " ") and bool(_EXPLICIT_OFFSET_RE.search(text))
 
 
-def _parse_offset_label(label: str) -> dt.timedelta:
+def _parse_offset_label(label: str) -> dt.timedelta | None:
     sign = -1 if label.startswith("-") else 1
     digits = label[1:].replace(":", "")
-    return sign * dt.timedelta(hours=int(digits[:2]), minutes=int(digits[2:4]))
+    hours, minutes = int(digits[:2]), int(digits[2:])
+    if hours >= 24 or minutes >= 60:
+        return None
+    return sign * dt.timedelta(hours=hours, minutes=minutes)
 
 
 def _is_utc_iso_text(text: str) -> bool:

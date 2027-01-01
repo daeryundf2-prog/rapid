@@ -42,6 +42,7 @@ from ...artifacts.windows.registry import (
     filetime_to_iso_ticks,
     registry_value_type_name,
 )
+from ...artifacts.windows.registry.constants import HIVE_BIN_BASE_OFFSET
 from ...core.jobs import RunJobStore
 from .index_cache import SingleFlightIndexCache
 from .jsonl_records import iter_artifact_records, iter_records_at, jsonl_records_path
@@ -566,12 +567,12 @@ def read_key_values(
     if hive is None:
         return [], 0, "하이브 파일을 regf 형식으로 열 수 없습니다"
     with hive:
-        key = None
+        key = hive.root if node == hive_info.root else None
         offset = int(index.cell_offsets[node])
         name = index.names[node]
-        if offset >= 0:
-            candidate = hive.key_at(offset)
-            if candidate is not None and (node == hive_info.root or _fold(str(candidate.name)) == _fold(name)):
+        if node != hive_info.root and offset >= HIVE_BIN_BASE_OFFSET:
+            candidate = hive.key_at(offset - HIVE_BIN_BASE_OFFSET)
+            if candidate is not None and _fold(str(candidate.name)) == _fold(name):
                 key = candidate
         if key is None:
             key = hive.open_key(index.relative_path(hive_info, node))
