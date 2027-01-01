@@ -10,6 +10,7 @@ import sqlite3
 from collections.abc import Iterator
 from functools import lru_cache
 
+from ...evidence_volumes import WINDOWS_VOLUME_FOLDERS
 from ...filetime import clock_in_window, is_date_only, parse_iso_utc
 from ..textutil import EPOCH, fold, nfc
 
@@ -140,9 +141,26 @@ def sx_wall(text: object, windows: str) -> int | None:
     return 1 if True in answers else None if None in answers else 0
 
 
+_DRIVE_FOLDER_PATH_RE = re.compile(
+    rf"(?:/(?!(?:{'|'.join(map(re.escape, map(str.lower, WINDOWS_VOLUME_FOLDERS)))})/)[^/]+)??"
+    r"(?:/uploads/[^/]+)?/(?:%5c%5c[.?]%5c)?(?P<letter>[a-z])(?::|%3a)?(?P<rest>/.*)",
+    re.DOTALL,
+)
+
+
+def sx_drive(path_fold: object) -> str | None:
+    """``c:/users/x`` of a folded evidence path below the drive folder of a triage collection, else ``None``.
+
+    The layouts are those of ``core/evidence_volumes.py``: a drive folder in the evidence root or in ``uploads/<accessor>``, also
+    one folder deeper when that folder is none of a Windows volume."""
+    match = _DRIVE_FOLDER_PATH_RE.fullmatch(path_fold) if isinstance(path_fold, str) else None
+    return f"{match['letter']}:{match['rest']}" if match is not None else None
+
+
 def register_functions(connection: sqlite3.Connection) -> None:
     connection.create_function("sx_word", 3, sx_word, deterministic=True)
     connection.create_function("sx_telephone", 2, sx_telephone, deterministic=True)
     connection.create_function("sx_near", 5, sx_near, deterministic=True)
     connection.create_function("sx_data", 4, sx_data, deterministic=True)
     connection.create_function("sx_wall", 2, sx_wall, deterministic=True)
+    connection.create_function("sx_drive", 1, sx_drive, deterministic=True)

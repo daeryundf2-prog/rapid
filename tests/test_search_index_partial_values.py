@@ -34,6 +34,24 @@ class PartialValueTests(unittest.TestCase):
         for term in ("path:C:", "under:C:", r"path:C:\*"):
             self.assertEqual({row["path"] for row in query(term)}, set(paths) - {paths[5]}, term)
 
+    def test_drive_queries_find_the_drive_folders_of_a_collection(self):
+        root = self.run_dir()
+        output = root / "files.json"
+        in_c = ["/C/Users/kim/a.txt", "/C:/Users/kim/b.txt", "/HOST1/C/Users/kim/c.txt", "/uploads/auto/C%3A/Users/kim/d.txt",
+                "/PC2/uploads/ntfs/%5C%5C.%5CC%3A/Users/kim/e.txt"]
+        in_d = ["/D/Users/kim/f.txt", "/uploads/auto/D%3A/Users/kim/g.txt"]
+        # WHY: an evidence folder named with one letter in a mounted volume is no drive, whatever lies in it.
+        other = ["/Users/C/Users/kim/h.txt", "/srv/share/C/Users/kim/i.txt"]
+        output.write_text(
+            json.dumps({"candidates": [{"path": path, "name": path[-5:]} for path in [*in_c, *in_d, *other]]}), encoding="utf-8"
+        )
+        query = self.query_rows(root, {"files": output})
+        for term, expected in (
+            (r"path:C:\Users\kim", in_c), (r"under:C:\Users\kim", in_c), (r"path:D:\Users\kim", in_d), (r"path:C:\Users\kim\a.txt", in_c[:1]),
+            (r"path:C:\Users\*\c.txt", in_c[2:3]),
+        ):
+            self.assertEqual({row["path"] for row in query(term)}, set(expected), term)
+
     def test_large_size_stays_with_its_file_without_losing_neighbors(self):
         root = self.run_dir()
         output = root / "files.json"

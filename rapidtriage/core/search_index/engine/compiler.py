@@ -662,9 +662,15 @@ class Compiler:
             prefixes = ",".join("?" for _ in WINDOWS_PREFIXES)
             clauses.append(
                 f"(d.path_fold GLOB ? AND (substr(d.path_fold,1,4) NOT IN ({prefixes}) "
-                "OR substr(d.path_fold,5,3) NOT GLOB '[a-z]:/')) OR d.path2_fold GLOB ?"
+                "OR substr(d.path_fold,5,3) NOT GLOB '[a-z]:/'))"
             )
-            params.extend([relative, *WINDOWS_PREFIXES, relative])
+            params.extend([relative, *WINDOWS_PREFIXES])
+            target = r"ltrim(d.path2,'\/?.')"
+            clauses.append(f"(d.path2_fold GLOB ? AND (substr({target},2,1) <> ':' OR lower(substr({target},1,2)) = ?))")
+            params.extend([relative, drive])
+            # WHY: a KAPE or Velociraptor collection keeps the evidence of a drive in a folder named after it (C, C%3A).
+            clauses.append("(d.path_fold GLOB ? AND sx_drive(d.path_fold) GLOB ?)")
+            params.extend(["*" + relative, drive + pattern])
             for prefix in ("", *WINDOWS_PREFIXES):
                 clauses.append("d.path_fold GLOB ?")
                 params.append(prefix.replace("?", "[?]") + drive + pattern)
