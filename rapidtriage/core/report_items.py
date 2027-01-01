@@ -14,6 +14,7 @@ from pathlib import Path
 
 from ..artifacts.windows.filesystem.recycle_bin import parse_recycle_bin_i_file
 from .case import TIMESTAMP_KEYS, source_row_time, source_row_zone
+from .docs.redaction import mask_shown_text
 from .evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay, EvidencePath
 from .evidence_zone import field_time_zone
 from .files.recorded_times import is_copy_time
@@ -579,7 +580,8 @@ def _excerpt(fields: Mapping[str, object]) -> str:
 
 
 def _shortened(text: str, limit: int) -> str:
-    text = text.strip()
+    """``text`` with its secrets masked, cut at ``limit``."""
+    text = mask_shown_text(Path(), text).strip()
     return text if len(text) <= limit else f"{text[:limit].rstrip()}… (이하 생략)"
 
 

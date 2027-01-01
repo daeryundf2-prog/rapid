@@ -13,6 +13,7 @@ from ...artifacts.windows.system_extras import WITHHELD_TEXT, is_secret_store_pa
 from ...core.audit import write_text_atomic
 from ...core.doc_text import decode_text_bytes
 from ...core.docs import redact_document_text
+from ...core.docs.redaction import redact_json_value
 from ...core.safe_xml import UnsafeXmlError, safe_xml_fromstring
 from .constants import (
     JSON_PREVIEW_ITEM_LIMIT,
@@ -328,17 +329,6 @@ def build_json_preview_from_text(
             "line_info": line_info,
         },
     }
-
-
-def redact_json_value(path: Path, value: object) -> object:
-    """Parsed JSON with every string, keys included, masked by redact_document_text."""
-    if isinstance(value, str):
-        return redact_document_text(path, value)
-    if isinstance(value, list):
-        return [redact_json_value(path, item) for item in value]
-    if isinstance(value, dict):
-        return {redact_document_text(path, key): redact_json_value(path, item) for key, item in value.items()}
-    return value
 
 
 def summarize_json_value(value: object, *, depth: int = 0) -> object:

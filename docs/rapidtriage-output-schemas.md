@@ -68,6 +68,7 @@ The sample JSON uses a few placeholders so the examples stay stable across machi
 
 - Output: JSON from `rapidtriage source-read`.
 - `profile_version`: `source-read-v1`.
+- `preview.redacted` is `true` when secrets were masked in the text of a plain file or ZIP member; the key is absent otherwise. `text_sha256` and the lengths are then those of the masked text.
 - Top-level keys include `source`, `analysis_root`, `path`, `relative_path`, `hashes`, `preview`, `source_locator`, `source_citation_package`, `forensic_read_profile`, and `reportability_decision`.
 - `preview.preview_type` is one of `text`, `sqlite-table`, `hex`, or `error`; all preview modes are bounded so large files remain responsive.
 - `--path archive.zip::entry.json` opens a bounded single ZIP member without extraction. The payload keeps `path` as the archive path, `relative_path` as `archive.zip::entry.json`, and adds `container_relative_path`, `archive_entry`, entry hashes, CRC32, compressed/uncompressed sizes, and `preview.strategy=bounded-zip-entry-text` or a bounded hex preview.

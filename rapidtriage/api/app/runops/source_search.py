@@ -269,7 +269,9 @@ def build_archived_source_search(
     searchable = preview.get("preview_type") == "text"
     matches: list[dict[str, object]] = []
     if searchable:
-        matches = search_text_content(str(preview.get("text") or ""), normalized, limit=limit, context=context)
+        matches = search_text_content(
+            str(preview.get("text") or ""), normalized, limit=limit, context=context, redaction_path=entry_path
+        )
         for match in matches:
             match["archive_entry_name"] = displayed_entry
             match["archive_entry_crc32"] = archive_entry.get("archive_entry_crc32", "")
