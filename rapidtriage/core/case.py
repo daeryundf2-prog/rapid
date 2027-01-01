@@ -579,18 +579,15 @@ def find_existing_bookmark(
     locate_output: Callable[[str], str],
 ) -> dict[str, object] | None:
     """The bookmark of this row: same stable key (row content
-    included), or one that points at the same output row, wherever its folder was then, with
+    included), or only without one, a bookmark that points at the same output row, wherever its folder was then, with
     the same row content. One saved before row digests existed must have recorded the same snapshot. A different row at the same
     pointer or instant never matches."""
     normalized_source_path = str(source_path)
-    for item in bookmarks:
-        if not isinstance(item, dict):
-            continue
-        reference = item.get("reference")
-        if not isinstance(reference, Mapping):
-            continue
+    cited = [(item, item["reference"]) for item in bookmarks if isinstance(item, dict) and isinstance(item.get("reference"), Mapping)]
+    for item, reference in cited:
         if reference.get("stable_key") == stable_key:
             return item
+    for item, reference in cited:
         if (
             reference.get("pointer") == source_pointer
             and locate_output(str(reference.get("file") or "")) == normalized_source_path

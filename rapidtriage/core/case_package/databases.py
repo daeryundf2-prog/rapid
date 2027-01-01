@@ -18,6 +18,7 @@ from pathlib import Path
 from ..case_db.constants import SCHEMA_VERSION
 from ..case_db.earlier_decisions import ANSWER_TABLE_SQL
 from ..case_db.row_links import ROW_LINK_TABLE_SQL
+from ..case_db.row_templates import ROW_TEMPLATE_TABLE_SQL
 from ..case_db.run_search_rows import create_row_indexes
 from ..case_db.schema import apply_schema, register_case_db_functions
 from ..case_db.superseded import SUPERSEDED_TABLE_SQL
@@ -133,7 +134,7 @@ def known_shapes() -> _Shapes:
         with closing(sqlite3.connect(":memory:")) as connection:
             connection.row_factory = sqlite3.Row
             apply_schema(connection, compressed_artifacts=compressed)
-            for statement in (ANSWER_TABLE_SQL, ROW_LINK_TABLE_SQL, SUPERSEDED_TABLE_SQL, HISTORY_TABLE_SQL):
+            for statement in (ANSWER_TABLE_SQL, ROW_LINK_TABLE_SQL, ROW_TEMPLATE_TABLE_SQL, SUPERSEDED_TABLE_SQL, HISTORY_TABLE_SQL):
                 connection.execute(statement)
             create_row_indexes(connection, 1)
             learn(connection)

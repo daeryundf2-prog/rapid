@@ -34,6 +34,10 @@ from .schema import (
 logger = logging.getLogger(__name__)
 
 ROW_TEMPLATE_TABLE = "artifact_row_template"
+ROW_TEMPLATE_TABLE_SQL = (
+    f"CREATE TABLE IF NOT EXISTS {ROW_TEMPLATE_TABLE} (evidence_source_id INTEGER NOT NULL, output_name TEXT NOT NULL, "
+    "artifact_type TEXT NOT NULL, template BLOB NOT NULL, PRIMARY KEY (evidence_source_id, output_name, artifact_type))"
+)
 TemplateKey = tuple[int, str, str]
 """Import, output name and artifact type."""
 
@@ -42,10 +46,7 @@ def keep_row_templates(connection: sqlite3.Connection, source_id: int, outputs: 
     """Keep the shared values of every artifact type of an import, as far as ``outputs`` still hold them.
 
     WHY: evidence: the import recorded the digest of each whole row, so one row per type proves that the values are those it was made with."""
-    connection.execute(
-        f"CREATE TABLE IF NOT EXISTS {ROW_TEMPLATE_TABLE} (evidence_source_id INTEGER NOT NULL, output_name TEXT NOT NULL, "
-        "artifact_type TEXT NOT NULL, template BLOB NOT NULL, PRIMARY KEY (evidence_source_id, output_name, artifact_type))"
-    )
+    connection.execute(ROW_TEMPLATE_TABLE_SQL)
     output = f"json_extract(data_json, '$.{ARTIFACT_DATA_LOCATOR_KEY}.output_name')"
     kept = {(str(row[0]), str(row[1])) for row in connection.execute(f"SELECT output_name, artifact_type FROM {ROW_TEMPLATE_TABLE} WHERE evidence_source_id = ?", (source_id,))}
     types = connection.execute(

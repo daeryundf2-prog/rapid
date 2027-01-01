@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from rapidtriage.api.app.case_moves import CaseMoves
 from rapidtriage.core.case_db.earlier_decisions import ANSWER_TABLE, record_answer
+from rapidtriage.core.case_db.row_templates import keep_row_templates
 from rapidtriage.core.case_db.run_search_rows import create_row_indexes
 from rapidtriage.core.case_db.schema import apply_schema
 from rapidtriage.core.case_package import PackageStopped, stale_hash
@@ -173,6 +174,7 @@ def test_every_table_that_the_program_adds_later_is_known(tmp_path: Path) -> Non
         apply_schema(connection, compressed_artifacts=True)
         record_answer(connection, "c", ("artifact", "1"), "kept", row_id="2", actor="a")
         assert tuple(connection.execute("SELECT target_id, answer, row_id, actor FROM " + ANSWER_TABLE).fetchone()) == ("1", "kept", "2", "a")
+        keep_row_templates(connection, 1, {})
         for number in (1, 27):
             create_row_indexes(connection, number)
         connection.execute("ANALYZE")

@@ -264,6 +264,22 @@ def test_a_change_of_a_bookmark_that_came_along_is_made_on_that_bookmark(sent: S
     assert len(now["review_history"]) == len(came["review_history"]) + 1
 
 
+def test_of_two_bookmarks_of_one_row_the_one_made_here_is_changed(sent: Sent, pc: Pc) -> None:  # noqa: F811
+    """Earlier versions made a second bookmark when one that came along was changed."""
+    there = pc("receiver")
+    url = f"/api/runs/{_import(there, sent.path)['result']['run_ids'][0]}"
+    body = {"source": "files", "pointer": "/candidates/0", "review_status": "not-relevant", "include_in_report": True}
+    path = Path(_ok(there.get(f"{url}/case"))["case_path"])
+    [came] = json.loads(path.read_text(encoding="utf-8"))["bookmarks"]
+    _ok(there.post(f"{url}/bookmarks", json={**body, "note": "여기서 만듦"}))
+    case = json.loads(path.read_text(encoding="utf-8"))
+    case["bookmarks"] = [came, {**case["bookmarks"][0], "bookmark_id": "made-here"}]
+    path.write_text(json.dumps(case), encoding="utf-8")
+    _ok(there.post(f"{url}/bookmarks", json={**body, "note": "다시 고침"}))
+    now = json.loads(path.read_text(encoding="utf-8"))["bookmarks"]
+    assert [(item["bookmark_id"], item["note"]) for item in now] == [(came["bookmark_id"], came["note"]), ("made-here", "다시 고침")]
+
+
 @pytest.mark.parametrize("name", ["D:secret.json", "rapidtriage-files.json:stream"])
 def test_a_name_with_a_colon_names_no_output(tmp_path: Path, name: str) -> None:
     summary = {RECEIVED_KEY: True, "output_dir": str(tmp_path), "outputs": {"files": str(tmp_path / "rapidtriage-files.json")}}
